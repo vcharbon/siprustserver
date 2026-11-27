@@ -282,7 +282,7 @@ async fn failure_outcome(
     let (outcome, mut payload) = loop {
         match ctx.decision.call_failure_of(caller.clone(), req, bound()).await {
             Ok(CallTreatment::Route(route)) => {
-                let change = admits.first_change + u64::from(depth);
+                let change = admits.first_change.saturating_add(u64::from(depth));
                 let admitted =
                     match admit_route_limiters(ctx, limiter.key(), &held, may_hold, change, &route)
                         .await

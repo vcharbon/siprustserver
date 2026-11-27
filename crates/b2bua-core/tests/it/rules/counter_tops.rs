@@ -1,6 +1,6 @@
 //! A call's counters at the top of their type on a turn: a dialog's own
-//! CSeq at `i64::MAX` goes out at the largest number a CSeq header holds and
-//! stays there (RFC 3261 §8.1.1.5); a message count at `i64::MAX` stays
+//! CSeq at `i64::MAX` goes out at `u32::MAX`, the wire's clamp of the
+//! dialog's number, and stays there; a message count at `i64::MAX` stays
 //! there and trips the per-call message cap.
 
 use b2bua_core::turn_driver::{Driver, Step};
@@ -14,7 +14,7 @@ fn bob_dialog(call: &call::Call) -> &Dialog {
 }
 
 #[test]
-fn a_dialog_cseq_at_its_top_is_relayed_at_the_largest_cseq() {
+fn a_dialog_cseq_at_its_top_is_relayed_at_the_wire_clamp() {
     let driver = Driver::new();
     let mut session = crate::calls::bridged(&driver);
     let mut record = session.call().clone();

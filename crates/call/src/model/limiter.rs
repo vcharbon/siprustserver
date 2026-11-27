@@ -465,7 +465,9 @@ impl CallLimiterState {
 
     /// Reserve `n` change numbers for admits sent in order; the first one.
     /// The counter saturates at `u64::MAX`, where the admits numbered after
-    /// it share that number.
+    /// it share that number: the limiter answers an admit at a number it
+    /// knows as superseded and keeps the set it holds, so none is counted
+    /// twice.
     fn reserve_changes(&mut self, n: u64) -> u64 {
         let first = self.change.saturating_add(1);
         self.change = self.change.saturating_add(n.max(1));
