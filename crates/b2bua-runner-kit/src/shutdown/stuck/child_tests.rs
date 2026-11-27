@@ -87,7 +87,7 @@ const CALLEE_AT: SocketAddr = addr([127, 0, 0, 3], 5090);
 const LOOPBACK: SocketAddr = addr([127, 0, 0, 1], 0);
 /// The records queued to the CDR drainer just before the turn spins: far
 /// more than it writes on one coop budget.
-const CDR_BURST: usize = 1000;
+const CDR_BURST: usize = 3000;
 /// The CDR buffer's depth: the burst and the discharge's record fit.
 const CDR_QUEUE: usize = 4096;
 /// The hard exit bound of the CDR drainer's case: the stuck exit of a passing
