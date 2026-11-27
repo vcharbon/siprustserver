@@ -2,21 +2,22 @@
 //! ends: real threads, the real clock, the runtime the worker binaries run on
 //! and the process's watchdog at a 200 ms threshold, wired as
 //! `RunnerBase::spawn` wires it. The child stands up a primary and its backup
-//! on simulated fabrics, places a call, and spins one turn of it on the CPU
-//! inside a service rule; the parent reads the child's exit code and what it
-//! printed.
+//! on simulated fabrics, or the backup on a runtime of its own over loopback
+//! sockets, places a call, and spins one turn of it on the CPU inside a
+//! service rule; the parent reads the child's exit code and what it printed.
 
 use std::future::pending;
 use std::io::Write;
 use std::net::SocketAddr;
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use b2bua::cdr::{CdrWriter, InMemoryCdrWriter};
+use b2bua::cdr::{BufferedCdrWriter, CdrWriter, InMemoryCdrWriter};
 use b2bua::config::B2buaConfig;
 use b2bua::decision::ScriptedDecisionEngine;
+use b2bua::initial_invite::build_initial_call;
 use b2bua::limiter::NoopLimiter;
 use b2bua::metrics::B2buaMetrics;
 use b2bua::repl::{FnPeerResolver, PullerConfig, ReplicatingCallStore, ServeConfig};
@@ -27,10 +28,12 @@ use b2bua::rules::{
 use b2bua::store::{CallStore, InMemoryCallStore, PartitionRole};
 use b2bua::{B2buaCore, B2buaDeps, CallEvent, ReplicationSetup};
 use poll_watchdog::Watchdog;
-use repl_net::transport::ReplicationNetwork;
+use repl_net::transport::{RealReplicationNetwork, ReplicationListener, ReplicationNetwork};
 use repl_net_testkit::SimulatedReplicationNetwork;
 use sip_clock::Clock;
-use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
+use sip_message::parser::custom::CustomParser;
+use sip_message::{SipMessage, SipParser};
+use sip_net::{BindUdpOpts, RealSignalingNetwork, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 use sip_txn::IdGen;
 use topology::{Peer, SimulatedMembership};
@@ -80,6 +83,23 @@ const W0_REPL: SocketAddr = addr([127, 0, 0, 2], 9600);
 const W1_REPL: SocketAddr = addr([127, 0, 0, 4], 9600);
 const CALLER_AT: SocketAddr = addr([10, 0, 0, 9], 5060);
 const CALLEE_AT: SocketAddr = addr([127, 0, 0, 3], 5090);
+/// Where a worker on real sockets binds: loopback, an ephemeral port.
+const LOOPBACK: SocketAddr = addr([127, 0, 0, 1], 0);
+/// The records queued to the CDR drainer just before the turn spins: far
+/// more than it writes on one coop budget.
+const CDR_BURST: usize = 1000;
+/// The CDR buffer's depth: the burst and the discharge's record fit.
+const CDR_QUEUE: usize = 4096;
+/// The hard exit bound of the CDR drainer's case: the stuck exit of a passing
+/// run ends long before it.
+const CDR_CASE_HARD_EXIT: Duration = Duration::from_secs(5);
+/// The runs the CDR drainer's case takes at most until one starts with no
+/// task queued on any worker: the drainer was then in its worker's deferred
+/// list, not stealable. A run with a task queued tests nothing.
+const CDR_CASE_RUNS: usize = 3;
+/// The line the spinning rule prints when it lets the held workers go, then
+/// the count of tasks queued on the runtime.
+const SPINNING_ON_THE_FREE_WORKER: &str = "spinning on the worker left free: queued=";
 
 const fn addr(ip: [u8; 4], port: u16) -> SocketAddr {
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::new(ip[0], ip[1], ip[2], ip[3])), port)
@@ -93,6 +113,12 @@ enum Spin {
     /// It leaves the CPU once it spent three thresholds, then rejects the
     /// caller and ends the call.
     ThenReject,
+    /// It never leaves the CPU, on the worker whose last poll of the CDR
+    /// drainer ended on that task's coop budget, a burst of records queued,
+    /// the other workers free. The backup runs on a runtime of its own over
+    /// loopback sockets, as a process of its own would, so no task of it
+    /// waits on the spinning worker.
+    BehindACdrYield,
 }
 
 impl Spin {
@@ -100,6 +126,7 @@ impl Spin {
         match self {
             Spin::ForEver => "for-ever",
             Spin::ThenReject => "then-reject",
+            Spin::BehindACdrYield => "behind-a-cdr-yield",
         }
     }
 
@@ -107,8 +134,13 @@ impl Spin {
         match std::env::var(CHILD).ok()?.as_str() {
             "for-ever" => Some(Spin::ForEver),
             "then-reject" => Some(Spin::ThenReject),
+            "behind-a-cdr-yield" => Some(Spin::BehindACdrYield),
             _ => None,
         }
+    }
+
+    fn for_ever(self) -> bool {
+        self != Spin::ThenReject
     }
 }
 
@@ -198,8 +230,37 @@ fn a_slow_turn_that_resumes_after_the_discharge_lands_nothing() {
     assert!(all.contains("caller_heard=0"), "the turn's 480 never leaves: {all}");
 }
 
+/// A turn spinning for ever on the worker whose last poll of the CDR drainer
+/// ended on its coop budget, a burst of records queued, the other workers
+/// free: the stuck exit still writes the discharge's record and closes the
+/// CDR sink, and exits by its own path, not by the watchdog's hard bound. A
+/// yielded task waits in its worker's deferred list, which no other worker
+/// takes from.
+#[test]
+fn a_call_turn_spinning_where_the_cdr_drainer_yielded_still_writes_the_discharge_record() {
+    let mut runs = 0;
+    let (out, all) = loop {
+        runs += 1;
+        let out = run_child(Spin::BehindACdrYield, 4, Some(CDR_CASE_HARD_EXIT));
+        let all = text(&out);
+        let none_queued = all.contains(&format!("{SPINNING_ON_THE_FREE_WORKER}0\n"));
+        if none_queued || runs == CDR_CASE_RUNS {
+            break (out, all);
+        }
+    };
+    assert_eq!(out.status.code(), Some(i32::from(poll_watchdog::EXIT_CODE)), "{all}");
+    assert!(all.contains(SPINNING_ON_THE_FREE_WORKER), "the turn spun as set up: {all}");
+    assert!(all.contains("discharge=\"backup_applied\""), "the discharge's outcome: {all}");
+    assert!(!all.contains("did not exit within"), "the stuck exit, not the hard bound: {all}");
+    assert!(all.contains("discharge_cdr=true"), "the discharge's CDR is written: {all}");
+}
+
 /// Whether the spinning rule has returned.
 static RETURNED: AtomicBool = AtomicBool::new(false);
+/// While set, the workers [`Pair::burst_on_one_worker`] holds stay held.
+static HOLD: AtomicBool = AtomicBool::new(false);
+/// How many workers [`Pair::burst_on_one_worker`] holds.
+static HELD: AtomicUsize = AtomicUsize::new(0);
 
 /// The child: a primary `w0` and its backup `w1`, a ringing call on `w0`,
 /// then one turn of it spun on the CPU by a service rule. The process leaves
@@ -219,6 +280,7 @@ fn child() {
             watchdog.exit_after(Duration::from_millis(ms));
         }
         let backup_gone = tokio::spawn(report_backup_gone(pair.w1_store.clone(), call_ref.clone()));
+        pair.burst_on_one_worker().await;
         pair.post(&call_ref, SPIN_TOPIC);
         if spin == Spin::ThenReject {
             pair.post(&call_ref, REJECT_TOPIC);
@@ -233,12 +295,14 @@ fn child() {
         }
         let _ = tokio::time::timeout(EVENT_WITHIN, backup_gone).await;
         tokio::time::sleep(LAST_POLLS).await;
-        let cdrs = pair.w0_cdrs.read_all().await.len();
+        let records = pair.w0_cdrs.read_all().await;
+        let cdrs = records.len();
+        let discharge_cdr = records.iter().any(|r| r.call_ref == call_ref);
         let mut caller_heard = 0;
         while pair.caller.try_recv().is_some() {
             caller_heard += 1;
         }
-        println!("cdrs={cdrs} caller_heard={caller_heard}");
+        println!("cdrs={cdrs} caller_heard={caller_heard} discharge_cdr={discharge_cdr}");
         code
     });
     drop(log);
@@ -295,10 +359,17 @@ type Handle = fn(&RuleContext) -> Option<RuleHandleResult>;
 /// The spinning rule: for ever, or until its thread spent three thresholds
 /// of CPU, then [`reject`].
 fn spin(_ctx: &RuleContext) -> Option<RuleHandleResult> {
+    if HOLD.swap(false, Ordering::SeqCst) {
+        let metrics = tokio::runtime::Handle::current().metrics();
+        let local: usize =
+            (0..metrics.num_workers()).map(|w| metrics.worker_local_queue_depth(w)).sum();
+        let queued = local + metrics.global_queue_depth();
+        println!("{SPINNING_ON_THE_FREE_WORKER}{queued}");
+    }
     let tid = poll_watchdog::schedstat::own_tid().expect("this thread's id");
     let cpu = || poll_watchdog::schedstat::cpu(tid).expect("this thread's CPU time");
     let from = cpu();
-    while Spin::from_env() == Some(Spin::ForEver) || cpu() < from + THRESHOLD * 3 {
+    while Spin::from_env().is_some_and(Spin::for_ever) || cpu() < from + THRESHOLD * 3 {
         std::hint::spin_loop();
     }
     RETURNED.store(true, Ordering::SeqCst);
@@ -325,34 +396,95 @@ fn reject() -> RuleHandleResult {
 struct Pair {
     w0: B2buaCore,
     w0_cdrs: InMemoryCdrWriter,
-    w1: B2buaCore,
+    /// The buffer before `w0_cdrs` of [`Spin::BehindACdrYield`].
+    w0_buffer: Option<BufferedCdrWriter>,
+    w1: Arc<B2buaCore>,
     w1_store: Arc<ReplicatingCallStore>,
     caller: Box<dyn UdpEndpoint>,
     _callee: Box<dyn UdpEndpoint>,
 }
 
 impl Pair {
+    /// The pair on simulated fabrics, or for [`Spin::BehindACdrYield`] the
+    /// backup apart on real sockets and `w0`'s records behind a buffer.
     async fn start(spin: Spin) -> Pair {
         let clock = Clock::test_at(0);
         let sip = SimulatedSignalingNetwork::new(1);
-        let repl = Arc::new(SimulatedReplicationNetwork::with_delay(1));
         let membership = Arc::new(SimulatedMembership::with_clock(Vec::new(), clock.clone()));
         let caller = sip.bind_udp(BindUdpOpts::new(CALLER_AT, 64)).await.expect("caller binds");
         let callee = sip.bind_udp(BindUdpOpts::new(CALLEE_AT, 64)).await.expect("callee binds");
-        let parts = Parts { sip: &sip, repl: &repl, membership: &membership, clock: &clock };
+        let parts = Parts { membership: membership.clone(), clock };
         let w0_cdrs = InMemoryCdrWriter::new();
-        let (w0, _) = parts.node("w0", W0_SIP, W0_REPL, &w0_cdrs).await;
-        let (w1, w1_store) = parts.node("w1", W1_SIP, W1_REPL, &InMemoryCdrWriter::new()).await;
+        let w0_buffer = (spin == Spin::BehindACdrYield).then(|| {
+            BufferedCdrWriter::spawn(Arc::new(w0_cdrs.clone()), CDR_QUEUE, B2buaMetrics::new())
+        });
+        let w0_cdr: Arc<dyn CdrWriter> = match &w0_buffer {
+            Some(buffer) => Arc::new(buffer.clone()),
+            None => Arc::new(w0_cdrs.clone()),
+        };
+        let w0_sip = sip.bind_udp(BindUdpOpts::new(W0_SIP, 256)).await.expect("binds");
+        let ((w0, _), (w1, w1_store)) = if spin == Spin::BehindACdrYield {
+            let network: Arc<dyn ReplicationNetwork> = Arc::new(RealReplicationNetwork::new());
+            let listener = network.listen(LOOPBACK).await.expect("w0 listens");
+            let w0_repl = listener.local_addr();
+            let (w1, w1_store, w1_repl) = parts.clone().backup_apart(network.clone(), w0_repl);
+            let wiring = Wiring { endpoint: w0_sip, network, listener, repl: [w0_repl, w1_repl] };
+            (parts.node("w0", wiring, w0_cdr), (w1, w1_store))
+        } else {
+            let network: Arc<dyn ReplicationNetwork> =
+                Arc::new(SimulatedReplicationNetwork::with_delay(1));
+            let w0_listener = network.listen(W0_REPL).await.expect("w0 listens");
+            let w1_listener = network.listen(W1_REPL).await.expect("w1 listens");
+            let w1_sip = sip.bind_udp(BindUdpOpts::new(W1_SIP, 256)).await.expect("binds");
+            let repl = [W0_REPL, W1_REPL];
+            let w0 =
+                Wiring { endpoint: w0_sip, network: network.clone(), listener: w0_listener, repl };
+            let w1 = Wiring { endpoint: w1_sip, network, listener: w1_listener, repl };
+            let (w1, w1_store) = parts.node("w1", w1, Arc::new(InMemoryCdrWriter::new()));
+            (parts.node("w0", w0, w0_cdr), (Arc::new(w1), w1_store))
+        };
         for ordinal in ["w0", "w1"] {
             membership.add(Peer::new(ordinal, ordinal).with_identity(identity(ordinal)));
         }
-        let pair = Pair { w0, w0_cdrs, w1, w1_store, caller, _callee: callee };
+        let pair = Pair { w0, w0_cdrs, w0_buffer, w1, w1_store, caller, _callee: callee };
         pair.until("both workers bootstrapped", |p| {
-            [&p.w0, &p.w1].iter().all(|w| w.supervisor().is_some_and(|s| s.all_bootstrapped()))
+            [&p.w0, p.w1.as_ref()]
+                .iter()
+                .all(|w| w.supervisor().is_some_and(|s| s.all_bootstrapped()))
         })
         .await;
         tracing::info!(spin = spin.name(), "the pair is up");
         pair
+    }
+
+    /// Hold every worker of the runtime but one, the held ones asleep in a
+    /// poll so the watchdog reads no CPU spent, then queue [`CDR_BURST`]
+    /// records to `w0`'s buffer from a task on the free worker: the drainer,
+    /// woken there, writes them until its coop budget is spent and yields on
+    /// that worker, which the spinning turn takes next. The turn lets the
+    /// held workers go.
+    async fn burst_on_one_worker(&self) {
+        let Some(buffer) = self.w0_buffer.clone() else { return };
+        let workers = tokio::runtime::Handle::current().metrics().num_workers();
+        HOLD.store(true, Ordering::SeqCst);
+        for _ in 1..workers {
+            tokio::spawn(async {
+                HELD.fetch_add(1, Ordering::SeqCst);
+                while HOLD.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+        }
+        self.until("every worker but one held", |_| HELD.load(Ordering::SeqCst) == workers - 1)
+            .await;
+        let call = a_call();
+        tokio::spawn(async move {
+            for _ in 0..CDR_BURST {
+                buffer.write(&call, 2_000).await;
+            }
+        })
+        .await
+        .expect("the burst is queued");
     }
 
     /// A call on `w0` still being set up, its copy on `w1`: the front proxy's
@@ -415,33 +547,92 @@ fn identity(ordinal: &str) -> String {
     format!("{ordinal}-boot-1")
 }
 
-/// The fabrics and the membership the pair shares.
-struct Parts<'a> {
-    sip: &'a SimulatedSignalingNetwork,
-    repl: &'a Arc<SimulatedReplicationNetwork>,
-    membership: &'a Arc<SimulatedMembership>,
-    clock: &'a Clock,
+/// A call of another dialog, whose records make the CDR burst.
+fn a_call() -> call::Call {
+    let raw = "INVITE sip:carol@example.com SIP/2.0\r\n\
+         Via: SIP/2.0/UDP 10.0.0.9:5060;branch=z9hG4bK-burst\r\n\
+         Max-Forwards: 70\r\n\
+         From: <sip:alice@example.com>;tag=bursttag\r\n\
+         To: <sip:carol@example.com>\r\n\
+         Call-ID: burst@10.0.0.9\r\n\
+         CSeq: 1 INVITE\r\n\
+         Contact: <sip:alice@10.0.0.9:5060>\r\n\
+         Content-Length: 0\r\n\r\n";
+    let Ok(SipMessage::Request(invite)) = CustomParser::new().parse(raw.as_bytes()) else {
+        panic!("the INVITE parses");
+    };
+    let config = B2buaConfig { self_ordinal: "w0".into(), ..Default::default() };
+    build_initial_call(&invite, CALLER_AT, &config, &mut sip_ids::TurnIds::fixed(1), 1_000)
 }
 
-impl Parts<'_> {
-    async fn node(
+/// The membership and the clock the pair shares.
+#[derive(Clone)]
+struct Parts {
+    membership: Arc<SimulatedMembership>,
+    clock: Clock,
+}
+
+/// One worker's sockets: its SIP endpoint, its replication fabric and
+/// listener, and the replication addresses of `w0` and `w1`.
+struct Wiring {
+    endpoint: Box<dyn UdpEndpoint>,
+    network: Arc<dyn ReplicationNetwork>,
+    listener: Box<dyn ReplicationListener>,
+    repl: [SocketAddr; 2],
+}
+
+impl Parts {
+    /// `w1` on a current-thread runtime and a thread of its own, on loopback
+    /// sockets, `w0` replicating at `w0_repl`: its core, its store and its
+    /// replication address.
+    fn backup_apart(
+        self,
+        network: Arc<dyn ReplicationNetwork>,
+        w0_repl: SocketAddr,
+    ) -> (Arc<B2buaCore>, Arc<ReplicatingCallStore>, SocketAddr) {
+        let (up, is_up) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("backup".into())
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("the backup's runtime builds");
+                runtime.block_on(async move {
+                    let sip = RealSignalingNetwork::new();
+                    let endpoint =
+                        sip.bind_udp(BindUdpOpts::new(LOOPBACK, 256)).await.expect("w1 binds");
+                    let listener = network.listen(LOOPBACK).await.expect("w1 listens");
+                    let w1_repl = listener.local_addr();
+                    let wiring = Wiring { endpoint, network, listener, repl: [w0_repl, w1_repl] };
+                    let cdr = Arc::new(InMemoryCdrWriter::new());
+                    let (core, store) = self.node("w1", wiring, cdr);
+                    let core = Arc::new(core);
+                    let _ = up.send((core.clone(), store, w1_repl));
+                    pending::<()>().await
+                })
+            })
+            .expect("the backup's thread starts");
+        is_up.recv().expect("the backup is up")
+    }
+
+    fn node(
         &self,
         ordinal: &str,
-        sip_at: SocketAddr,
-        repl_at: SocketAddr,
-        cdrs: &InMemoryCdrWriter,
+        wiring: Wiring,
+        cdr: Arc<dyn CdrWriter>,
     ) -> (B2buaCore, Arc<ReplicatingCallStore>) {
-        let endpoint = self.sip.bind_udp(BindUdpOpts::new(sip_at, 256)).await.expect("binds");
-        let listener = self.repl.listen(repl_at).await.expect("repl listens");
+        let Wiring { endpoint, network, listener, repl } = wiring;
+        let sip_at = endpoint.local_addr();
         let store = Arc::new(ReplicatingCallStore::new(1, self.clock.clone()));
         let setup = ReplicationSetup {
-            network: self.repl.clone(),
+            network,
             membership: self.membership.clone(),
             store: store.clone(),
             listener,
-            addr_resolver: Arc::new(FnPeerResolver(|p: &Peer| match p.ordinal.as_str() {
-                "w0" => W0_REPL,
-                _ => W1_REPL,
+            addr_resolver: Arc::new(FnPeerResolver(move |p: &Peer| match p.ordinal.as_str() {
+                "w0" => repl[0],
+                _ => repl[1],
             })),
             incarnation_gen: 1,
             puller: PullerConfig::fast_test(),
@@ -465,7 +656,7 @@ impl Parts<'_> {
                 CALLEE_AT.port(),
             )),
             limiter: Arc::new(NoopLimiter),
-            cdr: Arc::new(cdrs.clone()),
+            cdr,
             store: Arc::new(InMemoryCallStore::new()),
             store_faults: Default::default(),
             wire_faults: Default::default(),
