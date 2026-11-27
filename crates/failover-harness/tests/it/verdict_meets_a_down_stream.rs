@@ -168,6 +168,8 @@ async fn a_misread_takes_nothing_over(name: &str, down: Down) {
     bob.receive("ACK").await;
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    let backup = survivor_of(&pri_ord, &w_b1, &w_b2);
+    assert_eq!(backup.metrics().repl_takeover_hydrated_total(), hydrated, "nothing taken over");
     fh.assert_sip_rfc_clean(name);
     drop(standby);
     drop(proxy);

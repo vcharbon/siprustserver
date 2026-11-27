@@ -33,6 +33,7 @@
 //!
 //! Beyond the failover sweep: no sweep fault freezes a worker.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -71,6 +72,15 @@ const BACKUP_THAWS_AT: Duration = Duration::from_millis(6_000);
 const ROUTED_COPY_AT: Duration = Duration::from_millis(100 + 7 * 500);
 const _: () = assert!(READ_DEAD_AT.as_millis() < ROUTED_COPY_AT.as_millis());
 const _: () = assert!(ROUTED_COPY_AT.as_millis() < PRIMARY_THAWS_AT.as_millis());
+
+/// The 200 responses to an INVITE delivered to `to`.
+fn answers_to(fh: &FailoverHarness, to: SocketAddr) -> usize {
+    fh.sip_entries()
+        .iter()
+        .filter(|e| e.to == to && e.delivered && e.opens_with("SIP/2.0 200 "))
+        .filter(|e| e.cseq_method().as_deref() == Some("INVITE"))
+        .count()
+}
 
 /// Advance the paused clock to `at` after `origin`, epoch ms on `fh`'s clock.
 async fn advance_to(fh: &FailoverHarness, origin: i64, at: Duration) {
@@ -137,6 +147,7 @@ async fn a_routed_answer_queued_on_a_backup_frozen_with_its_primary_takes_nothin
         w_b1.flow_caught_up(BACKUP, Partition::Bak),
         "the backup applied the primary's writes before it thaws"
     );
+    assert_eq!(answers_to(&fh, w_b2.sip_addr()), 1, "one 2xx copy was routed to the backup");
     fh.mark(BACKUP, None, "thaw", "the backup takes its queued events");
     pace.set(BACKUP, Pace::Free);
     fh.advance(Duration::from_millis(500)).await;
@@ -153,6 +164,14 @@ async fn a_routed_answer_queued_on_a_backup_frozen_with_its_primary_takes_nothin
 
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    assert_eq!(
+        w_b2.metrics().repl_takeover_hydrated_total(),
+        hydrated,
+        "nothing was taken over once the backup's confirmation had its bounds"
+    );
+    for node in [&w_b1, &w_b2] {
+        assert_eq!(node.metrics().repl_copies_diverged_total(), 0, "no copies ever diverged");
+    }
     fh.assert_sip_rfc_clean(name);
     drop(proxy);
 }

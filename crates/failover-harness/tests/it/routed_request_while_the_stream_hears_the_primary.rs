@@ -26,6 +26,7 @@
 //!
 //! Beyond the failover sweep: a misread primary, which no sweep fault makes.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -45,6 +46,11 @@ const ALICE: &str = "127.0.0.1:5060";
 const BOB: &str = "127.0.0.1:5070";
 /// Proxy A, the caller's: its path to the primary is the lossy one.
 const PROXY_A: &str = "127.0.0.1:5081";
+
+/// The INFO requests delivered to `to`.
+fn infos_to(fh: &FailoverHarness, to: SocketAddr) -> usize {
+    fh.sip_entries().iter().filter(|e| e.to == to && e.delivered && e.opens_with("INFO ")).count()
+}
 
 #[tokio::test(start_paused = true)]
 async fn a_request_routed_to_the_backup_while_its_stream_hears_the_primary_takes_nothing_over() {
@@ -95,6 +101,9 @@ async fn a_request_routed_to_the_backup_while_its_stream_hears_the_primary_takes
         "the stream refuted A's verdict"
     );
 
+    assert_eq!(infos_to(&fh, backup.sip_addr()), 2, "A routed the INFO and its copy to the backup");
+    assert_eq!(infos_to(&fh, bob.addr()), 0, "the callee is sent no INFO yet");
+
     let mut bob_info = bob_dialog.request(InDialogMethod::Info, None).await;
     alice.receive("INFO").await.respond(200, "OK").await;
     bob_info.expect(200).await;
@@ -108,14 +117,14 @@ async fn a_request_routed_to_the_backup_while_its_stream_hears_the_primary_takes
     alice.try_send_datagram(&wire, dst).await.expect("the caller's second Timer E copy");
     bob.receive("INFO").await.respond(200, "OK").await;
     info.expect(200).await;
+
+    scenario_harness::callflow::hangup(&mut dialog, &bob).await;
+    settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     assert_eq!(
         backup.metrics().repl_takeover_hydrated_total(),
         hydrated,
         "nothing was ever taken over"
     );
-
-    scenario_harness::callflow::hangup(&mut dialog, &bob).await;
-    settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
     drop((proxy_a, proxy_b));
 }
