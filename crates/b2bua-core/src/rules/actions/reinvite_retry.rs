@@ -150,7 +150,7 @@ impl ActionExecutor<'_> {
             invite: Some(exchange),
             ..kept
         };
-        bump_our_cseq(call, leg_id, &id, 1);
+        bump_our_cseq(call, leg_id, &id);
         open_sent_invite(call, leg_id, &id, retry);
         let effect = OutboundSipEffect {
             body: OutboundBody::Request(request),

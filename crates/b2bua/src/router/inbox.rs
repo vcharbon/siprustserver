@@ -133,7 +133,8 @@ impl Inbox {
                 gate_due,
             } = self;
             let refusing = ctx.readiness.queue_gate().is_some_and(|gate| gate.refusing_now());
-            *gate_due = refusing.then(|| gate_due.unwrap_or_else(|| Instant::now() + GATE_REREAD));
+            *gate_due = refusing
+                .then(|| gate_due.unwrap_or_else(|| sip_clock::deadline::from_now(GATE_REREAD)));
             let others = next_other(
                 *gate_due,
                 ctx,

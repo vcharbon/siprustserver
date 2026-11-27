@@ -527,9 +527,10 @@ impl B2buaConfig {
     /// strand the CANCEL→487 exchange — is held to that ceiling so the
     /// exchange completes inside the live b-leg client transaction. Values at
     /// or under the ceiling pass through unchanged; the caller compares the
-    /// result to detect (and `debug!`-note) a clamp.
+    /// result to detect (and `debug!`-note) a clamp. The ceiling saturates at
+    /// the ends of `i64`.
     pub fn clamp_no_answer_ms(&self, requested_ms: i64) -> i64 {
-        let ceiling = self.invite_txn_timeout_sec - Self::NO_ANSWER_CANCEL_MARGIN_SEC;
+        let ceiling = self.invite_txn_timeout_sec.saturating_sub(Self::NO_ANSWER_CANCEL_MARGIN_SEC);
         requested_ms.min(ceiling.saturating_mul(1000))
     }
 
@@ -554,12 +555,14 @@ impl B2buaConfig {
     /// [`invite_txn_timeout_sec`](Self::invite_txn_timeout_sec) — a
     /// legitimately-ringing call stamps no ledger liveness until its setup
     /// resolves, so the idle window must outlast the longest configured ring.
+    /// It saturates at the ends of `i64`.
     pub fn reaper_idle_max_ms(&self) -> i64 {
         let sec = if self.reaper_idle_max_sec > 0 {
             self.reaper_idle_max_sec
         } else {
-            (3 * self.keepalive_interval_sec)
-                .max(self.invite_txn_timeout_sec + self.keepalive_interval_sec)
+            self.keepalive_interval_sec
+                .saturating_mul(3)
+                .max(self.invite_txn_timeout_sec.saturating_add(self.keepalive_interval_sec))
         };
         sec.saturating_mul(1000)
     }

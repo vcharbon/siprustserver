@@ -52,6 +52,23 @@ datagram, release does not check overflow, and a wrapped offset meets a checked 
 becomes a parse error. Rewriting every `i + 1` to checked or saturating form would add error
 branches no input reaches and invite silent defaults.
 
+In the other pure crates `arithmetic_side_effects` is at `deny` at each lib and bin root, test
+code exempt, beside the panic set; a crate the ratchet still counts carries it in a
+`cfg_attr(not(test), deny(…))` of its own. A site is written by what its value means:
+
+- a counter saturates, or returns the function's error through `checked_` where sticking at
+  the top is not safe; a generation matched on equality wraps, so two consecutive instances
+  differ;
+- a deadline, `Duration` or configured-seconds sum saturates in place: a `Duration` operator
+  panics in release too. An `Instant` deadline goes through the clock crate's `deadline`
+  helpers, which hold it at their ceiling;
+- a size or an index bounded by memory saturates where that reads as clearly as the operator;
+- an operation bounded by construction (a constant divisor, the guard just before it) keeps
+  the operator under `#[expect(clippy::arithmetic_side_effects, reason = "…")]`, the reason
+  stating the bound, on the smallest item that holds it.
+
+`Iterator::sum` and `product` are outside the lint.
+
 ## 3. Mechanics
 
 The ratchet pass runs clippy with the set force-warned on the lib and bin targets of the

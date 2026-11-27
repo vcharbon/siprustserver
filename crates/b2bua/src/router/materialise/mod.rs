@@ -246,7 +246,7 @@ pub(super) async fn materialise_after(
         &mut call.timers,
         call_ref,
         now_ms,
-        ctx.config.keepalive_interval_sec * 1000,
+        ctx.config.keepalive_interval_sec.saturating_mul(1000),
         None,
     );
     crate::ring_deadline::arm_unrung_after_restore(&ctx.config, &mut call);
@@ -367,7 +367,7 @@ pub(super) async fn arm(
             &mut call.timers,
             call_ref,
             now_ms,
-            ctx.config.keepalive_interval_sec * 1000,
+            ctx.config.keepalive_interval_sec.saturating_mul(1000),
             smoothing,
         );
         ctx.state.update_quiet(call.clone());

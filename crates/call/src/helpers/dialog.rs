@@ -13,11 +13,12 @@ use super::peering::relay_peer_dialog;
 
 // ── CSeq ────────────────────────────────────────────────────────────────────
 
-/// Bump a dialog's own CSeq by `delta` (CSeq is dialog-scoped — §12.2.1.1).
-/// Each dialog (including each forked early dialog) owns an independent
-/// sequence, so a sibling fork's CSeq never constrains this one.
-pub fn bump_our_cseq(call: &mut Call, leg_id: &str, id: &DialogId, delta: i64) {
-    update_dialog(call, leg_id, id, |d| d.our_cseq += delta)
+/// Advance a dialog's own CSeq to its [`Dialog::next_cseq`], the number of
+/// the request this side just sent in it (CSeq is dialog-scoped —
+/// §12.2.1.1). Each dialog (including each forked early dialog) owns an
+/// independent sequence, so a sibling fork's CSeq never constrains this one.
+pub fn bump_our_cseq(call: &mut Call, leg_id: &str, id: &DialogId) {
+    update_dialog(call, leg_id, id, |d| d.our_cseq = d.next_cseq())
 }
 
 /// Note a request the peer sent in dialog `id` as in order: its CSeq becomes

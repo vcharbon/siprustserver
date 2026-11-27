@@ -117,7 +117,7 @@ impl LatePrackBook {
         }
         let mut inner = crate::poison::locked(&self.inner, crate::poison::LATE_PRACKS);
         inner.prune(now_ms);
-        let until = now_ms + WINDOW_MS;
+        let until = now_ms.saturating_add(WINDOW_MS);
         for s in shown {
             let key = (s.call_id, s.tag);
             let tokens = s.racks.into_iter().map(|rack| Token { rack, taker: Taker::Open });

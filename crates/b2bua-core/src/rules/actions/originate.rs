@@ -42,7 +42,7 @@ impl ActionExecutor<'_> {
         let Some(dialog) = leg.dialogs.by_tags(&id.our_tag, &id.peer_tag).cloned() else {
             return;
         };
-        let outbound_cseq = dialog.our_cseq + 1;
+        let outbound_cseq = dialog.next_cseq();
         let gen_dialog = relay::to_gen_dialog(leg, &dialog);
         let branch = self.turn.ids.new_branch();
         let opts = GenerateInDialogRequestOpts {
@@ -83,7 +83,7 @@ impl ActionExecutor<'_> {
             Ok(res) => res,
             Err(e) => return relay::unbuilt(&call.call_ref, leg_id, "NOTIFY", &e),
         };
-        bump_our_cseq(call, leg_id, id, 1);
+        bump_our_cseq(call, leg_id, id);
         let dest = relay::target_dest(&gen_dialog.remote_target);
         let (out_req, dest) = relay::apply_b_leg_egress(
             self.config,
@@ -186,14 +186,14 @@ impl ActionExecutor<'_> {
                 crate::stored_image::request_noted(&sent.image, call, "re-INVITE", notes)
             })
         };
-        let outbound_cseq = dialog.our_cseq + 1;
+        let outbound_cseq = dialog.next_cseq();
         let deferred =
             retries > 0 && call::helpers::refusal_unacknowledged(call, leg_id, &t_id).is_some();
         // The call as it stands before the re-INVITE records anything: one
         // that is not built leaves it so.
         let unsent = call.clone();
         if !deferred {
-            bump_our_cseq(call, leg_id, &t_id, 1);
+            bump_our_cseq(call, leg_id, &t_id);
         }
 
         let branch = self.turn.ids.new_branch();
@@ -380,12 +380,12 @@ impl ActionExecutor<'_> {
         // exact defect `cseq-in-dialog-order` gates on, on purpose.
         let reuse = m == InDialogMethod::Options
             && self.turn.faults.is_armed(crate::wire_fault_set::WireFaultPoint::KeepaliveCseqReuse);
-        let outbound_cseq = if reuse { dialog.our_cseq } else { dialog.our_cseq + 1 };
+        let outbound_cseq = if reuse { dialog.our_cseq } else { dialog.next_cseq() };
         // The call as it stands before the request records anything: one that
         // is not built leaves it so.
         let unsent = call.clone();
         if !reuse {
-            bump_our_cseq(call, leg_id, &t_id, 1);
+            bump_our_cseq(call, leg_id, &t_id);
         }
 
         // Opaque body carrier (MSCML INFO rides here): default the content type

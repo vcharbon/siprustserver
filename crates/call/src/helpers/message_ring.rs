@@ -11,14 +11,15 @@ use super::lens::update_leg;
 /// call-wide `seq`, the turn being handled (`Call::message_turn`) and the
 /// count of decisions applied so far (`Call::decision_ordinal`).
 /// `Call::message_seq` is the `seq` of the last message recorded on any leg,
-/// so the two rings of a call interleave by it.
+/// so the two rings of a call interleave by it; it saturates at `u32::MAX`,
+/// where later entries share it and keep their append order.
 /// A cap of `0` records nothing and moves nothing; an unknown leg is left
 /// alone.
 pub fn record_message(call: &mut Call, leg_id: &str, cap: usize, mut entry: MessageEntry) {
     if cap == 0 || super::find_leg(call, leg_id).is_none() {
         return;
     }
-    call.message_seq += 1;
+    call.message_seq = call.message_seq.saturating_add(1);
     entry.seq = call.message_seq;
     entry.turn = call.message_turn;
     entry.decision_ordinal = call.decision_ordinal;
@@ -27,7 +28,8 @@ pub fn record_message(call: &mut Call, leg_id: &str, cap: usize, mut entry: Mess
 
 /// Close the turn being handled once all its entries are on the ring: the
 /// counter moves to the next turn's number, whether this turn appended an
-/// entry or not — one turn, one number.
+/// entry or not — one turn, one number. It saturates at `u32::MAX`, where
+/// later turns share it.
 pub fn seal_turn(call: &mut Call) {
-    call.message_turn += 1;
+    call.message_turn = call.message_turn.saturating_add(1);
 }

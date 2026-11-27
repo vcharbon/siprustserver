@@ -69,11 +69,15 @@ pub(super) async fn in_dialog_store_fault_gate(
             // (the call is untouched) and still holds the fired instance, so the
             // re-arm keeps its generation and its fire reaches the call; a later
             // HA restore sanitizes past-due entries.
-            let interval_ms = ctx.config.keepalive_interval_sec * 1000;
+            let interval_ms = ctx.config.keepalive_interval_sec.saturating_mul(1000);
             let entry = TimerEntry {
                 key: key.clone(),
                 generation: *generation,
-                fire_at: cap_keepalive_fire_at(now_ms + interval_ms, now_ms, interval_ms),
+                fire_at: cap_keepalive_fire_at(
+                    now_ms.saturating_add(interval_ms),
+                    now_ms,
+                    interval_ms,
+                ),
             };
             let incarnation = event.incarnation().map(str::to_string);
             ctx.timers.schedule(entry, call_ref.to_string(), incarnation).await;

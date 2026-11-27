@@ -22,6 +22,10 @@ pub fn branch(draw: u64) -> String {
 /// (CSeq) and RFC 3262 §7.1 (RSeq) share is `2^31 - 1`; starting two decimal
 /// orders of magnitude below it leaves every increment a long call can make
 /// inside the range.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the remainder is below 10^8, so the sum is at most 10^8"
+)]
 pub fn sequence_number(draw: u64) -> u32 {
     (draw % 100_000_000) as u32 + 1
 }

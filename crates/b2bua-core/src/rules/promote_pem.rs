@@ -96,7 +96,7 @@ fn resync(
     state: PromotePemState,
 ) -> Vec<RuleAction> {
     let a_leg = ctx.call.a_leg();
-    let next_cseq = call::helpers::carrying_dialog(a_leg).map_or(0, |d| d.our_cseq) + 1;
+    let next_cseq = call::helpers::carrying_dialog(a_leg).map_or(1, call::Dialog::next_cseq);
     vec![
         RuleAction::SendReinvite {
             leg_id: a_leg.leg_id.clone(),

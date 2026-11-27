@@ -19,10 +19,11 @@
 //! - **SIP parsing.** SIP payloads are carried as raw bytes; header/message
 //!   extraction lives in `sip-message` only.
 
-// The panic set at deny outside test code (ADR-0051 §3).
+// The panic set and the overflow lint at deny outside test code (ADR-0051 §2, §3).
 #![cfg_attr(
     not(test),
     deny(
+        clippy::arithmetic_side_effects,
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
         clippy::cast_sign_loss,

@@ -191,7 +191,7 @@ impl ActionExecutor<'_> {
         let Some(leg) = leg_at(call, &id.leg) else { return };
         // Per-dialog CSeq (RFC 3261 §12.2.1.1): each forked early dialog has
         // its own sequence.
-        let outbound_cseq = dialog.our_cseq + 1;
+        let outbound_cseq = dialog.next_cseq();
         let gen_dialog = relay::to_gen_dialog(leg, &dialog);
         let branch = self.turn.ids.new_branch();
         let marks = self.marks(call);
@@ -226,7 +226,7 @@ impl ActionExecutor<'_> {
                     return;
                 }
             };
-        bump_our_cseq(call, &id.leg, &t_id, 1);
+        bump_our_cseq(call, &id.leg, &t_id);
         call::helpers::note_responder_ack(call, id, ResponderAck::OwnPrack);
         clear_owed_offer(call, id);
         let dest = relay::target_dest(&gen_dialog.remote_target);

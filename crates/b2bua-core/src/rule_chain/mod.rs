@@ -125,7 +125,7 @@ fn chain_turn(
     {
         call.message_count.unwrap_or(0)
     } else {
-        call.message_count.unwrap_or(0) + 1
+        call.message_count.unwrap_or(0).saturating_add(1)
     };
     call.message_count = Some(bumped);
     let cap_exceeded = i64::try_from(fw.config.max_messages_per_call).is_ok_and(|cap| bumped > cap)

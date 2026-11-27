@@ -70,7 +70,7 @@ impl ActionExecutor<'_> {
         };
         let cseq = resent.outbound_cseq;
         close_record(call, leg_id, &RecordHolder::Dialog(id.clone()), record.outbound_cseq);
-        bump_our_cseq(call, leg_id, &id, 1);
+        bump_our_cseq(call, leg_id, &id);
         add_record(call, leg_id, &id, resent);
         if record.method == "NOTIFY" {
             self.notify_resent(call, fx, leg_id, &id, record.outbound_cseq, cseq);
@@ -109,7 +109,7 @@ impl ActionExecutor<'_> {
         let image = crate::stored_image::request_noted(&sent.image, call, "resend", notes)?;
         let leg = leg_at(call, leg_id)?;
         let on = leg.dialogs.by_tags(&id.our_tag, &id.peer_tag)?;
-        let cseq = CSeq::new(relay::wire_cseq(on.our_cseq + 1), image.method().clone());
+        let cseq = CSeq::new(relay::wire_cseq(on.next_cseq()), image.method().clone());
         let dialog = relay::to_gen_dialog(leg, on);
         let target = generators::in_dialog_request_uri(&dialog.remote_target, &dialog.route_set);
         let retargeted = target.text() != image.request_uri().text();

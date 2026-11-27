@@ -464,3 +464,11 @@ fn an_expired_release_deadline_is_the_release_event_for_the_rules() {
         "the answer landing after its deadline reaches no rule"
     );
 }
+
+#[test]
+fn a_budget_past_the_longest_duration_saturates() {
+    let admit = Duration::from_millis(150);
+    assert_eq!(release_budget(Duration::MAX, admit), Duration::MAX);
+    assert_eq!(failure_budget(Duration::MAX, admit), Duration::MAX);
+    assert_eq!(failure_budget(Duration::MAX / 2, admit), Duration::MAX, "the chain's product");
+}

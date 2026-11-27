@@ -18,6 +18,7 @@ pub(crate) fn dialled_call_id(
 ) -> Option<String> {
     let n = call::helpers::leg_call_id_number(leg_id)?;
     let call_id = format!("{n}-{originator_call_id}");
-    let line = HeaderName::CallId.as_wire_str().len() + 2 + call_id.len();
+    let line =
+        HeaderName::CallId.as_wire_str().len().saturating_add(2).saturating_add(call_id.len());
     (line <= bound.header_length).then_some(call_id)
 }

@@ -391,9 +391,10 @@ impl CallLimiterState {
     /// Move the change counter to the start of its next epoch
     /// ([`CHANGE_EPOCH`]): the call was restored on another node, whose
     /// previous holder may have reserved and sent numbers its last replicated
-    /// write does not show.
+    /// write does not show. Past the last epoch a `u64` holds (2^32 restores)
+    /// the counter saturates at `u64::MAX`.
     pub fn enter_epoch(&mut self) {
-        self.change = (self.change / CHANGE_EPOCH + 1) * CHANGE_EPOCH;
+        self.change = (self.change / CHANGE_EPOCH).saturating_add(1).saturating_mul(CHANGE_EPOCH);
     }
 
     /// Apply an admit of the call's key (`report.key` is this call's): the
@@ -463,9 +464,11 @@ impl CallLimiterState {
     }
 
     /// Reserve `n` change numbers for admits sent in order; the first one.
+    /// The counter saturates at `u64::MAX`, where the admits numbered after
+    /// it share that number.
     fn reserve_changes(&mut self, n: u64) -> u64 {
-        let first = self.change + 1;
-        self.change += n.max(1);
+        let first = self.change.saturating_add(1);
+        self.change = self.change.saturating_add(n.max(1));
         first
     }
 

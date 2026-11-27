@@ -13,6 +13,9 @@
 //! these exactly as production does.
 
 #![forbid(unsafe_code)]
+// The overflow lint at deny outside test code (ADR-0051 §2); the panic set
+// converges through the panic-sites ratchet.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 mod ewma;
 pub mod retry_after;

@@ -140,7 +140,7 @@ pub fn add_b_leg(call: &mut Call, leg: Leg) {
 /// [`leg_space`](crate::Call::leg_space), `n` one more than the legs it
 /// dialled so far.
 pub fn next_b_leg_id(call: &Call) -> String {
-    format!("{}-{}", call.leg_space.prefix(), call.b_legs.len() + 1)
+    format!("{}-{}", call.leg_space.prefix(), call.b_legs.len().saturating_add(1))
 }
 
 /// The number a dialled leg's Call-ID starts with: the ordinal of `leg_id`

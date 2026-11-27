@@ -63,7 +63,7 @@ impl ParkTally {
             announced = self.announced,
             deferred = self.deferred,
             active_after = ctx.state.active_count() as u64,
-            duration_ms = ctx.clock.now_ms() - self.start_ms,
+            duration_ms = ctx.clock.now_ms().saturating_sub(self.start_ms),
             "reboot reclaim"
         );
     }
@@ -152,7 +152,7 @@ pub(super) fn smoothing(ctx: &RouterCtx, now_ms: i64, l_max: i64) -> Smoothing {
         now_ms,
         l_max,
         speedup: ctx.replica.keepalive_catchup_speedup.max(1),
-        cap_ms: ctx.replica.max_catchup_window_sec.map(|s| s * 1000),
+        cap_ms: ctx.replica.max_catchup_window_sec.map(|s| s.saturating_mul(1000)),
     }
 }
 
@@ -269,7 +269,7 @@ impl Arming {
             armed = self.armed,
             queued = self.queued,
             left = self.cohort.len(),
-            duration_ms = ctx.clock.now_ms() - self.start_ms,
+            duration_ms = ctx.clock.now_ms().saturating_sub(self.start_ms),
             "reclaimed calls' arming stopped: own endpoint no longer reads ready"
         );
         self.deferred
@@ -293,7 +293,7 @@ impl Arming {
             armed = self.armed,
             queued = self.queued,
             l_max_ms = l_max,
-            duration_ms = ctx.clock.now_ms() - self.start_ms,
+            duration_ms = ctx.clock.now_ms().saturating_sub(self.start_ms),
             "reclaimed calls armed"
         );
         arming
@@ -315,7 +315,7 @@ fn largest_keepalive_gap<'a>(
             .timers
             .iter()
             .filter(|t| *t.timer_type() == TimerType::Keepalive)
-            .map(|t| (now_ms - t.fire_at).max(0))
+            .map(|t| now_ms.saturating_sub(t.fire_at).max(0))
             .max()
             .unwrap_or(0);
         l_max = l_max.max(gap);

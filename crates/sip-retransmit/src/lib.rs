@@ -28,10 +28,11 @@
 //! the consumer that replicates a ladder's class beside its rung.
 
 #![forbid(unsafe_code)]
-// The panic set at deny outside test code (ADR-0051 §3).
+// The panic set and the overflow lint at deny outside test code (ADR-0051 §2, §3).
 #![cfg_attr(
     not(test),
     deny(
+        clippy::arithmetic_side_effects,
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
         clippy::cast_sign_loss,
@@ -188,7 +189,8 @@ impl Class {
         if let Class::NonInviteProceeding = self {
             return timers::ms(T2);
         }
-        let doubled = timers::ms(T1) * 2u32.saturating_pow(n.saturating_sub(1).min(MAX_DOUBLINGS));
+        let doubled = timers::ms(T1)
+            .saturating_mul(2u32.saturating_pow(n.saturating_sub(1).min(MAX_DOUBLINGS)));
         match self.cap() {
             Some(cap) => doubled.min(cap),
             None => doubled,
@@ -259,7 +261,9 @@ impl Schedule {
         match &self.pacing {
             Pacing::Rfc(class) => Some(class.interval(n)),
             #[cfg(feature = "authored")]
-            Pacing::Exact(gaps) => gaps.get(n as usize - 1).or_else(|| gaps.last()).copied(),
+            Pacing::Exact(gaps) => {
+                n.checked_sub(1).and_then(|k| gaps.get(k as usize)).or_else(|| gaps.last()).copied()
+            }
             #[cfg(feature = "authored")]
             Pacing::Once => None,
         }
@@ -276,7 +280,7 @@ impl Schedule {
                     .map(|k| class.interval(k))
                     .fold(Duration::ZERO, Duration::saturating_add);
                 let steady = class.interval(MAX_DOUBLINGS + 1);
-                head.saturating_add(steady.saturating_mul(n - varying))
+                head.saturating_add(steady.saturating_mul(n.saturating_sub(varying)))
             }
             #[cfg(feature = "authored")]
             Pacing::Exact(gaps) => {
@@ -361,12 +365,13 @@ impl Ladder {
     /// the give-up owes takes it from there. A ladder restored on the last rung
     /// a `u32` counts, or past the longest `Duration`, is over too.
     pub fn advance(&mut self) -> Option<Duration> {
-        let next = self.schedule.interval(self.rung.checked_add(1)?)?;
+        let rung = self.rung.checked_add(1)?;
+        let next = self.schedule.interval(rung)?;
         let landing = self.elapsed.checked_add(next)?;
         if landing >= self.schedule.give_up {
             return None;
         }
-        self.rung += 1;
+        self.rung = rung;
         self.elapsed = landing;
         Some(next)
     }

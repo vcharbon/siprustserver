@@ -114,6 +114,42 @@ fn a_turn_numbers_its_entries_and_the_seal_moves_past_it() {
     assert_eq!(turns(&call.b_legs[0]), vec![1]);
 }
 
+/// The call's counters at `u32::MAX` stay there: the decision ordinal, the
+/// ring's `seq` and the turn number are stamped as they stand, never wrapped.
+#[test]
+fn the_call_counters_saturate_at_their_top() {
+    let mut call = representative_call();
+    call.decision_ordinal = u32::MAX;
+    call.message_seq = u32::MAX;
+    call.message_turn = u32::MAX;
+    call.a_leg.messages = MessageRing::default();
+    let entry = MessageEntry {
+        seq: 0,
+        at_ms: 5,
+        direction: MessageDirection::Received,
+        method: "OPTIONS".into(),
+        cseq: 2,
+        code: None,
+        to_tag: None,
+        from_tag: None,
+        decision_ordinal: 0,
+        headers: Vec::new(),
+        turn: 0,
+    };
+
+    mark_decision(&mut call, 10, DecisionKind::Route, None, None);
+    record_message(&mut call, "a", 8, entry);
+    seal_turn(&mut call);
+
+    assert_eq!(call.decision_log.last().map(|m| m.ordinal), Some(u32::MAX));
+    let stamped = call.a_leg.messages.entries.last().expect("the entry is recorded");
+    assert_eq!(
+        (stamped.seq, stamped.turn, stamped.decision_ordinal),
+        (u32::MAX, u32::MAX, u32::MAX)
+    );
+    assert_eq!((call.message_seq, call.message_turn), (u32::MAX, u32::MAX));
+}
+
 /// The first termination's record stands: a second write under another
 /// cause changes nothing, and the cut is taken once — the ring's last seq at
 /// the seal, never moved by a later seal.

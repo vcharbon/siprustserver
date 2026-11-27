@@ -272,7 +272,7 @@ pub(super) async fn resync_timers(
         &mut fresh,
         call_ref,
         now_ms,
-        ctx.config.keepalive_interval_sec * 1000,
+        ctx.config.keepalive_interval_sec.saturating_mul(1000),
         None,
     );
     resume_met_ladders(taken, &mut fresh, now_ms, &ctx.config);

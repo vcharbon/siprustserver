@@ -142,6 +142,16 @@ fn a_new_epoch_numbers_above_every_number_of_the_previous_one() {
 }
 
 #[test]
+fn the_change_counter_saturates_past_its_last_epoch() {
+    let mut state = CallLimiterState::uncounted("c#k".into());
+    state.change = u64::MAX - CHANGE_EPOCH + 1;
+    state.enter_epoch();
+    assert_eq!(state.change, u64::MAX, "no epoch past the last one");
+    assert_eq!(state.owe_consult(3).first_change, u64::MAX);
+    assert_eq!(state.number_admit().0, u64::MAX, "the numbers past the top share it");
+}
+
+#[test]
 fn a_consult_owes_the_release_and_reserves_consecutive_numbers() {
     let mut state = CallLimiterState::uncounted("c#k".into());
     assert_eq!(state.owe_consult(6).first_change, 1);

@@ -263,6 +263,21 @@ fn derived_reaper_idle_window_is_floored_above_the_txn_bound() {
     assert_eq!(d.reaper_idle_max_ms(), 3 * d.keepalive_interval_sec * 1000);
 }
 
+/// An unvalidated configuration at the ends of `i64` derives its windows
+/// saturated, never wrapped.
+#[test]
+fn derived_windows_saturate_at_the_ends_of_i64() {
+    let high = B2buaConfig {
+        invite_txn_timeout_sec: i64::MAX,
+        keepalive_interval_sec: i64::MAX,
+        reaper_idle_max_sec: 0,
+        ..Default::default()
+    };
+    assert_eq!(high.reaper_idle_max_ms(), i64::MAX);
+    let low = B2buaConfig { invite_txn_timeout_sec: i64::MIN, ..Default::default() };
+    assert_eq!(low.clamp_no_answer_ms(0), i64::MIN, "the ceiling holds at the bottom");
+}
+
 #[test]
 fn rejects_explicit_reaper_idle_window_at_or_under_the_txn_bound() {
     // keepalive 150 keeps the 2×-keepalive rule satisfied (400 ≥ 300), so

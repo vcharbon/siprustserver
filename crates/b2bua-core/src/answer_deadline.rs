@@ -45,9 +45,9 @@ const _: () = assert!(ADMIT_SLACK.as_millis() * 4 <= MARGIN.as_millis());
 
 /// The budget a release event's consult is answered in: the consult, then
 /// the admit of the route it may answer (bounded just past the admit
-/// budget).
+/// budget). It saturates at `Duration::MAX`.
 pub fn release_budget(decision: Duration, admit: Duration) -> Duration {
-    decision + admit + ADMIT_SLACK
+    decision.saturating_add(admit).saturating_add(ADMIT_SLACK)
 }
 
 /// [`release_budget`] under `config`'s decision deadline.

@@ -80,24 +80,20 @@ impl MessageRing {
         self.entries.push(entry);
         let opening = self.opening();
         let evicted: Vec<usize> = if opening.closed {
-            let pinned = opening.len + usize::from(opening.ack.is_some());
+            let pinned = opening.len.saturating_add(usize::from(opening.ack.is_some()));
             let excess = self.entries.len().saturating_sub(pinned.saturating_add(cap));
             (opening.len..self.entries.len())
                 .filter(|i| Some(*i) != opening.ack)
                 .take(excess)
                 .collect()
         } else {
-            (1..self.entries.len().saturating_sub(cap - 1)).collect()
+            (1..self.entries.len().saturating_sub(cap.saturating_sub(1))).collect()
         };
         if evicted.is_empty() {
             return;
         }
-        let mut index = 0;
-        self.entries.retain(|_| {
-            let kept = !evicted.contains(&index);
-            index += 1;
-            kept
-        });
+        let mut kept = (0..self.entries.len()).map(|i| !evicted.contains(&i));
+        self.entries.retain(|_| kept.next().unwrap_or(true));
         let count = u32::try_from(evicted.len()).unwrap_or(u32::MAX);
         self.dropped = self.dropped.saturating_add(count);
     }
@@ -116,7 +112,7 @@ impl MessageRing {
         let Some((at, response)) = final_at else {
             return Opening { len: self.entries.len(), closed: false, ack: None };
         };
-        let len = at + 1;
+        let len = at.saturating_add(1);
         let answered = response.code.is_some_and(|c| (200..300).contains(&c));
         let ack = answered
             .then(|| {

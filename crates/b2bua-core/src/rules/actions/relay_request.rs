@@ -162,12 +162,12 @@ impl ActionExecutor<'_> {
         let target_invite_cseq = leg_at(call, target_leg)
             .and_then(|leg| invite_cseq_from_handle(leg, &target_dialog))
             .unwrap_or(target_dialog.our_cseq);
-        let outbound_cseq = target_dialog.our_cseq + 1;
+        let outbound_cseq = target_dialog.next_cseq();
         let t_id = target_dialog.id();
         // The call as it stands before the relay records anything: a request
         // that is not built leaves it so.
         let unrelayed = call.clone();
-        bump_our_cseq(call, target_leg, &t_id, 1);
+        bump_our_cseq(call, target_leg, &t_id);
 
         // RFC 3262 §7.2: RAck names the reliable 1xx and the INVITE that drew it
         // *on the target leg* — the CSeq token becomes the target's INVITE CSeq

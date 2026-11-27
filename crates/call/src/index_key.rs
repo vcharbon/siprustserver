@@ -46,7 +46,7 @@ pub(crate) fn write_key(buf: &mut String, kind: KeyKind, call_id: &str, tag: &st
 
 /// The length `write_key` needs at most for `(call_id, tag)`.
 pub(crate) fn key_capacity(call_id: &str, tag: &str) -> usize {
-    "bl:|".len() + call_id.len() + tag.len()
+    "bl:|".len().saturating_add(call_id.len()).saturating_add(tag.len())
 }
 
 fn key(kind: KeyKind, call_id: &str, tag: &str) -> String {

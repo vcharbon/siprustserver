@@ -55,8 +55,8 @@ fn leg_kind_and_adoption_defaults() {
 fn cseq_lens_helpers() {
     let mut call = representative_call();
     let before = a_dialog(&call).our_cseq;
-    bump_our_cseq(&mut call, "a", &a_id(), 5);
-    assert_eq!(a_dialog(&call).our_cseq, before + 5);
+    bump_our_cseq(&mut call, "a", &a_id());
+    assert_eq!(a_dialog(&call).our_cseq, before + 1);
 
     advance_peer_cseq(&mut call, "b-1", &b_id(), 9999);
     assert_eq!(b_dialog(&call).peer_cseq, Some(9999));
@@ -263,6 +263,31 @@ fn arming_a_key_replaces_its_instance_under_the_next_generation() {
     assert_eq!(keepalive.generation, 4);
     assert_eq!(disarm_timer(&mut call, &keepalive.key), Some(keepalive));
     assert_eq!(call.timers.len(), n);
+}
+
+/// Past `u64::MAX` the generation wraps: the instance armed there and the one
+/// that replaces it still differ, so a fire of the first matches nothing.
+#[test]
+fn the_generation_past_its_top_still_tells_instances_apart() {
+    let mut call = representative_call();
+    call.timer_generation = u64::MAX - 1;
+    let no_answer = TimerKey::leg(TimerType::NoAnswer, "a");
+    let top = arm_timer(&mut call, no_answer.clone(), 9_999);
+    let wrapped = arm_timer(&mut call, no_answer.clone(), 9_999);
+    assert_eq!((top.generation, wrapped.generation), (u64::MAX, 0));
+    assert!(!holds_timer(&call, &no_answer, u64::MAX), "the replaced instance is gone");
+    assert!(holds_timer(&call, &no_answer, 0));
+}
+
+/// A dialog's CSeq at `i64::MAX` stays there: the next request reads it as
+/// its number, and the bump leaves it.
+#[test]
+fn the_dialog_cseq_saturates_at_its_top() {
+    let mut call = representative_call();
+    call.a_leg.dialogs.by_tags_mut(A_TAG, ALICE_TAG).expect("the a-leg dialog").our_cseq = i64::MAX;
+    assert_eq!(a_dialog(&call).next_cseq(), i64::MAX);
+    bump_our_cseq(&mut call, "a", &a_id());
+    assert_eq!(a_dialog(&call).our_cseq, i64::MAX);
 }
 
 #[test]

@@ -50,6 +50,10 @@ impl Depth {
     /// One level deeper, or why not: the maximum reached, or the running
     /// thread's stack below [`STACK_MARGIN`] (unknown on a platform `stacker`
     /// cannot read, where the maximum alone holds).
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "past the guard `level < max`, so `level + 1 <= max`"
+    )]
     pub fn descend(&self) -> Result<Depth, TooDeep> {
         if self.level >= self.max {
             return Err(TooDeep::Depth { max: self.max });

@@ -38,6 +38,7 @@ mod authored_final_bound_headers;
 mod body_descriptors;
 mod bye_order;
 mod charging_in_dialog;
+mod counter_tops;
 mod create_leg_admission;
 mod decision_folds;
 mod declared_capabilities;
