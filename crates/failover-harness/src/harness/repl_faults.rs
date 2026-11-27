@@ -13,7 +13,7 @@ impl FailoverHarness {
     /// one the cluster's resolver hands out, so a fault names the node that is
     /// serving now, a replacement included.
     fn repl_listen(&self, ordinal: &str) -> SocketAddr {
-        self.repl_resolver.lock().unwrap().get(ordinal).copied().unwrap_or_else(|| {
+        self.repl_resolver.listen_of(ordinal).unwrap_or_else(|| {
             panic!("{ordinal} has no replication listen address in the cluster's resolver")
         })
     }
@@ -81,6 +81,23 @@ impl FailoverHarness {
         let dst = self.repl_listen(ordinal);
         self.repl_sim.apply_fault(Fault::BlackHole { dst });
         self.mark(ordinal, None, "black-hole", &format!("{dst} answers no connect"));
+    }
+
+    /// Fail every lookup of `ordinal`'s replication address, as a DNS outage
+    /// does: each node's resolver finds no address for it, so a puller's
+    /// connect to it reaches nothing, while its listener answers at its
+    /// address and streams already open are untouched. Lifted by
+    /// [`restore_lookups`](Self::restore_lookups), never by a heal. Marker.
+    pub fn fail_lookups(&mut self, ordinal: &str) {
+        self.tamper();
+        self.repl_resolver.set_failing(ordinal, true);
+        self.mark(ordinal, None, "lookups-fail", "its replication address resolves to none");
+    }
+
+    /// Lift a [`fail_lookups`](Self::fail_lookups) on `ordinal`. Marker.
+    pub fn restore_lookups(&mut self, ordinal: &str) {
+        self.repl_resolver.set_failing(ordinal, false);
+        self.mark(ordinal, None, "lookups-restored", "its replication address resolves");
     }
 
     /// Lift a [`stall`](Self::stall) from `from` to `to`: every held stream

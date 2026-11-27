@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua::cdr::{CdrRecord, InMemoryCdrWriter};
@@ -693,11 +693,11 @@ pub struct FailoverHarness {
     /// `ordinal → DECLARED repl addr` (stable across reboots), for fault/lane
     /// mapping. A replacement listens elsewhere — see `repl_resolver`.
     repl_addrs: HashMap<String, SocketAddr>,
-    /// The cluster's LIVE `ordinal → repl addr` map every node's resolver reads
+    /// The cluster's LIVE replication addresses every node's resolver reads
     /// per connect attempt (ADR-0012 D3). Initialised from `repl_addrs`;
     /// [`spawn_replacement`](Self::spawn_replacement) re-points an ordinal at
     /// the new incarnation's listen address.
-    repl_resolver: Arc<Mutex<HashMap<String, SocketAddr>>>,
+    repl_resolver: Arc<repl_wiring::ClusterAddresses>,
     /// EVERY worker SIP addr ever bound, across all incarnations. The
     /// endpoint-scoped RFC CSeq audit excludes worker binds (a transparent
     /// failover splits one dialog's CSeq stream across workers, which the audit
@@ -871,7 +871,7 @@ impl FailoverHarness {
             since: b2bua_harness::model_gate::Mark::now(),
             repl_recording,
             repl_sim,
-            repl_resolver: Arc::new(Mutex::new(repl_addrs.clone())),
+            repl_resolver: Arc::new(repl_wiring::ClusterAddresses::new(repl_addrs.clone())),
             repl_addrs,
             all_worker_sip_addrs: Vec::new(),
             relay_lanes: Vec::new(),
@@ -1178,7 +1178,7 @@ impl FailoverHarness {
         let network = self.repl_recording.over(Arc::new(self.repl_sim.as_node(listen_addr)));
         let wiring = ReplWiring {
             network: Arc::new(network) as Arc<dyn ReplicationNetwork>,
-            addr_map: self.repl_resolver.clone(),
+            addresses: self.repl_resolver.clone(),
             peers: peer_list,
             listen_addr,
             replica: self.worker_replica,

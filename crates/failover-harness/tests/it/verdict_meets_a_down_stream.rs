@@ -3,11 +3,12 @@
 //! stream from the primary is down or reconnecting at the verdict, it makes
 //! one connect at once, skipping the backoff, bounded by the connect bound. A
 //! frame heard on it speaks for a live primary, and nothing is taken over; a
-//! connect refused or unanswered confirms the verdict.
+//! connect refused or unanswered confirms the verdict. A lookup of the
+//! primary's address that finds none is no connect: it confirms nothing.
 //!
 //! ```text
 //!   alice ─INVITE─▶ proxy ─▶ primary ─INVITE─▶ bob, 180 back; the call rings
-//!   the backup's stream from the primary drops   (backoff | connect | cut | standby proxy)
+//!   the backup's stream from the primary drops   (backoff | connect | cut | standby proxy | no address)
 //!   a proxy reads the live primary dead ─▶ backup: one connect at once ─▶ a frame: nothing taken over
 //!   the proxy reads it alive; bob's 200 reaches the primary; ACK, BYE, one CDR
 //! ```
@@ -58,6 +59,9 @@ const ANSWERS_AFTER: Duration = Duration::from_millis(800);
 /// A partition long enough for the backup's puller to back off for more than
 /// a second between two refused connects.
 const LONG_PARTITION: Duration = Duration::from_secs(6);
+/// How long the stream stalls with the lookups failing: past the idle bound,
+/// so the puller leaves the stream and its reconnects find no address.
+const STALLED_UNRESOLVED: Duration = Duration::from_millis(2_500);
 
 /// What the backup's stream from the live primary is doing when the verdict
 /// arrives.
@@ -74,6 +78,11 @@ enum Down {
     /// The stream was just cut, and the proxy that reads the primary dead is
     /// a standby the call never routes through.
     CutStandbyReads,
+    /// Every lookup of the primary's replication address finds none, as in a
+    /// DNS outage, from before the stream stalls until after the verdict's
+    /// connect bound and the idle bound ran out: the stream was left at the
+    /// idle bound, and the primary answers at its address all along.
+    Unresolvable,
 }
 
 /// A ringing call whose live primary a proxy reads dead while the backup's
@@ -120,6 +129,12 @@ async fn a_misread_takes_nothing_over(name: &str, down: Down) {
             fh.advance(CUT_SEEN).await;
             fh.heal(&pri_ord, bak_ord);
         }
+        Down::Unresolvable => {
+            fh.fail_lookups(&pri_ord);
+            fh.stall(&pri_ord, bak_ord);
+            fh.advance(STALLED_UNRESOLVED).await;
+            fh.heal(&pri_ord, bak_ord);
+        }
     }
     fh.mark("proxy", None, "misread", "a proxy reads the live primary dead");
     reader.set_health(&pri_ord, WorkerHealth::Dead);
@@ -140,6 +155,9 @@ async fn a_misread_takes_nothing_over(name: &str, down: Down) {
         "the verdict takes nothing over"
     );
     assert!(!backup.serves(&call_ref), "the ringing call stays with its primary");
+    if matches!(down, Down::Unresolvable) {
+        fh.restore_lookups(&pri_ord);
+    }
 
     fh.mark("proxy", None, "flip", "the proxy reads the primary alive again");
     reader.set_health(&pri_ord, WorkerHealth::Alive);
@@ -173,6 +191,11 @@ async fn a_verdict_after_a_stream_drop_takes_nothing_over() {
 #[tokio::test(start_paused = true)]
 async fn a_standby_proxys_verdict_at_a_stream_drop_takes_nothing_over() {
     a_misread_takes_nothing_over("standby-verdict-at-a-stream-drop", Down::CutStandbyReads).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_verdict_while_the_primarys_address_resolves_to_none_takes_nothing_over() {
+    a_misread_takes_nothing_over("verdict-while-lookups-fail", Down::Unresolvable).await;
 }
 
 /// **A host that answers nothing.** The primary's host goes silent on every

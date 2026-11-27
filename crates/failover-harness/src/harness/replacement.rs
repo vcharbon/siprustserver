@@ -39,7 +39,7 @@ impl FailoverHarness {
         // the fabric must read the ordinal's streams as the replacement's, so a
         // fault named on the ordinal reaches them (both maps before the spawn:
         // the streams it opens are attributed to this address).
-        self.repl_resolver.lock().unwrap().insert(ordinal.to_string(), listen_addr);
+        self.repl_resolver.point(ordinal, listen_addr);
         self.repl_sim.declare_endpoint(ordinal, listen_addr);
 
         let sut = self.spawn_incarnation(ordinal, &spec, gen, sip_addr, listen_addr).await;
