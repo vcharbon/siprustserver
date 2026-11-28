@@ -23,3 +23,7 @@ sip-clock = { path = "../sip-clock" }
 sip-message = { path = "../sip-message", features = ["sniff"] }
 # The RFC rule bodies the audit runs over the recording.
 rfc-rules = { path = "../rfc-rules" }
+
+[dev-dependencies]
+# The user-space instruction count behind `tests/it/projection_scaling.rs`.
+insn-counter = { path = "../insn-counter" }

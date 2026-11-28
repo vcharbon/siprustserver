@@ -4679,6 +4679,7 @@ name = "sip-net-testkit"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "insn-counter",
  "layer-harness",
  "rfc-rules",
  "sip-clock",
