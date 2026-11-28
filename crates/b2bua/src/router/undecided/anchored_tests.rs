@@ -2,7 +2,9 @@
 //! write left owing a relay session that owner's consult may have allocated:
 //! the record the call ends from owes the release of the session by the one
 //! name every owner allocates it under, whether the re-ask's route trips a
-//! per-call cap or its decision ends the call unrouted.
+//! per-call cap or its decision ends the call unrouted. A re-asking node
+//! whose endpoint left the slice is no longer in charge of the call: it
+//! neither allocates nor releases the session.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -76,4 +78,28 @@ async fn a_reask_refused_by_its_decision_still_releases_the_session() {
     tokio::time::sleep(Duration::from_millis(10)).await;
     assert!(relay.granted().is_empty(), "the refused call asks the relay for nothing");
     assert_eq!(relay.released(), vec![name], "the session is released once, by its name");
+}
+
+/// The re-asking node's endpoint left the slice: the call is its backups' to
+/// route, so the route its decision returns allocates nothing, and the
+/// refusal that follows releases nothing the call's new owner may hold.
+#[tokio::test(start_paused = true)]
+async fn a_reask_on_a_node_out_of_the_slice_neither_allocates_nor_releases_the_session() {
+    let decision = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.2", 9));
+    let relay = Arc::new(Relay::default());
+    let node = node(decision, |_| {}, &relay).await;
+    let ctx = node.core.router_ctx().clone();
+    node.membership.add(topology::Peer::new("w1", "w1"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    node.membership.remove("w0");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(ctx.readiness.left_the_slice(), "the node's endpoint left the slice");
+    let call = born();
+    let call_ref = call.call_ref.clone();
+    ctx.state.create(call, None);
+
+    super::reask_turn(&ctx, &call_ref, budget()).await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert_eq!(relay.released(), Vec::<String>::new(), "the node releases nothing");
+    assert_eq!(relay.granted(), Vec::<String>::new(), "the node allocates nothing");
 }

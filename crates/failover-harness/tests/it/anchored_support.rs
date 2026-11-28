@@ -17,6 +17,7 @@ use failover_harness::FailoverHarness;
 pub(crate) struct SharedRelay {
     held: Mutex<BTreeSet<String>>,
     asked: Mutex<Vec<String>>,
+    released: Mutex<Vec<String>>,
     hang_next: AtomicBool,
 }
 
@@ -35,6 +36,11 @@ impl SharedRelay {
     /// The name every allocation asked for, in order.
     pub(crate) fn asked(&self) -> Vec<String> {
         self.asked.lock().unwrap().clone()
+    }
+
+    /// The name every release named, in order, a repeated one included.
+    pub(crate) fn released(&self) -> Vec<String> {
+        self.released.lock().unwrap().clone()
     }
 }
 
@@ -61,6 +67,7 @@ impl AnchorPort for SharedRelay {
     fn command(&self, command: AnchorCommand) {
         if let AnchorCommand::Release { session } = command {
             self.held.lock().unwrap().remove(&session);
+            self.released.lock().unwrap().push(session);
         }
     }
 }
