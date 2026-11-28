@@ -16,6 +16,11 @@ const ALICE_MOVED: &str = "192.0.2.10:49180";
 const REOFFER: &str = "v=0\r\no=alice 2890844526 2890844527 IN IP4 192.0.2.10\r\ns=-\r\n\
                        c=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 49180 RTP/AVP 0\r\n";
 
+/// Alice's offer after a refused [`REOFFER`]: her session's next version
+/// again, received at [`ALICE_MEDIA`].
+const REOFFER_AT_HOME: &str = "v=0\r\no=alice 2890844526 2890844528 IN IP4 192.0.2.10\r\ns=-\r\n\
+                               c=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 49170 RTP/AVP 0\r\n";
+
 /// Each party heard the other.
 const BOTH_WAYS: (Option<ClipName>, Option<ClipName>) =
     (Some(ClipName::Bob), Some(ClipName::Alice));
@@ -79,6 +84,16 @@ async fn a_refused_reoffer_leaves_the_callers_side_where_it_was() {
     let anchor = b2bua::anchor::anchor_of(&live).expect("the call holds its session");
     assert_eq!(anchor.offered, None, "the refusal dropped alice's offer");
     assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "after the refusal");
+
+    let mut next = dialog.reinvite(Some(REOFFER_AT_HOME)).await;
+    let mut uas = scene.bob.receive("INVITE").await;
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    next.expect(200).await;
+    dialog.ack(None).await;
+    scene.bob.receive("ACK").await;
+    scene.h.advance(HOP).await;
+    assert_eq!(anchored.stated(Side::A).await, Some(ALICE_MEDIA.parse().unwrap()));
+    assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "after the next exchange");
 
     alice.stop().await;
     bob.stop().await;
