@@ -1,0 +1,20 @@
+[package]
+name = "rtp-player-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The RTP player's arithmetic, pure: a stream that turns a script (say PCM, stay silent, send an RFC 4733 event, hold, restart) into G.711 RTP packets with their deadlines on the 8 kHz media clock, and RTCP sender reports with a CNAME at a stated interval (RFC 3550, RFC 3551, RFC 4733); a listener that reads what arrives, per source, into decoded PCM, the events heard and the RTCP seen, its state bounded. SSRC, sequence and timestamp come from a seeded generator of its own. Time comes in as an argument; packets go out as values."
+
+[package.metadata.purity]
+tier = "pure"
+
+[package.metadata.ha]
+side = "blind"
+
+[lints]
+workspace = true
+
+[dependencies]
+rtp-wire = { path = "../rtp-wire" }
+thiserror = { workspace = true }

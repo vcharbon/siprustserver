@@ -334,3 +334,14 @@ Full definitions: [docs/glossary/rtp-wire.md](docs/glossary/rtp-wire.md).
 - **Padding-only packet**: an RTP packet whose padding takes every byte after its header; read with an empty payload, a departure from RFC 3550 A.1, as is an extension that ends the datagram.
 - **Compound packet**: the RTCP packets of one datagram, walked in order; the walk checks each packet's version and lengths, the caller the rules of the whole. Avoid: RTCP bundle.
 - **Shared port**: a port carrying RTP and RTCP, told apart by the second octet (RFC 5761 §4). Avoid: muxed port.
+
+## RTP player vocabulary
+
+Full definitions: [docs/glossary/rtp-player.md](docs/glossary/rtp-player.md).
+
+- **Script**: the verbs one play sends in order: say PCM, stay silent, send a telephone event, hold until resumed, restart the stream.
+- **Play**: one script being sent; it starts at its instant or after the previous frame, ends at its last packet or trailing silence or hold, and a later play replaces it. Avoid: playback.
+- **Numbering**: a stream's SSRC with its first sequence number and timestamp, drawn from the seed at the start and at each restart; within it the timestamp follows elapsed time.
+- **Talkspurt**: audio packets each following the previous with no gap; its first carries the marker (RFC 3551 §4.1).
+- **Seed**: the value a stream draws its numberings from, by its own generator; one seed, one script, the same bytes.
+- **Listener**: what reads an endpoint's two flows into what it heard: decoded PCM in arrival order, events, per-SSRC reception and RTCP; bounded per SSRC.

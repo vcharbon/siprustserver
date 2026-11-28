@@ -1,0 +1,122 @@
+//! What a listener heard, as its owner reads it, and the bounds of what it
+//! keeps.
+
+use std::net::SocketAddr;
+
+use rtp_wire::rtcp::SenderInfo;
+use rtp_wire::Ssrc;
+
+use crate::config::EVENT_PAYLOAD_NUMBER;
+
+/// The flow a datagram arrived on: the RTP port, or the RTCP port above it
+/// (RFC 3550 §11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Flow {
+    Rtp,
+    Rtcp,
+}
+
+/// What a listener keeps at most: `sources` SSRCs, `addresses` addresses
+/// per flow, `pcm_samples` decoded samples and `events` events. Past a bound
+/// it counts what it no longer keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub sources: usize,
+    pub addresses: usize,
+    pub pcm_samples: usize,
+    pub events: usize,
+}
+
+impl Default for Limits {
+    /// 16 sources, 16 addresses per flow, ten minutes of 8 kHz samples and
+    /// 1024 events.
+    fn default() -> Self {
+        Self { sources: 16, addresses: 16, pcm_samples: 4_800_000, events: 1024 }
+    }
+}
+
+/// A listener's payload type of telephone events and its bounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListenConfig {
+    pub event_payload_number: u8,
+    pub limits: Limits,
+}
+
+impl Default for ListenConfig {
+    fn default() -> Self {
+        Self { event_payload_number: EVENT_PAYLOAD_NUMBER, limits: Limits::default() }
+    }
+}
+
+/// What a listener heard. `packets`, `bytes` and `sources` count every
+/// datagram of the RTP flow, whatever it holds, and `sources` lists the
+/// addresses they came from in the order first heard.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Heard {
+    pub packets: u64,
+    pub bytes: u64,
+    pub sources: Vec<SocketAddr>,
+    /// The G.711 samples of every audio packet, decoded in arrival order,
+    /// late and repeated ones included, whatever their SSRC.
+    pub pcm: Vec<i16>,
+    /// Samples decoded past the bound and not kept.
+    pub pcm_dropped: u64,
+    /// The events heard, one per event, in the order first heard.
+    pub events: Vec<HeardEvent>,
+    /// Events heard past the bound and not kept.
+    pub events_dropped: u64,
+    /// The sources heard, by SSRC in ascending order.
+    pub streams: Vec<HeardStream>,
+    pub rtcp: HeardRtcp,
+    /// Datagrams read as neither RTP nor RTCP, or RTP that does not parse
+    /// or arrived on the RTCP flow.
+    pub unread: u64,
+    /// RTP packets of a payload type neither G.711 nor telephone events.
+    pub unknown_payload: u64,
+    /// Packets naming an SSRC past the bound, not read further.
+    pub refused_sources: u64,
+}
+
+/// The RTCP a listener heard: `packets`, `bytes` and `sources` count the
+/// datagrams of the RTCP flow, the reports counted on either flow.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HeardRtcp {
+    pub packets: u64,
+    pub bytes: u64,
+    pub sources: Vec<SocketAddr>,
+    pub sender_reports: u64,
+    pub receiver_reports: u64,
+    pub goodbyes: u64,
+    /// Compound packets whose walk or a packet's body did not read.
+    pub malformed: u64,
+}
+
+/// One source a listener heard, RTP or RTCP: its RTP counts, the figures
+/// of its sequence numbers (RFC 3550 appendix A.3), its talkspurts (audio
+/// packets with the marker set), the CNAME and last SR it sent, and whether
+/// it said goodbye.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeardStream {
+    pub ssrc: Ssrc,
+    pub packets: u64,
+    pub octets: u64,
+    pub expected: u64,
+    pub received: u64,
+    pub restarts: u64,
+    pub talkspurts: u64,
+    pub cname: Option<String>,
+    pub sender: Option<SenderInfo>,
+    pub said_goodbye: bool,
+}
+
+/// One telephone event heard (RFC 4733 §2.5.2): its source, code and
+/// volume, its duration in ticks across its segments, and whether a packet
+/// with the E bit arrived.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeardEvent {
+    pub ssrc: Ssrc,
+    pub event: u8,
+    pub volume: u8,
+    pub duration: u32,
+    pub ended: bool,
+}

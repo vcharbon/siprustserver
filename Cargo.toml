@@ -42,6 +42,7 @@ members = [
     "crates/media-relay-core",
     "crates/media-relay",
     "crates/rtp-wire",
+    "crates/rtp-player-core",
     "crates/media-anchor",
     "crates/b2bua-sdk",
     "crates/announcement",

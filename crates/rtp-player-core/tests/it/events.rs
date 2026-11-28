@@ -1,0 +1,75 @@
+//! Telephone events (RFC 4733 §2.5.1): the stream's SSRC and sequence
+//! space, one timestamp for an event's packets with a growing duration, the
+//! M bit on its first packet, its final packet sent three times, long
+//! events in segments, and the audio timestamp advancing across an event.
+
+use std::time::Duration;
+
+use rtp_player_core::{Script, ScriptError, ToneEvent, Verb};
+
+use crate::wire::{instants, markers, ms, played, seq_steps, timestamp_steps};
+
+#[test]
+fn an_event_shares_the_stream_and_sends_its_final_packet_three_times() {
+    let tone = ToneEvent::new(5, ms(50), 10).unwrap();
+    let script = Script::say(vec![0; 160]).then(Verb::Event(tone)).then(Verb::Say(vec![0; 160]));
+    let packets = played(script, Duration::ZERO);
+    assert_eq!(packets.len(), 1 + 5 + 1);
+    assert!(packets.iter().all(|p| p.ssrc == packets[0].ssrc));
+    assert_eq!(seq_steps(&packets), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(timestamp_steps(&packets), [0, 160, 160, 160, 160, 160, 960]);
+    assert_eq!(instants(&packets), [0, 20, 40, 60, 80, 100, 120].map(ms));
+    assert_eq!(markers(&packets), [true, true, false, false, false, false, true]);
+
+    let event = &packets[1..6];
+    assert!(event.iter().all(|p| p.payload_type == 101));
+    let blocks: Vec<_> = event.iter().map(|p| p.event()).collect();
+    assert!(blocks.iter().all(|b| b.event == 5 && b.volume == 10));
+    let durations: Vec<u16> = blocks.iter().map(|b| b.duration).collect();
+    assert_eq!(durations, [160, 320, 400, 400, 400], "50 ms are 400 ticks");
+    let ends: Vec<bool> = blocks.iter().map(|b| b.end).collect();
+    assert_eq!(ends, [false, false, true, true, true]);
+}
+
+#[test]
+fn an_event_shorter_than_a_packet_time_is_its_final_packet_three_times() {
+    let tone = ToneEvent::new(11, ms(10), 0).unwrap();
+    let packets = played(Script::new().then(Verb::Event(tone)), Duration::ZERO);
+    let durations: Vec<(u16, bool)> =
+        packets.iter().map(|p| (p.event().duration, p.event().end)).collect();
+    assert_eq!(durations, [(80, true); 3]);
+    assert_eq!(markers(&packets), [true, false, false]);
+}
+
+#[test]
+fn a_long_event_is_sent_in_segments_of_the_largest_duration() {
+    let tone = ToneEvent::new(1, ms(10_000), 20).unwrap();
+    let packets = played(Script::new().then(Verb::Event(tone)), Duration::ZERO);
+    let first_segment = 410 + 2;
+    let second_segment = 91 + 2;
+    assert_eq!(packets.len(), first_segment + second_segment);
+    let steps = seq_steps(&packets);
+    assert!(steps.iter().enumerate().all(|(n, step)| usize::from(*step) == n), "one step each");
+    assert_eq!(markers(&packets).iter().filter(|m| **m).count(), 1, "the event's first packet");
+    assert!(packets[0].marker);
+
+    let start = packets[0].timestamp;
+    let (one, two) = packets.split_at(first_segment);
+    assert!(one.iter().all(|p| p.timestamp == start));
+    assert!(two.iter().all(|p| p.timestamp == start.wrapping_add(65_535)), "the end of the first");
+    let finals = |segment: &[crate::wire::Rtp]| -> Vec<(u16, bool)> {
+        segment[segment.len() - 3..].iter().map(|p| (p.event().duration, p.event().end)).collect()
+    };
+    assert_eq!(finals(one), [(65_535, false); 3], "the maximum, no E bit");
+    assert_eq!(finals(two), [(14_465, true); 3], "80 000 ticks in all");
+    assert_eq!(one[408].event().duration, 409 * 160, "growing by one packet time");
+    assert_eq!(two[0].event().duration, 160, "a new segment counts from its start");
+}
+
+#[test]
+fn an_event_is_refused_under_one_tick_or_past_the_largest_volume() {
+    assert_eq!(ToneEvent::new(1, Duration::from_micros(100), 10), Err(ScriptError::EventTooShort));
+    assert_eq!(ToneEvent::new(1, ms(100), 64), Err(ScriptError::Volume(64)));
+    let tone = ToneEvent::new(1, ms(100), 63).unwrap();
+    assert_eq!((tone.event(), tone.ticks(), tone.volume()), (1, 800, 63));
+}

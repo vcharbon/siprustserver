@@ -1,0 +1,42 @@
+# RTP player vocabulary
+
+Full definitions of the terms [CONTEXT.md](../../CONTEXT.md) indexes under "RTP player
+vocabulary". `rtp-player-core` holds them: a pure crate that turns a script into G.711 RTP
+packets with their deadlines, and reads what an endpoint hears.
+
+**Script**:
+The verbs one play sends, in order: say PCM samples (one packet per packet time, the last
+one shorter when the samples do not fill it), stay silent for a duration, send a telephone
+event (RFC 4733: a code, a duration, a volume), hold until resumed, restart the stream.
+A verb sends nothing outside its own time on the stream's timeline.
+
+**Play**:
+One script being sent by a stream. Its first packet is due at the instant it starts, or
+at the end of the previous packet's frame when that is later, so two plays back to back
+continue one talkspurt. It ends at its last packet's instant, or at the end of a trailing
+silence or hold. A later play replaces what is left of it, an event cut short included.
+_Avoid_: "playback", which suggests a recording.
+
+**Numbering**:
+A stream's SSRC with the first sequence number and the first timestamp it counts from
+(RFC 3550 §5.1). The first is drawn from the stream's seed when the stream starts; a
+restart draws the next, with another SSRC. Within a numbering the sequence number steps by
+one per packet, audio and events alike, and the timestamp is the first timestamp advanced
+by the ticks of the 8 kHz clock since the numbering began: it follows elapsed time across
+a silence, a hold, an event and the time between two plays.
+
+**Talkspurt**:
+Audio packets each of which follows the previous audio packet with no gap on the timeline.
+Its first packet carries the marker (RFC 3551 §4.1). A silence, a hold, an event, a restart
+and an idle time between plays each end one; the audio after an event starts a new one.
+
+**Seed**:
+The 64-bit value a stream draws its numberings from, by a generator of the crate's own
+(SplitMix64): one seed gives the same bytes for the same script, on every platform.
+
+**Listener**:
+What reads every datagram of an endpoint's two flows into what it heard: the datagrams of
+each flow and their source addresses, the G.711 samples decoded in arrival order, the
+telephone events (one per event, its segments joined), and per SSRC its reception figures,
+talkspurts, CNAME, last SR and BYE. It holds at most a bounded number of SSRCs, addresses,
+samples and events, and counts what it no longer keeps.
