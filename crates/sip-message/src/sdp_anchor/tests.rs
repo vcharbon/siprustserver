@@ -113,6 +113,18 @@ fn a_named_address_is_stated_as_named_and_moved() {
     assert_eq!(anchored(sdp), "v=0\r\nc=IN IP4 203.0.113.1\r\nm=audio 30000 RTP/AVP 0\r\n");
 }
 
+/// The fields of an `m=` line split as the reader splits them, on runs of
+/// SP and HTAB: the rewritten line states each field once, apart by one SP.
+#[test]
+fn an_m_line_split_by_runs_of_whitespace_is_moved_whole() {
+    let sdp = "v=0\r\nc=IN IP4 192.0.2.10\r\nm=audio  49170 RTP/AVP  0\r\nm=video\t51372\tRTP/AVP\t31\r\n";
+    assert_eq!(anchored_stream(sdp.as_bytes()), at("192.0.2.10:49170"));
+    assert_eq!(
+        anchored(sdp),
+        "v=0\r\nc=IN IP4 203.0.113.1\r\nm=audio 30000 RTP/AVP 0\r\nm=video 0 RTP/AVP 31\r\n"
+    );
+}
+
 #[test]
 fn an_m_line_with_no_transport_is_moved_whole() {
     let sdp = "v=0\r\nc=IN IP4 192.0.2.10\r\nm=audio 49170\r\n";
