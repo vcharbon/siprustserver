@@ -120,8 +120,8 @@ async fn a_poisoned_changelog_lock_does_not_cost_an_expired_terminal_its_release
 }
 
 /// **A deferred terminal another call replaced is released by its own
-/// key.** A backup holds the terminal its takeover copy deferred to the
-/// primary; the primary's next write on the ref is a retry, which replaces
+/// key.** A backup holds the terminal its takeover copy wrote and deferred
+/// to the primary; the primary's next write on the ref is a retry, which replaces
 /// it. The reap releases the replaced call's own key and counts its CDR
 /// lost, once; the retry's key is never touched.
 #[tokio::test(start_paused = true)]
@@ -132,9 +132,10 @@ async fn a_deferred_terminal_another_call_replaced_is_released_by_its_own_key() 
     let terminal = as_call(answered(1, 2, CallModelState::Terminated), "first-key");
     let retry = as_call(unanswered(1, 0, CallModelState::Active), "retry-key");
     let call_ref = terminal.call.call_ref.clone();
-    for (call, (p, b), ttl_ms) in [(&terminal, (1, 2), 30_000), (&retry, (1, 0), 600_000)] {
+    let written = [(&terminal, (1, 2), 30_000, None), (&retry, (1, 0), 600_000, Some(0))];
+    for (call, (p, b), ttl_ms, origin_now_ms) in written {
         let opts = PutOpts {
-            origin_now_ms: Some(0),
+            origin_now_ms,
             incarnation: Some(call.call.incarnation().to_string()),
             ..PutOpts::default()
         };
