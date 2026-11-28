@@ -82,8 +82,23 @@ impl Host {
         node: &mut ReplicatedB2buaSut,
         dur: Duration,
     ) {
+        self.advance_until(fh, node, dur, |_| false).await;
+    }
+
+    /// [`advance`](Self::advance), stopping at the first step boundary where
+    /// `reached` holds, read before the drain is polled there.
+    async fn advance_until(
+        &mut self,
+        fh: &mut FailoverHarness,
+        node: &mut ReplicatedB2buaSut,
+        dur: Duration,
+        reached: impl Fn(&FailoverHarness) -> bool,
+    ) {
         let end = fh.now_ms() + i64::try_from(dur.as_millis()).unwrap();
         loop {
+            if reached(fh) {
+                return;
+            }
             if self.exited.is_none() {
                 if let Some(out) = self.drain.poll() {
                     let ordinal = node.ordinal().to_string();
@@ -211,7 +226,8 @@ async fn a_drain_exits_only_once_the_call_awaiting_its_routing_decision_is_decid
     fh.withdraw_routing("b1");
     let t0 = fh.now_ms();
     let mut host = Host::drain(&mut fh, &b1, true);
-    host.advance(&mut fh, &mut b1, Duration::from_secs(4)).await;
+    let dials = |fh: &FailoverHarness| dialled(fh, &bob) > 0;
+    host.advance_until(&mut fh, &mut b1, Duration::from_secs(4), dials).await;
     assert_eq!(rejections_to(&fh, &alice), 0, "the caller is not refused");
 
     let mut uas = bob.receive("INVITE").await;
