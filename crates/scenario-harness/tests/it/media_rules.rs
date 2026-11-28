@@ -23,11 +23,16 @@ const PTIME: Duration = Duration::from_millis(20);
 
 /// PCMU packet `seq` of `ssrc`, its first marked.
 fn rtp(ssrc: u32, seq: u16) -> Vec<u8> {
+    rtp_at(ssrc, seq, 160 * u32::from(seq))
+}
+
+/// PCMU packet `seq` of `ssrc` at `timestamp`, its first marked.
+fn rtp_at(ssrc: u32, seq: u16, timestamp: u32) -> Vec<u8> {
     let header = RtpHeader {
         marker: seq == 0,
         payload_type: PayloadType::new(0).unwrap(),
         seq: Seq::new(seq),
-        timestamp: Timestamp::new(160 * u32::from(seq)),
+        timestamp: Timestamp::new(timestamp),
         ssrc: Ssrc::new(ssrc),
         csrcs: &[],
         extension: None,
@@ -154,9 +159,9 @@ async fn a_media_waiver_that_covers_nothing_fails_the_run() {
     assert!(failed.digest().contains("declared audit waiver(s) that matched no finding"));
 }
 
-/// An element bound through the media network relays alice's packet to bob
-/// and sends bob a packet that never reached it: invented, charged to no
-/// party: no lane names the element's port.
+/// An element named relay relays alice's packet to bob and sends bob a
+/// packet that never reached it: invented, charged to the element by its
+/// name.
 #[tokio::test(start_paused = true)]
 async fn a_packet_out_of_an_element_equal_to_none_in_fails_the_run() {
     let failed = expect_failure(async {
@@ -179,11 +184,97 @@ async fn a_packet_out_of_an_element_equal_to_none_in_fails_the_run() {
     .await;
     assert_eq!(
         failed.digest(),
-        "red because media rule media-pass-through fired (charged to no party)"
+        "red because media rule media-pass-through fired (charged to relay)"
     );
     assert!(
         failed.panic.contains("invented: left 127.0.0.1:40000, equal to no packet that reached it"),
         "{}",
         failed.panic
     );
+}
+
+/// Side A and side B of an element named relay, paired.
+const RELAY_A: &str = "127.0.0.1:40000";
+const RELAY_B: &str = "127.0.0.1:40002";
+
+/// Alice sends `seqs` to the relay's side A, each timestamped at its send,
+/// which forwards to bob from side B, as each reaches it, the ones
+/// `forwards` keeps; finished after `prepare` declared what it declares.
+async fn relayed(
+    name: &str,
+    seqs: &[u16],
+    forwards: impl Fn(u16) -> bool,
+    prepare: impl FnOnce(&Harness),
+) -> RunReport {
+    let h = Harness::new(name);
+    prepare(&h);
+    let (a, b): (SocketAddr, SocketAddr) = (RELAY_A.parse().unwrap(), RELAY_B.parse().unwrap());
+    let element = h.media_element("relay");
+    let side_a = element.network().bind_udp(BindUdpOpts::new(a, 64)).await.unwrap();
+    let side_b = element.network().bind_udp(BindUdpOpts::new(b, 64)).await.unwrap();
+    element.pair(a, b);
+    let (alice_rtp, _) = h.bind_media_peer("alice-rtp", ALICE_RTP).await;
+    let (bob_rtp, bob_at) = h.bind_media_peer("bob-rtp", BOB_RTP).await;
+    for seq in seqs {
+        let now = u32::try_from(h.recorder().clock().now_ms()).unwrap();
+        alice_rtp.send_to(&rtp_at(0xa, *seq, 8 * now), a).await.unwrap();
+        h.advance(PTIME).await;
+        let packet = side_a.recv().await.unwrap();
+        if forwards(*seq) {
+            side_b.send_to(&packet.raw, bob_at).await.unwrap();
+        }
+    }
+    h.advance(PTIME).await;
+    while bob_rtp.try_recv().is_some() {}
+    h.finish().await
+}
+
+/// The relay keeps packet 2: the gap out of it is the relay's own finding,
+/// charged to it by its name.
+#[tokio::test(start_paused = true)]
+async fn a_finding_on_an_elements_copy_alone_is_charged_to_the_element() {
+    let failed = expect_failure(async {
+        relayed("media-rules-element-gap", &[0, 1, 2, 3], |seq| seq != 2, |_| {}).await;
+    })
+    .await;
+    assert_eq!(failed.digest(), "red because media rule media-sequence fired (charged to relay)");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_waiver_on_the_element_covers_a_finding_on_its_copy() {
+    let report = relayed(
+        "media-rules-element-waived",
+        &[0, 1, 2, 3],
+        |seq| seq != 2,
+        |h| {
+            h.waive(WaiverScope::rule("media-sequence", "the relay keeps one").on_party("relay"));
+        },
+    )
+    .await;
+    let gaps: Vec<_> =
+        report.media_findings().iter().filter(|f| f.kind == Kind::SequenceGap).collect();
+    assert_eq!(gaps.len(), 1, "{:?}", report.media_findings());
+    assert_eq!(gaps[0].from, RELAY_B.parse::<SocketAddr>().unwrap());
+}
+
+/// Alice skips sequence 2 on purpose, which the relay forwards faithfully:
+/// the gap is hers alone, and her waiver covers it.
+#[tokio::test(start_paused = true)]
+async fn a_partys_breach_through_an_element_is_hers_alone() {
+    let report = relayed(
+        "media-rules-breach-relayed",
+        &[0, 1, 3, 4],
+        |_| true,
+        |h| {
+            h.waive(WaiverScope::rule("media-sequence", "alice skips one").on_party("alice-rtp"));
+        },
+    )
+    .await;
+    let gaps: Vec<SocketAddr> = report
+        .media_findings()
+        .iter()
+        .filter(|f| f.kind == Kind::SequenceGap)
+        .map(|f| f.from)
+        .collect();
+    assert_eq!(gaps, [ALICE_RTP.parse::<SocketAddr>().unwrap()]);
 }

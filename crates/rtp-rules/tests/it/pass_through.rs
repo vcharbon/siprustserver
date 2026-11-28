@@ -4,6 +4,8 @@
 //! is invented; what the element did not forward is counted per hop in, by
 //! cause where the trace shows it.
 
+use std::net::SocketAddr;
+
 use rtp_rules::{check, Elements, Forwarding, Kind, Level, Options, Report, Tolerance};
 use rtp_trace::{Fate, MediaTrace};
 
@@ -130,4 +132,28 @@ fn a_packet_the_element_kept_is_counted_not_forwarded() {
     assert_eq!(kept.from, addr(ALICE));
     let counts = Forwarding { sent: 6, forwarded: 5, not_forwarded: 1, ..Forwarding::default() };
     assert_eq!(hop_in(&report), counts);
+}
+
+/// Alice skips sequence 3: the gap is her hop in's; the relay's faithful
+/// copy of packet 4 repeats none of it.
+#[test]
+fn a_faithful_copy_repeats_no_finding_of_its_hop_in() {
+    let mut sent = to_relay(10);
+    sent.remove(3);
+    let out = forwarded(&sent, 0);
+    let report = through([sent, out].concat(), Tolerance::EXACT);
+    let found: Vec<(Kind, SocketAddr)> =
+        report.findings().iter().map(|f| (f.kind, f.from)).collect();
+    assert_eq!(found, [(Kind::SequenceGap, addr(ALICE))]);
+}
+
+/// The relay keeps packet 3: the gap out of it is on its copies alone.
+#[test]
+fn a_finding_on_a_copy_alone_stands_on_the_element() {
+    let sent = to_relay(10);
+    let mut out = forwarded(&sent, 0);
+    out.remove(3);
+    let report = through([sent, out].concat(), Tolerance::EXACT);
+    let failing: Vec<(Kind, SocketAddr)> = report.failing().map(|f| (f.kind, f.from)).collect();
+    assert_eq!(failing, [(Kind::SequenceGap, addr(SIDE_B))]);
 }
