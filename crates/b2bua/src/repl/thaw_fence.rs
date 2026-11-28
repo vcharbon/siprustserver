@@ -35,7 +35,7 @@
 //! [`ReplCommand::CaughtUp`]: crate::router::ReplCommand::CaughtUp
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -80,8 +80,6 @@ struct Inner {
     calls: CallState,
     self_ordinal: String,
     state: watch::Sender<State>,
-    /// The calls whose next landing reads their stored record first.
-    rechecked: Mutex<HashSet<String>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -90,6 +88,8 @@ struct State {
     peers: HashMap<String, CatchUp>,
     /// The last gap that started a catch-up, `(start, end)`.
     last_gap: Option<(Instant, Instant)>,
+    /// The calls whose next landing reads their stored record first.
+    rechecked: HashSet<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -121,8 +121,7 @@ impl ThawFence {
         self_ordinal: String,
     ) -> Self {
         let state = watch::Sender::new(State::default());
-        let rechecked = Mutex::default();
-        Self(Arc::new(Inner { bounds, awake, pulse, calls, self_ordinal, state, rechecked }))
+        Self(Arc::new(Inner { bounds, awake, pulse, calls, self_ordinal, state }))
     }
 
     /// The router woke now, `gap` after its last stamp: a gap past the freeze
@@ -199,16 +198,16 @@ impl ThawFence {
     /// call `peer` backs is rechecked from now, before any work the catch-up
     /// held proceeds.
     pub(crate) fn caught_up(&self, peer: &str, asked: u64) {
-        let answers = self.0.state.borrow().peers.get(peer).is_some_and(|e| asked > e.answered);
-        if answers {
-            let backed = self.0.calls.backed_by(&self.0.self_ordinal, peer);
-            let mut rechecked = self.rechecked();
-            rechecked.retain(|call_ref| self.0.calls.topology(call_ref).is_some());
-            rechecked.extend(backed);
+        if !self.0.state.borrow().peers.get(peer).is_some_and(|e| asked > e.answered) {
+            return;
         }
+        let mut rechecked = self.0.state.borrow().rechecked.clone();
+        rechecked.retain(|call_ref| self.0.calls.topology(call_ref).is_some());
+        rechecked.extend(self.0.calls.backed_by(&self.0.self_ordinal, peer));
         self.0.state.send_if_modified(|s| match s.peers.get_mut(peer) {
             Some(entry) if asked > entry.answered => {
                 entry.answered = asked;
+                s.rechecked = rechecked;
                 true
             }
             _ => false,
@@ -244,16 +243,16 @@ impl ThawFence {
     /// lands: the call's backup answered a catch-up since a turn of it last
     /// found no write of that backup past its live copy.
     pub(crate) fn rechecks(&self, call_ref: &str) -> bool {
-        self.rechecked().contains(call_ref)
+        self.0.state.borrow().rechecked.contains(call_ref)
     }
 
     /// A turn of `call_ref` found no write of its backup past its live copy.
+    /// No waiter is woken: none waits on the rechecks.
     pub(crate) fn recheck_passed(&self, call_ref: &str) {
-        self.rechecked().remove(call_ref);
-    }
-
-    fn rechecked(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
-        self.0.rechecked.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.state.send_if_modified(|s| {
+            s.rechecked.remove(call_ref);
+            false
+        });
     }
 
     /// Whether some peer's catch-up holds work now.
