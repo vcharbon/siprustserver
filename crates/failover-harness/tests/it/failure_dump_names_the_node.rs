@@ -53,8 +53,6 @@ async fn a_two_node_dump_names_the_node_of_every_trace_fact_and_log_line() {
         } = establish("dump-names-the-node").await;
         let backup = if primary_ord == "b1" { &w_b2 } else { &w_b1 };
 
-        // Behind a two-plane partition the backup's copy serves a re-INVITE
-        // round while the primary lives.
         fh.cut_streams(&primary_ord, &bak_ord);
         proxy.set_health(&primary_ord, WorkerHealth::Dead);
         fh.advance(Duration::from_millis(200)).await;
@@ -66,7 +64,6 @@ async fn a_two_node_dump_names_the_node_of_every_trace_fact_and_log_line() {
         bob.receive("ACK").await;
         fh.advance(Duration::from_millis(500)).await;
 
-        // The healed planes take the BYE back to the primary.
         fh.heal(&primary_ord, &bak_ord);
         proxy.set_health(&primary_ord, WorkerHealth::Alive);
         fh.advance(Duration::from_millis(200)).await;

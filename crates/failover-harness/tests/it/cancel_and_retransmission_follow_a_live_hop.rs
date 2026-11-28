@@ -253,7 +253,6 @@ async fn a_cancel_follows_its_reinvite_to_the_backup_which_relays_both_to_the_pr
     let hydrated_before = backup.metrics().repl_takeover_hydrated_total();
     let relayed_before = backup.metrics().routed_relayed_total();
 
-    // ── the proxy reads P dead; the round goes to B, which relays it to P ───
     fh.mark(&pri_ord, None, "misread dead", "the proxy reads the running primary dead");
     proxy.set_health(&pri_ord, WorkerHealth::Dead);
     fh.advance(REFUTED_WITHIN).await;

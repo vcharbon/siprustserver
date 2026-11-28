@@ -74,7 +74,6 @@ async fn a_reinvite_retransmitted_to_the_primary_draws_the_2xx_its_copy_retained
     let mut est = establish("retained-2xx-taken-into-the-record").await;
     let (p_ord, b_ord) = (est.primary_ord.clone(), est.bak_ord.clone());
 
-    // ── Behind a cut, the round goes through the copy; its 2xx is lost ──────
     misread_behind_a_cut(&mut est);
     est.fh.advance(Duration::from_millis(200)).await;
     let round = est.dialog.send_request(InDialogMethod::Invite).with_sdp(OFFER).send().await;
@@ -87,7 +86,6 @@ async fn a_reinvite_retransmitted_to_the_primary_draws_the_2xx_its_copy_retained
     est.fh.advance(SETTLE).await;
     assert!(copy_serves(&est), "the copy serves the round");
 
-    // ── The cut heals: the copy's write reaches the primary ─────────────────
     est.fh.heal(&p_ord, &b_ord);
     let (primary, _) = nodes(&est);
     let call_ref = &est.call_ref;
