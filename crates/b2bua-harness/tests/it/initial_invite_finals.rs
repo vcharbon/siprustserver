@@ -87,6 +87,8 @@ const FINALS: &[Row] = &[
     ("b2bua-core/src/rules/actions/respond.rs", "status", Builder),
     // The admission ladder's refusal.
     ("b2bua/src/admission/render.rs", "503", InternalError),
+    // The media relay granted a routed call no session.
+    ("b2bua/src/anchor.rs", "503", InternalError),
     ("b2bua/src/router/initial_turn.rs", "503", InternalError),
     ("b2bua/src/router/responses.rs", "482", Rfc3261),
     ("b2bua/src/router/responses.rs", "500", InternalError),

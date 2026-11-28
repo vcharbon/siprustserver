@@ -72,10 +72,16 @@ pub struct ObligationSet {
 }
 
 impl ObligationSet {
-    /// The two core kinds, in this order: `LimiterObligations`,
-    /// [`CdrObligation`].
+    /// The core kinds, in this order: `LimiterObligations`,
+    /// [`AnchorObligation`](crate::anchor::AnchorObligation), [`CdrObligation`].
     pub fn core() -> Self {
-        Self { kinds: vec![Box::new(LimiterObligations), Box::new(CdrObligation)] }
+        Self {
+            kinds: vec![
+                Box::new(LimiterObligations),
+                Box::new(crate::anchor::AnchorObligation),
+                Box::new(CdrObligation),
+            ],
+        }
     }
 
     /// Extension point: a service / the runner registers an additional kind at

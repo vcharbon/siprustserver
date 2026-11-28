@@ -169,6 +169,11 @@ fn call_out(ctx: &Arc<RouterCtx>, call: &Call, eff: FireAndForgetEffect) {
                 },
             );
         }
+        FireAndForgetEffect::Anchor(command) => {
+            if let Some(anchor) = &ctx.anchor {
+                anchor.command(command);
+            }
+        }
         // Taken in the turn: it never leaves the node.
         FireAndForgetEffect::Reenter(_) => {}
     }

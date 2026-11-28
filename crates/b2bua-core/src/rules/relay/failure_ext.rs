@@ -26,7 +26,7 @@ pub use b2bua_sdk::failure_image::RELAYED_FAILURE_HEADERS_EXT;
 /// reserved key rides the replicated call state but is never a service slice,
 /// so it never reaches a decision backend (ADR-0016).
 pub fn is_core_reserved_ext(key: &str) -> bool {
-    key == RELAYED_FAILURE_HEADERS_EXT
+    key == RELAYED_FAILURE_HEADERS_EXT || key == crate::anchor::ANCHOR_EXT
 }
 
 /// The one-entry `Call.ext` merge every `/call/failure` consult states: the

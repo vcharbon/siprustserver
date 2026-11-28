@@ -41,6 +41,7 @@
     )
 )]
 
+pub mod anchor;
 pub mod answer_deadline;
 pub mod answered_finals;
 pub mod attempts;

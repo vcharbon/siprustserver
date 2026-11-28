@@ -1,0 +1,130 @@
+//! A call anchored on a media relay: the relay's address for each side of the
+//! call, where each side's party last said it receives, and what the shell is
+//! told of it. A call carries an anchor only where the shell was given a relay
+//! and allocated a session for it; every function here leaves a call that
+//! carries none as it is.
+//!
+//! The anchor rides the call record in a core-reserved `Call.ext` slot
+//! ([`ANCHOR_EXT`]), so it is replicated with the call and never reaches a
+//! decision backend (ADR-0016). Its **caller side** faces the a-leg, its
+//! **callee side** every leg the stack dials.
+
+use std::net::SocketAddr;
+
+use call::Call;
+use serde::{Deserialize, Serialize};
+
+mod commands;
+mod crossing;
+
+pub use commands::{state_far_addresses, AnchorObligation};
+pub use crossing::{anchor_dialled_invite, anchor_on_leg};
+
+/// The core-reserved `Call.ext` slot the anchor rides in.
+pub const ANCHOR_EXT: &str = "anchor";
+
+/// A call's relay session and its two sides.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallAnchor {
+    /// The relay's name for the session, as its allocation gave it: every
+    /// command on the session carries it.
+    pub session: String,
+    pub caller: AnchorSide,
+    pub callee: AnchorSide,
+}
+
+/// One side of the relay session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnchorSide {
+    /// Where the relay receives this side's party: the address every
+    /// description this side's party receives names.
+    pub local: SocketAddr,
+    /// Where this side's party last said it receives.
+    pub far: Option<SocketAddr>,
+    /// The far address the shell was last told.
+    pub stated: Option<SocketAddr>,
+}
+
+impl AnchorSide {
+    fn new(local: SocketAddr) -> Self {
+        Self { local, far: None, stated: None }
+    }
+}
+
+/// Which side of the relay session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AnchorSideId {
+    /// The side facing the a-leg.
+    Caller,
+    /// The side facing every leg the stack dials.
+    Callee,
+}
+
+/// What the shell does for an anchored call, after the turn and with no
+/// answer for the call to wait on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AnchorCommand {
+    /// Side `side` of `session` hears its party only from `far`, and sends
+    /// the other side's media to it.
+    Far { session: String, side: AnchorSideId, far: SocketAddr },
+    /// `session` is released: the call holding it has ended.
+    Release { session: String },
+}
+
+impl CallAnchor {
+    /// The anchor of `session`, whose caller side the relay receives at
+    /// `caller` and whose callee side at `callee`, with no far address known.
+    pub fn granted(session: String, caller: SocketAddr, callee: SocketAddr) -> Self {
+        Self { session, caller: AnchorSide::new(caller), callee: AnchorSide::new(callee) }
+    }
+
+    fn side_mut(&mut self, side: AnchorSideId) -> &mut AnchorSide {
+        match side {
+            AnchorSideId::Caller => &mut self.caller,
+            AnchorSideId::Callee => &mut self.callee,
+        }
+    }
+
+    fn side(&self, side: AnchorSideId) -> &AnchorSide {
+        match side {
+            AnchorSideId::Caller => &self.caller,
+            AnchorSideId::Callee => &self.callee,
+        }
+    }
+}
+
+/// The anchor `call` carries, `None` when it carries none or its slot does
+/// not read.
+pub fn anchor_of(call: &Call) -> Option<CallAnchor> {
+    let slot = call.ext.as_ref()?.get(ANCHOR_EXT)?;
+    serde_json::from_value(slot.clone()).ok()
+}
+
+/// `call` carrying `anchor`.
+pub fn set_anchor(call: &mut Call, anchor: &CallAnchor) {
+    if let Ok(slot) = serde_json::to_value(anchor) {
+        call::helpers::set_call_ext(call, ANCHOR_EXT, Some(slot));
+    }
+}
+
+/// `to` carrying the anchor `from` carries, if any: a turn's result dropped
+/// for the call it started from keeps the session it allocated, so the
+/// call's end still releases it.
+pub fn carry_anchor(from: &Call, to: &mut Call) {
+    if let Some(anchor) = anchor_of(from) {
+        set_anchor(to, &anchor);
+    }
+}
+
+/// The side of the session facing `leg_id`.
+fn facing(call: &Call, leg_id: &str) -> AnchorSideId {
+    if call.a_leg.leg_id == leg_id {
+        AnchorSideId::Caller
+    } else {
+        AnchorSideId::Callee
+    }
+}
+
+#[cfg(test)]
+#[path = "anchor/tests.rs"]
+mod tests;

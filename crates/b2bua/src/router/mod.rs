@@ -266,6 +266,9 @@ pub struct RouterCtx {
     /// `None` → the `ServiceHttpRequest` dispatch arm folds an `outcome:"error"`
     /// re-entry instead of hitting a wire.
     pub adaptation_http: Option<Arc<AdaptationHttpPort>>,
+    /// The media relay the host gave the worker ([`crate::anchor`]); `None`:
+    /// no call is anchored.
+    pub anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
 }
 
 impl RouterCtx {

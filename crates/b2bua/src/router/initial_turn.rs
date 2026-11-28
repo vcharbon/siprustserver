@@ -225,6 +225,7 @@ pub(super) async fn initial_invite_turn(
             &caller,
             ctx.decision.as_ref(),
             &ctx.limiter,
+            ctx.anchor.as_deref(),
             &ctx.config,
             &owners,
             turn,
@@ -375,13 +376,15 @@ pub(super) fn recorded_turn(pre: &Call, decided: Call) -> Call {
 }
 
 /// The pre-handler call carrying ONLY what a discarded turn already committed
-/// *outside* the call. The limiter state `apply_route` admitted rides over so
-/// the termination's standard obligation discharge still releases the call
-/// (the admit↔release pairing survives the drop), and the trace stamp rides over
-/// so a sampled call's later turns (the CANCEL, the 487, the termination that
-/// closes its registry entry) still emit into its trace.
+/// *outside* the call. The limiter state `apply_route` admitted and the relay
+/// session the consult allocated ride over so the termination's standard
+/// obligation discharge still releases them (the admit↔release pairing
+/// survives the drop), and the trace stamp rides over so a sampled call's
+/// later turns (the CANCEL, the 487, the termination that closes its registry
+/// entry) still emit into its trace.
 fn discarded_turn(pre: &Call, turn: Call) -> Call {
     let mut call = pre.clone();
+    crate::anchor::carry_anchor(&turn, &mut call);
     call.limiter = turn.limiter;
     call.trace_id = turn.trace_id;
     call.root_span_id = turn.root_span_id;

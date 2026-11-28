@@ -154,7 +154,8 @@ impl Carried {
 /// stack had stated no version of its own (RFC 3264 §8 — never a wrapped one).
 /// `policy` decides the form of an in-dialog description that moves the
 /// version the peer holds; one that keeps it leaves in the form it first left
-/// in.
+/// in. On an anchored call the description is first moved onto the relay
+/// ([`crate::anchor::anchor_on_leg`]), so the state records what left.
 #[allow(clippy::too_many_arguments)]
 pub fn continue_on_leg(
     call: &mut Call,
@@ -166,6 +167,8 @@ pub fn continue_on_leg(
     description: Option<Range<usize>>,
     policy: &dyn SdpFormPolicy,
 ) -> Vec<u8> {
+    let (body, description) =
+        crate::anchor::anchor_on_leg(call, leg_id, author, carried, body, description);
     let call_restated = has_restated(call);
     let formed = Formed { policy, call_restated };
     let caller = call.a_leg.leg_id == leg_id;

@@ -128,6 +128,20 @@ impl B2buaCore {
         services: Vec<ServiceDef>,
         overload: Option<OverloadSignal>,
     ) -> Self {
+        Self::spawn_anchored(endpoint, deps, services, overload, None)
+    }
+
+    /// Like [`spawn_with_overload`](Self::spawn_with_overload), the worker
+    /// given the media relay `anchor`: every call it routes holds a session
+    /// of it and its descriptions name the relay ([`crate::anchor`]). `None`
+    /// anchors nothing.
+    pub fn spawn_anchored(
+        endpoint: Box<dyn UdpEndpoint>,
+        deps: B2buaDeps,
+        services: Vec<ServiceDef>,
+        overload: Option<OverloadSignal>,
+        anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
+    ) -> Self {
         let B2buaDeps {
             config,
             identity,
@@ -389,6 +403,7 @@ impl B2buaCore {
             // Arc-shared into every per-call `ctx.clone()`, like `decision`;
             // its default no longer than the service HTTP cap (ADR-0057 §2).
             adaptation_http: adaptation_http.map(|p| Arc::new(p.capped(http_cap))),
+            anchor,
         });
 
         let run = router::run(ctx.clone(), txn_rx, timer_rx, reentry_rx, repl_rx);

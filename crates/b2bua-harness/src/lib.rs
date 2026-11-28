@@ -115,6 +115,7 @@ pub struct B2buaSutBuilder {
     turn_probe: Option<b2bua::TurnProbes>,
     untraced: bool,
     clock: Option<Clock>,
+    anchor: Option<Arc<dyn b2bua::anchor::AnchorPort>>,
 }
 
 impl B2buaSutBuilder {
@@ -146,6 +147,13 @@ impl B2buaSutBuilder {
     /// written.
     pub fn cdr_tap(mut self, tap: Arc<dyn CdrWriter>) -> Self {
         self.cdr_tap = Some(tap);
+        self
+    }
+
+    /// Anchor every call the SUT routes on the media relay `anchor`
+    /// ([`B2buaCore::spawn_anchored`]). Default: none.
+    pub fn anchor(mut self, anchor: Arc<dyn b2bua::anchor::AnchorPort>) -> Self {
+        self.anchor = Some(anchor);
         self
     }
 
@@ -320,6 +328,7 @@ impl B2buaSutBuilder {
             turn_probe,
             untraced,
             clock,
+            anchor,
         } = self;
         if !untraced {
             failure_view::trace_every_call();
@@ -401,7 +410,7 @@ impl B2buaSutBuilder {
             deferred_ceilings,
             node: None,
         };
-        let core = spawn_b2bua_core(endpoint, params, |config| {
+        let core = spawn::spawn_anchored_core(endpoint, params, anchor, |config| {
             // Production default is 300 s; the paused-clock keepalive tests advance
             // in 30 s steps, so the baseline is 30 s. A scenario overrides via `tune`.
             config.keepalive_interval_sec = 30;
@@ -481,6 +490,7 @@ impl B2buaSut {
             turn_probe: None,
             untraced: false,
             clock: None,
+            anchor: None,
         }
     }
 

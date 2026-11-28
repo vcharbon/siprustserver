@@ -29,6 +29,17 @@ pub fn spawn_b2bua_core(
     params: B2buaSpawnParams,
     tune: impl FnOnce(&mut B2buaConfig),
 ) -> B2buaCore {
+    spawn_anchored_core(endpoint, params, None, tune)
+}
+
+/// [`spawn_b2bua_core`], the worker anchored on the media relay `anchor`
+/// ([`B2buaCore::spawn_anchored`]); `None` anchors no call.
+pub fn spawn_anchored_core(
+    endpoint: Box<dyn UdpEndpoint>,
+    params: B2buaSpawnParams,
+    anchor: Option<Arc<dyn b2bua::anchor::AnchorPort>>,
+    tune: impl FnOnce(&mut B2buaConfig),
+) -> B2buaCore {
     let B2buaSpawnParams {
         ordinal,
         identity,
@@ -106,5 +117,5 @@ pub fn spawn_b2bua_core(
         capacity,
     };
     observe::NodeScope::named(node)
-        .enter(|| B2buaCore::spawn_with_overload(endpoint, deps, services, overload))
+        .enter(|| B2buaCore::spawn_anchored(endpoint, deps, services, overload, anchor))
 }
