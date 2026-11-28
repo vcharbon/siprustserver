@@ -23,12 +23,13 @@
 //! - a crash loop, the second death before and after the proxy read it alive.
 
 use std::net::SocketAddr;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua::decision::ScriptedDecisionEngine;
-use failover_harness::{FailoverHarness, ProxySut, WorkerHealth};
+use failover_harness::{FailoverHarness, ProxySut, ReplicatedB2buaSut, WorkerHealth};
+use sip_message::header::HeaderName;
 use sip_proxy::health::HealthProbeConfig;
 
 use crate::departure_support::{bring_up_deciding, placed, CountedDecision, B1, B2};
@@ -450,30 +451,8 @@ async fn an_undecided_call_whose_worker_returns_inside_the_decision_is_dialled_o
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
     call.expect(100).await;
     let (pri_ord, call_ref) = placed(&fh, &w_b1, &w_b2).await;
-
-    let (primary, _) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
-    fh.mark(&pri_ord, None, "crash", "the process dies, its node lives");
-    primary.crash();
-    fh.advance(FLIP_AFTER_THE_CRASH).await;
-    fh.flap_not_ready(&pri_ord);
-    fh.advance(probe_reads_dead_after() - FLIP_AFTER_THE_CRASH).await;
-    proxy.set_health(&pri_ord, WorkerHealth::Dead);
-    fh.advance(RETURNS_INSIDE_THE_DECISION).await;
-    assert_eq!(consults.load(Ordering::SeqCst), 2, "the copy asks the decision again");
-
-    let (primary, _) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
-    let addr = primary.reboot().await;
-    fh.note_worker_rebound(&pri_ord, addr);
-    fh.flap_not_ready(&pri_ord);
-    let ready = fh
-        .pump_until(Duration::from_millis(100), Duration::from_secs(30), async || {
-            w_b1.is_ready() && w_b2.is_ready()
-        })
-        .await;
-    assert!(ready, "the restarted worker became ready");
-    fh.flap_ready(&pri_ord);
-    proxy.set_address(&pri_ord, addr);
-    proxy.set_health(&pri_ord, WorkerHealth::Alive);
+    let workers = (&mut w_b1, &mut w_b2);
+    dies_and_returns_inside_the_decision(&mut fh, &proxy, workers, &pri_ord, &consults).await;
 
     answer_and_hang_up(&mut call, &bob).await;
     fh.advance(Duration::from_secs(10)).await;
@@ -485,6 +464,77 @@ async fn an_undecided_call_whose_worker_returns_inside_the_decision_is_dialled_o
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
     drop(proxy);
+}
+
+/// The undecided cell above under the default start bound (ADR-0070): the
+/// copy asks the decision again in time, but the restarted worker reclaims
+/// the call past the bound and refuses the caller the bare 503, asking
+/// nothing, and ends the call. The copy, its primary having ended the call,
+/// applies the answer that returns to it after that ending to no one: the
+/// callee is never dialled, the caller gets one final, one CDR.
+#[tokio::test(start_paused = true)]
+async fn an_undecided_call_whose_worker_returns_past_the_start_bound_is_refused_once() {
+    let name = "live-node-death-undecided-returns-past-the-bound";
+    let mut fh = FailoverHarness::new(name, &["b1", "b2"]);
+    let alice = fh.agent("alice", ALICE).await;
+    let bob = fh.agent("bob", BOB).await;
+    let route = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.1", 5070));
+    let (decision, consults) = CountedDecision::counting(route, DECISION_DELAY);
+    let (proxy, mut w_b1, mut w_b2) = bring_up_deciding(&mut fh, decision).await;
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
+    call.expect(100).await;
+    let (pri_ord, call_ref) = placed(&fh, &w_b1, &w_b2).await;
+    let workers = (&mut w_b1, &mut w_b2);
+    dies_and_returns_inside_the_decision(&mut fh, &proxy, workers, &pri_ord, &consults).await;
+
+    let refused = call.expect(503).await;
+    assert!(!refused.has(&HeaderName::Reason), "a bare 503: no Reason");
+    assert!(!refused.has(&HeaderName::RetryAfter), "a bare 503: no Retry-After");
+    fh.advance(DECISION_DELAY + Duration::from_secs(5)).await;
+    assert_eq!(rejections_to(&fh, &alice), 1, "the caller gets one final");
+    assert_eq!(dialled(&fh, &bob), 0, "the callee is never dialled");
+    assert_eq!(consults.load(Ordering::SeqCst), 2, "the restarted worker asks nothing");
+    settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.assert_sip_rfc_clean(name);
+    drop(proxy);
+}
+
+/// `pri_ord`'s process dies with its call undecided; the probe reads it dead
+/// and the copy asks the decision again, its second consult on `consults`.
+/// [`RETURNS_INSIDE_THE_DECISION`]
+/// later the worker restarts at a new address and turns ready, and the proxy
+/// routes to it again.
+async fn dies_and_returns_inside_the_decision(
+    fh: &mut FailoverHarness,
+    proxy: &ProxySut,
+    (w_b1, w_b2): (&mut ReplicatedB2buaSut, &mut ReplicatedB2buaSut),
+    pri_ord: &str,
+    consults: &AtomicUsize,
+) {
+    let (primary, _) = split_mut(pri_ord, w_b1, w_b2);
+    fh.mark(pri_ord, None, "crash", "the process dies, its node lives");
+    primary.crash();
+    fh.advance(FLIP_AFTER_THE_CRASH).await;
+    fh.flap_not_ready(pri_ord);
+    fh.advance(probe_reads_dead_after() - FLIP_AFTER_THE_CRASH).await;
+    proxy.set_health(pri_ord, WorkerHealth::Dead);
+    fh.advance(RETURNS_INSIDE_THE_DECISION).await;
+    assert_eq!(consults.load(Ordering::SeqCst), 2, "the copy asks the decision again");
+
+    let (primary, _) = split_mut(pri_ord, w_b1, w_b2);
+    let addr = primary.reboot().await;
+    fh.note_worker_rebound(pri_ord, addr);
+    fh.flap_not_ready(pri_ord);
+    let ready = fh
+        .pump_until(Duration::from_millis(100), Duration::from_secs(30), async || {
+            w_b1.is_ready() && w_b2.is_ready()
+        })
+        .await;
+    assert!(ready, "the restarted worker became ready");
+    fh.flap_ready(pri_ord);
+    proxy.set_address(pri_ord, addr);
+    proxy.set_health(pri_ord, WorkerHealth::Alive);
 }
 
 /// With no probe running a refuted verdict is spent: a live worker misread
