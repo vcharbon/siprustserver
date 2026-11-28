@@ -21,7 +21,7 @@
 //!            answers · a call on b1 backed by b2 · b1 drains, the host
 //!            exits it when the drain returns: caught up once W has ended,
 //!            inside the grace · the probe reads b1 dead · the caller's BYE
-//!            ─▶ b2 ─▶ 200, one CDR
+//!            ─▶ b2 ─▶ 200 · b1 restarts in place, one CDR
 //! ```
 //!
 //! In a static pool no worker reads itself withdrawn: past W it refuses
@@ -45,7 +45,7 @@ use scenario_harness::callflow::{hangup, ANSWER_SDP, OFFER_SDP};
 use sip_message::header::HeaderName;
 
 use crate::departure_support::{bring_up_deciding, call_id_placed_on, CountedDecision};
-use crate::inflight_resend::settle_to_one_cdr;
+use crate::inflight_resend::{reboot_and_reclaim, settle_to_one_cdr};
 use crate::undecided_call_settled_on_departure::{dialled, rejections_to};
 
 const ALICE: &str = "127.0.0.1:5060";
@@ -299,6 +299,7 @@ async fn a_static_pool_worker_exits_caught_up_once_its_window_has_ended() {
     fh.advance(Duration::from_secs(5)).await;
     assert_eq!(consults.load(Ordering::SeqCst), 1);
     assert_eq!(rejections_to(&fh, &alice), 0);
+    reboot_and_reclaim(&mut fh, &mut b1, &b2, "b1", &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&b1, &b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
     drop(proxy);
