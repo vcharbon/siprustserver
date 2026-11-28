@@ -163,7 +163,8 @@ fn live_call(call: call::Call) -> admin::LiveCall {
     }
 }
 
-/// `/healthz`: live while no loop is stalled past `stall`.
+/// `/healthz`: live while no loop is stalled past `stall`. The router ticks
+/// while it waits, so its pulse's freshness answers for an idle router too.
 pub(crate) fn live_fn(loops: WorkerLoops, stall: Duration) -> LiveFn {
     Arc::new(move || loops.stalled(stall).is_empty())
 }
@@ -222,6 +223,33 @@ mod tests {
         *state.lock().unwrap() = ReadinessState::Ready;
         assert!(get(server.addr(), "/ready").await.contains("200 OK"));
         assert!(get(server.addr(), "/healthz").await.contains("200 OK"));
+    }
+
+    /// `/healthz` answers from the router's ticks: an idle router that ticks
+    /// is live, one whose ticks stop past the threshold is not.
+    #[tokio::test]
+    async fn healthz_answers_from_the_freshness_of_the_router_ticks() {
+        let parked = || tokio::spawn(std::future::pending::<()>()).abort_handle();
+        let router = Arc::new(LoopPulse::ticking());
+        let loops =
+            WorkerLoops::new((Arc::new(LoopPulse::new()), parked()), (router.clone(), parked()));
+        let stall = Duration::from_millis(200);
+        let live = live_fn(loops, stall);
+        let routes = ProbeRoutes {
+            metrics: Arc::new(String::new),
+            ready: Arc::new(|| ProbeState::Ready),
+            fit: None,
+        };
+        let server =
+            ProbeServer::start_live("127.0.0.1:0".parse().unwrap(), routes, live).await.unwrap();
+        for _ in 0..4 {
+            tokio::time::sleep(stall / 4).await;
+            router.ticked();
+        }
+        assert!(get(server.addr(), "/healthz").await.contains("200 OK"), "it ticks");
+        tokio::time::sleep(stall * 2).await;
+        let r = get(server.addr(), "/healthz").await;
+        assert!(r.contains("503") && r.contains("stalled"), "its ticks stopped: {r}");
     }
 
     async fn request(addr: std::net::SocketAddr, method: &str, path: &str) -> String {

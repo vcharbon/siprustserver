@@ -33,11 +33,8 @@ fn alone(frame: &Frame) -> Vec<u8> {
 
 #[test]
 fn a_batch_buffer_holds_each_frame_as_it_frames_alone() {
-    let frames = [
-        put("a", vec![1; 10]),
-        Frame::Noop { at: Watermark::new(1, 8) },
-        put("b", vec![2; 70_000]),
-    ];
+    let frames =
+        [put("a", vec![1; 10]), Frame::noop(Watermark::new(1, 8)), put("b", vec![2; 70_000])];
     let mut buf = Vec::new();
     for frame in &frames {
         append_wire_bytes(frame, &mut buf).unwrap();
@@ -79,7 +76,7 @@ fn the_wire_bound_of_a_data_frame_covers_its_widest_encoding() {
     for (name, frame) in [
         ("widest", widest),
         ("empty body", put("a", Vec::new())),
-        ("noop", Frame::Noop { at: Watermark::new(1, 8) }),
+        ("noop", Frame::noop(Watermark::new(1, 8))),
     ] {
         let (bound, wire) = (wire_len_bound(&frame), alone(&frame).len());
         assert!(bound >= wire, "{name}: {bound} reserved for {wire} wire bytes");

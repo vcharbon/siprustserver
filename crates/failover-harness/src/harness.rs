@@ -58,6 +58,7 @@ mod exits;
 mod flows;
 mod live;
 mod membership;
+mod peer_streams;
 mod peer_view;
 pub(crate) mod proxy_pair;
 mod proxy_spawn;
@@ -269,28 +270,6 @@ impl ReplicatedB2buaSut {
     /// (ADR-0031 D6). `false` while crashed, as [`is_draining`](Self::is_draining).
     pub fn is_withdrawn(&self) -> bool {
         self.core.as_ref().map(|c| c.is_withdrawn()).unwrap_or(false)
-    }
-
-    /// This node's replication link toward `peer` as its supervisor holds it
-    /// (`Absent` while crashed or unreplicated).
-    pub fn peer_link(&self, peer: &str) -> b2bua::repl::PeerLink {
-        self.core
-            .as_ref()
-            .and_then(|c| c.supervisor())
-            .map(|s| s.peer_link(peer))
-            .unwrap_or(b2bua::repl::PeerLink::Absent)
-    }
-
-    /// The retained watermark of the **Backup** flow this node pulls from
-    /// `peer` — the stream that carries the peer's forward flushes into this
-    /// node's backup partition. Continuous across a condition flip (no puller
-    /// respawn); `(0,0)` while crashed or unreplicated.
-    pub fn backup_flow_watermark(&self, peer: &str) -> repl_net::frame::Watermark {
-        self.core
-            .as_ref()
-            .and_then(|c| c.supervisor())
-            .map(|s| s.flow_watermark(peer, repl_net::frame::Partition::Bak))
-            .unwrap_or_else(|| repl_net::frame::Watermark::new(0, 0))
     }
 
     /// This node's changelog head: the position of the last change it logged

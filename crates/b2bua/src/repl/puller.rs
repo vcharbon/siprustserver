@@ -555,7 +555,7 @@ impl Puller {
                         }
                     }
                 }
-                Some(Frame::Noop { at }) => {
+                Some(Frame::Noop { at, .. }) => {
                     let first = !bootstrapped;
                     if first {
                         self.sweep_uncarried(pass, at).await;

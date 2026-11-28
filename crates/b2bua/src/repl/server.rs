@@ -137,6 +137,8 @@ pub struct ReplServer {
     /// directly); the live `B2buaCore` wires it via [`with_metrics`](Self::with_metrics).
     metrics: Option<crate::metrics::B2buaMetrics>,
     config: ServeConfig,
+    /// The router's pulse, whose age each `Noop` states; `None` states `0`.
+    router_pulse: Option<Arc<sip_txn::LoopPulse>>,
 }
 
 impl ReplServer {
@@ -155,6 +157,7 @@ impl ReplServer {
             source,
             metrics: None,
             config: ServeConfig::default(),
+            router_pulse: None,
         }
         .with_config(ServeConfig::default())
     }
@@ -172,6 +175,19 @@ impl ReplServer {
     pub fn with_metrics(mut self, metrics: crate::metrics::B2buaMetrics) -> Self {
         self.metrics = Some(metrics);
         self
+    }
+
+    /// Each `Noop` states the age of `pulse`, the router's, as its
+    /// `router_age_ms`.
+    pub fn with_router_pulse(mut self, pulse: Arc<sip_txn::LoopPulse>) -> Self {
+        self.router_pulse = Some(pulse);
+        self
+    }
+
+    /// The `Noop` at `at`, stating the router's age now.
+    fn noop(&self, at: Watermark) -> Frame {
+        let age = self.router_pulse.as_ref().map_or(Duration::ZERO, |pulse| pulse.age());
+        Frame::Noop { at, router_age_ms: sip_clock::wall::millis_u64(age) }
     }
 
     /// Serve one accepted connection: recv the opening `PullRequest`, then drive
@@ -336,7 +352,7 @@ impl ReplServer {
             // puller's idle bound never fires on a live stream.
             let edge = !ever_caught_up || streamed_full_batch;
             if edge || tokio::time::Instant::now() >= next_noop {
-                if self.send(conn, Frame::Noop { at: w }, caller, flow).await.is_err() {
+                if self.send(conn, self.noop(w), caller, flow).await.is_err() {
                     return;
                 }
                 if let Some(m) = &self.metrics {

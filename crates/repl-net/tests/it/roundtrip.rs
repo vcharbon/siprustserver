@@ -141,7 +141,8 @@ fn roundtrip_data_large_body() {
 
 #[test]
 fn roundtrip_noop() {
-    assert_roundtrip(&Frame::Noop { at: Watermark::new(5, 0) });
+    assert_roundtrip(&Frame::noop(Watermark::new(5, 0)));
+    assert_roundtrip(&Frame::Noop { at: Watermark::new(5, 0), router_age_ms: 12_345 });
 }
 
 #[test]
@@ -254,7 +255,7 @@ fn err_unknown_enum_discriminant_op() {
 
 #[test]
 fn err_wrong_array_length() {
-    // Noop must be len 3; give it 2.
+    // Noop must be len 4; give it 2.
     let mut bytes = Vec::new();
     rmp::encode::write_array_len(&mut bytes, 2).unwrap();
     rmp::encode::write_uint(&mut bytes, 2).unwrap(); // tag Noop
@@ -313,7 +314,7 @@ fn err_empty_input() {
 
 #[test]
 fn framing_wrap_then_read_one() {
-    let payload = enc(&Frame::Noop { at: Watermark::new(1, 2) });
+    let payload = enc(&Frame::noop(Watermark::new(1, 2)));
     let wire = wrap(&payload);
     assert_eq!(&wire[..4], &(payload.len() as u32).to_be_bytes());
 
@@ -327,7 +328,7 @@ fn framing_wrap_then_read_one() {
 
 #[test]
 fn framing_two_concatenated_pop_in_order() {
-    let a = enc(&Frame::Noop { at: Watermark::new(1, 0) });
+    let a = enc(&Frame::noop(Watermark::new(1, 0)));
     let b = enc(&Frame::ResetToBootstrap { reason: "x".into() });
     let mut buf = Vec::new();
     buf.extend_from_slice(&wrap(&a));
@@ -339,7 +340,7 @@ fn framing_two_concatenated_pop_in_order() {
     assert_eq!(second, b);
     assert!(try_read_framed(&mut buf).unwrap().is_none());
     // Decodes back to the original frames.
-    assert_eq!(decode_frame(&first).unwrap(), Frame::Noop { at: Watermark::new(1, 0) });
+    assert_eq!(decode_frame(&first).unwrap(), Frame::noop(Watermark::new(1, 0)));
 }
 
 #[test]

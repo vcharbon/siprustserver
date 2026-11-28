@@ -44,6 +44,7 @@ impl Puller {
             last_frame_at: None,
             last_frame_gen: None,
             last_write_gen: None,
+            router_age: None,
         });
         (
             Self {

@@ -286,7 +286,9 @@ pub fn frame_summary(frame: &Frame) -> String {
                 at.gen, at.counter
             )
         }
-        Frame::Noop { at } => format!("Noop at=({},{})", at.gen, at.counter),
+        Frame::Noop { at, router_age_ms } => {
+            format!("Noop at=({},{}) router_age_ms={router_age_ms}", at.gen, at.counter)
+        }
         Frame::ResetToBootstrap { reason } => format!("ResetToBootstrap reason={reason}"),
         Frame::Position { at } => format!("Position applied=({},{})", at.gen, at.counter),
         Frame::ReplicaRefused { at, call_ref, .. } => {

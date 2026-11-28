@@ -21,7 +21,7 @@ fn cap(at_ms: i64, a: u16, b: u16, dir: Direction, frame: Frame) -> CapturedFram
 }
 
 fn noop() -> Frame {
-    Frame::Noop { at: Watermark::new(1, 2) }
+    Frame::noop(Watermark::new(1, 2))
 }
 
 #[test]

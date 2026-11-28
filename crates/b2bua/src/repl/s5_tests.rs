@@ -550,7 +550,7 @@ async fn catchup_noop_carries_flow_cursor_not_global_head() {
     for _ in 0..10 {
         match tokio::time::timeout(Duration::from_millis(1_000), conn.recv()).await {
             Ok(Some(Frame::Data { at, .. })) => last_data_at = Some(at),
-            Ok(Some(Frame::Noop { at })) => {
+            Ok(Some(Frame::Noop { at, .. })) => {
                 noop_at = Some(at);
                 break;
             }
@@ -595,7 +595,7 @@ async fn reset_to_bootstrap_rearms_the_hard_deadline() {
             let round = rounds.entry(format!("{caller}:{partition:?}")).or_insert(0);
             *round += 1;
             if *round == 1 {
-                let _ = conn.send(Frame::Noop { at: Watermark::new(1, 5) }).await;
+                let _ = conn.send(Frame::noop(Watermark::new(1, 5))).await;
             } else {
                 let _ = conn.send(Frame::ResetToBootstrap { reason: "compacted".into() }).await;
             }

@@ -28,7 +28,7 @@ fn data_frame(counter: u64, body: &[u8]) -> Frame {
 }
 
 fn noop(counter: u64) -> Frame {
-    Frame::Noop { at: crate::Watermark::new(1, counter) }
+    Frame::noop(crate::Watermark::new(1, counter))
 }
 
 /// The opening frame of a puller that names itself `caller` — what

@@ -79,7 +79,7 @@ impl ReplicationNetwork for PacedNet {
                 discharged: false,
             });
         }
-        q.push_back(Frame::Noop { at: self.w_scan });
+        q.push_back(Frame::noop(self.w_scan));
         Ok(Box::new(PacedConn { frames: Mutex::new(q), gap_ms: self.gap_ms }))
     }
     async fn listen(
@@ -493,13 +493,13 @@ async fn a_refused_replica_is_told_and_the_position_moves_past_it() {
         &store,
         crate::capacity::BackupCeilings { calls: Some(1), rss_bytes: None },
         vec![
-            Frame::Noop { at: at(1) },
+            Frame::noop(at(1)),
             data(Op::Put, "w0|a|t", 1, 2),
             data(Op::Put, "w0|b|t", 1, 3),
             data(Op::Delete, "w0|a|t", 2, 4),
             data(Op::Put, "w0|b|t", 2, 5),
             data(Op::Delete, "w0|b|t", 3, 6),
-            Frame::Noop { at: at(6) },
+            Frame::noop(at(6)),
         ],
     )
     .await;
@@ -530,7 +530,7 @@ async fn a_backup_scan_drops_the_refusals_of_an_earlier_stream() {
         Partition::Bak,
         &store,
         crate::capacity::BackupCeilings::default(),
-        vec![Frame::Noop { at: Watermark::new(2, 1) }],
+        vec![Frame::noop(Watermark::new(2, 1))],
     )
     .await;
     assert_eq!(sent, vec![Frame::Position { at: Watermark::new(2, 1) }]);

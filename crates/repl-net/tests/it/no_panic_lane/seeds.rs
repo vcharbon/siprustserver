@@ -55,7 +55,7 @@ pub fn all() -> Vec<Seed> {
         ),
         seed("data/put", vec![data(Op::Put, Some(b"\x93\x01\xa1x\xc0"), Some("w-0#7"))]),
         seed("data/delete", vec![data(Op::Delete, None, None)]),
-        seed("noop", vec![Frame::Noop { at: Watermark::new(3, 18) }]),
+        seed("noop", vec![Frame::noop(Watermark::new(3, 18))]),
         seed("position", vec![Frame::Position { at: Watermark::new(3, 19) }]),
         seed(
             "reset-to-bootstrap",
@@ -75,7 +75,7 @@ pub fn all() -> Vec<Seed> {
         ),
         seed(
             "stream/noop-then-put",
-            vec![Frame::Noop { at: Watermark::new(1, 1) }, data(Op::Put, Some(b""), None)],
+            vec![Frame::noop(Watermark::new(1, 1)), data(Op::Put, Some(b""), None)],
         ),
     ]
 }

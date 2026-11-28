@@ -174,6 +174,7 @@ impl B2buaCore {
         let mut tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
         // The tasks the worker ends with (`WorkerLoops::with_vital`).
         let mut vital = vec![("timer_driver", timers.task())];
+        let router_pulse = Arc::new(sip_txn::LoopPulse::ticking());
 
         // Replication wiring (opt-in). When present: write the store directly,
         // serve our changelog, start the puller supervisor, gate readiness on
@@ -227,7 +228,8 @@ impl B2buaCore {
                     setup.store.clone(),
                 )
                 .with_metrics(metrics.clone())
-                .with_config(setup.serve);
+                .with_config(setup.serve)
+                .with_router_pulse(router_pulse.clone());
                 let server = spawn_keeping_node(server.run(setup.listener));
                 vital.push(("repl_server", server.abort_handle()));
                 tasks.push(server);
@@ -351,7 +353,7 @@ impl B2buaCore {
             wire_faults,
             turn_probe,
             txn,
-            router_pulse: Arc::new(sip_txn::LoopPulse::new()),
+            router_pulse,
             timers,
             dispatcher,
             reaper: reaper.clone(),

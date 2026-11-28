@@ -83,7 +83,7 @@ impl ScriptedPeer {
                     };
                     if first {
                         *noop_sent.lock().unwrap() = Some(Instant::now());
-                        let _ = conn.send(Frame::Noop { at: W }).await;
+                        let _ = conn.send(Frame::noop(W)).await;
                     }
                     // Read the puller's positions until it closes, or hang up.
                     tokio::select! {
@@ -317,11 +317,11 @@ async fn closing_peer(
         while let Ok(conn) = listener.accept().await {
             if let Some(Frame::PullRequest { .. }) = conn.recv().await {
                 let opened = Instant::now();
-                let _ = conn.send(Frame::Noop { at: W }).await;
+                let _ = conn.send(Frame::noop(W)).await;
                 if n == lasting {
                     for _ in 0..3 {
                         tokio::time::sleep(Duration::from_secs(5)).await;
-                        let _ = conn.send(Frame::Noop { at: W }).await;
+                        let _ = conn.send(Frame::noop(W)).await;
                     }
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 } else {

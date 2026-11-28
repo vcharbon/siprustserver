@@ -93,9 +93,9 @@ async fn a_refused_puller_counts_it_and_pulls_again_after_its_backoff() {
     assert!(!status.borrow().current, "a refused stream never reads as current");
 }
 
-/// v8: a `Data` frame states whether its `Delete` discharges a call a stuck
-/// poll held (ADR-0057 §6), so a v7 peer's frames do not decode here.
+/// v9: a `Noop` states its server's router age, so a v8 peer's frames do
+/// not decode here.
 #[test]
-fn the_version_names_the_delete_stating_a_discharge() {
-    assert_eq!(PROTO_VER, 8);
+fn the_version_names_the_noop_stating_the_router_age() {
+    assert_eq!(PROTO_VER, 9);
 }

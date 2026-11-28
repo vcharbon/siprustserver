@@ -171,7 +171,7 @@ impl Stream {
     fn frame(&self, first: bool) -> Frame {
         let at = Watermark::new(self.gen, 1);
         if !first || !self.script.writes.load(Ordering::SeqCst) {
-            return Frame::Noop { at };
+            return Frame::noop(at);
         }
         Frame::Data {
             at,

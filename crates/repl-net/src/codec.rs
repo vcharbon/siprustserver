@@ -197,11 +197,12 @@ impl Encoder {
                 self.opt_str(incarnation.as_deref(), "incarnation")?;
                 self.bool(*discharged);
             }
-            Frame::Noop { at } => {
-                self.array(3, "Noop")?;
+            Frame::Noop { at, router_age_ms } => {
+                self.array(4, "Noop")?;
                 self.uint(tag::NOOP);
                 self.uint(at.gen);
                 self.uint(at.counter);
+                self.uint(*router_age_ms);
             }
             Frame::ResetToBootstrap { reason } => {
                 self.array(2, "ResetToBootstrap")?;
@@ -332,10 +333,11 @@ fn decode_data(rd: &mut &[u8], len: u32) -> Result<Frame, ReplCodecError> {
 }
 
 fn decode_noop(rd: &mut &[u8], len: u32) -> Result<Frame, ReplCodecError> {
-    expect_len(len, 3, "Noop")?;
+    expect_len(len, 4, "Noop")?;
     let gen = read_u64(rd, "gen")?;
     let counter = read_u64(rd, "counter")?;
-    Ok(Frame::Noop { at: Watermark::new(gen, counter) })
+    let router_age_ms = read_u64(rd, "router_age_ms")?;
+    Ok(Frame::Noop { at: Watermark::new(gen, counter), router_age_ms })
 }
 
 fn decode_position(rd: &mut &[u8], len: u32) -> Result<Frame, ReplCodecError> {

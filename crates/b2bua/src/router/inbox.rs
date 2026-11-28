@@ -13,7 +13,10 @@
 //! retires. While the event-queue gate refuses, an idle loop
 //! reads it again every [`GATE_REREAD`], so the state the transaction layer
 //! reads on each new INVITE's arrival follows the queue with no traffic
-//! taken; the router task stays the gate's one writer.
+//! taken; the router task stays the gate's one writer. A loop that takes
+//! nothing for [`ROUTER_TICK`] ticks: it stamps the router's pulse and waits
+//! again, so the pulse's age bounds an idle wait too, and an idle router the
+//! runtime no longer polls reads stalled.
 
 use std::time::Duration;
 
@@ -28,6 +31,9 @@ use super::{txn_event, ReplCommand, RouterCtx, Work};
 
 /// How often an idle loop reads a refusing event-queue gate again.
 const GATE_REREAD: Duration = Duration::from_millis(100);
+
+/// The longest a loop waits for work before it ticks.
+pub(crate) const ROUTER_TICK: Duration = Duration::from_millis(250);
 
 /// What the loop takes next.
 pub(super) enum Taken {
@@ -50,6 +56,8 @@ enum Next {
     ReplClosed,
     /// The refusing gate is due another reading.
     GateDue,
+    /// Nothing taken for [`ROUTER_TICK`].
+    Tick,
 }
 
 /// The router loop's sources.
@@ -97,6 +105,7 @@ impl Inbox {
         ctx: &RouterCtx,
         readmission: &mut ReadmissionGate,
     ) -> Taken {
+        let mut tick_due = Instant::now() + ROUTER_TICK;
         loop {
             let Self {
                 txn_rx,
@@ -121,12 +130,14 @@ impl Inbox {
                 repl_rx,
                 readmission,
             );
+            let tick = tokio::time::sleep_until(tick_due);
             let next = if *after_keepalive {
                 tokio::select! {
                     biased;
                     next = others => next,
                     ev = next_on_lane(keepalive) => Next::Keepalive(ev),
                     ev = next_on_lane(unattributed) => Next::Unattributed(ev),
+                    () = tick => Next::Tick,
                 }
             } else {
                 tokio::select! {
@@ -134,6 +145,7 @@ impl Inbox {
                     ev = next_on_lane(keepalive) => Next::Keepalive(ev),
                     next = others => next,
                     ev = next_on_lane(unattributed) => Next::Unattributed(ev),
+                    () = tick => Next::Tick,
                 }
             };
             match next {
@@ -160,6 +172,10 @@ impl Inbox {
                     if let Some(gate) = ctx.readiness.queue_gate() {
                         gate.read();
                     }
+                }
+                Next::Tick => {
+                    ctx.router_pulse.ticked();
+                    tick_due = Instant::now() + ROUTER_TICK;
                 }
             }
         }

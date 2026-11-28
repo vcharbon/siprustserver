@@ -18,7 +18,7 @@ use std::sync::Arc;
 /// change to a frame's shape, to the frame set or to the shape of the call
 /// record the frames carry; a server refuses a stream announcing another
 /// version ([`Frame::StreamRefused`]), and no upgrade compatibility is kept.
-pub const PROTO_VER: u16 = 8;
+pub const PROTO_VER: u16 = 9;
 
 /// Discriminant outside the accepted range for an enum-coded byte field.
 ///
@@ -220,7 +220,7 @@ pub enum Frame {
         /// every other `Delete`.
         discharged: bool,
     },
-    /// `[2, gen, counter]`
+    /// `[2, gen, counter, router_age_ms]`
     ///
     /// Server → client: caught-up marker. Emitted on the **catch-up edge**
     /// (backlog drained to head) and on the idle keepalive interval. The
@@ -228,6 +228,10 @@ pub enum Frame {
     Noop {
         /// The head position.
         at: Watermark,
+        /// How long ago the server's router last turned or ticked, in
+        /// milliseconds, when the frame left: a stream that keeps talking
+        /// from a router that no longer turns says so here.
+        router_age_ms: u64,
     },
     /// `[3, reason]`
     ///
@@ -274,6 +278,13 @@ pub enum Frame {
         /// Human-readable cause (for logs).
         reason: String,
     },
+}
+
+impl Frame {
+    /// The `Noop` at `at` of a server whose router last turned this instant.
+    pub fn noop(at: Watermark) -> Self {
+        Frame::Noop { at, router_age_ms: 0 }
+    }
 }
 
 /// Integer tags, element 0 of each frame array. Kept in one place so the

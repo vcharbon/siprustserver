@@ -673,7 +673,7 @@ async fn a_bulk_re_seed_after_a_reset_still_refuses_a_regressing_put() {
                     return;
                 };
                 if partition == Partition::Pri {
-                    let _ = conn.send(Frame::Noop { at: Watermark::new(1, 0) }).await;
+                    let _ = conn.send(Frame::noop(Watermark::new(1, 0))).await;
                     // Hold the Reclaim stream open; it is not what this pins.
                     tokio::time::sleep(Duration::from_secs(3_600)).await;
                     return;
@@ -685,7 +685,7 @@ async fn a_bulk_re_seed_after_a_reset_still_refuses_a_regressing_put() {
                 };
                 match round {
                     1 => {
-                        let _ = conn.send(Frame::Noop { at: Watermark::new(1, 5) }).await;
+                        let _ = conn.send(Frame::noop(Watermark::new(1, 5))).await;
                     }
                     2 => {
                         let _ =
@@ -709,7 +709,7 @@ async fn a_bulk_re_seed_after_a_reset_still_refuses_a_regressing_put() {
                                 discharged: false,
                             })
                             .await;
-                        let _ = conn.send(Frame::Noop { at: Watermark::new(2, 1) }).await;
+                        let _ = conn.send(Frame::noop(Watermark::new(2, 1))).await;
                         tokio::time::sleep(Duration::from_secs(3_600)).await;
                         return;
                     }

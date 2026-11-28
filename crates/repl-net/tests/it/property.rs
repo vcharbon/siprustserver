@@ -77,7 +77,8 @@ fn frame_strat() -> impl Strategy<Value = Frame> {
             },
         );
 
-    let noop = watermark_strat().prop_map(|at| Frame::Noop { at });
+    let noop = (watermark_strat(), any::<u64>())
+        .prop_map(|(at, router_age_ms)| Frame::Noop { at, router_age_ms });
 
     let reset = ".*".prop_map(|reason| Frame::ResetToBootstrap { reason });
 

@@ -100,6 +100,17 @@ impl ReplicationSupervisor {
         self.inner.peers().get(peer).map(|e| e.backup.run)
     }
 
+    /// The router age `peer`'s last `Noop` on the Backup flow stated, grown
+    /// by the time since it arrived: how long ago `peer`'s router last turned,
+    /// as this node last heard. `None` before the first `Noop` or for a flow
+    /// not running.
+    pub fn peer_router_age(&self, peer: &str) -> Option<Duration> {
+        let peers = self.inner.peers();
+        let rx = peers.get(peer)?.backup.status_rx.as_ref()?;
+        let (age, heard_at) = rx.borrow().router_age?;
+        Some(age + heard_at.elapsed())
+    }
+
     /// The incarnation generation this node's Backup flow from `peer` last
     /// heard; `None` before its first frame or for a flow not running.
     pub fn heard_generation(&self, peer: &str) -> Option<u64> {

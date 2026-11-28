@@ -1,5 +1,7 @@
 //! [`PullerStatus`] — what a puller publishes of its flow.
 
+use std::time::Duration;
+
 use repl_net::frame::{Frame, Watermark};
 
 /// Shared, observable per-`(peer, flow)` puller status. The supervisor reads
@@ -44,17 +46,26 @@ pub struct PullerStatus {
     /// The peer's incarnation generation on the last `Data` frame; `None`
     /// before the first.
     pub last_write_gen: Option<u64>,
+    /// The peer's router age the last `Noop` stated, and when that `Noop`
+    /// arrived; `None` before the first. The stream and the router are apart:
+    /// a stream that keeps talking says nothing of a router that no longer
+    /// turns, and this age does.
+    pub router_age: Option<(Duration, tokio::time::Instant)>,
 }
 
 impl PullerStatus {
     /// A frame from the peer arrived now.
     pub(super) fn heard(&mut self, frame: &Frame) {
-        self.last_frame_at = Some(tokio::time::Instant::now());
-        if let Frame::Data { at, .. } | Frame::Noop { at } = frame {
+        let now = tokio::time::Instant::now();
+        self.last_frame_at = Some(now);
+        if let Frame::Data { at, .. } | Frame::Noop { at, .. } = frame {
             self.last_frame_gen = Some(at.gen);
         }
         if let Frame::Data { at, .. } = frame {
             self.last_write_gen = Some(at.gen);
+        }
+        if let Frame::Noop { router_age_ms, .. } = frame {
+            self.router_age = Some((Duration::from_millis(*router_age_ms), now));
         }
     }
 }
