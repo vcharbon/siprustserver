@@ -148,15 +148,15 @@ impl Walk {
     }
 }
 
-/// The `m=` line of `value` with its port field `port`: the media type, the
-/// transport and the format list as written, any port count dropped.
+/// The `m=` line of `value` with its port field `port`, any port count
+/// dropped: its fields split on runs of SP and HTAB as the reader splits
+/// them, each other one stated once, one SP apart.
 fn with_port(value: &[u8], port: u16) -> String {
-    let mut fields = value.splitn(3, |byte| *byte == b' ');
+    let mut fields = value.split(|byte| crate::whitespace::is_wsp(*byte)).filter(|f| !f.is_empty());
     let kind = String::from_utf8_lossy(fields.next().unwrap_or_default());
-    match fields.nth(1) {
-        Some(rest) => format!("m={kind} {port} {}", String::from_utf8_lossy(rest)),
-        None => format!("m={kind} {port}"),
-    }
+    let head = format!("m={kind} {port}");
+    let rest = fields.skip(1).map(String::from_utf8_lossy);
+    std::iter::once(head.into()).chain(rest).collect::<Vec<_>>().join(" ")
 }
 
 /// The IP a `c=` value `IN <addrtype> <address>` states, when it is an IP
