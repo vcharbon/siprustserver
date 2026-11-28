@@ -1,17 +1,20 @@
 //! **A leg the copy dials while its live primary is misread dead.** The call
-//! is established at its primary; the proxy misreads the primary dead while it
-//! runs. The callee's REFER, routed to the backup, takes the call over there,
-//! and the copy dials the transfer target. The primary, which never stopped,
-//! meets that dial and takes its INVITE over (ADR-0047 D7); the leg's cookie
-//! names the primary (ADR-0055 §8).
+//! is established at its primary; behind a two-plane partition (ADR-0014) the
+//! replication between the two nodes is cut and the proxy misreads the
+//! primary dead while it runs. The callee's REFER, routed to the backup,
+//! takes the call over there once the backup's stream confirms the primary
+//! dead, and the copy dials the transfer target. Both planes heal at the
+//! flip: the primary, which never stopped, meets that dial and takes its
+//! INVITE over (ADR-0047 D7); the leg's cookie names the primary
+//! (ADR-0055 §8).
 //!
-//! - The probe reads the primary alive again while the target rings: the
-//!   target's answer reaches the primary alone, which ACKs it and completes
-//!   the transfer: one owner, one CDR.
-//! - The target answers during the misread: its 2xx reaches the backup, which
-//!   takes the call over again, ACKs it and completes the transfer; the
-//!   primary meets that answer and holds no INVITE of the dial open, so the
-//!   call lives on past that INVITE's bound to the caller's BYE.
+//! - The flip comes while the target rings: the target's answer reaches the
+//!   primary alone, which ACKs it and completes the transfer: one owner, one
+//!   CDR.
+//! - The target answers during the misread: its 2xx reaches the copy, which
+//!   ACKs it and completes the transfer; at the flip the primary meets that
+//!   answer and holds no INVITE of the dial open, so the call lives on past
+//!   that INVITE's bound to the caller's BYE.
 //!
 //! Beyond the failover sweep: a misread primary, which no sweep fault makes.
 
@@ -76,8 +79,24 @@ impl Misread {
         port_of(&self.pri_ord)
     }
 
+    fn bak_ord(&self) -> &'static str {
+        if self.pri_ord == "b1" {
+            "b2"
+        } else {
+            "b1"
+        }
+    }
+
     fn copy_port(&self) -> u16 {
-        port_of(if self.pri_ord == "b1" { "b2" } else { "b1" })
+        port_of(self.bak_ord())
+    }
+
+    /// Both planes heal and the probe reads the primary alive again.
+    fn flip(&mut self) {
+        let bak = self.bak_ord();
+        self.fh.mark("proxy", None, "flip", "both planes heal; the probe reads the primary alive");
+        self.fh.heal(&self.pri_ord, bak);
+        self.proxy.set_health(&self.pri_ord, WorkerHealth::Alive);
     }
 
     /// The ports of the workers that sent a message opening with `prefix`, each
@@ -135,7 +154,9 @@ async fn transfer_target_rings_during_the_misread(name: &str) -> Misread {
     let mut bob_dialog = at_bob.dialog();
     fh.advance(Duration::from_secs(1)).await;
 
-    fh.mark("proxy", None, "misread", "the probe reads the live primary dead");
+    let bak_ord = if pri_ord == "b1" { "b2" } else { "b1" };
+    fh.mark("proxy", None, "misread", "the replication is cut; the probe reads the primary dead");
+    fh.cut_streams(&pri_ord, bak_ord);
     proxy.set_health(&pri_ord, WorkerHealth::Dead);
     fh.advance(Duration::from_millis(200)).await;
     let api = r#"{"refer_key":"refer-allow-c","destination":{"host":"127.0.0.1","port":5090}}"#;
@@ -203,8 +224,7 @@ async fn hang_up_and_settle(mut m: Misread, name: &str) {
 async fn a_dial_made_during_the_misread_is_answered_at_the_primary_after_the_flip() {
     let name = "copys-dial-during-the-misread-answered-after-the-flip";
     let mut m = transfer_target_rings_during_the_misread(name).await;
-    m.fh.mark("proxy", None, "flip", "the probe reads the primary alive again");
-    m.proxy.set_health(&m.pri_ord, WorkerHealth::Alive);
+    m.flip();
     m.fh.advance(Duration::from_millis(500)).await;
     let answered_at = m.fh.now_ms() as u64;
     m.at_charlie.respond(200, "OK").with_sdp(ANSWER).await;
@@ -235,8 +255,7 @@ async fn a_dial_answered_during_the_misread_leaves_no_invite_open_at_the_primary
     m.at_charlie.respond(200, "OK").with_sdp(ANSWER).await;
     realigned(&m).await;
     let acked_at = m.fh.now_ms() as u64;
-    m.fh.mark("proxy", None, "flip", "the probe reads the primary alive again");
-    m.proxy.set_health(&m.pri_ord, WorkerHealth::Alive);
+    m.flip();
     m.fh.advance(INVITE_BOUND + Duration::from_secs(10)).await;
     let late: Vec<u64> = m
         .sends("INVITE sip:charlie@")

@@ -2,9 +2,10 @@
 //! of the per-call SUT trace carries the incarnation that recorded it
 //! (`b1#g1`), and the SUT log lines name their node rather than the process's.
 //!
-//! The call is served by both nodes while both live: the proxy misroutes a
-//! re-INVITE to the backup, whose copy serves the round (ADR-0014), and the
-//! healed route takes the BYE back to the primary. The call ends cleanly; the
+//! The call is served by both nodes while both live: behind a two-plane
+//! partition (ADR-0014) the backup's stream confirms the primary dead and the
+//! proxy misroutes a re-INVITE to the backup, whose copy serves the round; the
+//! healed planes take the BYE back to the primary. The call ends cleanly; the
 //! scenario then fails on purpose so the dump is written.
 
 use std::time::Duration;
@@ -36,7 +37,7 @@ fn fact_node(line: &str) -> Option<&str> {
 async fn a_two_node_dump_names_the_node_of_every_trace_fact_and_log_line() {
     let failed = expect_failure(async {
         let Established {
-            fh,
+            mut fh,
             alice,
             bob,
             proxy,
@@ -45,22 +46,28 @@ async fn a_two_node_dump_names_the_node_of_every_trace_fact_and_log_line() {
             w_b1,
             w_b2,
             primary_ord,
+            bak_ord,
             call_ref,
             mut dialog,
             ..
         } = establish("dump-names-the-node").await;
+        let backup = if primary_ord == "b1" { &w_b2 } else { &w_b1 };
 
-        // The backup's copy serves a re-INVITE round while the primary lives.
+        // Behind a two-plane partition the backup's copy serves a re-INVITE
+        // round while the primary lives.
+        fh.cut_streams(&primary_ord, &bak_ord);
         proxy.set_health(&primary_ord, WorkerHealth::Dead);
         fh.advance(Duration::from_millis(200)).await;
         let mut round = dialog.request(InDialogMethod::Invite, Some(OFFER)).await;
         bob.receive("INVITE").await.respond(200, "OK").with_sdp(ANSWER).await;
         round.expect(200).await;
+        assert!(backup.serves(&call_ref), "the backup's copy serves the round");
         dialog.ack(None).await;
         bob.receive("ACK").await;
         fh.advance(Duration::from_millis(500)).await;
 
-        // The healed route takes the BYE back to the primary.
+        // The healed planes take the BYE back to the primary.
+        fh.heal(&primary_ord, &bak_ord);
         proxy.set_health(&primary_ord, WorkerHealth::Alive);
         fh.advance(Duration::from_millis(200)).await;
         let mut bye = dialog.bye().await;

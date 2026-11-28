@@ -19,7 +19,9 @@
 //! the stream cannot tell: the copy's end releases the hold, the primary's
 //! refreshes are refused by the release fence, and the primary writes the one
 //! CDR when the partition heals. A verdict the stream does not confirm, or one
-//! the primary's frames answer before the end, releases nothing.
+//! the primary's frames answer before the end, takes nothing over: the
+//! backup relays the caller's BYE to the primary, which ends the call and
+//! releases its holds once.
 //!
 //! Beyond the failover sweep: the limiter hold timing of a deferred end.
 
@@ -30,6 +32,7 @@ use failover_harness::{
     assert_call_fully_over, cookie_field, total_cdrs_for, ReplicatedB2buaSut, WorkerHealth,
 };
 use repl_net::frame::Partition;
+use sip_message::generators::InDialogMethod;
 
 use crate::limiter_release_by_call::{limited_decision, spawn_workers, LimiterRig};
 
@@ -87,12 +90,19 @@ async fn place(name: &str) -> Placed {
     Placed { fh, alice, bob, rig, proxy, w_b1, w_b2, pri_ord, bak_ord, call_ref, dialog }
 }
 
-/// The primary's host is lost with its sockets open, its replication stream
-/// connected and silent, and the proxy reads it dead; the caller's BYE
-/// reaches the backup before the stream confirms the verdict at its idle
-/// bound. The copy ends the call and defers it, its holds kept; the confirmed
-/// verdict releases them, with no CDR. The primary departs: the sweep writes
-/// the one CDR, and its release frees nothing more.
+/// A copy taken over behind a two-plane partition (ADR-0014) ends the call
+/// once its primary is heard again, so it defers the end, its holds kept,
+/// with no CDR: the copy's writes are held from the primary while the
+/// primary's reach the copy. The primary's host is then lost with its sockets
+/// open and the proxy reads it dead again; the stream confirms the verdict at
+/// its silence bound and the verdict's sweep releases the deferred holds. The
+/// primary departs: the sweep writes the one CDR, and its release frees
+/// nothing more.
+///
+/// Timing axes: the first verdict meets the stream cut, and the copy takes
+/// the caller's INFO; the cut heals into the one-way hold at once, before
+/// either node reconnects; the BYE comes once the backup hears the primary;
+/// the second verdict comes after it.
 #[tokio::test(start_paused = true)]
 async fn an_end_deferred_before_the_verdict_releases_its_holds_at_the_confirmed_verdict() {
     let Placed {
@@ -109,19 +119,40 @@ async fn an_end_deferred_before_the_verdict_releases_its_holds_at_the_confirmed_
         mut dialog,
     } = place("limiter-release-at-the-verdict").await;
     let (primary, backup) = if pri_ord == "b1" { (&mut w_b1, &w_b2) } else { (&mut w_b2, &w_b1) };
-    fh.partition(&pri_ord, &bak_ord);
-    fh.cut_signalling(&pri_ord, primary.sip_addr());
+    fh.cut_streams(&pri_ord, &bak_ord);
     proxy.set_health(&pri_ord, WorkerHealth::Dead);
     fh.advance(Duration::from_millis(300)).await;
-    assert_eq!(backup.metrics().dead_verdicts_taken_total(), 1, "the verdict is told");
+    assert_eq!(backup.metrics().dead_verdicts_unconfirmed_total(), 0, "the cut stream confirms");
+    let mut info = dialog.request(InDialogMethod::Info, None).await;
+    bob.receive("INFO").await.respond(200, "OK").await;
+    info.expect(200).await;
+    assert!(backup.serves(&call_ref), "the copy takes the INFO");
+
+    fh.heal(&pri_ord, &bak_ord);
+    fh.hold_writes(&bak_ord, &pri_ord);
+    let heard = fh
+        .pump_until(Duration::from_millis(100), Duration::from_secs(10), async || {
+            primary.flow_caught_up(&bak_ord, Partition::Bak)
+        })
+        .await;
+    assert!(heard, "the backup streams from the primary again");
+    fh.advance(Duration::from_secs(1)).await;
 
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
-    fh.advance(Duration::from_millis(100)).await;
-    assert_eq!(rig.holds(), [1, 1, 0], "the end defers its holds: the verdict waits on the stream");
+    fh.advance(Duration::from_millis(500)).await;
+    assert_eq!(rig.holds(), [1, 1, 0], "the copy's end defers its holds: the primary is heard");
+    assert_eq!(total_cdrs_for(&[backup], &call_ref), 0, "and its CDR");
     assert!(backup.holds_any_trace(&call_ref).await, "the backup keeps the ended call");
 
+    fh.mark(&pri_ord, None, "lost", "the primary's host answers nothing");
+    fh.partition(&pri_ord, &bak_ord);
+    fh.cut_signalling(&pri_ord, primary.sip_addr());
+    proxy.set_health(&pri_ord, WorkerHealth::Alive);
+    fh.advance(Duration::from_millis(100)).await;
+    proxy.set_health(&pri_ord, WorkerHealth::Dead);
     fh.advance(CONFIRMED_WITHIN).await;
-    assert_eq!(backup.metrics().dead_verdicts_unconfirmed_total(), 0, "the stream confirmed it");
+    assert_eq!(backup.metrics().dead_verdicts_taken_total(), 2, "the second verdict is told");
+    assert_eq!(backup.metrics().dead_verdicts_unconfirmed_total(), 0, "the silent stream confirms");
     assert_eq!(rig.holds(), [0, 0, 0], "the confirmed verdict released the deferred holds");
     assert_eq!(total_cdrs_for(&[backup], &call_ref), 0, "the CDR still waits for the primary");
     assert!(backup.holds_any_trace(&call_ref).await, "and so does the ended call");
@@ -276,14 +307,13 @@ async fn a_misread_verdict_behind_a_partition_keeps_one_cdr_and_the_count() {
 }
 
 /// The proxy reads a live primary dead while its frames still reach the
-/// backup: the verdict is not confirmed. The caller's BYE ends the call on the
-/// backup while the backup's writes to the primary are held: the copy defers
-/// and releases nothing. The writes flow again; the primary reconciles the end:
-/// one CDR, one release.
+/// backup: the verdict is not confirmed. The caller's BYE, which the proxy
+/// routes to the backup, is relayed to the primary, which ends the call: one
+/// CDR, one release, nothing taken over.
 #[tokio::test(start_paused = true)]
 async fn an_unconfirmed_verdict_releases_nothing() {
     let Placed {
-        mut fh,
+        fh,
         alice,
         bob,
         rig,
@@ -291,24 +321,20 @@ async fn an_unconfirmed_verdict_releases_nothing() {
         w_b1,
         w_b2,
         pri_ord,
-        bak_ord,
+        bak_ord: _,
         call_ref,
         mut dialog,
     } = place("limiter-release-at-an-unconfirmed-verdict").await;
     let (primary, backup) = if pri_ord == "b1" { (&w_b1, &w_b2) } else { (&w_b2, &w_b1) };
-    fh.stall(&bak_ord, &pri_ord);
     proxy.set_health(&pri_ord, WorkerHealth::Dead);
     fh.advance(CONFIRMED_WITHIN).await;
     assert_eq!(backup.metrics().dead_verdicts_taken_total(), 1, "the verdict is told");
     assert_eq!(backup.metrics().dead_verdicts_unconfirmed_total(), 1, "the stream speaks for it");
     let releases_before = rig.store.stats().releases_total;
+    let hydrated = backup.metrics().repl_takeover_hydrated_total();
 
-    scenario_harness::callflow::hangup(&mut dialog, &bob).await;
-    fh.advance(Duration::from_millis(500)).await;
-    assert_eq!(rig.holds(), [1, 1, 0], "the backup's end releases nothing");
-    assert_eq!(rig.store.stats().releases_total, releases_before, "no release left");
-
-    fh.resume(&bak_ord, &pri_ord);
+    relayed_hangup_ends_the_call_at_the_primary(&fh, &bob, &mut dialog, backup, hydrated).await;
+    assert_eq!(rig.store.stats().releases_total, releases_before + 1, "the primary released once");
     proxy.set_health(&pri_ord, WorkerHealth::Alive);
     let reconciled = fh
         .settle_terminal(async || {
@@ -317,7 +343,7 @@ async fn an_unconfirmed_verdict_releases_nothing() {
                 && !backup.holds_any_trace(&call_ref).await
         })
         .await;
-    assert!(reconciled, "the primary reconciled the backup's end");
+    assert!(reconciled, "the primary ended the call");
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(rig.holds(), [0, 0, 0], "the primary released the holds");
     assert_eq!(rig.store.stats().releases_total, releases_before + 1, "once");
@@ -329,9 +355,8 @@ async fn an_unconfirmed_verdict_releases_nothing() {
 /// A confirmed verdict on a live primary behind a partition, then the
 /// partition heals and the primary's frames reach the backup again: the
 /// primary no longer reads dead. The caller's BYE, which the proxy still
-/// routes to the backup, ends the call there while the backup's writes to the
-/// primary are held: the copy defers and releases nothing. The writes flow
-/// again; the primary reconciles the end: one CDR, one release.
+/// routes to the backup, is relayed to the primary, which ends the call: one
+/// CDR, one release, nothing taken over.
 #[tokio::test(start_paused = true)]
 async fn a_verdict_the_primary_s_frames_answer_releases_nothing_at_a_later_end() {
     let Placed {
@@ -361,15 +386,11 @@ async fn a_verdict_the_primary_s_frames_answer_releases_nothing_at_a_later_end()
         .await;
     assert!(streaming, "the backup streams from the primary again");
     fh.advance(Duration::from_secs(1)).await;
-    fh.stall(&bak_ord, &pri_ord);
     let releases_before = rig.store.stats().releases_total;
+    let hydrated = backup.metrics().repl_takeover_hydrated_total();
 
-    scenario_harness::callflow::hangup(&mut dialog, &bob).await;
-    fh.advance(Duration::from_millis(500)).await;
-    assert_eq!(rig.holds(), [1, 1, 0], "the backup's end releases nothing: the primary was heard");
-    assert_eq!(rig.store.stats().releases_total, releases_before, "no release left");
-
-    fh.resume(&bak_ord, &pri_ord);
+    relayed_hangup_ends_the_call_at_the_primary(&fh, &bob, &mut dialog, backup, hydrated).await;
+    assert_eq!(rig.store.stats().releases_total, releases_before + 1, "the primary released once");
     proxy.set_health(&pri_ord, WorkerHealth::Alive);
     let reconciled = fh
         .settle_terminal(async || {
@@ -378,11 +399,28 @@ async fn a_verdict_the_primary_s_frames_answer_releases_nothing_at_a_later_end()
                 && !backup.holds_any_trace(&call_ref).await
         })
         .await;
-    assert!(reconciled, "the primary reconciled the backup's end");
+    assert!(reconciled, "the primary ended the call");
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(rig.holds(), [0, 0, 0], "the primary released the holds");
     assert_eq!(rig.store.stats().releases_total, releases_before + 1, "once");
     rig.release_witnesses();
     assert_call_fully_over(&[primary, backup], &call_ref, &rig.store).await;
     drop(proxy);
+}
+
+/// The caller hangs up through the proxy, which routes the BYE to the backup;
+/// the backup hears the primary and relays it there, so the primary ends the
+/// call and releases its holds at once. Nothing is taken over.
+async fn relayed_hangup_ends_the_call_at_the_primary(
+    fh: &failover_harness::FailoverHarness,
+    bob: &scenario_harness::Agent,
+    dialog: &mut scenario_harness::Dialog,
+    backup: &ReplicatedB2buaSut,
+    hydrated: u64,
+) {
+    let relayed = backup.metrics().routed_relayed_total();
+    scenario_harness::callflow::hangup(dialog, bob).await;
+    fh.advance(Duration::from_millis(500)).await;
+    assert!(backup.metrics().routed_relayed_total() > relayed, "the backup relays the BYE");
+    assert_eq!(backup.metrics().repl_takeover_hydrated_total(), hydrated, "nothing taken over");
 }

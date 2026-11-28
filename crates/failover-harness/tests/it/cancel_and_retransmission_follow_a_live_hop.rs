@@ -6,9 +6,9 @@
 //!
 //! ```text
 //!   cancel   the proxy reads P dead (P keeps running) · the caller's
-//!            re-INVITE → C, relayed, the callee's 100 · the proxy reads P
-//!            alive again · the caller's CANCEL → C: 200 + 487, the callee's
-//!            side cancelled and its 487 ACKed
+//!            re-INVITE → B, relayed to P, the callee's 100 · the proxy reads
+//!            P alive again · the caller's CANCEL → B, relayed to P: 200 +
+//!            487, the callee's side cancelled and its 487 ACKed
 //!   rtx      the callee's 2xx to the initial INVITE replicates but never
 //!            reaches the caller · P is killed, the peers are not told · the
 //!            caller's INVITE retransmission → C, which answers the 2xx it
@@ -38,6 +38,10 @@ const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0
 
 const ALICE: &str = "127.0.0.1:5060";
 const BOB: &str = "127.0.0.1:5070";
+
+/// How long the backup's stream takes to refute a told verdict on a live
+/// primary: a frame from it after the verdict.
+const REFUTED_WITHIN: Duration = Duration::from_millis(500);
 
 /// The proxy misreads the primary dead while it holds the caller's INVITE
 /// undecided; the caller's retransmission then follows the cookie to the
@@ -230,29 +234,38 @@ async fn a_retransmission_placed_afresh_on_the_backup_draws_the_replicated_2xx()
     drop(proxy);
 }
 
-/// The caller's CANCEL of a re-INVITE round the takeover copy relays reaches
-/// that copy, though the proxy reads the primary alive again by then.
+/// The caller's CANCEL of a re-INVITE round goes where the round went, the
+/// backup the proxy routed it to while it read the primary dead, though the
+/// proxy reads the primary alive again by then. The backup's stream hears the
+/// primary, so it relays both to the primary, where the round's transaction
+/// lives: the primary cancels the round and nothing is taken over. Timing
+/// axis: the round leaves once the stream refuted the told verdict.
 #[tokio::test(start_paused = true)]
-async fn a_cancel_follows_its_reinvite_to_the_copy_after_the_primary_reads_alive_again() {
-    let name = "cancel-follows-its-reinvite-to-the-copy";
+async fn a_cancel_follows_its_reinvite_to_the_backup_which_relays_both_to_the_primary() {
+    let name = "cancel-follows-its-reinvite-to-the-backup";
     let mut fh = FailoverHarness::new(name, &["b1", "b2"]);
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let (proxy, w_b1, w_b2) = bring_up(&mut fh).await;
     let (mut dialog, pri_ord) = establish(&fh, &alice, &bob, &proxy).await;
     let call_ref = synchronized_call_ref(&pri_ord, &w_b1, &w_b2).await;
-    let survivor = survivor_of(&pri_ord, &w_b1, &w_b2);
-    let hydrated_before = survivor.metrics().repl_takeover_hydrated_total();
+    let backup = survivor_of(&pri_ord, &w_b1, &w_b2);
+    let hydrated_before = backup.metrics().repl_takeover_hydrated_total();
+    let relayed_before = backup.metrics().routed_relayed_total();
 
-    // ── the proxy reads P dead; the round goes to C, which relays it ────────
+    // ── the proxy reads P dead; the round goes to B, which relays it to P ───
     fh.mark(&pri_ord, None, "misread dead", "the proxy reads the running primary dead");
     proxy.set_health(&pri_ord, WorkerHealth::Dead);
+    fh.advance(REFUTED_WITHIN).await;
+    assert_eq!(backup.metrics().dead_verdicts_unconfirmed_total(), 1, "the stream refuted it");
     let mut reinvite = dialog.reinvite(Some(REOFFER)).await;
     reinvite.expect(100).await;
     let mut at_bob = bob.receive("INVITE").await;
     at_bob.respond(100, "Trying").await;
     fh.advance(REPLICATE).await;
-    assert_taken_over_once(survivor, hydrated_before);
+    assert_not_taken_over(backup, hydrated_before, &call_ref);
+    let relayed_round = backup.metrics().routed_relayed_total();
+    assert!(relayed_round > relayed_before, "the backup relays the round to the primary");
 
     // ── the proxy reads P alive again; the caller CANCELs the round ─────────
     fh.mark(&pri_ord, None, "alive", "the proxy reads the primary alive again");
@@ -263,6 +276,14 @@ async fn a_cancel_follows_its_reinvite_to_the_copy_after_the_primary_reads_alive
     at_bob.respond(487, "Request Terminated").await;
     reinvite.expect(487).await;
     bob.receive_absorbing("ACK", &["INVITE"]).await;
+    let cancels_to_backup = fh
+        .sip_entries()
+        .iter()
+        .filter(|e| e.to == backup.sip_addr() && e.delivered && e.opens_with("CANCEL "))
+        .count();
+    assert!(cancels_to_backup >= 1, "the proxy sends the CANCEL where its re-INVITE went");
+    assert!(backup.metrics().routed_relayed_total() > relayed_round, "the backup relays it");
+    assert_not_taken_over(backup, hydrated_before, &call_ref);
     assert_eq!(round_invites_sent_to(&fh, bob.addr(), REOFFER), 1, "one b-leg INVITE");
 
     // ── the call lives on and is hung up ─────────────────────────────────────

@@ -1,13 +1,15 @@
 //! **A re-INVITE round the backup's copy serves, crossing the primary's own
-//! writes.** The proxy misroutes the caller's re-INVITE to the backup while
-//! the primary lives (ADR-0014); the copy relays it, and the primary reads the
-//! relay. Then the replication between the two nodes is cut: the primary
-//! serves the callee's INFO on its own while the copy takes the round's final,
-//! so neither write reaches the other node until the cut heals. Each copy made
-//! a compared write the other never read, so neither contains the other
-//! (ADR-0055 §7): once healed, the call ends cleanly from the union of both —
-//! every dialog BYEd at the higher of both CSeqs, one CDR — whatever the
-//! round reached at the copy and whatever the primary holds of its INFO.
+//! writes.** Behind a two-plane partition (ADR-0014) the replication between
+//! the two nodes is cut and the proxy misroutes the caller's re-INVITE to the
+//! backup while the primary lives: the backup's stream confirms the primary
+//! dead, and its copy relays the round. The replication heals long enough for
+//! the primary to read the relay, then is cut again: the primary serves the
+//! callee's INFO on its own while the copy takes the round's final, so neither
+//! write reaches the other node until the cut heals. Each copy made a compared
+//! write the other never read, so neither contains the other (ADR-0055 §7):
+//! once healed, the call ends cleanly from the union of both — every dialog
+//! BYEd at the higher of both CSeqs, one CDR — whatever the round reached at
+//! the copy and whatever the primary holds of its INFO.
 //!
 //! Beyond the failover sweep: re-INVITE rounds crossing between a misrouted copy and its live
 //! primary.
@@ -20,6 +22,15 @@ use sip_message::generators::InDialogMethod;
 
 use crate::call_terminate_on_backup::{establish, Established, ANSWER, OFFER};
 use crate::diverged_end::{accept_the_clean_end, answer_the_clean_end};
+use crate::reinvite_2xx_acked_through_the_primary::info_past_copies_of_the_answer;
+use crate::two_plane::{copy_serves, misread_behind_a_cut};
+
+/// How long the replication between the two nodes takes to settle.
+const SETTLE: Duration = Duration::from_millis(500);
+
+/// How long the primary has to read the copy's answered round once the cut
+/// heals.
+const ANSWER_READ: Duration = Duration::from_millis(400);
 
 /// The call with the caller's re-INVITE round open at the copy, the primary
 /// holding the relay, and the replication between the two nodes cut; the
@@ -32,16 +43,18 @@ struct Crossed {
 
 async fn cross(name: &str) -> Crossed {
     let mut est = establish(name).await;
-    let backup = if est.primary_ord == "b1" { &est.w_b2 } else { &est.w_b1 };
-    est.proxy.set_health(&est.primary_ord, WorkerHealth::Dead);
+    let (p_ord, b_ord) = (est.primary_ord.clone(), est.bak_ord.clone());
+    misread_behind_a_cut(&mut est);
     est.fh.advance(Duration::from_millis(200)).await;
     let mut round = est.dialog.request(InDialogMethod::Invite, Some(OFFER)).await;
     let at_bob = est.bob.receive("INVITE").await;
     round.expect(100).await;
     est.fh.advance(Duration::from_millis(300)).await;
-    assert!(backup.serves(&est.call_ref), "the backup's copy serves the round");
-    est.fh.partition(&est.primary_ord, &est.bak_ord);
-    est.proxy.set_health(&est.primary_ord, WorkerHealth::Alive);
+    assert!(copy_serves(&est), "the backup's copy serves the round");
+    est.fh.heal(&p_ord, &b_ord);
+    est.fh.advance(SETTLE).await;
+    est.fh.partition(&p_ord, &b_ord);
+    est.proxy.set_health(&p_ord, WorkerHealth::Alive);
     Crossed { est, round, at_bob }
 }
 
@@ -158,25 +171,37 @@ async fn a_round_ended_at_the_copy_with_the_next_round_open_ends_the_call() {
     heal_and_end(&mut est).await;
 }
 
-/// The copy relays the round's 2xx and the primary reads it, so the primary
-/// awaits the caller's ACK. Then the replication is cut: the primary relays a
-/// whole INFO while the copy relays the caller's ACK. Once healed the call
-/// ends.
+/// The copy relays the round's 2xx and, the replication healed, the primary
+/// reads it, so the primary awaits the caller's ACK. Then the replication is
+/// cut again: the primary relays a whole INFO while the copy relays the
+/// caller's ACK. Once healed the call ends.
 #[tokio::test(start_paused = true)]
 async fn an_answered_round_acked_at_the_copy_across_the_primarys_info_ends_the_call() {
     let mut est = establish("crossed-round-answered-then-acked").await;
     let (p_ord, b_ord) = (est.primary_ord.clone(), est.bak_ord.clone());
-    est.proxy.set_health(&p_ord, WorkerHealth::Dead);
+    misread_behind_a_cut(&mut est);
     est.fh.advance(Duration::from_millis(200)).await;
     let mut round = est.dialog.request(InDialogMethod::Invite, Some(OFFER)).await;
     let mut at_bob = est.bob.receive("INVITE").await;
     round.expect(100).await;
     at_bob.respond(200, "OK").with_sdp(ANSWER).await;
     let answer = round.expect(200).await;
-    est.fh.advance(Duration::from_millis(150)).await;
+    assert!(copy_serves(&est), "the backup's copy serves the round");
+    est.fh.heal(&p_ord, &b_ord);
+    let primary = if p_ord == "b1" { &est.w_b1 } else { &est.w_b2 };
+    let call_ref = &est.call_ref;
+    let read = est
+        .fh
+        .pump_until(Duration::from_millis(10), ANSWER_READ, async || {
+            primary
+                .live_call(call_ref)
+                .is_some_and(|c| c.a_leg.dialogs.iter().any(|d| d.answered_invite.is_some()))
+        })
+        .await;
+    assert!(read, "the primary reads the copy's answered round");
     est.fh.partition(&p_ord, &b_ord);
     est.proxy.set_health(&p_ord, WorkerHealth::Alive);
-    info_through_the_primary(&est.alice, &mut est.bob_dialog).await;
+    info_past_copies_of_the_answer(&est.alice, &mut est.bob_dialog).await;
     est.proxy.set_health(&p_ord, WorkerHealth::Dead);
     est.dialog.ack_for(answer.cseq().seq(), None).await;
     est.bob.receive("ACK").await;

@@ -170,6 +170,7 @@ mod three_worker_support;
 mod timer_generation_takeover;
 mod transparent_v1;
 mod turn_point_verbs;
+mod two_plane;
 mod unbacked_turns_write_nothing;
 mod undecided_call_settled_on_departure;
 mod unheld_2xx_copies_bounded;

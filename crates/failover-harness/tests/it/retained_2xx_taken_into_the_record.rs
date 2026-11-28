@@ -1,8 +1,10 @@
-//! **A 2xx the backup's copy retains, taken into the primary's record.** The
-//! proxy misroutes the caller's re-INVITE to the backup while the primary
-//! lives (ADR-0014); the copy relays it and the callee's 2xx, which is lost on
-//! its way to the caller. The copy's writes reach the primary, whose record
-//! then holds the answered round and its retained 2xx. Read alive again, the
+//! **A 2xx the backup's copy retains, taken into the primary's record.**
+//! Behind a two-plane partition (ADR-0014) the replication between the two
+//! nodes is cut and the proxy misroutes the caller's re-INVITE to the backup
+//! while the primary lives: the backup's stream confirms the primary dead and
+//! the copy relays the round and the callee's 2xx, which is lost on its way to
+//! the caller. The cut heals and the copy's writes reach the primary, whose
+//! record then holds the answered round and its retained 2xx. Read alive again, the
 //! primary receives the caller's retransmission of the re-INVITE: its
 //! transaction layer holds that INVITE's server transaction in RFC 6026
 //! Accepted, seeded from the record it took, and answers the copy with the retained 2xx —
@@ -29,9 +31,14 @@ use crate::call_terminate_on_backup::{establish, Established, ANSWER, OFFER};
 use crate::crossed_reinvite_round::caller_hangs_up;
 use crate::inflight_resend::last_request_sent;
 use crate::reinvite_2xx_acked_through_the_primary::re_ack_copies;
+use crate::two_plane::{copy_serves, misread_behind_a_cut};
 
 /// How long the replication between the two nodes takes to settle.
 const SETTLE: Duration = Duration::from_millis(500);
+
+/// How long the primary has to take the copy's write once the cut heals: the
+/// pullers' reconnect backoff and the catch-up.
+const TAKEN_WITHIN: Duration = Duration::from_secs(3);
 
 /// The statuses of the INVITE responses `from` put on the wire toward `to`
 /// after the first `since` entries of the recorded wire.
@@ -65,10 +72,10 @@ fn nodes(est: &Established) -> (&ReplicatedB2buaSut, &ReplicatedB2buaSut) {
 #[tokio::test(start_paused = true)]
 async fn a_reinvite_retransmitted_to_the_primary_draws_the_2xx_its_copy_retained() {
     let mut est = establish("retained-2xx-taken-into-the-record").await;
-    let p_ord = est.primary_ord.clone();
+    let (p_ord, b_ord) = (est.primary_ord.clone(), est.bak_ord.clone());
 
-    // ── The round goes through the copy; its 2xx is lost to the caller ──────
-    est.proxy.set_health(&p_ord, WorkerHealth::Dead);
+    // ── Behind a cut, the round goes through the copy; its 2xx is lost ──────
+    misread_behind_a_cut(&mut est);
     est.fh.advance(Duration::from_millis(200)).await;
     let round = est.dialog.send_request(InDialogMethod::Invite).with_sdp(OFFER).send().await;
     let cseq = round.sent_invite().expect("the re-INVITE").cseq().seq();
@@ -78,13 +85,21 @@ async fn a_reinvite_retransmitted_to_the_primary_draws_the_2xx_its_copy_retained
     est.fh.advance(SETTLE).await;
     at_bob.respond(200, "OK").with_sdp(ANSWER).await;
     est.fh.advance(SETTLE).await;
-    let (primary, copy) = nodes(&est);
-    assert!(copy.serves(&est.call_ref), "the copy serves the round");
-    let record = primary.live_call(&est.call_ref).expect("the primary serves the call");
-    assert!(
-        record.a_leg.dialogs.iter().any(|d| d.answered_invite.is_some()),
-        "the primary's record holds the retained 2xx the copy's write carried",
-    );
+    assert!(copy_serves(&est), "the copy serves the round");
+
+    // ── The cut heals: the copy's write reaches the primary ─────────────────
+    est.fh.heal(&p_ord, &b_ord);
+    let (primary, _) = nodes(&est);
+    let call_ref = &est.call_ref;
+    let taken = est
+        .fh
+        .pump_until(Duration::from_millis(50), TAKEN_WITHIN, async || {
+            primary.live_call(call_ref).is_some_and(|record| {
+                record.a_leg.dialogs.iter().any(|d| d.answered_invite.is_some())
+            })
+        })
+        .await;
+    assert!(taken, "the primary's record holds the retained 2xx the copy's write carried");
 
     // ── Read alive, the primary receives the caller's Timer A rung ──────────
     est.proxy.set_health(&p_ord, WorkerHealth::Alive);
