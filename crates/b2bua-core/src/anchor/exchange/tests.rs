@@ -1,6 +1,6 @@
 use call::Call;
 
-use super::{exchange_opened, offer_refused};
+use super::{exchange_opened, offer_refused, previewing};
 use crate::anchor::tests::{addr, anchored};
 use crate::anchor::{anchor_of, anchor_on_leg, AnchorSideId, PartyAddress};
 use crate::rules::relay::{Author, Carried};
@@ -64,6 +64,18 @@ fn a_reoffer_takes_effect_once_its_answer_crosses() {
     cross(&mut call, CALLEE, Carried::Answering, BOB);
     assert_eq!(far(&call, AnchorSideId::Caller), Some(addr(ALICE_MOVED)), "answered");
     assert_eq!(anchor_of(&call).unwrap().offered, None);
+}
+
+#[test]
+fn a_previewed_answer_settles_no_offer_and_the_answer_after_it_does() {
+    let mut call = answered();
+    let caller = call.a_leg.leg_id.clone();
+    cross(&mut call, &caller, Carried::InDialog, ALICE_MOVED);
+    previewing(&mut call, |call| cross(call, CALLEE, Carried::Answering, BOB));
+    assert_eq!(far(&call, AnchorSideId::Caller), Some(addr(ALICE)), "previewed");
+    assert!(anchor_of(&call).unwrap().offered.is_some(), "the offer is still held");
+    cross(&mut call, CALLEE, Carried::Answering, BOB);
+    assert_eq!(far(&call, AnchorSideId::Caller), Some(addr(ALICE_MOVED)), "answered");
 }
 
 #[test]

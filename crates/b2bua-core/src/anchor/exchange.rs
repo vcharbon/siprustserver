@@ -2,8 +2,11 @@
 //! description of the initial INVITE's exchange, and the first a side's
 //! party states, take effect as they cross: no earlier address stands.
 //! Inside the dialog an offer's address is held ([`HeldOffer`]) until its
-//! answer crosses, the session staying as it was meanwhile (§8.3.1); a
-//! refusal of the offer (RFC 3261 §14.1) or a new exchange drops it.
+//! answer crosses, the session staying as it was meanwhile (§8.3.1): in a
+//! 2xx, a reliable provisional (RFC 3262), an ACK, or a PRACK or UPDATE
+//! exchange; a provisional that is not reliable previews the answer and
+//! settles nothing ([`previewing`]). A refusal of the offer (RFC 3261 §14.1)
+//! or a new exchange drops it.
 
 use call::Call;
 
@@ -40,6 +43,20 @@ fn settle(anchor: &mut CallAnchor, side: AnchorSideId, far: Option<PartyAddress>
     if let Some(far) = far {
         anchor.side_mut(side).far = Some(far);
     }
+}
+
+/// `cross(call)`, the crossing of a description that previews an answer
+/// inside the dialog (a provisional that is not reliable, RFC 3262 §1),
+/// with `call`'s anchor as it was before: the description is moved onto
+/// the relay as any is, and settles no offer and moves no side. A call
+/// carrying no anchor is left as `cross` makes it.
+pub fn previewing<R>(call: &mut Call, cross: impl FnOnce(&mut Call) -> R) -> R {
+    let held = anchor_of(call);
+    let crossed = cross(call);
+    if let Some(anchor) = held {
+        set_anchor(call, &anchor);
+    }
+    crossed
 }
 
 /// `call` with no offer held: a new exchange opened on one of its legs. A

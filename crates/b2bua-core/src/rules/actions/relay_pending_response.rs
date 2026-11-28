@@ -28,7 +28,9 @@ impl ActionExecutor<'_> {
     /// re-INVITE advertises this face's capability set (RFC 3261 §13.2.1); a
     /// 2xx to OPTIONS advertises what `relayed_options_advertisement` names
     /// (§11.2). A non-2xx final to an INVITE or an UPDATE refuses the offer
-    /// an anchored call holds of the originator ([`crate::anchor::offer_refused`]).
+    /// an anchored call holds of the originator ([`crate::anchor::offer_refused`]);
+    /// a provisional that is not reliable previews the answer and settles
+    /// none ([`crate::anchor::previewing`]).
     pub(super) fn relay_pending_response(
         &mut self,
         call: &mut Call,
@@ -140,18 +142,30 @@ impl ActionExecutor<'_> {
                 our_tag: shown_tag_of(&pending).unwrap_or_default(),
                 peer_tag,
             });
+        let previews = (101..200).contains(&status) && relay::reliable_rseq(r.resp).is_none();
         let relay_body = match &holder {
             RecordHolder::Retired(_) => r.body.clone(),
-            RecordHolder::Dialog(_) => relay::continue_on_leg(
-                call,
-                target_leg,
-                dialog.as_ref(),
-                relay::Author::Leg(source_leg_id),
-                relay::Carried::answering(&Method::from_wire(&r.cseq_method), status),
-                r.body.clone(),
-                relay::description_in(&r.body, r.content_type.as_ref(), &transparent_headers),
-                self.config.sdp_form.as_ref(),
-            ),
+            RecordHolder::Dialog(_) => {
+                let description =
+                    relay::description_in(&r.body, r.content_type.as_ref(), &transparent_headers);
+                let cross = |call: &mut Call| {
+                    relay::continue_on_leg(
+                        call,
+                        target_leg,
+                        dialog.as_ref(),
+                        relay::Author::Leg(source_leg_id),
+                        relay::Carried::answering(&Method::from_wire(&r.cseq_method), status),
+                        r.body.clone(),
+                        description,
+                        self.config.sdp_form.as_ref(),
+                    )
+                };
+                if previews {
+                    crate::anchor::previewing(call, cross)
+                } else {
+                    cross(call)
+                }
+            }
         };
         let opts = snapshot_response_opts(
             &pending,

@@ -21,7 +21,7 @@ mod exchange;
 
 pub use commands::{state_far_addresses, AnchorObligation};
 pub use crossing::{anchor_dialled_invite, anchor_on_leg, DialledBy};
-pub use exchange::{exchange_opened, offer_refused};
+pub use exchange::{exchange_opened, offer_refused, previewing};
 
 /// The core-reserved `Call.ext` slot the anchor rides in: named with
 /// [`b2bua_sdk::service::CORE_SLOT_PREFIX`], so no service's slice takes it,
