@@ -77,6 +77,7 @@ mod limiter_retargeted_takeover;
 mod limiter_uncounted_calls;
 mod live_primary_read_dead;
 mod live_primary_read_dead_while_its_invite_rings;
+mod liveness_on_the_probe;
 mod long_ring_ha;
 mod message_ring_takeover;
 mod new_call_acceptance;
