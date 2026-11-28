@@ -53,7 +53,12 @@ impl Scene {
 
     /// A relay of `pairs` pairs from [`FIRST_PORT`].
     pub fn with_pairs(name: &str, pairs: u16) -> Self {
-        let h = Harness::new(name);
+        Self::on(Harness::new(name), pairs)
+    }
+
+    /// A relay of `pairs` pairs from [`FIRST_PORT`] on the recorded fabric of
+    /// `h`.
+    pub fn on(h: Harness, pairs: u16) -> Self {
         let config = RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, INACTIVITY).unwrap();
         let (relay, notices) = media_relay::spawn(recorded(&h), config);
         Self { h, relay, notices, sends: SendLedger::default() }
@@ -64,6 +69,19 @@ impl Scene {
         let (endpoint, _) = self.h.bind_peer(name, addr).await;
         let player =
             Player::new(endpoint, PlayerConfig::for_address(addr.parse().unwrap())).unwrap();
+        self.sends.watch(name, &player);
+        player
+    }
+
+    /// A player named `name` bound as a pair, RTP at `addr` and RTCP on the
+    /// port above (RFC 3550 §11), playing by `config`, watched by
+    /// [`sends`](Self::sends).
+    pub async fn paired(&self, name: &str, addr: &str, config: PlayerConfig) -> Player {
+        let rtp: SocketAddr = addr.parse().unwrap();
+        let rtcp = SocketAddr::new(rtp.ip(), rtp.port() + 1).to_string();
+        let (rtp_endpoint, _) = self.h.bind_peer(name, addr).await;
+        let (rtcp_endpoint, _) = self.h.bind_peer(format!("{name}-rtcp"), &rtcp).await;
+        let player = Player::with_rtcp(rtp_endpoint, rtcp_endpoint, config).unwrap();
         self.sends.watch(name, &player);
         player
     }
