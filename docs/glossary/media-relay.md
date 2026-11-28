@@ -70,6 +70,31 @@ it: the same `media-relay` code as on real UDP.
 **Anchored call**:
 A call the B2BUA holds a relay session for: allocated, both sides, in the
 call's initial consult once it is routed, and released when the call ends.
+The session is named from the call: its name is the call's incarnation
+(`b2bua::anchor::session_name`), minted at its birth and in its creation
+write, never its Call-ID alone, since a retried INVITE is born on the
+`call_ref` of the call it retries and a late release of the ended call
+would cut the new call's media. Every owner of the call, and every port on
+the relay pair, names it alike: an allocation repeated under one name
+answers the sides the relay holds for it, and any node holding the record
+releases it by name, a repeated release freeing nothing.
+The release is owed from the creation write: a worker given a relay writes
+the anchor slot, naming the relay pair and holding no grant, into the
+record of every call it consults, and the slot alone makes the release
+owed (`b2bua::anchor::AnchorObligation`, which that worker registers on
+`ObligationSet::with`). The relay's grant fills the slot once it answers.
+A turn that panics, trips a per-call cap or runs out of budget after the
+relay allocated ends the call from a record that owes the session all the
+same. The birth turn whose decision ends the call unrouted clears the
+slot, so its end asks the relay for nothing; a later consult of the call,
+a backup's re-ask, never clears it, since the first owner may have
+allocated. A release with no turn takes the limiter key's gates, which a
+wrong release would cut live media past: the end a copy defers to its
+primary releases the session with its wire only when that primary is read
+dead, confirmed on the replication stream; the ended body met at such a
+verdict and the deferred terminal evicted at the replica reap release it
+with the key; a stuck poll's discharge releases it from the record as the
+store holds it.
 Its caller side faces the a-leg, its callee side every leg the stack dials.
 Each description the stack puts on a leg names the relay side facing that
 leg. Its author's address becomes the far address of the author's side as it
@@ -83,11 +108,11 @@ The anchor rides a core slot of the call record: no service's ext cap counts
 it, and no service's seed or rule writes it. The slot is open to reads: a
 rule's `RuleCall::ext()` shows it, and so does the call a seed runs on.
 Whether a service may read it is left to the design of the media port.
-Anchors that share a relay draw their sessions' relay ids, which are `u64`s,
-from a hash of their instance tokens: they hold sessions apart by odds,
-about `2 * sessions / 2^64` for a pair, not by guarantee, and two anchors
-that draw one id share its relay session silently. A session name the relay
-keys on, as a production relay gives, is left to the same design.
+The simulated relay keys a session by a `u64`: `media-anchor` draws it from
+the session's name by FNV-1a, spelled out so that every anchor on the
+relay, in any process, draws one id from one name. Two names share an id
+by odds, about `sessions / 2^64` for a session, and then share its relay
+session silently.
 A worker given no media relay anchors no call (`b2bua::anchor`). Not a
 message anchor (a shape's message name), nor a max-duration anchor.
 
@@ -130,21 +155,15 @@ Not built for an anchored call:
 
 An anchored call's relay session is left held, with no release, when:
 
-- the initial turn panics after its consult allocated, on the same route as
-  the route's limiter admit;
-- the poll watchdog reads the initial turn stuck after its consult
-  allocated: the discharge ends the call from a record that holds no grant;
-- the node stops between the allocation and the call's first commit;
-- the setup budget runs out between the allocation of the session's two
-  sides: side A stays held;
-- the re-ask of an undecided call allocated, and the call's primary wrote
-  meanwhile: the re-ask's result is dropped with its grant;
-- a turn allocated and tripped a per-call cap on a record that already
-  holds another session's grant (a primary that tripped and stopped, then a
-  backup's re-ask): the record keeps its own grant, and the turn's session
-  is dropped;
-- a copy ends the call and defers its end to the primary: that turn runs no
-  callouts.
+- the node stops between the allocation and the call's first commit, and
+  no backup holds the call's creation write: no record of the call is
+  left;
+- an allocation reaches the relay after its session's release, the setup
+  budget having run out while it was in flight: the relay holds a session
+  no record owes;
+- a call born on a worker given no relay is re-asked by one given a relay,
+  whose consult allocates and then trips a per-call cap: the record it ends
+  from carries no slot.
 
 Nothing reclaims a session so left: no one reads the relay's inactivity
 notice.

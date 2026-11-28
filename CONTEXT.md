@@ -321,7 +321,7 @@ Full definitions: [docs/glossary/media-relay.md](docs/glossary/media-relay.md).
 - **Strict source**: a relay port dropping, and counting, every datagram not from exactly its side's stated address of the port's component; before an address is stated the side hears no one.
 - **Inactivity notice**: what a relay session raises once when the relay forwarded none of its datagrams, RTP or RTCP, for the inactivity time; it stays until released.
 - **Simulated relay**: the media relay on the simulated fabric under the paused clock, as tests run it.
-- **Anchored call**: a call the B2BUA holds a relay session for, from its initial consult to its end; every description it puts on a leg names the relay side facing that leg (`b2bua::anchor`). Not a message anchor, nor a max-duration anchor.
+- **Anchored call**: a call the B2BUA holds a relay session for, from its initial consult to its end, the session named from the call's incarnation and its release owed from the call's creation write; every description it puts on a leg names the relay side facing that leg (`b2bua::anchor`). Not a message anchor, nor a max-duration anchor.
 - **Media feature**: the cargo feature `media` the anchored call compiles under, off by default; the `@` core slots of a call's ext are the core's in both builds (`just media-off`).
 
 ## RTP wire vocabulary
