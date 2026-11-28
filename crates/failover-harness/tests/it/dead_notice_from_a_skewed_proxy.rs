@@ -24,7 +24,9 @@ use crate::ringing_call_taken_over_on_departure::{
     Cluster, Placed, OFFER,
 };
 
-/// How far behind the proxy's clock both workers' clocks are anchored.
+/// How far behind the proxy's clock, the harness's, both workers' clocks are
+/// anchored: a deadline the workers state is read on the harness's clock
+/// less it.
 const SKEW_MS: i64 = -40_000;
 /// The route's ring deadline.
 const NO_ANSWER: Duration = Duration::from_secs(10);
@@ -43,7 +45,7 @@ async fn a_dead_notice_from_a_proxy_whose_clock_is_40_s_off_sweeps_the_ringing_c
     let (proxy, w_b1, w_b2) = bring_up_deciding(&mut fh, ring_deadline_decision(NO_ANSWER)).await;
     let cluster = Cluster { fh, alice, bob, proxy, w_b1, w_b2 };
     let mut p: Placed = place_on(cluster, Callee::Ringing, NO_ANSWER, Some(OFFER)).await;
-    let deadline = replicated_deadline(&p).await;
+    let deadline = replicated_deadline(&p).await - SKEW_MS;
     let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
 
     p.fh.mark("b1", None, "crash", "the primary's process ends; its membership stays");

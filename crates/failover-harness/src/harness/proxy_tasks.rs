@@ -115,7 +115,6 @@ impl FailoverHarness {
                 sip_message::CustomParser::ingress(self.proxy_limits.clone()),
                 registry,
                 b2bua_harness::cluster_key(),
-                self.clock.clone(),
                 id_gen,
             )
         });

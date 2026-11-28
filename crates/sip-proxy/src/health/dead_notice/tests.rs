@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use sip_clock::Clock;
 use sip_message::dead_notice::dead_notice;
 use sip_message::{SipMessage, SipParser};
 use sip_net::types::BindUdpOpts;
@@ -49,7 +50,6 @@ async fn three_alive_workers() -> Fixture {
         sip_message::CustomParser::new(),
         Arc::new(registry.clone()),
         key(),
-        clock,
         Arc::new(IdGen::seeded(9)),
     );
     let task = tokio::spawn(notifier.run());
@@ -74,7 +74,7 @@ async fn a_dead_verdict_reaches_every_other_alive_worker_signed() {
     assert_eq!(req.method(), "OPTIONS");
     let notice = &dead_notice(&req).expect("a notice");
     assert_eq!(notice.notice.ordinal, "w1");
-    assert_eq!(notice.notice.at_ms, 1_000, "the verdict's instant");
+    assert_eq!(notice.notice.seq, 1, "the proxy's first notice");
     let fields = notice.notice.signed_fields();
     let signature = notice.signature.as_deref().expect("signed");
     assert!(key().verify(&fields.each_ref().map(Vec::as_slice), signature));
@@ -103,7 +103,7 @@ async fn a_worker_read_alive_flipping_not_ready_is_told_to_the_others_signed() {
         let req = received(worker.as_ref()).await.expect("the other workers are told");
         let notice = &dead_notice(&req).expect("a notice");
         assert_eq!(notice.notice.ordinal, "w1");
-        assert_eq!(notice.notice.at_ms, 1_000, "the instant it was told");
+        assert_eq!(notice.notice.seq, 1, "one notice of the verdict to every worker");
         let fields = notice.notice.signed_fields();
         let signature = notice.signature.as_deref().expect("signed");
         assert!(key().verify(&fields.each_ref().map(Vec::as_slice), signature));
@@ -144,8 +144,8 @@ async fn a_worker_already_dead_is_no_new_verdict() {
     f.registry.set_health("w1", WorkerHealth::Dead);
     let repeat = received(f.workers[1].as_ref()).await.expect("Timer E repeats the notice");
     assert_eq!(
-        dead_notice(&repeat).expect("a notice").notice.at_ms,
-        1_000,
+        dead_notice(&repeat).expect("a notice").notice.seq,
+        1,
         "a repeat, not a second verdict"
     );
     f.task.abort();
@@ -165,7 +165,8 @@ async fn a_dead_verdict_reaches_a_slow_worker() {
 }
 
 /// A worker turning `Alive` from `Slow` is told every verdict standing then,
-/// at the instant it turned, whatever it was told while slow.
+/// under a number past every one told before, whatever it was told while
+/// slow.
 #[tokio::test(start_paused = true)]
 async fn a_worker_turning_alive_from_slow_is_told_the_standing_verdicts_again() {
     let f = three_alive_workers().await;
@@ -178,13 +179,13 @@ async fn a_worker_turning_alive_from_slow_is_told_the_standing_verdicts_again() 
     for _ in 0..64 {
         let Some(req) = received(f.workers[1].as_ref()).await else { break };
         let notice = dead_notice(&req).expect("a notice").notice;
-        if notice.at_ms > 1_000 {
+        if notice.seq > 1 {
             retold = Some(notice);
             break;
         }
     }
     let retold = retold.expect("the standing verdict is told again");
     assert_eq!(retold.ordinal, "w1");
-    assert!(retold.at_ms >= 6_000, "told at the turn, {}", retold.at_ms);
+    assert_eq!(retold.seq, 2, "told again under the next number");
     f.task.abort();
 }

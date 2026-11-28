@@ -6,13 +6,15 @@
 //! ([`super::departure`]).
 //!
 //! A notice is taken only when it verifies under the cluster key and its
-//! verdict is fresh: within the freshness window of this node's clock either
-//! way ([`VerdictBounds`](crate::repl::VerdictBounds)), so a
-//! replayed notice is refused once that window passes. A node with no cluster
-//! key trusts none. Each verdict is taken once: a copy of one already taken
-//! (a Timer E repeat, up to Timer F, or a second proxy's own verdict at the
-//! same instant) is a duplicate, neither checked again nor refused; a later
-//! verdict on the same worker sweeps again. Only the first notice of a
+//! number stands above every one taken from the same proxy incarnation on the
+//! same worker: no clock is compared, so a proxy whose clock stands apart
+//! from this node's is heard all the same. A node with no cluster key trusts
+//! none. Each verdict is taken once: a copy of the last one taken (a Timer E
+//! repeat, up to Timer F, or a replay of it) is a duplicate, neither checked
+//! again nor refused; an older one is refused; a later verdict on the same
+//! worker, or another proxy's, sweeps again. What a proxy incarnation told is
+//! forgotten once nothing of it was heard for the hold of
+//! [`VerdictBounds`](crate::repl::VerdictBounds). Only the first notice of a
 //! request is read. A notice naming this node is ignored: a proxy that reads
 //! it dead routes its calls to their backups.
 //!
@@ -34,13 +36,14 @@
 //! end, and its CDR waits for the worker's departure or reconcile, or, while
 //! the worker reads not ready, for the replica's TTL reap (ADR-0047 D8).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use tokio::time::Instant;
 
 use sip_ids::SigningKey;
-use sip_message::dead_notice::{dead_notice, ReceivedNotice};
+use sip_message::dead_notice::{dead_notice, DeadNotice, ReceivedNotice};
 use sip_message::SipRequest;
 
 use super::departure::{backs_calls_of, take_over_read_dead};
@@ -48,11 +51,31 @@ use super::RouterCtx;
 use crate::poison::{locked, DEAD_VERDICTS};
 use crate::repl::ReplicationSupervisor;
 
-/// The verdicts this node took, by worker: each instant, held for the hold
-/// of [`VerdictBounds`](crate::repl::VerdictBounds).
+/// The last notice taken from one proxy incarnation on one worker.
+#[derive(Clone, Copy)]
+struct Taken {
+    seq: u64,
+    /// When a notice of the incarnation on the worker was last heard.
+    heard: Instant,
+}
+
+/// How a notice stands against those taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    /// Above every one taken from its incarnation on its worker, or the first.
+    New,
+    /// The last one taken, again.
+    Repeat,
+    /// Below the last one taken.
+    Older,
+}
+
+/// The verdicts this node took, by the proxy incarnation that told them and
+/// the worker they name, each kept while heard within the hold of
+/// [`VerdictBounds`](crate::repl::VerdictBounds).
 #[derive(Default)]
 pub(crate) struct VerdictBook {
-    taken: Mutex<HashMap<String, BTreeSet<i64>>>,
+    taken: Mutex<HashMap<(u64, String), Taken>>,
     /// The workers whose verdict waits on the Backup flow's confirmation: one
     /// wait per worker, however many verdicts on it arrive meanwhile.
     pending: Mutex<HashSet<String>>,
@@ -70,15 +93,20 @@ struct Acted {
 }
 
 impl VerdictBook {
-    /// Whether the verdict on `ordinal` at `at_ms` is held, dropping every
-    /// one past `hold_ms` at `now_ms`.
-    fn holds(&self, ordinal: &str, at_ms: i64, now_ms: i64, hold_ms: i64) -> bool {
+    /// How `notice` stands at `now`, forgetting first every incarnation's
+    /// notices on a worker not heard within `hold`; a repeat is heard anew.
+    fn standing(&self, notice: &DeadNotice, now: Instant, hold: Duration) -> Standing {
         let mut taken = locked(&self.taken, DEAD_VERDICTS);
-        taken.retain(|_, ats| {
-            ats.retain(|at| now_ms.saturating_sub(*at) <= hold_ms);
-            !ats.is_empty()
-        });
-        taken.get(ordinal).is_some_and(|ats| ats.contains(&at_ms))
+        taken.retain(|_, last| now.saturating_duration_since(last.heard) <= hold);
+        match taken.get_mut(&(notice.proxy, notice.ordinal.clone())) {
+            None => Standing::New,
+            Some(last) if notice.seq > last.seq => Standing::New,
+            Some(last) if notice.seq == last.seq => {
+                last.heard = now;
+                Standing::Repeat
+            }
+            Some(_) => Standing::Older,
+        }
     }
 
     /// Mark a confirmation pending for `ordinal`; whether none was.
@@ -91,9 +119,18 @@ impl VerdictBook {
         locked(&self.pending, DEAD_VERDICTS).remove(ordinal);
     }
 
-    /// Hold the verdict on `ordinal` at `at_ms`; whether it was not held.
-    fn take(&self, ordinal: &str, at_ms: i64) -> bool {
-        locked(&self.taken, DEAD_VERDICTS).entry(ordinal.to_string()).or_default().insert(at_ms)
+    /// Take `notice`, heard at `now`; whether it stood above every one taken
+    /// from its incarnation on its worker.
+    fn take(&self, notice: &DeadNotice, now: Instant) -> bool {
+        let mut taken = locked(&self.taken, DEAD_VERDICTS);
+        let key = (notice.proxy, notice.ordinal.clone());
+        match taken.get(&key) {
+            Some(last) if last.seq >= notice.seq => false,
+            _ => {
+                taken.insert(key, Taken { seq: notice.seq, heard: now });
+                true
+            }
+        }
     }
 
     /// A verdict on `ordinal` acted now, confirmed on the Backup puller run
@@ -144,7 +181,8 @@ enum Refusal {
     NoKey,
     Unsigned,
     BadSignature,
-    Stale,
+    /// Below the last notice taken from its incarnation on its worker.
+    Older,
 }
 
 /// Take the dead notice `req` carries, if any.
@@ -155,19 +193,27 @@ pub(super) fn on_options(ctx: &Arc<RouterCtx>, req: &SipRequest) {
 }
 
 fn take(ctx: &Arc<RouterCtx>, received: &ReceivedNotice) {
-    let now_ms = ctx.clock.now_ms();
+    let now = Instant::now();
     let notice = &received.notice;
-    let bounds = ctx.verdict_bounds;
-    if ctx.dead_verdicts.holds(&notice.ordinal, notice.at_ms, now_ms, bounds.hold_ms) {
+    let hold = Duration::from_millis(u64::try_from(ctx.verdict_bounds.hold_ms).unwrap_or(0));
+    let standing = ctx.dead_verdicts.standing(notice, now, hold);
+    if standing == Standing::Repeat {
         return;
     }
-    if let Err(refusal) = verify(ctx.config.cluster_key.as_ref(), received, now_ms, bounds.fresh_ms)
-    {
+    let checked = verify(ctx.config.cluster_key.as_ref(), received).and_then(|()| {
+        if standing == Standing::Older {
+            Err(Refusal::Older)
+        } else {
+            Ok(())
+        }
+    });
+    if let Err(refusal) = checked {
         ctx.metrics.bump_dead_notice_refused();
         tracing::debug!(
             node = observe::node(),
             worker = %notice.ordinal,
-            at_ms = notice.at_ms,
+            proxy = notice.proxy,
+            seq = notice.seq,
             ?refusal,
             "dead notice refused"
         );
@@ -177,27 +223,25 @@ fn take(ctx: &Arc<RouterCtx>, received: &ReceivedNotice) {
         tracing::info!(node = observe::node(), "a proxy reads this node dead");
         return;
     }
-    if !ctx.dead_verdicts.take(&notice.ordinal, notice.at_ms)
-        || !backs_calls_of(ctx, &notice.ordinal)
-    {
+    if !ctx.dead_verdicts.take(notice, now) || !backs_calls_of(ctx, &notice.ordinal) {
         return;
     }
     ctx.metrics.bump_dead_verdict_taken();
     match &ctx.peer_streams {
         Some(streams) => {
             if ctx.dead_verdicts.start_pending(&notice.ordinal) {
-                confirm(ctx, streams.clone(), notice.ordinal.clone(), notice.at_ms);
+                confirm(ctx, streams.clone(), notice.ordinal.clone(), notice.seq);
             }
         }
-        None => act(ctx, &notice.ordinal, notice.at_ms, None, None),
+        None => act(ctx, &notice.ordinal, notice.seq, None, None),
     }
 }
 
 /// Read `ordinal` dead and take over the calls this node backs for it with
 /// work in flight. `generation` is the incarnation the verdict named, the one
-/// the Backup flow from it last heard before the verdict, and `run` the run of
-/// that flow's puller then.
-fn act(ctx: &Arc<RouterCtx>, ordinal: &str, at_ms: i64, generation: Option<u64>, run: Option<u64>) {
+/// the Backup flow from it last heard before the verdict, `run` the run of
+/// that flow's puller then; `seq` the notice's number.
+fn act(ctx: &Arc<RouterCtx>, ordinal: &str, seq: u64, generation: Option<u64>, run: Option<u64>) {
     ctx.dead_verdicts.acted(ordinal, run);
     if !take_over_read_dead(ctx, ordinal, generation) {
         return;
@@ -205,14 +249,14 @@ fn act(ctx: &Arc<RouterCtx>, ordinal: &str, at_ms: i64, generation: Option<u64>,
     tracing::info!(
         node = observe::node(),
         worker = %ordinal,
-        at_ms,
+        seq,
         "a proxy reads the worker dead and its replication stream confirms it: its in-flight calls are taken over"
     );
 }
 
 /// Act on the verdict on `ordinal` once the Backup flow from it confirms it,
 /// read from now; a frame from it after now makes the verdict a misread.
-fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String, at_ms: i64) {
+fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String, seq: u64) {
     let task_ctx = ctx.clone();
     let since = Instant::now();
     let run = streams.backup_run(&ordinal);
@@ -222,14 +266,14 @@ fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String
             let confirmed = streams.confirms_dead(&ordinal, since).await;
             task_ctx.dead_verdicts.end_pending(&ordinal);
             if confirmed {
-                act(&task_ctx, &ordinal, at_ms, generation, run);
+                act(&task_ctx, &ordinal, seq, generation, run);
                 return;
             }
             task_ctx.metrics.bump_dead_verdict_unconfirmed();
             tracing::info!(
                 node = observe::node(),
                 worker = %ordinal,
-                at_ms,
+                seq,
                 "a proxy reads the worker dead while it speaks on its replication stream: nothing is taken over"
             );
         },
@@ -238,22 +282,13 @@ fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String
     ctx.dispatcher.track(task.abort_handle());
 }
 
-/// Whether `received` verifies under `key` and is fresh at `now_ms`, within
-/// `fresh_ms` either way.
-fn verify(
-    key: Option<&SigningKey>,
-    received: &ReceivedNotice,
-    now_ms: i64,
-    fresh_ms: i64,
-) -> Result<(), Refusal> {
+/// Whether `received` verifies under `key`.
+fn verify(key: Option<&SigningKey>, received: &ReceivedNotice) -> Result<(), Refusal> {
     let key = key.ok_or(Refusal::NoKey)?;
     let signature = received.signature.as_deref().ok_or(Refusal::Unsigned)?;
     let fields = received.notice.signed_fields();
     if !key.verify(&fields.each_ref().map(Vec::as_slice), signature) {
         return Err(Refusal::BadSignature);
-    }
-    if now_ms.saturating_sub(received.notice.at_ms).saturating_abs() > fresh_ms {
-        return Err(Refusal::Stale);
     }
     Ok(())
 }

@@ -11,16 +11,17 @@
 //! `Dead` of the health view, whatever wrote it, the probe's misses in a runner
 //! or a harness's health write in a test, and the flip of a worker read `Alive`
 //! to not ready, not terminating, with another member still ready. A membership
-//! departure and a terminating flip are no verdict. The notice's instant is when
-//! it is told, so another proxy's notice of the same flip is the same verdict only
-//! at the same instant, a later one otherwise. Each notice is one non-INVITE client
+//! departure and a terminating flip are no verdict. Each notice names this
+//! process's incarnation, drawn at start, and a number above every notice it
+//! told before; no clock is stated, so a worker whose clock stands apart from
+//! the proxy's takes it all the same. Each notice is one non-INVITE client
 //! transaction, retransmitted on Timer E until it is answered or Timer F ends it; the
 //! answer is the worker's ordinary OPTIONS report, read by the probe only.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use call::TxnKind;
-use sip_clock::Clock;
 use sip_ids::SigningKey;
 use sip_message::dead_notice::{DeadNotice, X_WORKER_DEAD};
 use sip_message::generators::{
@@ -47,20 +48,23 @@ pub struct DeadNotifier {
     verdicts: broadcast::Receiver<WorkerId>,
     recoveries: broadcast::Receiver<WorkerId>,
     key: SigningKey,
-    clock: Clock,
     id_gen: Arc<IdGen>,
+    /// This process's incarnation, drawn at start, which every notice names.
+    incarnation: u64,
+    /// The number of the last notice told.
+    told: AtomicU64,
 }
 
 impl DeadNotifier {
     /// Must be called within a tokio runtime (it spawns the transaction-layer
     /// owner task over `endpoint`). Every verdict from now on is told.
-    /// `parser` is the process's ingress parser.
+    /// `parser` is the process's ingress parser. The incarnation every
+    /// notice names is drawn from `id_gen`.
     pub fn new(
         endpoint: Box<dyn UdpEndpoint>,
         parser: CustomParser,
         registry: Arc<dyn WorkerRegistry>,
         key: SigningKey,
-        clock: Clock,
         id_gen: Arc<IdGen>,
     ) -> Self {
         let local = endpoint.local_addr();
@@ -80,8 +84,9 @@ impl DeadNotifier {
             verdicts,
             recoveries,
             key,
-            clock,
+            incarnation: id_gen.draw(),
             id_gen,
+            told: AtomicU64::new(0),
         }
     }
 
@@ -163,10 +168,12 @@ impl DeadNotifier {
         Ok(())
     }
 
-    /// The signed `X-Worker-Dead` value telling `dead` is read dead now;
-    /// `None` where the ordinal makes no header.
+    /// The signed `X-Worker-Dead` value telling `dead` is read dead now,
+    /// numbered past every notice told before it; `None` where the ordinal
+    /// makes no header.
     fn notice_value(&self, dead: &str) -> Option<String> {
-        let notice = DeadNotice { ordinal: dead.to_string(), at_ms: self.clock.now_ms() };
+        let seq = self.told.fetch_add(1, Ordering::Relaxed) + 1;
+        let notice = DeadNotice { ordinal: dead.to_string(), proxy: self.incarnation, seq };
         let fields = notice.signed_fields();
         let signature = self.key.sign(&fields.each_ref().map(Vec::as_slice));
         let value = notice.header_value(&signature);

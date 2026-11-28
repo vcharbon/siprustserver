@@ -118,11 +118,9 @@
 //!   B2BUA_REPL_CANCEL_BOUND_MS   the longest a CANCEL's 200 and its
 //!                                INVITE's 487 wait for their turn; above
 //!                                the sync cap, below T1               (200)
-//!   B2BUA_DEAD_NOTICE_FRESH_MS   how fresh a proxy's dead notice must be to
-//!                                act on; above zero                   (10000)
 //!   B2BUA_DEAD_VERDICT_HOLD_MS   the longest a verdict waits for the
-//!                                replication link to confirm it; >= the
-//!                                freshness window + Timer F           (42000)
+//!                                replication link to confirm it, and what a
+//!                                proxy told is kept; >= Timer F       (42000)
 //!
 //! SIGTERM, or the worker's own endpoint withdrawn with no SIGTERM, latches
 //! the worker into `Draining` (OPTIONS `200` with `X-Readiness: new=refuse;

@@ -43,10 +43,10 @@ async fn paced_scene(name: &str) -> (B2buaScene, std::sync::Arc<RouterPace>, Age
     (s, pace, carol, answers)
 }
 
-/// The `X-Worker-Dead` value of a verdict on `ordinal` at `at_ms`, signed
-/// under the cluster key.
-fn notice(ordinal: &str, at_ms: i64) -> String {
-    let notice = DeadNotice { ordinal: ordinal.to_string(), at_ms };
+/// The `X-Worker-Dead` value of a proxy's `seq`th verdict, on `ordinal`,
+/// signed under the cluster key.
+fn notice(ordinal: &str, seq: u64) -> String {
+    let notice = DeadNotice { ordinal: ordinal.to_string(), proxy: 0x5eed, seq };
     let fields = notice.signed_fields();
     let signature = cluster_key().sign(&fields.each_ref().map(Vec::as_slice));
     notice.header_value(&signature).expect("a token ordinal")
@@ -63,11 +63,10 @@ async fn options_held_behind_a_turn_are_taken_in_arrival_order() {
     pace.set(NODE, Pace::Frozen);
     send_backlog(&carol, s.b2bua.addr, 1, "held").await;
     s.h.advance(TRANSIT).await;
-    let now = s.b2bua.clock().now_ms();
     let mut first = s
         .alice
         .request(OutOfDialogMethod::Options, &s.bob)
-        .with_header(X_WORKER_DEAD, &notice("w8", now))
+        .with_header(X_WORKER_DEAD, &notice("w8", 1))
         .through(s.b2bua.addr)
         .send()
         .await;
@@ -75,7 +74,7 @@ async fn options_held_behind_a_turn_are_taken_in_arrival_order() {
     let mut second = s
         .alice
         .request(OutOfDialogMethod::Options, &s.bob)
-        .with_header(X_WORKER_DEAD, &notice("w9", now + 10))
+        .with_header(X_WORKER_DEAD, &notice("w9", 2))
         .through(s.b2bua.addr)
         .send()
         .await;

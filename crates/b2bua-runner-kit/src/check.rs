@@ -17,7 +17,7 @@
 //! | with replication: the replica TTL against the keepalive round and the INVITE bound, the backup ceilings against the emergency ceilings | `ReplicaConfig::validate` |
 //! | with replication: sync cap < ACK and CANCEL bounds < T1, the backlog marks | `WritePath::validate` |
 //! | with replication: `B2BUA_CALL_START_BOUND_MS` + `B2BUA_REPL_SYNC_CAP_MS` < `B2BUA_CALL_CONTROL_TIMEOUT_MS` | here: a call started at its bound releases its 100 inside its setup budget (ADR-0070) |
-//! | with replication: the verdict hold ≥ freshness window + Timer F | `VerdictBounds::validate` |
+//! | with replication: the verdict hold ≥ Timer F | `VerdictBounds::validate` |
 //! | with replication: `B2BUA_DEAD_VERDICT_HOLD_MS` > 2 × `B2BUA_REPL_IDLE_TIMEOUT_MS` + `B2BUA_REPL_LOOKUP_TIMEOUT_MS` + `B2BUA_REPL_CONNECT_TIMEOUT_MS` | here: a verdict stays held while the backup confirms it (ADR-0047 D1) |
 //! | with replication: `B2BUA_REPL_BOOTSTRAP_HARD_TIMEOUT_MS` > 2 × `B2BUA_REPL_CONNECT_TIMEOUT_MS` + `B2BUA_REPL_BACKOFF_MAX_MS` | here: a cold flow refused or timed out once still makes a second connect before the timer reads its peer unreachable (ADR-0011 X5) |
 //! | with replication: `B2BUA_REPL_OPEN_TIMEOUT_MS` ≥ `B2BUA_REPL_IDLE_TIMEOUT_MS`; `B2BUA_REPL_MAX_CONNECTIONS` ≥ 4 | here: ADR-0045 item 5 |
@@ -117,9 +117,9 @@ impl ConfigCheck {
                 )
             }));
             self.start_and_sync_fit_the_budget(config, &repl.write_path);
-            self.take(repl.verdict.validate().map_err(|why| {
-                format!("B2BUA_DEAD_VERDICT_HOLD_MS / B2BUA_DEAD_NOTICE_FRESH_MS: {why}")
-            }));
+            self.take(
+                repl.verdict.validate().map_err(|why| format!("B2BUA_DEAD_VERDICT_HOLD_MS: {why}")),
+            );
             self.accept_bounds(&repl.serve, &repl.puller);
             if let Some(settings) = &env.replication {
                 self.confirmation_fits_the_hold(repl, settings);

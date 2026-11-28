@@ -136,7 +136,6 @@ async fn the_dead_notice_states_no_wildcard_and_asks_rport() {
         sip_message::CustomParser::new(),
         Arc::new(r.registry.clone()),
         key,
-        r.clock.clone(),
         Arc::new(IdGen::seeded(0x8461)),
     );
     let task = tokio::spawn(notifier.run());

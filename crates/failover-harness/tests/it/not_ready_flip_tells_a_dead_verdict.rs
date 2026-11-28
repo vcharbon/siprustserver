@@ -613,7 +613,8 @@ async fn a_proxy_with_no_cluster_key_tells_no_flip() {
 /// When a second proxy reads the same flip.
 #[derive(Clone, Copy, Debug)]
 enum SecondFlip {
-    /// At the first's instant: its copy is the same verdict.
+    /// At the first's instant: another proxy's verdict, which joins the one
+    /// wait.
     SameInstant,
     /// While the first verdict's connect still waits: a later verdict, which
     /// joins the one wait.
@@ -643,7 +644,7 @@ async fn two_proxies_read_the_flip(name: &str, second: SecondFlip) {
     let verdicts = match second {
         SecondFlip::SameInstant => {
             p.proxy.set_endpoint_conditions("b1", false, false);
-            1
+            2
         }
         SecondFlip::DuringTheConfirmation | SecondFlip::AfterTheTakeover => {
             p.fh.advance(Duration::from_millis(300)).await;
@@ -664,7 +665,7 @@ async fn two_proxies_read_the_flip(name: &str, second: SecondFlip) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_second_proxys_flip_at_the_same_instant_is_the_same_verdict() {
+async fn a_second_proxys_flip_at_the_same_instant_joins_the_one_wait() {
     two_proxies_read_the_flip("not-ready-flip-two-proxies-same", SecondFlip::SameInstant).await;
 }
 

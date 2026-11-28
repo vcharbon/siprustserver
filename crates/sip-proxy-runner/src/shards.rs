@@ -125,10 +125,9 @@ impl SharedRouting {
         notice: Box<dyn UdpEndpoint>,
         key: Option<SigningKey>,
     ) -> impl std::future::Future<Output = ()> + Send + 'static {
-        let (parser, registry, clock, id_gen) =
-            (self.parser.clone(), self.registry.clone(), self.clock.clone(), self.id_gen.clone());
-        let notifier =
-            key.map(|key| DeadNotifier::new(notice, parser, registry, key, clock, id_gen));
+        let (parser, registry, id_gen) =
+            (self.parser.clone(), self.registry.clone(), self.id_gen.clone());
+        let notifier = key.map(|key| DeadNotifier::new(notice, parser, registry, key, id_gen));
         if notifier.is_none() {
             tracing::warn!("PROXY_CLUSTER_KEY unset: no dead verdict is told to the workers");
         }
