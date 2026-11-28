@@ -34,7 +34,9 @@ impl ReplicatingCallStore {
     /// `true` stores the write. When it replaces another call, that call's
     /// record, body and index keys go first and the call is buried as
     /// replaced; a backup keeps its body for the reap when the body is a
-    /// version a backup authored (`b > 0`).
+    /// version it wrote as acting backup (`b > 0`) with no write of the
+    /// primary applied over it since
+    /// ([`written_here`](ReplicatingCallStore::written_here)).
     pub(super) fn admits(
         &self,
         meta: &mut HashMap<String, CallMeta>,
@@ -81,9 +83,10 @@ impl ReplicatingCallStore {
             let removed =
                 self.inner.remove_body(gone.role, &gone.primary, call_ref, &gone.meta.indexes);
             tombstones.bury(call_ref, gone.meta.incarnation.clone(), Burial::Replaced, write.now);
-            // Only a version a backup authored (`b > 0`) can be a terminal it
-            // deferred; the authority settles its own (`b == 0`).
-            let backup_authored = gone.meta.call_bgen > 0;
+            // Only a version this backup wrote (`b > 0`, no write of the
+            // primary applied over it) can be a terminal it deferred; the
+            // authority settles its own, its reclaimed ones included.
+            let backup_authored = gone.meta.call_bgen > 0 && gone.meta.skew_offset_ms.is_none();
             if let (PartitionRole::Backup, true, Some(removed)) =
                 (gone.role, backup_authored, removed)
             {
