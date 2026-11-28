@@ -129,15 +129,9 @@ impl Anchored {
     /// the scene: every call reaped, the RFC audit gated, and the layer
     /// audit's verdict asserted.
     pub async fn finish(self) -> RunReport {
-        self.finish_leaving(LimiterLeak::default()).await
-    }
-
-    /// [`finish`](Self::finish) for a scenario that leaves the limiter holds
-    /// `leak` behind.
-    pub async fn finish_leaving(self, leak: LimiterLeak) -> RunReport {
         assert_eq!(self.anchor.refused(), 0, "the relay took every command");
         self.relay.close().await.unwrap();
-        let report = self.scene.finish_leaving(leak).await;
+        let report = self.scene.finish_leaving(LimiterLeak::default()).await;
         assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);
         report
     }
