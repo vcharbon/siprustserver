@@ -14,7 +14,8 @@
 //!   established · elder serves · the survivor's Backup flow is at the head
 //!   t0        the endpoint reads terminating: the proxy departs it, the
 //!             survivor keeps pulling it, the elder latches Draining and drains
-//!   t0+1 s    the floor passes with the flow at the head ⇒ exit caught_up
+//!   t0+2.6 s  the accept window and the floor pass with the flow at the
+//!             head ⇒ exit caught_up
 //!   then      the endpoint leaves the slice, the process exits, a replacement
 //!             of the same ordinal bootstraps and reclaims the call
 //!   alice ──BYE──▶ proxy ──▶ replacement ──▶ 200
@@ -38,13 +39,13 @@ const PROXY: &str = "127.0.0.1:5080";
 const B1: &str = "127.0.0.1:5091";
 const B2: &str = "127.0.0.1:5092";
 
-/// The deployed shutdown bounds: the 5 s ceiling with the caught-up exit's 1 s
-/// floor (ADR-0031 D2).
-const GRACE: Duration = Duration::from_secs(5);
-const FLOOR: Duration = Duration::from_millis(1000);
+/// The deployed shutdown bounds: the 8 s ceiling with the caught-up exit's
+/// floor at the 2.6 s accept window (ADR-0031 D2).
+const GRACE: Duration = Duration::from_secs(8);
+const FLOOR: Duration = Duration::from_millis(2_600);
 const BOUNDS: DrainBounds = DrainBounds {
     grace: GRACE,
-    accept: Duration::from_millis(2_600),
+    accept: FLOOR,
     floor: FLOOR,
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::ZERO,
@@ -124,7 +125,7 @@ async fn a_withdrawn_workers_drain_exits_on_its_backup_holding_the_call() {
     assert_eq!(outcome.residual, 1, "the live call is handed to its backup, not lost");
     assert!(outcome.elapsed >= FLOOR, "the floor is waited out, got {:?}", outcome.elapsed);
     assert!(
-        outcome.elapsed < Duration::from_secs(2),
+        outcome.elapsed < FLOOR + Duration::from_secs(1),
         "and the exit is far inside the grace, got {:?}",
         outcome.elapsed
     );
