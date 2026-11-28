@@ -346,6 +346,9 @@ impl Stream {
                     let replaced = Some(self.numbering.ssrc());
                     self.numbering = Numbering::drawn(&mut self.draws, self.next_tick, replaced);
                     self.audio_until = None;
+                    if let Some(reports) = &mut self.reports {
+                        reports.restarted();
+                    }
                 }
             }
         }

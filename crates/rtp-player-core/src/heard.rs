@@ -18,7 +18,10 @@ pub enum Flow {
 
 /// What a listener keeps at most: `sources` SSRCs, `addresses` addresses
 /// per flow, `pcm_samples` decoded samples and `events` events. Past a bound
-/// it counts what it no longer keeps.
+/// it counts what it no longer keeps. An SSRC holds its slot for the
+/// listener's life from its first RTP packet, SR or CNAME: a far stream
+/// that restarts `sources` times fills them, and its next SSRC is counted
+/// in [`Heard::refused_sources`], not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub sources: usize,

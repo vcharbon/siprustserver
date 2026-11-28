@@ -91,6 +91,17 @@ fn a_report_after_a_restart_counts_the_new_numbering_alone() {
 }
 
 #[test]
+fn a_report_of_a_new_numbering_that_sent_nothing_is_an_rr() {
+    let mut s = reporting();
+    let script = Script::say(vec![0; 320]).then(Verb::Restart).then(Verb::Hold);
+    let play = s.play(script, Duration::ZERO);
+    assert_eq!(run(&mut s, play, Duration::ZERO).len(), 2);
+    let report = parts(s.next_rtcp(ms(5000), &[]));
+    let ssrc = s.ssrc();
+    assert_eq!(report, [Part::Receiver(ssrc), Part::Cname(ssrc, CNAME.to_string())]);
+}
+
+#[test]
 fn a_goodbye_ends_the_stream_with_a_bye_of_its_ssrc() {
     let mut s = reporting();
     let ssrc = s.ssrc();

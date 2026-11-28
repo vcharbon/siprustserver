@@ -64,6 +64,12 @@ impl Reports {
         self.sent_since_last = true;
     }
 
+    /// A new numbering began: a report is an SR once its SSRC sent RTP.
+    pub(crate) fn restarted(&mut self) {
+        self.sent_since_last = false;
+        self.sent_since_previous = false;
+    }
+
     /// The report due at `now`, with `blocks`, its first 31 kept, and a BYE
     /// of the numbering's SSRC when `goodbye`; the next one is due an interval
     /// after this one's due time, or after `now` when the shell fell that far
