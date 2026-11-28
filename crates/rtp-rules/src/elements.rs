@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Elements {
     ports: BTreeSet<SocketAddr>,
-    pairs: BTreeMap<SocketAddr, Vec<(u64, SocketAddr)>>,
+    pairs: BTreeMap<SocketAddr, BTreeMap<u64, SocketAddr>>,
 }
 
 impl Elements {
@@ -31,13 +31,12 @@ impl Elements {
     pub fn with_pair(mut self, a: SocketAddr, b: SocketAddr, from_ms: u64) -> Self {
         for (port, other) in [(a, b), (b, a)] {
             self.ports.insert(port);
-            let list = self.pairs.entry(port).or_default();
-            let at = list.partition_point(|(since, _)| *since <= from_ms);
-            list.insert(at, (from_ms, other));
+            self.pairs.entry(port).or_default().insert(from_ms, other);
         }
         self
     }
 
+    /// Whether no element is known.
     pub fn is_empty(&self) -> bool {
         self.ports.is_empty()
     }
@@ -50,8 +49,6 @@ impl Elements {
     /// The port `port` forwards to and from at `at_ms`: the latest pair
     /// stated for it by then.
     pub fn paired(&self, port: SocketAddr, at_ms: u64) -> Option<SocketAddr> {
-        let list = self.pairs.get(&port)?;
-        let stated = list.partition_point(|(since, _)| *since <= at_ms);
-        list.get(stated.checked_sub(1)?).map(|(_, other)| *other)
+        self.pairs.get(&port)?.range(..=at_ms).next_back().map(|(_, other)| *other)
     }
 }
