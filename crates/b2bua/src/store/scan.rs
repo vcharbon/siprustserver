@@ -64,6 +64,13 @@ impl CallState {
         })
     }
 
+    /// Whether the store buries `incarnation` of `call_ref`: a delete or a
+    /// replacing call removed its Element inside the tombstone window, so the
+    /// call's author ended it. `false` without a replicating store.
+    pub fn buries(&self, call_ref: &str, incarnation: &str) -> bool {
+        self.repl_store().is_some_and(|repl| repl.buries(call_ref, Some(incarnation)))
+    }
+
     /// The body of the `bak:{primary}` Element of `call_ref` as its primary
     /// wrote it, not decoded; `None` for a ref this node holds no Element of.
     pub async fn replica_body(&self, call_ref: &str) -> Option<Arc<[u8]>> {

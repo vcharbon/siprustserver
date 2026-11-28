@@ -35,6 +35,7 @@ use tokio::time::Instant;
 use super::cancel_in_consult::consult_writing_its_cancel;
 use super::commit::commit_turn;
 use super::off_wire;
+use super::turn_mark::TurnKind;
 use super::RouterCtx;
 use crate::caps::{hold, Checked, Gauge};
 use crate::effects::HandlerResult;
@@ -43,6 +44,7 @@ use crate::rules::invariants::{enforce, finalize, UnansweredCaller};
 use crate::rules::lifecycle_delivery::{close_turn, TurnStart};
 use crate::rules::ActionExecutor;
 use crate::setup_budget::SetupBudget;
+use crate::turn_probe::TurnPoint;
 use crate::undecided::Settled;
 use b2bua_sdk::event::CallEvent;
 
@@ -231,6 +233,9 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
             call_ref,
             "undecided call: its primary reclaimed it, the answer is the primary's"
         );
+        if !refused {
+            reach_unapplied(ctx, call_ref).await;
+        }
         return;
     }
     let advertisement = UnansweredCaller::Answer(&ctx.config.minted_final_advertisement);
@@ -263,6 +268,15 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
     commit_turn(ctx, call_ref, result, now_ms, turn_label, None, Some(&mut turn)).await;
 }
 
+/// Report at the turn-point seam the re-ask turn of `call_ref` that asked
+/// the decision again, its caller sent her 100, and applies nothing, its
+/// primary having written the call meanwhile: a turn that writes nothing.
+async fn reach_unapplied(ctx: &RouterCtx, call_ref: &str) {
+    let version = ctx.state.topology(call_ref).map_or((0, 0), |t| (t.gen, t.bak_gen));
+    let kind = TurnKind::reasked();
+    super::turn_mark::reach(ctx, call_ref, TurnPoint::Logged, version, false, kind, None).await;
+}
+
 /// Send the caller `caller` her 100 through the INVITE transaction the
 /// materialisation seeded, as a re-ask inside its start bound asks
 /// (ADR-0070): the node cannot tell whether the first owner's 100 left, and a
@@ -274,14 +288,21 @@ async fn trying_before_the_reask(ctx: &RouterCtx, caller: &SipRequest) {
 
 /// Whether `call_ref` is a takeover copy whose primary wrote the call since
 /// the copy was made: the replica here carries a primary counter past the
-/// copy's.
+/// copy's, or the primary's delete removed it, the store burying the copy's
+/// call (a reclaim that ended the call, its refusal past the start bound
+/// among them).
 async fn primary_wrote_since(ctx: &RouterCtx, call_ref: &str) -> bool {
     if !ctx.state.is_takeover(call_ref) {
         return false;
     }
     let Some(live) = ctx.state.topology(call_ref) else { return false };
-    let Ok((replica, _)) = ctx.state.peek_replica(call_ref).await else { return false };
-    replica.topology.is_some_and(|t| t.gen > live.gen)
+    match ctx.state.peek_replica(call_ref).await {
+        Ok((replica, _)) => replica.topology.is_some_and(|t| t.gen > live.gen),
+        Err(_) => ctx
+            .state
+            .peek(call_ref)
+            .is_some_and(|copy| ctx.state.buries(call_ref, copy.incarnation())),
+    }
 }
 
 #[cfg(test)]

@@ -6,8 +6,10 @@
 //! no store write, no CDR (ADR-0020 X3) — when the primary's copy contains it
 //! and holds every request record it keeps open ([`covers`]), or when the
 //! primary deleted the call and the copy holds no request whose final only it
-//! sees ([`finishes_nothing_alone`]); otherwise it plays on and is shed at
-//! quiescence (ADR-0014).
+//! sees ([`finishes_nothing_alone`]) or is still undecided: the caller's
+//! INVITE it seeded was the reclaimed primary's to answer, and the primary
+//! ended the call. Otherwise it plays on and is shed at quiescence
+//! (ADR-0014).
 //!
 //! The notice is a turn of the call's own queue, so a message queued for the
 //! copy before it is served by the copy first (ADR-0010 X2), and the rule
@@ -21,6 +23,7 @@ use call::{Call, RelayOwner};
 use super::reclaim::{meet_live, FlushDirection};
 use super::release::{release_call, ReleaseKind};
 use super::restore_hygiene::reanchor;
+use super::undecided::is_undecided;
 use super::{PrimaryWrite, RouterCtx};
 use crate::store::containment::contains;
 use crate::store::Enveloped;
@@ -107,7 +110,7 @@ pub(super) async fn stand_down_turn(
         DELETE => {
             let by = &ctx.relay_owner;
             if payload.as_str().is_none_or(|deleted| deleted == copy.call.incarnation())
-                && finishes_nothing_alone(None, &copy.call, by)
+                && (finishes_nothing_alone(None, &copy.call, by) || is_undecided(&copy.call))
             {
                 release_call(ctx, call_ref, ReleaseKind::StandDown).await;
             }
