@@ -1,5 +1,6 @@
 //! One audit pass: every row reads the same projections of the recording,
-//! each built once whatever the row count.
+//! each built at most once whatever the row count, the wire positions only
+//! when a rule finds a violation to place.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -47,8 +48,9 @@ fn each_once() -> builds::Built {
 }
 
 /// The whole suite reads one set of projections: the bind views, their
-/// observations, the wire positions, the recorded parties, the modeled drops
-/// and the skipped lanes are each built once per pass, not once per row.
+/// observations, the recorded parties, the modeled drops, the skipped lanes
+/// and, over a trace a rule finds violated, the wire positions are each built
+/// once per pass, not once per row.
 #[test]
 fn an_audit_pass_builds_each_projection_once_whatever_the_row_count() {
     let evs = recorded_call();
@@ -59,6 +61,86 @@ fn an_audit_pass_builds_each_projection_once_whatever_the_row_count() {
     let built = builds::take();
     assert!(!audit.findings.is_empty(), "the trace exercises the suite");
     assert_eq!(built, each_once(), "builds over {rows} rows");
+}
+
+/// A SIP message of `start` and `headers`, its Content-Length stated, with an
+/// SDP `body` when one is given.
+fn message(start: &str, headers: &str, body: Option<&str>) -> Vec<u8> {
+    let body = body.unwrap_or("");
+    let ctype = if body.is_empty() { "" } else { "Content-Type: application/sdp\r\n" };
+    format!("{start}\r\n{headers}{ctype}Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
+}
+
+/// The methods and extensions a dialog-creating INVITE and its 200 state
+/// (RFC 3261 §13.2.1, §20.37).
+const CAPABILITIES: &str = "Allow: INVITE, ACK, CANCEL, BYE, OPTIONS\r\nSupported: replaces\r\n";
+
+/// The headers alice's requests and bob's responses share, on the request
+/// of `branch` and `cseq`, with bob's tag once the dialog stands.
+fn dialog_headers(branch: &str, cseq: &str, to_tag: bool) -> String {
+    let tag = if to_tag { ";tag=bt" } else { "" };
+    format!(
+        "Via: SIP/2.0/UDP 127.0.0.1:5060;branch={branch}\r\nFrom: <{A}>;tag=at\r\n\
+         To: <{B}>{tag}\r\nCall-ID: cid-clean@127.0.0.1\r\nCSeq: {cseq}\r\n"
+    )
+}
+
+/// A call alice places to bob and ends, every message delivered and
+/// compliant: INVITE with an offer, 200 with the answer, ACK, BYE and its 200.
+fn compliant_call() -> Vec<Stamped<SignalingNetworkEvent>> {
+    let invite = message(
+        &format!("INVITE {B} SIP/2.0"),
+        &format!(
+            "{}Max-Forwards: 70\r\nContact: <sip:alice@127.0.0.1:5060>\r\n{CAPABILITIES}",
+            dialog_headers("z9hG4bK-c1", "1 INVITE", false)
+        ),
+        Some(AUDIO_OFFER),
+    );
+    let ok = message(
+        "SIP/2.0 200 OK",
+        &format!(
+            "{}Contact: <sip:bob@127.0.0.1:5070>\r\n{CAPABILITIES}",
+            dialog_headers("z9hG4bK-c1", "1 INVITE", true)
+        ),
+        Some(AUDIO_ANSWER),
+    );
+    let in_dialog = |method: &str, branch: &str, cseq: &str| {
+        message(
+            &format!("{method} sip:bob@127.0.0.1:5070 SIP/2.0"),
+            &format!("{}Max-Forwards: 70\r\n", dialog_headers(branch, cseq, true)),
+            None,
+        )
+    };
+    let ack = in_dialog("ACK", "z9hG4bK-c2", "1 ACK");
+    let bye = in_dialog("BYE", "z9hG4bK-c3", "2 BYE");
+    let bye_ok = message("SIP/2.0 200 OK", &dialog_headers("z9hG4bK-c3", "2 BYE", true), None);
+    vec![
+        bind_roles(ALICE, HashSet::from([UaRole::Uac]), 0),
+        bind_roles(BOB, HashSet::from([UaRole::Uas]), 1),
+        sent(ALICE, invite.clone(), BOB, 2),
+        recv(BOB, invite, ALICE, 3),
+        sent(BOB, ok.clone(), ALICE, 4),
+        recv(ALICE, ok, BOB, 5),
+        sent(ALICE, ack.clone(), BOB, 6),
+        recv(BOB, ack, ALICE, 7),
+        sent(ALICE, bye.clone(), BOB, 8),
+        recv(BOB, bye, ALICE, 9),
+        sent(BOB, bye_ok.clone(), ALICE, 10),
+        recv(ALICE, bye_ok, BOB, 11),
+    ]
+}
+
+/// A pass over a trace no rule finds violated builds no wire positions: they
+/// only place a finding.
+#[test]
+fn an_audit_pass_over_a_compliant_call_builds_no_wire_positions() {
+    let evs = compliant_call();
+    builds::take();
+    let audit = evaluate_rfc_audit(&evs);
+    let built = builds::take();
+    assert!(audit.findings.is_empty(), "{:?}", audit.findings);
+    assert_eq!(built.get("views"), Some(&1), "the suite ran: {built:?}");
+    assert_eq!(built.get("positions"), None, "{built:?}");
 }
 
 /// The layer-close audit runs its rule list over one pass as well.

@@ -24,6 +24,9 @@
 //! Keeping the parser out is what lets this projection sit in the network layer.
 
 mod claims;
+mod pairings;
+
+pub use pairings::take_pairings;
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
@@ -275,6 +278,7 @@ pub fn wire_positions_by_stamp(
 fn paired_sip_entries(
     events: &[Stamped<SignalingNetworkEvent>],
 ) -> Vec<(RecordedSipEntry, Option<u64>)> {
+    pairings::note();
     // Every bind the recording observed (BindAcquire plus any event's bind key
     // as a backstop) — the boundary between in-trace and external peers.
     let mut recorded_binds: std::collections::HashSet<SocketAddr> =

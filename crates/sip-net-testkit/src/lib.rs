@@ -40,7 +40,9 @@ pub use contracts::{
 };
 pub use flood::Flood;
 pub use loss::RandomLoss;
-pub use report::{to_sip_entries, wire_positions_by_stamp, RecordedSipEntry, RecvNote};
+pub use report::{
+    take_pairings, to_sip_entries, wire_positions_by_stamp, RecordedSipEntry, RecvNote,
+};
 pub use rfc_audit::capture_index::{CaptureIndex, Captured, DialogKey, Kind, Transaction, TxnKey};
 pub use rfc_audit::wire_adapter::{
     rfc_finding_inside_sut, rfc_rule_gates_sut, rfc_rule_informative_inside_sut,

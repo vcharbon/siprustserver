@@ -2,9 +2,11 @@
 //!
 //! Each recorded half of a message (a send, its arrival, its consumption, a
 //! re-emission, a loss) finds its other half through an index, so a
-//! recording four times longer costs about four times the instructions the
-//! projection retires (`insn-counter`, a deterministic work count: the verdict
-//! is a growth factor, never a time).
+//! recording `STEP` times longer costs about `STEP` times the instructions
+//! the projection retires (`insn-counter`, a deterministic work count: the
+//! verdict is a growth factor, never a time). Each recording keeps long what
+//! a search per half would scan: the halves already paired ahead of the
+//! next, the losses no send claims, the copies of one datagram on its flow.
 
 use insn_counter::InsnCounter;
 use layer_harness::Stamped;
@@ -14,33 +16,50 @@ use sip_net_testkit::{to_sip_entries, SendOutcome, SignalingNetworkEvent, WireSt
 const CALLER: &str = "192.0.2.10:5060";
 const CALLEE: &str = "198.51.100.20:5060";
 
-/// Growth beyond the recording's own a linear projection may show: room for
-/// the sort by stamp and the hash tables' growth, none for a term in the square.
+/// A destination no recorded bind holds: what is sent there leaves the
+/// recording's horizon.
+const OUTSIDE: &str = "203.0.113.30:5060";
+
+/// The exchanges of the smaller recording measured.
+const SMALL: usize = 1_000;
+
+/// How many times longer the larger recording measured is.
+const STEP: usize = 8;
+
+/// How far the growth of a linear projection's instructions may exceed the
+/// recording's: room for the sort by stamp and the hash tables' growth, none
+/// for a term in the square.
 const SLACK: f64 = 1.5;
 
-/// One exchange in every `REEMIT_EVERY` also carries a re-emission the callee
-/// receives, and one in every `LOST_EVERY` a further send its loss model
+/// One exchange in every `LOST_EVERY` also carries a send its loss model
 /// drops after the send returned.
-const REEMIT_EVERY: usize = 4;
 const LOST_EVERY: usize = 8;
 
-/// A recording of `exchanges` messages from the caller to the callee, each
-/// sent, delivered and read.
+/// A recording of messages from the caller to the callee, with what its
+/// projection must pair.
 struct Recording {
     events: Vec<Stamped<SignalingNetworkEvent>>,
     seq: u64,
+    read: usize,
+    reemitted: usize,
+    lost: usize,
+    outside: usize,
 }
 
 impl Recording {
+    fn new() -> Recording {
+        Recording { events: Vec::new(), seq: 0, read: 0, reemitted: 0, lost: 0, outside: 0 }
+    }
+
     fn push(&mut self, event: SignalingNetworkEvent) {
         self.seq += 1;
         self.events.push(Stamped { event, seq: self.seq, at_ms: self.seq });
     }
 
-    fn sent(&mut self, msg: &[u8]) {
+    fn sent_to(&mut self, to: &str, msg: &[u8]) {
         self.push(SignalingNetworkEvent::SendCalled {
             bind_key: CALLER.to_string(),
-            to: CALLEE.parse().unwrap(),
+            to: to.parse().unwrap(),
             msg: msg.to_vec(),
         });
         self.push(SignalingNetworkEvent::SendResult {
@@ -60,64 +79,105 @@ impl Recording {
         packet
     }
 
-    fn of(exchanges: usize) -> Recording {
-        let mut r = Recording { events: Vec::new(), seq: 0 };
+    /// `msg` sent to the callee, delivered and read.
+    fn read(&mut self, msg: &[u8]) {
+        self.sent_to(CALLEE, msg);
+        let packet = self.arrived(msg);
+        self.push(SignalingNetworkEvent::RecvConsumed { bind_key: CALLEE.to_string(), packet });
+        self.read += 1;
+    }
+
+    /// `msg` re-emitted to the callee and delivered.
+    fn reemitted(&mut self, msg: &[u8]) {
+        self.push(SignalingNetworkEvent::ReEmit {
+            bind_key: CALLER.to_string(),
+            to: CALLEE.parse().unwrap(),
+            msg: msg.to_vec(),
+            kind: ReEmitKind::Retransmit,
+        });
+        self.arrived(msg);
+        self.reemitted += 1;
+    }
+
+    fn lost(&mut self, msg: &[u8]) {
+        self.push(SignalingNetworkEvent::SendLost {
+            bind_key: CALLER.to_string(),
+            to: CALLEE.parse().unwrap(),
+            msg: msg.to_vec(),
+        });
+    }
+
+    /// `exchanges` distinct requests, each read, re-emitted, sent outside the
+    /// recording and followed by a loss of bytes no send carried; one in
+    /// every `LOST_EVERY` with a send its loss model drops.
+    fn traffic(exchanges: usize) -> Recording {
+        let mut r = Recording::new();
         for i in 0..exchanges {
             let msg = format!("OPTIONS sip:{i}@example.com SIP/2.0\r\nCSeq: {i} OPTIONS\r\n\r\n");
-            r.sent(msg.as_bytes());
-            let packet = r.arrived(msg.as_bytes());
-            r.push(SignalingNetworkEvent::RecvConsumed { bind_key: CALLEE.to_string(), packet });
-            if i % REEMIT_EVERY == 0 {
-                r.push(SignalingNetworkEvent::ReEmit {
-                    bind_key: CALLER.to_string(),
-                    to: CALLEE.parse().unwrap(),
-                    msg: msg.as_bytes().to_vec(),
-                    kind: ReEmitKind::Retransmit,
-                });
-                r.arrived(msg.as_bytes());
-            }
+            r.read(msg.as_bytes());
+            r.reemitted(msg.as_bytes());
+            r.sent_to(OUTSIDE, msg.as_bytes());
+            r.outside += 1;
+            let unsent = format!("INFO sip:{i}@example.com SIP/2.0\r\nCSeq: {i} INFO\r\n\r\n");
+            r.lost(unsent.as_bytes());
             if i % LOST_EVERY == 0 {
-                let lost =
+                let dropped =
                     format!("MESSAGE sip:{i}@example.com SIP/2.0\r\nCSeq: {i} MESSAGE\r\n\r\n");
-                r.sent(lost.as_bytes());
-                r.push(SignalingNetworkEvent::SendLost {
-                    bind_key: CALLER.to_string(),
-                    to: CALLEE.parse().unwrap(),
-                    msg: lost.into_bytes(),
-                });
+                r.sent_to(CALLEE, dropped.as_bytes());
+                r.lost(dropped.as_bytes());
+                r.lost += 1;
             }
         }
         r
     }
-}
 
-/// The instructions the projection of `exchanges` retires, the least of
-/// three runs (a page fault or a lazily bound symbol only adds), after
-/// checking it paired every half the recording holds.
-fn projection_cost(counter: &mut InsnCounter, exchanges: usize) -> u64 {
-    let recording = Recording::of(exchanges);
-    let entries = to_sip_entries(&recording.events);
-    let reemits = exchanges.div_ceil(REEMIT_EVERY);
-    let lost = exchanges.div_ceil(LOST_EVERY);
-    assert_eq!(entries.len(), exchanges + reemits + lost, "one entry per send and re-emission");
-    assert_eq!(
-        entries
+    /// One request retransmitted `copies` times on one flow, each copy
+    /// delivered and read.
+    fn storm(copies: usize) -> Recording {
+        let mut r = Recording::new();
+        let msg = b"OPTIONS sip:storm@example.com SIP/2.0\r\nCSeq: 1 OPTIONS\r\n\r\n";
+        for _ in 0..copies {
+            r.read(msg);
+        }
+        r
+    }
+
+    /// Asserts the projection paired every half the recording holds.
+    fn assert_paired(&self) {
+        let entries = to_sip_entries(&self.events);
+        assert_eq!(
+            entries.len(),
+            self.read + self.reemitted + self.lost + self.outside,
+            "one entry per send and re-emission"
+        );
+        let read = entries
             .iter()
             .filter(|e| e.reemit.is_none() && e.received_ms.is_some() && e.recv_note.is_none())
-            .count(),
-        exchanges,
-        "each send pairs with its arrival, which a read consumed"
-    );
-    assert_eq!(
-        entries.iter().filter(|e| e.reemit.is_some() && e.received_ms.is_some()).count(),
-        reemits,
-        "each re-emission pairs with an arrival of its own"
-    );
-    assert_eq!(
-        entries.iter().filter(|e| !e.delivered).count(),
-        lost,
-        "each send its loss model dropped is undelivered"
-    );
+            .count();
+        assert_eq!(read, self.read, "each send pairs with its arrival, which a read consumed");
+        assert_eq!(
+            entries.iter().filter(|e| e.reemit.is_some() && e.received_ms.is_some()).count(),
+            self.reemitted,
+            "each re-emission pairs with an arrival of its own"
+        );
+        assert_eq!(
+            entries.iter().filter(|e| !e.delivered).count(),
+            self.lost,
+            "each send its loss model dropped is undelivered"
+        );
+        assert_eq!(
+            entries.iter().filter(|e| e.delivered && e.received_ms.is_none()).count(),
+            self.outside,
+            "each send outside the recording left its horizon"
+        );
+    }
+}
+
+/// The instructions the projection of `recording` retires, the least of
+/// three runs (a page fault or a lazily bound symbol only adds), after
+/// checking it paired every half the recording holds.
+fn projection_cost(counter: &mut InsnCounter, recording: &Recording) -> u64 {
+    recording.assert_paired();
     (0..3)
         .map(|_| {
             counter.measure(|| to_sip_entries(&recording.events)).expect("the counter reads").1
@@ -126,8 +186,9 @@ fn projection_cost(counter: &mut InsnCounter, exchanges: usize) -> u64 {
         .unwrap_or_default()
 }
 
-#[test]
-fn the_projection_grows_with_the_recording_not_its_square() {
+/// Asserts the projection of `record(STEP * SMALL)` retires at most `STEP`
+/// times, with `SLACK`, the instructions of `record(SMALL)`.
+fn assert_linear(name: &str, record: fn(usize) -> Recording) {
     let mut counter = InsnCounter::open().unwrap_or_else(|e| {
         panic!(
             "no user-space instruction counter ({e}): this test reads the instructions the \
@@ -135,15 +196,25 @@ fn the_projection_grows_with_the_recording_not_its_square() {
              and /proc/sys/kernel/perf_event_paranoid at 2 or lower"
         )
     });
-    let (small, large) = (1_000, 4_000);
-    let at_small = projection_cost(&mut counter, small);
-    let at_large = projection_cost(&mut counter, large);
+    let large = STEP * SMALL;
+    let at_small = projection_cost(&mut counter, &record(SMALL));
+    let at_large = projection_cost(&mut counter, &record(large));
     let growth = at_large as f64 / at_small as f64;
-    let allowed = (large / small) as f64 * SLACK;
-    println!("projection {small} -> {large} exchanges: instructions x{growth:.2}");
+    let allowed = STEP as f64 * SLACK;
+    println!("{name} projection {SMALL} -> {large}: instructions x{growth:.2}");
     assert!(
         growth <= allowed,
-        "the projection of {small} -> {large} exchanges grew instructions x{growth:.2} \
+        "the {name} projection of {SMALL} -> {large} grew instructions x{growth:.2} \
          ({at_small} -> {at_large}), allowed x{allowed:.2}"
     );
+}
+
+#[test]
+fn the_projection_grows_with_the_recording_not_its_square() {
+    assert_linear("traffic", Recording::traffic);
+}
+
+#[test]
+fn a_retransmission_storm_on_one_flow_grows_linearly() {
+    assert_linear("storm", Recording::storm);
 }

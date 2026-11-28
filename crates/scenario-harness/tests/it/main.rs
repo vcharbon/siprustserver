@@ -17,6 +17,7 @@ mod deviations;
 mod dialog_table;
 mod early_dialogs;
 mod failure_output;
+mod finish_pairings;
 mod finish_settles;
 mod fluent_dialog;
 mod fork_route_set;
