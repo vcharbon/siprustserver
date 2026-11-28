@@ -24,6 +24,7 @@
 //!   hearing: a new generation that wrote nothing  → unheard until its first write
 //!   hearing: the peer left the set               → unheard, then no flow once confirmed
 //!   a freeze shared with the peer after the connect → not confirmed at the thaw
+//!   the same freeze as a clock jump, any poll order  → not confirmed
 //!   no address found, one kept                   → the connect goes to it: not confirmed
 //!   no address found or kept                     → no connect, not confirmed at the bound
 //! ```
@@ -539,6 +540,28 @@ async fn a_freeze_shared_with_the_peer_after_the_connect_refutes_the_verdict() {
     settle().await;
     assert!(confirmed.is_finished(), "answered by the peer's first frame");
     assert!(!confirmed.await.unwrap(), "a frame from the peer: not confirmed");
+}
+
+/// [`a_freeze_shared_with_the_peer_after_the_connect_refutes_the_verdict`],
+/// the freeze made as a real one is: the clock jumps 5 s with no task polled,
+/// so the heartbeat's late beat alone tells the gap, and the thaw finds the
+/// peer's frame and every overdue bound ready at once. Whichever the thaw
+/// polls first, the verdict is refuted; without the running time it is
+/// confirmed on some poll orders only.
+#[tokio::test(start_paused = true)]
+async fn a_freeze_made_by_a_clock_jump_after_the_connect_refutes_the_verdict() {
+    let (sup, script) = backing_up(fast_config()).await;
+    tick(1_000).await;
+    into_a_long_backoff(&script).await;
+    let at = Instant::now();
+    let confirmed = verdict(&sup);
+    settle().await;
+    assert_eq!(script.last_connect(), at, "the verdict's connect was taken");
+    tokio::time::advance(Duration::from_secs(5)).await;
+    settle().await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(confirmed.is_finished());
+    assert!(!confirmed.await.unwrap(), "a shared freeze: the peer's frame refutes it");
 }
 
 /// The Backup flow's puller is replaced while the one connect waits (the
