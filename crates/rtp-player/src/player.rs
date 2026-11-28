@@ -17,7 +17,9 @@ const QUEUE_MAX: usize = 1024;
 
 /// One RTP endpoint: a stream that plays scripts to a far address and a
 /// listener of what arrives, on an RTP endpoint and, when it has one, the
-/// RTCP endpoint on the port above.
+/// RTCP endpoint on the port above. [`stop`](Self::stop) ends it as an
+/// endpoint that hangs up does; a player dropped without it sends nothing
+/// more, no final of an event and no BYE, as an endpoint that vanished.
 pub struct Player {
     rtp: Arc<dyn UdpEndpoint>,
     rtcp: Option<Arc<dyn UdpEndpoint>>,
@@ -137,10 +139,15 @@ impl Player {
         self.shared.send_errors()
     }
 
-    /// Stop: every play ends, the last report and a BYE leave when the
-    /// player sends RTCP (RFC 3550 §6.6), the endpoints are no longer read,
-    /// and what was heard is returned.
+    /// Stop: every play ends, an event being sent ending first with its
+    /// three finals a packet time apart (RFC 4733 §2.5.1.2, §2.5.1.4); then
+    /// the last report and a BYE leave when the player sends RTCP (RFC 3550
+    /// §6.6), the endpoints are no longer read, and what was heard is
+    /// returned.
     pub async fn stop(mut self) -> Heard {
+        let closing = self.shared.stream().play(Script::new(), self.shared.now());
+        self.shared.wake();
+        pace::play(self.shared.clone(), self.rtp.clone(), closing).await;
         let now = self.shared.now();
         let blocks = self.shared.listener().report_blocks(now);
         let goodbye = self.shared.stream().goodbye(now, &blocks);
@@ -157,7 +164,8 @@ impl Player {
 }
 
 impl Drop for Player {
-    /// Every play ends and no endpoint is read any more.
+    /// Every play ends at once, nothing more is sent, and no endpoint is
+    /// read any more.
     fn drop(&mut self) {
         self.shared.stream().stop();
         self.shared.wake();
