@@ -124,10 +124,12 @@ pub struct DrainInputs {
     /// Whether this node has observed its own withdrawal from routing
     /// (ADR-0031 D6) — the precondition that nothing new can arrive.
     pub withdrawn: Probe<bool>,
-    /// Whether the node still accepts a new call that reaches it, inside its
-    /// accept window ([`DrainBounds::accept`]): no clean exit is taken while
-    /// it does, so a call placed on it in that window is served.
-    pub accepting: Probe<bool>,
+    /// Where the node stands against its accept window
+    /// ([`DrainBounds::accept`]): no clean exit is taken while it is open, so
+    /// a call placed on the node in that window is served; once closed the
+    /// node refuses every new call, so nothing new can arrive, as on its
+    /// withdrawal.
+    pub accept_window: Probe<AcceptWindow>,
     /// Flush the worker's limiter release queue before an exit.
     pub flush_releases: ReleaseFlusher,
     /// Releases the worker's queue still has to send (none once it is
@@ -156,7 +158,7 @@ impl DrainInputs {
             active: Arc::new(active),
             backups_caught_up: Arc::new(backups_caught_up),
             withdrawn: Arc::new(withdrawn),
-            accepting: Arc::new(|| false),
+            accept_window: Arc::new(|| AcceptWindow::Unopened),
             flush_releases: Arc::new(|_| Box::pin(async { ReleaseFlush::default() })),
             releases_waiting: Arc::new(|| 0),
             outboxes_waiting: Arc::new(|| 0),
@@ -164,10 +166,13 @@ impl DrainInputs {
         }
     }
 
-    /// These inputs with `accepting` as the accept window's reading (the
-    /// default reads it closed).
-    pub fn with_accepting(mut self, accepting: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-        self.accepting = Arc::new(accepting);
+    /// These inputs with `window` as the accept window's reading (the
+    /// default reads it unopened).
+    pub fn with_accept_window(
+        mut self,
+        window: impl Fn() -> AcceptWindow + Send + Sync + 'static,
+    ) -> Self {
+        self.accept_window = Arc::new(window);
         self
     }
 
@@ -212,6 +217,17 @@ impl DrainInputs {
     }
 }
 
+/// A draining node's accept window, as the drain reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcceptWindow {
+    /// No window was opened: the node refuses no new call for its drain.
+    Unopened,
+    /// The node still accepts a new call that reaches it.
+    Open,
+    /// The window has ended: every new call is refused.
+    Closed,
+}
+
 /// The bounds of a planned exit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DrainBounds {
@@ -223,7 +239,7 @@ pub struct DrainBounds {
     /// with a bare 503, and it takes no clean exit before the window ends. The
     /// node's drain opens it ([`B2buaCore::drain`](crate::B2buaCore::drain));
     /// [`drain_until_quiescent`] reads the window through
-    /// [`DrainInputs::accepting`].
+    /// [`DrainInputs::accept_window`].
     pub accept: Duration,
     /// The floor a [`DrainExit::CaughtUp`] exit waits out, so a request routed
     /// before the withdrawal reached the proxy is still served (ADR-0031 D2).
@@ -346,7 +362,8 @@ fn exit_at(
     deadline: tokio::time::Instant,
 ) -> (Option<DrainExit>, usize) {
     let live = (inputs.active)();
-    if (inputs.accepting)() {
+    let window = (inputs.accept_window)();
+    if window == AcceptWindow::Open && now < deadline {
         return (None, live);
     }
     if live == 0 {
@@ -355,7 +372,8 @@ fn exit_at(
     let withdrawn = (inputs.withdrawn)();
     // The caught-up exit needs all three preconditions: withdrawn, the floor
     // passed, and every live call's peer flow at this node's head.
-    if withdrawn && now >= floor_at && (inputs.backups_caught_up)() {
+    let nothing_new = withdrawn || window == AcceptWindow::Closed;
+    if nothing_new && now >= floor_at && (inputs.backups_caught_up)() {
         return (Some(DrainExit::CaughtUp), live);
     }
     // A withdrawn node reaching the grace lost a flush window; a node that is

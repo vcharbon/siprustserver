@@ -311,7 +311,12 @@ impl Readiness {
     /// accept window has ended. A node not draining, or draining with no
     /// window opened, refuses none this way.
     pub fn refuses_new_calls(&self) -> bool {
-        self.inner.drain_window.refuses(tokio::time::Instant::now())
+        self.accept_window() == crate::drain::AcceptWindow::Closed
+    }
+
+    /// Where the drain stands against its accept window now.
+    pub fn accept_window(&self) -> crate::drain::AcceptWindow {
+        self.inner.drain_window.at(tokio::time::Instant::now())
     }
 
     /// Whether this node's own endpoint reads ready

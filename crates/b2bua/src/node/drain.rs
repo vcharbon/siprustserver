@@ -71,11 +71,10 @@ impl B2buaCore {
 
     /// The probes the drain reads and the end it runs at its grace, OWNED —
     /// so a caller can run the drain without borrowing this core (the harness
-    /// drives it across a paused timeline). The accept window reads open
-    /// until [`begin_draining_accepting`](Self::begin_draining_accepting) has
-    /// opened one and it has ended. A worker past its window reads withdrawn
-    /// whatever its membership shows: it refuses every new call, so nothing
-    /// new can arrive (a static pool shows no withdrawal).
+    /// drives it across a paused timeline). The accept window reads unopened
+    /// until [`begin_draining_accepting`](Self::begin_draining_accepting)
+    /// opened one; once closed it stands for a withdrawal the membership of
+    /// a static pool never shows.
     pub fn drain_probe(&self) -> crate::drain::DrainInputs {
         let ctx = self.ctx.clone();
         let changelog = self.repl_store.as_ref().map(|r| r.changelog().clone());
@@ -85,17 +84,15 @@ impl B2buaCore {
         });
         let supervisor = self.supervisor.clone();
         let limiter = self.ctx.limiter.clone();
-        let (readiness, closed) = (self.readiness.clone(), self.readiness.clone());
+        let readiness = self.readiness.clone();
         crate::drain::DrainInputs {
             active: self.active_calls_probe(),
             backups_caught_up: Arc::new(move || match &changelog {
                 Some(cl) => backups_caught_up_in(&ctx, cl),
                 None => false,
             }),
-            withdrawn: Arc::new(move || {
-                supervisor.as_ref().is_some_and(|s| s.is_withdrawn()) || closed.refuses_new_calls()
-            }),
-            accepting: Arc::new(move || !readiness.refuses_new_calls()),
+            withdrawn: Arc::new(move || supervisor.as_ref().is_some_and(|s| s.is_withdrawn())),
+            accept_window: Arc::new(move || readiness.accept_window()),
             flush_releases: Arc::new({
                 let limiter = limiter.clone();
                 move |within| {

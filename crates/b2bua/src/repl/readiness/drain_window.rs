@@ -10,6 +10,8 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use crate::drain::AcceptWindow;
+
 /// The latch instant and the window a drain opened on it.
 #[derive(Debug, Default)]
 pub(super) struct DrainWindow {
@@ -36,14 +38,15 @@ impl DrainWindow {
         window.accept.get_or_insert(accept);
     }
 
-    /// Whether a new call reaching the node at `now` is refused: latched, a
-    /// window opened, and `now` at or past its end. A latch no drain opened a
-    /// window on refuses nothing.
-    pub(super) fn refuses(&self, now: Instant) -> bool {
+    /// The window at `now`: closed, refusing every new call, once latched,
+    /// opened and `now` at or past its end; open before its end; unopened
+    /// with no latch or no window, which refuses nothing.
+    pub(super) fn at(&self, now: Instant) -> AcceptWindow {
         let window = *self.lock();
         match (window.since, window.accept) {
-            (Some(since), Some(accept)) => now >= since + accept,
-            _ => false,
+            (Some(since), Some(accept)) if now >= since + accept => AcceptWindow::Closed,
+            (Some(_), Some(_)) => AcceptWindow::Open,
+            _ => AcceptWindow::Unopened,
         }
     }
 
@@ -65,8 +68,8 @@ mod tests {
         window.latch(t0);
         window.open(W);
         window.latch(t0 + Duration::from_secs(1));
-        assert!(!window.refuses(t0 + W - Duration::from_millis(1)), "inside W: accepted");
-        assert!(window.refuses(t0 + W), "at W: refused");
+        assert_eq!(window.at(t0 + W - Duration::from_millis(1)), AcceptWindow::Open, "inside W");
+        assert_eq!(window.at(t0 + W), AcceptWindow::Closed, "at W: refused");
     }
 
     #[test]
@@ -74,10 +77,10 @@ mod tests {
         let t0 = Instant::now();
         let window = DrainWindow::default();
         window.open(W);
-        assert!(!window.refuses(t0 + W * 2), "not latched: nothing refused");
+        assert_eq!(window.at(t0 + W * 2), AcceptWindow::Unopened, "not latched");
         window.latch(t0 + W);
-        assert!(!window.refuses(t0 + W * 2 - Duration::from_millis(1)));
-        assert!(window.refuses(t0 + W * 2));
+        assert_eq!(window.at(t0 + W * 2 - Duration::from_millis(1)), AcceptWindow::Open);
+        assert_eq!(window.at(t0 + W * 2), AcceptWindow::Closed);
     }
 
     #[test]
@@ -85,9 +88,11 @@ mod tests {
         let t0 = Instant::now();
         let window = DrainWindow::default();
         window.latch(t0);
-        assert!(!window.refuses(t0 + Duration::from_secs(3_600)), "no drain opened a window");
+        let late = t0 + Duration::from_secs(3_600);
+        assert_eq!(window.at(late), AcceptWindow::Unopened, "no drain opened a window");
         window.open(W);
         window.open(Duration::ZERO);
-        assert!(!window.refuses(t0 + W - Duration::from_millis(1)), "the first window stands");
+        let inside = t0 + W - Duration::from_millis(1);
+        assert_eq!(window.at(inside), AcceptWindow::Open, "the first window stands");
     }
 }

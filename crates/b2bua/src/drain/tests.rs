@@ -383,3 +383,46 @@ async fn a_caught_up_exit_waits_for_the_outboxes_to_empty() {
     assert!(out.elapsed >= Duration::from_millis(250), "it waited for the outboxes");
     assert!(out.elapsed <= Duration::from_millis(400), "and no longer: {:?}", out.elapsed);
 }
+
+/// An accept window that closes at `at` after the drain starts.
+fn window_closing_at(at: Duration) -> impl Fn() -> AcceptWindow + Send + Sync + 'static {
+    let start = tokio::time::Instant::now();
+    move || match start.elapsed() >= at {
+        true => AcceptWindow::Closed,
+        false => AcceptWindow::Open,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_idle_node_exits_quiescent_only_once_its_accept_window_closes() {
+    let window = Duration::from_millis(2_600);
+    let start = tokio::time::Instant::now();
+    let inputs =
+        DrainInputs::new(|| 0, || false, || false).with_accept_window(window_closing_at(window));
+    let out = drain_until_quiescent(inputs, bounds(Duration::from_secs(8))).await;
+    assert_eq!(out.exit, DrainExit::Quiescent);
+    assert_eq!(start.elapsed(), window, "the exit waits for the window, no longer");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_node_not_withdrawn_exits_caught_up_once_its_accept_window_has_closed() {
+    let window = Duration::from_millis(2_600);
+    let inputs =
+        DrainInputs::new(|| 1, || true, || false).with_accept_window(window_closing_at(window));
+    let out = drain_until_quiescent(inputs, bounds(Duration::from_secs(8))).await;
+    assert_eq!(out.exit, DrainExit::CaughtUp, "nothing new arrives past the window");
+    assert_eq!(out.elapsed, window);
+
+    let unopened = DrainInputs::new(|| 1, || true, || false);
+    let out = drain_until_quiescent(unopened, bounds(Duration::from_secs(8))).await;
+    assert_eq!(out.exit, DrainExit::Grace, "with no window a node not withdrawn waits the grace");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_window_still_open_at_the_grace_holds_no_exit_past_it() {
+    let inputs =
+        DrainInputs::new(|| 1, || true, || false).with_accept_window(|| AcceptWindow::Open);
+    let out = drain_until_quiescent(inputs, bounds(Duration::from_secs(5))).await;
+    assert_eq!(out.exit, DrainExit::Grace);
+    assert_eq!(out.elapsed, Duration::from_secs(5), "the grace bounds the drain");
+}
