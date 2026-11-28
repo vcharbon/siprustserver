@@ -223,6 +223,9 @@ pub struct Puller {
     /// The peer's address as the last lookup that found one gave it, what a
     /// connect falls back on when a lookup finds none.
     kept: KeptAddr,
+    /// This node's running time: the idle and connect bounds count it only
+    /// (ADR-0045). A puller built alone counts the wall time.
+    awake: super::Awake,
 }
 
 impl Puller {
@@ -438,7 +441,7 @@ impl Puller {
         // The idle bound (ADR-0045): a stream that delivers nothing for this long
         // is left, whatever the phase.
         let idle = Duration::from_millis(self.config.idle_timeout_ms);
-        let mut quiet_until = sip_clock::deadline::from_now(idle);
+        let mut quiet_from = tokio::time::Instant::now();
 
         let outcome = loop {
             // While bootstrap is outstanding, race the first frame against the
@@ -449,7 +452,7 @@ impl Puller {
             let frame = match arm {
                 Some(at) => tokio::select! {
                     f = conn.recv() => f,
-                    _ = tokio::time::sleep_until(quiet_until) => {
+                    () = self.awake.ran_for(quiet_from, idle) => {
                         break self.left_idle(connected_at);
                     }
                     () = tokio::time::sleep(held_meetings::BATCH_QUIET), if held => {
@@ -478,7 +481,7 @@ impl Puller {
                 },
                 None => tokio::select! {
                     f = conn.recv() => f,
-                    _ = tokio::time::sleep_until(quiet_until) => {
+                    () = self.awake.ran_for(quiet_from, idle) => {
                         break self.left_idle(connected_at);
                     }
                     () = tokio::time::sleep(held_meetings::BATCH_QUIET), if held => {
@@ -489,7 +492,7 @@ impl Puller {
                 },
             };
             if let Some(frame) = &frame {
-                quiet_until = sip_clock::deadline::from_now(idle);
+                quiet_from = tokio::time::Instant::now();
                 self.status_tx.send_modify(|s| s.heard(frame));
             }
             match frame {

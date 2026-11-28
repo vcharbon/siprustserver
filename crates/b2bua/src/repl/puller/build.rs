@@ -72,6 +72,7 @@ impl Puller {
                 carried: Default::default(),
                 asks: None,
                 kept: Default::default(),
+                awake: Default::default(),
             },
             status_rx,
         )

@@ -43,6 +43,7 @@ impl ReplicationSupervisor {
         };
         puller
             .with_turn_probe(wiring(&self.inner.turn_probe).clone())
+            .with_awake(self.inner.awake.clone())
             .with_identity(self.inner.self_endpoint.identity().map(str::to_string))
     }
 }

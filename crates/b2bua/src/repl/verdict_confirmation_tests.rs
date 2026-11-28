@@ -599,6 +599,35 @@ async fn a_silent_stream_ending_at_the_silence_bound_is_never_read_alive() {
     assert!(confirmed.await.unwrap(), "silent through the bound, refused: confirmed");
 }
 
+/// [`a_silent_stream_ending_at_the_silence_bound_is_never_read_alive`], this
+/// node held frozen for 3 s inside the bound: both bounds count the same
+/// running time, the stream's idle end still comes first, and the verdict is
+/// confirmed once this node ran the bound, never sooner.
+#[tokio::test(start_paused = true)]
+async fn a_silent_stream_ending_at_the_silence_bound_after_a_freeze_is_never_read_alive() {
+    let (sup, script) = backing_up(fast_config()).await;
+    tick(1_000).await;
+    let mut before = Instant::now();
+    while !sup.heard_from_since(PEER, before) {
+        before = Instant::now();
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        settle().await;
+    }
+    script.mute.store(true, Ordering::SeqCst);
+    script.answer(Answer::Refuse);
+    let confirmed = verdict(&sup);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let awake = sup.awake();
+    awake.hold();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    awake.release();
+    tokio::time::sleep(Duration::from_millis(1_400)).await;
+    settle().await;
+    assert!(!confirmed.is_finished(), "1.9 s of running time: within the bound");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(confirmed.await.unwrap(), "silent through the bound, refused: confirmed");
+}
+
 /// The peer's router stopped while its replication server streams on: its
 /// `Noop`s state an age past [`ROUTER_AGE_BOUND`], speak for no one, and the
 /// open stream confirms the verdict a tick past the silence bound.

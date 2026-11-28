@@ -30,6 +30,13 @@ impl Puller {
         self
     }
 
+    /// Count `awake`, this node's running time, toward the idle and connect
+    /// bounds.
+    pub fn with_awake(mut self, awake: crate::repl::Awake) -> Self {
+        self.awake = awake;
+        self
+    }
+
     /// Report every write of a primary this puller applies to `probe`
     /// (ADR-0055 §13).
     pub fn with_turn_probe(mut self, probe: crate::turn_probe::TurnProbes) -> Self {

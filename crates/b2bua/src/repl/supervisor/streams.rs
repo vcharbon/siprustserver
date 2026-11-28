@@ -123,18 +123,23 @@ impl ReplicationSupervisor {
     }
 
     /// How the open stream `rx` reports answers `read`, waited on a tick past
-    /// the silence bound.
+    /// the silence bound of this node's running time.
     async fn open_ends_unheard(
         &self,
         rx: &mut watch::Receiver<PullerStatus>,
         read: Reading,
     ) -> Open {
         let bound = self.silence_bound() + SILENCE_TICK;
-        match tokio::time::timeout(bound, ends_unheard(rx, read)).await {
-            Ok(true) => Open::Ended,
-            Ok(false) => Open::Heard,
-            Err(_) if rx.borrow().last_frame_at.is_some_and(|at| at > read.since) => Open::Stuck,
-            Err(_) => Open::Heard,
+        let from = Instant::now();
+        let ended = tokio::select! {
+            ended = ends_unheard(rx, read) => Some(ended),
+            () = self.inner.awake.ran_for(from, bound) => None,
+        };
+        match ended {
+            Some(true) => Open::Ended,
+            Some(false) => Open::Heard,
+            None if rx.borrow().last_frame_at.is_some_and(|at| at > read.since) => Open::Stuck,
+            None => Open::Heard,
         }
     }
 
@@ -191,7 +196,9 @@ impl ReplicationSupervisor {
             return Hearing::Unheard;
         }
         let status = rx.borrow();
-        let recent = status.last_live_frame_at.is_some_and(|at| at.elapsed() <= HEARD_WITHIN);
+        let recent = status
+            .last_live_frame_at
+            .is_some_and(|at| self.inner.awake.ran_since(at) <= HEARD_WITHIN);
         let writer = status.last_write_gen.is_none_or(|gen| status.last_frame_gen == Some(gen));
         if status.streaming && recent && writer {
             Hearing::Heard
