@@ -120,7 +120,9 @@ spec:
             - name: POD_IP
               valueFrom: { fieldRef: { fieldPath: status.podIP } }
             {{- with $clusterKeySecret }}
-            # The key the workers share to sign the via-extension (ADR-0055 §12).
+            # The key the cluster shares: the workers sign the via-extension
+            # (ADR-0055 §12) and the relay envelope (ADR-0047 D1) with it, and
+            # check the proxies' probes and dead notices (ADR-0050 §3, §12).
             - name: B2BUA_CLUSTER_KEY
               valueFrom: { secretKeyRef: { name: {{ . }}, key: key } }
             {{- end }}
@@ -139,9 +141,9 @@ spec:
             httpGet: { path: /ready, port: 9091 }
             initialDelaySeconds: 1
             periodSeconds: 2
-            # A flip to not ready tells the proxies' dead verdict (ADR-0050 §3):
-            # the timeout holds on a CPU-starved node, and a process that died
-            # refuses at once.
+            # Readiness places new calls and backups; the proxies' probe alone
+            # reads the worker dead (ADR-0050 §3). The timeout holds on a
+            # CPU-starved node, and a process that died refuses at once.
             timeoutSeconds: 2
             failureThreshold: 2
           # Three misses 10 s apart restart the container, a worker whose runtime

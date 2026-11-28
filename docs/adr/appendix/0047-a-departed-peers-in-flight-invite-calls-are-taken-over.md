@@ -31,6 +31,10 @@ Decision part: [ADR-0047](../0047-a-departed-peers-in-flight-invite-calls-are-ta
   key at its end. The CDR still waits for the departure or the reconcile.
 - ADR-0055 §5 has D8's deferred end of a peer that reads dead and not ready at the
   replica's TTL discharged by the reap, with its CDR.
+- D1: a readiness flip is no verdict, and an answer naming another incarnation of a
+  worker read `Alive` is one; a peer leaving the membership is parked only once its
+  death is confirmed; a message a proxy routes here takes its call over only once
+  confirmed, and is relayed to the primary while this node hears it.
 
 ## Owner
 
@@ -76,12 +80,14 @@ call dies and nothing arrives, the caller never gets a final. Four windows:
 
 ### D1. A peer that leaves the membership set is announced once
 
-The replication
-supervisor parks a peer whose ordinal left the membership while its flows ran, and
-in that same step sends the router `PeerDeparted(ordinal)` — once per real stop:
-never on a periodic reconcile of a peer already parked, never for a condition flip of
-a peer still in the set, never on this node's own shutdown
-(`repl/departure_signal_tests.rs`).
+A peer whose ordinal left the membership while its flows ran is first leaving
+(`PeerLink::Leaving`): a confirmation of its death runs on this node's Backup flow from
+it, as for a verdict below, until it passes; the supervisor then parks the peer and in
+that same step sends the router `PeerDeparted(ordinal)` — once per real stop: never on a
+periodic reconcile of a peer already parked, never for a condition flip of a peer still
+in the set, never on this node's own shutdown (`repl/departure_signal_tests.rs`). A
+return to the set calls the confirmation off. A pod force-deleted while its process
+runs is so heard until it stops, and taken over then (`repl/supervisor/departure.rs`).
 
 A front proxy's **dead verdict** on a peer is the second trigger (ADR-0050 §3): the
 signed `X-Worker-Dead` notice an out-of-dialog OPTIONS carries, taken once per verdict.
@@ -95,19 +101,30 @@ the backups act on that verdict rather than wait for the endpoint to leave the s
 notice naming this node is ignored (`router/dead_verdict/tests.rs`;
 `read_dead_primary_taken_over.rs`).
 
-A process that dies on a live node flips its endpoint not ready, not terminating, usually
-before the probe's verdict (ADR-0031 case 4), and the proxy stops routing to it at once. So
-the flip of a worker it read `Alive` is its verdict, whichever comes first: one verdict per
-flip, none for a worker it read `Unknown` or `Dead`, none for a `terminating` flip (a
-planned drain), for leaving the slice, or for the flip that leaves no member ready, whose
-worker the probe goes on reading (ADR-0050 §11)
-(`not_ready_flip_tells_a_dead_verdict.rs`, the flip-timing cells and the terminating cell;
-`no_worker_reads_ready.rs`). The probe keeps reading a flipped worker, so a death after it
-answered again is a verdict of its own, and the reading of the silence the flip already told
-is none.
-Two proxies read one flip at their own instants: a copy at the same instant is the same
-verdict, a later one is a later verdict, which joins a confirmation still waiting or else
-sweeps again and takes over nothing more (the second-proxy cells there).
+A readiness flip is no verdict: it moves placement and the backup draw only, and the
+probe goes on reading the worker. A process restarted in place whose new incarnation
+answers before the miss threshold is told dead as the probe reads the other incarnation
+in its answer: the old process's verdict first, then the new answer applies (ADR-0050
+§3). Two proxies' verdicts on one death are two verdicts, the later one joining a
+confirmation still waiting or else sweeping again and taking over nothing more.
+
+A message a proxy routes here for a call whose primary this node does not read dead is a
+verdict told by its routing (`router/one_owner.rs`). While the Backup flow hears the
+primary (a frame within `HEARD_WITHIN` of running time) and no confirmation
+waits, the message is the primary's: it is relayed to the primary's SIP address
+unchanged, its source carried in an envelope signed with the cluster key and opened by
+the named worker alone, so the primary reads it as received from that source (RFC 3261
+§18.2.1, RFC 3581) and answers along its top Via; a relayed message is never relayed
+again, and the server transaction it opened here is relinquished unanswered
+(`crate::relay`). Otherwise it is held, up to `HELD_MAX` per worker, while the flow is
+asked to confirm, and taken in again once confirmed or relayed once refuted. A frame
+reporting a router last-turn age past its bound refutes nothing (`Open::Stuck`), and the
+flow's silence counts only time this node was running (ADR-0045 11). A call this node
+already took over is served here. A message relayed in the window between a silent
+death and its confirmation is lost; the party's retransmission is served
+(`routed_request_while_the_stream_hears_the_primary.rs`,
+`routed_answer_queued_behind_a_frozen_pair.rs`; the cells of a two-plane partition, where
+the flow confirms a live primary dead, use `two_plane.rs`).
 
 The backup confirms the verdict by itself, on its own Backup flow from that peer (user
 ruling). With the stream open, it waits for the stream's end, which the pullers' idle
@@ -124,7 +141,7 @@ generation the flow last heard before the verdict: a frame of another generation
 from a process that restarted in place, the incarnation the verdict named is gone, and
 the verdict is confirmed (`repl/verdict_confirmation_tests.rs`); the copies it makes stand
 down on the restarted process's reclaim write (D7;
-`not_ready_flip_tells_a_dead_verdict.rs`, the cell returning during the confirmation).
+`death_on_a_live_node.rs`, the cell returning during the confirmation).
 A write of another generation refutes the verdict: that process holds its calls again,
 and a copy made after its reclaim write would meet no write to stand down on
 (the cell reclaiming inside the backoff). For the same reason the sweep of a verdict so
@@ -137,8 +154,7 @@ the flow already streams from at the verdict is that generation, and its own rec
 takes its calls back (the cell returning before the flip)
 (`b2bua_dead_verdicts_unconfirmed_total`, one wait per peer however many verdicts;
 `verdict_meets_a_down_stream.rs`, the backoff, connect and cut cells). Two independent
-signals must agree, so a flap, a live worker whose readiness flips with its stream open
-(`not_ready_flip_tells_a_dead_verdict.rs`, the live cell), a partition between the proxy and a live peer, or a
+signals must agree, so a flap, a partition between the proxy and a live peer, or a
 second proxy that alone lost the peer never moves its calls: a notice from any proxy
 holding the cluster key is advisory (`verdict_meets_a_down_stream.rs`, the standby
 cell). A crashed process on a live node refuses the connect at once
@@ -319,9 +335,10 @@ nothing sent, rather than orphaned (ADR-0034). They are images of the primary's 
 so an orphan's ACK and BYE would end the dialog the primary holds, and every request
 the copy sent carries the route cookie naming the primary: the responses to a leg's
 dialling INVITE reach the primary once the proxy reads it alive, and any other
-response follows its Via to the backup, where it takes the call over afresh
-(`stood_down_round.rs`: a copy stood down in the middle of a re-INVITE round it
-relayed; the callee's 200 takes the call over afresh and the round completes). Any
+response follows its Via to the backup, which relays it to the primary it hears
+(`stood_down_round.rs`: a copy taken over behind a two-plane partition stands down in
+the middle of a re-INVITE round it relayed; the callee's 200 is relayed and the round
+completes). Any
 other copy plays on and self-releases at quiescence, and a refused flush folds as
 before (ADR-0031 D3). A CANCEL the primary's copy records on a leg's dialling INVITE
 the copy sent leaves the primary, which holds that INVITE's client transaction
@@ -453,18 +470,18 @@ the call has one CDR.
 
 - **A death no proxy reads dead stays reactive.** A proxy with no cluster key tells no
   verdict: a message takes the call over (`inflight_resend.rs`, `prack_takeover.rs`, each
-  on a proxy that tells no verdict; `not_ready_flip_tells_a_dead_verdict.rs`, the no-key
+  on a proxy that tells no verdict; `death_on_a_live_node.rs`, the no-key
   cell). An undecided call there is taken over by a message (the CANCEL cell of
   `undecided_call_settled_on_departure.rs`), and a restarted node asks its own
   undecided calls' decisions again on its reclaim (the restart cell there). A process
   the proxy never read `Alive` draws no verdict: one that dies again after it reclaimed
   its calls, its copies stood down, and before it answered a probe `200`, leaves them to a
-  message or the departure (`not_ready_flip_tells_a_dead_verdict.rs`, the cell of a second
+  message or the departure (`death_on_a_live_node.rs`, the cell of a second
   death before the proxy read it alive). One that answered first, its endpoint ready or
   not, is read dead by the probe (`no_worker_reads_ready.rs`, the crash loop cell).
 - **A primary read dead while it lives.** A flap or a partition between the proxy and
-  the primary alone takes nothing over, the stream open or reconnecting: nothing is
-  dialled, asked or relayed twice (`cancel_and_retransmission_follow_a_live_hop.rs`, the
+  the primary alone takes nothing over, the stream open or reconnecting: the backup
+  relays what the proxy routes to it, and nothing is dialled, asked or relayed twice (`cancel_and_retransmission_follow_a_live_hop.rs`, the
   cells that tell the verdict; `live_primary_read_dead.rs`, a flap;
   `verdict_meets_a_down_stream.rs`). A verdict that meets a partition between the two
   workers too, the backup's connect refused or unanswered, takes over the calls with
@@ -490,13 +507,10 @@ the call has one CDR.
   once more for a frozen process: 6 to 8 s by default. A live peer whose stream stalls
   longer than the idle bound is pulled again from its watermark.
 - **A refuted verdict is spent until the worker answers.** The proxy tells one notice per
-  health change or flip; a primary read dead that sends one frame on the backup's reconnect
+  health change; a primary read dead that sends one frame on the backup's reconnect
   and then dies, answering no probe in between, is not taken over proactively. Its calls
   are taken over by a message (the reactive path), at a later verdict on another health
-  change (`live_primary_read_dead.rs`, the second verdict), or at its departure. A worker
-  whose readiness flips with its stream open answers its next probe, and the probe's reading
-  of its later death is a second verdict (`no_worker_reads_ready.rs`, the cell of a death
-  after a refuted flip).
+  change (`live_primary_read_dead.rs`, the second verdict), or at its departure.
   A stalled loop goes the first way: the probe's verdict is refuted on its heartbeats, the
   flip of its endpoint comes while the proxy reads it dead and tells nothing, whichever side
   of the flip the process exits on (ADR-0033 §4); its restart's reclaim serves its calls

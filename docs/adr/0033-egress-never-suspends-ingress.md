@@ -46,6 +46,22 @@ Detail: [appendix, context](appendix/0033-egress-never-suspends-ingress.md#conte
    it off-loop and reads a cache. A replicated flush that needs a call's lock is queued as a
    turn of that call (`router/flush_turn.rs`).
    Detail: [appendix §5](appendix/0033-egress-never-suspends-ingress.md#5-the-invariant-stated).
+6. **Each IO sink blocks only its own thread.** In the worker:
+
+   | Thread | Hosts | May block |
+   |---|---|---|
+   | control (current-thread runtime) | `/fitz`, `/readyz`, `/ready`, `/healthz` (the router's tick), the limiter release sender | nothing |
+   | replication | the changelog server: accept, serve, ack reader | nothing |
+   | CDR | the drainer and its sink: file writes, or the broker's session tasks | only itself |
+   | logging | the lossy writer | only itself |
+
+   `/metrics` stays on the main runtime, bounded; the OPTIONS answer on the router's keepalive
+   lane (ADR-0050 §12), so the probe witnesses the data path. The poll watchdog watches the
+   main, control and replication threads, never the CDR or logging one (ADR-0057 §6). A CDR is
+   handed off by `try_reserve`, a full queue counted as a drop; the drainer restarts with
+   backoff; every close is bounded by `B2BUA_DRAIN_CDR_FLUSH_MS`, the rest counted dropped; a
+   broker's `connection.blocked` drops each record at once, counted `blocked`. The log flush
+   at exit is bounded (500 ms).
 
 ## Considered and rejected
 
@@ -68,5 +84,5 @@ Detail: [appendix, alternatives](appendix/0033-egress-never-suspends-ingress.md#
   refused in under 100 µs.
 - A stalled proxy fails `/readyz` and `/healthz`: its node withdraws the VIPs (ADR-0056) and
   the livenessProbe restarts the proxy (ADR-0046 D4).
-- The TCP peers (replication, the CDR broker) keep untimed writes on their own tasks; their
-  blast radius is one task, and they are outside this ADR.
+- The TCP peers (replication, the CDR broker) write on threads of their own (6): a stalled
+  peer costs that thread, never a loop.

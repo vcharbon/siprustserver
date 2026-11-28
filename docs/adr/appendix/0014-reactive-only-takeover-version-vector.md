@@ -214,6 +214,12 @@ Timer L from the seed. A non-INVITE clears at Timer J; a failed leg at Timer B/F
 
 ## Accepted trade-offs
 
+- **A two-plane partition gives a call two owners.** With the replication between
+  the two nodes down while a proxy routes the call to the backup, the backup's
+  stream confirms the live primary dead and its copy serves what reaches it, while
+  the primary serves the rest. Each sends on the legs, and the meeting once the
+  replication heals contains both (ADR-0055 §7). One side cut alone takes nothing
+  over: the backup relays (ADR-0047 D1).
 - **Quiescent call on a permanently-lost node** dies after the keepalive slack (no
   eager takeover to keep it probing). The deliberate price of killing the storm; a
   grace-period eager takeover for the quiescent remainder is a deferred safety net

@@ -309,8 +309,10 @@ Via.
 - A flow move splits transactions across the proxies (ADR-0009 X7): a CANCEL or ACK reaching a
   proxy without the memo entry its call needed, an INVITE repeat placed like a new call.
 - The two proxies can hold different views of one worker; each routes the traffic it receives by
-  its own view. The failover harness cell `split_proxy_views` judges that case with real B2BUAs:
-  no leak, full cleanup, one CDR, no copy left serving.
+  its own view. The failover harness judges that case with real B2BUAs: the backup relays to
+  the primary it hears (`routed_request_while_the_stream_hears_the_primary`), and behind a
+  two-plane partition two copies meet (`split_proxy_views`): no leak, full cleanup, one CDR, no
+  copy left serving.
 - An internal-plane blip both proxies see for about 2.1 s or more (the isolation window, two
   readings), or for as little as about 1.1 s when the last probe answer was one interval old at
   the cut, withdraws both nodes, the total-outage rule of §3. The VIP is unreachable from the

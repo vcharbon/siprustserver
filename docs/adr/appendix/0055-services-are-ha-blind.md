@@ -527,6 +527,14 @@ heal and its SIP meets §4.
 Containment holds for two copies of one call incarnation, under pull-only
 replication, and with no vector ever adopted without its body.
 
+It is the backstop, not the path. A backup takes a call over only once its own
+stream confirms the primary dead, and relays what reaches it while it hears the
+primary (ADR-0047 D1); a thawed primary acts on no call until its backup caught
+up (ADR-0045 12). Two copies then act at once only behind a two-plane partition,
+where the stream confirms a live primary dead while the proxy routes to the
+backup, or past `B2BUA_THAW_CATCHUP_MS`, when the thawed primary's held work
+proceeds against a takeover it has not read.
+
 Each copy carries a state stamp in the store envelope: the vector of its last
 write that changed a compared field, set at the one site that bumps the vector.
 Of two concurrent copies, R contains L when L's stamp is at or below R's vector,
@@ -806,7 +814,10 @@ the re-anchor deadband of each other.
     which the other copy answered;
     and, for a split only, `W-split-two-byes`, two BYEs of one dialog at one
     CSeq, and `W-split-cseq`, a CSeq one copy re-uses after the other sent
-    it;
+    it. A primary thawed past `B2BUA_THAW_CATCHUP_MS` (ADR-0045 12), its
+    held 2xx copies diverging from the takeover its backup wrote meanwhile,
+    is such a split, healed: both copies end the call, two BYEs at one CSeq
+    (`thaw_after_a_takeover.rs`, the cell past the catch-up bound);
   - `W-split-outcome`: a split, healed or not, is judged on leaks, cleanup
     and the CDR count only, never on the parties' verdict (user ruling);
     `W-cdr-split`: a split that never heals leaves none to two CDRs;

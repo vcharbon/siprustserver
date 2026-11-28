@@ -30,11 +30,13 @@ Detail: [appendix, context](appendix/0050-a-workers-two-readiness-axes.md#contex
    The proxy acts on `new` alone. No transaction is held for an out-of-dialog OPTIONS.
    [Detail](appendix/0050-a-workers-two-readiness-axes.md#2-the-options-answer).
 3. **The proxy's view of a worker** is health `Unknown | Alive | Dead` plus acceptance. A turn
-   to `Dead` from `Alive` (or a flip of an `Alive` worker to not ready, not terminating, with
-   another member ready) is a **dead verdict**, told to every other `Alive` worker on a signed
-   `X-Worker-Dead` notice. A worker takes a verified notice fresh within
-   `B2BUA_DEAD_NOTICE_FRESH_MS` (10 s), holds the verdict `B2BUA_DEAD_VERDICT_HOLD_MS` (42 s), and
-   takes over the dead worker's calls once its own stream from it is down (ADR-0047 D1, D2).
+   to `Dead` from `Alive`, or an answer of an `Alive` worker naming another incarnation, is a
+   **dead verdict**; a readiness flip is none. It is told to every other `Alive` worker on a
+   signed `X-Worker-Dead` notice numbered within the telling proxy's incarnation. A worker
+   takes a verified notice numbered above the last it took of that incarnation on that worker,
+   reading no clock, holds what an incarnation told `B2BUA_DEAD_VERDICT_HOLD_MS` (42 s), and
+   takes over the dead worker's calls once its own stream from it confirms the death
+   (ADR-0047 D1, D2).
    [Detail](appendix/0050-a-workers-two-readiness-axes.md#3-the-proxys-view-of-a-worker).
 4. **In-dialog routing reads liveness only.** A cookied request goes to `w_pri` while `Alive`,
    else to `w_bak` while `Alive`, never to a fresh selection. An `Unknown` worker is not routed.

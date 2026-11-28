@@ -91,8 +91,8 @@ Each copy carries a state stamp, the vector of its last write that changed a com
 contains L when L's stamp is at or below R's vector. One contains the other: take it whole and
 merge the exempt fields. Each contains the other: take the primary's. Neither: end the call
 cleanly (§4) over the union of both copies' dialogs. The exempt fields are a closed list, so a
-new field is compared. Leg ids come from two spaces (`b-{n}` on the creating node, `c-{n}` on
-any other).
+new field is compared. Copies diverge only behind a two-plane partition or a late thaw
+(ADR-0045 12).
 
 ### 8. The proxy routes on one rule
 

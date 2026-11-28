@@ -162,7 +162,9 @@ after the miss threshold) both land on the same `Dead` health, and the request a
 paths already take the backup on it. The probe's verdict is also told to the other workers,
 signed (ADR-0050 §3), so the backups take over at once what the proxy now routes to them,
 once their replication stream from the worker confirms it (ADR-0047 D1);
-the tombstone's is not, as a draining worker still serves its calls. The response path takes the backup for
+the tombstone's is not, as a draining worker still serves its calls: what the
+proxy routes to a backup that still hears the worker, a draining one included,
+the backup relays to it (ADR-0047 D1). The response path takes the backup for
 **INVITE responses only**: a non-INVITE response answers a client transaction
 only its sender holds (RFC 3261 §17.1.2), so it follows the Via to its sender
 whatever that sender's health. A dialog-creating request a worker sends is

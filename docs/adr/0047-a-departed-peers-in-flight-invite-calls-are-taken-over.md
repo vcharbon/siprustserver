@@ -25,18 +25,18 @@ silent callee (W2b), and a re-INVITE round not yet in the replica (W2).
 
 ### D1. A peer that leaves the membership set is announced once
 
-The replication supervisor parks a peer whose ordinal left the membership and, in that
-step, sends the router `PeerDeparted(ordinal)`, once per real stop. A front proxy's dead
-verdict is the second trigger (ADR-0050 §3): the signed `X-Worker-Dead` notice on an
-out-of-dialog OPTIONS. The proxy reads a peer dead when its `HEALTH_THRESHOLD`-th probe goes
-unanswered (2.6 to 3.6 s after the death by default), or when a worker it read `Alive` flips
-its endpoint not ready and not terminating. A notice naming this node is ignored.
+A peer whose ordinal left the membership is parked once its death is confirmed, and the
+router is sent `PeerDeparted(ordinal)`, once per real stop. A front proxy's dead verdict is
+the second trigger (ADR-0050 §3): the signed `X-Worker-Dead` notice on an out-of-dialog
+OPTIONS, told when its `HEALTH_THRESHOLD`-th probe goes unanswered (2.6 to 3.6 s after the
+death by default). A notice naming this node is ignored. A message a proxy routes here is
+the third: while this node hears the call's primary, it is relayed there unchanged.
 
-The backup confirms the verdict on its own Backup flow from that peer: the stream ends with
-no frame, or one immediate connect is refused or runs out its bound (ADR-0045 6, 11). A
-frame from the peer after the verdict refutes it, unless it carries another incarnation
-generation, which confirms it. A write of a later generation stops the verdict's sweep. Two
-independent signals must agree, so a notice is advisory.
+The backup confirms each on its own Backup flow from that peer: the stream ends with no
+frame, or one immediate connect is refused or runs out its bound (ADR-0045 6, 11). A frame
+from the peer refutes it, unless it carries another incarnation generation, which confirms
+it. A write of a later generation stops the verdict's sweep. Two independent signals must
+agree, so a notice is advisory.
 [Detail](appendix/0047-a-departed-peers-in-flight-invite-calls-are-taken-over.md#d1-a-peer-that-leaves-the-membership-set-is-announced-once).
 
 ### D2. The departure sweep takes over the calls with an INVITE in flight
