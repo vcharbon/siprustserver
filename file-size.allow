@@ -28,7 +28,7 @@ crates/callshapes/src/plan.rs 1074
 crates/failover-harness/src/harness.rs 1507
 crates/failover-harness/tests/it/call_terminate_on_backup.rs 986
 crates/failover-harness/tests/it/failover.rs 1315
-crates/failover-harness/tests/it/fault_primitives.rs 887
+crates/failover-harness/tests/it/fault_primitives.rs 801
 crates/failover-harness/tests/it/limiter_release_by_call.rs 869
 crates/failover-harness/tests/it/prack_takeover.rs 897
 crates/http-net-testkit/tests/it/scripted.rs 921
@@ -37,7 +37,6 @@ crates/loadgen/tests/it/smoke.rs 2656
 crates/pivot-interpreter/src/plan.rs 1493
 crates/pivot-interpreter/src/render/tests.rs 856
 crates/pivot-schema/tests/it/lint.rs 2890
-crates/repl-net-testkit/src/simulated.rs 886
 crates/rfc-rules/src/rules/cseq/tests.rs 815
 crates/rfc-rules/src/verdict/evidence.rs 1659
 crates/scenario-harness/src/actor/scenarios.rs 893
