@@ -87,13 +87,20 @@ impl ServiceSeed {
     }
 }
 
-/// The first character of a core-reserved `Call.ext` slot named with it, and
+/// The first byte (`@`) of a core-reserved `Call.ext` slot named with it, and
 /// of no service id, so a service's slice never takes such a slot (ADR-0016).
-pub const CORE_SLOT_PREFIX: char = '@';
+pub const CORE_SLOT_PREFIX: u8 = b'@';
 
-/// Whether `id` begins with [`CORE_SLOT_PREFIX`], as no service id does.
-pub const fn names_a_core_slot(id: &str) -> bool {
-    matches!(id.as_bytes().first(), Some(b'@'))
+/// `1` for a service id, `0` for one that begins with [`CORE_SLOT_PREFIX`]:
+/// the length of the array [`define_service!`](crate::define_service) builds
+/// at compile time against a one-element array type, so such an id does not
+/// compile (an array of size 0 where one of size 1 is expected).
+#[doc(hidden)]
+pub const fn service_id_check(id: &str) -> usize {
+    match id.as_bytes().first() {
+        Some(first) if *first == CORE_SLOT_PREFIX => 0,
+        _ => 1,
+    }
 }
 
 /// A registered callflow service: its id (== its [`MachineId`](call::MachineId)),
@@ -160,10 +167,7 @@ macro_rules! define_service {
             f(call)
         }
 
-        const _: () = ::core::assert!(
-            !$crate::service::names_a_core_slot($id),
-            "a service id never begins with `@`, the prefix of the core's own slots"
-        );
+        const _: [(); 1] = [(); $crate::service::service_id_check($id)];
 
         /// The registry descriptor composed into the engine.
         pub fn service_def() -> $crate::rules::ServiceDef {
