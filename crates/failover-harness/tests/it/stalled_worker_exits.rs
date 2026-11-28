@@ -4,24 +4,28 @@
 //!
 //! ```text
 //!   about 3.6 s  OPTIONS unanswered: the proxy reads b1 dead, tells b2
-//!                b2 hears b1's heartbeats: refuted, nothing taken over, spent
+//!                b2's heartbeats from b1 state a router age past its bound:
+//!                they refute nothing: b2 confirms, and takes a call over
+//!                once a message of it reaches b2
 //!   10 s         /ready 503 (B2BUA_LOOP_STALL_MS); the endpoint flips a probe
 //!                period or two later: the proxy already reads b1 dead, no verdict
 //!   16 to 17 s   the exit is asked (B2BUA_LOOP_EXIT_MS, its second reading past
-//!                the threshold): no verdict is left to tell, so the backup takes
-//!                nothing over on the exit
+//!                the threshold): no verdict is left to tell
 //!   + restart    b1 returns and reclaims its calls
 //! ```
 //!
-//! The cells read 21.7 s from the stall to the call served again on a 3 s boot:
-//! the exit at 17 s, 1 s the cell waits after it, the boot, 0.7 s to read ready.
-//! Behind a 10 s crash-loop backoff they read 28.7 s, the backoff standing in for
-//! the boot; a real one adds it, about 32 s. Quick sinks: a silent limiter and a
-//! slow CDR sink hold the process up to 6 s more past the ask.
+//! The cells read 21.7 s from the stall to the call served at its primary again
+//! on a 3 s boot: the exit at 17 s, 1 s the cell waits after it, the boot, 0.7 s
+//! to read ready. Behind a 10 s crash-loop backoff they read 28.7 s, the backoff
+//! standing in for the boot; a real one adds it, about 32 s. Quick sinks: a
+//! silent limiter and a slow CDR sink hold the process up to 6 s more past the
+//! ask.
 //!
 //! The exit threshold against the readiness flip and the restart's length are
-//! the cells' axes. A stall that ends under the exit threshold keeps the worker
-//! and its calls.
+//! the cells' axes. A stall that ends under the exit threshold leaves the
+//! router a gap its thaw fence reads (ADR-0045 item 12): it catches up with
+//! the backup before it acts on a call, and the ringing call ends once at its
+//! deadline.
 //!
 //! Beyond the failover sweep: a worker stalled past its exit threshold.
 
@@ -39,9 +43,10 @@ use crate::death_on_a_live_node::{
 };
 use crate::departure_support::{spawn_workers_deciding, B1, B2, PROXY};
 use crate::ringing_call_taken_over_on_departure::{
-    place_on, replicated_deadline, ring_deadline_decision, Callee, Cluster, Placed, OFFER,
+    final_at, place_on, replicated_deadline, ring_deadline_decision, ring_until, Callee, Cluster,
+    Placed, OFFER,
 };
-use crate::swept_call_primary_returns::hang_up_quiet_and_settle;
+use crate::swept_call_primary_returns::{hang_up_quiet_and_settle, sent};
 
 const ALICE: &str = "127.0.0.1:5060";
 const BOB: &str = "127.0.0.1:5070";
@@ -64,9 +69,9 @@ const FLIP_AFTER_THE_EXIT: Duration = Duration::from_millis(1_500);
 const QUICK_RESTART: Duration = Duration::from_secs(3);
 /// A restart behind the orchestrator's first crash-loop backoff.
 const BACKOFF_RESTART: Duration = Duration::from_secs(10);
-/// How long the backup takes to hear the stream that refutes a verdict: the
-/// heartbeat interval, and its flight.
-const REFUTED_WITHIN: Duration = Duration::from_secs(1);
+/// How long the backup takes to confirm a verdict on heartbeats stating a
+/// stale router age: the heartbeat interval, and its flight.
+const CONFIRMED_WITHIN: Duration = Duration::from_secs(1);
 
 /// The cluster on the production probe, read alive, one call established and
 /// one ringing on `b1`, both backed up on `b2`.
@@ -102,9 +107,11 @@ fn stall_the_router(p: &mut Placed) -> Instant {
     Instant::now()
 }
 
-/// The proxy reads the stalled `b1` dead at the probe's bound, and `b2` refutes
-/// the verdict on the heartbeats it still hears: nothing is taken over.
-async fn read_dead_and_refuted(p: &Placed, stalled_at: Instant, hydrated: u64) {
+/// The proxy reads the stalled `b1` dead at the probe's bound, and `b2`
+/// confirms the verdict: the heartbeats it still hears state a router age past
+/// its bound and refute nothing. A call is taken over once a message of it
+/// reaches `b2`; none does here.
+async fn read_dead_and_confirmed(p: &Placed, stalled_at: Instant) {
     let cadence = HealthProbeConfig::default();
     let bound = cadence.verdict_within() + Duration::from_millis(cadence.interval_ms);
     let read =
@@ -113,11 +120,10 @@ async fn read_dead_and_refuted(p: &Placed, stalled_at: Instant, hydrated: u64) {
         })
         .await;
     assert!(read, "read dead within {bound:?} of the stall, {:?} on", stalled_at.elapsed());
-    p.fh.advance(REFUTED_WITHIN).await;
+    p.fh.advance(CONFIRMED_WITHIN).await;
     let metrics = p.w_b2.metrics();
     assert_eq!(metrics.dead_verdicts_taken_total(), 1, "the probe's verdict is told");
-    assert_eq!(metrics.dead_verdicts_unconfirmed_total(), 1, "its heartbeats refute it");
-    assert_eq!(metrics.repl_takeover_hydrated_total(), hydrated, "nothing is taken over");
+    assert_eq!(metrics.dead_verdicts_unconfirmed_total(), 0, "a stale router age refutes nothing");
 }
 
 /// The host's watch on `b1`'s loops, past `threshold`: the instant it asks the
@@ -145,12 +151,10 @@ fn process_exits(p: &mut Placed) {
     p.fh.turn_points().router_pace().set("b1", Pace::Free);
 }
 
-/// The process is gone and no verdict is left to tell: `b2` takes nothing over.
-fn exit_tells_nothing(p: &Placed, hydrated: u64) {
+/// The process is gone and no verdict is left to tell.
+fn exit_tells_nothing(p: &Placed) {
     let metrics = p.w_b2.metrics();
     assert_eq!(metrics.dead_verdicts_taken_total(), 1, "no verdict on the flip or the exit");
-    assert_eq!(metrics.repl_takeover_hydrated_total(), hydrated, "nothing is taken over");
-    assert!(!p.w_b2.serves(&p.ringing_ref), "the ringing call waits for its restart");
 }
 
 /// `b1` restarts `after` the exit and reclaims its ringing call. Asserts the
@@ -175,16 +179,30 @@ async fn restart_reclaims(mut p: Placed, stalled_at: Instant, after: Duration, b
     hang_up_quiet_and_settle(p, &[]).await;
 }
 
+/// At its deadline the ringing call is ended once, by whichever worker owns
+/// it: one CANCEL to the callee, whose 487 is ACKed (§17.1.1.3), and one 480
+/// to the caller.
+async fn ends_at_the_deadline_once(p: &mut Placed, deadline: i64) {
+    ring_until(p, deadline).await;
+    p.fh.advance(Duration::from_millis(600)).await;
+    p.bob.receive("CANCEL").await.respond(200, "OK").await;
+    p.at_bob.respond(487, "Request Terminated").await;
+    p.bob.receive("ACK").await;
+    final_at(p, deadline).await;
+    p.fh.advance(Duration::from_secs(40)).await;
+    assert_eq!(sent(p, p.bob.addr(), b"CANCEL").len(), 1, "one CANCEL");
+    assert_eq!(sent(p, p.alice.addr(), b"SIP/2.0 480").len(), 1, "one refusal");
+}
+
 /// The sequence at the defaults: the endpoint flips ahead of the exit, a read
 /// dead worker's flip tells nothing, and the exit tells nothing. The ringing
 /// call waits for the restart's reclaim: the threshold plus the restart.
 async fn stalled_past_the_exit(name: &str, restart: Duration) {
     let mut p = place_probed(name).await;
-    let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
     let stalled_at = stall_the_router(&mut p);
     let mut watch = watch_the_exit(&p, LOOP_EXIT);
 
-    read_dead_and_refuted(&p, stalled_at, hydrated).await;
+    read_dead_and_confirmed(&p, stalled_at).await;
     let until_flip = (LOOP_STALL + FLIP_AFTER_READY_FAILS).saturating_sub(stalled_at.elapsed());
     p.fh.advance(until_flip).await;
     assert!(!watch.is_finished(), "no exit before its threshold, {:?} on", stalled_at.elapsed());
@@ -195,8 +213,8 @@ async fn stalled_past_the_exit(name: &str, restart: Duration) {
     assert!(waited > LOOP_EXIT, "not before its threshold: {waited:?}");
     assert!(waited <= LOOP_EXIT + EXIT_WITHIN + Duration::from_secs(1), "at it: {waited:?}");
     process_exits(&mut p);
-    p.fh.advance(REFUTED_WITHIN).await;
-    exit_tells_nothing(&p, hydrated);
+    p.fh.advance(CONFIRMED_WITHIN).await;
+    exit_tells_nothing(&p);
 
     let until_the_router_stops_and_the_refutation = Duration::from_secs(2);
     let ready_within = Duration::from_secs(1);
@@ -226,19 +244,18 @@ async fn a_stalled_worker_behind_a_crash_loop_backoff_waits_for_its_restart() {
 #[tokio::test(start_paused = true)]
 async fn an_exit_ahead_of_the_readiness_flip_tells_no_verdict_either() {
     let mut p = place_probed("stalled-worker-exit-before-the-flip").await;
-    let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
     let stalled_at = stall_the_router(&mut p);
     let under_the_stall = LOOP_STALL - Duration::from_secs(4);
     let mut watch = watch_the_exit(&p, under_the_stall);
 
-    read_dead_and_refuted(&p, stalled_at, hydrated).await;
+    read_dead_and_confirmed(&p, stalled_at).await;
     let asked = exit_asked(&p, &mut watch).await;
     assert!(asked - stalled_at < LOOP_STALL, "ahead of /ready's 503");
     process_exits(&mut p);
     p.fh.advance(FLIP_AFTER_THE_EXIT).await;
     p.fh.flap_not_ready("b1");
-    p.fh.advance(REFUTED_WITHIN).await;
-    exit_tells_nothing(&p, hydrated);
+    p.fh.advance(CONFIRMED_WITHIN).await;
+    exit_tells_nothing(&p);
 
     let bound = LOOP_STALL + QUICK_RESTART + Duration::from_secs(3);
     restart_reclaims(p, stalled_at, QUICK_RESTART, bound).await;
@@ -250,12 +267,11 @@ async fn an_exit_ahead_of_the_readiness_flip_tells_no_verdict_either() {
 #[tokio::test(start_paused = true)]
 async fn a_stall_that_ends_under_the_exit_threshold_keeps_the_worker_and_its_calls() {
     let mut p = place_probed("stalled-worker-recovers").await;
-    let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
     let deadline = replicated_deadline(&p).await;
     let stalled_at = stall_the_router(&mut p);
     let watch = watch_the_exit(&p, LOOP_EXIT);
 
-    read_dead_and_refuted(&p, stalled_at, hydrated).await;
+    read_dead_and_confirmed(&p, stalled_at).await;
     let until_flip = (LOOP_STALL + FLIP_AFTER_READY_FAILS).saturating_sub(stalled_at.elapsed());
     p.fh.advance(until_flip).await;
     p.fh.flap_not_ready("b1");
@@ -273,8 +289,6 @@ async fn a_stall_that_ends_under_the_exit_threshold_keeps_the_worker_and_its_cal
         })
         .await;
     assert!(alive, "the proxy reads the worker alive again");
-    assert_eq!(p.w_b2.metrics().repl_takeover_hydrated_total(), hydrated, "nothing taken over");
-    assert!(p.w_b1.serves(&p.ringing_ref), "the worker keeps its call");
-    ends_at_the_deadline_on_the_primary(&mut p, deadline).await;
+    ends_at_the_deadline_once(&mut p, deadline).await;
     hang_up_quiet_and_settle(p, &[]).await;
 }

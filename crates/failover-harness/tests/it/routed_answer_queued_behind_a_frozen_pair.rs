@@ -4,9 +4,12 @@
 //! answers the ringing call; its 200 queues at the frozen primary. The proxy
 //! reads the primary dead while the backup, frozen, reads nothing, so the
 //! callee's next 2xx retransmission (RFC 3261 §13.3.1.4) is routed to the
-//! backup (ADR-0055 §8) and queues there. The primary thaws first and relays
-//! the 200; the caller's ACK reaches the callee through it, and the stream
-//! resumes, carrying the primary's frames to the backup. The backup thaws
+//! backup (ADR-0055 §8) and queues there. The primary thaws first; its
+//! thaw fence holds the 200 until its backup's stream answers a request sent
+//! after the thaw (ADR-0045 item 12), which the stall delays until it heals.
+//! The stream resumes, carrying the primary's frames to the backup and the
+//! backup's answer to the primary, which relays the 200; the caller's ACK
+//! reaches the callee through it. The backup thaws
 //! last and takes its queued 2xx: the primary spoke on the backup's own stream
 //! after that 2xx arrived, so nothing is taken over, no copies meet diverged,
 //! and the call lives on to the caller's BYE with one CDR.
@@ -17,8 +20,9 @@
 //!   F+0.1 s   bob ─200─▶ proxy ─▶ b1 (queued)
 //!   F+3 s     the proxy reads b1 dead, b2 alive
 //!   F+3.6 s   bob's 2xx retransmission ─▶ proxy ─▶ b2 (queued)
-//!   F+5 s     the proxy reads b1 alive; b1 thaws: 200 ─▶ alice, ACK ─▶ bob
-//!   F+5.5 s   the stream resumes: b2 applies b1's writes
+//!   F+5 s     the proxy reads b1 alive; b1 thaws: the 200 is held
+//!   F+5.5 s   the stream resumes: b2 applies b1's writes, b1 catches up:
+//!             200 ─▶ alice, ACK ─▶ bob
 //!   F+6 s     b2 thaws: its queued 2xx takes nothing over
 //!   alice ─BYE─▶ b1 ─▶ bob; one CDR
 //! ```
@@ -133,15 +137,16 @@ async fn a_routed_answer_queued_on_a_backup_frozen_with_its_primary_takes_nothin
     assert!(bob.repeat_unacked_finals().await, "the 2xx awaits its ACK");
 
     advance_to(&fh, frozen, PRIMARY_THAWS_AT).await;
-    fh.mark(PRIMARY, None, "thaw", "the primary takes turns again");
+    fh.mark(PRIMARY, None, "thaw", "the primary takes turns again; its backup cannot catch up");
     proxy.set_health(PRIMARY, WorkerHealth::Alive);
     pace.set(PRIMARY, Pace::Free);
+
+    advance_to(&fh, frozen, RESUMES_AT).await;
+    assert_eq!(answers_to(&fh, ALICE.parse().unwrap()), 0, "the thaw holds the 200");
+    fh.heal(PRIMARY, BACKUP);
     call.expect(200).await;
     let mut dialog = call.ack().await;
     bob.receive("ACK").await;
-
-    advance_to(&fh, frozen, RESUMES_AT).await;
-    fh.heal(PRIMARY, BACKUP);
     advance_to(&fh, frozen, BACKUP_THAWS_AT).await;
     assert!(
         w_b1.flow_caught_up(BACKUP, Partition::Bak),
