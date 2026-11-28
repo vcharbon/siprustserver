@@ -20,10 +20,7 @@ Decision part: [ADR-0047](../0047-a-departed-peers-in-flight-invite-calls-are-ta
   flight, and an `Active` call that awaits the answer to a request sent off its turn,
   which the copy sends again. An ending call needs no answer.
 - D1: a dead verdict acts once this node's replication stream from the peer is down; a
-  worker read `Alive` whose endpoint flips not ready and not terminating is a dead
-  verdict too; a write of another generation refutes a verdict and stops its sweep; the
-  probe keeps reading a worker after its flip, so a death after a refuted flip is a
-  verdict. D2: the takeover half then takes every such call over at once. D4: an
+  write of another generation refutes a verdict and stops its sweep. D2: the takeover half then takes every such call over at once. D4: an
   undecided call's decision is asked again, on a verdict too, and a copy written over by
   its returning primary applies no answer (D7).
 - D2 and D8: a dead verdict that acted releases the limiter key of every ended call of
@@ -151,7 +148,7 @@ did not reach are the process's (`sweep_meets_the_reclaim_write.rs`, the sweep's
 its axis; an older generation's write stops nothing, its cell of a restart that dies
 before it writes). A restarted process
 the flow already streams from at the verdict is that generation, and its own reclaim
-takes its calls back (the cell returning before the flip)
+takes its calls back (the cell returning before the verdict)
 (`b2bua_dead_verdicts_unconfirmed_total`, one wait per peer however many verdicts;
 `verdict_meets_a_down_stream.rs`, the backoff, connect and cut cells). Two independent
 signals must agree, so a flap, a partition between the proxy and a live peer, or a

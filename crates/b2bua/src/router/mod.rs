@@ -264,7 +264,7 @@ pub struct RouterCtx {
     pub(crate) unheld_answers: unheld_book::UnheldBook,
     /// The proxies' dead verdicts this node took (ADR-0050 §3).
     pub(crate) dead_verdicts: dead_verdict::VerdictBook,
-    /// How those verdicts are read: their freshness window and hold.
+    /// How long what each proxy incarnation told is held.
     pub(crate) verdict_bounds: crate::repl::VerdictBounds,
     /// Every call's ordered outbox, released by the sync level (ADR-0055 §3).
     pub(crate) outboxes: Arc<Outboxes>,

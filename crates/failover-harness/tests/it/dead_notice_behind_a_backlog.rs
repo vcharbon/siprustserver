@@ -1,7 +1,7 @@
 //! **A dead verdict told to a backed-up worker is taken at once, each verdict
 //! once, in the order told.** The backup of an established call has its
-//! router loop slowed to [`PER_TURN`] a turn behind a backlog longer than the
-//! notice freshness window. The proxy reads the call's live primary dead, alive
+//! router loop slowed to [`PER_TURN`] a turn behind a backlog of fifteen
+//! seconds: no clock is compared, so a late notice is taken. The proxy reads the call's live primary dead, alive
 //! again, then dead once more, telling each verdict on an OPTIONS (ADR-0050
 //! §3): the backup takes the first before the backlog has drained, and the
 //! second once told; neither the notices' repeats nor the backlog's wait make
@@ -22,7 +22,7 @@ const CAROL: &str = "127.0.0.1:5062";
 
 /// The simulated time each turn of the backup's router costs.
 const PER_TURN: Duration = Duration::from_millis(100);
-/// The backlog: fifteen seconds of turns, past the 10 s freshness window.
+/// The backlog: fifteen seconds of turns.
 const BACKLOG: usize = 150;
 /// The time a verdict told to the backup takes to be taken: the notice's
 /// flight and the turn in progress.

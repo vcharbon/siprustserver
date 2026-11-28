@@ -52,9 +52,8 @@
 //! timeout again for a frozen process whose kernel takes the connect (6 to
 //! 8 s by default), so all stay far below the orchestrator's force-delete of
 //! an unreachable node's pod (minutes).
-//! Neither is tied to the verdict's freshness window or hold: one wait runs
-//! per peer, whatever notices arrive meanwhile, and a notice is checked fresh
-//! when it arrives.
+//! Neither is tied to the verdict's hold: one wait runs per peer, whatever
+//! notices arrive meanwhile.
 //!
 //! The open timeout and the connection cap bound what a client that is not a
 //! peer holds on the serving side; their relations are ADR-0045 item 5.
