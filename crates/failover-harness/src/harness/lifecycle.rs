@@ -26,14 +26,14 @@ impl ReplicatedB2buaSut {
         self.retire_incarnation("crash");
     }
 
-    /// EXIT a drained process as its shutdown does: the CDR sink closes
-    /// within `cdr_flush`, then its sockets close, each delivering what the
-    /// process already sent, unlike [`crash`](Self::crash): a peer reads each
-    /// stream ended behind its last frame. Its memory goes as on a crash; the
-    /// node is inert until [`reboot`](Self::reboot).
-    pub async fn exit(&mut self, cdr_flush: std::time::Duration) {
+    /// EXIT a process drained under `bounds` as its shutdown does: the CDR
+    /// sink closes within their CDR flush, then its sockets close, each
+    /// delivering what the process already sent, unlike [`crash`](Self::crash):
+    /// a peer reads each stream ended behind its last frame. Its memory goes
+    /// as on a crash; the node is inert until [`reboot`](Self::reboot).
+    pub async fn exit(&mut self, bounds: b2bua::drain::DrainBounds) {
         if let Some(mut core) = self.core.take() {
-            core.cdr().close(tokio::time::Instant::now() + cdr_flush).await;
+            core.cdr().close(tokio::time::Instant::now() + bounds.cdr_flush).await;
             core.abort();
         }
         self.store = Arc::new(ReplicatingCallStore::new(self.gen, self.clock.clone()));

@@ -292,7 +292,7 @@ pub(crate) async fn exits(fh: &mut FailoverHarness, node: &mut ReplicatedB2buaSu
     let ordinal = node.ordinal().to_string();
     fh.depart(&ordinal);
     fh.mark(&ordinal, None, "exit", "the drained process exits");
-    node.exit(BOUNDS.cdr_flush).await;
+    node.exit(BOUNDS).await;
     fh.advance(Duration::from_millis(300)).await;
 }
 
