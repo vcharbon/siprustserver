@@ -42,6 +42,7 @@ mod dead_hop_leg_taken_over;
 mod dead_notice_behind_a_backlog;
 mod dead_notice_from_a_skewed_proxy;
 mod deferred_end_of_a_departed_primary;
+mod departure_confirmed_on_the_stream;
 mod departure_support;
 mod discharged_call_dropped_by_its_primary;
 mod discharged_identity_refused;
