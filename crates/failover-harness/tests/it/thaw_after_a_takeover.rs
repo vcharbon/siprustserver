@@ -43,8 +43,8 @@ use crate::departure_support::{bring_up_deciding, call_id_placed_on, CountedDeci
 use crate::diverged_end::{answer, Ended};
 use crate::inflight_resend::{settle_to_one_cdr, REPLICATE};
 
-const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
-const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
+pub(crate) const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
+pub(crate) const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 const ALICE: &str = "127.0.0.1:5060";
 const BOB: &str = "127.0.0.1:5070";
 
@@ -54,7 +54,7 @@ const BACKUP: &str = "b2";
 const ANSWERED_AT: Duration = Duration::from_millis(100);
 /// RFC 3261 T1: the callee's 2xx goes again T1 after it first left, each
 /// later copy twice the previous gap (§13.3.1.4).
-const T1: Duration = Duration::from_millis(500);
+pub(crate) const T1: Duration = Duration::from_millis(500);
 /// When the proxy reads the frozen primary dead, after the freeze.
 const READ_DEAD_AT: Duration = Duration::from_millis(3_000);
 /// When the primary thaws, after the freeze.
@@ -81,7 +81,7 @@ struct TakenOver {
 }
 
 /// The 200 responses to an INVITE delivered to `to`.
-fn answers_to(fh: &FailoverHarness, to: SocketAddr) -> usize {
+pub(crate) fn answers_to(fh: &FailoverHarness, to: SocketAddr) -> usize {
     fh.sip_entries()
         .iter()
         .filter(|e| e.to == to && e.delivered && e.opens_with("SIP/2.0 200 "))
@@ -90,7 +90,7 @@ fn answers_to(fh: &FailoverHarness, to: SocketAddr) -> usize {
 }
 
 /// The requests of `method` delivered to `to`.
-fn requests_to(fh: &FailoverHarness, to: SocketAddr, method: &str) -> usize {
+pub(crate) fn requests_to(fh: &FailoverHarness, to: SocketAddr, method: &str) -> usize {
     let line = format!("{method} ");
     fh.sip_entries().iter().filter(|e| e.to == to && e.delivered && e.opens_with(&line)).count()
 }
@@ -101,7 +101,7 @@ fn sent_by(fh: &FailoverHarness, from: SocketAddr) -> usize {
 }
 
 /// Advance the paused clock to `at` after `origin`, epoch ms on `fh`'s clock.
-async fn advance_to(fh: &FailoverHarness, origin: i64, at: Duration) {
+pub(crate) async fn advance_to(fh: &FailoverHarness, origin: i64, at: Duration) {
     let left = origin + at.as_millis() as i64 - fh.now_ms();
     assert!(left > 0, "{at:?} after the freeze is still ahead: {left} ms");
     fh.advance(Duration::from_millis(left.unsigned_abs())).await;

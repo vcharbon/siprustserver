@@ -162,6 +162,7 @@ mod swept_call_primary_returns;
 mod takeover_copy_across_two_bootstrap_passes;
 mod takeover_request_uri_rewritten;
 mod thaw_after_a_takeover;
+mod thaw_behind_a_dispatched_turn;
 mod three_worker_rollout;
 mod three_worker_support;
 mod timer_generation_takeover;
