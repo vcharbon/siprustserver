@@ -47,7 +47,7 @@
 //!   a centred annotation in time order (e.g. `crash b1`, `reboot b1`).
 //! - [`RowKind::Media`] is one event of an RTP stream, sender → taker; the
 //!   rows of one stream share a `conn` and the HTML joins them with one bar.
-//!   A doc with no media row renders as it did before the plane existed.
+//!   A doc with no media row draws no bar, no media marker and no media legend.
 //!
 //! ## The views plane
 //! [`SeqDoc::views`] carries a fourth, optional plane: what each actor BELIEVED

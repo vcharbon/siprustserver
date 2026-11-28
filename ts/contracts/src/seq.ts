@@ -7,9 +7,9 @@
  * never the canonical sorted formatter — so every type here carries an ordered
  * builder that lays its keys out the way Rust declares them.
  *
- * `RowKind` is an externally tagged Rust enum: the three arrow planes ride as
- * `{"sip":{"delivered":…}}` / `{"repl":{…}}` / `{"http":{…}}` and the lifecycle
- * band as the bare string `"lifecycle"`.
+ * `RowKind` is an externally tagged Rust enum: the arrow planes ride as
+ * `{"sip":{"delivered":…}}` / `{"repl":{…}}` / `{"http":{…}}` / `{"media":{…}}`
+ * and the lifecycle band as the bare string `"lifecycle"`.
  */
 import * as Schema from "effect/Schema"
 import { nullable } from "./serde.js"
@@ -41,18 +41,23 @@ export interface ReplRow extends Schema.Schema.Type<typeof ReplRow> {}
 export const HttpRow = Schema.Struct({ http: Schema.Struct({ delivered: Schema.Boolean }) })
 export interface HttpRow extends Schema.Schema.Type<typeof HttpRow> {}
 
+/** One event of an RTP stream. `delivered` is false when the packet of the event never reached its taker. */
+export const MediaRow = Schema.Struct({ media: Schema.Struct({ delivered: Schema.Boolean }) })
+export interface MediaRow extends Schema.Schema.Type<typeof MediaRow> {}
+
 /** An operator/chaos event — rendered as a full-width band, not an arrow. */
 export const LifecycleRow = Schema.Literal("lifecycle")
 export type LifecycleRow = typeof LifecycleRow.Type
 
 /** Which plane a row belongs to. */
-export const RowKind = Schema.Union([SipRow, ReplRow, HttpRow, LifecycleRow])
+export const RowKind = Schema.Union([SipRow, ReplRow, HttpRow, MediaRow, LifecycleRow])
 export type RowKind = typeof RowKind.Type
 
 /** Whether a message-plane row was observed delivered; a lifecycle band has no delivery. */
 export const rowDelivered = (kind: RowKind): boolean | undefined => {
   if (kind === "lifecycle") return undefined
   if ("sip" in kind) return kind.sip.delivered
+  if ("media" in kind) return kind.media.delivered
   return "http" in kind ? kind.http.delivered : kind.repl.delivered
 }
 

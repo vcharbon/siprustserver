@@ -3,8 +3,10 @@
 //! a second (Bob's clip 10 frames shorter than Alice's), on a
 //! `scenario_harness::Harness`'s recorded fabric and on the
 //! plain simulated one. One row per case; the run phase is the media itself,
-//! the end phase stopping it and, on the recorded fabric, `Harness::finish`
-//! (its RFC audit and layer close over the whole recording). CPU time is the
+//! the end phase stopping it and, on the recorded fabric, reading the run's
+//! media trace and `Harness::finish` (its RFC audit and layer close over the
+//! whole recording). The recorded column counts the SIP plane's events and
+//! the media plane's records, one per packet. CPU time is the
 //! process's, read in 10 ms ticks, so a row under 0.01 CPU s reads as 0.
 //! Each case asserts that each party heard every packet the other party sent, that the relay
 //! counted every one forwarded with no send refused, and that the layer audit
@@ -164,10 +166,11 @@ async fn run(fabric: Fabric, sessions: u8, length: Duration) -> String {
     relay.close().await.unwrap();
     let events = match h {
         Some(h) => {
-            let events = h.recording().channel().snapshot().len();
+            let sip = h.recording().channel().snapshot().len();
+            let media = h.recording().media().records().len();
             let audit = h.finish().await.audit;
             assert!(audit.is_ok(), "layer audit: {audit:?}");
-            events.to_string()
+            format!("{sip} / {media}")
         }
         None => "-".to_string(),
     };
@@ -186,7 +189,7 @@ async fn run(fabric: Fabric, sessions: u8, length: Duration) -> String {
 }
 
 fn main() {
-    println!("| fabric | sessions | sim s | packets sent | events recorded | run CPU s | CPU s per sim s | end CPU s | run wall s | end wall s |");
+    println!("| fabric | sessions | sim s | packets sent | SIP events / media records | run CPU s | CPU s per sim s | end CPU s | run wall s | end wall s |");
     println!("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
     for (fabric, sessions, seconds) in CASES {
         let runtime = tokio::runtime::Builder::new_current_thread()

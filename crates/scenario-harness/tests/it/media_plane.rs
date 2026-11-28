@@ -7,7 +7,6 @@
 
 use std::time::Duration;
 
-use layer_harness::Stamped;
 use rtp_trace::{Fate, StreamEventKind, StreamOptions};
 use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
 use scenario_harness::run::RunReport;
@@ -49,8 +48,9 @@ async fn talk(h: &Harness, from: &dyn UdpEndpoint, to: &dyn UdpEndpoint, ssrc: u
 }
 
 /// An answered call between alice and bob, during which `media` runs on
-/// their media ports and bob reads what arrived; hung up, finished.
-async fn call<F>(name: &str, media: F) -> (RunReport, Vec<Stamped<MediaEvent>>)
+/// their media ports and bob reads what arrived; hung up, finished. Its
+/// report, and whether the recording opened a media channel.
+async fn call<F>(name: &str, media: F) -> (RunReport, bool)
 where
     F: AsyncFnOnce(&Harness, &dyn UdpEndpoint, &dyn UdpEndpoint),
 {
@@ -76,8 +76,8 @@ where
     let recorder = h.recorder();
     drop((alice_rtp, bob_rtp));
     let report = h.finish().await;
-    let events = recorder.opened::<MediaEvent>(MEDIA_TAG).map(|c| c.snapshot()).unwrap_or_default();
-    (report, events)
+    let opened = recorder.opened::<MediaEvent>(MEDIA_TAG).is_some();
+    (report, opened)
 }
 
 /// The kind of each media row of the report's doc, and the stamps of its
@@ -96,11 +96,12 @@ fn media_rows(report: &RunReport) -> (Vec<String>, Vec<u64>) {
 
 #[tokio::test(start_paused = true)]
 async fn one_stream_is_ten_records_one_view_and_one_bar_between_the_ack_and_the_bye() {
-    let (report, _) = call("media-one-stream", async |h, alice, bob| {
+    let (report, opened) = call("media-one-stream", async |h, alice, bob| {
         talk(h, alice, bob, 0x000a_11ce, 10).await;
     })
     .await;
 
+    assert!(opened, "the first packet opened the media channel");
     let trace = report.media();
     assert_eq!(trace.records().len(), 10);
     let seqs: Vec<u16> = trace.records().iter().map(|r| r.seen.rtp().unwrap().seq.get()).collect();
@@ -161,8 +162,8 @@ async fn an_ssrc_change_in_mid_call_is_a_second_bar_marked_as_the_change() {
 
 #[tokio::test(start_paused = true)]
 async fn a_call_with_no_media_opens_no_media_channel_and_draws_no_media() {
-    let (report, events) = call("media-none", async |_, _, _| {}).await;
-    assert!(events.is_empty(), "no media channel was opened");
+    let (report, opened) = call("media-none", async |_, _, _| {}).await;
+    assert!(!opened, "no media channel was opened");
     assert!(report.media().is_empty());
     let (media, sip) = media_rows(&report);
     assert!(media.is_empty());
