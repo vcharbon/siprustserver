@@ -55,34 +55,51 @@ impl Negotiated {
     /// `record` against the signalling; `rtp` its RTP fields, when it is
     /// RTP. An element's copy (`copy`) is judged by its addresses and its
     /// payload type, not by rules 9 and 10 again: its sender is the party it
-    /// copies, judged on its own hop. When the record passed rules 8 to 10,
-    /// the instant until which its taker's end holds the session (its end
-    /// and the grace): what an element must forward.
+    /// copies, judged on its own hop. Whether the record passed rules 8 to
+    /// 10.
     pub(crate) fn feed(
         &self,
         record: &MediaRecord,
         rtp: Option<&RtpFields>,
         copy: bool,
         findings: &mut Findings,
-    ) -> Option<u64> {
-        let (sender, view) = self.sender(record, findings)?;
-        let end = view.ends().get(sender.end)?;
+    ) -> bool {
+        let Some((sender, view)) = self.sender(record, findings) else { return false };
+        let Some(end) = view.ends().get(sender.end) else { return false };
         if !copy && !self.lifetime(record, view, end, findings) {
-            return None;
+            return false;
         }
         if !self.address(record, end, findings) {
-            return None;
+            return false;
         }
-        let mut open = true;
-        if let Some(rtp) = rtp {
-            open = copy || self.direction(record, view, end, findings);
-            self.payload_type(record, rtp, view, end, findings);
-        }
-        let taker = view.ends().iter().find(|e| e.own_addresses().any(|at| at == record.to));
-        let until = taker
-            .and_then(|t| view.ended_for(t))
-            .map_or(u64::MAX, |e| e.saturating_add(self.grace_ms));
-        open.then_some(until)
+        let Some(rtp) = rtp else { return true };
+        let open = copy || self.direction(record, view, end, findings);
+        self.payload_type(record, rtp, view, end, findings);
+        open
+    }
+
+    /// Whether an element owes forwarding a packet that reached its `port`
+    /// at `at_ms`, out of `pair`: both are its own ends of sessions that
+    /// hold for them then, with no exchange under way and not ended past
+    /// the grace, and `pair`'s exchange in force sends to a peer that
+    /// receives.
+    pub(crate) fn owes(&self, port: SocketAddr, pair: Option<SocketAddr>, at_ms: u64) -> bool {
+        let Some(pair) = pair else { return false };
+        let holds = |at: SocketAddr, sends: bool| {
+            self.owners.get(&at).into_iter().flatten().any(|s| {
+                let Some(view) = self.views.get(s.session) else { return false };
+                let Some(end) = view.ends().get(s.end) else { return false };
+                let ended =
+                    view.ended_for(end).map_or(u64::MAX, |e| e.saturating_add(self.grace_ms));
+                let open = || {
+                    view.in_force(end, at_ms).is_some_and(|(own, peer)| {
+                        own.direction.sends() && peer.rtp.is_some() && peer.direction.receives()
+                    })
+                };
+                at_ms <= ended && view.settled_at(at_ms, self.grace_ms) && (!sends || open())
+            })
+        };
+        holds(port, false) && holds(pair, true)
     }
 
     /// Rule 8: the end whose own address is the record's source and whose

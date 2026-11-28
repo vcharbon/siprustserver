@@ -110,19 +110,23 @@ impl Checker {
         self.findings.begin(record.stamp, inherited);
         let entitled = self.judge(record);
         let raised = self.findings.end();
+        let negotiated = &self.negotiated;
         if let Some(pass_through) = &mut self.pass_through {
-            pass_through.judged(record, raised, entitled);
+            pass_through.judged(record, raised, |ready_ms, pair| {
+                let owes = |n: &Negotiated| n.owes(record.to, pair, ready_ms);
+                entitled && negotiated.as_ref().is_some_and(owes)
+            });
         }
     }
 
-    /// The rules but rule 11 on `record`; until when an element it reaches
-    /// must forward it, by the signalling.
-    fn judge(&mut self, record: &MediaRecord) -> Option<u64> {
+    /// The rules but rule 11 on `record`; whether it passed the rules
+    /// against the signalling, which an element owes it forwarding by.
+    fn judge(&mut self, record: &MediaRecord) -> bool {
         let copy = self.pass_through.as_ref().is_some_and(|p| p.is_port(record.from));
         let entitled = self
             .negotiated
             .as_ref()
-            .and_then(|n| n.feed(record, record.seen.rtp(), copy, &mut self.findings));
+            .is_some_and(|n| n.feed(record, record.seen.rtp(), copy, &mut self.findings));
         match &record.seen.packet {
             Packet::Rtp(rtp) => {
                 let flow = rtp_trace::Flow { from: record.from, to: record.to, ssrc: rtp.ssrc };

@@ -96,17 +96,17 @@ impl PassThrough {
         self.out(record, findings).map(|w| w.raised).unwrap_or_default()
     }
 
-    /// `record` judged, the kinds it `raised`, `entitled` to be forwarded
-    /// when it reaches its element by then: sent to an element, it waits
-    /// for its copy out.
+    /// `record` judged, the kinds it `raised`: sent to an element, it waits
+    /// for its copy out, owed when the trace saw it reach the element and
+    /// `owed` holds of the instant it did and of the port paired then.
     pub(crate) fn judged(
         &mut self,
         record: &MediaRecord,
         raised: BTreeSet<Kind>,
-        entitled: Option<u64>,
+        owed: impl FnOnce(u64, Option<SocketAddr>) -> bool,
     ) {
         if self.elements.is_port(record.to) {
-            self.arrived(record, raised, entitled);
+            self.arrived(record, raised, owed);
         }
     }
 
@@ -126,7 +126,12 @@ impl PassThrough {
         self.hops.iter().map(|(hop, f)| (*hop, *f)).collect()
     }
 
-    fn arrived(&mut self, record: &MediaRecord, raised: BTreeSet<Kind>, entitled: Option<u64>) {
+    fn arrived(
+        &mut self,
+        record: &MediaRecord,
+        raised: BTreeSet<Kind>,
+        owed: impl FnOnce(u64, Option<SocketAddr>) -> bool,
+    ) {
         let hop = (record.from, record.to);
         let counts = self.hops.entry(hop).or_default();
         counts.sent = counts.sent.saturating_add(1);
@@ -149,7 +154,7 @@ impl PassThrough {
             hop,
             raised,
             owed: matches!(record.fate, Fate::Delivered { .. })
-                && entitled.is_some_and(|until| ready_ms <= until),
+                && owed(ready_ms, self.elements.paired(record.to, ready_ms)),
         });
         if let Some(number) = key.number() {
             let n = self.numbers.entry(number).or_default().entry(record.to).or_default();

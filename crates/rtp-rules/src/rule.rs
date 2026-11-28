@@ -194,14 +194,14 @@ pub enum Kind {
     /// A packet out of an element past the delay bound after its copy in
     /// reached the element.
     PassThroughLate,
-    /// A packet the signalling entitled to be forwarded (a stated source,
-    /// an open direction, before its taker's end of the session ended and
-    /// the grace) that reached an element and never left it.
+    /// A packet an element owed (it passed rules 8 to 10, and both of the
+    /// element's legs were settled, not ended and open toward the far
+    /// party at its arrival) that reached the element and never left it.
     PassThroughNotForwarded,
-    /// A packet sent to an element and never forwarded that the signalling
-    /// did not entitle (an unstated source, a closed direction, past an
-    /// end's end, or no signalling known), or that the trace never saw
-    /// reach it: the element may drop it by its own rules.
+    /// A packet sent to an element and never forwarded that the element
+    /// did not owe (an unstated source, a closed direction, a leg ended or
+    /// with an exchange under way, no signalling known), or that the trace
+    /// never saw reach it: the element may drop it by its own rules.
     PassThroughDropped,
     /// A copy out of an element toward the source of the packet it equals.
     PassThroughEchoed,

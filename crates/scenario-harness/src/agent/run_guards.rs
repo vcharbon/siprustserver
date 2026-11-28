@@ -159,10 +159,11 @@ pub(super) fn render_rfc_panic(name: &str, findings: &[GatedFinding]) -> String 
 /// [`Harness`](super::Harness) is dropped WITHOUT `finish`. `finish` runs the
 /// gate inline and disarms this; a harness left to drop (or whose scenario
 /// forgot to `finish`) still gets the same mandatory check. On Drop, if still
-/// armed and the test is not already unwinding, it computes the cross-message
-/// (cseq) findings over the recorded channel and `panic!`s on any — failing the
-/// test. Only the cseq rules run here (the structural layer-close anomalies are
-/// NOT consulted), so timeout / reap / stall fixtures are not gated. The
+/// armed and the test is not already unwinding, it computes the dialog
+/// verdicts, the cross-message (cseq) findings and the media findings over the
+/// recorded channel and `panic!`s on any gating one — failing the test. The
+/// structural layer-close anomalies are NOT consulted, so timeout / reap /
+/// stall fixtures are not gated. The
 /// `!std::thread::panicking()` guard prevents a double-panic when the test is
 /// already failing.
 pub(super) struct CseqGate {

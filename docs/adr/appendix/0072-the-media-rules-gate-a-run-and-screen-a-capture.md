@@ -33,8 +33,15 @@ named `<rule token>` and its name (`media-sequence` / `gap`). "Screen" is a capt
 ## Scenarios the levels answer
 
 - **A relay keeps a stated source's packet.** The packet reached the relay, its source is stated,
-  its direction open, its taker's end not ended: not-forwarded, gating a test. Screening, the
-  capture point may have missed the copy: a note.
+  its direction open, both legs settled and open toward the far party: not-forwarded, gating a
+  test. Screening, the capture point may have missed the copy: a note.
+- **An anchor applies a hold at its offer.** Alice's sendonly offer reaches the relay, which stops
+  forwarding to her before bob answers: alice's leg has an exchange under way, so what the relay
+  keeps is dropped, a note; once the relay's recvonly answer is known, its leg toward alice no
+  longer sends.
+- **An anchor stops at a BYE before ending the far leg.** Alice's BYE reaches the relay, which
+  stops forwarding to her before its own BYE to bob leaves: the relay's end of alice's leg has
+  ended, so bob's packets meanwhile are dropped, a note.
 - **A strict relay keeps an unstated source's packet.** The packet is not entitled: dropped, a
   note; the unstated source itself is `media-address` / unstated, charged to its sender.
 - **Packets in flight at a BYE through a relay.** The relay's end of the far leg ends first; what

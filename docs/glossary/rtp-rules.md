@@ -53,9 +53,11 @@ equal a packet that reached its pair, within the delay bound; what it did not fo
 per hop in (**Forwarding**: sent, lost, refused, forwarded, not forwarded).
 
 **Owed packet**:
-A packet in an element that the element must forward: the trace saw it reach the element, its
-source is stated, its direction open, its taker's end of the session not yet ended past the
-grace. Kept, it is not-forwarded and gates a test; any other kept packet is dropped, a note.
+A packet in an element that the element must forward: the trace saw it reach the element, it
+passed the rules against the signalling, and at its arrival both of the element's legs (the
+port it reached, the port paired with it) hold, with no exchange under way and not ended past
+the grace, the far leg open toward its peer. Kept, it is not-forwarded and gates a test; any
+other kept packet is dropped, a note.
 
 **Tolerance**:
 The slack of the rules that compare instants: the send interval against the timestamp step, the

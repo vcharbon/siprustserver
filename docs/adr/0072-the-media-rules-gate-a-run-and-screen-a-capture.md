@@ -61,10 +61,15 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    is charged once, to the party; what the copy alone shows is charged to the element by name,
    which `WaiverScope::on_party(name)` covers. An element's copies are judged by their addresses
    and payload type, not by the direction and lifetime rules, which judged the packet in.
-8. **What an element owes.** A packet in that the trace saw reach the element, from a source a
-   description states, on an open direction, before its taker's end of the session ended (plus
-   the grace), is owed: never forwarded, it is not-forwarded, which gates a test. Any other packet
-   kept is dropped, a note: an element may drop by its own rules (a strict source).
+8. **What an element owes, judged on both legs.** A packet in is owed when the trace saw it reach
+   the element, it passed rules 8 to 10 (a stated source, an open direction, inside the session),
+   and, at its arrival, the port it reached and the port paired with it are each the element's own
+   end of a session that has not ended for it past the grace and has no exchange under way
+   (offered, and not yet known answered or refused by both ends, plus the grace), the paired
+   port's exchange in force sending to a peer that receives. Kept, an owed packet is
+   not-forwarded, which gates a test. Any other kept packet is dropped, a note: an element may
+   drop by its own rules (a strict source), apply a hold at its offer, or stop at a BYE before it
+   ends the far leg. Early media before the first answer is known is never owed.
 9. **Events as far as a record reads them.** A record keeps no payload, so an event's duration
    and end bit are not read: its packets are those of one timestamp, its first must carry the
    marker (a long event's next segment, at the previous timestamp plus 65535, must not), and its

@@ -46,7 +46,7 @@ pub enum Carried {
     ComfortNoise,
 }
 
-/// The static payload type of comfort noise (RFC 3389 §5, RFC 3551 §6).
+/// The static payload type of comfort noise (RFC 3389 §4, RFC 3551 §6).
 const COMFORT_NOISE: u8 = 13;
 
 /// One payload type's format.

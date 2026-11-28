@@ -151,6 +151,19 @@ impl SessionView {
         &self.ends
     }
 
+    /// Whether every exchange offered by `at_ms` was known answered or
+    /// refused by both its ends, `grace_ms` before it: none is under way.
+    pub(crate) fn settled_at(&self, at_ms: u64, grace_ms: u64) -> bool {
+        self.session.exchanges.iter().filter(|x| x.offer.sent_ms <= at_ms).all(|x| {
+            let known = match &x.outcome {
+                Outcome::Answered(answer) => answer.known_ms(),
+                Outcome::Refused(at) => at.known_ms(),
+                Outcome::Pending => return false,
+            };
+            known.saturating_add(grace_ms) < at_ms
+        })
+    }
+
     /// When the session ended for `end`, if it did.
     pub(crate) fn ended_for(&self, end: &End) -> Option<u64> {
         self.session.ended.as_ref().map(|e| e.for_party(&end.name))
