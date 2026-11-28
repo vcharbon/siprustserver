@@ -66,6 +66,7 @@ impl ReplWiring {
             membership,
             store: store.clone(),
             listener: self.bind().await,
+            serve_on: None,
             addr_resolver,
             incarnation_gen: gen,
             puller: PullerConfig::default(),

@@ -136,6 +136,7 @@ pub async fn node_probed(
         membership,
         store: store.clone(),
         listener,
+        serve_on: None,
         addr_resolver,
         incarnation_gen: 1,
         puller: PullerConfig::default(),
@@ -174,6 +175,7 @@ pub async fn node_probed(
         adaptation_http: None,
         compose: crate::rules::ComposeOptions::default(),
         capacity: None,
+        release_on: None,
     };
     Node {
         core: B2buaCore::spawn_with_services(endpoint, deps, services),

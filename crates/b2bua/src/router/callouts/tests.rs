@@ -13,6 +13,7 @@ fn releases() -> LimiterWorker {
         &crate::config::B2buaConfig::default(),
         crate::metrics::B2buaMetrics::new(),
         reentry,
+        None,
     );
     worker.hold_releases();
     worker

@@ -47,12 +47,14 @@ impl LimiterWorker {
     /// the tasks it runs (the release queue's sender, the refresh batch's
     /// sender, the breaker policy's follower when guarded). Dropping every clone of the
     /// handle leaves them running: the caller owns the returned handles and
-    /// aborts them with the node's other tasks.
+    /// aborts them with the node's other tasks. The release sender runs on
+    /// `release_on` when given, the calling task's runtime otherwise.
     pub(crate) fn start(
         limiter: Arc<dyn CallLimiter>,
         config: &B2buaConfig,
         metrics: B2buaMetrics,
         reentry: mpsc::UnboundedSender<CallEvent>,
+        release_on: Option<&tokio::runtime::Handle>,
     ) -> (Self, Vec<JoinHandle<()>>) {
         let lease = LimiterLease::from_config(config, metrics.clone());
         limiter.report_to(LimiterReports::new(&lease, metrics.clone()));
@@ -61,7 +63,11 @@ impl LimiterWorker {
             ReleaseQueueConfig::from_config(config, lease.clone()),
             metrics.clone(),
         );
-        let mut tasks = vec![observe::spawn_keeping_node(releases.clone().run())];
+        let sending = observe::keep_node(releases.clone().run());
+        let mut tasks = vec![match release_on {
+            Some(runtime) => runtime.spawn(sending),
+            None => tokio::spawn(sending),
+        }];
         let refreshes = RefreshBatch::new(
             limiter.clone(),
             RefreshBatchConfig::from_config(config, lease.clone()),

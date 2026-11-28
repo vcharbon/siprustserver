@@ -631,6 +631,7 @@ impl Parts {
             membership: self.membership.clone(),
             store: store.clone(),
             listener,
+            serve_on: None,
             addr_resolver: Arc::new(FnPeerResolver(move |p: &Peer| match p.ordinal.as_str() {
                 "w0" => repl[0],
                 _ => repl[1],
@@ -671,6 +672,7 @@ impl Parts {
             adaptation_http: None,
             compose: Default::default(),
             capacity: None,
+            release_on: None,
         };
         (B2buaCore::spawn_with_services(endpoint, deps, vec![spin_service()]), store)
     }

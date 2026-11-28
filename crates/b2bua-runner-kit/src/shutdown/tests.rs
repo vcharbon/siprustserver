@@ -255,6 +255,7 @@ async fn worker_on(
         membership: membership.clone(),
         store: Arc::new(ReplicatingCallStore::new(1, clock.clone())),
         listener,
+        serve_on: None,
         addr_resolver: Arc::new(FnPeerResolver(|_: &Peer| SocketAddr::from(([127, 0, 0, 2], 1)))),
         incarnation_gen: 1,
         puller: PullerConfig::default(),
@@ -292,6 +293,7 @@ async fn worker_on(
         adaptation_http: None,
         compose: Default::default(),
         capacity: None,
+        release_on: None,
     };
     let parked = Arc::new(AtomicBool::new(false));
     let endpoint = Closable { inner, closed, parked: parked.clone() };

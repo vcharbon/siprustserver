@@ -159,7 +159,8 @@ impl ReplicationSettings {
 
     /// The setup these settings describe: the membership, a replicating store
     /// under `incarnation_gen` on `clock`, the real replication transport, the
-    /// bound listener and the per-attempt peer resolver. `Err` naming
+    /// listener bound on the replication thread ([`crate::threads::repl`]),
+    /// which serves the changelog, and the per-attempt peer resolver. `Err` naming
     /// `B2BUA_REPL_LISTEN` when the listener cannot be bound.
     pub async fn into_setup(
         self,
@@ -168,10 +169,13 @@ impl ReplicationSettings {
     ) -> Result<ReplicationSetup, String> {
         let addressing = self.addressing();
         let network = RealReplicationNetwork::with_socket(self.link.socket);
-        let listener = network
-            .listen(self.listen)
+        let serve_on = crate::threads::repl();
+        let (listening, at) = (network.clone(), self.listen);
+        let listener = serve_on
+            .spawn(async move { listening.listen(at).await })
             .await
-            .map_err(|e| format!("B2BUA_REPL_LISTEN {} cannot be bound: {e}", self.listen))?;
+            .map_err(|e| format!("B2BUA_REPL_LISTEN {at}: the replication thread ended: {e}"))?
+            .map_err(|e| format!("B2BUA_REPL_LISTEN {at} cannot be bound: {e}"))?;
         let membership = self.membership.into_membership();
         tracing::info!(
             listen = %self.listen,
@@ -190,6 +194,7 @@ impl ReplicationSettings {
                 clock,
             )),
             listener,
+            serve_on: Some(serve_on),
             addr_resolver: Arc::new(ReplResolver::new(
                 self.peer_port,
                 addressing,

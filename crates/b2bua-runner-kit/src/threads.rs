@@ -5,6 +5,9 @@
 //!   answer while every main runtime worker is held; `/metrics` is served on
 //!   the same listener and rendered on the main runtime. Watched by the poll
 //!   watchdog.
+//! - `repl`: the changelog server (accept, serve, each peer's back-channel),
+//!   so a stream keeps talking while a call turn holds a main runtime thread.
+//!   Watched by the poll watchdog.
 //! - `cdr`: the CDR drainer and its sink (file writes block by design, a
 //!   broker session's tasks run there). The poll watchdog never watches it:
 //!   a sink that stalls costs records, counted, never the process.
@@ -24,6 +27,7 @@ use crate::runtime::THREAD_STACK_BYTES;
 /// The started threads' runtimes.
 struct Threads {
     control: Handle,
+    repl: Handle,
     cdr: Handle,
 }
 
@@ -37,6 +41,7 @@ pub fn start() -> io::Result<()> {
     }
     let threads = Threads {
         control: Watchdog::process().runtime_thread("control", THREAD_STACK_BYTES)?,
+        repl: Watchdog::process().runtime_thread("repl", THREAD_STACK_BYTES)?,
         cdr: runtime_thread("cdr")?,
     };
     let _ = THREADS.set(threads);
@@ -47,6 +52,12 @@ pub fn start() -> io::Result<()> {
 /// not run.
 pub fn control() -> Handle {
     THREADS.get().map_or_else(Handle::current, |threads| threads.control.clone())
+}
+
+/// The replication thread's runtime, or the calling task's when [`start`]
+/// has not run.
+pub fn repl() -> Handle {
+    THREADS.get().map_or_else(Handle::current, |threads| threads.repl.clone())
 }
 
 /// The CDR thread's runtime, or the calling task's when [`start`] has not

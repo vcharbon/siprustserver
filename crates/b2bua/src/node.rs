@@ -147,6 +147,7 @@ impl B2buaCore {
             adaptation_http,
             compose,
             capacity,
+            release_on,
         } = deps;
         let node = NodeScope::current();
 
@@ -230,7 +231,11 @@ impl B2buaCore {
                 .with_metrics(metrics.clone())
                 .with_config(setup.serve)
                 .with_router_pulse(router_pulse.clone());
-                let server = spawn_keeping_node(server.run(setup.listener));
+                let serving = observe::keep_node(server.run(setup.listener));
+                let server = match &setup.serve_on {
+                    Some(runtime) => runtime.spawn(serving),
+                    None => tokio::spawn(serving),
+                };
                 vital.push(("repl_server", server.abort_handle()));
                 tasks.push(server);
 
@@ -336,6 +341,7 @@ impl B2buaCore {
             &config,
             metrics.clone(),
             reentry_tx.clone(),
+            release_on.as_ref(),
         );
         tasks.extend(limiter_tasks);
         let http_cap = config.service_http_timeout();
