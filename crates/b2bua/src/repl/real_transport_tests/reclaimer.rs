@@ -37,7 +37,6 @@ pub(super) async fn spawn_reclaimer_core(
     let endpoint = sip_net.bind_udp(BindUdpOpts::new(loopback(), 256)).await.expect("bind sip udp");
     let sip_port = endpoint.local_addr().port();
 
-    // Fresh empty store at a higher incarnation gen (the rebooted node).
     let changelog = Changelog::new(2, clock.clone());
     let store = Arc::new(ReplicatingCallStore::with_changelog(changelog, clock.clone()));
     let addr_map: HashMap<String, SocketAddr> =

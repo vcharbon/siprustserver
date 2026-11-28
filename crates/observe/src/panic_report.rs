@@ -7,7 +7,7 @@
 //! panicking task: one report per site per interval is the evidence, the
 //! repeats are a count, and a later panic at the same site is still reported
 //! once the interval has passed. A process logging through the lossy writer
-//! reports through it too ([`through`]): a panicking thread never waits on a
+//! reports through it too (`through`): a panicking thread never waits on a
 //! stderr nobody reads.
 
 use std::backtrace::{Backtrace, BacktraceStatus};

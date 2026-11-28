@@ -253,9 +253,9 @@ fn err_unknown_enum_discriminant_op() {
     }
 }
 
+/// A Noop of two elements, where it has four, is refused.
 #[test]
 fn err_wrong_array_length() {
-    // Noop must be len 4; give it 2.
     let mut bytes = Vec::new();
     rmp::encode::write_array_len(&mut bytes, 2).unwrap();
     rmp::encode::write_uint(&mut bytes, 2).unwrap(); // tag Noop

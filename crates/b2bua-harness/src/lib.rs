@@ -271,14 +271,14 @@ impl B2buaSutBuilder {
     }
 
     /// Override the [`CallStore`] (ADR-0023). Default: a fresh
-    /// [`InMemoryCallStore`].
+    /// [`InMemoryCallStore`](b2bua::store::InMemoryCallStore).
     pub fn with_store(mut self, store: Arc<dyn CallStore>) -> Self {
         self.store = Some(store);
         self
     }
 
     /// Inject a store fault-control handle (ADR-0023). The SAME handle wraps
-    /// the store in a [`FaultInjectingCallStore`] (per-op `StoreError::Backend`
+    /// the store in a [`FaultInjectingCallStore`](b2bua::store::FaultInjectingCallStore) (per-op `StoreError::Backend`
     /// switches) AND rides into the core as the router's live-path probe
     /// (`LiveInitialInvite`/`LiveInDialog`/`LiveAudit`), so a test retains its
     /// clone and flips per-path switches mid-call. Default: no faults.

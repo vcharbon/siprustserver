@@ -28,8 +28,16 @@ use crate::spawn_params::{cluster_key, B2buaSpawnParams};
 ///
 /// The `store` slot defaults to a fresh [`InMemoryCallStore`]; on the
 /// replicating path the replication store is the drain target and the slot is
-/// unused. An empty `services` vec registers no callflow service: the engine runs
+/// unused. A `store_faults` handle wraps whichever store is in play in the
+/// fault decorator and rides into the core as the live-path probe (ADR-0023).
+/// An empty `services` vec registers no callflow service: the engine runs
 /// the built-in rules `compose` selects.
+///
+/// Every harness B2BUA checks the model invariants after each turn and shares
+/// one cluster key with every other (ADR-0055 §12). Its refusals are drawn
+/// from the tuned `Retry-After` under a seeded To-tag secret, so a simulated
+/// run is reproducible; an ingress brake takes them from the core
+/// ([`B2buaCore::refusals`]).
 pub fn spawn_b2bua_core(
     endpoint: Box<dyn UdpEndpoint>,
     params: B2buaSpawnParams,
@@ -64,16 +72,11 @@ pub fn spawn_b2bua_core(
         sip_local_ip: sip_addr.ip().to_string(),
         sip_local_port: sip_addr.port(),
         front,
-        // Every harness B2BUA checks the model invariants after each turn, and
-        // shares one cluster key with every other (ADR-0055 §12).
         model_invariants: true,
         cluster_key: Some(cluster_key()),
         ..Default::default()
     };
     tune(&mut config);
-    // `InMemoryCallStore` is the default store (ADR-0023). A `store_faults`
-    // handle wraps whichever store is in play in the fault decorator AND rides
-    // into the core as the live-path probe — one handle, both halves of the seam.
     let base_store: Arc<dyn CallStore> =
         store.unwrap_or_else(|| Arc::new(InMemoryCallStore::new()));
     let (store, store_faults) = match store_faults {
@@ -82,9 +85,6 @@ pub fn spawn_b2bua_core(
         }
         None => (base_store, StoreFaults::default()),
     };
-    // The worker's refusals, from the tuned `Retry-After`, under a seeded
-    // To-tag secret so a simulated run is reproducible; an ingress brake takes
-    // them from the core ([`B2buaCore::refusals`]).
     let refusals = b2bua::admission::Refusals::new(
         config.retry_after_base_sec,
         config.retry_after_jitter_sec,

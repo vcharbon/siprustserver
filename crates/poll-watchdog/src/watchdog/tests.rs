@@ -87,3 +87,15 @@ fn a_started_watchdog_keeps_running_on_a_second_start() {
     watchdog.start(Duration::from_secs(600)).expect("this host reads schedstat");
     watchdog.start(Duration::from_secs(600)).expect("a second start is no failure");
 }
+
+#[test]
+fn a_runtime_thread_registers_the_thread_that_serves_it() {
+    let watchdog = Watchdog::new();
+    let runtime = watchdog.runtime_thread("watched", 256 * 1024).expect("the thread starts");
+    let (polled, tid) = mpsc::channel();
+    runtime.spawn(async move {
+        let _ = polled.send(schedstat::own_tid().expect("tid"));
+    });
+    let tid = tid.recv_timeout(Duration::from_secs(1)).expect("the task runs");
+    assert_eq!(watchdog.registered_threads(), vec![tid], "the serving thread alone registered");
+}
