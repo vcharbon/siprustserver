@@ -165,3 +165,7 @@ pub(crate) fn stated_refusal(
         TerminationCause::Admission,
     )
 }
+
+#[cfg(test)]
+#[path = "apply_reject_tests.rs"]
+mod tests;

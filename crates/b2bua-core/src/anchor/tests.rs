@@ -126,6 +126,33 @@ fn an_anchored_call_owes_its_release_once() {
     assert_eq!(AnchorObligation.owed(&call).len(), 1);
 }
 
+/// A rule's `MergeCallExt` writes a service's slice, never the grant: it can
+/// neither clear the slot nor overwrite it.
+#[test]
+fn a_rule_merging_the_call_ext_leaves_the_grant() {
+    let call = anchored();
+    let config = crate::config::B2buaConfig::default();
+    let invite = crate::test_call::invite("anchor");
+    let event = b2bua_sdk::event::CallEvent::sip(
+        sip_message::SipMessage::Request(invite),
+        crate::test_call::src(),
+    );
+    let ctx = crate::rule_fixture::context(&call, &event, &call.a_leg.leg_id, &config);
+    let merges = |ext: serde_json::Value| crate::rules::RuleAction::MergeCallExt {
+        ext: serde_json::from_value(ext).unwrap(),
+    };
+    let cleared = merges(serde_json::json!({ ANCHOR_EXT: null, "anchor": { "plan": "gold" } }));
+    let forged = merges(serde_json::json!({ ANCHOR_EXT: { "session": "8" } }));
+    let result = crate::rule_fixture::execute(&ctx, &call, 1, &[cleared, forged]);
+    assert_eq!(anchor_of(&result.call), anchor_of(&call), "the grant stands");
+    let slice = result.call.ext.as_ref().and_then(|ext| ext.get("anchor")).cloned();
+    assert_eq!(
+        slice,
+        Some(serde_json::json!({ "plan": "gold" })),
+        "the service's slice is written"
+    );
+}
+
 #[test]
 fn a_dropped_turn_carries_the_session_it_allocated() {
     let mut pre = call();

@@ -5,6 +5,7 @@
 use call::helpers::{add_cdr_event, deactivate_rule, mark_decision, merge_leg, split_leg, Scope};
 use call::{Call, CdrEvent};
 
+use crate::anchor::ANCHOR_EXT;
 use crate::effects::{CriticalStateEffect, HandlerEffects};
 use b2bua_sdk::model::RuleAction;
 
@@ -12,7 +13,8 @@ use super::ActionExecutor;
 
 impl ActionExecutor<'_> {
     /// Apply `action`, one of the record writes [`Self::apply`] hands here;
-    /// any other action is `apply`'s own.
+    /// any other action is `apply`'s own. A `MergeCallExt` leaves the
+    /// anchor's slot ([`ANCHOR_EXT`]), which only the shell's grant writes.
     pub(super) fn write_record(
         &mut self,
         action: &RuleAction,
@@ -188,7 +190,8 @@ impl ActionExecutor<'_> {
                 }
             }
             RuleAction::MergeCallExt { ext } => {
-                for (service_id, value) in ext {
+                for (service_id, value) in ext.iter().filter(|(key, _)| key.as_str() != ANCHOR_EXT)
+                {
                     let v = (!value.is_null()).then(|| value.clone());
                     call::helpers::set_call_ext(call, service_id, v);
                 }

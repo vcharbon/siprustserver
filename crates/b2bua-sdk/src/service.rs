@@ -87,10 +87,21 @@ impl ServiceSeed {
     }
 }
 
+/// The first character of a core-reserved `Call.ext` slot named with it, and
+/// of no service id, so a service's slice never takes such a slot (ADR-0016).
+pub const CORE_SLOT_PREFIX: char = '@';
+
+/// Whether `id` begins with [`CORE_SLOT_PREFIX`], as no service id does.
+pub const fn names_a_core_slot(id: &str) -> bool {
+    matches!(id.as_bytes().first(), Some(b'@'))
+}
+
 /// A registered callflow service: its id (== its [`MachineId`](call::MachineId)),
 /// the setup `init` hook (returns `None` to stay dormant — a vanilla call pays
 /// nothing), and a factory for its state-gated rules.
 pub struct ServiceDef {
+    /// Never begins with [`CORE_SLOT_PREFIX`]: [`define_service!`](crate::define_service)
+    /// refuses such an id at compile time.
     pub id: &'static str,
     pub init: fn(&RuleCall) -> Option<ServiceSeed>,
     pub rules: fn() -> Vec<RuleDefinition>,
@@ -148,6 +159,11 @@ macro_rules! define_service {
             let f: fn(&$crate::rules::RuleCall) -> ::core::option::Option<$crate::rules::ServiceSeed> = $init;
             f(call)
         }
+
+        const _: () = ::core::assert!(
+            !$crate::service::names_a_core_slot($id),
+            "a service id never begins with `@`, the prefix of the core's own slots"
+        );
 
         /// The registry descriptor composed into the engine.
         pub fn service_def() -> $crate::rules::ServiceDef {

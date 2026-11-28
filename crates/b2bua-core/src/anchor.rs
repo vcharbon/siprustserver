@@ -23,8 +23,12 @@ pub use commands::{state_far_addresses, AnchorObligation};
 pub use crossing::{anchor_dialled_invite, anchor_on_leg, DialledBy};
 pub use exchange::{exchange_opened, offer_refused};
 
-/// The core-reserved `Call.ext` slot the anchor rides in.
-pub const ANCHOR_EXT: &str = "anchor";
+/// The core-reserved `Call.ext` slot the anchor rides in: named with
+/// [`b2bua_sdk::service::CORE_SLOT_PREFIX`], so no service's slice takes it,
+/// and written by no rule (`MergeCallExt` leaves it).
+pub const ANCHOR_EXT: &str = "@anchor";
+
+const _: () = assert!(b2bua_sdk::service::names_a_core_slot(ANCHOR_EXT));
 
 /// A call's relay session and its two sides.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
