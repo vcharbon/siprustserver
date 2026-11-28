@@ -41,8 +41,16 @@ export interface ReplRow extends Schema.Schema.Type<typeof ReplRow> {}
 export const HttpRow = Schema.Struct({ http: Schema.Struct({ delivered: Schema.Boolean }) })
 export interface HttpRow extends Schema.Schema.Type<typeof HttpRow> {}
 
-/** One event of an RTP stream. `delivered` is false when the packet of the event never reached its taker. */
-export const MediaRow = Schema.Struct({ media: Schema.Struct({ delivered: Schema.Boolean }) })
+/**
+ * What became of the packet of a media row: delivered, lost by the network's loss model,
+ * refused by the sender's send or the taker's inbox, or of no fate seen (still in transit,
+ * or seen at one point only, as a capture sees every packet).
+ */
+export const MediaFate = Schema.Literals(["delivered", "lost", "refused", "inFlight"])
+export type MediaFate = typeof MediaFate.Type
+
+/** One event of an RTP stream, with the fate of its packet. */
+export const MediaRow = Schema.Struct({ media: Schema.Struct({ fate: MediaFate }) })
 export interface MediaRow extends Schema.Schema.Type<typeof MediaRow> {}
 
 /** An operator/chaos event — rendered as a full-width band, not an arrow. */
@@ -53,11 +61,14 @@ export type LifecycleRow = typeof LifecycleRow.Type
 export const RowKind = Schema.Union([SipRow, ReplRow, HttpRow, MediaRow, LifecycleRow])
 export type RowKind = typeof RowKind.Type
 
-/** Whether a message-plane row was observed delivered; a lifecycle band has no delivery. */
+/**
+ * Whether a message-plane row was observed delivered; a lifecycle band, and a media row of
+ * no fate seen, have no delivery.
+ */
 export const rowDelivered = (kind: RowKind): boolean | undefined => {
   if (kind === "lifecycle") return undefined
   if ("sip" in kind) return kind.sip.delivered
-  if ("media" in kind) return kind.media.delivered
+  if ("media" in kind) return kind.media.fate === "inFlight" ? undefined : kind.media.fate === "delivered"
   return "http" in kind ? kind.http.delivered : kind.repl.delivered
 }
 

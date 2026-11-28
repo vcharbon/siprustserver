@@ -41,9 +41,8 @@ crates/repl-net-testkit/src/simulated.rs 886
 crates/rfc-rules/src/rules/cseq/tests.rs 815
 crates/rfc-rules/src/verdict/evidence.rs 1659
 crates/scenario-harness/src/actor/scenarios.rs 893
-crates/scenario-harness/src/agent/harness.rs 802
 crates/scenario-harness/tests/it/template_emission.rs 1012
-crates/seq-report/src/html.rs 997
+crates/seq-report/src/html.rs 994
 crates/sip-message/tests/it/generators.rs 1400
 crates/sip-pcap/src/bin/sipflow.rs 890
 crates/sip-pcap/src/flow/tests.rs 1000

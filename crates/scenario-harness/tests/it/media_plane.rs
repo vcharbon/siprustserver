@@ -57,8 +57,8 @@ where
     let h = Harness::new(name);
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let bob = h.agent("bob", "127.0.0.1:5070").await;
-    let (alice_rtp, _) = h.bind_peer("alice-rtp", ALICE_RTP).await;
-    let (bob_rtp, _) = h.bind_peer("bob-rtp", BOB_RTP).await;
+    let (alice_rtp, _) = h.bind_media_peer("alice-rtp", ALICE_RTP).await;
+    let (bob_rtp, _) = h.bind_media_peer("bob-rtp", BOB_RTP).await;
     let mut call = alice.invite(&bob).with_sdp(SDP_OFFER).send().await;
     let mut uas = bob.receive("INVITE").await;
     uas.respond(200, "OK").with_sdp(SDP_ANSWER).send().await;
@@ -119,7 +119,7 @@ async fn one_stream_is_ten_records_one_view_and_one_bar_between_the_ack_and_the_
         media,
         [
             "RTP 0x000a11ce start · PT 0 127.0.0.1:10000 -> 127.0.0.1:20000",
-            "RTP 0x000a11ce stop · 10 packets, 0 lost, over T+0.180s 127.0.0.1:10000 -> 127.0.0.1:20000",
+            "RTP 0x000a11ce stop · 10 packets: 10 delivered, over T+0.180s 127.0.0.1:10000 -> 127.0.0.1:20000",
         ]
     );
     let (ack, bye) = (sip[2], sip[3]);
@@ -150,10 +150,10 @@ async fn an_ssrc_change_in_mid_call_is_a_second_bar_marked_as_the_change() {
         labels,
         [
             "RTP 0x00000001 start · PT 0",
-            "RTP 0x00000001 stop · 5 packets, 0 lost, over T+0.080s",
+            "RTP 0x00000001 stop · 5 packets: 5 delivered, over T+0.080s",
             "RTP 0x00000002 start · PT 0",
             "RTP 0x00000002 SSRC change from 0x00000001",
-            "RTP 0x00000002 stop · 5 packets, 0 lost, over T+0.080s",
+            "RTP 0x00000002 stop · 5 packets: 5 delivered, over T+0.080s",
         ]
     );
     let html = render_html(&report::seq_doc(&report));
@@ -176,8 +176,8 @@ async fn a_call_with_no_media_opens_no_media_channel_and_draws_no_media() {
 async fn the_failure_dump_lists_the_packets_sent_within_its_window_of_the_failure() {
     let failed = expect_failure(async {
         let h = Harness::new("media-dump-window");
-        let (alice, _) = h.bind_peer("alice-rtp", ALICE_RTP).await;
-        let (bob, _) = h.bind_peer("bob-rtp", BOB_RTP).await;
+        let (alice, _) = h.bind_media_peer("alice-rtp", ALICE_RTP).await;
+        let (bob, _) = h.bind_media_peer("bob-rtp", BOB_RTP).await;
         talk(&h, alice.as_ref(), bob.as_ref(), 0x000a_11ce, 20).await;
         panic!("bob never heard the tone");
     })
@@ -190,7 +190,12 @@ async fn the_failure_dump_lists_the_packets_sent_within_its_window_of_the_failur
         .nth(1)
         .and_then(|rest| rest.split("\n──").next())
         .unwrap_or_else(|| panic!("a media section: {dump}"));
-    assert!(section.contains("SSRC 0x000a11ce: 20 packets, 0 lost, T+0.000s .. T+0.380s"));
+    assert!(
+        section.contains(
+            "SSRC 0x000a11ce: 20 packets: 16 delivered, 4 with no fate seen, T+0.000s .. T+0.380s"
+        ),
+        "{section}"
+    );
     assert!(section.contains("packets sent within 100 ms of the failure at T+0.400s:"));
     let listed: Vec<&str> = section
         .lines()
@@ -198,4 +203,22 @@ async fn the_failure_dump_lists_the_packets_sent_within_its_window_of_the_failur
         .filter_map(|rest| rest.split(' ').next())
         .collect();
     assert_eq!(listed, ["15", "16", "17", "18", "19"], "{section}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_failure_dump_reads_the_streams_with_the_options_the_run_names() {
+    let failed = expect_failure(async {
+        let h = Harness::new("media-dump-options");
+        h.read_streams_with(StreamOptions { gap_ms: 30, ..StreamOptions::default() });
+        let (alice, _) = h.bind_media_peer("alice-rtp", ALICE_RTP).await;
+        let (bob, _) = h.bind_media_peer("bob-rtp", BOB_RTP).await;
+        talk(&h, alice.as_ref(), bob.as_ref(), 7, 3).await;
+        h.advance(Duration::from_millis(40)).await;
+        talk(&h, alice.as_ref(), bob.as_ref(), 7, 3).await;
+        panic!("bob heard a stutter");
+    })
+    .await;
+
+    let [dump] = failed.dumps.as_slice() else { panic!("one dump: {:?}", failed.dumps) };
+    assert!(dump.contains("RTP 0x00000007 gap of 60 ms"), "under the default 100 ms, none: {dump}");
 }

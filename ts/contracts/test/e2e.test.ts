@@ -172,6 +172,23 @@ describe("a cell result", () => {
     expect(doc.rows.map((row) => rowDelivered(row.kind))).toEqual([false])
   })
 
+  it("reads a media row of each fate", () => {
+    const media = (seq: number, fate: string) => ({
+      atMs: 20 * seq,
+      seq,
+      from: "192.0.2.10:49170",
+      to: "203.0.113.1:30000",
+      label: "RTP 0x0a11ce00 start · PT 0",
+      detail: null,
+      conn: "rtp 192.0.2.10:49170 > 203.0.113.1:30000 ssrc 0x0a11ce00",
+      kind: { media: { fate } }
+    })
+    const fates = ["delivered", "lost", "refused", "inFlight"]
+    const doc = decodeSeqDocSync({ ...SEQ_DOC, rows: fates.map((fate, i) => media(i + 1, fate)) })
+    expect(doc.rows.map((row) => rowDelivered(row.kind))).toEqual([true, false, false, undefined])
+    expect(() => decodeSeqDocSync({ ...SEQ_DOC, rows: [media(1, "unknown")] })).toThrow()
+  })
+
   it("reads the row planes and the anomaly severity", () => {
     const doc = decodeSeqDocSync(SEQ_DOC)
     expect(doc.rows.map((row) => rowDelivered(row.kind))).toEqual([true, false, undefined])

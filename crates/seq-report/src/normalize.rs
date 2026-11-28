@@ -210,7 +210,7 @@ fn force_delivered(kind: RowKind) -> RowKind {
         RowKind::Sip { .. } => RowKind::Sip { delivered: true },
         RowKind::Repl { .. } => RowKind::Repl { delivered: true },
         RowKind::Http { .. } => RowKind::Http { delivered: true },
-        RowKind::Media { .. } => RowKind::Media { delivered: true },
+        RowKind::Media { .. } => RowKind::Media { fate: crate::MediaFate::Delivered },
         RowKind::Lifecycle => RowKind::Lifecycle,
     }
 }

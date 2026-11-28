@@ -5,7 +5,7 @@
 //! [`super::failure_dump`] (the digest, ladder, traces and tables of a failing
 //! run).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use layer_harness::{NetworkTag, Recorder, RunContext, TransportKind};
 use sip_clock::Clock;
-use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
+use sip_net::{BindUdpOpts, SignalingNetwork};
 
 use super::addr_alloc::AddrAlloc;
 use super::artifact_dump::ArtifactDump;
@@ -38,9 +38,11 @@ use crate::dialogs::{DialogJudging, DialogOptIns};
 use crate::run::RunReport;
 mod dialog_judges;
 mod loss_notes;
+mod media_binds;
 mod peer_binds;
 mod serve;
 mod shared_lanes;
+mod sut_binds;
 
 /// Fake-fabric per-`recv` silent-wait bound (virtual time — a paused clock
 /// auto-advances to it, so it costs no wall time). Sits above the longest
@@ -63,6 +65,9 @@ pub struct Harness {
     /// [`describe`](Harness::describe) set — one cell, no second copy to
     /// drift.
     description: Rc<RefCell<Option<String>>>,
+    /// How the run's artifacts and failure dump read its RTP streams
+    /// ([`read_streams_with`](Harness::read_streams_with)), shared with both.
+    stream_options: Rc<Cell<rtp_trace::StreamOptions>>,
     /// MANDATORY HARD GATE: fails the test on Drop if the recorded trace violates
     /// any non-advisory RFC rule — the backstop for a harness dropped WITHOUT
     /// [`finish`](Harness::finish) (which enforces the same gate inline).
@@ -182,12 +187,14 @@ impl Harness {
         );
         let judges: Judges = Rc::default();
         let views: FailureViews = Rc::default();
+        let stream_options: Rc<Cell<rtp_trace::StreamOptions>> = Rc::default();
         let dump = FailureDump::new(
             name.clone(),
             wrapped.recording.channel(),
             recorder.clone(),
             judges.clone(),
             views.clone(),
+            stream_options.clone(),
         );
         super::panic_note::install();
         let anchors: Rc<RefCell<Vec<crate::anchors::AnchorTag>>> =
@@ -199,6 +206,7 @@ impl Harness {
             wrapped.recording.channel(),
             recorder.clone(),
             anchors.clone(),
+            stream_options.clone(),
         );
         let waivers: Rc<RefCell<Vec<WaiverState>>> = Rc::new(RefCell::new(Vec::new()));
         let cseq_gate = CseqGate::new(
@@ -215,6 +223,7 @@ impl Harness {
             ids: Arc::new(Ids::new()),
             name,
             description,
+            stream_options,
             cseq_gate,
             dump,
             artifact_dump,
@@ -523,60 +532,6 @@ impl Harness {
         Proxy::new(self.agent_with_roles(name, addr, HashSet::from([sip_net::UaRole::Proxy])).await)
     }
 
-    /// Bind a **System-Under-Test** endpoint on the shared, recording-wrapped
-    /// fabric and register a `Core` lane for it. Returns the raw
-    /// [`UdpEndpoint`] + its bound address so a real SUT (e.g. `sip-proxy`'s
-    /// `ProxyCore`) can run its own recv loop against the same network the
-    /// agents use — every `send_to`/`recv` still flows through the recorder, so
-    /// the recording remains the trace. The caller owns the spawned loop (abort
-    /// it on drop). This is the seam that lets the harness drive a real proxy,
-    /// not just peer-to-peer agents (ADR-0006 → ADR-0009).
-    pub async fn bind_sut(
-        &self,
-        name: impl Into<String>,
-        addr: &str,
-    ) -> (Box<dyn UdpEndpoint>, SocketAddr) {
-        self.bind_sut_with_roles(name, addr, sip_net::all_ua_roles()).await
-    }
-
-    /// [`bind_sut`](Self::bind_sut) with explicit bind roles for RFC-rule
-    /// subject dispatch: a `ProxyCore` SUT declares `{Proxy}`, a B2BUA SUT
-    /// `{Uac, Uas}` (it terminates each leg as a UA — proxy-subject rules like
-    /// no-target-404 do not govern it). The roles ride the recorded
-    /// `BindAcquire` summary, so the hard gate and the report projection
-    /// dispatch rules per endpoint with no extra plumbing.
-    pub async fn bind_sut_with_roles(
-        &self,
-        name: impl Into<String>,
-        addr: &str,
-        roles: HashSet<sip_net::UaRole>,
-    ) -> (Box<dyn UdpEndpoint>, SocketAddr) {
-        self.bind_sut_with_opts(name, addr, roles, None).await
-    }
-
-    /// [`bind_sut_with_roles`](Self::bind_sut_with_roles) with the SUT's own
-    /// arrival-time [`sip_net::PreIngressHook`], run on every datagram with the
-    /// bind's live queue depth before it is queued (a SUT's ingress brake).
-    pub async fn bind_sut_with_opts(
-        &self,
-        name: impl Into<String>,
-        addr: &str,
-        roles: HashSet<sip_net::UaRole>,
-        pre_ingress: Option<sip_net::PreIngressHook>,
-    ) -> (Box<dyn UdpEndpoint>, SocketAddr) {
-        let name = name.into();
-        let addr: SocketAddr = addr.parse().unwrap_or_else(|e| panic!("bad addr {addr:?}: {e}"));
-        self.addrs.note_bound(addr);
-        self.recorder.register_lane(addr, name, NetworkTag::Core);
-        let mut opts = BindUdpOpts::new(addr, SUT_QUEUE_MAX).with_roles(roles);
-        if let Some(hook) = pre_ingress {
-            opts = opts.with_pre_ingress(hook);
-        }
-        let ep =
-            self.network.bind_udp(opts).await.unwrap_or_else(|e| panic!("bind {addr} failed: {e}"));
-        (ep, addr)
-    }
-
     /// Advance virtual time by `d` (requires a paused runtime —
     /// `#[tokio::test(start_paused = true)]`), running the work in flight at
     /// every instant a timer falls due inside the span
@@ -642,6 +597,7 @@ impl Harness {
             Ok(()),
             self.anchors.borrow().clone(),
         )
+        .reading_streams_with(self.stream_options.get())
     }
 
     /// Close the recording layer and return the [`RunReport`] (trace projected
@@ -735,7 +691,8 @@ impl Harness {
             events,
             audit,
             anchors,
-        );
+        )
+        .reading_streams_with(self.stream_options.get());
         report.seed_rfc_findings(rfc_findings);
         report.seed_waived_sut_findings(waived_sut);
         report
@@ -789,7 +746,8 @@ impl Harness {
             events,
             audit,
             anchors,
-        );
+        )
+        .reading_streams_with(self.stream_options.get());
         report.seed_rfc_findings(rfc_findings);
         report.seed_waived_sut_findings(gate.waived_sut);
         (report, gating)

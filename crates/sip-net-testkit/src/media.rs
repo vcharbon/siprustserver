@@ -1,10 +1,12 @@
-//! The media plane of a recording: every RTP or RTCP datagram that crosses
-//! a recorded endpoint becomes a [`MediaEvent`] on the recorder's channel
-//! [`MEDIA_TAG`], in place of the SIP events, so media never enters the SIP
-//! projection or the RFC audit. The channel shares the recorder's sequence
-//! and clock, so one trace orders both planes. It opens at the first media
-//! datagram: a recording with none holds no media channel and pays nothing
-//! for it.
+//! The media plane of a recording: every datagram between two media binds
+//! (binds made through the recording's [`MediaView`](crate::MediaView)),
+//! readable as RTP or RTCP or not, becomes a [`MediaEvent`] on the
+//! recorder's channel [`MEDIA_TAG`], in place of the SIP events, so media
+//! never enters the SIP projection or the RFC audit. A datagram with a SIP
+//! bind or an address the recording does not know at either end is SIP.
+//! The channel shares the recorder's sequence and clock, so one trace
+//! orders both planes. It opens at the first media datagram: a recording
+//! with none holds no media channel and pays nothing for it.
 //!
 //! A send records a `Sent` and holds its stamp in flight; the delivery, the
 //! loss or the refusal of the same datagram records a `Settled` naming that
@@ -12,14 +14,14 @@
 //! [`MediaRecord`] without a search. ADR-0071 states the plane.
 
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, RwLock};
 
 use layer_harness::{Channel, Recorder, Stamped};
 use rtp_trace::{Fate, MediaRecord, MediaTrace, Seen};
 
-use crate::types::RecvDisposition;
+use crate::types::{RecvDisposition, SendNote};
 
 /// The `layer-harness` channel key of the media plane.
 pub const MEDIA_TAG: &str = "sip-net/Media";
@@ -111,40 +113,88 @@ impl InFlight {
     }
 }
 
-/// The media plane of one recording.
-pub(crate) struct MediaTap {
+/// The media plane of one recording: the addresses of its media binds and
+/// the media events of the datagrams between them.
+pub(crate) struct MediaPlane {
     recorder: Recorder,
     channel: OnceLock<Channel<MediaEvent>>,
     in_flight: Mutex<InFlight>,
+    /// The address of each bind made through the media view, kept after the
+    /// bind is released, so a datagram still in flight from it settles on
+    /// this plane, until a SIP bind takes the address.
+    binds: RwLock<HashSet<SocketAddr>>,
 }
 
-impl MediaTap {
+impl MediaPlane {
     pub(crate) fn new(recorder: Recorder) -> Self {
-        Self { recorder, channel: OnceLock::new(), in_flight: Mutex::default() }
+        Self {
+            recorder,
+            channel: OnceLock::new(),
+            in_flight: Mutex::default(),
+            binds: RwLock::default(),
+        }
     }
 
     fn channel(&self) -> &Channel<MediaEvent> {
         self.channel.get_or_init(|| self.recorder.for_tag(MEDIA_TAG))
     }
 
-    /// Record the send of `seen` from `from` to `to`, before the datagram
-    /// is handed to the network.
-    pub(crate) fn sent(&self, from: SocketAddr, to: SocketAddr, seen: Seen) {
+    /// Note a media bind at `addr`.
+    pub(crate) fn bound(&self, addr: SocketAddr) {
+        self.binds.write().unwrap().insert(addr);
+    }
+
+    /// Note a SIP bind at `addr`: the address is no media bind's any more.
+    pub(crate) fn bound_for_sip(&self, addr: SocketAddr) {
+        self.binds.write().unwrap().remove(&addr);
+    }
+
+    /// Whether `addr` is the address of a media bind: a datagram between a
+    /// media bind and `addr` is on this plane.
+    pub(crate) fn binds(&self, addr: SocketAddr) -> bool {
+        self.binds.read().unwrap().contains(&addr)
+    }
+
+    /// Record the send of `datagram` from `from` to `to`, before it is
+    /// handed to the network.
+    pub(crate) fn sent(&self, from: SocketAddr, to: SocketAddr, datagram: &[u8]) {
+        let seen = Seen::of(datagram);
         self.channel().record_with(|stamp| {
             self.in_flight.lock().unwrap().push((from, to, seen), stamp);
             MediaEvent::Sent { from, to, seen }
         });
     }
 
-    /// Record what its taker made of `seen` from `from` to `to`: of the
-    /// first identical datagram still in flight, as datagrams of one source
-    /// to one destination arrive in the order they were sent.
-    pub(crate) fn arrived(&self, from: SocketAddr, to: SocketAddr, seen: Seen, settled: Settled) {
+    /// Record what the endpoint at `from` did with `datagram` to `to` below
+    /// the recording, as `note` says: a re-emission as a send, a loss
+    /// model's drop as the loss of its send.
+    pub(crate) fn below(&self, from: SocketAddr, to: SocketAddr, datagram: &[u8], note: SendNote) {
+        match note {
+            SendNote::ReEmit(_) => self.sent(from, to, datagram),
+            SendNote::LossModel => self.settled_on_send(from, to, datagram, Settled::Lost),
+        }
+    }
+
+    /// Record what its taker made of `datagram` from `from` to `to`, as
+    /// `disposition` says: of the first identical datagram still in flight.
+    /// Identical datagrams of one source to one destination are taken to
+    /// arrive in the order they were sent, as nothing the network hands the
+    /// recording tells two copies apart: when a delay reorders two
+    /// identical copies, their records swap delivery stamps and instants.
+    pub(crate) fn arrived(
+        &self,
+        from: SocketAddr,
+        to: SocketAddr,
+        datagram: &[u8],
+        disposition: RecvDisposition,
+    ) {
+        let seen = Seen::of(datagram);
+        let settled = Settled::of(disposition);
         let sent = self.in_flight.lock().unwrap().take_oldest(&(from, to, seen));
         self.channel().record(MediaEvent::Settled { sent, from, to, seen, settled });
     }
 
-    /// Record what the sending side made of `seen` from `from` to `to`
+    /// Record what the sending side made of `datagram` from `from` to `to`
     /// inside the send that recorded it: of the last identical datagram in
     /// flight, which that send is, whatever earlier copy is still in
     /// transit.
@@ -152,9 +202,10 @@ impl MediaTap {
         &self,
         from: SocketAddr,
         to: SocketAddr,
-        seen: Seen,
+        datagram: &[u8],
         settled: Settled,
     ) {
+        let seen = Seen::of(datagram);
         let sent = self.in_flight.lock().unwrap().take_newest(&(from, to, seen));
         self.channel().record(MediaEvent::Settled { sent, from, to, seen, settled });
     }

@@ -149,9 +149,24 @@ pub enum RowKind {
     /// which the HTML draws as one bar beside the sender's lane from its
     /// first row to its last.
     Media {
-        /// `false` when the packet of the event never reached its taker.
-        delivered: bool,
+        /// What became of the packet of the event.
+        fate: MediaFate,
     },
+}
+
+/// What became of the packet of a media row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaFate {
+    /// It reached its taker.
+    Delivered,
+    /// The network's loss model discarded it.
+    Lost,
+    /// The sender's send or the taker's inbox refused it.
+    Refused,
+    /// No fate was seen: still in transit when the trace was read, or seen
+    /// at one point only, as a capture sees every packet.
+    InFlight,
 }
 
 /// One time-ordered event on the unified timeline. For the message planes it is

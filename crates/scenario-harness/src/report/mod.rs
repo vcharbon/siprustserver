@@ -33,8 +33,8 @@ pub fn seq_doc(report: &RunReport) -> seq_report::SeqDoc {
 }
 
 /// The doc of every plane of `report`: its SIP `entries` with `anomalies`,
-/// its `http` exchanges, and its RTP streams read with the default
-/// [`rtp_trace::StreamOptions`].
+/// its `http` exchanges, and its RTP streams read with the run's
+/// [`RunReport::stream_options`].
 fn planes_doc(
     report: &RunReport,
     entries: &[sip_net_testkit::RecordedSipEntry],
@@ -51,7 +51,7 @@ fn planes_doc(
         anomalies,
     );
     let doc = http::with_rows(doc, http, &scenario.lanes);
-    let streams = report.streams(&rtp_trace::StreamOptions::default());
+    let streams = report.streams(&report.stream_options());
     media::with_streams(doc, &streams, &scenario.lanes)
 }
 

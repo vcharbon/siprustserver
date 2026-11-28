@@ -17,7 +17,6 @@ use media_relay_core::{Notice, RelayConfig, SessionId, Side};
 use scenario_harness::run::RunReport;
 use scenario_harness::Harness;
 use sip_net::SignalingNetwork;
-use sip_net_testkit::ParanoidSignalingNetwork;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 pub const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
@@ -74,8 +73,7 @@ impl Anchored {
         build: impl FnOnce(u16) -> B2buaSutBuilder,
     ) -> Self {
         let h = Harness::new(name);
-        let recorded: Arc<dyn SignalingNetwork> =
-            Arc::new(ParanoidSignalingNetwork::new(Arc::new(h.recording())));
+        let recorded: Arc<dyn SignalingNetwork> = h.media_network();
         let config =
             RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, Duration::from_secs(30)).unwrap();
         let (relay, notices) = media_relay::spawn(recorded, config);
@@ -87,7 +85,7 @@ impl Anchored {
 
     /// A player named `name` bound at `addr`, watched by [`sends`](Self::sends).
     pub async fn player(&self, name: &str, addr: &str) -> Player {
-        let (endpoint, _) = self.scene.h.bind_peer(name, addr).await;
+        let (endpoint, _) = self.scene.h.bind_media_peer(name, addr).await;
         let player =
             Player::new(endpoint, PlayerConfig::for_address(addr.parse().unwrap())).unwrap();
         self.sends.watch(name, &player);

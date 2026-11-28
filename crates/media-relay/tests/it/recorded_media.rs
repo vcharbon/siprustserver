@@ -115,14 +115,15 @@ async fn a_relayed_call_is_one_record_per_packet_per_hop_and_one_stream_per_hop(
     assert!(to_bob.iter().filter(|r| r.fate != Fate::Lost).all(|r| r.delivered()));
 
     let streams = report.streams(&StreamOptions::default());
-    let views: Vec<(Flow, u64, u64)> =
-        streams.iter().map(|s| (s.flow, s.packets, s.lost)).collect();
+    let views: Vec<(Flow, u64, u64, u64)> =
+        streams.iter().map(|s| (s.flow, s.packets, s.delivered, s.lost)).collect();
     let flow = |from, to, ssrc| Flow { from, to, ssrc };
+    let (alice_frames, bob_frames) = (ALICE_FRAMES as u64, BOB_FRAMES as u64);
     let mut expected = vec![
-        (flow(alice_at, relay_a, from_alice.ssrc), ALICE_FRAMES as u64, 0),
-        (flow(relay_b, bob_at, from_alice.ssrc), ALICE_FRAMES as u64, 1),
-        (flow(bob_at, relay_b, from_bob.ssrc), BOB_FRAMES as u64, 0),
-        (flow(relay_a, alice_at, from_bob.ssrc), BOB_FRAMES as u64, 0),
+        (flow(alice_at, relay_a, from_alice.ssrc), alice_frames, alice_frames, 0),
+        (flow(relay_b, bob_at, from_alice.ssrc), alice_frames, alice_frames - 1, 1),
+        (flow(bob_at, relay_b, from_bob.ssrc), bob_frames, bob_frames, 0),
+        (flow(relay_a, alice_at, from_bob.ssrc), bob_frames, bob_frames, 0),
     ];
     expected.sort_by_key(|(f, ..)| streams.iter().position(|s| s.flow == *f));
     assert_eq!(views, expected);

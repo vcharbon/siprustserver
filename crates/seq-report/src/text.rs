@@ -8,6 +8,7 @@
 //! under the line so the file is self-contained. The views table and the
 //! disagreements list close the file, mirroring the HTML report.
 
+use crate::plane;
 use crate::views::{disagreements, views_table, ViewChange};
 use crate::{format_relative, Item, RowKind, SeqDoc, SeqRow};
 
@@ -180,10 +181,10 @@ fn render_row(out: &mut String, row: &SeqRow, base: i64, doc: &SeqDoc) {
             ));
             out.push('\n');
         }
-        RowKind::Sip { delivered }
-        | RowKind::Repl { delivered }
-        | RowKind::Http { delivered }
-        | RowKind::Media { delivered } => {
+        RowKind::Sip { .. }
+        | RowKind::Repl { .. }
+        | RowKind::Http { .. }
+        | RowKind::Media { .. } => {
             let plane = match row.kind {
                 RowKind::Sip { .. } => "SIP ",
                 RowKind::Http { .. } => "HTTP",
@@ -203,7 +204,11 @@ fn render_row(out: &mut String, row: &SeqRow, base: i64, doc: &SeqDoc) {
                 .filter(|_| !matches!(row.kind, RowKind::Media { .. }))
                 .map(|c| format!(" {c}"))
                 .unwrap_or_default();
-            let undelivered = if delivered { "" } else { "  ✗ [LOST IN TRANSIT]" };
+            let undelivered = match plane::media_fate_note(row.kind) {
+                Some((mark, words)) => format!("  {mark} [{words}]"),
+                None if plane::reached(row.kind) => String::new(),
+                None => "  ✗ [LOST IN TRANSIT]".to_string(),
+            };
             out.push_str(&format!(
                 "[{ts}] [{plane}] {from} -> {to}  {}{conn}{undelivered}\n",
                 row.label,

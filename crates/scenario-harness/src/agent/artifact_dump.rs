@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use layer_harness::{Channel, Recorder};
+use rtp_trace::StreamOptions;
 use sip_net_testkit::SignalingNetworkEvent;
 
 use crate::anchors::AnchorTag;
@@ -39,6 +40,9 @@ pub(super) struct ArtifactDump {
     channel: Channel<SignalingNetworkEvent>,
     recorder: Recorder,
     anchors: Rc<RefCell<Vec<AnchorTag>>>,
+    /// Shared with the owning `Harness`, which
+    /// [`read_streams_with`](super::Harness::read_streams_with) writes.
+    stream_options: Rc<Cell<StreamOptions>>,
     armed: Cell<bool>,
 }
 
@@ -49,11 +53,13 @@ impl ArtifactDump {
         channel: Channel<SignalingNetworkEvent>,
         recorder: Recorder,
         anchors: Rc<RefCell<Vec<AnchorTag>>>,
+        stream_options: Rc<Cell<StreamOptions>>,
     ) -> Self {
         // A previous guard on this thread whose gate was off never took its
         // note — drop it so this run's artifacts can only carry its OWN panic.
         super::panic_note::clear();
-        Self { name, description, channel, recorder, anchors, armed: Cell::new(true) }
+        let armed = Cell::new(true);
+        Self { name, description, channel, recorder, anchors, stream_options, armed }
     }
 
     /// Stop the guard from firing — the run reports through its normal path.
@@ -83,7 +89,8 @@ impl ArtifactDump {
             self.channel.snapshot(),
             Ok(()),
             self.anchors.borrow().clone(),
-        );
+        )
+        .reading_streams_with(self.stream_options.get());
         report.expects.push(ExpectOutcome {
             agent: self.name.clone(),
             expected: "finish()".to_string(),

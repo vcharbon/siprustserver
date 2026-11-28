@@ -11,6 +11,7 @@ use media_harness::player::{HeardEvent, PlayerConfig, Script, ToneEvent, Verb, F
 use media_harness::{reference_clip, ClipName};
 use rtp_trace::{Fate, Flow, MediaRecord, Packet, StreamEventKind, StreamOptions};
 use rtp_wire::{PayloadType, Timestamp};
+use seq_report::RowKind;
 
 use crate::recorded_media::{consecutive, hop, seqs};
 use crate::scene::{Scene, ALICE, BOB, HOP, SESSION};
@@ -44,6 +45,9 @@ fn compounds(records: &[&MediaRecord]) -> Vec<(u8, Vec<u8>, Option<u32>)> {
 #[tokio::test(start_paused = true)]
 async fn a_players_reports_and_event_cross_the_relay_as_records_and_one_stream_event() {
     let scene = Scene::new("relay-recorded-reports-and-event");
+    let event_type = PayloadType::new(TELEPHONE_EVENT).unwrap();
+    let options = StreamOptions { telephone_event: Some(event_type), ..StreamOptions::default() };
+    scene.h.read_streams_with(options);
     let (alice_at, bob_at): (SocketAddr, SocketAddr) =
         (ALICE.parse().unwrap(), BOB.parse().unwrap());
     let reporting = PlayerConfig::for_address(alice_at).with_reports(REPORTS, "alice@192.0.2.10");
@@ -93,8 +97,7 @@ async fn a_players_reports_and_event_cross_the_relay_as_records_and_one_stream_e
         assert!(packet_out.delivered(), "{packet_out:?}");
     }
 
-    let event_type = PayloadType::new(TELEPHONE_EVENT).unwrap();
-    let options = StreamOptions { telephone_event: Some(event_type), ..StreamOptions::default() };
+    assert_eq!(report.stream_options(), options);
     let streams = report.streams(&options);
     let flows: Vec<Flow> = streams.iter().map(|s| s.flow).collect();
     let flow = |from, to| Flow { from, to, ssrc: from_alice.ssrc };
@@ -109,4 +112,15 @@ async fn a_players_reports_and_event_cross_the_relay_as_records_and_one_stream_e
         assert_eq!(kinds, [StreamEventKind::Start, event, StreamEventKind::Stop], "no marker");
         assert_eq!(stream.events[1].stamp, on_hop[FRAMES].stamp, "the event's first packet");
     }
+
+    let doc = scenario_harness::report::seq_doc(&report);
+    let ladder: Vec<&str> = doc
+        .rows
+        .iter()
+        .filter(|r| matches!(r.kind, RowKind::Media { .. }))
+        .map(|r| r.label.as_str())
+        .collect();
+    let events = ladder.iter().filter(|label| label.contains(" RFC 4733 event at ")).count();
+    assert_eq!(events, 2, "the event on the ladder once a hop: {ladder:#?}");
+    assert!(!ladder.iter().any(|label| label.ends_with(" marker")), "{ladder:#?}");
 }

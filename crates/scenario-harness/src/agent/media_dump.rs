@@ -6,30 +6,31 @@
 use rtp_trace::{Fate, MediaRecord, MediaTrace, Packet, StreamOptions};
 
 use super::ladder::Parties;
-use crate::report::media::event_label;
+use crate::report::media::{event_label, fate_counts};
 use crate::report::wire::format_relative;
 
 /// How far before and after the failure the dump lists packets.
 pub(super) const WINDOW_MS: u64 = 100;
 
-/// The lines of the media section of `trace`, stamped relative to `base_ms`,
-/// the packets listed around `failed_at_ms`.
+/// The lines of the media section of `trace`, its streams read with
+/// `options`, stamped relative to `base_ms`, the packets listed around
+/// `failed_at_ms`.
 pub(super) fn render_media(
     trace: &MediaTrace,
     parties: &Parties,
+    options: &StreamOptions,
     base_ms: i64,
     failed_at_ms: u64,
 ) -> Vec<String> {
     let at = |ms: u64| format_relative(ms as i64 - base_ms);
     let mut lines = Vec::new();
-    for stream in trace.streams(&StreamOptions::default()) {
+    for stream in trace.streams(options) {
         lines.push(format!(
-            "{} → {}  SSRC {:#010x}: {} packets, {} lost, {} .. {}",
+            "{} → {}  SSRC {:#010x}: {}, {} .. {}",
             parties.label(&stream.flow.from),
             parties.label(&stream.flow.to),
             stream.flow.ssrc.get(),
-            stream.packets,
-            stream.lost,
+            fate_counts(&stream),
             at(stream.first_ms),
             at(stream.last_ms),
         ));
@@ -69,10 +70,11 @@ fn packet_line(r: &MediaRecord, parties: &Parties, at: &impl Fn(u64) -> String) 
             rtcp.types.shared_port_types().collect::<Vec<_>>(),
             rtcp.sender.map_or_else(|| "none".to_string(), |s| format!("{:#010x}", s.get())),
         ),
+        Packet::Unreadable { len } => format!("neither RTP nor RTCP, {len} B"),
     };
     let fate = match r.fate {
         Fate::Delivered { at_ms, .. } => format!("delivered {}", at(at_ms)),
-        Fate::InFlight => "in flight".to_string(),
+        Fate::InFlight => "no fate seen".to_string(),
         Fate::Lost => "lost".to_string(),
         Fate::Refused => "refused".to_string(),
     };

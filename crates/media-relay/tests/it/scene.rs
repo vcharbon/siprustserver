@@ -10,7 +10,6 @@ use media_relay::RelayHandle;
 use media_relay_core::{FarAddress, Notice, PortPair, RelayConfig, SessionId, Side};
 use scenario_harness::Harness;
 use sip_net::SignalingNetwork;
-use sip_net_testkit::ParanoidSignalingNetwork;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use media_harness::player::{Player, PlayerConfig};
@@ -39,10 +38,11 @@ pub struct Scene {
     pub sends: SendLedger,
 }
 
-/// The harness's recording fabric under the paranoid decorator: the network
-/// `Harness` binds its own parties on.
+/// The harness's media network: the recording's media view under the
+/// paranoid decorator, where the relay binds its ports and the players
+/// theirs, so what crosses between them is the run's media plane.
 pub fn recorded(h: &Harness) -> Arc<dyn SignalingNetwork> {
-    Arc::new(ParanoidSignalingNetwork::new(Arc::new(h.recording())))
+    h.media_network()
 }
 
 impl Scene {
@@ -66,7 +66,7 @@ impl Scene {
 
     /// A player named `name` bound at `addr`, watched by [`sends`](Self::sends).
     pub async fn player(&self, name: &str, addr: &str) -> Player {
-        let (endpoint, _) = self.h.bind_peer(name, addr).await;
+        let (endpoint, _) = self.h.bind_media_peer(name, addr).await;
         let player =
             Player::new(endpoint, PlayerConfig::for_address(addr.parse().unwrap())).unwrap();
         self.sends.watch(name, &player);
@@ -79,8 +79,8 @@ impl Scene {
     pub async fn paired(&self, name: &str, addr: &str, config: PlayerConfig) -> Player {
         let rtp: SocketAddr = addr.parse().unwrap();
         let rtcp = SocketAddr::new(rtp.ip(), rtp.port() + 1).to_string();
-        let (rtp_endpoint, _) = self.h.bind_peer(name, addr).await;
-        let (rtcp_endpoint, _) = self.h.bind_peer(format!("{name}-rtcp"), &rtcp).await;
+        let (rtp_endpoint, _) = self.h.bind_media_peer(name, addr).await;
+        let (rtcp_endpoint, _) = self.h.bind_media_peer(format!("{name}-rtcp"), &rtcp).await;
         let player = Player::with_rtcp(rtp_endpoint, rtcp_endpoint, config).unwrap();
         self.sends.watch(name, &player);
         player

@@ -3,7 +3,8 @@
 //! - [`Seen::read`] keeps of an RTP or RTCP datagram what a trace needs and
 //!   no more: the RTP header fields `rtp-wire` reads, the payload's length,
 //!   the packet types and sender of an RTCP compound, and a [`PayloadHash`]
-//!   in place of the payload. Any other datagram is not media.
+//!   in place of the payload. [`Seen::of`] keeps of any datagram between
+//!   media endpoints what `read` reads, else its length and hash.
 //! - A [`MediaRecord`] is one datagram of a trace: the trace's stamp and
 //!   instant of its send, its source and destination, what [`Seen`] kept of
 //!   it, and its [`Fate`]. It is `Copy` and holds no heap data, so a

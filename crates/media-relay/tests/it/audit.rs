@@ -73,7 +73,7 @@ async fn media_still_playing_at_the_end_fails_the_layer_close() {
 async fn media_a_bound_party_never_read_is_a_queue_leak_at_the_layer_close() {
     let scene = Scene::new("relay-audit-unread-media");
     let alice = scene.player("alice", ALICE).await;
-    let (deaf_bob, _) = scene.h.bind_peer("bob", BOB).await;
+    let (deaf_bob, _) = scene.h.bind_media_peer("bob", BOB).await;
     let (a, _) = scene.call(SESSION).await;
     let frames = reference_clip(ClipName::Alice)[..10 * FRAME_SAMPLES].to_vec();
     alice.say(frames, scene.at(a.rtp)).await.unwrap();

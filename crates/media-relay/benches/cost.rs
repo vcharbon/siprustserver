@@ -24,7 +24,7 @@ use media_relay::RelayHandle;
 use media_relay_core::{FarAddress, RelayConfig, Release, SessionId, Side};
 use scenario_harness::Harness;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
-use sip_net_testkit::{ParanoidSignalingNetwork, SimulatedSignalingNetwork};
+use sip_net_testkit::SimulatedSignalingNetwork;
 
 use media_harness::player::{Player, PlayerConfig, FRAME_SAMPLES, PTIME};
 
@@ -86,7 +86,7 @@ async fn bind(
     addr: SocketAddr,
 ) -> Player {
     let endpoint: Box<dyn UdpEndpoint> = match h {
-        Some(h) => h.bind_peer(name, &addr.to_string()).await.0,
+        Some(h) => h.bind_media_peer(name, &addr.to_string()).await.0,
         None => net.bind_udp(BindUdpOpts::new(addr, 1024)).await.unwrap(),
     };
     Player::new(endpoint, PlayerConfig::for_address(addr)).unwrap()
@@ -116,7 +116,7 @@ fn forwarded(release: Release) -> u64 {
 async fn run(fabric: Fabric, sessions: u8, length: Duration) -> String {
     let h = (fabric == Fabric::Recorded).then(|| Harness::new(format!("relay-cost-{sessions}")));
     let net: Arc<dyn SignalingNetwork> = match &h {
-        Some(h) => Arc::new(ParanoidSignalingNetwork::new(Arc::new(h.recording()))),
+        Some(h) => h.media_network(),
         None => Arc::new(SimulatedSignalingNetwork::new(HOP.as_millis() as u64)),
     };
     let config =

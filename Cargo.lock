@@ -2826,6 +2826,7 @@ dependencies = [
  "rtp-trace",
  "rtp-wire",
  "scenario-harness",
+ "seq-report",
  "sip-clock",
  "sip-net",
  "sip-net-testkit",

@@ -595,10 +595,8 @@ fn svg_markup(
                     escape(&ts),
                 ));
             }
-            RowKind::Sip { delivered }
-            | RowKind::Repl { delivered }
-            | RowKind::Http { delivered }
-            | RowKind::Media { delivered } => {
+            _ => {
+                let delivered = plane::reached(row.kind);
                 let is_repl = matches!(row.kind, RowKind::Repl { .. });
                 let is_http = matches!(row.kind, RowKind::Http { .. });
                 let is_media = matches!(row.kind, RowKind::Media { .. });
@@ -752,10 +750,8 @@ fn render_payloads(
         let ts = ts_label(doc, row.at_ms, base);
         match row.kind {
             RowKind::Lifecycle => {}
-            RowKind::Sip { delivered }
-            | RowKind::Repl { delivered }
-            | RowKind::Http { delivered }
-            | RowKind::Media { delivered } => {
+            _ => {
+                let delivered = plane::reached(row.kind);
                 let (class, plane) = plane::names(row.kind).unwrap_or(("seq-sip", "SIP"));
                 let from = lane_caption(doc, &row.from);
                 let to =
@@ -774,12 +770,13 @@ fn render_payloads(
                     })
                     .unwrap_or_default();
                 let badge = match (delivered, row.conn.as_deref()) {
+                    _ if matches!(row.kind, RowKind::Media { .. }) => {
+                        plane::media_fate_note(row.kind)
+                            .map_or_else(String::new, |(mark, words)| format!(" {mark} {words}"))
+                    }
                     (true, _) => String::new(),
                     (false, _) if matches!(row.kind, RowKind::Http { .. }) => {
                         " ✗ NO ANSWER DELIVERED".to_string()
-                    }
-                    (false, _) if matches!(row.kind, RowKind::Media { .. }) => {
-                        " ✗ PACKET NOT DELIVERED".to_string()
                     }
                     (false, Some(c)) => format!(" ✗ LOST IN TRANSIT (defunct conn {})", escape(c)),
                     (false, None) => " ✗ LOST IN TRANSIT".to_string(),

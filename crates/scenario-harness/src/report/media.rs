@@ -8,8 +8,8 @@
 use std::net::SocketAddr;
 
 use layer_harness::Lane as RecLane;
-use rtp_trace::{Flow, StreamEvent, StreamEventKind, StreamView};
-use seq_report::{format_relative, Lane, LaneKind, RowKind, SeqDoc, SeqRow};
+use rtp_trace::{Fate, Flow, StreamEvent, StreamEventKind, StreamView};
+use seq_report::{format_relative, Lane, LaneKind, MediaFate, RowKind, SeqDoc, SeqRow};
 
 /// `doc` with the stream events of `streams` drawn on it: the rows, and any
 /// lane they need that the doc did not declare.
@@ -27,11 +27,36 @@ pub fn with_streams(mut doc: SeqDoc, streams: &[StreamView], rec_lanes: &[RecLan
                 label: event_label(stream, event),
                 detail: Some(stream_detail(stream)),
                 conn: Some(conn.clone()),
-                kind: RowKind::Media { delivered: event.delivered },
+                kind: RowKind::Media { fate: row_fate(event.fate) },
             });
         }
     }
     doc
+}
+
+/// The row's fate of a packet of fate `fate`.
+fn row_fate(fate: Fate) -> MediaFate {
+    match fate {
+        Fate::Delivered { .. } => MediaFate::Delivered,
+        Fate::Lost => MediaFate::Lost,
+        Fate::Refused => MediaFate::Refused,
+        Fate::InFlight => MediaFate::InFlight,
+    }
+}
+
+/// The packets of `stream` and the count of each fate it met, delivery
+/// first, a fate no packet met left out: `12 packets: 10 delivered, 2
+/// lost`.
+pub(crate) fn fate_counts(stream: &StreamView) -> String {
+    let counts = [
+        (stream.delivered, "delivered"),
+        (stream.lost, "lost"),
+        (stream.refused, "refused"),
+        (stream.in_flight, "with no fate seen"),
+    ];
+    let met: Vec<String> =
+        counts.iter().filter(|(n, _)| *n > 0).map(|(n, fate)| format!("{n} {fate}")).collect();
+    format!("{} packets: {}", stream.packets, met.join(", "))
 }
 
 /// What tells a stream's rows from every other stream's: its flow.
@@ -53,9 +78,8 @@ pub(crate) fn event_label(stream: &StreamView, event: &StreamEvent) -> String {
         }
         StreamEventKind::Gap { silent_ms } => format!("{ssrc} gap of {silent_ms} ms"),
         StreamEventKind::Stop => format!(
-            "{ssrc} stop · {} packets, {} lost, over {}",
-            stream.packets,
-            stream.lost,
+            "{ssrc} stop · {}, over {}",
+            fate_counts(stream),
             format_relative(stream.last_ms.saturating_sub(stream.first_ms) as i64),
         ),
     }
@@ -69,12 +93,11 @@ fn payload_types(stream: &StreamView) -> String {
 /// The detail of every row of `stream`: its flow and its figures.
 fn stream_detail(stream: &StreamView) -> String {
     format!(
-        "stream {} → {}, SSRC {:#010x}\npackets {}, lost {}\npayload types {}\nevents {}\n",
+        "stream {} → {}, SSRC {:#010x}\n{}\npayload types {}\nevents {}\n",
         stream.flow.from,
         stream.flow.to,
         stream.flow.ssrc.get(),
-        stream.packets,
-        stream.lost,
+        fate_counts(stream),
         payload_types(stream),
         stream.events.len(),
     )

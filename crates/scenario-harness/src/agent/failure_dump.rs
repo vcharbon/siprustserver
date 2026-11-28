@@ -19,6 +19,7 @@ use std::sync::Arc;
 use futures::FutureExt;
 
 use layer_harness::{Channel, Recorder};
+use rtp_trace::StreamOptions;
 use sip_net_testkit::{media_trace, to_sip_entries, SignalingNetworkEvent};
 
 use super::call_trace::render_call_traces;
@@ -143,6 +144,9 @@ pub(super) struct FailureDump {
     capture: LogCapture,
     judges: Judges,
     views: FailureViews,
+    /// How the dump reads the run's RTP streams, shared with the owning
+    /// `Harness`.
+    stream_options: Rc<Cell<StreamOptions>>,
     armed: Cell<bool>,
 }
 
@@ -153,9 +157,11 @@ impl FailureDump {
         recorder: Recorder,
         judges: Judges,
         views: FailureViews,
+        stream_options: Rc<Cell<StreamOptions>>,
     ) -> Self {
         let capture = LogCapture::install();
-        Self { name, channel, recorder, capture, judges, views, armed: Cell::new(true) }
+        let armed = Cell::new(true);
+        Self { name, channel, recorder, capture, judges, views, stream_options, armed }
     }
 
     /// Stop the dump from firing — the run reported through its normal path.
@@ -189,7 +195,8 @@ impl FailureDump {
         if !media.is_empty() {
             let failed_at_ms = self.recorder.clock().now_ms().max(0) as u64;
             let title = format!("media (packets within {WINDOW_MS} ms of the failure)");
-            section(&title, &render_media(&media, &parties, base_ms, failed_at_ms));
+            let options = self.stream_options.get();
+            section(&title, &render_media(&media, &parties, &options, base_ms, failed_at_ms));
         }
         let events = self.capture.events();
         section("SUT trace per call", &render_call_traces(&events));

@@ -1,5 +1,6 @@
-//! What a trace keeps of one RTP or RTCP datagram: the header fields, the
-//! payload's length and hash, never the payload.
+//! What a trace keeps of one media datagram: an RTP or RTCP packet's header
+//! fields, the payload's length and hash, never the payload; of a datagram
+//! that is neither, its length and hash.
 
 use rtp_wire::rtcp::{self, RtcpPacket};
 use rtp_wire::{demux, Demux, PayloadType, RtpPacket, Seq, Ssrc, Timestamp};
@@ -85,16 +86,21 @@ pub struct RtcpFields {
     pub sender: Option<Ssrc>,
 }
 
-/// An RTP packet or a compound RTCP packet.
+/// An RTP packet, a compound RTCP packet, or a datagram that is neither.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Packet {
     Rtp(RtpFields),
     Rtcp(RtcpFields),
+    /// A datagram `rtp-wire` reads as neither, of `len` octets; `u16::MAX`
+    /// for a longer one.
+    Unreadable {
+        len: u16,
+    },
 }
 
 /// One media datagram as a trace keeps it: its packet's fields and the
 /// [`PayloadHash`] of the RTP payload, its padding removed, or of the
-/// whole RTCP datagram.
+/// whole datagram for any other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Seen {
     pub packet: Packet,
@@ -102,11 +108,20 @@ pub struct Seen {
 }
 
 impl Seen {
-    /// What a trace keeps of `datagram`: an RTP packet when [`demux`] says
-    /// RTP and [`RtpPacket::parse`] reads it, a compound RTCP packet when
-    /// [`demux`] says RTCP and [`rtcp::packets`] walks it to its end with
-    /// one packet at least; `None` for any other datagram, which is not
-    /// media.
+    /// What a trace keeps of `datagram`, which crossed between two media
+    /// endpoints: what [`read`](Self::read) reads of it, else an
+    /// [`Packet::Unreadable`] of its length.
+    pub fn of(datagram: &[u8]) -> Self {
+        Self::read(datagram).unwrap_or_else(|| Self {
+            packet: Packet::Unreadable { len: u16::try_from(datagram.len()).unwrap_or(u16::MAX) },
+            hash: PayloadHash::of(datagram),
+        })
+    }
+
+    /// The RTP or RTCP packet of `datagram`: an RTP packet when [`demux`]
+    /// says RTP and [`RtpPacket::parse`] reads it, a compound RTCP packet
+    /// when [`demux`] says RTCP and [`rtcp::packets`] walks it to its end
+    /// with one packet at least; `None` for any other datagram.
     pub fn read(datagram: &[u8]) -> Option<Self> {
         match demux(datagram) {
             Demux::Rtp => RtpPacket::parse(datagram).ok().map(|rtp| Self {
@@ -125,16 +140,18 @@ impl Seen {
     pub const fn rtp(&self) -> Option<&RtpFields> {
         match &self.packet {
             Packet::Rtp(rtp) => Some(rtp),
-            Packet::Rtcp(_) => None,
+            Packet::Rtcp(_) | Packet::Unreadable { .. } => None,
         }
     }
 
     /// The SSRC the packet is sent from: an RTP packet's, an RTCP
-    /// compound's [`sender`](RtcpFields::sender).
+    /// compound's [`sender`](RtcpFields::sender); `None` for an unreadable
+    /// datagram, which belongs to no flow.
     pub const fn ssrc(&self) -> Option<Ssrc> {
         match &self.packet {
             Packet::Rtp(rtp) => Some(rtp.ssrc),
             Packet::Rtcp(rtcp) => rtcp.sender,
+            Packet::Unreadable { .. } => None,
         }
     }
 }

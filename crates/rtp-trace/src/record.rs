@@ -25,7 +25,8 @@ pub enum Fate {
     Refused,
 }
 
-/// One RTP or RTCP datagram of a trace. A record holds no heap data: its
+/// One media datagram of a trace: an RTP packet, an RTCP compound, or an
+/// unreadable datagram between media endpoints. A record holds no heap data: its
 /// size is fixed, whatever the payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MediaRecord {

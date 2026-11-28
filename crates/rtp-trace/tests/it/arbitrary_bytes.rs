@@ -2,7 +2,8 @@
 //! `rtp-wire` reads of the same bytes. RTP when the header parses, with the
 //! parsed fields and the hash of the payload; RTCP when every packet of the
 //! compound reads, with their count and the hash of the whole; nothing
-//! otherwise.
+//! otherwise, which `Seen::of` keeps as unreadable with its length and the
+//! hash of the whole.
 
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -42,7 +43,11 @@ proptest! {
                 prop_assert_eq!(fields.packets, count);
                 prop_assert_eq!(hash, PayloadHash::of(&d));
             }
+            Some(unreadable) => prop_assert!(false, "read reads no unreadable: {unreadable:?}"),
             None => prop_assert!(rtp.is_none() && walk.is_none(), "{d:02x?}"),
         }
+        let len = u16::try_from(d.len()).unwrap_or(u16::MAX);
+        let unreadable = Seen { packet: Packet::Unreadable { len }, hash: PayloadHash::of(&d) };
+        prop_assert_eq!(Seen::of(&d), Seen::read(&d).unwrap_or(unreadable));
     }
 }

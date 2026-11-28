@@ -1,6 +1,7 @@
 //! What a record keeps of a datagram: the RTP header fields and the hash of
 //! the payload without its padding; the types, count and sender of an RTCP
-//! compound and the hash of the whole; nothing of any other datagram.
+//! compound and the hash of the whole; of any other datagram, its length
+//! and the hash of the whole, as an unreadable one.
 
 use rtp_trace::{MediaRecord, Packet, PayloadHash, Seen};
 use rtp_wire::rtcp::write_bye;
@@ -86,7 +87,17 @@ fn a_datagram_that_is_neither_rtp_nor_rtcp_is_not_media() {
     let keepalive = b"\r\n\r\n".as_slice();
     for datagram in [sip, stun, short_rtp, rtcp_past_its_end, keepalive, &[]] {
         assert_eq!(Seen::read(datagram), None, "{datagram:02x?}");
+        let len = u16::try_from(datagram.len()).unwrap();
+        let unreadable =
+            Seen { packet: Packet::Unreadable { len }, hash: PayloadHash::of(datagram) };
+        assert_eq!(Seen::of(datagram), unreadable, "{datagram:02x?}");
     }
+}
+
+#[test]
+fn of_a_media_datagram_is_what_read_reads() {
+    let datagram = rtp(Rtp::pcmu(1, 7), &[1, 2, 3]);
+    assert_eq!(Some(Seen::of(&datagram)), Seen::read(&datagram));
 }
 
 #[test]

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The media plane of a trace, pure: one fixed-size record per RTP or RTCP datagram (when and where it was seen, the header fields, the payload's length and its 64-bit FNV-1a hash, never the payload, and whether it was delivered), the trace of a run or a capture indexed by flow (source, destination, SSRC), and the stream view of each RTP flow: its first and last instant, its counts, its payload types and its events. Free of any harness or capture type, so a recorder and a capture reader build the same records and the media rules read either."
+description = "The media plane of a trace, pure: one fixed-size record per media datagram (when and where it was seen, the RTP or RTCP header fields or, for a datagram that is neither, its length, the payload's length and its 64-bit FNV-1a hash, never the payload, and what became of it), the trace of a run or a capture indexed by flow (source, destination, SSRC), and the stream view of each RTP flow: its first and last instant, its counts, its payload types and its events. Free of any harness or capture type, so a recorder and a capture reader build the same records and the media rules read either."
 
 [package.metadata.purity]
 tier = "pure"

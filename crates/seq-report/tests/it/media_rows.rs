@@ -6,7 +6,7 @@
 
 use seq_report::{
     normalize, render_global_txt, render_html, render_svg, role_map_from_lanes, Lane, LaneKind,
-    RowKind, SeqDoc, SeqRow,
+    MediaFate, RowKind, SeqDoc, SeqRow,
 };
 
 fn row(seq: u64, from: &str, to: &str, label: &str, conn: Option<&str>, kind: RowKind) -> SeqRow {
@@ -23,15 +23,25 @@ fn row(seq: u64, from: &str, to: &str, label: &str, conn: Option<&str>, kind: Ro
 }
 
 fn media(seq: u64, from: &str, to: &str, label: &str, stream: &str) -> SeqRow {
-    row(seq, from, to, label, Some(stream), RowKind::Media { delivered: true })
+    row(seq, from, to, label, Some(stream), RowKind::Media { fate: MediaFate::Delivered })
+}
+
+/// [`media`] of a packet of `fate`.
+fn media_of(fate: MediaFate, seq: u64, from: &str, to: &str, label: &str, stream: &str) -> SeqRow {
+    SeqRow { kind: RowKind::Media { fate }, ..media(seq, from, to, label, stream) }
 }
 
 /// An answered call whose media runs alice → relay → bob, the relay's
-/// stream to bob changing SSRC halfway; the stop of alice's stream lost.
+/// stream to bob changing SSRC halfway; the stop of alice's stream lost,
+/// that of the relay's first stream refused, that of its second of no
+/// fate seen.
 fn doc() -> SeqDoc {
     let sip = RowKind::Sip { delivered: true };
-    let mut lost_stop = media(9, "alice", "relay", "RTP 0x1 stop · 4 packets", "a");
-    lost_stop.kind = RowKind::Media { delivered: false };
+    let lost_stop = media_of(MediaFate::Lost, 9, "alice", "relay", "RTP 0x1 stop · 4 packets", "a");
+    let refused_stop =
+        media_of(MediaFate::Refused, 5, "relay", "bob", "RTP 0x1 stop · 2 packets", "b");
+    let unseen_stop =
+        media_of(MediaFate::InFlight, 8, "relay", "bob", "RTP 0x2 stop · 2 packets", "c");
     SeqDoc {
         title: "media".into(),
         description: None,
@@ -46,10 +56,10 @@ fn doc() -> SeqDoc {
             media(2, "alice", "relay", "RTP 0x1 start PT 0", "a"),
             media(3, "relay", "bob", "RTP 0x1 start PT 0", "b"),
             row(4, "bob", "alice", "200 OK", None, sip),
-            media(5, "relay", "bob", "RTP 0x1 stop · 2 packets", "b"),
+            refused_stop,
             media(6, "relay", "bob", "RTP 0x2 start PT 0", "c"),
             media(7, "relay", "bob", "RTP 0x2 SSRC change from 0x1", "c"),
-            media(8, "relay", "bob", "RTP 0x2 stop · 2 packets", "c"),
+            unseen_stop,
             lost_stop,
             row(10, "alice", "bob", "BYE sip:bob@x", None, sip),
         ],
@@ -84,6 +94,21 @@ fn the_text_tags_each_stream_event_in_its_place_and_counts_the_plane() {
     );
     assert!(tags[3].starts_with("SIP ] bob"), "{lines:#?}");
     assert!(lines[8].ends_with("RTP 0x1 stop · 4 packets  ✗ [LOST IN TRANSIT]"), "{}", lines[8]);
+    assert!(lines[4].ends_with("RTP 0x1 stop · 2 packets  ✗ [REFUSED]"), "{}", lines[4]);
+    assert!(lines[7].ends_with("RTP 0x2 stop · 2 packets  ? [NO FATE SEEN]"), "{}", lines[7]);
+    assert!(lines[2].ends_with("RTP 0x1 start PT 0"), "a delivered packet is not tagged");
+}
+
+#[test]
+fn a_doc_of_no_seen_fate_as_a_capture_reads_tags_no_media_row_lost() {
+    let mut doc = doc();
+    for r in doc.rows.iter_mut().filter(|r| matches!(r.kind, RowKind::Media { .. })) {
+        r.kind = RowKind::Media { fate: MediaFate::InFlight };
+    }
+    let (text, svg) = (render_global_txt(&doc), render_svg(&doc));
+    assert!(!text.contains("LOST IN TRANSIT") && !text.contains("REFUSED"), "{text}");
+    assert_eq!(text.matches("? [NO FATE SEEN]").count(), 7, "{text}");
+    assert_eq!(svg.matches("marker-end=\"url(#ah-media)\"").count(), 7, "every arrow whole");
 }
 
 #[test]
@@ -104,11 +129,13 @@ fn each_stream_is_one_bar_from_its_first_row_to_its_last_beside_its_sender() {
 }
 
 #[test]
-fn the_html_names_the_plane_and_a_lost_event() {
+fn the_html_names_the_plane_and_each_fate_but_delivery() {
     let html = render_html(&doc());
     assert!(html.contains("RTP stream</span>"));
     assert!(html.contains("<b>[MEDIA] RTP 0x1 stop · 4 packets</b>"));
-    assert!(html.contains("✗ PACKET NOT DELIVERED"));
+    for note in ["✗ LOST IN TRANSIT", "✗ REFUSED", "? NO FATE SEEN"] {
+        assert_eq!(html.matches(note).count(), 1, "{note}");
+    }
 }
 
 #[test]
@@ -131,4 +158,14 @@ fn the_normalized_doc_drops_the_media_rows_and_the_lanes_only_they_use() {
     assert_eq!(labels, ["INVITE", "200", "BYE"]);
     let lanes: Vec<&str> = normalized.lanes.iter().map(|l| l.id.as_str()).collect();
     assert_eq!(lanes, ["alice", "bob"]);
+}
+
+/// The shape `ts/contracts` decodes a media row by.
+#[test]
+fn a_media_row_kind_serializes_as_media_with_its_fate() {
+    let json = |fate| serde_json::to_string(&RowKind::Media { fate }).unwrap();
+    assert_eq!(json(MediaFate::Delivered), r#"{"media":{"fate":"delivered"}}"#);
+    assert_eq!(json(MediaFate::Lost), r#"{"media":{"fate":"lost"}}"#);
+    assert_eq!(json(MediaFate::Refused), r#"{"media":{"fate":"refused"}}"#);
+    assert_eq!(json(MediaFate::InFlight), r#"{"media":{"fate":"inFlight"}}"#);
 }

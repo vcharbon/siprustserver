@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use crate::contracts::RecordingSignalingNetwork;
+use crate::contracts::{BindPlane, RecordingSignalingNetwork};
 use crate::net::{SignalingNetwork, UdpEndpoint};
 use crate::types::{BindError, BindUdpOpts, UndeliveredPacket};
 
@@ -27,8 +27,9 @@ impl RecordingSignalingNetwork {
 
 #[async_trait]
 impl SignalingNetwork for MediaView {
+    /// A media bind of the recording ([`RecordingSignalingNetwork::bind_on`]).
     async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
-        self.0.bind_udp(opts).await
+        self.0.bind_on(opts, BindPlane::Media).await
     }
 
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {

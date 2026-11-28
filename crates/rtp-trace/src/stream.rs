@@ -17,8 +17,8 @@ pub const DEFAULT_GAP_MS: u64 = 100;
 /// What a stream view is read with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamOptions {
-    /// A silence of more than this many milliseconds between two packets of
-    /// a stream is a [`StreamEventKind::Gap`].
+    /// A silence of the sender of more than this many milliseconds between
+    /// two packets of a stream is a [`StreamEventKind::Gap`].
     pub gap_ms: u64,
     /// The payload type the session negotiated for RFC 4733 telephone
     /// events; `None` reads no packet as an event.
@@ -36,8 +36,11 @@ impl Default for StreamOptions {
 pub enum StreamEventKind {
     /// The stream's first packet.
     Start,
-    /// The stream's SSRC is new on its source and destination, where
-    /// `previous` was the SSRC of the stream that started there last.
+    /// The stream takes over its source and destination: every earlier
+    /// stream there sent its last packet before this one's first, and
+    /// `previous` is the SSRC of the one that sent its last packet latest.
+    /// A stream that starts while another runs on the same source and
+    /// destination has no change.
     SsrcChange { previous: Ssrc },
     /// A packet after the first with the marker bit set, not a telephone
     /// event.
@@ -47,8 +50,9 @@ pub enum StreamEventKind {
     /// differs from that of the stream's previous telephone-event packet.
     /// The event's code is in the payload, which a record does not keep.
     TelephoneEvent { timestamp: Timestamp },
-    /// The packet ends a silence of `silent_ms`, more than the options'
-    /// gap.
+    /// The packet ends a silence of the sender of `silent_ms`, more than the
+    /// options' gap: the time between the sends of two consecutive packets
+    /// of the stream, so a packet lost on the way makes no gap.
     Gap { silent_ms: u64 },
     /// The stream's last packet.
     Stop,
@@ -60,8 +64,8 @@ pub struct StreamEvent {
     pub stamp: u64,
     pub at_ms: u64,
     pub kind: StreamEventKind,
-    /// Whether the packet the event is at reached its taker.
-    pub delivered: bool,
+    /// What became of the packet the event is at.
+    pub fate: Fate,
 }
 
 /// The RTP packets of one flow seen as one stream.
@@ -72,10 +76,16 @@ pub struct StreamView {
     pub first_ms: u64,
     pub last_stamp: u64,
     pub last_ms: u64,
-    /// The packets sent.
+    /// The packets sent: those delivered, lost, refused and in flight.
     pub packets: u64,
+    pub delivered: u64,
     /// The packets the network's loss model discarded.
     pub lost: u64,
+    /// The packets the sender's send or the taker's inbox refused.
+    pub refused: u64,
+    /// The packets of no seen fate ([`Fate::InFlight`]): every packet of a
+    /// capture's trace.
+    pub in_flight: u64,
     /// The payload types, in the order the stream first carried each.
     pub payload_types: Vec<PayloadType>,
     /// The events, in stamp order: `Start` first, `Stop` last.
@@ -87,17 +97,33 @@ pub(crate) fn streams(trace: &MediaTrace, options: &StreamOptions) -> Vec<Stream
     let mut views: Vec<StreamView> =
         trace.flows().filter_map(|flow| stream(flow, trace.flow(flow), options)).collect();
     views.sort_by_key(|v| v.first_stamp);
-    let mut last_on_path: BTreeMap<(SocketAddr, SocketAddr), Ssrc> = BTreeMap::new();
+    let mut stopped_last: BTreeMap<(SocketAddr, SocketAddr), (Ssrc, u64)> = BTreeMap::new();
     for view in &mut views {
         let path = (view.flow.from, view.flow.to);
-        let previous = last_on_path.insert(path, view.flow.ssrc);
-        if let (Some(previous), Some(&start)) = (previous, view.events.first()) {
+        let latest = stopped_last.get(&path).copied();
+        let taken_over = latest.filter(|(_, last_stamp)| *last_stamp < view.first_stamp);
+        if let (Some((previous, _)), Some(&start)) = (taken_over, view.events.first()) {
             let change = StreamEvent { kind: StreamEventKind::SsrcChange { previous }, ..start };
             let rest = std::mem::take(&mut view.events).into_iter().skip(1);
             view.events = [start, change].into_iter().chain(rest).collect();
         }
+        if latest.is_none_or(|(_, last_stamp)| last_stamp < view.last_stamp) {
+            stopped_last.insert(path, (view.flow.ssrc, view.last_stamp));
+        }
     }
     views
+}
+
+/// `view` with one more packet of fate `fate` counted.
+fn count(view: &mut StreamView, fate: Fate) {
+    let counter = match fate {
+        Fate::Delivered { .. } => &mut view.delivered,
+        Fate::Lost => &mut view.lost,
+        Fate::Refused => &mut view.refused,
+        Fate::InFlight => &mut view.in_flight,
+    };
+    *counter = counter.saturating_add(1);
+    view.packets = view.packets.saturating_add(1);
 }
 
 /// The view of the RTP packets among `records`, or `None` when there is
@@ -108,7 +134,7 @@ fn stream<'a>(
     options: &StreamOptions,
 ) -> Option<StreamView> {
     let mut view: Option<StreamView> = None;
-    let mut last_delivered = false;
+    let mut last_fate = Fate::InFlight;
     let mut event_timestamp: Option<Timestamp> = None;
     for record in records {
         let Some(rtp) = record.seen.rtp() else { continue };
@@ -116,12 +142,11 @@ fn stream<'a>(
             stamp: record.stamp,
             at_ms: record.at_ms,
             kind,
-            delivered: record.delivered(),
+            fate: record.fate,
         };
         let first = view.is_none();
         let v = view.get_or_insert_with(|| empty(flow, record, at(StreamEventKind::Start)));
-        v.packets = v.packets.saturating_add(1);
-        v.lost = v.lost.saturating_add(u64::from(record.fate == Fate::Lost));
+        count(v, record.fate);
         if !v.payload_types.contains(&rtp.payload_type) {
             v.payload_types.push(rtp.payload_type);
         }
@@ -134,14 +159,14 @@ fn stream<'a>(
         }
         v.last_stamp = record.stamp;
         v.last_ms = record.at_ms;
-        last_delivered = record.delivered();
+        last_fate = record.fate;
     }
     let mut view = view?;
     view.events.push(StreamEvent {
         stamp: view.last_stamp,
         at_ms: view.last_ms,
         kind: StreamEventKind::Stop,
-        delivered: last_delivered,
+        fate: last_fate,
     });
     Some(view)
 }
@@ -172,7 +197,10 @@ fn empty(flow: &Flow, record: &MediaRecord, start: StreamEvent) -> StreamView {
         last_stamp: record.stamp,
         last_ms: record.at_ms,
         packets: 0,
+        delivered: 0,
         lost: 0,
+        refused: 0,
+        in_flight: 0,
         payload_types: Vec::new(),
         events: vec![start],
     }

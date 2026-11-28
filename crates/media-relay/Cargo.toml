@@ -26,6 +26,7 @@ media-harness = { path = "../media-harness" }
 rtp-trace = { path = "../rtp-trace" }
 rtp-wire = { path = "../rtp-wire" }
 scenario-harness = { path = "../scenario-harness" }
+seq-report = { path = "../seq-report" }
 sip-clock = { path = "../sip-clock", features = ["testkit"] }
 sip-net-testkit = { path = "../sip-net-testkit" }
 tokio = { workspace = true, features = ["test-util"] }
