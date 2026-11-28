@@ -6,9 +6,9 @@
 //! One attempt, lookup and connect together, ends within the connect bound. A
 //! lookup that finds no address falls back on the address kept from the last
 //! one that did ([`super::KeptAddr`]), so a name service outage never reads a
-//! live peer unreached. With no address kept, the lookup is tried again until
-//! the bound runs out, and the attempt ends [`Attempt::Unresolved`]: nothing
-//! was tried, and nothing is read of the peer.
+//! live peer unreached. With no address kept, an attempt whose lookup finds
+//! none waits out the bound and ends [`Attempt::Unresolved`]: nothing was
+//! tried, and nothing is read of the peer.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -32,7 +32,7 @@ enum Reach {
 impl Puller {
     /// One attempt to reach the peer, ended by the connect bound: a fresh
     /// lookup's address when it finds one, else the address kept, else
-    /// [`Reach::Unresolved`] once lookups found none within the bound.
+    /// [`Reach::Unresolved`] at the bound when the lookup found none.
     async fn try_connect(&self) -> Reach {
         let deadline = Instant::now() + Duration::from_millis(self.config.connect_timeout_ms);
         match self.kept.get() {
@@ -79,21 +79,15 @@ impl Puller {
         Some(addr)
     }
 
-    /// Lookups of the peer, one per backoff floor, until one finds an
-    /// address or `deadline` passes.
+    /// One lookup of the peer; when it finds no address, `None` once
+    /// `deadline` passed, so an attempt with nothing to connect to still
+    /// lasts its bound.
     async fn look_up_until(&self, deadline: Instant) -> Option<SocketAddr> {
-        let pause = Duration::from_millis(self.config.backoff_init_ms.max(1));
-        loop {
-            if let Some(addr) = self.look_up_by(deadline).await {
-                return Some(addr);
-            }
-            let next = Instant::now() + pause;
-            if next >= deadline {
-                tokio::time::sleep_until(deadline).await;
-                return None;
-            }
-            tokio::time::sleep_until(next).await;
+        let found = self.look_up_by(deadline).await;
+        if found.is_none() {
+            tokio::time::sleep_until(deadline).await;
         }
+        found
     }
 
     /// A connect to `addr`, ended by `deadline`.

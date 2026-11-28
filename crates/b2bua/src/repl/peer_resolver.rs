@@ -11,8 +11,8 @@ use topology::Peer;
 /// connect attempt** (ADR-0012 D3). Async so a real impl can DNS-resolve a stable
 /// per-pod name (`tokio::net::lookup_host`) without blocking the runtime; `None`
 /// means "unresolvable right now": the puller connects to the address an
-/// earlier lookup found, and with none kept tries the lookup again within its
-/// connect bound, reading nothing of the peer when every one finds none. For
+/// earlier lookup found, and with none kept waits out its connect bound,
+/// reading nothing of the peer. For
 /// sim tests / bare-IP hosts this is an instant map lookup or parse.
 #[async_trait]
 pub trait PeerResolver: Send + Sync {

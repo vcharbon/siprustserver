@@ -675,8 +675,8 @@ async fn a_lookup_finding_no_address_connects_to_the_kept_one_and_refutes_the_ve
     assert_eq!(script.last_connect(), at, "the connect was made at the verdict");
 }
 
-/// A peer no lookup ever found: the verdict's attempt tries the lookup until
-/// the connect bound runs out, connects nowhere, and confirms nothing.
+/// A peer no lookup ever found: the verdict's attempt waits out the connect
+/// bound, connects nowhere, and confirms nothing.
 #[tokio::test(start_paused = true)]
 async fn no_address_found_or_kept_confirms_nothing_at_the_connect_bound() {
     let finds = Arc::new(AtomicBool::new(false));
