@@ -323,9 +323,7 @@ async fn arm_the_fallback_100(ctx: &RouterCtx, invite: &SipRequest) {
 }
 
 /// [`refused_unavailable`] from the pre-handler call ([`discarded_turn`]), so
-/// the termination releases what the route admitted, and owing no relay
-/// session: the call is its backups', and so is the release of its session
-/// ([`crate::anchor::leave_to_the_new_owner`]).
+/// the termination releases what the route admitted.
 pub(super) fn refused_after_leaving_the_slice(
     ctx: &RouterCtx,
     pre: &Call,
@@ -333,9 +331,7 @@ pub(super) fn refused_after_leaving_the_slice(
     handled: HandlerResult,
     now_ms: i64,
 ) -> HandlerResult {
-    let mut call = discarded_turn(pre, handled.call);
-    crate::anchor::leave_to_the_new_owner(&mut call);
-    refused_unavailable(ctx, call, caller, now_ms)
+    refused_unavailable(ctx, discarded_turn(pre, handled.call), caller, now_ms)
 }
 
 /// `call`, whose caller's INVITE is `caller`, refused 503 with no

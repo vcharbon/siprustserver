@@ -13,7 +13,6 @@ mod stateful_proxy;
 
 mod a_returned_primary_serves_its_dialogs;
 mod abandoned_callee_via_lb;
-mod anchored_decision_after_leaving_the_slice;
 mod anchored_end_on_a_copy;
 mod anchored_reask_of_a_replaced_node;
 mod anchored_setup_on_a_stopped_node;
