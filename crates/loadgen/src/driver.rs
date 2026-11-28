@@ -5,7 +5,7 @@
 //! binds its agents on the **mux** (one socket per defined endpoint address,
 //! many dialogs demuxed), runs the scenario inside a `catch_unwind` boundary (a
 //! panic is a *counted* failure, never a worker abort), and hands the finished
-//! call to the `settlement`, which tears it down, classes
+//! call to the `settlement`, which holds or settles it, classes
 //! and records it. A call whose key is missing or unusable is recorded
 //! `rejected` before any datagram; one whose number is held by a concurrent
 //! call or cooling after a failed call re-draws from its case's pool, and is
