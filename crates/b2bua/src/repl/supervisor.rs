@@ -84,6 +84,7 @@ mod wiring;
 
 use peer_entry::{FlowState, PeerEntry};
 pub use peer_link::PeerLink;
+pub use streams::{Hearing, HEARD_WITHIN};
 
 /// One of the supervisor's wiring slots ([`SUPERVISOR_WIRING`]).
 fn wiring<T>(slot: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -173,6 +174,9 @@ struct SupervisorInner {
     /// When [`start`](ReplicationSupervisor::start) wired the membership: the
     /// bootstrap hard timer that bounds an unsynced view runs from here.
     started_at: Mutex<Option<tokio::time::Instant>>,
+    /// Where each peer takes SIP. [`PeerSip::Unknown`] until
+    /// [`set_peer_sip`](ReplicationSupervisor::set_peer_sip).
+    peer_sip: Mutex<super::PeerSip>,
 }
 
 impl SupervisorInner {
@@ -254,6 +258,7 @@ impl ReplicationSupervisor {
                 reconcile: Mutex::new(None),
                 gate: Mutex::new(None),
                 started_at: Mutex::new(None),
+                peer_sip: Mutex::new(super::PeerSip::Unknown),
             }),
         }
     }

@@ -62,6 +62,7 @@ pub mod overload;
 pub mod peer_failures;
 pub mod poison;
 pub mod reaper;
+pub mod relay;
 pub mod release_all;
 pub mod repl;
 pub mod router;

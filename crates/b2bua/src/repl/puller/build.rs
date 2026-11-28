@@ -45,6 +45,8 @@ impl Puller {
             last_frame_gen: None,
             last_write_gen: None,
             router_age: None,
+            last_live_frame_at: None,
+            peer_addr: None,
         });
         (
             Self {

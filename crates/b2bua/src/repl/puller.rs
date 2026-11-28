@@ -118,7 +118,7 @@ pub(crate) use carried::CarriedCopies;
 pub use config::{PullerConfig, DEFAULT_BOOTSTRAP_HARD_TIMEOUT_MS};
 use connect_now::Asks;
 pub use connect_now::{Attempt, ConnectNow};
-pub use status::PullerStatus;
+pub use status::{PullerStatus, ROUTER_AGE_BOUND};
 
 /// What ended a single `run_once` connection attempt — drives the supervisor's
 /// retention + the puller's own reconnect.

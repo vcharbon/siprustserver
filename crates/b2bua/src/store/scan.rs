@@ -46,6 +46,20 @@ impl CallState {
         self.repl_store().map(|repl| repl.scan_call_refs(role, primary)).unwrap_or_default()
     }
 
+    /// Whether this node authored the `bak:{primary}` Element of `call_ref` as
+    /// its acting backup: the backup counter of its version is past zero, so a
+    /// takeover here served it (ADR-0055 §7). `false` for a ref this node is
+    /// primary for, or holds no Element of.
+    pub fn acted_as_backup(&self, call_ref: &str) -> bool {
+        let (role, primary) = partition_of(&self.self_ordinal, call_ref);
+        if role != PartitionRole::Backup {
+            return false;
+        }
+        self.repl_store()
+            .and_then(|repl| repl.current_cv(role, &primary, call_ref))
+            .is_some_and(|(_, b)| b > 0)
+    }
+
     /// The body of the `bak:{primary}` Element of `call_ref` as its primary
     /// wrote it, not decoded; `None` for a ref this node holds no Element of.
     pub async fn replica_body(&self, call_ref: &str) -> Option<Arc<[u8]>> {

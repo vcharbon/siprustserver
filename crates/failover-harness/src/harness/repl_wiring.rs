@@ -6,7 +6,9 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use b2bua::repl::{Changelog, PeerResolver, PullerConfig, ReplicatingCallStore, ServeConfig};
+use b2bua::repl::{
+    Changelog, PeerResolver, PeerSip, PullerConfig, ReplicatingCallStore, ServeConfig,
+};
 use b2bua::ReplicationSetup;
 use repl_net::transport::{ListenError, ReplicationListener, ReplicationNetwork};
 use sip_clock::Clock;
@@ -74,6 +76,7 @@ impl ReplWiring {
             replica: self.replica,
             write_path: b2bua::repl::WritePath { sync: self.sync, ..Default::default() },
             verdict: Default::default(),
+            peer_sip: self.addresses.peer_sip(),
         };
         (setup, store, sim_membership)
     }
@@ -93,16 +96,28 @@ impl ReplWiring {
     }
 }
 
-/// The cluster's live `ordinal → repl addr` map, and the ordinals whose
-/// lookups fail.
+/// The cluster's live `ordinal → repl addr` map, the ordinals whose
+/// lookups fail, and where each ordinal's live incarnation takes SIP.
 pub(super) struct ClusterAddresses {
     addrs: Mutex<HashMap<String, SocketAddr>>,
     failing: Mutex<HashSet<String>>,
+    sip: Arc<Mutex<HashMap<String, SocketAddr>>>,
 }
 
 impl ClusterAddresses {
     pub(super) fn new(addrs: HashMap<String, SocketAddr>) -> Self {
-        Self { addrs: Mutex::new(addrs), failing: Mutex::default() }
+        Self { addrs: Mutex::new(addrs), failing: Mutex::default(), sip: Arc::default() }
+    }
+
+    /// `ordinal`'s live incarnation takes SIP at `addr` from now on.
+    pub(super) fn point_sip(&self, ordinal: &str, addr: SocketAddr) {
+        self.sip.lock().unwrap().insert(ordinal.to_string(), addr);
+    }
+
+    /// Where a node reads each peer's SIP address: this live map.
+    fn peer_sip(&self) -> PeerSip {
+        let sip = self.sip.clone();
+        PeerSip::Lookup(Arc::new(move |ordinal| sip.lock().unwrap().get(ordinal).copied()))
     }
 
     /// Where `ordinal`'s current incarnation listens, failing lookups or not.

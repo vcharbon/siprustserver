@@ -1,6 +1,8 @@
 //! The per-call handler body: runs on the per-call FIFO with the state lock
 //! held — reaper verdict gate, the initial-INVITE turn, the incarnation gate,
-//! the in-dialog lookup (resident, or materialised as a takeover / on-demand
+//! the one-owner gate ([`super::one_owner`]: a routed message takes another
+//! live worker's call nowhere), the in-dialog lookup (resident, or
+//! materialised as a takeover / on-demand
 //! reclaim), the re-offer of an unmatched datagram to the transactions the
 //! call seeded, the CANCEL the layer matched nothing for, then the rule chain
 //! ([`super::rule_chain`]).
@@ -142,6 +144,15 @@ pub(super) async fn process(
         }
         if super::store_fault_gate::in_dialog_store_fault_gate(ctx, event, &call_ref, now_ms).await
         {
+            return false;
+        }
+        let owner = super::one_owner::owner_of(ctx, &call_ref, event);
+        if owner != super::one_owner::Owner::Here {
+            if let super::one_owner::Owner::Primary(primary) = &owner {
+                super::one_owner::leave(ctx, event, primary).await;
+            }
+            drop(_guard);
+            release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
             return false;
         }
         let Some(call) = resident_or_materialised(ctx, &call_ref, answered(event)).await else {

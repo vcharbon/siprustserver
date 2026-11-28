@@ -51,7 +51,20 @@ pub struct PullerStatus {
     /// a stream that keeps talking says nothing of a router that no longer
     /// turns, and this age does.
     pub router_age: Option<(Duration, tokio::time::Instant)>,
+    /// When the last frame that speaks for the peer's router arrived: any
+    /// frame but a `Noop` stating a router age past [`ROUTER_AGE_BOUND`].
+    /// `None` before the first.
+    pub last_live_frame_at: Option<tokio::time::Instant>,
+    /// The peer's address on the last stream a connect opened; `None` before
+    /// the first.
+    pub peer_addr: Option<std::net::SocketAddr>,
 }
+
+/// The oldest router age a `Noop` may state and still speak for the peer's
+/// router: eight of its ticks (250 ms). A `Noop` stating an older one comes
+/// from a replication thread whose router no longer turns, and refutes no
+/// dead reading of the peer.
+pub const ROUTER_AGE_BOUND: Duration = Duration::from_millis(2_000);
 
 impl PullerStatus {
     /// A frame from the peer arrived now.
@@ -64,8 +77,14 @@ impl PullerStatus {
         if let Frame::Data { at, .. } = frame {
             self.last_write_gen = Some(at.gen);
         }
+        let mut live = true;
         if let Frame::Noop { router_age_ms, .. } = frame {
-            self.router_age = Some((Duration::from_millis(*router_age_ms), now));
+            let age = Duration::from_millis(*router_age_ms);
+            self.router_age = Some((age, now));
+            live = age <= ROUTER_AGE_BOUND;
+        }
+        if live {
+            self.last_live_frame_at = Some(now);
         }
     }
 }

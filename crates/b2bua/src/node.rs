@@ -164,6 +164,15 @@ impl B2buaCore {
         let (verdict_bounds, path) = ReplicationSetup::bounds_of(replication.as_ref());
         let (txn_config, switch) =
             txn_config(&config, &id_gen, &refusals, deferred_ceilings, &path, &turn_probe);
+        let endpoint: Box<dyn UdpEndpoint> = match (&replication, &config.cluster_key) {
+            (Some(_), Some(key)) => Box::new(crate::relay::Unwrapping::new(
+                endpoint,
+                key.clone(),
+                config.self_ordinal.clone(),
+                metrics.clone(),
+            )),
+            _ => endpoint,
+        };
         let (txn, txn_rx) = TransactionLayer::spawn(endpoint, parser, txn_config);
         let (timers, timer_rx) = TimerService::spawn_with_metrics(clock.clone(), metrics.clone());
 
@@ -216,6 +225,7 @@ impl B2buaCore {
                 supervisor.set_repl_sink(RouterSink::new(repl_tx.clone(), state.takeover_probe()));
                 supervisor.set_capacity(capacity.clone());
                 supervisor.set_turn_probe(turn_probe.clone());
+                supervisor.set_peer_sip(setup.peer_sip.clone());
                 supervisor.start(setup.membership.clone());
 
                 // Serve our changelog to pulling peers. `ReplServer` reads bodies

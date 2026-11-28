@@ -23,6 +23,7 @@ mod discharged;
 mod incarnation;
 mod peer_body;
 mod peer_resolver;
+mod peer_sip;
 mod puller;
 mod readiness;
 mod replication;
@@ -43,7 +44,8 @@ pub use departed::{departed_probe, DepartedCount, DepartedProbe};
 pub use discharged::{DischargedIdentities, DISCHARGED_MAX, DISCHARGED_WINDOW};
 pub(crate) use peer_body::decode_peer_body;
 pub use peer_resolver::{AddrResolver, FnPeerResolver, PeerResolver};
-pub use puller::{Attempt, ConnectNow, Puller, PullerConfig, PullerStatus};
+pub use peer_sip::{PeerSip, SipLookup};
+pub use puller::{Attempt, ConnectNow, Puller, PullerConfig, PullerStatus, ROUTER_AGE_BOUND};
 pub use readiness::{
     CordonRefused, OptionsReport, Readiness, ReadinessSource, ReadinessState, Refusal,
 };
@@ -52,7 +54,7 @@ pub use router_sink::RouterSink;
 pub use self_endpoint::{SelfEndpoint, WithdrawalCondition};
 pub use server::{ReplServer, ServeConfig};
 pub use store::ReplicatingCallStore;
-pub use supervisor::{PeerLink, ReplicationSupervisor};
+pub use supervisor::{Hearing, PeerLink, ReplicationSupervisor, HEARD_WITHIN};
 pub use verdict_bounds::{VerdictBounds, DEFAULT_HOLD_MS as DEFAULT_VERDICT_HOLD_MS};
 pub use write_path::{SyncLevel, WritePath};
 

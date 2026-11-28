@@ -207,6 +207,7 @@ impl ReplicationSettings {
             replica: b2bua::ReplicaConfig::default(),
             write_path: self.write_path,
             verdict: self.verdict,
+            peer_sip: b2bua::repl::PeerSip::Unknown,
         })
     }
 }

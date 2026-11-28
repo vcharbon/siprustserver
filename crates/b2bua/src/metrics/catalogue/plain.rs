@@ -222,6 +222,18 @@ plain_counters! {
         "b2bua_dead_verdicts_unconfirmed_total",
         "taken dead verdicts this node's Backup flow from that worker spoke against, a frame of the incarnation it streamed at the verdict or a write of another generation arriving after it, on the open stream or on the one connect a down stream makes at once, or the stream open past its silence bound: the proxy misread a live worker, or a restarted one holds its calls again, and nothing was taken over; one per pending wait (ADR-0047 D1)",
     ) => dead_verdicts_unconfirmed, bump_dead_verdict_unconfirmed, dead_verdicts_unconfirmed_total;
+    ROUTED_DROPPED = (
+        "b2bua_routed_dropped_total",
+        "messages a front proxy routed here for a call another worker holds and no copy here serves, left to that worker and dropped, not relayed: no cluster key, no SIP address known for it, or an envelope past the largest datagram (ADR-0047 D1)",
+    ) => routed_dropped, bump_routed_dropped, routed_dropped_total;
+    ROUTED_RELAYED = (
+        "b2bua_routed_relayed_total",
+        "messages a front proxy routed here for a call another worker holds and no copy here serves, relayed unchanged to that worker while this node's Backup flow from it heard it, or once that flow refuted its death (ADR-0047 D1)",
+    ) => routed_relayed, bump_routed_relayed, routed_relayed_total;
+    RELAY_REFUSED = (
+        "b2bua_relay_refused_total",
+        "relay envelopes this worker refused: malformed, naming another worker, or not verifying under the cluster key; each is dropped — expected 0",
+    ) => relay_refused, bump_relay_refused, relay_refused_total;
     STORE_RECONCILED_ORPHAN_STAMPS = (
         "b2bua_store_reconciled_orphan_stamps_total",
         "last-touched stamps of no resident call the reaper sweep dropped; each is a store write a panic cut short — expected 0",

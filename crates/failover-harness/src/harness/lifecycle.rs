@@ -51,8 +51,10 @@ impl ReplicatedB2buaSut {
 
     /// Register the incarnation this node just spawned with the views ledger:
     /// its identity plus the live handles (supervisor peer links, drain latch,
-    /// membership) the sampler and the cluster primitives read.
+    /// membership) the sampler and the cluster primitives read, and its SIP
+    /// address on the cluster's map, where its peers relay to it.
     pub(super) fn register_incarnation(&self, core: &B2buaCore) {
+        self.wiring.addresses.point_sip(&self.ordinal, self.sip_addr);
         self.views.register(Incarnation {
             ordinal: self.ordinal.clone(),
             gen: self.gen,

@@ -20,6 +20,7 @@
 //!   a connect taken with no frame                → confirmed at the idle bound
 //!   the puller respawned meanwhile               → confirmed
 //!   the last frame at the verdict, then silence  → the one connect, never refuted
+//!   only Noops past the router-age bound          → confirmed past the silence bound
 //! ```
 
 use std::net::SocketAddr;
@@ -39,7 +40,10 @@ use tokio::time::Instant;
 use topology::{Peer, SimulatedMembership};
 
 use super::test_support::{fast_config, one_peer, tick};
-use super::{FnPeerResolver, PullerConfig, ReplicatingCallStore, ReplicationSupervisor};
+use super::{
+    FnPeerResolver, Hearing, PullerConfig, ReplicatingCallStore, ReplicationSupervisor,
+    ROUTER_AGE_BOUND,
+};
 
 const PEER: &str = "w0";
 const CONNECT_BOUND: Duration = Duration::from_millis(2_000);
@@ -70,6 +74,9 @@ struct Script {
     mute: AtomicBool,
     /// A stream's first frame is a write.
     writes: AtomicBool,
+    /// Every `Noop` states a router age past the bound: the peer's router is
+    /// stuck while its replication server runs.
+    stuck: AtomicBool,
 }
 
 impl Script {
@@ -170,6 +177,10 @@ impl Stream {
     /// A `Noop`, or a write for the stream's first frame when the peer writes.
     fn frame(&self, first: bool) -> Frame {
         let at = Watermark::new(self.gen, 1);
+        if self.script.stuck.load(Ordering::SeqCst) {
+            let router_age_ms = sip_clock::wall::millis_u64(ROUTER_AGE_BOUND) + 1;
+            return Frame::Noop { at, router_age_ms };
+        }
         if !first || !self.script.writes.load(Ordering::SeqCst) {
             return Frame::noop(at);
         }
@@ -209,6 +220,7 @@ async fn backing_up_in(
         gen: AtomicU64::new(1),
         mute: AtomicBool::new(false),
         writes: AtomicBool::new(false),
+        stuck: AtomicBool::new(false),
     });
     let clock = Clock::test_at(0);
     let store = ReplicatingCallStore::new(1, clock.clone());
@@ -541,4 +553,40 @@ async fn a_silent_stream_ending_at_the_silence_bound_is_never_read_alive() {
     let confirmed = verdict(&sup);
     tokio::time::sleep(Duration::from_millis(2_100)).await;
     assert!(confirmed.await.unwrap(), "silent through the bound, refused: confirmed");
+}
+
+/// The peer's router stopped while its replication server streams on: its
+/// `Noop`s state an age past [`ROUTER_AGE_BOUND`], speak for no one, and the
+/// open stream confirms the verdict a tick past the silence bound.
+#[tokio::test(start_paused = true)]
+async fn an_open_stream_of_stale_noops_confirms_the_verdict_past_the_silence_bound() {
+    let (sup, script) = backing_up(fast_config()).await;
+    tick(1_000).await;
+    script.stuck.store(true, Ordering::SeqCst);
+    tick(1_000).await;
+    let at = Instant::now();
+    let confirmed = verdict(&sup);
+    tokio::time::sleep_until(at + sup.silence_bound()).await;
+    settle().await;
+    assert!(!confirmed.is_finished(), "still within the silence bound");
+    tokio::time::sleep_until(at + sup.silence_bound() + Duration::from_millis(2)).await;
+    settle().await;
+    assert!(confirmed.is_finished(), "answered a tick past the silence bound");
+    assert!(confirmed.await.unwrap(), "only stale Noops arrived: confirmed");
+    assert_eq!(sup.hearing(PEER), Hearing::Unheard, "stale Noops leave the peer unheard");
+}
+
+/// A stuck router's stream reopened by the one connect: its stale `Noop`s
+/// confirm the verdict as on a stream open at it.
+#[tokio::test(start_paused = true)]
+async fn a_reconnect_carrying_stale_noops_confirms_the_verdict() {
+    let (sup, script) = backing_up(fast_config()).await;
+    tick(1_000).await;
+    into_a_long_backoff(&script).await;
+    script.stuck.store(true, Ordering::SeqCst);
+    let confirmed = verdict(&sup);
+    tokio::time::sleep(sup.silence_bound() + Duration::from_millis(500)).await;
+    settle().await;
+    assert!(confirmed.is_finished(), "answered within the silence bound of the reconnect");
+    assert!(confirmed.await.unwrap(), "only stale Noops arrived: confirmed");
 }

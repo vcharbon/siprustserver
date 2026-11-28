@@ -411,7 +411,8 @@ impl RunnerBase {
         let Some(settings) = self.env.replication.clone() else { return Ok(None) };
         let setup = settings.into_setup(self.clock.clone(), replication::boot_incarnation());
         let setup = setup.await.map_err(|e| format!("invalid B2BUA config: {e}"))?;
-        Ok(Some(ReplicationSetup { replica: self.env.replica, ..setup }))
+        let peer_sip = b2bua::repl::PeerSip::StreamHostAt(self.local.port());
+        Ok(Some(ReplicationSetup { replica: self.env.replica, peer_sip, ..setup }))
     }
 
     /// Production-shaped [`B2buaDeps`] defaults around the injected decision

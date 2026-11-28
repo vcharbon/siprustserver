@@ -70,9 +70,11 @@ impl Puller {
             return Err(RunOutcome::ConnectFailed);
         };
         // The peer is reached (readiness no longer reads it unreachable), streaming.
+        let peer_addr = conn.peer_addr();
         self.status_tx.send_modify(|s| {
             s.ever_connected = true;
             s.streaming = true;
+            s.peer_addr = Some(peer_addr);
         });
         asks.take_queued();
         asks.answer(Attempt::Connected);
