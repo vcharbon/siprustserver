@@ -27,7 +27,8 @@ impl RecordingSignalingNetwork {
 
 #[async_trait]
 impl SignalingNetwork for MediaView {
-    /// A media bind of the recording ([`RecordingSignalingNetwork::bind_on`]).
+    /// A media bind of the recording: what crosses it to another media bind is on
+    /// the media plane.
     async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
         self.0.bind_on(opts, BindPlane::Media).await
     }

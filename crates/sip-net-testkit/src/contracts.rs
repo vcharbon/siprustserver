@@ -440,7 +440,7 @@ impl RecordingSignalingNetwork {
 
 #[async_trait]
 impl SignalingNetwork for RecordingSignalingNetwork {
-    /// A SIP bind ([`bind_on`](Self::bind_on)).
+    /// A SIP bind: what crosses it is recorded as SIP, whatever its bytes.
     async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
         self.bind_on(opts, BindPlane::Sip).await
     }
