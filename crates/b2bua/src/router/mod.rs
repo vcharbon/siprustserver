@@ -124,6 +124,7 @@ pub(crate) use outbox::Outboxes;
 use readmission::ReadmissionGate;
 pub(crate) use reclaim::reap_expired_replicas;
 pub(crate) use stuck::discharge_stuck;
+pub(crate) use undecided::is_undecided;
 // Consumed by the S7 readiness tests (`repl::s7_tests`) only.
 #[cfg(test)]
 pub(crate) use responses::build_options_health_response;

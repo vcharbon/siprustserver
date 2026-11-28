@@ -54,7 +54,7 @@ pub(super) const TOPIC: &str = "undecided-reask";
 
 /// Whether `call` is still waiting on its first routing decision: live, the
 /// caller unanswered, no decision applied, nothing dialled.
-pub(super) fn is_undecided(call: &Call) -> bool {
+pub(crate) fn is_undecided(call: &Call) -> bool {
     call.state == CallModelState::Active
         && call.a_leg.invite_final_sent().is_none()
         && (call.decision_ordinal == 0 || call.setup_cancelled)

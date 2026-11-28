@@ -145,10 +145,12 @@ impl B2buaCore {
 /// read one implementation. The drain polls it every tick: it reads the distinct
 /// topologies of the resident calls under one lock, no call cloned, and asks
 /// each holder's flow once. A new call admitted and not born yet has no copy
-/// anywhere, so no peer holds it.
+/// anywhere, so no peer holds it. A call awaiting its routing decision is held
+/// by no peer either: a copy would ask the decision again, past the start
+/// bound or with the callee possibly dialled twice (ADR-0047 D4).
 fn backups_caught_up_in(ctx: &RouterCtx, changelog: &crate::repl::Changelog) -> bool {
     use repl_net::frame::Partition;
-    if ctx.unborn.count() > 0 {
+    if ctx.unborn.count() > 0 || ctx.state.any_resident(crate::router::is_undecided) {
         return false;
     }
     let me = &ctx.config.self_ordinal;
