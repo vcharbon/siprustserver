@@ -20,7 +20,7 @@
 //! Timing is the axis: the callee answers after the reclaim write applied at
 //! the backup (the ending varies: the callee's BYE; the caller's re-INVITE
 //! then the callee's BYE; the callee's REFER to a target that refuses), before
-//! the primary is routable (the 2xx reaches the copy, the meeting follows), or
+//! the primary is routable (the 2xx reaches the copy, which relays it), or
 //! after the primary is routable but before its reclaim write is applied at
 //! the backup. The copy also dials a new leg on an established call, a
 //! transfer target, and the primary returns while that leg rings.
@@ -466,14 +466,14 @@ async fn refer_to_charlie(bob_dialog: &mut Dialog) {
 
 /// The callee answers while the returned primary is not routable: recovered
 /// and ready itself, its endpoint not, it holds the call parked, and the
-/// proxy reads it dead, so the 2xx reaches the copy, which answers the
-/// caller. The caller's ACK is late. The primary meets the copy's answered
-/// write and turns routable. One node sends the caller's 2xx at a time, every
-/// copy on one RFC 3261 §13.3.1.4 ladder from the first, never an extra
-/// immediate send at the meeting or at the arming; the primary owns the call
-/// afterwards.
+/// proxy reads it dead, so the 2xx reaches the copy. The copy's stream hears
+/// the primary that reclaimed the call, so it relays the 2xx to the primary
+/// (ADR-0047 D1), which answers the caller. The caller's ACK is late, past
+/// the primary turning routable. The caller's 2xx copies come from the
+/// primary alone, on one RFC 3261 §13.3.1.4 ladder from the first; the
+/// primary owns the call afterwards.
 #[tokio::test(start_paused = true)]
-async fn a_copys_answer_before_the_primary_is_routable_is_met_without_an_extra_2xx() {
+async fn a_copys_answer_before_the_primary_is_routable_is_relayed_to_the_primary() {
     let name = "copys-dialled-invite-answered-before-routable";
     let mut r = ringing_at_the_copy(name).await;
     let pri = r.pri_ord.clone();
@@ -482,21 +482,22 @@ async fn a_copys_answer_before_the_primary_is_routable_is_met_without_an_extra_2
     ready(&mut r).await;
     r.fh.advance(Duration::from_millis(500)).await;
     assert!(r.primary().parks(&r.call_ref), "the returned primary parks the call, unarmed");
+    let relayed = r.copy().metrics().routed_relayed_total();
 
     r.at_bob.respond(200, "OK").with_sdp(ANSWER).await;
     r.call.expect(200).await;
     let caller = caller_call_id(&r);
     assert_eq!(
+        r.copy().metrics().routed_relayed_total(),
+        relayed + 1,
+        "the copy relays the 2xx to the primary"
+    );
+    assert_eq!(
         senders(&r, "SIP/2.0 200", Some(&caller), "INVITE"),
-        [r.copy_port()],
-        "the copy answers the caller while the primary is not routable"
+        [r.primary_port()],
+        "the primary answers the caller while it is not routable"
     );
 
-    // The caller's ACK is held while the primary meets the copy's answer and
-    // turns routable. The test relies on the paused runtime draining every
-    // task an advance wakes, in order, before the advance returns: the copy's
-    // answered write reaches the primary inside this advance, and the arming
-    // and the meeting inside the next.
     r.fh.advance(Duration::from_secs(1)).await;
     r.fh.flap_ready(&pri);
     r.proxy.set_health(&pri, WorkerHealth::Alive);
@@ -514,7 +515,7 @@ async fn a_copys_answer_before_the_primary_is_routable_is_met_without_an_extra_2
     let wire: Vec<(u16, u64)> = twos.iter().map(|s| (s.port, s.at_ms)).collect();
     let mut by_sender: Vec<u16> = twos.iter().map(|s| s.port).collect();
     by_sender.dedup();
-    assert!(by_sender.len() <= 2, "one 2xx sender at a time, never interleaved: {wire:?}");
+    assert_eq!(by_sender, [r.primary_port()], "the primary alone sends the 2xx: {wire:?}");
     assert!(
         twos.len() <= ladder_bound(first, acked_at),
         "the caller's 2xx copies stay on one ladder from {first} to {acked_at} ms: {wire:?}"

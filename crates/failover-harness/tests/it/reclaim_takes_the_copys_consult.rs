@@ -7,11 +7,9 @@
 //! - once the primary is routable, the 486 reaches the primary, which owns
 //!   the INVITE the copy dialled (ADR-0055 §8): it alone consults and relays
 //!   the 486 to the caller as the answer says;
-//! - before the primary is routable, the 486 reaches the copy, which takes the
-//!   call over again, sends the consult and writes the call. The primary
-//!   takes that write, final and awaited consult with it, and the copy stands
-//!   down on the primary's write: one owner of the answer, the primary, which
-//!   sends the consult again and relays the 486 (ADR-0039 decision 5).
+//! - before the primary is routable, the 486 reaches the copy, whose stream
+//!   hears the primary that reclaimed the call: the copy relays the 486 to the
+//!   primary (ADR-0047 D1), which alone consults and relays it to the caller.
 //!
 //! Beyond the failover sweep: one owner of each consult, the primary once it is routable.
 
@@ -28,7 +26,7 @@ use b2bua::decision::{
 use failover_harness::WorkerHealth;
 
 use crate::departure_support::{bring_up_deciding, kill_announced, placed};
-use crate::inflight_resend::{settle_to_one_cdr, split_mut};
+use crate::inflight_resend::{settle_to_one_cdr, split_mut, survivor_of};
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ALICE: &str = "127.0.0.1:5060";
@@ -147,22 +145,32 @@ async fn the_primary_consults_on_a_refusal_of_the_invite_its_copy_dialled() {
     drop(r.proxy);
 }
 
-/// The callee refuses before the primary is routable: the copy consults, and
-/// the primary that takes its write consults again and relays the 486.
+/// The callee refuses before the primary is routable: the copy relays the 486
+/// to the primary, which alone consults and relays it to the caller.
 #[tokio::test(start_paused = true)]
-async fn the_primary_that_takes_its_copys_write_sends_the_consult_the_copy_awaited() {
+async fn a_refusal_reaching_the_copy_before_the_primary_is_routable_is_consulted_on_by_the_primary()
+{
     let name = "reclaim-takes-the-copys-consult";
     let mut r = ringing_while_the_primary_returns(name, false).await;
+    let copy = survivor_of(&r.pri_ord, &r.w_b1, &r.w_b2);
+    let relayed = copy.metrics().routed_relayed_total();
+    let hydrated = copy.metrics().repl_takeover_hydrated_total();
     r.uas.respond(486, "Busy Here").await;
     r.bob.receive("ACK").await;
     r.fh.advance(Duration::from_millis(100)).await;
-    assert_eq!(r.failures.load(Ordering::SeqCst), 1, "the copy's consult");
+    assert_eq!(copy.metrics().routed_relayed_total(), relayed + 1, "the copy relays the 486");
+    assert_eq!(
+        copy.metrics().repl_takeover_hydrated_total(),
+        hydrated,
+        "the copy takes nothing over again"
+    );
+    assert_eq!(r.failures.load(Ordering::SeqCst), 1, "the primary's consult");
     let pri = r.pri_ord.clone();
     r.fh.flap_ready(&pri);
     r.proxy.set_health(&pri, WorkerHealth::Alive);
     let refused = r.call.expect(486).await;
     assert_eq!(refused.status(), 486, "the caller hears the callee's refusal, relayed");
-    assert_eq!(r.failures.load(Ordering::SeqCst), 2, "the copy's consult, and the primary's again");
+    assert_eq!(r.failures.load(Ordering::SeqCst), 1, "one consult, the primary's");
     settle_to_one_cdr(&r.fh, &[&r.alice, &r.bob], &[&r.w_b1, &r.w_b2], &r.call_ref).await;
     r.fh.assert_sip_rfc_clean(name);
     drop(r.proxy);
