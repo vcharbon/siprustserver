@@ -3,6 +3,8 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use sip_ids::SigningKey;
+
 use crate::rng::IdGen;
 
 use super::backlog::DeferredBound;
@@ -111,16 +113,25 @@ pub struct TransactionConfig {
     /// transaction per OPTIONS for 64·T1 like any other non-INVITE.
     pub stateless_options: bool,
     /// The bound of the keepalive lane, which carries every out-of-dialog
-    /// OPTIONS [`stateless_options`](Self::stateless_options) passes up, apart
+    /// OPTIONS [`stateless_options`](Self::stateless_options) passes up that
+    /// is a probe signed with [`keepalive_key`](Self::keepalive_key), apart
     /// from the event queue: a consumer that takes the lane first answers a
     /// probe ahead of the events queued before it. A full lane drops the
     /// newest and counts it; the prober repeats. `None` — the default — runs
     /// no lane: every OPTIONS rides the event queue.
     pub keepalive_lane: Option<usize>,
+    /// The key an out-of-dialog OPTIONS is signed with
+    /// ([`is_signed_probe`](crate::is_signed_probe)) to ride the keepalive
+    /// lane and to stand outside its Call-ID's message budget. Any other
+    /// out-of-dialog OPTIONS is still passed up with no transaction, through
+    /// the unattributed lane when the layer runs one, counted under its
+    /// Call-ID like any request. `None` — the default — lets no OPTIONS ride
+    /// the lane.
+    pub keepalive_key: Option<SigningKey>,
     /// The bound of the unattributed lane, which carries, apart from the
     /// event queue, every request that matches no transaction here and whose
     /// Request-URI states no `callRef`, other than an initial INVITE (no
-    /// To-tag), a CANCEL and an OPTIONS on the keepalive lane: a request that
+    /// To-tag), a CANCEL and a signed probe on the keepalive lane: a request that
     /// can belong to no call this element names, or to one whose Request-URI
     /// an element on its path rewrote. The `Cancelled` of an INVITE such a
     /// request opened rides it too, behind that INVITE. A request that finds the lane
@@ -180,6 +191,7 @@ impl TransactionConfig {
             new_call_gate: None,
             stateless_options: false,
             keepalive_lane: None,
+            keepalive_key: None,
             unattributed_lane: None,
             first_hop: None,
             advertised: None,

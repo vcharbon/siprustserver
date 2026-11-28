@@ -11,9 +11,10 @@
 use std::time::Duration;
 
 use b2bua::TurnProbes;
-use b2bua_harness::{send_backlog, B2buaScene, B2buaSut, BurstAnswers, Pace, RouterPace};
+use b2bua_harness::{
+    send_backlog, signed_probe, B2buaScene, B2buaSut, BurstAnswers, Pace, RouterPace,
+};
 use scenario_harness::Agent;
-use sip_message::generators::OutOfDialogMethod;
 use sip_message::worker_report::{self, Readiness};
 use tokio::time::Instant;
 
@@ -44,8 +45,7 @@ async fn paced_scene(name: &str) -> (B2buaScene, std::sync::Arc<RouterPace>, Age
 
 /// The acceptance alice's out-of-dialog OPTIONS reads, answered `200`.
 async fn readiness(s: &B2buaScene) -> Option<Readiness> {
-    let mut options =
-        s.alice.request(OutOfDialogMethod::Options, &s.bob).through(s.b2bua.addr).send().await;
+    let mut options = signed_probe(&s.alice, &s.bob).through(s.b2bua.addr).send().await;
     let resp = options.expect(200).await;
     worker_report::readiness(&resp)
 }

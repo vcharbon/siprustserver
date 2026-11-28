@@ -91,7 +91,8 @@ impl FailoverHarness {
             self.clock.clone(),
             Arc::new(IdGen::seeded(0x9809BE)),
             cadence,
-        );
+        )
+        .with_signing_key(b2bua_harness::cluster_key());
         tokio::spawn(node.scope(probe.run()))
     }
 

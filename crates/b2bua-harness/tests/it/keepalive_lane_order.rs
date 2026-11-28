@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use b2bua::TurnProbes;
 use b2bua_harness::{
-    cluster_key, send_backlog, B2buaScene, B2buaSut, BurstAnswers, Pace, RouterPace,
+    cluster_key, send_backlog, signed_probe, B2buaScene, B2buaSut, BurstAnswers, Pace, RouterPace,
 };
 use scenario_harness::Agent;
 use sip_message::dead_notice::{DeadNotice, X_WORKER_DEAD};
@@ -64,17 +64,13 @@ async fn options_held_behind_a_turn_are_taken_in_arrival_order() {
     pace.set(NODE, Pace::Frozen);
     send_backlog(&carol, s.b2bua.addr, 1, "held").await;
     s.h.advance(TRANSIT).await;
-    let mut first = s
-        .alice
-        .request(OutOfDialogMethod::Options, &s.bob)
+    let mut first = signed_probe(&s.alice, &s.bob)
         .with_header(X_WORKER_DEAD, &notice("w8", 1))
         .through(s.b2bua.addr)
         .send()
         .await;
     s.h.advance(Duration::from_millis(10)).await;
-    let mut second = s
-        .alice
-        .request(OutOfDialogMethod::Options, &s.bob)
+    let mut second = signed_probe(&s.alice, &s.bob)
         .with_header(X_WORKER_DEAD, &notice("w9", 2))
         .through(s.b2bua.addr)
         .send()
@@ -185,8 +181,7 @@ async fn a_stream_of_options_starves_no_queued_event() {
     let mut probes = Vec::new();
     let mut queued_at = None;
     for i in 0..80 {
-        let options =
-            s.alice.request(OutOfDialogMethod::Options, &s.bob).through(s.b2bua.addr).send().await;
+        let options = signed_probe(&s.alice, &s.bob).through(s.b2bua.addr).send().await;
         probes.push(options);
         if i == 5 {
             send_backlog(&carol, s.b2bua.addr, 1, "queued").await;

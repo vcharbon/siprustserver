@@ -1,4 +1,5 @@
 use super::*;
+use sip_ids::SigningKey;
 use sip_message::SipParser;
 use sip_txn::IdGen;
 
@@ -111,6 +112,24 @@ Content-Length: 0\r\n\r\n"
     .into_bytes()
 }
 
+/// The cluster key the brake under test verifies a probe's signature with.
+fn probe_key() -> SigningKey {
+    SigningKey::new(&[0x5a; 32]).expect("a 32-byte key")
+}
+
+/// [`options_buf`] signed as a liveness probe under [`probe_key`].
+fn probe_buf(i: u32) -> Vec<u8> {
+    let call_id = format!("opts-{i}@{FLOODER_IP}");
+    let signature = sip_txn::probe_signature_value(&probe_key(), &call_id);
+    let options = String::from_utf8(options_buf(i)).expect("utf-8 fixture");
+    let (head, tail) = options.split_once("Content-Length").expect("a Content-Length line");
+    format!(
+        "{head}{}: {signature}\r\nContent-Length{tail}",
+        sip_message::probe_signature::X_PROBE_SIGNATURE
+    )
+    .into_bytes()
+}
+
 fn response_buf() -> Vec<u8> {
     format!(
         "SIP/2.0 200 OK\r\nContact: <sip:fixture@192.0.2.98>\r\n\
@@ -136,7 +155,13 @@ type OnLoad = Box<dyn Fn(&[u8], std::net::SocketAddr, QueueLoad) -> PreIngressAc
 fn brake_under_load(refusals: Refusals) -> (OnLoad, IngressBrakeCounters) {
     let counters = IngressBrakeCounters::new();
     let cfg = IngressBrakeConfig::by_depth(5, 40);
-    let hook = build_ingress_brake_hook(cfg, counters.clone(), refusals, CustomParser::new());
+    let hook = build_ingress_brake_hook(
+        cfg,
+        counters.clone(),
+        refusals,
+        CustomParser::new(),
+        Some(probe_key()),
+    );
     let on_load: OnLoad = Box::new(move |raw, src, load| {
         hook(&mut Arrival::new(sip_message::Bytes::copy_from_slice(raw)), src, load)
     });
@@ -250,7 +275,7 @@ fn a_shed_invite_copy_below_the_threshold_is_shed_again() {
     };
     assert_eq!(first, again, "the same request draws the same 503 (RFC 3261 §8.2.7)");
     assert!(matches!(hook(&new_invite(8), src(), 0), PreIngressAction::Accept));
-    assert!(matches!(hook(&options_buf(8), src(), 0), PreIngressAction::AcceptAhead));
+    assert!(matches!(hook(&probe_buf(8), src(), 0), PreIngressAction::AcceptAhead));
     assert_eq!(answered(&counters), 2);
     assert_eq!(counters.refused(Class::Normal), 1);
 }
@@ -339,7 +364,7 @@ fn an_engaged_brake_drops_the_requests_that_name_no_call() {
     let of_a_call = naming_a_call(&in_dialog_buf("BYE", 4), 4);
     assert_eq!(hook(&of_a_call, src(), 2), PreIngressAction::Accept, "a BYE naming its call");
     assert_eq!(hook(&cancel_buf(5), src(), 2), PreIngressAction::Accept, "a CANCEL");
-    assert_eq!(hook(&options_buf(6), src(), 2), PreIngressAction::AcceptAhead, "a probe");
+    assert_eq!(hook(&probe_buf(6), src(), 2), PreIngressAction::AcceptAhead, "a probe");
     assert_eq!(counters.unattributed_dropped(), 3);
     assert_eq!(answered(&counters), 0, "nothing answered");
 }
@@ -370,7 +395,7 @@ fn non_invite_requests_are_not_rejected_by_the_brake() {
     }
     assert_eq!(answered(&counters), 3);
     assert_eq!(
-        hook(&options_buf(0), src(), 2),
+        hook(&probe_buf(0), src(), 2),
         PreIngressAction::AcceptAhead,
         "non-INVITE must not be rejected"
     );
@@ -527,7 +552,7 @@ fn in_dialog_options(i: u32) -> Vec<u8> {
     naming_a_call(format!("{head}\r\nTo: {to};tag=bob-tag-{i}\r\n{tail}").as_bytes(), i)
 }
 
-/// A liveness probe (an OPTIONS outside any dialog) is queued ahead of what
+/// A liveness probe (an OPTIONS outside any dialog, signed) is queued ahead of what
 /// waits whatever the queue reads, an idle one included; an OPTIONS inside a
 /// dialog waits its turn, whatever the queue reads.
 #[test]
@@ -535,12 +560,12 @@ fn a_probe_is_always_queued_ahead_and_an_in_dialog_options_never() {
     let refusals = refusals_with_jitter(0);
     let (hook, counters) = brake_under_load(refusals.clone());
     for load in [QueueLoad::default(), waited(49), waited(5_000), QueueLoad::at_depth(99)] {
-        assert_eq!(hook(&options_buf(0), src(), load), PreIngressAction::AcceptAhead, "{load:?}");
+        assert_eq!(hook(&probe_buf(0), src(), load), PreIngressAction::AcceptAhead, "{load:?}");
         assert_eq!(hook(&in_dialog_options(1), src(), load), PreIngressAction::Accept, "{load:?}");
     }
     refusals.gate_refusing().store(true, Ordering::Relaxed);
     let idle = QueueLoad::default();
-    assert_eq!(hook(&options_buf(2), src(), idle), PreIngressAction::AcceptAhead);
+    assert_eq!(hook(&probe_buf(2), src(), idle), PreIngressAction::AcceptAhead);
     assert_eq!(hook(&in_dialog_options(3), src(), idle), PreIngressAction::Accept);
     assert_eq!(answered(&counters), 0);
 }

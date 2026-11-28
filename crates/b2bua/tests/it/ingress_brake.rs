@@ -74,16 +74,26 @@ fn new_invite(i: u32) -> Vec<u8> {
     invite_buf(i, false, None)
 }
 
-fn options_buf(i: u32) -> Vec<u8> {
+/// The cluster key the brake under test verifies a probe's signature with.
+fn probe_key() -> sip_ids::SigningKey {
+    sip_ids::SigningKey::new(&[0x5a; 32]).expect("a 32-byte key")
+}
+
+/// A liveness probe: an out-of-dialog OPTIONS signed under [`probe_key`].
+fn probe_buf(i: u32) -> Vec<u8> {
+    let call_id = format!("opts-{i}@10.0.0.1");
+    let signature = sip_txn::probe_signature_value(&probe_key(), &call_id);
     format!(
         "OPTIONS sip:bob@127.0.0.1:5060 SIP/2.0\r\n\
 Via: SIP/2.0/UDP 10.0.0.1:5555;branch=z9hG4bK-opts-{i}\r\n\
 From: <sip:alice@flooder.test>;tag=opt-{i}\r\n\
 To: <sip:bob@b2bua.test>\r\n\
-Call-ID: opts-{i}@10.0.0.1\r\n\
+Call-ID: {call_id}\r\n\
 CSeq: 1 OPTIONS\r\n\
 Max-Forwards: 70\r\n\
-Content-Length: 0\r\n\r\n"
+{probe_signature}: {signature}\r\n\
+Content-Length: 0\r\n\r\n",
+        probe_signature = sip_message::probe_signature::X_PROBE_SIGNATURE,
     )
     .into_bytes()
 }
@@ -112,6 +122,7 @@ async fn setup() -> (
         counters.clone(),
         Refusals::new(5, 0, 64, &IdGen::seeded(11)),
         sip_message::CustomParser::new(),
+        Some(probe_key()),
     );
 
     let b2bua = net
@@ -265,7 +276,7 @@ async fn non_invite_requests_are_not_rejected_by_the_brake() {
     for i in 0..5u32 {
         flooder.send_to(&new_invite(i), b2bua_addr()).await.unwrap();
     }
-    flooder.send_to(&options_buf(0), b2bua_addr()).await.unwrap();
+    flooder.send_to(&probe_buf(0), b2bua_addr()).await.unwrap();
     settle(&net).await;
 
     // Brake refused 3 of the 5 INVITEs (depth >= 2 for indexes 2..4).

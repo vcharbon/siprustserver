@@ -1,6 +1,8 @@
 //! The dead notice (ADR-0050 §3): each dead verdict of the proxy's health
 //! view is told to every other `Alive` or `Slow` worker, on an out-of-dialog
-//! OPTIONS carrying `X-Worker-Dead` signed with the cluster key. A worker that
+//! OPTIONS carrying `X-Worker-Dead` signed with the cluster key, and itself
+//! signed as a liveness probe is, so the worker takes it on its keepalive
+//! lane. A worker that
 //! turns `Alive` from `Slow` is told every verdict standing then
 //! ([`WorkerRegistry::read_dead_now`]), so a survivor slow at a death never
 //! stays unaware of it (ADR-0069). A worker that backs
@@ -28,6 +30,7 @@ use sip_message::generators::{
 };
 use sip_message::header::{self, Uri, Via};
 use sip_message::parser::custom::CustomParser;
+use sip_message::probe_signature::X_PROBE_SIGNATURE;
 use sip_message::{SipHeader, SipRequest, SipStr};
 use sip_net::UdpEndpoint;
 use sip_txn::{IdGen, TransactionConfig, TransactionLayer, TransactionLayerClosed};
@@ -189,18 +192,20 @@ impl DeadNotifier {
         Ok(())
     }
 
-    /// The OPTIONS carrying the notice `value` to `w`; `None` where its
-    /// address does not make one.
+    /// The OPTIONS carrying the notice `value` to `w`, signed over its
+    /// Call-ID as a probe; `None` where its address does not make one.
     fn build_options(&self, w: &WorkerEntry, value: &str) -> Option<SipRequest> {
         let branch = self.id_gen.new_branch();
         let tag = self.id_gen.new_tag();
+        let call_id = format!("dead-notice-{branch}@{}", self.host);
+        let signed = sip_txn::probe_signature_value(&self.key, &call_id);
         generate_out_of_dialog_request(
             OutOfDialogMethod::Options,
             &GenerateOutOfDialogRequestOpts {
                 request_uri: Some(
                     Uri::sip(SipStr::owned(&w.address.host)).with_port(w.address.port),
                 ),
-                call_id: format!("dead-notice-{branch}@{}", self.host),
+                call_id,
                 from: Some(
                     header::From::from_uri(Uri::sip_user(
                         SipStr::from_static("proxy"),
@@ -223,7 +228,10 @@ impl DeadNotifier {
                         .with_port(self.port),
                 )),
                 max_forwards: Some(70),
-                extra_headers: vec![SipHeader::new(X_WORKER_DEAD, value.to_string())],
+                extra_headers: vec![
+                    SipHeader::new(X_WORKER_DEAD, value.to_string()),
+                    SipHeader::new(X_PROBE_SIGNATURE, signed),
+                ],
                 ..Default::default()
             },
         )

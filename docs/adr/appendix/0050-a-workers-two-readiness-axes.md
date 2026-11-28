@@ -357,8 +357,15 @@ long as that lasts.
 ### 12. The keepalive lane
 
 The worker's transaction layer passes each
-out-of-dialog OPTIONS (§2: no transaction) up on a small bounded lane of
-its own, apart from the event queue; a full lane drops the newest and
+out-of-dialog OPTIONS (§2: no transaction) that is a probe signed with the
+cluster key up on a small bounded lane of its own, apart from the event
+queue. The signature (`X-Probe-Signature`, HMAC-SHA256 of the request's
+Call-ID behind a domain of its own, base64url) is the proxy's: its health
+probe and its dead notifier sign every OPTIONS they send, and a proxy with
+no key signs none. Any other out-of-dialog OPTIONS is still answered with
+no transaction, but rides the unattributed lane (§13), counted under its
+Call-ID's budget and dropped by an engaged brake, so a stranger's OPTIONS
+never take the probes' room. A full lane drops the newest and
 counts it (`b2bua_txn_keepalive_lane_drops_total`), and the prober
 repeats. The router takes the lane first whenever it waits for work, but
 after an OPTIONS turn takes other ready work first for one turn, so a
@@ -371,15 +378,16 @@ verdicts apply in the order their OPTIONS arrived. A frozen or
 partitioned process, and a wedged router loop or transaction owner,
 still answer nothing and are still read `Dead` (§3). The inbound UDP queue
 ahead of the transaction layer has the same lane: the ingress brake reads
-every arriving OPTIONS, whatever the queue holds, and queues an
-out-of-dialog one on a lane of 64 that the transaction layer takes ahead
+every arriving OPTIONS, whatever the queue holds, and queues a signed
+probe on a lane of 64 that the transaction layer takes ahead
 of what waits, in turn with the queue while both hold a datagram. A probe
 then waits for the transaction owner's turn in progress, one more, and
 the router's, whatever the backlog; a stream of OPTIONS takes every other
 turn at most and never stops the calls in progress. Residuals: past 64
-queued an OPTIONS waits as any other datagram, so a stream of them from
-elsewhere that keeps the lane full puts the prober's own behind the
-backlog; and the kernel's receive buffer ahead of the pump has no lane,
+queued a probe waits as any other datagram; a captured probe sent again
+verifies again, since the signature names the request and no instant, so
+a sender on the path can still fill the lane with copies; and the
+kernel's receive buffer ahead of the pump has no lane,
 so a pump that falls behind its arrivals delays or loses a probe there.
 In those two cases a worker that still turns is read `Dead`. An OPTIONS
 that queued as any other can also be taken after a later one that found

@@ -1,8 +1,10 @@
 //! `TransactionConfig::keepalive_lane`: an out-of-dialog OPTIONS passed up
-//! statelessly rides a bounded lane of its own, so it reaches a consumer that
-//! takes the lane first whatever the event queue holds; a full lane drops the
-//! newest and counts it. With no lane the OPTIONS rides the event queue. The
-//! age of the oldest event waiting in the queue is read at any instant.
+//! statelessly and signed with the layer's key rides a bounded lane of its
+//! own, so it reaches a consumer that takes the lane first whatever the event
+//! queue holds; a full lane drops the newest and counts it. An unsigned one
+//! rides the event queue. With no lane the signed OPTIONS rides the event
+//! queue too. The age of the oldest event waiting in the queue is read at any
+//! instant.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,6 +27,7 @@ async fn stack(lane: Option<usize>) -> Stack {
             id_gen: Arc::new(IdGen::seeded(0x1a4e)),
             stateless_options: true,
             keepalive_lane: lane,
+            keepalive_key: Some(probe_key()),
             ..common::config()
         },
     )
@@ -59,7 +62,7 @@ async fn an_options_reaches_the_lane_while_the_event_queue_is_full() {
     assert!(stack.events.take_keepalive_lane().is_none(), "the lane is handed over once");
     fill_the_queue(&stack).await;
 
-    stack.inject(&inbound_request("OPTIONS", "z9hG4bK-probe", "probe", None)).await;
+    stack.inject(&signed_probe("z9hG4bK-probe", "probe")).await;
     elapse_ms(TRANSIT + 1).await;
     let on_lane = lane.try_recv().expect("the OPTIONS is on the lane");
     assert_eq!(method(&on_lane).as_deref(), Some("OPTIONS"));
@@ -74,9 +77,7 @@ async fn a_full_lane_drops_the_newest_options_and_counts_it() {
     let mut stack = stack(Some(2)).await;
     let mut lane = stack.events.take_keepalive_lane().expect("the layer runs a lane");
     for i in 0..3 {
-        stack
-            .inject(&inbound_request("OPTIONS", &format!("z9hG4bK-probe-{i}"), "probe", None))
-            .await;
+        stack.inject(&signed_probe(&format!("z9hG4bK-probe-{i}"), "probe")).await;
     }
     elapse_ms(TRANSIT + 1).await;
 
@@ -91,6 +92,32 @@ async fn a_full_lane_drops_the_newest_options_and_counts_it() {
     assert!(stack.drain_events().is_empty(), "nothing reaches the event queue");
 }
 
+/// An out-of-dialog OPTIONS signed with no key the layer holds, or not at
+/// all, rides the event queue behind what waits there, with no transaction.
+#[tokio::test(start_paused = true)]
+async fn an_options_signed_with_no_key_of_the_layer_rides_the_event_queue() {
+    let mut stack = stack(Some(4)).await;
+    let mut lane = stack.events.take_keepalive_lane().expect("the layer runs a lane");
+    let other = sip_ids::SigningKey::new(&[0x11; 32]).expect("a 32-byte key");
+    let forged = String::from_utf8(inbound_request("OPTIONS", "z9hG4bK-forged", "forged", None))
+        .expect("utf-8 request")
+        .replace(
+            "Content-Length",
+            &format!(
+                "{}: {}\r\nContent-Length",
+                sip_message::probe_signature::X_PROBE_SIGNATURE,
+                sip_txn::probe_signature_value(&other, "forged")
+            ),
+        );
+    stack.inject(forged.as_bytes()).await;
+    stack.inject(&inbound_request("OPTIONS", "z9hG4bK-stranger", "stranger", None)).await;
+    elapse_ms(TRANSIT + 1).await;
+    assert!(lane.try_recv().is_err(), "neither rides the lane");
+    let queued = stack.drain_events();
+    assert_eq!(queued.iter().filter_map(method).collect::<Vec<_>>(), ["OPTIONS", "OPTIONS"]);
+    assert_eq!(stack.txn.metrics().active_transactions(), 0, "neither opens a transaction");
+}
+
 #[tokio::test(start_paused = true)]
 async fn with_no_lane_the_options_rides_the_event_queue() {
     let mut stack = stack(None).await;
@@ -98,7 +125,7 @@ async fn with_no_lane_the_options_rides_the_event_queue() {
     fill_the_queue(&stack).await;
     let dropped = stack.txn.metrics().event_queue_drops(EventQueueClass::RequestOther);
 
-    stack.inject(&inbound_request("OPTIONS", "z9hG4bK-probe", "probe", None)).await;
+    stack.inject(&signed_probe("z9hG4bK-probe", "probe")).await;
     elapse_ms(TRANSIT + 1).await;
     assert_eq!(
         stack.txn.metrics().event_queue_drops(EventQueueClass::RequestOther),
@@ -106,7 +133,7 @@ async fn with_no_lane_the_options_rides_the_event_queue() {
         "the full event queue drops it"
     );
     let _ = stack.drain_events();
-    stack.inject(&inbound_request("OPTIONS", "z9hG4bK-probe-2", "probe", None)).await;
+    stack.inject(&signed_probe("z9hG4bK-probe-2", "probe")).await;
     elapse_ms(TRANSIT + 1).await;
     let queued = stack.drain_events();
     assert_eq!(queued.iter().filter_map(method).collect::<Vec<_>>(), ["OPTIONS"], "queued");

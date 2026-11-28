@@ -20,9 +20,9 @@ pub use crate::config::EVENT_QUEUE_CAPACITY;
 /// it sizes the event queue at four times its value.
 const UDP_QUEUE_MAX: usize = EVENT_QUEUE_CAPACITY / 4;
 
-/// The bound of the keepalive lane: the out-of-dialog OPTIONS the proxies'
-/// probes and dead notices send, which the router takes ahead of the event
-/// queue.
+/// The bound of the keepalive lane: the out-of-dialog OPTIONS signed with the
+/// cluster key the proxies' probes and dead notices send, which the router
+/// takes ahead of the event queue.
 const KEEPALIVE_LANE: usize = 64;
 
 /// The bound of the unattributed lane: the requests that name no call, which
@@ -88,6 +88,7 @@ pub(super) fn txn_config(
         stateless_options: true,
         // The router takes a probe ahead of the queued events (ADR-0050 §2).
         keepalive_lane: Some(KEEPALIVE_LANE),
+        keepalive_key: config.cluster_key.clone(),
         unattributed_lane: Some(UNATTRIBUTED_LANE),
         // What the layer builds itself leaves for the front proxy, as every
         // other request of a worker behind one does. Its address is an IP

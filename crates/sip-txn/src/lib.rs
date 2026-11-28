@@ -55,6 +55,7 @@ mod poison;
 pub mod pulse;
 pub mod rng;
 pub mod seed;
+mod signed_probe;
 mod stateless_tag;
 pub mod timers;
 
@@ -70,6 +71,8 @@ pub use layer::{
 pub use invite_class::{class_of, InviteClass};
 // Whether a request can belong to a call by what it states.
 pub use attribution::names_no_call;
+// The liveness probe the keepalive lane takes, and its signature.
+pub use signed_probe::{is_signed_probe, probe_signature_value};
 // The seeds a materialised call hands the layer, and a re-offer's disposition.
 pub use seed::{Reoffer, TxnSeed};
 // Upward events + the client-transaction handles `send_request` returns.

@@ -228,6 +228,7 @@ impl RunnerEnv {
             brake_counters.clone(),
             refusals.clone(),
             self.addresses.front.parser(&self.parser_limits),
+            self.cluster_key.clone(),
         );
 
         let net = RealSignalingNetwork::new();

@@ -123,7 +123,39 @@ async fn the_probe_states_no_wildcard_and_asks_rport() {
         HealthProbeConfig::default(),
     );
     let task = tokio::spawn(probe.run());
-    assert_reachable_through_a_translation(received(r.workers[0].as_ref()).await);
+    let req = received(r.workers[0].as_ref()).await;
+    let any_key = SigningKey::new(&[3u8; 32]).expect("a 32-byte key");
+    assert!(!sip_txn::is_signed_probe(&req, &any_key), "a probe with no key leaves unsigned");
+    assert_reachable_through_a_translation(req);
+    task.abort();
+}
+
+/// A probe holding the cluster key signs every OPTIONS over its Call-ID: a
+/// worker holding the same key takes it on its keepalive lane, one holding
+/// another does not.
+#[tokio::test(start_paused = true)]
+async fn a_probe_holding_the_cluster_key_signs_its_options() {
+    let r = rig().await;
+    let registry = Arc::new(r.registry.clone());
+    let control = r.registry.control();
+    let observer = Arc::new(WorkerLoadObserver::new(LoadObserverConfig::default()));
+    let key = SigningKey::new(&[4u8; 32]).expect("a 32-byte key");
+    let probe = HealthProbe::new(
+        r.sender,
+        sip_message::CustomParser::new(),
+        registry,
+        control,
+        observer,
+        r.clock.clone(),
+        Arc::new(IdGen::seeded(0x8462)),
+        HealthProbeConfig::default(),
+    )
+    .with_signing_key(key.clone());
+    let task = tokio::spawn(probe.run());
+    let req = received(r.workers[0].as_ref()).await;
+    assert!(sip_txn::is_signed_probe(&req, &key), "signed under the cluster key");
+    let other = SigningKey::new(&[5u8; 32]).expect("a 32-byte key");
+    assert!(!sip_txn::is_signed_probe(&req, &other), "under no other key");
     task.abort();
 }
 

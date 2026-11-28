@@ -65,10 +65,12 @@ Detail: [appendix, context](appendix/0050-a-workers-two-readiness-axes.md#contex
     stalled and one worker is `Alive`; acceptance plays no part. The proxy probes every member
     present and not `terminating`. While none reads ready, it routes on the probe's answers.
     [Detail](appendix/0050-a-workers-two-readiness-axes.md#11-the-proxys-readiness).
-12. **The keepalive lane.** The transaction layer passes each out-of-dialog OPTIONS up on a
+12. **The keepalive lane.** The transaction layer passes each out-of-dialog OPTIONS signed
+    with the cluster key (`X-Probe-Signature`, the proxies' probes and dead notices) up on a
     small bounded lane apart from the event queue, taken first by the router, and the ingress
     brake queues it on a lane of the inbound UDP queue taken ahead of what waits, so a probe
-    does not wait behind the queued events or datagrams while those lanes have room.
+    does not wait behind the queued events or datagrams while those lanes have room. Any other
+    out-of-dialog OPTIONS names no call and rides as such (§13).
     [Detail](appendix/0050-a-workers-two-readiness-axes.md#12-the-keepalive-lane).
 13. **The unattributed lane.** The transaction layer passes each request that matches no
     transaction and states no `callRef` in its Request-URI, other than an initial INVITE and a

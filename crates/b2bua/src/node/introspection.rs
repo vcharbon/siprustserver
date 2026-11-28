@@ -22,6 +22,12 @@ impl B2buaCore {
         self.ctx.config.parser()
     }
 
+    /// The cluster key this worker holds: what a hook on its bind verifies a
+    /// liveness probe's signature with.
+    pub fn cluster_key(&self) -> Option<sip_ids::SigningKey> {
+        self.ctx.config.cluster_key.clone()
+    }
+
     /// The router context, for the in-crate unit tests that drive one router
     /// seam directly (`router::materialise`) over a fully wired core.
     #[cfg(test)]

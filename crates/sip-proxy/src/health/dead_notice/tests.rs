@@ -78,6 +78,7 @@ async fn a_dead_verdict_reaches_every_other_alive_worker_signed() {
     let fields = notice.notice.signed_fields();
     let signature = notice.signature.as_deref().expect("signed");
     assert!(key().verify(&fields.each_ref().map(Vec::as_slice), signature));
+    assert!(sip_txn::is_signed_probe(&req, &key()), "the worker takes it on its keepalive lane");
 
     assert!(received(f.workers[0].as_ref()).await.is_none(), "the dead worker is told nothing");
     assert!(received(f.workers[2].as_ref()).await.is_none(), "an unprobed worker is told nothing");

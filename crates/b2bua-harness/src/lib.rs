@@ -33,6 +33,7 @@ pub mod limiter;
 mod live;
 pub mod model_gate;
 mod operator;
+mod probe;
 mod proxy_core;
 mod reaped;
 pub mod router_pace;
@@ -48,6 +49,7 @@ pub mod witness;
 pub use backlog::{drop_backlog_answers, send_backlog, send_strays, BurstAnswers, BACKLOG_METHOD};
 pub use inbound_pace::{InboundPace, PacedInbound};
 pub use limiter::{LimiterCount, LimiterLeak, LimiterProbe, DEFAULT_LIMITER_ID};
+pub use probe::{probe_signature, signed_probe};
 pub use proxy_core::{spawn_proxy_core, spawn_proxy_reading, ExternalProxyFace, ProxyCoreParts};
 pub use router_pace::{Pace, RouterPace};
 pub use scene::{B2buaScene, ALICE_PORT, B2BUA_PORT, BOB_PORT};
@@ -439,6 +441,7 @@ impl B2buaSutBuilder {
                 counters.clone(),
                 core.refusals().clone(),
                 core.parser(),
+                core.cluster_key(),
             );
             assert!(slot.set(hook).is_ok(), "the brake is installed once");
             (counters, forced)

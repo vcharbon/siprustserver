@@ -51,6 +51,7 @@ use std::time::Duration;
 
 use call::TxnKind;
 use sip_clock::Clock;
+use sip_ids::SigningKey;
 use sip_message::parser::custom::CustomParser;
 use sip_message::types::SipResponse;
 use sip_message::worker_report;
@@ -154,6 +155,9 @@ pub struct HealthProbe {
     reach: Arc<WorkerReach>,
     /// What every `200` inside its reply window advertises.
     capabilities: Arc<WorkerCapabilities>,
+    /// The cluster key every probe is signed with, so a worker takes it on
+    /// its keepalive lane; `None` sends them unsigned.
+    signing_key: Option<SigningKey>,
 }
 
 impl HealthProbe {
@@ -192,6 +196,7 @@ impl HealthProbe {
             first_view: FirstView::pending(),
             reach: WorkerReach::unheard(),
             capabilities: WorkerCapabilities::unheard(),
+            signing_key: None,
         }
     }
 
@@ -216,6 +221,15 @@ impl HealthProbe {
     /// one. Without it the probe writes one of its own nobody reads.
     pub fn with_capabilities(mut self, capabilities: Arc<WorkerCapabilities>) -> Self {
         self.capabilities = capabilities;
+        self
+    }
+
+    /// Signs every probe with the cluster key `key`
+    /// (`sip_message::probe_signature`): a worker holding it takes the probe
+    /// ahead of its queued work. Without it every probe leaves unsigned and
+    /// waits its turn there.
+    pub fn with_signing_key(mut self, key: SigningKey) -> Self {
+        self.signing_key = Some(key);
         self
     }
 

@@ -116,9 +116,10 @@ impl SharedRouting {
     }
 
     /// `probe` and the dead notifier on `notice` (ADR-0050 §3), signing with
-    /// `key`, run until either ends. With no key no dead verdict is told, and
-    /// the backups take a dead worker's calls over on the next message that
-    /// reaches them.
+    /// `key` the notices and every OPTIONS both send, run until either ends.
+    /// With no key no dead verdict is told, the backups take a dead worker's
+    /// calls over on the next message that reaches them, and the probes wait
+    /// their turn at a worker behind its queued work.
     pub fn health(
         &self,
         probe: HealthProbe,
@@ -127,9 +128,15 @@ impl SharedRouting {
     ) -> impl std::future::Future<Output = ()> + Send + 'static {
         let (parser, registry, id_gen) =
             (self.parser.clone(), self.registry.clone(), self.id_gen.clone());
+        let probe = match &key {
+            Some(key) => probe.with_signing_key(key.clone()),
+            None => probe,
+        };
         let notifier = key.map(|key| DeadNotifier::new(notice, parser, registry, key, id_gen));
         if notifier.is_none() {
-            tracing::warn!("PROXY_CLUSTER_KEY unset: no dead verdict is told to the workers");
+            tracing::warn!(
+                "PROXY_CLUSTER_KEY unset: no dead verdict is told to the workers, and no probe rides a worker's keepalive lane"
+            );
         }
         async move {
             match notifier {

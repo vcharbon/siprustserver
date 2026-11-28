@@ -21,13 +21,16 @@
 //! unparsed (the transaction layer parses it).
 //!
 //! Its second goal is to **keep a slow worker read alive**. An OPTIONS is
-//! always parsed, and a liveness probe, an OPTIONS outside any dialog, is
-//! queued on the lane taken ahead of what waits
+//! always parsed, and a liveness probe, an OPTIONS outside any dialog signed
+//! with the cluster key ([`sip_txn::is_signed_probe`]), is queued on the lane
+//! taken ahead of what waits
 //! ([`PreIngressAction::AcceptAhead`]), whatever the queue reads: a prober
 //! hears its answer inside its window however long the backlog, and reads
 //! the worker's refusal of new calls from it (ADR-0050 §12). The lane holds
 //! 64 and shares its turns with the queue, so a stream of OPTIONS neither
-//! stops the calls in progress nor is stopped by them.
+//! stops the calls in progress nor is stopped by them. Any other out-of-dialog
+//! OPTIONS is a request that names no call: queued in its turn, dropped while
+//! the brake is engaged, so a stranger's never takes the probes' room.
 //!
 //! Its third goal is to **keep the queue's room for the calls**: while it is
 //! engaged, a request that can belong to no call is dropped before it is
@@ -81,6 +84,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use sip_ids::SigningKey;
 use sip_message::received::{stamp_received, Received};
 use sip_message::{serialize, CustomParser, Method, SipMessage, SipRequest};
 use sip_net::types::{PreIngressAction, PreIngressHook};
@@ -222,12 +226,14 @@ impl IngressBrakeCounters {
 /// `refusals` is the worker's one instance, whose memo the transaction layer
 /// holds too ([`sip_txn::TransactionConfig::invite_refusals`]); `parser` is the
 /// process's one parser, so a datagram reads the same whether this hook or the
-/// transaction layer parses it.
+/// transaction layer parses it; `probe_key` the cluster key a liveness probe is
+/// signed with, `None` reading no OPTIONS as one.
 pub fn build_ingress_brake_hook(
     config: IngressBrakeConfig,
     counters: IngressBrakeCounters,
     refusals: Refusals,
     parser: CustomParser,
+    probe_key: Option<SigningKey>,
 ) -> PreIngressHook {
     let threshold = config.threshold();
     let memo = refusals.memo().clone();
@@ -245,7 +251,7 @@ pub fn build_ingress_brake_hook(
         let Ok(Ok(SipMessage::Request(req))) = arrival.parse(&parser) else {
             return PreIngressAction::Accept;
         };
-        if is_probe(req) {
+        if probe_key.as_ref().is_some_and(|key| sip_txn::is_signed_probe(req, key)) {
             return PreIngressAction::AcceptAhead;
         }
         if engaged && *req.method() != Method::Ack && sip_txn::names_no_call(req) {
@@ -304,13 +310,6 @@ pub fn build_ingress_brake_hook(
 /// How a datagram that may be a liveness probe starts: the method of an
 /// OPTIONS request line. The one datagram the brake reads while not engaged.
 const OPTIONS_LINE: &[u8] = b"OPTIONS ";
-
-/// Whether `req` is a liveness probe: an OPTIONS outside any dialog (no
-/// `To`-tag), which the transaction layer passes up on the keepalive lane and
-/// the router answers ahead of its queued events (ADR-0050 §12).
-fn is_probe(req: &SipRequest) -> bool {
-    *req.method() == Method::Options && req.to().tag().is_none()
-}
 
 /// The worker's refusal of `req`, received from `src`, as the datagram the
 /// hook sends back: composed from the request as the transaction layer reads
