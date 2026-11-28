@@ -135,6 +135,12 @@ impl Player {
         self.shared.listener().heard()
     }
 
+    /// The datagrams read on the RTP endpoint so far, [`Heard::packets`]
+    /// without the copy of the rest.
+    pub fn packets_heard(&self) -> u64 {
+        self.shared.listener().packets()
+    }
+
     /// The count of the datagrams the endpoints refused and the packets and
     /// reports that could not be written, readable after the player is
     /// gone. A report due while no far address is set is not sent, and not

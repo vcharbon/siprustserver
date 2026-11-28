@@ -57,6 +57,12 @@ impl Listener {
         }
     }
 
+    /// The datagrams of the RTP flow read so far, as [`Heard::packets`]
+    /// counts them.
+    pub const fn packets(&self) -> u64 {
+        self.heard.packets
+    }
+
     /// What was heard so far.
     pub fn heard(&self) -> Heard {
         let mut heard = self.heard.clone();

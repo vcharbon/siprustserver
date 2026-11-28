@@ -26,7 +26,7 @@ async fn a_play_on_real_udp_reaches_the_far_player_paced_on_its_frames() {
     assert!(took >= Duration::from_millis(180), "the last frame leaves at 180 ms: {took:?}");
 
     for _ in 0..30_000 {
-        if bob.heard().packets == 10 {
+        if bob.packets_heard() == 10 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(1)).await;

@@ -16,7 +16,6 @@ crates/jemalloc-stats/tests/footprint.rs installs jemalloc as the global allocat
 crates/loadgen/tests/alloc_per_call.rs installs the global allocation counter
 crates/loadgen/tests/alloc_per_datagram.rs installs the global allocation counter
 crates/media/tests/rtp_media_live.rs real UDP paced by the wall clock, frame count wants an idle process
-crates/rtp-player/tests/real_udp.rs real UDP sockets paced by the wall clock
 crates/observe/tests/panic_hook.rs installs the process panic hook
 crates/scenario-harness/tests/artifact_on_drop.rs sets and removes a process environment variable
 crates/sip-message/tests/alloc_budget.rs installs the global allocation counter
