@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use rtp_player_core::{Packet, PlayId, RtpStep, Script, Stream, ToneEvent, Verb};
 
-use crate::wire::{ms, run, stream, Rtp};
+use crate::wire::{markers, ms, run, stream, Rtp};
 
 /// The first `n` packets of `play` from `from`, and the instant the last
 /// one was due.
@@ -47,6 +47,35 @@ fn a_play_replacing_one_in_an_event_sends_its_finals_at_the_duration_reached() {
     assert_eq!(packets[5].payload_type, 0, "then the new play's audio");
     assert_eq!(packets[5].at, ms(100));
     assert_eq!(packets.len(), 6);
+}
+
+#[test]
+fn a_cut_after_the_first_event_packet_sets_the_marker_on_none_of_its_finals() {
+    let mut s = stream();
+    let first = event_play(&mut s, ms(200));
+    let (before, sent_at) = take(&mut s, first, Duration::ZERO, 1);
+    let cut_at = sent_at + ms(5);
+    let second = s.play(Script::new(), cut_at);
+    let after = run(&mut s, second, cut_at);
+    let packets: Vec<Rtp> = before.iter().chain(&after).map(Rtp::of).collect();
+    assert_eq!(markers(&packets), [true, false, false, false], "M on the event's first packet");
+    let ends: Vec<bool> = packets.iter().map(|p| p.event().end).collect();
+    assert_eq!(ends, [false, true, true, true]);
+}
+
+#[test]
+fn a_second_play_before_the_finals_changes_nothing_of_the_first_cut() {
+    let mut s = stream();
+    let first = event_play(&mut s, ms(200));
+    let (before, sent_at) = take(&mut s, first, Duration::ZERO, 2);
+    s.play(Script::new(), sent_at + ms(5));
+    let third = s.play(Script::new(), sent_at + ms(10));
+    let after: Vec<Rtp> = run(&mut s, third, sent_at + ms(10)).iter().map(Rtp::of).collect();
+    let reached = Rtp::of(&before[1]).event().duration;
+    assert_eq!(reached, 320);
+    let finals: Vec<(u16, bool, bool)> =
+        after.iter().map(|p| (p.event().duration, p.event().end, p.marker)).collect();
+    assert_eq!(finals, [(320 + 40, true, false); 3], "the 5 ms past the last update, then no more");
 }
 
 #[test]

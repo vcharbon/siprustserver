@@ -31,6 +31,18 @@ fn an_event_shares_the_stream_and_sends_its_final_packet_three_times() {
     assert_eq!(ends, [false, false, true, true, true]);
 }
 
+/// RFC 4733 §2.3.5: an event packet states how long the event lasted so far,
+/// so each one is due once the event lasted what it states; the final at
+/// the tone's end, sent twice again a packet time apart (§2.5.1.4).
+#[test]
+fn each_event_packet_is_due_once_the_event_lasted_the_duration_it_states() {
+    let tone = ToneEvent::new(5, ms(50), 10).unwrap();
+    let packets = played(Script::new().then(Verb::Event(tone)), ms(1000));
+    let stated: Vec<(Duration, u16)> = packets.iter().map(|p| (p.at, p.event().duration)).collect();
+    let expected = [(1020, 160), (1040, 320), (1050, 400), (1070, 400), (1090, 400)];
+    assert_eq!(stated, expected.map(|(at, duration)| (ms(at), duration)));
+}
+
 #[test]
 fn an_event_shorter_than_a_packet_time_is_its_final_packet_three_times() {
     let tone = ToneEvent::new(11, ms(10), 0).unwrap();

@@ -99,6 +99,29 @@ fn a_play_ending_in_a_silence_ends_with_it() {
 }
 
 #[test]
+fn a_play_during_the_trailing_silence_of_the_one_before_starts_at_once() {
+    let mut s = stream();
+    let first = s.play(Script::say(vec![0; 160]).then(Verb::Silence(ms(10_000))), Duration::ZERO);
+    assert!(matches!(s.next_rtp(Duration::ZERO, first), RtpStep::Send(_)));
+    let second = s.play(Script::say(vec![0; 160]), ms(1000));
+    let packets: Vec<Rtp> = run(&mut s, second, ms(1000)).iter().map(Rtp::of).collect();
+    assert_eq!(instants(&packets), [ms(1000)], "the frame before ended at 20 ms");
+    assert_eq!(markers(&packets), [true]);
+}
+
+#[test]
+fn a_play_during_a_silence_inside_the_one_before_starts_at_once() {
+    let mut s = stream();
+    let script =
+        Script::say(vec![0; 160]).then(Verb::Silence(ms(10_000))).then(Verb::Say(vec![0; 160]));
+    let first = s.play(script, Duration::ZERO);
+    assert!(matches!(s.next_rtp(Duration::ZERO, first), RtpStep::Send(_)));
+    let second = s.play(Script::say(vec![0; 160]), ms(1000));
+    let packets: Vec<Rtp> = run(&mut s, second, ms(1000)).iter().map(Rtp::of).collect();
+    assert_eq!(instants(&packets), [ms(1000)], "the frame before ended at 20 ms");
+}
+
+#[test]
 fn a_later_play_replaces_the_one_before() {
     let mut s = stream();
     let first = s.play(Script::say(vec![0; 16_000]), Duration::ZERO);

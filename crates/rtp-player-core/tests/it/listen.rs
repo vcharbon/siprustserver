@@ -5,11 +5,11 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use rtp_player_core::{
-    mulaw_decode, Flow, HeardEvent, Limits, ListenConfig, Listener, ReportConfig, RtcpStep, Script,
-    Stream, StreamConfig, ToneEvent, Verb,
+    mulaw_decode, Flow, HeardEvent, Limits, ListenConfig, Listener, Packet, ReportConfig, RtcpStep,
+    Script, Stream, StreamConfig, ToneEvent, Verb,
 };
 use rtp_wire::rtcp::{write_sender_report, NtpTime, SenderInfo};
-use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
+use rtp_wire::{PayloadType, RtpHeader, RtpPacket, Seq, Ssrc, TelephoneEvent, Timestamp};
 
 use crate::wire::{ms, run, SEED};
 
@@ -28,9 +28,14 @@ fn levels() -> Vec<i16> {
 /// An RTP packet of payload type 0 from `ssrc`, number `seq`, at tick
 /// `timestamp`, of `payload`.
 fn rtp(ssrc: u32, seq: u16, timestamp: u32, payload: &[u8]) -> Vec<u8> {
+    rtp_of(0, ssrc, seq, timestamp, payload)
+}
+
+/// [`rtp`] of payload type `payload_type`.
+fn rtp_of(payload_type: u8, ssrc: u32, seq: u16, timestamp: u32, payload: &[u8]) -> Vec<u8> {
     let header = RtpHeader {
         marker: false,
-        payload_type: PayloadType::new(0).unwrap(),
+        payload_type: PayloadType::new(payload_type).unwrap(),
         seq: Seq::new(seq),
         timestamp: Timestamp::new(timestamp),
         ssrc: Ssrc::new(ssrc),
@@ -155,6 +160,74 @@ fn a_report_block_states_the_interarrival_jitter() {
     }
     let blocks = listener.report_blocks(ms(100));
     assert_eq!(blocks.iter().map(|b| b.jitter).collect::<Vec<_>>(), [9]);
+}
+
+/// RFC 4733 §2.5.2.2 has the jitter computed over every packet, and RFC 3550
+/// appendix A.8 by hand: two audio packets on time, then three event packets
+/// of one timestamp, 20 ms apart, have transits of 0, 0, 0, 160 and 320
+/// ticks; the estimate moves by 160/16 to 10, then by (160 - 10)/16 to
+/// 19.375, reported as 19.
+#[test]
+fn a_report_block_states_the_jitter_of_the_event_packets_too() {
+    let mut listener = Listener::new(ListenConfig::default());
+    listener.on_datagram(ms(0), Flow::Rtp, far(), &rtp(4, 0, 0, &[0xff; 160]));
+    listener.on_datagram(ms(20), Flow::Rtp, far(), &rtp(4, 1, 160, &[0xff; 160]));
+    for (n, duration) in [(2u16, 160u16), (3, 320), (4, 480)] {
+        let block = TelephoneEvent { event: 1, end: false, volume: 10, duration };
+        let packet = rtp_of(101, 4, n, 320, &block.to_bytes().unwrap());
+        listener.on_datagram(ms(40 + 20 * (u64::from(n) - 2)), Flow::Rtp, far(), &packet);
+    }
+    let blocks = listener.report_blocks(ms(100));
+    assert_eq!(blocks.iter().map(|b| b.jitter).collect::<Vec<_>>(), [19]);
+}
+
+/// The packets `script` makes a fresh stream send from the origin.
+fn sent(script: Script) -> (Ssrc, Vec<Packet>) {
+    let mut s = Stream::new(StreamConfig::default(), SEED, Duration::ZERO).unwrap();
+    let play = s.play(script, Duration::ZERO);
+    (s.ssrc(), run(&mut s, play, Duration::ZERO))
+}
+
+fn code_of(packet: &Packet) -> (u8, bool) {
+    let rtp = RtpPacket::parse(&packet.bytes).unwrap();
+    let block = TelephoneEvent::parse_all(rtp.payload()).unwrap().next().unwrap();
+    (block.event, block.end)
+}
+
+fn heard_from(packets: &[Packet]) -> Listener {
+    let mut listener = Listener::new(ListenConfig::default());
+    for p in packets {
+        listener.on_datagram(p.at, Flow::Rtp, far(), &p.bytes);
+    }
+    listener
+}
+
+#[test]
+fn a_late_final_of_an_ended_event_is_not_heard_as_a_new_event() {
+    let a = ToneEvent::new(1, ms(40), 10).unwrap();
+    let b = ToneEvent::new(2, ms(40), 10).unwrap();
+    let (ssrc, mut packets) = sent(Script::new().then(Verb::Event(a)).then(Verb::Event(b)));
+    let first_b = packets.iter().position(|p| code_of(p).0 == 2).unwrap();
+    assert_eq!(code_of(&packets[first_b - 1]), (1, true), "the last of the event before's finals");
+    packets.swap(first_b - 1, first_b);
+    let heard = heard_from(&packets).heard();
+    let one = HeardEvent { ssrc, event: 1, volume: 10, duration: 320, ended: true };
+    let two = HeardEvent { event: 2, ..one };
+    assert_eq!(heard.events, [one, two], "two events, one final of the first heard late");
+}
+
+#[test]
+fn a_late_update_of_an_earlier_event_not_ended_updates_it() {
+    let a = ToneEvent::new(1, ms(60), 10).unwrap();
+    let b = ToneEvent::new(2, ms(40), 10).unwrap();
+    let (ssrc, packets) = sent(Script::new().then(Verb::Event(a)).then(Verb::Event(b)));
+    let mut kept: Vec<Packet> = packets.into_iter().filter(|p| code_of(p) != (1, true)).collect();
+    let first_b = kept.iter().position(|p| code_of(p).0 == 2).unwrap();
+    kept.swap(first_b - 1, first_b);
+    let heard = heard_from(&kept).heard();
+    let one = HeardEvent { ssrc, event: 1, volume: 10, duration: 320, ended: false };
+    let two = HeardEvent { event: 2, duration: 320, ended: true, ..one };
+    assert_eq!(heard.events, [one, two], "the first's finals lost, its last update late");
 }
 
 #[test]
