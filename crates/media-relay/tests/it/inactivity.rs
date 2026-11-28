@@ -1,0 +1,82 @@
+//! A session whose media stops raises its inactivity notice at its last
+//! forwarded datagram's arrival plus the inactivity time, exactly, once, and
+//! stays held. A datagram that reaches its port at the instant the notice is
+//! due is forwarded after it, and the notice stands.
+
+use std::time::Duration;
+
+use media_harness::{reference_clip, ClipName};
+use media_relay_core::{Notice, Side};
+
+use crate::scene::{Scene, ALICE, BOB, HOP, INACTIVITY, SESSION};
+use crate::talker::{FRAME_SAMPLES, PTIME};
+
+const FRAMES: usize = 50;
+const FRAME: [u8; 172] = [0x80; 172];
+
+/// The verdict rests on the order of two tasks woken at the same instant: on
+/// the paused current-thread runtime the relay task's timer fires before the
+/// port's reader hands the frame over, so the notice is raised first. The
+/// crate's inactivity contract allows either order; this test pins the one
+/// the runtime gives.
+#[tokio::test(start_paused = true)]
+async fn a_frame_reaching_its_port_at_the_deadline_is_forwarded_after_the_notice() {
+    let mut scene = Scene::new("relay-inactivity-tie");
+    let alice = scene.talker("alice", ALICE).await;
+    let bob = scene.talker("bob", BOB).await;
+    let (a, _) = scene.call(SESSION).await;
+
+    scene.h.advance(INACTIVITY - HOP).await;
+    alice.send(&FRAME, scene.at(a.rtp)).await;
+    scene.h.advance(HOP).await;
+    let idle_since = Duration::ZERO;
+    assert_eq!(scene.notices.try_recv(), Ok(Notice::Inactive { session: SESSION, idle_since }));
+    scene.h.advance(HOP).await;
+    assert_eq!(bob.heard().packets, 1, "the frame is still forwarded");
+    let report = scene.relay.query(SESSION).await.unwrap().unwrap();
+    assert!(report.notified);
+    assert_eq!(report.last_activity, INACTIVITY, "and reported as the last activity");
+    assert_eq!(report.side(Side::A).unwrap().counters.received.packets, 1);
+
+    scene.h.advance(INACTIVITY).await;
+    assert!(scene.notices.try_recv().is_err(), "the session is notified once");
+    alice.stop().await;
+    bob.stop().await;
+    scene.relay.release(SESSION).await.unwrap();
+    let report = scene.finish().await;
+    assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_notice_is_raised_at_the_deadline_exactly_and_once() {
+    let mut scene = Scene::new("relay-inactivity");
+    let alice = scene.talker("alice", ALICE).await;
+    let bob = scene.talker("bob", BOB).await;
+    let (a, _) = scene.call(SESSION).await;
+
+    let clip = reference_clip(ClipName::Alice)[..FRAMES * FRAME_SAMPLES].to_vec();
+    alice.play(clip, scene.at(a.rtp), 0x0A11_CE00).await.unwrap();
+    let last_send = PTIME * (FRAMES as u32 - 1);
+    let last_arrival = last_send + HOP;
+    let deadline = last_arrival + INACTIVITY;
+    let now = last_send;
+
+    scene.h.advance(deadline - now - Duration::from_millis(1)).await;
+    assert!(scene.notices.try_recv().is_err(), "no notice before the deadline");
+    scene.h.advance(Duration::from_millis(1)).await;
+    assert_eq!(
+        scene.notices.try_recv(),
+        Ok(Notice::Inactive { session: SESSION, idle_since: last_arrival })
+    );
+    scene.h.advance(INACTIVITY * 2).await;
+    assert!(scene.notices.try_recv().is_err(), "one notice per session");
+    let report = scene.relay.query(SESSION).await.unwrap().expect("the session stays held");
+    assert!(report.notified);
+    assert_eq!(report.last_activity, last_arrival);
+
+    alice.stop().await;
+    bob.stop().await;
+    scene.relay.release(SESSION).await.unwrap();
+    let report = scene.finish().await;
+    assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);
+}

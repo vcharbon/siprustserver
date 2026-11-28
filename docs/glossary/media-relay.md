@@ -1,0 +1,68 @@
+# Media relay vocabulary
+
+Full definitions of the terms [CONTEXT.md](../../CONTEXT.md) indexes under "Media relay vocabulary".
+
+**Media relay**:
+What forwards a call's media datagrams between the call's two far parties.
+It reads no byte of a datagram, so any codec, SRTP and RTCP (RFC 3550) pass
+alike. `media-relay-core` holds its arithmetic, sans-IO: commands, datagrams
+and time come in as arguments, decisions go out as values. `media-relay` is
+the task that binds its ports on a `SignalingNetwork`, feeds the core and
+sends what it decides.
+_Avoid_: "media leg", which is a leg dialled toward a media server; "RTP
+proxy".
+
+**Relay session**:
+One call's media path through a media relay: two **relay sides**, named by the
+controller that commands it (`SessionId`). A command repeated on the same
+session is answered from the same state. The session stays until its
+controller releases it; a repeated release answers that nothing was held.
+_Avoid_: "media session".
+
+**Relay side**:
+One end of a relay session, `A` or `B`: a **port pair** facing one far party.
+A datagram that arrives on one side leaves from the other side's port of the
+same component. Its counters are per direction: what it received from its far
+party, what it sent to it, and what it dropped, by reason.
+_Avoid_: "leg" (the call model's), "peer" (an HA node).
+
+**Port pair**:
+A relay side's local ports: RTP on an even port, RTCP on the odd port above it
+(RFC 3550 §11). The relay hands out the lowest pair of its configured range
+never handed out, else the pair released longest ago, so a test's ports
+follow from its commands and a released pair waits as long as the range
+allows before it carries another session. A pair the network refuses to bind
+is set aside behind every free pair. A full range is an answer, not a
+failure.
+
+**Far address**:
+The address a relay side's controller states for its far party: the
+connection address and port of the party's SDP, where the party receives and
+so sends from (symmetric RTP, RFC 4961). Its RTCP address is an explicit one
+(RFC 3605, any IP) or the RTP port plus one. A relay side hears its party
+only from this address and sends to it; a changed far address takes effect
+at the next datagram, and the same one stated again changes nothing. A far
+address on one of the relay's own IPs, whatever its port, is refused, since
+the relay would send into itself, and so is one on port 0, a disabled stream
+(RFC 3264 §5.1).
+
+**Strict source**:
+A relay port dropping, and counting on its side, every datagram whose source
+is not exactly its side's stated address of the port's component: another
+port of the stated IP, the former address after a change, and the party of a
+released session on a reused pair are all foreign. Before its far address is
+stated a side hears no one, and those datagrams are counted apart. A party
+behind an address translator, whose source is not its stated address, is not
+heard.
+
+**Inactivity notice**:
+What a relay session raises once when the relay forwarded none of its
+datagrams, RTP or RTCP, for the configured inactivity time. A datagram
+dropped, for any reason, is no activity, so a session with a side never
+stated raises its notice while the other side's party sends. A datagram read
+at the instant the notice is due may be forwarded after it: the notice
+stands. The session stays, and forwards, until its controller releases it.
+
+**Simulated relay**:
+The media relay on the simulated fabric under the paused clock, as tests run
+it: the same `media-relay` code as on real UDP.

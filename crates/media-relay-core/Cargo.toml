@@ -1,0 +1,19 @@
+[package]
+name = "media-relay-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The arithmetic of a media relay, sans-IO: relay sessions of two sides, each a local port pair of a configured range (never-used pairs lowest first, then released ones in the order freed); strict source, each side heard only from the far address its controller states (RTP from the stated RTP address, RTCP from the stated RTCP address); forwarding of opaque datagrams (RTP and RTCP, RFC 3550) to the other side's stated address; a far address on one of the relay's own IPs or on port 0 refused; per-side counters; one inactivity notice per session that forwards no datagram, RTP or RTCP, for the inactivity time. Time and datagrams come in as arguments, decisions go out as values."
+
+[package.metadata.purity]
+tier = "pure"
+
+[package.metadata.ha]
+side = "blind"
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror = { workspace = true }

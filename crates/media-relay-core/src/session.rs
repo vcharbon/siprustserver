@@ -1,0 +1,134 @@
+//! A relay session's state: its two sides, each with its ports, the far
+//! address its controller states and its counters; and the session's last
+//! activity.
+
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use crate::counters::SideCounters;
+use crate::ids::{Component, PortPair, Side};
+
+/// The far address a side's controller states: where the far party said it
+/// receives, and so sends from (symmetric RTP, RFC 4961): the connection
+/// address and port of its SDP.
+/// `rtcp` is the RTCP address: an explicit one (RFC 3605), on any IP, or the
+/// RTP port plus one (RFC 3550 §11); `None` states no RTCP address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FarAddress {
+    pub rtp: SocketAddr,
+    pub rtcp: Option<SocketAddr>,
+}
+
+impl FarAddress {
+    /// `rtp`, with RTCP on the port above it; no RTCP address when `rtp` is
+    /// on port 65535.
+    pub fn new(rtp: SocketAddr) -> Self {
+        let rtcp = rtp.port().checked_add(1).map(|port| SocketAddr::new(rtp.ip(), port));
+        Self { rtp, rtcp }
+    }
+
+    /// The address of `component`.
+    pub(crate) fn of(&self, component: Component) -> Option<SocketAddr> {
+        match component {
+            Component::Rtp => Some(self.rtp),
+            Component::Rtcp => self.rtcp,
+        }
+    }
+}
+
+/// One side of a session.
+#[derive(Debug, Clone)]
+pub(crate) struct SideState {
+    pub(crate) pair_index: u16,
+    pub(crate) ports: PortPair,
+    pub(crate) stated: Option<FarAddress>,
+    pub(crate) counters: SideCounters,
+}
+
+impl SideState {
+    pub(crate) fn new(pair_index: u16, ports: PortPair) -> Self {
+        Self { pair_index, ports, stated: None, counters: SideCounters::default() }
+    }
+
+    /// Where a datagram for this side's far party goes on `component`: the
+    /// stated address of that component, when there is one.
+    pub(crate) fn destination(&self, component: Component) -> Option<SocketAddr> {
+        self.stated.and_then(|far| far.of(component))
+    }
+
+    pub(crate) fn report(&self) -> SideReport {
+        SideReport { ports: self.ports, stated: self.stated, counters: self.counters }
+    }
+}
+
+/// A session: its sides, the instant of its last activity and its place in
+/// the deadline index.
+#[derive(Debug, Clone)]
+pub(crate) struct Session {
+    pub(crate) a: Option<SideState>,
+    pub(crate) b: Option<SideState>,
+    /// The session's creation, then the latest instant of a datagram, RTP or
+    /// RTCP, the relay forwarded between its sides; it never goes back.
+    pub(crate) last_activity: Duration,
+    /// The deadline the index holds for this session; `None` once its notice
+    /// is raised.
+    pub(crate) armed: Option<Duration>,
+}
+
+impl Session {
+    pub(crate) fn new(now: Duration, armed: Duration) -> Self {
+        Self { a: None, b: None, last_activity: now, armed: Some(armed) }
+    }
+
+    pub(crate) fn side(&self, side: Side) -> Option<&SideState> {
+        match side {
+            Side::A => self.a.as_ref(),
+            Side::B => self.b.as_ref(),
+        }
+    }
+
+    pub(crate) fn side_slot(&mut self, side: Side) -> &mut Option<SideState> {
+        match side {
+            Side::A => &mut self.a,
+            Side::B => &mut self.b,
+        }
+    }
+
+    pub(crate) fn report(&self) -> SessionReport {
+        SessionReport {
+            a: self.a.as_ref().map(SideState::report),
+            b: self.b.as_ref().map(SideState::report),
+            last_activity: self.last_activity,
+            notified: self.armed.is_none(),
+        }
+    }
+}
+
+/// What a side is at a query or a release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SideReport {
+    pub ports: PortPair,
+    pub stated: Option<FarAddress>,
+    pub counters: SideCounters,
+}
+
+/// What a session is at a query or a release: each allocated side, the
+/// instant of its last activity, and whether its inactivity notice was
+/// raised.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionReport {
+    pub a: Option<SideReport>,
+    pub b: Option<SideReport>,
+    pub last_activity: Duration,
+    pub notified: bool,
+}
+
+impl SessionReport {
+    /// The report of `side`, when it is allocated.
+    pub fn side(&self, side: Side) -> Option<&SideReport> {
+        match side {
+            Side::A => self.a.as_ref(),
+            Side::B => self.b.as_ref(),
+        }
+    }
+}

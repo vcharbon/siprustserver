@@ -1,0 +1,17 @@
+//! The relay on the recorded simulated fabric of a `scenario_harness::Harness`,
+//! on the paused clock: forwarding judged by the audio that arrives, RTCP on
+//! the odd ports, strict source, a refused far address, a reused pair, a
+//! refused bind, inactivity at its deadline, release, and what the layer audit
+//! says of media. The cost of media on the fabric is the `cost` bench.
+
+mod allocate;
+mod audio;
+mod audit;
+mod inactivity;
+mod refused_far;
+mod release;
+mod reuse;
+mod rtcp;
+mod scene;
+mod strict_source;
+mod talker;

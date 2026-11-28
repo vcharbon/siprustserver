@@ -39,6 +39,8 @@ members = [
     "crates/scenario-harness",
     "crates/media",
     "crates/media-harness",
+    "crates/media-relay-core",
+    "crates/media-relay",
     "crates/b2bua-sdk",
     "crates/announcement",
     "crates/b2bua-core",
