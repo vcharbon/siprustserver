@@ -16,6 +16,7 @@ workspace = true
 media = { path = "../media" }
 sip-net = { path = "../sip-net" }
 rustfft = { workspace = true }
+tokio = { workspace = true }
 
 [dev-dependencies]
 sip-clock = { path = "../sip-clock", features = ["testkit"] }

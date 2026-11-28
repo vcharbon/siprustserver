@@ -14,4 +14,3 @@ mod reuse;
 mod rtcp;
 mod scene;
 mod strict_source;
-mod talker;

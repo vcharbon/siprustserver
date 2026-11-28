@@ -9,7 +9,7 @@ use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay_core::Side;
 
 use crate::scene::{Scene, ALICE, BOB, HOP, MALLORY, SESSION};
-use crate::talker::{FRAME_SAMPLES, PTIME};
+use media_harness::talker::{FRAME_SAMPLES, PTIME};
 
 const INTRUSIONS: u64 = 25;
 

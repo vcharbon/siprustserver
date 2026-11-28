@@ -11,7 +11,7 @@ use media_harness::{reference_clip, ClipName};
 use scenario_harness::run::RunReport;
 
 use crate::scene::{Scene, ALICE, BOB, HOP, SESSION};
-use crate::talker::FRAME_SAMPLES;
+use media_harness::talker::FRAME_SAMPLES;
 
 /// Each failing finding of the run's layer audit: its check and detail.
 fn failing(report: &RunReport) -> Vec<(String, String)> {

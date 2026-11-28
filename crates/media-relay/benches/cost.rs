@@ -13,10 +13,6 @@
 //! Run: `cargo bench -p media-relay --bench cost --profile dev`, the profile
 //! the tests build with.
 
-#[path = "../tests/it/talker.rs"]
-#[allow(dead_code)]
-mod talker;
-
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,7 +24,7 @@ use scenario_harness::Harness;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::{ParanoidSignalingNetwork, SimulatedSignalingNetwork};
 
-use talker::{Talker, FRAME_SAMPLES, PTIME};
+use media_harness::talker::{Talker, FRAME_SAMPLES, PTIME};
 
 const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
 const FIRST_PORT: u16 = 30000;

@@ -9,7 +9,7 @@ use media_harness::{reference_clip, ClipName};
 use media_relay_core::{Notice, Side};
 
 use crate::scene::{Scene, ALICE, BOB, HOP, INACTIVITY, SESSION};
-use crate::talker::{FRAME_SAMPLES, PTIME};
+use media_harness::talker::{FRAME_SAMPLES, PTIME};
 
 const FRAMES: usize = 50;
 const FRAME: [u8; 172] = [0x80; 172];

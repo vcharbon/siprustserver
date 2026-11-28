@@ -10,7 +10,7 @@ use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay_core::{Release, SessionId, Side};
 
 use crate::scene::{Scene, ALICE, BOB, CAROL, HOP, SESSION};
-use crate::talker::FRAME_SAMPLES;
+use media_harness::talker::FRAME_SAMPLES;
 
 const NEXT: SessionId = SessionId(2);
 const FRAMES: usize = 25;

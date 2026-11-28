@@ -13,7 +13,7 @@ use sip_net::SignalingNetwork;
 use sip_net_testkit::ParanoidSignalingNetwork;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::talker::Talker;
+use media_harness::talker::Talker;
 
 pub const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
 pub const ALICE: &str = "192.0.2.10:49170";
