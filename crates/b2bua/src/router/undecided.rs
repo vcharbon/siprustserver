@@ -292,3 +292,6 @@ async fn primary_wrote_since(ctx: &RouterCtx, call_ref: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, feature = "media"))]
+mod anchored_tests;
