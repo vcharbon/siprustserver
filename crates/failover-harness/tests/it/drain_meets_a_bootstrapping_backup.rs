@@ -22,8 +22,14 @@
 //!   reached  b3 receives the three calls, then nothing it sends reaches b2:
 //!            no report of them · b2 drains to its grace and ends the calls
 //!            off the wire, three CDRs · b2 exits, its endings on the slow
-//!            link · the BYEs ─▶ b3 ─▶ 481, one CDR each
+//!            link, delivered behind its exit · b3 reads the stream to its
+//!            end, then the link heals · the BYEs ─▶ b3 ─▶ 481, one CDR each
 //! ```
+//!
+//! In `reached` the link heals only once b3 read b2's stream to its end:
+//! healed while the endings are still in flight, b3's held reports reach the
+//! exited b2 and reset the stream, and the endings not yet delivered are lost
+//! (ADR-0031 appendix, Residuals).
 //!
 //! Every call writes one CDR.
 //!
@@ -236,6 +242,12 @@ async fn calls_ended_off_the_wire_whose_copies_reached_the_backup_stay_ended() {
         assert_eq!(cdrs, 1, "b2 wrote {}'s CDR at the grace", call.call_ref);
     }
     exits(&mut fh, &mut b2).await;
+    let departed = fh
+        .pump_until(Duration::from_millis(100), Duration::from_secs(10), async || {
+            b3.peer_link("b2") == PeerLink::Parked
+        })
+        .await;
+    assert!(departed, "b3 reads b2's stream to its end and confirms its departure");
     fh.heal("b2", "b3");
     published_once_ready(&mut fh, &b3, &proxy).await;
 

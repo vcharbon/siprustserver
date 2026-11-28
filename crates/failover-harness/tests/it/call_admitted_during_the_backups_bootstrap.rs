@@ -6,14 +6,18 @@
 //! call arrives: the backup is away, no slow consumer, and the primary admits
 //! the call backed. The backup's own bootstrap of the primary's calls carries
 //! it once its backup flow opens. The primary's drain then exits on the
-//! backup holding every call.
+//! backup holding every call, and the callers hang up as it exits, each BYE
+//! sent again on Timer E: the primary's stream from before the exit still
+//! reaches the backup behind the link's delay, so a first copy may be
+//! relayed to the exited primary and lost; the next is served.
 //!
 //! ```text
 //!   a away 6 s          five calls on b, each w_bak=a
 //!   a returns           b ─▶ a delayed 500 ms: its recovery is in flight
 //!   alice ─INVITE─▶ b   w_bak=a, admitted backed while a is not ready
 //!   a ready             it holds the six calls
-//!   b drains ⇒ caught_up, exits; each caller's BYE ─▶ a ─▶ 200; one CDR each
+//!   b drains ⇒ caught_up, exits; each caller's BYE, again T1 later ─▶ a ─▶
+//!   200; one CDR each
 //!
 //!   marks 3/1           five calls on b while a is away: over the high water
 //!   a's own bootstrap of b's calls in flight: a new call is admitted backed,
@@ -29,8 +33,8 @@ use b2bua::repl::BacklogMarks;
 use failover_harness::{total_cdrs_for, FailoverHarness, Partition, WorkerHealth};
 
 use crate::away_backup_support::{
-    answered_on, bring_up, caller_hangs_up, drain_caught_up, exits, restart_in_place, settle,
-    Answered, ALICE, BOB,
+    answered_on, bring_up, caller_hangs_up_on_timer_e, drain_caught_up, exits, restart_in_place,
+    settle, Answered, ALICE, BOB,
 };
 
 /// How late the primary's frames reach the returning backup: the bootstrap
@@ -95,7 +99,7 @@ async fn a_call_admitted_during_the_backups_bootstrap_reaches_it() {
     drain_caught_up(&mut fh, &b).await;
     exits(&mut fh, &mut b).await;
     for call in &mut calls {
-        caller_hangs_up(&mut call.dialog, &bob).await;
+        caller_hangs_up_on_timer_e(&fh, &mut call.dialog, &alice, &bob).await;
     }
     let refs: Vec<&str> = calls.iter().map(|c| c.call_ref.as_str()).collect();
     settle(&fh, &[&a, &b], &refs, &[&alice, &bob]).await;
@@ -180,7 +184,7 @@ async fn a_call_admitted_while_the_backup_bootstraps_a_backlog_over_high_water_s
     }
     exits(&mut fh, &mut b).await;
     for call in &mut calls {
-        caller_hangs_up(&mut call.dialog, &bob).await;
+        caller_hangs_up_on_timer_e(&fh, &mut call.dialog, &alice, &bob).await;
     }
     let refs: Vec<&str> = calls.iter().map(|c| c.call_ref.as_str()).collect();
     settle(&fh, &[&a, &b], &refs, &[&alice, &bob]).await;

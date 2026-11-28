@@ -572,3 +572,21 @@ protected. The authority's teardown deletes the Element under it, and what the s
 served after that answer is lost with it. That is ADR-0014's dual-owner trade-off, not a
 gap this rule closes: nothing in the vector or in the body distinguishes such a teardown
 from the ordinary end of the call.
+
+A graceful exit closes the worker's streams behind what it already sent: its backup reads
+that tail, then the stream's end, and confirms the departure on the refused connect. Two
+residuals follow.
+
+- **A request routed in the tail.** A request a front proxy routes to the backup between
+  the exit and the stream's end waits on the confirmation of the worker's death; a frame of
+  the tail arriving after it refutes the death, and the request is relayed to the exited
+  worker and lost. The party's retransmission, once the departure is confirmed, is served by
+  the backup (`call_admitted_during_the_backups_bootstrap.rs`).
+- **A drain over a stream broken both ways.** The backup's reports held through the whole
+  drain, the drain ends the calls off the wire at its grace and exits with their endings in
+  its stream's tail. Delivered, they leave the calls ended (`drain_meets_a_bootstrapping_backup.rs`,
+  `reached`). When the held direction heals while that tail is still in flight, the backup's
+  reports reach the closed worker, the stream resets as a TCP stream written after its
+  peer's close does, and the endings not yet delivered are lost: the backup takes each such
+  call over on its parties' next request, which it serves, and the call has two CDRs, the
+  drain's one partial. A double fault, accepted with no mechanism.

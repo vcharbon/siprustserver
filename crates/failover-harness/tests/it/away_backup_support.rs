@@ -30,7 +30,7 @@ pub(crate) const B1: &str = "127.0.0.1:5091";
 pub(crate) const B2: &str = "127.0.0.1:5092";
 
 /// The deployed shutdown bounds: the 8 s grace, the 2.6 s accept window and
-/// the caught-up exit's floor at it (ADR-0031 D2).
+/// the caught-up exit's floor at it (ADR-0031 D2), the 3 s CDR close.
 pub(crate) const GRACE: Duration = Duration::from_secs(8);
 pub(crate) const FLOOR: Duration = Duration::from_millis(2_600);
 pub(crate) const BOUNDS: DrainBounds = DrainBounds {
@@ -38,7 +38,7 @@ pub(crate) const BOUNDS: DrainBounds = DrainBounds {
     accept: FLOOR,
     floor: FLOOR,
     release_flush: Duration::from_secs(3),
-    cdr_flush: Duration::ZERO,
+    cdr_flush: Duration::from_secs(3),
 };
 
 /// The cluster's call limiter on its own HTTP fabric: every call holds one
@@ -220,6 +220,30 @@ pub(crate) async fn caller_hangs_up(dialog: &mut Dialog, bob: &Agent) {
     bye.expect(200).await;
 }
 
+/// RFC 3261 T1, Timer E's first interval (§17.1.2.2).
+const T1: Duration = Duration::from_millis(500);
+
+/// The caller hangs up through the proxy right after a worker's exit and
+/// sends her BYE again on Timer E, T1 later; the callee answers the copy that
+/// reaches it. The first copy may reach the backup while it still reads the
+/// exited worker's stream: a frame of that stream arriving after it refutes
+/// the death, so it is relayed to the exited worker and lost (ADR-0031
+/// appendix, Residuals), and the copy is served by the backup.
+pub(crate) async fn caller_hangs_up_on_timer_e(
+    fh: &FailoverHarness,
+    dialog: &mut Dialog,
+    alice: &Agent,
+    bob: &Agent,
+) {
+    let mut bye = dialog.bye().await;
+    fh.advance(T1).await;
+    let (copy, to) =
+        crate::inflight_resend::last_request_sent(fh, alice.addr(), &sip_message::Method::Bye);
+    alice.try_send_datagram(&copy, to).await.expect("the caller's BYE goes again");
+    bob.receive_tolerating("BYE", &["OPTIONS"]).await.respond(200, "OK").await;
+    bye.expect(200).await;
+}
+
 /// The callee hangs up through the proxy; the caller answers the BYE.
 pub(crate) async fn callee_hangs_up(bob_dialog: &mut Dialog, alice: &Agent) {
     let mut bye = bob_dialog.bye().await;
@@ -261,13 +285,14 @@ pub(crate) async fn drain_caught_up(fh: &mut FailoverHarness, node: &ReplicatedB
     assert!(out.elapsed < GRACE, "and inside the grace, got {:?}", out.elapsed);
 }
 
-/// The drained process exits: its endpoint leaves the slice and the process
-/// dies.
+/// The drained process exits: its endpoint leaves the slice, its shutdown
+/// closes the CDR sink within [`BOUNDS`]' flush, and its sockets close,
+/// delivering what it already sent.
 pub(crate) async fn exits(fh: &mut FailoverHarness, node: &mut ReplicatedB2buaSut) {
     let ordinal = node.ordinal().to_string();
     fh.depart(&ordinal);
-    fh.mark(&ordinal, None, "crash", "the drained process exits");
-    node.crash();
+    fh.mark(&ordinal, None, "exit", "the drained process exits");
+    node.exit(BOUNDS.cdr_flush).await;
     fh.advance(Duration::from_millis(300)).await;
 }
 
