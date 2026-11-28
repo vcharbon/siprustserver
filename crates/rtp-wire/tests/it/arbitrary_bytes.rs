@@ -2,20 +2,18 @@
 //! answers a value or an error, and what it reads accounts for the
 //! datagram exactly, with no byte read twice or past the end.
 //!
-//! The near forms are packets written from arbitrary fields, then a few
-//! bytes replaced anywhere and the end cut, so a case reaches the CSRC
-//! list, the extension, the padding and every RTCP view as often as a
-//! refusal.
+//! The near forms are packets written from arbitrary fields or shaped as
+//! no writer shapes them ([`crate::rtcp_forms`]), then a few bytes
+//! replaced anywhere and the end cut, so a case reaches the CSRC list, the
+//! extension, the padding and every RTCP view as often as a refusal.
 
 use proptest::collection::vec;
-use proptest::option;
 use proptest::prelude::*;
-use rtp_wire::rtcp::{
-    self, write_bye, write_cname, write_receiver_report, write_sender_report, RtcpView,
-};
-use rtp_wire::{demux, RtpError, RtpPacket, TelephoneEvent, WriteError};
+use rtp_wire::rtcp::{self, RtcpView};
+use rtp_wire::{demux, RtpError, RtpPacket, TelephoneEvent};
 
-use crate::strategies::{header, report_block, sender_info, ssrc};
+use crate::rtcp_forms::rtcp_packet;
+use crate::strategies::header;
 
 /// `d` with each `(at, value)` replacing the byte at `at` modulo its
 /// length, then `cut` bytes taken off its end.
@@ -42,42 +40,6 @@ fn rtp_like() -> impl Strategy<Value = Vec<u8>> {
         3 => (header(), vec(any::<u8>(), 0..32), mutations()).prop_map(
             |(h, payload, (replaced, cut))| mutated(h.packet(&payload), &replaced, cut)
         ),
-    ]
-}
-
-/// What `write` writes.
-fn written(write: impl Fn(&mut [u8]) -> Result<usize, WriteError>) -> Vec<u8> {
-    let mut buf = vec![0; 1024];
-    let n = write(&mut buf).expect("fits");
-    buf.truncate(n);
-    buf
-}
-
-/// One RTCP packet: an SR, RR, SDES CNAME or BYE written from arbitrary
-/// fields, or a header of version 2 with any flags, count and type over a
-/// body of the words its length states.
-fn rtcp_packet() -> impl Strategy<Value = Vec<u8>> {
-    prop_oneof![
-        (ssrc(), sender_info(), vec(report_block(), 0..3)).prop_map(|(s, info, blocks)| {
-            written(|b| write_sender_report(s, &info, &blocks, b))
-        }),
-        (ssrc(), vec(report_block(), 0..3))
-            .prop_map(|(s, blocks)| written(|b| write_receiver_report(s, &blocks, b))),
-        (ssrc(), "[a-z0-9@.]{0,24}").prop_map(|(s, cname)| written(|b| write_cname(s, &cname, b))),
-        (vec(ssrc(), 0..3), option::of("[a-z ]{0,12}"))
-            .prop_map(|(s, reason)| written(|b| write_bye(&s, reason.as_deref(), b))),
-        (
-            any::<u8>(),
-            prop_oneof![(200u8..=207), any::<u8>()],
-            (0usize..8).prop_flat_map(|w| vec(any::<u8>(), w * 4)),
-        )
-            .prop_map(|(flags, packet_type, body)| {
-                let words = u16::try_from(body.len() / 4).expect("short body");
-                let mut p = vec![0x80 | (flags & 0x3f), packet_type];
-                p.extend_from_slice(&words.to_be_bytes());
-                p.extend_from_slice(&body);
-                p
-            }),
     ]
 }
 
@@ -186,39 +148,71 @@ proptest! {
     }
 }
 
+/// What the near forms of [`the_near_forms_reach_every_view`] read to.
+#[derive(Debug, Default)]
+struct Reach {
+    full_rtp: usize,
+    views: [usize; 5],
+    padded_views: usize,
+    report_extensions: usize,
+    sdes_of_chunks: usize,
+}
+
+impl Reach {
+    fn rtcp(&mut self, p: rtcp::RtcpPacket<'_>) {
+        let Ok(view) = p.view() else { return };
+        let kind = match view {
+            RtcpView::SenderReport(sr) => {
+                self.report_extensions += usize::from(!sr.extension().is_empty());
+                0
+            }
+            RtcpView::ReceiverReport(rr) => {
+                self.report_extensions += usize::from(!rr.extension().is_empty());
+                1
+            }
+            RtcpView::SourceDescription(sdes) => {
+                self.sdes_of_chunks += usize::from(sdes.chunks().count() >= 2);
+                2
+            }
+            RtcpView::Goodbye(_) => 3,
+            RtcpView::Opaque => 4,
+        };
+        self.views[kind] += 1;
+        self.padded_views += usize::from(p.padding() > 0 && kind < 4);
+    }
+}
+
 /// The draws the properties above run on reach each reader's paths to a
-/// value: an RTP packet with CSRCs, an extension and padding, and every
-/// view, so their assertions are exercised and not only the refusals.
+/// value, a real share of them each: an RTP packet with CSRCs, an
+/// extension and padding; every view; an SR or RR with a profile
+/// extension, an SDES of several chunks, and a padded view; so their
+/// assertions are exercised and not only the refusals.
 #[test]
 fn the_near_forms_reach_every_view() {
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
     let (rtp, rtcp) = (rtp_like(), rtcp_like());
-    let mut full_rtp = 0;
-    let mut views = [0usize; 5];
-    for _ in 0..512 {
+    let mut reach = Reach::default();
+    let draws = 512;
+    for _ in 0..draws {
         let d = rtp.new_tree(&mut runner).expect("a draw").current();
         if RtpPacket::parse(&d)
             .is_ok_and(|p| p.csrcs().len() > 0 && p.extension().is_some() && p.padding() > 0)
         {
-            full_rtp += 1;
+            reach.full_rtp += 1;
         }
         let d = rtcp.new_tree(&mut runner).expect("a draw").current();
         for p in rtcp::packets(&d).map_while(Result::ok) {
-            let kind = match p.view() {
-                Ok(RtcpView::SenderReport(_)) => 0,
-                Ok(RtcpView::ReceiverReport(_)) => 1,
-                Ok(RtcpView::SourceDescription(_)) => 2,
-                Ok(RtcpView::Goodbye(_)) => 3,
-                Ok(RtcpView::Opaque) => 4,
-                Err(_) => continue,
-            };
-            views[kind] += 1;
+            reach.rtcp(p);
         }
     }
-    assert!(full_rtp > 0, "no RTP packet with CSRCs, extension and padding read");
-    assert!(views.iter().all(|n| *n > 20), "views read: {views:?}");
+    let tenth = draws / 10;
+    assert!(reach.full_rtp >= tenth, "{reach:?}");
+    assert!(reach.views.iter().all(|n| *n > 20), "{reach:?}");
+    assert!(reach.padded_views >= tenth, "{reach:?}");
+    assert!(reach.report_extensions >= tenth, "{reach:?}");
+    assert!(reach.sdes_of_chunks >= tenth, "{reach:?}");
 }
 
 /// A view read gives as many reports, chunks or sources as the count
