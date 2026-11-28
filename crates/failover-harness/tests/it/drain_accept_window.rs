@@ -21,6 +21,12 @@
 //!            answers in 4.5 s · b1 exits caught up once it is applied,
 //!            inside the grace (W + the decision timeout) · the caller is
 //!            answered, one consult, one CDR
+//!   forced   INVITE ─▶ b1, its decision answers in 4.5 s · +0.5 s b1 is
+//!            force-deleted: its endpoint leaves the slice, it drains, and
+//!            2 s later it is killed with the decision in flight · b2
+//!            confirms the death and asks the decision again inside the
+//!            start bound · the caller is answered, the callee dialled once,
+//!            one CDR
 //!   static   a static pool: no slice, the proxy places on its probe's
 //!            answers · a call on b1 backed by b2 · b1 drains, the host
 //!            exits it when the drain returns: caught up once W has ended,
@@ -355,6 +361,53 @@ async fn a_call_accepted_as_the_window_ends_is_decided_before_the_exit_inside_th
     assert_eq!(consults.load(Ordering::SeqCst), 1, "the decision is asked once");
     assert_eq!(rejections_to(&fh, &alice), 0, "the caller is answered");
     reboot_and_reclaim(&mut fh, &mut b1, &b2, "b1", &proxy).await;
+    settle_to_one_cdr(&fh, &[&alice, &bob], &[&b1, &b2], &call_ref).await;
+    fh.assert_sip_rfc_clean(name);
+    drop(proxy);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_force_deleted_worker_killed_with_a_decision_in_flight_leaves_its_call_to_the_backup() {
+    let name = "drain-force-deleted-decision-in-flight";
+    let mut fh = FailoverHarness::new(name, &["b1", "b2"]);
+    let alice = fh.agent("alice", ALICE).await;
+    let bob = fh.agent("bob", BOB).await;
+    let route = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.1", 5070));
+    let (decision, consults) = CountedDecision::counting(route, SLOW_DECISION);
+    let (proxy, mut b1, b2) = bring_up_deciding(&mut fh, decision).await;
+
+    let forced = call_id_placed_on("b1", "forced");
+    let invite = alice.invite(&bob).with_sdp(OFFER_SDP).through(proxy.addr());
+    let mut call = invite.with_call_id(&forced).send().await;
+    call.expect(100).await;
+    fh.advance(Duration::from_millis(500)).await;
+
+    fh.depart("b1");
+    let mut drain = fh.begin_drain_pending(&b1, BOUNDS);
+    fh.advance(Duration::from_secs(2)).await;
+    assert!(drain.poll().is_none(), "no exit with the call awaiting its decision");
+    fh.mark("b1", None, "crash", "SIGKILL two seconds after the force delete");
+    b1.crash();
+    drop(drain);
+
+    let dials = |fh: &FailoverHarness| dialled(fh, &bob) > 0;
+    let deadline = fh.now_ms() + 10_000;
+    while !dials(&fh) && fh.now_ms() < deadline {
+        fh.advance(Duration::from_millis(100)).await;
+    }
+    let mut uas = bob.receive("INVITE").await;
+    assert_eq!(worker_ordinals(uas.request()).0, "b1", "the copy dials as the call's primary");
+    uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+    let call_ref = format!("b1|{forced}|{}", dialog.local_tag());
+    hangup(&mut dialog, &bob).await;
+    fh.advance(Duration::from_secs(5)).await;
+
+    assert_eq!(dialled(&fh, &bob), 1, "the callee is dialled once");
+    assert_eq!(consults.load(Ordering::SeqCst), 2, "b1's consult died with it; b2 asks again");
+    assert_eq!(rejections_to(&fh, &alice), 0, "the caller is answered");
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&b1, &b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
     drop(proxy);
