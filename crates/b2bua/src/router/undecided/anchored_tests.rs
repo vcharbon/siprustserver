@@ -2,22 +2,25 @@
 //! write left owing a relay session that owner's consult may have allocated:
 //! the record the call ends from owes the release of the session by the one
 //! name every owner allocates it under, whether the re-ask's route trips a
-//! per-call cap or its decision ends the call unrouted. A re-asking node
-//! whose endpoint left the slice is no longer in charge of the call: it
-//! neither allocates nor releases the session.
+//! per-call cap or its decision ends the call unrouted. A record born with
+//! no slot owes the session from the re-ask's own allocation.
 
-use std::sync::Arc;
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use b2bua_core::anchor::grant_session;
-use call::Call;
+use call::{Call, CallModelState};
 
-use crate::anchor::{session_name, AnchorCommand, AnchorPort, CallAnchor};
+use crate::anchor::{
+    session_name, session_owed, AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, CallAnchor,
+};
 use crate::config::{AgeCap, B2buaConfig, Cap};
 use crate::decision::test_adapter::reject;
 use crate::decision::ScriptedDecisionEngine;
 use crate::effects::{FireAndForgetEffect, HandlerEffects};
-use crate::router::test_relay::{born, node, Relay, PAIR};
+use crate::router::test_relay::{born, born_with_no_relay, node, node_on, Relay, PAIR};
 use crate::setup_budget::SetupBudget;
 
 /// The sessions `call`'s end releases.
@@ -80,26 +83,64 @@ async fn a_reask_refused_by_its_decision_still_releases_the_session() {
     assert_eq!(relay.released(), vec![name], "the session is released once, by its name");
 }
 
-/// The re-asking node's endpoint left the slice: the call is its backups' to
-/// route, so the route its decision returns allocates nothing, and the
-/// refusal that follows releases nothing the call's new owner may hold.
+/// A relay that takes a session's side A and never answers its allocation:
+/// the setup stops between the session's two sides.
+#[derive(Default)]
+struct SideAOnly {
+    asked: Mutex<Vec<String>>,
+    held: Mutex<BTreeSet<String>>,
+}
+
+impl SideAOnly {
+    /// The name of every allocation asked, in order.
+    fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
+
+    /// The sessions the relay holds a side of.
+    fn held(&self) -> Vec<String> {
+        self.held.lock().unwrap().iter().cloned().collect()
+    }
+}
+
+#[async_trait]
+impl AnchorPort for SideAOnly {
+    fn pair(&self) -> &str {
+        PAIR
+    }
+
+    async fn allocate(&self, session: &str) -> Result<AnchorGrant, AnchorRefused> {
+        self.asked.lock().unwrap().push(session.to_string());
+        self.held.lock().unwrap().insert(session.to_string());
+        std::future::pending().await
+    }
+
+    fn command(&self, command: AnchorCommand) {
+        if let AnchorCommand::Release { session } = command {
+            self.held.lock().unwrap().remove(&session);
+        }
+    }
+}
+
+/// The call was born on a worker given no relay, so its record carries no
+/// slot; the re-ask's consult allocates, and the setup budget runs out with
+/// side A held: the call ends refused, and its end releases what the relay
+/// holds.
 #[tokio::test(start_paused = true)]
-async fn a_reask_on_a_node_out_of_the_slice_neither_allocates_nor_releases_the_session() {
+async fn a_reask_of_a_call_born_with_no_relay_releases_the_side_its_spent_budget_left_held() {
     let decision = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.2", 9));
-    let relay = Arc::new(Relay::default());
-    let node = node(decision, |_| {}, &relay).await;
+    let relay = Arc::new(SideAOnly::default());
+    let node = node_on(decision, |_| {}, relay.clone()).await;
     let ctx = node.core.router_ctx().clone();
-    node.membership.add(topology::Peer::new("w1", "w1"));
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    node.membership.remove("w0");
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(ctx.readiness.left_the_slice(), "the node's endpoint left the slice");
-    let call = born();
-    let call_ref = call.call_ref.clone();
+    let call = born_with_no_relay();
+    assert!(!session_owed(&call), "the record carries no anchor slot");
+    let (call_ref, name) = (call.call_ref.clone(), session_name(&call).to_string());
     ctx.state.create(call, None);
 
     super::reask_turn(&ctx, &call_ref, budget()).await;
     tokio::time::sleep(Duration::from_millis(10)).await;
-    assert_eq!(relay.released(), Vec::<String>::new(), "the node releases nothing");
-    assert_eq!(relay.granted(), Vec::<String>::new(), "the node allocates nothing");
+    assert_eq!(relay.asked(), vec![name], "the re-ask's consult allocated");
+    let ended = ctx.state.peek(&call_ref).is_none_or(|c| c.state == CallModelState::Terminated);
+    assert!(ended, "the refused call is over");
+    assert_eq!(relay.held(), Vec::<String>::new(), "the side the relay took is released");
 }

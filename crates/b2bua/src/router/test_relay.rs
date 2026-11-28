@@ -21,11 +21,17 @@ pub(crate) const PAIR: &str = "pair-a";
 /// A call as the INVITE's turn creates it on a worker given a relay, before
 /// the decision answers: owing its session on [`PAIR`].
 pub(crate) fn born() -> Call {
-    let config = B2buaConfig { self_ordinal: "w0".into(), ..Default::default() };
-    let invite = invite("w0", "w1", "anchored");
-    let mut call = build_initial_call(&invite, src(), &config, &mut sip_ids::TurnIds::fixed(1), 0);
+    let mut call = born_with_no_relay();
     owe_session(&mut call, PAIR);
     call
+}
+
+/// A call as the INVITE's turn creates it on a worker given no relay: its
+/// record carries no anchor slot.
+pub(crate) fn born_with_no_relay() -> Call {
+    let config = B2buaConfig { self_ordinal: "w0".into(), ..Default::default() };
+    let invite = invite("w0", "w1", "anchored");
+    build_initial_call(&invite, src(), &config, &mut sip_ids::TurnIds::fixed(1), 0)
 }
 
 /// A worker deciding by `decision`, tuned by `tune`, given `relay`.
@@ -34,8 +40,17 @@ pub(crate) async fn node(
     tune: impl FnOnce(&mut B2buaConfig),
     relay: &Arc<Relay>,
 ) -> Node {
+    node_on(decision, tune, relay.clone()).await
+}
+
+/// A worker deciding by `decision`, tuned by `tune`, given the relay `port`
+/// drives.
+pub(crate) async fn node_on(
+    decision: Arc<dyn CallDecisionEngine>,
+    tune: impl FnOnce(&mut B2buaConfig),
+    port: Arc<dyn AnchorPort>,
+) -> Node {
     let net = sip_net_testkit::SimulatedSignalingNetwork::new(1);
-    let port: Arc<dyn AnchorPort> = relay.clone();
     node_anchored(&net, "w0", decision, tune, Vec::new(), Default::default(), Some(port)).await
 }
 
