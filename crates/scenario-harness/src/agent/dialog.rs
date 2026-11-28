@@ -151,6 +151,12 @@ impl Dialog {
         &self.dialog.local_tag
     }
 
+    /// The dialog's Call-ID (RFC 3261 §12): with the caller's tag, it names
+    /// the call a B2BUA serves.
+    pub fn call_id(&self) -> &str {
+        &self.dialog.call_id
+    }
+
     /// The dialog's REMOTE tag (the peer's To-tag as a UAC / From-tag as a
     /// UAS). Lets a fork-aware caller compare a late 2xx's To-tag against the
     /// CONFIRMED (winner) dialog's — a mismatch identifies a losing fork's

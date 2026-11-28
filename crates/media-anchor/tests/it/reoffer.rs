@@ -74,6 +74,10 @@ async fn a_refused_reoffer_leaves_the_callers_side_where_it_was() {
     reinvite.expect(488).await;
     scene.h.advance(HOP).await;
     assert_eq!(anchored.stated(Side::A).await, Some(ALICE_MEDIA.parse().unwrap()));
+    let call_ref = call::derive_call_ref("w0", dialog.call_id(), dialog.local_tag());
+    let live = scene.b2bua.live_call(&call_ref).expect("the call goes on");
+    let anchor = b2bua::anchor::anchor_of(&live).expect("the call holds its session");
+    assert_eq!(anchor.offered, None, "the refusal dropped alice's offer");
     assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "after the refusal");
 
     alice.stop().await;

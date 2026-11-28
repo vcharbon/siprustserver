@@ -137,3 +137,14 @@ fn service_def_carries_the_id_and_rule_factory() {
     assert_eq!(def.id, "stub");
     assert_eq!((def.rules)().len(), 1);
 }
+
+/// `define_service!` takes an id whose check is 1 and refuses, at compile
+/// time, one beginning with the core slots' prefix, whose check is 0.
+#[test]
+fn a_service_id_beginning_with_the_core_prefix_is_refused() {
+    use b2bua_sdk::service::service_id_check;
+    assert_eq!(service_id_check("anchor"), 1);
+    assert_eq!(service_id_check("relayed-failure-headers"), 1);
+    assert_eq!(service_id_check(""), 1);
+    assert_eq!(service_id_check("@anchor"), 0);
+}

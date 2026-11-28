@@ -68,16 +68,12 @@ impl<'a> Anchoring<'a> {
     /// `call`, routed, holding a session allocated within `budget`, the
     /// grant also written onto `call`'s resident record, so a turn discarded
     /// after the allocation (a cap trip, a panic, a stuck poll) still ends a
-    /// call owing its release. A call already holding one keeps it and
-    /// allocates none.
+    /// call owing its release.
     pub(crate) async fn allocate(
         self,
         call: &mut Call,
         budget: SetupBudget,
     ) -> Result<(), AnchorRefused> {
-        if anchor_of(call).is_some() {
-            return Ok(());
-        }
         let grant = budget
             .bound(self.port.allocate(&call.call_ref))
             .await
@@ -111,16 +107,4 @@ pub(crate) fn refused(
         now_ms,
         TerminationCause::Admission,
     )
-}
-
-/// `marked`, the record of `call_ref` a turn writes over the resident one,
-/// carrying the grant the resident record holds, when `ctx`'s worker was
-/// given a relay.
-pub(crate) fn keep_resident_grant(ctx: &RouterCtx, call_ref: &str, marked: &mut Call) {
-    if ctx.anchor.is_none() {
-        return;
-    }
-    if let Some(resident) = ctx.state.resident(call_ref) {
-        carry_anchor(&resident, marked);
-    }
 }

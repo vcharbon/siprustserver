@@ -2793,6 +2793,7 @@ dependencies = [
  "async-trait",
  "b2bua",
  "b2bua-harness",
+ "call",
  "media-harness",
  "media-relay",
  "media-relay-core",
