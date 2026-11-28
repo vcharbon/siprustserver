@@ -114,7 +114,7 @@ pub use sdp::{
     SdpValidationError,
 };
 /// A description moved onto a media relay's address, and where its author receives.
-pub use sdp_anchor::{anchor_description, anchored_stream};
+pub use sdp_anchor::{anchor_description, anchored_stream, StreamAddress};
 /// Answers composed on a party's behalf out of its own earlier description (RFC 3264 §6).
 pub use sdp_answer::{
     answer_direction, answer_from_own, answer_from_own_agreeing, answer_reoffer_both_ways,

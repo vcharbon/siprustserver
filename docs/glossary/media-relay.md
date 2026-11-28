@@ -75,3 +75,15 @@ Each description the stack puts on a leg names the relay side facing that
 leg, and its author's address becomes the far address of the author's side.
 A worker given no media relay anchors no call (`b2bua::anchor`). Not a
 message anchor (a shape's message name), nor a max-duration anchor.
+
+Not built for an anchored call:
+
+- a domain in `c=` (RFC 4566 §5.7): the stream is moved onto the relay, no
+  far address is stated, and `RelayAnchor::unaddressed` counts it;
+- more than one stream: the first audio stream on a port other than 0 is
+  anchored, every other one is put on port 0;
+- ICE: `a=candidate` and `a=remote-candidates` ride as written;
+- a party's own `a=rtcp` port: the relay sends RTCP to the port above RTP;
+- an IPv6 far address on an IPv4 relay;
+- a multipart dialled INVITE, which leaves as it is;
+- forking: the last fork's description gives the callee side's far address.

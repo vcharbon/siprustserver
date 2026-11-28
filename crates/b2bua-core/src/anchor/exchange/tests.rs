@@ -2,7 +2,7 @@ use call::Call;
 
 use super::{exchange_opened, offer_refused};
 use crate::anchor::tests::{addr, anchored};
-use crate::anchor::{anchor_of, anchor_on_leg, AnchorSideId};
+use crate::anchor::{anchor_of, anchor_on_leg, AnchorSideId, PartyAddress};
 use crate::rules::relay::{Author, Carried};
 
 const CALLEE: &str = "b-1";
@@ -26,11 +26,16 @@ fn cross(call: &mut Call, from: &str, carried: Carried, at: &str) {
     let _ = anchor_on_leg(call, &to, Author::Leg(from), carried, sdp.into_bytes(), range);
 }
 
+/// The IP literal `side`'s party receives at, by `call`'s anchor.
 fn far(call: &Call, side: AnchorSideId) -> Option<std::net::SocketAddr> {
     let anchor = anchor_of(call).unwrap();
-    match side {
+    let far = match side {
         AnchorSideId::Caller => anchor.caller.far,
         AnchorSideId::Callee => anchor.callee.far,
+    };
+    match far? {
+        PartyAddress::At(at) => Some(at),
+        PartyAddress::Named => None,
     }
 }
 

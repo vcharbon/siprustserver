@@ -9,8 +9,9 @@
 //! The B2BUA's commands go to one task, which runs them against the relay in
 //! the order they were handed over: a side's far address is stated with its
 //! RTCP on the port above (RFC 3550 §11), and a release unbinds the session.
-//! What the relay refuses is counted ([`RelayAnchor::refused`]); nothing is
-//! answered to the call.
+//! What the relay refuses is counted ([`RelayAnchor::refused`]), and so is a
+//! side whose party names no address ([`RelayAnchor::unaddressed`]); nothing
+//! is answered to the call.
 
 #![cfg_attr(
     not(test),
@@ -31,6 +32,7 @@
 
 mod commands;
 
+use commands::Counters;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -49,7 +51,7 @@ pub struct RelayAnchor {
     ip: IpAddr,
     next: Arc<AtomicU64>,
     commands: mpsc::UnboundedSender<AnchorCommand>,
-    refused: Arc<AtomicU64>,
+    counters: Arc<Counters>,
 }
 
 impl RelayAnchor {
@@ -57,16 +59,23 @@ impl RelayAnchor {
     /// spawned; the task ends when the last clone is dropped.
     pub fn spawn(relay: RelayHandle, ip: IpAddr) -> Self {
         let (commands, queue) = mpsc::unbounded_channel();
-        let refused = Arc::new(AtomicU64::new(0));
-        tokio::spawn(commands::run(relay.clone(), queue, refused.clone()));
-        Self { relay, ip, next: Arc::new(AtomicU64::new(1)), commands, refused }
+        let counters = Arc::new(Counters::default());
+        tokio::spawn(commands::run(relay.clone(), queue, counters.clone()));
+        Self { relay, ip, next: Arc::new(AtomicU64::new(1)), commands, counters }
     }
 
     /// The commands the relay refused or could not take: a far address on
     /// its own IPs or on port 0, a session it does not hold, a session name
     /// it never gave, a relay closed.
     pub fn refused(&self) -> u64 {
-        self.refused.load(Ordering::Relaxed)
+        self.counters.refused.load(Ordering::Relaxed)
+    }
+
+    /// The times a side's party named a domain (RFC 4566 §5.7) rather than
+    /// an address the relay can send to: that side keeps the far address it
+    /// held, and its party's stream carries no media through the relay.
+    pub fn unaddressed(&self) -> u64 {
+        self.counters.unaddressed.load(Ordering::Relaxed)
     }
 
     fn at(&self, port: u16) -> SocketAddr {
@@ -96,7 +105,7 @@ impl AnchorPort for RelayAnchor {
 
     fn command(&self, command: AnchorCommand) {
         if self.commands.send(command).is_err() {
-            self.refused.fetch_add(1, Ordering::Relaxed);
+            self.counters.refused.fetch_add(1, Ordering::Relaxed);
         }
     }
 }

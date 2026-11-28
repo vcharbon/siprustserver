@@ -4,13 +4,15 @@
 
 use call::Call;
 
-use super::{anchor_of, set_anchor, AnchorCommand, AnchorSideId};
+use super::{anchor_of, set_anchor, AnchorCommand, AnchorSideId, PartyAddress};
 use crate::effects::{FireAndForgetEffect, HandlerEffects};
 use crate::obligations::{Obligation, ObligationKind};
 
 /// Tell the shell, through `effects`, each far address of `call`'s anchor
-/// not yet stated to it, the caller side's first, and note it stated. A call
-/// carrying no anchor, or none unstated, is left as it is. Idempotent.
+/// not yet stated to it, the caller side's first, and note it stated: an IP
+/// literal as [`AnchorCommand::Far`], a domain as
+/// [`AnchorCommand::Unaddressed`]. A call carrying no anchor, or none
+/// unstated, is left as it is. Idempotent.
 pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     let Some(mut anchor) = anchor_of(call) else { return };
     let mut told = false;
@@ -20,7 +22,10 @@ pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
         let Some(far) = side.far.filter(|far| side.stated != Some(*far)) else { continue };
         side.stated = Some(far);
         told = true;
-        let command = AnchorCommand::Far { session, side: id, far };
+        let command = match far {
+            PartyAddress::At(far) => AnchorCommand::Far { session, side: id, far },
+            PartyAddress::Named => AnchorCommand::Unaddressed { session, side: id },
+        };
         effects.fire_and_forget.push(FireAndForgetEffect::Anchor(command));
     }
     if told {

@@ -9,31 +9,58 @@ use media_relay::RelayHandle;
 use media_relay_core::{FarAddress, SessionId, Side};
 use tokio::sync::mpsc;
 
+/// What the command task counts.
+#[derive(Debug, Default)]
+pub(crate) struct Counters {
+    /// The commands the relay refused or could not take.
+    pub(crate) refused: AtomicU64,
+    /// The sides told to have a party naming no address the relay can send
+    /// to.
+    pub(crate) unaddressed: AtomicU64,
+}
+
+/// What became of one command.
+enum Outcome {
+    Taken,
+    Refused,
+    Unaddressed,
+}
+
 /// Run every command of `queue` on `relay` until the queue closes, counting
-/// on `refused` each one the relay refuses or cannot take.
+/// on `counters` each one the relay refuses or cannot take and each side
+/// left unaddressed.
 pub(crate) async fn run(
     relay: RelayHandle,
     mut queue: mpsc::UnboundedReceiver<AnchorCommand>,
-    refused: Arc<AtomicU64>,
+    counters: Arc<Counters>,
 ) {
     while let Some(command) = queue.recv().await {
-        if !perform(&relay, command).await {
-            refused.fetch_add(1, Ordering::Relaxed);
-        }
+        let counter = match perform(&relay, command).await {
+            Outcome::Taken => continue,
+            Outcome::Refused => &counters.refused,
+            Outcome::Unaddressed => &counters.unaddressed,
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
     }
 }
 
-/// Whether `relay` took `command`.
-async fn perform(relay: &RelayHandle, command: AnchorCommand) -> bool {
-    match command {
+/// What `relay` made of `command`.
+async fn perform(relay: &RelayHandle, command: AnchorCommand) -> Outcome {
+    let taken = match command {
         AnchorCommand::Far { session, side, far } => {
-            let Some(session) = session_id(&session) else { return false };
+            let Some(session) = session_id(&session) else { return Outcome::Refused };
             relay.expect_far(session, relay_side(side), FarAddress::new(far)).await.is_ok()
         }
+        AnchorCommand::Unaddressed { .. } => return Outcome::Unaddressed,
         AnchorCommand::Release { session } => {
-            let Some(session) = session_id(&session) else { return false };
+            let Some(session) = session_id(&session) else { return Outcome::Refused };
             relay.release(session).await.is_ok()
         }
+    };
+    if taken {
+        Outcome::Taken
+    } else {
+        Outcome::Refused
     }
 }
 

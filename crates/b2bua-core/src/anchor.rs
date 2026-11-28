@@ -13,6 +13,7 @@ use std::net::SocketAddr;
 
 use call::Call;
 use serde::{Deserialize, Serialize};
+use sip_message::StreamAddress;
 
 mod commands;
 mod crossing;
@@ -44,7 +45,27 @@ pub struct HeldOffer {
     /// The side whose party made the offer.
     pub side: AnchorSideId,
     /// Where the offer says that party receives, once answered.
-    pub far: Option<SocketAddr>,
+    pub far: Option<PartyAddress>,
+}
+
+/// Where a party says it receives the anchored stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PartyAddress {
+    /// At this IP literal and port: the relay hears the party there and
+    /// sends to it.
+    At(SocketAddr),
+    /// At a domain name (RFC 4566 §5.7), which the stack does not resolve:
+    /// the relay is told of no address, and the stream carries no media.
+    Named,
+}
+
+impl From<StreamAddress> for PartyAddress {
+    fn from(stated: StreamAddress) -> Self {
+        match stated {
+            StreamAddress::At(at) => Self::At(at),
+            StreamAddress::Named => Self::Named,
+        }
+    }
 }
 
 /// One side of the relay session.
@@ -55,9 +76,9 @@ pub struct AnchorSide {
     pub local: SocketAddr,
     /// Where this side's party receives, by the last of its descriptions in
     /// effect: an in-dialog offer takes effect once answered.
-    pub far: Option<SocketAddr>,
-    /// The far address the shell was last told.
-    pub stated: Option<SocketAddr>,
+    pub far: Option<PartyAddress>,
+    /// The far address the shell was last told of.
+    pub stated: Option<PartyAddress>,
 }
 
 impl AnchorSide {
@@ -82,6 +103,10 @@ pub enum AnchorCommand {
     /// Side `side` of `session` hears its party only from `far`, and sends
     /// the other side's media to it.
     Far { session: String, side: AnchorSideId, far: SocketAddr },
+    /// Side `side`'s party of `session` names a domain, no address the
+    /// relay can send to ([`PartyAddress::Named`]): the side keeps the far
+    /// address it holds, and the shell counts the case.
+    Unaddressed { session: String, side: AnchorSideId },
     /// `session` is released: the call holding it has ended.
     Release { session: String },
 }

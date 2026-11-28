@@ -17,7 +17,8 @@ use crate::setup_budget::SetupBudget;
 use crate::store::CallState;
 
 pub use b2bua_core::anchor::{
-    anchor_of, carry_anchor, AnchorCommand, AnchorSide, AnchorSideId, CallAnchor, ANCHOR_EXT,
+    anchor_of, carry_anchor, AnchorCommand, AnchorSide, AnchorSideId, CallAnchor, HeldOffer,
+    PartyAddress, ANCHOR_EXT,
 };
 
 /// What the relay granted a call: its name for the session and where it

@@ -86,6 +86,27 @@ fn a_crossing_names_the_side_facing_its_leg_and_notes_its_authors_address_once()
     assert_eq!(commands(&effects), vec![far], "stated once, however often the turn closes");
 }
 
+/// A domain in `c=` (RFC 4566 §5.7) still leaves on the relay, and the
+/// shell is told once that the side has no address to send to.
+#[test]
+fn a_named_address_is_moved_and_told_unaddressed_once() {
+    let named = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 media.example.com\r\n\
+                 t=0 0\r\nm=audio 49170 RTP/AVP 0\r\n";
+    let mut call = anchored();
+    let caller = call.a_leg.leg_id.clone();
+    let range = Some(0..named.len());
+    let author = Author::Leg(&caller);
+    let (body, _) = anchor_on_leg(&mut call, "b-1", author, Carried::Opening, named.into(), range);
+    let moved = String::from_utf8(body).unwrap();
+    assert!(moved.contains("c=IN IP4 203.0.113.1\r\n") && moved.contains("m=audio 30002 "));
+
+    let mut effects = HandlerEffects::new();
+    state_far_addresses(&mut call, &mut effects);
+    state_far_addresses(&mut call, &mut effects);
+    let told = AnchorCommand::Unaddressed { session: "7".to_string(), side: AnchorSideId::Caller };
+    assert_eq!(commands(&effects), vec![told]);
+}
+
 #[test]
 fn a_description_outside_any_exchange_is_not_anchored() {
     let mut call = anchored();

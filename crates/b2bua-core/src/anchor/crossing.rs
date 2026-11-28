@@ -7,7 +7,7 @@ use std::ops::Range;
 use call::Call;
 use sip_message::{anchor_description, anchored_stream, Bytes};
 
-use super::{anchor_of, carries_anchor, facing, set_anchor};
+use super::{anchor_of, carries_anchor, facing, set_anchor, PartyAddress};
 use crate::effects::{OutboundBody, OutboundSipEffect};
 use crate::rules::relay::{Author, Carried};
 
@@ -78,8 +78,7 @@ pub fn anchor_dialled_invite(
 
 /// `sdp`, standing `carried`, moved onto the side of `call`'s anchor facing
 /// `leg_id`, the side facing a peer `author` noting where it receives
-/// ([`super::exchange`]); `None` when `call` carries no anchor or `sdp` does
-/// not read.
+/// ([`super::exchange`]); `None` when `call` carries no anchor.
 fn anchored(
     call: &mut Call,
     leg_id: &str,
@@ -88,10 +87,11 @@ fn anchored(
     sdp: &[u8],
 ) -> Option<Vec<u8>> {
     let mut anchor = anchor_of(call)?;
-    let moved = anchor_description(sdp, anchor.side(facing(call, leg_id)).local)?;
+    let moved = anchor_description(sdp, anchor.side(facing(call, leg_id)).local);
     if let Author::Leg(from) = author {
         let before = anchor.clone();
-        super::exchange::note(&mut anchor, facing(call, from), carried, anchored_stream(sdp));
+        let far = anchored_stream(sdp).map(PartyAddress::from);
+        super::exchange::note(&mut anchor, facing(call, from), carried, far);
         if anchor != before {
             set_anchor(call, &anchor);
         }

@@ -5,20 +5,18 @@
 //! answer crosses, the session staying as it was meanwhile (§8.3.1); a
 //! refusal of the offer (RFC 3261 §14.1) or a new exchange drops it.
 
-use std::net::SocketAddr;
-
 use call::Call;
 
-use super::{anchor_of, facing, set_anchor, AnchorSideId, CallAnchor, HeldOffer};
+use super::{anchor_of, facing, set_anchor, AnchorSideId, CallAnchor, HeldOffer, PartyAddress};
 use crate::rules::relay::Carried;
 
-/// `anchor`, `side`'s party having stated `far` (`None`: no address the
-/// relay can send to) in a description standing `carried`.
+/// `anchor`, `side`'s party having stated `far` (`None`: it states none, a
+/// hold or no stream to anchor) in a description standing `carried`.
 pub(super) fn note(
     anchor: &mut CallAnchor,
     side: AnchorSideId,
     carried: Carried,
-    far: Option<SocketAddr>,
+    far: Option<PartyAddress>,
 ) {
     if carried != Carried::Opening {
         match anchor.offered.take() {
@@ -38,7 +36,7 @@ pub(super) fn note(
 }
 
 /// `side`'s party receives at `far`, where it names one.
-fn settle(anchor: &mut CallAnchor, side: AnchorSideId, far: Option<SocketAddr>) {
+fn settle(anchor: &mut CallAnchor, side: AnchorSideId, far: Option<PartyAddress>) {
     if let Some(far) = far {
         anchor.side_mut(side).far = Some(far);
     }
