@@ -102,7 +102,7 @@ impl Drainer {
                 biased;
                 Ok(()) = close_by.changed() => {}
                 record = rx.recv() => match record {
-                    Some(record) => self.take(record, &rx, &mut close_by).await,
+                    Some(record) => Box::pin(self.take(record, &rx, &mut close_by)).await,
                     None => return,
                 },
             }
@@ -110,7 +110,7 @@ impl Drainer {
         rx.close();
         while let Some(record) = rx.recv().await {
             if Instant::now() < deadline {
-                self.take(record, &rx, &mut close_by).await;
+                Box::pin(self.take(record, &rx, &mut close_by)).await;
             } else if self.unsettled.settle() {
                 self.dropped.one(CdrDrop::CloseDeadline);
             }
