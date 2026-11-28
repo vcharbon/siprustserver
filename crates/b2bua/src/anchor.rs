@@ -109,10 +109,14 @@ pub(crate) async fn allocated(
 /// The media relay anchor a turn about to be discarded left its call
 /// holding: the record the call goes on from keeps it ([`keep_anchor`]), so
 /// the call's end releases the session the turn's consult allocated.
-#[derive(Default)]
 pub(crate) struct Discarded(Option<Box<CallAnchor>>);
 
 impl Discarded {
+    /// No anchor.
+    pub(crate) fn none() -> Self {
+        Self(None)
+    }
+
     /// What `call`, the result of the turn, holds.
     pub(crate) fn of(call: &Call) -> Self {
         Self(anchor_of(call).map(Box::new))

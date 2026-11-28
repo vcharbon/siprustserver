@@ -221,6 +221,7 @@ pub enum FireAndForgetEffect {
     /// A command to the media relay an anchored call holds a session on
     /// ([`crate::anchor`]): queued behind the turn's SIP, in emission order,
     /// and never answered to the call.
+    #[cfg(feature = "media")]
     Anchor(crate::anchor::AnchorCommand),
     /// Re-enter the handler chain with an internally-generated event.
     Reenter(Box<CallEvent>),

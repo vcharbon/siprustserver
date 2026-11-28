@@ -116,11 +116,22 @@ pub async fn node_probed(
     services: Vec<crate::rules::ServiceDef>,
     turn_probe: crate::turn_probe::TurnProbes,
 ) -> Node {
-    node_given(net, ordinal, decision, tune, services, turn_probe, None).await
+    node_given(
+        net,
+        ordinal,
+        decision,
+        tune,
+        services,
+        turn_probe,
+        #[cfg(feature = "media")]
+        None,
+    )
+    .await
 }
 
 /// [`node_probed`] given the media relay `anchor` ([`crate::anchor`]);
 /// `None` anchors nothing.
+#[cfg(feature = "media")]
 pub async fn node_anchored(
     net: &SimulatedSignalingNetwork,
     ordinal: &str,
@@ -142,7 +153,7 @@ async fn node_given(
     tune: impl FnOnce(&mut B2buaConfig),
     services: Vec<crate::rules::ServiceDef>,
     turn_probe: crate::turn_probe::TurnProbes,
-    anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
+    #[cfg(feature = "media")] anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
 ) -> Node {
     let clock = Clock::test_at(0);
     let sip_addr = SocketAddr::from(NODE_SIP_ADDR);
@@ -204,7 +215,14 @@ async fn node_given(
         capacity: None,
     };
     Node {
-        core: B2buaCore::spawn_given(endpoint, deps, services, None, anchor),
+        core: B2buaCore::spawn_given(
+            endpoint,
+            deps,
+            services,
+            None,
+            #[cfg(feature = "media")]
+            anchor,
+        ),
         membership: view,
         store,
         cdr,

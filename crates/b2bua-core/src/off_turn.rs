@@ -77,7 +77,9 @@ fn image_of(fx: &FireAndForgetEffect, now_ms: i64) -> Option<OffTurnRequest> {
                 change: *change,
             }
         }
-        FireAndForgetEffect::Reenter(_) | FireAndForgetEffect::Anchor(_) => return None,
+        FireAndForgetEffect::Reenter(_) => return None,
+        #[cfg(feature = "media")]
+        FireAndForgetEffect::Anchor(_) => return None,
     })
 }
 

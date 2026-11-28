@@ -66,7 +66,7 @@ pub(super) async fn process(
     }
 
     let mut probe_failed = false;
-    let mut discarded = crate::anchor::Discarded::default();
+    let mut discarded = crate::anchor::Discarded::none();
     let result = if res.initial_invite {
         let (req, src, datagram) = match event {
             CallEvent::Sip { message, src, datagram } => match message.as_ref() {

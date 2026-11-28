@@ -166,6 +166,6 @@ pub(crate) fn stated_refusal(
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "media"))]
 #[path = "apply_reject_tests.rs"]
 mod tests;

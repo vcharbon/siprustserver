@@ -43,7 +43,7 @@ mod deferred_copy;
 mod deferred_parks;
 mod departure;
 mod dialog_gate;
-#[cfg(test)]
+#[cfg(all(test, feature = "media"))]
 mod discarded_turn_tests;
 mod discharged;
 mod dropped_on_delete;
@@ -270,6 +270,7 @@ pub struct RouterCtx {
     pub adaptation_http: Option<Arc<AdaptationHttpPort>>,
     /// The media relay the host gave the worker ([`crate::anchor`]); `None`:
     /// no call is anchored.
+    #[cfg(feature = "media")]
     pub anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
 }
 

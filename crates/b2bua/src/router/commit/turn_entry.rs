@@ -169,6 +169,7 @@ fn call_out(ctx: &Arc<RouterCtx>, call: &Call, eff: FireAndForgetEffect) {
                 },
             );
         }
+        #[cfg(feature = "media")]
         FireAndForgetEffect::Anchor(command) => {
             if let Some(anchor) = &ctx.anchor {
                 anchor.command(command);

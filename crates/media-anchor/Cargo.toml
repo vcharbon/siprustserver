@@ -17,13 +17,13 @@ workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
-b2bua = { path = "../b2bua" }
+b2bua = { path = "../b2bua", features = ["media"] }
 media-relay = { path = "../media-relay" }
 media-relay-core = { path = "../media-relay-core" }
 tokio = { workspace = true }
 
 [dev-dependencies]
-b2bua-harness = { path = "../b2bua-harness" }
+b2bua-harness = { path = "../b2bua-harness", features = ["media"] }
 call = { path = "../call" }
 media-harness = { path = "../media-harness" }
 scenario-harness = { path = "../scenario-harness" }

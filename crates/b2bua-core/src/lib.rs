@@ -41,7 +41,11 @@
     )
 )]
 
+#[cfg(feature = "media")]
 pub mod anchor;
+#[cfg(not(feature = "media"))]
+#[path = "anchor_off.rs"]
+pub(crate) mod anchor;
 pub mod answer_deadline;
 pub mod answered_finals;
 pub mod attempts;

@@ -131,6 +131,7 @@ fn a_service_value_is_measured_by_its_encoding() {
     assert_eq!(out.unwrap_err().cap, Cap::ExtBytes, "a value past its cap trips");
 }
 
+#[cfg(feature = "media")]
 #[test]
 fn the_media_relay_anchors_slot_is_no_services_value() {
     let mut call = call();

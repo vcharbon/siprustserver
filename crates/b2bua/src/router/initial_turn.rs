@@ -228,6 +228,7 @@ pub(super) async fn initial_invite_turn(
             &caller,
             ctx.decision.as_ref(),
             &ctx.limiter,
+            #[cfg(feature = "media")]
             crate::anchor::Anchoring::of(ctx),
             &ctx.config,
             &owners,

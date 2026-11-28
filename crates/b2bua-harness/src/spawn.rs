@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 use b2bua::config::B2buaConfig;
 use b2bua::metrics::B2buaMetrics;
+use b2bua::overload::OverloadSignal;
+use b2bua::rules::ServiceDef;
 use b2bua::store::{CallStore, FaultInjectingCallStore, InMemoryCallStore, StoreFaults};
 use b2bua::{B2buaCore, B2buaDeps};
 use sip_net::UdpEndpoint;
@@ -32,12 +34,21 @@ pub fn spawn_b2bua_core(
     spawn_core(endpoint, params, None, tune)
 }
 
+/// The media relay a SUT is given, with the engine's `media` feature.
+#[cfg(feature = "media")]
+pub(crate) type Relay = Option<Arc<dyn b2bua::anchor::AnchorPort>>;
+
+/// The media relay a SUT is given: none can be, without the engine's
+/// `media` feature.
+#[cfg(not(feature = "media"))]
+pub(crate) type Relay = Option<std::convert::Infallible>;
+
 /// [`spawn_b2bua_core`], the worker anchored on the media relay `anchor`
-/// ([`B2buaCore::spawn_anchored`]); `None` anchors no call.
+/// (`B2buaCore::spawn_anchored`); `None` anchors no call.
 pub(crate) fn spawn_core(
     endpoint: Box<dyn UdpEndpoint>,
     params: B2buaSpawnParams,
-    anchor: Option<Arc<dyn b2bua::anchor::AnchorPort>>,
+    anchor: Relay,
     tune: impl FnOnce(&mut B2buaConfig),
 ) -> B2buaCore {
     let B2buaSpawnParams {
@@ -116,6 +127,29 @@ pub(crate) fn spawn_core(
         compose,
         capacity,
     };
-    observe::NodeScope::named(node)
-        .enter(|| B2buaCore::spawn_anchored(endpoint, deps, services, overload, anchor))
+    observe::NodeScope::named(node).enter(|| spawned(endpoint, deps, services, overload, anchor))
+}
+
+/// The worker on `endpoint`, given the media relay `anchor`.
+#[cfg(feature = "media")]
+fn spawned(
+    endpoint: Box<dyn UdpEndpoint>,
+    deps: B2buaDeps,
+    services: Vec<ServiceDef>,
+    overload: Option<OverloadSignal>,
+    anchor: Relay,
+) -> B2buaCore {
+    B2buaCore::spawn_anchored(endpoint, deps, services, overload, anchor)
+}
+
+/// The worker on `endpoint`; no relay is given.
+#[cfg(not(feature = "media"))]
+fn spawned(
+    endpoint: Box<dyn UdpEndpoint>,
+    deps: B2buaDeps,
+    services: Vec<ServiceDef>,
+    overload: Option<OverloadSignal>,
+    _anchor: Relay,
+) -> B2buaCore {
+    B2buaCore::spawn_with_overload(endpoint, deps, services, overload)
 }

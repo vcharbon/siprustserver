@@ -1,0 +1,46 @@
+//! The media relay anchor's hooks in a build without the `media` feature: no
+//! call carries an anchor, and each hook leaves what it is handed as it is.
+//! Each function stands in for its namesake of the feature's `anchor` module,
+//! so the engine reaches either through one path.
+
+use std::ops::Range;
+
+use call::Call;
+
+use crate::effects::{HandlerEffects, OutboundSipEffect};
+use crate::rules::relay::{Author, Carried};
+
+/// `body` and where it holds its description, as handed.
+pub(crate) fn anchor_on_leg(
+    _call: &mut Call,
+    _leg_id: &str,
+    _author: Author<'_>,
+    _carried: Carried,
+    body: Vec<u8>,
+    description: Option<Range<usize>>,
+) -> (Vec<u8>, Option<Range<usize>>) {
+    (body, description)
+}
+
+/// Leaves the dialled INVITE and the call as they are.
+pub(crate) fn anchor_dialled_invite(
+    _call: &mut Call,
+    _leg_id: &str,
+    _by: Option<Author<'_>>,
+    _effect: &mut OutboundSipEffect,
+) {
+}
+
+/// `cross(call)`.
+pub(crate) fn previewing<R>(call: &mut Call, cross: impl FnOnce(&mut Call) -> R) -> R {
+    cross(call)
+}
+
+/// Leaves the call as it is.
+pub(crate) fn exchange_opened(_call: &mut Call) {}
+
+/// Leaves the call as it is.
+pub(crate) fn offer_refused(_call: &mut Call, _leg_id: &str) {}
+
+/// Leaves the call and its effects as they are.
+pub(crate) fn state_far_addresses(_call: &mut Call, _effects: &mut HandlerEffects) {}

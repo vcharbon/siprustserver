@@ -65,6 +65,7 @@ pub mod projection;
 pub mod received;
 pub mod remote_target;
 pub mod sdp;
+#[cfg(feature = "media")]
 pub mod sdp_anchor;
 pub mod sdp_answer;
 pub mod sdp_diff;
@@ -114,6 +115,7 @@ pub use sdp::{
     SdpValidationError,
 };
 /// A description moved onto a media relay's address, and where its author receives.
+#[cfg(feature = "media")]
 pub use sdp_anchor::{anchor_description, anchored_stream, StreamAddress};
 /// Answers composed on a party's behalf out of its own earlier description (RFC 3264 §6).
 pub use sdp_answer::{

@@ -44,7 +44,11 @@
 
 pub(crate) mod abort_on_drop;
 pub mod admission;
+#[cfg(feature = "media")]
 pub mod anchor;
+#[cfg(not(feature = "media"))]
+#[path = "anchor_off.rs"]
+pub(crate) mod anchor;
 pub mod capacity;
 pub mod cdr;
 pub mod decision;

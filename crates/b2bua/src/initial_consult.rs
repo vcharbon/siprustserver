@@ -60,15 +60,15 @@ pub enum Consulted {
 /// With the `media` feature, `anchor`, when the worker is given a media
 /// relay, grants a routed call its session before the route is applied, so
 /// the INVITE it dials names the relay (`anchor::allocated`). `cancelled`
-/// reads whether the caller
-/// CANCELed the setup; it is read once, after the consult's last await.
+/// reads whether the caller CANCELed the setup; it is read once, after the
+/// consult's last await.
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_initial_invite(
     mut call: Call,
     a_invite: &SipRequest,
     decision: &DeadlineDecisionEngine,
     limiter: &LimiterWorker,
-    anchor: Option<crate::anchor::Anchoring<'_>>,
+    #[cfg(feature = "media")] anchor: Option<crate::anchor::Anchoring<'_>>,
     config: &B2buaConfig,
     owners: &Owners,
     turn: &mut TurnScope,
@@ -103,6 +103,7 @@ pub async fn handle_initial_invite(
     trace::intake::record_new_call(&call, request_json, &response, sent_at_ms, received_at_ms);
 
     let treated = treatment(call, response, a_invite, config, now_ms);
+    #[cfg(feature = "media")]
     let treated = crate::anchor::allocated(anchor, treated, a_invite, config, now_ms, budget).await;
     let (applied, routed) = match treated {
         Initial::Route { call, route } => {

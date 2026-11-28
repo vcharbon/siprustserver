@@ -198,6 +198,7 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
             &caller,
             ctx.decision.as_ref(),
             &ctx.limiter,
+            #[cfg(feature = "media")]
             crate::anchor::Anchoring::of(ctx),
             &ctx.config,
             &owners,

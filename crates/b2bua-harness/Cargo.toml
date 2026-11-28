@@ -12,6 +12,11 @@ side = "aware"
 [lints]
 workspace = true
 
+[features]
+# The SUT given a media relay (`B2buaSutBuilder::anchor`): the engine's
+# `media` feature, forwarded.
+media = ["b2bua/media"]
+
 [dependencies]
 # The cluster key every harness worker signs its via-extension with.
 sip-ids = { path = "../sip-ids" }

@@ -115,7 +115,7 @@ pub struct B2buaSutBuilder {
     turn_probe: Option<b2bua::TurnProbes>,
     untraced: bool,
     clock: Option<Clock>,
-    anchor: Option<Arc<dyn b2bua::anchor::AnchorPort>>,
+    anchor: spawn::Relay,
 }
 
 impl B2buaSutBuilder {
@@ -152,6 +152,7 @@ impl B2buaSutBuilder {
 
     /// Anchor every call the SUT routes on the media relay `anchor`
     /// ([`B2buaCore::spawn_anchored`]). Default: none.
+    #[cfg(feature = "media")]
     pub fn anchor(mut self, anchor: Arc<dyn b2bua::anchor::AnchorPort>) -> Self {
         self.anchor = Some(anchor);
         self

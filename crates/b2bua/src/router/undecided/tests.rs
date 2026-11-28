@@ -167,8 +167,10 @@ async fn a_reask_past_a_cap_trips_and_dials_nothing() {
 }
 
 /// A media relay granting every call the session `relay#1`.
+#[cfg(feature = "media")]
 struct Granting;
 
+#[cfg(feature = "media")]
 #[async_trait::async_trait]
 impl crate::anchor::AnchorPort for Granting {
     async fn allocate(
@@ -189,6 +191,7 @@ impl crate::anchor::AnchorPort for Granting {
 /// A re-ask whose consult allocated a relay session before its route
 /// tripped a cap leaves the session's grant on the safepoint, the record
 /// the call ends from, so the call's end releases it.
+#[cfg(feature = "media")]
 #[tokio::test(start_paused = true)]
 async fn a_reask_past_a_cap_after_its_allocation_leaves_the_grant_on_the_safepoint() {
     use std::sync::Arc;

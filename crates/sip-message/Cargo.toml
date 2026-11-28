@@ -26,6 +26,10 @@ rvoip-oracle = ["dep:rvoip-sip-core"]
 # datagram only through the parser; production closures refuse this feature
 # (`purity.toml`).
 sniff = []
+# `media`: a description moved onto a media relay's address (`sdp_anchor`),
+# for the B2BUA's media relay anchor. Off by default: a build that does not
+# turn it on compiles none of it (docs/glossary/media-relay.md).
+media = []
 
 [dependencies]
 rvoip-sip-core = { version = "0.4", optional = true }
