@@ -6,6 +6,8 @@ use std::collections::BTreeSet;
 use sip_message::header;
 use sip_message::{SipRequest, SipResponse};
 
+use crate::held::HeldBytes;
+
 /// A provisional's dialog (Call-ID, the UA's tag, the peer's) and its `RSeq`
 /// and INVITE CSeq.
 type Sent = (String, String, String, u32, u32);
@@ -42,5 +44,11 @@ impl ReliableSent {
         let key =
             (prack.call_id().to_string(), local.into(), remote.into(), rack.rseq(), rack.seq());
         rack.method().as_str() == "INVITE" && self.0.contains(&key)
+    }
+}
+
+impl HeldBytes for ReliableSent {
+    fn held_bytes(&self) -> usize {
+        self.0.held_bytes()
     }
 }

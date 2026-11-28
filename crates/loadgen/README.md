@@ -223,6 +223,16 @@ keepalives on both legs for `--long-hold-secs`, then BYEs.
 by `--sample-cap` per bucket); watch `loadgen_process_resident_memory_bytes`.
 `--report-interval-secs N` rewrites the on-disk report every N s.
 
+Each call's judge state (its UAs' dialog judges, its departure log, its loss
+notes and the facts its outcome record states) is measured when its last
+reader reads it, an estimate of the heap bytes it holds by capacity.
+`loadgen_judge_held_bytes_total{stream,shape,state}` sums them per structure,
+`loadgen_judge_calls_total{stream,shape}` counts the calls measured, and
+`loadgen_judge_held_bytes_max{stream,shape}` is the largest call. The
+fake-lane figures per shape: `cargo nextest run --workspace -E
+'package(=loadgen) & binary(it)' --run-ignored only judge_bytes:: --no-capture`
+(`tests/it/judge_bytes.rs`).
+
 ### The parameters axis: binding pools (`--case` / `case=`)
 
 An `e2e-model` Test case (`e2e/schemas/test-case.schema.json`) attached to the

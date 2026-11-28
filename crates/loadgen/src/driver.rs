@@ -494,7 +494,9 @@ pub(crate) async fn run_one(
     // The ladder takes the call's messages once its traffic is over.
     let fold = record::ladder_fold(&reporter, id, &tally, &outcome);
     let excused = binder.loss_excused(ctx.loss_notes(), alice.name().to_string());
-    let write = record::outcome_write(outcomes, wire, id, outcome, ended_at_ms, excused);
+    let (state, notes) = (binder.judge_state(), ctx.loss_notes());
+    let judged = record::Judged { reporter: reporter.clone(), state, notes };
+    let write = record::outcome_write(outcomes, wire, id, outcome, ended_at_ms, excused, judged);
     tail.finish(fold, Box::new(write), awaits);
     rtts.finish();
     reporter.dec_inflight();

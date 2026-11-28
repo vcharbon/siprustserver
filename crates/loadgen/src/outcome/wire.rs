@@ -12,6 +12,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use scenario_harness::held::{in_arc, HeldBytes};
 use sip_clock::Clock;
 use sip_message::header::{cause_key, retry_after_seconds};
 use sip_message::sip_str::SipStr;
@@ -21,6 +22,7 @@ use crate::mux::{Datagram, Dir, LossTap, Side, WireTap};
 
 mod excuse;
 mod finals;
+mod held;
 mod received;
 
 pub use excuse::Refusal;
@@ -225,6 +227,12 @@ impl CallWire {
     /// The facts seen so far.
     pub fn facts(&self) -> WireFacts {
         self.facts.lock().unwrap().clone()
+    }
+
+    /// The heap bytes of the facts every clone shares, an estimate
+    /// ([`scenario_harness::held`]).
+    pub fn held_bytes(&self) -> usize {
+        in_arc::<Mutex<WireFacts>>(self.facts.lock().unwrap().held_bytes())
     }
 }
 

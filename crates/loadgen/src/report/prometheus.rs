@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 
-use super::Reporter;
+use super::{JudgeTally, Reporter};
 use crate::catalogue::DEFAULT_STREAM;
 use crate::hist::Hist;
 use crate::scenarios::ScenarioId;
@@ -74,6 +74,15 @@ impl Reporter {
                 .iter()
                 .map(|((s, exchange), h)| ([st, *s, exchange.label()], h.histogram_value())),
         );
+        let mut judge: BTreeMap<ScenarioId, JudgeTally> =
+            g.declared.iter().map(|s| (*s, JudgeTally::default())).collect();
+        judge.extend(g.judge.iter().map(|(s, t)| (*s, *t)));
+        c::JUDGE_CALLS.render_rows(&mut out, judge.iter().map(|(s, t)| ([st, *s], t.calls)));
+        c::JUDGE_HELD_BYTES.render_rows(
+            &mut out,
+            judge.iter().flat_map(|(s, t)| t.sum.parts().map(|(part, n)| ([st, *s, part], n))),
+        );
+        c::JUDGE_HELD_BYTES_MAX.render_rows(&mut out, judge.iter().map(|(s, t)| ([st, *s], t.max)));
         out
     }
 

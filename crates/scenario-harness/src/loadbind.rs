@@ -51,6 +51,9 @@ use sip_net_testkit::{with_all_contracts, ScopedAuditOptions, SimulatedSignaling
 use crate::agent::{decide_rr_fold, Agent, Ids};
 use crate::dialogs::{AheadOfFinal, Departures, DialogJudge, DialogJudging, DialogOptIns};
 
+mod judge_state;
+pub use judge_state::JudgeState;
+
 /// The result of applying the structural waivers to a sampled call's audit
 /// (ADR-0024 §6): the surviving findings plus a per-waiver "did it filter
 /// anything" mask aligned to the input scopes — the load driver buckets the
@@ -78,6 +81,8 @@ pub struct AgentBinder {
     /// What the judges read of a request reaching the SUT ahead of its UA's
     /// own final, once [`judge_departures`](Self::judge_departures) set it.
     ahead_of_final: std::sync::Mutex<Option<AheadOfFinal>>,
+    /// The departure log [`judge_departures`](Self::judge_departures) set.
+    departures: std::sync::Mutex<Option<Departures>>,
 }
 
 impl AgentBinder {
@@ -161,6 +166,7 @@ impl AgentBinder {
                 recv_timeout,
                 judges: Default::default(),
                 ahead_of_final: Default::default(),
+                departures: Default::default(),
             };
         }
         // Recording path: wrap the raw network in the recorder + the default RFC
@@ -186,6 +192,7 @@ impl AgentBinder {
             recv_timeout,
             judges: Default::default(),
             ahead_of_final: Default::default(),
+            departures: Default::default(),
         }
     }
 
@@ -209,11 +216,21 @@ impl AgentBinder {
     /// the SUT ahead of the UA's own final ([`Departures`]): the call's loss
     /// model drops and holds copies the judge never sees.
     pub fn judge_departures(&self, log: Departures) {
-        let ahead = AheadOfFinal::from_departures(log);
+        let ahead = AheadOfFinal::from_departures(log.clone());
         for judge in self.judges.lock().unwrap().iter() {
             judge.set_ahead_of_final(ahead.clone());
         }
         *self.ahead_of_final.lock().unwrap() = Some(ahead);
+        *self.departures.lock().unwrap() = Some(log);
+    }
+
+    /// A handle on the dialog judges of the agents bound so far and the
+    /// departure log they read, which outlives the binder.
+    pub fn judge_state(&self) -> JudgeState {
+        JudgeState {
+            judges: self.judges.lock().unwrap().clone(),
+            departures: self.departures.lock().unwrap().clone(),
+        }
     }
 
     /// Whether this binder records (the call was sampled).

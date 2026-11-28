@@ -1,7 +1,7 @@
 //! The load generator's catalogued metric families: completed calls and
 //! their latency per scenario, the accepted branch or failed step of each,
-//! the SIP round trips per scenario and exchange,
-//! the demux's canaries, the simulated loss, the offered rate and the
+//! the SIP round trips per scenario and exchange, the heap bytes the calls'
+//! judge state held, the demux's canaries, the simulated loss, the offered rate and the
 //! process's RSS. [`CATALOGUE`] lists
 //! them in `/metrics` order.
 
@@ -138,6 +138,31 @@ pub const RTT_SECONDS: Family = Family::histogram(
     "loadgen_rtt_seconds",
     Labels::Product(&[STREAM, SHAPE, EXCHANGE]),
     "SIP round trip of one exchange, from the first transmission (no scripted timer inside).",
+)
+.semi_open();
+
+/// One structure of a call's judge state, as `JudgeBytes::parts` names it.
+pub const JUDGE_STATE: Dim =
+    Dim::new("state", &["dialogs", "departures", "loss_notes", "call_wire"]);
+
+pub const JUDGE_CALLS: Family = Family::counter(
+    "loadgen_judge_calls_total",
+    Labels::Product(&[STREAM, SHAPE]),
+    "Finished calls whose judge state was measured when its last reader read it.",
+)
+.semi_open();
+
+pub const JUDGE_HELD_BYTES: Family = Family::counter(
+    "loadgen_judge_held_bytes_total",
+    Labels::Product(&[STREAM, SHAPE, JUDGE_STATE]),
+    "Heap bytes the judge state of each measured call held, summed over the calls, by structure (an estimate by capacity).",
+)
+.semi_open();
+
+pub const JUDGE_HELD_BYTES_MAX: Family = Family::gauge(
+    "loadgen_judge_held_bytes_max",
+    Labels::Product(&[STREAM, SHAPE]),
+    "The most heap bytes one measured call's judge state held, all structures (an estimate by capacity).",
 )
 .semi_open();
 
@@ -317,6 +342,9 @@ pub const CATALOGUE: Catalogue = Catalogue {
         E2E_LATENCY_SECONDS,
         CHECKPOINT_LATENCY_SECONDS,
         RTT_SECONDS,
+        JUDGE_CALLS,
+        JUDGE_HELD_BYTES,
+        JUDGE_HELD_BYTES_MAX,
         MUX_ORPHAN,
         MUX_ORPHAN_OVERFLOW,
         MUX_REGISTRY_SIZE,

@@ -4,6 +4,8 @@
 
 use std::sync::{Arc, Mutex};
 
+use crate::held::{in_arc, HeldBytes};
+
 /// One datagram the loss model dropped, to or from a party of the call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LostMessage {
@@ -94,5 +96,37 @@ impl LossNotes {
     /// Stop handing notes to the sink.
     pub fn unwatch(&self) {
         self.0.lock().unwrap().sink = None;
+    }
+
+    /// The heap bytes of the notes every clone shares, an estimate
+    /// ([`crate::held`]); a watching sink's captures are not counted.
+    pub fn held_bytes(&self) -> usize {
+        in_arc::<Mutex<Inner>>(self.0.lock().unwrap().notes.held_bytes())
+    }
+}
+
+impl HeldBytes for LostMessage {
+    fn held_bytes(&self) -> usize {
+        let LostMessage {
+            leg,
+            inbound: _,
+            method,
+            status: _,
+            cseq_method,
+            sdp: _,
+            reliable: _,
+            to_tag,
+            call_id,
+            from_tag,
+            cseq: _,
+            arrived_before,
+        } = self;
+        leg.held_bytes()
+            + method.held_bytes()
+            + cseq_method.held_bytes()
+            + to_tag.held_bytes()
+            + call_id.held_bytes()
+            + from_tag.held_bytes()
+            + arrived_before.held_bytes()
     }
 }

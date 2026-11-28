@@ -3,8 +3,9 @@
 //! named-checkpoint latency histograms, per-`(scenario, exchange)` SIP
 //! round-trip histograms, a bounded sample store (the first N
 //! callflows per `(scenario, class)` — **including OK**, so OK vs failing flows
-//! are comparable), the run's time series and last failures, a live
-//! Prometheus `/metrics` surface, and the load run index the report pages are
+//! are comparable), the run's time series and last failures, the heap bytes
+//! each scenario's calls held in judge state, a live Prometheus `/metrics`
+//! surface, and the load run index the report pages are
 //! rendered from (served live, written to disk).
 //!
 //! The memory ceiling is structural: counters and histograms are fixed-size;
@@ -109,6 +110,8 @@ struct Inner {
     live: live::Live,
     /// Per scenario, the message ladder of its calls.
     ladders: BTreeMap<ScenarioId, ladder::LadderAgg>,
+    /// Per scenario, the judge state its finished calls held.
+    judge: judge::JudgeTallies,
 }
 
 /// The bounded-memory load-test reporter. Cloneable handle via `Arc`.
@@ -384,12 +387,14 @@ mod disk;
 mod evidence;
 mod index;
 mod inspect;
+mod judge;
 mod ladder;
 mod live;
 mod pages;
 mod prometheus;
 mod series;
 pub use evidence::{CallEvidence, RenderedSample};
+pub use judge::{JudgeBytes, JudgeTally};
 pub use series::SERIES_TICK;
 
 #[cfg(test)]

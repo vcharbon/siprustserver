@@ -443,6 +443,9 @@ loadgen loadgen_ringing_received_total counter semi_open {stream}
 loadgen loadgen_e2e_latency_seconds histogram semi_open {stream,shape}
 loadgen loadgen_checkpoint_latency_seconds histogram semi_open {stream,shape,checkpoint}
 loadgen loadgen_rtt_seconds histogram semi_open {stream,shape,exchange}
+loadgen loadgen_judge_calls_total counter semi_open {stream,shape}
+loadgen loadgen_judge_held_bytes_total counter semi_open {stream,shape,state}
+loadgen loadgen_judge_held_bytes_max gauge semi_open {stream,shape}
 loadgen loadgen_mux_orphan_total counter capped:256 {stream,reason,method}
 loadgen loadgen_mux_orphan_overflow_total counter fixed {}
 loadgen loadgen_mux_registry_size gauge semi_open {stream}

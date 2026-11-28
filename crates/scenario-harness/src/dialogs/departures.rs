@@ -10,6 +10,7 @@ use sip_message::sniff;
 use sip_message::SipResponse;
 
 use super::wire_crossing::{DialogEnd, Ending};
+use crate::held::{in_arc, HeldBytes};
 
 /// The departures of one call's UAs, in the order they left; a clone notes
 /// into the same log.
@@ -83,6 +84,24 @@ impl Departures {
                 && d.sender_tag == *ua
         };
         Some(log.iter().position(|d| is_final(&d)).is_none_or(|at| left < at))
+    }
+
+    /// The heap bytes of the log every clone shares, an estimate
+    /// ([`crate::held`]).
+    pub fn held_bytes(&self) -> usize {
+        in_arc::<Mutex<Vec<Departed>>>(self.0.lock().unwrap().held_bytes())
+    }
+}
+
+impl HeldBytes for Departed {
+    fn held_bytes(&self) -> usize {
+        let Departed { call_id, cseq: _, cseq_method, method, status: _, branch, sender_tag } =
+            self;
+        call_id.held_bytes()
+            + cseq_method.held_bytes()
+            + method.held_bytes()
+            + branch.held_bytes()
+            + sender_tag.held_bytes()
     }
 }
 

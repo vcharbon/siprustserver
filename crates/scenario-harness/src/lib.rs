@@ -22,6 +22,7 @@ pub mod claim;
 pub mod dialogs;
 pub mod dsl;
 pub mod egress;
+pub mod held;
 pub mod legpick;
 pub mod loadbind;
 pub mod realcall;
@@ -62,7 +63,7 @@ pub use claim::{resolve_claim, ClaimRule};
 pub use legpick::{labelled_prefix_leg_picker, prefix_leg_picker, LegInfo, LegPicker};
 // The Send agent factory for the load-test driver (`crates/loadgen`), plus the
 // dependency-light check-verdict projection a sampled page renders.
-pub use loadbind::{AgentBinder, CheckNote};
+pub use loadbind::{AgentBinder, CheckNote, JudgeState};
 // The low-level scenarios-as-data DSL — for raw/torture cases that must send
 // exact (possibly malformed) bytes. `dsl::Agent` is the data-DSL agent handle;
 // the fluent `agent::Agent` (re-exported above) is the stateful UA.

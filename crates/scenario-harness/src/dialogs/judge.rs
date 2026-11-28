@@ -16,6 +16,8 @@ use super::wire_crossing::SentBeforeEnd;
 use super::wire_loss::LostOnTheWay;
 use crate::WaiverScope;
 
+mod held;
+
 /// The opt-ins a run declared for dialog verdicts: the `dialog-…` waivers,
 /// shared by the harness with every UA it binds.
 pub type DialogOptIns = Arc<Mutex<Vec<WaiverScope>>>;

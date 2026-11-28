@@ -84,7 +84,7 @@ pub use mux::{
     EndpointSpec, Exchange, LegInfo, LegPicker, MuxCore, Role, RttSink, TargetedDrop,
 };
 pub use rate::{Governor, RateHandle};
-pub use report::{CallEvidence, Reporter, ReporterCfg, SERIES_TICK};
+pub use report::{CallEvidence, JudgeBytes, JudgeTally, Reporter, ReporterCfg, SERIES_TICK};
 // The machine-readable run index (`load-result.json`) the reporter writes, from
 // the e2e axis data model. Re-exported so the CLI/tests use
 // one path (`loadgen::LoadRunIndex`) without a direct e2e-model dependency.

@@ -12,6 +12,8 @@ use sip_message::sniff::header_values;
 
 use super::WireFailure;
 
+mod held;
+
 /// RFC 3261 T2: how far apart a 487 and the BYE that ended its dialog arrive
 /// at most when the request was pending as the dialog ended.
 const T2_MS: i64 = 4_000;

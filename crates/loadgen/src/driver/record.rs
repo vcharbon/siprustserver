@@ -1,14 +1,18 @@
 //! What the driver hands the reporter beside a call's verdict: the record of
-//! a call that never ran, and a sample's phase-annotated detail.
+//! a call that never ran, a sample's phase-annotated detail, and the bytes a
+//! call's judge state held.
 
 use std::sync::Arc;
 use std::time::Duration;
+
+use scenario_harness::realcall::LossNotes;
+use scenario_harness::JudgeState;
 
 use crate::class::{CallOutcome, ResultClass};
 use crate::ctx::CallCtx;
 use crate::mux::CallTally;
 use crate::outcome::{CallWire, OutcomeSink};
-use crate::report::{CallEvidence, RenderedSample, Reporter};
+use crate::report::{CallEvidence, JudgeBytes, RenderedSample, Reporter};
 use crate::scenarios::ScenarioId;
 
 /// Record a call that never ran (refused before any datagram) and close its
@@ -45,7 +49,9 @@ pub(super) fn record_unrun(
 
 /// What writes the call's outcome record into `sink` from `wire`'s facts as
 /// they stand when it runs, the call ended at `ended_at_ms`, less the
-/// refusals `excused` names then ([`CallWire::excuse`]).
+/// refusals `excused` names then ([`CallWire::excuse`]); then hands
+/// `judged`'s reporter the bytes the call's judge state holds, whether or
+/// not a record is written: the last reader of that state.
 pub(super) fn outcome_write(
     sink: Option<Arc<OutcomeSink>>,
     wire: Option<CallWire>,
@@ -53,12 +59,37 @@ pub(super) fn outcome_write(
     outcome: CallOutcome,
     ended_at_ms: i64,
     excused: impl FnOnce() -> Vec<crate::outcome::wire::Refusal> + Send,
+    judged: Judged,
 ) -> impl FnOnce() + Send {
     move || {
-        if let (Some(sink), Some(wire)) = (sink, wire) {
+        if let (Some(sink), Some(wire)) = (sink, &wire) {
             wire.excuse(&excused());
             crate::outcome::write_call(&sink, id, &wire.facts(), &outcome, ended_at_ms);
         }
+        judged.report(id, wire.as_ref());
+    }
+}
+
+/// A call's judge state beside its wire facts: its UAs' dialog judges and
+/// departure log, and its loss notes; and the reporter told what they hold.
+pub(super) struct Judged {
+    pub(super) reporter: Arc<Reporter>,
+    pub(super) state: JudgeState,
+    pub(super) notes: LossNotes,
+}
+
+impl Judged {
+    /// Hand the reporter the bytes the judge state and `wire` hold now, as
+    /// the `id` call's.
+    fn report(self, id: ScenarioId, wire: Option<&CallWire>) {
+        let bytes = |n: usize| n as u64;
+        let held = JudgeBytes {
+            dialogs: bytes(self.state.dialogs_held_bytes()),
+            departures: bytes(self.state.departures_held_bytes()),
+            loss_notes: bytes(self.notes.held_bytes()),
+            call_wire: bytes(wire.map_or(0, CallWire::held_bytes)),
+        };
+        self.reporter.record_judge_bytes(id, held);
     }
 }
 
