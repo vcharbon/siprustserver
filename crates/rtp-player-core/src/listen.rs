@@ -85,6 +85,7 @@ impl Listener {
         source.rtp(packet.seq(), packet.payload().len());
         let number = packet.payload_type().get();
         if number == self.config.event_payload_number {
+            source.timed(at, packet.timestamp());
             match TelephoneEvent::parse_all(packet.payload()) {
                 Ok(blocks) => {
                     let counts = source.events(
@@ -107,7 +108,8 @@ impl Listener {
             self.heard.unknown_payload = self.heard.unknown_payload.saturating_add(1);
             return;
         };
-        source.audio(at, packet.timestamp(), packet.marker());
+        source.timed(at, packet.timestamp());
+        source.audio(packet.marker());
         let room = limits.pcm_samples.saturating_sub(self.heard.pcm.len());
         let payload = packet.payload();
         let kept = payload.get(..room).unwrap_or(payload);

@@ -83,13 +83,18 @@ impl Source {
         self.heard_since_report = true;
     }
 
-    /// An audio packet of timestamp `timestamp` read at `at`, the start of a
-    /// talkspurt when `marker`: the jitter estimate moves by its transit's
-    /// change (RFC 3550 appendix A.8), in ticks of the 8 kHz clock.
-    pub(crate) fn audio(&mut self, at: Duration, timestamp: Timestamp, marker: bool) {
+    /// An audio packet, the start of a talkspurt when `marker`.
+    pub(crate) fn audio(&mut self, marker: bool) {
         if marker {
             self.talkspurts = self.talkspurts.saturating_add(1);
         }
+    }
+
+    /// A packet on the 8 kHz clock, audio or event, of timestamp `timestamp`
+    /// read at `at`: the jitter estimate moves by its transit's change (RFC
+    /// 3550 appendix A.8), the packets of an event, which share one
+    /// timestamp, included (RFC 4733 §2.5.2.2).
+    pub(crate) fn timed(&mut self, at: Duration, timestamp: Timestamp) {
         let arrival = low32(ticks_floor(at));
         let transit = arrival.wrapping_sub(timestamp.get()).cast_signed();
         if let Some(previous) = self.transit {
