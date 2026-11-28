@@ -15,8 +15,12 @@
 //!   decision INVITE ─▶ b1, its decision answers in 4.5 s · +1.5 s b1 is
 //!            withdrawn and drains, the host exits it (endpoint gone, process
 //!            dead) when the drain returns · the decision lands at +3 s: b1
-//!            dials the callee, then exits caught up · the callee's 200 and
-//!            the BYE reach b2 · the caller is answered, one consult, one CDR
+//!            dials the callee, who answers, then exits caught up · the BYE
+//!            reaches b2 · the caller is answered, one consult, one CDR
+//!   late     a static pool · +2.4 s INVITE ─▶ b1, inside W, its decision
+//!            answers in 4.5 s · b1 exits caught up once it is applied,
+//!            inside the grace (W + the decision timeout) · the caller is
+//!            answered, one consult, one CDR
 //!   static   a static pool: no slice, the proxy places on its probe's
 //!            answers · a call on b1 backed by b2 · b1 drains, the host
 //!            exits it when the drain returns: caught up once W has ended,
@@ -299,6 +303,57 @@ async fn a_static_pool_worker_exits_caught_up_once_its_window_has_ended() {
     fh.advance(Duration::from_secs(5)).await;
     assert_eq!(consults.load(Ordering::SeqCst), 1);
     assert_eq!(rejections_to(&fh, &alice), 0);
+    reboot_and_reclaim(&mut fh, &mut b1, &b2, "b1", &proxy).await;
+    settle_to_one_cdr(&fh, &[&alice, &bob], &[&b1, &b2], &call_ref).await;
+    fh.assert_sip_rfc_clean(name);
+    drop(proxy);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_accepted_as_the_window_ends_is_decided_before_the_exit_inside_the_grace() {
+    let name = "drain-window-then-a-slow-decision";
+    let mut fh = FailoverHarness::new(name, &["b1", "b2"]);
+    let alice = fh.agent("alice", ALICE).await;
+    let bob = fh.agent("bob", BOB).await;
+    let route = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.1", 5070));
+    let (decision, consults) = CountedDecision::counting(route, SLOW_DECISION);
+    let (proxy, mut b1, b2) = bring_up_deciding(&mut fh, decision).await;
+
+    let t0 = fh.now_ms();
+    let mut host = Host::drain(&mut fh, &b1, false);
+    host.advance(&mut fh, &mut b1, Duration::from_millis(2_400)).await;
+    let late = call_id_placed_on("b1", "late");
+    let invite = alice.invite(&bob).with_sdp(OFFER_SDP).through(proxy.addr());
+    let mut call = invite.with_call_id(&late).send().await;
+    call.expect(100).await;
+    let received = fh.now_ms();
+    let dials = |fh: &FailoverHarness| dialled(fh, &bob) > 0;
+    host.advance_until(&mut fh, &mut b1, Duration::from_secs(5), dials).await;
+    assert!(host.exited.is_none(), "no exit while the call awaits its decision");
+
+    let mut uas = bob.receive("INVITE").await;
+    assert_eq!(worker_ordinals(uas.request()).0, "b1");
+    uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+    let call_ref = format!("b1|{late}|{}", dialog.local_tag());
+    host.advance(&mut fh, &mut b1, Duration::from_secs(2)).await;
+
+    let (out, exited_at) = host.exited.expect("the drain returned and the process exited");
+    assert_eq!(out.exit, DrainExit::CaughtUp, "b2 holds the answered call: {out:?}");
+    let decided = received + i64::try_from(SLOW_DECISION.as_millis()).unwrap();
+    assert!(exited_at >= decided, "the exit waits for the decision: {exited_at} < {decided}");
+    let grace = i64::try_from(BOUNDS.grace.as_millis()).unwrap();
+    assert!(exited_at - t0 < grace, "and comes inside the grace: {}", exited_at - t0);
+
+    proxy.set_health("b1", WorkerHealth::Dead);
+    fh.advance(Duration::from_secs(1)).await;
+    hangup(&mut dialog, &bob).await;
+    fh.advance(Duration::from_secs(5)).await;
+    assert_eq!(dialled(&fh, &bob), 1, "the callee is dialled once");
+    assert_eq!(consults.load(Ordering::SeqCst), 1, "the decision is asked once");
+    assert_eq!(rejections_to(&fh, &alice), 0, "the caller is answered");
     reboot_and_reclaim(&mut fh, &mut b1, &b2, "b1", &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&b1, &b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
