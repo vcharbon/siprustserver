@@ -178,3 +178,35 @@ fn a_hold_through_a_relay_trips_no_rule() {
     let report = checked([alice, to_bob, bob, to_alice].concat(), anchored(true, false));
     assert_eq!(report.findings(), []);
 }
+
+/// Alice's hold reaches the relay at 1100: it stops forwarding bob to her
+/// there, while bob's leg is still sendrecv until his answer at 1200. The
+/// hold is under way on alice's leg: what the relay keeps meanwhile is not
+/// owed.
+#[test]
+fn a_relay_that_applies_a_hold_at_its_offer_trips_no_gating_rule() {
+    let alice = spurt(ALICE, SIDE_A, 0xa, 500, 1500);
+    let to_bob = relayed(&alice, SIDE_B, BOB, |_| true);
+    let bob = spurt(BOB, SIDE_B, 0xb, 500, 1200);
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |s| s.at_ms < 1100);
+    let report = checked([alice, to_bob, bob, to_alice].concat(), anchored(true, false));
+    assert_eq!(failing(&report), []);
+}
+
+/// Alice's BYE reaches the relay at 2100 and the relay stops forwarding to
+/// her there; its own BYE to bob leaves at 2150. What bob sends meanwhile
+/// is not owed: the relay's end of alice's leg has ended.
+#[test]
+fn a_relay_that_stops_at_the_bye_before_ending_the_far_leg_trips_no_gating_rule() {
+    let mut signalling = anchored(false, true);
+    signalling.sessions[1].ended = Some(Ending {
+        by: "relay-b".to_string(),
+        at: Instants { sent_ms: 2150, delivered_ms: Some(2250) },
+    });
+    let alice = spurt(ALICE, SIDE_A, 0xa, 500, 2000);
+    let to_bob = relayed(&alice, SIDE_B, BOB, |_| true);
+    let bob = spurt(BOB, SIDE_B, 0xb, 500, 2250);
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |s| s.at_ms < 2100);
+    let report = checked([alice, to_bob, bob, to_alice].concat(), signalling);
+    assert_eq!(failing(&report), []);
+}
