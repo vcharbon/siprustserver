@@ -29,8 +29,9 @@ impl ActionExecutor<'_> {
     /// 2xx to OPTIONS advertises what `relayed_options_advertisement` names
     /// (§11.2). A non-2xx final to an INVITE or an UPDATE refuses the offer
     /// an anchored call holds of the originator ([`crate::anchor::offer_refused`]);
-    /// a provisional that is not reliable previews the answer and settles
-    /// none ([`crate::anchor::previewing`]).
+    /// a provisional that leaves toward the originator unreliable, however it
+    /// arrived, previews the answer and settles none
+    /// ([`crate::anchor::previewing`]).
     pub(super) fn relay_pending_response(
         &mut self,
         call: &mut Call,
@@ -142,7 +143,7 @@ impl ActionExecutor<'_> {
                 our_tag: shown_tag_of(&pending).unwrap_or_default(),
                 peer_tag,
             });
-        let previews = (101..200).contains(&status) && relay::reliable_rseq(r.resp).is_none();
+        let previews = (101..200).contains(&status) && ladder.is_none();
         let relay_body = match &holder {
             RecordHolder::Retired(_) => r.body.clone(),
             RecordHolder::Dialog(_) => {
