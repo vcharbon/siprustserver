@@ -200,3 +200,6 @@ impl LimiterWorker {
         self.0.refreshes.due()
     }
 }
+
+#[cfg(test)]
+mod tests;
