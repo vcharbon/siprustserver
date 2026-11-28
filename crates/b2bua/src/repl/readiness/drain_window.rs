@@ -5,53 +5,41 @@
 //! INVITE that long; past it the node answers each with a bare 503, and no
 //! clean drain exit is taken before it ends.
 
-use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use tokio::time::Instant;
 
 use crate::drain::AcceptWindow;
 
-/// The latch instant and the window a drain opened on it.
+/// The latch instant and the window a drain opened on it, each set once.
 #[derive(Debug, Default)]
 pub(super) struct DrainWindow {
-    inner: Mutex<Window>,
-}
-
-#[derive(Debug, Default, Clone, Copy)]
-struct Window {
-    since: Option<Instant>,
-    accept: Option<Duration>,
+    since: OnceLock<Instant>,
+    accept: OnceLock<Duration>,
 }
 
 impl DrainWindow {
     /// Record `now` as the latch instant; a later latch keeps the first.
     pub(super) fn latch(&self, now: Instant) {
-        let mut window = self.lock();
-        window.since.get_or_insert(now);
+        let _ = self.since.set(now);
     }
 
     /// Accept new calls for `accept` after the latch instant; the first
     /// drain's window stands.
     pub(super) fn open(&self, accept: Duration) {
-        let mut window = self.lock();
-        window.accept.get_or_insert(accept);
+        let _ = self.accept.set(accept);
     }
 
     /// The window at `now`: closed, refusing every new call, once latched,
     /// opened and `now` at or past its end; open before its end; unopened
     /// with no latch or no window, which refuses nothing.
     pub(super) fn at(&self, now: Instant) -> AcceptWindow {
-        let window = *self.lock();
-        match (window.since, window.accept) {
-            (Some(since), Some(accept)) if now >= since + accept => AcceptWindow::Closed,
+        match (self.since.get(), self.accept.get()) {
+            (Some(&since), Some(&accept)) if now >= since + accept => AcceptWindow::Closed,
             (Some(_), Some(_)) => AcceptWindow::Open,
             _ => AcceptWindow::Unopened,
         }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Window> {
-        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
