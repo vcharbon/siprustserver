@@ -244,24 +244,33 @@ def base_tree(ref, dest):
     os.makedirs(dest)
     archive = subprocess.Popen(["git", "-C", ROOT, "archive", "--format=tar", ref],
                                stdout=subprocess.PIPE)
-    with tarfile.open(fileobj=archive.stdout, mode="r|") as tar:
-        tar.extractall(dest, filter="data")
+    try:
+        with tarfile.open(fileobj=archive.stdout, mode="r|") as tar:
+            tar.extractall(dest, filter="data")
+    except tarfile.ReadError:
+        archive.wait()
+        return False
     return archive.wait() == 0
 
 
 def document(tree, crate, channel, target_dir, keep):
     """`crate`'s rustdoc JSON built from `tree` and copied to `keep`, or
-    None when the build fails."""
+    None when the build fails. Both trees' builds of a crate write one file,
+    so it is removed first: cargo documents a crate whose JSON is missing
+    again, however fresh, and the file read is this build's."""
     env = dict(os.environ, RUSTUP_TOOLCHAIN=channel)
+    built = os.path.join(target_dir, "doc", crate.replace("-", "_") + ".json")
+    if os.path.exists(built):
+        os.remove(built)
     build = subprocess.run(
         ["cargo", "rustdoc", "-p", crate, "--lib", "--target-dir", target_dir,
          "--", "-Z", "unstable-options", "--output-format", "json",
          "--document-hidden-items"],
         cwd=tree, env=env)
-    if build.returncode != 0:
+    if build.returncode != 0 or not os.path.exists(built):
         return None
     os.makedirs(os.path.dirname(keep), exist_ok=True)
-    shutil.copyfile(os.path.join(target_dir, "doc", crate.replace("-", "_") + ".json"), keep)
+    shutil.copyfile(built, keep)
     with open(keep, encoding="utf-8") as doc:
         return json.load(doc)
 

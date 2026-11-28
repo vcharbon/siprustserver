@@ -9,7 +9,8 @@ use call::Call;
 pub(crate) struct Discarded;
 
 impl Discarded {
-    /// What no discarded turn leaves: nothing kept outside the record.
+    /// What no discarded turn leaves: no call holds an anchor without the
+    /// feature, so nothing is kept outside the record.
     pub(crate) fn none() -> Self {
         Self
     }
