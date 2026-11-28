@@ -1,6 +1,7 @@
 //! Where outcome records go: a JSON-lines file, and optionally VictoriaLogs'
-//! `/insert/jsonline`, written by one thread off the call path; plus the
-//! per-stream counters of records written and calls never placed.
+//! `/insert/jsonline`, written by one thread off the call path, or memory for
+//! a reader in the same process; plus the per-stream counters of records
+//! written and calls never placed.
 
 use std::io::{BufWriter, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -46,9 +47,17 @@ pub struct OutcomeSink {
     /// ([`Self::with_call_id_tag`]), so two generators of one run never share
     /// a Call-ID.
     pub call_id_nonce: String,
-    tx: Mutex<Option<SyncSender<Value>>>,
+    records: Records,
     writers: Mutex<Vec<JoinHandle<()>>>,
     counts: Arc<Counts>,
+}
+
+/// Where the records a sink writes go.
+enum Records {
+    /// To the file writer, and from it to the pusher; `None` once closed.
+    Queued(Mutex<Option<SyncSender<Value>>>),
+    /// Held in memory, in write order ([`OutcomeSink::in_memory`]).
+    Held(Mutex<Vec<Value>>),
 }
 
 /// The sink's counters, shared with its writer threads.
@@ -65,6 +74,19 @@ struct Counts {
 }
 
 impl Counts {
+    fn new(stream: &str) -> Self {
+        Self {
+            stream: stream.to_string(),
+            records: OpenRows::new(&OUTCOME_RECORDS),
+            not_placed: OpenRows::new(&NOT_PLACED),
+            offered: OpenRows::new(&CALLS_OFFERED),
+            generator_failures: OpenRows::new(&GENERATOR_FAILURES),
+            push_failed: OpenRows::new(&RECORDS_PUSH_FAILED),
+            dropped: OpenRows::new(&RECORDS_DROPPED),
+            close_deadline: Mutex::new(None),
+        }
+    }
+
     fn dropped(&self, stage: &str, n: usize) {
         if n > 0 {
             self.dropped.add(&[&self.stream, stage], n as u64);
@@ -112,16 +134,7 @@ impl OutcomeSink {
             std::fs::create_dir_all(dir)?;
         }
         let out = std::fs::OpenOptions::new().create(true).append(true).open(file)?;
-        let counts = Arc::new(Counts {
-            stream: stream.to_string(),
-            records: OpenRows::new(&OUTCOME_RECORDS),
-            not_placed: OpenRows::new(&NOT_PLACED),
-            offered: OpenRows::new(&CALLS_OFFERED),
-            generator_failures: OpenRows::new(&GENERATOR_FAILURES),
-            push_failed: OpenRows::new(&RECORDS_PUSH_FAILED),
-            dropped: OpenRows::new(&RECORDS_DROPPED),
-            close_deadline: Mutex::new(None),
-        });
+        let counts = Arc::new(Counts::new(stream));
         let mut writers = Vec::new();
         let push_tx = match logs {
             Some(target) => {
@@ -138,15 +151,32 @@ impl OutcomeSink {
             write_loop(rx, BufWriter::new(out), path, push_tx, &c)
         })?;
         writers.insert(0, file_writer);
-        Ok(Self {
+        let records = Records::Queued(Mutex::new(Some(tx)));
+        Ok(Self::assemble([run, source, stream], records, writers, counts))
+    }
+
+    /// A sink holding every record it writes in memory, read back with
+    /// [`held_records`](Self::held_records); it has no writer to close.
+    pub fn in_memory(run: &str, source: &str, stream: &str) -> Self {
+        let (records, counts) = (Records::Held(Mutex::default()), Arc::new(Counts::new(stream)));
+        Self::assemble([run, source, stream], records, Vec::new(), counts)
+    }
+
+    fn assemble(
+        [run, source, stream]: [&str; 3],
+        records: Records,
+        writers: Vec<JoinHandle<()>>,
+        counts: Arc<Counts>,
+    ) -> Self {
+        Self {
             run: run.to_string(),
             source: source.to_string(),
             stream: stream.to_string(),
             call_id_nonce: run.to_string(),
-            tx: Mutex::new(Some(tx)),
+            records,
             writers: Mutex::new(writers),
             counts,
-        })
+        }
     }
 
     /// The sink of a generator whose Call-IDs carry `tag` after the run.
@@ -161,12 +191,26 @@ impl OutcomeSink {
         let shape = record["shape"].as_str().unwrap_or("").to_string();
         let ending = record["ending"].as_str().unwrap_or("").to_string();
         self.counts.records.add(&[&self.stream, &shape, &ending], 1);
-        let queued = match self.tx.lock().unwrap().as_ref() {
-            Some(tx) => tx.try_send(record).is_ok(),
-            None => false,
+        let queued = match &self.records {
+            Records::Queued(tx) => {
+                tx.lock().unwrap().as_ref().is_some_and(|tx| tx.try_send(record).is_ok())
+            }
+            Records::Held(held) => {
+                held.lock().unwrap().push(record);
+                true
+            }
         };
         if !queued {
             self.counts.dropped("writer", 1);
+        }
+    }
+
+    /// The records an in-memory sink holds, in write order; none for a sink
+    /// that writes a file.
+    pub fn held_records(&self) -> Vec<Value> {
+        match &self.records {
+            Records::Queued(_) => Vec::new(),
+            Records::Held(held) => held.lock().unwrap().clone(),
         }
     }
 
@@ -227,10 +271,12 @@ impl OutcomeSink {
 
     /// Write every queued record to the file, give the pusher 3 s
     /// for its backlog (plus one push attempt), and stop. Later writes are counted
-    /// dropped.
+    /// dropped. An in-memory sink keeps holding what it is written.
     pub fn close(&self) {
         self.counts.close_deadline.lock().unwrap().get_or_insert(Instant::now() + CLOSE_BUDGET);
-        drop(self.tx.lock().unwrap().take());
+        if let Records::Queued(tx) = &self.records {
+            drop(tx.lock().unwrap().take());
+        }
         for writer in std::mem::take(&mut *self.writers.lock().unwrap()) {
             let _ = writer.join();
         }

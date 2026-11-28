@@ -12,8 +12,8 @@ use b2bua_harness::settle_until;
 use e2e_model::ShapeDescriptor;
 use loadgen::outcome::OutcomeSink;
 use loadgen::{
-    CallTuning, Driver, DropDir, MixEntry, Reporter, ReporterCfg, ResultClass, ScenarioInputs,
-    ShapeRegistry, TargetedDrop,
+    CallOutcome, CallTuning, Driver, DropDir, MixEntry, OneCall, Reporter, ReporterCfg,
+    ResultClass, ScenarioInputs, ShapeRegistry, TargetedDrop,
 };
 use scenario_harness::actor::{
     phase, ActorCall, ActorScenario, ActorSpec, Barrier, CtxFeed, Disposition, Expect, Goal,
@@ -232,15 +232,16 @@ impl ActorScenario for RequireInfoByeCrossing {
 }
 
 /// One recorded [`RequireInfoByeCrossing`] call on the paused-clock rig with
-/// the retransmission engine on and `drop` armed; asserts the B2BUA received
-/// `infos_before_end` INFO copies before the call ended and one after it
-/// ([`caller_infos`]), and returns the call's record and the run's reporter
-/// once the SUT is reaped.
+/// the retransmission engine on and `drop` armed, run alone
+/// ([`Driver::one_call`]); asserts the B2BUA received `infos_before_end`
+/// INFO copies before the call ended and one after it ([`caller_infos`]),
+/// and returns what the call left and the run's reporter once the SUT is
+/// reaped.
 async fn require_info_call(
     base: u16,
     drop: TargetedDrop,
     infos_before_end: usize,
-) -> (Value, Arc<Reporter>) {
+) -> (OneCall, Arc<Reporter>) {
     let (h, b2bua, core, transport) = setup_fake(base).await;
     let mut registry = ShapeRegistry::with_defaults();
     registry.register(
@@ -249,25 +250,12 @@ async fn require_info_call(
     let mix = MixEntry::by_id(&registry, REQUIRE_SHAPE, &ScenarioInputs::default(), 1.0).unwrap();
     let reporter =
         Arc::new(Reporter::new(ReporterCfg { sample_cap: 0, background_record_every: 1 }));
-    let file =
-        std::env::temp_dir().join(format!("loadgen-rejection-{base}-{}.jsonl", std::process::id()));
-    let _ = std::fs::remove_file(&file);
-    let sink = Arc::new(OutcomeSink::new("run-1", "loadgen", "main", &file, None).unwrap());
     let mut c = cfg(b2bua.addr, 1.0, 1, 4, 0x0824);
     c.default_tuning =
         CallTuning { retransmit: true, drop_nth: Some(drop), ..CallTuning::default() };
-    let driver = Driver::new(c, vec![mix], reporter.clone(), transport).with_outcomes(sink.clone());
-    driver.run().await;
-    sink.close();
-    let mut records: Vec<Value> = std::fs::read_to_string(&file)
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).expect("one JSON record per line"))
-        .collect();
-    let _ = std::fs::remove_file(&file);
+    let call = Driver::new(c, vec![mix], reporter.clone(), transport).one_call().await;
 
-    assert_eq!(records.len(), 1, "one call placed");
-    let r = records.remove(0);
+    let r = call.record.as_ref().expect("the placed call wrote its record");
     let infos = caller_infos(&h, b2bua.addr);
     let ended = r["ended_at_ms"].as_u64().unwrap();
     let before = infos.iter().filter(|at| **at < ended).count();
@@ -278,11 +266,15 @@ async fn require_info_call(
     h.advance(std::time::Duration::from_secs(40)).await;
     settle_until(|| b2bua.is_reaped()).await;
     b2bua.assert_fully_reaped();
-    (r, reporter)
+    (call, reporter)
 }
 
-/// The call is clean and classed ok.
-fn assert_clean(r: &Value, reporter: &Reporter) {
+/// The call is clean and classed ok: its audit kept no finding and the
+/// reporter counts it ok.
+fn assert_clean(call: &OneCall, reporter: &Reporter) {
+    let r = call.record.as_ref().expect("the placed call wrote its record");
+    assert!(call.findings.is_empty(), "{:?}\n{r}", call.findings);
+    assert!(matches!(call.outcome, CallOutcome::Ok { .. }), "{:?}\n{r}", call.outcome);
     let prometheus = reporter.render_prometheus();
     assert_eq!(reporter.count(REQUIRE_SHAPE, &ResultClass::RfcAuditFail), 0, "{prometheus}\n{r}");
     assert_eq!(reporter.count(REQUIRE_SHAPE, &ResultClass::Ok), 1, "{prometheus}\n{r}");
@@ -297,8 +289,8 @@ fn assert_clean(r: &Value, reporter: &Reporter) {
 #[tokio::test(start_paused = true)]
 async fn a_rejection_drawn_by_a_retransmission_after_the_verdict_is_audited() {
     let drop = TargetedDrop::final_response("INFO", 1, DropDir::Inbound);
-    let (r, reporter) = require_info_call(7910, drop, 1).await;
-    assert_clean(&r, &reporter);
+    let (call, reporter) = require_info_call(7910, drop, 1).await;
+    assert_clean(&call, &reporter);
 }
 
 /// The caller's INFO requiring an unsupported option tag is lost on its way
@@ -309,6 +301,6 @@ async fn a_rejection_drawn_by_a_retransmission_after_the_verdict_is_audited() {
 #[tokio::test(start_paused = true)]
 async fn a_481_drawn_by_a_retransmission_after_the_verdict_is_audited() {
     let drop = TargetedDrop::request("INFO", 1, DropDir::Outbound);
-    let (r, reporter) = require_info_call(7920, drop, 0).await;
-    assert_clean(&r, &reporter);
+    let (call, reporter) = require_info_call(7920, drop, 0).await;
+    assert_clean(&call, &reporter);
 }

@@ -9,19 +9,13 @@ use crate::call_task::call_task;
 use crate::driver::run_one;
 
 /// The size of the future `f` returns, from the fn item alone (no call, no poll).
-#[allow(clippy::too_many_arguments)]
-fn future_size<A, B, C, D, E, F, G, H, I, J, R>(
-    _: impl FnOnce(A, B, C, D, E, F, G, H, I, J) -> R,
-) -> usize {
+fn future_size<A, B, C, D, R>(_: impl FnOnce(A, B, C, D) -> R) -> usize {
     size_of::<R>()
 }
 
 /// The size of the spawned task that runs the future `f` returns.
-#[allow(clippy::too_many_arguments)]
-fn task_size<A, B, C, D, E, F, G, H, I, J, R: Future<Output = ()>>(
-    _: impl FnOnce(A, B, C, D, E, F, G, H, I, J) -> R,
-) -> usize {
-    fn ret_size<A, B, C, D, R>(_: impl FnOnce(A, B, C, D) -> R) -> usize {
+fn task_size<A, B, C, D, R: Future>(_: impl FnOnce(A, B, C, D) -> R) -> usize {
+    fn ret_size<A, B, C, R>(_: impl FnOnce(A, B, C) -> R) -> usize {
         size_of::<R>()
     }
     ret_size(call_task::<R>)

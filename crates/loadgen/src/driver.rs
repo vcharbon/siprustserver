@@ -4,14 +4,12 @@
 //! (minted, or the resolved caller's From user under from-user correlation),
 //! binds its agents on the **mux** (one socket per defined endpoint address,
 //! many dialogs demuxed), runs the scenario inside a `catch_unwind` boundary (a
-//! panic is a *counted* failure, never a worker abort), tears the call down
-//! (CANCEL/BYE) however it ended, classifies the scenario's verdict, and
-//! records it —
-//! optionally projecting a sampled callflow (recording layered on the mux). A
-//! call whose key is missing or unusable is recorded `rejected` before any
-//! datagram; one whose number is held by a concurrent call or cooling after a
-//! failed call re-draws from its case's pool, and is `rejected` only when
-//! every draw is unavailable.
+//! panic is a *counted* failure, never a worker abort), and hands the finished
+//! call to the `settlement`, which tears it down, classes
+//! and records it. A call whose key is missing or unusable is recorded
+//! `rejected` before any datagram; one whose number is held by a concurrent
+//! call or cooling after a failed call re-draws from its case's pool, and is
+//! `rejected` only when every draw is unavailable.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -20,31 +18,34 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::FutureExt;
+use scenario_harness::actor::ScenarioVerdict;
 use scenario_harness::dialogs::Departures;
 use scenario_harness::{AgentBinder, WaiverScope};
 use sip_clock::Clock;
 use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore};
 
-use crate::class::{CallOutcome, ResultClass};
+use crate::class::CallOutcome;
 use crate::ctx::{CallCtx, CallEnv};
 use crate::mix_entry::{LoadBody, MixEntry};
 use crate::mux::{CallTally, Correlation, MuxCore};
 use crate::outcome::{CallWire, OutcomeSink};
 use crate::rate::{Governor, RateHandle};
-use crate::report::{CallEvidence, RenderedSample, Reporter};
-use crate::{call_rtt::CallRtts, call_task::call_task, failed_call};
-use scenario_harness::actor::ScenarioVerdict;
+use crate::report::Reporter;
+use crate::settlement::{self, CallCase, CallHandles, Finished, InFlight};
+use crate::{call_rtt::CallRtts, call_task::call_task};
 
 mod binding;
 mod call_config;
 mod loss;
+mod one_call;
 mod record;
 mod seeds;
 pub(crate) use binding::CALLER;
 use binding::{bind_agents, bind_refusal, call_key, call_routing, KEY_DRAWS};
 pub use call_config::{CallConfig, CallTuning};
-use record::{phase_annotated_detail, record_unrun};
-use seeds::{next_seed, panic_msg, xorshift};
+pub use one_call::OneCall;
+use record::record_unrun;
+use seeds::{next_seed, xorshift};
 
 /// The mux transport the driver binds calls on.
 pub struct MuxTransport {
@@ -86,6 +87,22 @@ pub struct DriverCfg {
     pub overload_reject: Option<u16>,
 }
 
+/// What every call of a run reads: where it is reported, what it binds on,
+/// its settings, and where its record and its release go.
+#[derive(Clone)]
+pub(crate) struct Run {
+    pub(crate) reporter: Arc<Reporter>,
+    pub(crate) transport: Arc<MuxTransport>,
+    pub(crate) call: Arc<CallConfig>,
+    /// The base of every call's id-seed window.
+    pub(crate) seed: u64,
+    pub(crate) overload_reject: Option<u16>,
+    /// Where each placed call's outcome record goes; `None` = no records.
+    pub(crate) outcomes: Option<Arc<OutcomeSink>>,
+    /// Read-held by each held call's release; the drain write-locks it.
+    pub(crate) tails: Arc<RwLock<()>>,
+}
+
 /// Offers calls at the live CPS target, one task per call picked from the
 /// weighted mix, shedding a call when `max_in_flight` calls are running.
 pub struct Driver {
@@ -94,20 +111,12 @@ pub struct Driver {
     rate: RateHandle,
     duration: Duration,
     max_in_flight: usize,
-    seed: u64,
-    reporter: Arc<Reporter>,
     scenarios: Vec<MixEntry>,
     total_weight: f64,
     sem: Arc<Semaphore>,
-    transport: Arc<MuxTransport>,
-    call: Arc<CallConfig>,
     default_tuning: CallTuning,
     tuning: HashMap<String, CallTuning>,
-    overload_reject: Option<u16>,
-    /// Where each placed call's outcome record goes; `None` = no records.
-    outcomes: Option<Arc<OutcomeSink>>,
-    /// Read-held by each failed call's release tail; the drain write-locks it.
-    tails: Arc<RwLock<()>>,
+    run: Run,
 }
 
 impl Driver {
@@ -128,18 +137,20 @@ impl Driver {
             rate: RateHandle::new(cfg.cps),
             duration: cfg.duration,
             max_in_flight: cfg.max_in_flight,
-            seed: cfg.seed.max(1),
-            reporter,
             scenarios,
             total_weight,
             sem: Arc::new(Semaphore::new(cfg.max_in_flight)),
-            tails: Arc::default(),
-            transport,
-            call: Arc::new(cfg.call),
             default_tuning: cfg.default_tuning,
             tuning: cfg.tuning,
-            overload_reject: cfg.overload_reject,
-            outcomes: None,
+            run: Run {
+                reporter,
+                transport,
+                call: Arc::new(cfg.call),
+                seed: cfg.seed.max(1),
+                overload_reject: cfg.overload_reject,
+                outcomes: None,
+                tails: Arc::default(),
+            },
         }
     }
 
@@ -152,12 +163,12 @@ impl Driver {
     /// Write one outcome record per placed call into `sink`, and count the
     /// calls never placed (shed, or refused before any datagram).
     pub fn with_outcomes(mut self, sink: Arc<OutcomeSink>) -> Self {
-        self.outcomes = Some(sink);
+        self.run.outcomes = Some(sink);
         self
     }
 
     pub fn reporter(&self) -> &Arc<Reporter> {
-        &self.reporter
+        &self.run.reporter
     }
 
     /// A clone of the live rate handle — hand it to the `/rate` HTTP surface (and
@@ -189,100 +200,90 @@ impl Driver {
     /// burst is bounded by the max-in-flight semaphore — the excess is shed+counted,
     /// never an unbounded spawn storm.
     pub async fn run(&self) {
-        let mut rng = self.seed;
+        let mut rng = self.run.seed;
         let mut governor = Governor::new(self.rate.clone(), self.duration);
+        let run = Arc::new(self.run.clone());
 
         while governor.next_slot().await.is_some() {
             let entry = self.pick(&mut rng).clone();
-            if let Some(sink) = &self.outcomes {
+            if let Some(sink) = &run.outcomes {
                 sink.offered(entry.id);
             }
             let permit = match self.sem.clone().try_acquire_owned() {
                 Ok(p) => p,
                 Err(_) => {
-                    self.reporter.inc_shed(entry.id);
-                    if let Some(sink) = &self.outcomes {
+                    run.reporter.inc_shed(entry.id);
+                    if let Some(sink) = &run.outcomes {
                         sink.not_placed(entry.id, "shed");
                     }
                     continue;
                 }
             };
-            let tuning = self.tuning_for(entry.id);
-            let (id, reporter, outcomes) = (entry.id, self.reporter.clone(), self.outcomes.clone());
-            let call = run_one(
-                entry,
-                self.reporter.clone(),
-                self.transport.clone(),
-                self.call.clone(),
-                self.seed,
-                tuning,
-                self.overload_reject,
-                self.outcomes.clone(),
-                permit,
-                self.tails.clone(),
-            );
-            tokio::spawn(call_task(call, id, reporter, outcomes));
+            let (id, tuning) = (entry.id, self.tuning_for(entry.id));
+            let call = run_one(entry, run.clone(), tuning, permit);
+            tokio::spawn(call_task(call, id, run.outcomes.clone()));
         }
+        self.drain().await;
+    }
 
-        // Drain: every permit (in-flight calls), then the lock (release tails).
+    /// Wait for every in-flight call (its permit), then every held call's
+    /// release (the `tails` lock).
+    async fn drain(&self) {
         let _ = self.sem.acquire_many(self.max_in_flight as u32).await;
-        let _ = self.tails.write().await;
+        let _ = self.run.tails.write().await;
     }
 }
 
-/// One call, start to finish. `Send + 'static`, so it runs on the shared
-/// multi-threaded runtime.
-#[allow(clippy::too_many_arguments)] // per-call context threaded explicitly (no shared struct)
+/// One call, admitted under `permit`: bind its agents, run its Load body,
+/// hand it to the [`settlement`]. `Send + 'static`, so it
+/// runs on the shared multi-threaded runtime; its final outcome, or the
+/// outcome it was refused with before any datagram.
+///
+/// Under from-user correlation a drawn number held by a concurrent call or
+/// cooling after a failed one is re-drawn from the case's pool, so one
+/// number's contention never fails a call a free number could carry. Each
+/// draw resolves the call's binding from its attached Test case (pool walk
+/// and token expansion): the From/To/R-URI of its INVITE, its dwells over
+/// the run's defaults, its sampled page's banner and the input its checks
+/// bind; a call with no case takes the defaults. A sampled call collects
+/// message anchors (ADR-0019) for its case's checks.
 pub(crate) async fn run_one(
     entry: MixEntry,
-    reporter: Arc<Reporter>,
-    transport: Arc<MuxTransport>,
-    call: Arc<CallConfig>,
-    seed_base: u64,
+    run: Arc<Run>,
     tuning: CallTuning,
-    overload_reject: Option<u16>,
-    outcomes: Option<Arc<OutcomeSink>>,
     permit: OwnedSemaphorePermit,
-    tails: Arc<RwLock<()>>,
-) {
+) -> CallOutcome {
+    let Run { reporter, transport, call, seed, overload_reject, outcomes, .. } = &*run;
+    let seed_base = *seed;
     let wire = outcomes.as_ref().map(|_| CallWire::new(transport.clock.clone()));
-    reporter.inc_inflight();
+    let in_flight = InFlight::admit(reporter.clone());
     let MixEntry { id, body, case, legs, emergency, challenge_responder, weight: _ } = entry;
 
     let from_user = transport.correlation.is_from_user();
     let record = reporter.should_record(id);
-    // Under from-user correlation a drawn number held by a concurrent call or
-    // cooling after a failed one is re-drawn from the case's pool, so one
-    // number's contention never fails a call a free number could carry.
     let draws = if from_user && case.is_some() { KEY_DRAWS } else { 1 };
     let mut draw = 0;
     let ctx = CallCtx::new();
     let rtts = CallRtts::new(reporter.clone(), id);
     let tally = Arc::new(CallTally::new(CALLER).with_late_sink(reporter.late_sink(id)));
-    let (core, dwells, banner, resolved_input, token, net, binder, alice, callee_agents) = loop {
+    let (core, dwells, bound, token, net, binder, alice, callee_agents) = loop {
         draw += 1;
-        // Resolve THIS call's binding from the attached Test case (pool walk +
-        // token expansion): the core From/To/R-URI to fold into the outgoing
-        // INVITE, the per-call dwell overrides over the global CallConfig
-        // defaults, the sampled-page banner, and the resolved input the case's
-        // checks bind `${input.*}` against. No case → all defaults.
-        let (core, dwells, banner, resolved_input) = match case.as_ref().map(|c| c.resolve()) {
-            Some(r) => (r.core, r.dwells, Some(r.banner), Some(r.input)),
-            None => (Default::default(), Default::default(), None, None),
+        let (core, dwells, bound) = match case.as_ref().map(|c| c.resolve()) {
+            Some(r) => (r.core, r.dwells, Some((r.input, r.banner))),
+            None => (Default::default(), Default::default(), None),
         };
-        // A call without a usable key is refused here, before any bind or datagram.
         let nonce = outcomes.as_ref().map(|sink| sink.call_id_nonce.as_str());
         let token = match call_key(&transport.correlation, core.from.as_deref(), nonce) {
             Ok(key) => key,
             Err(reason) => {
-                return record_unrun(&reporter, &outcomes, id, CallOutcome::Rejected(reason))
+                return record_unrun(reporter, outcomes, id, CallOutcome::Rejected(reason))
             }
         };
         let departures = Departures::default();
         let mux_net = transport
             .core
             .network_tuned(
-                call_routing(&transport, legs, &token),
+                call_routing(transport, legs, &token),
                 tuning.drop_rate,
                 tuning.retransmit,
                 next_seed(seed_base),
@@ -301,203 +302,80 @@ pub(crate) async fn run_one(
             AgentBinder::mux(net.clone(), transport.clock.clone(), transport.recv_timeout, record);
         binder.judge_departures(departures);
         binder.seed_ids(next_seed(seed_base));
-        if let Some(sink) = &outcomes {
-            // The run (and its call-id tag) is the Call-ID nonce: no two share one.
+        if let Some(sink) = outcomes {
             binder.call_id_nonce(&sink.call_id_nonce);
         }
-        match bind_agents(&binder, &transport, legs).await {
+        match bind_agents(&binder, transport, legs).await {
             Ok((alice, callees)) => {
-                break (core, dwells, banner, resolved_input, token, net, binder, alice, callees)
+                break (core, dwells, bound, token, net, binder, alice, callees)
             }
             Err(e) => match bind_refusal(&e) {
                 CallOutcome::Rejected(_) if draw < draws => continue,
-                outcome => return record_unrun(&reporter, &outcomes, id, outcome),
+                outcome => return record_unrun(reporter, outcomes, id, outcome),
             },
         }
     };
     let key = token.clone();
     let agent_for = |role: &str| callee_agents.iter().find(|(r, _)| *r == role).map(|(_, a)| a);
-    // The primary callee: the "bob" role (every derived spec — and every downstream
-    // shape — declares it), falling back to the first declared leg for an
-    // exotic spec that names its primary differently.
     let bob = agent_for("bob").unwrap_or(&callee_agents[0].1);
-
-    // A SAMPLED call collects message anchors (ADR-0019) so the attached Test
-    // case's checks can resolve `<agent>.<anchor>` over its recorded trace;
-    // on the unsampled majority tagging stays a single atomic load.
     if record {
         ctx.enable_anchor_collection();
     }
-    // At the verdict, before the runner's own teardown: seal the wire facts
-    // and charge a failure to each lane's last message in.
-    let (seal, mark) = (wire.clone(), tally.clone());
-    ctx.on_resolved(move || {
-        seal.iter().for_each(CallWire::seal);
-        mark.mark_outcome();
-    });
+    settlement::seal_at_verdict(&ctx, &wire, &tally);
 
     let env = CallEnv {
         alice: &alice,
         bob,
         bob2: agent_for("bob2"),
         charlie: agent_for("charlie"),
-        // Every named leg, so a load body resolves ANY declared role
-        // (`callee_agent("mrf")`), not just bob / bob2 / charlie.
         callees: callee_agents.iter().map(|(role, agent)| (*role, agent)).collect(),
         via: call.via,
         stamp: transport.correlation.stamp(&token),
         token,
         emergency,
-        overload_reject,
+        overload_reject: *overload_reject,
         core,
         egress: call.egress.clone(),
-        // Deferred-by-design auth adapter (default None): the mix entry's
-        // responder, folded into every call so the §22.2 retry is a one-object
-        // opt-in, not a choreography change.
         challenge_responder: challenge_responder.clone(),
         wait_ceiling: call.final_wait,
         options_hold: call.options_hold,
-        // Per-call dwells: the resolved case extras override the global
-        // CallConfig defaults knob-by-knob (unset knobs keep the default).
         options_cadence: dwells.options_cadence.unwrap_or(call.options_cadence),
         ring_delay: dwells.ring_delay.unwrap_or(call.ring_delay),
         talk_time: dwells.talk_time.unwrap_or(call.talk_time),
         reinvite_gap: dwells.reinvite_gap.unwrap_or(call.reinvite_gap),
         long_hold: dwells.long_hold.unwrap_or(call.long_hold),
     };
-    // The single body-invocation site: an actor scenario rides the per-endpoint
-    // reactor runner (it owns the per-actor teardown scopes), yielding the
-    // verdict everything downstream buckets on, inside a `catch_unwind`
-    // boundary (a panic is a counted failure). The body is built ONCE so its
-    // declared waivers (ADR-0024 §6) reach the audit; a build guard error is
-    // the call's `build` failure, a build panic caught like a run panic.
-    let mut plan_waivers: Vec<WaiverScope> = Vec::new();
-    let result = match &body {
+    let (result, plan_waivers) = run_body(&body, &env, &ctx).await;
+    drop(env);
+
+    let case = case.zip(bound).map(|(case, (input, banner))| CallCase { case, input, banner });
+    let call =
+        CallHandles { ctx, rtts, tally, wire, net, binder, caller: alice, callees: callee_agents };
+    let finished = Finished { id, result, plan_waivers, case, key, call, in_flight, permit };
+    settlement::settle(finished, &run).await
+}
+
+/// Build the call's Load body once and run it behind its panic boundary: the
+/// verdict, or the panic of its build or its run, and the waivers the built
+/// body declares (ADR-0024 §6). A build guard error is the call's `build`
+/// failure. An actor scenario rides the per-endpoint reactor runner, which
+/// owns the per-actor teardown scopes.
+async fn run_body(
+    body: &LoadBody,
+    env: &CallEnv<'_>,
+    ctx: &CallCtx,
+) -> (std::thread::Result<ScenarioVerdict>, Vec<WaiverScope>) {
+    match body {
         LoadBody::Actor(scenario) => {
-            match std::panic::catch_unwind(AssertUnwindSafe(|| scenario.build(&env))) {
+            match std::panic::catch_unwind(AssertUnwindSafe(|| scenario.build(env))) {
                 Ok(Ok(call)) => {
-                    plan_waivers = call.waivers.clone();
-                    AssertUnwindSafe(scenario_harness::actor::run_built_actor_call(
-                        call, &env, &ctx,
-                    ))
-                    .catch_unwind()
-                    .await
+                    let waivers = call.waivers.clone();
+                    let run = scenario_harness::actor::run_built_actor_call(call, env, ctx);
+                    (AssertUnwindSafe(run).catch_unwind().await, waivers)
                 }
-                Ok(Err(e)) => Ok(ScenarioVerdict::build_failure(e)),
-                Err(payload) => Err(payload),
+                Ok(Err(e)) => (Ok(ScenarioVerdict::build_failure(e)), Vec::new()),
+                Err(payload) => (Err(payload), Vec::new()),
             }
         }
-    };
-
-    tally.mark_outcome(); // a call whose runner never resolved (its build failed)
-    let ended_at_ms = transport.clock.now_ms();
-    let e2e = ctx.elapsed();
-    let failed = !matches!(result, Ok(ScenarioVerdict::Success { .. }));
-    // A request awaiting its final is judged by its transaction (RFC 3261 §17.1.2).
-    let (open, awaits) = (net.client_txn_open(), wire.as_ref().is_some_and(CallWire::awaits));
-    let end = failed_call::CallEnd { failed, open, recorded: binder.is_recording() };
-    let (agents, quiesce) = ((&alice, &callee_agents[..]), call.teardown_quiesce);
-    let (tail, _held) = failed_call::hold(end, permit, tails, net, agents, quiesce).await;
-
-    // The per-call audit policy (ADR-0024 §6): the merged structural waivers —
-    // the attached case's lowered `allowViolations` PLUS the plan's declared
-    // scopes — filter the findings through the `WaiverScope` path (party
-    // attribution over each finding's offending mux sub-lane). Stable per
-    // scenario, so the per-CAMPAIGN unused-waiver tally aligns.
-    let mut merged_waivers: Vec<WaiverScope> =
-        case.as_ref().map(|c| c.waivers().to_vec()).unwrap_or_default();
-    merged_waivers.extend(plan_waivers);
-
-    let outcome = match result {
-        Ok(verdict) => CallOutcome::from(verdict),
-        Err(payload) => CallOutcome::Panic(panic_msg(payload)),
-    };
-    let accepted = outcome.is_checkable();
-    let outcome = outcome.audited(|| {
-        let lost = ctx.loss_notes().by_party(alice.name());
-        let wo = binder.rfc_findings_under_loss(&merged_waivers, &lost);
-        // Fold this sampled call's per-waiver use into the CAMPAIGN tally
-        // (never per call — a call exercises only its own branch).
-        reporter.record_waiver_use(id, &merged_waivers, &wo.used);
-        wo.findings
-    });
-
-    // Test-case CHECKS — evaluated on SAMPLED calls that ended on an accepted
-    // branch only (the per-sample oracle; a non-sampled call has
-    // no recording to check, and a failed/RFC-dirty call already explains
-    // itself). The verdicts (pass AND
-    // fail) render on the sampled callflow page; any failed check reclassifies
-    // the call to `check_fail`.
-    let verdicts: Vec<e2e_model::CheckVerdict> = match (&outcome, case.as_ref(), &resolved_input) {
-        (o, Some(c), Some(input)) if o.is_checkable() && record && c.has_checks() => {
-            c.evaluate(&binder.recorded_entries(), &ctx.take_anchors(), input, call.via)
-        }
-        _ => Vec::new(),
-    };
-    // Fold this sampled call's aggregate check verdict into the per-scenario
-    // check-verdict tally (the `checks` summary of the machine-readable index):
-    // only when checks were actually evaluated, so a case-less or unsampled call
-    // never skews it.
-    if !verdicts.is_empty() {
-        reporter.record_checks(id, verdicts.iter().all(|v| v.passed));
     }
-    let outcome = if verdicts.iter().any(|v| !v.passed) {
-        CallOutcome::CheckFail(verdicts.iter().filter(|v| !v.passed).cloned().collect())
-    } else {
-        outcome
-    };
-    let check_notes: Vec<scenario_harness::CheckNote> = verdicts
-        .iter()
-        .map(|v| scenario_harness::CheckNote {
-            name: format!("check {} {}", v.on, v.field),
-            detail: v.detail.clone(),
-            passed: v.passed,
-        })
-        .collect();
-
-    let class = ResultClass::from(&outcome);
-    // A from-user key whose call ended not ok cools before another call may
-    // draw it; released while this call's endpoints still hold it.
-    if transport.correlation.is_from_user() {
-        transport.core.release_key(&key, class.is_ok());
-    }
-    let checkpoints = ctx.take_checkpoints();
-    // Fold this call's 18x outcome into the cross-call ringing-delivery gate (a
-    // dropped non-PRACK 18x is expected, so it is a rate, not a per-call failure).
-    reporter.record_ringing(ctx.ringing());
-
-    // The bounded case discriminator (which RFC rule / failed check / failed
-    // step) — computed once; keys the first-N sample buckets AND the counts
-    // split.
-    let case = outcome.case(ctx.phases().last().map(|(name, _)| *name));
-
-    // Only a recorded call is a sample: an unrecorded one never takes a slot
-    // a later recorded call of its bucket would fill with a full callflow.
-    let sample = if binder.is_recording() && reporter.wants_sample(id, &class, &case) {
-        let detail = phase_annotated_detail(outcome.detail(), &ctx);
-        // A sampled NOK page states WHY (banner + anomaly); the banner (the
-        // resolved binding) shows on PASS and FAIL alike, the failure detail on
-        // FAIL only, the case's check verdicts pass AND fail.
-        binder
-            .render_html(id, class.is_ok(), banner.as_deref(), detail.as_deref(), &check_notes)
-            .map(|html| RenderedSample {
-                html: Some(Arc::from(html)),
-                detail,
-                e2e_ms: e2e.as_secs_f64() * 1000.0,
-            })
-    } else {
-        None
-    };
-
-    let evidence = CallEvidence { recorded: binder.is_recording(), accepted, sample };
-    reporter.record(id, &outcome, &case, e2e, &checkpoints, evidence);
-    // The ladder takes the call's messages once its traffic is over.
-    let fold = record::ladder_fold(&reporter, id, &tally, &outcome);
-    let excused = binder.loss_excused(ctx.loss_notes(), alice.name().to_string());
-    let (state, notes) = (binder.judge_state(), ctx.loss_notes());
-    let judged = record::Judged { reporter: reporter.clone(), state, notes, wire: wire.clone() };
-    let write = record::outcome_write(outcomes, wire, id, outcome, ended_at_ms, excused);
-    tail.finish(fold, Box::new(write), Box::new(judged.reading(id)), awaits);
-    rtts.finish();
-    reporter.dec_inflight();
 }

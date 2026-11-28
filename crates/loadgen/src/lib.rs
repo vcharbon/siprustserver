@@ -29,6 +29,8 @@
 //!   [`MixEntry`] is built from.
 //! - [`driver`] — the CPS governor + max-in-flight semaphore + per-call
 //!   `catch_unwind` boundary + [`scope`]-based teardown.
+//! - `settlement` — a finished call, from its Load body's return to its
+//!   facts freed: hold or settle in place, audit, class, record.
 //! - [`app`] — the whole CLI application ([`app::main`]) behind the
 //!   [`app::Product`] seam: a product names its bin, adds its flags and builds
 //!   the [`ShapeRegistry`] they select, so its load bin is one line (the
@@ -60,7 +62,6 @@ pub mod ctx;
 pub mod driver;
 #[cfg(test)]
 mod driver_future_size;
-mod failed_call;
 mod hist;
 mod metrics_server;
 mod mix_entry;
@@ -70,13 +71,14 @@ pub mod rate;
 pub mod report;
 pub mod scenarios;
 pub mod scope;
+mod settlement;
 pub mod waiver;
 
 pub use case::{DwellOverrides, LoadCase, ResolvedCall};
 pub use catalogue::CATALOGUE;
 pub use class::{CallOutcome, ResultClass};
 pub use ctx::{CallCtx, CallEnv, CoreIdentity, CorrelationStamp};
-pub use driver::{CallConfig, CallTuning, Driver, DriverCfg, MuxTransport};
+pub use driver::{CallConfig, CallTuning, Driver, DriverCfg, MuxTransport, OneCall};
 pub use metrics_server::{serve_metrics, serve_metrics_on, LiveReport, MetricsSurface};
 pub use mix_entry::MixEntry;
 pub use mux::{

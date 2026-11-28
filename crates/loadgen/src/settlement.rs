@@ -1,0 +1,154 @@
+//! A placed call from the return of its Load body to its facts freed, in one
+//! order:
+//!
+//! 1. **Seal.** At the verdict, before the runner's own teardown, the call's
+//!    wire facts are sealed and each ladder lane is charged its failure
+//!    ([`seal_at_verdict`]). A call whose runner never resolved has its
+//!    lanes charged at the handover, its wire facts left unsealed.
+//! 2. **Hold or settle in place** ([`hold`]), from the call's end read once
+//!    at the handover: its instant, whether it failed, whether a client
+//!    transaction of its endpoints is open (the retransmission engine's
+//!    answer, what a hold waits on), and whether an in-dialog request other
+//!    than a BYE awaits its final (the wire facts' answer, read only with
+//!    outcome records: without them no record waits for a final).
+//! 3. **Audit**, then the attached case's **checks** ([`verdict`]).
+//! 4. **Class.** The from-user key is released while the endpoints still
+//!    hold it, the ringing tally folded, and the reporter records the class
+//!    with its sample ([`reporting`]). The class waits for no background
+//!    release: it reads the verdict and the loss notes as they stand at the
+//!    handover, or once a call settled in place.
+//! 5. **Record write, ladder fold, judge-bytes reading** ([`after`]), handed
+//!    to the hold's [`Tail`](hold::Tail): at once for a call not held, after
+//!    its release for a held one, whose record waits for the release only
+//!    when a final is awaited.
+//! 6. **Round trips, in-flight decrement, permit release, free.** The call's
+//!    task ends here. A held call's release outlives it: it holds the
+//!    `tails` lock instead of a permit, and the call's network and
+//!    endpoints, so the taps keep feeding the wire facts and the loss notes
+//!    after the record write of a call that awaited no final; its share of
+//!    the call's facts goes when the release ends. Past these two points
+//!    the reporter keeps only a sample's rendered page and detail.
+
+mod after;
+mod hold;
+mod in_flight;
+mod reporting;
+mod verdict;
+
+use std::sync::Arc;
+
+use e2e_model::model::Input;
+use scenario_harness::actor::ScenarioVerdict;
+use scenario_harness::{Agent, AgentBinder, WaiverScope};
+use tokio::sync::OwnedSemaphorePermit;
+
+use crate::call_rtt::CallRtts;
+use crate::case::LoadCase;
+use crate::class::{CallOutcome, ResultClass};
+use crate::ctx::CallCtx;
+use crate::driver::Run;
+use crate::mux::{CallTally, MuxNetwork};
+use crate::outcome::CallWire;
+use crate::scenarios::ScenarioId;
+pub(crate) use in_flight::InFlight;
+use verdict::Audit;
+
+/// A placed call whose Load body returned, handed over whole.
+pub(crate) struct Finished {
+    pub(crate) id: ScenarioId,
+    /// What the body returned, or the panic it raised.
+    pub(crate) result: std::thread::Result<ScenarioVerdict>,
+    /// The scopes the body declared it waives (ADR-0024 §6).
+    pub(crate) plan_waivers: Vec<WaiverScope>,
+    pub(crate) case: Option<CallCase>,
+    /// The call's correlation key.
+    pub(crate) key: String,
+    pub(crate) call: CallHandles,
+    pub(crate) in_flight: InFlight,
+    pub(crate) permit: OwnedSemaphorePermit,
+}
+
+/// The Test case attached to a call's mix entry, with what the call
+/// resolved from it.
+pub(crate) struct CallCase {
+    pub(crate) case: Arc<LoadCase>,
+    /// The resolved input the case's checks bind `${input.*}` against.
+    pub(crate) input: Input,
+    /// The sampled page's binding banner.
+    pub(crate) banner: String,
+}
+
+/// What a call ran on: its context, its mux network and the taps behind it,
+/// its binder and its endpoints.
+pub(crate) struct CallHandles {
+    pub(crate) ctx: CallCtx,
+    pub(crate) rtts: CallRtts,
+    pub(crate) tally: Arc<CallTally>,
+    /// The call's wire facts, with outcome records only.
+    pub(crate) wire: Option<CallWire>,
+    pub(crate) net: Arc<MuxNetwork>,
+    pub(crate) binder: AgentBinder,
+    pub(crate) caller: Agent,
+    pub(crate) callees: Vec<(&'static str, Agent)>,
+}
+
+/// Seal the call's wire facts and charge each ladder lane its failure when
+/// `ctx`'s verdict resolves.
+pub(crate) fn seal_at_verdict(ctx: &CallCtx, wire: &Option<CallWire>, tally: &Arc<CallTally>) {
+    let (wire, tally) = (wire.clone(), tally.clone());
+    ctx.on_resolved(move || {
+        wire.iter().for_each(CallWire::seal);
+        tally.mark_outcome();
+    });
+}
+
+/// Settle `call` in the module's order; its final outcome.
+pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
+    let Finished { id, result, plan_waivers, case, key, call, in_flight, permit } = call;
+    let CallHandles { ctx, rtts, tally, wire, net, binder, caller, callees } = call;
+    tally.mark_outcome();
+    let ended_at_ms = run.transport.clock.now_ms();
+    let e2e = ctx.elapsed();
+    let failed = !matches!(result, Ok(ScenarioVerdict::Success { .. }));
+    let awaits = wire.as_ref().is_some_and(CallWire::awaits);
+    let end =
+        hold::CallEnd { failed, open: net.client_txn_open(), recorded: binder.is_recording() };
+    let agents = (&caller, &callees[..]);
+    let quiesce = run.call.teardown_quiesce;
+    let (tail, held) = hold::hold(end, permit, run.tails.clone(), net, agents, quiesce).await;
+
+    let a =
+        Audit { id, binder: &binder, ctx: &ctx, caller: caller.name(), reporter: &run.reporter };
+    let waivers = merged_waivers(case.as_ref(), plan_waivers);
+    let (outcome, accepted) = verdict::audited(result, &waivers, &a);
+    let (outcome, checks) = verdict::checked(outcome, case.as_ref(), &a, run.call.via);
+    let class = ResultClass::from(&outcome);
+    if run.transport.correlation.is_from_user() {
+        run.transport.core.release_key(&key, class.is_ok());
+    }
+    run.reporter.record_ringing(ctx.ringing());
+    let banner = case.as_ref().map(|c| c.banner.as_str());
+    let classed = reporting::Classed { accepted, e2e, banner, checks: &checks };
+    reporting::record(&outcome, &class, &a, classed);
+
+    let fold = after::ladder_fold(&run.reporter, id, &tally, &outcome);
+    let excused = binder.loss_excused(ctx.loss_notes(), caller.name().to_string());
+    let (state, notes) = (binder.judge_state(), ctx.loss_notes());
+    let judged = after::Judged { reporter: run.reporter.clone(), state, notes, wire: wire.clone() };
+    let sink = run.outcomes.clone();
+    let write = after::outcome_write(sink, wire, id, outcome.clone(), ended_at_ms, excused);
+    tail.finish(fold, Box::new(write), Box::new(judged.reading(id)), awaits);
+    rtts.finish();
+    drop(in_flight);
+    drop(held);
+    outcome
+}
+
+/// The waivers a call's audit applies: its attached case's lowered
+/// `allowViolations`, then the scopes its body declared. Stable per
+/// scenario, so the run's unused-waiver tally aligns.
+fn merged_waivers(case: Option<&CallCase>, plan: Vec<WaiverScope>) -> Vec<WaiverScope> {
+    let mut merged: Vec<WaiverScope> = case.map(|c| c.case.waivers().to_vec()).unwrap_or_default();
+    merged.extend(plan);
+    merged
+}
