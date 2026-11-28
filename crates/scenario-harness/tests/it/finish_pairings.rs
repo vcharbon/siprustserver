@@ -1,5 +1,6 @@
-//! `Harness::finish` pairs the halves of its recording once: the gate, its
-//! waivers and both audits of a compliant run read one projection.
+//! `Harness::finish` pairs the halves of a compliant recording once: the gate
+//! and its waivers read one projection, and neither audit has a finding to
+//! position.
 
 use scenario_harness::Harness;
 
