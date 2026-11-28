@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -15,12 +16,25 @@ use failover_harness::FailoverHarness;
 #[derive(Default)]
 pub(crate) struct SharedRelay {
     held: Mutex<BTreeSet<String>>,
+    asked: Mutex<Vec<String>>,
+    hang_next: AtomicBool,
 }
 
 impl SharedRelay {
+    /// A relay that holds the session its first allocation names and never
+    /// answers that allocation: the node asking it stops inside it.
+    pub(crate) fn hanging_first() -> Self {
+        Self { hang_next: AtomicBool::new(true), ..Self::default() }
+    }
+
     /// The names of the sessions held now.
     pub(crate) fn held(&self) -> Vec<String> {
         self.held.lock().unwrap().iter().cloned().collect()
+    }
+
+    /// The name every allocation asked for, in order.
+    pub(crate) fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
     }
 }
 
@@ -37,6 +51,10 @@ impl AnchorPort for SharedRelay {
 
     async fn allocate(&self, session: &str) -> Result<AnchorGrant, AnchorRefused> {
         self.held.lock().unwrap().insert(session.to_string());
+        self.asked.lock().unwrap().push(session.to_string());
+        if self.hang_next.swap(false, Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         Ok(AnchorGrant { caller: at(30000), callee: at(30002) })
     }
 
@@ -50,7 +68,12 @@ impl AnchorPort for SharedRelay {
 /// A harness named `name` over workers `b1` and `b2`, every worker it spawns
 /// given one shared relay, and that relay.
 pub(crate) fn anchored(name: &str) -> (FailoverHarness, Arc<SharedRelay>) {
-    let relay = Arc::new(SharedRelay::default());
+    anchored_on(name, SharedRelay::default())
+}
+
+/// [`anchored`] on the relay `relay`.
+pub(crate) fn anchored_on(name: &str, relay: SharedRelay) -> (FailoverHarness, Arc<SharedRelay>) {
+    let relay = Arc::new(relay);
     let fh = FailoverHarness::new(name, &["b1", "b2"]).with_worker_anchor(relay.clone());
     (fh, relay)
 }
