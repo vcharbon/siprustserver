@@ -34,16 +34,28 @@ Sequence numbers that a flow skips and that the trace records lost or refused on
 (`SequenceLoss`). It is a note. A gap that the trace does not explain gates a test.
 
 **Signalling (of the media rules)**:
-What the rules against the signalling read: each session's descriptions, in the order they were
-sent, and when the session ended. A description names its author's signalling address, when it
-was sent and delivered, where its author receives RTP and RTCP, its direction and its payload
-types. The caller fills it; the crate reads no SIP and no SDP. A harness reads it off its
-recorded SIP: one session per Call-ID, the first audio stream of each SDP body.
+What the rules against the signalling read: each session's exchanges, in the order their offers
+were sent, and its end (the end that ended it, sent and delivered). A description names its
+author (its dialog end), when it was sent and delivered, where its author receives RTP and RTCP,
+its direction and its payload types. The caller fills it; the crate reads no SIP and no SDP. A
+harness reads it off its recorded SIP: one session per Call-ID, the first audio stream of each
+SDP body, every copy of one message folded into one.
+
+**Exchange (of the media rules)**:
+An offer and its outcome: answered, refused or pending (RFC 3264). An answer puts both
+descriptions in force at once, for the answerer at its send and for the offerer at its delivery;
+the addresses it replaces stay heard for the grace. A refused or pending offer changes nothing.
 
 **Element (of the media rules)**:
-An address that forwards media without touching RTP, such as a relay's port. Every packet out of
-one must equal a packet in, within the delay bound; what it did not forward is counted per hop
-in (**Forwarding**: sent, lost, refused, forwarded, not forwarded).
+A named set of ports that forwards media without touching RTP, such as a relay. Its **pairs**,
+each from an instant, state which two ports forward to each other. Every copy out of a port must
+equal a packet that reached its pair, within the delay bound; what it did not forward is counted
+per hop in (**Forwarding**: sent, lost, refused, forwarded, not forwarded).
+
+**Owed packet**:
+A packet in an element that the element must forward: the trace saw it reach the element, its
+source is stated, its direction open, its taker's end of the session not yet ended past the
+grace. Kept, it is not-forwarded and gates a test; any other kept packet is dropped, a note.
 
 **Tolerance**:
 The slack of the rules that compare instants: the send interval against the timestamp step, the

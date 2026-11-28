@@ -7,7 +7,7 @@ and the media rules read either.
 
 **Media bind**:
 An endpoint that a scene binds through the recording's media view
-(`RecordingSignalingNetwork::media_view`, `Harness::media_network`, `Harness::bind_media_peer`):
+(`RecordingSignalingNetwork::media_view`, `Harness::media_element`, `Harness::bind_media_peer`):
 a relay's port, a player's. A datagram between two media binds is media, whatever its content.
 A datagram with a SIP bind, or with an address that no bind of the recording holds, at one end
 is SIP.

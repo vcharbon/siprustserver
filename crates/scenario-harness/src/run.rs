@@ -125,7 +125,7 @@ impl RunReport {
 
     /// What became of the packets sent to each element that does not touch
     /// RTP (a relay's ports, bound through
-    /// [`Harness::media_network`](crate::Harness::media_network)), per hop
+    /// [`Harness::media_element`](crate::Harness::media_element)), per hop
     /// in: the sender's address and the element's, ordered by hop; empty for
     /// a run with no element.
     pub fn media_forwarding(&self) -> &[rtp_rules::Hop] {

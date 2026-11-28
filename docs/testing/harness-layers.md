@@ -34,7 +34,7 @@ Note the crate boundary people trip on: `callflow`/`Harness`/`Agent` live in
 | HA failover with SIP: kill/reboot/partition mid-call, takeover transparency, limiter parity | `failover-harness` |
 | Replication-plane correctness in isolation (convergence, split-brain) | `ha-harness` |
 | A SUT's HTTP exchanges stated as a program: any request the program does not state fails the run | `http-net-testkit::scripted` — `ScriptedHttpService` bound on the scene's `SimulatedHttpNetwork` (or `RealHttpNetwork`), one `add` per expected conversation, `verdict()` at the end; served through a `RecordingHttpNetwork` built on `Harness::recorder()`, its exchanges join the ladder and `report::http::verdict_anomalies` puts the verdict in the report |
-| RTP and RTCP a test sends on the harness's recorded fabric | bind each media endpoint as a media bind: a player with `Harness::bind_media_peer`, a relay on `Harness::media_network()` (ADR-0071 §1). The recording keeps one `rtp_trace::MediaRecord` per datagram between two media binds on its media plane (never in the SIP trace or the RFC audit); any other bind's datagrams are SIP. `RunReport::media` queries them by flow, `RunReport::streams` gives one stream view per RTP flow, the ladder draws each stream as one bar, and `Harness::read_streams_with` names the run's telephone-event payload type for its ladder and dump |
+| RTP and RTCP a test sends on the harness's recorded fabric | bind each media endpoint as a media bind: a player with `Harness::bind_media_peer`, a relay on `Harness::media_element(name).network()` (ADR-0071 §1). The recording keeps one `rtp_trace::MediaRecord` per datagram between two media binds on its media plane (never in the SIP trace or the RFC audit); any other bind's datagrams are SIP. `RunReport::media` queries them by flow, `RunReport::streams` gives one stream view per RTP flow, the ladder draws each stream as one bar, and `Harness::read_streams_with` names the run's telephone-event payload type for its ladder and dump |
 | Real cluster / load / endurance | `crates/loadgen` + `e2e/` (see their READMEs) — out of scope for this doc |
 
 ## What is checked automatically vs. what you must assert
@@ -85,7 +85,8 @@ Automatic (you cannot opt out, only waive per-rule):
   (`h.waive(WaiverScope::rule(DIALOG_UNKNOWN, why).on_party("alice"))`); a
   dialog waiver naming no UA covers nothing.
 - **Media rules** — a run that recorded media (its endpoints bound through
-  `Harness::media_network` or `bind_media_peer`) is checked at `finish()` by
+  a `Harness::media_element` or `bind_media_peer`) is checked at `finish()`,
+  and in the Drop backstop of a run that never reaches it, by
   `rtp-rules`: inside each flow, and against the descriptions its SIP carried
   ([ADR-0072](../adr/0072-the-media-rules-gate-a-run-and-screen-a-capture.md)).
   A gating finding fails the run, charged to the packet's source; a party that
@@ -93,10 +94,12 @@ Automatic (you cannot opt out, only waive per-rule):
   (`h.waive(WaiverScope::rule("media-sequence", why).on_party("mallory"))`).
   The checks are exact on the paused clock; a real-clock run sets
   `Harness::media_tolerance(Tolerance::CAPTURE)`. `RunReport::media_findings`
-  lists every finding, notes included. Each bind made through
-  `media_network` is an element that does not touch RTP: every packet out of
-  it must equal a packet in, and `RunReport::media_forwarding` counts each
-  hop in.
+  lists every finding, notes included. Each bind made through a
+  `media_element(name)`'s network is a port of that element, which does not
+  touch RTP: the scene states its pairs (`MediaElement::pair`), every copy
+  out of a port must equal a packet that reached its pair, a finding the
+  copy alone shows is charged to the element's name, and
+  `RunReport::media_forwarding` counts each hop in.
 - **Model invariants** — every harness B2BUA (`B2buaConfig::model_invariants`,
   on by default in debug builds) checks the call record at the end of each
   turn against the list in `b2bua::rules::model_invariants` and panics with

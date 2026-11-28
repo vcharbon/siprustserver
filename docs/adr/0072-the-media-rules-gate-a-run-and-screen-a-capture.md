@@ -3,77 +3,84 @@
 **Status:** accepted.
 
 **Owner:** the rules in `crates/rtp-rules`; the descriptions a run's SIP states in
-`crates/sip-message/src/sdp_stream.rs`; the gate at `finish` in
-`crates/scenario-harness/src/agent/media_gate.rs` and `media_signalling.rs`.
+`crates/sip-message/src/sdp_stream.rs`; the gate in
+`crates/scenario-harness/src/agent/media_gate.rs`, `media_signalling.rs` and `media_rounds.rs`.
+Each kind, its rule and its level: [appendix](appendix/0072-the-media-rules-gate-a-run-and-screen-a-capture.md).
 
 ## Context
 
 A test that sends media asserted what its parties heard and what the relay counted. Nothing
 checked the packets themselves: their numbering, their timing, the addresses and payload types
 the signalling negotiated, what a hold closed, what came after the call. The same checks decide
-whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone, and their
-findings carry what SIP has (a CSeq, a message's position).
+whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
 
 ## Decision
 
 1. **One pure crate, two uses.** `rtp-rules` reads `rtp-trace` records, fed in stamp order to an
-   incremental checker that keeps per flow and per path what its rules need. Screening a capture
-   gives each stream a fitness (fit, fit with notes, unfit) and fails nothing. Asserting a test
-   fails it on a gating finding.
-2. **A finding is one kind on one flow.** It names its rule (a `media-` token), its kind, its
-   level, its flow, the stamp and instant of its first packet and a short fact; later packets of
-   the same kind on the same flow are counted, not repeated.
-3. **Levels follow the reference.** An RFC MUST gates, a SHOULD is a note: the marker at a
-   talkspurt (RFC 3551 §4.1) and the three sends of an event's final packet (RFC 4733 §2.5.1.4)
-   are notes; an event's marker (§2.5.1.2) gates. An SSRC change is a note in both uses (RFC 3550
-   §8). A kind the network before a capture point causes (a gap, a reordering, a copy, jitter) is
+   incremental checker. Screening a capture gives each stream a fitness (fit, fit with notes,
+   unfit) and fails nothing. Asserting a test fails it on a gating finding.
+2. **A finding is one kind on one flow**, with its rule (a `media-` token), level, flow, first
+   stamp and instant and a short fact; later packets of that kind on that flow are counted.
+3. **Levels follow the reference.** An RFC MUST gates, a SHOULD is a note. A kind the network
+   before a capture point causes (a gap, a reordering, a copy, jitter, an interleaved source) is
    a note when screening and gates a test, where every hop is recorded; a gap the trace explains
-   (the numbers recorded lost or refused on an earlier hop) is a note in both. The rules no RFC
-   states are this project's and say so: media only between the addresses one session's two
-   parties stated, none on a direction a hold closed (RFC 3264 §8.4 states no MUST NOT, and RTCP
-   is exempt, §5.1), none before a description stated its addresses or after the session ended
-   past a grace.
-4. **The signalling is an input.** The crate reads no SIP or SDP: a caller states each session's
-   descriptions (the author's signalling address, sent and delivered instants, RTP and RTCP
-   addresses, direction, payload types) and its end. The harness reads them off its recorded SIP:
-   one session per Call-ID, the first audio stream of each SDP body, the end at the delivery of
-   the first BYE or of an INVITE's failure before any 2xx. A sender's own description binds it from
-   its send; its peer's binds it from its delivery. An address a party stated stays its own until
-   the session ends (RFC 3264 §8.3.1 asks the old one heard until media arrives on the new). A
-   trace with no signalling runs no rule against it.
-5. **The gate is the RFC audit's.** At `finish`, a run that recorded media is checked once, exact
-   on the paused clock (`Harness::media_tolerance` for another); each finding becomes an
-   `RfcFinding` charged to the packet's source and goes through the same waivers, so
-   `WaiverScope::rule(token).on_party(name)` covers it and a waiver that covers nothing still fails
-   `finish`. A run with no media plane reads no SIP for it. The report keeps every media finding
-   (`RunReport::media_findings`) and the trace, and its doc lists them beside the SIP findings.
-6. **Instants are whole milliseconds.** The timestamp step is compared with the send interval
-   within the tolerance plus the millisecond a trace's instants are rounded to.
-7. **An element that does not touch RTP passes packets through.** The caller names the element's
-   addresses; the harness names each bind made through `Harness::media_network` (a relay's ports),
-   never a party's `bind_media_peer`. Each packet out of an element must equal, in every field a
-   record keeps (its payload's hash and length included), a packet in that reached the element no
-   later, and leave it within the delay bound. One equal to none in is invented, one numbered as a
-   packet in still waiting but unlike it altered; both gate, as does a late one. A packet in still
-   waiting 2 s past the bound, or at the trace's end, was not forwarded: a note, since an element
-   may drop by its own rules (a strict source). Per hop in, the report counts what was sent, lost or
-   refused before the element, forwarded and not forwarded (`RunReport::media_forwarding`).
-8. **Events as far as a record reads them.** A record keeps no payload, so an event's duration and
-   end bit are not read: its packets are those of one timestamp, its first must carry the marker
-   (a long event's next segment, at the previous timestamp plus 65535, must not), and its final
-   packet is the run of equal payload hashes that ends it. Reading the duration and the end bit
-   would need the payload's first four octets in every RTP record, the recorder not knowing which
-   payload type carries events.
+   (the numbers recorded lost or refused earlier) is a note in both. The rules no RFC states are
+   this project's and say so: one source per path at a time, media only between the addresses
+   one session's two ends hold in force, none on a closed direction (RFC 3264 §8.4 states no MUST
+   NOT; RTCP is exempt, §5.1), none before an exchange holds for its sender or after the session
+   ended for it, past a grace.
+4. **The signalling is an input: exchanges, each judged from its sender's view** (RFC 3264). The
+   crate reads no SIP or SDP: a caller states each session's exchanges (an offer and its outcome:
+   answered, refused, pending) and its end (who ended it, sent and delivered). A description names
+   its author (its dialog end), sent and delivered instants, RTP and RTCP addresses, direction and
+   payload types. An exchange is atomic (§4): an answer puts both descriptions in force, for the
+   answerer at its send and for the offerer at its delivery (§6.1, §8.3.2); the addresses it
+   replaces stay heard for the grace. A refused or pending offer changes nothing; while it waits,
+   its offerer may already receive at its new address and the answerer send there. The session
+   ends for the BYE's sender at its send (RFC 3261 §15.1.1) and for the other end at its delivery.
+5. **The harness pairs offers with answers.** One session per Call-ID; the first audio stream of
+   each SDP body; every copy of one message (a proxy's forward, a retransmission) folded into
+   one, sent at its author's send and delivered at its taker's first receipt, so a proxy states
+   nothing. An offer is answered by a 2xx, a reliable 1xx (RFC 3262) or the ACK or PRACK of an
+   offerless INVITE; refused by a failure final. A failure final before any 2xx ends the session
+   until an initial INVITE retries the Call-ID (RFC 3261 §8.1.3.5, §22.2: a challenge's retry).
+6. **The gate is the RFC audit's.** At `finish`, and in the Drop backstop of a run that never
+   reaches it, a run that recorded media is checked, exact on the paused clock
+   (`Harness::media_tolerance` for another); each gating finding becomes an `RfcFinding` charged
+   to the packet's source and goes through the same waivers. A run with no media plane reads no
+   SIP for it. The report keeps every media finding and the trace.
+7. **An element that does not touch RTP passes packets through, between stated pairs.** The
+   caller names each element's ports and, timed, which two forward to each other: a scene states
+   them as it allocates (`Harness::media_element(name)`, `MediaElement::pair`). A copy out of a
+   port must equal, in every field a record keeps, a packet that reached the port it is paired
+   with at the copy's send, no later and within the delay bound. A copy back out the port its
+   packet reached is echoed, one out of a port not its packet's pair crossed; both gate. One out
+   of a port with no pair stated is unpaired: a note when screening. One equal to none in is
+   invented, one numbered as a packet still waiting but unlike it altered; both gate, as does a
+   late one. A copy does not raise again a kind its packet raised on the hop in: a party's breach
+   is charged once, to the party; what the copy alone shows is charged to the element by name,
+   which `WaiverScope::on_party(name)` covers. An element's copies are judged by their addresses
+   and payload type, not by the direction and lifetime rules, which judged the packet in.
+8. **What an element owes.** A packet in that the trace saw reach the element, from a source a
+   description states, on an open direction, before its taker's end of the session ended (plus
+   the grace), is owed: never forwarded, it is not-forwarded, which gates a test. Any other packet
+   kept is dropped, a note: an element may drop by its own rules (a strict source).
+9. **Events as far as a record reads them.** A record keeps no payload, so an event's duration
+   and end bit are not read: its packets are those of one timestamp, its first must carry the
+   marker (a long event's next segment, at the previous timestamp plus 65535, must not), and its
+   final packet is the run of equal payload hashes that ends it, with the packet before it, which
+   may be that packet's first send without the end bit (RFC 4733 §2.5.1.4). An event seen first
+   from an unmarked packet whose first may be unseen (the flow starts there, numbers missing just
+   before) is a note. Comfort noise (RFC 3389) is silence: the next audio packet starts a
+   talkspurt.
+10. **Instants are whole milliseconds.** The timestamp step is compared with the send interval
+    within the tolerance plus the millisecond a trace's instants are rounded to.
 
 ## Consequences
 
-- A media scene's simulated party that breaks a rule on purpose waives it on that party, as a SIP
-  fixture does. A finding charged to an address no lane names (a relay's port) cannot be waived
-  by party.
-- The Drop backstop does not run the media rules: a run that never reaches `finish` is gated by
-  its SIP rules alone.
-- A finding on a relay's copy of a party's packet is charged to the relay's port, which no lane
-  names: the in-flow rules judge each hop on its own, so a party's breach shows once on its hop
-  in and again on the copy out.
-- A rejected re-offer still moves its author's direction and payload types: the harness does not
-  pair an offer with its answer.
+- A simulated party that breaks a rule on purpose waives it on that party, as a SIP fixture does.
+- A description's formats apply run-wide: a payload type bound by one session's `rtpmap` is read
+  so in every flow. `a=ptime` is not read; the timestamp-against-time check covers a wrong one.
+- A record keeps neither CSRCs nor header extensions: no rule reads them.
+- Losses are kept per source within a quarter of the sequence space of the latest one; a path's
+  earlier sources per path, eight at most (a source past them is new again).

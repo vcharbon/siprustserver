@@ -371,6 +371,8 @@ Full definitions: [docs/glossary/rtp-rules.md](docs/glossary/rtp-rules.md).
 - **Level**: gating (an RFC MUST) or advisory (a SHOULD, a note).
 - **Fitness**: a screened stream's result: fit, fit with notes, unfit.
 - **Explained gap**: sequence numbers a flow skips that the trace records lost or refused on an earlier hop; a note.
-- **Signalling (of the media rules)**: each session's descriptions over time (author, instants, RTP and RTCP addresses, direction, payload types) and its end; the caller fills it (`Signalling`).
-- **Element (of the media rules)**: an address that forwards media untouched (a relay's port); each packet out must equal one in, and its hops in are counted (`Forwarding`).
+- **Signalling (of the media rules)**: each session's exchanges (an offer and its outcome) and its end, who ended it and when; the caller fills it (`Signalling`).
+- **Exchange (of the media rules)**: an offer and its outcome, answered, refused or pending; an answer puts both descriptions in force, for the answerer at its send, for the offerer at its delivery (`Exchange`).
+- **Element (of the media rules)**: a named set of ports that forwards media untouched (a relay), with timed pairs; each copy out of a port must equal a packet that reached its pair, and its hops in are counted (`Elements`, `Forwarding`).
+- **Owed packet**: a packet in an element must forward: seen to reach it, from a stated source, on an open direction, before its taker's end ended; kept, it is not-forwarded.
 - **Tolerance**: the slack of the rules that compare instants; exact on the paused clock, a few milliseconds on a capture.

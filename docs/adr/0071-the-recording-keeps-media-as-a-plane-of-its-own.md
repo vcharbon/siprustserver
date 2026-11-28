@@ -23,7 +23,7 @@ same rules screen a capture, so what they read cannot be a harness type.
 
 1. **A plane of its own, decided by the binds.** A scene binds its media endpoints (a relay's
    ports, a player's) through the recording's media view (`RecordingSignalingNetwork::media_view`,
-   `Harness::media_network`, `Harness::bind_media_peer`); every other bind is a SIP bind. A
+   `Harness::media_element`, `Harness::bind_media_peer`); every other bind is a SIP bind. A
    datagram both of whose ends are media binds is media and no SIP event, whatever its content:
    `rtp_trace::Seen::of` keeps its RTP or RTCP fields when `rtp-wire` reads it, else its length
    and hash as an unreadable datagram. A datagram with a SIP bind, or an address no bind of the

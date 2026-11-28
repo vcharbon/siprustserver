@@ -27,16 +27,17 @@ pub enum Rule {
     Rtcp,
     /// RTP carries a payload type the receiver's description lists.
     PayloadType,
-    /// Media flows only between the addresses one session's two parties
-    /// stated.
+    /// Media flows only between the addresses one session's two ends hold
+    /// in force for its sender.
     Address,
     /// No RTP on a direction the parties' descriptions closed (a hold).
     Direction,
-    /// No media before a description stated its addresses, nor after the
-    /// session ended and a grace.
+    /// No media before an exchange holds for its sender, nor after the
+    /// session ended for it and a grace.
     Lifetime,
     /// Through an element that does not touch RTP, every packet out equals
-    /// a packet in within the delay bound, and none is invented.
+    /// a packet that reached its port's pair, within the delay bound, and
+    /// every packet the signalling entitles is forwarded.
     PassThrough,
 }
 
@@ -162,8 +163,9 @@ pub enum Kind {
     EventFinalNotRepeated,
     /// An SR naming a source that sent no RTP on the paired flow.
     RtcpSenderSilent,
-    /// RTCP to an address that is neither the port above an RTP address
-    /// nor an RTP address (a SHOULD of §11).
+    /// RTCP to an address that is neither the port above an RTP address,
+    /// an RTP address, nor the RTCP address a description stated (a SHOULD
+    /// of §11).
     RtcpPort,
     /// RTP of a payload type the taker's latest known description does not
     /// list.
@@ -180,9 +182,9 @@ pub enum Kind {
     /// RTP from a party whose description does not send, or to one whose
     /// description does not receive or states no address.
     DirectionClosed,
-    /// Sent before a description stated its source or destination.
+    /// Sent before any exchange held for its sender.
     BeforeDescription,
-    /// Sent after its session ended, past the grace.
+    /// Sent after its session ended for its sender, past the grace.
     AfterEnd,
     /// A packet out of an element equal to no packet in.
     PassThroughInvented,
@@ -193,8 +195,8 @@ pub enum Kind {
     /// reached the element.
     PassThroughLate,
     /// A packet the signalling entitled to be forwarded (a stated source,
-    /// an open direction, inside the call for both ends) that reached an
-    /// element and never left it by the paired port.
+    /// an open direction, before its taker's end of the session ended and
+    /// the grace) that reached an element and never left it.
     PassThroughNotForwarded,
     /// A packet sent to an element and never forwarded that the signalling
     /// did not entitle (an unstated source, a closed direction, past an
