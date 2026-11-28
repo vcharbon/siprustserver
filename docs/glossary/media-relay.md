@@ -182,7 +182,10 @@ one inbox in the order the node sent them, so its own allocation never
 reaches the relay after its own release of that session. Two nodes'
 commands are not so ordered: a node whose endpoint leaves the slice just
 after it sent an allocation may have it reach the relay after the release
-the call's new owner sent at the call's end, and a relay reached over a
+the call's new owner sent at the call's end; a takeover copy's re-ask
+allocates inside its consult and only then reads that the call's primary
+wrote the call again, so its allocation may follow the release that
+primary sent at an end it reached meanwhile; and a relay reached over a
 network orders not even one node's commands. Such a late allocation leaves
 a session no record owes. The other way round, a release a node no longer
 in charge of the call sends after the new owner's allocation frees the
