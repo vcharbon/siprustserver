@@ -207,6 +207,115 @@ async fn a_primary_thawed_with_its_backups_stream_down_waits_for_the_stream() {
     t.fh.assert_sip_rfc_clean(name);
 }
 
+/// The To tags of the 200 responses to an INVITE delivered to `to`.
+fn answer_tags(fh: &FailoverHarness, to: SocketAddr) -> Vec<String> {
+    let mut tags: Vec<String> = fh
+        .sip_entries()
+        .iter()
+        .filter(|e| e.to == to && e.delivered && e.opens_with("SIP/2.0 200 "))
+        .filter(|e| e.cseq_method().as_deref() == Some("INVITE"))
+        .filter_map(|e| to_tag(&e.raw))
+        .collect();
+    tags.dedup();
+    tags
+}
+
+/// The tag of the To header of the message `raw`.
+fn to_tag(raw: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(raw);
+    let to = text.lines().find(|l| {
+        let l = l.to_ascii_lowercase();
+        l.starts_with("to:") || l.starts_with("t:")
+    })?;
+    let tag = to.split(";tag=").nth(1)?;
+    Some(tag.split([';', ' ', '\r']).next().unwrap_or(tag).to_string())
+}
+
+/// How long after the callee's answer the primary freezes: its write reached
+/// the backup, the backup's acknowledgement did not reach the primary, and the
+/// write cap has not run out, so the caller's 200 and the callee's ACK are
+/// still queued on the call's outbox.
+const QUEUED_FOR: Duration = Duration::from_millis(20);
+
+/// **An answer queued on the outbox at the freeze.** The callee answers and
+/// the primary writes the answer; the write reaches the backup, but the
+/// backup's acknowledgement is held, so the caller's 200 and the callee's ACK
+/// wait on the primary's outbox for the write to be applied. The primary
+/// freezes with them queued. The proxy reads it dead, the backup confirms on
+/// the silent stream and takes the answered call over on the callee's next
+/// 2xx copy, the answer recorded in the write it applied. The primary thaws
+/// with the streams back: the caller holds one dialog, answered under one
+/// tag, the callee gets no BYE, and the call lives to the caller's BYE with
+/// one CDR.
+///
+/// Timing axes, from the freeze F: the answer and its write at F−20 ms, the
+/// backup's acknowledgement held from before the answer to the heal; the
+/// freeze lasts 8 s; the heal comes with the thaw. The queued entry and the
+/// backup's takeover write meet at the thaw in either order.
+#[tokio::test(start_paused = true)]
+async fn an_answer_queued_on_the_outbox_at_the_freeze_answers_the_caller_once() {
+    let name = "thaw-answer-on-the-outbox";
+    let mut fh = FailoverHarness::new(name, &[PRIMARY, BACKUP]);
+    let alice = fh.agent("alice", ALICE).await;
+    let bob = fh.agent("bob", BOB).await;
+    let route = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.1", 5070));
+    let (proxy, w_b1, w_b2) = bring_up_deciding(&mut fh, route).await;
+    let pace = fh.turn_points().router_pace().clone();
+
+    let mut call = alice
+        .invite(&bob)
+        .with_sdp(OFFER)
+        .with_call_id(call_id_placed_on(PRIMARY, name))
+        .through(proxy.addr())
+        .send()
+        .await;
+    call.expect(100).await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    fh.advance(REPLICATE).await;
+    let call_ref = w_b2.scan_one_backed_up(PRIMARY).await.expect("the call reached its backup");
+    let hydrated = w_b2.metrics().repl_takeover_hydrated_total();
+
+    fh.stall(BACKUP, PRIMARY);
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    sip_clock::testkit::advance_settled(QUEUED_FOR).await;
+    assert_eq!(answers_to(&fh, ALICE.parse().unwrap()), 0, "the caller's 200 waits on the outbox");
+    let frozen = fh.now_ms();
+    fh.mark(PRIMARY, None, "freeze", "the primary stops with the caller's 200 queued");
+    pace.set(PRIMARY, Pace::Frozen);
+    w_b1.awake().expect("the primary replicates").hold();
+    fh.stall(PRIMARY, BACKUP);
+
+    for copy in [1, 3] {
+        advance_to(&fh, frozen, copy * T1).await;
+        assert!(bob.repeat_unacked_finals().await, "the 2xx awaits its ACK");
+    }
+    advance_to(&fh, frozen, READ_DEAD_AT).await;
+    fh.mark("proxy", None, "verdict", "the proxy reads the frozen primary dead");
+    proxy.set_health(PRIMARY, WorkerHealth::Dead);
+    advance_to(&fh, frozen, 7 * T1).await;
+    assert!(bob.repeat_unacked_finals().await, "the 2xx awaits its ACK");
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+    assert!(w_b2.metrics().repl_takeover_hydrated_total() > hydrated, "the backup took over");
+    advance_to(&fh, frozen, THAWS_AT).await;
+
+    fh.heal(PRIMARY, BACKUP);
+    fh.mark(PRIMARY, None, "thaw", "the primary runs again with the caller's 200 queued");
+    w_b1.awake().expect("the primary replicates").release();
+    pace.set(PRIMARY, Pace::Free);
+    proxy.set_health(PRIMARY, WorkerHealth::Alive);
+    fh.advance(LATE_HEAL).await;
+
+    assert_eq!(answer_tags(&fh, ALICE.parse().unwrap()).len(), 1, "one dialog answers the caller");
+    assert_eq!(requests_to(&fh, bob.addr(), "BYE"), 0, "the call lives on");
+    scenario_harness::callflow::hangup(&mut dialog, &bob).await;
+    settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.assert_sip_rfc_clean(name);
+}
+
 /// How long the routing decision takes to answer.
 const DECISION_DELAY: Duration = Duration::from_millis(500);
 /// From the INVITE to the freeze: the primary's consult is in flight.
