@@ -59,9 +59,6 @@ impl WorkerRegistryControl for DeadAt {
         }
         self.inner.set_view(worker_id, health, acceptance);
     }
-    fn note_late_answer(&self, worker_id: &str, fresh_for: std::time::Duration) {
-        self.inner.note_late_answer(worker_id, fresh_for);
-    }
 }
 
 /// How the simulated worker answers: each OPTIONS `delay` after it arrives,

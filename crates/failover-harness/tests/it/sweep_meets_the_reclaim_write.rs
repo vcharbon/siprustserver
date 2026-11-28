@@ -8,7 +8,7 @@
 //!
 //! ```text
 //!   b1's process dies, its address answers no connect
-//!   b1 not ready → proxy tells b2 → b2's connect waits
+//!   b1 read dead by the probe → proxy tells b2 → b2's connect waits
 //!   b1 restarts: b2 hears a Noop of the new generation → confirmed → sweep
 //!   b1's reclaim write reaches b2 ... the sweep is over the first call, or the second
 //! ```
@@ -24,13 +24,14 @@ use std::time::Duration;
 use b2bua::decision::ScriptedDecisionEngine;
 use failover_harness::{FailoverHarness, WorkerHealth};
 
-use crate::departure_support::{bring_up_deciding, call_id_placed_on, CountedDecision};
-use crate::inflight_resend::settle_to_one_cdr;
-use crate::not_ready_flip_tells_a_dead_verdict::{
-    ends_at_the_deadline_on_the_copy, ends_at_the_deadline_on_the_primary, hang_up_and_depart,
+use crate::death_on_a_live_node::{
+    a_start_bound_past_the_return, ends_at_the_deadline_on_the_copy,
+    ends_at_the_deadline_on_the_primary, hang_up_and_depart, read_dead_after_its_flip,
     restarts_in_place, routable_once_ready, DECISION_DELAY, FLIP_AFTER_THE_CRASH,
     INSIDE_THE_CONNECT_BOUND, STANDS_DOWN_WITHIN,
 };
+use crate::departure_support::{bring_up_deciding, call_id_placed_on, CountedDecision};
+use crate::inflight_resend::settle_to_one_cdr;
 use crate::ringing_call_taken_over_on_departure::{
     place, replicated_deadline, Callee, ANSWER, OFFER,
 };
@@ -79,6 +80,7 @@ async fn ringing_calls(name: &str, per_call: Duration, copies: u64) {
     p.w_b1.crash();
     p.fh.advance(FLIP_AFTER_THE_CRASH).await;
     p.fh.flap_not_ready("b1");
+    read_dead_after_its_flip(&mut p.fh, &p.proxy, "b1").await;
     p.fh.advance(INSIDE_THE_CONNECT_BOUND).await;
 
     let addr = restarts_in_place(&mut p).await;
@@ -149,7 +151,8 @@ async fn a_restart_that_dies_before_it_writes_leaves_its_calls_to_the_sweep() {
         .await;
     assert!(streaming, "the backup's flow hears the new generation");
 
-    p.fh.flap_not_ready("b1");
+    p.fh.mark("b1", None, "health", "the proxy's probe reads the first process dead");
+    p.proxy.set_health("b1", WorkerHealth::Dead);
     p.fh.advance(Duration::from_millis(2)).await;
     assert_eq!(p.w_b2.metrics().dead_verdicts_taken_total(), 1, "the verdict is told");
     p.fh.mark("b1", None, "crash", "the restarted process dies with nothing written");
@@ -168,7 +171,8 @@ async fn a_restart_that_dies_before_it_writes_leaves_its_calls_to_the_sweep() {
 /// Two undecided calls: however the sweep falls against the reclaim write, one
 /// node acts on each decision, and each callee is dialled once (ADR-0047 D4, D7).
 async fn undecided_calls(name: &str, per_call: Duration) {
-    let mut fh = FailoverHarness::new(name, &["b1", "b2"]);
+    let mut fh =
+        FailoverHarness::new(name, &["b1", "b2"]).with_worker_tune(a_start_bound_past_the_return);
     let alice = fh.agent("alice", ALICE).await;
     let carol = fh.agent("carol", CAROL).await;
     let bob = fh.agent("bob", BOB).await;
@@ -194,6 +198,7 @@ async fn undecided_calls(name: &str, per_call: Duration) {
     w_b1.crash();
     fh.advance(FLIP_AFTER_THE_CRASH).await;
     fh.flap_not_ready("b1");
+    read_dead_after_its_flip(&mut fh, &proxy, "b1").await;
     fh.advance(INSIDE_THE_CONNECT_BOUND).await;
 
     let addr = w_b1.reboot().await;

@@ -101,7 +101,7 @@ async fn an_in_place_restart_answering_inside_the_probe_threshold_is_a_dead_verd
     p.at_bob.respond(487, "Request Terminated").await;
     p.bob.receive("ACK").await;
     final_at(&mut p, deadline).await;
-    p.fh.advance(Duration::from_secs(40)).await;
+    p.fh.advance(Duration::from_secs(1)).await;
     assert_eq!(workers_sent(&p, p.bob.addr(), b"CANCEL").len(), 1, "one CANCEL");
     assert_eq!(workers_sent(&p, p.alice.addr(), b"SIP/2.0 480").len(), 1, "one 480");
     hang_up_quiet_and_settle(p, &[]).await;

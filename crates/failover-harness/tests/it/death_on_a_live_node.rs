@@ -1,28 +1,26 @@
 //! **A worker whose process dies on a live node.** The orchestrator flips its
 //! endpoint not ready, not terminating, and it stays in the slice (ADR-0031
-//! case 4). The proxy drops it from its projection, usually before its probe
-//! reads it dead, and tells that flip as its dead verdict (ADR-0050 §3): the
+//! case 4). The flip places no new call on it and is no verdict; the proxy's
+//! probe reads it dead, and that is the verdict it tells (ADR-0050 §3): the
 //! backup confirms it on its own replication stream (ADR-0047 D1) and takes the
-//! calls with work in flight over.
+//! calls with work in flight over. These cells write the probe's verdict as a
+//! health write at the probe's bound.
 //!
 //! ```text
 //!   alice ── proxy ──┬── b1 primary (process dies, endpoint stays in the slice)
 //!                    └── b2 backup  (holds the replica)
-//!   b1 not ready, not terminating → proxy tells b2 → b2's connect refused → takeover
+//!   b1 read dead by the probe → proxy tells b2 → b2's connect refused → takeover
 //! ```
 //!
 //! Timing is the axis of every cell here:
 //!
 //! - the flip against the crash and the probe's verdict ([`Flip`]);
 //! - the worker's return against the verdict and its confirmation (the
-//!   `returns_*` cells): before the flip, during the confirmation, after the
+//!   `returns_*` cells): before the verdict, during the confirmation, after the
 //!   takeover;
-//! - a live worker's flip, refuted by its stream, then its death;
-//! - a second proxy's flip, at the same instant or later ([`SecondFlip`]);
+//! - a live worker misread dead, refuted by its stream, then its death;
+//! - a second proxy's verdict, at the same instant or later ([`SecondVerdict`]);
 //! - a crash loop, the second death before and after the proxy read it alive.
-//!
-//! Beyond the failover sweep: the endpoint's ready condition as the dead
-//! verdict's source, with the flip's timing as its axis.
 
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
@@ -69,7 +67,15 @@ pub(crate) const STANDS_DOWN_WITHIN: Duration = Duration::from_millis(2_500);
 /// How long the routing decision takes in the undecided cells.
 pub(crate) const DECISION_DELAY: Duration = Duration::from_secs(3);
 /// When the worker returns inside the copy's asked-again decision.
-const RETURNS_INSIDE_THE_DECISION: Duration = Duration::from_secs(1);
+pub(crate) const RETURNS_INSIDE_THE_DECISION: Duration = Duration::from_secs(1);
+
+/// Worker bounds under which a worker restarted in place asks its undecided
+/// calls again: the default start bound (ADR-0070) sits just above the probe's
+/// verdict, so such a worker reads ready past it and refuses them.
+pub(crate) fn a_start_bound_past_the_return(config: &mut b2bua::B2buaConfig) {
+    config.call_control_timeout_ms = 10_000;
+    config.call_start_bound_ms = 8_000;
+}
 
 /// The latest verdict of the default probe.
 fn probe_reads_dead_after() -> Duration {
@@ -79,7 +85,7 @@ fn probe_reads_dead_after() -> Duration {
 /// When the endpoint flips against the crash and the probe's verdict.
 #[derive(Clone, Copy, Debug)]
 enum Flip {
-    /// The process dies, the endpoint flips, the probe never gets to read it.
+    /// The process dies, the endpoint flips ahead of the probe's verdict.
     AfterTheCrash,
     /// The readiness fails with the process still up, and it dies at once.
     JustBeforeTheCrash,
@@ -87,7 +93,26 @@ enum Flip {
     AfterTheProbesVerdict,
 }
 
-/// `b1` dies and its endpoint flips at `flip`'s timing.
+/// The probe of `proxy` reads `ordinal` dead at its bound, the worker having
+/// died [`FLIP_AFTER_THE_CRASH`] before its endpoint flipped, just now.
+pub(crate) async fn read_dead_after_its_flip(
+    fh: &mut FailoverHarness,
+    proxy: &ProxySut,
+    ordinal: &str,
+) {
+    fh.advance(probe_reads_dead_after() - FLIP_AFTER_THE_CRASH).await;
+    fh.mark(ordinal, None, "health", "the proxy's probe reads it dead");
+    proxy.set_health(ordinal, WorkerHealth::Dead);
+}
+
+/// The proxy's probe reads `b1` dead: its verdict.
+fn read_dead(p: &mut Placed) {
+    p.fh.mark("b1", None, "health", "the proxy's probe reads it dead");
+    p.proxy.set_health("b1", WorkerHealth::Dead);
+}
+
+/// `b1` dies, its endpoint flips at `flip`'s timing, and the probe reads it
+/// dead at its bound.
 async fn dies_on_a_live_node(p: &mut Placed, flip: Flip) {
     match flip {
         Flip::AfterTheCrash => {
@@ -95,18 +120,21 @@ async fn dies_on_a_live_node(p: &mut Placed, flip: Flip) {
             p.w_b1.crash();
             p.fh.advance(FLIP_AFTER_THE_CRASH).await;
             p.fh.flap_not_ready("b1");
+            p.fh.advance(probe_reads_dead_after() - FLIP_AFTER_THE_CRASH).await;
+            read_dead(p);
         }
         Flip::JustBeforeTheCrash => {
             p.fh.flap_not_ready("b1");
             p.fh.mark("b1", None, "crash", "the process dies, its node lives");
             p.w_b1.crash();
+            p.fh.advance(probe_reads_dead_after()).await;
+            read_dead(p);
         }
         Flip::AfterTheProbesVerdict => {
             p.fh.mark("b1", None, "crash", "the process dies, its node lives");
             p.w_b1.crash();
             p.fh.advance(probe_reads_dead_after()).await;
-            p.fh.mark("b1", None, "health", "the proxy's probe reads it dead");
-            p.proxy.set_health("b1", WorkerHealth::Dead);
+            read_dead(p);
             p.fh.advance(TAKEOVER_BOUND).await;
             p.fh.flap_not_ready("b1");
         }
@@ -144,8 +172,9 @@ pub(crate) async fn ends_at_the_deadline_on_the_copy(p: &mut Placed, deadline: i
     );
 }
 
-/// The worker dies at `flip`'s timing and stays away: its backup takes the
-/// ringing call over on one verdict and ends it at the replicated deadline.
+/// The worker dies, its endpoint flips at `flip`'s timing, and it stays away:
+/// its backup takes the ringing call over on the probe's one verdict and ends
+/// it at the replicated deadline.
 async fn a_ringing_call_ends_at_its_deadline(name: &str, flip: Flip) {
     let mut p = place(name, Callee::Ringing).await;
     let deadline = replicated_deadline(&p).await;
@@ -162,15 +191,18 @@ async fn a_ringing_call_ends_at_its_deadline(name: &str, flip: Flip) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_flip_after_the_crash_and_before_the_probe_is_the_verdict() {
-    a_ringing_call_ends_at_its_deadline("not-ready-flip-after-the-crash", Flip::AfterTheCrash)
-        .await;
+async fn a_flip_after_the_crash_adds_no_verdict_to_the_probes() {
+    a_ringing_call_ends_at_its_deadline(
+        "live-node-death-flip-after-the-crash",
+        Flip::AfterTheCrash,
+    )
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_flip_just_before_the_crash_is_confirmed_at_the_streams_end() {
+async fn a_flip_just_before_the_crash_adds_no_verdict_to_the_probes() {
     a_ringing_call_ends_at_its_deadline(
-        "not-ready-flip-before-the-crash",
+        "live-node-death-flip-before-the-crash",
         Flip::JustBeforeTheCrash,
     )
     .await;
@@ -179,17 +211,17 @@ async fn a_flip_just_before_the_crash_is_confirmed_at_the_streams_end() {
 #[tokio::test(start_paused = true)]
 async fn a_flip_after_the_probes_verdict_adds_no_second_verdict() {
     a_ringing_call_ends_at_its_deadline(
-        "not-ready-flip-after-the-probe",
+        "live-node-death-flip-after-the-probe",
         Flip::AfterTheProbesVerdict,
     )
     .await;
 }
 
-/// A call still undecided at the crash: the flip's verdict has its decision
+/// A call still undecided at the crash: the probe's verdict has its decision
 /// asked again, the callee dialled once, the caller answered, one CDR.
 #[tokio::test(start_paused = true)]
-async fn an_undecided_call_is_asked_again_on_the_flip() {
-    let name = "not-ready-flip-undecided";
+async fn an_undecided_call_is_asked_again_on_the_probes_verdict() {
+    let name = "live-node-death-undecided";
     let mut fh = FailoverHarness::new(name, &["b1", "b2"]);
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
@@ -206,6 +238,8 @@ async fn an_undecided_call_is_asked_again_on_the_flip() {
     primary.crash();
     fh.advance(FLIP_AFTER_THE_CRASH).await;
     fh.flap_not_ready(&pri_ord);
+    fh.advance(probe_reads_dead_after() - FLIP_AFTER_THE_CRASH).await;
+    proxy.set_health(&pri_ord, WorkerHealth::Dead);
     fh.advance(TAKEOVER_BOUND).await;
     assert_eq!(consults.load(Ordering::SeqCst), 2, "the backup asks the decision again");
 
@@ -259,7 +293,7 @@ pub(crate) async fn ends_at_the_deadline_on_the_primary(p: &mut Placed, deadline
 /// and stands down on its reclaim write; the primary ends the call alone.
 #[tokio::test(start_paused = true)]
 async fn returns_after_the_takeover_and_the_copy_stands_down() {
-    let mut p = place("not-ready-flip-returns-after", Callee::Ringing).await;
+    let mut p = place("live-node-death-returns-after", Callee::Ringing).await;
     let deadline = replicated_deadline(&p).await;
     dies_on_a_live_node(&mut p, Flip::AfterTheCrash).await;
     assert!(p.w_b2.serves(&p.ringing_ref), "the backup took the call over");
@@ -283,7 +317,7 @@ async fn returns_after_the_takeover_and_the_copy_stands_down() {
 #[tokio::test(start_paused = true)]
 async fn returns_after_a_long_absence_and_the_copy_stands_down_within_the_backoff() {
     let mut p =
-        place_ringing_for("not-ready-flip-returns-long-after", Callee::Ringing, LONG_RING).await;
+        place_ringing_for("live-node-death-returns-long-after", Callee::Ringing, LONG_RING).await;
     let deadline = replicated_deadline(&p).await;
     dies_on_a_live_node(&mut p, Flip::AfterTheCrash).await;
     assert!(p.w_b2.serves(&p.ringing_ref), "the backup took the call over");
@@ -305,7 +339,7 @@ async fn returns_after_a_long_absence_and_the_copy_stands_down_within_the_backof
 /// that died; the copy takes the call over and stands down on the reclaim.
 #[tokio::test(start_paused = true)]
 async fn returns_during_the_confirmation_and_the_copy_stands_down() {
-    let mut p = place("not-ready-flip-returns-during", Callee::Ringing).await;
+    let mut p = place("live-node-death-returns-during", Callee::Ringing).await;
     let deadline = replicated_deadline(&p).await;
     let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
     p.fh.black_hole("b1");
@@ -313,6 +347,8 @@ async fn returns_during_the_confirmation_and_the_copy_stands_down() {
     p.w_b1.crash();
     p.fh.advance(FLIP_AFTER_THE_CRASH).await;
     p.fh.flap_not_ready("b1");
+    p.fh.advance(probe_reads_dead_after() - FLIP_AFTER_THE_CRASH).await;
+    read_dead(&mut p);
     p.fh.advance(INSIDE_THE_CONNECT_BOUND).await;
     assert_eq!(p.w_b2.metrics().dead_verdicts_taken_total(), 1, "the verdict is told");
     assert_eq!(p.w_b2.metrics().repl_takeover_hydrated_total(), hydrated, "it still waits");
@@ -331,12 +367,12 @@ async fn returns_during_the_confirmation_and_the_copy_stands_down() {
     hang_up_quiet_and_settle(p, &[]).await;
 }
 
-/// The worker is back and streaming before the proxy reads the flip: the
+/// The worker is back and streaming before the proxy reads it dead: the
 /// verdict meets frames of the generation the flow already hears, so it is
 /// refuted, and the worker's own reclaim takes its call back.
 #[tokio::test(start_paused = true)]
-async fn returns_before_the_flip_and_nothing_is_taken_over() {
-    let mut p = place("not-ready-flip-returns-before", Callee::Ringing).await;
+async fn returns_before_the_verdict_and_nothing_is_taken_over() {
+    let mut p = place("live-node-death-returns-before", Callee::Ringing).await;
     let deadline = replicated_deadline(&p).await;
     let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
     let generation = p.w_b2.backup_flow_watermark("b1").gen;
@@ -351,10 +387,10 @@ async fn returns_before_the_flip_and_nothing_is_taken_over() {
         .await;
     assert!(streaming, "the backup's flow hears the new generation");
 
-    p.fh.flap_not_ready("b1");
+    read_dead(&mut p);
     p.fh.advance(CONFIRMED_BY_NOW).await;
     let metrics = p.w_b2.metrics();
-    assert_eq!(metrics.dead_verdicts_taken_total(), 1, "the flip is told");
+    assert_eq!(metrics.dead_verdicts_taken_total(), 1, "the verdict is told");
     assert_eq!(metrics.dead_verdicts_unconfirmed_total(), 1, "the stream refutes it");
     assert_eq!(metrics.repl_takeover_hydrated_total(), hydrated, "nothing is taken over");
 
@@ -365,13 +401,13 @@ async fn returns_before_the_flip_and_nothing_is_taken_over() {
 }
 
 /// The worker is back and has reclaimed its call while the backup's puller
-/// still backs off, and only then does the proxy read the flip. The verdict's
+/// still backs off, and only then does the proxy read it dead. The verdict's
 /// connect reads writes of the new generation, the reclaim write among them:
 /// a copy made now would never meet it, so the verdict is refuted, and the
 /// worker alone serves the call.
 #[tokio::test(start_paused = true)]
-async fn returns_and_reclaims_inside_the_backoff_before_the_flip() {
-    let mut p = place("not-ready-flip-reclaimed-in-backoff", Callee::Ringing).await;
+async fn returns_and_reclaims_inside_the_backoff_before_the_verdict() {
+    let mut p = place("live-node-death-reclaimed-in-backoff", Callee::Ringing).await;
     let deadline = replicated_deadline(&p).await;
     let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
     p.fh.mark("b1", None, "crash", "the process dies, its node lives");
@@ -386,10 +422,10 @@ async fn returns_and_reclaims_inside_the_backoff_before_the_flip() {
         .await;
     assert!(reclaimed, "the returned worker reclaimed its call");
 
-    p.fh.flap_not_ready("b1");
+    read_dead(&mut p);
     p.fh.advance(CONFIRMED_BY_NOW).await;
     let metrics = p.w_b2.metrics();
-    assert_eq!(metrics.dead_verdicts_taken_total(), 1, "the flip is told");
+    assert_eq!(metrics.dead_verdicts_taken_total(), 1, "the verdict is told");
     assert_eq!(metrics.dead_verdicts_unconfirmed_total(), 1, "the worker's writes refute it");
     assert_eq!(metrics.repl_takeover_hydrated_total(), hydrated, "nothing is taken over");
 
@@ -404,8 +440,9 @@ async fn returns_and_reclaims_inside_the_backoff_before_the_flip() {
 /// and alone dials the callee (ADR-0047 D4, D7).
 #[tokio::test(start_paused = true)]
 async fn an_undecided_call_whose_worker_returns_inside_the_decision_is_dialled_once() {
-    let name = "not-ready-flip-undecided-returns";
-    let mut fh = FailoverHarness::new(name, &["b1", "b2"]);
+    let name = "live-node-death-undecided-returns";
+    let mut fh =
+        FailoverHarness::new(name, &["b1", "b2"]).with_worker_tune(a_start_bound_past_the_return);
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let route = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.1", 5070));
@@ -421,6 +458,8 @@ async fn an_undecided_call_whose_worker_returns_inside_the_decision_is_dialled_o
     primary.crash();
     fh.advance(FLIP_AFTER_THE_CRASH).await;
     fh.flap_not_ready(&pri_ord);
+    fh.advance(probe_reads_dead_after() - FLIP_AFTER_THE_CRASH).await;
+    proxy.set_health(&pri_ord, WorkerHealth::Dead);
     fh.advance(RETURNS_INSIDE_THE_DECISION).await;
     assert_eq!(consults.load(Ordering::SeqCst), 2, "the copy asks the decision again");
 
@@ -450,43 +489,21 @@ async fn an_undecided_call_whose_worker_returns_inside_the_decision_is_dialled_o
     drop(proxy);
 }
 
-/// A live worker whose readiness flips with its stream open: the verdict is
-/// told and refuted, the backup takes nothing over, and the worker reads ready
-/// again and completes the call.
+/// With no probe running a refuted verdict is spent: a live worker misread
+/// dead, its stream refuting the verdict, that then dies draws no second
+/// verdict, its ringing call waits for a message or the departure, and the
+/// departure takes it over.
 #[tokio::test(start_paused = true)]
-async fn a_live_workers_flip_takes_nothing_over() {
-    let mut p = place("not-ready-flip-live-worker", Callee::Ringing).await;
-    let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
-    p.fh.flap_not_ready("b1");
-    p.fh.advance(CONFIRMED_BY_NOW).await;
-    let metrics = p.w_b2.metrics();
-    assert_eq!(metrics.dead_verdicts_taken_total(), 1, "the flip is told");
-    assert_eq!(metrics.dead_verdicts_unconfirmed_total(), 1, "its stream refutes it");
-    assert_eq!(metrics.repl_takeover_hydrated_total(), hydrated, "nothing is taken over");
-    assert!(!p.w_b2.serves(&p.ringing_ref), "the ringing call stays with its primary");
-    assert!(p.w_b1.serves(&p.ringing_ref), "the primary still serves it");
-
-    p.fh.flap_ready("b1");
-    p.proxy.set_health("b1", WorkerHealth::Alive);
-    let answered = answer(&mut p).await;
-    hang_up_and_settle(p, answered, &[]).await;
-}
-
-/// With no probe running a refuted verdict is spent: the worker that dies while
-/// it still reads not ready draws no second verdict, its ringing call waits for
-/// a message or the departure, and the departure takes it over. The probe's
-/// reading of that silence is the second verdict (`no_worker_reads_ready.rs`).
-#[tokio::test(start_paused = true)]
-async fn a_death_after_a_refuted_flip_waits_for_the_departure() {
+async fn a_death_after_a_refuted_verdict_waits_for_the_departure() {
     let mut p =
-        place_ringing_for("not-ready-flip-refuted-then-dies", Callee::Ringing, LONG_RING).await;
+        place_ringing_for("live-node-death-refuted-then-dies", Callee::Ringing, LONG_RING).await;
     let deadline = replicated_deadline(&p).await;
     let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
-    p.fh.flap_not_ready("b1");
+    read_dead(&mut p);
     p.fh.advance(CONFIRMED_BY_NOW).await;
     assert_eq!(p.w_b2.metrics().dead_verdicts_unconfirmed_total(), 1, "the stream refutes it");
 
-    p.fh.mark("b1", None, "crash", "the process dies while it reads not ready");
+    p.fh.mark("b1", None, "crash", "the process dies while the proxy reads it dead");
     p.w_b1.crash();
     p.fh.advance(CONFIRMED_BY_NOW).await;
     let metrics = p.w_b2.metrics();
@@ -501,13 +518,13 @@ async fn a_death_after_a_refuted_flip_waits_for_the_departure() {
     hang_up_and_depart(p).await;
 }
 
-/// A second death right after the return, before any probe answered: no flip
-/// reads `Alive`, so no verdict; the copy stood down on the reclaim, and the call
+/// A second death right after the return, before any probe answered: the
+/// proxy still reads the worker dead, so no verdict; the copy stood down on the reclaim, and the call
 /// waits for a message or the departure (ADR-0047, residual).
 #[tokio::test(start_paused = true)]
 async fn a_second_death_before_the_proxy_read_the_worker_alive_draws_no_verdict() {
     let mut p =
-        place_ringing_for("not-ready-flip-loop-before-alive", Callee::Ringing, LONG_RING).await;
+        place_ringing_for("live-node-death-loop-before-alive", Callee::Ringing, LONG_RING).await;
     let deadline = replicated_deadline(&p).await;
     dies_on_a_live_node(&mut p, Flip::AfterTheCrash).await;
     let _ = restarts_in_place(&mut p).await;
@@ -538,12 +555,12 @@ async fn a_second_death_before_the_proxy_read_the_worker_alive_draws_no_verdict(
     hang_up_and_depart(p).await;
 }
 
-/// A second death after the proxy read the worker alive: the second flip is a
-/// second verdict, and the backup takes the call over again.
+/// A second death after the proxy read the worker alive: the probe's second
+/// reading is a second verdict, and the backup takes the call over again.
 #[tokio::test(start_paused = true)]
 async fn a_second_death_after_the_proxy_read_the_worker_alive_is_a_second_verdict() {
     let mut p =
-        place_ringing_for("not-ready-flip-loop-after-alive", Callee::Ringing, LONG_RING).await;
+        place_ringing_for("live-node-death-loop-after-alive", Callee::Ringing, LONG_RING).await;
     let deadline = replicated_deadline(&p).await;
     let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
     dies_on_a_live_node(&mut p, Flip::AfterTheCrash).await;
@@ -555,7 +572,7 @@ async fn a_second_death_after_the_proxy_read_the_worker_alive_is_a_second_verdic
 
     dies_on_a_live_node(&mut p, Flip::AfterTheCrash).await;
     let metrics = p.w_b2.metrics();
-    assert_eq!(metrics.dead_verdicts_taken_total(), 2, "each flip of a worker read alive");
+    assert_eq!(metrics.dead_verdicts_taken_total(), 2, "each death of a worker read alive");
     assert_eq!(metrics.repl_takeover_hydrated_total(), hydrated + 2, "taken over each time");
     assert!(p.w_b2.serves(&p.ringing_ref), "the backup serves the call again");
 
@@ -572,7 +589,7 @@ async fn a_second_death_after_the_proxy_read_the_worker_alive_is_a_second_verdic
 /// nothing taken over; the takeover waits for the endpoint to leave the slice.
 #[tokio::test(start_paused = true)]
 async fn a_terminating_flip_draws_no_verdict() {
-    let mut p = place("not-ready-flip-terminating", Callee::Ringing).await;
+    let mut p = place("live-node-death-terminating", Callee::Ringing).await;
     let deadline = replicated_deadline(&p).await;
     let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
     p.fh.withdraw_routing("b1");
@@ -591,11 +608,11 @@ async fn a_terminating_flip_draws_no_verdict() {
     hang_up_and_depart(p).await;
 }
 
-/// A proxy with no cluster key tells nothing: the flip takes nothing over, and
-/// the call waits for a message or the departure.
+/// A proxy with no cluster key tells nothing: its verdict takes nothing over,
+/// and the call waits for a message or the departure.
 #[tokio::test(start_paused = true)]
-async fn a_proxy_with_no_cluster_key_tells_no_flip() {
-    let mut p = place("not-ready-flip-no-key", Callee::Ringing).await;
+async fn a_proxy_with_no_cluster_key_tells_no_verdict() {
+    let mut p = place_ringing_for("live-node-death-no-key", Callee::Ringing, LONG_RING).await;
     let deadline = replicated_deadline(&p).await;
     p.proxy.tell_no_dead_verdict();
     dies_on_a_live_node(&mut p, Flip::AfterTheCrash).await;
@@ -610,9 +627,9 @@ async fn a_proxy_with_no_cluster_key_tells_no_flip() {
     hang_up_and_depart(p).await;
 }
 
-/// When a second proxy reads the same flip.
+/// When a second proxy's probe reads the same death.
 #[derive(Clone, Copy, Debug)]
-enum SecondFlip {
+enum SecondVerdict {
     /// At the first's instant: another proxy's verdict, which joins the one
     /// wait.
     SameInstant,
@@ -623,38 +640,30 @@ enum SecondFlip {
     AfterTheTakeover,
 }
 
-/// The front proxy `place` made and the other one both read the flip of a dead
-/// worker. However the second falls, the ringing call is taken over once and
+/// The front proxy `place` made and the other one both read a dead worker
+/// dead. However the second falls, the ringing call is taken over once and
 /// ended once.
-async fn two_proxies_read_the_flip(name: &str, second: SecondFlip) {
+async fn two_proxies_read_the_death(name: &str, second: SecondVerdict) {
     let mut p = place(name, Callee::Ringing).await;
     let deadline = replicated_deadline(&p).await;
     let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
     let workers = [("b1", B1.parse().unwrap()), ("b2", B2.parse().unwrap())];
     let other: ProxySut = p.fh.spawn_proxy(SECOND_PROXY, &workers).await;
 
-    if matches!(second, SecondFlip::DuringTheConfirmation) {
+    if matches!(second, SecondVerdict::DuringTheConfirmation) {
         p.fh.black_hole("b1");
     }
     p.fh.mark("b1", None, "crash", "the process dies, its node lives");
     p.w_b1.crash();
-    p.fh.advance(FLIP_AFTER_THE_CRASH).await;
-    // The harness's membership verbs drive the proxy spawned last.
-    p.fh.flap_not_ready("b1");
-    let verdicts = match second {
-        SecondFlip::SameInstant => {
-            p.proxy.set_endpoint_conditions("b1", false, false);
-            2
-        }
-        SecondFlip::DuringTheConfirmation | SecondFlip::AfterTheTakeover => {
-            p.fh.advance(Duration::from_millis(300)).await;
-            p.proxy.set_endpoint_conditions("b1", false, false);
-            2
-        }
-    };
+    p.fh.advance(probe_reads_dead_after()).await;
+    other.set_health("b1", WorkerHealth::Dead);
+    if !matches!(second, SecondVerdict::SameInstant) {
+        p.fh.advance(Duration::from_millis(300)).await;
+    }
+    read_dead(&mut p);
     p.fh.advance(Duration::from_secs(3)).await;
     let metrics = p.w_b2.metrics();
-    assert_eq!(metrics.dead_verdicts_taken_total(), verdicts, "the workers' book of the verdicts");
+    assert_eq!(metrics.dead_verdicts_taken_total(), 2, "the workers' book of the verdicts");
     assert_eq!(metrics.dead_verdicts_unconfirmed_total(), 0, "each is confirmed");
     assert_eq!(metrics.repl_takeover_hydrated_total(), hydrated + 1, "the call is taken over once");
     assert!(p.w_b2.serves(&p.ringing_ref), "the backup serves the ringing call");
@@ -665,21 +674,25 @@ async fn two_proxies_read_the_flip(name: &str, second: SecondFlip) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_second_proxys_flip_at_the_same_instant_joins_the_one_wait() {
-    two_proxies_read_the_flip("not-ready-flip-two-proxies-same", SecondFlip::SameInstant).await;
+async fn a_second_proxys_verdict_at_the_same_instant_joins_the_one_wait() {
+    two_proxies_read_the_death("live-node-death-two-proxies-same", SecondVerdict::SameInstant)
+        .await;
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_second_proxys_flip_during_the_confirmation_joins_its_wait() {
-    two_proxies_read_the_flip(
-        "not-ready-flip-two-proxies-during",
-        SecondFlip::DuringTheConfirmation,
+async fn a_second_proxys_verdict_during_the_confirmation_joins_its_wait() {
+    two_proxies_read_the_death(
+        "live-node-death-two-proxies-during",
+        SecondVerdict::DuringTheConfirmation,
     )
     .await;
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_second_proxys_later_flip_takes_nothing_more_over() {
-    two_proxies_read_the_flip("not-ready-flip-two-proxies-later", SecondFlip::AfterTheTakeover)
-        .await;
+async fn a_second_proxys_later_verdict_takes_nothing_more_over() {
+    two_proxies_read_the_death(
+        "live-node-death-two-proxies-later",
+        SecondVerdict::AfterTheTakeover,
+    )
+    .await;
 }

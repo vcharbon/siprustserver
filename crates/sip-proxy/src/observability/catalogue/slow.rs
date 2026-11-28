@@ -19,7 +19,7 @@ pub const WORKER_STATE: Family = Family::gauge(
 pub const WORKER_SLOW: Family = Family::counter(
     "sip_proxy_worker_slow_total",
     Labels::Product(&[WORKER]),
-    "Slow spells begun per worker: it missed HEALTH_THRESHOLD probes but answered one late, inside HEALTH_SLOW_WINDOW_MS of its send, or its endpoint flipped not ready while it did. A slow worker serves its dialogs and takes no new one.",
+    "Slow spells begun per worker: it missed HEALTH_THRESHOLD probes but answered one late, inside HEALTH_SLOW_WINDOW_MS of its send. A slow worker serves its dialogs and takes no new one.",
 )
 .semi_open();
 

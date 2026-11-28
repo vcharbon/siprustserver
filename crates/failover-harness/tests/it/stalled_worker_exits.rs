@@ -34,10 +34,10 @@ use failover_harness::{FailoverHarness, WorkerHealth};
 use sip_proxy::health::HealthProbeConfig;
 use tokio::time::Instant;
 
-use crate::departure_support::{spawn_workers_deciding, B1, B2, PROXY};
-use crate::not_ready_flip_tells_a_dead_verdict::{
+use crate::death_on_a_live_node::{
     ends_at_the_deadline_on_the_primary, restarts_in_place, routable_once_ready,
 };
+use crate::departure_support::{spawn_workers_deciding, B1, B2, PROXY};
 use crate::ringing_call_taken_over_on_departure::{
     place_on, replicated_deadline, ring_deadline_decision, Callee, Cluster, Placed, OFFER,
 };

@@ -323,7 +323,11 @@ async fn reclaim_passes(name: &str, back: Return) -> Passed {
     assert!(backed, "b1 holds both calls: {:?}", c.holder.scan_backed_up("b2"));
 
     match back {
-        Return::InPlace => restart_in_place(&mut c.fh, &mut c.restarted),
+        Return::InPlace => {
+            restart_in_place(&mut c.fh, &mut c.restarted);
+            c.fh.mark("b2", None, "health", "the proxy's probe reads the process dead");
+            c.proxy.set_health("b2", WorkerHealth::Dead);
+        }
         Return::UnseenByPeers => pod_deleted(&mut c.fh, &mut c.restarted),
     }
     c.fh.advance(Duration::from_millis(500)).await;

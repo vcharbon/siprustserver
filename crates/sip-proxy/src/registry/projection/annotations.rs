@@ -25,18 +25,11 @@ pub(super) struct Annot {
     /// production/k8s case; every worker shares the cluster SIP port).
     pub(super) port_override: Option<u16>,
     /// Its endpoint read `ready` at the last recompose. A turn to `Dead` of a
-    /// worker neither ready, held nor read `Alive` or `Slow` is no verdict: a
-    /// booting pod, or a worker whose flip was told already.
+    /// worker neither ready nor read `Alive` or `Slow` is no verdict: a
+    /// booting pod.
     pub(super) ready: bool,
-    /// The projection holds it: what a departure tombstones.
+    /// The projection holds it: new calls may be placed on it.
     pub(super) routed: bool,
-    /// The registry clock's millisecond up to which the worker's last late
-    /// probe answer is fresh; `None` with no late answer.
-    pub(super) slow_until_ms: Option<u64>,
-    /// Its endpoint reads not ready and another member ready, but it flipped
-    /// while a late answer was fresh: routed as `Slow` while it reads so
-    /// (ADR-0069).
-    pub(super) held: bool,
 }
 
 impl Annot {
@@ -50,13 +43,15 @@ impl Annot {
             port_override: None,
             ready: standing.ready,
             routed: standing.routed,
-            slow_until_ms: None,
-            held: false,
         }
     }
 
     fn serves_dialogs(&self) -> bool {
         matches!(self.health, WorkerHealth::Alive | WorkerHealth::Slow)
+    }
+
+    fn address(&self, default_port: u16) -> ProxyAddr {
+        ProxyAddr::new(self.host.clone(), self.port_override.unwrap_or(default_port))
     }
 }
 
@@ -86,14 +81,11 @@ pub(super) fn standing_of(peer: &Peer, no_ready: bool) -> Option<Standing> {
         .then_some(Standing { ready: peer.ready, routed: peer.ready || no_ready })
 }
 
-/// What left the projection: an ordinal that left the members the probe judges,
-/// moved off a host, or stopped being routed.
+/// An address the set stopped serving: an ordinal that left the members the
+/// probe judges, or moved off a host.
 pub(super) struct Departed {
     pub(super) id: WorkerId,
     pub(super) address: ProxyAddr,
-    /// A worker read `Alive` whose endpoint flipped not ready with another
-    /// member still ready, or moved to a host where it reads not ready.
-    pub(super) flipped: bool,
 }
 
 #[derive(Default)]
@@ -123,22 +115,20 @@ impl WorkerAnnotations {
     /// longer judges, seed a fresh record for a new one, and **reset** one whose
     /// host moved (a recreated pod must be re-probed — a stale `Dead`/`Alive` must
     /// not survive). An unchanged ordinal keeps its probe-written health and
-    /// port, unless it is a flip of a worker read `Alive` or `Slow`: with a late
-    /// answer fresh at `now_ms` it reads `Slow` and stays routed while it does;
-    /// else the flip is its verdict and its health `Unknown` until it answers
-    /// again, so one death tells once. This is the only proxy-specific lifecycle
-    /// rule; it has no membership twin.
+    /// port whatever its endpoint's readiness reads: readiness moves only where
+    /// new calls are placed, never whether the worker lives (ADR-0050 §3). This
+    /// is the only proxy-specific lifecycle rule; it has no membership twin.
     ///
-    /// Returns what the projection stopped serving for the caller to tombstone.
-    /// The diff is read from the map this write replaced, so of two recomposes
-    /// racing over one change only one returns it, and a retried closure cannot
-    /// double-log it.
+    /// Returns the addresses the set stopped serving, for the caller to
+    /// tombstone: each judged ordinal that left, and the old host of one that
+    /// moved. The diff is read from the map this write replaced, so of two
+    /// recomposes racing over one change only one returns it, and a retried
+    /// closure cannot double-log it.
     pub(super) fn sync_membership(
         &self,
         members: &[Peer],
         no_ready: bool,
         default_port: u16,
-        now_ms: u64,
     ) -> Vec<Departed> {
         let kept: Vec<(&Peer, Standing)> =
             members.iter().filter_map(|p| Some((p, standing_of(p, no_ready)?))).collect();
@@ -149,14 +139,8 @@ impl WorkerAnnotations {
             for (p, standing) in &kept {
                 match recs.get_mut(&p.ordinal) {
                     Some(rec) if rec.host == p.host => {
-                        let held = held_after(rec, *standing, now_ms);
-                        if flips(rec, *standing) {
-                            rec.health =
-                                if held { WorkerHealth::Slow } else { WorkerHealth::Unknown };
-                        }
-                        rec.held = held;
                         rec.ready = standing.ready;
-                        rec.routed = standing.routed || held;
+                        rec.routed = standing.routed;
                     }
                     _ => {
                         recs.insert(p.ordinal.clone(), Annot::fresh(p.host.clone(), *standing));
@@ -165,10 +149,9 @@ impl WorkerAnnotations {
             }
             recs
         });
-        let departed_of = |id: &WorkerId, rec: &Annot, flipped: bool| Departed {
+        let departed_of = |id: &WorkerId, rec: &Annot| Departed {
             id: id.clone(),
-            address: ProxyAddr::new(rec.host.clone(), rec.port_override.unwrap_or(default_port)),
-            flipped,
+            address: rec.address(default_port),
         };
         let mut departed = Vec::new();
         for (id, rec) in replaced.iter() {
@@ -179,31 +162,19 @@ impl WorkerAnnotations {
                     host = %rec.host,
                     "worker left the registry"
                 );
-                if rec.routed {
-                    departed.push(departed_of(id, rec, false));
-                }
+                departed.push(departed_of(id, rec));
             }
         }
         for (p, standing) in &kept {
             match replaced.get(&p.ordinal) {
                 Some(rec) if rec.host == p.host => {
-                    let held = held_after(rec, *standing, now_ms);
-                    if held && !rec.held {
+                    if rec.routed && !standing.routed {
                         tracing::info!(
                             node = observe::node(),
                             worker = %p.ordinal,
                             host = %p.host,
-                            "worker reads not ready while a late answer of its is fresh: slow"
+                            "worker reads not ready, another reads ready: no new call is placed on it"
                         );
-                    }
-                    if rec.routed && !standing.routed && !held {
-                        tracing::info!(
-                            node = observe::node(),
-                            worker = %p.ordinal,
-                            host = %p.host,
-                            "worker reads not ready, another reads ready: out of the routing"
-                        );
-                        departed.push(departed_of(&p.ordinal, rec, flips(rec, *standing)));
                     }
                 }
                 Some(rec) => {
@@ -214,9 +185,7 @@ impl WorkerAnnotations {
                         host = %p.host,
                         "worker re-created at a new host"
                     );
-                    if rec.routed {
-                        departed.push(departed_of(&p.ordinal, rec, flips(rec, *standing)));
-                    }
+                    departed.push(departed_of(&p.ordinal, rec));
                 }
                 None => tracing::info!(
                     node = observe::node(),
@@ -231,19 +200,16 @@ impl WorkerAnnotations {
 
     /// Annotate health and acceptance of new calls in one write, `None`
     /// leaving that one as it is. No-op if the worker is unknown or unchanged.
-    /// A worker held in the routing while its endpoint reads not ready reads
-    /// `Slow` where the write says `Alive`. A worker `Unknown` out of the
-    /// routing, its endpoint not ready while another reads ready, reads `Dead`
-    /// where the write says `Slow`: a pod still booting serves no dialog. In a
-    /// view where no endpoint reads ready, every member is routed and reads
-    /// `Slow` as written.
+    /// A worker `Unknown` out of the routing, its endpoint not ready while
+    /// another reads ready, reads `Dead` where the write says `Slow`: a pod
+    /// still booting serves no dialog. In a view where no endpoint reads ready,
+    /// every member is routed and reads `Slow` as written.
     ///
     /// Returns [`Turn::Dead`] for a dead verdict: the write turned the worker's
     /// health `Dead` from `Alive` or `Slow`, or from `Unknown` on an endpoint
-    /// that reads ready or a worker held. A worker not ready and never read
-    /// serving since its flip's verdict or its join stands on no answer that
-    /// could turn out wrong. Returns [`Turn::Recovered`] for a turn from `Slow`
-    /// to `Alive`.
+    /// that reads ready. A worker not ready and never read serving since its
+    /// join stands on no answer that could turn out wrong. Returns
+    /// [`Turn::Recovered`] for a turn from `Slow` to `Alive`.
     ///
     /// A write reading a worker `Alive` while the view reads no worker alive or
     /// slow returns every other worker read `Dead` to `Unknown`: verdicts taken
@@ -261,9 +227,7 @@ impl WorkerAnnotations {
             return Turn::None;
         };
         let previous = (record.health, record.acceptance);
-        let standing = record.ready || record.held;
         let written = health.map(|h| match (record.health, h) {
-            (_, WorkerHealth::Alive) if record.held => WorkerHealth::Slow,
             (WorkerHealth::Unknown, WorkerHealth::Slow) if !record.routed => WorkerHealth::Dead,
             _ => h,
         });
@@ -315,40 +279,9 @@ impl WorkerAnnotations {
         });
         match (previous.0, next.0) {
             (WorkerHealth::Alive | WorkerHealth::Slow, WorkerHealth::Dead) => Turn::Dead,
-            (WorkerHealth::Unknown, WorkerHealth::Dead) if standing => Turn::Dead,
+            (WorkerHealth::Unknown, WorkerHealth::Dead) if record.ready => Turn::Dead,
             (WorkerHealth::Slow, WorkerHealth::Alive) => Turn::Recovered,
             _ => Turn::None,
         }
     }
-
-    /// Stamp the worker's last late probe answer fresh up to `until_ms`.
-    /// No-op if the worker is unknown.
-    pub(super) fn note_late_answer(&self, id: &str, until_ms: u64) {
-        self.update(|recs| {
-            if let Some(rec) = recs.get_mut(id) {
-                rec.slow_until_ms = Some(rec.slow_until_ms.map_or(until_ms, |u| u.max(until_ms)));
-            }
-        });
-    }
-}
-
-/// Whether a worker this record describes flips with `standing`: read `Alive`
-/// or `Slow`, its endpoint ready until now and not ready any more, and out of
-/// the routing for it, a ready member remaining.
-fn flips(rec: &Annot, standing: Standing) -> bool {
-    rec.serves_dialogs() && rec.ready && !standing.ready && !standing.routed
-}
-
-/// Whether the worker this record describes stays in the routing as `Slow`
-/// with `standing`, out of it otherwise: its flip comes while a late answer is
-/// fresh at `now_ms`, or it was held and still reads `Slow`. A worker whose
-/// endpoint reads ready, or that the view routes anyway, is never held.
-fn held_after(rec: &Annot, standing: Standing, now_ms: u64) -> bool {
-    if standing.ready || standing.routed {
-        return false;
-    }
-    if rec.held {
-        return rec.health == WorkerHealth::Slow;
-    }
-    flips(rec, standing) && rec.slow_until_ms.is_some_and(|until| now_ms <= until)
 }

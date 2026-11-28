@@ -65,9 +65,6 @@ impl sip_proxy::registry::control::WorkerRegistryControl for RecordingControl {
         }
         self.inner.set_view(worker_id, health, acceptance);
     }
-    fn note_late_answer(&self, worker_id: &str, fresh_for: std::time::Duration) {
-        self.inner.note_late_answer(worker_id, fresh_for);
-    }
 }
 
 /// Spawn a responder that answers every OPTIONS with 200 OK, but only AFTER

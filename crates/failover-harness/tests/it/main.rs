@@ -65,6 +65,7 @@ mod fault_primitives;
 mod forward_flush_never_regresses_backup_progress;
 mod ghost_of_a_departed_primary;
 
+mod death_on_a_live_node;
 mod held_cancel_takeover;
 mod held_request_takeover;
 mod inflight_resend;
@@ -84,7 +85,6 @@ mod new_call_acceptance;
 mod new_call_queue_headroom;
 mod new_call_replication_window;
 mod no_worker_reads_ready;
-mod not_ready_flip_tells_a_dead_verdict;
 mod not_ready_member_stays_pulled;
 mod offer_2xx_after_the_copy_ends;
 mod one_backup_on_every_leg;

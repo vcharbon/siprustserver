@@ -3,19 +3,19 @@
 //! A worker whose readiness probe fails — or whose container restarts — keeps
 //! its endpoint in the slice at the same address with `ready=false` (ADR-0031
 //! case 4). Routing and replication read that one snapshot with two predicates:
-//! the proxy departs the ordinal (out of the projection, address tombstoned
-//! `Dead`) while its peers keep pulling it on presence alone (D1). The proxy
-//! tells the flip as its dead verdict, which the elder's open stream refutes
-//! (ADR-0047 D1).
+//! the proxy places no new call on the ordinal but keeps its dialogs on its
+//! probe's health (ADR-0050 §3), while its peers keep pulling it on presence
+//! alone (D1). The flip is no dead verdict.
 //!
 //! ```text
 //!   ringing · elder serves · survivor holds the ringing replica
 //!   t0        the elder's endpoint flaps not ready (same address, in the slice)
-//!             proxy: ordinal gone, address Dead · survivor: peer kept, not parked
+//!             proxy: no new call, dialogs kept · survivor: peer kept, not parked
 //!   +3 s      the elder's ring deadline fires: 480 to the caller, CANCEL to the callee
-//!             the terminal state it authors reaches the survivor's replica
-//!   +4 s      the endpoint is ready again: proxy Unknown → Alive; the link is
-//!             plain active on the same puller (watermark continuous)
+//!             the callee's answers reach the elder; its terminal state reaches
+//!             the survivor's replica
+//!   +4 s      the endpoint is ready again: the proxy's health unchanged; the link
+//!             is plain active on the same puller (watermark continuous)
 //!   then      a second call through the pool, answered and hung up cleanly
 //! ```
 //!
@@ -23,8 +23,8 @@
 //! worker authors while it is unroutable, and the ring deadline it fires would
 //! exist on one node only. The caller takes exactly one final.
 //!
-//! Beyond the failover sweep: a member flapping not ready is departed by the proxy and still pulled
-//! by its peer.
+//! Beyond the failover sweep: a member flapping not ready keeps its dialogs at the
+//! proxy and is still pulled by its peer.
 
 use b2bua::store::envelope;
 use std::net::SocketAddr;
@@ -157,7 +157,7 @@ fn report_dir() -> PathBuf {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_member_flapping_not_ready_is_departed_by_the_proxy_and_still_pulled() {
+async fn a_member_flapping_not_ready_keeps_its_dialogs_and_is_still_pulled() {
     let name = "not-ready-member-stays-pulled";
     let mut fh = FailoverHarness::new(name, &["b1", "b2"]);
     let alice = fh.agent("alice", ALICE).await;
@@ -212,11 +212,11 @@ async fn a_member_flapping_not_ready_is_departed_by_the_proxy_and_still_pulled()
     // ── t0: the elder's endpoint flaps not ready at the same address ──────────
     fh.flap_not_ready(&pri_ord);
     fh.advance(Duration::from_millis(200)).await;
-    assert!(proxy.health(&pri_ord).is_none(), "the not-ready ordinal is out of the projection");
+    assert_eq!(proxy.health(&pri_ord), Some(WorkerHealth::Alive), "its dialogs stay with it");
     assert_eq!(
         proxy.health_at(elder_addr),
-        Some(WorkerHealth::Dead),
-        "its address is tombstoned for Timer H"
+        Some(WorkerHealth::Alive),
+        "its address reads its health, no tombstone"
     );
     assert_eq!(
         survivor.peer_link(&pri_ord),
@@ -228,9 +228,8 @@ async fn a_member_flapping_not_ready_is_departed_by_the_proxy_and_still_pulled()
     // ── the elder's ring deadline fires inside the flap ──────────────────────
     // The elder authors the 480 to the caller and the CANCEL to the callee; the
     // callee answers the CANCEL and terminates its INVITE (RFC 3261 §9.2). The
-    // callee's responses travel the proxy's response path, where the elder's
-    // address reads `Dead`: the 487 and the 200 to the CANCEL alike go to the
-    // call's other owner, the survivor (ADR-0055 §8).
+    // callee's responses travel the proxy's response path to the elder, whose
+    // health its readiness never touched.
     assert!(fh.now_ms() < fire_at, "the flap precedes the ring deadline");
     let mut finals_to_alice: Vec<u16> = Vec::new();
     // The callee answers the CANCEL and terminates its INVITE the instant the
@@ -274,11 +273,7 @@ async fn a_member_flapping_not_ready_is_departed_by_the_proxy_and_still_pulled()
     assert_eq!(finals_to_alice, vec![480], "the caller takes exactly one final, the elder's 480");
     assert_eq!(cancels_to_bob, 1, "the callee's TU takes exactly one CANCEL");
 
-    // The CANCEL's 200 goes to the survivor, never along the Via to the
-    // departed elder, whose client transaction repeats the CANCEL on its Timer
-    // E ladder (§17.1.2.2); the callee's transaction layer answers each repeat
-    // from its Completed server transaction (§17.2.2), below the TU the count
-    // above sees.
+    // The CANCEL's 200 goes along the Via to the elder, which sent it.
     let parser = CustomParser::new();
     let entries = fh.sip_entries();
     let cancel_200s_to = |to: SocketAddr| {
@@ -292,8 +287,8 @@ async fn a_member_flapping_not_ready_is_departed_by_the_proxy_and_still_pulled()
             })
             .count()
     };
-    assert_eq!(cancel_200s_to(elder_addr), 0, "no CANCEL 200 returns to the departed elder");
-    assert!(cancel_200s_to(survivor.sip_addr()) >= 1, "the CANCEL's 200 reaches the survivor");
+    assert!(cancel_200s_to(elder_addr) >= 1, "the CANCEL's 200 reaches the elder");
+    assert_eq!(cancel_200s_to(survivor.sip_addr()), 0, "none reaches the survivor");
 
     // The terminal state the elder authored while unroutable reached the
     // survivor: the replica is terminated or already deleted.
@@ -310,10 +305,9 @@ async fn a_member_flapping_not_ready_is_departed_by_the_proxy_and_still_pulled()
     fh.advance(Duration::from_millis(200)).await;
     assert_eq!(
         proxy.health(&pri_ord),
-        Some(WorkerHealth::Unknown),
-        "the returning endpoint awaits its probe"
+        Some(WorkerHealth::Alive),
+        "the returning endpoint kept its health"
     );
-    proxy.set_health(&pri_ord, WorkerHealth::Alive);
     fh.advance(Duration::from_millis(500)).await;
     assert_eq!(survivor.peer_link(&pri_ord), PeerLink::Active, "a plain active peer again");
     let w_after = survivor.backup_flow_watermark(&pri_ord);
@@ -360,11 +354,11 @@ async fn a_member_flapping_not_ready_is_departed_by_the_proxy_and_still_pulled()
     assert!(!survivor_view.contains(&Belief::PeerParked), "never parked: {survivor_view:?}");
     assert_eq!(survivor_view.last(), Some(&Belief::PeerActive), "{survivor_view:?}");
     let proxy_view = ledger.beliefs("proxy", &pri_ord);
-    assert!(proxy_view.contains(&Belief::Absent), "the proxy departed it: {proxy_view:?}");
+    assert!(!proxy_view.contains(&Belief::Absent), "the proxy never departed it: {proxy_view:?}");
     assert_eq!(
         proxy_view.last(),
         Some(&Belief::Registered(WorkerHealth::Alive)),
-        "and holds it alive again: {proxy_view:?}"
+        "and holds it alive throughout: {proxy_view:?}"
     );
     assert_eq!(
         ledger.beliefs(&format!("{pri_ord}#g1"), &pri_ord),

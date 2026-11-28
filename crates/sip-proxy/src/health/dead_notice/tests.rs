@@ -94,39 +94,22 @@ async fn a_departure_and_a_worker_read_alive_are_no_verdict() {
     f.task.abort();
 }
 
+/// A readiness flip, terminating or not, is no verdict: nobody is told.
 #[tokio::test(start_paused = true)]
-async fn a_worker_read_alive_flipping_not_ready_is_told_to_the_others_signed() {
+async fn a_readiness_flip_is_told_to_nobody() {
     let f = three_alive_workers().await;
     f.registry.set_conditions("w1", false, false);
-
-    for worker in [&f.workers[1], &f.workers[2]] {
-        let req = received(worker.as_ref()).await.expect("the other workers are told");
-        let notice = &dead_notice(&req).expect("a notice");
-        assert_eq!(notice.notice.ordinal, "w1");
-        assert_eq!(notice.notice.seq, 1, "one notice of the verdict to every worker");
-        let fields = notice.notice.signed_fields();
-        let signature = notice.signature.as_deref().expect("signed");
-        assert!(key().verify(&fields.each_ref().map(Vec::as_slice), signature));
-    }
-    assert!(received(f.workers[0].as_ref()).await.is_none(), "the flipped worker is told nothing");
-    f.task.abort();
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_terminating_flip_is_told_to_nobody() {
-    let f = three_alive_workers().await;
-    f.registry.set_conditions("w1", false, true);
-    assert!(received(f.workers[1].as_ref()).await.is_none(), "nothing is told");
+    f.registry.set_conditions("w2", false, true);
+    assert!(received(f.workers[0].as_ref()).await.is_none(), "nothing is told");
     f.task.abort();
 }
 
 /// Behind by more verdicts than the backlog holds, the notifier reads who
-/// stands dead now: a worker that flipped not ready has no entry in the
-/// projection, and its verdict is still told.
+/// stands dead now, and an earlier verdict is still told.
 #[tokio::test(start_paused = true)]
-async fn a_lagging_notifier_still_tells_a_flip() {
+async fn a_lagging_notifier_still_tells_a_verdict() {
     let f = three_alive_workers().await;
-    f.registry.set_conditions("w1", false, false);
+    f.registry.set_health("w1", WorkerHealth::Dead);
     for _ in 0..80 {
         f.registry.set_health("w3", WorkerHealth::Dead);
         f.registry.set_health("w3", WorkerHealth::Alive);

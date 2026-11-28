@@ -14,20 +14,19 @@
 //! - **Departed addresses** live in `Tombstones`, keyed by address: an address
 //!   the set stopped serving still resolves as `Dead` for Timer H, so a response
 //!   from a node that left the pool is recognised as such.
-//! - **Only a `ready` member is routable, while one reads ready**: a member whose
-//!   endpoint is not ready departs exactly as a removed one, its ordinal out of
-//!   the projection and its address tombstoned (ADR-0031 D1). The flip of a
-//!   worker read `Alive` or `Slow`, unless its endpoint reads `terminating`, is
-//!   also a dead verdict (ADR-0050 §3), but while a late probe answer of its is
-//!   fresh: then it reads `Slow` and stays routed while it does (ADR-0069).
-//! - **A view where no member reads ready routes on the probe.** Every member
+//! - **The endpoint places, the probe judges** (ADR-0050 §3). Only a `ready`
+//!   member is placed for a new call, while one reads ready: the projection
+//!   (`WorkerSet::snapshot`). Every member present and not `terminating`, and
+//!   any ready one, is judged by the probe, projected or not
+//!   (`WorkerSet::probed`), and its dialogs follow its health alone
+//!   (`WorkerSet::resolve`): a readiness flip moves no dialog and tells no
+//!   verdict. A `terminating` member that reads not ready leaves the judged
+//!   set, its address tombstoned, and its calls go to their backups.
+//! - **A view where no member reads ready places on the probe.** Every member
 //!   present and not `terminating` is projected, and the workers that answer are
 //!   `Alive` (ADR-0050 §11). The rule reads the slice and the health as they
 //!   stand now: it holds no state and no timer, and a proxy started inside such a
 //!   view needs no memory of an earlier one.
-//! - **The probe judges every member present and not `terminating`**, projected
-//!   or not (`WorkerSet::probed`), so a worker that flips keeps a health
-//!   as current as any other's when the view empties or it returns.
 //! - **The projection** is cached in one [`ArcSwap`] for lock-free reads
 //!   (ADR-0009 X5). It is a pure function of the two sources, recomposed from
 //!   their snapshots, never from deltas.
@@ -49,12 +48,6 @@ use super::{Acceptance, WorkerEntry, WorkerHealth, WorkerId};
 mod annotations;
 
 use annotations::{standing_of, Annot, Departed, Turn, WorkerAnnotations};
-
-/// Whether `peer`'s endpoint reads the way a process that died on a live node
-/// does: not `ready`, and no orchestrator removal under way (ADR-0031 case 4).
-fn reads_down(peer: &Peer) -> bool {
-    !peer.ready && !peer.terminating
-}
 
 fn no_member_ready(members: &[Peer]) -> bool {
     !members.iter().any(|p| p.ready)
@@ -145,31 +138,25 @@ impl WorkerSet {
 
     /// Recompute the projection from the authoritative membership snapshot + the
     /// annotation overlay: the **ready** members, or every member present and
-    /// not `terminating` while none reads ready. Keep the departed-address overlay
-    /// in step: an address the set stopped serving — the member left, or it no
-    /// longer stands in the projection — is tombstoned, an address a worker joined
-    /// at is forgotten. A `terminating` flip on a ready member changes nothing.
-    /// A worker read `Alive` or `Slow` whose endpoint flips not `ready`, not
-    /// `terminating`, with another member still ready, is a dead verdict, told to
-    /// every [`read_dead`](Self::read_dead) reader once the projection holds it:
-    /// its health turns `Unknown` with it, so one flip tells once. A flip while a
-    /// late answer is fresh reads the worker `Slow` instead, routed until it
-    /// reads otherwise. Idempotent; the single write path for every registry.
+    /// not `terminating` while none reads ready; and the judged set beside it.
+    /// Keep the departed-address overlay in step: an address the judged set
+    /// stopped serving — the member left it, or moved — is tombstoned, an
+    /// address a judged worker holds is forgotten. A readiness flip changes the
+    /// projection only, never a health: no flip is a dead verdict (ADR-0050
+    /// §3). Idempotent; the single write path for every registry.
     pub(crate) fn recompose(&self) {
         let members = self.membership.snapshot();
         let no_ready = no_member_ready(&members);
         let now_ms = self.now_ms();
-        let departed =
-            self.annotations.sync_membership(&members, no_ready, self.default_port, now_ms);
+        let departed = self.annotations.sync_membership(&members, no_ready, self.default_port);
         let annots = self.annotations.snapshot();
         let judged = |p: &&Peer| standing_of(p, no_ready).is_some();
         let probed: Vec<Peer> = members.iter().filter(judged).cloned().collect();
-        let held = |p: &&Peer| annots.get(&p.ordinal).is_some_and(|a| a.held);
-        let routed = |p: &&Peer| standing_of(p, no_ready).is_some_and(|s| s.routed) || held(p);
+        let routed = |p: &&Peer| standing_of(p, no_ready).is_some_and(|s| s.routed);
         let peers: Vec<Peer> = members.iter().filter(routed).cloned().collect();
         let entries = project(&peers, &annots, self.default_port);
-        let mut flipped = Vec::new();
-        for Departed { id, address, flipped: flip } in departed {
+        let probed = project(&probed, &annots, self.default_port);
+        for Departed { id, address } in departed {
             tracing::info!(
                 node = observe::node(),
                 worker = %id,
@@ -177,26 +164,15 @@ impl WorkerSet {
                 ttl_ms = DEPARTED_ADDRESS_TTL_MS,
                 "departed worker address tombstoned"
             );
-            if flip {
-                flipped.push(id.clone());
-            }
             self.tombstones.insert(address, id, now_ms);
         }
-        for e in &entries {
+        for e in &probed {
             self.tombstones.clear(&e.address);
         }
         self.tombstones.prune(now_ms);
         self.note_routing(!entries.is_empty() && no_ready);
-        self.probed.store(Arc::new(project(&probed, &annots, self.default_port)));
+        self.probed.store(Arc::new(probed));
         self.projection.store(Arc::new(entries));
-        for id in flipped {
-            tracing::info!(
-                node = observe::node(),
-                worker = %id,
-                "a worker read alive reads not ready, not terminating: a dead verdict"
-            );
-            let _ = self.read_dead.send(id);
-        }
     }
 
     /// Record whether the projection routes on the probe's answers; each turn
@@ -246,45 +222,27 @@ impl WorkerSet {
         }
     }
 
-    /// Stamp `id`'s last late probe answer fresh for `fresh_for` from now: an
-    /// endpoint flip inside it reads the worker `Slow` (ADR-0069).
-    pub(crate) fn note_late_answer(&self, id: &str, fresh_for: std::time::Duration) {
-        let fresh_ms = u64::try_from(fresh_for.as_millis()).unwrap_or(u64::MAX);
-        self.annotations.note_late_answer(id, self.now_ms().saturating_add(fresh_ms));
-    }
-
     /// Every later turn of a worker from `Slow` to `Alive`.
     pub(crate) fn read_recovered(&self) -> broadcast::Receiver<WorkerId> {
         self.read_recovered.subscribe()
     }
 
     /// Every later dead verdict: a worker whose health the view turns `Dead`
-    /// from `Alive` or `Slow`, or from `Unknown` while its endpoint reads ready,
-    /// and a worker read `Alive` or `Slow` whose endpoint flips not `ready` and
-    /// not `terminating` while another member reads ready and no late answer of
-    /// its is fresh (ADR-0050 §3, ADR-0069). A membership departure, a
-    /// `terminating` flip and a flip that empties the view of ready members are
-    /// none.
+    /// from `Alive` or `Slow`, or from `Unknown` while its endpoint reads ready
+    /// (ADR-0050 §3). A membership departure and a readiness flip are none.
     pub(crate) fn read_dead(&self) -> broadcast::Receiver<WorkerId> {
         self.read_dead.subscribe()
     }
 
     /// The ordinals a verdict may stand on now, for a reader that lost track
-    /// of them: every worker the probe reads `Dead`, and every member out of the
-    /// projection whose endpoint reads not `ready` and not `terminating`. Sorted,
-    /// no duplicate.
+    /// of them: every worker the probe reads `Dead`. Sorted, no duplicate.
     pub(crate) fn read_dead_now(&self) -> Vec<WorkerId> {
-        let projected = self.projection.load();
         let probed = self.probed.load();
-        let dead = probed.iter().filter(|w| w.health == WorkerHealth::Dead).map(|w| w.id.clone());
-        let down = self
-            .membership
-            .snapshot()
-            .into_iter()
-            .filter(reads_down)
-            .map(|p| p.ordinal)
-            .filter(|id| !projected.iter().any(|w| &w.id == id));
-        let mut now: Vec<WorkerId> = dead.chain(down).collect();
+        let mut now: Vec<WorkerId> = probed
+            .iter()
+            .filter(|w| w.health == WorkerHealth::Dead)
+            .map(|w| w.id.clone())
+            .collect();
         now.sort();
         now.dedup();
         now
@@ -323,8 +281,6 @@ impl WorkerSet {
                     port_override: Some(port),
                     ready,
                     routed,
-                    slow_until_ms: None,
-                    held: false,
                 },
             );
         });
@@ -349,8 +305,10 @@ impl WorkerSet {
     pub(crate) fn routes_on_answers(&self) -> bool {
         self.routing_on_answers.load(Ordering::Acquire)
     }
+    /// The judged worker `id`, which its dialogs are routed to while its
+    /// health serves them, whatever its endpoint's readiness: placed or not.
     pub(crate) fn resolve(&self, id: &str) -> Option<WorkerEntry> {
-        self.projection.load().iter().find(|w| w.id == id).cloned()
+        self.probed.load().iter().find(|w| w.id == id).cloned()
     }
     /// The ordinals the set knows and does not route: members whose endpoint
     /// reads not ready, and the last ordinals of departed addresses whose
@@ -371,23 +329,17 @@ impl WorkerSet {
         away.dedup();
         away
     }
-    /// The worker bound at `addr`. An address that left the set answers as its
-    /// last ordinal with health `Dead` for [`DEPARTED_ADDRESS_TTL_MS`], so a
-    /// response still coming from it is recognised as a departed worker's. A
-    /// member out of the projection answers the same for as long as the probe
-    /// judges it: a live worker's own requests stay a worker's.
+    /// The worker bound at `addr`: the judged worker there, at the health the
+    /// probe reads, placed or not. An address that left the judged set answers
+    /// as its last ordinal with health `Dead` for [`DEPARTED_ADDRESS_TTL_MS`],
+    /// so a response still coming from it is recognised as a departed worker's.
     pub(crate) fn lookup_by_address(&self, addr: &ProxyAddr) -> Option<WorkerEntry> {
-        self.projection
+        self.probed
             .load()
             .iter()
             .find(|w| &w.address == addr)
             .cloned()
             .or_else(|| self.tombstones.lookup(addr, self.now_ms()))
-            .or_else(|| {
-                let probed = self.probed.load();
-                let member = probed.iter().find(|w| &w.address == addr)?;
-                Some(WorkerEntry { health: WorkerHealth::Dead, ..member.clone() })
-            })
     }
     /// A response for `addr` was seen: a departed address's open window is
     /// re-armed to [`DEPARTED_ADDRESS_TTL_MS`] from now.

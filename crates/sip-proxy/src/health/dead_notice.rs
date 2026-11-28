@@ -9,9 +9,8 @@
 //!
 //! The verdict is the registry's ([`WorkerRegistry::read_dead`]): a turn to
 //! `Dead` of the health view, whatever wrote it, the probe's misses in a runner
-//! or a harness's health write in a test, and the flip of a worker read `Alive`
-//! to not ready, not terminating, with another member still ready. A membership
-//! departure and a terminating flip are no verdict. Each notice names this
+//! or a harness's health write in a test. A membership departure and a
+//! readiness flip are no verdict. Each notice names this
 //! process's incarnation, drawn at start, and a number above every notice it
 //! told before; no clock is stated, so a worker whose clock stands apart from
 //! the proxy's takes it all the same. Each notice is one non-INVITE client

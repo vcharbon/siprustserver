@@ -239,19 +239,20 @@ mod tests {
     }
 
     #[test]
-    fn set_ready_false_departs_the_worker_and_true_readmits_it_unknown() {
+    fn set_ready_false_places_no_call_and_keeps_the_worker_judged() {
         let reg = SimulatedWorkerRegistry::with_clock(vec![], Clock::test_at(0));
         reg.add(WorkerEntry::alive("w", ProxyAddr::new("10.0.0.1", 5070)));
         reg.add(WorkerEntry::alive("other", ProxyAddr::new("10.0.0.2", 5070)));
         let addr = ProxyAddr::new("10.0.0.1", 5070);
 
         reg.set_ready("w", false);
-        assert!(reg.resolve("w").is_none(), "unroutable while not ready");
-        assert_eq!(reg.lookup_by_address(&addr).unwrap().health, WorkerHealth::Dead);
+        assert!(reg.snapshot().iter().all(|w| w.id != "w"), "no new call while not ready");
+        assert_eq!(reg.resolve("w").unwrap().health, WorkerHealth::Alive, "its dialogs stay");
+        assert_eq!(reg.lookup_by_address(&addr).unwrap().health, WorkerHealth::Alive);
         assert!(reg.membership().resolve("w").is_some(), "still a member");
 
         reg.set_ready("w", true);
-        assert_eq!(reg.resolve("w").unwrap().health, WorkerHealth::Unknown);
+        assert!(reg.snapshot().iter().any(|w| w.id == "w"), "placed again");
         assert_eq!(reg.resolve("w").unwrap().address, addr, "the per-worker port survives");
         reg.set_ready("ghost", false);
     }
