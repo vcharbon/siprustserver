@@ -97,6 +97,42 @@ fn a_service_write_of_a_core_slot_alone_leaves_the_call_as_it_was() {
     assert_eq!(empty, before, "the empty map stays");
 }
 
+/// A service whose id reads like a core slot's name, but for the prefix,
+/// keeps the slice a decision seeds for it; the core slot itself is written
+/// by no decision.
+#[test]
+fn a_decision_seeds_a_services_slice_and_no_core_slot() {
+    let slices = std::collections::BTreeMap::from([
+        ("core".to_string(), json!({ "plan": "gold" })),
+        (CORE.to_string(), json!("forged")),
+    ]);
+    let seeded = crate::decision::apply_reject::seed_service_ext(call(), slices);
+    assert_eq!(ext_of(&seeded, "core"), Some(&json!({ "plan": "gold" })));
+    assert_eq!(ext_of(&seeded, CORE), None);
+}
+
+/// The `service_ext` a decision's answer states, read off its fold payload,
+/// holds each service's slice and no core slot.
+#[test]
+fn a_decisions_answer_is_read_without_its_core_slots() {
+    let payload = json!({ "service_ext": { "svc": "slice", CORE: "forged" } });
+    let read = crate::rules::defaults::parse_service_ext(&payload);
+    assert_eq!(read.get("svc"), Some(&json!("slice")));
+    assert_eq!(read.get(CORE), None);
+}
+
+/// A service slice that asks for it defers routing; a core slot that states
+/// the same flag defers nothing.
+#[test]
+fn a_core_slot_defers_no_routing() {
+    let answer = |key: &str| b2bua_sdk::lifecycle::RouteAnswer {
+        label: None,
+        service_ext: [(key.to_string(), json!({ "defer_routing": true }))].into_iter().collect(),
+    };
+    assert!(crate::decision::route_fold::defers_routing(&answer("svc")));
+    assert!(!crate::decision::route_fold::defers_routing(&answer(CORE)));
+}
+
 /// The call a decision is sent shows each service's slice and no core slot.
 #[test]
 fn a_decision_is_sent_no_core_slot() {

@@ -153,27 +153,6 @@ fn a_rule_merging_the_call_ext_leaves_the_grant() {
     );
 }
 
-/// A service's write of the anchor's slot alone, on a call with no anchor,
-/// is undone whole: a call that had no ext map has none after it, and one
-/// that had an empty map keeps it.
-#[test]
-fn a_service_write_of_the_slot_alone_leaves_the_call_as_it_was() {
-    let forge = |call: &mut Call| {
-        call::helpers::set_call_ext(call, ANCHOR_EXT, Some(serde_json::json!({ "session": "8" })));
-    };
-    let mut bare = call();
-    assert_eq!(bare.ext, None);
-    let before = bare.clone();
-    guarded_from(&mut bare, forge);
-    assert_eq!(bare, before, "no ext map is left behind");
-
-    let mut empty = call();
-    empty.ext = Some(Default::default());
-    let before = empty.clone();
-    guarded_from(&mut empty, forge);
-    assert_eq!(empty, before, "the empty map stays");
-}
-
 #[test]
 fn a_dropped_turn_carries_the_session_it_allocated() {
     let mut pre = call();

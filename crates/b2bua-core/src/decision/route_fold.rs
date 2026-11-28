@@ -448,7 +448,7 @@ fn arm_setup_timeout(call: &mut Call, fx: &mut HandlerEffects, setup_timeout_ms:
 /// the owning service's `init` creates the legs instead (ADR-0016). A slice an
 /// earlier, refused route left on `call.ext` defers nothing; a core-reserved
 /// key is no slice. Generic — no service is named here.
-fn defers_routing(answer: &RouteAnswer) -> bool {
+pub(crate) fn defers_routing(answer: &RouteAnswer) -> bool {
     answer.service_ext.iter().any(|(key, slice)| {
         !crate::rules::relay::is_core_reserved_ext(key)
             && slice.get("defer_routing").and_then(|d| d.as_bool()) == Some(true)

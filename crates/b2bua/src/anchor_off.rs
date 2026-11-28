@@ -9,12 +9,13 @@ use call::Call;
 pub(crate) struct Discarded;
 
 impl Discarded {
-    /// Nothing.
+    /// What no discarded turn leaves: nothing kept outside the record.
     pub(crate) fn none() -> Self {
         Self
     }
 
-    /// Nothing, whatever `call` holds.
+    /// What `call`, the discarded turn's result, leaves outside the record:
+    /// no call holds an anchor without the feature, so it keeps nothing.
     pub(crate) fn of(_call: &Call) -> Self {
         Self
     }

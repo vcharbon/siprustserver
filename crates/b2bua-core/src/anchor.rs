@@ -23,9 +23,6 @@ pub use commands::{state_far_addresses, AnchorObligation};
 pub use crossing::{anchor_dialled_invite, anchor_on_leg};
 pub use exchange::{exchange_opened, offer_refused, previewing};
 
-#[cfg(test)]
-use crate::core_slot::guarded_from;
-
 /// The core-reserved `Call.ext` slot the anchor rides in: named with
 /// [`b2bua_sdk::service::CORE_SLOT_PREFIX`], so no service's slice takes it,
 /// and written by no rule (`MergeCallExt` leaves it).

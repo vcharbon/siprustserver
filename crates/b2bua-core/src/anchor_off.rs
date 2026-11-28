@@ -31,7 +31,9 @@ pub(crate) fn anchor_dialled_invite(
 ) {
 }
 
-/// `cross(call)`.
+/// `call` left as `cross` makes it, and what `cross` returns: no call holds
+/// an anchor without the feature, so a previewed answer has no held offer
+/// or side to keep as it was.
 pub(crate) fn previewing<R>(call: &mut Call, cross: impl FnOnce(&mut Call) -> R) -> R {
     cross(call)
 }

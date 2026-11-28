@@ -17,7 +17,7 @@ use crate::effects::HandlerResult;
 /// Seed a decision's `service_ext` slices on `call` — a route's, a reject's or
 /// a redirect's alike. A core-reserved key is not a service slice and no
 /// service id may collide with it (ADR-0016): a decision cannot write it.
-pub(super) fn seed_service_ext(
+pub(crate) fn seed_service_ext(
     mut call: Call,
     service_ext: BTreeMap<String, serde_json::Value>,
 ) -> Call {
@@ -165,7 +165,3 @@ pub(crate) fn stated_refusal(
         TerminationCause::Admission,
     )
 }
-
-#[cfg(all(test, feature = "media"))]
-#[path = "apply_reject_tests.rs"]
-mod tests;

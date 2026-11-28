@@ -2,7 +2,8 @@
 //! [`CORE_SLOT_PREFIX`] is no service's slice, whatever the build's features.
 //! No service id begins with the prefix (`define_service!` refuses one), no
 //! rule's `MergeCallExt` writes such a slot, no service's seed takes or
-//! clears one, and no decision is sent one (ADR-0016).
+//! clears one, no decision is sent one, no decision's answer writes one, and
+//! no such slot of an answer defers routing (ADR-0016).
 
 use call::Call;
 
