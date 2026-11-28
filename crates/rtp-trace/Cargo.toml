@@ -17,3 +17,6 @@ workspace = true
 
 [dependencies]
 rtp-wire = { path = "../rtp-wire" }
+
+[dev-dependencies]
+proptest = { workspace = true }
