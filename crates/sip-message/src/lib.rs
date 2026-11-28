@@ -61,6 +61,7 @@ pub mod param_codec;
 pub mod payload;
 #[cfg(feature = "sniff")]
 pub mod preparse;
+pub mod probe_signature;
 pub mod projection;
 pub mod received;
 pub mod remote_target;

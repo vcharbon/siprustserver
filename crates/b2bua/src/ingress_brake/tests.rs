@@ -344,6 +344,17 @@ fn an_engaged_brake_drops_the_requests_that_name_no_call() {
     assert_eq!(answered(&counters), 0, "nothing answered");
 }
 
+/// An out-of-dialog OPTIONS signed with no key the worker holds is no probe:
+/// below the threshold it waits its turn, and an engaged brake drops it as a
+/// request naming no call.
+#[test]
+fn an_unsigned_options_waits_its_turn_and_an_engaged_brake_drops_it() {
+    let (hook, counters) = brake();
+    assert_eq!(hook(&options_buf(0), src(), 0), PreIngressAction::Accept, "below the threshold");
+    assert_eq!(hook(&options_buf(1), src(), 2), PreIngressAction::Drop, "engaged");
+    assert_eq!(counters.unattributed_dropped(), 1, "counted");
+}
+
 #[test]
 fn below_the_threshold_a_request_naming_no_call_is_accepted() {
     let (hook, counters) = brake();
