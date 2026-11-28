@@ -130,6 +130,9 @@ impl CdrWriter for FileCdrWriter {
 }
 
 #[cfg(test)]
+mod blocked_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use b2bua::config::B2buaConfig;
@@ -145,7 +148,7 @@ mod tests {
         move |k| map.get(k).cloned()
     }
 
-    fn a_call(n: u64) -> Call {
+    pub(super) fn a_call(n: u64) -> Call {
         let raw = format!(
             "INVITE sip:bob@example.com SIP/2.0\r\n\
              Via: SIP/2.0/UDP 192.0.2.9:5060;branch=z9hG4bK-file{n}\r\n\
@@ -172,7 +175,7 @@ mod tests {
     }
 
     /// A directory of its own under the system's temporary one, emptied first.
-    fn scratch(name: &str) -> PathBuf {
+    pub(super) fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("cdr-file-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch dir");
