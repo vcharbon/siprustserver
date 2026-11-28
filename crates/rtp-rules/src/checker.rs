@@ -8,8 +8,9 @@ use rtp_trace::{Fate, Flow, MediaRecord, MediaTrace, Packet};
 
 use crate::elements::Elements;
 use crate::finding::Findings;
-use crate::flow::{Context, FlowState, Losses};
+use crate::flow::{Context, FlowState};
 use crate::formats::Formats;
+use crate::losses::Losses;
 use crate::negotiated::Negotiated;
 use crate::pass_through::PassThrough;
 use crate::path::Paths;
@@ -93,7 +94,7 @@ impl Checker {
             flows: BTreeMap::new(),
             paths: Paths::default(),
             rtcp: Rtcp::new(stated_rtcp),
-            losses: Losses::new(),
+            losses: Losses::default(),
             negotiated,
         }
     }
@@ -135,7 +136,7 @@ impl Checker {
                 self.paths.feed(record, rtp, &mut self.findings);
                 self.rtcp.rtp(record, rtp);
                 if matches!(record.fate, Fate::Lost | Fate::Refused) {
-                    self.losses.insert((rtp.ssrc, rtp.seq.get()));
+                    self.losses.record(rtp.ssrc, rtp.seq);
                 }
             }
             Packet::Rtcp(rtcp) => self.rtcp.rtcp(record, rtcp, &mut self.findings),

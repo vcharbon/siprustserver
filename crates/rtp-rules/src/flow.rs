@@ -2,7 +2,6 @@
 //! numbers, its timestamps against its send instants, its markers, and its
 //! telephone events.
 
-use std::collections::BTreeSet;
 use std::net::SocketAddr;
 
 use rtp_trace::{Flow, MediaRecord, PayloadHash, RtpFields};
@@ -10,6 +9,7 @@ use rtp_wire::{Arrival, Seq, SeqLimits, SeqTracker, Ssrc, Timestamp};
 
 use crate::finding::Findings;
 use crate::formats::{Carried, Format, Formats};
+use crate::losses::Losses;
 use crate::rule::Kind;
 use crate::tolerance::Tolerance;
 
@@ -19,10 +19,6 @@ const SEGMENT_TICKS: u32 = 0xffff;
 
 /// The times RFC 4733 §2.5.1.4 asks an event's final packet to be sent.
 const FINAL_SENDS: u32 = 3;
-
-/// The sequence numbers, each with its SSRC, of the RTP packets the trace
-/// recorded lost or refused: what explains a gap on a later hop.
-pub(crate) type Losses = BTreeSet<(Ssrc, u16)>;
 
 /// What a flow's checks read of a check: its formats, tolerance and the
 /// losses recorded so far.
@@ -150,7 +146,7 @@ impl FlowState {
         match self.tracker.observe(rtp.seq) {
             Arrival::InOrder { skipped: 0, .. } => true,
             Arrival::InOrder { skipped, .. } => {
-                let kind = if explained(highest, skipped, rtp.ssrc, losses) {
+                let kind = if losses.explain(rtp.ssrc, highest, skipped) {
                     Kind::SequenceLoss
                 } else {
                     Kind::SequenceGap
@@ -316,17 +312,4 @@ fn timing(
             format!("timestamp step {step} over {elapsed_ms} ms at {rate} Hz, {ticks} expected")
         });
     }
-}
-
-/// Whether every one of the `skipped` numbers after `highest` was recorded
-/// lost or refused for `ssrc`.
-fn explained(highest: Seq, skipped: u16, ssrc: Ssrc, losses: &Losses) -> bool {
-    let (first, last) = (highest.advanced_by(1).get(), highest.advanced_by(skipped).get());
-    let recorded = |from: u16, to: u16| losses.range((ssrc, from)..=(ssrc, to)).count();
-    let found = if first <= last {
-        recorded(first, last)
-    } else {
-        recorded(first, u16::MAX).saturating_add(recorded(0, last))
-    };
-    found == usize::from(skipped)
 }

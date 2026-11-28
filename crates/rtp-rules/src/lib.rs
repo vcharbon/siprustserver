@@ -45,6 +45,7 @@ mod elements;
 mod finding;
 mod flow;
 mod formats;
+mod losses;
 mod negotiated;
 mod pass_through;
 mod path;
