@@ -2,13 +2,15 @@
 //! each hop, in stamp order, with its header fields, its payload hash and
 //! its fate; one stream view per hop that matches what each party sent; a
 //! packet the network lost marked lost; and each packet out of the relay
-//! equal by its hash to the packet in, the relay touching no payload.
+//! equal by its hash to the packet in, the relay touching no payload, which
+//! the media rules count per hop in.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
 
 use media_harness::player::FRAME_SAMPLES;
 use media_harness::{reference_clip, ClipName};
+use rtp_rules::{Forwarding, Rule};
 use rtp_trace::{Fate, Flow, MediaRecord, StreamOptions};
 use rtp_wire::{RtpPacket, Seq};
 use scenario_harness::Harness;
@@ -130,4 +132,12 @@ async fn a_relayed_call_is_one_record_per_packet_per_hop_and_one_stream_per_hop(
     for stream in &streams {
         assert_eq!(stream.last_ms - stream.first_ms, 20 * (stream.packets - 1), "{stream:?}");
     }
+
+    let all = |n: u64| Forwarding { sent: n, forwarded: n, ..Forwarding::default() };
+    let forwarding =
+        vec![((alice_at, relay_a), all(alice_frames)), ((bob_at, relay_b), all(bob_frames))];
+    let mut expected = forwarding.clone();
+    expected.sort_by_key(|(hop, _)| *hop);
+    assert_eq!(report.media_forwarding(), expected, "the relay forwards every packet in, once");
+    assert!(report.media_findings().iter().all(|f| f.rule() != Rule::PassThrough));
 }

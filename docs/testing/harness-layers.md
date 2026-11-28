@@ -93,7 +93,10 @@ Automatic (you cannot opt out, only waive per-rule):
   (`h.waive(WaiverScope::rule("media-sequence", why).on_party("mallory"))`).
   The checks are exact on the paused clock; a real-clock run sets
   `Harness::media_tolerance(Tolerance::CAPTURE)`. `RunReport::media_findings`
-  lists every finding, notes included.
+  lists every finding, notes included. Each bind made through
+  `media_network` is an element that does not touch RTP: every packet out of
+  it must equal a packet in, and `RunReport::media_forwarding` counts each
+  hop in.
 - **Model invariants** — every harness B2BUA (`B2buaConfig::model_invariants`,
   on by default in debug builds) checks the call record at the end of each
   turn against the list in `b2bua::rules::model_invariants` and panics with

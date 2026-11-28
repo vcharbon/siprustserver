@@ -2824,6 +2824,7 @@ version = "0.1.0"
 dependencies = [
  "media-harness",
  "media-relay-core",
+ "rtp-rules",
  "rtp-trace",
  "rtp-wire",
  "scenario-harness",

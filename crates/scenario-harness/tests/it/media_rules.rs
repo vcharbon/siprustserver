@@ -4,18 +4,21 @@
 //! sent the packet, and a waiver on that party covers it as it covers a SIP
 //! finding; the report keeps every media finding.
 
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use rtp_rules::Kind;
 use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
 use scenario_harness::run::RunReport;
 use scenario_harness::{expect_failure, Harness, WaiverScope};
+use sip_net::BindUdpOpts;
 
 const SDP_OFFER: &str = "v=0\r\no=alice 2890 2890 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const SDP_ANSWER: &str = "v=0\r\no=bob 2890 2890 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 const ALICE_RTP: &str = "127.0.0.1:10000";
 const BOB_RTP: &str = "127.0.0.1:20000";
 const MALLORY_RTP: &str = "127.0.0.1:30000";
+const ELEMENT: &str = "127.0.0.1:40000";
 const PTIME: Duration = Duration::from_millis(20);
 
 /// PCMU packet `seq` of `ssrc`, its first marked.
@@ -147,4 +150,36 @@ async fn a_media_waiver_that_covers_nothing_fails_the_run() {
     })
     .await;
     assert!(failed.digest().contains("declared audit waiver(s) that matched no finding"));
+}
+
+/// An element bound through the media network relays alice's packet to bob
+/// and sends bob a packet that never reached it: invented, charged to no
+/// party: no lane names the element's port.
+#[tokio::test(start_paused = true)]
+async fn a_packet_out_of_an_element_equal_to_none_in_fails_the_run() {
+    let failed = expect_failure(async {
+        let h = Harness::new("media-rules-invented");
+        let element: SocketAddr = ELEMENT.parse().unwrap();
+        let relay = h.media_network().bind_udp(BindUdpOpts::new(element, 64)).await.unwrap();
+        let (alice_rtp, _) = h.bind_media_peer("alice-rtp", ALICE_RTP).await;
+        let (bob_rtp, bob_at) = h.bind_media_peer("bob-rtp", BOB_RTP).await;
+        alice_rtp.send_to(&rtp(0xa, 0), element).await.unwrap();
+        let packet = relay.recv().await.unwrap();
+        relay.send_to(&packet.raw, bob_at).await.unwrap();
+        h.advance(PTIME).await;
+        relay.send_to(&rtp(0xa, 1), bob_at).await.unwrap();
+        h.advance(PTIME).await;
+        while bob_rtp.try_recv().is_some() {}
+        h.finish().await;
+    })
+    .await;
+    assert_eq!(
+        failed.digest(),
+        "red because media rule media-pass-through fired (charged to no party)"
+    );
+    assert!(
+        failed.panic.contains("invented: left 127.0.0.1:40000, equal to no packet that reached it"),
+        "{}",
+        failed.panic
+    );
 }

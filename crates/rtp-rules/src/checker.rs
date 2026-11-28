@@ -1,7 +1,8 @@
 //! The incremental checker: records fed in stamp order, each read once,
 //! with the state each rule keeps between packets.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::SocketAddr;
 
 use rtp_trace::{Fate, Flow, MediaRecord, MediaTrace, Packet};
 
@@ -9,6 +10,7 @@ use crate::finding::Findings;
 use crate::flow::{Context, FlowState, Losses};
 use crate::formats::Formats;
 use crate::negotiated::Negotiated;
+use crate::pass_through::PassThrough;
 use crate::path::Paths;
 use crate::report::Report;
 use crate::rtcp::Rtcp;
@@ -26,28 +28,33 @@ pub struct Options {
     /// What the signalling negotiated; `None` runs no rule against it, as
     /// for a trace whose signalling is not known.
     pub signalling: Option<Signalling>,
+    /// The addresses of the elements that do not touch RTP, each packet
+    /// out of one checked against the packets in; none runs no such check.
+    pub elements: BTreeSet<SocketAddr>,
 }
 
 impl Options {
     /// Asserting a test on the paused clock: exact instants, the static
-    /// payload types, no signalling.
+    /// payload types, no signalling, no element.
     pub fn assert_exact() -> Self {
         Self {
             purpose: Purpose::Assert,
             tolerance: Tolerance::EXACT,
             formats: Formats::rfc3551(),
             signalling: None,
+            elements: BTreeSet::new(),
         }
     }
 
     /// Screening a capture: the capture's tolerance, the static payload
-    /// types, no signalling.
+    /// types, no signalling, no element.
     pub fn screen_capture() -> Self {
         Self {
             purpose: Purpose::Screen,
             tolerance: Tolerance::CAPTURE,
             formats: Formats::rfc3551(),
             signalling: None,
+            elements: BTreeSet::new(),
         }
     }
 }
@@ -64,6 +71,7 @@ pub struct Checker {
     rtcp: Rtcp,
     losses: Losses,
     negotiated: Option<Negotiated>,
+    pass_through: Option<PassThrough>,
 }
 
 impl Checker {
@@ -73,7 +81,11 @@ impl Checker {
         let findings = Findings::new(options.purpose);
         let grace_ms = options.tolerance.grace_ms;
         let negotiated = options.signalling.take().map(|s| Negotiated::new(s, grace_ms));
+        let elements = std::mem::take(&mut options.elements);
+        let delay_ms = options.tolerance.delay_ms;
+        let pass_through = (!elements.is_empty()).then(|| PassThrough::new(elements, delay_ms));
         Self {
+            pass_through,
             options,
             findings,
             flows: BTreeMap::new(),
@@ -88,6 +100,9 @@ impl Checker {
     pub fn feed(&mut self, record: &MediaRecord) {
         if let Some(negotiated) = &self.negotiated {
             negotiated.feed(record, record.seen.rtp(), &mut self.findings);
+        }
+        if let Some(pass_through) = &mut self.pass_through {
+            pass_through.feed(record, &mut self.findings);
         }
         match &record.seen.packet {
             Packet::Rtp(rtp) => {
@@ -116,8 +131,15 @@ impl Checker {
             state.close(flow, &mut self.findings);
         }
         self.rtcp.close(&mut self.findings);
+        let forwarding = match &mut self.pass_through {
+            Some(pass_through) => {
+                pass_through.close(&mut self.findings);
+                pass_through.hops()
+            }
+            None => Vec::new(),
+        };
         let packets = self.flows.iter().map(|(flow, state)| (*flow, state.packets())).collect();
-        Report::new(self.findings.into_vec(), packets)
+        Report::new(self.findings.into_vec(), packets, forwarding)
     }
 }
 

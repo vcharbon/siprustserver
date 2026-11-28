@@ -4,6 +4,7 @@
 
 mod arbitrary;
 mod marker;
+mod pass_through;
 mod records;
 mod rtcp;
 mod sequence;

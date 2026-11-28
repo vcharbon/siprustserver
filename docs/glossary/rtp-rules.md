@@ -40,6 +40,11 @@ was sent and delivered, where its author receives RTP and RTCP, its direction an
 types. The caller fills it; the crate reads no SIP and no SDP. A harness reads it off its
 recorded SIP: one session per Call-ID, the first audio stream of each SDP body.
 
+**Element (of the media rules)**:
+An address that forwards media without touching RTP, such as a relay's port. Every packet out of
+one must equal a packet in, within the delay bound; what it did not forward is counted per hop
+in (**Forwarding**: sent, lost, refused, forwarded, not forwarded).
+
 **Tolerance**:
 The slack of the rules that compare instants: the send interval against the timestamp step, the
 delay of an element, the grace after signalling closes a path. The exact tolerance is for the

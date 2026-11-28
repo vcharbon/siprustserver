@@ -4,10 +4,11 @@
 //! set and fail the run as its findings do. A run with no media plane reads
 //! no SIP for it and checks nothing.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::net::SocketAddr;
 
 use layer_harness::{Recorder, Stamped};
-use rtp_rules::{check, Finding, Options, Purpose, Tolerance};
+use rtp_rules::{check, Finding, Hop, Options, Purpose, Tolerance};
 use rtp_trace::{MediaTrace, StreamOptions};
 use sip_net_testkit::{RfcFinding, SignalingNetworkEvent};
 
@@ -20,23 +21,33 @@ pub(super) struct MediaGate {
     pub trace: MediaTrace,
     /// Every finding, advisory ones included.
     pub findings: Vec<Finding>,
+    /// What became of the packets sent to each element, per hop in.
+    pub forwarding: Vec<Hop>,
     /// The gating findings no waiver covers, each with the party it charges.
     pub gating: Vec<(RfcFinding, Option<String>)>,
     /// Per rule, the findings charged to the SUT a waiver covered.
     pub waived_sut: BTreeMap<String, usize>,
 }
 
+/// What a run's media is checked with.
+pub(super) struct Checked {
+    pub tolerance: Tolerance,
+    /// Its telephone-event payload type, beside those its signalling binds.
+    pub streams: StreamOptions,
+    /// The addresses of the elements that do not touch RTP.
+    pub elements: BTreeSet<SocketAddr>,
+}
+
 /// The media rules over the run `recorder` recorded, its SIP `events`
-/// read for the signalling, at `tolerance`, the telephone-event payload type
-/// of `streams` beside the ones the signalling binds; `None` for a run that
+/// read for the signalling, as `checked` says; `None` for a run that
 /// recorded no media.
 pub(super) fn media_gate(
     recorder: &Recorder,
     events: &[Stamped<SignalingNetworkEvent>],
-    tolerance: Tolerance,
-    streams: StreamOptions,
+    checked: Checked,
     waivers: &[WaiverState],
 ) -> Option<MediaGate> {
+    let Checked { tolerance, streams, elements } = checked;
     let trace = sip_net_testkit::media_trace(recorder);
     if trace.is_empty() {
         return None;
@@ -49,13 +60,15 @@ pub(super) fn media_gate(
         Some(pt) => formats.with_telephone_event(pt, 8000),
         None => formats,
     };
-    let options = Options { purpose: Purpose::Assert, tolerance, formats, signalling };
-    let findings = check(&trace, options).findings().to_vec();
+    let options = Options { purpose: Purpose::Assert, tolerance, formats, signalling, elements };
+    let report = check(&trace, options);
+    let findings = report.findings().to_vec();
+    let forwarding = report.forwarding().to_vec();
     let as_rfc: Vec<RfcFinding> = findings.iter().map(rfc_finding).collect();
     let names = addr_names(recorder);
     let sut: HashSet<String> = sut_names(recorder);
     let waived = apply_waivers(&as_rfc, &[], waivers, &names, &sut);
-    Some(MediaGate { trace, findings, gating: waived.gating, waived_sut: waived.sut })
+    Some(MediaGate { trace, findings, forwarding, gating: waived.gating, waived_sut: waived.sut })
 }
 
 /// `finding` in the form a SIP finding takes: charged to the packet's

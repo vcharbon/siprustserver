@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use rtp_trace::Flow;
 
 use crate::finding::Finding;
+use crate::pass_through::Hop;
 use crate::rule::{Kind, Level};
 
 /// Whether a stream of a capture is fit to replay.
@@ -36,12 +37,24 @@ pub struct Screened {
 pub struct Report {
     findings: Vec<Finding>,
     packets: BTreeMap<Flow, u64>,
+    forwarding: Vec<Hop>,
 }
 
 impl Report {
-    pub(crate) fn new(mut findings: Vec<Finding>, packets: BTreeMap<Flow, u64>) -> Self {
+    pub(crate) fn new(
+        mut findings: Vec<Finding>,
+        packets: BTreeMap<Flow, u64>,
+        forwarding: Vec<Hop>,
+    ) -> Self {
         findings.sort_by_key(|f| (f.stamp, f.kind));
-        Self { findings, packets }
+        Self { findings, packets, forwarding }
+    }
+
+    /// What became of the packets sent to each element that does not touch
+    /// RTP, per hop in (the sender's address, the element's), ordered by
+    /// hop.
+    pub fn forwarding(&self) -> &[Hop] {
+        &self.forwarding
     }
 
     /// Every finding, advisory ones included.

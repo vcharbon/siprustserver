@@ -372,4 +372,5 @@ Full definitions: [docs/glossary/rtp-rules.md](docs/glossary/rtp-rules.md).
 - **Fitness**: a screened stream's result: fit, fit with notes, unfit.
 - **Explained gap**: sequence numbers a flow skips that the trace records lost or refused on an earlier hop; a note.
 - **Signalling (of the media rules)**: each session's descriptions over time (author, instants, RTP and RTCP addresses, direction, payload types) and its end; the caller fills it (`Signalling`).
+- **Element (of the media rules)**: an address that forwards media untouched (a relay's port); each packet out must equal one in, and its hops in are counted (`Forwarding`).
 - **Tolerance**: the slack of the rules that compare instants; exact on the paused clock, a few milliseconds on a capture.

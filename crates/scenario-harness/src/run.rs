@@ -74,6 +74,8 @@ pub struct RunReport {
     stream_options: rtp_trace::StreamOptions,
     /// What the media rules found at `finish`, advisory findings included.
     media_findings: Vec<rtp_rules::Finding>,
+    /// What the media rules counted of each hop in to an element.
+    media_forwarding: Vec<rtp_rules::Hop>,
 }
 
 impl RunReport {
@@ -104,6 +106,7 @@ impl RunReport {
             media: std::sync::OnceLock::new(),
             stream_options: rtp_trace::StreamOptions::default(),
             media_findings: Vec::new(),
+            media_forwarding: Vec::new(),
         }
     }
 
@@ -113,9 +116,20 @@ impl RunReport {
         &mut self,
         trace: rtp_trace::MediaTrace,
         findings: Vec<rtp_rules::Finding>,
+        forwarding: Vec<rtp_rules::Hop>,
     ) {
         let _ = self.media.set(trace);
         self.media_findings = findings;
+        self.media_forwarding = forwarding;
+    }
+
+    /// What became of the packets sent to each element that does not touch
+    /// RTP (a relay's ports, bound through
+    /// [`Harness::media_network`](crate::Harness::media_network)), per hop
+    /// in: the sender's address and the element's, ordered by hop; empty for
+    /// a run with no element.
+    pub fn media_forwarding(&self) -> &[rtp_rules::Hop] {
+        &self.media_forwarding
     }
 
     /// What the media rules found over the run's media plane at `finish`,

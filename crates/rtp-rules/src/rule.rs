@@ -34,11 +34,14 @@ pub enum Rule {
     /// No media before a description stated its addresses, nor after the
     /// session ended and a grace.
     Lifetime,
+    /// Through an element that does not touch RTP, every packet out equals
+    /// a packet in within the delay bound, and none is invented.
+    PassThrough,
 }
 
 impl Rule {
     /// Every rule.
-    pub const ALL: [Rule; 10] = [
+    pub const ALL: [Rule; 11] = [
         Rule::Sequence,
         Rule::Timestamp,
         Rule::Marker,
@@ -49,6 +52,7 @@ impl Rule {
         Rule::Address,
         Rule::Direction,
         Rule::Lifetime,
+        Rule::PassThrough,
     ];
 
     /// The rule's token: `media-` and a name no SIP rule's token shares.
@@ -64,6 +68,7 @@ impl Rule {
             Rule::Address => "media-address",
             Rule::Direction => "media-direction",
             Rule::Lifetime => "media-lifetime",
+            Rule::PassThrough => "media-pass-through",
         }
     }
 
@@ -84,6 +89,7 @@ impl Rule {
                 "this project's rule on the directions of RFC 3264 §5.1, §8.4; RTCP exempt (§5.1)"
             }
             Rule::Lifetime => "this project's rule",
+            Rule::PassThrough => "this project's rule for an element that does not touch RTP",
         }
     }
 }
@@ -166,6 +172,16 @@ pub enum Kind {
     BeforeDescription,
     /// Sent after its session ended, past the grace.
     AfterEnd,
+    /// A packet out of an element equal to no packet in.
+    PassThroughInvented,
+    /// A packet out of an element numbered as a packet in that waits for
+    /// its copy, but unlike it.
+    PassThroughAltered,
+    /// A packet out of an element past the delay bound after its copy in
+    /// reached the element.
+    PassThroughLate,
+    /// A packet that reached an element and never left it.
+    PassThroughNotForwarded,
 }
 
 impl Kind {
@@ -188,6 +204,10 @@ impl Kind {
             Kind::AddressUnstated | Kind::AddressUnpaired => Rule::Address,
             Kind::DirectionClosed => Rule::Direction,
             Kind::BeforeDescription | Kind::AfterEnd => Rule::Lifetime,
+            Kind::PassThroughInvented
+            | Kind::PassThroughAltered
+            | Kind::PassThroughLate
+            | Kind::PassThroughNotForwarded => Rule::PassThrough,
         }
     }
 
@@ -215,6 +235,10 @@ impl Kind {
             Kind::DirectionClosed => "closed",
             Kind::BeforeDescription => "before",
             Kind::AfterEnd => "after-end",
+            Kind::PassThroughInvented => "invented",
+            Kind::PassThroughAltered => "altered",
+            Kind::PassThroughLate => "late",
+            Kind::PassThroughNotForwarded => "not-forwarded",
         }
     }
 
@@ -238,7 +262,8 @@ impl Kind {
                 | Kind::SsrcChange
                 | Kind::SsrcContinues
                 | Kind::EventFinalNotRepeated
-                | Kind::RtcpPort,
+                | Kind::RtcpPort
+                | Kind::PassThroughNotForwarded,
                 _,
             ) => Level::Advisory,
             (
@@ -255,7 +280,10 @@ impl Kind {
                 | Kind::AddressUnpaired
                 | Kind::DirectionClosed
                 | Kind::BeforeDescription
-                | Kind::AfterEnd,
+                | Kind::AfterEnd
+                | Kind::PassThroughInvented
+                | Kind::PassThroughAltered
+                | Kind::PassThroughLate,
                 _,
             ) => Level::Gate,
         }

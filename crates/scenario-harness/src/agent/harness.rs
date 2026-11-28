@@ -38,6 +38,7 @@ use crate::absorption::Absorption;
 use crate::dialogs::{DialogJudging, DialogOptIns};
 use crate::run::RunReport;
 mod dialog_judges;
+mod element_binds;
 mod loss_notes;
 mod media_binds;
 mod peer_binds;
@@ -72,6 +73,9 @@ pub struct Harness {
     /// The tolerance the media rules check the run's media plane with
     /// ([`media_tolerance`](Harness::media_tolerance)); exact by default.
     media_tolerance: Cell<rtp_rules::Tolerance>,
+    /// The addresses bound through [`media_network`](Harness::media_network):
+    /// the elements the media rules check pass-through on.
+    element_addresses: element_binds::ElementAddresses,
     /// MANDATORY HARD GATE: fails the test on Drop if the recorded trace violates
     /// any non-advisory RFC rule — the backstop for a harness dropped WITHOUT
     /// [`finish`](Harness::finish) (which enforces the same gate inline).
@@ -229,6 +233,7 @@ impl Harness {
             description,
             stream_options,
             media_tolerance: Cell::new(rtp_rules::Tolerance::EXACT),
+            element_addresses: Default::default(),
             cseq_gate,
             dump,
             artifact_dump,
@@ -709,7 +714,7 @@ impl Harness {
         report.seed_rfc_findings(rfc_findings);
         report.seed_waived_sut_findings(waived_sut);
         if let Some(media) = media {
-            report.seed_media(media.trace, media.findings);
+            report.seed_media(media.trace, media.findings, media.forwarding);
         }
         report
     }
@@ -756,7 +761,7 @@ impl Harness {
         gating.extend(gate.gating.into_iter().map(|g| g.finding));
         let media = media.map(|m| {
             gating.extend(m.gating.into_iter().map(|(finding, _)| finding));
-            (m.trace, m.findings)
+            (m.trace, m.findings, m.forwarding)
         });
         let audit = self.recording.close().await;
         let anchors = self.anchors.borrow().clone();
@@ -772,8 +777,8 @@ impl Harness {
         .reading_streams_with(self.stream_options.get());
         report.seed_rfc_findings(rfc_findings);
         report.seed_waived_sut_findings(gate.waived_sut);
-        if let Some((trace, findings)) = media {
-            report.seed_media(trace, findings);
+        if let Some((trace, findings, forwarding)) = media {
+            report.seed_media(trace, findings, forwarding);
         }
         (report, gating)
     }

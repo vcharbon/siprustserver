@@ -49,7 +49,16 @@ findings carry what SIP has (a CSeq, a message's position).
    (`RunReport::media_findings`) and the trace, and its doc lists them beside the SIP findings.
 6. **Instants are whole milliseconds.** The timestamp step is compared with the send interval
    within the tolerance plus the millisecond a trace's instants are rounded to.
-7. **Events as far as a record reads them.** A record keeps no payload, so an event's duration and
+7. **An element that does not touch RTP passes packets through.** The caller names the element's
+   addresses; the harness names each bind made through `Harness::media_network` (a relay's ports),
+   never a party's `bind_media_peer`. Each packet out of an element must equal, in every field a
+   record keeps (its payload's hash and length included), a packet in that reached the element no
+   later, and leave it within the delay bound. One equal to none in is invented, one numbered as a
+   packet in still waiting but unlike it altered; both gate, as does a late one. A packet in still
+   waiting 2 s past the bound, or at the trace's end, was not forwarded: a note, since an element
+   may drop by its own rules (a strict source). Per hop in, the report counts what was sent, lost or
+   refused before the element, forwarded and not forwarded (`RunReport::media_forwarding`).
+8. **Events as far as a record reads them.** A record keeps no payload, so an event's duration and
    end bit are not read: its packets are those of one timestamp, its first must carry the marker
    (a long event's next segment, at the previous timestamp plus 65535, must not), and its final
    packet is the run of equal payload hashes that ends it. Reading the duration and the end bit
@@ -63,5 +72,8 @@ findings carry what SIP has (a CSeq, a message's position).
   by party.
 - The Drop backstop does not run the media rules: a run that never reaches `finish` is gated by
   its SIP rules alone.
+- A finding on a relay's copy of a party's packet is charged to the relay's port, which no lane
+  names: the in-flow rules judge each hop on its own, so a party's breach shows once on its hop
+  in and again on the copy out.
 - A rejected re-offer still moves its author's direction and payload types: the harness does not
   pair an offer with its answer.
