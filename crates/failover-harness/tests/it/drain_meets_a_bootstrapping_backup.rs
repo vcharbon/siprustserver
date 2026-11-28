@@ -16,6 +16,9 @@
 //!            ⇒ grace_peers_behind, three CDRs, no SIP · b2 exits · b3's
 //!            stream ends and confirms the departure · the link heals · the
 //!            caller's and the callee's BYEs ─▶ b3 ─▶ 481
+//!   healed   as past, the link heals before b3 confirms the departure:
+//!            while b2 still runs, or the instant it exits · what the stalled
+//!            stream held reaches b3 · the BYEs ─▶ b3 ─▶ 481, one CDR each
 //! ```
 //!
 //! Every call writes one CDR.
@@ -154,4 +157,55 @@ async fn calls_a_returned_backup_has_not_received_by_the_grace_are_ended_off_the
     }
     fh.assert_sip_rfc_clean(name);
     drop(proxy);
+}
+
+/// The `past` case, the stalled link healing before b3 confirms b2's
+/// departure: `before_exit` heals it while b2 still runs after its drain,
+/// otherwise at the instant b2 exits. The calls the drain ended off the wire
+/// stay ended: b3 takes none of them over.
+async fn ended_off_the_wire_then_healed(name: &str, before_exit: bool) {
+    let (mut fh, alice, bob, proxy, [b1, mut b2, b3], mut calls) =
+        b3_returns_behind(name, |fh| fh.stall("b2", "b3")).await;
+
+    let out = drain(&mut fh, &b2).await;
+    assert_eq!(out.exit, DrainExit::GracePeersBehind, "b3 never reported holding: {out:?}");
+    assert_eq!(out.residual, 3, "the three calls no peer holds");
+    if before_exit {
+        fh.heal("b2", "b3");
+        fh.advance(Duration::from_millis(500)).await;
+        exits(&mut fh, &mut b2).await;
+    } else {
+        fh.depart("b2");
+        fh.mark("b2", None, "crash", "the drained process exits");
+        b2.crash();
+        fh.heal("b2", "b3");
+        fh.advance(Duration::from_millis(300)).await;
+    }
+    published_once_ready(&mut fh, &b3, &proxy).await;
+    assert_eq!(b3.metrics().repl_takeover_hydrated_total(), 0, "b3 takes no ended call over");
+
+    for call in &mut calls {
+        let mut bye = call.dialog.bye().await;
+        bye.expect(481).await;
+        let mut bye = call.bob_dialog.bye().await;
+        bye.expect(481).await;
+    }
+    let refs: Vec<&str> = calls.iter().map(|c| c.call_ref.as_str()).collect();
+    let nodes = [&b1, &b2, &b3];
+    settle(&fh, &nodes, &refs, &[&alice, &bob]).await;
+    for r in refs {
+        assert_eq!(total_cdrs_for(&nodes, r), 1, "one CDR for {r}, the drain's");
+    }
+    fh.assert_sip_rfc_clean(name);
+    drop(proxy);
+}
+
+#[tokio::test(start_paused = true)]
+async fn calls_ended_off_the_wire_stay_ended_when_the_link_heals_before_the_exit() {
+    ended_off_the_wire_then_healed("drain-grace-healed-before-the-exit", true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn calls_ended_off_the_wire_stay_ended_when_the_link_heals_at_the_exit() {
+    ended_off_the_wire_then_healed("drain-grace-healed-at-the-exit", false).await;
 }
