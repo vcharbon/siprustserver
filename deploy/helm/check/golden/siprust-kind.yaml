@@ -1306,12 +1306,14 @@ spec:
           value: 192.168.60.250:5060
         - name: B2BUA_DEST
           value: 192.168.60.21:5060
+        - name: B2BUA_DRAIN_ACCEPT_MS
+          value: '2600'
         - name: B2BUA_DRAIN_CDR_FLUSH_MS
           value: '3000'
         - name: B2BUA_DRAIN_GRACE_MS
-          value: '5000'
+          value: '8000'
         - name: B2BUA_DRAIN_MIN_MS
-          value: '1000'
+          value: '2600'
         - name: B2BUA_DRAIN_RELEASE_FLUSH_MS
           value: '3000'
         - name: B2BUA_KEEPALIVE_SEC

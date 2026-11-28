@@ -2,9 +2,9 @@
 //!
 //! | variable | meaning | default |
 //! |---|---|---|
-//! | `B2BUA_DRAIN_GRACE_MS` | the most a drain waits for the live calls | 5000 |
+//! | `B2BUA_DRAIN_GRACE_MS` | the most a drain waits for the live calls | 8000 |
 //! | `B2BUA_DRAIN_ACCEPT_MS` | how long a draining worker still accepts a new call (W) | 2600 |
-//! | `B2BUA_DRAIN_MIN_MS` | the floor a withdrawn worker's caught-up exit waits out | 1000 |
+//! | `B2BUA_DRAIN_MIN_MS` | the floor a withdrawn worker's caught-up exit waits out | 2600 |
 //! | `B2BUA_DRAIN_RELEASE_FLUSH_MS` | the most one release flush waits | 3000 |
 //! | `B2BUA_DRAIN_CDR_FLUSH_MS` | the most the CDR sink's close waits before the exit | 3000 |
 //!
@@ -32,9 +32,9 @@ pub(crate) fn drain_from_lookup(
         }
     };
     Ok(DrainBounds {
-        grace: millis("B2BUA_DRAIN_GRACE_MS", 5_000)?,
+        grace: millis("B2BUA_DRAIN_GRACE_MS", 8_000)?,
         accept: millis("B2BUA_DRAIN_ACCEPT_MS", 2_600)?,
-        floor: millis("B2BUA_DRAIN_MIN_MS", 1_000)?,
+        floor: millis("B2BUA_DRAIN_MIN_MS", 2_600)?,
         release_flush: millis("B2BUA_DRAIN_RELEASE_FLUSH_MS", 3_000)?,
         cdr_flush: millis("B2BUA_DRAIN_CDR_FLUSH_MS", 3_000)?,
     })
@@ -53,9 +53,9 @@ mod tests {
     #[test]
     fn unset_or_blank_takes_the_defaults() {
         let defaults = DrainBounds {
-            grace: Duration::from_millis(5_000),
+            grace: Duration::from_millis(8_000),
             accept: Duration::from_millis(2_600),
-            floor: Duration::from_millis(1_000),
+            floor: Duration::from_millis(2_600),
             release_flush: Duration::from_millis(3_000),
             cdr_flush: Duration::from_millis(3_000),
         };

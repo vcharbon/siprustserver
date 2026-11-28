@@ -8,7 +8,9 @@ each runner's startup check.
 
 | relation | why |
 |---|---|
-| worker `terminationGracePeriodSeconds` > B2BUA_DRAIN_GRACE_MS + 2 × B2BUA_DRAIN_RELEASE_FLUSH_MS + B2BUA_DRAIN_CDR_FLUSH_MS + 2 s | a drain whose grace ended calls returns by grace + 2 flushes, then the CDR sink closes (ADR-0031); the kubelet's SIGKILL must not cut it |
+| worker `terminationGracePeriodSeconds` > B2BUA_DRAIN_GRACE_MS + 2 × B2BUA_DRAIN_RELEASE_FLUSH_MS + B2BUA_DRAIN_CDR_FLUSH_MS + 2 s | a drain whose grace ended calls returns by grace + 2 flushes, then the CDR sink closes (ADR-0031); the kubelet's SIGKILL must not cut it; the grace counts the accept window and a decision asked at its end |
+| worker B2BUA_DRAIN_MIN_MS ≥ B2BUA_DRAIN_ACCEPT_MS; B2BUA_DRAIN_GRACE_MS ≥ B2BUA_DRAIN_ACCEPT_MS + B2BUA_CALL_CONTROL_TIMEOUT_MS | the worker's startup check, at render: no caught-up exit before the accept window ends, and a call accepted at its end has its decision inside the grace (ADR-0031 D2) |
+| worker B2BUA_DRAIN_ACCEPT_MS ≥ proxy HEALTH_INTERVAL_MS + HEALTH_TIMEOUT_MS | a proxy that has not read a worker's drain places new calls on it until its next probe answer; the draining worker still accepts them (ADR-0031 D2) |
 | proxy `terminationGracePeriodSeconds` > PROXY_DRAIN_GRACE_MS + 2 s | the proxy's drain ends before the SIGKILL |
 | proxy PROXY_DRAIN_GRACE_MS > `readinessProbe.periodSeconds` × `failureThreshold` + `announce.propagationMs` | a draining proxy keeps forwarding until its node's route is out of the routers' tables (ADR-0056) |
 | proxy `minReadySeconds` > `readinessProbe.periodSeconds` + `announce.propagationMs` | a rollout stops the next proxy only once the replaced one is back in the routers' tables |
@@ -59,13 +61,22 @@ refusal aside: a value set there is the operator's to keep consistent.
 {{- $w := .Values.worker }}
 {{- $wenv := $w.env | default dict }}
 {{- /* The drain bounds' runner defaults (b2bua-runner-kit drain_env). */ -}}
-{{- $grace := include "siprust.envInt" (list $wenv "B2BUA_DRAIN_GRACE_MS" 5000) | int64 }}
+{{- $grace := include "siprust.envInt" (list $wenv "B2BUA_DRAIN_GRACE_MS" 8000) | int64 }}
+{{- $accept := include "siprust.envInt" (list $wenv "B2BUA_DRAIN_ACCEPT_MS" 2600) | int64 }}
+{{- $floor := include "siprust.envInt" (list $wenv "B2BUA_DRAIN_MIN_MS" 2600) | int64 }}
+{{- $decision := include "siprust.envInt" (list $wenv "B2BUA_CALL_CONTROL_TIMEOUT_MS" 5000) | int64 }}
 {{- $flush := include "siprust.envInt" (list $wenv "B2BUA_DRAIN_RELEASE_FLUSH_MS" 3000) | int64 }}
 {{- $cdrFlush := include "siprust.envInt" (list $wenv "B2BUA_DRAIN_CDR_FLUSH_MS" 3000) | int64 }}
 {{- $drain := add $grace (mul 2 $flush) $cdrFlush $margin }}
 {{- $term := mul (int64 $w.terminationGracePeriodSeconds) 1000 }}
 {{- if le $term $drain }}
 {{- fail (printf "worker.terminationGracePeriodSeconds=%d s must exceed B2BUA_DRAIN_GRACE_MS=%d + 2 × B2BUA_DRAIN_RELEASE_FLUSH_MS=%d + B2BUA_DRAIN_CDR_FLUSH_MS=%d + %d ms: the kubelet would kill a drain still running" (int64 $w.terminationGracePeriodSeconds) $grace $flush $cdrFlush $margin) }}
+{{- end }}
+{{- if lt $floor $accept }}
+{{- fail (printf "worker B2BUA_DRAIN_MIN_MS=%d must be at least B2BUA_DRAIN_ACCEPT_MS=%d: a caught-up exit cannot come before the accept window ends" $floor $accept) }}
+{{- end }}
+{{- if lt $grace (add $accept $decision) }}
+{{- fail (printf "worker B2BUA_DRAIN_GRACE_MS=%d must be at least B2BUA_DRAIN_ACCEPT_MS=%d + B2BUA_CALL_CONTROL_TIMEOUT_MS=%d: a call accepted at the window's end would have its decision cut by the grace" $grace $accept $decision) }}
 {{- end }}
 {{- if and $w.replication.enabled (lt (int $w.replicas) 2) }}
 {{- fail (printf "worker.replication.enabled needs worker.replicas >= 2, got %d: a backup lives on another worker" (int $w.replicas)) }}
@@ -199,6 +210,10 @@ grammar, the call limiter's lease. */ -}}
 {{- $verdict := add (mul $threshold $interval) $window }}
 {{- if and (gt $consult 0) (le $consult $verdict) }}
 {{- fail (printf "worker B2BUA_CALL_CONTROL_TIMEOUT_MS=%d must exceed proxy HEALTH_THRESHOLD=%d × HEALTH_INTERVAL_MS=%d + HEALTH_TIMEOUT_MS=%d: a consult would give up before the proxy's dead verdict on its worker" $consult $threshold $interval $window) }}
+{{- end }}
+{{- $accept := include "siprust.envInt" (list $wenv "B2BUA_DRAIN_ACCEPT_MS" 2600) | int64 }}
+{{- if lt $accept (add $interval $window) }}
+{{- fail (printf "worker B2BUA_DRAIN_ACCEPT_MS=%d must be at least proxy HEALTH_INTERVAL_MS=%d + HEALTH_TIMEOUT_MS=%d: a proxy that has not read the drain yet would place a call the draining worker refuses" $accept $interval $window) }}
 {{- end }}
 {{- end }}
 {{- if .Values.proxy.enabled }}

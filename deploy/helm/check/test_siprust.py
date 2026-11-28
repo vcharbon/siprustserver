@@ -379,6 +379,23 @@ class RenderRelations(unittest.TestCase):
             self.assertIn(named, err)
         render(SIPRUST, *KIND, *args, "--set", "worker.terminationGracePeriodSeconds=32")
 
+    def test_a_drain_window_its_floor_grace_or_the_proxy_probe_do_not_hold_fails_the_render(
+            self) -> None:
+        err = render_error(SIPRUST, *KIND, "--set-string", "worker.env.B2BUA_DRAIN_MIN_MS=2599")
+        for named in ("B2BUA_DRAIN_MIN_MS=2599", "B2BUA_DRAIN_ACCEPT_MS=2600"):
+            self.assertIn(named, err)
+        err = render_error(SIPRUST, *KIND, "--set-string", "worker.env.B2BUA_DRAIN_GRACE_MS=7599")
+        for named in ("B2BUA_DRAIN_GRACE_MS=7599", "B2BUA_CALL_CONTROL_TIMEOUT_MS=5000"):
+            self.assertIn(named, err)
+        err = render_error(SIPRUST, *KIND, "--set-string", "proxy.env.HEALTH_TIMEOUT_MS=1700")
+        for named in ("B2BUA_DRAIN_ACCEPT_MS=2600", "HEALTH_INTERVAL_MS=1000",
+                      "HEALTH_TIMEOUT_MS=1700"):
+            self.assertIn(named, err)
+        render(SIPRUST, *KIND, "--set-string", "proxy.env.HEALTH_TIMEOUT_MS=1700",
+               "--set-string", "worker.env.B2BUA_DRAIN_ACCEPT_MS=2700",
+               "--set-string", "worker.env.B2BUA_DRAIN_MIN_MS=2700",
+               "--set-string", "worker.env.B2BUA_DRAIN_GRACE_MS=7700")
+
 
     def test_a_replication_cap_below_the_peers_flows_fails_the_render(self) -> None:
         # 20 workers: 19 peers x 2 flows x a reconnect each = 76 above the default 64.

@@ -13,6 +13,7 @@
 //! | `B2BUA_LOOP_STALL_MS` above `B2BUA_CALL_CONTROL_TIMEOUT_MS` + the lock-wait margin | `liveness_env` |
 //! | `B2BUA_LOOP_EXIT_MS` above `B2BUA_LOOP_STALL_MS` and `B2BUA_CALL_CONTROL_TIMEOUT_MS` + the lock-wait margin | `liveness_env` |
 //! | `B2BUA_DRAIN_MIN_MS` ≤ `B2BUA_DRAIN_GRACE_MS` | `drain_env` |
+//! | `B2BUA_DRAIN_MIN_MS` ≥ `B2BUA_DRAIN_ACCEPT_MS`; `B2BUA_DRAIN_GRACE_MS` ≥ `B2BUA_DRAIN_ACCEPT_MS` + `B2BUA_CALL_CONTROL_TIMEOUT_MS` | here: no caught-up exit before the accept window ends, and a call accepted at its end has its decision inside the grace (ADR-0031 D2) |
 //! | `B2BUA_QUEUE` ≥ [`MIN_INGRESS_QUEUE`]; `B2BUA_CONCURRENCY`, `B2BUA_CALL_CAP` ≥ 1 | here |
 //! | with replication: the replica TTL against the keepalive round and the INVITE bound, the backup ceilings against the emergency ceilings | `ReplicaConfig::validate` |
 //! | with replication: sync cap < ACK and CANCEL bounds < T1, the backlog marks | `WritePath::validate` |
@@ -95,6 +96,7 @@ impl ConfigCheck {
                 env.drain.grace.as_millis()
             )
         });
+        self.drain_window_fits(&env.drain, call_control);
         self.require(env.queue_max >= MIN_INGRESS_QUEUE, || {
             format!(
                 "B2BUA_QUEUE={} < {MIN_INGRESS_QUEUE}: the inbound queue would drop one burst",
@@ -126,6 +128,35 @@ impl ConfigCheck {
             }
             self.bootstrap_outlasts_a_retry(&repl.puller);
         }
+    }
+
+    /// The drain's accept window W against its floor and its grace: the
+    /// caught-up exit's floor is no shorter than W, and the grace holds W and
+    /// one decision timeout, so a call accepted as W ends is decided before
+    /// the grace (ADR-0031 D2).
+    fn drain_window_fits(
+        &mut self,
+        drain: &b2bua::drain::DrainBounds,
+        call_control: std::time::Duration,
+    ) {
+        self.require(drain.floor >= drain.accept, || {
+            format!(
+                "B2BUA_DRAIN_MIN_MS={} < B2BUA_DRAIN_ACCEPT_MS={}: a caught-up exit cannot come \
+                 before the accept window ends",
+                drain.floor.as_millis(),
+                drain.accept.as_millis()
+            )
+        });
+        self.require(drain.grace >= drain.accept + call_control, || {
+            format!(
+                "B2BUA_DRAIN_GRACE_MS={} < B2BUA_DRAIN_ACCEPT_MS={} + \
+                 B2BUA_CALL_CONTROL_TIMEOUT_MS={}: a call accepted at the window's end would have \
+                 its decision cut by the grace",
+                drain.grace.as_millis(),
+                drain.accept.as_millis(),
+                call_control.as_millis()
+            )
+        });
     }
 
     /// A new call that starts at its start bound still has its creation write
