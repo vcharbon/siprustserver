@@ -3,9 +3,11 @@
 //!
 //! A call's allocation takes one relay session, named by this anchor's
 //! instance token and a counter it keeps, its relay id drawn from both so
-//! that anchors sharing a relay hold sessions apart, and both of its sides:
-//! side A faces the caller, side B every party the call dials. It answers with the relay's address of each side,
-//! its IP and the side's RTP port. A failed side B releases side A first.
+//! that anchors sharing a relay hold sessions apart by odds, not by
+//! guarantee (`names`), and both of its sides: side A faces the caller,
+//! side B every party the call dials. It answers with the relay's address of
+//! each side, its IP and the side's RTP port. A failed side B releases side
+//! A first.
 //!
 //! The B2BUA's commands go to one task, which runs them against the relay in
 //! the order they were handed over: a side's far address is stated with its
