@@ -14,6 +14,11 @@ impl CallState {
             inner.discharging.insert(call_ref.to_string());
         }
     }
+
+    /// Whether `call_ref` is being discharged before the process exits.
+    pub fn is_discharging(&self, call_ref: &str) -> bool {
+        self.locked().discharging.contains(call_ref)
+    }
 }
 
 #[cfg(test)]
