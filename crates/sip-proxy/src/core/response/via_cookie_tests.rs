@@ -427,7 +427,7 @@ async fn a_workers_request_handed_on_by_another_proxy_carries_no_cookie_and_its_
     f.core.handle_request_from(parse(&bye), previous).await;
     let (_, fwd) = one_sent(&f);
     let via = top_via(&fwd);
-    for (name, _) in &cookie(&f) {
+    for name in cookie(&f).keys() {
         assert!(!via.contains(&format!(";{name}=")), "no cookie field {name}: {via}");
     }
 
