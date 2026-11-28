@@ -129,3 +129,15 @@ fn gaps_of_one_flow_are_one_finding_counted() {
     let report = asserted(sent);
     assert_eq!(kinds(&report), [(Kind::SequenceGap, 19)]);
 }
+
+/// A jump of 5000 numbers under one SSRC: the screened stream is unfit.
+#[test]
+fn a_capture_with_a_gating_finding_is_unfit() {
+    let mut sent = talk(0x5555, 5, 0);
+    sent.push(hand(100, ALICE, BOB, Rtp { seq: 6005, ..Rtp::pcmu(0x5555, 5) }, 0xd5));
+    let report = screened(sent);
+    let screen = report.screen();
+    assert_eq!(screen.len(), 1);
+    assert_eq!((screen[0].fitness, screen[0].packets), (Fitness::Unfit, 6));
+    assert_eq!(screen[0].counts.get(&Kind::SequenceJump), Some(&1));
+}

@@ -100,3 +100,74 @@ fn a_final_packet_sent_once_is_a_note() {
     assert_eq!(once.fact, "the final packet of the event at timestamp 800 sent 1 time(s)");
     assert_eq!((once.stamp, once.at_ms), (4, 40), "at the event's last packet");
 }
+
+/// A capture that starts in mid-event: the event's first packet was never
+/// seen, so its missing marker is a note in both uses.
+#[test]
+fn an_event_seen_from_its_middle_is_a_note() {
+    let sent = vec![
+        event(0, 10, 8000, false, 320, false),
+        event(20, 11, 8000, false, 480, true),
+        event(40, 12, 8000, false, 480, true),
+        event(60, 13, 8000, false, 480, true),
+    ];
+    let asserted_report = asserted(sent.clone());
+    assert_eq!(asserted_report.failing().count(), 0, "{:?}", asserted_report.findings());
+    assert_eq!(asserted_report.findings().len(), 1, "{:?}", asserted_report.findings());
+    assert_eq!(asserted_report.findings()[0].rule(), rtp_rules::Rule::TelephoneEvent);
+    let screened = crate::records::screened(sent);
+    let fitness: Vec<rtp_rules::Fitness> = screened.screen().iter().map(|s| s.fitness).collect();
+    assert_eq!(fitness, [rtp_rules::Fitness::FitWithNotes]);
+}
+
+/// The event's first packet is lost on the hop in to a relay: the relay's
+/// copies start in mid-event after an explained gap, a note.
+#[test]
+fn an_event_whose_first_packet_was_lost_before_a_relay_passes_a_test() {
+    let (side_a, side_b) =
+        (crate::records::addr("203.0.113.1:30000"), crate::records::addr("203.0.113.1:30002"));
+    let mut ins = vec![
+        event(0, 5, 8000, true, 160, false),
+        event(20, 6, 8000, false, 320, false),
+        event(40, 7, 8000, false, 480, true),
+        event(60, 8, 8000, false, 480, true),
+        event(80, 9, 8000, false, 480, true),
+    ];
+    for s in &mut ins {
+        s.to = side_a;
+    }
+    ins[0].fate = rtp_trace::Fate::Lost;
+    let outs: Vec<Sent> = ins[1..]
+        .iter()
+        .map(|s| Sent {
+            at_ms: s.at_ms + 1,
+            from: side_b,
+            to: crate::records::addr(BOB),
+            bytes: s.bytes.clone(),
+            fate: rtp_trace::Fate::InFlight,
+        })
+        .collect();
+    let options = rtp_rules::Options {
+        formats: crate::records::formats(),
+        elements: rtp_rules::Elements::none().with_pair(side_a, side_b, 0),
+        ..rtp_rules::Options::assert_exact()
+    };
+    let report = rtp_rules::check(
+        &rtp_trace::MediaTrace::new(crate::records::records([ins, outs].concat())),
+        options,
+    );
+    assert_eq!(report.failing().count(), 0, "{:?}", report.findings());
+}
+
+/// The final packet is sent first without the end bit, then twice with it
+/// (RFC 4733 §2.5.1.4: a sender MAY delay setting it): three sends.
+#[test]
+fn an_end_bit_set_on_the_retransmissions_alone_is_three_sends() {
+    let sent = vec![
+        event(0, 1, 8000, true, 160, false),
+        event(20, 2, 8000, false, 320, false),
+        event(40, 3, 8000, false, 320, true),
+        event(60, 4, 8000, false, 320, true),
+    ];
+    assert_eq!(kinds(&asserted(sent)), []);
+}

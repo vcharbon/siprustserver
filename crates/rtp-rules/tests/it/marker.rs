@@ -44,3 +44,39 @@ fn the_marker_inside_a_talkspurt_is_a_note() {
     assert_eq!((inside.kind, inside.level), (Kind::MarkerInTalkspurt, Level::Advisory));
     assert_eq!(inside.fact, "marker on sequence 1004, 160 ticks after the packet before");
 }
+
+/// Comfort noise (RFC 3389, payload type 13) between two talkspurts is
+/// silence (RFC 3551 §4.1): the talkspurt after it carries the marker.
+#[test]
+fn comfort_noise_between_two_talkspurts_is_silence() {
+    let mut sent = talk(0x3333, 5, 0);
+    for (i, at) in [100u64, 300, 500].iter().enumerate() {
+        let i = u16::try_from(i).unwrap();
+        let fields = Rtp {
+            ssrc: 0x3333,
+            seq: 1005 + i,
+            timestamp: 8000 + 8 * u32::try_from(*at).unwrap(),
+            payload_type: 13,
+            marker: false,
+        };
+        let mut cn = hand(*at, ALICE, BOB, fields, 0x40);
+        cn.bytes.truncate(12 + 1);
+        sent.push(cn);
+    }
+    let fields =
+        Rtp { ssrc: 0x3333, seq: 1008, timestamp: 8000 + 8 * 520, payload_type: 0, marker: true };
+    sent.push(hand(520, ALICE, BOB, fields, 0xd5));
+    assert_eq!(kinds(&asserted(sent)), []);
+}
+
+/// A marker on every packet of a talkspurt: each after the first is
+/// inside it.
+#[test]
+fn a_marker_on_every_packet_is_a_note() {
+    let sent: Vec<_> = (0..10u16)
+        .map(|k| {
+            hand(20 * u64::from(k), ALICE, BOB, Rtp { marker: true, ..Rtp::pcmu(0x3333, k) }, 0xd5)
+        })
+        .collect();
+    assert_eq!(kinds(&asserted(sent)), [(Kind::MarkerInTalkspurt, 9)]);
+}

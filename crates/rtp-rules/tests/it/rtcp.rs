@@ -86,3 +86,35 @@ fn rtcp_multiplexed_on_the_rtp_port_is_well_formed() {
     sent.push(rtcp(90, ALICE, BOB, compound(0x7777, true)));
     assert_eq!(kinds(&asserted(sent)), []);
 }
+
+/// Bob's answer states `a=rtcp:6000` (RFC 3605): alice's SR there is on
+/// bob's RTCP port, of a source that sends him RTP.
+#[test]
+fn rtcp_to_a_stated_rtcp_port_is_well_formed() {
+    use rtp_rules::{Description, Direction, Exchange, Options, Outcome, Session, Signalling};
+    let described = |party: &str, rtp: &str, rtcp: &str, sent_ms| Description {
+        party: party.to_string(),
+        sent_ms,
+        delivered_ms: Some(sent_ms + 1),
+        rtp: Some(addr(rtp)),
+        rtcp: Some(addr(rtcp)),
+        direction: Direction::SendRecv,
+        payload_types: Vec::new(),
+    };
+    let exchange = Exchange {
+        offer: described("alice", ALICE, ALICE_RTCP, 0),
+        outcome: Outcome::Answered(described("bob", BOB, "198.51.100.20:6000", 1)),
+    };
+    let signalling =
+        Signalling { sessions: vec![Session { exchanges: vec![exchange], ended: None }] };
+    let mut sent = crate::records::talk(0x7777, 5, 10);
+    sent.push(rtcp(200, ALICE_RTCP, "198.51.100.20:6000", compound(0x7777, true)));
+    let options = Options {
+        formats: crate::records::formats(),
+        signalling: Some(signalling),
+        ..Options::assert_exact()
+    };
+    let report =
+        rtp_rules::check(&rtp_trace::MediaTrace::new(crate::records::records(sent)), options);
+    assert_eq!(kinds(&report), []);
+}
