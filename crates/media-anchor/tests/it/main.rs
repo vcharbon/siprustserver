@@ -1,0 +1,6 @@
+//! media-anchor's integration tests: anchored calls through a real B2BUA on
+//! the paused clock and the recorded fabric.
+
+mod basic_call;
+mod release;
+mod scene;

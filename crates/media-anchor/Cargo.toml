@@ -1,0 +1,31 @@
+[package]
+name = "media-anchor"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "A media-relay relay as the B2BUA's media anchor (`b2bua::anchor::AnchorPort`): a call's allocation takes both sides of one relay session, the caller's side A and the dialled party's side B, and answers with the relay's address of each; its commands (a side's far address, the session's release) run on one task in the order the B2BUA hands them over, each answered by the relay to that task alone."
+
+[package.metadata.purity]
+tier = "shell"
+
+[package.metadata.ha]
+side = "aware"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+b2bua = { path = "../b2bua" }
+media-relay = { path = "../media-relay" }
+media-relay-core = { path = "../media-relay-core" }
+tokio = { workspace = true }
+
+[dev-dependencies]
+b2bua-harness = { path = "../b2bua-harness" }
+media-harness = { path = "../media-harness" }
+scenario-harness = { path = "../scenario-harness" }
+sip-net = { path = "../sip-net" }
+sip-net-testkit = { path = "../sip-net-testkit" }
+tokio = { workspace = true, features = ["test-util"] }

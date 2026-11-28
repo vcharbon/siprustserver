@@ -2787,6 +2787,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "media-anchor"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "b2bua",
+ "b2bua-harness",
+ "media-harness",
+ "media-relay",
+ "media-relay-core",
+ "scenario-harness",
+ "sip-net",
+ "sip-net-testkit",
+ "tokio",
+]
+
+[[package]]
 name = "media-harness"
 version = "0.1.0"
 dependencies = [

@@ -7,6 +7,7 @@
 limit 0
 test-limit 0
 ext .rs
+scan crates/media-anchor
 scan crates/media-relay
 scan crates/media-relay-core
 scan crates/rtp-wire
