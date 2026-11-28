@@ -233,8 +233,9 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
             call_ref,
             "undecided call: its primary reclaimed it, the answer is the primary's"
         );
+        drop((handled, call, caller, turn, wire));
         if !refused {
-            reach_unapplied(ctx, call_ref).await;
+            Box::pin(reach_unapplied(ctx, call_ref)).await;
         }
         return;
     }
