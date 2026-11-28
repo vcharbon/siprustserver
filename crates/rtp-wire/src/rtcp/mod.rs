@@ -57,6 +57,7 @@ pub(crate) const MAX_COUNT: usize = 31;
 pub struct RtcpPacket<'a> {
     count: u8,
     packet_type: u8,
+    bytes: &'a [u8],
     body: &'a [u8],
     padding: u8,
 }
@@ -97,7 +98,8 @@ pub fn packets(datagram: &[u8]) -> impl Iterator<Item = Result<RtcpPacket<'_>, R
 impl<'a> RtcpPacket<'a> {
     /// The packet at the front of `rest`, and the bytes after it.
     fn split(rest: &'a [u8]) -> Result<(Self, &'a [u8]), RtcpError> {
-        let mut r = Reader::new(rest);
+        let start = Reader::new(rest);
+        let mut r = start;
         let [b0, packet_type, l0, l1] =
             r.array().ok_or(RtcpError::ShortHeader { available: rest.len() })?;
         if b0 & VERSION_MASK != VERSION_2 {
@@ -109,7 +111,14 @@ impl<'a> RtcpPacket<'a> {
             .ok_or(RtcpError::PastEnd { words, available: r.len() })?
             .as_flattened();
         let (body, padding) = if b0 & PADDING_BIT == 0 { (body, 0) } else { unpad(body)? };
-        Ok((Self { count: b0 & COUNT_MASK, packet_type, body, padding }, r.rest()))
+        let bytes = r.since(start);
+        Ok((Self { count: b0 & COUNT_MASK, packet_type, bytes, body, padding }, r.rest()))
+    }
+
+    /// The packet as it is on the wire: the header, the body and the
+    /// padding, the length field's words and one.
+    pub const fn bytes(&self) -> &'a [u8] {
+        self.bytes
     }
 
     /// The packet type (RFC 3550 §6.4.1, §12.1).

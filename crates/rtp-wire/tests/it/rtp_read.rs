@@ -72,14 +72,30 @@ fn rfc3550_5_1_padding_removed() {
     assert_eq!(p.padding(), 3);
 }
 
-/// RFC 3550 §5.1: padding may take every byte after the header.
+/// A departure from RFC 3550 appendix A.1, which asks a padding count less
+/// than the bytes after the header: a padding that takes them all is read,
+/// the payload empty, since a padding-only packet is real traffic.
 #[test]
-fn rfc3550_5_1_padding_of_the_whole_rest() {
+fn padding_of_every_byte_after_the_header_is_read_beyond_rfc3550_a1() {
     let mut d = fixed(0xa0, 0);
     d.extend_from_slice(&[0, 0, 0, 4]);
     let p = RtpPacket::parse(&d).expect("reads");
     assert!(p.payload().is_empty());
     assert_eq!(p.padding(), 4);
+    assert_eq!(p.header_len(), 12);
+}
+
+/// A departure from RFC 3550 appendix A.1, which asks an extension length
+/// less than the bytes after the fixed header: an extension that ends the
+/// datagram is read, the payload empty.
+#[test]
+fn an_extension_that_ends_the_datagram_is_read_beyond_rfc3550_a1() {
+    let mut d = fixed(0x90, 0);
+    d.extend_from_slice(&[0xbe, 0xde, 0x00, 0x01, 1, 2, 3, 4]);
+    let p = RtpPacket::parse(&d).expect("reads");
+    assert_eq!(p.extension(), Some(Extension { profile: 0xbede, body: &[1, 2, 3, 4] }));
+    assert!(p.payload().is_empty());
+    assert_eq!(p.header(), &d[..]);
 }
 
 /// RFC 3550 §5.1, §5.3.1: CSRCs, an extension and padding together; the
@@ -95,6 +111,8 @@ fn rfc3550_5_csrc_extension_and_padding_together() {
     assert_eq!(p.extension().map(|e| e.body), Some(&[0x10, 0xaa, 0, 0][..]));
     assert_eq!(p.payload(), &[1, 2, 3, 4, 5]);
     assert_eq!(p.padding(), 2);
+    assert_eq!(p.header_len(), 24);
+    assert_eq!(p.header(), &d[..24]);
 }
 
 /// RFC 3550 §5.1: a payload type is 7 bits.

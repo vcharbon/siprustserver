@@ -4,11 +4,8 @@
 
 use crate::ids::Ssrc;
 use crate::out::{Out, WriteError};
-use crate::rtcp::{packet_type, ReportBlock, SenderInfo, MAX_COUNT};
+use crate::rtcp::{packet_type, ReportBlock, SdesItemKind, SenderInfo, MAX_COUNT};
 use crate::rtp::VERSION_2;
-
-/// The SDES item type of a CNAME (RFC 3550 §6.5.1).
-const CNAME: u8 = 1;
 
 /// The 32-bit words of a report block.
 const REPORT_BLOCK_WORDS: u16 = 6;
@@ -61,7 +58,7 @@ pub fn write_cname(ssrc: Ssrc, cname: &str, buf: &mut [u8]) -> Result<usize, Wri
     let words = u16::from(length).saturating_add(7).div_ceil(4);
     let mut out = packet(buf, 1, packet_type::SDES, words)?;
     out.u32(ssrc.get())?;
-    out.u8(CNAME)?;
+    out.u8(SdesItemKind::Cname.code())?;
     out.u8(length)?;
     out.bytes(cname.as_bytes())?;
     out.zeros(usize::from(words).saturating_mul(4).saturating_sub(item_end))?;

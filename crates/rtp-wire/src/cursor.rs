@@ -48,10 +48,11 @@ impl<'a> Reader<'a> {
         Some(taken)
     }
 
-    /// The bytes read since `mark`, a copy of this reader taken earlier.
-    pub(crate) fn since(&self, mark: Self) -> Option<&'a [u8]> {
-        let read = mark.rest.len().checked_sub(self.rest.len())?;
-        mark.rest.get(..read)
+    /// The bytes read since `mark`, a copy of this reader taken earlier;
+    /// none when `mark` is not behind this reader.
+    pub(crate) fn since(&self, mark: Self) -> &'a [u8] {
+        let read = mark.rest.len().saturating_sub(self.rest.len());
+        mark.rest.get(..read).unwrap_or_default()
     }
 
     /// Whether every byte not read yet is null, none left included.

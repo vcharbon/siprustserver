@@ -38,10 +38,26 @@ impl SdesItemKind {
             other => Self::Other(other),
         }
     }
+
+    /// The item type's code on the wire (§12.2): 1 to 8, or the code an
+    /// [`Other`](Self::Other) holds.
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Cname => 1,
+            Self::Name => 2,
+            Self::Email => 3,
+            Self::Phone => 4,
+            Self::Location => 5,
+            Self::Tool => 6,
+            Self::Note => 7,
+            Self::Private => 8,
+            Self::Other(code) => code,
+        }
+    }
 }
 
 /// One SDES item: its type and its value as received, text a sender
-/// encodes in UTF-8 (§6.5) and a reader checks.
+/// encodes in UTF-8 (§6.5); this view does not check it, its caller does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SdesItem<'a> {
     pub kind: SdesItemKind,
@@ -116,7 +132,7 @@ fn split_chunk(rest: &[u8]) -> Result<(SdesChunk<'_>, &[u8]), RtcpError> {
     let ssrc = r.u32().ok_or(RtcpError::SdesChunkPastEnd { available: rest.len() })?;
     let list = r;
     skip_items(&mut r)?;
-    let items = r.since(list).ok_or(RtcpError::SdesUnterminated)?;
+    let items = r.since(list);
     r.u8().ok_or(RtcpError::SdesUnterminated)?;
     let read = rest.len().saturating_sub(r.len());
     let padding = r.take(padding_after(read)).ok_or(RtcpError::SdesUnterminated)?;

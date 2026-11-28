@@ -11,10 +11,12 @@ pub const EVENT_BLOCK_LEN: usize = 4;
 const END_BIT: u8 = 0x80;
 const VOLUME_MASK: u8 = 0x3f;
 
-/// The loudest volume the 6 bits state, in -dBm0 (RFC 4733 §2.3.4).
+/// The largest volume the 6 bits state, -63 dBm0, the quietest
+/// (RFC 4733 §2.3.4).
 pub const MAX_VOLUME: u8 = 63;
 
-/// One telephone event (RFC 4733 §2.3): `volume` in -dBm0, `0..=63`;
+/// One telephone event (RFC 4733 §2.3): `volume` the power level in dBm0
+/// with its sign dropped, `0..=63`, a larger value a quieter tone;
 /// `duration` in timestamp units since the event's start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TelephoneEvent {

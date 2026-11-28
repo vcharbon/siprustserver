@@ -34,6 +34,14 @@ What a sequence number is to its stream so far, as the `SeqTracker` tells it:
 The limits are `max_dropout` 3000 and `max_misorder` 100 by default (RFC 3550
 appendix A.1). The tracker validates no source by probation.
 
+**Padding-only packet**:
+An RTP packet whose padding takes every byte after its header, so its payload
+is empty. RFC 3550 appendix A.1 asks a valid padding count to be less than
+the bytes after the header; `RtpPacket::parse` departs from it and reads the
+packet, since such packets are real traffic. It reads a header extension that
+ends the datagram the same way, which appendix A.1 also asks to leave bytes
+after it.
+
 **Compound packet**:
 The RTCP packets of one datagram, one after the other (RFC 3550 §6.1). The
 walk checks each packet's version, its header and its length within the

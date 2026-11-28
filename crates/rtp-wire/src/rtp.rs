@@ -60,6 +60,7 @@ pub struct Extension<'a> {
 /// padding add up to its length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RtpPacket<'a> {
+    header: &'a [u8],
     marker: bool,
     payload_type: PayloadType,
     seq: Seq,
@@ -73,8 +74,15 @@ pub struct RtpPacket<'a> {
 
 impl<'a> RtpPacket<'a> {
     /// The packet `datagram` holds, or what in it is short or inconsistent.
+    ///
+    /// A padding that takes every byte after the header, or a header
+    /// extension that ends the datagram, leaves an empty payload, and the
+    /// packet is read: RFC 3550 appendix A.1 asks both to leave bytes after
+    /// them, and this reader departs from it, since such packets are real
+    /// traffic (a padding-only packet probes or keeps a path alive).
     pub fn parse(datagram: &'a [u8]) -> Result<Self, RtpError> {
-        let mut r = Reader::new(datagram);
+        let start = Reader::new(datagram);
+        let mut r = start;
         let fixed: [u8; FIXED_HEADER_LEN] =
             r.array().ok_or(RtpError::ShortHeader { len: datagram.len() })?;
         let [b0, b1, s0, s1, t0, t1, t2, t3, x0, x1, x2, x3] = fixed;
@@ -89,6 +97,7 @@ impl<'a> RtpPacket<'a> {
         let (payload, padding) =
             if b0 & PADDING_BIT == 0 { (r.rest(), 0) } else { unpad(r.rest())? };
         Ok(Self {
+            header: r.since(start),
             marker: b1 & MARKER_BIT != 0,
             payload_type: PayloadType::of_low_bits(b1),
             seq: Seq::new(u16::from_be_bytes([s0, s1])),
@@ -99,6 +108,18 @@ impl<'a> RtpPacket<'a> {
             payload,
             padding,
         })
+    }
+
+    /// The header as it is on the wire, every byte before the payload: the
+    /// fixed header, the CSRC list and the header extension.
+    pub const fn header(&self) -> &'a [u8] {
+        self.header
+    }
+
+    /// The bytes of [`header`](Self::header): 12, 4 per CSRC, and the
+    /// extension's 4 and its body when the X bit is set.
+    pub const fn header_len(&self) -> usize {
+        self.header.len()
     }
 
     pub const fn marker(&self) -> bool {

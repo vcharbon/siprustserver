@@ -125,6 +125,8 @@ proptest! {
                     + p.extension().map_or(0, |e| 4 + e.body.len());
                 prop_assert_eq!(header + p.payload().len() + usize::from(p.padding()), d.len());
                 prop_assert!(at_offset(&d, p.payload(), header));
+                prop_assert!(at_offset(&d, p.header(), 0));
+                prop_assert_eq!(p.header_len(), header);
                 if let Some(e) = p.extension() {
                     prop_assert!(at_offset(&d, e.body, header - e.body.len()));
                 }
@@ -156,9 +158,11 @@ proptest! {
             match item {
                 Ok(p) => {
                     prop_assert!(at_offset(&d, p.body(), offset + 4));
+                    prop_assert!(at_offset(&d, p.bytes(), offset));
                     prop_assert_eq!(p.padding() % 4, 0);
                     let len = 4 + p.body().len() + usize::from(p.padding());
                     prop_assert_eq!(len, 4 + 4 * usize::from(u16::from_be_bytes([d[offset + 2], d[offset + 3]])));
+                    prop_assert_eq!(p.bytes().len(), len);
                     prop_assert_eq!(d[offset + 1], p.packet_type());
                     prop_assert_eq!(d[offset] & 0x1f, p.count());
                     offset += len;
@@ -248,6 +252,7 @@ fn view_counts_agree(p: rtcp::RtcpPacket<'_>) -> Result<(), TestCaseError> {
                 prop_assert_eq!(&body[at..at + 4], &chunk.ssrc().get().to_be_bytes());
                 at += 4;
                 for item in chunk.items() {
+                    prop_assert_eq!(body[at], item.kind.code());
                     prop_assert_eq!(
                         body[at + 1],
                         u8::try_from(item.value.len()).expect("a length octet")

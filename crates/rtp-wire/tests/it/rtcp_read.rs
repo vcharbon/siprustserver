@@ -66,6 +66,12 @@ fn rfc3550_6_1_compound_sr_sdes_bye_walked_in_order() {
     let types: Vec<u8> =
         items.iter().map(|i| i.as_ref().expect("a packet").packet_type()).collect();
     assert_eq!(types, [200, 202, 203]);
+    let lens: Vec<usize> =
+        items.iter().map(|i| i.as_ref().expect("a packet").bytes().len()).collect();
+    assert_eq!(lens, [52, 28, 16]);
+    let rejoined: Vec<u8> =
+        items.iter().flat_map(|i| i.as_ref().expect("a packet").bytes().to_vec()).collect();
+    assert_eq!(rejoined, d);
 }
 
 /// RFC 3550 §6.4.1: the sender information and a report block, the
@@ -168,6 +174,7 @@ fn rfc3550_12_2_sdes_item_types() {
     let RtcpView::SourceDescription(sdes) = view(&items[0]) else { panic!("an SDES") };
     let kinds: Vec<SdesItemKind> =
         sdes.chunks().flat_map(|c| c.items().map(|i| i.kind).collect::<Vec<_>>()).collect();
+    assert_eq!(kinds.iter().map(|k| k.code()).collect::<Vec<_>>(), (1..=10).collect::<Vec<u8>>());
     assert_eq!(
         kinds,
         [
@@ -226,6 +233,7 @@ fn rfc3550_6_4_1_padding_removed_from_the_body() {
     let items = walk(&d);
     let p = items[0].as_ref().expect("a packet");
     assert_eq!((p.body(), p.padding()), (&be32(7)[..], 4));
+    assert_eq!(p.bytes(), &d[..]);
 }
 
 #[test]
