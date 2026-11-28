@@ -1,8 +1,10 @@
 //! Non-blocking, bounded, lossy stdout writer for lifecycle logs.
 //!
 //! A formatted line is handed to a bounded channel drained by one dedicated
-//! writer thread. The returned [`LogWriterGuard`] drains and joins the thread,
-//! so a runner that holds it until exit loses no line to shutdown.
+//! writer thread. The returned [`LogWriterGuard`] drains and joins the thread
+//! within [`EXIT_FLUSH_BOUND`], so a runner that holds it until exit loses no
+//! line to shutdown while stdout is read, and a stdout that no longer reads
+//! holds the exit that long at most: what is still queued then is dropped.
 //!
 //! **The pipeline is FIFO end to end.** Lines are written in emission order:
 //! the bounded channel preserves order, the single writer thread drains it in
@@ -17,6 +19,7 @@
 use std::io::{self, Write};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use tracing_subscriber::fmt::MakeWriter;
 
@@ -26,6 +29,12 @@ use crate::counters;
 /// lifecycle logging rides through while a stalled stdout reader can never
 /// retain unbounded memory.
 const QUEUE_LINES: usize = 8192;
+
+/// The most the guard's drop waits for the writer to flush and end.
+pub const EXIT_FLUSH_BOUND: Duration = Duration::from_millis(500);
+
+/// How often the guard's drop looks at the writer while it waits.
+const EXIT_POLL: Duration = Duration::from_millis(1);
 
 enum Msg {
     Line(Vec<u8>),
@@ -39,7 +48,8 @@ pub struct LossyStdout {
     tx: SyncSender<Msg>,
 }
 
-/// Drains the queue and joins the writer thread on drop.
+/// Drains the queue and joins the writer thread on drop, within
+/// [`EXIT_FLUSH_BOUND`].
 pub struct LogWriterGuard {
     tx: Option<SyncSender<Msg>>,
     handle: Option<JoinHandle<()>>,
@@ -53,7 +63,7 @@ pub fn spawn() -> io::Result<(LossyStdout, LogWriterGuard)> {
 
 /// [`spawn`] against an arbitrary sink and queue bound — the seam the FIFO and
 /// tail-drop tests drive the REAL writer thread through.
-fn spawn_into<W: Write + Send + 'static>(
+pub(crate) fn spawn_into<W: Write + Send + 'static>(
     out: W,
     queue_lines: usize,
 ) -> io::Result<(LossyStdout, LogWriterGuard)> {
@@ -95,12 +105,24 @@ fn drain_into<W: Write>(rx: Receiver<Msg>, mut out: W) {
 }
 
 impl Drop for LogWriterGuard {
+    /// Queues the sentinel behind every line and joins the writer once it
+    /// wrote them, both within [`EXIT_FLUSH_BOUND`]; a writer still held by
+    /// its sink then is left to the process's exit.
     fn drop(&mut self) {
-        if let Some(tx) = self.tx.take() {
-            let _ = tx.send(Msg::Shutdown);
-        }
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
+        let give_up = Instant::now() + EXIT_FLUSH_BOUND;
+        let mut tx = self.tx.take();
+        let Some(handle) = self.handle.take() else { return };
+        while Instant::now() < give_up {
+            if let Some(sender) = tx.take() {
+                if let Err(TrySendError::Full(_)) = sender.try_send(Msg::Shutdown) {
+                    tx = Some(sender);
+                }
+            }
+            if handle.is_finished() {
+                let _ = handle.join();
+                return;
+            }
+            std::thread::sleep(EXIT_POLL);
         }
     }
 }

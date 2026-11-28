@@ -88,7 +88,8 @@ fn lifecycle_only() -> FilterFn<fn(&tracing::Metadata<'_>) -> bool> {
 ///    lifecycle helpers therefore never compiles the export tree.
 ///
 /// It also installs the process panic hook ([`crate::panic_report`]), which
-/// reports a panic site at most once per interval and counts the rest.
+/// reports a panic site at most once per interval, through the lossy writer,
+/// and counts the rest.
 ///
 /// Hold the returned guard until the process exits. The OS refusing the log
 /// writer's thread is the error: a runner refuses to start without its log.
@@ -101,6 +102,7 @@ pub fn init_production(service_name: &str) -> Result<ObserveGuard, ObserveInitEr
         INSTALLED.store(false, Ordering::SeqCst);
         ObserveInitError(e)
     })?;
+    std::panic::set_hook(Box::new(crate::panic_report::through(make_writer.clone())));
     crate::panic_report::install();
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILTER));
