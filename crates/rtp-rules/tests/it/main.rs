@@ -4,6 +4,7 @@
 
 mod arbitrary;
 mod element_pairs;
+mod exchanges;
 mod marker;
 mod pass_through;
 mod records;
