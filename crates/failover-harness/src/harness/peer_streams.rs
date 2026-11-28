@@ -19,6 +19,12 @@ impl ReplicatedB2buaSut {
             .unwrap_or(b2bua::repl::PeerLink::Absent)
     }
 
+    /// This node's running time, as its silence judgements count it; `None`
+    /// while crashed or unreplicated. A cell holds it to freeze the process.
+    pub fn awake(&self) -> Option<b2bua::repl::Awake> {
+        self.core.as_ref().and_then(|c| c.supervisor()).map(|s| s.awake())
+    }
+
     /// How long ago `peer`'s router last turned, as this node's Backup flow
     /// from `peer` last heard it; `None` before the first `Noop`, while
     /// crashed or unreplicated.

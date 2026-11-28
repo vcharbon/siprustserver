@@ -171,6 +171,7 @@ mod unheld_2xx_copies_bounded;
 mod unheld_response;
 mod verdict_meets_a_down_stream;
 mod via_lb_retarget_glare;
+mod whole_process_freeze;
 mod withdrawn_endpoint_replacement;
 mod withdrawn_primary_answers_in_its_window;
 mod withdrawn_worker_latches_draining;
