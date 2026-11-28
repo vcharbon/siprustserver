@@ -59,6 +59,26 @@ fn a_service_write_keeps_its_slice_and_no_core_slot_it_touched() {
     assert_eq!(ext_of(&call, "svc"), Some(&json!("slice")));
 }
 
+/// The seed of a service that writes its slice and forges a core slot.
+fn forging_seed(_: &crate::rules::RuleCall) -> Option<b2bua_sdk::service::ServiceSeed> {
+    let seed = b2bua_sdk::service::ServiceSeed::new(call::StateLabel::new("seeded"));
+    Some(seed.with_data(|call| {
+        call::helpers::set_call_ext(call, CORE, Some(json!("forged")));
+        call::helpers::set_call_ext(call, "svc", Some(json!("slice")));
+    }))
+}
+
+/// A call dialled with a service seeded holds the service's slice and no
+/// core slot its seed wrote.
+#[test]
+fn a_seeded_service_writes_its_slice_and_no_core_slot() {
+    let def = crate::rules::ServiceDef { id: "svc", init: forging_seed, rules: Vec::new };
+    let driver = crate::turn_driver::Driver::new().with_service(def);
+    let session = driver.dial();
+    assert_eq!(ext_of(session.call(), "svc"), Some(&json!("slice")), "the slice is seeded");
+    assert_eq!(ext_of(session.call(), CORE), None, "no core slot is forged");
+}
+
 /// A service's write of a core slot alone is undone whole: a call that had
 /// no ext map has none after it, and one that had an empty map keeps it.
 #[test]

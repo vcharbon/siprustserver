@@ -27,6 +27,10 @@ no ordered `Debug` and no `Serialize`; the iterating methods stay listed as well
 reaches output it uses a `BTreeMap` / `BTreeSet` or an `IndexMap` / `IndexSet` (insertion
 order).
 
+A feature is test support only where `purity.toml` lists it. `media` is production code an
+embedder opts into: the closure check lets it through, and `just media-off` holds the crates it
+gates without it (docs/glossary/media-relay.md).
+
 ## 2. The panic set
 
 The parser's reading-role entries (ADR-0053 §6) in the `disallowed-methods` list are counted

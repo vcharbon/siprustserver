@@ -125,5 +125,3 @@ in its own workspace as discovery only; each crash becomes a committed regressio
 - Test-support code compiled into production crates lives in crates of its own, or behind
   a `testkit` feature of its crate when that crate's own unit tests use it; the closure check
   refuses the feature in every production binary.
-- The `media` feature is production code an embedder opts into, not test support: the closure
-  check lets it through, and `just media-off` holds the crates it gates without it.
