@@ -275,6 +275,46 @@ fn padding_counts_past_the_body_or_of_zero_end_the_walk() {
     assert_eq!(walk(&packet(0, 201, &[], true)), [Err(RtcpError::PaddingCountMissing)]);
 }
 
+/// RFC 3550 §6.4.1: an RTCP padding count is a multiple of four.
+#[test]
+fn rfc3550_6_4_1_a_padding_count_not_a_multiple_of_four_ends_the_walk() {
+    let d = [0xa0, 0xc9, 0x00, 0x02, 0, 0, 0, 1, 0, 0, 0, 1];
+    assert!(walk(&d)[0].is_err(), "{:?}", walk(&d));
+}
+
+/// RFC 3550 §6.5: an SDES item list is padded to the next 32-bit boundary
+/// with null octets only.
+#[test]
+fn rfc3550_6_5_sdes_chunk_padding_of_a_non_null_octet_is_refused() {
+    let d = [0x81, 0xca, 0x00, 0x02, 0, 0, 0, 1, 1, 0, 0, 0xff];
+    assert!(walk(&d)[0].as_ref().expect("a packet").view().is_err());
+}
+
+/// RFC 3550 §6.5: after the chunks the source count states, the body holds
+/// null octets only.
+#[test]
+fn rfc3550_6_5_sdes_bytes_after_the_last_chunk_are_refused() {
+    let d = [0x81, 0xca, 0x00, 0x03, 0, 0, 0, 1, 1, 1, b'a', 0, 0xde, 0xad, 0xbe, 0xef];
+    assert!(walk(&d)[0].as_ref().expect("a packet").view().is_err());
+}
+
+/// RFC 3550 §6.5: null octets after the last chunk are read as padding.
+#[test]
+fn rfc3550_6_5_sdes_null_words_after_the_last_chunk_are_read() {
+    let d = [0x81, 0xca, 0x00, 0x03, 0, 0, 0, 1, 1, 1, b'a', 0, 0, 0, 0, 0];
+    let RtcpView::SourceDescription(sdes) = view(&walk(&d)[0]) else { panic!("an SDES") };
+    let cnames: Vec<_> = sdes.chunks().map(|c| c.cname()).collect();
+    assert_eq!(cnames, [Some(&b"a"[..])]);
+}
+
+/// RFC 3550 §6.6: a BYE reason that does not fill its last word is padded
+/// with null octets only.
+#[test]
+fn rfc3550_6_6_bye_bytes_after_the_reason_are_refused() {
+    let d = [0x81, 0xcb, 0x00, 0x02, 0, 0, 0, 1, 1, b'a', 0, 0xff];
+    assert!(walk(&d)[0].as_ref().expect("a packet").view().is_err());
+}
+
 /// A body short of what its type states is refused by the view, and the
 /// walk goes on to the next packet.
 #[test]
