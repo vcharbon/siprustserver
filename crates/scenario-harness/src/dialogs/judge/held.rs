@@ -1,7 +1,6 @@
 //! The heap bytes a [`DialogJudge`] holds, an estimate ([`crate::held`]):
 //! its party's name, its dialog table, the reliable provisionals its UA sent
-//! and the verdicts it recorded. The run's opt-ins are shared with the
-//! harness and not counted.
+//! and the verdicts it recorded. The run's opt-ins are not counted.
 
 use super::{DialogJudge, Inner, RecordedVerdict};
 use crate::dialogs::{DialogVerdict, VerdictKind};

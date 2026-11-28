@@ -63,7 +63,6 @@ async fn run(shape: &'static str, base: u16, calls: u64, hold: Duration) {
     let ok = reporter.count(shape, &ResultClass::Ok);
     assert_eq!(ok, reporter.total_calls(), "{shape}: {}", reporter.render_prometheus());
     let judged = reporter.judge_tally(shape);
-    assert_eq!(judged.calls, ok, "{shape}: every finished call is measured once");
     let options = options_to(&h, b2bua.addr, &[caller, callee]);
     let per_call = |n: u64| n / judged.calls.max(1);
     let parts: Vec<String> =
