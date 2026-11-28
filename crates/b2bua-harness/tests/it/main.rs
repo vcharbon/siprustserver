@@ -47,6 +47,7 @@ mod cancel_reinvite_offering_100rel;
 mod cancel_while_waiting_for_a_permit;
 mod cancelled_fork_bye;
 mod capacity_admission;
+mod cdr_sink_stalled;
 mod cdr_write_before_remove;
 mod charging_in_dialog_invites;
 mod common;

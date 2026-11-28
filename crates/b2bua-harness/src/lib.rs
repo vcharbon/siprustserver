@@ -112,10 +112,14 @@ pub struct B2buaSutBuilder {
     deferred_ceilings: Option<sip_txn::DeferredBound>,
     keep_terminated_calls: bool,
     cdr_tap: Option<Arc<dyn CdrWriter>>,
+    cdr_behind: Option<CdrBehind>,
     turn_probe: Option<b2bua::TurnProbes>,
     untraced: bool,
     clock: Option<Clock>,
 }
+
+/// What the core writes its CDRs to, made from the SUT's own writer.
+pub type CdrBehind = Box<dyn FnOnce(Arc<dyn CdrWriter>) -> Arc<dyn CdrWriter> + Send>;
 
 impl B2buaSutBuilder {
     /// Stamp the core's records on `clock` in place of `Clock::test_at(0)`: the
@@ -146,6 +150,15 @@ impl B2buaSutBuilder {
     /// written.
     pub fn cdr_tap(mut self, tap: Arc<dyn CdrWriter>) -> Self {
         self.cdr_tap = Some(tap);
+        self
+    }
+
+    /// Have the core write its CDRs to what `behind` makes of the SUT's own
+    /// writer (a buffer in front of a sink that stalls): the records
+    /// [`B2buaSut::cdr_records`] reads are those that reached the SUT's
+    /// writer through it.
+    pub fn cdr_behind(mut self, behind: CdrBehind) -> Self {
+        self.cdr_behind = Some(behind);
         self
     }
 
@@ -317,6 +330,7 @@ impl B2buaSutBuilder {
             deferred_ceilings,
             keep_terminated_calls,
             cdr_tap,
+            cdr_behind,
             turn_probe,
             untraced,
             clock,
@@ -389,7 +403,10 @@ impl B2buaSutBuilder {
             replication: None,
             clock: clock.clone(),
             id_gen: Arc::new(IdGen::seeded(0xB2B0)),
-            cdr: Arc::new(cdr.clone()),
+            cdr: match cdr_behind {
+                Some(behind) => behind(Arc::new(cdr.clone())),
+                None => Arc::new(cdr.clone()),
+            },
             overload,
             adaptation_http,
             compose,
@@ -478,6 +495,7 @@ impl B2buaSut {
             deferred_ceilings: None,
             keep_terminated_calls: false,
             cdr_tap: None,
+            cdr_behind: None,
             turn_probe: None,
             untraced: false,
             clock: None,
