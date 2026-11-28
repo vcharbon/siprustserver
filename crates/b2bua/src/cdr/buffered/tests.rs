@@ -154,6 +154,52 @@ async fn a_second_close_waits_for_the_first() {
     assert_eq!(*sink.closed_by.lock().unwrap(), Some(deadline), "the first deadline holds");
 }
 
+/// Its write holds its thread until the gate opens; it then writes.
+struct WedgedSink {
+    gate: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    written: InMemoryCdrWriter,
+}
+
+#[async_trait]
+impl CdrWriter for WedgedSink {
+    async fn write(&self, call: &Call, terminated_at: i64) {
+        let _ = self.gate.lock().unwrap().recv();
+        self.written.write(call, terminated_at).await;
+    }
+
+    async fn read_all(&self) -> Vec<CdrRecord> {
+        self.written.read_all().await
+    }
+
+    async fn close(&self, _deadline: Instant) {}
+}
+
+/// The drainer held in a write that holds its thread, one record in it and
+/// three queued behind: the first close returns by its deadline, each
+/// record counted dropped once. Real threads and a real clock: the wedge is
+/// a thread that never returns to the runtime.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_drainer_held_in_its_write_holds_no_close_past_its_deadline() {
+    let (open, gate) = std::sync::mpsc::channel();
+    let sink = Arc::new(WedgedSink {
+        gate: std::sync::Mutex::new(gate),
+        written: InMemoryCdrWriter::new(),
+    });
+    let metrics = B2buaMetrics::new();
+    let buf = BufferedCdrWriter::spawn(sink.clone(), 64, metrics.clone());
+    for _ in 0..4 {
+        buf.write(&a_call(), 2_000).await;
+    }
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let bound = Duration::from_millis(100);
+    let closed = tokio::time::timeout(bound * 5, buf.close(Instant::now() + bound)).await;
+    let _ = open.send(());
+    drop(open);
+    assert!(closed.is_ok(), "the close returned by its deadline");
+    assert_eq!(metrics.cdr_drops(), [(CdrDrop::CloseDeadline, 4)], "each record counted once");
+    assert_eq!(buf.dropped_total(), 4);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_passthrough_close_closes_the_inner_writer() {
     let sink = SlowSink::new(Duration::ZERO);
