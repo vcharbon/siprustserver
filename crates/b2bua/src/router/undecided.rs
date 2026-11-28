@@ -247,6 +247,7 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
         };
         close_turn(&ctx.rules, &TurnStart::unborn(), enforced, &mut exec)
     };
+    let anchor = crate::anchor::anchor_of(&closed.call);
     let mut result =
         match hold(&ctx.config.caps, &Gauge::of(&call), Checked::All, &mut turn, closed) {
             Ok(result) => result,
@@ -254,7 +255,11 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
                 // The record as it stands now, a cancel the consult wrote included.
                 let safepoint = ctx.state.peek(call_ref);
                 super::notes::drain_discarded(ctx, &mut turn);
-                super::tripped::fail_turn(ctx, call_ref, None, tripped, safepoint, now_ms).await;
+                let anchor = anchor.as_ref();
+                let fail = super::tripped::fail_turn(
+                    ctx, call_ref, None, tripped, safepoint, anchor, now_ms,
+                );
+                fail.await;
                 return;
             }
         };

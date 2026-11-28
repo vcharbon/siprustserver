@@ -159,3 +159,12 @@ fn a_dropped_turn_carries_the_session_it_allocated() {
     carry_anchor(&anchored(), &mut pre);
     assert_eq!(anchor_of(&pre).map(|a| a.session), Some("7".to_string()));
 }
+
+#[test]
+fn a_record_holding_an_anchor_keeps_its_own() {
+    let mut safepoint = anchored();
+    let other =
+        CallAnchor::granted("8".to_string(), addr("203.0.113.1:30004"), addr("203.0.113.1:30006"));
+    keep_anchor(&mut safepoint, &other);
+    assert_eq!(anchor_of(&safepoint).map(|a| a.session), Some("7".to_string()));
+}

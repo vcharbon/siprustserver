@@ -15,6 +15,7 @@ use super::responses::{build_merged_482, build_retry_later_500, build_unborn_500
 use super::topology_cookie::topology_from_cookie;
 use super::RouterCtx;
 use crate::admission::{class_of, Class};
+use crate::anchor::{anchor_of, CallAnchor};
 use crate::caps::{Checked, Gauge, Tripped};
 use crate::effects::{HandlerEffects, HandlerResult};
 use crate::initial_consult::{cancelled_setup, handle_initial_invite, Consulted};
@@ -37,8 +38,9 @@ pub(super) enum Turn {
     /// Admitted (or created-then-rejected): the handler result to commit.
     Result(Box<HandlerResult>),
     /// The turn crossed a per-call cap: its result is discarded and the call
-    /// fails from the record its creation wrote (ADR-0057 §4).
-    Tripped(Tripped),
+    /// fails from the record its creation wrote, or a CANCEL during its
+    /// consult (ADR-0057 §4), with the media relay anchor the result held.
+    Tripped(Tripped, Option<Box<CallAnchor>>),
 }
 
 /// The initial-INVITE turn: the admission ladder's router rungs admitted it
@@ -289,9 +291,10 @@ pub(super) async fn initial_invite_turn(
     let closed_ms = ctx.clock.now_ms();
     let mut exec = ActionExecutor { config: &ctx.config, owners: &owners, turn, now_ms: closed_ms };
     let closed = close_turn(&ctx.rules, &TurnStart::unborn(), enforced, &mut exec);
+    let anchor = anchor_of(&closed.call).map(Box::new);
     match crate::caps::hold(&ctx.config.caps, &Gauge::of(&call), Checked::All, turn, closed) {
         Ok(result) => Turn::Result(Box::new(result)),
-        Err(tripped) => Turn::Tripped(tripped),
+        Err(tripped) => Turn::Tripped(tripped, anchor),
     }
 }
 

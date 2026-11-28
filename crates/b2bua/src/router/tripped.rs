@@ -17,23 +17,28 @@ use sip_message::{Method, SipMessage};
 
 use super::commit::commit_safepoint;
 use super::RouterCtx;
+use crate::anchor::{keep_anchor, CallAnchor};
 use crate::dispatch::HandlerFailure;
 use crate::effects::HandlerResult;
 
 /// Fail `call_ref`'s turn, which `tripped`. `safepoint` is the call before
 /// the turn: the resident record, or the record an initial INVITE's turn
-/// wrote before its first fold. `in_hand` is the in-dialog event the turn
-/// handled: a request among them is answered `500` here, and what the
-/// transaction layer made true of it is written on the safepoint
-/// ([`super::tripped_event::record`]). The caller's initial INVITE is none: its
-/// final is the verdict's teardown's (ADR-0022). The caller holds the
-/// per-call lock.
+/// wrote before its first fold, or the one a CANCEL during its consult
+/// wrote. `discarded` is the media relay anchor the turn left its call
+/// holding: a safepoint holding none takes it, so the call's end releases
+/// the session the turn's consult allocated ([`keep_anchor`]). `in_hand` is
+/// the in-dialog event the turn handled: a request among them is answered
+/// `500` here, and what the transaction layer made true of it is written on
+/// the safepoint ([`super::tripped_event::record`]). The caller's initial
+/// INVITE is none: its final is the verdict's teardown's (ADR-0022). The
+/// caller holds the per-call lock.
 pub(super) async fn fail_turn(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     in_hand: Option<&CallEvent>,
     tripped: Tripped,
     safepoint: Option<Call>,
+    discarded: Option<&CallAnchor>,
     now_ms: i64,
 ) {
     if super::commit::fenced(ctx, call_ref) {
@@ -53,6 +58,9 @@ pub(super) async fn fail_turn(
             crate::trace::emit::turn_fact(call_ref, &fact);
         }
         call.limiter.owe_release();
+        if let Some(anchor) = discarded {
+            keep_anchor(&mut call, anchor);
+        }
         if let Some(event) = in_hand {
             super::tripped_event::record(&mut call, event, now_ms);
         }

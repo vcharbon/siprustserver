@@ -159,12 +159,21 @@ pub fn set_anchor(call: &mut Call, anchor: &CallAnchor) {
     }
 }
 
-/// `to` carrying the anchor `from` carries, if any: a turn's result dropped
-/// for the call it started from keeps the session it allocated, so the
-/// call's end still releases it.
+/// `to` carrying the anchor `from` carries, if any, where `to` carries none
+/// ([`keep_anchor`]).
 pub fn carry_anchor(from: &Call, to: &mut Call) {
     if let Some(anchor) = anchor_of(from) {
-        set_anchor(to, &anchor);
+        keep_anchor(to, &anchor);
+    }
+}
+
+/// `to`, the record a discarded turn's call goes on from, carrying `anchor`,
+/// the anchor that turn left its call holding, where `to` carries none: the
+/// session the turn allocated stays the call's, so its end releases it. A
+/// record carrying an anchor keeps its own.
+pub fn keep_anchor(to: &mut Call, anchor: &CallAnchor) {
+    if !carries_anchor(to) {
+        set_anchor(to, anchor);
     }
 }
 

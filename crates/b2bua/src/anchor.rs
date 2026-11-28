@@ -14,11 +14,10 @@ use crate::config::B2buaConfig;
 use crate::effects::HandlerResult;
 use crate::router::RouterCtx;
 use crate::setup_budget::SetupBudget;
-use crate::store::CallState;
 
 pub use b2bua_core::anchor::{
-    anchor_of, carry_anchor, AnchorCommand, AnchorSide, AnchorSideId, CallAnchor, HeldOffer,
-    PartyAddress, ANCHOR_EXT,
+    anchor_of, carry_anchor, keep_anchor, AnchorCommand, AnchorSide, AnchorSideId, CallAnchor,
+    HeldOffer, PartyAddress, ANCHOR_EXT,
 };
 
 /// What the relay granted a call: its name for the session and where it
@@ -51,24 +50,21 @@ pub trait AnchorPort: Send + Sync {
     fn command(&self, command: AnchorCommand);
 }
 
-/// The media relay an initial consult allocates on, and the call map that
-/// holds each grant from the moment it is made.
+/// The media relay an initial consult allocates on.
 #[derive(Clone, Copy)]
 pub struct Anchoring<'a> {
     port: &'a dyn AnchorPort,
-    state: &'a CallState,
 }
 
 impl<'a> Anchoring<'a> {
     /// The relay `ctx`'s worker was given, `None` where it was given none.
     pub(crate) fn of(ctx: &'a RouterCtx) -> Option<Self> {
-        ctx.anchor.as_deref().map(|port| Self { port, state: &ctx.state })
+        ctx.anchor.as_deref().map(|port| Self { port })
     }
 
-    /// `call`, routed, holding a session allocated within `budget`, the
-    /// grant also written onto `call`'s resident record, so a turn discarded
-    /// after the allocation (a cap trip, a panic, a stuck poll) still ends a
-    /// call owing its release.
+    /// `call`, routed, holding a session allocated within `budget`. A turn
+    /// past a per-call cap after the allocation hands the grant to the
+    /// record the call ends from (`router::tripped`).
     pub(crate) async fn allocate(
         self,
         call: &mut Call,
@@ -80,10 +76,6 @@ impl<'a> Anchoring<'a> {
             .unwrap_or_else(|| Err(AnchorRefused("the setup budget ran out".to_string())))?;
         let anchor = CallAnchor::granted(grant.session, grant.caller, grant.callee);
         b2bua_core::anchor::set_anchor(call, &anchor);
-        if let Some(mut resident) = self.state.peek(&call.call_ref) {
-            b2bua_core::anchor::set_anchor(&mut resident, &anchor);
-            self.state.update_quiet(resident);
-        }
         Ok(())
     }
 }

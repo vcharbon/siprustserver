@@ -195,14 +195,22 @@ pub(super) async fn commit_turn(
             true
         }
         Err(tripped) => {
+            let anchor = crate::anchor::anchor_of(&prepared.call);
             drop(prepared);
             if let Some(scope) = notes {
                 super::notes::drain_discarded(ctx, scope);
             }
             let safepoint = ctx.state.peek(call_ref);
             let in_hand = trigger.filter(|event| !opens_the_call(event));
-            let fail =
-                super::tripped::fail_turn(ctx, call_ref, in_hand, tripped, safepoint, now_ms);
+            let fail = super::tripped::fail_turn(
+                ctx,
+                call_ref,
+                in_hand,
+                tripped,
+                safepoint,
+                anchor.as_ref(),
+                now_ms,
+            );
             Box::pin(fail).await;
             false
         }
