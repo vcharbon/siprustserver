@@ -4,10 +4,11 @@
 //! (RFC 5737), apart from the relay's.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use b2bua::anchor::AnchorPort;
+use async_trait::async_trait;
+use b2bua::anchor::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused};
 use b2bua_harness::{B2buaScene, B2buaSut, B2buaSutBuilder};
 use media_anchor::RelayAnchor;
 use media_harness::player::{Player, PlayerConfig};
@@ -25,11 +26,9 @@ pub const ALICE_MEDIA: &str = "192.0.2.10:49170";
 pub const BOB_MEDIA: &str = "198.51.100.20:5004";
 /// One hop of the harness's fabric.
 pub const HOP: Duration = Duration::from_millis(100);
-/// The instance token of the scene's anchor.
-pub const ANCHOR_INSTANCE: &str = "anchor-a";
-/// The name of the first session the scene's anchor grants, and its two
-/// sides' RTP ports.
-pub const SESSION: &str = "anchor-a#1";
+/// The name of the scene's relay pair.
+pub const PAIR: &str = "pair-a";
+/// The RTP ports of the two sides of the first session the relay grants.
 pub const SIDE_A: u16 = FIRST_PORT;
 pub const SIDE_B: u16 = FIRST_PORT + 2;
 
@@ -48,7 +47,31 @@ pub struct Anchored {
     pub relay: RelayHandle,
     pub anchor: RelayAnchor,
     pub sends: SendLedger,
+    named: Arc<Named>,
     _notices: UnboundedReceiver<Notice>,
+}
+
+/// The port the scene's B2BUA drives, keeping the name of each session it
+/// allocated.
+struct Named {
+    port: Arc<dyn AnchorPort>,
+    names: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl AnchorPort for Named {
+    fn pair(&self) -> &str {
+        self.port.pair()
+    }
+
+    async fn allocate(&self, session: &str) -> Result<AnchorGrant, AnchorRefused> {
+        self.names.lock().unwrap().push(session.to_string());
+        self.port.allocate(session).await
+    }
+
+    fn command(&self, command: AnchorCommand) {
+        self.port.command(command);
+    }
 }
 
 impl Anchored {
@@ -77,10 +100,12 @@ impl Anchored {
         let config =
             RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, Duration::from_secs(30)).unwrap();
         let (relay, notices) = media_relay::spawn(recorded, config);
-        let anchor = RelayAnchor::spawn(relay.clone(), RELAY_IP, ANCHOR_INSTANCE);
-        let port = port(anchor.clone());
+        let anchor = RelayAnchor::spawn(relay.clone(), RELAY_IP, PAIR);
+        let named = Arc::new(Named { port: port(anchor.clone()), names: Mutex::default() });
+        let port = named.clone();
         let scene = B2buaScene::on_harness(h, |bob_port| build(bob_port).anchor(port)).await;
-        Self { scene, relay, anchor, sends: SendLedger::default(), _notices: notices }
+        let sends = SendLedger::default();
+        Self { scene, relay, anchor, sends, named, _notices: notices }
     }
 
     /// A player named `name` bound at `addr`, watched by [`sends`](Self::sends).
@@ -122,9 +147,10 @@ impl Anchored {
         report.side(side).and_then(|s| s.stated).map(|far| far.rtp)
     }
 
-    /// The relay's id of [`SESSION`], the call's session.
+    /// The relay's id of the session the B2BUA last allocated, the call's.
     pub fn session(&self) -> SessionId {
-        self.anchor.relay_session(SESSION).expect("the anchor granted the call's session")
+        let names = self.named.names.lock().unwrap();
+        RelayAnchor::relay_session(names.last().expect("the B2BUA allocated the call's session"))
     }
 
     /// The relay's address of local port `port`.

@@ -21,14 +21,29 @@ fn call() -> Call {
     crate::initial_invite::build_initial_call(&invite("anchor"), src(), &config, &mut ids, 0)
 }
 
-/// A call holding session `7`, its caller side at the relay's port 30000
+/// The relay pair the test calls' sessions are held on.
+const PAIR: &str = "pair-a";
+
+/// A call owing a session on [`PAIR`], as its creation write carries it, no
+/// grant yet.
+fn owed() -> Call {
+    let mut call = call();
+    owe_session(&mut call, PAIR);
+    call
+}
+
+/// A call holding its session, its caller side at the relay's port 30000
 /// and its callee side at 30002, no far address known.
 pub(super) fn anchored() -> Call {
-    let mut call = call();
-    let granted =
-        CallAnchor::granted("7".to_string(), addr("203.0.113.1:30000"), addr("203.0.113.1:30002"));
-    set_anchor(&mut call, &granted);
+    let mut call = owed();
+    let granted = CallAnchor::granted(addr("203.0.113.1:30000"), addr("203.0.113.1:30002"));
+    grant_session(&mut call, PAIR, &granted);
     call
+}
+
+/// The name of the test call's session.
+fn session() -> String {
+    session_name(&call()).to_string()
 }
 
 fn commands(effects: &HandlerEffects) -> Vec<AnchorCommand> {
@@ -79,7 +94,7 @@ fn a_crossing_names_the_side_facing_its_leg_and_notes_its_authors_address_once()
     state_far_addresses(&mut call, &mut effects);
     state_far_addresses(&mut call, &mut effects);
     let far = AnchorCommand::Far {
-        session: "7".to_string(),
+        session: session(),
         side: AnchorSideId::Caller,
         far: addr("192.0.2.10:49170"),
     };
@@ -103,7 +118,7 @@ fn a_named_address_is_moved_and_told_unaddressed_once() {
     let mut effects = HandlerEffects::new();
     state_far_addresses(&mut call, &mut effects);
     state_far_addresses(&mut call, &mut effects);
-    let told = AnchorCommand::Unaddressed { session: "7".to_string(), side: AnchorSideId::Caller };
+    let told = AnchorCommand::Unaddressed { session: session(), side: AnchorSideId::Caller };
     assert_eq!(commands(&effects), vec![told]);
 }
 
@@ -122,8 +137,41 @@ fn an_anchored_call_owes_its_release_once() {
     let mut effects = HandlerEffects::new();
     AnchorObligation.settle(&call, &mut effects);
     AnchorObligation.settle(&call, &mut effects);
-    assert_eq!(commands(&effects), vec![AnchorCommand::Release { session: "7".to_string() }]);
+    assert_eq!(commands(&effects), vec![AnchorCommand::Release { session: session() }]);
     assert_eq!(AnchorObligation.owed(&call).len(), 1);
+}
+
+/// The creation write's slot, holding no grant, owes the release by the
+/// session's name, and states nothing nor moves any description.
+#[test]
+fn a_slot_with_no_grant_owes_the_release_and_anchors_nothing() {
+    let mut call = owed();
+    let before = call.clone();
+    let range = Some(0..OFFER.len());
+    let (body, _) =
+        anchor_on_leg(&mut call, "b-1", Author::Leg("a"), Carried::Opening, OFFER.into(), range);
+    assert_eq!(body, OFFER.as_bytes(), "no grant names a relay side");
+    let mut effects = HandlerEffects::new();
+    state_far_addresses(&mut call, &mut effects);
+    assert_eq!(call, before);
+    AnchorObligation.settle(&call, &mut effects);
+    assert_eq!(commands(&effects), vec![AnchorCommand::Release { session: session() }]);
+}
+
+/// Two calls born on one `call_ref`, a retried INVITE's and the call it
+/// retries, name two sessions.
+#[test]
+fn two_calls_of_one_call_ref_name_two_sessions() {
+    use crate::test_call::{invite, src};
+    let config = crate::config::B2buaConfig::default();
+    let born = |seed| {
+        let mut ids = sip_ids::TurnIds::fixed(seed);
+        crate::initial_invite::build_initial_call(&invite("anchor"), src(), &config, &mut ids, 0)
+    };
+    let (first, retried) = (born(1), born(2));
+    assert_eq!(first.call_ref, retried.call_ref);
+    assert_ne!(session_name(&first), session_name(&retried));
+    assert_eq!(session_name(&first), first.incarnation());
 }
 
 /// A rule's `MergeCallExt` writes a service's slice, never the grant: it can
@@ -153,18 +201,31 @@ fn a_rule_merging_the_call_ext_leaves_the_grant() {
     );
 }
 
+/// The record a dropped turn's call goes on from takes that turn's slot: a
+/// turn that asked the relay leaves it owed, one that ended the call unrouted
+/// at its birth leaves it owing nothing.
 #[test]
-fn a_dropped_turn_carries_the_session_it_allocated() {
-    let mut pre = call();
+fn a_dropped_turn_leaves_its_record_the_slot_it_ended_with() {
+    let mut pre = owed();
     carry_anchor(&anchored(), &mut pre);
-    assert_eq!(anchor_of(&pre).map(|a| a.session), Some("7".to_string()));
+    assert_eq!(anchor_of(&pre), anchor_of(&anchored()));
+    let mut unrouted = owed();
+    disown_session(&mut unrouted);
+    carry_anchor(&unrouted, &mut pre);
+    assert!(!session_owed(&pre), "an unrouted birth owes no session");
+    let mut slotless = call();
+    let before = slotless.clone();
+    carry_anchor(&call(), &mut slotless);
+    assert_eq!(slotless, before, "a call with no relay is left as it is");
 }
 
+/// A slot that does not read still owes the release by the call's name.
 #[test]
-fn a_record_holding_an_anchor_keeps_its_own() {
-    let mut safepoint = anchored();
-    let other =
-        CallAnchor::granted("8".to_string(), addr("203.0.113.1:30004"), addr("203.0.113.1:30006"));
-    keep_anchor(&mut safepoint, &other);
-    assert_eq!(anchor_of(&safepoint).map(|a| a.session), Some("7".to_string()));
+fn an_unreadable_slot_still_owes_the_release() {
+    let mut call = call();
+    call::helpers::set_call_ext(&mut call, ANCHOR_EXT, Some(serde_json::json!("garbled")));
+    assert_eq!(anchor_of(&call), None);
+    let mut effects = HandlerEffects::new();
+    AnchorObligation.settle(&call, &mut effects);
+    assert_eq!(commands(&effects), vec![AnchorCommand::Release { session: session() }]);
 }

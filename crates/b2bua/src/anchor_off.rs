@@ -5,25 +5,10 @@
 
 use call::Call;
 
-/// What a discarded turn left its call holding outside the record: nothing.
-pub(crate) struct Discarded;
-
-impl Discarded {
-    /// What no discarded turn leaves: no call holds an anchor without the
-    /// feature, so nothing is kept outside the record.
-    pub(crate) fn none() -> Self {
-        Self
-    }
-
-    /// What `call`, the discarded turn's result, leaves outside the record:
-    /// no call holds an anchor without the feature, so it keeps nothing.
-    pub(crate) fn of(_call: &Call) -> Self {
-        Self
-    }
-
-    /// Leaves `record` as it is.
-    pub(crate) fn keep_on(&self, _record: &mut Call) {}
-}
+use crate::router::RouterCtx;
 
 /// Leaves `to` as it is.
 pub(crate) fn carry_anchor(_from: &Call, _to: &mut Call) {}
+
+/// Leaves `call` as it is: no relay is given, so no session is owed.
+pub(crate) fn owe_from_birth(_ctx: &RouterCtx, _call: &mut Call) {}

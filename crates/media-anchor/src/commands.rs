@@ -9,7 +9,7 @@ use media_relay::RelayHandle;
 use media_relay_core::{FarAddress, Side};
 use tokio::sync::mpsc;
 
-use crate::names::Names;
+use crate::session_id;
 
 /// What the command task counts.
 #[derive(Debug, Default)]
@@ -34,11 +34,10 @@ enum Outcome {
 pub(crate) async fn run(
     relay: RelayHandle,
     mut queue: mpsc::UnboundedReceiver<AnchorCommand>,
-    names: Arc<Names>,
     counters: Arc<Counters>,
 ) {
     while let Some(command) = queue.recv().await {
-        let counter = match perform(&relay, &names, command).await {
+        let counter = match perform(&relay, command).await {
             Outcome::Taken => continue,
             Outcome::Refused => &counters.refused,
             Outcome::Unaddressed => &counters.unaddressed,
@@ -47,19 +46,15 @@ pub(crate) async fn run(
     }
 }
 
-/// What `relay` made of `command`, a session `names` did not grant refused
-/// before the relay hears of it.
-async fn perform(relay: &RelayHandle, names: &Names, command: AnchorCommand) -> Outcome {
+/// What `relay` made of `command`, its session known by its name alone.
+async fn perform(relay: &RelayHandle, command: AnchorCommand) -> Outcome {
     let taken = match command {
         AnchorCommand::Far { session, side, far } => {
-            let Some(session) = names.granted(&session) else { return Outcome::Refused };
+            let session = session_id::of(&session);
             relay.expect_far(session, relay_side(side), FarAddress::new(far)).await.is_ok()
         }
         AnchorCommand::Unaddressed { .. } => return Outcome::Unaddressed,
-        AnchorCommand::Release { session } => {
-            let Some(session) = names.granted(&session) else { return Outcome::Refused };
-            relay.release(session).await.is_ok()
-        }
+        AnchorCommand::Release { session } => relay.release(session_id::of(&session)).await.is_ok(),
     };
     if taken {
         Outcome::Taken

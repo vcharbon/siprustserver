@@ -15,7 +15,6 @@ use super::responses::{build_merged_482, build_retry_later_500, build_unborn_500
 use super::topology_cookie::topology_from_cookie;
 use super::RouterCtx;
 use crate::admission::{class_of, Class};
-use crate::anchor::Discarded;
 use crate::caps::{Checked, Gauge, Tripped};
 use crate::effects::{HandlerEffects, HandlerResult};
 use crate::initial_consult::{cancelled_setup, handle_initial_invite, Consulted};
@@ -39,9 +38,8 @@ pub(super) enum Turn {
     Result(Box<HandlerResult>),
     /// The turn crossed a per-call cap: its result is discarded and the call
     /// fails from the record its creation wrote, or a CANCEL during its
-    /// consult (ADR-0057 §4), with the media relay anchor the result held
-    /// ([`crate::anchor::Discarded`]).
-    Tripped(Tripped, Discarded),
+    /// consult (ADR-0057 §4).
+    Tripped(Tripped),
 }
 
 /// The initial-INVITE turn: the admission ladder's router rungs admitted it
@@ -198,6 +196,9 @@ pub(super) async fn initial_invite_turn(
     if super::commit::fenced(ctx, call_ref) {
         return Turn::Consumed;
     }
+    if consults {
+        crate::anchor::owe_from_birth(ctx, &mut call);
+    }
     let backed = ctx.state.admit_backup(call_ref, topology.as_ref());
     ctx.state.create(call.clone(), topology);
     if backed {
@@ -229,7 +230,7 @@ pub(super) async fn initial_invite_turn(
             ctx.decision.as_ref(),
             &ctx.limiter,
             #[cfg(feature = "media")]
-            crate::anchor::Anchoring::of(ctx),
+            crate::anchor::Anchoring::at_birth(ctx),
             &ctx.config,
             &owners,
             turn,
@@ -293,10 +294,9 @@ pub(super) async fn initial_invite_turn(
     let closed_ms = ctx.clock.now_ms();
     let mut exec = ActionExecutor { config: &ctx.config, owners: &owners, turn, now_ms: closed_ms };
     let closed = close_turn(&ctx.rules, &TurnStart::unborn(), enforced, &mut exec);
-    let discarded = Discarded::of(&closed.call);
     match crate::caps::hold(&ctx.config.caps, &Gauge::of(&call), Checked::All, turn, closed) {
         Ok(result) => Turn::Result(Box::new(result)),
-        Err(tripped) => Turn::Tripped(tripped, discarded),
+        Err(tripped) => Turn::Tripped(tripped),
     }
 }
 
@@ -381,10 +381,11 @@ pub(super) fn recorded_turn(pre: &Call, decided: Call) -> Call {
 }
 
 /// The pre-handler call carrying ONLY what a discarded turn already committed
-/// *outside* the call. The limiter state `apply_route` admitted and the relay
-/// session the consult allocated ride over so the termination's standard
-/// obligation discharge still releases them (the admit↔release pairing
-/// survives the drop), and the trace stamp rides over so a sampled call's
+/// *outside* the call. The limiter state `apply_route` admitted rides over so
+/// the termination's standard obligation discharge still releases it (the
+/// admit↔release pairing survives the drop), and so does the anchor slot the
+/// turn ended with, owing the relay session or not
+/// ([`crate::anchor::carry_anchor`]). The trace stamp rides over so a sampled call's
 /// later turns (the CANCEL, the 487, the termination that closes its registry
 /// entry) still emit into its trace.
 pub(super) fn discarded_turn(pre: &Call, turn: Call) -> Call {

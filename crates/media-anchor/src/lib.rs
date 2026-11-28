@@ -1,20 +1,22 @@
 //! media-anchor — a [`media_relay`] relay as the B2BUA's media anchor
 //! ([`b2bua::anchor::AnchorPort`]).
 //!
-//! A call's allocation takes one relay session, named by this anchor's
-//! instance token and a counter it keeps, its relay id drawn from both so
-//! that anchors sharing a relay hold sessions apart by odds, not by
-//! guarantee (`names`), and both of its sides: side A faces the caller,
-//! side B every party the call dials. It answers with the relay's address of
-//! each side, its IP and the side's RTP port. A failed side B releases side
-//! A first.
+//! A session is the B2BUA's to name ([`b2bua::anchor::session_name`]): its
+//! relay id is drawn from the name alone (`session_id`), so every anchor on
+//! one relay, whichever node it serves, knows a session by its name. A call's
+//! allocation takes both sides of the session so named: side A faces the
+//! caller, side B every party the call dials. An allocation repeated under
+//! one name answers the sides the relay holds for it. It answers with the
+//! relay's address of each side, its IP and the side's RTP port. A failed
+//! side B releases side A first.
 //!
 //! The B2BUA's commands go to one task, which runs them against the relay in
 //! the order they were handed over: a side's far address is stated with its
-//! RTCP on the port above (RFC 3550 §11), and a release unbinds the session.
-//! What the relay refuses is counted ([`RelayAnchor::refused`]), and so is a
-//! side whose party names no address ([`RelayAnchor::unaddressed`]); nothing
-//! is answered to the call.
+//! RTCP on the port above (RFC 3550 §11), and a release unbinds the session,
+//! whichever anchor allocated it; a repeated release, or one of a name the
+//! relay holds no session for, frees nothing. What the relay refuses is
+//! counted ([`RelayAnchor::refused`]), and so is a side whose party names no
+//! address ([`RelayAnchor::unaddressed`]); nothing is answered to the call.
 
 #![cfg_attr(
     not(test),
@@ -34,7 +36,7 @@
 )]
 
 mod commands;
-mod names;
+mod session_id;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::Ordering;
@@ -45,37 +47,33 @@ use b2bua::anchor::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused};
 use commands::Counters;
 use media_relay::RelayHandle;
 use media_relay_core::{SessionId, Side};
-use names::Names;
 use tokio::sync::mpsc;
 
-/// A relay driven as a media anchor. Clones share the relay, the session
-/// names and the command task.
+/// A relay driven as a media anchor. Clones share the relay and the command
+/// task.
 #[derive(Debug, Clone)]
 pub struct RelayAnchor {
     relay: RelayHandle,
     ip: IpAddr,
-    names: Arc<Names>,
+    pair: Arc<str>,
     commands: mpsc::UnboundedSender<AnchorCommand>,
     counters: Arc<Counters>,
 }
 
 impl RelayAnchor {
-    /// An anchor on `relay`, whose ports are on `ip`, its command task
-    /// spawned; the task ends when the last clone is dropped. `instance`
-    /// starts every session name it gives (`<instance>#<n>`): a token no
-    /// other anchor, and no earlier run of this one, was given, so a call
-    /// record naming a session names the one its own anchor granted.
-    pub fn spawn(relay: RelayHandle, ip: IpAddr, instance: impl Into<String>) -> Self {
+    /// An anchor on `relay`, the relay pair named `pair`, whose ports are on
+    /// `ip`, its command task spawned; the task ends when the last clone is
+    /// dropped. Every anchor on one relay is given its one pair name.
+    pub fn spawn(relay: RelayHandle, ip: IpAddr, pair: impl Into<Arc<str>>) -> Self {
         let (commands, queue) = mpsc::unbounded_channel();
         let counters = Arc::new(Counters::default());
-        let names = Arc::new(Names::new(instance.into()));
-        tokio::spawn(commands::run(relay.clone(), queue, names.clone(), counters.clone()));
-        Self { relay, ip, names, commands, counters }
+        tokio::spawn(commands::run(relay.clone(), queue, counters.clone()));
+        Self { relay, ip, pair: pair.into(), commands, counters }
     }
 
     /// The commands the relay refused or could not take: a far address on
-    /// its own IPs or on port 0, a session it does not hold, a session this
-    /// anchor never granted, a relay closed.
+    /// its own IPs or on port 0, a side of a session it does not hold, a
+    /// relay closed.
     pub fn refused(&self) -> u64 {
         self.counters.refused.load(Ordering::Relaxed)
     }
@@ -87,9 +85,9 @@ impl RelayAnchor {
         self.counters.unaddressed.load(Ordering::Relaxed)
     }
 
-    /// The relay's id of the session `name`, where this anchor granted it.
-    pub fn relay_session(&self, name: &str) -> Option<SessionId> {
-        self.names.granted(name)
+    /// The relay's id of the session named `name`.
+    pub fn relay_session(name: &str) -> SessionId {
+        session_id::of(name)
     }
 
     fn at(&self, port: u16) -> SocketAddr {
@@ -99,8 +97,12 @@ impl RelayAnchor {
 
 #[async_trait]
 impl AnchorPort for RelayAnchor {
-    async fn allocate(&self, _call_ref: &str) -> Result<AnchorGrant, AnchorRefused> {
-        let (session, name) = self.names.grant();
+    fn pair(&self) -> &str {
+        &self.pair
+    }
+
+    async fn allocate(&self, session: &str) -> Result<AnchorGrant, AnchorRefused> {
+        let session = session_id::of(session);
         let a = self.relay.allocate(session, Side::A).await;
         let a = a.map_err(|e| AnchorRefused(e.to_string()))?;
         let b = match self.relay.allocate(session, Side::B).await {
@@ -110,7 +112,7 @@ impl AnchorPort for RelayAnchor {
                 return Err(AnchorRefused(e.to_string()));
             }
         };
-        Ok(AnchorGrant { session: name, caller: self.at(a.rtp), callee: self.at(b.rtp) })
+        Ok(AnchorGrant { caller: self.at(a.rtp), callee: self.at(b.rtp) })
     }
 
     fn command(&self, command: AnchorCommand) {

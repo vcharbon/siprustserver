@@ -66,7 +66,6 @@ pub(super) async fn process(
     }
 
     let mut probe_failed = false;
-    let mut discarded = crate::anchor::Discarded::none();
     let result = if res.initial_invite {
         let (req, src, datagram) = match event {
             CallEvent::Sip { message, src, datagram } => match message.as_ref() {
@@ -103,10 +102,7 @@ pub(super) async fn process(
                 return false;
             }
             super::initial_turn::Turn::Result(r) => Ok(*r),
-            super::initial_turn::Turn::Tripped(tripped, anchor) => {
-                discarded = anchor;
-                Err(tripped)
-            }
+            super::initial_turn::Turn::Tripped(tripped) => Err(tripped),
         }
     } else if crate::off_turn::is_answer(event) && !ctx.state.contains(&call_ref) {
         // The answer to a request this node sent while it held the call: a
@@ -284,10 +280,7 @@ pub(super) async fn process(
             super::notes::drain_discarded(ctx, &mut turn);
             let safepoint = ctx.state.peek(&call_ref);
             let in_hand = (!res.initial_invite).then_some(event);
-            let fail = super::tripped::fail_turn(
-                ctx, &call_ref, in_hand, tripped, safepoint, &discarded, now_ms,
-            );
-            fail.await;
+            super::tripped::fail_turn(ctx, &call_ref, in_hand, tripped, safepoint, now_ms).await;
             return false;
         }
     };

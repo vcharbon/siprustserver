@@ -7,7 +7,7 @@ use std::ops::Range;
 use call::Call;
 use sip_message::{anchor_description, anchored_stream, Bytes};
 
-use super::{anchor_of, carries_anchor, facing, set_anchor, PartyAddress};
+use super::{anchor_of, facing, session_owed, set_anchor, PartyAddress};
 use crate::effects::{OutboundBody, OutboundSipEffect};
 use crate::rules::relay::{Author, Carried};
 
@@ -52,7 +52,7 @@ pub fn anchor_dialled_invite(
     effect: &mut OutboundSipEffect,
 ) {
     let OutboundBody::Request(req) = &effect.body else { return };
-    if !carries_anchor(call) || req.sdp_range() != Some(0..req.body().len()) {
+    if !session_owed(call) || req.sdp_range() != Some(0..req.body().len()) {
         return;
     }
     let caller = call.a_leg.leg_id.clone();

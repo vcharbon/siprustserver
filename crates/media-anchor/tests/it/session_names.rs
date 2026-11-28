@@ -1,53 +1,60 @@
-//! A session name is its anchor instance's: another instance on the same
-//! relay, or the same host restarted under a new token, refuses a command
-//! naming it, counts the refusal, and the session stays with the anchor that
-//! granted it. Two instances on one relay hold relay sessions of their own.
+//! A session is known by its name alone, the name the B2BUA gives it: any
+//! anchor on the relay releases a session another anchor allocated, an
+//! allocation repeated under one name answers the sides the relay holds for
+//! it, and two names hold relay sessions of their own.
 
 use b2bua::anchor::{AnchorCommand, AnchorGrant, AnchorPort};
 use media_anchor::RelayAnchor;
 
-use crate::scene::{Anchored, ANCHOR_INSTANCE, HOP, RELAY_IP};
+use crate::scene::{Anchored, HOP, PAIR, RELAY_IP};
 
+/// A name a call's session could carry.
+const CALL_1: &str = "w0|call-1@192.0.2.10|tag-1#mark1";
+/// Another call's.
+const CALL_2: &str = "w0|call-2@192.0.2.10|tag-2#mark2";
+
+/// Inverted on purpose: an anchor releases a session it never granted, by
+/// name, since any node holding the call's record releases its session. A
+/// repeated release, and one of a name the relay holds nothing for, free
+/// nothing more and are no refusal.
 #[tokio::test(start_paused = true)]
-async fn another_anchor_instance_refuses_a_session_it_never_granted() {
+async fn another_anchor_instance_releases_a_session_by_its_name() {
     let anchored = Anchored::new("anchor-session-names", 8).await;
-    let other = RelayAnchor::spawn(anchored.relay.clone(), RELAY_IP, "anchor-b");
-    let grant = anchored.anchor.allocate("call-1").await.unwrap();
-    assert_eq!(grant.session, format!("{ANCHOR_INSTANCE}#1"));
+    let other = RelayAnchor::spawn(anchored.relay.clone(), RELAY_IP, PAIR);
+    let grant = anchored.anchor.allocate(CALL_1).await.unwrap();
+    let again = other.allocate(CALL_1).await.unwrap();
+    assert_eq!(again, grant, "one name, the same sides");
+    assert_eq!(anchored.sessions().await, 1);
 
-    other.command(AnchorCommand::Release { session: grant.session.clone() });
-    other.command(AnchorCommand::Release { session: "anchor-b#1".to_string() });
-    other.command(AnchorCommand::Release { session: "1".to_string() });
+    other.command(AnchorCommand::Release { session: CALL_1.to_string() });
+    other.command(AnchorCommand::Release { session: CALL_1.to_string() });
+    other.command(AnchorCommand::Release { session: CALL_2.to_string() });
     anchored.scene.h.advance(HOP).await;
-    assert_eq!(other.refused(), 3, "none of them is a session it granted");
-    assert_eq!(anchored.sessions().await, 1, "the session stays with its own anchor");
-
-    anchored.anchor.command(AnchorCommand::Release { session: grant.session });
-    anchored.scene.h.advance(HOP).await;
-    assert_eq!(anchored.sessions().await, 0);
+    assert_eq!(other.refused(), 0, "a release frees what the relay holds under its name");
+    assert_eq!(anchored.sessions().await, 0, "the other anchor released the session");
     anchored.finish().await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn two_anchor_instances_on_one_relay_hold_sessions_of_their_own() {
     let anchored = Anchored::new("anchor-two-instances", 8).await;
-    let other = RelayAnchor::spawn(anchored.relay.clone(), RELAY_IP, "anchor-b");
-    let mine = anchored.anchor.allocate("call-1").await.unwrap();
-    let theirs = other.allocate("call-2").await.unwrap();
+    let other = RelayAnchor::spawn(anchored.relay.clone(), RELAY_IP, PAIR);
+    let mine = anchored.anchor.allocate(CALL_1).await.unwrap();
+    let theirs = other.allocate(CALL_2).await.unwrap();
     let ports = |grant: &AnchorGrant| [grant.caller.port(), grant.callee.port()];
     let (mine_ports, their_ports) = (ports(&mine), ports(&theirs));
     assert!(
         mine_ports.iter().all(|port| !their_ports.contains(port)),
-        "each instance's session has ports of its own: {mine_ports:?} {their_ports:?}"
+        "each name's session has ports of its own: {mine_ports:?} {their_ports:?}"
     );
     assert_eq!(anchored.sessions().await, 2);
 
-    other.command(AnchorCommand::Release { session: theirs.session });
+    other.command(AnchorCommand::Release { session: CALL_2.to_string() });
     anchored.scene.h.advance(HOP).await;
     assert_eq!(other.refused(), 0);
-    assert_eq!(anchored.sessions().await, 1, "the other instance's release leaves mine held");
+    assert_eq!(anchored.sessions().await, 1, "the other name's release leaves mine held");
 
-    anchored.anchor.command(AnchorCommand::Release { session: mine.session });
+    anchored.anchor.command(AnchorCommand::Release { session: CALL_1.to_string() });
     anchored.scene.h.advance(HOP).await;
     assert_eq!(anchored.sessions().await, 0);
     anchored.finish().await;

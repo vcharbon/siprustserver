@@ -3,12 +3,17 @@
 //! with the session released. The turn panics once the relay allocated, or
 //! the setup budget runs out while the allocation is still awaited; either
 //! way the caller is answered 503 from the record her INVITE's turn created.
+//! A call its decision refuses in that turn owes no session and asks the
+//! relay for nothing.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use b2bua::anchor::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused};
+use b2bua::decision::test_adapter::reject;
+use b2bua::decision::ScriptedDecisionEngine;
 use b2bua_harness::{settle_until, B2buaSut};
 use media_anchor::RelayAnchor;
 
@@ -32,6 +37,10 @@ struct Granted {
 
 #[async_trait]
 impl AnchorPort for Granted {
+    fn pair(&self) -> &str {
+        self.anchor.pair()
+    }
+
     async fn allocate(&self, call: &str) -> Result<AnchorGrant, AnchorRefused> {
         let granted = self.anchor.allocate(call).await;
         assert!(granted.is_ok(), "the relay grants the call its session");
@@ -90,5 +99,59 @@ async fn a_setup_budget_spent_inside_the_allocation_releases_what_the_relay_hold
     scene.h.advance(HOP).await;
     assert!(scene.bob.try_receive_tolerating("INVITE", &[]).await.is_none(), "bob is not dialled");
     assert_eq!(anchored.sessions().await, 0, "the session the relay held is released");
+    anchored.finish().await;
+}
+
+/// What a port was asked.
+#[derive(Clone, Default)]
+struct Asked {
+    allocations: Arc<AtomicUsize>,
+    commands: Arc<AtomicUsize>,
+}
+
+/// The relay's anchor, counting what it is asked on `asked`.
+struct Counted {
+    anchor: RelayAnchor,
+    asked: Asked,
+}
+
+#[async_trait]
+impl AnchorPort for Counted {
+    fn pair(&self) -> &str {
+        self.anchor.pair()
+    }
+
+    async fn allocate(&self, call: &str) -> Result<AnchorGrant, AnchorRefused> {
+        self.asked.allocations.fetch_add(1, Ordering::Relaxed);
+        self.anchor.allocate(call).await
+    }
+
+    fn command(&self, command: AnchorCommand) {
+        self.asked.commands.fetch_add(1, Ordering::Relaxed);
+        self.anchor.command(command);
+    }
+}
+
+/// The birth turn's decision refuses the call: the creation write owed the
+/// session, and the turn that refuses it owes none, so the relay is asked
+/// for nothing, a release included.
+#[tokio::test(start_paused = true)]
+async fn a_call_its_decision_refuses_at_birth_asks_the_relay_for_nothing() {
+    let asked = Asked::default();
+    let counted = asked.clone();
+    let port = move |anchor| Arc::new(Counted { anchor, asked: counted }) as Arc<dyn AnchorPort>;
+    let build = |_| {
+        let refusing = ScriptedDecisionEngine::builder().fallback(|_| reject(403, "Forbidden"));
+        B2buaSut::builder(Arc::new(refusing.build()))
+    };
+    let anchored = Anchored::through("anchored-refused-at-birth", 8, port, build).await;
+    let scene = &anchored.scene;
+    let mut call =
+        scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
+    call.expect(403).await;
+    settle_until(|| scene.b2bua.is_reaped()).await;
+    scene.h.advance(HOP).await;
+    assert_eq!(asked.allocations.load(Ordering::Relaxed), 0, "no session is allocated");
+    assert_eq!(asked.commands.load(Ordering::Relaxed), 0, "no release of a session never asked");
     anchored.finish().await;
 }

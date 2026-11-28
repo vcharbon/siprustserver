@@ -1,13 +1,17 @@
 //! A call anchored on a media relay: the relay's address for each side of the
 //! call, where each side's party last said it receives, and what the shell is
 //! told of it. A call carries an anchor only where the shell was given a relay
-//! and allocated a session for it; every function here leaves a call that
+//! and the relay granted it a session; every function here leaves a call that
 //! carries none as it is.
 //!
 //! The anchor rides the call record in a core-reserved `Call.ext` slot
 //! ([`ANCHOR_EXT`]), so it is replicated with the call and never reaches a
-//! decision backend (ADR-0016). Its **caller side** faces the a-leg, its
-//! **callee side** every leg the stack dials.
+//! decision backend (ADR-0016). The slot names the relay pair the session is
+//! held on from the call's creation write, before any grant: its presence
+//! alone makes the session's release owed ([`AnchorObligation`]). The session
+//! is named from the call, by [`session_name`], so any node holding the
+//! record names it alike. Its **caller side** faces the a-leg, its **callee
+//! side** every leg the stack dials.
 
 use std::net::SocketAddr;
 
@@ -28,12 +32,18 @@ pub use exchange::{exchange_opened, offer_refused, previewing};
 /// and written by no rule (`MergeCallExt` leaves it).
 pub const ANCHOR_EXT: &str = "@anchor";
 
-/// A call's relay session and its two sides.
+/// What the anchor slot holds: the relay pair the call's session is held on,
+/// and the relay's grant once its allocation answered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Slot {
+    pair: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    granted: Option<CallAnchor>,
+}
+
+/// What the relay granted a call: its session's two sides.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallAnchor {
-    /// The relay's name for the session, as its allocation gave it: every
-    /// command on the session carries it.
-    pub session: String,
     pub caller: AnchorSide,
     pub callee: AnchorSide,
     /// The in-dialog offer whose answer has not crossed yet.
@@ -114,15 +124,10 @@ pub enum AnchorCommand {
 }
 
 impl CallAnchor {
-    /// The anchor of `session`, whose caller side the relay receives at
+    /// The grant of a session whose caller side the relay receives at
     /// `caller` and whose callee side at `callee`, with no far address known.
-    pub fn granted(session: String, caller: SocketAddr, callee: SocketAddr) -> Self {
-        Self {
-            session,
-            caller: AnchorSide::new(caller),
-            callee: AnchorSide::new(callee),
-            offered: None,
-        }
+    pub fn granted(caller: SocketAddr, callee: SocketAddr) -> Self {
+        Self { caller: AnchorSide::new(caller), callee: AnchorSide::new(callee), offered: None }
     }
 
     fn side_mut(&mut self, side: AnchorSideId) -> &mut AnchorSide {
@@ -140,40 +145,82 @@ impl CallAnchor {
     }
 }
 
-/// The anchor `call` carries, `None` when it carries none or its slot does
-/// not read.
-pub fn anchor_of(call: &Call) -> Option<CallAnchor> {
+/// The name of `call`'s relay session: its incarnation, minted at its birth
+/// and in its creation write. Never its Call-ID alone: a retried INVITE is
+/// born on the `call_ref` of the call it retries, and a late release of the
+/// ended call would cut the new call's media.
+pub fn session_name(call: &Call) -> &str {
+    call.incarnation()
+}
+
+/// Whether `call`'s record owes the release of its relay session: it carries
+/// the anchor slot, read or not, a grant in it or none.
+pub fn session_owed(call: &Call) -> bool {
+    call.ext.as_ref().is_some_and(|ext| ext.contains_key(ANCHOR_EXT))
+}
+
+/// The anchor slot `call` carries, `None` when it carries none or it does not
+/// read.
+fn slot_of(call: &Call) -> Option<Slot> {
     let slot = call.ext.as_ref()?.get(ANCHOR_EXT)?;
     serde_json::from_value(slot.clone()).ok()
 }
 
-/// Whether `call` has an anchor slot, read or not.
-fn carries_anchor(call: &Call) -> bool {
-    call.ext.as_ref().is_some_and(|ext| ext.contains_key(ANCHOR_EXT))
-}
-
-/// `call` carrying `anchor`.
-pub fn set_anchor(call: &mut Call, anchor: &CallAnchor) {
-    if let Ok(slot) = serde_json::to_value(anchor) {
+/// `call` carrying `slot`.
+fn put_slot(call: &mut Call, slot: &Slot) {
+    if let Ok(slot) = serde_json::to_value(slot) {
         call::helpers::set_call_ext(call, ANCHOR_EXT, Some(slot));
     }
 }
 
-/// `to` carrying the anchor `from` carries, if any, where `to` carries none
-/// ([`keep_anchor`]).
-pub fn carry_anchor(from: &Call, to: &mut Call) {
-    if let Some(anchor) = anchor_of(from) {
-        keep_anchor(to, &anchor);
+/// What the relay granted `call`, `None` when it carries no grant.
+pub fn anchor_of(call: &Call) -> Option<CallAnchor> {
+    slot_of(call)?.granted
+}
+
+/// The relay pair `call`'s session is held on, `None` when it carries no
+/// anchor slot.
+pub fn pair_of(call: &Call) -> Option<String> {
+    slot_of(call).map(|slot| slot.pair)
+}
+
+/// `call` owing the release of a session on the relay pair `pair`, no grant
+/// yet: what its creation write carries when the shell was given a relay. A
+/// call that carries the slot keeps it as it is.
+pub fn owe_session(call: &mut Call, pair: &str) {
+    if !session_owed(call) {
+        put_slot(call, &Slot { pair: pair.to_string(), granted: None });
     }
 }
 
-/// `to`, the record a discarded turn's call goes on from, carrying `anchor`,
-/// the anchor that turn left its call holding, where `to` carries none: the
-/// session the turn allocated stays the call's, so its end releases it. A
-/// record carrying an anchor keeps its own.
-pub fn keep_anchor(to: &mut Call, anchor: &CallAnchor) {
-    if !carries_anchor(to) {
-        set_anchor(to, anchor);
+/// `call` holding `granted`, the relay pair `pair`'s grant of its session.
+pub fn grant_session(call: &mut Call, pair: &str, granted: &CallAnchor) {
+    put_slot(call, &Slot { pair: pair.to_string(), granted: Some(granted.clone()) });
+}
+
+/// `call` owing no relay session: a turn that ended it at its birth with no
+/// route asked the relay for nothing.
+pub fn disown_session(call: &mut Call) {
+    call::helpers::set_call_ext(call, ANCHOR_EXT, None);
+}
+
+/// `call` holding `anchor` as its grant, on the slot it carries; a call
+/// carrying none is left as it is.
+fn set_anchor(call: &mut Call, anchor: &CallAnchor) {
+    if let Some(mut slot) = slot_of(call) {
+        slot.granted = Some(anchor.clone());
+        put_slot(call, &slot);
+    }
+}
+
+/// `to`, the record a discarded turn's call goes on from, carrying the
+/// anchor slot `from`, that turn's call, carries, and none where `from`
+/// carries none: a turn that asked the relay owes the session, and a turn
+/// that ended the call at its birth with no route owes none.
+pub fn carry_anchor(from: &Call, to: &mut Call) {
+    let slot = from.ext.as_ref().and_then(|ext| ext.get(ANCHOR_EXT)).cloned();
+    if slot.is_some() || session_owed(to) {
+        call::helpers::set_call_ext(to, ANCHOR_EXT, slot);
     }
 }
 

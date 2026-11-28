@@ -376,6 +376,10 @@ impl B2buaCore {
             &state,
             supervisor.as_ref().map(crate::repl::ReplicationSupervisor::departed_count),
         );
+        #[cfg(feature = "media")]
+        let obligations = crate::anchor::obligations(anchor.is_some());
+        #[cfg(not(feature = "media"))]
+        let obligations = crate::obligations::ObligationSet::core();
         let ctx = Arc::new(RouterCtx {
             outbound_proxy: crate::router::outbound_proxy_target(&config),
             relay_owner: call::RelayOwner::new(config.self_ordinal.clone(), identity),
@@ -399,8 +403,7 @@ impl B2buaCore {
             rules: Arc::new(rules),
             services: Arc::new(services),
             metrics: metrics.clone(),
-            // The core obligation kinds, limiter and CDR (ADR-0020 X7).
-            obligations: Arc::new(crate::obligations::ObligationSet::core()),
+            obligations: Arc::new(obligations),
             readiness: readiness.clone(),
             unsent_waves: crate::lifecycle::unsent_waves(),
             departed: supervisor.as_ref().map(crate::repl::departed_probe),
