@@ -3,8 +3,8 @@
 **Status:** accepted.
 
 **Owner:** the record, its hash and the stream view in `crates/rtp-trace`; the recording's
-media plane in `crates/sip-net-testkit/src/media.rs` and its diversion in
-`crates/sip-net-testkit/src/contracts.rs`; the ladder's media rows in
+media plane in `crates/sip-net-testkit/src/media.rs`, its view in `media_view.rs` and its
+diversion in `crates/sip-net-testkit/src/contracts.rs`; the ladder's media rows in
 `crates/scenario-harness/src/report/media.rs` and `crates/seq-report/src/media.rs`; the failure
 dump's media section in `crates/scenario-harness/src/agent/media_dump.rs`.
 
@@ -21,42 +21,58 @@ same rules screen a capture, so what they read cannot be a harness type.
 
 ## Decision
 
-1. **A plane of its own.** A datagram that `rtp_trace::Seen::read` reads as RTP or RTCP becomes
-   media and no SIP event: RTP when `rtp_wire::demux` says RTP and `RtpPacket::parse` reads it,
-   RTCP when `demux` says RTCP and `rtcp::packets` walks it to its end with one packet at least.
-   Any other datagram is recorded as SIP, as before. Media goes on the recorder's channel
-   `sip-net/Media`, which shares the SIP channel's sequence and clock, so one trace orders both
-   planes. It never enters the SIP projection, the RFC audit or the loss watch.
-2. **Nothing for a run with no media.** The media channel opens at the first media datagram;
-   `Recorder::opened` reads a channel without opening one. The test for a datagram is two octets
-   read and, for a version-2 first octet only, a header parse that allocates nothing.
+1. **A plane of its own, decided by the binds.** A scene binds its media endpoints (a relay's
+   ports, a player's) through the recording's media view (`RecordingSignalingNetwork::media_view`,
+   `Harness::media_network`, `Harness::bind_media_peer`); every other bind is a SIP bind. A
+   datagram both of whose ends are media binds is media and no SIP event, whatever its content:
+   `rtp_trace::Seen::of` keeps its RTP or RTCP fields when `rtp-wire` reads it, else its length
+   and hash as an unreadable datagram. A datagram with a SIP bind, or an address no bind of the
+   recording holds, at either end is SIP, recorded exactly as on a recording with no media view.
+   An address stays a media bind's after the bind is released, so a datagram still in flight
+   from it settles on the media plane, until a SIP bind takes the address. Media goes on the
+   recorder's channel `sip-net/Media`, which shares the SIP channel's sequence and clock, so one
+   trace orders both planes. It never enters the SIP projection, the RFC audit or the loss watch.
+2. **Nothing for a run with no media.** A SIP bind's endpoint holds no media plane: its sends,
+   arrivals and reads take the path they took before the plane existed, and read no datagram's
+   content for it. The media channel opens at the first media datagram; `Recorder::opened` reads
+   a channel without opening one.
 3. **One record per datagram.** The send records a `Sent` and holds its stamp in flight, keyed by
    source, destination and what `Seen` kept; the delivery, the loss (by either side's loss
    model) or the refusal of the same datagram records a `Settled` naming that stamp. Identical
    datagrams in flight arrive first sent, first settled; a loss or refusal decided inside a send
    settles that send, the newest in flight. The fold makes one `MediaRecord` of each
-   pair, without a search; a `Settled` of no recorded send is a record of its own.
+   pair, without a search; a `Settled` of no recorded send is a record of its own. The network
+   hands the recording no identity per datagram, so two identical copies (same source,
+   destination, header and payload) that a delay reorders swap their delivery stamps and
+   instants; no other datagram is affected.
 4. **The record.** Stamp and instant of the send, source, destination, fate (in flight,
    delivered with its stamp and instant, lost, refused), and the packet: for RTP the payload
    type, marker, sequence number, timestamp, SSRC, payload length without the padding and the
    padding octets; for RTCP the first packet's type, the set of types (192 to 223 one bit each,
    any other as one flag), the packet count and the SSRC in the first four octets of the first
-   body. The record is `Copy`, 136 bytes, and holds no heap data.
+   body; for an unreadable datagram its length. The record is `Copy`, 136 bytes, and holds no
+   heap data.
 5. **The hash.** 64-bit FNV-1a (draft-eastlake-fnv) of the RTP payload without its padding, or of
-   the whole RTCP datagram. It is fixed so that a packet an element forwards unchanged has the
-   same hash on both hops, in any run and in a capture. It is not a defence against a forged
-   collision; nothing here needs one.
+   the whole datagram for any other. It is fixed so that a packet an element forwards unchanged
+   has the same hash on both hops, in any run and in a capture. It is not a defence against a
+   forged collision; nothing here needs one.
 6. **The stream view.** Per flow (source, destination, SSRC) of RTP: first and last stamp and
-   instant, packets sent and lost, payload types in order of first use, and the events: start;
-   an SSRC change when the SSRC is new on its source and destination; a marker after the first
-   packet; the first packet of an RFC 4733 event, by a telephone-event payload type the reader
-   names (the event's code is in the payload, which is not kept); a gap past a threshold (100 ms
-   by default); stop. The view is read when asked, never at `finish`.
+   instant, the packets sent and how many were delivered, lost, refused and of no fate seen,
+   payload types in order of first use, and the events: start; an SSRC change when the stream
+   starts after every earlier stream on its source and destination stopped (two that overlap are
+   two streams, no change); a marker after the first packet; the first packet of an RFC 4733
+   event, by a telephone-event payload type the reader names (the event's code is in the payload,
+   which is not kept); a gap, a silence of the sender past a threshold (100 ms by default),
+   measured between send instants, so a packet lost on the way makes none; stop. The view is
+   read when asked, never at `finish`; a run's report reads its trace once and keeps it.
 7. **The ladder and the dump.** A stream's events are media rows between the SIP rows they
-   happened between, and the HTML joins one stream's rows with one bar beside the sender's lane.
-   A failure dump lists each stream and the packets sent within 100 ms of the instant the run
-   failed. The normalized projection (ADR-0024 §7) drops media rows, as it drops HTTP: whether a
-   lane's target carries media is a lane fact. A doc, report or dump with no media is unchanged.
+   happened between, each labelled by its packet's fate, and the HTML joins one stream's rows
+   with one bar beside the sender's lane. A row of no fate seen is no loss: a capture's trace
+   marks no packet lost. A failure dump lists each stream and the packets sent within 100 ms of
+   the instant the run failed. Both read the streams with the options the run names
+   (`Harness::read_streams_with`: its telephone-event payload type, its gap). The normalized
+   projection (ADR-0024 §7) drops media rows, as it drops HTTP: whether a lane's target carries
+   media is a lane fact. A doc, report or dump with no media is unchanged.
 
 ## Consequences
 
@@ -66,5 +82,8 @@ same rules screen a capture, so what they read cannot be a harness type.
 - The recorder keeps two events per settled datagram (136 bytes each with their stamp), folded
   into one record when read. A send that never settles (toward an address no endpoint holds)
   keeps its in-flight entry until the recording is dropped.
-- A test of media asserts on `RunReport::media` and `RunReport::streams`, not on SIP entries.
-- A binary datagram that reads as RTP is media, whatever a test meant it to be.
+- A test of media binds its endpoints through the media view and asserts on `RunReport::media`
+  and `RunReport::streams`, not on SIP entries. A media endpoint bound as a SIP bind records
+  its RTP as SIP events, as before this plane.
+- A SIP test cannot change by the plane: a datagram between SIP binds is SIP whatever it reads
+  as, a mutated first octet of 0x80 included.

@@ -353,9 +353,10 @@ Full definitions: [docs/glossary/rtp-player.md](docs/glossary/rtp-player.md).
 
 Full definitions: [docs/glossary/rtp-trace.md](docs/glossary/rtp-trace.md).
 
-- **Media record**: one RTP or RTCP datagram of a trace: stamp and instant of its send, source, destination, header fields, payload length and payload hash, fate; fixed size, never the payload (`MediaRecord`).
-- **Payload hash**: the 64-bit FNV-1a hash of an RTP payload without its padding, or of a whole RTCP datagram; packets of two hops compare by it (`PayloadHash`).
-- **Fate**: what became of a recorded datagram: in flight, delivered, lost by the loss model, or refused.
+- **Media bind**: an endpoint a scene binds through the recording's media view (`media_view`, `Harness::bind_media_peer`); a datagram between two media binds is media, whatever it reads as. Every other bind is a SIP bind.
+- **Media record**: one datagram between two media binds: stamp and instant of its send, source, destination, its RTP or RTCP header fields or, unreadable, its length, payload length and payload hash, fate; fixed size, never the payload (`MediaRecord`).
+- **Payload hash**: the 64-bit FNV-1a hash of an RTP payload without its padding, or of any other whole datagram; packets of two hops compare by it (`PayloadHash`).
+- **Fate**: what became of a recorded datagram: in flight (no fate seen, as a capture sees every packet), delivered, lost by the loss model, or refused.
 - **Flow**: one direction of media for one source: source, destination, SSRC; what a trace is queried by.
 - **Stream**: the RTP packets of one flow, viewed as one span with its counts, payload types and events (`StreamView`); a ladder draws it as one bar. Avoid: call leg.
-- **Stream event**: what happened in a stream at one packet: start, an SSRC new on its path, a marker, an RFC 4733 event, a gap, stop.
+- **Stream event**: what happened in a stream at one packet: start, an SSRC change (the stream takes over a path every earlier stream left), a marker, an RFC 4733 event, a gap (a silence of the sender), stop.
