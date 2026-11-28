@@ -71,6 +71,7 @@ impl Puller {
                 held_meetings: Default::default(),
                 carried: Default::default(),
                 asks: None,
+                kept: Default::default(),
             },
             status_rx,
         )

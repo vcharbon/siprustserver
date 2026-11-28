@@ -10,9 +10,10 @@ use topology::Peer;
 /// Resolves a [`Peer`] to its replication [`SocketAddr`], **fresh on every
 /// connect attempt** (ADR-0012 D3). Async so a real impl can DNS-resolve a stable
 /// per-pod name (`tokio::net::lookup_host`) without blocking the runtime; `None`
-/// means "unresolvable right now" — the puller treats it as a failed connect and
-/// backs off, then retries (re-resolving). For sim tests / bare-IP hosts this is
-/// an instant map lookup or parse.
+/// means "unresolvable right now": the puller connects to the address an
+/// earlier lookup found, and with none kept tries the lookup again within its
+/// connect bound, reading nothing of the peer when every one finds none. For
+/// sim tests / bare-IP hosts this is an instant map lookup or parse.
 #[async_trait]
 pub trait PeerResolver: Send + Sync {
     /// Resolve `peer` to its replication socket address, or `None` if it cannot

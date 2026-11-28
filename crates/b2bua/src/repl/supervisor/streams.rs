@@ -18,6 +18,9 @@ enum Reconnect {
     Failed,
     /// The peer took the connection: its stream is open.
     Open,
+    /// No address was found for the peer and none was kept: nothing was
+    /// tried, and nothing is read of it.
+    Unresolved,
 }
 
 impl ReplicationSupervisor {
@@ -45,6 +48,9 @@ impl ReplicationSupervisor {
     ///   such frame, asks the puller for one connect at once, skipping the
     ///   backoff, bounded by the connect bound: a connect refused or run out
     ///   confirms it; one the peer takes opens a stream, read as an open one.
+    ///   A lookup that finds no address falls back on the address kept; with
+    ///   none kept, the connect bound runs out with nothing tried, and that
+    ///   never confirms it.
     /// - No Backup puller running, parked or replaced meanwhile, confirms it.
     pub async fn confirms_dead(&self, peer: &str, since: Instant) -> bool {
         self.confirms(peer, since, |s| s.last_frame_gen).await
@@ -96,6 +102,7 @@ impl ReplicationSupervisor {
         let reconnect = tokio::select! {
             attempt = attempt => match attempt {
                 Ok(Attempt::Connected) => Reconnect::Open,
+                Ok(Attempt::Unresolved) => Reconnect::Unresolved,
                 Ok(Attempt::Failed) | Err(_) => Reconnect::Failed,
             },
             status = rx.wait_for(|s| s.streaming || read.decided(s)) => match status {
@@ -109,7 +116,7 @@ impl ReplicationSupervisor {
         // the peer.
         match reconnect {
             Reconnect::Failed if read.heard(&rx.borrow()) => false,
-            Reconnect::Heard => false,
+            Reconnect::Heard | Reconnect::Unresolved => false,
             Reconnect::Failed => true,
             Reconnect::Open => self.open_ends_unheard(&mut rx, read).await != Open::Heard,
         }

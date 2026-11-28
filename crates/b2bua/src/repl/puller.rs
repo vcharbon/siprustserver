@@ -111,6 +111,7 @@ mod config;
 mod connect_now;
 mod connecting;
 mod held_meetings;
+mod kept_addr;
 mod status;
 mod wiring;
 use apply::{ApplyMode, ApplyOutcome};
@@ -118,6 +119,7 @@ pub(crate) use carried::CarriedCopies;
 pub use config::{PullerConfig, DEFAULT_BOOTSTRAP_HARD_TIMEOUT_MS};
 use connect_now::Asks;
 pub use connect_now::{Attempt, ConnectNow};
+pub(crate) use kept_addr::KeptAddr;
 pub use status::{PullerStatus, ROUTER_AGE_BOUND};
 
 /// What ended a single `run_once` connection attempt — drives the supervisor's
@@ -218,6 +220,9 @@ pub struct Puller {
     /// ([`connect_now`](Self::connect_now)); `None` when no handle was made.
     /// Taken by [`run`](Self::run).
     asks: Option<connect_now::AskRx>,
+    /// The peer's address as the last lookup that found one gave it, what a
+    /// connect falls back on when a lookup finds none.
+    kept: KeptAddr,
 }
 
 impl Puller {

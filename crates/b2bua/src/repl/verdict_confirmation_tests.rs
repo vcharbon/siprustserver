@@ -23,6 +23,8 @@
 //!   only Noops past the router-age bound          → confirmed past the silence bound
 //!   hearing: a new generation that wrote nothing  → unheard until its first write
 //!   hearing: the peer left the set               → unheard, then no flow once confirmed
+//!   no address found, one kept                   → the connect goes to it: not confirmed
+//!   no address found or kept                     → no connect, not confirmed at the bound
 //! ```
 
 use std::net::SocketAddr;
@@ -43,8 +45,8 @@ use topology::{Peer, SimulatedMembership};
 
 use super::test_support::{fast_config, one_peer, tick};
 use super::{
-    FnPeerResolver, Hearing, PullerConfig, ReplicatingCallStore, ReplicationSupervisor,
-    ROUTER_AGE_BOUND,
+    FnPeerResolver, Hearing, PeerResolver, PullerConfig, ReplicatingCallStore,
+    ReplicationSupervisor, ROUTER_AGE_BOUND,
 };
 
 const PEER: &str = "w0";
@@ -215,6 +217,14 @@ async fn backing_up(config: PullerConfig) -> (ReplicationSupervisor, Arc<Script>
 async fn backing_up_in(
     config: PullerConfig,
 ) -> (ReplicationSupervisor, Arc<Script>, Arc<SimulatedMembership>) {
+    backing_up_resolved(config, FnPeerResolver(|_: &Peer| peer_addr())).await
+}
+
+/// [`backing_up_in`], the peer's address found by `resolve`.
+async fn backing_up_resolved(
+    config: PullerConfig,
+    resolve: impl PeerResolver + 'static,
+) -> (ReplicationSupervisor, Arc<Script>, Arc<SimulatedMembership>) {
     let script = Arc::new(Script {
         answer: watch::Sender::new(Answer::Take),
         connects: Mutex::default(),
@@ -226,7 +236,7 @@ async fn backing_up_in(
     });
     let clock = Clock::test_at(0);
     let store = ReplicatingCallStore::new(1, clock.clone());
-    let resolve = Arc::new(FnPeerResolver(|_: &Peer| peer_addr()));
+    let resolve = Arc::new(resolve);
     let net = Arc::new(ScriptNet(script.clone()));
     let sup = ReplicationSupervisor::with_config("w1", net, store, resolve, config);
     let membership = one_peer(PEER, &clock);
@@ -635,4 +645,52 @@ async fn a_peer_leaving_the_set_is_not_heard_while_its_departure_is_confirmed() 
     script.hang_up();
     tick(1_000).await;
     assert_eq!(sup.hearing(PEER), Hearing::NoFlow, "the departure confirmed: no flow runs");
+}
+
+/// A resolver that finds the peer while `finds` reads `true`, and no address
+/// otherwise, as a name lookup during a name service outage.
+struct Outage(Arc<AtomicBool>);
+
+#[async_trait]
+impl PeerResolver for Outage {
+    async fn resolve(&self, _peer: &Peer) -> Option<SocketAddr> {
+        self.0.load(Ordering::SeqCst).then(peer_addr)
+    }
+}
+
+/// A peer found once, then never: its stream ends and the verdict's connect
+/// goes to the address kept, where the peer answers, so it is not confirmed.
+#[tokio::test(start_paused = true)]
+async fn a_lookup_finding_no_address_connects_to_the_kept_one_and_refutes_the_verdict() {
+    let finds = Arc::new(AtomicBool::new(true));
+    let (sup, script, _) = backing_up_resolved(fast_config(), Outage(finds.clone())).await;
+    tick(1_000).await;
+    finds.store(false, Ordering::SeqCst);
+    into_a_long_backoff(&script).await;
+    let at = Instant::now();
+    let confirmed = verdict(&sup);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(confirmed.is_finished(), "answered by the connect to the kept address");
+    assert!(!confirmed.await.unwrap(), "a frame from the peer: not confirmed");
+    assert_eq!(script.last_connect(), at, "the connect was made at the verdict");
+}
+
+/// A peer no lookup ever found: the verdict's attempt tries the lookup until
+/// the connect bound runs out, connects nowhere, and confirms nothing.
+#[tokio::test(start_paused = true)]
+async fn no_address_found_or_kept_confirms_nothing_at_the_connect_bound() {
+    let finds = Arc::new(AtomicBool::new(false));
+    let (sup, script, _) = backing_up_resolved(fast_config(), Outage(finds)).await;
+    tick(5_000).await;
+    assert_eq!(sup.hearing(PEER), Hearing::Unheard, "past both hard timers the Backup flow runs");
+    let at = Instant::now();
+    let confirmed = verdict(&sup);
+    tokio::time::sleep_until(at + CONNECT_BOUND - Duration::from_millis(1)).await;
+    settle().await;
+    assert!(!confirmed.is_finished(), "undecided within the connect bound");
+    tokio::time::sleep_until(at + CONNECT_BOUND).await;
+    settle().await;
+    assert!(confirmed.is_finished(), "answered at the connect bound");
+    assert!(!confirmed.await.unwrap(), "no address: not confirmed");
+    assert!(script.connects.lock().unwrap().is_empty(), "no connect was made");
 }

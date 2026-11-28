@@ -5,7 +5,7 @@
 use repl_net::frame::{Partition, Watermark};
 use tokio::sync::watch;
 
-use crate::repl::puller::{CarriedCopies, ConnectNow, PullerStatus};
+use crate::repl::puller::{CarriedCopies, ConnectNow, KeptAddr, PullerStatus};
 
 /// Per-`(ordinal, flow)` retained replication state — survives Park/disconnect/
 /// re-add. One of these per flow lives inside a [`PeerEntry`].
@@ -50,6 +50,10 @@ pub(super) struct FlowState {
     /// The run of the puller last spawned for this flow: unique to that
     /// puller among every flow this supervisor spawned (`0`: none yet).
     pub(super) run: u64,
+    /// The peer's address as the flow's last lookup that found one gave it,
+    /// handed to each puller spawned, so a respawn reaches the peer where it
+    /// was last found when a lookup finds none.
+    pub(super) kept: KeptAddr,
 }
 
 impl FlowState {
@@ -73,6 +77,7 @@ impl FlowState {
             connect_failed: false,
             carried: CarriedCopies::default(),
             run: 0,
+            kept: KeptAddr::default(),
         }
     }
 

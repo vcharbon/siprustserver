@@ -84,9 +84,10 @@ impl FailoverHarness {
     }
 
     /// Fail every lookup of `ordinal`'s replication address, as a DNS outage
-    /// does: each node's resolver finds no address for it, so a puller's
-    /// connect to it reaches nothing, while its listener answers at its
-    /// address and streams already open are untouched. Lifted by
+    /// does: each node's resolver finds no address for it, so a puller
+    /// connects only to the address an earlier lookup found, while its
+    /// listener answers at its address and streams already open are
+    /// untouched. Lifted by
     /// [`restore_lookups`](Self::restore_lookups), never by a heal. Marker.
     pub fn fail_lookups(&mut self, ordinal: &str) {
         self.tamper();
