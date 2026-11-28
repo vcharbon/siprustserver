@@ -4112,6 +4112,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtp-trace"
+version = "0.1.0"
+dependencies = [
+ "rtp-wire",
+]
+
+[[package]]
 name = "rtp-wire"
 version = "0.1.0"
 dependencies = [

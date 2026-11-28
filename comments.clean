@@ -12,6 +12,7 @@ scan crates/media-relay
 scan crates/media-relay-core
 scan crates/rtp-player
 scan crates/rtp-player-core
+scan crates/rtp-trace
 scan crates/rtp-wire
 scan crates/sip-proxy
 scan crates/sip-proxy-runner
