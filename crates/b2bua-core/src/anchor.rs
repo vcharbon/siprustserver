@@ -178,15 +178,20 @@ pub fn keep_anchor(to: &mut Call, anchor: &CallAnchor) {
 }
 
 /// `call` after `write`, a service's own write to it, its anchor's slot as
-/// it was before: no service, whatever its id, takes or clears the slot. A
-/// call whose slot `write` leaves as it is, one carrying no anchor
-/// included, is left as `write` made it.
+/// it was before: no service, whatever its id, takes or clears the slot,
+/// and a call that had no ext map before and holds an empty one after the
+/// slot is put back has none again. A call whose slot `write` leaves as it
+/// is, one carrying no anchor included, is left as `write` made it.
 pub(crate) fn guarded_from(call: &mut Call, write: impl FnOnce(&mut Call)) {
     let slot = |call: &Call| call.ext.as_ref().and_then(|ext| ext.get(ANCHOR_EXT)).cloned();
     let held = slot(call);
+    let had_ext = call.ext.is_some();
     write(call);
     if slot(call) != held {
         call::helpers::set_call_ext(call, ANCHOR_EXT, held);
+        if !had_ext && call.ext.as_ref().is_some_and(|ext| ext.is_empty()) {
+            call.ext = None;
+        }
     }
 }
 
