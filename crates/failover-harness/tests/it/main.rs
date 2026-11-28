@@ -83,6 +83,7 @@ mod live_primary_read_dead_while_its_invite_rings;
 mod liveness_on_the_probe;
 mod long_ring_ha;
 mod message_ring_takeover;
+mod misread_after_the_reclaim;
 mod new_call_acceptance;
 mod new_call_queue_headroom;
 mod new_call_replication_window;
