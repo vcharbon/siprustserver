@@ -114,8 +114,19 @@ test-cpu-quota:
 
 # ── review gates ───────────────────────────────────────────────────────
 
-lint: file-size comments purity panic-sites audit-gate
+lint: file-size comments purity panic-sites audit-gate media-off
     cargo clippy --workspace --all-targets
+
+# The engine without the `media` feature (docs/glossary/media-relay.md), the
+# build of an embedder that gives the worker no media relay: the libraries
+# checked, then clippy with every warning denied (but too_many_lines, the
+# ratchet) and the tests of the three crates that gate it. The workspace's own
+# runs unify the feature on (media-anchor asks for it), so these packages run
+# alone, with no member that turns it on in their graph.
+media-off:
+    cargo check -p sip-message -p b2bua-core -p b2bua --lib
+    cargo clippy -p sip-message -p b2bua-core -p b2bua --all-targets -- -D warnings -A clippy::too_many_lines
+    cargo nextest run -p sip-message -p b2bua-core -p b2bua --no-fail-fast
 
 # In-body comment ban on the modules comments.clean lists, those the
 # delete-comment skill swept: a comment is a doc comment stating its item's

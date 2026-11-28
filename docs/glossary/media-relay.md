@@ -91,6 +91,26 @@ keys on, as a production relay gives, is left to the same design.
 A worker given no media relay anchors no call (`b2bua::anchor`). Not a
 message anchor (a shape's message name), nor a max-duration anchor.
 
+**Media feature**:
+The cargo feature `media` of `sip-message`, `b2bua-core`, `b2bua` and
+`b2bua-harness`, off by default; `media-anchor` turns it on. A build without
+it compiles none of the anchored call: `sip_message::sdp_anchor`, the
+`anchor` modules of `b2bua-core` and `b2bua`, the `Anchor` effect, the
+anchor's obligation kind, `RouterCtx::anchor`, the relay parameter of
+`handle_initial_invite`, `B2buaCore::spawn_anchored` and the harness's
+`anchor` builder. Each other place the engine reaches the anchor is one call
+whose feature-off twin (`anchor_off.rs`) leaves what it is handed as it is.
+The three crates' public API is then that of a worker with no relay, and no
+record the engine writes holds an anchor.
+Unconditional, in both builds: a key of a call's ext that begins with `@`
+(`b2bua_sdk::service::CORE_SLOT_PREFIX`) is a core slot. No service id
+begins with it (`define_service!` refuses one), no rule's `MergeCallExt`
+and no service's seed writes one, no decision is sent one, and the ext cap
+counts none. The anchor's slot is one of them.
+The workspace's own runs build every member with the feature on, since
+`media-anchor` asks for it; `just media-off` checks, lints and tests the
+three crates alone, without it.
+
 Not built for an anchored call:
 
 - a domain in `c=` (RFC 4566 §5.7): the stream is moved onto the relay, no
