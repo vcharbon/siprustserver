@@ -1,7 +1,8 @@
 //! Properties over arbitrary input: any records, of any bytes, addresses
 //! and instants, are checked without a panic, every RTP record is counted
-//! in one screened stream and every finding stands at a record's stamp;
-//! any script the player plays is checked with no gating finding.
+//! in one screened stream, every packet sent to an element is counted once
+//! by its fate and every finding stands at a record's stamp; any script the
+//! player plays is checked with no gating finding.
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -93,6 +94,7 @@ proptest! {
         raw in vec(record(), 0..200),
         screen in any::<bool>(),
         signalling in proptest::option::of(signalling()),
+        elements in vec(address(), 0..3),
     ) {
         let records: Vec<MediaRecord> = raw
             .into_iter()
@@ -107,7 +109,8 @@ proptest! {
             })
             .collect();
         let purpose = if screen { Purpose::Screen } else { Purpose::Assert };
-        let options = Options { purpose, formats: formats(), signalling, ..Options::assert_exact() };
+        let elements: BTreeSet<SocketAddr> = elements.into_iter().collect();
+        let options = Options { purpose, formats: formats(), signalling, elements: elements.clone(), ..Options::assert_exact() };
         let report = check(&MediaTrace::new(records.clone()), options.clone());
 
         let rtp = records.iter().filter(|r| r.seen.rtp().is_some()).count();
@@ -115,6 +118,12 @@ proptest! {
         prop_assert_eq!(screened, u64::try_from(rtp).unwrap());
         let stamps: BTreeSet<u64> = records.iter().map(|r| r.stamp).collect();
         prop_assert!(report.findings().iter().all(|f| stamps.contains(&f.stamp) && f.count >= 1));
+        let to_elements = records.iter().filter(|r| elements.contains(&r.to)).count();
+        let sent: u64 = report.forwarding().iter().map(|(_, f)| f.sent).sum();
+        prop_assert_eq!(sent, u64::try_from(to_elements).unwrap());
+        for (hop, f) in report.forwarding() {
+            prop_assert_eq!(f.sent, f.lost + f.refused + f.forwarded + f.not_forwarded, "{:?}", hop);
+        }
 
         let mut fed = Checker::new(options);
         for r in &records {
