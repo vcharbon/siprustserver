@@ -1,9 +1,10 @@
-//! The discharge of an anchored call a stuck poll holds (ADR-0057 §6)
-//! releases its relay session by name, from the record as the store holds
-//! it: a live record ends through the one enforcement path, whose settle
-//! owes the release; a record the stuck turn already landed terminated has
-//! its key and its session released with no turn, since the turn that
-//! settled them never left.
+//! The discharge of a call a stuck poll holds (ADR-0057 §6), its record
+//! owing a relay session, releases the session by name, from the record as
+//! the store holds it: a live record ends through the one enforcement path,
+//! whose settle owes the release; a record the stuck turn already landed
+//! terminated has its key and its session released with no turn, since the
+//! turn that settled them never left. Each record here owes the session as a
+//! creation write leaves it.
 
 use std::sync::Arc;
 
@@ -29,13 +30,13 @@ async fn discharged(call: call::Call) -> (String, Vec<String>) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_stuck_live_call_is_discharged_with_its_session_released() {
+async fn the_discharge_of_a_live_record_owing_a_session_releases_it() {
     let (name, released) = discharged(born()).await;
     assert_eq!(released, vec![name], "the forced end releases the session by its name");
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_stuck_turns_terminated_record_is_discharged_with_its_session_released() {
+async fn the_discharge_of_a_landed_terminated_record_owing_a_session_releases_it() {
     let mut call = born();
     call.state = CallModelState::Terminated;
     call::testkit::stage_leg(&mut call.a_leg, LegState::Terminated);

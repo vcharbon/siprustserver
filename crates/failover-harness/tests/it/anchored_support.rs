@@ -19,6 +19,7 @@ pub(crate) struct SharedRelay {
     asked: Mutex<Vec<String>>,
     released: Mutex<Vec<String>>,
     hang_next: AtomicBool,
+    hung: Mutex<Option<tokio::task::Id>>,
 }
 
 impl SharedRelay {
@@ -42,6 +43,11 @@ impl SharedRelay {
     pub(crate) fn released(&self) -> Vec<String> {
         self.released.lock().unwrap().clone()
     }
+
+    /// The task of the allocation never answered, once one was asked.
+    pub(crate) fn hung_task(&self) -> Option<tokio::task::Id> {
+        *self.hung.lock().unwrap()
+    }
 }
 
 /// The relay's address of `port` (RFC 5737).
@@ -59,6 +65,7 @@ impl AnchorPort for SharedRelay {
         self.held.lock().unwrap().insert(session.to_string());
         self.asked.lock().unwrap().push(session.to_string());
         if self.hang_next.swap(false, Ordering::SeqCst) {
+            *self.hung.lock().unwrap() = tokio::task::try_id();
             std::future::pending::<()>().await;
         }
         Ok(AnchorGrant { caller: at(30000), callee: at(30002) })

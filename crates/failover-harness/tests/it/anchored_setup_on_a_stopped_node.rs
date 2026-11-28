@@ -1,38 +1,46 @@
 //! **A node that stops between its relay allocation and its call's first
 //! commit leaves the session to the call's backup.** The call's creation
 //! write reached the backup owing the session by its name before the node
-//! asked the relay; the backup takes the undecided call over, asks the
-//! decision again, allocates under the same name, and the call's end
-//! releases the one session both allocations name.
+//! asked the relay. The backup ends the call without asking the relay
+//! anything, and that end releases the session the stopped node allocated:
+//! the call's caller CANCELs it, or its start bound has passed and the backup
+//! refuses it unasked.
 //!
 //! ```text
 //!   alice ─INVITE─▶ proxy ─▶ primary ── creation write ─▶ backup
 //!                            primary ── allocate(name) ─▶ relay   (never answered)
 //!                            ✗ primary killed ✗
-//!   backup asks again, allocate(name) ─▶ relay, bob dialled, answers, hangs up
+//!   alice CANCELs, or the backup refuses her 503: the backup asks the relay nothing
 //!   the session the stopped node allocated is released
 //! ```
 
 use std::time::Duration;
 
-use failover_harness::assert_call_fully_released;
+use failover_harness::{assert_call_fully_released, WorkerHealth};
 
 use crate::anchored_support::{anchored_on, SharedRelay};
 use crate::departure_support::{kill_announced, placed};
-use crate::inflight_resend::{bring_up, split_mut, survivor_of};
-use crate::undecided_call_settled_on_departure::answer_and_hang_up;
+use crate::inflight_resend::{
+    bring_up, reboot_and_reclaim, settle_to_one_cdr, split_mut, survivor_of,
+};
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ALICE: &str = "127.0.0.1:5060";
 const BOB: &str = "127.0.0.1:5070";
 
+/// The node dies with no departure told, the proxy reads it dead, and the
+/// caller CANCELs: the backup takes the call over on the CANCEL, answers it
+/// and ends the call, never asking the decision or the relay, and defers the
+/// end to the node, which no verdict reads dead. The node restarts and
+/// reclaims the ended call: the session is released once the call is over.
 #[tokio::test(start_paused = true)]
-async fn a_node_stopping_inside_its_allocation_leaves_the_session_to_the_backup() {
+async fn a_cancel_on_the_backup_releases_the_session_a_node_stopping_inside_its_allocation_left() {
     let name = "anchored-node-stops-inside-its-allocation";
     let (mut fh, relay) = anchored_on(name, SharedRelay::hanging_first());
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let (proxy, mut w_b1, mut w_b2) = bring_up(&mut fh).await;
+    let (mut proxy, mut w_b1, mut w_b2) = bring_up(&mut fh).await;
+    proxy.tell_no_dead_verdict();
 
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
     call.expect(100).await;
@@ -40,22 +48,23 @@ async fn a_node_stopping_inside_its_allocation_leaves_the_session_to_the_backup(
     fh.advance(Duration::from_millis(50)).await;
     assert_eq!(relay.held().len(), 1, "the primary's consult allocated, unanswered");
 
+    let (primary, _) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
+    fh.mark(&pri_ord, None, "crash", "node down inside its allocation, departure unannounced");
+    primary.crash();
+    proxy.set_health(&pri_ord, WorkerHealth::Dead);
+    fh.advance(Duration::from_millis(300)).await;
+    let mut cancel = call.cancel().await;
+    cancel.expect(200).await;
+    call.expect(487).await;
+    fh.advance(Duration::from_secs(5)).await;
+    assert_eq!(relay.asked().len(), 1, "the backup asks the relay nothing");
+
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
-    kill_announced(&mut fh, primary, survivor, &pri_ord, &proxy).await;
-    answer_and_hang_up(&mut call, &bob).await;
-    let survivor = survivor_of(&pri_ord, &w_b1, &w_b2);
-    let released = fh
-        .settle_terminal(async || {
-            survivor.memory_clean() && !survivor.holds_any_trace(&call_ref).await
-        })
-        .await;
-    assert!(released, "nothing of the call is left live or stored");
-    fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
-    let asked = relay.asked();
-    assert_eq!(asked.len(), 2, "the backup's consult allocated again");
-    assert_eq!(asked[0], asked[1], "under the name the stopped node allocated");
-    assert_eq!(relay.held(), Vec::<String>::new(), "the call's end released the session");
-    assert_call_fully_released(&[survivor], &call_ref).await;
+    reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
+    settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    assert_eq!(relay.asked().len(), 1, "no node asks the relay again");
+    assert_eq!(relay.held(), Vec::<String>::new(), "the cancelled call's end released the session");
+    assert_call_fully_released(&[survivor_of(&pri_ord, &w_b1, &w_b2)], &call_ref).await;
     drop(proxy);
 }
 

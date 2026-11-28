@@ -1,13 +1,13 @@
 //! A relay session is owed from the call's birth: an opening turn that the
 //! relay answered and that never lands what the relay granted still ends
 //! with the session released. The turn panics once the relay allocated, or
-//! the setup budget runs out while the allocation is still awaited; either
-//! way the caller is answered 503 from the record her INVITE's turn created.
-//! A call its decision refuses in that turn owes no session and asks the
-//! relay for nothing.
+//! the setup budget runs out while the allocation, one side held, is still
+//! awaited; either way the caller is answered 503 from the record her
+//! INVITE's turn created. A call its decision refuses in that turn owes no
+//! session and asks the relay for nothing.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -16,23 +16,15 @@ use b2bua::decision::test_adapter::reject;
 use b2bua::decision::ScriptedDecisionEngine;
 use b2bua_harness::{settle_until, B2buaSut};
 use media_anchor::RelayAnchor;
+use media_relay::RelayHandle;
+use media_relay_core::Side;
 
 use crate::scene::{Anchored, HOP, OFFER};
 
-/// What a port does once the relay granted the allocation it forwarded.
-#[derive(Clone, Copy)]
-enum Then {
-    /// The turn panics.
-    Panic,
-    /// The allocation is never answered.
-    Hang,
-}
-
-/// The relay's anchor, its allocation answered by `then` once the relay
-/// granted it.
+/// The relay's anchor, whose opening turn panics once the relay granted the
+/// allocation it forwarded.
 struct Granted {
     anchor: RelayAnchor,
-    then: Then,
 }
 
 #[async_trait]
@@ -44,10 +36,32 @@ impl AnchorPort for Granted {
     async fn allocate(&self, call: &str) -> Result<AnchorGrant, AnchorRefused> {
         let granted = self.anchor.allocate(call).await;
         assert!(granted.is_ok(), "the relay grants the call its session");
-        match self.then {
-            Then::Panic => panic!("the opening turn panics once the relay allocated"),
-            Then::Hang => std::future::pending().await,
-        }
+        panic!("the opening turn panics once the relay allocated");
+    }
+
+    fn command(&self, command: AnchorCommand) {
+        self.anchor.command(command);
+    }
+}
+
+/// The relay's anchor, whose allocation takes the session's side A on
+/// `relay` and is never answered: the setup stops between its two sides.
+struct SideAOnly {
+    anchor: RelayAnchor,
+    relay: Arc<OnceLock<RelayHandle>>,
+}
+
+#[async_trait]
+impl AnchorPort for SideAOnly {
+    fn pair(&self) -> &str {
+        self.anchor.pair()
+    }
+
+    async fn allocate(&self, call: &str) -> Result<AnchorGrant, AnchorRefused> {
+        let relay = self.relay.get().expect("the scene's relay is handed over");
+        let side_a = relay.allocate(RelayAnchor::relay_session(call), Side::A).await;
+        assert!(side_a.is_ok(), "the relay grants the session's side A");
+        std::future::pending().await
     }
 
     fn command(&self, command: AnchorCommand) {
@@ -58,10 +72,9 @@ impl AnchorPort for Granted {
 /// The setup budget of the scene's calls.
 const BUDGET: Duration = Duration::from_secs(2);
 
-/// A B2BUA whose relay port answers its allocations by `then`, under a setup
-/// budget of [`BUDGET`].
-async fn anchored(name: &str, then: Then) -> Anchored {
-    let port = move |anchor| Arc::new(Granted { anchor, then }) as Arc<dyn AnchorPort>;
+/// A B2BUA driving the port `port` makes of the relay's anchor, under a
+/// setup budget of [`BUDGET`].
+async fn anchored(name: &str, port: impl FnOnce(RelayAnchor) -> Arc<dyn AnchorPort>) -> Anchored {
     let budget = |c: &mut b2bua::config::B2buaConfig| {
         c.call_control_timeout_ms = i64::try_from(BUDGET.as_millis()).unwrap();
     };
@@ -71,7 +84,8 @@ async fn anchored(name: &str, then: Then) -> Anchored {
 
 #[tokio::test(start_paused = true)]
 async fn an_opening_turn_that_panics_after_its_allocation_releases_the_session() {
-    let anchored = anchored("anchored-opening-panic", Then::Panic).await;
+    let port = |anchor| Arc::new(Granted { anchor }) as Arc<dyn AnchorPort>;
+    let anchored = anchored("anchored-opening-panic", port).await;
     let scene = &anchored.scene;
     let mut call =
         scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
@@ -85,13 +99,17 @@ async fn an_opening_turn_that_panics_after_its_allocation_releases_the_session()
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_setup_budget_spent_inside_the_allocation_releases_what_the_relay_holds() {
-    let anchored = anchored("anchored-budget-in-allocation", Then::Hang).await;
+async fn a_setup_budget_spent_between_the_two_sides_releases_what_the_relay_holds() {
+    let relay = Arc::new(OnceLock::new());
+    let handed = relay.clone();
+    let port = |anchor| Arc::new(SideAOnly { anchor, relay: handed }) as Arc<dyn AnchorPort>;
+    let anchored = anchored("anchored-budget-between-the-sides", port).await;
+    assert!(relay.set(anchored.relay.clone()).is_ok(), "the relay is handed over once");
     let scene = &anchored.scene;
     let mut call =
         scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
     scene.h.advance(HOP * 3).await;
-    assert_eq!(anchored.sessions().await, 1, "the relay allocated the session");
+    assert_eq!(anchored.sessions().await, 1, "the relay holds the session's side A");
     scene.h.advance(BUDGET).await;
     let refused = call.expect(503).await;
     assert_eq!(refused.reason(), b2bua::anchor::NO_ANCHOR_REASON);
