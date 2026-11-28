@@ -590,3 +590,47 @@ async fn a_reconnect_carrying_stale_noops_confirms_the_verdict() {
     assert!(confirmed.is_finished(), "answered within the silence bound of the reconnect");
     assert!(confirmed.await.unwrap(), "only stale Noops arrived: confirmed");
 }
+
+/// The peer wrote, then restarted: its new generation's `Noop`s speak for
+/// none of the calls its writes carried, so the flow does not hear it until
+/// that generation writes.
+#[tokio::test(start_paused = true)]
+async fn a_restarted_peer_is_not_heard_until_its_new_generation_writes() {
+    let (sup, script) = backing_up(fast_config()).await;
+    script.writes.store(true, Ordering::SeqCst);
+    script.hang_up();
+    tick(1_000).await;
+    assert_eq!(sup.hearing(PEER), Hearing::Heard, "the writer's own generation: heard");
+
+    script.writes.store(false, Ordering::SeqCst);
+    script.gen.store(2, Ordering::SeqCst);
+    script.hang_up();
+    tick(1_000).await;
+    assert_eq!(sup.heard_generation(PEER), Some(2), "the new generation's frames arrive");
+    assert_eq!(sup.hearing(PEER), Hearing::Unheard, "a generation that wrote nothing: unheard");
+
+    script.writes.store(true, Ordering::SeqCst);
+    script.hang_up();
+    tick(1_000).await;
+    assert_eq!(sup.hearing(PEER), Hearing::Heard, "its first write: heard");
+}
+
+/// A peer that left the membership set is not heard while its departure
+/// waits on its stream's confirmation, frames arriving or not; once the
+/// stream ends and the departure is confirmed, no flow runs.
+#[tokio::test(start_paused = true)]
+async fn a_peer_leaving_the_set_is_not_heard_while_its_departure_is_confirmed() {
+    let (sup, script, membership) = backing_up_in(fast_config()).await;
+    tick(1_000).await;
+    assert_eq!(sup.hearing(PEER), Hearing::Heard, "a streaming member: heard");
+
+    membership.remove(PEER);
+    tick(500).await;
+    assert!(sup.heard_from_since(PEER, Instant::now() - Duration::from_millis(450)));
+    assert_eq!(sup.hearing(PEER), Hearing::Unheard, "its stream speaks, it left the set: unheard");
+
+    script.answer(Answer::Refuse);
+    script.hang_up();
+    tick(1_000).await;
+    assert_eq!(sup.hearing(PEER), Hearing::NoFlow, "the departure confirmed: no flow runs");
+}
