@@ -16,9 +16,12 @@ _Avoid_: "counter", which suggests an order that the wrap breaks.
 
 **Extended sequence number**:
 A sequence number with the wraps of its stream counted above it (RFC 3550
-appendix A.1), held in 64 signed bits (`ExtendedSeq`). Its plain integer
-order is the order of the stream. The first number of a stream is its own
-value. A late packet sent before that first number's wrap is negative. A
+appendix A.1), held in 64 signed bits (`ExtendedSeq`). Within one
+numbering, from the tracker's start or a restart to the next restart, its
+plain integer order is the order of the stream. Across a restart it is not:
+the new numbering may hold smaller numbers, and the tracker's count of
+restarts tells the numberings apart. The first number of a numbering is its
+own value. A late packet sent before that first number's wrap is negative. A
 report block carries the low 32 bits (RFC 3550 §6.4.1).
 
 **Arrival**:
@@ -29,10 +32,22 @@ What a sequence number is to its stream so far, as the `SeqTracker` tells it:
   a copy of an earlier one;
 - a jump: too far from the highest for either. The tracker does not move;
 - a restart: the number after the last jump's. The source restarted its
-  sequence, and the tracker counts again from this number.
+  sequence, and the tracker counts again from this number, in a new
+  numbering. The restart carries the jump's packet placed in that numbering,
+  one before it.
 
-The limits are `max_dropout` 3000 and `max_misorder` 100 by default (RFC 3550
-appendix A.1). The tracker validates no source by probation.
+Every arrival but a jump counts as received (RFC 3550 appendix A.1); a
+restart resets the count to its own packet. The limits are `max_dropout`
+3000 and `max_misorder` 100 by default (RFC 3550 appendix A.1). The tracker
+validates no source by probation.
+
+**Reception**:
+What a receiver reports of one source (RFC 3550 appendix A.3), from a
+snapshot of the tracker: the packets expected from the base to the highest
+number, the packets received, the cumulative loss clamped to 24 signed bits,
+and, since the previous snapshot of the same numbering, the packets expected
+and received and the fraction lost in 1/256. Duplicates make the loss
+negative.
 
 **Padding-only packet**:
 An RTP packet whose padding takes every byte after its header, so its payload

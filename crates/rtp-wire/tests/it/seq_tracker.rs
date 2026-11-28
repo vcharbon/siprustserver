@@ -43,19 +43,30 @@ fn op() -> impl Strategy<Value = Op> {
     ]
 }
 
-/// The sender's line and what the receiver has seen of it.
+/// The sender's line and what the receiver has seen of it: the packets of
+/// the current numbering that arrived, and the numberings before it.
 struct Path {
     highest: i64,
     base: i64,
     last: Option<i64>,
     awaited: Option<Seq>,
     arrivals: Vec<(Seq, Arrival)>,
+    received: u64,
+    restarts: u64,
 }
 
 impl Path {
     fn new(first: u16) -> Self {
         let first = i64::from(first);
-        Self { highest: first, base: first, last: Some(first), awaited: None, arrivals: Vec::new() }
+        Self {
+            highest: first,
+            base: first,
+            last: Some(first),
+            awaited: None,
+            arrivals: Vec::new(),
+            received: 1,
+            restarts: 0,
+        }
     }
 
     /// A packet of the sender's line, at `position`, placed against the
@@ -71,6 +82,7 @@ impl Path {
             std::cmp::Ordering::Less => Arrival::Reordered { extended: ext(position) },
         };
         self.last = Some(position);
+        self.received += 1;
         self.arrivals.push((wire(position), expected));
     }
 
@@ -111,9 +123,11 @@ impl Path {
                 self.arrivals.push((seq, Arrival::Jump));
                 let restart = seq.advanced_by(1);
                 let position = i64::from(restart.get());
-                self.arrivals.push((restart, Arrival::Restart { extended: ext(position) }));
+                let arrival = Arrival::Restart { extended: ext(position), jump: ext(position - 1) };
+                self.arrivals.push((restart, arrival));
                 self.awaited = None;
                 (self.highest, self.base, self.last) = (position, position, Some(position));
+                (self.received, self.restarts) = (1, self.restarts + 1);
             }
         }
     }
@@ -141,6 +155,10 @@ proptest! {
         }
         prop_assert_eq!(tracker.highest(), ext(path.highest));
         prop_assert_eq!(tracker.base(), ext(path.base));
+        prop_assert_eq!(tracker.restarts(), path.restarts);
+        let reception = tracker.snapshot();
+        prop_assert_eq!(reception.received, path.received);
+        prop_assert_eq!(reception.expected, u64::try_from(path.highest - path.base + 1).expect("ahead of the base"));
     }
 }
 
@@ -180,9 +198,60 @@ fn rfc3550_a1_two_sequential_packets_after_a_jump_restart_the_count() {
     let mut t = SeqTracker::start(Seq::new(100), SeqLimits::default());
     assert_eq!(t.observe(Seq::new(40000)), Arrival::Jump);
     assert_eq!(t.highest(), ext(100));
-    assert_eq!(t.observe(Seq::new(40001)), Arrival::Restart { extended: ext(40001) });
+    assert_eq!(
+        t.observe(Seq::new(40001)),
+        Arrival::Restart { extended: ext(40001), jump: ext(40000) }
+    );
     assert_eq!(t.base(), ext(40001));
+    assert_eq!(t.restarts(), 1);
     assert_eq!(t.observe(Seq::new(40002)), Arrival::InOrder { extended: ext(40002), skipped: 0 });
+}
+
+/// RFC 3550 appendix A.1: a restart begins a numbering of its own, whose
+/// numbers may be smaller than the last one's; the count of restarts
+/// orders the numberings, and the jump's packet is the new one's first.
+#[test]
+fn rfc3550_a1_a_restart_begins_a_numbering_the_restarts_order() {
+    let mut t = SeqTracker::start(Seq::new(50000), SeqLimits::default());
+    assert_eq!(t.observe(Seq::new(50001)), Arrival::InOrder { extended: ext(50001), skipped: 0 });
+    assert_eq!(t.restarts(), 0);
+    assert_eq!(t.observe(Seq::new(10)), Arrival::Jump);
+    assert_eq!(t.observe(Seq::new(11)), Arrival::Restart { extended: ext(11), jump: ext(10) });
+    assert_eq!(t.restarts(), 1);
+    assert!((0, ext(50001)) < (t.restarts(), ext(10)), "the jump's packet comes after");
+    assert_eq!(t.observe(Seq::new(40000)), Arrival::Jump);
+    assert_eq!(
+        t.observe(Seq::new(40001)),
+        Arrival::Restart { extended: ext(40001), jump: ext(40000) }
+    );
+    assert_eq!(t.restarts(), 2);
+}
+
+/// RFC 3550 appendix A.1: a restart across the wrap counts from the new
+/// number's own value; the jump's packet, sent before the wrap, is
+/// negative.
+#[test]
+fn rfc3550_a1_a_restart_across_the_wrap() {
+    let mut t = SeqTracker::start(Seq::new(20000), SeqLimits::default());
+    assert_eq!(t.observe(Seq::new(65535)), Arrival::Jump);
+    assert_eq!(t.observe(Seq::new(0)), Arrival::Restart { extended: ext(0), jump: ext(-1) });
+    assert_eq!(t.observe(Seq::new(1)), Arrival::InOrder { extended: ext(1), skipped: 0 });
+}
+
+/// RFC 3550 appendix A.1: every packet but a jump is received, late and
+/// duplicate ones included; a restart counts again from its own packet.
+#[test]
+fn rfc3550_a1_received_counts_all_but_jumps() {
+    let mut t = SeqTracker::start(Seq::new(10), SeqLimits::default());
+    assert_eq!(t.received(), 1);
+    for seq in [11, 11, 9, 13] {
+        t.observe(Seq::new(seq));
+    }
+    assert_eq!(t.received(), 5);
+    assert_eq!(t.observe(Seq::new(40000)), Arrival::Jump);
+    assert_eq!(t.received(), 5);
+    assert!(matches!(t.observe(Seq::new(40001)), Arrival::Restart { .. }));
+    assert_eq!((t.received(), t.expected()), (1, 1));
 }
 
 /// RFC 3550 appendix A.1: a jump the next packet does not follow leaves
@@ -205,7 +274,10 @@ fn rfc3550_a1_the_awaited_number_outlives_accepted_packets() {
     assert_eq!(t.observe(Seq::new(40000)), Arrival::Jump);
     assert_eq!(t.observe(Seq::new(101)), Arrival::InOrder { extended: ext(101), skipped: 0 });
     assert_eq!(t.observe(Seq::new(102)), Arrival::InOrder { extended: ext(102), skipped: 0 });
-    assert_eq!(t.observe(Seq::new(40001)), Arrival::Restart { extended: ext(40001) });
+    assert_eq!(
+        t.observe(Seq::new(40001)),
+        Arrival::Restart { extended: ext(40001), jump: ext(40000) }
+    );
 }
 
 /// RFC 3550 appendix A.1: `MAX_DROPOUT` 3000 ahead and `MAX_MISORDER` 100

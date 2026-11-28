@@ -15,7 +15,8 @@
 //! - **Numbers that wrap** are types of their own. [`Seq`] and [`Timestamp`]
 //!   compare and subtract by serial arithmetic only (RFC 1982); neither
 //!   implements `Ord` or a `Sub` to a plain integer. [`SeqTracker`] gives
-//!   each sequence number its [`ExtendedSeq`] (RFC 3550 appendix A.1).
+//!   each sequence number its [`ExtendedSeq`] (RFC 3550 appendix A.1) and
+//!   counts the [`Reception`] a report block carries (appendix A.3).
 //! - [`demux`] tells RTP from RTCP on one port (RFC 5761 §4).
 //!
 //! No input panics: the crate indexes nothing, and clippy's
@@ -49,6 +50,7 @@ mod event;
 mod extended;
 mod ids;
 mod out;
+mod reception;
 pub mod rtcp;
 mod rtp;
 mod rtp_write;
@@ -59,6 +61,7 @@ pub use event::{EventError, TelephoneEvent, EVENT_BLOCK_LEN, MAX_VOLUME};
 pub use extended::{Arrival, ExtendedSeq, SeqLimits, SeqTracker};
 pub use ids::{PayloadType, Ssrc};
 pub use out::WriteError;
+pub use reception::Reception;
 pub use rtp::{Extension, RtpError, RtpPacket, FIXED_HEADER_LEN};
 pub use rtp_write::RtpHeader;
 pub use serial::{Seq, Timestamp};
