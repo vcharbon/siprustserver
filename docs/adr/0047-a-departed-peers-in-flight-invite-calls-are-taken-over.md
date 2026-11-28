@@ -33,7 +33,8 @@ unanswered (2.6 to 3.6 s after the death by default), or when a worker it read `
 its endpoint not ready and not terminating. A notice naming this node is ignored.
 
 The backup confirms the verdict on its own Backup flow from that peer: the stream ends with
-no frame, or one immediate connect is refused or runs out its bound. A frame from the peer
+no frame, or one immediate connect, to the address last found when a lookup finds none, is
+refused or runs out its bound of the backup's running time (ADR-0045). A frame from the peer
 after the verdict refutes it, unless it carries another incarnation generation, which
 confirms it. A write of a later generation stops the verdict's sweep. Two independent signals
 must agree, so a notice is advisory.

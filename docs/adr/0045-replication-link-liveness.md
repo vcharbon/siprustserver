@@ -17,8 +17,9 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
 
 ## Decision
 
-1. **Connect bound and backoff ceiling.** A puller gives up a connect after
-   `connect_timeout_ms` (2 s) in every phase, bootstrap or not, and backs off
+1. **Connect bound and backoff ceiling.** A puller gives up a connect attempt,
+   lookup and connect together, after `connect_timeout_ms` (2 s) in every
+   phase, bootstrap or not, and backs off
    from 100 ms doubling to `backoff_max_ms` (2 s). One attempt costs at most
    one connect bound, so the low ceiling is cheap, and it bounds how long a
    healed link waits for its next reconnect.
@@ -50,7 +51,10 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
 6. **Bounded lookup.** Each peer name lookup is bounded at 2 s, single-flight
    per name, with the stuck-lookup cap of `ResolvedTarget` (ADR-0043, the
    outbound backend client policy). A lookup past its bound reads as
-   unresolvable; a discovered peer then falls back to its pod IP.
+   unresolvable; a discovered peer then falls back to its pod IP. A lookup
+   that finds no address falls back on the address the flow last found; with
+   none, the attempt ends unresolved at the connect bound, and an unresolved
+   attempt confirms no dead verdict (ADR-0047 D1).
 7. **Boot refusals.** With replication on, a malformed peer list, a malformed
    link bound, an idle bound under twice the `Noop` interval, and a listen
    address that cannot be bound refuse the boot naming the variable. The host
@@ -71,6 +75,13 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    ordinary state after a reboot and is never a configuration error. It never
    gates readiness: peers stay excused by the bootstrap hard timer, and
    replication never gates readiness after the latch.
+11. **Running time.** The connect and idle bounds, a confirmation's wait on
+   an open stream and how recent a frame is for the peer to be heard count
+   the node's running time: the wall time less the gaps a 100 ms heartbeat on
+   the pullers' runtime could not beat through (a process or host freeze, a
+   starved runtime). A freeze shared with the peer reads as no silence of it.
+   A bound ending while the heartbeat has not beaten since a gap waits one
+   beat, then reads the wall time.
 
 ### Settings and their env keys
 
