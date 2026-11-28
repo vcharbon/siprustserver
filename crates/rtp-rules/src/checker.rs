@@ -1,7 +1,7 @@
 //! The incremental checker: records fed in stamp order, each read once,
 //! with the state each rule keeps between packets.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rtp_trace::{Fate, Flow, MediaRecord, MediaTrace, Packet};
 
@@ -96,13 +96,26 @@ impl Checker {
         }
     }
 
-    /// The trace's next record, at a stamp after the last one fed.
+    /// The trace's next record, at a stamp after the last one fed. An
+    /// element's faithful copy of a packet in raises none of the kinds that
+    /// packet raised: the element did nothing (ADR-0072 §7).
     pub fn feed(&mut self, record: &MediaRecord) {
+        let inherited = match &mut self.pass_through {
+            Some(pass_through) => pass_through.leaving(record, &mut self.findings),
+            None => BTreeSet::new(),
+        };
+        self.findings.begin(record.stamp, inherited);
+        self.judge(record);
+        let raised = self.findings.end();
+        if let Some(pass_through) = &mut self.pass_through {
+            pass_through.judged(record, raised);
+        }
+    }
+
+    /// The rules but rule 11 on `record`.
+    fn judge(&mut self, record: &MediaRecord) {
         if let Some(negotiated) = &self.negotiated {
             negotiated.feed(record, record.seen.rtp(), &mut self.findings);
-        }
-        if let Some(pass_through) = &mut self.pass_through {
-            pass_through.feed(record, &mut self.findings);
         }
         match &record.seen.packet {
             Packet::Rtp(rtp) => {

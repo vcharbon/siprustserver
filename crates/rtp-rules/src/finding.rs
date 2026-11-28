@@ -1,7 +1,7 @@
 //! A finding, and the findings of a check: one per kind and flow, the first
 //! occurrence's stamp, instant and fact kept, the later ones counted.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 
 use rtp_trace::MediaRecord;
@@ -44,22 +44,50 @@ impl Finding {
 /// The key one finding is counted under.
 type Key = (Kind, SocketAddr, SocketAddr, Option<Ssrc>);
 
+/// The record the rules judge now: its stamp, the kinds its packet in
+/// raised when it is an element's faithful copy, and the kinds it raised.
+#[derive(Debug, Clone, Default)]
+struct Current {
+    stamp: u64,
+    inherited: BTreeSet<Kind>,
+    raised: BTreeSet<Kind>,
+}
+
 /// The findings of a check in the order each was first seen.
 #[derive(Debug, Clone)]
 pub(crate) struct Findings {
     purpose: Purpose,
     list: Vec<Finding>,
     by_key: BTreeMap<Key, usize>,
+    current: Option<Current>,
 }
 
 impl Findings {
     pub(crate) fn new(purpose: Purpose) -> Self {
-        Self { purpose, list: Vec::new(), by_key: BTreeMap::new() }
+        Self { purpose, list: Vec::new(), by_key: BTreeMap::new(), current: None }
+    }
+
+    /// The rules judge the record at `stamp` from now on; a kind in
+    /// `inherited`, which its packet in already raised, is not raised again.
+    pub(crate) fn begin(&mut self, stamp: u64, inherited: BTreeSet<Kind>) {
+        self.current = Some(Current { stamp, inherited, raised: BTreeSet::new() });
+    }
+
+    /// The kinds the record begun last raised, its judging over.
+    pub(crate) fn end(&mut self) -> BTreeSet<Kind> {
+        self.current.take().map(|c| c.raised).unwrap_or_default()
     }
 
     /// `kind` seen at `record`: a new finding of `fact` when it is the
-    /// first of its kind on the record's flow, else one more of it.
+    /// first of its kind on the record's flow, else one more of it; nothing
+    /// when the record is a faithful copy whose packet in raised it.
     pub(crate) fn note(&mut self, kind: Kind, record: &MediaRecord, fact: impl FnOnce() -> String) {
+        if let Some(current) = self.current.as_mut().filter(|c| c.stamp == record.stamp) {
+            if current.inherited.contains(&kind) {
+                return;
+            }
+            current.raised.insert(kind);
+        }
         let ssrc = record.seen.ssrc();
         self.note_on(kind, record.stamp, record.at_ms, (record.from, record.to, ssrc), fact);
     }

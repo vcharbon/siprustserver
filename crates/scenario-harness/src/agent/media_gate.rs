@@ -5,6 +5,7 @@
 //! no SIP for it and checks nothing.
 
 use std::collections::{BTreeMap, HashSet};
+use std::net::SocketAddr;
 
 use layer_harness::{Recorder, Stamped};
 use rtp_rules::{check, Elements, Finding, Hop, Options, Purpose, Tolerance};
@@ -35,18 +36,21 @@ pub(super) struct Checked {
     pub streams: StreamOptions,
     /// The elements that do not touch RTP.
     pub elements: Elements,
+    /// The name of the element each of their ports belongs to.
+    pub element_names: BTreeMap<SocketAddr, String>,
 }
 
 /// The media rules over the run `recorder` recorded, its SIP `events`
 /// read for the signalling, as `checked` says; `None` for a run that
-/// recorded no media.
+/// recorded no media. A finding on an element's copy alone is charged to
+/// the element by its name, which a waiver names to cover it.
 pub(super) fn media_gate(
     recorder: &Recorder,
     events: &[Stamped<SignalingNetworkEvent>],
     checked: Checked,
     waivers: &[WaiverState],
 ) -> Option<MediaGate> {
-    let Checked { tolerance, streams, elements } = checked;
+    let Checked { tolerance, streams, elements, element_names } = checked;
     let trace = sip_net_testkit::media_trace(recorder);
     if trace.is_empty() {
         return None;
@@ -64,14 +68,19 @@ pub(super) fn media_gate(
     let findings = report.findings().to_vec();
     let forwarding = report.forwarding().to_vec();
     let as_rfc: Vec<RfcFinding> = findings.iter().map(rfc_finding).collect();
-    let names = addr_names(recorder);
-    let sut: HashSet<String> = sut_names(recorder);
+    let mut names = addr_names(recorder);
+    let mut sut: HashSet<String> = sut_names(recorder);
+    for (port, name) in element_names {
+        sut.insert(name.clone());
+        names.insert(port, name);
+    }
     let waived = apply_waivers(&as_rfc, &[], waivers, &names, &sut);
     Some(MediaGate { trace, findings, forwarding, gating: waived.gating, waived_sut: waived.sut })
 }
 
 /// `finding` in the form a SIP finding takes: charged to the packet's
-/// source, the other end of its hop its destination, no message.
+/// source (an element's port charges the element, a system under test),
+/// the other end of its hop its destination, no message.
 fn rfc_finding(finding: &Finding) -> RfcFinding {
     let rule = finding.rule();
     let times = match finding.count {

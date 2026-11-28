@@ -27,6 +27,11 @@ impl ElementPorts {
         let ports = self.names.keys().fold(Elements::none(), |e, port| e.with_port(*port));
         self.pairs.iter().fold(ports, |e, (a, b, from_ms)| e.with_pair(*a, *b, *from_ms))
     }
+
+    /// The name of the element each port belongs to.
+    pub(in crate::agent) fn names(&self) -> &BTreeMap<SocketAddr, String> {
+        &self.names
+    }
 }
 
 /// The run's element ports, shared with each [`MediaElement`].
@@ -55,7 +60,9 @@ impl MediaElement {
     }
 
     /// The network the element binds its ports through: each bind made on
-    /// it is a port of this element.
+    /// it is a port of this element, and a finding on a copy out of it that
+    /// its packet in did not raise is charged to the element's name, a
+    /// system under test (`WaiverScope::on_party` names it).
     pub fn network(&self) -> Arc<dyn SignalingNetwork> {
         Arc::new(ElementBinds { element: self.clone() })
     }
