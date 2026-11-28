@@ -33,7 +33,8 @@ same rules screen a capture, so what they read cannot be a harness type.
 3. **One record per datagram.** The send records a `Sent` and holds its stamp in flight, keyed by
    source, destination and what `Seen` kept; the delivery, the loss (by either side's loss
    model) or the refusal of the same datagram records a `Settled` naming that stamp. Identical
-   datagrams in flight settle first sent, first settled. The fold makes one `MediaRecord` of each
+   datagrams in flight arrive first sent, first settled; a loss or refusal decided inside a send
+   settles that send, the newest in flight. The fold makes one `MediaRecord` of each
    pair, without a search; a `Settled` of no recorded send is a record of its own.
 4. **The record.** Stamp and instant of the send, source, destination, fate (in flight,
    delivered with its stamp and instant, lost, refused), and the packet: for RTP the payload
@@ -59,8 +60,11 @@ same rules screen a capture, so what they read cannot be a harness type.
 
 ## Consequences
 
-- The relay bench's end of a recorded run of 50 sessions drops from 3.3 CPU seconds to under 0.01:
-  finish no longer pairs or audits 400 000 SIP events made of media. The bench's "events
-  recorded" column counts the SIP channel only.
+- The relay bench's end of a recorded run of 50 sessions drops from 3.3 CPU seconds to 0.07,
+  its 99 000 media records read included: finish no longer pairs or audits 400 000 SIP events
+  made of media. The bench counts the SIP plane's events and the media plane's records apart.
+- The recorder keeps two events per settled datagram (136 bytes each with their stamp), folded
+  into one record when read. A send that never settles (toward an address no endpoint holds)
+  keeps its in-flight entry until the recording is dropped.
 - A test of media asserts on `RunReport::media` and `RunReport::streams`, not on SIP entries.
 - A binary datagram that reads as RTP is media, whatever a test meant it to be.

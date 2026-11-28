@@ -84,7 +84,8 @@ impl InFlight {
         }
     }
 
-    fn pop(&mut self, key: &InFlightKey) -> Option<u64> {
+    /// The stamp of the first send of `key` in flight, no longer in flight.
+    fn take_oldest(&mut self, key: &InFlightKey) -> Option<u64> {
         let stamp = self.first.remove(key)?;
         if let Some(later) = self.later.get_mut(key) {
             if let Some(next) = later.pop_front() {
@@ -95,6 +96,18 @@ impl InFlight {
             }
         }
         Some(stamp)
+    }
+
+    /// The stamp of the last send of `key` in flight, no longer in flight.
+    fn take_newest(&mut self, key: &InFlightKey) -> Option<u64> {
+        let Some(later) = self.later.get_mut(key) else {
+            return self.first.remove(key);
+        };
+        let stamp = later.pop_back();
+        if later.is_empty() {
+            self.later.remove(key);
+        }
+        stamp.or_else(|| self.first.remove(key))
     }
 }
 
@@ -123,9 +136,26 @@ impl MediaTap {
         });
     }
 
-    /// Record what became of `seen` from `from` to `to`.
-    pub(crate) fn settled(&self, from: SocketAddr, to: SocketAddr, seen: Seen, settled: Settled) {
-        let sent = self.in_flight.lock().unwrap().pop(&(from, to, seen));
+    /// Record what its taker made of `seen` from `from` to `to`: of the
+    /// first identical datagram still in flight, as datagrams of one source
+    /// to one destination arrive in the order they were sent.
+    pub(crate) fn arrived(&self, from: SocketAddr, to: SocketAddr, seen: Seen, settled: Settled) {
+        let sent = self.in_flight.lock().unwrap().take_oldest(&(from, to, seen));
+        self.channel().record(MediaEvent::Settled { sent, from, to, seen, settled });
+    }
+
+    /// Record what the sending side made of `seen` from `from` to `to`
+    /// inside the send that recorded it: of the last identical datagram in
+    /// flight, which that send is, whatever earlier copy is still in
+    /// transit.
+    pub(crate) fn settled_on_send(
+        &self,
+        from: SocketAddr,
+        to: SocketAddr,
+        seen: Seen,
+        settled: Settled,
+    ) {
+        let sent = self.in_flight.lock().unwrap().take_newest(&(from, to, seen));
         self.channel().record(MediaEvent::Settled { sent, from, to, seen, settled });
     }
 

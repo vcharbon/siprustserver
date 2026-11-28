@@ -139,7 +139,7 @@ fn media_below(
     let Some(recording) = recording.upgrade() else { return };
     match note {
         SendNote::ReEmit(_) => recording.media.sent(from, to, seen),
-        SendNote::LossModel => recording.media.settled(from, to, seen, Settled::Lost),
+        SendNote::LossModel => recording.media.settled_on_send(from, to, seen, Settled::Lost),
     }
 }
 
@@ -153,7 +153,7 @@ fn media_arrived(
     disposition: RecvDisposition,
 ) {
     if let Some(recording) = recording.upgrade() {
-        recording.media.settled(from, to, seen, Settled::of(disposition));
+        recording.media.arrived(from, to, seen, Settled::of(disposition));
     }
 }
 
@@ -505,7 +505,7 @@ impl RecordedEndpoint {
         }
         let sent = self.inner.send_to(buf, dst).await;
         if let (Err(_), Some(recording)) = (&sent, &recording) {
-            recording.media.settled(self.local, dst, seen, Settled::Refused);
+            recording.media.settled_on_send(self.local, dst, seen, Settled::Refused);
         }
         sent
     }

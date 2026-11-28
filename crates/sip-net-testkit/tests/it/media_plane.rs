@@ -159,6 +159,22 @@ async fn identical_datagrams_in_flight_settle_in_the_order_they_were_sent() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_copy_lost_as_it_is_sent_is_the_one_lost_while_an_earlier_copy_is_in_flight() {
+    let sends = Arc::new(std::sync::atomic::AtomicU8::new(0));
+    let (_, wrapped) = recording(move |_| sends.fetch_add(1, Ordering::SeqCst) == 1);
+    let alice = bind(&wrapped, ALICE).await;
+    let bob = bind(&wrapped, BOB).await;
+    alice.send_to(&rtp(5), bob.local_addr()).await.unwrap();
+    alice.send_to(&rtp(5), bob.local_addr()).await.unwrap();
+    wrapped.network.await_in_flight(Duration::from_secs(1)).await;
+    let trace = wrapped.recording.media();
+    let [first, second] = trace.records() else { panic!("two records: {trace:?}") };
+    assert!(matches!(first.fate, Fate::Delivered { at_ms: 1, .. }), "{first:?}");
+    assert_eq!(second.fate, Fate::Lost);
+    assert!(bob.try_recv().is_some() && bob.try_recv().is_none(), "one copy arrived");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_sip_exchange_opens_no_media_channel_and_records_its_sip_events() {
     let (recorder, wrapped) = recording(|_| false);
     let alice = bind(&wrapped, ALICE).await;
