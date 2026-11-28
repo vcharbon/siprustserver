@@ -39,6 +39,7 @@ use crate::dialogs::{DialogJudging, DialogOptIns};
 use crate::run::RunReport;
 mod dialog_judges;
 mod element_binds;
+pub use element_binds::MediaElement;
 mod loss_notes;
 mod media_binds;
 mod peer_binds;
@@ -73,9 +74,9 @@ pub struct Harness {
     /// The tolerance the media rules check the run's media plane with
     /// ([`media_tolerance`](Harness::media_tolerance)); exact by default.
     media_tolerance: Cell<rtp_rules::Tolerance>,
-    /// The addresses bound through [`media_network`](Harness::media_network):
-    /// the elements the media rules check pass-through on.
-    element_addresses: element_binds::ElementAddresses,
+    /// The ports bound through each [`media_element`](Harness::media_element)
+    /// and their pairs: the elements the media rules check pass-through on.
+    element_ports: element_binds::SharedElementPorts,
     /// MANDATORY HARD GATE: fails the test on Drop if the recorded trace violates
     /// any non-advisory RFC rule — the backstop for a harness dropped WITHOUT
     /// [`finish`](Harness::finish) (which enforces the same gate inline).
@@ -233,7 +234,7 @@ impl Harness {
             description,
             stream_options,
             media_tolerance: Cell::new(rtp_rules::Tolerance::EXACT),
-            element_addresses: Default::default(),
+            element_ports: Default::default(),
             cseq_gate,
             dump,
             artifact_dump,

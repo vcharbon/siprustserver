@@ -43,8 +43,8 @@ pub(crate) use agent::shared_cseq_applier;
 pub use agent::{
     expect_failure, forwarded_request, forwarded_response, request_next_hop, response_next_hop,
     Agent, CancelHandle, ClientInvite, ClientReinvite, Dialog, DumpSection, FailedRun, FailureView,
-    Harness, InDialogRequest, InDialogTxn, Inbound, Invite, OutOfDialogRequest, Party, Proxy,
-    Respond, ServerTxn, StepError, WaiverScope,
+    Harness, InDialogRequest, InDialogTxn, Inbound, Invite, MediaElement, OutOfDialogRequest,
+    Party, Proxy, Respond, ServerTxn, StepError, WaiverScope,
 };
 // Captured-message replay vocabulary (`sip_template` + matching), re-exported
 // so a `send_template`/`expect_template` caller reaches the harness and its

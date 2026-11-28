@@ -1,13 +1,15 @@
 //! Rule 11: through an element that does not touch RTP, every packet out
-//! equals a packet in, within the delay bound; nothing is invented; what
-//! the element did not forward is counted, by cause where the trace shows
-//! it.
+//! equals a packet in that reached the port paired with the one it leaves,
+//! within the delay bound; nothing is invented, nothing goes back to its
+//! source or across pairs; what the element did not forward is counted, by
+//! cause where the trace shows it.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
 
-use rtp_trace::{Fate, MediaRecord, Packet};
+use rtp_trace::{Fate, MediaRecord};
 
+use crate::copy_key::Key;
 use crate::elements::Elements;
 use crate::finding::Findings;
 use crate::rule::Kind;
@@ -16,70 +18,12 @@ use crate::rule::Kind;
 /// copy later than this is invented, and the packet in not forwarded.
 pub(crate) const LATE_HORIZON_MS: u64 = 2000;
 
-/// What a packet out must equal a packet in by: every field a record keeps
-/// of it, its payload's length and hash included.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Key {
-    form: u8,
-    source: u32,
-    seq: u16,
-    timestamp: u32,
-    payload_type: u8,
-    marker: bool,
-    len: u16,
-    padding: u8,
-    hash: u64,
-}
-
-impl Key {
-    fn of(record: &MediaRecord) -> Self {
-        let hash = record.seen.hash.get();
-        let none = Key {
-            form: 0,
-            source: 0,
-            seq: 0,
-            timestamp: 0,
-            payload_type: 0,
-            marker: false,
-            len: 0,
-            padding: 0,
-            hash,
-        };
-        match record.seen.packet {
-            Packet::Rtp(rtp) => Key {
-                form: 1,
-                source: rtp.ssrc.get(),
-                seq: rtp.seq.get(),
-                timestamp: rtp.timestamp.get(),
-                payload_type: rtp.payload_type.get(),
-                marker: rtp.marker,
-                len: rtp.payload_len,
-                padding: rtp.padding,
-                hash,
-            },
-            Packet::Rtcp(rtcp) => Key {
-                form: 2,
-                source: rtcp.sender.map(|s| s.get()).unwrap_or_default(),
-                payload_type: rtcp.first_type,
-                len: u16::from(rtcp.packets),
-                ..none
-            },
-            Packet::Unreadable { len } => Key { form: 3, len, ..none },
-        }
-    }
-
-    /// The RTP numbering of the packet, by which a packet out that equals
-    /// no packet in is told altered from invented.
-    fn number(self) -> Option<(u32, u16)> {
-        (self.form == 1).then_some((self.source, self.seq))
-    }
-}
-
 /// A packet in, waiting for its copy out.
 #[derive(Debug, Clone, Copy)]
 struct Waiting {
     stamp: u64,
     ready_ms: u64,
+    /// The packet's source and the element's port it reached.
     hop: (SocketAddr, SocketAddr),
 }
 
@@ -94,9 +38,10 @@ pub struct Forwarding {
     /// Refused before the element: the sender's send, or the element's
     /// inbox.
     pub refused: u64,
-    /// Sent on by the element, unchanged.
+    /// Sent on by the element, unchanged, by the port paired with this
+    /// hop's.
     pub forwarded: u64,
-    /// Reached the element and never left it.
+    /// Reached the element and never left it by the paired port.
     pub not_forwarded: u64,
 }
 
@@ -111,7 +56,9 @@ pub(crate) struct PassThrough {
     elements: Elements,
     delay_ms: u64,
     waiting: BTreeMap<Key, VecDeque<Waiting>>,
-    numbers: BTreeMap<(u32, u16), u64>,
+    /// Per RTP numbering, the packets in waiting under it, per port they
+    /// reached.
+    numbers: BTreeMap<(u32, u16), BTreeMap<SocketAddr, u64>>,
     deadlines: BTreeMap<(u64, u64), Key>,
     hops: BTreeMap<(SocketAddr, SocketAddr), Forwarding>,
 }
@@ -175,47 +122,86 @@ impl PassThrough {
             hop,
         });
         if let Some(number) = key.number() {
-            let n = self.numbers.entry(number).or_default();
+            let n = self.numbers.entry(number).or_default().entry(record.to).or_default();
             *n = n.saturating_add(1);
         }
         let deadline = ready_ms.saturating_add(self.delay_ms).saturating_add(LATE_HORIZON_MS);
         self.deadlines.insert((deadline, record.stamp), key);
     }
 
+    /// `record`, out of the port `record.from`: the copy of a packet that
+    /// reached its pair, else what it is instead.
     fn out(&mut self, record: &MediaRecord, findings: &mut Findings) {
         let key = Key::of(record);
-        match self.take(key, record.at_ms) {
-            Some(waiting) => {
-                if let Some(counts) = self.hops.get_mut(&waiting.hop) {
-                    counts.forwarded = counts.forwarded.saturating_add(1);
-                }
-                let held = record.at_ms.saturating_sub(waiting.ready_ms);
-                if held > self.delay_ms {
-                    let bound = self.delay_ms;
-                    findings.note(Kind::PassThroughLate, record, || {
-                        format!("left the element {held} ms after it reached it, past {bound} ms")
-                    });
-                }
+        let (port, at_ms) = (record.from, record.at_ms);
+        let pair = self.elements.paired(port, at_ms);
+        if let Some(waiting) = pair.and_then(|q| self.take(key, at_ms, |w| w.hop.1 == q)) {
+            self.forwarded(record, waiting, findings);
+            return;
+        }
+        let named = || key.named();
+        if self.peek(key, at_ms, |w| w.hop.0 == record.to).is_some() {
+            findings.note(Kind::PassThroughEchoed, record, || {
+                format!("{} left {port} back to its source", named())
+            });
+            return;
+        }
+        if let Some(q) = pair {
+            if let Some(reached) = self.peek(key, at_ms, |_| true).map(|w| w.hop.1) {
+                findings.note(Kind::PassThroughCrossed, record, || {
+                    format!("{} left {port}, having reached {reached}, not its pair {q}", named())
+                });
+                return;
             }
-            None => {
-                let from = record.from;
-                match key.number().filter(|n| self.numbers.contains_key(n)) {
-                    Some((ssrc, seq)) => findings.note(Kind::PassThroughAltered, record, || {
-                        format!("sequence {seq} of SSRC {ssrc:#010x} left {from} unlike it came in")
-                    }),
-                    None => findings.note(Kind::PassThroughInvented, record, || {
-                        format!("left {from}, equal to no packet that reached it")
-                    }),
-                }
+        } else {
+            findings.note(Kind::PassThroughUnpaired, record, || {
+                format!("left {port}, whose pair is not stated")
+            });
+            if let Some(waiting) = self.take(key, at_ms, |_| true) {
+                self.forwarded(record, waiting, findings);
+                return;
             }
+        }
+        let numbered = key
+            .number()
+            .and_then(|n| self.numbers.get(&n))
+            .is_some_and(|ports| pair.map_or(!ports.is_empty(), |q| ports.contains_key(&q)));
+        if numbered {
+            findings.note(Kind::PassThroughAltered, record, || {
+                format!("{} left {port} unlike it came in", named())
+            });
+        } else {
+            findings.note(Kind::PassThroughInvented, record, || {
+                format!("left {port}, equal to no packet that reached it")
+            });
+        }
+    }
+
+    /// `record`, the copy of `waiting`: counted forwarded on its hop, and
+    /// late past the delay bound.
+    fn forwarded(&mut self, record: &MediaRecord, waiting: Waiting, findings: &mut Findings) {
+        if let Some(counts) = self.hops.get_mut(&waiting.hop) {
+            counts.forwarded = counts.forwarded.saturating_add(1);
+        }
+        let held = record.at_ms.saturating_sub(waiting.ready_ms);
+        if held > self.delay_ms {
+            let bound = self.delay_ms;
+            findings.note(Kind::PassThroughLate, record, || {
+                format!("left the element {held} ms after it reached it, past {bound} ms")
+            });
         }
     }
 
     /// The earliest packet in equal to `key` that reached the element by
-    /// `at_ms`, taken from the waiting ones.
-    fn take(&mut self, key: Key, at_ms: u64) -> Option<Waiting> {
+    /// `at_ms` and that `fits`.
+    fn peek(&self, key: Key, at_ms: u64, fits: impl Fn(&Waiting) -> bool) -> Option<Waiting> {
+        self.waiting.get(&key)?.iter().find(|w| w.ready_ms <= at_ms && fits(w)).copied()
+    }
+
+    /// [`peek`](Self::peek)'s packet, taken from the waiting ones.
+    fn take(&mut self, key: Key, at_ms: u64, fits: impl Fn(&Waiting) -> bool) -> Option<Waiting> {
         let queue = self.waiting.get_mut(&key)?;
-        let position = queue.iter().position(|w| w.ready_ms <= at_ms)?;
+        let position = queue.iter().position(|w| w.ready_ms <= at_ms && fits(w))?;
         let waiting = queue.remove(position)?;
         if queue.is_empty() {
             self.waiting.remove(&key);
@@ -229,13 +215,16 @@ impl PassThrough {
         let deadline =
             waiting.ready_ms.saturating_add(self.delay_ms).saturating_add(LATE_HORIZON_MS);
         self.deadlines.remove(&(deadline, waiting.stamp));
-        if let Some(number) = key.number() {
-            match self.numbers.get_mut(&number) {
-                Some(n) if *n > 1 => *n = n.saturating_sub(1),
-                _ => {
-                    self.numbers.remove(&number);
-                }
+        let Some(number) = key.number() else { return };
+        let Some(ports) = self.numbers.get_mut(&number) else { return };
+        match ports.get_mut(&waiting.hop.1) {
+            Some(n) if *n > 1 => *n = n.saturating_sub(1),
+            _ => {
+                ports.remove(&waiting.hop.1);
             }
+        }
+        if ports.is_empty() {
+            self.numbers.remove(&number);
         }
     }
 
@@ -258,12 +247,11 @@ impl PassThrough {
                 counts.not_forwarded = counts.not_forwarded.saturating_add(1);
             }
             let (from, to) = waiting.hop;
-            let ssrc = (key.form != 3).then(|| rtp_wire::Ssrc::new(key.source));
             findings.note_on(
                 Kind::PassThroughNotForwarded,
                 stamp,
                 waiting.ready_ms,
-                (from, to, ssrc),
+                (from, to, key.ssrc()),
                 || format!("reached {to} and never left it"),
             );
         }

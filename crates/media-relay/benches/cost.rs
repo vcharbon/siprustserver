@@ -22,7 +22,7 @@ use std::time::Duration;
 use media_harness::{reference_clip, ClipName, SendLedger};
 use media_relay::RelayHandle;
 use media_relay_core::{FarAddress, RelayConfig, Release, SessionId, Side};
-use scenario_harness::Harness;
+use scenario_harness::{Harness, MediaElement};
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 
@@ -94,12 +94,18 @@ async fn bind(
 
 async fn session(
     relay: &RelayHandle,
+    element: Option<&MediaElement>,
     id: SessionId,
     alice: SocketAddr,
     bob: SocketAddr,
 ) -> (u16, u16) {
     let a = relay.allocate(id, Side::A).await.unwrap();
     let b = relay.allocate(id, Side::B).await.unwrap();
+    if let Some(element) = element {
+        let at = |port| SocketAddr::new(RELAY_IP, port);
+        element.pair(at(a.rtp), at(b.rtp));
+        element.pair(at(a.rtcp), at(b.rtcp));
+    }
     relay.expect_far(id, Side::A, FarAddress::new(alice)).await.unwrap();
     relay.expect_far(id, Side::B, FarAddress::new(bob)).await.unwrap();
     (a.rtp, b.rtp)
@@ -115,8 +121,9 @@ fn forwarded(release: Release) -> u64 {
 
 async fn run(fabric: Fabric, sessions: u8, length: Duration) -> String {
     let h = (fabric == Fabric::Recorded).then(|| Harness::new(format!("relay-cost-{sessions}")));
-    let net: Arc<dyn SignalingNetwork> = match &h {
-        Some(h) => h.media_network(),
+    let element = h.as_ref().map(|h| h.media_element("relay"));
+    let net: Arc<dyn SignalingNetwork> = match &element {
+        Some(element) => element.network(),
         None => Arc::new(SimulatedSignalingNetwork::new(HOP.as_millis() as u64)),
     };
     let config =
@@ -129,7 +136,8 @@ async fn run(fabric: Fabric, sessions: u8, length: Duration) -> String {
         let b = bind(&net, h.as_ref(), format!("bob{i}"), bob(i)).await;
         sends.watch(&format!("alice{i}"), &a);
         sends.watch(&format!("bob{i}"), &b);
-        let ports = session(&relay, SessionId(u64::from(i)), alice(i), bob(i)).await;
+        let ports =
+            session(&relay, element.as_ref(), SessionId(u64::from(i)), alice(i), bob(i)).await;
         talkers.push((a, b, ports));
     }
     let alice_pcm = speech(ClipName::Alice, length);

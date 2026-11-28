@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use media_relay::RelayHandle;
 use media_relay_core::{FarAddress, Notice, PortPair, RelayConfig, SessionId, Side};
-use scenario_harness::Harness;
+use scenario_harness::{Harness, MediaElement};
 use sip_net::SignalingNetwork;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -30,19 +30,26 @@ pub const SESSION: SessionId = SessionId(1);
 
 /// `sends` watches every player the scene binds: a send one of them could
 /// not make fails the test at the scene's finish or drop, unless the test
-/// declares it.
+/// declares it. `element` is the relay as the media rules see it: its
+/// ports, and the pairs each call's sides make.
 pub struct Scene {
     pub h: Harness,
+    pub element: MediaElement,
     pub relay: RelayHandle,
     pub notices: UnboundedReceiver<Notice>,
     pub sends: SendLedger,
 }
 
-/// The harness's media network: the recording's media view under the
+/// The relay as an element of the harness's media plane.
+pub fn relay_element(h: &Harness) -> MediaElement {
+    h.media_element("relay")
+}
+
+/// The relay element's network: the recording's media view under the
 /// paranoid decorator, where the relay binds its ports and the players
 /// theirs, so what crosses between them is the run's media plane.
 pub fn recorded(h: &Harness) -> Arc<dyn SignalingNetwork> {
-    h.media_network()
+    relay_element(h).network()
 }
 
 impl Scene {
@@ -60,8 +67,9 @@ impl Scene {
     /// `h`.
     pub fn on(h: Harness, pairs: u16) -> Self {
         let config = RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, INACTIVITY).unwrap();
-        let (relay, notices) = media_relay::spawn(recorded(&h), config);
-        Self { h, relay, notices, sends: SendLedger::default() }
+        let element = relay_element(&h);
+        let (relay, notices) = media_relay::spawn(element.network(), config);
+        Self { h, element, relay, notices, sends: SendLedger::default() }
     }
 
     /// A player named `name` bound at `addr`, watched by [`sends`](Self::sends).
@@ -93,7 +101,8 @@ impl Scene {
     }
 
     /// Both sides of `session` allocated, side A facing `a_party` and side B
-    /// facing `b_party`, each far address stated as the party's SDP would.
+    /// facing `b_party`, each far address stated as the party's SDP would,
+    /// and the two sides' RTP ports and RTCP ports paired.
     pub async fn call_between(
         &self,
         session: SessionId,
@@ -102,6 +111,8 @@ impl Scene {
     ) -> (PortPair, PortPair) {
         let a = self.relay.allocate(session, Side::A).await.unwrap();
         let b = self.relay.allocate(session, Side::B).await.unwrap();
+        self.element.pair(self.at(a.rtp), self.at(b.rtp));
+        self.element.pair(self.at(a.rtcp), self.at(b.rtcp));
         self.relay
             .expect_far(session, Side::A, FarAddress::new(a_party.parse().unwrap()))
             .await

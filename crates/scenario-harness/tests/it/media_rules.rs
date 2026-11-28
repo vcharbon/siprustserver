@@ -160,7 +160,9 @@ async fn a_packet_out_of_an_element_equal_to_none_in_fails_the_run() {
     let failed = expect_failure(async {
         let h = Harness::new("media-rules-invented");
         let element: SocketAddr = ELEMENT.parse().unwrap();
-        let relay = h.media_network().bind_udp(BindUdpOpts::new(element, 64)).await.unwrap();
+        let media = h.media_element("relay");
+        let relay = media.network().bind_udp(BindUdpOpts::new(element, 64)).await.unwrap();
+        media.pair(element, element);
         let (alice_rtp, _) = h.bind_media_peer("alice-rtp", ALICE_RTP).await;
         let (bob_rtp, bob_at) = h.bind_media_peer("bob-rtp", BOB_RTP).await;
         alice_rtp.send_to(&rtp(0xa, 0), element).await.unwrap();

@@ -15,21 +15,20 @@ use sip_net_testkit::{ParanoidSignalingNetwork, SignalingNetworkEvent};
 
 use super::super::media_gate::{media_gate, Checked, MediaGate};
 use super::super::waiver::WaiverState;
-use super::element_binds::ElementBinds;
+use super::element_binds::MediaElement;
 use super::{Harness, SUT_QUEUE_MAX};
 
 impl Harness {
-    /// The network a scene binds an element's media ports through (a
-    /// relay's): the recording's media view under the paranoid decorator. A
-    /// datagram between two media binds is a media record; a bind made
-    /// anywhere else is a SIP bind. Each bind made through it is an element
-    /// that does not touch RTP: at `finish`, every packet out of it must
-    /// equal a packet in (ADR-0072).
-    pub fn media_network(&self) -> Arc<dyn SignalingNetwork> {
-        Arc::new(ElementBinds {
-            inner: self.media_view_network(),
-            bound: self.element_addresses.clone(),
-        })
+    /// An element named `name` (a relay) that does not touch RTP: its
+    /// [`network`](MediaElement::network) binds its ports on the recording's
+    /// media view under the paranoid decorator, so a datagram between two
+    /// media binds is a media record (a bind made anywhere else is a SIP
+    /// bind), and its [`pair`](MediaElement::pair)s state which ports
+    /// forward to each other. At `finish`, every packet out of one port must
+    /// equal a packet that reached its pair (ADR-0072 §7).
+    pub fn media_element(&self, name: impl Into<String>) -> MediaElement {
+        let ports = self.element_ports.clone();
+        MediaElement::new(name.into(), ports, self.media_view_network(), self.recorder.clone())
     }
 
     /// The recording's media view under the paranoid decorator.
@@ -78,9 +77,7 @@ impl Harness {
         waivers: &[WaiverState],
     ) -> Option<MediaGate> {
         let (tolerance, streams) = (self.media_tolerance.get(), self.stream_options.get());
-        let ports = self.element_addresses.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let elements =
-            ports.into_iter().fold(rtp_rules::Elements::none(), rtp_rules::Elements::with_port);
+        let elements = self.element_ports.lock().unwrap_or_else(|e| e.into_inner()).elements();
         let checked = Checked { tolerance, streams, elements };
         media_gate(&self.recorder, events, checked, waivers)
     }

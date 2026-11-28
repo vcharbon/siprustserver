@@ -16,7 +16,7 @@ use media_harness::{classify, reference_clip, ClassifyOptions, ClipName, SendLed
 use media_relay::RelayHandle;
 use media_relay_core::{Notice, RelayConfig, SessionId, Side};
 use scenario_harness::run::RunReport;
-use scenario_harness::Harness;
+use scenario_harness::{Harness, MediaElement};
 use sip_net::SignalingNetwork;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -96,13 +96,14 @@ impl Anchored {
         build: impl FnOnce(u16) -> B2buaSutBuilder,
     ) -> Self {
         let h = Harness::new(name);
-        let recorded: Arc<dyn SignalingNetwork> = h.media_network();
+        let element = h.media_element("relay");
+        let recorded: Arc<dyn SignalingNetwork> = element.network();
         let config =
             RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, Duration::from_secs(30)).unwrap();
         let (relay, notices) = media_relay::spawn(recorded, config);
         let anchor = RelayAnchor::spawn(relay.clone(), RELAY_IP, PAIR);
         let named = Arc::new(Named { port: port(anchor.clone()), names: Mutex::default() });
-        let port = named.clone();
+        let port: Arc<dyn AnchorPort> = Arc::new(Pairing { inner: named.clone(), element });
         let scene = B2buaScene::on_harness(h, |bob_port| build(bob_port).anchor(port)).await;
         let sends = SendLedger::default();
         Self { scene, relay, anchor, sends, named, _notices: notices }
@@ -174,5 +175,32 @@ impl Anchored {
         let report = self.scene.finish().await;
         assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);
         report
+    }
+}
+
+/// The anchor port the B2BUA drives, stating each session it grants as the
+/// relay's two pairs of ports: the caller's side with the callee's, RTP and
+/// RTCP on the port above (RFC 3550 §11).
+struct Pairing {
+    inner: Arc<dyn AnchorPort>,
+    element: MediaElement,
+}
+
+#[async_trait]
+impl AnchorPort for Pairing {
+    fn pair(&self) -> &str {
+        self.inner.pair()
+    }
+
+    async fn allocate(&self, session: &str) -> Result<AnchorGrant, AnchorRefused> {
+        let grant = self.inner.allocate(session).await?;
+        let rtcp = |rtp: SocketAddr| SocketAddr::new(rtp.ip(), rtp.port() + 1);
+        self.element.pair(grant.caller, grant.callee);
+        self.element.pair(rtcp(grant.caller), rtcp(grant.callee));
+        Ok(grant)
+    }
+
+    fn command(&self, command: AnchorCommand) {
+        self.inner.command(command)
     }
 }

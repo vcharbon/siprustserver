@@ -15,8 +15,8 @@ pub enum Rule {
     /// The marker is set on the first packet of a talkspurt and on no
     /// other.
     Marker,
-    /// One source per path at a time; a new SSRC starts a numbering of its
-    /// own.
+    /// One source per path at a time (this project's rule for a two-party
+    /// call); a new SSRC starts a numbering of its own.
     Ssrc,
     /// A telephone event's packets share one timestamp, the first carries
     /// the marker and no other does, the final one is sent three times.
@@ -78,7 +78,7 @@ impl Rule {
             Rule::Sequence => "RFC 3550 §5.1, appendix A.1",
             Rule::Timestamp => "RFC 3550 §5.1; RFC 3551 §4.1, §6",
             Rule::Marker => "RFC 3551 §4.1",
-            Rule::Ssrc => "RFC 3550 §5.1, §8",
+            Rule::Ssrc => "RFC 3550 §5.1, §8; one source per path at a time is this project's rule",
             Rule::TelephoneEvent => "RFC 4733 §2.5.1",
             Rule::Rtcp => "RFC 3550 §6.4.1, §11; RFC 5761 §4",
             Rule::PayloadType => "RFC 3264 §5.1, §6.1",
@@ -143,6 +143,9 @@ pub enum Kind {
     /// A new SSRC continuing the previous one's sequence numbering, where
     /// §5.1 asks for a random first number.
     SsrcContinues,
+    /// An earlier source of the path sending again after a later one: two
+    /// sources interleaved on one path (this project's rule).
+    SsrcInterleaved,
     /// An event's first packet without the marker (RFC 4733 §2.5.1.2 MUST).
     EventMarkerMissing,
     /// The marker on an event packet that does not begin an event, or on
@@ -182,6 +185,14 @@ pub enum Kind {
     PassThroughLate,
     /// A packet that reached an element and never left it.
     PassThroughNotForwarded,
+    /// A copy out of an element toward the source of the packet it equals.
+    PassThroughEchoed,
+    /// A copy out of one port of an element equal to a packet that reached
+    /// a port other than its pair.
+    PassThroughCrossed,
+    /// A copy out of a port of an element whose pair is not stated, so
+    /// where it came in cannot be judged.
+    PassThroughUnpaired,
 }
 
 impl Kind {
@@ -195,7 +206,7 @@ impl Kind {
             | Kind::SequenceJump => Rule::Sequence,
             Kind::TimestampStep => Rule::Timestamp,
             Kind::MarkerMissing | Kind::MarkerInTalkspurt => Rule::Marker,
-            Kind::SsrcChange | Kind::SsrcContinues => Rule::Ssrc,
+            Kind::SsrcChange | Kind::SsrcContinues | Kind::SsrcInterleaved => Rule::Ssrc,
             Kind::EventMarkerMissing | Kind::EventMarkerRepeated | Kind::EventFinalNotRepeated => {
                 Rule::TelephoneEvent
             }
@@ -207,7 +218,10 @@ impl Kind {
             Kind::PassThroughInvented
             | Kind::PassThroughAltered
             | Kind::PassThroughLate
-            | Kind::PassThroughNotForwarded => Rule::PassThrough,
+            | Kind::PassThroughNotForwarded
+            | Kind::PassThroughEchoed
+            | Kind::PassThroughCrossed
+            | Kind::PassThroughUnpaired => Rule::PassThrough,
         }
     }
 
@@ -224,6 +238,7 @@ impl Kind {
             Kind::MarkerInTalkspurt => "inside-talkspurt",
             Kind::SsrcChange => "change",
             Kind::SsrcContinues => "continues",
+            Kind::SsrcInterleaved => "interleaved",
             Kind::EventMarkerMissing => "marker-missing",
             Kind::EventMarkerRepeated => "marker-repeated",
             Kind::EventFinalNotRepeated => "final-not-repeated",
@@ -239,6 +254,9 @@ impl Kind {
             Kind::PassThroughAltered => "altered",
             Kind::PassThroughLate => "late",
             Kind::PassThroughNotForwarded => "not-forwarded",
+            Kind::PassThroughEchoed => "echoed",
+            Kind::PassThroughCrossed => "crossed",
+            Kind::PassThroughUnpaired => "unpaired",
         }
     }
 
@@ -252,7 +270,9 @@ impl Kind {
                 Kind::SequenceGap
                 | Kind::SequenceReordered
                 | Kind::SequenceDuplicate
-                | Kind::TimestampStep,
+                | Kind::TimestampStep
+                | Kind::SsrcInterleaved
+                | Kind::PassThroughUnpaired,
                 Purpose::Screen,
             )
             | (
@@ -283,9 +303,12 @@ impl Kind {
                 | Kind::AfterEnd
                 | Kind::PassThroughInvented
                 | Kind::PassThroughAltered
-                | Kind::PassThroughLate,
+                | Kind::PassThroughLate
+                | Kind::PassThroughEchoed
+                | Kind::PassThroughCrossed,
                 _,
-            ) => Level::Gate,
+            )
+            | (Kind::SsrcInterleaved | Kind::PassThroughUnpaired, Purpose::Assert) => Level::Gate,
         }
     }
 }

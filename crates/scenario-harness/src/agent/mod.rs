@@ -116,7 +116,7 @@ pub use client_invite::{CancelHandle, ClientInvite};
 pub(crate) use cseq_applier::shared_cseq_applier;
 pub use dialog::{ClientReinvite, Dialog, InDialogRequest, InDialogTxn};
 pub use failure_dump::{expect_failure, DumpSection, FailedRun, FailureView};
-pub use harness::Harness;
+pub use harness::{Harness, MediaElement};
 pub use invite::Invite;
 pub use out_of_dialog::OutOfDialogRequest;
 pub use party::Party;
