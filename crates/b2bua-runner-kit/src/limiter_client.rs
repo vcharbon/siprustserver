@@ -5,14 +5,19 @@
 //! at most one breaker probe period. A name that has not resolved by then
 //! leaves the client without an address, so the worker's breaker starts open
 //! and its probe looks the name up every period; a boot lookup that lands
-//! after the wait is kept, and the next probe closes the breaker.
+//! after the wait is kept, and the next probe closes the breaker. Releases go
+//! through a client of their own (`HttpCallLimiter::with_release_client`)
+//! with connections and a breaker of its own over the same target: the
+//! worker sends them from its control thread, so none rides a connection the
+//! main runtime drives, and a moved name is followed by both. A release that
+//! meets a lookup the main runtime started waits on it within its budget.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua::limiter::http::HttpCallLimiter;
 use b2bua::limiter::{CallLimiter, NoopLimiter};
-use http_net::{BackendClient, BackendConfig, HttpTransport, NameResolver};
+use http_net::{BackendClient, BackendConfig, HttpTransport, NameResolver, ResolvedTarget};
 
 /// What the limiter client is built from.
 pub(crate) struct LimiterClientSettings {
@@ -40,8 +45,15 @@ pub(crate) async fn limiter_client(
     let Some(hostport) = settings.hostport.as_deref() else {
         return Arc::new(NoopLimiter);
     };
-    let backend = BackendClient::configured(transport, hostport, resolver, &settings.backend);
+    let config = &settings.backend;
+    let target = Arc::new(ResolvedTarget::name_with_lookup(hostport, resolver, config.lookup));
+    let client_of = |transport| {
+        BackendClient::new(transport, target.clone(), config.client.clone(), config.breaker.clone())
+    };
+    let releases = client_of(transport.clone());
+    let backend = client_of(transport);
     let client = HttpCallLimiter::with_client(backend, settings.timeout)
+        .with_release_client(releases)
         .with_refresh_timeout(settings.refresh_timeout)
         .with_release_timeout(settings.release_timeout);
     // A name still unresolved leaves the client without an address: the
@@ -49,6 +61,9 @@ pub(crate) async fn limiter_client(
     client.lookup(settings.boot_lookup).await;
     Arc::new(client)
 }
+
+#[cfg(test)]
+mod release_lane_tests;
 
 #[cfg(test)]
 mod tests {

@@ -68,7 +68,7 @@ pub fn cdr() -> Handle {
 
 /// A current-thread runtime with every driver enabled, on a thread named
 /// `name` that serves it for the process's life, unwatched.
-fn runtime_thread(name: &str) -> io::Result<Handle> {
+pub(crate) fn runtime_thread(name: &str) -> io::Result<Handle> {
     let (built, handle) = mpsc::channel();
     std::thread::Builder::new().name(name.into()).stack_size(THREAD_STACK_BYTES).spawn(
         move || match Builder::new_current_thread().enable_all().build() {
