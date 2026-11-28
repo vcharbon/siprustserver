@@ -547,7 +547,8 @@ fn limiter_keys(soft: Vec<SoftBoundedEffect>) -> Vec<String> {
 /// Commit `call` marked cancelled ([`Call::setup_cancelled`]), the setup a
 /// CANCEL of `invite` reached while its routing decision was asked, with the
 /// release of the CANCEL's held answers behind its write: the turn reports
-/// `Logged` and `Left` as a handler turn does.
+/// `Logged` and `Left` as a handler turn does. The relay session the consult
+/// already holds rides over ([`crate::anchor::keep_resident_grant`]).
 pub(super) async fn commit_cancel(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -559,6 +560,7 @@ pub(super) async fn commit_cancel(
     }
     let mut marked = call.clone();
     marked.setup_cancelled = true;
+    crate::anchor::keep_resident_grant(ctx, call_ref, &mut marked);
     let call = Arc::new(marked);
     let wrote = ctx.state.write(Arc::clone(&call));
     let version = ctx.state.topology(call_ref).map_or((0, 0), |t| (t.gen, t.bak_gen));

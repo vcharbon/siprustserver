@@ -225,7 +225,7 @@ pub(super) async fn initial_invite_turn(
             &caller,
             ctx.decision.as_ref(),
             &ctx.limiter,
-            ctx.anchor.as_deref(),
+            crate::anchor::Anchoring::of(ctx),
             &ctx.config,
             &owners,
             turn,

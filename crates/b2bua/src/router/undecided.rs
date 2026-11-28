@@ -198,7 +198,7 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
             &caller,
             ctx.decision.as_ref(),
             &ctx.limiter,
-            ctx.anchor.as_deref(),
+            crate::anchor::Anchoring::of(ctx),
             &ctx.config,
             &owners,
             &mut turn,

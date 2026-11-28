@@ -11,7 +11,7 @@ use call::{Call, Direction};
 use sip_clock::Clock;
 use sip_message::SipRequest;
 
-use crate::anchor::AnchorPort;
+use crate::anchor::Anchoring;
 use crate::config::B2buaConfig;
 use crate::decision::apply_route::apply_route;
 use crate::decision::route_fold::Routed;
@@ -60,7 +60,7 @@ pub enum Consulted {
 /// bounds every await of the consult and the failover chain behind it.
 /// `anchor`, when the worker is given a media relay, grants a routed call its
 /// session before the route is applied, so the INVITE it dials names the
-/// relay (`anchor::allocate`). `cancelled` reads whether the caller
+/// relay (`Anchoring::allocate`). `cancelled` reads whether the caller
 /// CANCELed the setup; it is read once, after the consult's last await.
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_initial_invite(
@@ -68,7 +68,7 @@ pub async fn handle_initial_invite(
     a_invite: &SipRequest,
     decision: &DeadlineDecisionEngine,
     limiter: &LimiterWorker,
-    anchor: Option<&dyn AnchorPort>,
+    anchor: Option<Anchoring<'_>>,
     config: &B2buaConfig,
     owners: &Owners,
     turn: &mut TurnScope,
@@ -102,14 +102,17 @@ pub async fn handle_initial_invite(
     }
     trace::intake::record_new_call(&call, request_json, &response, sent_at_ms, received_at_ms);
 
-    let treated = match treatment(call, response, a_invite, config, now_ms) {
-        Initial::Route { call, route } => {
-            match crate::anchor::allocate(anchor, *call, a_invite, config, budget, now_ms).await {
-                Ok(call) => Initial::Route { call: Box::new(call), route },
-                Err(refused) => Initial::Final(refused),
+    let treated = match (anchor, treatment(call, response, a_invite, config, now_ms)) {
+        (Some(anchoring), Initial::Route { mut call, route }) => {
+            match anchoring.allocate(&mut call, budget).await {
+                Ok(()) => Initial::Route { call, route },
+                Err(_) => {
+                    let refused = crate::anchor::refused(*call, a_invite, config, now_ms);
+                    Initial::Final(Box::new(refused))
+                }
             }
         }
-        last => last,
+        (_, treated) => treated,
     };
     let (applied, routed) = match treated {
         Initial::Route { call, route } => {
