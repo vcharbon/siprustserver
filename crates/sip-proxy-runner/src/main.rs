@@ -95,7 +95,7 @@
 //!                    default; every proxy of a cluster shares it); a key
 //!                    derived from it keys the To-tags of the proxy's own finals
 //!   PROXY_CLUSTER_KEY  the workers' shared key, 32..64 bytes, signing dead
-//!                    notices (none)
+//!                    notices and probes (none)
 //!   HEALTH_INTERVAL_MS / HEALTH_TIMEOUT_MS  OPTIONS probe tick and reply
 //!                    window, ms ≥ 1                  (default 1000 / 1600)
 //!   HEALTH_THRESHOLD  consecutive misses that mark a worker Dead, ≥ 1

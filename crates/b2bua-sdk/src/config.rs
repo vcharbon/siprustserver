@@ -34,8 +34,11 @@ pub struct B2buaConfig {
     pub self_ordinal: String,
     /// The key every worker of the cluster shares to sign what it states
     /// about its own requests (the via-extension, ADR-0055 §12): a peer
-    /// verifies the statement on a response its request drew. `None`: the
-    /// worker states nothing and trusts no statement.
+    /// verifies the statement on a response its request drew. The proxies
+    /// hold it too: it verifies their dead notices (ADR-0050 §3) and the
+    /// liveness probes the keepalive lanes take (ADR-0050 §12). `None`: the
+    /// worker states nothing, trusts no statement, and takes no OPTIONS
+    /// ahead of its queued work.
     pub cluster_key: Option<sip_ids::SigningKey>,
     /// Local signaling IP stamped into Via, and into Contact standalone.
     pub sip_local_ip: String,

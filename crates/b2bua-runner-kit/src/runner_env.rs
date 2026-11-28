@@ -82,8 +82,10 @@ pub struct RunnerEnv {
     /// peers. Unset in a static pool: a per-boot token drawn from the OS RNG.
     pub identity: Option<String>,
     /// `B2BUA_CLUSTER_KEY` — the secret every worker of the cluster shares to
-    /// sign the via-extension on its own requests (ADR-0055 §12), 32 to 64
-    /// bytes. Unset: the worker states none and trusts none.
+    /// sign the via-extension on its own requests (ADR-0055 §12), and the
+    /// proxies to sign their dead notices and probes (ADR-0050 §3, §12), 32 to
+    /// 64 bytes. Unset: the worker states none, trusts none, and takes no
+    /// probe on its keepalive lanes.
     pub cluster_key: Option<sip_ids::SigningKey>,
     /// `B2BUA_CONCURRENCY` — handler concurrency ceiling (default 8192; a
     /// back-pressure SAFETY limit, not a rate governor).
