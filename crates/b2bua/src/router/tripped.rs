@@ -17,7 +17,7 @@ use sip_message::{Method, SipMessage};
 
 use super::commit::commit_safepoint;
 use super::RouterCtx;
-use crate::anchor::{keep_anchor, CallAnchor};
+use crate::anchor::Discarded;
 use crate::dispatch::HandlerFailure;
 use crate::effects::HandlerResult;
 
@@ -26,7 +26,7 @@ use crate::effects::HandlerResult;
 /// wrote before its first fold, or the one a CANCEL during its consult
 /// wrote. `discarded` is the media relay anchor the turn left its call
 /// holding: a safepoint holding none takes it, so the call's end releases
-/// the session the turn's consult allocated ([`keep_anchor`]). `in_hand` is
+/// the session the turn's consult allocated ([`Discarded::keep_on`]). `in_hand` is
 /// the in-dialog event the turn handled: a request among them is answered
 /// `500` here, and what the transaction layer made true of it is written on
 /// the safepoint ([`super::tripped_event::record`]). The caller's initial
@@ -38,7 +38,7 @@ pub(super) async fn fail_turn(
     in_hand: Option<&CallEvent>,
     tripped: Tripped,
     safepoint: Option<Call>,
-    discarded: Option<&CallAnchor>,
+    discarded: &Discarded,
     now_ms: i64,
 ) {
     if super::commit::fenced(ctx, call_ref) {
@@ -58,9 +58,7 @@ pub(super) async fn fail_turn(
             crate::trace::emit::turn_fact(call_ref, &fact);
         }
         call.limiter.owe_release();
-        if let Some(anchor) = discarded {
-            keep_anchor(&mut call, anchor);
-        }
+        discarded.keep_on(&mut call);
         if let Some(event) = in_hand {
             super::tripped_event::record(&mut call, event, now_ms);
         }

@@ -27,8 +27,9 @@ impl ActionExecutor<'_> {
     /// this stack's own `RSeq` where RFC 3262 admits one at all. A 2xx to a
     /// re-INVITE advertises this face's capability set (RFC 3261 §13.2.1); a
     /// 2xx to OPTIONS advertises what `relayed_options_advertisement` names
-    /// (§11.2). A non-2xx final to an INVITE or an UPDATE refuses the offer
-    /// an anchored call holds of the originator ([`crate::anchor::offer_refused`]);
+    /// (§11.2). With the `media` feature, a non-2xx final to an INVITE or an
+    /// UPDATE refuses the offer an anchored call holds of the originator
+    /// ([`crate::anchor::offer_refused`]);
     /// a provisional that leaves toward the originator unreliable, however it
     /// arrived, previews the answer and settles none
     /// ([`crate::anchor::previewing`]).

@@ -116,12 +116,26 @@ pub async fn node_probed(
     services: Vec<crate::rules::ServiceDef>,
     turn_probe: crate::turn_probe::TurnProbes,
 ) -> Node {
-    node_anchored(net, ordinal, decision, tune, services, turn_probe, None).await
+    node_given(net, ordinal, decision, tune, services, turn_probe, None).await
 }
 
 /// [`node_probed`] given the media relay `anchor` ([`crate::anchor`]);
 /// `None` anchors nothing.
 pub async fn node_anchored(
+    net: &SimulatedSignalingNetwork,
+    ordinal: &str,
+    decision: Arc<dyn CallDecisionEngine>,
+    tune: impl FnOnce(&mut B2buaConfig),
+    services: Vec<crate::rules::ServiceDef>,
+    turn_probe: crate::turn_probe::TurnProbes,
+    anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
+) -> Node {
+    node_given(net, ordinal, decision, tune, services, turn_probe, anchor).await
+}
+
+/// The node [`node_probed`] spawns, given, with the `media` feature, the
+/// media relay `anchor`.
+async fn node_given(
     net: &SimulatedSignalingNetwork,
     ordinal: &str,
     decision: Arc<dyn CallDecisionEngine>,
@@ -190,7 +204,7 @@ pub async fn node_anchored(
         capacity: None,
     };
     Node {
-        core: B2buaCore::spawn_anchored(endpoint, deps, services, None, anchor),
+        core: B2buaCore::spawn_given(endpoint, deps, services, None, anchor),
         membership: view,
         store,
         cdr,

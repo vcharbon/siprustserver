@@ -17,7 +17,6 @@ use sip_ids::TurnIds;
 use sip_message::header::Unsupported;
 use sip_message::SipRequest;
 
-use crate::anchor::DialledBy;
 use crate::config::B2buaConfig;
 use crate::decision::{header_lines, no_answer_deadline};
 use crate::destination_allowlist::{classify_admission, AdmissionVerdict};
@@ -339,8 +338,8 @@ pub fn admitted(
     };
 
     let dialled_by = match &route.update_body {
-        BodyUpdate::Keep | BodyUpdate::AttachParts(_) => DialledBy::Caller,
-        BodyUpdate::Drop | BodyUpdate::Replace(_) => DialledBy::Author(relay::Author::Stack),
+        BodyUpdate::Keep | BodyUpdate::AttachParts(_) => None,
+        BodyUpdate::Drop | BodyUpdate::Replace(_) => Some(relay::Author::Stack),
     };
     crate::anchor::anchor_dialled_invite(&mut call, leg_id, dialled_by, &mut effect);
     // The route's adds yield to the INVITE as minted.

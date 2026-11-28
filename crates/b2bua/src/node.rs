@@ -128,7 +128,7 @@ impl B2buaCore {
         services: Vec<ServiceDef>,
         overload: Option<OverloadSignal>,
     ) -> Self {
-        Self::spawn_anchored(endpoint, deps, services, overload, None)
+        Self::spawn_given(endpoint, deps, services, overload, None)
     }
 
     /// Like [`spawn_with_overload`](Self::spawn_with_overload), the worker
@@ -136,6 +136,18 @@ impl B2buaCore {
     /// of it and its descriptions name the relay ([`crate::anchor`]). `None`
     /// anchors nothing.
     pub fn spawn_anchored(
+        endpoint: Box<dyn UdpEndpoint>,
+        deps: B2buaDeps,
+        services: Vec<ServiceDef>,
+        overload: Option<OverloadSignal>,
+        anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
+    ) -> Self {
+        Self::spawn_given(endpoint, deps, services, overload, anchor)
+    }
+
+    /// The worker [`spawn_with_overload`](Self::spawn_with_overload) spawns,
+    /// given, with the `media` feature, the media relay `anchor`.
+    pub(crate) fn spawn_given(
         endpoint: Box<dyn UdpEndpoint>,
         deps: B2buaDeps,
         services: Vec<ServiceDef>,

@@ -66,7 +66,7 @@ pub(super) async fn process(
     }
 
     let mut probe_failed = false;
-    let mut discarded_anchor = None;
+    let mut discarded = crate::anchor::Discarded::default();
     let result = if res.initial_invite {
         let (req, src, datagram) = match event {
             CallEvent::Sip { message, src, datagram } => match message.as_ref() {
@@ -104,7 +104,7 @@ pub(super) async fn process(
             }
             super::initial_turn::Turn::Result(r) => Ok(*r),
             super::initial_turn::Turn::Tripped(tripped, anchor) => {
-                discarded_anchor = anchor;
+                discarded = anchor;
                 Err(tripped)
             }
         }
@@ -284,9 +284,8 @@ pub(super) async fn process(
             super::notes::drain_discarded(ctx, &mut turn);
             let safepoint = ctx.state.peek(&call_ref);
             let in_hand = (!res.initial_invite).then_some(event);
-            let anchor = discarded_anchor.as_deref();
             let fail = super::tripped::fail_turn(
-                ctx, &call_ref, in_hand, tripped, safepoint, anchor, now_ms,
+                ctx, &call_ref, in_hand, tripped, safepoint, &discarded, now_ms,
             );
             fail.await;
             return false;

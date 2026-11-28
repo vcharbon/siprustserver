@@ -42,7 +42,8 @@ pub fn compose_rules(services: &[ServiceDef], core: Vec<RuleDefinition>) -> Vec<
 /// id (== machine id). A dormant service (`init` → `None`) is skipped. A seed
 /// that ends the call (a refused `CreateLeg`) ends the seeding: no later service
 /// is seeded on a terminating call. A seed's data backing and its configured
-/// part leave the media relay anchor's slot as it was, whatever the
+/// part leave every core slot of the call's ext (a key named with
+/// [`b2bua_sdk::service::CORE_SLOT_PREFIX`]) as it was, whatever the
 /// service's id. With an empty service list this returns `result` unchanged.
 pub fn seed_services(
     mut result: HandlerResult,
@@ -69,7 +70,7 @@ pub fn seed_services(
         // 2) install the data backing, then the part stated from the config,
         let mut actions = seed.actions;
         let (data_write, configured) = (seed.data_write, seed.configured);
-        crate::anchor::guarded_from(&mut result.call, |call| {
+        crate::core_slot::guarded_from(&mut result.call, |call| {
             data_write(call);
             if let Some(configured) = configured {
                 actions.extend(configured(exec.config, call));

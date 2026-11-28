@@ -12,6 +12,7 @@ use sip_message::SipRequest;
 
 use crate::config::B2buaConfig;
 use crate::effects::HandlerResult;
+use crate::initial_invite::Initial;
 use crate::router::RouterCtx;
 use crate::setup_budget::SetupBudget;
 
@@ -80,14 +81,54 @@ impl<'a> Anchoring<'a> {
     }
 }
 
-/// `call`, whose caller's INVITE is `a_invite`, refused because the relay
-/// granted it no session: its caller gets a 503 (ADR-0022).
-pub(crate) fn refused(
-    call: Call,
+/// `treated`, the treatment of the call whose caller's INVITE is
+/// `a_invite`, once `anchor`, the relay the worker was given, granted a
+/// routed call its session within `budget`, so the INVITE the route dials
+/// names the relay. A route the relay grants no session is refused
+/// ([`refused`]); a final, and any treatment of a worker given no relay,
+/// stand as they are.
+pub(crate) async fn allocated(
+    anchor: Option<Anchoring<'_>>,
+    treated: Initial,
     a_invite: &SipRequest,
     config: &B2buaConfig,
     now_ms: i64,
-) -> HandlerResult {
+    budget: SetupBudget,
+) -> Initial {
+    match (anchor, treated) {
+        (Some(anchoring), Initial::Route { mut call, route }) => {
+            match anchoring.allocate(&mut call, budget).await {
+                Ok(()) => Initial::Route { call, route },
+                Err(_) => Initial::Final(Box::new(refused(*call, a_invite, config, now_ms))),
+            }
+        }
+        (_, treated) => treated,
+    }
+}
+
+/// The media relay anchor a turn about to be discarded left its call
+/// holding: the record the call goes on from keeps it ([`keep_anchor`]), so
+/// the call's end releases the session the turn's consult allocated.
+#[derive(Default)]
+pub(crate) struct Discarded(Option<Box<CallAnchor>>);
+
+impl Discarded {
+    /// What `call`, the result of the turn, holds.
+    pub(crate) fn of(call: &Call) -> Self {
+        Self(anchor_of(call).map(Box::new))
+    }
+
+    /// `record` carrying the discarded anchor, where it carries none.
+    pub(crate) fn keep_on(&self, record: &mut Call) {
+        if let Some(anchor) = &self.0 {
+            keep_anchor(record, anchor);
+        }
+    }
+}
+
+/// `call`, whose caller's INVITE is `a_invite`, refused because the relay
+/// granted it no session: its caller gets a 503 (ADR-0022).
+fn refused(call: Call, a_invite: &SipRequest, config: &B2buaConfig, now_ms: i64) -> HandlerResult {
     crate::initial_invite::reject_call(
         call,
         a_invite,

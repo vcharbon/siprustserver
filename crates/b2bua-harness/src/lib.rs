@@ -410,7 +410,7 @@ impl B2buaSutBuilder {
             deferred_ceilings,
             node: None,
         };
-        let core = spawn::spawn_anchored_core(endpoint, params, anchor, |config| {
+        let core = spawn::spawn_core(endpoint, params, anchor, |config| {
             // Production default is 300 s; the paused-clock keepalive tests advance
             // in 30 s steps, so the baseline is 30 s. A scenario overrides via `tune`.
             config.keepalive_interval_sec = 30;

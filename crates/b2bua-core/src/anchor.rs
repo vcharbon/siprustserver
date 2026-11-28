@@ -20,8 +20,11 @@ mod crossing;
 mod exchange;
 
 pub use commands::{state_far_addresses, AnchorObligation};
-pub use crossing::{anchor_dialled_invite, anchor_on_leg, DialledBy};
+pub use crossing::{anchor_dialled_invite, anchor_on_leg};
 pub use exchange::{exchange_opened, offer_refused, previewing};
+
+#[cfg(test)]
+use crate::core_slot::guarded_from;
 
 /// The core-reserved `Call.ext` slot the anchor rides in: named with
 /// [`b2bua_sdk::service::CORE_SLOT_PREFIX`], so no service's slice takes it,
@@ -174,24 +177,6 @@ pub fn carry_anchor(from: &Call, to: &mut Call) {
 pub fn keep_anchor(to: &mut Call, anchor: &CallAnchor) {
     if !carries_anchor(to) {
         set_anchor(to, anchor);
-    }
-}
-
-/// `call` after `write`, a service's own write to it, its anchor's slot as
-/// it was before: no service, whatever its id, takes or clears the slot,
-/// and a call that had no ext map before and holds an empty one after the
-/// slot is put back has none again. A call whose slot `write` leaves as it
-/// is, one carrying no anchor included, is left as `write` made it.
-pub(crate) fn guarded_from(call: &mut Call, write: impl FnOnce(&mut Call)) {
-    let slot = |call: &Call| call.ext.as_ref().and_then(|ext| ext.get(ANCHOR_EXT)).cloned();
-    let held = slot(call);
-    let had_ext = call.ext.is_some();
-    write(call);
-    if slot(call) != held {
-        call::helpers::set_call_ext(call, ANCHOR_EXT, held);
-        if !had_ext && call.ext.as_ref().is_some_and(|ext| ext.is_empty()) {
-            call.ext = None;
-        }
     }
 }
 

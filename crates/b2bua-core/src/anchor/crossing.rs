@@ -40,23 +40,15 @@ pub fn anchor_on_leg(
     (joined, Some(at))
 }
 
-/// Who wrote the description an INVITE the stack dials carries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DialledBy<'a> {
-    /// The caller: her INVITE's description.
-    Caller,
-    /// Another author.
-    Author(Author<'a>),
-}
-
 /// The INVITE `effect` dials on `leg_id` of an anchored `call`, its
-/// description, written by `by`, moved onto the callee side and a peer
-/// author's address noted. A body that is not one description whole (a
-/// multipart body) leaves as it is.
+/// description, written by `by` (`None`: the caller, her INVITE's
+/// description), moved onto the callee side and a peer author's address
+/// noted. A body that is not one description whole (a multipart body)
+/// leaves as it is.
 pub fn anchor_dialled_invite(
     call: &mut Call,
     leg_id: &str,
-    by: DialledBy<'_>,
+    by: Option<Author<'_>>,
     effect: &mut OutboundSipEffect,
 ) {
     let OutboundBody::Request(req) = &effect.body else { return };
@@ -64,10 +56,7 @@ pub fn anchor_dialled_invite(
         return;
     }
     let caller = call.a_leg.leg_id.clone();
-    let author = match by {
-        DialledBy::Caller => Author::Leg(&caller),
-        DialledBy::Author(author) => author,
-    };
+    let author = by.unwrap_or(Author::Leg(&caller));
     let Some(moved) = anchored(call, leg_id, author, Carried::Opening, req.body()) else {
         return;
     };

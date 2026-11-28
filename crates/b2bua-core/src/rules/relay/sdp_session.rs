@@ -154,8 +154,9 @@ impl Carried {
 /// stack had stated no version of its own (RFC 3264 §8 — never a wrapped one).
 /// `policy` decides the form of an in-dialog description that moves the
 /// version the peer holds; one that keeps it leaves in the form it first left
-/// in. On an anchored call the description is first moved onto the relay
-/// ([`crate::anchor::anchor_on_leg`]), so the state records what left.
+/// in. With the `media` feature, an anchored call's description is first
+/// moved onto the relay (`anchor::anchor_on_leg`), so the state records what
+/// left.
 #[allow(clippy::too_many_arguments)]
 pub fn continue_on_leg(
     call: &mut Call,
@@ -324,8 +325,8 @@ fn continue_session(
 /// it meets an UPDATE of that peer awaiting its final or an open INVITE offer
 /// ([`b2bua_sdk::open_offer::open_offer`], RFC 3311 §5.2). Nothing else.
 /// `source` is the dialog the request names, as the dialog gate resolved it.
-/// An anchored call's held offer goes with the exchange it belonged to
-/// ([`crate::anchor::exchange_opened`]).
+/// With the `media` feature, an anchored call's held offer goes with the
+/// exchange it belonged to (`anchor::exchange_opened`).
 pub fn note_request(call: &mut Call, leg_id: &str, req: &SipRequest, source: Option<&DialogId>) {
     let opens = match req.method() {
         Method::Invite => !call::helpers::invite_glare(call, leg_id, source),
