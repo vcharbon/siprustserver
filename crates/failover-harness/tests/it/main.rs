@@ -163,6 +163,7 @@ mod takeover_copy_across_two_bootstrap_passes;
 mod takeover_request_uri_rewritten;
 mod thaw_after_a_takeover;
 mod thaw_behind_a_dispatched_turn;
+mod thaw_drops_a_request_turn;
 mod three_worker_rollout;
 mod three_worker_support;
 mod timer_generation_takeover;
