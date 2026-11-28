@@ -2,6 +2,7 @@
 //! the paused clock and the recorded fabric.
 
 mod basic_call;
+mod core_slot;
 mod discarded_turn;
 mod failover;
 mod release;
