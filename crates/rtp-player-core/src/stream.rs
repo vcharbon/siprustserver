@@ -77,7 +77,8 @@ enum Active {
 }
 
 /// One sending stream: its numbering, the script left of its play, and
-/// where its timeline stands.
+/// where its timeline stands: the tick the next frame is due at, past the
+/// silences taken, and the tick the last frame sent ends at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stream {
     settings: Settings,
@@ -86,6 +87,7 @@ pub struct Stream {
     verbs: VecDeque<Verb>,
     active: Active,
     next_tick: u64,
+    frame_end: u64,
     audio_until: Option<u64>,
     ends_at: u64,
     play: PlayId,
@@ -112,6 +114,7 @@ impl Stream {
             verbs: VecDeque::new(),
             active: Active::Idle,
             next_tick: tick,
+            frame_end: tick,
             audio_until: None,
             ends_at: tick,
             play: PlayId(0),
@@ -129,11 +132,12 @@ impl Stream {
     /// before. An event that play was sending is ended first by its three
     /// finals with the E bit, the first due at `now`, stating how long it
     /// lasted (RFC 4733 §2.5.1.2). The first packet is due at `now`, or at
-    /// the end of the previous packet's frame when that is later.
+    /// the end of the previous packet's frame when that is later: a silence
+    /// of the play before is not waited out.
     pub fn play(&mut self, script: Script, now: Duration) -> PlayId {
         self.play = PlayId(self.play.0.wrapping_add(1));
         self.verbs = script.into_verbs().into();
-        self.next_tick = self.next_tick.max(ticks_ceil(now));
+        self.next_tick = self.frame_end.max(ticks_ceil(now));
         self.ends_at = ticks_floor(now);
         let ending_event = match &mut self.active {
             Active::Event(out) => out.cut(ticks_floor(now)),
@@ -209,7 +213,7 @@ impl Stream {
             Active::Idle | Active::Held => return RtpStep::Done,
         };
         let written = self.packet(payload_type, marker, timestamp_tick, &payload);
-        self.next_tick = due.saturating_add(advance);
+        self.frame_sent(due, advance);
         self.ends_at = due;
         if self.verb_finished() {
             self.load_next();
@@ -288,11 +292,18 @@ impl Stream {
 
     /// The step past a packet that cannot be written, due at `due`.
     fn skip_unwritable(&mut self, due: u64, error: WriteError) -> RtpStep {
-        self.next_tick = due.saturating_add(u64::from(self.settings.frame_ticks));
+        self.frame_sent(due, u64::from(self.settings.frame_ticks));
         if self.verb_finished() {
             self.load_next();
         }
         RtpStep::Unwritable(error)
+    }
+
+    /// The frame due at `due` went, `advance` ticks long: the next one is
+    /// due at its end.
+    fn frame_sent(&mut self, due: u64, advance: u64) {
+        self.next_tick = due.saturating_add(advance);
+        self.frame_end = self.next_tick;
     }
 
     /// Whether the active verb has sent all it has.
