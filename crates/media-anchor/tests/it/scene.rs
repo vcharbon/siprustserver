@@ -11,8 +11,9 @@ use b2bua::anchor::AnchorPort;
 use b2bua_harness::{B2buaScene, B2buaSut, B2buaSutBuilder, LimiterLeak};
 use media_anchor::RelayAnchor;
 use media_harness::talker::Talker;
+use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay::RelayHandle;
-use media_relay_core::{Notice, RelayConfig};
+use media_relay_core::{Notice, RelayConfig, SessionId, Side};
 use scenario_harness::run::RunReport;
 use scenario_harness::Harness;
 use sip_net::SignalingNetwork;
@@ -25,6 +26,10 @@ pub const ALICE_MEDIA: &str = "192.0.2.10:49170";
 pub const BOB_MEDIA: &str = "198.51.100.20:5004";
 /// One hop of the harness's fabric.
 pub const HOP: Duration = Duration::from_millis(100);
+/// The session the relay allocates first, and its two sides' RTP ports.
+pub const SESSION: SessionId = SessionId(1);
+pub const SIDE_A: u16 = FIRST_PORT;
+pub const SIDE_B: u16 = FIRST_PORT + 2;
 
 /// Alice's offer: one PCMU stream received at [`ALICE_MEDIA`].
 pub const OFFER: &str = "v=0\r\no=alice 2890844526 2890844526 IN IP4 192.0.2.10\r\ns=-\r\n\
@@ -76,6 +81,36 @@ impl Anchored {
     pub async fn talker(&self, name: &str, addr: &str) -> Talker {
         let (endpoint, _) = self.scene.h.bind_peer(name, addr).await;
         Talker::new(endpoint)
+    }
+
+    /// `alice` plays her clip to the relay's side A and `bob` his to side B
+    /// of the call's session at once; the clip each of them is judged to
+    /// have heard meanwhile, alice's first.
+    pub async fn exchange(
+        &self,
+        alice: &Talker,
+        bob: &Talker,
+    ) -> (Option<ClipName>, Option<ClipName>) {
+        let (alice_before, bob_before) = (alice.heard().pcm.len(), bob.heard().pcm.len());
+        let alice_plays = alice.play(reference_clip(ClipName::Alice), self.at(SIDE_A), 0x0A11_CE00);
+        let bob_plays = bob.play(reference_clip(ClipName::Bob), self.at(SIDE_B), 0x0000_0B0B);
+        self.scene.h.advance(Duration::from_secs(2)).await;
+        alice_plays.await.unwrap();
+        bob_plays.await.unwrap();
+        self.scene.h.advance(HOP * 2).await;
+        let opts = ClassifyOptions::default();
+        let judged = |heard: &[i16]| classify(heard, &opts).matched;
+        let alice_heard = alice.heard().pcm;
+        let bob_heard = bob.heard().pcm;
+        let alice_heard = alice_heard.get(alice_before..).unwrap_or_default();
+        let bob_heard = bob_heard.get(bob_before..).unwrap_or_default();
+        (judged(alice_heard), judged(bob_heard))
+    }
+
+    /// The far address the relay holds for `side` of the call's session.
+    pub async fn stated(&self, side: Side) -> Option<SocketAddr> {
+        let report = self.relay.query(SESSION).await.unwrap()?;
+        report.side(side).and_then(|s| s.stated).map(|far| far.rtp)
     }
 
     /// The relay's address of local port `port`.

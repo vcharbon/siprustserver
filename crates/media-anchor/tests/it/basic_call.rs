@@ -10,14 +10,10 @@
 use std::time::Duration;
 
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
-use media_relay_core::{Flow, SessionId, Side};
+use media_relay_core::{Flow, Side};
 
-use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, FIRST_PORT, HOP, OFFER};
+use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER, SESSION, SIDE_A, SIDE_B};
 
-/// The session the relay allocates first, and its two sides' RTP ports.
-const SESSION: SessionId = SessionId(1);
-const SIDE_A: u16 = FIRST_PORT;
-const SIDE_B: u16 = FIRST_PORT + 2;
 /// Alice's offer as bob receives it: received at side B.
 const OFFERED_TO_BOB: &str = "v=0\r\no=alice 2890844526 2890844526 IN IP4 192.0.2.10\r\ns=-\r\n\
                               c=IN IP4 203.0.113.1\r\nt=0 0\r\nm=audio 30002 RTP/AVP 0\r\n";
