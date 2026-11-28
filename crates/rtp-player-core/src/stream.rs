@@ -210,6 +210,13 @@ impl Stream {
         }
     }
 
+    /// The instant the next report is due; `None` when the stream sends no
+    /// RTCP. Its owner takes the report blocks, whose interval the taking
+    /// ends, only once a report is due.
+    pub fn report_due(&self) -> Option<Duration> {
+        self.reports.as_ref().filter(|_| !self.stopped).map(Reports::next_at)
+    }
+
     /// What the stream's RTCP does at `now`; a report due carries `blocks`.
     pub fn next_rtcp(&mut self, now: Duration, blocks: &[ReportBlock]) -> RtcpStep {
         if self.stopped {

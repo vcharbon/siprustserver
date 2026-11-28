@@ -59,6 +59,7 @@ fn an_sr_and_the_cname_are_due_each_interval_while_the_stream_sends() {
     assert_eq!(sent.len(), 100);
     assert_eq!(s.next_rtcp(Duration::ZERO, &[]), RtcpStep::Wait(ms(5000)));
     assert_eq!(s.next_rtcp(ms(4999), &[]), RtcpStep::Wait(ms(5000)));
+    assert_eq!(s.report_due(), Some(ms(5000)));
 
     let report = parts(s.next_rtcp(ms(5000), &[]));
     let info = SenderInfo {
@@ -100,12 +101,14 @@ fn a_goodbye_ends_the_stream_with_a_bye_of_its_ssrc() {
     assert_eq!(last[1..], [Part::Cname(ssrc, CNAME.to_string()), Part::Bye(vec![ssrc])]);
     assert_eq!(s.next_rtp(ms(1020), play), RtpStep::Done);
     assert_eq!(s.next_rtcp(ms(5000), &[]), RtcpStep::Off);
+    assert_eq!(s.report_due(), None);
     assert_eq!(s.goodbye(ms(5000), &[]), RtcpStep::Off, "one goodbye");
 }
 
 #[test]
 fn a_stream_without_reports_sends_no_rtcp() {
     let mut s = crate::wire::stream();
+    assert_eq!(s.report_due(), None);
     assert_eq!(s.next_rtcp(ms(60_000), &[]), RtcpStep::Off);
     assert_eq!(s.goodbye(ms(60_000), &[]), RtcpStep::Off);
 }

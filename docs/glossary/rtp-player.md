@@ -2,7 +2,16 @@
 
 Full definitions of the terms [CONTEXT.md](../../CONTEXT.md) indexes under "RTP player
 vocabulary". `rtp-player-core` holds them: a pure crate that turns a script into G.711 RTP
-packets with their deadlines, and reads what an endpoint hears.
+packets with their deadlines, and reads what an endpoint hears. `rtp-player` runs it.
+
+**Player**:
+The RTP endpoint the tests, the rig, the load generator and replay share: a stream and a
+listener on a UDP endpoint of `sip-net`, and, when it is bound as a pair, the RTCP endpoint
+on the port above (RFC 3550 §11), from which its reports leave. Each play is a task that
+sends its packets at their deadlines on `tokio::time` and ends with what it sent; the far
+address can change while it runs. The endpoint and the clock are the caller's, so one
+player serves the simulated fabric under the paused clock and real UDP.
+_Avoid_: "talker".
 
 **Script**:
 The verbs one play sends, in order: say PCM samples (one packet per packet time, the last

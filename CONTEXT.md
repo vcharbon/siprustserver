@@ -339,6 +339,7 @@ Full definitions: [docs/glossary/rtp-wire.md](docs/glossary/rtp-wire.md).
 
 Full definitions: [docs/glossary/rtp-player.md](docs/glossary/rtp-player.md).
 
+- **Player**: the RTP endpoint of the tests, the rig, the load generator and replay: a stream and a listener on an RTP endpoint, RTCP on the port above when bound as a pair (`rtp-player-core`, `rtp-player`). Avoid: talker.
 - **Script**: the verbs one play sends in order: say PCM, stay silent, send a telephone event, hold until resumed, restart the stream.
 - **Play**: one script being sent; it starts at its instant or after the previous frame, ends at its last packet or trailing silence or hold, and a later play replaces it. Avoid: playback.
 - **Numbering**: a stream's SSRC with its first sequence number and timestamp, drawn from the seed at the start and at each restart; within it the timestamp follows elapsed time.

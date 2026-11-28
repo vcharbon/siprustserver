@@ -4087,6 +4087,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtp-player"
+version = "0.1.0"
+dependencies = [
+ "lock-poison",
+ "media-harness",
+ "rtp-player-core",
+ "rtp-wire",
+ "sip-clock",
+ "sip-net",
+ "sip-net-testkit",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "rtp-player-core"
 version = "0.1.0"
 dependencies = [
