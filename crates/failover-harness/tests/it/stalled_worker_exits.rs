@@ -5,8 +5,8 @@
 //! ```text
 //!   about 3.6 s  OPTIONS unanswered: the proxy reads b1 dead, tells b2
 //!                b2's heartbeats from b1 state a router age past its bound:
-//!                they refute nothing: b2 confirms, and takes a call over
-//!                once a message of it reaches b2
+//!                they refute nothing: b2 confirms and takes the ringing call
+//!                over, re-announcing its 180 to the caller
 //!   10 s         /ready 503 (B2BUA_LOOP_STALL_MS); the endpoint flips a probe
 //!                period or two later: the proxy already reads b1 dead, no verdict
 //!   16 to 17 s   the exit is asked (B2BUA_LOOP_EXIT_MS, its second reading past
@@ -72,6 +72,9 @@ const BACKOFF_RESTART: Duration = Duration::from_secs(10);
 /// How long the backup takes to confirm a verdict on heartbeats stating a
 /// stale router age: the heartbeat interval, and its flight.
 const CONFIRMED_WITHIN: Duration = Duration::from_secs(1);
+/// How long after the confirmation the backup's sweep takes the in-flight
+/// calls over.
+const TAKEN_OVER_WITHIN: Duration = Duration::from_secs(3);
 
 /// The cluster on the production probe, read alive, one call established and
 /// one ringing on `b1`, both backed up on `b2`.
@@ -109,11 +112,11 @@ fn stall_the_router(p: &mut Placed) -> Instant {
 
 /// The proxy reads the stalled `b1` dead at the probe's bound, and `b2`
 /// confirms the verdict: the heartbeats it still hears state a router age past
-/// its bound and refute nothing. A call is taken over once a message of it
-/// reaches `b2`; none does here.
+/// its bound and refute nothing. It takes the ringing call over.
 async fn read_dead_and_confirmed(p: &Placed, stalled_at: Instant) {
     let cadence = HealthProbeConfig::default();
     let bound = cadence.verdict_within() + Duration::from_millis(cadence.interval_ms);
+    let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
     let read =
         p.fh.pump_until(Duration::from_millis(100), bound, async || {
             p.proxy.health("b1") == Some(WorkerHealth::Dead)
@@ -124,6 +127,13 @@ async fn read_dead_and_confirmed(p: &Placed, stalled_at: Instant) {
     let metrics = p.w_b2.metrics();
     assert_eq!(metrics.dead_verdicts_taken_total(), 1, "the probe's verdict is told");
     assert_eq!(metrics.dead_verdicts_unconfirmed_total(), 0, "a stale router age refutes nothing");
+    let taken =
+        p.fh.pump_until(Duration::from_millis(100), TAKEN_OVER_WITHIN, async || {
+            p.w_b2.serves(&p.ringing_ref)
+        })
+        .await;
+    assert!(taken, "the backup takes the ringing call over, {:?} on", stalled_at.elapsed());
+    assert!(metrics.repl_takeover_hydrated_total() > hydrated, "the call is hydrated");
 }
 
 /// The host's watch on `b1`'s loops, past `threshold`: the instant it asks the

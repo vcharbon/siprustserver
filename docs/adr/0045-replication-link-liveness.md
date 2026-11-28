@@ -89,6 +89,10 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    Reclaim stream of its backup answers with its first `Noop` a request sent
    after the start, or `B2BUA_THAW_CATCHUP_MS` passes. OPTIONS are answered.
    An unanswered catch-up starts no other on a reconnect until one answers.
+   Once caught up, the node writes once, on the call's own queue behind the
+   flushes the catch-up brought, each such call with an INVITE to serve its
+   backup wrote nothing of: a copy taken over on the verdict stands down on
+   it (ADR-0047 D7).
 
 ### Settings and their env keys
 

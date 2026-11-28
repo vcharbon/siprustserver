@@ -53,6 +53,8 @@ interval after.
 | `B2BUA_REPL_USER_TIMEOUT_MS` | `TCP_USER_TIMEOUT` | 15000 |
 | `B2BUA_REPL_LOOKUP_TIMEOUT_MS` | one peer name lookup | 2000 |
 | `B2BUA_REPL_DEAD_PEER_TTL_MS` | an HA timer of the serving side: a peer's change log no flow has served this long is dropped, writes or not (ADR-0055 §3); it decides only whether a peer coming back with the same identity resumes warm from its watermark or re-bootstraps cold; above the idle timeout plus the backoff ceiling plus one connect, so a short flow blip resumes warm | 60000 |
+| `B2BUA_FREEZE_GAP_MS` | the thaw fence's gap (item 12): a gap in the router's or the heartbeat's running past it starts a catch-up; at most the idle timeout and the 2 s router age a backup reads as live (start), below the proxy's shortest dead verdict (render) | 2000 |
+| `B2BUA_THAW_CATCHUP_MS` | how long held work waits for a backup that does not answer a catch-up; past it the work proceeds and the meeting of two copies is the backstop (ADR-0055 §7) | 2000 |
 
 ## Consequences
 
