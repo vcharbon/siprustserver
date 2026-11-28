@@ -29,7 +29,10 @@ same rules screen a capture, so what they read cannot be a harness type.
    and hash as an unreadable datagram. A datagram with a SIP bind, or an address no bind of the
    recording holds, at either end is SIP, recorded exactly as on a recording with no media view.
    An address stays a media bind's after the bind is released, so a datagram still in flight
-   from it settles on the media plane, until a SIP bind takes the address. Media goes on the
+   from it settles on the media plane, until a SIP bind takes the address. An address that
+   changes plane while a datagram to or from it is in flight (a media bind made after the send, a
+   SIP bind taking a media address) splits that datagram: its send on one plane, its arrival on
+   the other; nothing the network hands the recording can join them. Media goes on the
    recorder's channel `sip-net/Media`, which shares the SIP channel's sequence and clock, so one
    trace orders both planes. It never enters the SIP projection, the RFC audit or the loss watch.
 2. **Nothing for a run with no media.** A SIP bind's endpoint holds no media plane: its sends,

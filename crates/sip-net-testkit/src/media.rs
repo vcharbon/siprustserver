@@ -121,7 +121,9 @@ pub(crate) struct MediaPlane {
     in_flight: Mutex<InFlight>,
     /// The address of each bind made through the media view, kept after the
     /// bind is released, so a datagram still in flight from it settles on
-    /// this plane, until a SIP bind takes the address.
+    /// this plane, until a SIP bind takes the address. An address that
+    /// changes plane while a datagram to or from it is in flight puts that
+    /// datagram's send on one plane and its arrival on the other.
     binds: RwLock<HashSet<SocketAddr>>,
 }
 
