@@ -7,6 +7,7 @@
 
 mod contracts;
 mod cross_rules;
+mod media_plane;
 mod projection_scaling;
 mod shared_address;
 mod simulated;

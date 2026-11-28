@@ -31,7 +31,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -41,6 +41,9 @@ use layer_harness::{
     lane_key, Channel, LaneKey, RecordedAnomaly, Recorder, RunContext, Severity, Stamped,
 };
 
+use rtp_trace::{MediaTrace, Seen};
+
+use crate::media::{MediaTap, Settled};
 use crate::net::{SignalingNetwork, UdpEndpoint};
 use crate::types::{
     all_ua_roles, BindError, BindUdpOpts, RecvDisposition, SendError, SendNote, SendTap, UaRole,
@@ -116,10 +119,43 @@ struct RecordingInner {
     closed: AtomicBool,
     /// Handed each `SendLost` once recorded ([`RecordingSignalingNetwork::watch_losses`]).
     loss_watch: Arc<Mutex<Option<LossWatch>>>,
+    /// Where the RTP and RTCP datagrams go instead of the SIP events.
+    media: MediaTap,
 }
 
 /// What a recording hands each `SendLost` it records.
 type LossWatch = Arc<dyn Fn(&SignalingNetworkEvent) + Send + Sync>;
+
+/// The media datagram `seen` that the endpoint at `from` handled below the
+/// recording as `note` says, on `recording`'s media plane: a re-emission
+/// as a send, a loss model's drop as the loss of its send.
+fn media_below(
+    recording: &Weak<RecordingInner>,
+    from: SocketAddr,
+    to: SocketAddr,
+    seen: Seen,
+    note: SendNote,
+) {
+    let Some(recording) = recording.upgrade() else { return };
+    match note {
+        SendNote::ReEmit(_) => recording.media.sent(from, to, seen),
+        SendNote::LossModel => recording.media.settled(from, to, seen, Settled::Lost),
+    }
+}
+
+/// The arrival at `to` of the media datagram `seen` from `from`, settled as
+/// `disposition` says, on `recording`'s media plane.
+fn media_arrived(
+    recording: &Weak<RecordingInner>,
+    from: SocketAddr,
+    to: SocketAddr,
+    seen: Seen,
+    disposition: RecvDisposition,
+) {
+    if let Some(recording) = recording.upgrade() {
+        recording.media.settled(from, to, seen, Settled::of(disposition));
+    }
+}
 
 /// Records every call onto the typed channel and runs the audit rules. Clone
 /// shares the same recorder + channel, so a clone kept for `close()` sees the
@@ -136,6 +172,7 @@ impl RecordingSignalingNetwork {
     ) -> Self {
         let channel = recorder.for_tag::<SignalingNetworkEvent>(SIGNALING_TAG);
         let should_audit = opts.should_audit_bind.unwrap_or_else(|| Arc::new(|_: &LaneKey| true));
+        let media = MediaTap::new(recorder.clone());
         Self(Arc::new(RecordingInner {
             inner,
             recorder,
@@ -147,7 +184,14 @@ impl RecordingSignalingNetwork {
             bind_roles: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
             loss_watch: Arc::default(),
+            media,
         }))
+    }
+
+    /// The media trace so far: one record per RTP or RTCP datagram the
+    /// recording's endpoints sent or received.
+    pub fn media(&self) -> MediaTrace {
+        self.0.media.trace()
     }
 
     /// Hand `watch` each `SendLost` recorded from now on, right after it is
@@ -161,11 +205,17 @@ impl RecordingSignalingNetwork {
     /// endpoint does below this decorator goes on the channel, a re-emitted
     /// recovery frame as `ReEmit` (on the ladder, invisible to the audit), a
     /// datagram its loss model dropped as `SendLost`, then handed to the loss
-    /// watch.
-    fn send_tap(&self, bind_key: LaneKey) -> SendTap {
+    /// watch. A media datagram goes to the media plane instead, as a send
+    /// or as the loss of its send, and never to the loss watch.
+    fn send_tap(&self, bind_key: LaneKey, from: SocketAddr) -> SendTap {
         let channel = self.0.channel.clone();
         let loss_watch = self.0.loss_watch.clone();
+        let recording = Arc::downgrade(&self.0);
         Arc::new(move |raw: &[u8], to, note| {
+            if let Some(seen) = Seen::read(raw) {
+                media_below(&recording, from, to, seen, note);
+                return;
+            }
             let event = SignalingNetworkEvent::sent_below(bind_key.clone(), to, raw.to_vec(), note);
             let watch = loss_watch.lock().unwrap().clone();
             match watch.filter(|_| note == SendNote::LossModel) {
@@ -334,8 +384,9 @@ impl SignalingNetwork for RecordingSignalingNetwork {
         // The lane is the socket the bind was GIVEN (port 0 resolved); a
         // labelled bind records under `ip:port#<label>` so endpoints sharing a
         // socket stay distinct columns. `report::lane_addr` recovers the address.
-        summary.addr = endpoint.local_addr();
-        let key = lane_key(summary.addr);
+        let local = endpoint.local_addr();
+        summary.addr = local;
+        let key = lane_key(local);
         let bind_key = label.map_or_else(|| key.clone(), |label| format!("{key}#{label}"));
         self.0.bind_roles.lock().unwrap().insert(bind_key.clone(), roles.clone());
         self.0
@@ -351,7 +402,12 @@ impl SignalingNetwork for RecordingSignalingNetwork {
         // (shared with the recv-time fallback below, which runs instead of it).
         let repeat_tables = Arc::new(crate::repeat::RepeatTables::default());
         let tap_tables = repeat_tables.clone();
+        let tap_recording = Arc::downgrade(&self.0);
         let tapped = endpoint.install_recv_tap(Arc::new(move |pkt, disposition| {
+            if let Some(seen) = Seen::read(&pkt.raw) {
+                media_arrived(&tap_recording, pkt.src, local, seen, disposition);
+                return;
+            }
             tap_channel.record_with(|seq| SignalingNetworkEvent::RecvItem {
                 bind_key: tap_key.clone(),
                 packet: pkt.clone(),
@@ -359,9 +415,11 @@ impl SignalingNetwork for RecordingSignalingNetwork {
                 wire: WireStamp::classify(&tap_tables, &pkt.raw, seq),
             });
         }));
-        endpoint.install_send_tap(self.send_tap(bind_key.clone()));
+        endpoint.install_send_tap(self.send_tap(bind_key.clone(), local));
         Ok(Box::new(RecordedEndpoint {
             inner: endpoint,
+            local,
+            recording: Arc::downgrade(&self.0),
             channel: self.0.channel.clone(),
             recorder: self.0.recorder.clone(),
             ctx: self.0.ctx,
@@ -396,6 +454,10 @@ impl SignalingNetwork for RecordingSignalingNetwork {
 
 struct RecordedEndpoint {
     inner: Box<dyn UdpEndpoint>,
+    /// The address the bind was given, the source of what it sends.
+    local: SocketAddr,
+    /// The recording whose media plane takes this endpoint's media.
+    recording: Weak<RecordingInner>,
     channel: Channel<SignalingNetworkEvent>,
     recorder: Recorder,
     ctx: RunContext,
@@ -414,6 +476,12 @@ struct RecordedEndpoint {
 
 impl RecordedEndpoint {
     fn record_read(&self, p: &UdpPacket) {
+        if let Some(seen) = Seen::read(&p.raw) {
+            if !self.tapped {
+                media_arrived(&self.recording, p.src, self.local, seen, RecvDisposition::Delivered);
+            }
+            return;
+        }
         if !self.tapped {
             self.channel.record_with(|seq| SignalingNetworkEvent::RecvItem {
                 bind_key: self.bind_key.clone(),
@@ -427,11 +495,28 @@ impl RecordedEndpoint {
             packet: p.clone(),
         });
     }
+
+    /// Send the media datagram `buf`, `seen`, on the media plane: its send
+    /// recorded before the network takes it, a failed send refused.
+    async fn send_media(&self, buf: &[u8], dst: SocketAddr, seen: Seen) -> Result<(), SendError> {
+        let recording = self.recording.upgrade();
+        if let Some(recording) = &recording {
+            recording.media.sent(self.local, dst, seen);
+        }
+        let sent = self.inner.send_to(buf, dst).await;
+        if let (Err(_), Some(recording)) = (&sent, &recording) {
+            recording.media.settled(self.local, dst, seen, Settled::Refused);
+        }
+        sent
+    }
 }
 
 #[async_trait]
 impl UdpEndpoint for RecordedEndpoint {
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
+        if let Some(seen) = Seen::read(buf) {
+            return self.send_media(buf, dst, seen).await;
+        }
         let bind_key = self.bind_key.clone();
         record_call(
             &self.channel,

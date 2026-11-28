@@ -4714,6 +4714,8 @@ dependencies = [
  "insn-counter",
  "layer-harness",
  "rfc-rules",
+ "rtp-trace",
+ "rtp-wire",
  "sip-clock",
  "sip-message",
  "sip-net",
