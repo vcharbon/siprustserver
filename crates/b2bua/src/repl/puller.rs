@@ -321,7 +321,7 @@ impl Puller {
                     self.note_state("backoff", &format!("attempt {attempt}, retry in {ms}ms"));
                     // The hard timer must keep ticking through backoff so an
                     // unreachable peer still becomes bootstrap-complete on time;
-                    // a connect asked for at once, or a catch-up, ends it.
+                    // a connect asked for at once ends it.
                     let asked = self.asked_now();
                     let backoff = async {
                         tokio::select! {

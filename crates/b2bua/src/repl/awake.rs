@@ -122,7 +122,7 @@ impl Awake {
     }
 
     /// Whether this node reads as not running now: held frozen, or its
-    /// heartbeat late past [`GAP_SLACK`], a gap the next beat closes.
+    /// heartbeat late past `GAP_SLACK`, a gap the next beat closes.
     pub fn not_running(&self) -> bool {
         self.0.borrow().held_since.is_some() || self.gap_open()
     }

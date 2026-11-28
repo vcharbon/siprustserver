@@ -247,6 +247,12 @@ Local-only like a self-release, and its transactions are **relinquished** (delet
 with nothing sent), never orphaned. _Avoid_: "self-release" for it (that waits for the
 copy's transactions to clear).
 
+**Thaw fence** (ADR-0045 item 12, `repl::ThawFence`): after a gap in its running past
+`B2BUA_FREEZE_GAP_MS`, or a Reclaim stream that opens, a primary acts on no call until
+the call's backup answered a request sent after it, or `B2BUA_THAW_CATCHUP_MS` passed;
+once caught up it writes each call with an INVITE to serve that its backup wrote
+nothing of, so a copy taken over on the verdict stands down. _Avoid_: "freeze guard".
+
 **Version vector `(p, b)`** (per-context reconciliation, ADR-0014):
 Each call's **store envelope** carries `(p, b)` = `(primary_counter, backup_counter)` =
 `CallTopology.{gen, bak_gen}`. **Each node bumps only its own** counter, once per

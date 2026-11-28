@@ -72,12 +72,11 @@ impl ThawHold {
         let (Some(fence), false) = (&ctx.thaw, self.held.is_empty()) else {
             return std::future::pending().await;
         };
-        match fence.next_bound() {
-            Some(bound) => tokio::select! {
+        if let Some(bound) = fence.next_bound() {
+            tokio::select! {
                 () = fence.changed() => {}
                 () = tokio::time::sleep_until(bound) => {}
-            },
-            None => {}
+            }
         }
     }
 }

@@ -131,8 +131,7 @@ impl Inbox {
                 txn_rx,
                 (timer_rx, *timers_open),
                 (reentry_rx, *reentry_open),
-                repl_rx,
-                readmission,
+                (repl_rx, readmission),
                 thaw,
             );
             let tick = tokio::time::sleep_until(tick_due);
@@ -200,8 +199,10 @@ async fn next_other(
     txn_rx: &mut TransactionEvents,
     (timer_rx, timers_open): (&mut mpsc::UnboundedReceiver<CallEvent>, bool),
     (reentry_rx, reentry_open): (&mut mpsc::UnboundedReceiver<CallEvent>, bool),
-    repl_rx: &mut Option<mpsc::UnboundedReceiver<ReplCommand>>,
-    readmission: &mut ReadmissionGate,
+    (repl_rx, readmission): (
+        &mut Option<mpsc::UnboundedReceiver<ReplCommand>>,
+        &mut ReadmissionGate,
+    ),
     thaw: &ThawHold,
 ) -> Next {
     tokio::select! {
