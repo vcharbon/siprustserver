@@ -4,11 +4,10 @@
 //! set and fail the run as its findings do. A run with no media plane reads
 //! no SIP for it and checks nothing.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::net::SocketAddr;
+use std::collections::{BTreeMap, HashSet};
 
 use layer_harness::{Recorder, Stamped};
-use rtp_rules::{check, Finding, Hop, Options, Purpose, Tolerance};
+use rtp_rules::{check, Elements, Finding, Hop, Options, Purpose, Tolerance};
 use rtp_trace::{MediaTrace, StreamOptions};
 use sip_net_testkit::{RfcFinding, SignalingNetworkEvent};
 
@@ -34,8 +33,8 @@ pub(super) struct Checked {
     pub tolerance: Tolerance,
     /// Its telephone-event payload type, beside those its signalling binds.
     pub streams: StreamOptions,
-    /// The addresses of the elements that do not touch RTP.
-    pub elements: BTreeSet<SocketAddr>,
+    /// The elements that do not touch RTP.
+    pub elements: Elements,
 }
 
 /// The media rules over the run `recorder` recorded, its SIP `events`

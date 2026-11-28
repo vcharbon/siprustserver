@@ -5,7 +5,10 @@
 
 use std::collections::BTreeMap;
 
-use rtp_rules::{Description, Direction, Format, Formats, Session, Signalling};
+use rtp_rules::{
+    Description, Direction, Ending, Exchange, Format, Formats, Instants, Outcome, Session,
+    Signalling,
+};
 use rtp_wire::PayloadType;
 use sip_message::sdp_doc::SdpDirection;
 use sip_message::sdp_stream::{first_audio_stream, StatedStream};
@@ -25,15 +28,17 @@ pub(super) fn negotiated(entries: &[RecordedSipEntry]) -> Option<(Signalling, Fo
         let session = sessions.entry(call_id.clone()).or_default();
         if let Some(stream) = stated(&entry.raw) {
             formats = bound(formats, &stream);
-            session.descriptions.push(description(entry, stream));
+            let offer = description(entry, stream);
+            session.exchanges.push(Exchange { offer, outcome: Outcome::Pending });
             described = true;
         }
         let ok = answered.entry(call_id).or_default();
-        if session.ended_ms.is_none() && ends(&entry.raw, ok) {
-            session.ended_ms = Some(entry.received_ms.unwrap_or(entry.sent_ms));
+        if session.ended.is_none() && ends(&entry.raw, ok) {
+            let at = Instants { sent_ms: entry.sent_ms, delivered_ms: entry.received_ms };
+            session.ended = Some(Ending { by: entry.from.to_string(), at });
         }
     }
-    let sessions = sessions.into_values().filter(|s| !s.descriptions.is_empty()).collect();
+    let sessions = sessions.into_values().filter(|s| !s.exchanges.is_empty()).collect();
     described.then_some((Signalling { sessions }, formats))
 }
 
@@ -67,7 +72,7 @@ fn ends(raw: &[u8], answered: &mut bool) -> bool {
 /// The description `entry` carries in `stream`.
 fn description(entry: &RecordedSipEntry, stream: StatedStream) -> Description {
     Description {
-        party: entry.from,
+        party: entry.from.to_string(),
         sent_ms: entry.sent_ms,
         delivered_ms: entry.received_ms,
         rtp: stream.rtp,

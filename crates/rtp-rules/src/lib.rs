@@ -40,6 +40,7 @@
 )]
 
 mod checker;
+mod elements;
 mod finding;
 mod flow;
 mod formats;
@@ -53,10 +54,13 @@ mod signalling;
 mod tolerance;
 
 pub use checker::{check, Checker, Options};
+pub use elements::Elements;
 pub use finding::Finding;
 pub use formats::{Format, Formats};
 pub use pass_through::{Forwarding, Hop};
 pub use report::{Fitness, Report, Screened};
 pub use rule::{Kind, Level, Purpose, Rule};
-pub use signalling::{Description, Direction, Session, Signalling};
+pub use signalling::{
+    Description, Direction, Ending, Exchange, Instants, Outcome, Session, Signalling,
+};
 pub use tolerance::Tolerance;

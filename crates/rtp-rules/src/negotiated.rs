@@ -17,7 +17,7 @@ use crate::signalling::{Description, Session, Signalling};
 #[derive(Debug, Clone, Copy)]
 struct Statement {
     session: usize,
-    party: SocketAddr,
+    party: usize,
     from_ms: u64,
 }
 
@@ -48,14 +48,13 @@ impl Negotiated {
     pub(crate) fn new(signalling: Signalling, grace_ms: u64) -> Self {
         let mut stated: BTreeMap<SocketAddr, Vec<Statement>> = BTreeMap::new();
         for (session, s) in signalling.sessions.iter().enumerate() {
-            for d in &s.descriptions {
+            for d in s.descriptions() {
+                let party = party_of(s, &d.party);
                 for at in [d.rtp, d.rtcp].into_iter().flatten() {
                     let list = stated.entry(at).or_default();
-                    match list.iter_mut().find(|st| st.session == session && st.party == d.party) {
+                    match list.iter_mut().find(|st| st.session == session && st.party == party) {
                         Some(st) => st.from_ms = st.from_ms.min(d.sent_ms),
-                        None => {
-                            list.push(Statement { session, party: d.party, from_ms: d.sent_ms })
-                        }
+                        None => list.push(Statement { session, party, from_ms: d.sent_ms }),
                     }
                 }
             }
@@ -131,7 +130,12 @@ impl Negotiated {
                 return false;
             }
         }
-        let Some(ended) = session.ended_ms.filter(|e| at > e.saturating_add(self.grace_ms)) else {
+        let Some(ended) = session
+            .ended
+            .as_ref()
+            .map(|e| e.at.known_ms())
+            .filter(|e| at > e.saturating_add(self.grace_ms))
+        else {
             return true;
         };
         let after = at.saturating_sub(ended);
@@ -197,13 +201,18 @@ impl Negotiated {
 /// is at or before `at`.
 fn latest(
     session: &Session,
-    party: SocketAddr,
+    party: usize,
     at: u64,
     when: impl Fn(&Description) -> u64,
 ) -> Option<&Description> {
     session
-        .descriptions
-        .iter()
-        .filter(|d| d.party == party && when(d) <= at)
+        .descriptions()
+        .filter(|d| party_of(session, &d.party) == party && when(d) <= at)
         .max_by_key(|d| when(d))
+}
+
+/// The position of `name`'s first description in `session`: the id the
+/// statements name a party by.
+fn party_of(session: &Session, name: &str) -> usize {
+    session.descriptions().position(|d| d.party == name).unwrap_or_default()
 }

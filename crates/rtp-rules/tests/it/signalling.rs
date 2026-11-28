@@ -7,15 +7,16 @@
 //! their sender, a hold and its resume.
 
 use rtp_rules::{
-    check, Description, Direction, Kind, Level, Options, Session, Signalling, Tolerance,
+    check, Description, Direction, Ending, Exchange, Instants, Kind, Level, Options, Outcome,
+    Session, Signalling, Tolerance,
 };
 use rtp_trace::MediaTrace;
 use rtp_wire::PayloadType;
 
 use crate::records::{addr, formats, hand, kinds, only, records, Rtp, Sent, ALICE, BOB};
 
-const ALICE_SIP: &str = "192.0.2.10:5060";
-const BOB_SIP: &str = "198.51.100.20:5060";
+const ALICE_END: &str = "alice-tag";
+const BOB_END: &str = "bob-tag";
 const MALLORY: &str = "192.0.2.66:40000";
 const CAROL: &str = "192.0.2.30:49170";
 
@@ -24,7 +25,7 @@ const CAROL: &str = "192.0.2.30:49170";
 fn described(party: &str, rtp: &str, sent_ms: u64, direction: Direction) -> Description {
     let rtp = addr(rtp);
     Description {
-        party: addr(party),
+        party: party.to_string(),
         sent_ms,
         delivered_ms: Some(sent_ms + 100),
         rtp: Some(rtp),
@@ -34,15 +35,24 @@ fn described(party: &str, rtp: &str, sent_ms: u64, direction: Direction) -> Desc
     }
 }
 
-/// Alice's offer at 0 and bob's answer at 200; the session ends at
-/// `ended_ms` when given.
-fn call(ended_ms: Option<u64>, more: Vec<Description>) -> Signalling {
-    let mut descriptions = vec![
-        described(ALICE_SIP, ALICE, 0, Direction::SendRecv),
-        described(BOB_SIP, BOB, 200, Direction::SendRecv),
-    ];
-    descriptions.extend(more);
-    Signalling { sessions: vec![Session { descriptions, ended_ms }] }
+/// `offer`, answered by `answer`.
+fn answered(offer: Description, answer: Description) -> Exchange {
+    Exchange { offer, outcome: Outcome::Answered(answer) }
+}
+
+/// Alice's offer at 0 and bob's answer at 200, then `more`; alice's BYE
+/// reaches bob at `ended_ms`, a hop after she sent it, when given.
+fn call(ended_ms: Option<u64>, more: Vec<Exchange>) -> Signalling {
+    let mut exchanges = vec![answered(
+        described(ALICE_END, ALICE, 0, Direction::SendRecv),
+        described(BOB_END, BOB, 200, Direction::SendRecv),
+    )];
+    exchanges.extend(more);
+    let ended = ended_ms.map(|at| Ending {
+        by: ALICE_END.to_string(),
+        at: Instants { sent_ms: at - 100, delivered_ms: Some(at) },
+    });
+    Signalling { sessions: vec![Session { exchanges, ended }] }
 }
 
 /// A talkspurt of `n` PCMU packets of `ssrc` from `from` to `to`, a packet
@@ -81,12 +91,16 @@ fn an_answered_call_both_ways_trips_no_rule() {
     assert_eq!(kinds(&checked(sent, call(Some(1500), vec![]))), []);
 }
 
-/// Bob's 183 states his address at 100; he sends before his 200.
+/// Bob's 183 answers at 100; he sends before his 200.
 #[test]
 fn early_media_after_a_provisional_answer_trips_no_rule() {
-    let early = described(BOB_SIP, BOB, 100, Direction::SendRecv);
+    let early = answered(
+        described(ALICE_END, ALICE, 0, Direction::SendRecv),
+        described(BOB_END, BOB, 100, Direction::SendRecv),
+    );
+    let signalling = Signalling { sessions: vec![Session { exchanges: vec![early], ended: None }] };
     let sent = spurt(BOB, ALICE, 0xb, 0, 10, 150);
-    assert_eq!(kinds(&checked(sent, call(None, vec![early]))), []);
+    assert_eq!(kinds(&checked(sent, signalling)), []);
 }
 
 /// Alice's BYE leaves at 1000 and reaches bob at 1100: bob sends until
@@ -146,11 +160,11 @@ fn a_source_no_description_states_fails_a_test_and_is_charged_to_it() {
 fn media_between_two_sessions_fails_a_test() {
     let mut signalling = call(None, vec![]);
     signalling.sessions.push(Session {
-        descriptions: vec![
-            described("192.0.2.30:5060", CAROL, 0, Direction::SendRecv),
-            described("203.0.113.9:5060", "203.0.113.9:40000", 200, Direction::SendRecv),
-        ],
-        ended_ms: None,
+        exchanges: vec![answered(
+            described("carol-tag", CAROL, 0, Direction::SendRecv),
+            described("dave-tag", "203.0.113.9:40000", 200, Direction::SendRecv),
+        )],
+        ended: None,
     });
     let report = checked(spurt(ALICE, CAROL, 0xa, 0, 5, 300), signalling);
     assert_eq!(only(&report).kind, Kind::AddressUnpaired);
@@ -164,10 +178,14 @@ fn hold_and_resume() -> Signalling {
     call(
         None,
         vec![
-            described(ALICE_SIP, ALICE, 2000, Direction::SendOnly),
-            described(BOB_SIP, BOB, 2200, Direction::RecvOnly),
-            described(ALICE_SIP, ALICE, 4000, Direction::SendRecv),
-            described(BOB_SIP, BOB, 4200, Direction::SendRecv),
+            answered(
+                described(ALICE_END, ALICE, 2000, Direction::SendOnly),
+                described(BOB_END, BOB, 2200, Direction::RecvOnly),
+            ),
+            answered(
+                described(ALICE_END, ALICE, 4000, Direction::SendRecv),
+                described(BOB_END, BOB, 4200, Direction::SendRecv),
+            ),
         ],
     )
 }

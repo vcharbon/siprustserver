@@ -10,7 +10,10 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use proptest::collection::vec;
 use proptest::prelude::*;
 use rtp_player_core::{Script, ToneEvent, Verb};
-use rtp_rules::{check, Checker, Description, Direction, Options, Purpose, Session, Signalling};
+use rtp_rules::{
+    check, Checker, Description, Direction, Elements, Ending, Exchange, Instants, Options, Outcome,
+    Purpose, Session, Signalling,
+};
 use rtp_trace::{Fate, MediaRecord, MediaTrace, Seen};
 use rtp_wire::PayloadType;
 
@@ -59,9 +62,9 @@ fn direction() -> impl Strategy<Value = Direction> {
 
 fn description() -> impl Strategy<Value = Description> {
     let at = || proptest::option::of(address());
-    (address(), 0u64..5000, proptest::option::of(0u64..5000), at(), at(), direction()).prop_map(
+    (0u8..3, 0u64..5000, proptest::option::of(0u64..5000), at(), at(), direction()).prop_map(
         |(party, sent_ms, delivered_ms, rtp, rtcp, direction)| Description {
-            party,
+            party: format!("end-{party}"),
             sent_ms,
             delivered_ms,
             rtp,
@@ -72,11 +75,35 @@ fn description() -> impl Strategy<Value = Description> {
     )
 }
 
+fn instants() -> impl Strategy<Value = Instants> {
+    (0u64..5000, proptest::option::of(0u64..5000))
+        .prop_map(|(sent_ms, delivered_ms)| Instants { sent_ms, delivered_ms })
+}
+
+fn exchange() -> impl Strategy<Value = Exchange> {
+    let outcome = prop_oneof![
+        2 => description().prop_map(Outcome::Answered),
+        1 => instants().prop_map(Outcome::Refused),
+        1 => Just(Outcome::Pending),
+    ];
+    (description(), outcome).prop_map(|(offer, outcome)| Exchange { offer, outcome })
+}
+
 /// A few sessions over the same few addresses the records use.
 fn signalling() -> impl Strategy<Value = Signalling> {
-    let session = (vec(description(), 0..6), proptest::option::of(0u64..5000))
-        .prop_map(|(descriptions, ended_ms)| Session { descriptions, ended_ms });
+    let ending = (0u8..3, instants()).prop_map(|(by, at)| Ending { by: format!("end-{by}"), at });
+    let session = (vec(exchange(), 0..4), proptest::option::of(ending))
+        .prop_map(|(exchanges, ended)| Session { exchanges, ended });
     vec(session, 0..3).prop_map(|sessions| Signalling { sessions })
+}
+
+/// Ports, some of them paired from an instant.
+fn elements() -> impl Strategy<Value = Elements> {
+    let pair = (address(), address(), 0u64..5000);
+    (vec(address(), 0..3), vec(pair, 0..3)).prop_map(|(ports, pairs)| {
+        let elements = ports.into_iter().fold(Elements::none(), Elements::with_port);
+        pairs.into_iter().fold(elements, |e, (a, b, from_ms)| e.with_pair(a, b, from_ms))
+    })
 }
 
 fn verb() -> impl Strategy<Value = Verb> {
@@ -94,7 +121,7 @@ proptest! {
         raw in vec(record(), 0..200),
         screen in any::<bool>(),
         signalling in proptest::option::of(signalling()),
-        elements in vec(address(), 0..3),
+        elements in elements(),
     ) {
         let records: Vec<MediaRecord> = raw
             .into_iter()
@@ -109,7 +136,6 @@ proptest! {
             })
             .collect();
         let purpose = if screen { Purpose::Screen } else { Purpose::Assert };
-        let elements: BTreeSet<SocketAddr> = elements.into_iter().collect();
         let options = Options { purpose, formats: formats(), signalling, elements: elements.clone(), ..Options::assert_exact() };
         let report = check(&MediaTrace::new(records.clone()), options.clone());
 
@@ -118,7 +144,7 @@ proptest! {
         prop_assert_eq!(screened, u64::try_from(rtp).unwrap());
         let stamps: BTreeSet<u64> = records.iter().map(|r| r.stamp).collect();
         prop_assert!(report.findings().iter().all(|f| stamps.contains(&f.stamp) && f.count >= 1));
-        let to_elements = records.iter().filter(|r| elements.contains(&r.to)).count();
+        let to_elements = records.iter().filter(|r| elements.is_port(r.to)).count();
         let sent: u64 = report.forwarding().iter().map(|(_, f)| f.sent).sum();
         prop_assert_eq!(sent, u64::try_from(to_elements).unwrap());
         for (hop, f) in report.forwarding() {

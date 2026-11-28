@@ -1,7 +1,8 @@
 //! What the signalling negotiated, as the rules against it read it: each
-//! session's descriptions over time and its end. The caller fills it from
-//! the descriptions it saw (a harness from its recorded SIP, a capture
-//! reader from the capture's); the rules read nothing of SIP or SDP.
+//! session's offer/answer exchanges in order, each with its outcome, and its
+//! end. The caller fills it from the descriptions it saw (a harness from its
+//! recorded SIP, a capture reader from the capture's); the rules read
+//! nothing of SIP or SDP.
 
 use std::net::SocketAddr;
 
@@ -43,10 +44,12 @@ impl Direction {
 /// the payload types its media line lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Description {
-    /// The signalling address of its author: one party of the session.
-    pub party: SocketAddr,
+    /// Its author: one end of the session (a SIP dialog's tag), whichever
+    /// hop carried it.
+    pub party: String,
+    /// When its author sent it.
     pub sent_ms: u64,
-    /// When it reached the other party; `None` when the trace saw no
+    /// When it reached the other end; `None` when the trace saw no
     /// delivery, as a capture does.
     pub delivered_ms: Option<u64>,
     /// Where the author receives RTP; `None` for a stream on port 0 or at
@@ -60,7 +63,7 @@ pub struct Description {
 }
 
 impl Description {
-    /// When the other party knew it: its delivery, else its send.
+    /// When the other end knew it: its delivery, else its send.
     pub fn known_ms(&self) -> u64 {
         self.delivered_ms.unwrap_or(self.sent_ms)
     }
@@ -71,14 +74,87 @@ impl Description {
     }
 }
 
-/// One session: the descriptions of its two parties in the order they were
-/// sent, and when it ended.
+/// A message's two instants: its author's send and its delivery to the
+/// other end, `None` when the trace saw none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Instants {
+    pub sent_ms: u64,
+    pub delivered_ms: Option<u64>,
+}
+
+impl Instants {
+    /// When the other end knew it: its delivery, else its send.
+    pub fn known_ms(self) -> u64 {
+        self.delivered_ms.unwrap_or(self.sent_ms)
+    }
+}
+
+/// What became of an offer (RFC 3264 §4): answered, refused, or neither
+/// within the trace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// The answer, by the session's other end.
+    Answered(Description),
+    /// Refused (in SIP, a failure final to the request that carried it): the
+    /// session stays as it was before the offer (RFC 3264 §4).
+    Refused(Instants),
+    /// Neither answered nor refused when the trace ends.
+    Pending,
+}
+
+/// One offer and what became of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exchange {
+    pub offer: Description,
+    pub outcome: Outcome,
+}
+
+impl Exchange {
+    /// The answer, when the offer was answered.
+    pub fn answer(&self) -> Option<&Description> {
+        match &self.outcome {
+            Outcome::Answered(answer) => Some(answer),
+            Outcome::Refused(_) | Outcome::Pending => None,
+        }
+    }
+}
+
+/// How a session ended: the end that ended it (in SIP, a BYE's sender, or
+/// the sender of a failure final to the initial INVITE) and the instants of
+/// its message. That end stops at its send, the other at its delivery (RFC
+/// 3261 §15.1.1, §15.1.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ending {
+    pub by: String,
+    pub at: Instants,
+}
+
+impl Ending {
+    /// When `party` knew the session ended.
+    pub fn for_party(&self, party: &str) -> u64 {
+        if self.by == party {
+            self.at.sent_ms
+        } else {
+            self.at.known_ms()
+        }
+    }
+}
+
+/// One session: its exchanges in the order their offers were sent, and how
+/// it ended.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Session {
-    pub descriptions: Vec<Description>,
-    /// When both parties knew the session ended (a BYE delivered, a final
-    /// failure of its INVITE delivered); `None` while it lasts.
-    pub ended_ms: Option<u64>,
+    pub exchanges: Vec<Exchange>,
+    /// `None` while it lasts.
+    pub ended: Option<Ending>,
+}
+
+impl Session {
+    /// Every description of the session, offers and answers, in the order
+    /// of their exchanges.
+    pub fn descriptions(&self) -> impl Iterator<Item = &Description> + Clone {
+        self.exchanges.iter().flat_map(|e| std::iter::once(&e.offer).chain(e.answer()))
+    }
 }
 
 /// Every session of a trace.

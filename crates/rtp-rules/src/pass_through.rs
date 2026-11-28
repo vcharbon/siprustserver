@@ -3,11 +3,12 @@
 //! the element did not forward is counted, by cause where the trace shows
 //! it.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
 
 use rtp_trace::{Fate, MediaRecord, Packet};
 
+use crate::elements::Elements;
 use crate::finding::Findings;
 use crate::rule::Kind;
 
@@ -107,7 +108,7 @@ pub type Hop = ((SocketAddr, SocketAddr), Forwarding);
 /// their copy out.
 #[derive(Debug, Clone)]
 pub(crate) struct PassThrough {
-    elements: BTreeSet<SocketAddr>,
+    elements: Elements,
     delay_ms: u64,
     waiting: BTreeMap<Key, VecDeque<Waiting>>,
     numbers: BTreeMap<(u32, u16), u64>,
@@ -116,7 +117,7 @@ pub(crate) struct PassThrough {
 }
 
 impl PassThrough {
-    pub(crate) fn new(elements: BTreeSet<SocketAddr>, delay_ms: u64) -> Self {
+    pub(crate) fn new(elements: Elements, delay_ms: u64) -> Self {
         Self {
             elements,
             delay_ms,
@@ -132,10 +133,10 @@ impl PassThrough {
     /// forwarded.
     pub(crate) fn feed(&mut self, record: &MediaRecord, findings: &mut Findings) {
         self.expire(Some(record.at_ms), findings);
-        if self.elements.contains(&record.from) {
+        if self.elements.is_port(record.from) {
             self.out(record, findings);
         }
-        if self.elements.contains(&record.to) {
+        if self.elements.is_port(record.to) {
             self.arrived(record);
         }
     }

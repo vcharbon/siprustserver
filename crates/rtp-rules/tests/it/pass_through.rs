@@ -4,9 +4,7 @@
 //! is invented; what the element did not forward is counted per hop in, by
 //! cause where the trace shows it.
 
-use std::collections::BTreeSet;
-
-use rtp_rules::{check, Forwarding, Kind, Level, Options, Report, Tolerance};
+use rtp_rules::{check, Elements, Forwarding, Kind, Level, Options, Report, Tolerance};
 use rtp_trace::{Fate, MediaTrace};
 
 use crate::records::{addr, formats, hand, kinds, only, records, Rtp, Sent, ALICE, BOB};
@@ -44,7 +42,7 @@ fn forwarded(sent: &[Sent], held_ms: u64) -> Vec<Sent> {
 }
 
 fn through(sent: Vec<Sent>, tolerance: Tolerance) -> Report {
-    let elements: BTreeSet<_> = [addr(SIDE_A), addr(SIDE_B)].into();
+    let elements = Elements::none().with_pair(addr(SIDE_A), addr(SIDE_B), 0);
     let options = Options { formats: formats(), elements, tolerance, ..Options::assert_exact() };
     check(&MediaTrace::new(records(sent)), options)
 }

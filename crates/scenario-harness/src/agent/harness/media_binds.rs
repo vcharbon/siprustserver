@@ -78,7 +78,9 @@ impl Harness {
         waivers: &[WaiverState],
     ) -> Option<MediaGate> {
         let (tolerance, streams) = (self.media_tolerance.get(), self.stream_options.get());
-        let elements = self.element_addresses.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let ports = self.element_addresses.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let elements =
+            ports.into_iter().fold(rtp_rules::Elements::none(), rtp_rules::Elements::with_port);
         let checked = Checked { tolerance, streams, elements };
         media_gate(&self.recorder, events, checked, waivers)
     }

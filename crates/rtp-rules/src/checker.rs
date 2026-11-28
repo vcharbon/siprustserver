@@ -1,11 +1,11 @@
 //! The incremental checker: records fed in stamp order, each read once,
 //! with the state each rule keeps between packets.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::net::SocketAddr;
+use std::collections::BTreeMap;
 
 use rtp_trace::{Fate, Flow, MediaRecord, MediaTrace, Packet};
 
+use crate::elements::Elements;
 use crate::finding::Findings;
 use crate::flow::{Context, FlowState, Losses};
 use crate::formats::Formats;
@@ -28,9 +28,9 @@ pub struct Options {
     /// What the signalling negotiated; `None` runs no rule against it, as
     /// for a trace whose signalling is not known.
     pub signalling: Option<Signalling>,
-    /// The addresses of the elements that do not touch RTP, each packet
-    /// out of one checked against the packets in; none runs no such check.
-    pub elements: BTreeSet<SocketAddr>,
+    /// The elements that do not touch RTP, each packet out of one checked
+    /// against the packets in; none runs no such check.
+    pub elements: Elements,
 }
 
 impl Options {
@@ -42,7 +42,7 @@ impl Options {
             tolerance: Tolerance::EXACT,
             formats: Formats::rfc3551(),
             signalling: None,
-            elements: BTreeSet::new(),
+            elements: Elements::none(),
         }
     }
 
@@ -54,7 +54,7 @@ impl Options {
             tolerance: Tolerance::CAPTURE,
             formats: Formats::rfc3551(),
             signalling: None,
-            elements: BTreeSet::new(),
+            elements: Elements::none(),
         }
     }
 }
