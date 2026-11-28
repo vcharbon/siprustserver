@@ -97,6 +97,12 @@ const CDR_CASE_HARD_EXIT: Duration = Duration::from_secs(5);
 /// task queued on any worker: the drainer was then in its worker's deferred
 /// list, not stealable. A run with a task queued tests nothing.
 const CDR_CASE_RUNS: usize = 3;
+/// The hard exit bound of the only-worker case: past several `Noop`
+/// periods (500 ms).
+const ONLY_WORKER_HARD_EXIT: Duration = Duration::from_millis(2_500);
+/// The line the backup apart prints once it heard `w0`'s stream during the
+/// spin, the router's age stated past one `Noop` period.
+const STREAM_TALKS: &str = "the backup hears w0's stream during the spin";
 /// The line the spinning rule prints when it lets the held workers go, then
 /// the count of tasks queued on the runtime.
 const SPINNING_ON_THE_FREE_WORKER: &str = "spinning on the worker left free: queued=";
@@ -119,6 +125,10 @@ enum Spin {
     /// loopback sockets, as a process of its own would, so no task of it
     /// waits on the spinning worker.
     BehindACdrYield,
+    /// It never leaves the CPU, on the runtime's only worker; `w0` serves
+    /// its changelog from the replication thread, its backup apart on real
+    /// sockets as for [`Spin::BehindACdrYield`].
+    OnlyWorkerApart,
 }
 
 impl Spin {
@@ -127,6 +137,7 @@ impl Spin {
             Spin::ForEver => "for-ever",
             Spin::ThenReject => "then-reject",
             Spin::BehindACdrYield => "behind-a-cdr-yield",
+            Spin::OnlyWorkerApart => "only-worker-apart",
         }
     }
 
@@ -135,12 +146,18 @@ impl Spin {
             "for-ever" => Some(Spin::ForEver),
             "then-reject" => Some(Spin::ThenReject),
             "behind-a-cdr-yield" => Some(Spin::BehindACdrYield),
+            "only-worker-apart" => Some(Spin::OnlyWorkerApart),
             _ => None,
         }
     }
 
     fn for_ever(self) -> bool {
         self != Spin::ThenReject
+    }
+
+    /// Whether the backup runs apart, on real sockets.
+    fn apart(self) -> bool {
+        matches!(self, Spin::BehindACdrYield | Spin::OnlyWorkerApart)
     }
 }
 
@@ -255,6 +272,18 @@ fn a_call_turn_spinning_where_the_cdr_drainer_yielded_still_writes_the_discharge
     assert!(all.contains("discharge_cdr=true"), "the discharge's CDR is written: {all}");
 }
 
+/// The turn spins on the only worker of the runtime, which also runs the
+/// router: the changelog server, on the replication thread, keeps sending
+/// its `Noop`s, which the backup apart reads with the router's age past the
+/// `Noop` period, until the watchdog's hard bound ends the process.
+#[test]
+fn a_call_turn_spinning_on_the_only_worker_leaves_the_changelog_stream_talking() {
+    let out = run_child(Spin::OnlyWorkerApart, 1, Some(ONLY_WORKER_HARD_EXIT));
+    let all = text(&out);
+    assert_eq!(out.status.code(), Some(i32::from(poll_watchdog::EXIT_CODE)), "{all}");
+    assert!(all.contains(STREAM_TALKS), "the backup heard the stream during the spin: {all}");
+}
+
 /// Whether the spinning rule has returned.
 static RETURNED: AtomicBool = AtomicBool::new(false);
 /// While set, the workers [`Pair::burst_on_one_worker`] holds stay held.
@@ -281,6 +310,9 @@ fn child() {
             watchdog.exit_after(Duration::from_millis(ms));
         }
         let backup_gone = tokio::spawn(report_backup_gone(pair.w1_store.clone(), call_ref.clone()));
+        if let Some(backup) = &pair.w1_runtime {
+            backup.spawn(report_stream_talks(pair.w1.clone()));
+        }
         pair.burst_on_one_worker().await;
         pair.post(&call_ref, SPIN_TOPIC);
         if spin == Spin::ThenReject {
@@ -322,6 +354,24 @@ async fn report_backup_gone(store: Arc<ReplicatingCallStore>, call_ref: String) 
         let held = store.get_call(PartitionRole::Backup, "w0", &call_ref).await;
         if matches!(held, Ok(None)) {
             println!("{BACKUP_GONE}: {call_ref}");
+            let _ = std::io::stdout().flush();
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Print [`STREAM_TALKS`] once `w1` hears `w0`'s stream past one `Noop`
+/// period from now, stating a router age past that period. Runs on the
+/// backup's own runtime.
+async fn report_stream_talks(w1: Arc<B2buaCore>) {
+    let period = ServeConfig::default().noop_interval;
+    let since = tokio::time::Instant::now() + period;
+    loop {
+        let streams = w1.supervisor().expect("w1 pulls w0");
+        let age = streams.peer_router_age("w0").unwrap_or_default();
+        if streams.heard_from_since("w0", since) && age > period {
+            println!("{STREAM_TALKS}: router_age_ms={}", age.as_millis());
             let _ = std::io::stdout().flush();
             return;
         }
@@ -401,13 +451,17 @@ struct Pair {
     w0_buffer: Option<BufferedCdrWriter>,
     w1: Arc<B2buaCore>,
     w1_store: Arc<ReplicatingCallStore>,
+    /// The backup's own runtime, when it runs apart.
+    w1_runtime: Option<tokio::runtime::Handle>,
     caller: Box<dyn UdpEndpoint>,
     _callee: Box<dyn UdpEndpoint>,
 }
 
 impl Pair {
-    /// The pair on simulated fabrics, or for [`Spin::BehindACdrYield`] the
-    /// backup apart on real sockets and `w0`'s records behind a buffer.
+    /// The pair on simulated fabrics, or for a [`Spin::apart`] the backup
+    /// apart on real sockets; for [`Spin::BehindACdrYield`] `w0`'s records
+    /// behind a buffer, for [`Spin::OnlyWorkerApart`] its changelog served
+    /// from the replication thread.
     async fn start(spin: Spin) -> Pair {
         let clock = Clock::test_at(0);
         let sip = SimulatedSignalingNetwork::new(1);
@@ -424,13 +478,21 @@ impl Pair {
             None => Arc::new(w0_cdrs.clone()),
         };
         let w0_sip = sip.bind_udp(BindUdpOpts::new(W0_SIP, 256)).await.expect("binds");
-        let ((w0, _), (w1, w1_store)) = if spin == Spin::BehindACdrYield {
+        let ((w0, _), (w1, w1_store), w1_runtime) = if spin.apart() {
             let network: Arc<dyn ReplicationNetwork> = Arc::new(RealReplicationNetwork::new());
-            let listener = network.listen(LOOPBACK).await.expect("w0 listens");
+            let serve_on = (spin == Spin::OnlyWorkerApart).then(crate::threads::repl);
+            let listening = network.clone();
+            let listener = match &serve_on {
+                Some(repl) => repl.spawn(async move { listening.listen(LOOPBACK).await }).await,
+                None => Ok(listening.listen(LOOPBACK).await),
+            };
+            let listener = listener.expect("the listen runs").expect("w0 listens");
             let w0_repl = listener.local_addr();
-            let (w1, w1_store, w1_repl) = parts.clone().backup_apart(network.clone(), w0_repl);
-            let wiring = Wiring { endpoint: w0_sip, network, listener, repl: [w0_repl, w1_repl] };
-            (parts.node("w0", wiring, w0_cdr), (w1, w1_store))
+            let (w1, w1_store, w1_repl, w1_runtime) =
+                parts.clone().backup_apart(network.clone(), w0_repl);
+            let repl = [w0_repl, w1_repl];
+            let wiring = Wiring { endpoint: w0_sip, network, listener, repl, serve_on };
+            (parts.node("w0", wiring, w0_cdr), (w1, w1_store), Some(w1_runtime))
         } else {
             let network: Arc<dyn ReplicationNetwork> =
                 Arc::new(SimulatedReplicationNetwork::with_delay(1));
@@ -438,16 +500,24 @@ impl Pair {
             let w1_listener = network.listen(W1_REPL).await.expect("w1 listens");
             let w1_sip = sip.bind_udp(BindUdpOpts::new(W1_SIP, 256)).await.expect("binds");
             let repl = [W0_REPL, W1_REPL];
-            let w0 =
-                Wiring { endpoint: w0_sip, network: network.clone(), listener: w0_listener, repl };
-            let w1 = Wiring { endpoint: w1_sip, network, listener: w1_listener, repl };
+            let (w0_network, serve_on) = (network.clone(), None);
+            let w0 = Wiring {
+                endpoint: w0_sip,
+                network: w0_network,
+                listener: w0_listener,
+                repl,
+                serve_on,
+            };
+            let w1 =
+                Wiring { endpoint: w1_sip, network, listener: w1_listener, repl, serve_on: None };
             let (w1, w1_store) = parts.node("w1", w1, Arc::new(InMemoryCdrWriter::new()));
-            (parts.node("w0", w0, w0_cdr), (Arc::new(w1), w1_store))
+            (parts.node("w0", w0, w0_cdr), (Arc::new(w1), w1_store), None)
         };
         for ordinal in ["w0", "w1"] {
             membership.add(Peer::new(ordinal, ordinal).with_identity(identity(ordinal)));
         }
-        let pair = Pair { w0, w0_cdrs, w0_buffer, w1, w1_store, caller, _callee: callee };
+        let (_callee, w0_cdrs) = (callee, w0_cdrs);
+        let pair = Pair { w0, w0_cdrs, w0_buffer, w1, w1_store, w1_runtime, caller, _callee };
         pair.until("both workers bootstrapped", |p| {
             [&p.w0, p.w1.as_ref()]
                 .iter()
@@ -580,17 +650,19 @@ struct Wiring {
     network: Arc<dyn ReplicationNetwork>,
     listener: Box<dyn ReplicationListener>,
     repl: [SocketAddr; 2],
+    /// The runtime its changelog server runs on, when not the core's.
+    serve_on: Option<tokio::runtime::Handle>,
 }
 
 impl Parts {
     /// `w1` on a current-thread runtime and a thread of its own, on loopback
-    /// sockets, `w0` replicating at `w0_repl`: its core, its store and its
-    /// replication address.
+    /// sockets, `w0` replicating at `w0_repl`: its core, its store, its
+    /// replication address and its runtime.
     fn backup_apart(
         self,
         network: Arc<dyn ReplicationNetwork>,
         w0_repl: SocketAddr,
-    ) -> (Arc<B2buaCore>, Arc<ReplicatingCallStore>, SocketAddr) {
+    ) -> (Arc<B2buaCore>, Arc<ReplicatingCallStore>, SocketAddr, tokio::runtime::Handle) {
         let (up, is_up) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("backup".into())
@@ -605,11 +677,13 @@ impl Parts {
                         sip.bind_udp(BindUdpOpts::new(LOOPBACK, 256)).await.expect("w1 binds");
                     let listener = network.listen(LOOPBACK).await.expect("w1 listens");
                     let w1_repl = listener.local_addr();
-                    let wiring = Wiring { endpoint, network, listener, repl: [w0_repl, w1_repl] };
+                    let repl = [w0_repl, w1_repl];
+                    let wiring = Wiring { endpoint, network, listener, repl, serve_on: None };
                     let cdr = Arc::new(InMemoryCdrWriter::new());
                     let (core, store) = self.node("w1", wiring, cdr);
                     let core = Arc::new(core);
-                    let _ = up.send((core.clone(), store, w1_repl));
+                    let own = tokio::runtime::Handle::current();
+                    let _ = up.send((core.clone(), store, w1_repl, own));
                     pending::<()>().await
                 })
             })
@@ -623,7 +697,7 @@ impl Parts {
         wiring: Wiring,
         cdr: Arc<dyn CdrWriter>,
     ) -> (B2buaCore, Arc<ReplicatingCallStore>) {
-        let Wiring { endpoint, network, listener, repl } = wiring;
+        let Wiring { endpoint, network, listener, repl, serve_on } = wiring;
         let sip_at = endpoint.local_addr();
         let store = Arc::new(ReplicatingCallStore::new(1, self.clock.clone()));
         let setup = ReplicationSetup {
@@ -631,7 +705,7 @@ impl Parts {
             membership: self.membership.clone(),
             store: store.clone(),
             listener,
-            serve_on: None,
+            serve_on,
             addr_resolver: Arc::new(FnPeerResolver(move |p: &Peer| match p.ordinal.as_str() {
                 "w0" => repl[0],
                 _ => repl[1],
