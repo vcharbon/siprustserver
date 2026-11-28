@@ -257,6 +257,27 @@ pub(in crate::router) fn announce_reclaim(ctx: &Arc<RouterCtx>, call: Call) -> b
     written
 }
 
+/// Write `call_ref` once on its own turn after this node caught up with its
+/// backup, when it has an INVITE transaction to serve and the backup wrote
+/// none of it: the backup may have taken it over and written nothing, and the
+/// write stands its copy down (ADR-0047 D7, ADR-0045 item 12). A call the
+/// backup wrote met its copy on an earlier turn of its queue, and the meeting
+/// wrote it. Whether it wrote.
+pub(in crate::router) fn announce_caught_up(ctx: &Arc<RouterCtx>, call_ref: &str) -> bool {
+    let backup_wrote = ctx
+        .state
+        .peek_enveloped(call_ref)
+        .and_then(|held| held.topology)
+        .is_some_and(|topology| topology.bak_gen > 0);
+    let Some(call) = ctx.state.peek(call_ref) else { return false };
+    let written = !backup_wrote && has_invite_to_serve(&call);
+    if written {
+        ctx.state.update(call.clone());
+        ctx.state.flush(&call);
+    }
+    written
+}
+
 #[cfg(test)]
 mod deferral_tests;
 #[cfg(test)]

@@ -371,6 +371,20 @@ impl CallState {
             .collect()
     }
 
+    /// The resident calls `self_ordinal` is primary of and `peer` backs;
+    /// takeover copies are not among them. One pass under the inner lock.
+    pub(crate) fn backed_by(&self, self_ordinal: &str, peer: &str) -> Vec<String> {
+        let inner = self.locked();
+        inner
+            .topologies
+            .iter()
+            .filter(|(call_ref, t)| {
+                t.pri == self_ordinal && t.bak == peer && !inner.takeover.contains(call_ref)
+            })
+            .map(|(call_ref, _)| call_ref.clone())
+            .collect()
+    }
+
     /// Snapshot a call (clone) from memory, if present. The copy is made
     /// after the map lock is released.
     pub fn peek(&self, call_ref: &str) -> Option<Call> {

@@ -521,6 +521,7 @@ async fn on_repl_command(
         ReplCommand::PeerDeparted(ordinal) => departure::take_over_departed(ctx, &ordinal),
         ReplCommand::CaughtUp { peer, asked } => {
             if let Some(fence) = &ctx.thaw {
+                flush_turn::offer_caught_up(ctx, &peer).await;
                 fence.caught_up(&peer, asked);
             }
         }

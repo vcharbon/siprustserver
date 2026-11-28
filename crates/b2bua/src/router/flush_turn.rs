@@ -1,4 +1,5 @@
-//! A replicated flush reaches its call as a turn of the call's own queue. The
+//! A replicated flush reaches its call as a turn of the call's own queue, and
+//! so does the write a catch-up with the call's backup draws. The
 //! reconcile of a reverse flush and the meeting of a refused flush need the
 //! per-call lock, which a call's own turn holds across its decision round trip:
 //! the router loop only queues them, so it never waits on a third party for
@@ -12,7 +13,8 @@
 use std::sync::Arc;
 
 use super::reclaim::{
-    meet_refused_flush, reconcile_reverse_flush, refused_flush_may_meet, FlushDirection,
+    announce_caught_up, meet_refused_flush, reconcile_reverse_flush, refused_flush_may_meet,
+    FlushDirection,
 };
 use super::release::{release_call, ReleaseKind};
 use super::RouterCtx;
@@ -27,6 +29,8 @@ const RECONCILE: &str = "reconcile";
 const REFUSED_REVERSE: &str = "refused-reverse";
 /// The notice's outcome for a refused forward flush; its body rides the event.
 const REFUSED_FORWARD: &str = "refused-forward";
+/// The notice's outcome for a call whose backup this node caught up with.
+const CAUGHT_UP: &str = "caught-up";
 
 /// Queue the reconcile of the reverse flush of `call_ref` the store took.
 pub(super) async fn offer_reconcile(ctx: &Arc<RouterCtx>, call_ref: String) {
@@ -53,6 +57,16 @@ pub(super) async fn offer_refused(
     };
     let event = notice(call_ref, outcome, origin_now_ms, body.to_vec());
     super::ingress::on_event(ctx, event, Default::default(), None).await;
+}
+
+/// Queue the catch-up write of every call this node is primary of and `peer`
+/// backs, behind the flushes of `peer` the router queued before
+/// ([`announce_caught_up`]).
+pub(super) async fn offer_caught_up(ctx: &Arc<RouterCtx>, peer: &str) {
+    for call_ref in ctx.state.backed_by(&ctx.config.self_ordinal, peer) {
+        let event = notice(call_ref, CAUGHT_UP, 0, Vec::new());
+        super::ingress::on_event(ctx, event, Default::default(), None).await;
+    }
 }
 
 fn notice(call_ref: String, outcome: &str, origin_now_ms: i64, body: Vec<u8>) -> CallEvent {
@@ -85,6 +99,7 @@ pub(super) async fn flush_turn(ctx: &Arc<RouterCtx>, event: &CallEvent) {
         REFUSED_FORWARD => {
             meet_refused_flush(ctx, FlushDirection::Forward, call_ref, body, origin_now_ms).await
         }
+        CAUGHT_UP => _ = announce_caught_up(ctx, call_ref),
         _ => {}
     }
     if !ctx.state.contains(call_ref) && ctx.dispatcher.is_idle(call_ref) {
