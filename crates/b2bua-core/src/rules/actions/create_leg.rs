@@ -138,10 +138,12 @@ impl ActionExecutor<'_> {
             &self.config.parser_limits.first_ingress,
         ));
         fx.buffered.extend(BufferedObservabilityEffect::skipped("originated INVITE", skipped));
+        let caller = call.a_leg.leg_id.clone();
         let author = match body_override {
             Some(body) => relay::Author::from(&body.author),
-            None => relay::Author::Leg(&call.a_leg.leg_id),
+            None => relay::Author::Leg(&caller),
         };
+        crate::anchor::anchor_dialled_invite(call, &leg_id, author, &mut effect);
         leg.sdp_session = relay::opened(&effect, author);
         if let Some(ctx_str) = callback_context {
             call.callback_context = Some(ctx_str.to_string());

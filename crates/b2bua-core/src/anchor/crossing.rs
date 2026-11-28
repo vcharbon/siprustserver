@@ -40,16 +40,20 @@ pub fn anchor_on_leg(
 }
 
 /// The INVITE `effect` dials on `leg_id` of an anchored `call`, its
-/// description, the caller's, moved onto the callee side and the caller's
-/// address noted. A body that is not one description whole (a multipart
-/// body) leaves as it is.
-pub fn anchor_dialled_invite(call: &mut Call, leg_id: &str, effect: &mut OutboundSipEffect) {
+/// description, written by `author`, moved onto the callee side and a peer
+/// author's address noted. A body that is not one description whole (a
+/// multipart body) leaves as it is.
+pub fn anchor_dialled_invite(
+    call: &mut Call,
+    leg_id: &str,
+    author: Author<'_>,
+    effect: &mut OutboundSipEffect,
+) {
     let OutboundBody::Request(req) = &effect.body else { return };
     if req.sdp_range() != Some(0..req.body().len()) {
         return;
     }
-    let caller = call.a_leg.leg_id.clone();
-    let Some(moved) = anchored(call, leg_id, Author::Leg(&caller), req.body()) else { return };
+    let Some(moved) = anchored(call, leg_id, author, req.body()) else { return };
     if let Ok(dialled) = req.thaw().with_body(Bytes::from(moved)).freeze() {
         effect.body = OutboundBody::Request(dialled);
     }

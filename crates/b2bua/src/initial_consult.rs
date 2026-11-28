@@ -60,7 +60,7 @@ pub enum Consulted {
 /// bounds every await of the consult and the failover chain behind it.
 /// `anchor`, when the worker is given a media relay, grants a routed call its
 /// session before the route is applied, so the INVITE it dials names the
-/// relay ([`crate::anchor::allocate`]). `cancelled` reads whether the caller
+/// relay (`anchor::allocate`). `cancelled` reads whether the caller
 /// CANCELed the setup; it is read once, after the consult's last await.
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_initial_invite(
