@@ -272,12 +272,10 @@ async fn topology_add_remove_readd() {
     let w_before_remove = sup.flow_watermark("A", Partition::Bak);
     assert_eq!(w_before_remove, Watermark::new(1, 1));
 
-    // Remove A while it streams → its departure waits: still pulled.
     membership.remove("A");
     tick(50).await;
     assert_eq!(sup.peer_link("A"), PeerLink::Leaving, "a peer still streaming stays pulled");
 
-    // While leaving, A adds another call: it reaches B on the same stream.
     let c2 = cref("A", "2");
     a.store.put_call(PRI, "A", &c2, b"x2".to_vec(), &[], 0, 1, 0, &fwd("B")).await.unwrap();
     tick(50).await;
@@ -287,7 +285,6 @@ async fn topology_add_remove_readd() {
         "B pulls what A authors after it left"
     );
 
-    // Re-add A → the departure is called off; the same puller, W continuous.
     membership.add(Peer::new("A", "A"));
     tick(100).await;
     assert_eq!(sup.peer_link("A"), PeerLink::Active);
@@ -345,7 +342,6 @@ async fn not_ready_member_stays_pulled_until_it_leaves() {
     assert_eq!(sup.metrics().repl_peers_pulled_not_ready(), 0);
     assert_eq!(sup.flow_watermark("A", Partition::Bak), w_kept);
 
-    // Leaving the snapshot, then its stream's end, is what parks it.
     membership.remove("A");
     tick(50).await;
     assert_eq!(sup.peer_link("A"), PeerLink::Leaving);

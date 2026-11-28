@@ -87,7 +87,6 @@ async fn a_withdrawn_worker_whose_backup_reports_nothing_drains_to_the_grace() {
     assert!(elder.serves(&call_ref), "the primary serves the call");
     assert!(elder.flow_caught_up(&bak_ord, Partition::Bak), "the backup's flow is at the head");
 
-    // ── every stream between the survivor and the member is cut ──────────────
     fh.cut_streams(&bak_ord, &pri_ord);
     fh.advance(Duration::from_millis(300)).await;
     assert!(
@@ -149,7 +148,6 @@ async fn a_withdrawn_worker_whose_backup_reports_nothing_drains_to_the_grace() {
     assert!(elder.serves(&call_ref), "the drain does not stand the process down (D5)");
     assert!(elder.is_withdrawn() && elder.is_draining(), "it drained as a withdrawn worker");
 
-    // ── the cut heals: the predicate is not latched ─────────────────────────
     fh.heal(&bak_ord, &pri_ord);
     let resynced = fh
         .pump_until(Duration::from_millis(100), Duration::from_secs(30), async || {

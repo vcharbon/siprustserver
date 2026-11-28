@@ -226,10 +226,6 @@ async fn a_member_flapping_not_ready_keeps_its_dialogs_and_is_still_pulled() {
     assert!(elder.serves(&call_ref), "the process is untouched and still serves its call");
 
     // ── the elder's ring deadline fires inside the flap ──────────────────────
-    // The elder authors the 480 to the caller and the CANCEL to the callee; the
-    // callee answers the CANCEL and terminates its INVITE (RFC 3261 §9.2). The
-    // callee's responses travel the proxy's response path to the elder, whose
-    // health its readiness never touched.
     assert!(fh.now_ms() < fire_at, "the flap precedes the ring deadline");
     let mut finals_to_alice: Vec<u16> = Vec::new();
     // The callee answers the CANCEL and terminates its INVITE the instant the
@@ -273,7 +269,6 @@ async fn a_member_flapping_not_ready_keeps_its_dialogs_and_is_still_pulled() {
     assert_eq!(finals_to_alice, vec![480], "the caller takes exactly one final, the elder's 480");
     assert_eq!(cancels_to_bob, 1, "the callee's TU takes exactly one CANCEL");
 
-    // The CANCEL's 200 goes along the Via to the elder, which sent it.
     let parser = CustomParser::new();
     let entries = fh.sip_entries();
     let cancel_200s_to = |to: SocketAddr| {

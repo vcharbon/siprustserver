@@ -15,13 +15,13 @@ impl ReplicatedB2buaSut {
     /// CRASH: abort the core's tasks + park its pullers, then drop it and replace
     /// the store with a fresh empty one (memory wiped). The node is inert until
     /// [`reboot`](Self::reboot). Closing the core's tasks closes its repl
-    /// connections cleanly (crash-to-close, not a fabric partition).
+    /// connections cleanly (crash-to-close, not a fabric partition). The
+    /// dropped core releases the last store and supervisor `Arc`s it held, and
+    /// a lingering `get` sees an empty store at this gen.
     pub fn crash(&mut self) {
         if let Some(mut core) = self.core.take() {
             core.abort();
-            // Dropping `core` releases the last store/supervisor `Arc`s it held.
         }
-        // Wipe memory: a lingering `get` now sees an empty store at this gen.
         self.store = Arc::new(ReplicatingCallStore::new(self.gen, self.clock.clone()));
         self.retire_incarnation("crash");
     }
@@ -102,19 +102,19 @@ impl ReplicatedB2buaSut {
         self.boot_next(false).await
     }
 
+    /// The next incarnation, on a fresh SIP address when `new_ip` (a new pod
+    /// IP: no network continuity with the dead one), else at the one it held.
+    /// Any prior core is aborted first, its timers and SIP endpoint with it,
+    /// and the store swap frees the prior store and changelog. The addresses
+    /// are set before the core spawns, which reads them; the new core holds no
+    /// live call before its reclaim, the pristine restart invariant.
     async fn boot_next(&mut self, new_ip: bool) -> SocketAddr {
-        // Defensive: ensure any prior core is gone. Abort drops its TimerService +
-        // SIP endpoint; the `store` swap below frees the prior store/changelog.
         if let Some(mut core) = self.core.take() {
             core.abort();
         }
         self.retire_incarnation("reboot");
         self.alive = Arc::new(AtomicBool::new(true));
         self.gen += 1;
-        // New pod IP: rebind on a fresh address so there is no network continuity
-        // with the dead incarnation. Update both the typed addr and the bind str
-        // BEFORE `spawn_core` (which reads `sip_addr` for the worker's own config
-        // and `sip_bind` for `bind_sut`).
         if new_ip {
             let new_addr = self.reboot_sip_addr();
             self.sip_addr = new_addr;
@@ -129,8 +129,6 @@ impl ReplicatedB2buaSut {
         self.register_incarnation(&core);
         self.core = Some(core);
 
-        // Pristine BEFORE reclaim: no settle/advance has run since spawn, so the
-        // supervisor's bootstrap pull has not materialised anything yet.
         assert_eq!(
             self.active_calls(),
             0,
