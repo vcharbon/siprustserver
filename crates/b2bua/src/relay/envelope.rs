@@ -80,7 +80,9 @@ pub fn open(key: Option<&SigningKey>, this: &str, raw: &Bytes) -> Opened {
     if parts.target != this.as_bytes() {
         return Opened::Refused(Refusal::NotForThisWorker);
     }
-    let datagram = raw.slice(parts.datagram_at..);
+    let Some(datagram) = raw.get(parts.datagram_at..).map(Bytes::copy_from_slice) else {
+        return Opened::Refused(Refusal::Malformed);
+    };
     let fields = signed(parts.target, parts.source_bytes, &datagram);
     if !key.is_some_and(|key| key.verify(&fields, parts.signature)) {
         return Opened::Refused(Refusal::BadSignature);
