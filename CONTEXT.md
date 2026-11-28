@@ -342,6 +342,7 @@ Full definitions: [docs/glossary/rtp-player.md](docs/glossary/rtp-player.md).
 - **Player**: the RTP endpoint of the tests, the rig, the load generator and replay: a stream and a listener on an RTP endpoint, RTCP on the port above when bound as a pair (`rtp-player-core`, `rtp-player`). Avoid: talker.
 - **Script**: the verbs one play sends in order: say PCM, stay silent, send a telephone event, hold until resumed, restart the stream.
 - **Play**: one script being sent; it starts at its instant or after the previous frame, ends at its last packet or trailing silence or hold, and a later play replaces it. Avoid: playback.
+- **Event packet**: one packet of a telephone event, due once the event lasted the duration it states (RFC 4733 §2.3.5); the final three times at its end.
 - **Numbering**: a stream's SSRC with its first sequence number and timestamp, drawn from the seed at the start and at each restart; within it the timestamp follows elapsed time.
 - **Talkspurt**: audio packets each following the previous with no gap; its first carries the marker (RFC 3551 §4.1).
 - **Seed**: the value a stream draws its numberings from, by its own generator; one seed, one script, the same bytes.

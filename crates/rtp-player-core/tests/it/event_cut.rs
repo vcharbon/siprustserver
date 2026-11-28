@@ -113,3 +113,17 @@ fn a_play_replacing_one_between_two_segments_ends_the_event_at_the_first() {
         after.iter().map(|p| (p.timestamp, p.event().duration, p.event().end)).collect();
     assert_eq!(blocks, [(start, 65_535, true); 3], "the first segment's final, now the last");
 }
+
+#[test]
+fn a_play_replacing_one_in_a_segments_finals_sends_them_again_with_the_e_bit() {
+    let mut s = stream();
+    let first = event_play(&mut s, ms(10_000));
+    let (before, now) = take(&mut s, first, Duration::ZERO, 410);
+    assert_eq!(Rtp::of(&before[409]).event().duration, 65_535, "the first segment's final");
+    let second = s.play(Script::new(), now);
+    let after: Vec<Rtp> = run(&mut s, second, now).iter().map(Rtp::of).collect();
+    let start = Rtp::of(&before[0]).timestamp;
+    let blocks: Vec<(u32, u16, bool, bool)> =
+        after.iter().map(|p| (p.timestamp, p.event().duration, p.event().end, p.marker)).collect();
+    assert_eq!(blocks, [(start, 65_535, true, false); 3], "the event ends with its first segment");
+}

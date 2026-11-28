@@ -10,7 +10,9 @@ listener on a UDP endpoint of `sip-net`, and, when it is bound as a pair, the RT
 on the port above (RFC 3550 §11), from which its reports leave. Each play is a task that
 sends its packets at their deadlines on `tokio::time` and ends with what it sent; the far
 address can change while it runs. The endpoint and the clock are the caller's, so one
-player serves the simulated fabric under the paused clock and real UDP.
+player serves the simulated fabric under the paused clock and real UDP. A stop ends an
+event in progress with its three finals, then sends the last report and a BYE; a player
+dropped without a stop sends nothing more, as an endpoint that vanished.
 _Avoid_: "talker".
 
 **Script**:
@@ -22,9 +24,15 @@ A verb sends nothing outside its own time on the stream's timeline.
 **Play**:
 One script being sent by a stream. Its first packet is due at the instant it starts, or
 at the end of the previous packet's frame when that is later, so two plays back to back
-continue one talkspurt. It ends at its last packet's instant, or at the end of a trailing
-silence or hold. A later play replaces what is left of it; an event it was sending is
-ended first, at the duration it reached, by its three finals with the E bit.
+continue one talkspurt and a silence of the play before is not waited out. It ends at its
+last packet's instant, or at the end of a trailing silence or hold. A later play replaces
+what is left of it; an event it was sending is ended first by its three finals with the
+E bit, the first due at once, stating how long the event lasted.
+
+**Event packet**:
+One packet of a telephone event, due once the event lasted the duration it states (RFC
+4733 §2.3.5): the updates one packet time apart from one packet time after the start, the
+final at the event's end, then twice again a packet time apart.
 _Avoid_: "playback", which suggests a recording.
 
 **Numbering**:
@@ -47,6 +55,7 @@ The 64-bit value a stream draws its numberings from, by a generator of the crate
 **Listener**:
 What reads every datagram of an endpoint's two flows into what it heard: the datagrams of
 each flow and their source addresses, the G.711 samples decoded in arrival order, the
-telephone events (one per event, its segments joined), and per SSRC its reception figures,
-talkspurts, CNAME, last SR and BYE. It holds at most a bounded number of SSRCs, addresses,
-samples and events, and counts what it no longer keeps.
+telephone events (one per event, its segments joined, a late report of an earlier event
+that ended ignored and counted), and per SSRC its reception figures, talkspurts, CNAME,
+last SR and BYE. It holds at most a bounded number of SSRCs, addresses, samples and
+events, and counts what it no longer keeps.
