@@ -19,6 +19,10 @@
 //!   healed   as past, the link heals before b3 confirms the departure:
 //!            while b2 still runs, or the instant it exits · what the stalled
 //!            stream held reaches b3 · the BYEs ─▶ b3 ─▶ 481, one CDR each
+//!   reached  b3 receives the three calls, then nothing it sends reaches b2:
+//!            no report of them · b2 drains to its grace and ends the calls
+//!            off the wire, three CDRs · b2 exits, its endings on the slow
+//!            link · the BYEs ─▶ b3 ─▶ 481, one CDR each
 //! ```
 //!
 //! Every call writes one CDR.
@@ -208,4 +212,45 @@ async fn calls_ended_off_the_wire_stay_ended_when_the_link_heals_before_the_exit
 #[tokio::test(start_paused = true)]
 async fn calls_ended_off_the_wire_stay_ended_when_the_link_heals_at_the_exit() {
     ended_off_the_wire_then_healed("drain-grace-healed-at-the-exit", false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn calls_ended_off_the_wire_whose_copies_reached_the_backup_stay_ended() {
+    let name = "drain-grace-copies-reached-the-report-did-not";
+    let (mut fh, alice, bob, proxy, [b1, mut b2, b3], mut calls) =
+        b3_returns_behind(name, |fh| fh.delay("b2", "b3", FLOW_DELAY_MS)).await;
+    let all_landed = fh
+        .pump_until(Duration::from_millis(50), Duration::from_secs(5), async || {
+            b3.scan_backed_up("b2").len() == calls.len()
+        })
+        .await;
+    assert!(all_landed, "b3 receives the three calls");
+    fh.stall("b3", "b2");
+
+    let out = drain(&mut fh, &b2).await;
+    assert_eq!(out.exit, DrainExit::GracePeersBehind, "b3 never reported holding: {out:?}");
+    let held = b3.scan_backed_up("b2");
+    assert!(calls.iter().all(|c| held.contains(&c.call_ref)), "b3 holds every copy: {held:?}");
+    for call in &calls {
+        let cdrs = b2.cdr_records().iter().filter(|r| r.call_ref == call.call_ref).count();
+        assert_eq!(cdrs, 1, "b2 wrote {}'s CDR at the grace", call.call_ref);
+    }
+    exits(&mut fh, &mut b2).await;
+    fh.heal("b2", "b3");
+    published_once_ready(&mut fh, &b3, &proxy).await;
+
+    for call in &mut calls {
+        let mut bye = call.dialog.bye().await;
+        bye.expect(481).await;
+        let mut bye = call.bob_dialog.bye().await;
+        bye.expect(481).await;
+    }
+    let refs: Vec<&str> = calls.iter().map(|c| c.call_ref.as_str()).collect();
+    let nodes = [&b1, &b2, &b3];
+    settle(&fh, &nodes, &refs, &[&alice, &bob]).await;
+    for r in refs {
+        assert_eq!(total_cdrs_for(&nodes, r), 1, "one CDR for {r}, the drain's");
+    }
+    fh.assert_sip_rfc_clean(name);
+    drop(proxy);
 }
