@@ -65,6 +65,7 @@ pub mod projection;
 pub mod received;
 pub mod remote_target;
 pub mod sdp;
+pub mod sdp_anchor;
 pub mod sdp_answer;
 pub mod sdp_diff;
 pub mod sdp_doc;
@@ -112,6 +113,8 @@ pub use sdp::{
     sdp_origin_address, sdp_session_id, validate_sdp_body, BuildHeldSdpOptions, CodecProfile,
     SdpValidationError,
 };
+/// A description moved onto a media relay's address, and where its author receives.
+pub use sdp_anchor::{anchor_description, anchored_stream};
 /// Answers composed on a party's behalf out of its own earlier description (RFC 3264 §6).
 pub use sdp_answer::{
     answer_direction, answer_from_own, answer_from_own_agreeing, answer_reoffer_both_ways,
