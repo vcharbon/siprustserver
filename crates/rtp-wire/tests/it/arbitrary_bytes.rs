@@ -156,6 +156,7 @@ proptest! {
             match item {
                 Ok(p) => {
                     prop_assert!(at_offset(&d, p.body(), offset + 4));
+                    prop_assert_eq!(p.padding() % 4, 0);
                     let len = 4 + p.body().len() + usize::from(p.padding());
                     prop_assert_eq!(len, 4 + 4 * usize::from(u16::from_be_bytes([d[offset + 2], d[offset + 3]])));
                     prop_assert_eq!(d[offset + 1], p.packet_type());
@@ -241,13 +242,43 @@ fn view_counts_agree(p: rtcp::RtcpPacket<'_>) -> Result<(), TestCaseError> {
         }
         Ok(RtcpView::SourceDescription(sdes)) => {
             prop_assert_eq!(sdes.chunks().count(), count);
+            let body = p.body();
+            let mut at = 0;
             for chunk in sdes.chunks() {
-                prop_assert!(chunk.items().all(|i| within(p.body(), i.value)));
+                prop_assert_eq!(&body[at..at + 4], &chunk.ssrc().get().to_be_bytes());
+                at += 4;
+                for item in chunk.items() {
+                    prop_assert_eq!(
+                        body[at + 1],
+                        u8::try_from(item.value.len()).expect("a length octet")
+                    );
+                    prop_assert!(at_offset(body, item.value, at + 2));
+                    at += 2 + item.value.len();
+                }
+                let end = (at + 1).next_multiple_of(4);
+                prop_assert!(
+                    body[at..end].iter().all(|b| *b == 0),
+                    "a null octet ends the list, null octets pad it"
+                );
+                at = end;
             }
+            prop_assert!(
+                body[at..].iter().all(|b| *b == 0),
+                "null octets only after the last chunk"
+            );
         }
         Ok(RtcpView::Goodbye(bye)) => {
             prop_assert_eq!(bye.sources().len(), count);
-            prop_assert!(bye.reason().is_none_or(|r| within(p.body(), r)));
+            let body = p.body();
+            let mut at = 4 * count;
+            if let Some(reason) = bye.reason() {
+                prop_assert_eq!(body[at], u8::try_from(reason.len()).expect("a length octet"));
+                prop_assert!(at_offset(body, reason, at + 1));
+                at += 1 + reason.len();
+            } else {
+                prop_assert_eq!(body.len(), at);
+            }
+            prop_assert!(body[at..].iter().all(|b| *b == 0), "null octets only after the reason");
         }
         Ok(RtcpView::Opaque) | Err(_) => {}
     }

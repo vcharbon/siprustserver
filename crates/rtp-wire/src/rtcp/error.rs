@@ -16,6 +16,8 @@ pub enum RtcpError {
     PaddingCountMissing,
     #[error("a padding count of 0, which counts its own octet at least (RFC 3550 §6.4.1)")]
     PaddingZero,
+    #[error("a padding count of {0}, not a multiple of 4 (RFC 3550 §6.4.1)")]
+    PaddingNotWords(u8),
     #[error("a padding count of {count}, {available} bytes after the header (RFC 3550 §6.4.1)")]
     PaddingPastEnd { count: u8, available: usize },
     #[error("a report of type {packet_type} with a body of {available} bytes, short of its sender (RFC 3550 §6.4)")]
@@ -30,6 +32,10 @@ pub enum RtcpError {
         "an SDES chunk with no null item ending its list, or short of its padding (RFC 3550 §6.5)"
     )]
     SdesUnterminated,
+    #[error("an SDES chunk padded with a non-null octet (RFC 3550 §6.5)")]
+    SdesPaddingNotNull,
+    #[error("a body of type {packet_type} with {available} bytes after its last entry, not all null (RFC 3550 §6.5, §6.6)")]
+    TrailingBytes { packet_type: u8, available: usize },
     #[error("{count} sources stated, {available} bytes left for them (RFC 3550 §6.6)")]
     ByeSourcesPastEnd { count: u8, available: usize },
     #[error("a reason of {length} bytes, {available} bytes left (RFC 3550 §6.6)")]

@@ -1,10 +1,11 @@
 //! The source description packet (RFC 3550 §6.5): chunks, each an SSRC
 //! and its list of items, the list ended by a null octet and padded with
-//! null octets to the next 32-bit boundary.
+//! null octets to the next 32-bit boundary; after the last chunk, null
+//! octets only to the end of the body.
 
 use crate::cursor::Reader;
 use crate::ids::Ssrc;
-use crate::rtcp::{RtcpError, MAX_COUNT};
+use crate::rtcp::{packet_type, RtcpError, MAX_COUNT};
 
 /// The type of an SDES item (RFC 3550 §6.5.1 to §6.5.8, §12.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -89,7 +90,8 @@ impl<'a> SourceDescription<'a> {
     }
 }
 
-/// The SDES body `body` with `count` chunks, each of them read.
+/// The SDES body `body` with `count` chunks, each of them read, and null
+/// octets only after the last.
 pub(crate) fn source_description(
     count: u8,
     body: &[u8],
@@ -98,6 +100,12 @@ pub(crate) fn source_description(
     for _ in (0..MAX_COUNT).take(usize::from(count)) {
         let (_, tail) = split_chunk(rest)?;
         rest = tail;
+    }
+    if !Reader::new(rest).null_to_end() {
+        return Err(RtcpError::TrailingBytes {
+            packet_type: packet_type::SDES,
+            available: rest.len(),
+        });
     }
     Ok(SourceDescription { count, body })
 }
@@ -111,7 +119,10 @@ fn split_chunk(rest: &[u8]) -> Result<(SdesChunk<'_>, &[u8]), RtcpError> {
     let items = r.since(list).ok_or(RtcpError::SdesUnterminated)?;
     r.u8().ok_or(RtcpError::SdesUnterminated)?;
     let read = rest.len().saturating_sub(r.len());
-    r.take(padding_after(read)).ok_or(RtcpError::SdesUnterminated)?;
+    let padding = r.take(padding_after(read)).ok_or(RtcpError::SdesUnterminated)?;
+    if !Reader::new(padding).null_to_end() {
+        return Err(RtcpError::SdesPaddingNotNull);
+    }
     Ok((SdesChunk { ssrc: Ssrc::new(ssrc), items }, r.rest()))
 }
 

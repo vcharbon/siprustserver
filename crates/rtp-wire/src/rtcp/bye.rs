@@ -1,9 +1,10 @@
 //! The goodbye packet (RFC 3550 §6.6): the sources leaving and, when bytes
-//! follow them, the reason's length octet and text.
+//! follow them, the reason's length octet and text, then null octets only
+//! to the end of the body.
 
 use crate::cursor::Reader;
 use crate::ids::Ssrc;
-use crate::rtcp::RtcpError;
+use crate::rtcp::{packet_type, RtcpError};
 
 /// The body of a BYE packet, borrowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +27,8 @@ impl<'a> Goodbye<'a> {
     }
 }
 
-/// The BYE body `body` with `count` sources.
+/// The BYE body `body` with `count` sources, and null octets only after
+/// the reason.
 pub(crate) fn goodbye(count: u8, body: &[u8]) -> Result<Goodbye<'_>, RtcpError> {
     let mut r = Reader::new(body);
     let sources = r
@@ -39,5 +41,8 @@ pub(crate) fn goodbye(count: u8, body: &[u8]) -> Result<Goodbye<'_>, RtcpError> 
                 .ok_or(RtcpError::ByeReasonPastEnd { length, available: r.len() })?,
         ),
     };
+    if !r.null_to_end() {
+        return Err(RtcpError::TrailingBytes { packet_type: packet_type::BYE, available: r.len() });
+    }
     Ok(Goodbye { sources, reason })
 }

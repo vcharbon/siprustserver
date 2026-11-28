@@ -54,6 +54,11 @@ impl<'a> Reader<'a> {
         mark.rest.get(..read)
     }
 
+    /// Whether every byte not read yet is null, none left included.
+    pub(crate) fn null_to_end(&self) -> bool {
+        self.rest.iter().all(|b| *b == 0)
+    }
+
     pub(crate) const fn rest(&self) -> &'a [u8] {
         self.rest
     }

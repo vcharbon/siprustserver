@@ -2,8 +2,8 @@
 //! packets it reads (SR, RR, SDES, BYE), and their writers.
 //!
 //! The walk checks, of each packet, what reading it needs: version 2, a
-//! header and the length it states within the datagram, the padding count
-//! within the packet. The packets' lengths add up to the datagram's, or the
+//! header and the length it states within the datagram, a padding count
+//! that is a multiple of four within the packet. The packets' lengths add up to the datagram's, or the
 //! walk ends with an error. It leaves to its caller the rules of a compound
 //! packet as a whole (RFC 3550 §6.1, appendix A.2): the first packet an SR
 //! or an RR, padding on the last packet only, an SDES CNAME in each
@@ -153,11 +153,14 @@ impl<'a> RtcpPacket<'a> {
 }
 
 /// `body` split into what precedes the padding and the count of padding
-/// octets its last octet states (RFC 3550 §6.4.1).
+/// octets its last octet states, a multiple of four (RFC 3550 §6.4.1).
 fn unpad(body: &[u8]) -> Result<(&[u8], u8), RtcpError> {
     let (&count, _) = body.split_last().ok_or(RtcpError::PaddingCountMissing)?;
     if count == 0 {
         return Err(RtcpError::PaddingZero);
+    }
+    if !count.is_multiple_of(4) {
+        return Err(RtcpError::PaddingNotWords(count));
     }
     let past = RtcpError::PaddingPastEnd { count, available: body.len() };
     let kept = body.len().checked_sub(usize::from(count)).ok_or(past)?;
