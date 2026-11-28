@@ -45,6 +45,9 @@
 //!   for a reply that never came.
 //! - [`RowKind::Lifecycle`] is a full-width BAND across all lanes (`to == None`),
 //!   a centred annotation in time order (e.g. `crash b1`, `reboot b1`).
+//! - [`RowKind::Media`] is one event of an RTP stream, sender → taker; the
+//!   rows of one stream share a `conn` and the HTML joins them with one bar.
+//!   A doc with no media row renders as it did before the plane existed.
 //!
 //! ## The views plane
 //! [`SeqDoc::views`] carries a fourth, optional plane: what each actor BELIEVED
@@ -54,7 +57,9 @@
 
 mod flows;
 mod html;
+mod media;
 mod normalize;
+mod plane;
 mod sanitize;
 mod text;
 mod views;
@@ -138,6 +143,15 @@ pub enum RowKind {
     },
     /// An operator/chaos event — rendered as a full-width band, not an arrow.
     Lifecycle,
+    /// One event of an RTP stream (its start, an SSRC change, a marker, an
+    /// RFC 4733 event, a gap, its stop), an arrow from the stream's sender to
+    /// its taker. The media rows sharing a [`SeqRow::conn`] are one stream,
+    /// which the HTML draws as one bar beside the sender's lane from its
+    /// first row to its last.
+    Media {
+        /// `false` when the packet of the event never reached its taker.
+        delivered: bool,
+    },
 }
 
 /// One time-ordered event on the unified timeline. For the message planes it is

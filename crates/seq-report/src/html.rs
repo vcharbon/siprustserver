@@ -38,6 +38,8 @@
 use std::collections::HashMap;
 
 use crate::flows::{self, Flows, FLOW_PALETTE};
+use crate::media::{self, MEDIA_COLOR};
+use crate::plane;
 use crate::views::{disagreements, views_table, ViewChange};
 use crate::{format_relative, Anomaly, Item, Lane, LaneKind, RowKind, SeqDoc};
 
@@ -122,8 +124,7 @@ fn anomaly_views<'a>(doc: &'a SeqDoc, items: &[Item<'_>]) -> Vec<AnomalyView<'a>
     let mut ord_of: HashMap<u64, usize> = HashMap::new();
     for (ord, item) in items.iter().enumerate() {
         if let Item::Row(row) = item {
-            if matches!(row.kind, RowKind::Sip { .. } | RowKind::Repl { .. } | RowKind::Http { .. })
-            {
+            if plane::names(row.kind).is_some() {
                 ord_of.entry(row.seq).or_insert(ord);
             }
         }
@@ -224,7 +225,7 @@ pub fn render_html(doc: &SeqDoc) -> String {
         )
     } else {
         String::new()
-    };
+    } + &media::legend(doc);
 
     // When the doc is wall-clock-aligned, state the absolute anchor so every
     // relative `T+…` stamp maps to a real UTC instant (the "proper reference"
@@ -513,7 +514,7 @@ fn svg_markup(
             "<marker id=\"ah-http\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"3\" orient=\"auto\"><path d=\"M0,0 L7,3 L0,6 Z\" fill=\"{HTTP_COLOR}\"/></marker>"
         ));
     }
-    s.push_str(&flows::marker_defs());
+    s.push_str(&(flows::marker_defs() + &media::marker_def(doc)));
     for (i, c) in CONN_PALETTE.iter().enumerate() {
         s.push_str(&format!(
             "<marker id=\"ah-conn-{i}\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"3\" orient=\"auto\"><path d=\"M0,0 L7,3 L0,6 Z\" fill=\"{c}\"/></marker>"
@@ -566,8 +567,9 @@ fn svg_markup(
     // Rows. `ord` here MUST match the payload-block ordinal in `render_payloads`
     // — both iterate the same sorted `rows` slice in lockstep, so index equality
     // ties a diagram `.seq-msg` to its `#evt-{ord}` payload.
+    let row_y = |ord: usize| TOP_PAD + (ord as i64) * ROW_GAP + ROW_GAP / 2;
     for (ord, item) in items.iter().enumerate() {
-        let y = TOP_PAD + (ord as i64) * ROW_GAP + ROW_GAP / 2;
+        let y = row_y(ord);
         let ts = ts_label(doc, item.at_ms(), base);
         let row = match item {
             Item::View(v) => {
@@ -595,9 +597,11 @@ fn svg_markup(
             }
             RowKind::Sip { delivered }
             | RowKind::Repl { delivered }
-            | RowKind::Http { delivered } => {
+            | RowKind::Http { delivered }
+            | RowKind::Media { delivered } => {
                 let is_repl = matches!(row.kind, RowKind::Repl { .. });
                 let is_http = matches!(row.kind, RowKind::Http { .. });
+                let is_media = matches!(row.kind, RowKind::Media { .. });
                 // Per-key color for arrows carrying a `conn`: repl rows key on
                 // the socket (two flows to the same node, pre-crash vs
                 // post-reboot sockets); SIP rows key on the Call-ID
@@ -607,6 +611,7 @@ fn svg_markup(
                 let flow = row.conn.as_deref().filter(|_| !is_repl).and_then(|c| calls.index(c));
                 let color = match (&row.conn, is_repl) {
                     _ if is_http => HTTP_COLOR,
+                    _ if is_media => MEDIA_COLOR,
                     _ if flow.is_some() => FLOW_PALETTE[flow.unwrap_or_default()],
                     (Some(c), _) => conn_color(c),
                     (None, true) => REPL_COLOR,
@@ -614,6 +619,7 @@ fn svg_markup(
                 };
                 let marker = match (&row.conn, is_repl) {
                     _ if is_http => "ah-http".to_string(),
+                    _ if is_media => "ah-media".to_string(),
                     _ if flow.is_some() => format!("ah-flow-{}", flow.unwrap_or_default()),
                     (Some(c), _) => format!("ah-conn-{}", conn_palette_index(c)),
                     (None, true) => "ah-conn-0".to_string(),
@@ -624,11 +630,7 @@ fn svg_markup(
                     (_, true) => " stroke-dasharray=\"2 2\"",
                     _ => "",
                 };
-                let plane_class = match (is_repl, is_http) {
-                    (true, _) => "seq-repl",
-                    (_, true) => "seq-http",
-                    _ => "seq-sip",
-                };
+                let plane_class = plane::names(row.kind).map_or("seq-sip", |(class, _)| class);
                 // Anomaly badge: a row any finding links to carries a ⚠ at its
                 // left end, colored by the WORST linked severity, so the eye
                 // finds the offending messages without opening the list.
@@ -726,7 +728,7 @@ fn svg_markup(
             }
         }
     }
-
+    s.push_str(&media::bars(items, row_y, |id| lane_idx.get(id).map(|i| lane_x(*i))));
     s.push_str("</svg>\n");
     s
 }
@@ -752,19 +754,9 @@ fn render_payloads(
             RowKind::Lifecycle => {}
             RowKind::Sip { delivered }
             | RowKind::Repl { delivered }
-            | RowKind::Http { delivered } => {
-                let class = match row.kind {
-                    RowKind::Sip { .. } => "seq-sip",
-                    RowKind::Http { .. } => "seq-http",
-                    RowKind::Repl { .. } => "seq-repl",
-                    RowKind::Lifecycle => unreachable!(),
-                };
-                let plane = match row.kind {
-                    RowKind::Sip { .. } => "SIP",
-                    RowKind::Http { .. } => "HTTP",
-                    RowKind::Repl { .. } => "REPL",
-                    RowKind::Lifecycle => unreachable!(),
-                };
+            | RowKind::Http { delivered }
+            | RowKind::Media { delivered } => {
+                let (class, plane) = plane::names(row.kind).unwrap_or(("seq-sip", "SIP"));
                 let from = lane_caption(doc, &row.from);
                 let to =
                     row.to.as_deref().map(|t| lane_caption(doc, t)).unwrap_or_else(|| "?".into());
@@ -785,6 +777,9 @@ fn render_payloads(
                     (true, _) => String::new(),
                     (false, _) if matches!(row.kind, RowKind::Http { .. }) => {
                         " ✗ NO ANSWER DELIVERED".to_string()
+                    }
+                    (false, _) if matches!(row.kind, RowKind::Media { .. }) => {
+                        " ✗ PACKET NOT DELIVERED".to_string()
                     }
                     (false, Some(c)) => format!(" ✗ LOST IN TRANSIT (defunct conn {})", escape(c)),
                     (false, None) => " ✗ LOST IN TRANSIT".to_string(),
