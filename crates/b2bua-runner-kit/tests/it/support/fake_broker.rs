@@ -49,13 +49,17 @@ pub enum Admit {
     /// TCP accepted, the AMQP protocol header never answered.
     StallHandshake,
     /// Served, `connection.blocked` sent just before the declare-ok, and no
-    /// publish of the connection answered: a broker under a resource alarm.
+    /// publish of the connection answered until [`FakeBroker::unblock`]: a
+    /// broker under a resource alarm.
     ServeBlocked,
 }
 
-/// How the broker ends a served connection between publishes.
+/// What the broker does to a served connection between publishes: end it,
+/// or lift its block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum IdleEnd {
+    /// `connection.unblocked`, and each publish from then on answered.
+    Unblock,
     /// The socket's write side shut down (a FIN), the read side read until
     /// the client ends its own.
     Fin,
@@ -182,6 +186,13 @@ impl FakeBroker {
         let _ = self.idle_ends.send(IdleEnd::CloseChannel(reply_code));
     }
 
+    /// Sends `connection.unblocked` on every connection accepted so far, each
+    /// publish of theirs answered from then on, as a broker whose alarm
+    /// cleared.
+    pub fn unblock(&self) {
+        let _ = self.idle_ends.send(IdleEnd::Unblock);
+    }
+
     pub fn url(&self) -> String {
         format!("amqp://guest:guest@{}/%2f", self.addr)
     }
@@ -261,6 +272,12 @@ fn start_idle_end(
     fin: &Notify,
 ) -> Option<Instant> {
     match end {
+        IdleEnd::Unblock => {
+            let _ = out.send(method(
+                0,
+                AMQPClass::Connection(connection::AMQPMethod::Unblocked(connection::Unblocked {})),
+            ));
+        }
         IdleEnd::Fin => fin.notify_one(),
         IdleEnd::Close(reply_code) => {
             let _ = out.send(method(
@@ -339,6 +356,7 @@ async fn serve(
     let mut publishing: Option<(u16, String, Option<u64>)> = None;
     let mut socket_close_at: Option<Instant> = None;
     let mut client_channel: Option<u16> = None;
+    let mut blocked = admit == Admit::ServeBlocked;
     loop {
         let n = tokio::select! {
             read = rd.read(&mut chunk) => match read {
@@ -346,6 +364,9 @@ async fn serve(
                 Ok(n) => n,
             },
             Ok(end) = idle_ends.recv() => {
+                if end == IdleEnd::Unblock {
+                    blocked = false;
+                }
                 if let Some(at) = start_idle_end(end, client_channel, &out, &fin) {
                     socket_close_at = Some(at);
                 }
@@ -456,11 +477,7 @@ async fn serve(
                 publishing = None;
                 tag += 1;
                 counters.published.fetch_add(1, Ordering::SeqCst);
-                let now = if admit == Admit::ServeBlocked {
-                    Reply::Silent
-                } else {
-                    reply.lock().unwrap().next()
-                };
+                let now = if blocked { Reply::Silent } else { reply.lock().unwrap().next() };
                 match answer(now, ch, tag, &rk, &out) {
                     Flow::Continue => {}
                     Flow::Hangup => return,
