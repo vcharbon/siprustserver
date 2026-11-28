@@ -119,6 +119,37 @@ impl Watchdog {
             .on_after_task_poll(|_| leaving())
     }
 
+    /// A current-thread runtime with every driver enabled and this watchdog's
+    /// poll hooks, on a thread named `name` of `stack_bytes` that serves it
+    /// for the process's life: what is spawned on the handle runs there,
+    /// watched, and holds no thread of another runtime. `Err` when the thread
+    /// or its runtime does not start.
+    pub fn runtime_thread(
+        &self,
+        name: &str,
+        stack_bytes: usize,
+    ) -> io::Result<tokio::runtime::Handle> {
+        let watchdog = self.clone();
+        let (built, handle) = std::sync::mpsc::channel();
+        std::thread::Builder::new().name(name.into()).stack_size(stack_bytes).spawn(move || {
+            let mut builder = Builder::new_current_thread();
+            builder.enable_all();
+            watchdog.install(&mut builder);
+            match builder.build() {
+                Ok(runtime) => {
+                    let _ = built.send(Ok(runtime.handle().clone()));
+                    runtime.block_on(std::future::pending::<()>());
+                }
+                Err(e) => {
+                    let _ = built.send(Err(e));
+                }
+            }
+        })?;
+        handle
+            .recv()
+            .map_err(|_| io::Error::other(format!("the {name} thread ended at its start")))?
+    }
+
     /// Start the watchdog thread with `threshold`: a poll that spends more
     /// CPU than it on one thread is stuck. `Err` when this thread's CPU time
     /// cannot be read or the thread does not start: the host refuses to

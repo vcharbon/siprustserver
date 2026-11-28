@@ -72,6 +72,7 @@ use std::time::Duration;
 
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
+use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 
 mod accept;
@@ -165,7 +166,7 @@ impl ProbeServer {
         live: LiveFn,
     ) -> std::io::Result<Self> {
         let listener = TcpListener::bind(addr).await?;
-        Self::serve(listener, Served { routes, live: Some(live) }, IDLE_TIMEOUT)
+        Self::serve(listener, Served { routes, live: Some(live), metrics_on: None }, IDLE_TIMEOUT)
     }
 
     /// Like [`start`](Self::start) but with an explicit fully-idle cut window —
@@ -193,7 +194,7 @@ impl ProbeServer {
         routes: ProbeRoutes,
         live: LiveFn,
     ) -> std::io::Result<Self> {
-        Self::serve(listener, Served { routes, live: Some(live) }, IDLE_TIMEOUT)
+        Self::serve(listener, Served { routes, live: Some(live), metrics_on: None }, IDLE_TIMEOUT)
     }
 
     /// [`serve_on`](Self::serve_on) with an explicit fully-idle cut window.
@@ -202,7 +203,27 @@ impl ProbeServer {
         routes: ProbeRoutes,
         idle_timeout: Duration,
     ) -> std::io::Result<Self> {
-        Self::serve(listener, Served { routes, live: None }, idle_timeout)
+        Self::serve(listener, Served { routes, live: None, metrics_on: None }, idle_timeout)
+    }
+
+    /// Serve on `listener`, bound already, from `runtime`: the accept loop and
+    /// every route but `/metrics` run there, so they answer while the
+    /// runtime that renders `/metrics`, `metrics_on`, holds every thread it
+    /// has. `/healthz` answers `503` while `live` reports `false`, when given.
+    pub fn serve_std_on(
+        runtime: &Handle,
+        metrics_on: Handle,
+        listener: std::net::TcpListener,
+        routes: ProbeRoutes,
+        live: Option<LiveFn>,
+    ) -> std::io::Result<Self> {
+        listener.set_nonblocking(true)?;
+        let listener = {
+            let _entered = runtime.enter();
+            TcpListener::from_std(listener)?
+        };
+        let served = Served { routes, live, metrics_on: Some(metrics_on) };
+        Self::serve_on_runtime(runtime, listener, served, IDLE_TIMEOUT)
     }
 
     fn serve(
@@ -210,8 +231,17 @@ impl ProbeServer {
         routes: Served,
         idle_timeout: Duration,
     ) -> std::io::Result<Self> {
+        Self::serve_on_runtime(&Handle::current(), listener, routes, idle_timeout)
+    }
+
+    fn serve_on_runtime(
+        runtime: &Handle,
+        listener: impl Incoming,
+        routes: Served,
+        idle_timeout: Duration,
+    ) -> std::io::Result<Self> {
         let local = listener.local_addr()?;
-        let task = tokio::spawn(accept::run(listener, move |stream| {
+        let task = runtime.spawn(accept::run(listener, move |stream| {
             let served = routes.clone();
             async move {
                 let _ = handle_conn(stream, served, idle_timeout).await;
@@ -225,11 +255,25 @@ impl ProbeServer {
     }
 }
 
-/// The routes one server answers: the runner's, and its liveness if any.
+/// The routes one server answers: the runner's, its liveness if any, and
+/// the runtime `/metrics` is rendered on when not the server's own.
 #[derive(Clone)]
 pub(crate) struct Served {
     routes: ProbeRoutes,
     live: Option<LiveFn>,
+    metrics_on: Option<Handle>,
+}
+
+impl Served {
+    /// The `/metrics` body, rendered on `metrics_on` when set; empty when
+    /// that runtime is shutting down.
+    async fn metrics(&self) -> String {
+        let render = self.routes.metrics.clone();
+        match &self.metrics_on {
+            Some(runtime) => runtime.spawn(async move { render() }).await.unwrap_or_default(),
+            None => render(),
+        }
+    }
 }
 
 impl Drop for ProbeServer {
@@ -243,12 +287,16 @@ pub(crate) async fn handle_conn(
     served: Served,
     idle_timeout: Duration,
 ) -> std::io::Result<()> {
-    let Served { routes, live } = served;
     let Some(request) = request::read(&mut stream, idle_timeout).await? else {
         return Ok(()); // silent client — drop
     };
+    let metrics = match request.path.as_str() {
+        "/metrics" => served.metrics().await,
+        _ => String::new(),
+    };
+    let Served { routes, live, .. } = served;
     let (status, content_type, body) = match request.path.as_str() {
-        "/metrics" => ("200 OK", "text/plain; version=0.0.4", (routes.metrics)()),
+        "/metrics" => ("200 OK", "text/plain; version=0.0.4", metrics),
         "/healthz" => match live.as_ref().is_none_or(|live| live()) {
             true => ("200 OK", "text/plain", "ok\n".to_string()),
             false => ("503 Service Unavailable", "text/plain", "stalled\n".to_string()),

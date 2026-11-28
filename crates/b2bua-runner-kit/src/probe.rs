@@ -1,7 +1,8 @@
 //! The worker's two HTTP listeners, and what they answer from. The probe
-//! server (`B2BUA_METRICS`): `/ready` from its readiness and its loops,
-//! `/healthz` from its loops alone, `/metrics` from every metric source of the
-//! worker. The operator server (`B2BUA_ADMIN`, loopback only): the operator
+//! server (`B2BUA_METRICS`), served from the control thread: `/ready` from
+//! its readiness and its loops, `/healthz` from its loops alone, both
+//! answering while the main runtime holds every thread it has; `/metrics`
+//! from every metric source of the worker, rendered on the main runtime. The operator server (`B2BUA_ADMIN`, loopback only): the operator
 //! routes (`probe::admin`) from its readiness and its live calls, which it can
 //! release, and the debug routes `/debug/flamegraph` (`501` without
 //! probe-http's `flamegraph` feature) and `/debug/heap`.
@@ -87,15 +88,27 @@ pub struct ProbeServers {
 
 impl ProbeServers {
     /// Start the probe server on `probe`'s address with its routes and
-    /// liveness, and the operator server on `admin`'s loopback address. A
-    /// bind failure is logged and leaves that server out.
+    /// liveness, served from the control thread ([`crate::threads::control`])
+    /// and its `/metrics` rendered on the calling task's runtime, and the
+    /// operator server on `admin`'s loopback address. A bind failure is
+    /// logged and leaves that server out.
     pub(crate) async fn start(
         service: &str,
         probe: (std::net::SocketAddr, ProbeRoutes, LiveFn),
         admin: (std::net::SocketAddr, AdminRoutes),
     ) -> Self {
         let (probe_at, routes, live) = probe;
-        let probe = match ProbeServer::start_live(probe_at, routes, live).await {
+        let served = std::net::TcpListener::bind(probe_at).and_then(|listener| {
+            let main = tokio::runtime::Handle::current();
+            ProbeServer::serve_std_on(
+                &crate::threads::control(),
+                main,
+                listener,
+                routes,
+                Some(live),
+            )
+        });
+        let probe = match served {
             Ok(server) => {
                 tracing::info!(
                     service,

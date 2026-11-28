@@ -342,7 +342,8 @@ async fn an_accept_error_does_not_stop_the_listener() {
         listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
         failures: std::sync::atomic::AtomicUsize::new(2),
     };
-    let served = Served { routes: routes("", always(ProbeState::Ready)), live: None };
+    let served =
+        Served { routes: routes("", always(ProbeState::Ready)), live: None, metrics_on: None };
     let server = ProbeServer::serve(listener, served, IDLE_TIMEOUT).unwrap();
     // The first connection waits out the failing accepts and is served after them.
     let exchange = async {
@@ -357,4 +358,46 @@ async fn an_accept_error_does_not_stop_the_listener() {
         matches!(&resp, Ok(Ok(r)) if r.contains("200 OK")),
         "the listener stopped after accept failed: {resp:?}"
     );
+}
+
+/// A plain GET over a std socket, `None` when no answer comes within
+/// `within`.
+fn get_within(addr: std::net::SocketAddr, path: &str, within: Duration) -> Option<String> {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(within)).unwrap();
+    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).unwrap();
+    let mut resp = Vec::new();
+    s.read_to_end(&mut resp).ok()?;
+    Some(String::from_utf8_lossy(&resp).into_owned())
+}
+
+/// The probes answer from the runtime the server runs on while the runtime
+/// that renders `/metrics` runs nothing; `/metrics` answers once it runs.
+/// Real threads and a real clock.
+#[test]
+fn the_probes_answer_while_the_metrics_runtime_runs_nothing() {
+    let (built, control) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        built.send(runtime.handle().clone()).unwrap();
+        runtime.block_on(std::future::pending::<()>());
+    });
+    let control = control.recv().unwrap();
+    let main = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let routes = routes("demo 1\n", always(ProbeState::Ready));
+    let live: LiveFn = Arc::new(|| true);
+    let server =
+        ProbeServer::serve_std_on(&control, main.handle().clone(), listener, routes, Some(live))
+            .unwrap();
+    let bound = Duration::from_millis(300);
+    let healthz = get_within(server.addr(), "/healthz", bound);
+    assert!(healthz.is_some_and(|r| r.contains("200 OK")), "/healthz answers");
+    let ready = get_within(server.addr(), "/ready", bound);
+    assert!(ready.is_some_and(|r| r.contains("200 OK")), "/ready answers");
+    assert_eq!(get_within(server.addr(), "/metrics", bound), None, "nothing renders it");
+    std::thread::spawn(move || main.block_on(std::future::pending::<()>()));
+    let metrics = get_within(server.addr(), "/metrics", bound);
+    assert!(metrics.is_some_and(|r| r.contains("demo 1")), "rendered once its runtime runs");
 }

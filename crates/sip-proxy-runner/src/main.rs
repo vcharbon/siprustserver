@@ -20,7 +20,10 @@
 //!     `tokio::time::interval` task drives its load sampler. `PROXY_SELF_GATE=0`
 //!     reverts to the always-admit gate.
 //!   - Prometheus `/metrics` + `/healthz` + `/readyz` + `/fitz` (`probe-http`),
-//!     and `/debug/flamegraph` on a loopback listener of its own (`501`
+//!     served from a watched current-thread runtime of their own, so the
+//!     probes answer while the shards hold every runtime thread (`/metrics`
+//!     is rendered on the shards' runtime), and `/debug/flamegraph` on a
+//!     loopback listener of its own (`501`
 //!     without the `flamegraph` feature).
 //!
 //! Config via env, read once before the first bind
@@ -366,9 +369,22 @@ async fn run() -> Result<i32, String> {
         ready: proxy_probes.ready,
         fit: Some(proxy_probes.fit),
     };
-    let _metrics_server =
-        probe_http::ProbeServer::serve_on_live(metrics_listener, routes, proxy_probes.live)
-            .map_err(|e| format!("metrics server on {metrics_sa} failed to start: {e}"))?;
+    let control = watchdog
+        .runtime_thread("control", sip_proxy_runner::runtime::THREAD_STACK_BYTES)
+        .map_err(|e| format!("the control thread did not start: {e}"))?;
+    let _metrics_server = metrics_listener
+        .into_std()
+        .and_then(|listener| {
+            let main = tokio::runtime::Handle::current();
+            probe_http::ProbeServer::serve_std_on(
+                &control,
+                main,
+                listener,
+                routes,
+                Some(proxy_probes.live),
+            )
+        })
+        .map_err(|e| format!("metrics server on {metrics_sa} failed to start: {e}"))?;
     tracing::info!(addr = %_metrics_server.addr(), "metrics server listening (/metrics, readiness /readyz, liveness /healthz, fitness /fitz)");
     let _debug_server = sip_proxy_runner::debug_server::start(cfg.debug).await;
 

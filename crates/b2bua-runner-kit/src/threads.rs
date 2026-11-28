@@ -1,6 +1,10 @@
 //! The threads beside a worker's main runtime, each a current-thread runtime
 //! of its own, so what blocks there holds that thread alone:
 //!
+//! - `control`: the probe server's `/ready`, `/readyz` and `/healthz`, which
+//!   answer while every main runtime worker is held; `/metrics` is served on
+//!   the same listener and rendered on the main runtime. Watched by the poll
+//!   watchdog.
 //! - `cdr`: the CDR drainer and its sink (file writes block by design, a
 //!   broker session's tasks run there). The poll watchdog never watches it:
 //!   a sink that stalls costs records, counted, never the process.
@@ -12,12 +16,14 @@
 use std::io;
 use std::sync::{mpsc, OnceLock};
 
+use poll_watchdog::Watchdog;
 use tokio::runtime::{Builder, Handle};
 
 use crate::runtime::THREAD_STACK_BYTES;
 
 /// The started threads' runtimes.
 struct Threads {
+    control: Handle,
     cdr: Handle,
 }
 
@@ -29,9 +35,18 @@ pub fn start() -> io::Result<()> {
     if THREADS.get().is_some() {
         return Ok(());
     }
-    let threads = Threads { cdr: runtime_thread("cdr")? };
+    let threads = Threads {
+        control: Watchdog::process().runtime_thread("control", THREAD_STACK_BYTES)?,
+        cdr: runtime_thread("cdr")?,
+    };
     let _ = THREADS.set(threads);
     Ok(())
+}
+
+/// The control thread's runtime, or the calling task's when [`start`] has
+/// not run.
+pub fn control() -> Handle {
+    THREADS.get().map_or_else(Handle::current, |threads| threads.control.clone())
 }
 
 /// The CDR thread's runtime, or the calling task's when [`start`] has not
@@ -41,7 +56,7 @@ pub fn cdr() -> Handle {
 }
 
 /// A current-thread runtime with every driver enabled, on a thread named
-/// `name` that serves it for the process's life.
+/// `name` that serves it for the process's life, unwatched.
 fn runtime_thread(name: &str) -> io::Result<Handle> {
     let (built, handle) = mpsc::channel();
     std::thread::Builder::new().name(name.into()).stack_size(THREAD_STACK_BYTES).spawn(
