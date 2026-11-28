@@ -27,6 +27,9 @@ alone, once they verify for the call (`RoutingStrategy::verified_cookie`,
 `core/request/via_cookie`), never over a param the proxy set itself
 (`headers::via_with_cookie`). Read off the route set, it is the same on the
 INVITE, its CANCEL (§9.1) and its ACK (§17.1.1.3) at any proxy instance. A
+worker's request another proxy hands on carries no cookie on this proxy's Via:
+its response goes back to that proxy (§16.7 step 9), a worker discarding one
+whose top Via is not its own (§18.1.2). A
 worker's initial INVITE states no cookie of its own, so its Via carries none;
 its dialog-creating responses bring the cookie back on the Record-Route.
 An in-dialog request whose Route set holds several of this proxy's pairs back to

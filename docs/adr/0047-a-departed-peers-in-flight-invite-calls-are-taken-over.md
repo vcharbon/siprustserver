@@ -66,7 +66,7 @@ budget of its own (ADR-0022 X1), held to the start bound counted from the INVITE
 past it, the caller gets the bare 503 and nothing is asked (ADR-0070). The caller is answered
 through the seeded INVITE server transaction. The backend may be asked twice and the callee
 dialled twice. A copy its primary
-wrote since asks nothing and applies no later answer (D7). A call whose caller cancelled
+wrote or deleted since asks nothing and applies no later answer (D7). A call whose caller cancelled
 during the consult ends under her cancel.
 [Detail](appendix/0047-a-departed-peers-in-flight-invite-calls-are-taken-over.md#d4-an-undecided-call-materialised-with-no-message-has-its-decision-asked-again).
 
@@ -93,7 +93,8 @@ handed to the router, which queues the copy's stand-down on the call's own queue
 stands down when the primary's body covers every write the copy made and every request whose
 final only the copy sees, or when the primary deleted the call. Standing down releases the
 copy local-only: timers cancelled, transactions relinquished (ADR-0034), nothing written, no
-CDR. One owner acts on an outside service's answer. An unanswered teardown never ends an
+CDR. Past the applied reclaim write, the backup serves a routed message only as D1 lets it.
+One owner acts on an outside service's answer. An unanswered teardown never ends an
 answered call: both replication gates order bodies by `call::helpers::lifecycle_behind`.
 [Detail](appendix/0047-a-departed-peers-in-flight-invite-calls-are-taken-over.md#d7-a-returning-primary-takes-its-swept-calls-back).
 

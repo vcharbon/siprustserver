@@ -589,7 +589,9 @@ retransmission meets the next view (ADR-0050 §5).
 A response, and an in-dialog request toward the B2BUA, goes to the owner that
 holds its transaction; if that owner is not alive, to the call's other owner; a
 call with one owner goes to it. The proxy's Via cookie is pushed on every
-method. Every leg's cookie names the call's primary and its backup, whichever
+method of a request a worker sends the proxy itself; a request another proxy
+hands on carries none, its response going back to that proxy (RFC 3261 §16.7
+step 9). Every leg's cookie names the call's primary and its backup, whichever
 of the two dials the leg: the worker states the call's other owner on every
 request it sends for the call, and on a leg's dialog-creating INVITE (whose
 CANCEL and non-2xx ACK share its Via) the call's primary and backup; the proxy

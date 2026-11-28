@@ -21,6 +21,8 @@
 //!   the puller respawned meanwhile               → confirmed
 //!   the last frame at the verdict, then silence  → the one connect, never refuted
 //!   only Noops past the router-age bound          → confirmed past the silence bound
+//!   hearing: a new generation that wrote nothing  → unheard until its first write
+//!   hearing: the peer left the set               → unheard, then no flow once confirmed
 //! ```
 
 use std::net::SocketAddr;
