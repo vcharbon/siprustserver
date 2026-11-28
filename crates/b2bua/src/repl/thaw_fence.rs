@@ -17,7 +17,9 @@
 //!   open when a catch-up starts is opened again, so its next request answers.
 //!   Past [`ThawBounds::catch_up`] from its start the held work proceeds.
 //! - **Who holds**: the router the events of such a call, the dispatcher its
-//!   turns before their permits, the outbox its entries before they leave.
+//!   turns before their permits, the commit a turn already in flight before
+//!   its write (one the backup wrote the call under lands nothing), the
+//!   outbox its entries before they leave.
 //!   While the node reads as not running (the router's pulse older than the
 //!   freeze bound, a heartbeat gap open, the node held) the dispatcher and the
 //!   outbox hold too, for at most the catch-up bound of running time.

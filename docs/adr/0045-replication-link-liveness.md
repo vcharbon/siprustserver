@@ -88,6 +88,8 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    dispatcher and the outbox act on no call this node is primary of until a
    Reclaim stream of its backup answers with its first `Noop` a request sent
    after the start, or `B2BUA_THAW_CATCHUP_MS` passes. OPTIONS are answered.
+   A turn in flight across the gap lands its write only then, and none when
+   the backup wrote the call meanwhile: the backup's write is the record.
    An unanswered catch-up starts no other on a reconnect until one answers.
    Once caught up, the node writes once, on the call's own queue behind the
    flushes the catch-up brought, each such call with an INVITE to serve its
