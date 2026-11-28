@@ -8,9 +8,10 @@
 //!     RFC audit over the recording ([`rfc_audit`], whose rule bodies live once
 //!     in `rfc-rules`), plus the caller-side precondition decorator
 //!     [`ParanoidSignalingNetwork`]. ADR-0004 states the wrapper pattern.
-//!   - [`media`] — the media plane of the recording: each RTP or RTCP
-//!     datagram one `rtp_trace::MediaRecord`, on a channel of its own beside
-//!     the SIP events, never in the SIP projection or the audit.
+//!   - [`media`] — the media plane of the recording: each datagram between
+//!     two media binds, those made through the recording's [`MediaView`],
+//!     one `rtp_trace::MediaRecord`, on a channel of its own beside the SIP
+//!     events, never in the SIP projection or the audit.
 //!   - [`report`] — the wire-trace projection of a recording; [`repeat`] — the
 //!     RFC 3261 §17.2 repeat classification; [`RandomLoss`] — the fabric's
 //!     random-loss model; [`Flood`] — an endpoint whose inbound queue an
@@ -26,6 +27,7 @@ mod event;
 pub mod flood;
 pub mod loss;
 pub mod media;
+mod media_view;
 mod paranoid;
 pub mod repeat;
 pub mod report;
@@ -45,6 +47,7 @@ pub use contracts::{
 pub use flood::Flood;
 pub use loss::RandomLoss;
 pub use media::{media_records, media_trace, MediaEvent, Settled, MEDIA_TAG};
+pub use media_view::MediaView;
 pub use report::{
     take_pairings, to_sip_entries, wire_positions_by_stamp, RecordedSipEntry, RecvNote,
 };

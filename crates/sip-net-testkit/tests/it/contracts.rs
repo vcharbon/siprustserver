@@ -506,8 +506,10 @@ async fn a_retransmitted_request_arrival_is_stamped_as_a_repeat_of_the_first() {
     );
 }
 
-#[tokio::test]
-async fn an_unparseable_arrival_is_stamped_unparsed_and_never_a_repeat() {
+/// `datagram`, which is no SIP message, sent twice between two binds of the
+/// recording: two SIP arrivals stamped unparsed, neither a repeat, and no
+/// media record.
+async fn assert_two_unparsed_sip_arrivals(datagram: &[u8]) {
     let recorder = Recorder::fake();
     let wrapped = with_all_contracts(
         sim(),
@@ -520,9 +522,9 @@ async fn an_unparseable_arrival_is_stamped_unparsed_and_never_a_repeat() {
     let a = net.bind_udp(opts("10.0.0.1:5060", 64)).await.unwrap();
     let b = net.bind_udp(opts("10.0.0.2:5060", 64)).await.unwrap();
 
-    a.send_to(b"garbage\r\n\r\n", b.local_addr()).await.unwrap();
+    a.send_to(datagram, b.local_addr()).await.unwrap();
     net.await_in_flight(Duration::from_secs(1)).await;
-    a.send_to(b"garbage\r\n\r\n", b.local_addr()).await.unwrap();
+    a.send_to(datagram, b.local_addr()).await.unwrap();
     net.await_in_flight(Duration::from_secs(1)).await;
 
     let recvs = recv_items(&wrapped);
@@ -532,6 +534,20 @@ async fn an_unparseable_arrival_is_stamped_unparsed_and_never_a_repeat() {
         assert!(wire.parsed.is_none());
         assert_eq!(wire.repeat_of, None, "a datagram that keys nothing is never a repeat");
     }
+    assert!(wrapped.recording.media().is_empty(), "no media record");
+}
+
+#[tokio::test]
+async fn an_unparseable_arrival_is_stamped_unparsed_and_never_a_repeat() {
+    assert_two_unparsed_sip_arrivals(b"garbage\r\n\r\n").await;
+}
+
+/// A first octet of 0x80 and twelve more make a datagram `rtp-wire` reads
+/// as RTP; between two binds that are not media binds it is SIP all the
+/// same.
+#[tokio::test]
+async fn a_datagram_that_reads_as_rtp_between_sip_binds_stays_a_sip_arrival() {
+    assert_two_unparsed_sip_arrivals(b"\x80arbage\r\n\r\n\r\n").await;
 }
 
 /// A bind asked at port 0 is recorded under the socket it was given: its lane

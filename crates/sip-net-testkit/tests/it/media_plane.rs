@@ -12,10 +12,10 @@ use rtp_trace::{Fate, PayloadHash};
 use rtp_wire::rtcp::write_receiver_report;
 use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
 use sip_clock::Clock;
-use sip_net::{BindUdpOpts, UdpEndpoint};
+use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::{
-    with_all_contracts, Fate as SendFate, MediaEvent, ScopedAuditOptions, SignalingNetworkEvent,
-    SimulatedSignalingNetwork, WrappedNetwork, MEDIA_TAG,
+    with_all_contracts, Fate as SendFate, MediaEvent, ParanoidSignalingNetwork, ScopedAuditOptions,
+    SignalingNetworkEvent, SimulatedSignalingNetwork, WrappedNetwork, MEDIA_TAG,
 };
 
 const ALICE: &str = "192.0.2.10:49170";
@@ -63,6 +63,13 @@ fn recording(lose: impl Fn(&[u8]) -> bool + Send + Sync + 'static) -> (Recorder,
 
 async fn bind(wrapped: &WrappedNetwork, addr: &str) -> Box<dyn UdpEndpoint> {
     wrapped.network.bind_udp(BindUdpOpts::new(addr.parse().unwrap(), 64)).await.unwrap()
+}
+
+/// A media bind at `addr`: through the recording's media view, under the
+/// paranoid decorator.
+async fn bind_media(wrapped: &WrappedNetwork, addr: &str) -> Box<dyn UdpEndpoint> {
+    let view = ParanoidSignalingNetwork::new(Arc::new(wrapped.recording.media_view()));
+    view.bind_udp(BindUdpOpts::new(addr.parse().unwrap(), 64)).await.unwrap()
 }
 
 /// The kind of each SIP event the recording holds, in order.
@@ -172,6 +179,24 @@ async fn a_copy_lost_as_it_is_sent_is_the_one_lost_while_an_earlier_copy_is_in_f
     assert!(matches!(first.fate, Fate::Delivered { at_ms: 1, .. }), "{first:?}");
     assert_eq!(second.fate, Fate::Lost);
     assert!(bob.try_recv().is_some() && bob.try_recv().is_none(), "one copy arrived");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_datagram_rtp_wire_cannot_read_between_media_binds_is_a_media_record() {
+    let (_, wrapped) = recording(|_| false);
+    let alice = bind_media(&wrapped, ALICE).await;
+    let bob = bind_media(&wrapped, BOB).await;
+    let truncated = rtp(0)[..8].to_vec();
+    alice.send_to(&truncated, bob.local_addr()).await.unwrap();
+    wrapped.network.await_in_flight(Duration::from_secs(1)).await;
+    assert_eq!(bob.recv().await.unwrap().raw.as_ref(), truncated.as_slice());
+
+    assert_eq!(sip_kinds(&wrapped), ["BindAcquire", "BindAcquire"]);
+    let trace = wrapped.recording.media();
+    let [record] = trace.records() else { panic!("one record: {trace:?}") };
+    assert_eq!((record.seen.rtp(), record.seen.ssrc()), (None, None), "{record:?}");
+    assert_eq!(record.seen.hash, PayloadHash::of(&truncated));
+    assert!(matches!(record.fate, Fate::Delivered { at_ms: 1, .. }), "{record:?}");
 }
 
 #[tokio::test(start_paused = true)]
