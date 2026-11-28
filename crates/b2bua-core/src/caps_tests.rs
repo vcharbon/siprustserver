@@ -132,6 +132,16 @@ fn a_service_value_is_measured_by_its_encoding() {
 }
 
 #[test]
+fn the_media_relay_anchors_slot_is_no_services_value() {
+    let mut call = call();
+    call::helpers::set_call_ext(&mut call, "svc", Some(serde_json::json!("ab")));
+    let session = "a".repeat(64);
+    let at = "203.0.113.1:30000".parse().unwrap();
+    crate::anchor::set_anchor(&mut call, &crate::anchor::CallAnchor::granted(session, at, at));
+    assert_eq!(ext_bytes(&call), r#""ab""#.len() as u64);
+}
+
+#[test]
 fn a_turn_that_trips_notes_no_half_crossing() {
     let mut start = call();
     start.timers.clear();
