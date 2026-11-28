@@ -1,0 +1,92 @@
+//! What every worker the harness spawns from a call on is given, on each of
+//! its incarnations: the failover twins of `B2buaSutBuilder`'s options, and
+//! the spawn of an incarnation given them.
+
+use std::sync::Arc;
+
+use b2bua::rules::ServiceDef;
+use b2bua::B2buaCore;
+use b2bua_harness::B2buaSpawnParams;
+
+use super::{FailoverHarness, ReplicatedB2buaSut};
+
+impl FailoverHarness {
+    /// Set the worker config mutator (the failover twin of
+    /// `B2buaSutBuilder::tune`): applied to every worker's [`b2bua::B2buaConfig`]
+    /// after the harness parity defaults, on the initial spawn AND on every
+    /// reboot re-spawn — so a tuned knob (e.g. `invite_txn_timeout_sec`)
+    /// survives crash/reboot cycles. Call BEFORE spawning workers; workers
+    /// already spawned keep the tune they captured. Returns `self` for chaining.
+    pub fn with_worker_tune(
+        mut self,
+        tune: impl Fn(&mut b2bua::B2buaConfig) + Send + Sync + 'static,
+    ) -> Self {
+        self.worker_tune = Arc::new(tune);
+        self
+    }
+
+    /// Register the services `services` builds on every worker spawned from
+    /// now on, and on each of its incarnations (the failover twin of
+    /// `B2buaSutBuilder::services`).
+    pub fn with_worker_services(mut self, services: fn() -> Vec<ServiceDef>) -> Self {
+        self.worker_services = services;
+        self
+    }
+
+    /// Hand every worker spawned from now on, and each of its incarnations,
+    /// `port` for its services' `ServiceHttpRequest`s (the failover twin of
+    /// `B2buaSutBuilder::adaptation_http`).
+    pub fn with_worker_adaptation_http(mut self, port: b2bua::AdaptationHttpPort) -> Self {
+        self.worker_adaptation_http = Some(port);
+        self
+    }
+
+    /// Give every worker spawned from now on, and each of its incarnations,
+    /// the media relay `anchor`: one relay the cluster's workers share, so
+    /// a session one worker allocated is the one another releases (the
+    /// failover twin of `B2buaSutBuilder::anchor`).
+    #[cfg(feature = "media")]
+    pub fn with_worker_anchor(mut self, anchor: Arc<dyn b2bua::anchor::AnchorPort>) -> Self {
+        self.worker_anchor = Some(anchor);
+        self
+    }
+
+    /// Run `compose` on every worker spawned from now on, and each of its
+    /// incarnations (the failover twin of
+    /// `B2buaSutBuilder::without_core_refer_transfer`).
+    pub fn with_worker_compose(mut self, compose: b2bua::rules::ComposeOptions) -> Self {
+        self.worker_compose = compose;
+        self
+    }
+}
+
+impl ReplicatedB2buaSut {
+    /// The core of this worker's incarnation on `endpoint`, spawned from
+    /// `params` under `tune`, given the media relay the worker was given.
+    #[cfg(feature = "media")]
+    pub(super) fn spawn_given(
+        &self,
+        endpoint: Box<dyn sip_net::UdpEndpoint>,
+        params: B2buaSpawnParams,
+        tune: impl FnOnce(&mut b2bua::B2buaConfig),
+    ) -> B2buaCore {
+        match self.anchor.clone() {
+            Some(anchor) => {
+                b2bua_harness::spawn_anchored_b2bua_core(endpoint, params, anchor, tune)
+            }
+            None => b2bua_harness::spawn_b2bua_core(endpoint, params, tune),
+        }
+    }
+
+    /// The core of this worker's incarnation on `endpoint`, spawned from
+    /// `params` under `tune`.
+    #[cfg(not(feature = "media"))]
+    pub(super) fn spawn_given(
+        &self,
+        endpoint: Box<dyn sip_net::UdpEndpoint>,
+        params: B2buaSpawnParams,
+        tune: impl FnOnce(&mut b2bua::B2buaConfig),
+    ) -> B2buaCore {
+        b2bua_harness::spawn_b2bua_core(endpoint, params, tune)
+    }
+}

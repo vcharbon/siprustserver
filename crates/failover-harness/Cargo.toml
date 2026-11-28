@@ -12,6 +12,11 @@ side = "aware"
 [lints]
 workspace = true
 
+[features]
+# Every worker given one media relay (`FailoverHarness::with_worker_anchor`):
+# the engine's `media` feature, forwarded. Its own tests turn it on.
+media = ["b2bua/media", "b2bua-harness/media"]
+
 [dependencies]
 # The decision callouts wrap the engine (the `CallDecisionEngine` trait is async-trait).
 async-trait = { workspace = true }
@@ -58,3 +63,5 @@ tokio = { workspace = true, features = ["test-util"] }
 observe-testkit = { path = "../observe-testkit" }
 # A test service states the body of a request it originates.
 b2bua-sdk = { path = "../b2bua-sdk" }
+# The anchored calls' scenarios give the workers one relay.
+failover-harness = { path = ".", features = ["media"] }

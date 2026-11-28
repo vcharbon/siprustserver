@@ -34,6 +34,19 @@ pub fn spawn_b2bua_core(
     spawn_core(endpoint, params, None, tune)
 }
 
+/// [`spawn_b2bua_core`], the worker given the media relay `anchor`
+/// (`B2buaCore::spawn_anchored`): the seam the `failover-harness` gives
+/// every worker of a cluster one relay through.
+#[cfg(feature = "media")]
+pub fn spawn_anchored_b2bua_core(
+    endpoint: Box<dyn UdpEndpoint>,
+    params: B2buaSpawnParams,
+    anchor: Arc<dyn b2bua::anchor::AnchorPort>,
+    tune: impl FnOnce(&mut B2buaConfig),
+) -> B2buaCore {
+    spawn_core(endpoint, params, Some(anchor), tune)
+}
+
 /// The media relay a SUT is given, with the engine's `media` feature.
 #[cfg(feature = "media")]
 pub(crate) type Relay = Option<Arc<dyn b2bua::anchor::AnchorPort>>;

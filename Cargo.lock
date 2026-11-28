@@ -1568,6 +1568,7 @@ dependencies = [
  "call",
  "call-limiter",
  "callshapes",
+ "failover-harness",
  "ha-harness",
  "http-net",
  "http-net-testkit",

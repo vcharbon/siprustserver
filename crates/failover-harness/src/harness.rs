@@ -72,6 +72,7 @@ mod rfc_audit;
 mod settle;
 mod signalling;
 mod strike;
+mod worker_options;
 pub use exits::PendingDrain;
 pub use proxy_sut::ProxySut;
 pub(crate) use repl_wiring::sync_level_from_env;
@@ -135,6 +136,9 @@ pub struct ReplicatedB2buaSut {
     /// The adaptation HTTP port each incarnation's services send their
     /// `ServiceHttpRequest`s through; `None` answers every one `error`.
     adaptation_http: Option<b2bua::AdaptationHttpPort>,
+    /// The media relay each incarnation is given; `None` anchors no call.
+    #[cfg(feature = "media")]
+    anchor: Option<Arc<dyn b2bua::anchor::AnchorPort>>,
     /// The rule composition each incarnation runs.
     compose: b2bua::rules::ComposeOptions,
     /// The cluster's views ledger, shared with the harness: this node registers
@@ -650,7 +654,7 @@ impl ReplicatedB2buaSut {
             // dump's log lines and per-call trace facts.
             node: Some(self.incarnation_key()),
         };
-        b2bua_harness::spawn_b2bua_core(endpoint, params, |config| {
+        self.spawn_given(endpoint, params, |config| {
             // EXACT production (kind) timers — `deploy/helm/siprust/values-kind.yaml`.
             // A long quiescent call is flushed (its backup TTL refreshed) only by its
             // in-dialog OPTIONS, so the dead-peer/limiter-refresh/backup-TTL cadence
@@ -760,6 +764,11 @@ pub struct FailoverHarness {
     /// [`with_worker_adaptation_http`](Self::with_worker_adaptation_http)
     /// hands its services, on each of its incarnations. None by default.
     worker_adaptation_http: Option<b2bua::AdaptationHttpPort>,
+    /// The media relay every worker spawned after
+    /// [`with_worker_anchor`](Self::with_worker_anchor) is given, on each of
+    /// its incarnations. None by default: no call is anchored.
+    #[cfg(feature = "media")]
+    worker_anchor: Option<Arc<dyn b2bua::anchor::AnchorPort>>,
     /// The rule composition every worker spawned after
     /// [`with_worker_compose`](Self::with_worker_compose) runs; every built-in
     /// CORE machine by default.
@@ -893,6 +902,8 @@ impl FailoverHarness {
             worker_replica: b2bua::ReplicaConfig::default(),
             worker_services: Vec::new,
             worker_adaptation_http: None,
+            #[cfg(feature = "media")]
+            worker_anchor: None,
             worker_compose: b2bua::rules::ComposeOptions::default(),
             views: ViewLedger::new(clock.clone(), event_seq_for_views),
             worker_specs: HashMap::new(),
@@ -900,44 +911,6 @@ impl FailoverHarness {
             turn_points: TurnPoints::stamped(capture_seq.clone()),
             callouts: crate::callouts::Callouts::new(capture_seq, clock.clone()),
         }
-    }
-
-    /// Set the worker config mutator (the failover twin of
-    /// `B2buaSutBuilder::tune`): applied to every worker's [`b2bua::B2buaConfig`]
-    /// after the harness parity defaults, on the initial spawn AND on every
-    /// reboot re-spawn — so a tuned knob (e.g. `invite_txn_timeout_sec`)
-    /// survives crash/reboot cycles. Call BEFORE spawning workers; workers
-    /// already spawned keep the tune they captured. Returns `self` for chaining.
-    pub fn with_worker_tune(
-        mut self,
-        tune: impl Fn(&mut b2bua::B2buaConfig) + Send + Sync + 'static,
-    ) -> Self {
-        self.worker_tune = Arc::new(tune);
-        self
-    }
-
-    /// Register the services `services` builds on every worker spawned from
-    /// now on, and on each of its incarnations (the failover twin of
-    /// `B2buaSutBuilder::services`).
-    pub fn with_worker_services(mut self, services: fn() -> Vec<ServiceDef>) -> Self {
-        self.worker_services = services;
-        self
-    }
-
-    /// Hand every worker spawned from now on, and each of its incarnations,
-    /// `port` for its services' `ServiceHttpRequest`s (the failover twin of
-    /// `B2buaSutBuilder::adaptation_http`).
-    pub fn with_worker_adaptation_http(mut self, port: b2bua::AdaptationHttpPort) -> Self {
-        self.worker_adaptation_http = Some(port);
-        self
-    }
-
-    /// Run `compose` on every worker spawned from now on, and each of its
-    /// incarnations (the failover twin of
-    /// `B2buaSutBuilder::without_core_refer_transfer`).
-    pub fn with_worker_compose(mut self, compose: b2bua::rules::ComposeOptions) -> Self {
-        self.worker_compose = compose;
-        self
     }
 
     /// Waive one RFC-audit rule (by its `name()`) on this harness's Drop-time hard
@@ -1215,6 +1188,8 @@ impl FailoverHarness {
             tune: self.worker_tune.clone(),
             services: self.worker_services,
             adaptation_http: self.worker_adaptation_http.clone(),
+            #[cfg(feature = "media")]
+            anchor: self.worker_anchor.clone(),
             compose: self.worker_compose.clone(),
             views: self.views.clone(),
             alive: Arc::new(AtomicBool::new(true)),

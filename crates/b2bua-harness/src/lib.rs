@@ -52,6 +52,8 @@ pub use proxy_core::{spawn_proxy_core, spawn_proxy_reading, ExternalProxyFace, P
 pub use router_pace::{Pace, RouterPace};
 pub use scene::{B2buaScene, ALICE_PORT, B2BUA_PORT, BOB_PORT};
 pub use settle::settle_until;
+#[cfg(feature = "media")]
+pub use spawn::spawn_anchored_b2bua_core;
 pub use spawn::spawn_b2bua_core;
 pub use spawn_params::{cluster_key, B2buaSpawnParams};
 use terminated::{TerminatedCalls, TerminatedCallsWriter};
