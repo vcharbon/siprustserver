@@ -48,8 +48,9 @@ pub(super) enum Discharge {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Disposition {
     pub(super) owed_final: bool,
-    /// The limiter release, and the relay session's, sent with no turn.
-    pub(super) limiter_release: bool,
+    /// The release, sent with no turn, of what the body holds outside its
+    /// record: its limiter key and its relay session.
+    pub(super) turnless_release: bool,
     pub(super) discharge: Option<Discharge>,
 }
 
@@ -60,17 +61,18 @@ pub(super) struct Disposition {
 /// - a reverse flush does so for a `Terminated` body alone: the acting
 ///   backup still serves one that is ending;
 /// - a dead verdict sends the owed final and, while the verdict holds, the
-///   limiter release, and leaves the discharge to the departure;
+///   turn-less release, and leaves the discharge to the departure;
 /// - a ghost is discharged forced, with no final: no node ended it, so its
 ///   record holds none;
-/// - an evicted deferred terminal is owed its limiter release alone: its TTL
-///   outlived the caller's transaction, and no node is left to write its CDR.
+/// - an evicted deferred terminal is owed its turn-less release alone: its
+///   TTL outlived the caller's transaction, and no node is left to write its
+///   CDR.
 pub(super) fn disposition(cause: Cause, body: &Call) -> Disposition {
     let as_found = match body.state {
         CallModelState::Terminating => Discharge::Forced,
         _ => Discharge::AsIs,
     };
-    let (owed_final, limiter_release, discharge) = match cause {
+    let (owed_final, turnless_release, discharge) = match cause {
         Cause::Departed | Cause::Reclaim => (true, false, Some(as_found)),
         Cause::ReverseFlush if body.state == CallModelState::Terminated => {
             (true, false, Some(Discharge::AsIs))
@@ -80,7 +82,7 @@ pub(super) fn disposition(cause: Cause, body: &Call) -> Disposition {
         Cause::Ghost => (false, false, Some(Discharge::Forced)),
         Cause::Evicted => (false, true, None),
     };
-    Disposition { owed_final, limiter_release, discharge }
+    Disposition { owed_final, turnless_release, discharge }
 }
 
 /// What [`pay`] did.
@@ -91,7 +93,7 @@ pub(super) struct Paid {
 }
 
 /// Pay `body` of `call_ref` what it is owed for `cause` at `now_ms`
-/// ([`disposition`]): the owed final first, then the limiter release, then
+/// ([`disposition`]): the owed final first, then the turn-less release, then
 /// the discharge. A discharge needs the per-call lock held. Boxed: a body
 /// met ended is rare, and the turns that may meet one stay small.
 pub(super) fn pay<'a>(
@@ -106,8 +108,8 @@ pub(super) fn pay<'a>(
         if owed.owed_final {
             super::owed_final::deliver(ctx, call_ref, &body.call).await;
         }
-        let released = owed.limiter_release && super::owed_limiter_key::release(ctx, &body.call);
-        if owed.limiter_release {
+        let released = owed.turnless_release && super::owed_limiter_key::release(ctx, &body.call);
+        if owed.turnless_release {
             crate::anchor::release_owed(ctx, &body.call);
         }
         let discharge = owed.discharge.and_then(|how| discharge(ctx, call_ref, body, now_ms, how));

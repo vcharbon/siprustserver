@@ -346,9 +346,8 @@ async fn write_and_send(
         // What the copy owes the wire is not deferred: the final that ends the
         // caller's INVITE and the hop-by-hop ACK toward the callee leave from
         // the node that took the event, or the peers wedge on Timer B / Timer
-        // H. A primary read dead is not there to release the call's keys and
-        // its relay session: they leave with the wire, and the CDR still
-        // waits for the primary.
+        // H. A primary read dead is not there to release the call's keys:
+        // they leave with the wire, and the CDR still waits for the primary.
         let (limiter_releases, callouts) = if super::dead_verdict::primary_read_dead(ctx, call_ref)
         {
             (limiter_keys(effects.soft), crate::anchor::releases_in(effects.fire_and_forget))

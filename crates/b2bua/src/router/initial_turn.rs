@@ -389,9 +389,9 @@ pub(super) fn recorded_turn(pre: &Call, decided: Call) -> Call {
 /// the termination's standard obligation discharge still releases it (the
 /// admit↔release pairing survives the drop), and so does the anchor slot the
 /// turn ended with, owing the relay session or not
-/// ([`crate::anchor::carry_anchor`]). The trace stamp rides over so a sampled call's
-/// later turns (the CANCEL, the 487, the termination that closes its registry
-/// entry) still emit into its trace.
+/// ([`crate::anchor::carry_anchor`]). The trace stamp rides over so a sampled
+/// call's later turns (the CANCEL, the 487, the termination that closes its
+/// registry entry) still emit into its trace.
 pub(super) fn discarded_turn(pre: &Call, turn: Call) -> Call {
     let mut call = pre.clone();
     crate::anchor::carry_anchor(&turn, &mut call);

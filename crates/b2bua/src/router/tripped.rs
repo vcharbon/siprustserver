@@ -25,8 +25,9 @@ use crate::effects::HandlerResult;
 /// wrote before its first fold, or the one a CANCEL during its consult
 /// wrote; a relay session the turn's consult allocated is owed by the
 /// safepoint's anchor slot, which its creation wrote. `in_hand` is the
-/// in-dialog event the turn handled: a request among them is answered `500` here, and what the transaction layer made true of it is written on
-/// the safepoint ([`super::tripped_event::record`]). The caller's initial
+/// in-dialog event the turn handled: a request among them is answered `500`
+/// here, and what the transaction layer made true of it is written on the
+/// safepoint ([`super::tripped_event::record`]). The caller's initial
 /// INVITE is none: its final is the verdict's teardown's (ADR-0022). The
 /// caller holds the per-call lock.
 pub(super) async fn fail_turn(

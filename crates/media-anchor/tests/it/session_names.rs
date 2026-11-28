@@ -13,8 +13,8 @@ const CALL_1: &str = "w0|call-1@192.0.2.10|tag-1#mark1";
 /// Another call's.
 const CALL_2: &str = "w0|call-2@192.0.2.10|tag-2#mark2";
 
-/// Inverted on purpose: an anchor releases a session it never granted, by
-/// name, since any node holding the call's record releases its session. A
+/// Any anchor on the relay releases a session by its name, whichever anchor
+/// allocated it: any node holding the call's record releases its session. A
 /// repeated release, and one of a name the relay holds nothing for, free
 /// nothing more and are no refusal.
 #[tokio::test(start_paused = true)]

@@ -87,14 +87,17 @@ A turn that panics, trips a per-call cap or runs out of budget after the
 relay allocated ends the call from a record that owes the session all the
 same. The birth turn whose decision ends the call unrouted clears the
 slot, so its end asks the relay for nothing; a later consult of the call,
-a backup's re-ask, never clears it, since the first owner may have
-allocated. A release with no turn takes the limiter key's gates, which a
+a backup's re-ask, keeps it, since the first owner may have allocated. A
+node whose endpoint left the slice is no longer in charge of the calls it
+consults (ADR-0047): its consult, at the birth or a re-ask, asks the relay
+nothing, and its refusal clears the slot, so the release is the call's new
+owner's. A release with no turn takes the limiter key's gates, which a
 wrong release would cut live media past: the end a copy defers to its
 primary releases the session with its wire only when that primary is read
 dead, confirmed on the replication stream; the ended body met at such a
 verdict and the deferred terminal evicted at the replica reap release it
 with the key; a stuck poll's discharge releases it from the record as the
-store holds it.
+store holds it, on a node still in the slice.
 Its caller side faces the a-leg, its callee side every leg the stack dials.
 Each description the stack puts on a leg names the relay side facing that
 leg. Its author's address becomes the far address of the author's side as it
@@ -125,8 +128,9 @@ the `anchor` modules of `b2bua-core` and `b2bua`, the `Anchor` effect, the
 anchor's obligation kind, `RouterCtx::anchor`, the relay parameter of
 `handle_initial_invite`, `B2buaCore::spawn_anchored`, the harness's
 `anchor` builder and `spawn_anchored_b2bua_core`, and the failover
-harness's `with_worker_anchor`. Each other place the engine reaches the anchor is one call
-whose feature-off twin (`anchor_off.rs`) leaves what it is handed as it is.
+harness's `with_worker_anchor`. Each other place the engine reaches the
+anchor is one call whose feature-off twin (`anchor_off.rs`) leaves what it
+is handed as it is.
 The three crates' public API is then that of a worker with no relay, and no
 record the engine writes holds an anchor.
 Unconditional, in both builds: a key of a call's ext that begins with `@`
@@ -138,8 +142,10 @@ counts none. The anchor's slot is one of them.
 The workspace's own runs build every member with the feature on, since
 `media-anchor` asks for it. `just media-off` builds without it: it fails
 first when a dependency of `sip-message`, `b2bua-core`, `b2bua` or
-`b2bua-harness`, dev-dependencies included, turns the feature on; then it
-checks and tests the three engine crates alone and lints the four.
+`b2bua-harness`, dev-dependencies included, or a normal or build
+dependency of `failover-harness` turns the feature on; then it checks and
+tests the three engine crates alone, lints the four, and lints the
+failover harness's library in a run of its own.
 `just api-off` diffs the public API of the engine's crates built without
 the feature against `origin/develop`'s.
 
@@ -160,12 +166,31 @@ An anchored call's relay session is left held, with no release, when:
 - the node stops between the allocation and the call's first commit, and
   no backup holds the call's creation write: no record of the call is
   left;
-- an allocation reaches the relay after its session's release, the setup
-  budget having run out while it was in flight: the relay holds a session
-  no record owes;
+- the node's endpoint leaves the slice while its allocation is in flight
+  or its turn is stuck, and no backup holds the call's creation write: the
+  node's refusal, or its discharge, owes no session;
 - a call born on a worker given no relay is re-asked by one given a relay,
   whose consult allocates and then trips a per-call cap: the record it ends
-  from carries no slot.
+  from carries no slot;
+- a record carrying the slot ends on a worker given no relay: that worker
+  registers no anchor obligation, so nothing is released;
+- a worker given a relay drains and exits with releases still queued for
+  the relay: the drain flushes the limiter's queue only.
+
+One node's commands, its allocations included, enter the in-process relay's
+one inbox in the order the node sent them, so its own allocation never
+reaches the relay after its own release of that session. Two nodes'
+commands are not so ordered: a node whose endpoint leaves the slice just
+after it sent an allocation may have it reach the relay after the release
+the call's new owner sent at the call's end, and a relay reached over a
+network orders not even one node's commands. Such a late allocation leaves
+a session no record owes. The other way round, a release a node no longer
+in charge of the call sends after the new owner's allocation frees the
+session that owner holds: only the consult and the stuck discharge of a
+node out of the slice are kept from it. A relay that ignores a release
+older than the session's latest allocation, and an allocation older than
+its latest release, would close both, but no command carries the step it
+would need.
 
 Nothing reclaims a session so left: no one reads the relay's inactivity
 notice.
