@@ -279,11 +279,7 @@ pub(crate) struct Waived<T> {
     pub simulated: BTreeMap<String, usize>,
 }
 
-/// The gating findings ([`Waived::gating`]) that SURVIVE the waivers (marking each covering
-/// waiver used) — the shared core of both apply variants. Attribution
-/// references each finding's `offending` wire-entry index directly. Takes the
-/// PRE-EVALUATED suite output so a caller that already ran
-/// `sip_net_testkit::evaluate_rfc_findings` (the finish gate) never runs it twice.
+/// [`waive`] over the audit's wire entries of `events`.
 fn survivors(
     findings: &[RfcFinding],
     events: &[Stamped<SignalingNetworkEvent>],
@@ -293,7 +289,11 @@ fn survivors(
     waive(findings, &audit_wire_entries(events), waivers, attr)
 }
 
-/// [`survivors`] over the audit's wire entries.
+/// The gating findings ([`Waived::gating`]) that SURVIVE the waivers (marking each covering
+/// waiver used) — the shared core of both apply variants. Attribution
+/// references each finding's `offending` index into `entries` directly. Takes
+/// the PRE-EVALUATED suite output and wire entries so a caller that already
+/// built them (the finish gate) never builds them twice.
 fn waive(
     findings: &[RfcFinding],
     entries: &[RecordedSipEntry],
@@ -329,15 +329,17 @@ fn waive(
 /// Apply the waivers to the PRE-EVALUATED audit findings: drop every
 /// gating finding a waiver covers (marking that waiver used), returning
 /// each remaining gating finding with the party it charges, and the waived SUT
-/// findings per rule — the functional-lane (addr→name) attribution.
+/// findings per rule — the functional-lane (addr→name) attribution. `entries`
+/// are the audit's wire entries of the events the findings judge
+/// ([`audit_wire_entries`]).
 pub(super) fn apply_waivers(
     findings: &[RfcFinding],
-    events: &[Stamped<SignalingNetworkEvent>],
+    entries: &[RecordedSipEntry],
     waivers: &[WaiverState],
     names: &HashMap<SocketAddr, String>,
     sut: &HashSet<String>,
 ) -> Waived<(RfcFinding, Option<String>)> {
-    survivors(findings, events, waivers, &Attribution::AddrNames { names, sut })
+    waive(findings, entries, waivers, &Attribution::AddrNames { names, sut })
 }
 
 /// The finding-preserving apply variant (ADR-0024 §6): the surviving structured

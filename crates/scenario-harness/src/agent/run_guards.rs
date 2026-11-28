@@ -120,7 +120,7 @@ pub(super) fn rfc_hard_gate_findings(
         Some(n) if !n.is_empty() => n.clone(),
         _ => addr.to_string(),
     };
-    let waived = apply_waivers(findings, events, waivers, &names, &sut_names(recorder));
+    let waived = apply_waivers(findings, &entries, waivers, &names, &sut_names(recorder));
     let gating = waived
         .gating
         .into_iter()
