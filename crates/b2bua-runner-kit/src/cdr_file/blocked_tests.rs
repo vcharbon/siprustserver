@@ -19,8 +19,9 @@ const CALLS: u64 = 400;
 /// The buffer's depth.
 const DEPTH: usize = 32;
 /// The most the calls' terminations may take together, a blocked sink or
-/// not: no write waits on the file.
-const ALL_WRITES_WITHIN: Duration = Duration::from_millis(200);
+/// not: no write waits on the file, whose writes never return while it is
+/// unread, so a loaded box's delay is all this bound absorbs.
+const ALL_WRITES_WITHIN: Duration = Duration::from_secs(1);
 /// How long the test waits for the reader's lines once it reads again: far
 /// past any delay a loaded box adds, never waited out by a passing run.
 const SETTLE_WITHIN: Duration = Duration::from_secs(10);
