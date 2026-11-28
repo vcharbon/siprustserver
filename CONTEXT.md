@@ -5,7 +5,7 @@ Each line's full definition, _Avoid_ list, examples and relationships are on the
 
 ## Language
 
-Definitions: [docs/glossary/language.md](docs/glossary/language.md).
+Definitions: [language.md](docs/glossary/language.md).
 
 - **Layer**: a cohesive subsystem (message, network, call model, rule engine, limiter); one layer is one crate. ADR-0002. Avoid: module.
 - **Layer interface** (a.k.a. **DI seam**): the trait a layer exposes, so consumers depend on it, not an impl. Avoid: service.
@@ -21,13 +21,13 @@ Definitions: [docs/glossary/language.md](docs/glossary/language.md).
 - **Single-valued header**: a header carried on one line at most, read as `msg.header::<H>()`; a second line is refused. ADR-0053.
 - **Policy rejection** / **Buggy rejection**: a parser refusal of a grammar-valid input, by a documented rule or by a bug.
 
-## Retransmission
+## Retransmission vocabulary
 
-Definitions: [docs/glossary/retransmission.md](docs/glossary/retransmission.md).
+Definitions: [retransmission.md](docs/glossary/retransmission.md).
 
 - **Ladder**: one message's scheduled re-sends, owned by a transaction or a dialog obligation. ADR-0032. Avoid: retry.
 - **Rung**: one step of a ladder; rung 0 is the original send, and the index is the ladder's whole state.
-- **Retained emission**: the replicated serialized datagram of a message owing repeats; a rung re-sends these bytes. ADR-0032.
+- **Retained emission**: the exact serialized datagram, replicated, of a message owing repeats; a rung re-sends these bytes. ADR-0032.
 - **Obligation**: the key that discharges a dialog-level ladder (`AckOf2xx`, `AwaitPrack`) when its ACK or PRACK arrives. Avoid: watchdog.
 - **Provisional record**: one reliable provisional the call received, where the PRACK owed for it stands and how it was shown.
 - **Request record**: one request a dialog of the call holds open, by origin: relayed, own, held or received. ADR-0055.
@@ -60,7 +60,7 @@ Definitions: [docs/glossary/retransmission.md](docs/glossary/retransmission.md).
 
 ## HA replication glossary
 
-Definitions: [docs/glossary/ha-replication.md](docs/glossary/ha-replication.md).
+Definitions: [ha-replication.md](docs/glossary/ha-replication.md).
 
 - **Worker**: one b2bua process behind the proxy, known by its ordinal; primary of its calls, backup of others'. Avoid: pod.
 - **Ordinal** (`topology::Ordinal`): a worker's stable name across restarts; one boot of it is a worker identity.
@@ -87,7 +87,7 @@ Definitions: [docs/glossary/ha-replication.md](docs/glossary/ha-replication.md).
 - **Possibly confirmed**: a caller dialog held after evidence shows a callee answered while the caller is unanswered. ADR-0055.
 - **Via-extension**: the signed `vx` parameter on the worker's own Via, read back off a response by a node with no record. ADR-0055.
 - **Unheld response**: a response for a call this node holds neither live nor as a replica it may serve. ADR-0055.
-- **Reclaim** (active): a returning primary re-serving its calls (live map, timers, new incarnation-gen). ADR-0014.
+- **Reclaim** (active): a returning primary re-serving its calls (live map, timers, new incarnation-gen): re-hydration plus serving. ADR-0014.
 - **Materialisation**: turning a stored Element into a live copy, re-arming timers and seeds; same on takeover and reclaim. Avoid: hydration.
 - **Seed**: a transaction materialisation rebuilds from a request record, one path for every method.
 - **Self-release**: a backup dropping its takeover copy, locally, once the call's last transaction ends. ADR-0014. Avoid: handback.
@@ -108,16 +108,16 @@ Definitions: [docs/glossary/ha-replication.md](docs/glossary/ha-replication.md).
 
 ## HTTP call-decision adaptation
 
-Definitions: [docs/glossary/http-call-decision.md](docs/glossary/http-call-decision.md).
+Definitions: [http-call-decision.md](docs/glossary/http-call-decision.md).
 
 - **Call treatment**: the one outcome the decision layer returns at any hop: route, redirect, reject or relay. Avoid: terminate.
 - **Header ownership**: which party authors each header: the decision layer (From/To URIs, 302 Contact, added headers) or the core.
 - **Reroute plan**: the ordered failover destinations and on-exhausted treatment, carried in the opaque callback context. ADR-0008.
 - **Sequential attempt reading**: why each attempt of a captured sequential chain handed over to the next; no unstated cause is minted.
 
-## Outbound backend
+## Outbound backend vocabulary
 
-Definitions: [docs/glossary/outbound-backend.md](docs/glossary/outbound-backend.md).
+Definitions: [outbound-backend.md](docs/glossary/outbound-backend.md).
 
 - **Backend client**: one backend's rotated pooled client, resolved target, in-flight cap, breaker, retry, ejection (`http_net`).
 - **Resolved target**: a backend's address, or its name looked up on the request path; forget, refresh, serve stale.
@@ -127,7 +127,7 @@ Definitions: [docs/glossary/outbound-backend.md](docs/glossary/outbound-backend.
 
 ## Call state-machine services (Rust shape)
 
-Definitions: [docs/glossary/call-state-machine-services.md](docs/glossary/call-state-machine-services.md).
+Definitions: [call-state-machine-services.md](docs/glossary/call-state-machine-services.md).
 
 - **Callflow service**: a bundle of state-gated rules implementing one callflow, declared by `define_service!`. ADR-0016.
 - **Rule SDK** (`b2bua-sdk`): the public surface a callflow service is authored against; `b2bua` depends on it, never back.
@@ -149,9 +149,9 @@ Definitions: [docs/glossary/call-state-machine-services.md](docs/glossary/call-s
 - **Terminating member**: a worker being removed that still runs: still a replication peer, no routing target. ADR-0031.
 - **Departed-address tombstone**: the proxy's memory of a departed address, `Dead` for Timer H, so late responses fail over. ADR-0031.
 
-## Call admission set
+## Call admission set vocabulary
 
-Definitions: [docs/glossary/call-admission-set.md](docs/glossary/call-admission-set.md).
+Definitions: [call-admission-set.md](docs/glossary/call-admission-set.md).
 
 - **Call limiter**: the cluster-shared HTTP process counting concurrent calls per limiter id by each call's leased set.
 - **Admission set**: the limiter entries (id and cap) a call holds under its key; every change replaces it whole. Avoid: reservation, permit.
@@ -161,9 +161,9 @@ Definitions: [docs/glossary/call-admission-set.md](docs/glossary/call-admission-
 - **Change number**: the rising number every admit of a call carries; the limiter refuses one not above what it knows.
 - **Runs uncounted**: the call runs on an id the held set lacks (fail open, or a set a service or route moved it onto).
 
-## Call model
+## Call model vocabulary
 
-Definitions: [docs/glossary/call-model.md](docs/glossary/call-model.md).
+Definitions: [call-model.md](docs/glossary/call-model.md).
 
 - **Attempt**: one routing answer that dials and the legs it dials, with a cause, a ring deadline and an outcome. ADR-0042. Avoid: try.
 - **Ring deadline** (`no_answer_ms`): how long a dialled leg may ring unanswered, run from its first 180–189. Avoid: no-answer timeout.
@@ -175,9 +175,9 @@ Definitions: [docs/glossary/call-model.md](docs/glossary/call-model.md).
 - **Adopted leg** / **Unadopted leg**: owned by the generic relay rules, or reached only by the service that made it.
 - **Active peer**: the one pair of legs the call bridges, or none; merge and split re-point it, never a set.
 
-## Dialog model
+## Dialog model vocabulary
 
-Definitions: [docs/glossary/dialog-model.md](docs/glossary/dialog-model.md).
+Definitions: [dialog-model.md](docs/glossary/dialog-model.md).
 
 - **Dialog identity**: the leg's Call-ID plus the dialog's our tag and peer tag (RFC 3261 §12). Avoid: identity tag, local/remote tag.
 - **Dialog state**: `Early`, `Confirmed`, `Ending`, `Ended` or retired; a dialog record stays until its call is released.
@@ -188,9 +188,9 @@ Definitions: [docs/glossary/dialog-model.md](docs/glossary/dialog-model.md).
 - **Dialog gate**: the engine step resolving a message to its dialog before any rule, refusing what the dialog does not take.
 - **Not now**: a relayed request no dialog can carry yet while its own dialog lives: 500 with `Retry-After`.
 
-## Call reaper
+## Call reaper vocabulary
 
-Definitions: [docs/glossary/call-reaper.md](docs/glossary/call-reaper.md).
+Definitions: [call-reaper.md](docs/glossary/call-reaper.md).
 
 - **Call reaper**: the module releasing every admitted call exactly once, with one CDR, through panic handling and a liveness sweep.
 - **Release obligation**: a consequence of admitting a call, discharged once at release from the `Call` alone: the owed CDR, a limiter release.
@@ -198,9 +198,9 @@ Definitions: [docs/glossary/call-reaper.md](docs/glossary/call-reaper.md).
 - **Last-touched stamp**: the node-local per-call activity timestamp, the reaper's only liveness input.
 - **Acting-backup terminal contract**: an acting backup ends a call only when serving an explicit BYE or CANCEL.
 
-## E2E test-management
+## E2E test-management vocabulary
 
-Definitions: [docs/glossary/e2e-test-management.md](docs/glossary/e2e-test-management.md).
+Definitions: [e2e-test-management.md](docs/glossary/e2e-test-management.md).
 
 - **Callflow shape**: a registered compiled-Rust message-sequence template over an input schema and checks. ADR-0021. Avoid: scenario.
 - **Infra shape**: the label of a run's topology and clock: fake (in-process, paused clock) or real (kind cluster).
@@ -212,9 +212,9 @@ Definitions: [docs/glossary/e2e-test-management.md](docs/glossary/e2e-test-manag
 - **Message anchor**: a project-wide message name (`initialInvite`, `answer`, `bye`, …) a shape publishes and checks bind to.
 - **Check set**: a committed reusable JSON bundle of checks keyed by message anchor, referenced by name.
 
-## Loadgen fusion
+## Loadgen fusion vocabulary
 
-Definitions: [docs/glossary/loadgen-fusion.md](docs/glossary/loadgen-fusion.md).
+Definitions: [loadgen-fusion.md](docs/glossary/loadgen-fusion.md).
 
 - **Shape descriptor**: the one declaration of a Callflow shape in the open `ShapeRegistry`, one id for Test cases and the load fleet.
 - **Load body**: a shape's fallible `Send` body the load fleet drives. ADR-0021.
@@ -227,9 +227,9 @@ Definitions: [docs/glossary/loadgen-fusion.md](docs/glossary/loadgen-fusion.md).
 - **Fuzz wrapper** (`callfuzz::FuzzWrap`): a load body fuzzed legally from each call's seed (`fz_<id>`).
 - **Settlement** (`loadgen::settlement`): a placed call's steps, in one order, from its Load body's return to its facts freed. Avoid: teardown.
 
-## HA tooling
+## HA tooling vocabulary
 
-Definitions: [docs/glossary/ha-tooling.md](docs/glossary/ha-tooling.md).
+Definitions: [ha-tooling.md](docs/glossary/ha-tooling.md).
 
 - **Search path**: `tooling/hakit/content/` then the directories of `HAKIT_PATH`; a name defined twice is refused. Avoid: plug-in.
 - **Incident**: a named thing that happens to the lab (`inject`, `heal`, optional `probe`); it never states a tolerance.
@@ -244,7 +244,7 @@ Definitions: [docs/glossary/ha-tooling.md](docs/glossary/ha-tooling.md).
 
 ## The HA-blind boundary
 
-Definitions: [docs/glossary/ha-blind-boundary.md](docs/glossary/ha-blind-boundary.md).
+Definitions: [ha-blind-boundary.md](docs/glossary/ha-blind-boundary.md).
 
 - **Blind crate**: a crate of single-node logic only (`side = "blind"`), its files passing the word net. Avoid: HA-free.
 - **Aware crate**: a crate that may know HA (`side = "aware"`): the shell, replication, proxy, runners, harnesses, test crates.
@@ -252,9 +252,9 @@ Definitions: [docs/glossary/ha-blind-boundary.md](docs/glossary/ha-blind-boundar
 - **Store envelope**: what the store keeps beside a call record: worker pair, version vector, state stamp; the core reads none.
 - **Off-turn request**: an HTTP request a call sends off its turn and awaits; a node serving the call from its record resends it. ADR-0039.
 
-## Failover sweep
+## Failover sweep vocabulary
 
-Definitions: [docs/glossary/failover-sweep.md](docs/glossary/failover-sweep.md).
+Definitions: [failover-sweep.md](docs/glossary/failover-sweep.md).
 
 - **Turn point**: a sub-point (`logged`, `applied`, `left`) of a turn at the primary, where a sweep incident arms. Avoid: safe-point.
 - **Failover sweep**: every shape cut at every turn point by each sweep incident at each sync level (`just sweep`). Avoid: matrix.
@@ -266,7 +266,7 @@ Definitions: [docs/glossary/failover-sweep.md](docs/glossary/failover-sweep.md).
 
 ## The rig
 
-Definitions: [docs/glossary/rig.md](docs/glossary/rig.md).
+Definitions: [rig.md](docs/glossary/rig.md).
 
 - **Rig** (siprig): the capture replay, the campaign runner, their store and site, as one tool. ADR-0060. Avoid: testkit, flow viewer, tools.
 - **Base**: what this repository holds of the rig. ADR-0060.
@@ -284,7 +284,7 @@ Definitions: [docs/glossary/rig.md](docs/glossary/rig.md).
 - **Export**: records a cell's or a batch's own process leaves under a collector's name.
 - **Collector**: a plug-in that reads the lab around a scope: records, verifications, attachments, keys. Avoid: gatherer, hook, probe.
 - **Judge**: a plug-in that answers for the cells of a scope from their claims and their records.
-- **Operation**: a plug-in that changes the lab (`inject`, `heal`, optional `probe`); an HA tooling Incident in another format.
+- **Operation**: a plug-in that changes the lab (`inject`, `heal`, optional `probe`) under the HA tooling incidents' rules, in its own format.
 - **Setup**: the operations a named campaign injects after provisioning and heals in reverse when its job ends, however it ends.
 - **Job event**: an operation's phase on a job (`inject`, `heal`, `recovered`, …), on the runner's and wall clock; a `job_events` row.
 - **Verification**: one named line of a cell, a batch or a job, with a source and an answer. Avoid: check (the RFC audit's), finding.
