@@ -8,10 +8,12 @@ use rtp_trace::{Fate, Flow, MediaRecord, MediaTrace, Packet};
 use crate::finding::Findings;
 use crate::flow::{Context, FlowState, Losses};
 use crate::formats::Formats;
+use crate::negotiated::Negotiated;
 use crate::path::Paths;
 use crate::report::Report;
 use crate::rtcp::Rtcp;
 use crate::rule::Purpose;
+use crate::signalling::Signalling;
 use crate::tolerance::Tolerance;
 
 /// What a check is run with.
@@ -21,22 +23,31 @@ pub struct Options {
     pub tolerance: Tolerance,
     /// How payload types are read: clock rates and telephone events.
     pub formats: Formats,
+    /// What the signalling negotiated; `None` runs no rule against it, as
+    /// for a trace whose signalling is not known.
+    pub signalling: Option<Signalling>,
 }
 
 impl Options {
     /// Asserting a test on the paused clock: exact instants, the static
-    /// payload types.
+    /// payload types, no signalling.
     pub fn assert_exact() -> Self {
-        Self { purpose: Purpose::Assert, tolerance: Tolerance::EXACT, formats: Formats::rfc3551() }
+        Self {
+            purpose: Purpose::Assert,
+            tolerance: Tolerance::EXACT,
+            formats: Formats::rfc3551(),
+            signalling: None,
+        }
     }
 
     /// Screening a capture: the capture's tolerance, the static payload
-    /// types.
+    /// types, no signalling.
     pub fn screen_capture() -> Self {
         Self {
             purpose: Purpose::Screen,
             tolerance: Tolerance::CAPTURE,
             formats: Formats::rfc3551(),
+            signalling: None,
         }
     }
 }
@@ -52,11 +63,16 @@ pub struct Checker {
     paths: Paths,
     rtcp: Rtcp,
     losses: Losses,
+    negotiated: Option<Negotiated>,
 }
 
 impl Checker {
-    pub fn new(options: Options) -> Self {
+    /// The signalling of `options`, when given, is known whole before the
+    /// first record: a capture reader reads the capture's SIP first.
+    pub fn new(mut options: Options) -> Self {
         let findings = Findings::new(options.purpose);
+        let grace_ms = options.tolerance.grace_ms;
+        let negotiated = options.signalling.take().map(|s| Negotiated::new(s, grace_ms));
         Self {
             options,
             findings,
@@ -64,11 +80,15 @@ impl Checker {
             paths: Paths::default(),
             rtcp: Rtcp::default(),
             losses: Losses::new(),
+            negotiated,
         }
     }
 
     /// The trace's next record, at a stamp after the last one fed.
     pub fn feed(&mut self, record: &MediaRecord) {
+        if let Some(negotiated) = &self.negotiated {
+            negotiated.feed(record, record.seen.rtp(), &mut self.findings);
+        }
         match &record.seen.packet {
             Packet::Rtp(rtp) => {
                 let flow = rtp_trace::Flow { from: record.from, to: record.to, ssrc: rtp.ssrc };

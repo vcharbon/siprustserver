@@ -29,7 +29,7 @@ pub(super) fn addr_names(recorder: &Recorder) -> HashMap<SocketAddr, String> {
 }
 
 /// The names of the lanes the harness bound as SUT (`NetworkTag::Core`).
-fn sut_names(recorder: &Recorder) -> HashSet<String> {
+pub(super) fn sut_names(recorder: &Recorder) -> HashSet<String> {
     recorder
         .snapshot()
         .lanes

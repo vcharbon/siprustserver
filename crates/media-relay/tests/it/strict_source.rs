@@ -6,6 +6,7 @@ use std::time::Duration;
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay_core::Side;
 use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
+use scenario_harness::WaiverScope;
 
 use crate::scene::{Scene, ALICE, BOB, HOP, MALLORY, SESSION};
 use media_harness::player::{Codec, FRAME_SAMPLES, PTIME};
@@ -33,6 +34,10 @@ fn intrusion() -> Vec<u8> {
 #[tokio::test(start_paused = true)]
 async fn a_third_party_sending_to_a_sides_port_is_dropped_and_counted() {
     let scene = Scene::new("relay-strict-source");
+    scene.h.waive(
+        WaiverScope::rule("media-sequence", "the intruder sends one packet again and again")
+            .on_party("mallory"),
+    );
     let alice = scene.player("alice", ALICE).await;
     let bob = scene.player("bob", BOB).await;
     let mallory = scene.player("mallory", MALLORY).await;

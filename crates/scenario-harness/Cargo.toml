@@ -38,6 +38,9 @@ sip-net-testkit = { path = "../sip-net-testkit" }
 # The media plane of a run: its records and stream views, on the report and
 # the ladder.
 rtp-trace = { path = "../rtp-trace" }
+# The media rules a run with a media plane is gated by at `finish`.
+rtp-rules = { path = "../rtp-rules" }
+rtp-wire = { path = "../rtp-wire" }
 layer-harness = { path = "../layer-harness" }
 seq-report = { path = "../seq-report" }
 # HTTP exchanges a run records on its `Recorder` join the ladder.

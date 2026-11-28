@@ -24,17 +24,31 @@ pub enum Rule {
     /// An SR names a source that sends RTP on the paired flow; RTCP goes to
     /// the port above an RTP address, or to the RTP address itself.
     Rtcp,
+    /// RTP carries a payload type the receiver's description lists.
+    PayloadType,
+    /// Media flows only between the addresses one session's two parties
+    /// stated.
+    Address,
+    /// No RTP on a direction the parties' descriptions closed (a hold).
+    Direction,
+    /// No media before a description stated its addresses, nor after the
+    /// session ended and a grace.
+    Lifetime,
 }
 
 impl Rule {
     /// Every rule.
-    pub const ALL: [Rule; 6] = [
+    pub const ALL: [Rule; 10] = [
         Rule::Sequence,
         Rule::Timestamp,
         Rule::Marker,
         Rule::Ssrc,
         Rule::TelephoneEvent,
         Rule::Rtcp,
+        Rule::PayloadType,
+        Rule::Address,
+        Rule::Direction,
+        Rule::Lifetime,
     ];
 
     /// The rule's token: `media-` and a name no SIP rule's token shares.
@@ -46,6 +60,10 @@ impl Rule {
             Rule::Ssrc => "media-ssrc",
             Rule::TelephoneEvent => "media-telephone-event",
             Rule::Rtcp => "media-rtcp",
+            Rule::PayloadType => "media-payload-type",
+            Rule::Address => "media-address",
+            Rule::Direction => "media-direction",
+            Rule::Lifetime => "media-lifetime",
         }
     }
 
@@ -58,6 +76,14 @@ impl Rule {
             Rule::Ssrc => "RFC 3550 §5.1, §8",
             Rule::TelephoneEvent => "RFC 4733 §2.5.1",
             Rule::Rtcp => "RFC 3550 §6.4.1, §11; RFC 5761 §4",
+            Rule::PayloadType => "RFC 3264 §5.1, §6.1",
+            Rule::Address => {
+                "this project's rule for a strict relay; RFC 3264 §8.3.1 for an address change"
+            }
+            Rule::Direction => {
+                "this project's rule on the directions of RFC 3264 §5.1, §8.4; RTCP exempt (§5.1)"
+            }
+            Rule::Lifetime => "this project's rule",
         }
     }
 }
@@ -125,6 +151,21 @@ pub enum Kind {
     /// RTCP to an address that is neither the port above an RTP address
     /// nor an RTP address (a SHOULD of §11).
     RtcpPort,
+    /// RTP of a payload type the taker's latest known description does not
+    /// list.
+    PayloadTypeOutside,
+    /// A source or destination no description states.
+    AddressUnstated,
+    /// A source and destination both stated, but by no one session's two
+    /// parties.
+    AddressUnpaired,
+    /// RTP from a party whose description does not send, or to one whose
+    /// description does not receive or states no address.
+    DirectionClosed,
+    /// Sent before a description stated its source or destination.
+    BeforeDescription,
+    /// Sent after its session ended, past the grace.
+    AfterEnd,
 }
 
 impl Kind {
@@ -143,6 +184,10 @@ impl Kind {
                 Rule::TelephoneEvent
             }
             Kind::RtcpSenderSilent | Kind::RtcpPort => Rule::Rtcp,
+            Kind::PayloadTypeOutside => Rule::PayloadType,
+            Kind::AddressUnstated | Kind::AddressUnpaired => Rule::Address,
+            Kind::DirectionClosed => Rule::Direction,
+            Kind::BeforeDescription | Kind::AfterEnd => Rule::Lifetime,
         }
     }
 
@@ -164,6 +209,12 @@ impl Kind {
             Kind::EventFinalNotRepeated => "final-not-repeated",
             Kind::RtcpSenderSilent => "sender-silent",
             Kind::RtcpPort => "port",
+            Kind::PayloadTypeOutside => "outside",
+            Kind::AddressUnstated => "unstated",
+            Kind::AddressUnpaired => "unpaired",
+            Kind::DirectionClosed => "closed",
+            Kind::BeforeDescription => "before",
+            Kind::AfterEnd => "after-end",
         }
     }
 
@@ -198,7 +249,13 @@ impl Kind {
                 | Kind::TimestampStep
                 | Kind::EventMarkerMissing
                 | Kind::EventMarkerRepeated
-                | Kind::RtcpSenderSilent,
+                | Kind::RtcpSenderSilent
+                | Kind::PayloadTypeOutside
+                | Kind::AddressUnstated
+                | Kind::AddressUnpaired
+                | Kind::DirectionClosed
+                | Kind::BeforeDescription
+                | Kind::AfterEnd,
                 _,
             ) => Level::Gate,
         }

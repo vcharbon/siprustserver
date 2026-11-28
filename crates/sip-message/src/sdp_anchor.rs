@@ -11,6 +11,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 
+use crate::sdp_address::{address_type, connection_ip};
 use crate::sdp_doc::{media_line, parse_sdp_body, MediaLine};
 
 /// Where an author says it receives the anchored stream.
@@ -157,27 +158,6 @@ fn with_port(value: &[u8], port: u16) -> String {
     let head = format!("m={kind} {port}");
     let rest = fields.skip(1).map(String::from_utf8_lossy);
     std::iter::once(head.into()).chain(rest).collect::<Vec<_>>().join(" ")
-}
-
-/// The IP a `c=` value `IN <addrtype> <address>` states, when it is an IP
-/// literal of its address type.
-fn connection_ip(value: &str) -> Option<IpAddr> {
-    let mut fields = crate::whitespace::split(value);
-    let (Some("IN"), Some(kind), Some(address), None) =
-        (fields.next(), fields.next(), fields.next(), fields.next())
-    else {
-        return None;
-    };
-    let ip: IpAddr = address.parse().ok()?;
-    (kind == address_type(ip)).then_some(ip)
-}
-
-/// The `c=` address type of `ip` (RFC 4566 §5.7).
-fn address_type(ip: IpAddr) -> &'static str {
-    match ip {
-        IpAddr::V4(_) => "IP4",
-        IpAddr::V6(_) => "IP6",
-    }
 }
 
 #[cfg(test)]

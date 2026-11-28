@@ -1,16 +1,20 @@
 //! The media endpoints of a run: binds on the recording's media view, so
-//! what two of them exchange is the run's media plane (ADR-0071 §1), and how
-//! the run's artifacts read its RTP streams.
+//! what two of them exchange is the run's media plane (ADR-0071 §1), how
+//! the run's artifacts read its RTP streams, and how its media rules check
+//! them at `finish`.
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use layer_harness::NetworkTag;
+use layer_harness::{NetworkTag, Stamped};
+use rtp_rules::Tolerance;
 use rtp_trace::StreamOptions;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
-use sip_net_testkit::ParanoidSignalingNetwork;
+use sip_net_testkit::{ParanoidSignalingNetwork, SignalingNetworkEvent};
 
+use super::super::media_gate::{media_gate, MediaGate};
+use super::super::waiver::WaiverState;
 use super::{Harness, SUT_QUEUE_MAX};
 
 impl Harness {
@@ -42,9 +46,27 @@ impl Harness {
     }
 
     /// Read the run's RTP streams with `options` in its artifacts and its
-    /// failure dump: the telephone-event payload type its session
-    /// negotiated, a gap other than the default.
+    /// failure dump, and check them with its telephone-event payload type:
+    /// the one its session negotiated, a gap other than the default.
     pub fn read_streams_with(&self, options: StreamOptions) {
         self.stream_options.set(options);
+    }
+
+    /// Check the run's media plane at `finish` within `tolerance`:
+    /// [`Tolerance::CAPTURE`] for a run on the real clock. The paused
+    /// clock's default is [`Tolerance::EXACT`].
+    pub fn media_tolerance(&self, tolerance: Tolerance) {
+        self.media_tolerance.set(tolerance);
+    }
+
+    /// The media rules over the run so far, its SIP `events` read for its
+    /// signalling, `waivers` applied; `None` for a run with no media plane.
+    pub(in crate::agent) fn media_gate(
+        &self,
+        events: &[Stamped<SignalingNetworkEvent>],
+        waivers: &[WaiverState],
+    ) -> Option<MediaGate> {
+        let (tolerance, streams) = (self.media_tolerance.get(), self.stream_options.get());
+        media_gate(&self.recorder, events, tolerance, streams, waivers)
     }
 }

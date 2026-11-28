@@ -11,6 +11,9 @@
 //! - The same rules serve two [`Purpose`]s: screening a capture, whose
 //!   [`Report::screen`] gives each stream a [`Fitness`], and asserting a
 //!   test, which [`Report::failing`] fails.
+//! - The rules against the signalling read a [`Signalling`] the caller
+//!   fills: each [`Session`]'s [`Description`]s over time and its end. The
+//!   crate reads no SIP and no SDP.
 //! - The rules compare instants within a [`Tolerance`]: exact on the paused
 //!   clock, a few milliseconds on a capture.
 
@@ -37,10 +40,12 @@ mod checker;
 mod finding;
 mod flow;
 mod formats;
+mod negotiated;
 mod path;
 mod report;
 mod rtcp;
 mod rule;
+mod signalling;
 mod tolerance;
 
 pub use checker::{check, Checker, Options};
@@ -48,4 +53,5 @@ pub use finding::Finding;
 pub use formats::{Format, Formats};
 pub use report::{Fitness, Report, Screened};
 pub use rule::{Kind, Level, Purpose, Rule};
+pub use signalling::{Description, Direction, Session, Signalling};
 pub use tolerance::Tolerance;

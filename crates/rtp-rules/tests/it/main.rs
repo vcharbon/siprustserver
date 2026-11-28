@@ -7,6 +7,7 @@ mod marker;
 mod records;
 mod rtcp;
 mod sequence;
+mod signalling;
 mod ssrc;
 mod telephone_event;
 mod timestamp;

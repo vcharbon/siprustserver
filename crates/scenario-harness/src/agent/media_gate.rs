@@ -1,0 +1,108 @@
+//! The media rules at a run's end: the run's media trace checked against
+//! the rules inside each flow and, where its SIP negotiated its media,
+//! against that signalling; the gating findings join the RFC audit's waiver
+//! set and fail the run as its findings do. A run with no media plane reads
+//! no SIP for it and checks nothing.
+
+use std::collections::{BTreeMap, HashSet};
+
+use layer_harness::{Recorder, Stamped};
+use rtp_rules::{check, Finding, Options, Purpose, Tolerance};
+use rtp_trace::{MediaTrace, StreamOptions};
+use sip_net_testkit::{RfcFinding, SignalingNetworkEvent};
+
+use super::media_signalling::negotiated;
+use super::run_guards::{addr_names, sut_names};
+use super::waiver::{apply_waivers, WaiverState};
+
+/// The media rules' outcome over one run.
+pub(super) struct MediaGate {
+    pub trace: MediaTrace,
+    /// Every finding, advisory ones included.
+    pub findings: Vec<Finding>,
+    /// The gating findings no waiver covers, each with the party it charges.
+    pub gating: Vec<(RfcFinding, Option<String>)>,
+    /// Per rule, the findings charged to the SUT a waiver covered.
+    pub waived_sut: BTreeMap<String, usize>,
+}
+
+/// The media rules over the run `recorder` recorded, its SIP `events`
+/// read for the signalling, at `tolerance`, the telephone-event payload type
+/// of `streams` beside the ones the signalling binds; `None` for a run that
+/// recorded no media.
+pub(super) fn media_gate(
+    recorder: &Recorder,
+    events: &[Stamped<SignalingNetworkEvent>],
+    tolerance: Tolerance,
+    streams: StreamOptions,
+    waivers: &[WaiverState],
+) -> Option<MediaGate> {
+    let trace = sip_net_testkit::media_trace(recorder);
+    if trace.is_empty() {
+        return None;
+    }
+    let (signalling, formats) = match negotiated(&sip_net_testkit::audit_wire_entries(events)) {
+        Some((signalling, formats)) => (Some(signalling), formats),
+        None => (None, rtp_rules::Formats::rfc3551()),
+    };
+    let formats = match streams.telephone_event {
+        Some(pt) => formats.with_telephone_event(pt, 8000),
+        None => formats,
+    };
+    let options = Options { purpose: Purpose::Assert, tolerance, formats, signalling };
+    let findings = check(&trace, options).findings().to_vec();
+    let as_rfc: Vec<RfcFinding> = findings.iter().map(rfc_finding).collect();
+    let names = addr_names(recorder);
+    let sut: HashSet<String> = sut_names(recorder);
+    let waived = apply_waivers(&as_rfc, &[], waivers, &names, &sut);
+    Some(MediaGate { trace, findings, gating: waived.gating, waived_sut: waived.sut })
+}
+
+/// `finding` in the form a SIP finding takes: charged to the packet's
+/// source, the other end of its hop its destination, no message.
+fn rfc_finding(finding: &Finding) -> RfcFinding {
+    let rule = finding.rule();
+    let times = match finding.count {
+        1 => String::new(),
+        n => format!(" (×{n})"),
+    };
+    let ssrc = finding.ssrc.map(|s| format!(" SSRC {:#010x}", s.get())).unwrap_or_default();
+    RfcFinding {
+        rule: rule.token().to_string(),
+        lane: finding.from.to_string(),
+        detail: format!(
+            "{}: {}{times} at {} ms, {} → {}{ssrc} ({})",
+            finding.kind.name(),
+            finding.fact,
+            finding.at_ms,
+            finding.from,
+            finding.to,
+            rule.reference(),
+        ),
+        advisory: !finding.gates(),
+        offending: None,
+        charged: Some(finding.from.to_string()),
+        counterpart: Some(finding.to.to_string()),
+    }
+}
+
+/// The panic text of a run the media rules fail: a first line naming the
+/// first rule and the party it charges, then one line per finding.
+pub(super) fn render_media_panic(name: &str, gating: &[(RfcFinding, Option<String>)]) -> String {
+    let head = |(f, party): &(RfcFinding, Option<String>)| {
+        format!("{} fired (charged to {})", f.rule, party.as_deref().unwrap_or("no party"))
+    };
+    let more = match gating.len() {
+        0 | 1 => String::new(),
+        n => format!(" (and {} more finding(s))", n - 1),
+    };
+    let first = gating.first().map(head).unwrap_or_default();
+    let lines: Vec<String> =
+        gating.iter().map(|g| format!("  • {}: {}", head(g), g.0.detail)).collect();
+    format!(
+        "red because media rule {first}{more}\n[{name}] the recorded media violates the media \
+         rules, a hard gate of every run with a media plane (a fixture whose party deliberately \
+         breaks one waives it with Harness::waive(WaiverScope::rule(..).on_party(..))):\n{}",
+        lines.join("\n"),
+    )
+}

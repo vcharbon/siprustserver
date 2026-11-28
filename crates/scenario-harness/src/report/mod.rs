@@ -65,6 +65,7 @@ fn planes_doc(
 /// `result.json` `rfc` field) publish the doc anomalies AS RFC findings.
 fn doc_anomalies(report: &RunReport) -> Vec<seq_report::Anomaly> {
     let mut anomalies = cross_message_anomalies(report);
+    anomalies.extend(report.media_findings().iter().map(media_anomaly));
     anomalies.extend(report.extra_anomalies.iter().cloned());
     anomalies.extend(report.expects.iter().filter(|e| !e.passed).map(|e| {
         seq_report::Anomaly {
@@ -78,6 +79,30 @@ fn doc_anomalies(report: &RunReport) -> Vec<seq_report::Anomaly> {
         }
     }));
     anomalies
+}
+
+/// A media rule's finding as a doc anomaly, beside the SIP rules' own: its
+/// token, its fact, the source it charges, its level.
+fn media_anomaly(finding: &rtp_rules::Finding) -> seq_report::Anomaly {
+    let rule = finding.rule();
+    seq_report::Anomaly {
+        check: rule.token().to_string(),
+        detail: format!(
+            "{}: {} (×{}) at {} ms, {} → {} ({})",
+            finding.kind.name(),
+            finding.fact,
+            finding.count,
+            finding.at_ms,
+            finding.from,
+            finding.to,
+            rule.reference()
+        ),
+        lane: Some(finding.from.to_string()),
+        endpoint: None,
+        advisory: Some(!finding.gates()),
+        row_seqs: Vec::new(),
+        rule_sourced: true,
+    }
 }
 
 /// RFC status reaches the report: fold the report's full-suite finding set

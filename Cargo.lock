@@ -4355,6 +4355,7 @@ dependencies = [
  "observe",
  "observe-testkit",
  "rfc-rules",
+ "rtp-rules",
  "rtp-trace",
  "rtp-wire",
  "seq-report",

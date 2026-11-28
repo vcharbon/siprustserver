@@ -1,11 +1,12 @@
 //! RTCP crosses the relay both ways on the pairs' odd ports, from the other
 //! side's odd port, with no RTP sent: each party's RTCP address is its stated
 //! RTP port plus one. RTCP from another port of a party's IP is dropped and
-//! counted, and reaches no one.
+//! counted, and reaches no one. With no RTP sent, each party reports as a
+//! receiver (an SR names a source that sends, RFC 3550 §6.4.1).
 
 use media_relay_core::Side;
-use rtp_wire::rtcp::{write_receiver_report, write_sender_report, NtpTime, SenderInfo};
-use rtp_wire::{Ssrc, Timestamp};
+use rtp_wire::rtcp::{write_cname, write_receiver_report};
+use rtp_wire::Ssrc;
 
 use crate::scene::{Scene, ALICE, BOB, HOP, SESSION};
 
@@ -31,13 +32,11 @@ async fn rtcp_crosses_both_ways_on_the_odd_ports_from_the_stated_rtcp_addresses(
     let bob_rtcp = scene.player("bob-rtcp", BOB_RTCP).await;
     let (a, b) = scene.call(SESSION).await;
     let alice_report = report(|buf| write_receiver_report(Ssrc::new(0x0A11_CE00), &[], buf));
-    let bob_info = SenderInfo {
-        ntp: NtpTime { seconds: 0, fraction: 0x6666_6666 },
-        rtp_timestamp: Timestamp::new(160),
-        packet_count: 1,
-        octet_count: 160,
-    };
-    let bob_report = report(|buf| write_sender_report(Ssrc::new(0x0000_0B0B), &bob_info, &[], buf));
+    let bob_report = report(|buf| {
+        let rr = write_receiver_report(Ssrc::new(0x0000_0B0B), &[], buf)?;
+        let cname = write_cname(Ssrc::new(0x0000_0B0B), "bob@198.51.100.20", &mut buf[rr..])?;
+        Ok(rr + cname)
+    });
     assert_ne!(alice_report.len(), bob_report.len(), "each party's report is told by its length");
 
     alice_rtcp.send(&alice_report, scene.at(a.rtcp)).await;

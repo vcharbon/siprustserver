@@ -33,6 +33,13 @@ A screened stream's result: fit (no finding), fit with notes (advisory findings 
 Sequence numbers that a flow skips and that the trace records lost or refused on an earlier hop
 (`SequenceLoss`). It is a note. A gap that the trace does not explain gates a test.
 
+**Signalling (of the media rules)**:
+What the rules against the signalling read: each session's descriptions, in the order they were
+sent, and when the session ended. A description names its author's signalling address, when it
+was sent and delivered, where its author receives RTP and RTCP, its direction and its payload
+types. The caller fills it; the crate reads no SIP and no SDP. A harness reads it off its
+recorded SIP: one session per Call-ID, the first audio stream of each SDP body.
+
 **Tolerance**:
 The slack of the rules that compare instants: the send interval against the timestamp step, the
 delay of an element, the grace after signalling closes a path. The exact tolerance is for the

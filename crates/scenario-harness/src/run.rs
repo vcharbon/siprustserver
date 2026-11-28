@@ -72,6 +72,8 @@ pub struct RunReport {
     media: std::sync::OnceLock<rtp_trace::MediaTrace>,
     /// How the report's artifacts read the run's RTP streams.
     stream_options: rtp_trace::StreamOptions,
+    /// What the media rules found at `finish`, advisory findings included.
+    media_findings: Vec<rtp_rules::Finding>,
 }
 
 impl RunReport {
@@ -101,7 +103,26 @@ impl RunReport {
             waived_sut_findings: std::collections::BTreeMap::new(),
             media: std::sync::OnceLock::new(),
             stream_options: rtp_trace::StreamOptions::default(),
+            media_findings: Vec::new(),
         }
+    }
+
+    /// Seed the media trace with the one the media rules read at `finish`
+    /// from the SAME recorder, and keep their findings.
+    pub(crate) fn seed_media(
+        &mut self,
+        trace: rtp_trace::MediaTrace,
+        findings: Vec<rtp_rules::Finding>,
+    ) {
+        let _ = self.media.set(trace);
+        self.media_findings = findings;
+    }
+
+    /// What the media rules found over the run's media plane at `finish`,
+    /// advisory findings included; empty for a run with no media plane, and
+    /// for a report not made by `finish`.
+    pub fn media_findings(&self) -> &[rtp_rules::Finding] {
+        &self.media_findings
     }
 
     /// The report with its artifacts reading the run's RTP streams with

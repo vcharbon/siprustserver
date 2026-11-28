@@ -36,6 +36,11 @@ fn rtcp(at_ms: u64, from: &str, to: &str, bytes: Vec<u8>) -> Sent {
     Sent { at_ms, from: addr(from), to: addr(to), bytes, fate: Fate::InFlight }
 }
 
+/// An RR and CNAME of `ssrc` sent at `at_ms` from `from` to `to`.
+pub fn report_of(at_ms: u64, from: &str, to: &str, ssrc: u32) -> Sent {
+    rtcp(at_ms, from, to, compound(ssrc, false))
+}
+
 #[test]
 fn a_reporting_player_names_its_sending_source_on_the_port_above() {
     let sent =

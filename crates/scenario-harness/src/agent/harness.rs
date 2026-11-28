@@ -23,6 +23,7 @@ use super::artifact_dump::ArtifactDump;
 use super::dialog_gate::{as_findings, render_dialog_panic, surviving_verdicts};
 use super::failure_dump::{first_cause, FailureDump, FailureView, FailureViews, Judges};
 use super::ids::Ids;
+use super::media_gate::render_media_panic;
 use super::party::Party;
 use super::rr_fold::decide_rr_fold;
 use super::rule_coverage::{self, WaivedFindings};
@@ -68,6 +69,9 @@ pub struct Harness {
     /// How the run's artifacts and failure dump read its RTP streams
     /// ([`read_streams_with`](Harness::read_streams_with)), shared with both.
     stream_options: Rc<Cell<rtp_trace::StreamOptions>>,
+    /// The tolerance the media rules check the run's media plane with
+    /// ([`media_tolerance`](Harness::media_tolerance)); exact by default.
+    media_tolerance: Cell<rtp_rules::Tolerance>,
     /// MANDATORY HARD GATE: fails the test on Drop if the recorded trace violates
     /// any non-advisory RFC rule — the backstop for a harness dropped WITHOUT
     /// [`finish`](Harness::finish) (which enforces the same gate inline).
@@ -224,6 +228,7 @@ impl Harness {
             name,
             description,
             stream_options,
+            media_tolerance: Cell::new(rtp_rules::Tolerance::EXACT),
             cseq_gate,
             dump,
             artifact_dump,
@@ -640,6 +645,7 @@ impl Harness {
             }
         }
         let waived_sut;
+        let media;
         {
             let waivers = self.waivers.borrow();
             // The dialog verdicts first: they name the UA and the request, the
@@ -653,7 +659,14 @@ impl Harness {
             if !gate.gating.is_empty() && !std::thread::panicking() {
                 panic!("{}", render_rfc_panic(&self.name, &gate.gating));
             }
+            media = self.media_gate(&events, &waivers);
+            if let Some(m) = media.as_ref().filter(|m| !m.gating.is_empty()) {
+                if !std::thread::panicking() {
+                    panic!("{}", render_media_panic(&self.name, &m.gating));
+                }
+            }
             gate.waived_sut.extend(waived_dialog);
+            gate.waived_sut.extend(media.iter().flat_map(|m| m.waived_sut.clone()));
             if let Some(line) = waived_sut_line(&gate.waived_sut) {
                 eprintln!("[{}] {line}", self.name);
             }
@@ -695,6 +708,9 @@ impl Harness {
         .reading_streams_with(self.stream_options.get());
         report.seed_rfc_findings(rfc_findings);
         report.seed_waived_sut_findings(waived_sut);
+        if let Some(media) = media {
+            report.seed_media(media.trace, media.findings);
+        }
         report
     }
 
@@ -723,19 +739,25 @@ impl Harness {
         let rfc_findings = audit.findings;
         // The gating set the scoped waivers leave unwaived. Computed in a scope
         // so the borrow is released before the `close().await` below.
-        let (gate, verdicts) = {
+        let (gate, verdicts, media) = {
             let waivers = self.waivers.borrow();
             let mut gate = rfc_hard_gate_findings(&rfc_findings, &events, &waivers, &self.recorder);
             rule_coverage::record(&self.name, &audit.population, waived_findings(&gate));
             let (verdicts, waived_dialog) = surviving_verdicts(&self.judges.borrow(), &waivers);
+            let media = self.media_gate(&events, &waivers);
             gate.waived_sut.extend(waived_dialog);
-            (gate, verdicts)
+            gate.waived_sut.extend(media.iter().flat_map(|m| m.waived_sut.clone()));
+            (gate, verdicts, media)
         };
         if let Some(line) = waived_sut_line(&gate.waived_sut) {
             eprintln!("[{}] {line}", self.name);
         }
         let mut gating = as_findings(verdicts);
         gating.extend(gate.gating.into_iter().map(|g| g.finding));
+        let media = media.map(|m| {
+            gating.extend(m.gating.into_iter().map(|(finding, _)| finding));
+            (m.trace, m.findings)
+        });
         let audit = self.recording.close().await;
         let anchors = self.anchors.borrow().clone();
         let description = self.description.borrow().clone();
@@ -750,6 +772,9 @@ impl Harness {
         .reading_streams_with(self.stream_options.get());
         report.seed_rfc_findings(rfc_findings);
         report.seed_waived_sut_findings(gate.waived_sut);
+        if let Some((trace, findings)) = media {
+            report.seed_media(trace, findings);
+        }
         (report, gating)
     }
 }

@@ -84,6 +84,16 @@ Automatic (you cannot opt out, only waive per-rule):
   purpose waives the `dialog-…` rule on the receiving UA
   (`h.waive(WaiverScope::rule(DIALOG_UNKNOWN, why).on_party("alice"))`); a
   dialog waiver naming no UA covers nothing.
+- **Media rules** — a run that recorded media (its endpoints bound through
+  `Harness::media_network` or `bind_media_peer`) is checked at `finish()` by
+  `rtp-rules`: inside each flow, and against the descriptions its SIP carried
+  ([ADR-0072](../adr/0072-the-media-rules-gate-a-run-and-screen-a-capture.md)).
+  A gating finding fails the run, charged to the packet's source; a party that
+  breaks a media rule on purpose waives it like a SIP rule
+  (`h.waive(WaiverScope::rule("media-sequence", why).on_party("mallory"))`).
+  The checks are exact on the paused clock; a real-clock run sets
+  `Harness::media_tolerance(Tolerance::CAPTURE)`. `RunReport::media_findings`
+  lists every finding, notes included.
 - **Model invariants** — every harness B2BUA (`B2buaConfig::model_invariants`,
   on by default in debug builds) checks the call record at the end of each
   turn against the list in `b2bua::rules::model_invariants` and panics with

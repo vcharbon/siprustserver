@@ -9,8 +9,9 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use proptest::collection::vec;
 use proptest::prelude::*;
 use rtp_player_core::{Script, ToneEvent, Verb};
-use rtp_rules::{check, Checker, Options, Purpose};
+use rtp_rules::{check, Checker, Description, Direction, Options, Purpose, Session, Signalling};
 use rtp_trace::{Fate, MediaRecord, MediaTrace, Seen};
+use rtp_wire::PayloadType;
 
 use crate::records::{asserted, formats, ms, played, rtp_bytes, Rtp, ALICE, BOB};
 
@@ -46,6 +47,37 @@ fn record() -> impl Strategy<Value = (u64, Vec<u8>, SocketAddr, SocketAddr, Fate
     (0u64..5000, datagram(), address(), address(), fate())
 }
 
+fn direction() -> impl Strategy<Value = Direction> {
+    prop_oneof![
+        Just(Direction::SendRecv),
+        Just(Direction::SendOnly),
+        Just(Direction::RecvOnly),
+        Just(Direction::Inactive),
+    ]
+}
+
+fn description() -> impl Strategy<Value = Description> {
+    let at = || proptest::option::of(address());
+    (address(), 0u64..5000, proptest::option::of(0u64..5000), at(), at(), direction()).prop_map(
+        |(party, sent_ms, delivered_ms, rtp, rtcp, direction)| Description {
+            party,
+            sent_ms,
+            delivered_ms,
+            rtp,
+            rtcp,
+            direction,
+            payload_types: vec![PayloadType::new(0).unwrap()],
+        },
+    )
+}
+
+/// A few sessions over the same few addresses the records use.
+fn signalling() -> impl Strategy<Value = Signalling> {
+    let session = (vec(description(), 0..6), proptest::option::of(0u64..5000))
+        .prop_map(|(descriptions, ended_ms)| Session { descriptions, ended_ms });
+    vec(session, 0..3).prop_map(|sessions| Signalling { sessions })
+}
+
 fn verb() -> impl Strategy<Value = Verb> {
     prop_oneof![
         3 => (1usize..2000).prop_map(|n| Verb::Say(vec![0; n])),
@@ -60,6 +92,7 @@ proptest! {
     fn any_records_are_checked_and_counted(
         raw in vec(record(), 0..200),
         screen in any::<bool>(),
+        signalling in proptest::option::of(signalling()),
     ) {
         let records: Vec<MediaRecord> = raw
             .into_iter()
@@ -74,7 +107,7 @@ proptest! {
             })
             .collect();
         let purpose = if screen { Purpose::Screen } else { Purpose::Assert };
-        let options = Options { purpose, formats: formats(), ..Options::assert_exact() };
+        let options = Options { purpose, formats: formats(), signalling, ..Options::assert_exact() };
         let report = check(&MediaTrace::new(records.clone()), options.clone());
 
         let rtp = records.iter().filter(|r| r.seen.rtp().is_some()).count();

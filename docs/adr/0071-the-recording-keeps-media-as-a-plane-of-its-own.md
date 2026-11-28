@@ -67,7 +67,9 @@ same rules screen a capture, so what they read cannot be a harness type.
    event, by a telephone-event payload type the reader names (the event's code is in the payload,
    which is not kept); a gap, a silence of the sender past a threshold (100 ms by default),
    measured between send instants, so a packet lost on the way makes none; stop. The view is
-   read when asked, never at `finish`; a run's report reads its trace once and keeps it.
+   read when asked, never at `finish`; a run's report reads its trace once and keeps it. The
+   media rules read the trace of a run that recorded media once at `finish`, and the report
+   keeps that trace (ADR-0072).
 7. **The ladder and the dump.** A stream's events are media rows between the SIP rows they
    happened between, each labelled by its packet's fate, and the HTML joins one stream's rows
    with one bar beside the sender's lane. A row of no fate seen is no loss: a capture's trace

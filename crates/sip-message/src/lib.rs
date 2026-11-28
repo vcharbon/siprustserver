@@ -65,6 +65,8 @@ pub mod projection;
 pub mod received;
 pub mod remote_target;
 pub mod sdp;
+#[cfg(any(feature = "media", feature = "sniff"))]
+mod sdp_address;
 #[cfg(feature = "media")]
 pub mod sdp_anchor;
 pub mod sdp_answer;
@@ -73,6 +75,8 @@ pub mod sdp_doc;
 pub mod sdp_form;
 mod sdp_octets;
 pub mod sdp_session;
+#[cfg(feature = "sniff")]
+pub mod sdp_stream;
 pub mod sdp_text;
 pub mod serializer;
 pub mod sipfrag;
