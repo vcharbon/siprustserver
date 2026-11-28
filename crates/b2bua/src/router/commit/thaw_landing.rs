@@ -1,0 +1,31 @@
+//! A turn whose call the thaw fence holds when it commits (ADR-0045 item 12)
+//! lands once the call's backup caught up, and lands nothing when the backup
+//! wrote the call since the turn read it: the backup served the call
+//! meanwhile, its write is the record, and the meeting it queued takes that
+//! write whole, as though the turn had not run. Landed, the turn would make
+//! the two copies diverge, and the meeting would end the call.
+
+use super::super::RouterCtx;
+
+/// Wait, when the fence holds `call_ref`, until it no longer does; `true`
+/// when the call's stored record then carries a write of its backup past the
+/// live copy the turn read, so the turn lands nothing.
+pub(super) async fn superseded(ctx: &RouterCtx, call_ref: &str) -> bool {
+    let Some(fence) = &ctx.thaw else { return false };
+    if !fence.holds_effects(call_ref) {
+        return false;
+    }
+    let Some(read) = ctx.state.topology(call_ref) else { return false };
+    fence.cleared(call_ref).await;
+    let stored = ctx.state.peek_reclaimable_raw(call_ref).await;
+    let wrote =
+        stored.and_then(|(copy, _)| copy.topology).is_some_and(|t| t.bak_gen > read.bak_gen);
+    if wrote {
+        tracing::info!(
+            node = observe::node(),
+            call_ref,
+            "thaw: a turn in flight lands nothing; the call's backup wrote it meanwhile"
+        );
+    }
+    wrote
+}
