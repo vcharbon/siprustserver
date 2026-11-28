@@ -74,14 +74,20 @@ Its caller side faces the a-leg, its callee side every leg the stack dials.
 Each description the stack puts on a leg names the relay side facing that
 leg. Its author's address becomes the far address of the author's side as it
 crosses in the initial INVITE's exchange; inside the dialog, an offer's
-address takes effect once its answer crosses in a 2xx, a reliable
-provisional (RFC 3262), an ACK, or a PRACK or UPDATE exchange. A provisional
-that is not reliable only previews the answer, and a refused offer leaves the
-side as it was.
+address takes effect once its answer crosses in a 2xx, a provisional that
+reaches the offerer reliable (RFC 3262), an ACK, or a PRACK or UPDATE
+exchange. A provisional that reaches the offerer unreliable, a reliable one
+the stack shows unreliable included, only previews the answer, and a refused
+offer leaves the side as it was.
 The anchor rides a core slot of the call record: no service's ext cap counts
-it, and no service's seed or rule writes it. Anchors that share a relay draw
-their sessions' relay ids from their instance tokens, so they hold sessions
-apart.
+it, and no service's seed or rule writes it. The slot is open to reads: a
+rule's `RuleCall::ext()` shows it, and so does the call a seed runs on.
+Whether a service may read it is left to the design of the media port.
+Anchors that share a relay draw their sessions' relay ids, which are `u64`s,
+from a hash of their instance tokens: they hold sessions apart by odds,
+about `2 * sessions / 2^64` for a pair, not by guarantee, and two anchors
+that draw one id share its relay session silently. A session name the relay
+keys on, as a production relay gives, is left to the same design.
 A worker given no media relay anchors no call (`b2bua::anchor`). Not a
 message anchor (a shape's message name), nor a max-duration anchor.
 
@@ -108,6 +114,10 @@ An anchored call's relay session is left held, with no release, when:
   sides: side A stays held;
 - the re-ask of an undecided call allocated, and the call's primary wrote
   meanwhile: the re-ask's result is dropped with its grant;
+- a turn allocated and tripped a per-call cap on a record that already
+  holds another session's grant (a primary that tripped and stopped, then a
+  backup's re-ask): the record keeps its own grant, and the turn's session
+  is dropped;
 - a copy ends the call and defers its end to the primary: that turn runs no
   callouts.
 

@@ -43,6 +43,10 @@ impl Names {
         granted.then(|| self.relay_id(n))
     }
 
+    /// The relay's id of session `n`: the instance's base plus `n`. Two
+    /// instances on one relay draw ids apart by odds, not by guarantee: an id
+    /// both draw names one relay session, which both then share, silently,
+    /// since the relay keys a session on that `u64` alone.
     fn relay_id(&self, n: u64) -> SessionId {
         SessionId(self.base.wrapping_add(n))
     }
