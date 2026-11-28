@@ -10,7 +10,7 @@ use crate::rules::relay::{Author, Carried};
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\n\
                      t=0 0\r\nm=audio 49170 RTP/AVP 0\r\n";
 
-fn addr(text: &str) -> SocketAddr {
+pub(super) fn addr(text: &str) -> SocketAddr {
     text.parse().unwrap()
 }
 
@@ -21,7 +21,9 @@ fn call() -> Call {
     crate::initial_invite::build_initial_call(&invite("anchor"), src(), &config, &mut ids, 0)
 }
 
-fn anchored() -> Call {
+/// A call holding session `7`, its caller side at the relay's port 30000
+/// and its callee side at 30002, no far address known.
+pub(super) fn anchored() -> Call {
     let mut call = call();
     let granted =
         CallAnchor::granted("7".to_string(), addr("203.0.113.1:30000"), addr("203.0.113.1:30002"));

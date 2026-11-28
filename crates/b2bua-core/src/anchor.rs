@@ -16,9 +16,11 @@ use serde::{Deserialize, Serialize};
 
 mod commands;
 mod crossing;
+mod exchange;
 
 pub use commands::{state_far_addresses, AnchorObligation};
-pub use crossing::{anchor_dialled_invite, anchor_on_leg};
+pub use crossing::{anchor_dialled_invite, anchor_on_leg, DialledBy};
+pub use exchange::{exchange_opened, offer_refused};
 
 /// The core-reserved `Call.ext` slot the anchor rides in.
 pub const ANCHOR_EXT: &str = "anchor";
@@ -31,6 +33,18 @@ pub struct CallAnchor {
     pub session: String,
     pub caller: AnchorSide,
     pub callee: AnchorSide,
+    /// The in-dialog offer whose answer has not crossed yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offered: Option<HeldOffer>,
+}
+
+/// An offer inside the dialog, held until its answer crosses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldOffer {
+    /// The side whose party made the offer.
+    pub side: AnchorSideId,
+    /// Where the offer says that party receives, once answered.
+    pub far: Option<SocketAddr>,
 }
 
 /// One side of the relay session.
@@ -39,7 +53,8 @@ pub struct AnchorSide {
     /// Where the relay receives this side's party: the address every
     /// description this side's party receives names.
     pub local: SocketAddr,
-    /// Where this side's party last said it receives.
+    /// Where this side's party receives, by the last of its descriptions in
+    /// effect: an in-dialog offer takes effect once answered.
     pub far: Option<SocketAddr>,
     /// The far address the shell was last told.
     pub stated: Option<SocketAddr>,
@@ -75,7 +90,12 @@ impl CallAnchor {
     /// The anchor of `session`, whose caller side the relay receives at
     /// `caller` and whose callee side at `callee`, with no far address known.
     pub fn granted(session: String, caller: SocketAddr, callee: SocketAddr) -> Self {
-        Self { session, caller: AnchorSide::new(caller), callee: AnchorSide::new(callee) }
+        Self {
+            session,
+            caller: AnchorSide::new(caller),
+            callee: AnchorSide::new(callee),
+            offered: None,
+        }
     }
 
     fn side_mut(&mut self, side: AnchorSideId) -> &mut AnchorSide {
@@ -98,6 +118,11 @@ impl CallAnchor {
 pub fn anchor_of(call: &Call) -> Option<CallAnchor> {
     let slot = call.ext.as_ref()?.get(ANCHOR_EXT)?;
     serde_json::from_value(slot.clone()).ok()
+}
+
+/// Whether `call` has an anchor slot, read or not.
+fn carries_anchor(call: &Call) -> bool {
+    call.ext.as_ref().is_some_and(|ext| ext.contains_key(ANCHOR_EXT))
 }
 
 /// `call` carrying `anchor`.

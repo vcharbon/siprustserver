@@ -27,7 +27,8 @@ impl ActionExecutor<'_> {
     /// this stack's own `RSeq` where RFC 3262 admits one at all. A 2xx to a
     /// re-INVITE advertises this face's capability set (RFC 3261 §13.2.1); a
     /// 2xx to OPTIONS advertises what `relayed_options_advertisement` names
-    /// (§11.2).
+    /// (§11.2). A non-2xx final to an INVITE or an UPDATE refuses the offer
+    /// an anchored call holds of the originator ([`crate::anchor::offer_refused`]).
     pub(super) fn relay_pending_response(
         &mut self,
         call: &mut Call,
@@ -38,6 +39,9 @@ impl ActionExecutor<'_> {
     ) {
         let (status, target_leg, source_leg_id) =
             (r.status, r.target_leg, r.source_leg_id.as_str());
+        if status >= 300 && matches!(r.cseq_method.as_str(), "INVITE" | "UPDATE") {
+            crate::anchor::offer_refused(call, target_leg);
+        }
         // §18.2.2: a relayed response goes to the originator's top Via
         // response target, and the snapshot holds that Via as stamped on
         // receipt (§18.2.1, RFC 3581 §4). A Via no

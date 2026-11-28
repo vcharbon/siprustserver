@@ -324,6 +324,8 @@ fn continue_session(
 /// it meets an UPDATE of that peer awaiting its final or an open INVITE offer
 /// ([`b2bua_sdk::open_offer::open_offer`], RFC 3311 §5.2). Nothing else.
 /// `source` is the dialog the request names, as the dialog gate resolved it.
+/// An anchored call's held offer goes with the exchange it belonged to
+/// ([`crate::anchor::exchange_opened`]).
 pub fn note_request(call: &mut Call, leg_id: &str, req: &SipRequest, source: Option<&DialogId>) {
     let opens = match req.method() {
         Method::Invite => !call::helpers::invite_glare(call, leg_id, source),
@@ -336,6 +338,7 @@ pub fn note_request(call: &mut Call, leg_id: &str, req: &SipRequest, source: Opt
     };
     if let (true, Some(leg)) = (opens, leg_mut(call, leg_id)) {
         leg.sdp_session.exchanges_opened = leg.sdp_session.exchanges_opened.saturating_add(1);
+        crate::anchor::exchange_opened(call);
     }
 }
 

@@ -1,0 +1,72 @@
+//! Where each side's party receives, exchange by exchange (RFC 3264 §8). A
+//! description of the initial INVITE's exchange, and the first a side's
+//! party states, take effect as they cross: no earlier address stands.
+//! Inside the dialog an offer's address is held ([`HeldOffer`]) until its
+//! answer crosses, the session staying as it was meanwhile (§8.3.1); a
+//! refusal of the offer (RFC 3261 §14.1) or a new exchange drops it.
+
+use std::net::SocketAddr;
+
+use call::Call;
+
+use super::{anchor_of, facing, set_anchor, AnchorSideId, CallAnchor, HeldOffer};
+use crate::rules::relay::Carried;
+
+/// `anchor`, `side`'s party having stated `far` (`None`: no address the
+/// relay can send to) in a description standing `carried`.
+pub(super) fn note(
+    anchor: &mut CallAnchor,
+    side: AnchorSideId,
+    carried: Carried,
+    far: Option<SocketAddr>,
+) {
+    if carried != Carried::Opening {
+        match anchor.offered.take() {
+            Some(offer) if offer.side != side => {
+                settle(anchor, offer.side, offer.far);
+                settle(anchor, side, far);
+                return;
+            }
+            _ if anchor.side(side).far.is_some() => {
+                anchor.offered = Some(HeldOffer { side, far });
+                return;
+            }
+            _ => {}
+        }
+    }
+    settle(anchor, side, far);
+}
+
+/// `side`'s party receives at `far`, where it names one.
+fn settle(anchor: &mut CallAnchor, side: AnchorSideId, far: Option<SocketAddr>) {
+    if let Some(far) = far {
+        anchor.side_mut(side).far = Some(far);
+    }
+}
+
+/// `call` with no offer held: a new exchange opened on one of its legs. A
+/// call holding none, or carrying no anchor, is left as it is.
+pub fn exchange_opened(call: &mut Call) {
+    drop_offer(call, |_| true);
+}
+
+/// `call` with the offer of `leg_id`'s party dropped, refused by a non-2xx
+/// final. Any other offer, a call holding none and a call carrying no
+/// anchor are left as they are.
+pub fn offer_refused(call: &mut Call, leg_id: &str) {
+    let side = facing(call, leg_id);
+    drop_offer(call, |offer| offer.side == side);
+}
+
+/// `call` with its held offer dropped where `refused` holds of it.
+fn drop_offer(call: &mut Call, refused: impl Fn(&HeldOffer) -> bool) {
+    let Some(mut anchor) = anchor_of(call) else { return };
+    if anchor.offered.as_ref().is_some_and(refused) {
+        anchor.offered = None;
+        set_anchor(call, &anchor);
+    }
+}
+
+#[cfg(test)]
+#[path = "exchange/tests.rs"]
+mod tests;

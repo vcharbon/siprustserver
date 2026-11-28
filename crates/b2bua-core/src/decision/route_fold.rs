@@ -17,6 +17,7 @@ use sip_ids::TurnIds;
 use sip_message::header::Unsupported;
 use sip_message::SipRequest;
 
+use crate::anchor::DialledBy;
 use crate::config::B2buaConfig;
 use crate::decision::{header_lines, no_answer_deadline};
 use crate::destination_allowlist::{classify_admission, AdmissionVerdict};
@@ -337,12 +338,11 @@ pub fn admitted(
         }
     };
 
-    let caller = call.a_leg.leg_id.clone();
-    let author = match &route.update_body {
-        BodyUpdate::Keep | BodyUpdate::AttachParts(_) => relay::Author::Leg(&caller),
-        BodyUpdate::Drop | BodyUpdate::Replace(_) => relay::Author::Stack,
+    let dialled_by = match &route.update_body {
+        BodyUpdate::Keep | BodyUpdate::AttachParts(_) => DialledBy::Caller,
+        BodyUpdate::Drop | BodyUpdate::Replace(_) => DialledBy::Author(relay::Author::Stack),
     };
-    crate::anchor::anchor_dialled_invite(&mut call, leg_id, author, &mut effect);
+    crate::anchor::anchor_dialled_invite(&mut call, leg_id, dialled_by, &mut effect);
     // The route's adds yield to the INVITE as minted.
     let adds = route.update_headers.as_ref().map(b2bua_sdk::header_update::header_adds);
     skipped.extend(crate::rules::stated_headers::add_to_minted(
@@ -361,7 +361,13 @@ pub fn admitted(
     // INVITE was minted under is the one the call now runs.
     disable_fake_prack_on_a_delayed_offer(&mut call, offers_sdp);
 
-    leg.sdp_session = relay::opened(&effect, author);
+    leg.sdp_session = relay::opened(
+        &effect,
+        match &route.update_body {
+            BodyUpdate::Keep | BodyUpdate::AttachParts(_) => relay::Author::Leg(&call.a_leg.leg_id),
+            BodyUpdate::Drop | BodyUpdate::Replace(_) => relay::Author::Stack,
+        },
+    );
     add_originated_b_leg(&mut call, leg, now_ms);
     fx.outbound.push(effect);
     // The leg rings for the attempt's deadline from its first 18x

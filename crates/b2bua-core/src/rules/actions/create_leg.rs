@@ -7,6 +7,7 @@ use call::helpers::{add_cdr_event, add_originated_b_leg};
 use call::{Call, CdrEvent, LegKind, TerminationCause};
 use sip_message::header::HeaderName;
 
+use crate::anchor::DialledBy;
 use crate::effects::{BufferedObservabilityEffect, HandlerEffects};
 use crate::rules::capabilities;
 use crate::rules::relay;
@@ -138,12 +139,15 @@ impl ActionExecutor<'_> {
             &self.config.parser_limits.first_ingress,
         ));
         fx.buffered.extend(BufferedObservabilityEffect::skipped("originated INVITE", skipped));
-        let caller = call.a_leg.leg_id.clone();
+        let dialled_by = match body_override {
+            Some(body) => DialledBy::Author(relay::Author::from(&body.author)),
+            None => DialledBy::Caller,
+        };
+        crate::anchor::anchor_dialled_invite(call, &leg_id, dialled_by, &mut effect);
         let author = match body_override {
             Some(body) => relay::Author::from(&body.author),
-            None => relay::Author::Leg(&caller),
+            None => relay::Author::Leg(&call.a_leg.leg_id),
         };
-        crate::anchor::anchor_dialled_invite(call, &leg_id, author, &mut effect);
         leg.sdp_session = relay::opened(&effect, author);
         if let Some(ctx_str) = callback_context {
             call.callback_context = Some(ctx_str.to_string());
