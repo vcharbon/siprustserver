@@ -177,6 +177,9 @@ struct SupervisorInner {
     /// Where each peer takes SIP. [`PeerSip::Unknown`] until
     /// [`set_peer_sip`](ReplicationSupervisor::set_peer_sip).
     peer_sip: Mutex<super::PeerSip>,
+    /// This node's running time, its heartbeat started by
+    /// [`start`](ReplicationSupervisor::start).
+    awake: super::Awake,
 }
 
 impl SupervisorInner {
@@ -259,6 +262,7 @@ impl ReplicationSupervisor {
                 gate: Mutex::new(None),
                 started_at: Mutex::new(None),
                 peer_sip: Mutex::new(super::PeerSip::Unknown),
+                awake: super::Awake::default(),
             }),
         }
     }
@@ -276,6 +280,7 @@ impl ReplicationSupervisor {
     /// and counted when a run panics ([`crate::supervise`]); a restarted loop
     /// subscribes and reconciles before it follows.
     pub fn start(&self, membership: Arc<dyn Membership>) {
+        self.inner.awake.start();
         *wiring(&self.inner.membership) = Some(membership.clone());
         *wiring(&self.inner.started_at) = Some(tokio::time::Instant::now());
         if membership.observes_self() {

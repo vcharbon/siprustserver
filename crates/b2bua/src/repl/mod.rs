@@ -16,6 +16,7 @@
 //!   impl no-ops (`peer`/`direction`/`call_gen`/`ttl`), and **atomically bumps
 //!   the changelog** on every mutation.
 
+mod awake;
 mod backend_gate;
 mod changelog;
 mod departed;
@@ -36,6 +37,7 @@ mod supervisor;
 mod verdict_bounds;
 mod write_path;
 
+pub use awake::Awake;
 pub use changelog::{
     BacklogMarks, BodySource, Changelog, DeleteStated, FlowLiveness, Reach, RefMeta,
     DEFAULT_DEAD_PEER_TTL_MS,

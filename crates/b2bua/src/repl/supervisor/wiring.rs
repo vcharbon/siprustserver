@@ -24,6 +24,11 @@ impl ReplicationSupervisor {
         *wiring(&self.inner.turn_probe) = probe;
     }
 
+    /// This node's running time, as its silence judgements count it.
+    pub fn awake(&self) -> crate::repl::Awake {
+        self.inner.awake.clone()
+    }
+
     /// Hand a spawned `puller` what the host wired, and this worker's identity
     /// it states on every flow it opens (ADR-0055 §6).
     pub(super) fn wire(&self, puller: Puller) -> Puller {

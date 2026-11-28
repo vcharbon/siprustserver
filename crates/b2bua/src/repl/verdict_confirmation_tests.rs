@@ -23,6 +23,7 @@
 //!   only Noops past the router-age bound          → confirmed past the silence bound
 //!   hearing: a new generation that wrote nothing  → unheard until its first write
 //!   hearing: the peer left the set               → unheard, then no flow once confirmed
+//!   a freeze shared with the peer after the connect → not confirmed at the thaw
 //!   no address found, one kept                   → the connect goes to it: not confirmed
 //!   no address found or kept                     → no connect, not confirmed at the bound
 //! ```
@@ -74,7 +75,7 @@ struct Script {
     connects: Mutex<Vec<Instant>>,
     hang_up: watch::Sender<u64>,
     gen: AtomicU64,
-    /// Every stream delivers nothing more, open until hung up.
+    /// Every stream delivers nothing while it is set, open until hung up.
     mute: AtomicBool,
     /// A stream's first frame is a write.
     writes: AtomicBool,
@@ -156,8 +157,8 @@ impl ReplicationConnection for Stream {
         tokio::select! {
             () = async {
                 tokio::time::sleep(gap).await;
-                if self.script.mute.load(Ordering::SeqCst) {
-                    std::future::pending::<()>().await;
+                while self.script.mute.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
                 }
             } => (!self.hung_up()).then(|| self.frame(first)),
             _ = hang_up.changed() => None,
@@ -507,6 +508,37 @@ async fn a_connect_taken_with_no_frame_confirms_at_the_idle_bound() {
     settle().await;
     assert!(confirmed.is_finished());
     assert!(confirmed.await.unwrap(), "no frame: confirmed");
+}
+
+/// A whole-process freeze shared with the peer, right after the peer took the
+/// verdict's connect and before its first frame: only the time this node ran
+/// counts toward the new stream's idle bound and the confirmation's wait, so
+/// the thaw finds the stream open, the peer's frame arrives on it, and the
+/// verdict is refuted.
+///
+/// Timing axes: the freeze starts at the connect and lasts 5 s, past the idle
+/// and connect bounds; this node thaws first, the peer 10 ms later. One bound
+/// armed before the freeze, the stream's idle bound, decides.
+#[tokio::test(start_paused = true)]
+async fn a_freeze_shared_with_the_peer_after_the_connect_refutes_the_verdict() {
+    let (sup, script) = backing_up(fast_config()).await;
+    tick(1_000).await;
+    into_a_long_backoff(&script).await;
+    script.mute.store(true, Ordering::SeqCst);
+    let at = Instant::now();
+    let confirmed = verdict(&sup);
+    settle().await;
+    assert_eq!(script.last_connect(), at, "the peer took the verdict's connect");
+    let awake = sup.awake();
+    awake.hold();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    awake.release();
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    script.mute.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    settle().await;
+    assert!(confirmed.is_finished(), "answered by the peer's first frame");
+    assert!(!confirmed.await.unwrap(), "a frame from the peer: not confirmed");
 }
 
 /// The Backup flow's puller is replaced while the one connect waits (the
