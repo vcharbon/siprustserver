@@ -37,6 +37,41 @@ impl Puller {
         self
     }
 
+    /// Answer `fence` on the Reclaim flow (ADR-0045 item 12); a Backup
+    /// puller ignores it.
+    pub fn with_thaw_fence(mut self, fence: crate::repl::ThawFence) -> Self {
+        self.thaw = self.is_reclaim().then_some(fence);
+        self
+    }
+
+    /// The catch-up a Reclaim stream about to send its request answers.
+    pub(super) fn opening_catch_up(&self) -> Option<u64> {
+        self.thaw.as_ref().map(|fence| fence.stream_opening(self.peer_ordinal()))
+    }
+
+    /// Hand the router the answer to the catch-up `asked`, behind every
+    /// command the stream sent before it.
+    pub(super) fn caught_up(&self, asked: u64) {
+        if let Some(sink) = &self.repl_tx {
+            let peer = self.peer_ordinal().to_string();
+            sink.send(crate::router::ReplCommand::CaughtUp { peer, asked });
+        }
+    }
+
+    /// Resolves once a catch-up later than `opened` is asked of this peer;
+    /// never with no fence or no stream opened on one.
+    pub(super) async fn asked_past(&self, opened: Option<u64>) {
+        match (&self.thaw, opened) {
+            (Some(fence), Some(opened)) => fence.asked_past(self.peer_ordinal(), opened).await,
+            _ => std::future::pending().await,
+        }
+    }
+
+    /// The last catch-up asked of this peer; `None` with no fence.
+    pub(super) fn asked_now(&self) -> Option<u64> {
+        self.thaw.as_ref().map(|fence| fence.asked(self.peer_ordinal()))
+    }
+
     /// Report every write of a primary this puller applies to `probe`
     /// (ADR-0055 §13).
     pub fn with_turn_probe(mut self, probe: crate::turn_probe::TurnProbes) -> Self {

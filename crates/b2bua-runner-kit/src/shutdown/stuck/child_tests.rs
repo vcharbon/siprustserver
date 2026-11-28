@@ -720,6 +720,7 @@ impl Parts {
             replica: b2bua::ReplicaConfig::default(),
             write_path: Default::default(),
             verdict: Default::default(),
+            thaw: Default::default(),
             peer_sip: Default::default(),
         };
         let deps = B2buaDeps {

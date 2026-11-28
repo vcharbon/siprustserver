@@ -156,3 +156,23 @@ fn a_dead_peer_ttl_not_above_a_flow_blip_refuses_boot_naming_the_variables() {
     assert!(e.contains("B2BUA_REPL_DEAD_PEER_TTL_MS"), "msg was: {e}");
     assert!(LinkSettings::from_lookup(lookup(&[("B2BUA_REPL_DEAD_PEER_TTL_MS", "6001")])).is_ok());
 }
+
+/// The freeze gap is at most the idle timeout and the router age a backup
+/// reads as live: a longer one would let a backup confirm a death across a
+/// freeze the thaw fence does not read as one.
+#[test]
+fn a_freeze_gap_a_backup_could_confirm_a_death_across_refuses_boot() {
+    let e = LinkSettings::from_lookup(lookup(&[("B2BUA_FREEZE_GAP_MS", "2001")]))
+        .expect_err("past the router age a backup reads as live");
+    assert!(e.contains("B2BUA_FREEZE_GAP_MS"), "msg was: {e}");
+    let e = LinkSettings::from_lookup(lookup(&[
+        ("B2BUA_FREEZE_GAP_MS", "1500"),
+        ("B2BUA_REPL_IDLE_TIMEOUT_MS", "1200"),
+        ("B2BUA_REPL_NOOP_INTERVAL_MS", "500"),
+    ]))
+    .expect_err("past the idle timeout");
+    assert!(e.contains("B2BUA_REPL_IDLE_TIMEOUT_MS"), "msg was: {e}");
+    let settings =
+        LinkSettings::from_lookup(lookup(&[("B2BUA_FREEZE_GAP_MS", "1000")])).expect("inside both");
+    assert_eq!(settings.thaw().freeze_gap, Duration::from_millis(1000));
+}

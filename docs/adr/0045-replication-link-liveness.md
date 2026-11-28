@@ -82,6 +82,13 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    starved runtime). A freeze shared with the peer reads as no silence of it.
    A bound ending while the heartbeat has not beaten since a gap waits one
    beat, then reads the wall time.
+12. **Thaw fence.** A gap in the node's running past `B2BUA_FREEZE_GAP_MS`
+   (the router's, from its last stamp, or the heartbeat's), or a Reclaim
+   stream that opens, starts a catch-up per backup peer: the router, the
+   dispatcher and the outbox act on no call this node is primary of until a
+   Reclaim stream of its backup answers with its first `Noop` a request sent
+   after the start, or `B2BUA_THAW_CATCHUP_MS` passes. OPTIONS are answered.
+   An unanswered catch-up starts no other on a reconnect until one answers.
 
 ### Settings and their env keys
 
@@ -103,6 +110,7 @@ and the interval after.
 | `B2BUA_REPL_USER_TIMEOUT_MS` | 15000 |
 | `B2BUA_REPL_LOOKUP_TIMEOUT_MS` | 2000 |
 | `B2BUA_REPL_DEAD_PEER_TTL_MS` | 60000 |
+| `B2BUA_FREEZE_GAP_MS` (≤ idle timeout and 2000) / `B2BUA_THAW_CATCHUP_MS` | 2000 / 2000 |
 
 Meanings and bounds: [appendix](appendix/0045-replication-link-liveness.md#settings-and-their-env-keys).
 

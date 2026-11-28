@@ -6,7 +6,9 @@
 //! under `applied` once the call's backup applied the write that records it,
 //! or once the cap counted from the entry's own enqueue expired, whichever
 //! comes first. An entry of a call with no live, bootstrapped backup waits for
-//! nothing. Under `applied` every release is counted by its reason
+//! nothing. The cap counts the node's running time (ADR-0045 item 11), and an
+//! entry of a call the thaw fence holds waits for it before it leaves, behind
+//! the entries before it (item 12). Under `applied` every release is counted by its reason
 //! (`b2bua_repl_outbox_released_total`). No turn waits on the outbox: an entry that cannot leave at once is
 //! sent by the call's drainer task, which a fence aborts with the worker's
 //! in-flight turns. The entries of one call are queued under its per-call
@@ -43,6 +45,11 @@ pub struct Outboxes {
     depth: AtomicUsize,
     /// The worker's in-flight tasks: a fence aborts the drainers with them.
     in_flight: InFlight,
+    /// Holds a call's entries before they leave while it holds the call
+    /// (ADR-0045 item 12).
+    thaw: Option<crate::repl::ThawFence>,
+    /// This node's running time, which the cap counts.
+    awake: crate::repl::Awake,
 }
 
 /// One call's queued entries. It exists while the call has an entry that
@@ -87,7 +94,21 @@ impl Outboxes {
             calls: Mutex::default(),
             depth: AtomicUsize::new(0),
             in_flight,
+            thaw: None,
+            awake: Default::default(),
         }
+    }
+
+    /// Count the cap in `awake`'s running time, and hold a call's entries
+    /// while `fence` holds the call (builder-style; ADR-0045 items 11, 12).
+    pub fn with_thaw_fence(
+        mut self,
+        fence: Option<crate::repl::ThawFence>,
+        awake: crate::repl::Awake,
+    ) -> Self {
+        self.thaw = fence;
+        self.awake = awake;
+        self
     }
 
     /// Entries queued or being sent across every call.
@@ -110,6 +131,10 @@ impl Outboxes {
         effects: Effects,
     ) {
         let wait = wait.filter(|_| self.level == SyncLevel::Applied);
+        if self.thaw.as_ref().is_some_and(|fence| fence.holds_effects(call_ref)) {
+            self.queue(call_ref, wait, effects);
+            return;
+        }
         let ready = match &wait {
             None => Released::AtOnce,
             Some(target) if self.applied(target) => Released::Applied,
@@ -207,6 +232,9 @@ impl Outboxes {
                 Some(target) => self.wait(&call_ref, target, enqueued, &outbox.kick).await,
             };
             let Some(released) = released else { continue };
+            if let Some(fence) = &self.thaw {
+                fence.cleared(&call_ref).await;
+            }
             let _sending = outbox.sending.lock().await;
             let entry = {
                 let mut entries = outbox.entries();
@@ -253,7 +281,8 @@ impl Outboxes {
         kick: &Notify,
     ) -> Option<Released> {
         let Some(log) = &self.changelog else { return Some(Released::AtOnce) };
-        let deadline = enqueued + self.cap;
+        let capped = self.awake.ran_for(enqueued, self.cap);
+        tokio::pin!(capped);
         let current = |at| {
             let now = log.position_of(&target.peer, target.partition, call_ref);
             now.map_or(at, |now| std::cmp::max(at, now))
@@ -272,7 +301,7 @@ impl Outboxes {
                         at = moved;
                     }
                 },
-                () = tokio::time::sleep_until(deadline) => return Some(Released::Capped),
+                () = &mut capped => return Some(Released::Capped),
                 () = kick.notified() => return None,
             }
         }

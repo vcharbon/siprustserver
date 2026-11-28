@@ -90,6 +90,7 @@ impl ReplWiring {
             replica: self.replica,
             write_path: b2bua::repl::WritePath { sync: self.sync, ..Default::default() },
             verdict: Default::default(),
+            thaw: Default::default(),
             peer_sip: self.addresses.peer_sip(),
         };
         (setup, store, sim_membership)

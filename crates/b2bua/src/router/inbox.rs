@@ -6,7 +6,8 @@
 //! when that turn was itself an OPTIONS and other work is ready, one more
 //! turn. Among themselves the other sources keep `select!`'s fairness: the
 //! transaction event queue, the timer fires, the re-entry channel, the
-//! fail-back commands and what readmission releases. The unattributed lane,
+//! fail-back commands, what readmission releases and the thaw hold falling
+//! due. The unattributed lane,
 //! when the layer runs one, comes last: a request that names no call is taken
 //! only while every other source has nothing ready, so a flood of them delays
 //! no work of a call (ADR-0050 §13). A source whose senders are all gone
@@ -14,9 +15,10 @@
 //! reads it again every [`GATE_REREAD`], so the state the transaction layer
 //! reads on each new INVITE's arrival follows the queue with no traffic
 //! taken; the router task stays the gate's one writer. A loop that takes
-//! nothing for [`ROUTER_TICK`] ticks: it stamps the router's pulse and waits
-//! again, so the pulse's age bounds an idle wait too, and an idle router the
-//! runtime no longer polls reads stalled.
+//! nothing for [`ROUTER_TICK`] ticks: it tells the thaw fence how long it
+//! stood since its last stamp, stamps the router's pulse and waits again, so
+//! the pulse's age bounds an idle wait too, and an idle router the runtime no
+//! longer polls reads stalled.
 
 use std::time::Duration;
 
@@ -26,6 +28,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::readmission::ReadmissionGate;
+use super::thaw_hold::ThawHold;
 use super::txn_event::Arrival;
 use super::{txn_event, ReplCommand, RouterCtx, Work};
 
@@ -104,6 +107,7 @@ impl Inbox {
         &mut self,
         ctx: &RouterCtx,
         readmission: &mut ReadmissionGate,
+        thaw: &ThawHold,
     ) -> Taken {
         let mut tick_due = Instant::now() + ROUTER_TICK;
         loop {
@@ -129,6 +133,7 @@ impl Inbox {
                 (reentry_rx, *reentry_open),
                 repl_rx,
                 readmission,
+                thaw,
             );
             let tick = tokio::time::sleep_until(tick_due);
             let next = if *after_keepalive {
@@ -174,6 +179,9 @@ impl Inbox {
                     }
                 }
                 Next::Tick => {
+                    if let Some(fence) = &ctx.thaw {
+                        fence.router_woke(ctx.router_pulse.age());
+                    }
                     ctx.router_pulse.ticked();
                     tick_due = Instant::now() + ROUTER_TICK;
                 }
@@ -194,6 +202,7 @@ async fn next_other(
     (reentry_rx, reentry_open): (&mut mpsc::UnboundedReceiver<CallEvent>, bool),
     repl_rx: &mut Option<mpsc::UnboundedReceiver<ReplCommand>>,
     readmission: &mut ReadmissionGate,
+    thaw: &ThawHold,
 ) -> Next {
     tokio::select! {
         ev = txn_rx.recv() => match ev {
@@ -220,6 +229,7 @@ async fn next_other(
             None => Next::ReplClosed,
         },
         cmds = readmission.released() => Next::Work(Work::Released(cmds)),
+        () = thaw.due(ctx) => Next::Work(Work::Thawed),
         () = sleep_until(gate_due), if gate_due.is_some() => Next::GateDue,
     }
 }

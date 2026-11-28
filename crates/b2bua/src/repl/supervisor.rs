@@ -180,6 +180,9 @@ struct SupervisorInner {
     /// This node's running time, its heartbeat started by
     /// [`start`](ReplicationSupervisor::start).
     awake: super::Awake,
+    /// The thaw fence each Reclaim puller answers (ADR-0045 item 12); `None`
+    /// until [`set_thaw_fence`](ReplicationSupervisor::set_thaw_fence).
+    thaw: Mutex<Option<super::ThawFence>>,
 }
 
 impl SupervisorInner {
@@ -263,6 +266,7 @@ impl ReplicationSupervisor {
                 started_at: Mutex::new(None),
                 peer_sip: Mutex::new(super::PeerSip::Unknown),
                 awake: super::Awake::default(),
+                thaw: Mutex::new(None),
             }),
         }
     }

@@ -29,6 +29,12 @@ impl ReplicationSupervisor {
         self.inner.awake.clone()
     }
 
+    /// Wire the thaw fence every Reclaim puller answers (ADR-0045 item 12).
+    /// Call **before** [`start`](Self::start).
+    pub fn set_thaw_fence(&self, fence: crate::repl::ThawFence) {
+        *wiring(&self.inner.thaw) = Some(fence);
+    }
+
     /// Hand a spawned `puller` what the host wired, and this worker's identity
     /// it states on every flow it opens (ADR-0055 §6).
     pub(super) fn wire(&self, puller: Puller) -> Puller {
@@ -39,6 +45,10 @@ impl ReplicationSupervisor {
         };
         let puller = match wiring(&self.inner.capacity).clone() {
             Some(gate) => puller.with_capacity(gate),
+            None => puller,
+        };
+        let puller = match wiring(&self.inner.thaw).clone() {
+            Some(fence) => puller.with_thaw_fence(fence),
             None => puller,
         };
         puller

@@ -100,6 +100,7 @@ mod stuck;
 pub(crate) mod takeover_window;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod thaw_hold;
 pub(crate) mod topology_cookie;
 #[cfg(test)]
 mod topology_cookie_tests;
@@ -216,6 +217,10 @@ pub struct RouterCtx {
     /// verdict (ADR-0047 D1). `None` on an unwired node: a verdict there
     /// stands alone.
     pub(crate) peer_streams: Option<crate::repl::ReplicationSupervisor>,
+    /// After a gap in this node's running, what holds the work of a call
+    /// until its backup caught up (ADR-0045 item 12). `None` on an unwired
+    /// node: no backup can have taken a call over.
+    pub(crate) thaw: Option<crate::repl::ThawFence>,
     /// Worker-side overload signal stamped on every OPTIONS-200 reply as
     /// `X-Overload: v=1; elu=…; gc=…; adm=…`. The front proxy's ELU-band AIMD
     /// (`sip_proxy::load_observer`) consumes it; the EWMAs advance only while a
@@ -357,6 +362,10 @@ pub enum ReplCommand {
     /// real stop. Its calls this node backs up with an INVITE transaction to
     /// serve are taken over at once (`departure`, ADR-0047). Sent once per stop.
     PeerDeparted(String),
+    /// The first `Noop` of a Reclaim stream from `peer`, behind every command
+    /// that stream sent before it: the stream answered the catch-up `asked`
+    /// of the thaw fence ([`crate::repl::ThawFence`]).
+    CaughtUp { peer: String, asked: u64 },
 }
 
 /// A write of a call's primary, as a backup applied it to its Element.
@@ -380,6 +389,9 @@ enum Work {
     /// What `readmission` held: the arming of parked calls, then the reclaim
     /// commands in arrival order.
     Released(readmission::Released),
+    /// The thaw fence changed or a catch-up bound passed: the events it held
+    /// may be free (`thaw_hold`).
+    Thawed,
 }
 
 /// Run the router loop over the txn-event + timer-fire channels until both close.
@@ -389,7 +401,10 @@ enum Work {
 /// stamped on `ctx.router_pulse` from the instant it takes work until it waits
 /// again. What it takes next, the keepalive lane's OPTIONS first, is
 /// `inbox`'s; an OPTIONS is answered on this loop as any event, in the
-/// lane's arrival order (ADR-0050 §12).
+/// lane's arrival order (ADR-0050 §12). Each turn tells the thaw fence how
+/// long the loop stood since its last stamp, takes in first the events the
+/// fence no longer holds, and holds its own event while the fence holds its
+/// call (`thaw_hold`).
 pub async fn run(
     ctx: Arc<RouterCtx>,
     txn_rx: sip_txn::TransactionEvents,
@@ -400,15 +415,23 @@ pub async fn run(
     let mut readmission = ReadmissionGate::new(ctx.readiness.own_endpoint_ready());
     let mut parks = DeferredParks::default();
     let pulse = ctx.router_pulse.clone();
+    let mut thaw = thaw_hold::ThawHold::default();
     let mut inbox = inbox::Inbox::new(txn_rx, timer_rx, reentry_rx, repl_rx);
     loop {
-        let work = match inbox.next(&ctx, &mut readmission).await {
+        let work = match inbox.next(&ctx, &mut readmission, &thaw).await {
             inbox::Taken::Keepalive(ev) => txn_event::work(ev, ctx.clock.now_ms()),
             inbox::Taken::Work(work) => work,
             inbox::Taken::Closed => break,
         };
+        let idle = pulse.age();
         pulse.turning();
         ctx.turn_probe.router_turn(&ctx.config.self_ordinal).await;
+        if let Some(fence) = &ctx.thaw {
+            fence.router_woke(idle + pulse.age());
+        }
+        for (ev, arrival) in thaw.released(&ctx) {
+            ingress::on_event(&ctx, ev, arrival, Some(&parks)).await;
+        }
         match work {
             Work::Event(ev, arrival) => {
                 if let Some((call_ref, ended)) = reclaim::deferred::arming_ended_of(&ev) {
@@ -419,10 +442,11 @@ pub async fn run(
                             readmission.held_back(call_ref);
                         }
                     }
-                } else {
+                } else if let Some((ev, arrival)) = thaw.take(&ctx, ev, arrival) {
                     ingress::on_event(&ctx, ev, arrival, Some(&parks)).await;
                 }
             }
+            Work::Thawed => {}
             Work::BudgetTripped(trip) => message_budget::end_calls_holding(&ctx, &trip),
             Work::Repl(cmd) => {
                 if let Some(cmd) = readmission.admit(cmd) {
@@ -495,5 +519,10 @@ async fn on_repl_command(
             dropped_on_delete::offer(ctx, call_ref, incarnation).await
         }
         ReplCommand::PeerDeparted(ordinal) => departure::take_over_departed(ctx, &ordinal),
+        ReplCommand::CaughtUp { peer, asked } => {
+            if let Some(fence) = &ctx.thaw {
+                fence.caught_up(&peer, asked);
+            }
+        }
     }
 }

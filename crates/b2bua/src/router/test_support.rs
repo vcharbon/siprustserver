@@ -144,6 +144,7 @@ pub async fn node_probed(
         replica: crate::node::replica::ReplicaConfig::default(),
         write_path: Default::default(),
         verdict: Default::default(),
+        thaw: Default::default(),
         peer_sip: Default::default(),
     };
     let config = B2buaConfig {

@@ -21,7 +21,15 @@
 //!                                     after a flow last served it        (60000)
 //!   B2BUA_REPL_BOOTSTRAP_HARD_TIMEOUT_MS  a cold flow's bound on reaching
 //!                                     its peer and catching up           (10000)
+//!   B2BUA_FREEZE_GAP_MS               a gap in this node's running that
+//!                                     starts a thaw catch-up             (2000)
+//!   B2BUA_THAW_CATCHUP_MS             how long a call's work waits for its
+//!                                     backup to catch up after it        (2000)
 //! ```
+//!
+//! The freeze gap is at most the idle timeout and the router age a backup
+//! reads as live (2000 ms): a gap a backup could confirm a death across starts
+//! a catch-up (ADR-0045 item 12).
 //!
 //! Unset takes the default. A value that is not a positive integer refuses the
 //! boot naming its variable, and so does one the kernel would not take as
@@ -68,7 +76,7 @@
 
 use std::time::Duration;
 
-use b2bua::repl::{PullerConfig, ServeConfig};
+use b2bua::repl::{PullerConfig, ServeConfig, ThawBounds, ROUTER_AGE_BOUND};
 use repl_net::SocketSettings;
 use sip_clock::wall::millis_u64;
 
@@ -86,12 +94,15 @@ pub(crate) struct LinkSettings {
     pub(crate) lookup_timeout: Duration,
     pub(crate) dead_peer_ttl: Duration,
     pub(crate) bootstrap_hard_timeout: Duration,
+    pub(crate) freeze_gap: Duration,
+    pub(crate) thaw_catchup: Duration,
 }
 
 impl Default for LinkSettings {
     fn default() -> Self {
         let puller = PullerConfig::default();
         let serve = ServeConfig::default();
+        let thaw = ThawBounds::default();
         Self {
             connect_timeout: Duration::from_millis(puller.connect_timeout_ms),
             backoff_max: Duration::from_millis(puller.backoff_max_ms),
@@ -106,6 +117,8 @@ impl Default for LinkSettings {
                 u64::try_from(b2bua::repl::DEFAULT_DEAD_PEER_TTL_MS).unwrap_or(u64::MAX),
             ),
             bootstrap_hard_timeout: Duration::from_millis(puller.bootstrap_hard_timeout_ms),
+            freeze_gap: thaw.freeze_gap,
+            thaw_catchup: thaw.catch_up,
         }
     }
 }
@@ -172,7 +185,19 @@ impl LinkSettings {
                 "B2BUA_REPL_BOOTSTRAP_HARD_TIMEOUT_MS",
                 d.bootstrap_hard_timeout,
             )?,
+            freeze_gap: ms("B2BUA_FREEZE_GAP_MS", d.freeze_gap)?,
+            thaw_catchup: ms("B2BUA_THAW_CATCHUP_MS", d.thaw_catchup)?,
         };
+        let freeze_cap = settings.idle_timeout.min(ROUTER_AGE_BOUND);
+        if settings.freeze_gap > freeze_cap {
+            return Err(format!(
+                "B2BUA_FREEZE_GAP_MS ({} ms) must be at most B2BUA_REPL_IDLE_TIMEOUT_MS and the \
+                 router age a backup reads as live ({} ms): a freeze a backup can confirm a \
+                 death across must start a catch-up",
+                settings.freeze_gap.as_millis(),
+                freeze_cap.as_millis()
+            ));
+        }
         let floor = Duration::from_millis(PullerConfig::default().backoff_init_ms);
         if settings.backoff_max < floor {
             return Err(format!(
@@ -203,6 +228,11 @@ impl LinkSettings {
     /// The dead-peer TTL in the change log's unit.
     pub(crate) fn dead_peer_ttl_ms(&self) -> i64 {
         i64::try_from(self.dead_peer_ttl.as_millis()).unwrap_or(i64::MAX)
+    }
+
+    /// The thaw fence's bounds (ADR-0045 item 12).
+    pub(crate) fn thaw(&self) -> ThawBounds {
+        ThawBounds { freeze_gap: self.freeze_gap, catch_up: self.thaw_catchup }
     }
 
     /// The pullers' configuration: the default backoff floor, these link

@@ -65,6 +65,8 @@ pub struct ReplicationSetup {
     pub write_path: crate::repl::WritePath,
     /// How a proxy's dead verdicts are read (ADR-0050 §3).
     pub verdict: crate::repl::VerdictBounds,
+    /// The thaw fence's freeze and catch-up bounds (ADR-0045 item 12).
+    pub thaw: crate::repl::ThawBounds,
     /// Where each peer takes SIP: a routed datagram of a call a peer holds is
     /// relayed there ([`crate::relay`]).
     pub peer_sip: crate::repl::PeerSip,

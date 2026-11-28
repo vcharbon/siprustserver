@@ -34,6 +34,7 @@ mod self_endpoint;
 mod server;
 mod store;
 mod supervisor;
+mod thaw_fence;
 mod verdict_bounds;
 mod write_path;
 
@@ -57,6 +58,7 @@ pub use self_endpoint::{SelfEndpoint, WithdrawalCondition};
 pub use server::{ReplServer, ServeConfig};
 pub use store::ReplicatingCallStore;
 pub use supervisor::{Hearing, PeerLink, ReplicationSupervisor, HEARD_WITHIN};
+pub use thaw_fence::{ThawBounds, ThawFence, DEFAULT_FREEZE_GAP_MS, DEFAULT_THAW_CATCHUP_MS};
 pub use verdict_bounds::{VerdictBounds, DEFAULT_HOLD_MS as DEFAULT_VERDICT_HOLD_MS};
 pub use write_path::{SyncLevel, WritePath};
 

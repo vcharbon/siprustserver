@@ -73,6 +73,7 @@ impl Puller {
                 asks: None,
                 kept: Default::default(),
                 awake: Default::default(),
+                thaw: None,
             },
             status_rx,
         )

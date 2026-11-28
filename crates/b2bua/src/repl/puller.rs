@@ -66,6 +66,10 @@
 //!   `sleep`+`select`, **not** a `DelayQueue` — CLAUDE.md aliasing hazard). A
 //!   stream that stayed connected for `idle_timeout_ms` resets `attempt`: the
 //!   next wait is the floor.
+//! - Reclaim flow with a thaw fence (ADR-0045 item 12): each stream opens a
+//!   catch-up of the peer before its request and its first `Noop` answers it,
+//!   behind every command the stream sent the router before; a catch-up asked
+//!   later leaves the stream and pulls again at once, a backoff included.
 //! - a connect asked for at once ([`ConnectNow`]) ends the backoff and starts a
 //!   connect in flight afresh; that connect's outcome answers it, and its
 //!   failure does not advance `attempt` (ADR-0047 D1).
@@ -132,6 +136,9 @@ enum RunOutcome {
     /// W). `lasted`: the stream stayed connected for the idle bound, so the
     /// backoff starts again from its floor.
     Disconnected { lasted: bool },
+    /// A catch-up was asked past the stream's (ADR-0045 item 12): it is
+    /// opened again at once, the backoff where it stood.
+    Reopen,
     /// The cancel signal fired (Park / shutdown) → stop running.
     Cancelled,
 }
@@ -226,6 +233,10 @@ pub struct Puller {
     /// This node's running time: the idle and connect bounds count it only
     /// (ADR-0045). A puller built alone counts the wall time.
     awake: super::Awake,
+    /// The thaw fence a Reclaim stream answers (ADR-0045 item 12): each
+    /// stream starts a catch-up of the peer, its first `Noop` answers it, and
+    /// a catch-up asked past it opens the stream again. `None` answers none.
+    thaw: Option<super::ThawFence>,
 }
 
 impl Puller {
@@ -291,6 +302,7 @@ impl Puller {
             self.status_tx.send_if_modified(|s| std::mem::replace(&mut s.streaming, false));
             match outcome {
                 RunOutcome::Cancelled => return,
+                RunOutcome::Reopen => {}
                 outcome @ (RunOutcome::ConnectFailed | RunOutcome::Disconnected { .. }) => {
                     // ---- Backoff{attempt} ---- retain W (status already holds it).
                     if outcome == (RunOutcome::Disconnected { lasted: true }) {
@@ -309,11 +321,13 @@ impl Puller {
                     self.note_state("backoff", &format!("attempt {attempt}, retry in {ms}ms"));
                     // The hard timer must keep ticking through backoff so an
                     // unreachable peer still becomes bootstrap-complete on time;
-                    // a connect asked for at once ends it.
+                    // a connect asked for at once, or a catch-up, ends it.
+                    let asked = self.asked_now();
                     let backoff = async {
                         tokio::select! {
                             () = tokio::time::sleep(Duration::from_millis(ms)) => {}
                             () = asks.next() => {}
+                            () = self.asked_past(asked) => {}
                         }
                     };
                     let fire_hard = self.select_with_deadline(backoff, &mut cancel, deadline);
@@ -375,6 +389,14 @@ impl Puller {
         RunOutcome::Disconnected { lasted: connected_at.elapsed() >= idle }
     }
 
+    /// Leave a stream a catch-up was asked past: the copies its last batch
+    /// refused meet the live copy now, and the next stream's request answers.
+    fn reopened(&self) -> RunOutcome {
+        self.note_state("reopen", "a catch-up is asked: pulling again at once");
+        self.release_meetings();
+        RunOutcome::Reopen
+    }
+
     /// Send `frame` within `send_stall_ms`; `false` when the stream failed or
     /// the send stayed blocked (ADR-0045).
     async fn send(&self, conn: &dyn ReplicationConnection, frame: Frame) -> bool {
@@ -424,6 +446,8 @@ impl Puller {
         // advance W and apply the Reverse rule from the first frame. A cold pull
         // starts pre-bootstrap: apply ungated, hold W until the first Noop.
         let mut bootstrapped = since != Watermark::new(0, 0);
+        let opened = self.opening_catch_up();
+        let mut answered = false;
         if !self.send(conn.as_ref(), req).await {
             if !bootstrapped {
                 self.bootstrap_dropped(0);
@@ -477,6 +501,7 @@ impl Puller {
                         }
                         continue;
                     }
+                    () = self.asked_past(opened) => break self.reopened(),
                     () = cancelled(cancel) => return RunOutcome::Cancelled,
                 },
                 None => tokio::select! {
@@ -488,6 +513,7 @@ impl Puller {
                         self.release_meetings();
                         continue;
                     }
+                    () = self.asked_past(opened) => break self.reopened(),
                     () = cancelled(cancel) => return RunOutcome::Cancelled,
                 },
             };
@@ -590,6 +616,10 @@ impl Puller {
                         }
                     }
                     self.release_meetings();
+                    if let Some(asked) = opened.filter(|_| !answered) {
+                        self.caught_up(asked);
+                    }
+                    answered = true;
                     // Every `Noop` is answered with the position it announced:
                     // the first one is the bootstrap's own claim (every scan body
                     // is applied by now), the idle ones keep the claim fresh

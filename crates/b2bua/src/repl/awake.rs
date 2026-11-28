@@ -116,6 +116,17 @@ impl Awake {
         });
     }
 
+    /// The last closed gap, `(start, end)`; `None` before the first.
+    pub fn last_gap(&self) -> Option<(Instant, Instant)> {
+        self.0.borrow().gaps.back().copied()
+    }
+
+    /// Whether this node reads as not running now: held frozen, or its
+    /// heartbeat late past [`GAP_SLACK`], a gap the next beat closes.
+    pub fn not_running(&self) -> bool {
+        self.0.borrow().held_since.is_some() || self.gap_open()
+    }
+
     /// Whether the heartbeat has not beaten for longer than [`GAP_SLACK`],
     /// the node not held.
     fn gap_open(&self) -> bool {

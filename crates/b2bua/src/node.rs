@@ -226,6 +226,14 @@ impl B2buaCore {
                 supervisor.set_capacity(capacity.clone());
                 supervisor.set_turn_probe(turn_probe.clone());
                 supervisor.set_peer_sip(setup.peer_sip.clone());
+                let thaw = crate::repl::ThawFence::new(
+                    setup.thaw,
+                    supervisor.awake(),
+                    router_pulse.clone(),
+                    state.clone(),
+                    self_ordinal.clone(),
+                );
+                supervisor.set_thaw_fence(thaw.clone());
                 supervisor.start(setup.membership.clone());
 
                 // Serve our changelog to pulling peers. `ReplServer` reads bodies
@@ -284,7 +292,7 @@ impl B2buaCore {
                         }
                     },
                 ));
-                (readiness, Some(supervisor), Some((repl_tx, repl_rx)))
+                (readiness, Some((supervisor, thaw)), Some((repl_tx, repl_rx)))
             }
             // Unwired: always-200 OPTIONS, no replication; its boot instant is its incarnation.
             None => (
@@ -294,6 +302,7 @@ impl B2buaCore {
                 None,
             ),
         };
+        let (supervisor, thaw) = supervisor.unzip();
         readiness.gate_options_on_queue(config.event_queue_gate, txn.metrics().clone(), switch);
         // One `Option` holds both halves of the fail-back channel: the router's
         // receiver exists only alongside the retained sender.
@@ -318,10 +327,13 @@ impl B2buaCore {
             metrics.clone(),
         )
         .with_new_call_bounds(config.new_call_permits(), config.new_call_queue_headroom())
-        .with_failure_hook(reaper.failure_hook());
+        .with_failure_hook(reaper.failure_hook())
+        .with_thaw_fence(thaw.clone());
         // The reaper's verdict ends a capped call, with its sweep on or off.
         let dispatcher = dispatcher.with_lifetime_cap(config.max_messages_per_call_lifetime);
-        let outboxes = router::Outboxes::new(wired, metrics.clone(), dispatcher.in_flight());
+        let awake = supervisor.as_ref().map(crate::repl::ReplicationSupervisor::awake);
+        let outboxes = router::Outboxes::new(wired, metrics.clone(), dispatcher.in_flight())
+            .with_thaw_fence(thaw.clone(), awake.unwrap_or_default());
         // Compose the registered services' state-gated rules above the core
         // defaults (ADR-0016). With an empty `services` this is exactly
         // `default_rules()`. Note: in-tree `transfer` rides
@@ -389,6 +401,7 @@ impl B2buaCore {
             departed: supervisor.as_ref().map(crate::repl::departed_probe),
             takeover_window,
             peer_streams: supervisor.clone(),
+            thaw,
             overload: overload.clone(),
             capacity: capacity.clone(),
             refusals: refusals.clone(),
