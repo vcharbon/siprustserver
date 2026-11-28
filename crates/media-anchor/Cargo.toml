@@ -27,6 +27,7 @@ b2bua-harness = { path = "../b2bua-harness" }
 call = { path = "../call" }
 media-harness = { path = "../media-harness" }
 scenario-harness = { path = "../scenario-harness" }
+sip-message = { path = "../sip-message" }
 sip-net = { path = "../sip-net" }
 sip-net-testkit = { path = "../sip-net-testkit" }
 tokio = { workspace = true, features = ["test-util"] }

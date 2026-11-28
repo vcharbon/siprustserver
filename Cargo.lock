@@ -2798,6 +2798,7 @@ dependencies = [
  "media-relay",
  "media-relay-core",
  "scenario-harness",
+ "sip-message",
  "sip-net",
  "sip-net-testkit",
  "tokio",
