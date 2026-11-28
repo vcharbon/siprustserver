@@ -20,7 +20,7 @@
 //!   t0-        every stream between the survivor and the elder is cut: no flow
 //!              carries the elder's Backup sub-log for it
 //!   t0         the endpoint reads terminating; the elder latches Draining and drains
-//!   t0+5 s     the grace ends with nothing reported ⇒ exit grace_peers_behind
+//!   t0+8 s     the grace ends with nothing reported ⇒ exit grace_peers_behind
 //!   then       the flow returns, the endpoint leaves the slice, the process exits
 //!              and a replacement of the same ordinal reclaims the call
 //!   alice ──BYE──▶ proxy ──▶ replacement ──▶ 200
@@ -44,13 +44,13 @@ const PROXY: &str = "127.0.0.1:5080";
 const B1: &str = "127.0.0.1:5091";
 const B2: &str = "127.0.0.1:5092";
 
-/// The deployed shutdown bounds: the 5 s ceiling with the caught-up exit's 1 s
-/// floor (ADR-0031 D2).
-const GRACE: Duration = Duration::from_secs(5);
+/// The deployed shutdown bounds: the 8 s ceiling with the caught-up exit's
+/// 2.6 s floor (ADR-0031 D2).
+const GRACE: Duration = Duration::from_secs(8);
 const BOUNDS: DrainBounds = DrainBounds {
     grace: GRACE,
     accept: Duration::from_millis(2_600),
-    floor: Duration::from_millis(1000),
+    floor: Duration::from_millis(2_600),
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::ZERO,
 };

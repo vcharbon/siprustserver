@@ -12,8 +12,8 @@
 //!   established · counted on x, y, z · the survivor's Backup flow at the head
 //!   one release queued on the elder, its limiter answer held back
 //!   t0        withdrawn, drain begins
-//!   t0+1 s    the floor: caught up, the flush begins (the release in flight)
-//!   t0+2.5 s+ the limiter answers as the live call logs a change: the
+//!   t0+2.6 s  the floor: caught up, the flush begins (the release in flight)
+//!   t0+4.1 s+ the limiter answers as the live call logs a change: the
 //!             release lands, the flush ends with the backup behind
 //!   then      exit caught_up once the backup applied that change
 //!   then      the process exits, a replacement reclaims the call, BYE ends it
@@ -54,16 +54,16 @@ const LIMITER_ADDR: &str = "10.0.0.1:8080";
 const IDS: [&str; 3] = ["x", "y", "z"];
 
 /// The deployed shutdown bounds.
-const FLOOR: Duration = Duration::from_millis(1000);
+const FLOOR: Duration = Duration::from_millis(2_600);
 const BOUNDS: DrainBounds = DrainBounds {
-    grace: Duration::from_secs(5),
+    grace: Duration::from_secs(8),
     accept: Duration::from_millis(2_600),
     floor: FLOOR,
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::ZERO,
 };
 /// When the limiter may answer the queued release, from the drain's start.
-const ANSWERED_AT: Duration = Duration::from_millis(2_500);
+const ANSWERED_AT: Duration = Duration::from_millis(4_100);
 /// The step the timeline advances by, so an exit is seen within it.
 const STEP: Duration = Duration::from_millis(10);
 

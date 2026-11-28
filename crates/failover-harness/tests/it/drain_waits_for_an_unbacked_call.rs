@@ -35,11 +35,11 @@ const PROXY: &str = "127.0.0.1:5080";
 const B1: &str = "127.0.0.1:5091";
 const B2: &str = "127.0.0.1:5092";
 
-const GRACE: Duration = Duration::from_secs(5);
+const GRACE: Duration = Duration::from_secs(8);
 const BOUNDS: DrainBounds = DrainBounds {
     grace: GRACE,
     accept: Duration::from_millis(2_600),
-    floor: Duration::from_millis(1000),
+    floor: Duration::from_millis(2_600),
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::ZERO,
 };

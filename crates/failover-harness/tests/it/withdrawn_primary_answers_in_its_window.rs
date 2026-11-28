@@ -19,7 +19,7 @@
 //!   +1.8 s    A, C: the replacement's address is published, it reclaims the
 //!                   call, then it is judged alive
 //!   +2.1 s    A: SIGKILL · C: dead since t0
-//!   +5 s      B: the drain returns, the endpoint leaves the slice (peers park it),
+//!   +8 s      B: the drain returns, the endpoint leaves the slice (peers park it),
 //!                the process exits; only then the replacement comes up, is
 //!                published and reclaims the answered copy
 //!   INVITE+30 s  the ring deadline fires on the reclaimed copy
@@ -87,14 +87,14 @@ const ALIVE_AT: i64 = 2_200;
 
 /// The shutdown grace the SIGTERM starts — longer than the force-delete window,
 /// so case A's kill lands inside the drain and case B's drain runs it out.
-const GRACE: Duration = Duration::from_secs(5);
+const GRACE: Duration = Duration::from_secs(8);
 
-/// The drain's bounds: the same 5 s ceiling, with the caught-up exit's 1 s floor
-/// (ADR-0031 D2) — a request routed before the withdrawal is still served.
+/// The drain's bounds: the same 8 s ceiling, with the caught-up exit's 2.6 s
+/// floor (ADR-0031 D2) — a request routed before the withdrawal is still served.
 pub(crate) const BOUNDS: failover_harness::DrainBounds = failover_harness::DrainBounds {
     grace: GRACE,
     accept: Duration::from_millis(2_600),
-    floor: Duration::from_millis(1000),
+    floor: Duration::from_millis(2_600),
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::ZERO,
 };
