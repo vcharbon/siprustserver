@@ -90,6 +90,7 @@ mod ids;
 mod invite;
 mod ladder;
 mod log_dump;
+mod media_dump;
 mod out_of_dialog;
 mod panic_note;
 mod party;

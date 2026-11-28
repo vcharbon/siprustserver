@@ -35,6 +35,9 @@ observe = { path = "../observe" }
 observe-testkit = { path = "../observe-testkit" }
 sip-net = { path = "../sip-net" }
 sip-net-testkit = { path = "../sip-net-testkit" }
+# The media plane of a run: its records and stream views, on the report and
+# the ladder.
+rtp-trace = { path = "../rtp-trace" }
 layer-harness = { path = "../layer-harness" }
 seq-report = { path = "../seq-report" }
 # HTTP exchanges a run records on its `Recorder` join the ladder.
@@ -44,6 +47,8 @@ sip-clock = { path = "../sip-clock", features = ["testkit"] }
 
 [dev-dependencies]
 tokio = { workspace = true }
+# The RTP packets the media-plane tests send.
+rtp-wire = { path = "../rtp-wire" }
 # The HTTP sample runs on real sockets too.
 http-net = { path = "../http-net", features = ["real"] }
 # Test-only: the harness itself never emits. Its own tests log through the

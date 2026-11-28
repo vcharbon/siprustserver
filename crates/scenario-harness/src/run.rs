@@ -144,6 +144,19 @@ impl RunReport {
         to_http_entries(&self.recorder.for_tag::<HttpNetworkEvent>(HTTP_TAG).snapshot())
     }
 
+    /// The media trace of the run: one record per RTP or RTCP datagram its
+    /// recording saw, in stamp order on the SIP events' sequence, queryable
+    /// by flow; empty for a run that recorded no media. Read when asked,
+    /// never at `finish`.
+    pub fn media(&self) -> rtp_trace::MediaTrace {
+        sip_net_testkit::media_trace(&self.recorder)
+    }
+
+    /// The stream view of each RTP flow of the run, read with `options`.
+    pub fn streams(&self, options: &rtp_trace::StreamOptions) -> Vec<rtp_trace::StreamView> {
+        self.media().streams(options)
+    }
+
     /// The recorder's drained scenario state (lanes + anomalies).
     pub fn scenario(&self) -> RecordedScenario {
         self.recorder.snapshot()

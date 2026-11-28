@@ -24,6 +24,7 @@ mod fork_route_set;
 mod harness_log_capture;
 mod http_exchanges;
 mod load_dialog_judges;
+mod media_plane;
 mod non_2xx_ack_hop;
 mod presentation;
 mod proxy_record_route;

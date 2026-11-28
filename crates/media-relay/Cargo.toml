@@ -23,6 +23,7 @@ tokio = { workspace = true }
 
 [dev-dependencies]
 media-harness = { path = "../media-harness" }
+rtp-trace = { path = "../rtp-trace" }
 rtp-wire = { path = "../rtp-wire" }
 scenario-harness = { path = "../scenario-harness" }
 sip-clock = { path = "../sip-clock", features = ["testkit"] }

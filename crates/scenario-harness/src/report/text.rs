@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use http_net_testkit::{HttpOutcome, RecordedHttpEntry};
 use layer_harness::{Lane, NetworkTag, RecordedScenario, TransportKind};
-use seq_report::Anomaly;
+use seq_report::SeqDoc;
 use sip_net_testkit::RecordedSipEntry;
 
 use super::wire::{facets, format_clock, wire_text};
@@ -115,32 +115,25 @@ pub struct TextReports {
     pub files: BTreeMap<String, String>,
 }
 
-/// Render the global + per-endpoint + per-service text views. Pure — call
-/// [`TextReports::write_to`] to materialise them on disk.
+/// Render the global + per-endpoint + per-service text views: the global one
+/// from `doc`, the run's doc of every plane, whose title and description name
+/// the run; the others from the run's SIP `entries` and `http` exchanges, with
+/// the run's `passed`. Pure — call [`TextReports::write_to`] to materialise
+/// them on disk.
 pub fn render(
-    scenario_name: &str,
-    description: Option<&str>,
+    doc: &SeqDoc,
     entries: &[RecordedSipEntry],
     http: &[RecordedHttpEntry],
     scenario: &RecordedScenario,
     passed: bool,
-    extra_anomalies: &[Anomaly],
 ) -> TextReports {
+    let (scenario_name, description) = (doc.title.as_str(), doc.description.as_deref());
     let names = name_by_addr(&scenario.lanes);
     let base_ts = entries.iter().map(|e| e.sent_ms as i64).min().unwrap_or(0);
     let mut files = BTreeMap::new();
 
-    // Global view — the SHARED unified renderer over a single-plane SeqDoc.
-    let doc = super::project::sip_doc(
-        scenario_name,
-        description,
-        entries,
-        scenario,
-        passed,
-        extra_anomalies,
-    );
-    let doc = super::http::with_rows(doc, http, &scenario.lanes);
-    files.insert(format!("{scenario_name}.global.txt"), seq_report::render_global_txt(&doc));
+    // Global view — the SHARED unified renderer over the run's doc.
+    files.insert(format!("{scenario_name}.global.txt"), seq_report::render_global_txt(doc));
 
     // Per-service views — the HTTP exchanges each recorded service took, on the
     // global view's timeline.

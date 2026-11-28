@@ -2823,6 +2823,7 @@ version = "0.1.0"
 dependencies = [
  "media-harness",
  "media-relay-core",
+ "rtp-trace",
  "rtp-wire",
  "scenario-harness",
  "sip-clock",
@@ -4341,6 +4342,8 @@ dependencies = [
  "observe",
  "observe-testkit",
  "rfc-rules",
+ "rtp-trace",
+ "rtp-wire",
  "seq-report",
  "serde",
  "serde_json",
