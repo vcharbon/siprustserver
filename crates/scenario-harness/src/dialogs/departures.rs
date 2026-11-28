@@ -89,7 +89,8 @@ impl Departures {
     /// The heap bytes of the log every clone shares, an estimate
     /// ([`crate::held`]).
     pub fn held_bytes(&self) -> usize {
-        in_arc::<Mutex<Vec<Departed>>>(self.0.lock().unwrap().held_bytes())
+        let Departures(log) = self;
+        in_arc::<Mutex<Vec<Departed>>>(log.lock().unwrap().held_bytes())
     }
 }
 

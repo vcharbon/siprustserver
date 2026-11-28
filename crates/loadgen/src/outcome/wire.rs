@@ -232,7 +232,8 @@ impl CallWire {
     /// The heap bytes of the facts every clone shares, an estimate
     /// ([`scenario_harness::held`]).
     pub fn held_bytes(&self) -> usize {
-        in_arc::<Mutex<WireFacts>>(self.facts.lock().unwrap().held_bytes())
+        let CallWire { clock: _, facts } = self;
+        in_arc::<Mutex<WireFacts>>(facts.lock().unwrap().held_bytes())
     }
 }
 

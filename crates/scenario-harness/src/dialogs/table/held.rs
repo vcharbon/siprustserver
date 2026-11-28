@@ -13,7 +13,16 @@ use crate::held::HeldBytes;
 
 impl HeldBytes for DialogTable {
     fn held_bytes(&self) -> usize {
-        self.invites.held_bytes() + self.dialogs.held_bytes() + self.refused.held_bytes()
+        let DialogTable {
+            backwards: _,
+            invites,
+            dialogs,
+            refused,
+            sent_before_end: _,
+            lost_on_the_way: _,
+            ahead_of_final: _,
+        } = self;
+        invites.held_bytes() + dialogs.held_bytes() + refused.held_bytes()
     }
 }
 

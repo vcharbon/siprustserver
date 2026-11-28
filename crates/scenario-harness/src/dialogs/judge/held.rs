@@ -1,21 +1,52 @@
 //! The heap bytes a [`DialogJudge`] holds, an estimate ([`crate::held`]):
 //! its party's name, its dialog table, the reliable provisionals its UA sent
-//! and the verdicts it recorded. The run's opt-ins are not counted.
+//! and the verdicts it recorded; its opt-ins apart, which a harness shares
+//! with every UA it binds and a load call's binder gives each UA alone.
+
+use std::sync::Mutex;
 
 use super::{DialogJudge, Inner, RecordedVerdict};
 use crate::dialogs::{DialogVerdict, VerdictKind};
-use crate::held::HeldBytes;
+use crate::held::{in_arc, HeldBytes};
+use crate::WaiverScope;
 
 impl HeldBytes for DialogJudge {
     fn held_bytes(&self) -> usize {
-        let Inner { judging: _, table, reliable, recorded } = &*self.inner.lock().unwrap();
-        self.party.held_bytes() + table.held_bytes() + reliable.held_bytes() + recorded.held_bytes()
+        let DialogJudge { party, opt_ins: _, origin: _, inner } = self;
+        let Inner { judging: _, table, reliable, recorded } = &*inner.lock().unwrap();
+        party.held_bytes() + table.held_bytes() + reliable.held_bytes() + recorded.held_bytes()
+    }
+}
+
+impl DialogJudge {
+    /// The heap bytes of its opt-ins' allocation with what it owns, an
+    /// estimate: its own only when no other judge shares them.
+    pub fn opt_ins_held_bytes(&self) -> usize {
+        in_arc::<Mutex<Vec<WaiverScope>>>(self.opt_ins.lock().unwrap().held_bytes())
+    }
+}
+
+impl HeldBytes for WaiverScope {
+    fn held_bytes(&self) -> usize {
+        let WaiverScope {
+            rule,
+            party,
+            position: _,
+            conditional: _,
+            method,
+            since: _,
+            once_per_dialog: _,
+            terminating: _,
+            justification,
+        } = self;
+        rule.held_bytes() + party.held_bytes() + method.held_bytes() + justification.held_bytes()
     }
 }
 
 impl HeldBytes for RecordedVerdict {
     fn held_bytes(&self) -> usize {
-        self.verdict.held_bytes()
+        let RecordedVerdict { verdict, at: _, sender: _ } = self;
+        verdict.held_bytes()
     }
 }
 

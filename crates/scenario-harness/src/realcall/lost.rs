@@ -101,7 +101,9 @@ impl LossNotes {
     /// The heap bytes of the notes every clone shares, an estimate
     /// ([`crate::held`]); a watching sink's captures are not counted.
     pub fn held_bytes(&self) -> usize {
-        in_arc::<Mutex<Inner>>(self.0.lock().unwrap().notes.held_bytes())
+        let LossNotes(inner) = self;
+        let Inner { notes, sink: _ } = &*inner.lock().unwrap();
+        in_arc::<Mutex<Inner>>(notes.held_bytes())
     }
 }
 

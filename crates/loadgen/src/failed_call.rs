@@ -23,16 +23,21 @@ pub(crate) struct Tail(Option<oneshot::Sender<After>>);
 
 impl Tail {
     /// Fold the call's messages into its ladder once its traffic is over;
-    /// write its record then too when the call awaited a final, else now.
-    pub(crate) fn finish(self, fold: After, write: After, awaited: bool) {
+    /// write its record then too when the call awaited a final, else now;
+    /// `last` runs after both, once its traffic is over.
+    pub(crate) fn finish(self, fold: After, write: After, last: After, awaited: bool) {
         let after: After = match awaited {
             true => Box::new(move || {
                 fold();
                 write();
+                last();
             }),
             false => {
                 write();
-                fold
+                Box::new(move || {
+                    fold();
+                    last();
+                })
             }
         };
         match self.0 {
@@ -123,3 +128,7 @@ async fn release(
     });
     Tail(Some(tail))
 }
+
+#[cfg(test)]
+#[path = "failed_call_tests.rs"]
+mod tests;

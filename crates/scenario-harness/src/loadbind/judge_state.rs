@@ -16,9 +16,10 @@ pub struct JudgeState {
 
 impl JudgeState {
     /// The heap bytes of the dialog judges, each judge's allocation with
-    /// what it owns: an estimate.
+    /// what it owns and the opt-ins the binder gave it alone: an estimate.
     pub fn dialogs_held_bytes(&self) -> usize {
-        self.judges.iter().map(|j| in_arc::<DialogJudge>(j.held_bytes())).sum()
+        let judge = |j: &Arc<DialogJudge>| in_arc::<DialogJudge>(j.held_bytes());
+        self.judges.iter().map(|j| judge(j) + j.opt_ins_held_bytes()).sum()
     }
 
     /// The heap bytes of the departure log, an estimate; 0 when the binder

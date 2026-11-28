@@ -148,7 +148,7 @@ pub const JUDGE_STATE: Dim =
 pub const JUDGE_CALLS: Family = Family::counter(
     "loadgen_judge_calls_total",
     Labels::Product(&[STREAM, SHAPE]),
-    "Finished calls whose judge state was measured when its last reader read it.",
+    "Finished calls whose judge state was measured once their traffic was over.",
 )
 .semi_open();
 

@@ -1,12 +1,12 @@
 //! The heap bytes a load call's judge state holds, by shape: the driver runs
 //! unsampled calls through an in-process SUT on the simulated network under a
 //! paused clock, with outcome records on as a real run has them, and reads
-//! each call's judge state at its last reader. A short call, and a call held
-//! 1200 s over which the SUT's keepalive OPTIONS reach both legs.
+//! each call's judge state once its traffic is over. A short call, and a
+//! call held 1200 s over which the SUT's keepalive OPTIONS reach both legs.
 //!
 //! A measurement, not a budget: it prints the mean and max bytes per shape,
 //! the mean per structure, and the SUT's OPTIONS per leg, and asserts only
-//! that every call ended in its usual class. Run it:
+//! that every call ended in its usual class and was measured. Run it:
 //! `cargo nextest run --workspace -E 'package(=loadgen) & binary(it)' --run-ignored only judge_bytes:: --no-capture`.
 
 use std::net::SocketAddr;
@@ -48,7 +48,7 @@ async fn run(shape: &'static str, base: u16, calls: u64, hold: Duration) {
         .join(format!("loadgen-judge-bytes-{shape}-{}.jsonl", std::process::id()));
     let _ = std::fs::remove_file(&file);
     let sink = Arc::new(OutcomeSink::new("run-1", "loadgen", "main", &file, None).unwrap());
-    let mut c = cfg(b2bua.addr, calls as f64, 1, 64, 0x1255);
+    let mut c = cfg(b2bua.addr, calls as f64, 1, 64, 0xB17E5);
     c.call.long_hold = hold;
     let driver = Driver::new(c, vec![mix(shape, 1.0)], reporter.clone(), transport)
         .with_outcomes(sink.clone());
@@ -63,6 +63,7 @@ async fn run(shape: &'static str, base: u16, calls: u64, hold: Duration) {
     let ok = reporter.count(shape, &ResultClass::Ok);
     assert_eq!(ok, reporter.total_calls(), "{shape}: {}", reporter.render_prometheus());
     let judged = reporter.judge_tally(shape);
+    assert_eq!(judged.calls, reporter.total_calls(), "{shape}: every call measured");
     let options = options_to(&h, b2bua.addr, &[caller, callee]);
     let per_call = |n: u64| n / judged.calls.max(1);
     let parts: Vec<String> =

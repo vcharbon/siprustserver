@@ -49,6 +49,7 @@ impl ReliableSent {
 
 impl HeldBytes for ReliableSent {
     fn held_bytes(&self) -> usize {
-        self.0.held_bytes()
+        let ReliableSent(sent) = self;
+        sent.held_bytes()
     }
 }

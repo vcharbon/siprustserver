@@ -1,5 +1,5 @@
-//! The heap bytes each finished call's judge state held when its last reader
-//! read it, per scenario: the calls measured, the bytes summed per structure
+//! The heap bytes each finished call's judge state held once the call's
+//! traffic was over, per scenario: the calls measured, the bytes summed per structure
 //! and the largest call. An estimate by capacity
 //! ([`scenario_harness::held`]), the memory a run holds per live call.
 
@@ -86,3 +86,7 @@ impl Reporter {
         self.inner.lock().unwrap().judge.get(scenario).copied().unwrap_or_default()
     }
 }
+
+#[cfg(test)]
+#[path = "judge_tests.rs"]
+mod tests;

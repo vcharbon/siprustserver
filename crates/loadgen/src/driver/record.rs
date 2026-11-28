@@ -49,9 +49,7 @@ pub(super) fn record_unrun(
 
 /// What writes the call's outcome record into `sink` from `wire`'s facts as
 /// they stand when it runs, the call ended at `ended_at_ms`, less the
-/// refusals `excused` names then ([`CallWire::excuse`]); then hands
-/// `judged`'s reporter the bytes the call's judge state holds, whether or
-/// not a record is written: the last reader of that state.
+/// refusals `excused` names then ([`CallWire::excuse`]).
 pub(super) fn outcome_write(
     sink: Option<Arc<OutcomeSink>>,
     wire: Option<CallWire>,
@@ -59,37 +57,42 @@ pub(super) fn outcome_write(
     outcome: CallOutcome,
     ended_at_ms: i64,
     excused: impl FnOnce() -> Vec<crate::outcome::wire::Refusal> + Send,
-    judged: Judged,
 ) -> impl FnOnce() + Send {
     move || {
-        if let (Some(sink), Some(wire)) = (sink, &wire) {
+        if let (Some(sink), Some(wire)) = (sink, wire) {
             wire.excuse(&excused());
             crate::outcome::write_call(&sink, id, &wire.facts(), &outcome, ended_at_ms);
         }
-        judged.report(id, wire.as_ref());
     }
 }
 
 /// A call's judge state beside its wire facts: its UAs' dialog judges and
-/// departure log, and its loss notes; and the reporter told what they hold.
+/// departure log, its loss notes and the facts its outcome record states;
+/// and the reporter told what they hold.
 pub(super) struct Judged {
     pub(super) reporter: Arc<Reporter>,
     pub(super) state: JudgeState,
     pub(super) notes: LossNotes,
+    pub(super) wire: Option<CallWire>,
 }
 
 impl Judged {
-    /// Hand the reporter the bytes the judge state and `wire` hold now, as
-    /// the `id` call's.
-    fn report(self, id: ScenarioId, wire: Option<&CallWire>) {
-        let bytes = |n: usize| n as u64;
-        let held = JudgeBytes {
-            dialogs: bytes(self.state.dialogs_held_bytes()),
-            departures: bytes(self.state.departures_held_bytes()),
-            loss_notes: bytes(self.notes.held_bytes()),
-            call_wire: bytes(wire.map_or(0, CallWire::held_bytes)),
-        };
-        self.reporter.record_judge_bytes(id, held);
+    /// What hands the reporter the bytes the judge state holds when it runs,
+    /// as the `id` call's: the step [`Tail::finish`] runs last, once the
+    /// call's traffic is over.
+    ///
+    /// [`Tail::finish`]: crate::failed_call::Tail::finish
+    pub(super) fn reading(self, id: ScenarioId) -> impl FnOnce() + Send {
+        move || {
+            let bytes = |n: usize| n as u64;
+            let held = JudgeBytes {
+                dialogs: bytes(self.state.dialogs_held_bytes()),
+                departures: bytes(self.state.departures_held_bytes()),
+                loss_notes: bytes(self.notes.held_bytes()),
+                call_wire: bytes(self.wire.as_ref().map_or(0, CallWire::held_bytes)),
+            };
+            self.reporter.record_judge_bytes(id, held);
+        }
     }
 }
 
