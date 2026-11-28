@@ -1,0 +1,12 @@
+# The public items `just api-off` (scripts/api-off.py) lets differ between the
+# engine built without the `media` feature and the base revision: one item
+# path per line, an item under a listed one included. Each is part of a rule
+# both builds hold (docs/glossary/media-relay.md, "Media feature").
+
+# A key of a call's ext that begins with the prefix is a core slot, in both
+# builds.
+b2bua_sdk::service::CORE_SLOT_PREFIX
+
+# `define_service!` refuses a service id that begins with the prefix, at
+# compile time.
+b2bua_sdk::service::service_id_check

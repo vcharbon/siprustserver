@@ -105,11 +105,16 @@ record the engine writes holds an anchor.
 Unconditional, in both builds: a key of a call's ext that begins with `@`
 (`b2bua_sdk::service::CORE_SLOT_PREFIX`) is a core slot. No service id
 begins with it (`define_service!` refuses one), no rule's `MergeCallExt`
-and no service's seed writes one, no decision is sent one, and the ext cap
+and no service's seed writes one, no decision is sent one, no decision's
+answer writes one, no such slot of an answer defers routing, and the ext cap
 counts none. The anchor's slot is one of them.
 The workspace's own runs build every member with the feature on, since
-`media-anchor` asks for it; `just media-off` checks, lints and tests the
-three crates alone, without it.
+`media-anchor` asks for it. `just media-off` builds without it: it fails
+first when a dependency of `sip-message`, `b2bua-core`, `b2bua` or
+`b2bua-harness`, dev-dependencies included, turns the feature on; then it
+checks and tests the three engine crates alone and lints the four.
+`just api-off` diffs the public API of the engine's crates built without
+the feature against `origin/develop`'s.
 
 Not built for an anchored call:
 
