@@ -45,6 +45,7 @@ members = [
     "crates/rtp-player-core",
     "crates/rtp-player",
     "crates/rtp-trace",
+    "crates/rtp-rules",
     "crates/media-anchor",
     "crates/b2bua-sdk",
     "crates/announcement",

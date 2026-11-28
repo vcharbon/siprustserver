@@ -1,0 +1,80 @@
+//! What a check found, read for each use: the findings that fail a test,
+//! and each stream's fitness to replay.
+
+use std::collections::BTreeMap;
+
+use rtp_trace::Flow;
+
+use crate::finding::Finding;
+use crate::rule::{Kind, Level};
+
+/// Whether a stream of a capture is fit to replay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Fitness {
+    /// No finding.
+    Fit,
+    /// Advisory findings only.
+    FitWithNotes,
+    /// A gating finding.
+    Unfit,
+}
+
+/// One RTP flow's screening: its packets, its fitness, and the count of
+/// each kind of finding on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screened {
+    pub flow: Flow,
+    pub packets: u64,
+    pub fitness: Fitness,
+    /// Per kind, the occurrences on the flow.
+    pub counts: BTreeMap<Kind, u64>,
+}
+
+/// The findings of a check, in the order of their first occurrence, and
+/// the packets of each RTP flow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    findings: Vec<Finding>,
+    packets: BTreeMap<Flow, u64>,
+}
+
+impl Report {
+    pub(crate) fn new(mut findings: Vec<Finding>, packets: BTreeMap<Flow, u64>) -> Self {
+        findings.sort_by_key(|f| (f.stamp, f.kind));
+        Self { findings, packets }
+    }
+
+    /// Every finding, advisory ones included.
+    pub fn findings(&self) -> &[Finding] {
+        &self.findings
+    }
+
+    /// The findings that fail a test.
+    pub fn failing(&self) -> impl Iterator<Item = &Finding> {
+        self.findings.iter().filter(|f| f.gates())
+    }
+
+    /// Each RTP flow's screening, ordered by flow.
+    pub fn screen(&self) -> Vec<Screened> {
+        self.packets
+            .iter()
+            .map(|(flow, packets)| {
+                let mut counts: BTreeMap<Kind, u64> = BTreeMap::new();
+                let mut fitness = Fitness::Fit;
+                for f in self.findings.iter().filter(|f| on(f, flow)) {
+                    let n = counts.entry(f.kind).or_default();
+                    *n = n.saturating_add(f.count);
+                    let of =
+                        if f.level == Level::Gate { Fitness::Unfit } else { Fitness::FitWithNotes };
+                    fitness = fitness.max(of);
+                }
+                Screened { flow: *flow, packets: *packets, fitness, counts }
+            })
+            .collect()
+    }
+}
+
+/// Whether `finding` is about a packet of `flow`.
+fn on(finding: &Finding, flow: &Flow) -> bool {
+    finding.from == flow.from && finding.to == flow.to && finding.ssrc == Some(flow.ssrc)
+}

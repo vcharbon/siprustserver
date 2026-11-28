@@ -4115,6 +4115,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtp-rules"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rtp-player-core",
+ "rtp-trace",
+ "rtp-wire",
+]
+
+[[package]]
 name = "rtp-trace"
 version = "0.1.0"
 dependencies = [

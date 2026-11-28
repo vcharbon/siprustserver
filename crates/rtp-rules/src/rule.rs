@@ -1,0 +1,206 @@
+//! The media rules, the kinds of finding each states, and the level a kind
+//! has in each use of the rules.
+
+/// One media rule: a token a report and a waiver name it by, and the
+/// reference it is read from. A rule that no RFC states is this project's,
+/// and its reference says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Rule {
+    /// Sequence numbers advance by one: loss, reordering and duplicates are
+    /// counted.
+    Sequence,
+    /// The timestamp advances with the send instant at the payload type's
+    /// clock rate.
+    Timestamp,
+    /// The marker is set on the first packet of a talkspurt and on no
+    /// other.
+    Marker,
+    /// One source per path at a time; a new SSRC starts a numbering of its
+    /// own.
+    Ssrc,
+    /// A telephone event's packets share one timestamp, the first carries
+    /// the marker and no other does, the final one is sent three times.
+    TelephoneEvent,
+    /// An SR names a source that sends RTP on the paired flow; RTCP goes to
+    /// the port above an RTP address, or to the RTP address itself.
+    Rtcp,
+}
+
+impl Rule {
+    /// Every rule.
+    pub const ALL: [Rule; 6] = [
+        Rule::Sequence,
+        Rule::Timestamp,
+        Rule::Marker,
+        Rule::Ssrc,
+        Rule::TelephoneEvent,
+        Rule::Rtcp,
+    ];
+
+    /// The rule's token: `media-` and a name no SIP rule's token shares.
+    pub const fn token(self) -> &'static str {
+        match self {
+            Rule::Sequence => "media-sequence",
+            Rule::Timestamp => "media-timestamp",
+            Rule::Marker => "media-marker",
+            Rule::Ssrc => "media-ssrc",
+            Rule::TelephoneEvent => "media-telephone-event",
+            Rule::Rtcp => "media-rtcp",
+        }
+    }
+
+    /// Where the rule is read from.
+    pub const fn reference(self) -> &'static str {
+        match self {
+            Rule::Sequence => "RFC 3550 §5.1, appendix A.1",
+            Rule::Timestamp => "RFC 3550 §5.1; RFC 3551 §4.1, §6",
+            Rule::Marker => "RFC 3551 §4.1",
+            Rule::Ssrc => "RFC 3550 §5.1, §8",
+            Rule::TelephoneEvent => "RFC 4733 §2.5.1",
+            Rule::Rtcp => "RFC 3550 §6.4.1, §11; RFC 5761 §4",
+        }
+    }
+}
+
+/// What a trace is checked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// A capture's quality: whether it is fit to replay. A finding the
+    /// network before the capture point can cause (loss, reordering, a
+    /// copy) is a note.
+    Screen,
+    /// A test's verdict: a gating finding fails it.
+    Assert,
+}
+
+/// What a finding weighs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Level {
+    /// A breach: it fails a test and makes a capture's stream unfit.
+    Gate,
+    /// A note: counted and reported, never failing.
+    Advisory,
+}
+
+/// The kind of a finding: one fact one rule states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    /// Sequence numbers missing that the trace records no loss or refusal
+    /// of.
+    SequenceGap,
+    /// Sequence numbers missing, each recorded lost or refused on a hop
+    /// before.
+    SequenceLoss,
+    /// A number behind the highest sent.
+    SequenceReordered,
+    /// The highest number sent again.
+    SequenceDuplicate,
+    /// A number too far from the highest to be loss or reordering (RFC
+    /// 3550 appendix A.1's limits), under the same SSRC.
+    SequenceJump,
+    /// A timestamp step away from the send interval at the clock rate by
+    /// more than the tolerance.
+    TimestampStep,
+    /// The first packet of a talkspurt without the marker (a SHOULD).
+    MarkerMissing,
+    /// The marker inside a talkspurt.
+    MarkerInTalkspurt,
+    /// The path's source changed (a note in both uses: RFC 3550 §8 lets a
+    /// source change its identifier).
+    SsrcChange,
+    /// A new SSRC continuing the previous one's sequence numbering, where
+    /// §5.1 asks for a random first number.
+    SsrcContinues,
+    /// An event's first packet without the marker (RFC 4733 §2.5.1.2 MUST).
+    EventMarkerMissing,
+    /// The marker on an event packet that does not begin an event, or on
+    /// the first packet of a long event's next segment (§2.5.1.2, §2.5.1.3
+    /// MUST NOT).
+    EventMarkerRepeated,
+    /// An event whose final packet is sent fewer than three times
+    /// (§2.5.1.4 SHOULD).
+    EventFinalNotRepeated,
+    /// An SR naming a source that sent no RTP on the paired flow.
+    RtcpSenderSilent,
+    /// RTCP to an address that is neither the port above an RTP address
+    /// nor an RTP address (a SHOULD of §11).
+    RtcpPort,
+}
+
+impl Kind {
+    /// The rule that states it.
+    pub const fn rule(self) -> Rule {
+        match self {
+            Kind::SequenceGap
+            | Kind::SequenceLoss
+            | Kind::SequenceReordered
+            | Kind::SequenceDuplicate
+            | Kind::SequenceJump => Rule::Sequence,
+            Kind::TimestampStep => Rule::Timestamp,
+            Kind::MarkerMissing | Kind::MarkerInTalkspurt => Rule::Marker,
+            Kind::SsrcChange | Kind::SsrcContinues => Rule::Ssrc,
+            Kind::EventMarkerMissing | Kind::EventMarkerRepeated | Kind::EventFinalNotRepeated => {
+                Rule::TelephoneEvent
+            }
+            Kind::RtcpSenderSilent | Kind::RtcpPort => Rule::Rtcp,
+        }
+    }
+
+    /// The kind's name within its rule.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Kind::SequenceGap => "gap",
+            Kind::SequenceLoss => "loss",
+            Kind::SequenceReordered => "reordered",
+            Kind::SequenceDuplicate => "duplicate",
+            Kind::SequenceJump => "jump",
+            Kind::TimestampStep => "step",
+            Kind::MarkerMissing => "missing",
+            Kind::MarkerInTalkspurt => "inside-talkspurt",
+            Kind::SsrcChange => "change",
+            Kind::SsrcContinues => "continues",
+            Kind::EventMarkerMissing => "marker-missing",
+            Kind::EventMarkerRepeated => "marker-repeated",
+            Kind::EventFinalNotRepeated => "final-not-repeated",
+            Kind::RtcpSenderSilent => "sender-silent",
+            Kind::RtcpPort => "port",
+        }
+    }
+
+    /// The kind's level when checking for `purpose`. A kind the network
+    /// before a capture point causes (loss, reordering, a copy, jitter
+    /// moving an instant) is a note when screening; in a test, every hop is
+    /// recorded, so it gates there.
+    pub const fn level(self, purpose: Purpose) -> Level {
+        match (self, purpose) {
+            (
+                Kind::SequenceGap
+                | Kind::SequenceReordered
+                | Kind::SequenceDuplicate
+                | Kind::TimestampStep,
+                Purpose::Screen,
+            )
+            | (
+                Kind::SequenceLoss
+                | Kind::MarkerMissing
+                | Kind::MarkerInTalkspurt
+                | Kind::SsrcChange
+                | Kind::SsrcContinues
+                | Kind::EventFinalNotRepeated
+                | Kind::RtcpPort,
+                _,
+            ) => Level::Advisory,
+            (
+                Kind::SequenceGap
+                | Kind::SequenceReordered
+                | Kind::SequenceDuplicate
+                | Kind::SequenceJump
+                | Kind::TimestampStep
+                | Kind::EventMarkerMissing
+                | Kind::EventMarkerRepeated
+                | Kind::RtcpSenderSilent,
+                _,
+            ) => Level::Gate,
+        }
+    }
+}

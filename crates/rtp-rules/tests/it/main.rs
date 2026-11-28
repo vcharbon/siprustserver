@@ -1,0 +1,12 @@
+//! The integration tests of `rtp-rules`: each rule against a trace that
+//! trips it and its legitimate neighbour, the player making the compliant
+//! side; the two uses' levels; arbitrary records and arbitrary scripts.
+
+mod arbitrary;
+mod marker;
+mod records;
+mod rtcp;
+mod sequence;
+mod ssrc;
+mod telephone_event;
+mod timestamp;

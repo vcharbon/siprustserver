@@ -1,0 +1,100 @@
+//! Properties over arbitrary input: any records, of any bytes, addresses
+//! and instants, are checked without a panic, every RTP record is counted
+//! in one screened stream and every finding stands at a record's stamp;
+//! any script the player plays is checked with no gating finding.
+
+use std::collections::BTreeSet;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+use proptest::collection::vec;
+use proptest::prelude::*;
+use rtp_player_core::{Script, ToneEvent, Verb};
+use rtp_rules::{check, Checker, Options, Purpose};
+use rtp_trace::{Fate, MediaRecord, MediaTrace, Seen};
+
+use crate::records::{asserted, formats, ms, played, rtp_bytes, Rtp, ALICE, BOB};
+
+fn address() -> impl Strategy<Value = SocketAddr> {
+    (0u8..3, 5000u16..5004)
+        .prop_map(|(host, port)| SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, host)), port))
+}
+
+fn fate() -> impl Strategy<Value = Fate> {
+    prop_oneof![
+        Just(Fate::InFlight),
+        Just(Fate::Lost),
+        Just(Fate::Refused),
+        (any::<u64>(), any::<u64>()).prop_map(|(stamp, at_ms)| Fate::Delivered { stamp, at_ms }),
+    ]
+}
+
+/// RTP of few sources, numbers and payload types, so flows repeat; RTCP
+/// and other bytes besides.
+fn datagram() -> impl Strategy<Value = Vec<u8>> {
+    prop_oneof![
+        4 => (0u32..3, any::<u16>(), any::<u32>(), prop_oneof![Just(0u8), Just(8), Just(101), Just(96)], any::<bool>(), vec(any::<u8>(), 0..8))
+            .prop_map(|(ssrc, seq, timestamp, payload_type, marker, payload)| {
+                rtp_bytes(Rtp { ssrc, seq, timestamp, payload_type, marker }, &payload)
+            }),
+        1 => (0x80u8..0x84, prop_oneof![Just(200u8), Just(201), Just(202), Just(203)], vec(any::<u8>(), 0..40))
+            .prop_map(|(first, packet_type, rest)| [vec![first, packet_type], rest].concat()),
+        1 => vec(any::<u8>(), 0..40),
+    ]
+}
+
+fn record() -> impl Strategy<Value = (u64, Vec<u8>, SocketAddr, SocketAddr, Fate)> {
+    (0u64..5000, datagram(), address(), address(), fate())
+}
+
+fn verb() -> impl Strategy<Value = Verb> {
+    prop_oneof![
+        3 => (1usize..2000).prop_map(|n| Verb::Say(vec![0; n])),
+        1 => (1u64..600).prop_map(|n| Verb::Silence(ms(n))),
+        1 => (0u8..16, 10u64..300).prop_map(|(code, n)| Verb::Event(ToneEvent::new(code, ms(n), 10).unwrap())),
+        1 => Just(Verb::Restart),
+    ]
+}
+
+proptest! {
+    #[test]
+    fn any_records_are_checked_and_counted(
+        raw in vec(record(), 0..200),
+        screen in any::<bool>(),
+    ) {
+        let records: Vec<MediaRecord> = raw
+            .into_iter()
+            .enumerate()
+            .map(|(i, (at_ms, bytes, from, to, fate))| MediaRecord {
+                stamp: u64::try_from(i).unwrap(),
+                at_ms,
+                from,
+                to,
+                seen: Seen::of(&bytes),
+                fate,
+            })
+            .collect();
+        let purpose = if screen { Purpose::Screen } else { Purpose::Assert };
+        let options = Options { purpose, formats: formats(), ..Options::assert_exact() };
+        let report = check(&MediaTrace::new(records.clone()), options.clone());
+
+        let rtp = records.iter().filter(|r| r.seen.rtp().is_some()).count();
+        let screened: u64 = report.screen().iter().map(|s| s.packets).sum();
+        prop_assert_eq!(screened, u64::try_from(rtp).unwrap());
+        let stamps: BTreeSet<u64> = records.iter().map(|r| r.stamp).collect();
+        prop_assert!(report.findings().iter().all(|f| stamps.contains(&f.stamp) && f.count >= 1));
+
+        let mut fed = Checker::new(options);
+        for r in &records {
+            fed.feed(r);
+        }
+        prop_assert_eq!(fed.finish(), report);
+    }
+
+    #[test]
+    fn any_played_script_is_compliant(verbs in vec(verb(), 1..12)) {
+        let script = verbs.into_iter().fold(Script::new(), Script::then);
+        let report = asserted(played(script, ms(0), ALICE, BOB));
+        let failing: Vec<_> = report.failing().collect();
+        prop_assert!(failing.is_empty(), "{:#?}", failing);
+    }
+}

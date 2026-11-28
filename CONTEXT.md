@@ -360,3 +360,15 @@ Full definitions: [docs/glossary/rtp-trace.md](docs/glossary/rtp-trace.md).
 - **Flow**: one direction of media for one source: source, destination, SSRC; what a trace is queried by.
 - **Stream**: the RTP packets of one flow, viewed as one span with its counts, payload types and events (`StreamView`); a ladder draws it as one bar. Avoid: call leg.
 - **Stream event**: what happened in a stream at one packet: start, an SSRC change (the stream takes over a path every earlier stream left), a marker, an RFC 4733 event, a gap (a silence of the sender), stop.
+
+## Media rules vocabulary
+
+Full definitions: [docs/glossary/rtp-rules.md](docs/glossary/rtp-rules.md).
+
+- **Media rule**: a rule over a media trace, with a `media-` token and an RFC reference or "this project's rule" (`rtp-rules`).
+- **Media finding**: one kind of fact on one flow, at its first packet, with a short fact and a count of the later ones. Avoid: violation.
+- **Purpose**: screening (a capture's quality, never failing) or asserting (a gating finding fails the test).
+- **Level**: gating (an RFC MUST) or advisory (a SHOULD, a note).
+- **Fitness**: a screened stream's result: fit, fit with notes, unfit.
+- **Explained gap**: sequence numbers a flow skips that the trace records lost or refused on an earlier hop; a note.
+- **Tolerance**: the slack of the rules that compare instants; exact on the paused clock, a few milliseconds on a capture.
