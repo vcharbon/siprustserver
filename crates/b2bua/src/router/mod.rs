@@ -43,6 +43,8 @@ mod deferred_copy;
 mod deferred_parks;
 mod departure;
 mod dialog_gate;
+#[cfg(test)]
+mod discarded_turn_tests;
 mod discharged;
 mod dropped_on_delete;
 mod ended_body;

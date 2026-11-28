@@ -84,6 +84,7 @@ async fn a_rejected_setup_releases_the_session() {
     let mut call =
         scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
     let mut uas = scene.bob.receive("INVITE").await;
+    assert_eq!(anchored.sessions().await, 1, "the dialled call holds its session");
     uas.respond(486, "Busy Here").await;
     scene.bob.receive("ACK").await;
     call.expect(486).await;

@@ -382,7 +382,7 @@ pub(super) fn recorded_turn(pre: &Call, decided: Call) -> Call {
 /// survives the drop), and the trace stamp rides over so a sampled call's
 /// later turns (the CANCEL, the 487, the termination that closes its registry
 /// entry) still emit into its trace.
-fn discarded_turn(pre: &Call, turn: Call) -> Call {
+pub(super) fn discarded_turn(pre: &Call, turn: Call) -> Call {
     let mut call = pre.clone();
     crate::anchor::carry_anchor(&turn, &mut call);
     call.limiter = turn.limiter;
