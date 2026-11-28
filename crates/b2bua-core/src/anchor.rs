@@ -178,12 +178,6 @@ pub fn anchor_of(call: &Call) -> Option<CallAnchor> {
     slot_of(call)?.granted
 }
 
-/// The relay pair `call`'s session is held on, `None` when it carries no
-/// anchor slot.
-pub fn pair_of(call: &Call) -> Option<String> {
-    slot_of(call).map(|slot| slot.pair)
-}
-
 /// `call` owing the release of a session on the relay pair `pair`, no grant
 /// yet: what its creation write carries when the shell was given a relay. A
 /// call that carries the slot keeps it as it is.

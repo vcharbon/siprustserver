@@ -118,12 +118,14 @@ message anchor (a shape's message name), nor a max-duration anchor.
 
 **Media feature**:
 The cargo feature `media` of `sip-message`, `b2bua-core`, `b2bua` and
-`b2bua-harness`, off by default; `media-anchor` turns it on. A build without
-it compiles none of the anchored call: `sip_message::sdp_anchor`, the
-`anchor` modules of `b2bua-core` and `b2bua`, the `Anchor` effect, the
+`b2bua-harness`, off by default; `media-anchor` turns it on, and so do the
+tests of `failover-harness`, whose own `media` feature forwards it. A build
+without it compiles none of the anchored call: `sip_message::sdp_anchor`,
+the `anchor` modules of `b2bua-core` and `b2bua`, the `Anchor` effect, the
 anchor's obligation kind, `RouterCtx::anchor`, the relay parameter of
-`handle_initial_invite`, `B2buaCore::spawn_anchored` and the harness's
-`anchor` builder. Each other place the engine reaches the anchor is one call
+`handle_initial_invite`, `B2buaCore::spawn_anchored`, the harness's
+`anchor` builder and `spawn_anchored_b2bua_core`, and the failover
+harness's `with_worker_anchor`. Each other place the engine reaches the anchor is one call
 whose feature-off twin (`anchor_off.rs`) leaves what it is handed as it is.
 The three crates' public API is then that of a worker with no relay, and no
 record the engine writes holds an anchor.
