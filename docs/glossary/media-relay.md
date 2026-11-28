@@ -175,19 +175,20 @@ one inbox in the order the node sent them, so its own allocation never
 reaches the relay after its own release of that session. Two nodes'
 commands are not so ordered: a node whose endpoint leaves the slice just
 after it sent an allocation may have it reach the relay after the release
-the call's successor sent at the call's end; a takeover copy's re-ask
-allocates inside its consult and only then reads that the call's primary
-wrote the call again, so its allocation may follow the release that
-primary sent at an end it reached meanwhile; and a relay reached over a
-network orders not even one node's commands. Such a late allocation leaves
-a session no record owes.
+the node that took the call over sent at the call's end; a takeover copy's
+re-ask allocates inside its consult and only then reads that the call's
+primary wrote the call again, so its allocation may follow the release
+that primary sent at an end it reached meanwhile; and a relay reached over
+a network orders not even one node's commands. Such a late allocation
+leaves a session no record owes.
 
-A node that no longer owns a call, withdrawn while its process lives or
-partitioned from its successor, can release by name the session its
-successor holds, and so cut the media of the call that successor serves:
-the refusal of a decision that returns to it, and its stuck discharge,
-release the session as on the node that owns the call. No node can tell
-locally that it still owns a call. The hazard is reached on a forced
+A node that no longer owns a call, its endpoint removed from the slice
+while its process lives or partitioned from the node that took the call
+over, can release by name the session that node holds, and so cut the
+media of the call it serves: any end of the call the old node reaches,
+the refusal of a decision that returns to it or its stuck discharge among
+them, releases the session as on the node that owns the call. No node can
+tell locally that it still owns a call. The hazard is reached on a forced
 removal of a live process's endpoint or on a partition, not on a graceful
 rolling restart: a terminating endpoint stays in the slice until its
 process is gone (ADR-0031). A relay that ignores a release older than the
