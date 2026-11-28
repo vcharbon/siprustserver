@@ -1,15 +1,17 @@
 //! **A node whose endpoint left the slice while its call's decision was in
 //! flight leaves the relay session to the backup that took the call over.**
 //! The call's creation write reached the backup owing the session by its
-//! name. The node is withdrawn and stays alive; the backup's departure sweep
-//! asks the decision again, allocates the session and connects the call. The
-//! node's own decision then returns a route: the node asks the relay nothing
-//! and refuses the caller (ADR-0047) owing no session, so the session stays
-//! held for the call the backup serves, and the backup's end releases it.
+//! name. The node is withdrawn and cut off the SIP plane, and stays alive and
+//! on the relay's; the backup's departure sweep asks the decision again,
+//! allocates the session and connects the call. The node's own decision then
+//! returns a route: the node asks the relay nothing and refuses the caller
+//! (ADR-0047) owing no session, so the session stays held for the call the
+//! backup serves, and the backup's end releases it.
 //!
 //! ```text
 //!   alice ─INVITE─▶ proxy ─▶ b1 ── creation write ─▶ b2     (b1's decision slow)
-//!   b1 withdrawn, alive · b2 asks again, allocate(name), bob answers, alice ACKs
+//!   b1 withdrawn, cut off the SIP plane, alive
+//!   b2 asks again, allocate(name), bob answers, alice ACKs
 //!   b1's decision returns a route: no allocation, and its 503 owes no session
 //!   bob hangs up on b2: the session is released
 //! ```
@@ -71,6 +73,7 @@ async fn a_node_out_of_the_slice_leaves_the_session_to_the_backup_that_routed_th
     assert_eq!(pri_ord, "b1", "the call is placed on b1");
 
     fh.withdraw("b1");
+    fh.cut_signalling("b1", b1.sip_addr());
     let mut uas = bob.receive("INVITE").await;
     assert_eq!(reasked.load(Ordering::SeqCst), 1, "the backup asked the decision again");
     uas.respond(200, "OK").with_sdp(ANSWER).await;

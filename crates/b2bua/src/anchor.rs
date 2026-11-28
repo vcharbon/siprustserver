@@ -17,6 +17,7 @@ use crate::config::B2buaConfig;
 use crate::effects::{FireAndForgetEffect, HandlerResult};
 use crate::initial_invite::Initial;
 use crate::obligations::ObligationSet;
+use crate::repl::Readiness;
 use crate::router::RouterCtx;
 use crate::setup_budget::SetupBudget;
 
@@ -65,6 +66,9 @@ pub trait AnchorPort: Send + Sync {
 #[derive(Clone, Copy)]
 pub struct Anchoring<'a> {
     port: &'a dyn AnchorPort,
+    /// The worker's readiness: a worker whose endpoint left the slice is no
+    /// longer in charge of the calls it consults.
+    readiness: &'a Readiness,
     /// The consult runs in the turn the call is born in: no consult asked
     /// the relay for its session before.
     birth: bool,
@@ -74,14 +78,21 @@ impl<'a> Anchoring<'a> {
     /// The relay `ctx`'s worker was given, for the consult of the turn a
     /// call is born in; `None` where it was given none.
     pub(crate) fn at_birth(ctx: &'a RouterCtx) -> Option<Self> {
-        ctx.anchor.as_deref().map(|port| Self { port, birth: true })
+        Self::of(ctx, true)
     }
 
     /// The relay `ctx`'s worker was given, for the consult of a call an
     /// earlier owner's consult may have allocated for; `None` where it was
     /// given none.
     pub(crate) fn resumed(ctx: &'a RouterCtx) -> Option<Self> {
-        ctx.anchor.as_deref().map(|port| Self { port, birth: false })
+        Self::of(ctx, false)
+    }
+
+    /// The relay `ctx`'s worker was given, for a consult in the call's birth
+    /// turn when `birth`.
+    fn of(ctx: &'a RouterCtx, birth: bool) -> Option<Self> {
+        let readiness = &ctx.readiness;
+        ctx.anchor.as_deref().map(|port| Self { port, readiness, birth })
     }
 
     /// `call`, routed, holding its session, allocated within `budget`. The
@@ -106,10 +117,12 @@ impl<'a> Anchoring<'a> {
 /// `a_invite`, once `anchor`, the relay the worker was given, granted a
 /// routed call its session within `budget`, so the INVITE the route dials
 /// names the relay. A route the relay grants no session is refused
-/// ([`refused`]), its session still owed. A final the call's birth turn
-/// treats it with owes no session; a final of a later consult still owes
-/// the one an earlier consult may have allocated. Any treatment of a worker
-/// given no relay stands as it is.
+/// ([`refused`]), its session still owed. A worker whose endpoint left the
+/// slice asks the relay nothing: the route stands unanchored, and the
+/// consult's turn refuses it ([`leave_to_the_new_owner`]). A final the
+/// call's birth turn treats it with owes no session; a final of a later
+/// consult still owes the one an earlier consult may have allocated. Any
+/// treatment of a worker given no relay stands as it is.
 pub(crate) async fn allocated(
     anchor: Option<Anchoring<'_>>,
     treated: Initial,
@@ -119,6 +132,11 @@ pub(crate) async fn allocated(
     budget: SetupBudget,
 ) -> Initial {
     match (anchor, treated) {
+        (Some(anchoring), routed @ Initial::Route { .. })
+            if anchoring.readiness.left_the_slice() =>
+        {
+            routed
+        }
         (Some(anchoring), Initial::Route { mut call, route }) => {
             match anchoring.allocate(&mut call, budget).await {
                 Ok(()) => Initial::Route { call, route },
@@ -139,6 +157,17 @@ pub(crate) async fn allocated(
 pub(crate) fn owe_from_birth(ctx: &RouterCtx, call: &mut Call) {
     if let Some(port) = &ctx.anchor {
         owe_session(call, port.pair());
+    }
+}
+
+/// `call`, refused by a worker whose endpoint left the slice, owing no relay
+/// session here: the call is its backups' (ADR-0047), and the one in charge
+/// of it releases the session. A session this worker allocated before it
+/// left is that owner's to release, or the relay's reconciliation's where no
+/// node holds the call. A call owing none is left as it is.
+pub(crate) fn leave_to_the_new_owner(call: &mut Call) {
+    if session_owed(call) {
+        disown_session(call);
     }
 }
 

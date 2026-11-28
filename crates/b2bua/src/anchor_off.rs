@@ -14,6 +14,9 @@ pub(crate) fn carry_anchor(_from: &Call, _to: &mut Call) {}
 /// Leaves `call` as it is: no relay is given, so no session is owed.
 pub(crate) fn owe_from_birth(_ctx: &RouterCtx, _call: &mut Call) {}
 
+/// Leaves `call` as it is: no call owes a relay session without the feature.
+pub(crate) fn leave_to_the_new_owner(_call: &mut Call) {}
+
 /// Sends nothing: no call owes a relay session without the feature.
 pub(crate) fn release_owed(_ctx: &RouterCtx, _call: &Call) {}
 
