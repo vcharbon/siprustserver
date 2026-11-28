@@ -377,10 +377,12 @@ the caller, CANCEL to the callee). Counted on `b2bua_operator_released_total{kin
 **Backup**, has hit its first `Noop` (ADR-0014 §11; best-effort, hard-timer bounded so a
 dead/slow peer cannot hang readiness). **Draining** = latched on SIGTERM, or on the worker's own observation that its
 endpoint is withdrawn; terminal. A synced view that lists no member, after one that listed
-the worker, is no withdrawal: the whole set is gone at once (ADR-0031 D6). The drain exits on the first of: live calls
+the worker, is no withdrawal: the whole set is gone at once (ADR-0031 D6). A draining
+worker accepts a new call for its accept window `B2BUA_DRAIN_ACCEPT_MS`, then refuses
+each the bare 503; once the window has ended the drain exits on the first of: live calls
 cleared (`quiescent`), every live call's backup holding its changelog head once
-the floor `B2BUA_DRAIN_MIN_MS` has passed, for a worker that has observed its own
-withdrawal (`caught_up`), or the grace `B2BUA_DRAIN_GRACE_MS`, as `grace` for a
+the floor `B2BUA_DRAIN_MIN_MS` has passed, no call awaiting its routing decision, for a
+worker that has observed its own withdrawal or whose window has ended (`caught_up`), or the grace `B2BUA_DRAIN_GRACE_MS`, as `grace` for a
 worker that is not withdrawn (quiescence-or-grace) and as `grace_peers_behind`
 for one that is, which means a flush window was lost (ADR-0031 D2, D6). The four
 reasons are the `reason` label of `b2bua_drain_exits_total`. Before exiting the

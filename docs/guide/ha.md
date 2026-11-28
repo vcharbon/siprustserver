@@ -296,8 +296,9 @@ backups serve too.
 | `B2BUA_REPL_BACKLOG_HIGH_ENTRIES`, `_HIGH_AGE_MS` | 10 000, 5 000 | The backlog above which a new call gets no backup. |
 | `B2BUA_REPL_BACKLOG_LOW_ENTRIES`, `_LOW_AGE_MS` | 1 000, 1 000 | The backlog below which a new call gets a backup again. |
 | `B2BUA_REBOOT_BUDGET_SEC` | 600 | The lifetime of a copy that no write refreshes. |
-| `B2BUA_DRAIN_GRACE_MS` | 5 000 | The longest time a planned exit waits for its calls. |
-| `B2BUA_DRAIN_MIN_MS` | 1 000 | The shortest planned exit of a worker whose backups hold its calls. |
+| `B2BUA_DRAIN_GRACE_MS` | 8 000 | The longest time a planned exit waits for its calls: the accept window and one routing decision at least. |
+| `B2BUA_DRAIN_ACCEPT_MS` | 2 600 | How long a draining worker still accepts a new call; a later one gets the bare 503. No exit comes earlier. |
+| `B2BUA_DRAIN_MIN_MS` | 2 600 | The shortest planned exit of a worker whose backups hold its calls; at least the accept window. |
 
 A worker checks the relations between these values when it starts. If one relation fails, the
 worker does not start and names each value involved. [TUNING.md](../TUNING.md) gives each

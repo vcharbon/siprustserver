@@ -10,7 +10,7 @@ EndpointSlice API (`ready`, `serving`, `terminating`, the last two GA since Kube
 
 | | how the pod goes | what the slice shows | how long the process still runs | who replaces it |
 |---|---|---|---|---|
-| **1. Graceful** (rolling update, node drain, scale-down; the frequent case) | `delete` under the pod's `terminationGracePeriodSeconds` (30 s); SIGTERM at +0 | `ready=false, terminating=true` at +0 and the endpoint **stays in the slice** until the pod is gone; `serving` flips false a few seconds later, because the worker's own `/ready` answers 503 once it latches `Draining` | until it exits on its own (drain, ≤ `B2BUA_DRAIN_GRACE_MS` = 5 s, then the limiter release flush, ≤ 3 s, twice when the grace ended calls, then the CDR sink's close, ≤ `B2BUA_DRAIN_CDR_FLUSH_MS` = 3 s: 14 s at most; the chart refuses a `terminationGracePeriodSeconds` not above that plus 2 s) or SIGKILL at the grace | the same ordinal, **after** the old pod is gone (a StatefulSet never runs two pods of one ordinal) |
+| **1. Graceful** (rolling update, node drain, scale-down; the frequent case) | `delete` under the pod's `terminationGracePeriodSeconds` (30 s); SIGTERM at +0 | `ready=false, terminating=true` at +0 and the endpoint **stays in the slice** until the pod is gone; `serving` flips false a few seconds later, because the worker's own `/ready` answers 503 once it latches `Draining` | until it exits on its own (drain, no earlier than `B2BUA_DRAIN_ACCEPT_MS` = 2.6 s and ≤ `B2BUA_DRAIN_GRACE_MS` = 8 s, then the limiter release flush, ≤ 3 s, twice when the grace ended calls, then the CDR sink's close, ≤ `B2BUA_DRAIN_CDR_FLUSH_MS` = 3 s: 17 s at most; the chart refuses a `terminationGracePeriodSeconds` not above that plus 2 s) or SIGKILL at the grace | the same ordinal, **after** the old pod is gone (a StatefulSet never runs two pods of one ordinal) |
 | **2. Abrupt** (`delete --force --grace-period=0`) | the API object is removed at +0; kubelet still sends SIGTERM and SIGKILLs 2 s later | the endpoint **leaves the slice** at +0 (one `terminating=true` event may precede the removal) | 2 s | the same ordinal at a **new address** from +0.4 s, overlapping the old process |
 | **3. Vanished** (node crash, network partition) | 3a, the first ~40 s: nothing, the pod object is untouched. 3b: the node controller marks the node NotReady, its pods `Ready=False`; taint eviction (~5 min) stamps a deletion timestamp; with the kubelet unreachable the pod can stay `Terminating` indefinitely | 3a: **unchanged**, `ready=true`. 3b: `ready=false, serving=false`, then `terminating=true`, still in the slice | unknown: dead, or alive behind a partition and still firing its timers | nobody for minutes; on a heal, the **same process** is back |
 | **4. Restarted in place** (OOM-kill, kubelet restart, a readiness flap under load) | the pod object stays; the container restarts, or only the probe fails | `ready=false, serving=false, terminating=false`, still in the slice, **same address** | 0 (container restart) or the whole time (readiness flap: the process is alive and serving) | the same container, same address, seconds later |
@@ -101,11 +101,18 @@ and leaving the slice are two events, read by two consumers.
 
 ### D2
 
-**The drain of a withdrawn worker exits when its backups hold its calls.** Three
-preconditions, all required: (i) the worker has observed its own withdrawal (D6), so
-nothing new can be routed to it; (ii) a floor, `B2BUA_DRAIN_MIN_MS` (default 1000 ms), has
-elapsed since SIGTERM, so an INVITE the proxy routed before the slice update is still
-served; (iii) for **every live call** this worker serves, the Backup flow from the peer the
+**The drain of a withdrawn worker exits when its backups hold its calls.** A proxy that
+has not read the drain yet, a static pool's until its next probe answer, still places new
+calls on the worker: for the accept window W, `B2BUA_DRAIN_ACCEPT_MS` (default 2600 ms, the
+proxies' probe interval and timeout), counted from the `Draining` latch, the worker accepts
+them; past it each gets the bare 503 before any decision, counted `draining`. No exit comes
+before W ends, so a call accepted in it is served. Three preconditions, all required: (i)
+the worker has observed its own withdrawal (D6), or W has ended, so nothing new can be
+routed to it or accepted (a static pool shows no withdrawal); (ii) a floor,
+`B2BUA_DRAIN_MIN_MS` (default 2600 ms, at least W), has elapsed, so an INVITE the proxy
+routed before the slice update is still served; no call awaits its routing decision: a
+copy would ask it again, past the start bound or with the callee possibly dialled twice,
+so the grace (default 8000 ms) holds W and one `B2BUA_CALL_CONTROL_TIMEOUT_MS`; (iii) for **every live call** this worker serves, the Backup flow from the peer the
 call names as its backup (`topology.bak`) is connected and has **applied** this worker's
 changelog head. "Applied" is reported by the puller in a new position frame (the drain's
 own signal, never a takeover or readiness gate, the role ADR-0014 §12 retired `Ack`
