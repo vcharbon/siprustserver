@@ -87,14 +87,17 @@ impl Listener {
         if number == self.config.event_payload_number {
             match TelephoneEvent::parse_all(packet.payload()) {
                 Ok(blocks) => {
-                    let dropped = source.events(
+                    let counts = source.events(
                         ssrc,
                         packet.timestamp(),
                         blocks,
                         &mut self.heard.events,
                         limits.events,
                     );
-                    self.heard.events_dropped = self.heard.events_dropped.saturating_add(dropped);
+                    let heard = &mut self.heard;
+                    heard.events_dropped = heard.events_dropped.saturating_add(counts.dropped);
+                    heard.stale_event_reports =
+                        heard.stale_event_reports.saturating_add(counts.stale);
                 }
                 Err(_) => self.heard.unread = self.heard.unread.saturating_add(1),
             }

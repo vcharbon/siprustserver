@@ -214,6 +214,7 @@ fn a_late_final_of_an_ended_event_is_not_heard_as_a_new_event() {
     let one = HeardEvent { ssrc, event: 1, volume: 10, duration: 320, ended: true };
     let two = HeardEvent { event: 2, ..one };
     assert_eq!(heard.events, [one, two], "two events, one final of the first heard late");
+    assert_eq!(heard.stale_event_reports, 1, "the late final, ignored");
 }
 
 #[test]
@@ -228,6 +229,7 @@ fn a_late_update_of_an_earlier_event_not_ended_updates_it() {
     let one = HeardEvent { ssrc, event: 1, volume: 10, duration: 320, ended: false };
     let two = HeardEvent { event: 2, duration: 320, ended: true, ..one };
     assert_eq!(heard.events, [one, two], "the first's finals lost, its last update late");
+    assert_eq!(heard.stale_event_reports, 0);
 }
 
 #[test]

@@ -65,6 +65,9 @@ pub struct Heard {
     pub events: Vec<HeardEvent>,
     /// Events heard past the bound and not kept.
     pub events_dropped: u64,
+    /// Event reports of an event that ended and was followed by another,
+    /// late or repeated, ignored (RFC 4733 §2.5.2.2).
+    pub stale_event_reports: u64,
     /// The sources heard, by SSRC in ascending order.
     pub streams: Vec<HeardStream>,
     pub rtcp: HeardRtcp,

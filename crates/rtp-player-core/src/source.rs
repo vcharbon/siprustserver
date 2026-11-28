@@ -1,7 +1,14 @@
 //! What a listener holds of one SSRC: the sequence tracker, the counts, the
-//! interarrival jitter (RFC 3550 appendix A.8), the last SR and the event
-//! being heard, and the report block it gives (§6.4.1).
+//! interarrival jitter (RFC 3550 appendix A.8), the last SR and the events
+//! heard last, and the report block it gives (§6.4.1).
+//!
+//! An event block is entered in the source's latest event when it reports
+//! that event's segment or the segment after it, in an earlier one of its
+//! recent events when it bears that event's timestamp and code, and as a new
+//! event otherwise. A block of an earlier event that ended is a report of an
+//! event already played out: it is ignored (RFC 4733 §2.5.2.2).
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use rtp_wire::rtcp::{ReportBlock, SenderInfo};
@@ -15,14 +22,35 @@ use crate::heard::{HeardEvent, HeardStream};
 /// starts (RFC 4733 §2.5.1.3).
 const SEGMENT_MAX: u16 = u16::MAX;
 
-/// The event a source sends now: its entry among the events heard, the
-/// segment its last packet reported, and the ticks of its earlier segments.
+/// The events a source remembers, its latest included: a late block is
+/// matched against these.
+const RECENT_EVENTS: usize = 4;
+
+/// One event a source sent: its entry among the events heard, the segment
+/// its last packet reported, and the ticks of its earlier segments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct OpenEvent {
     index: usize,
     segment_start: Timestamp,
     segment_duration: u16,
     before: u32,
+}
+
+/// Where one event block went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Entry {
+    Kept,
+    Stale,
+    Dropped,
+}
+
+/// What the event blocks of one packet did to what was heard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct EventCounts {
+    /// Blocks of a new event past the bound, not kept.
+    pub(crate) dropped: u64,
+    /// Blocks of an earlier event that ended, ignored.
+    pub(crate) stale: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -37,7 +65,7 @@ pub(crate) struct Source {
     cname: Option<String>,
     sender: Option<(SenderInfo, Duration)>,
     said_goodbye: bool,
-    open_event: Option<OpenEvent>,
+    recent_events: VecDeque<OpenEvent>,
 }
 
 impl Source {
@@ -73,8 +101,7 @@ impl Source {
     }
 
     /// The event blocks of one packet of this source, timestamp
-    /// `timestamp`, entered in `events`, at most `cap` of them; the count of
-    /// events not kept.
+    /// `timestamp`, entered in `events`, at most `cap` of them.
     pub(crate) fn events(
         &mut self,
         ssrc: Ssrc,
@@ -82,30 +109,78 @@ impl Source {
         blocks: impl Iterator<Item = TelephoneEvent>,
         events: &mut Vec<HeardEvent>,
         cap: usize,
-    ) -> u64 {
-        let mut dropped = 0u64;
+    ) -> EventCounts {
+        let mut counts = EventCounts::default();
         let mut start = timestamp;
         for block in blocks {
-            if !self.update_open(start, block, events)
-                && !self.open(ssrc, start, block, events, cap)
-            {
-                dropped = dropped.saturating_add(1);
+            match self.enter(ssrc, start, block, events, cap) {
+                Entry::Kept => {}
+                Entry::Stale => counts.stale = counts.stale.saturating_add(1),
+                Entry::Dropped => counts.dropped = counts.dropped.saturating_add(1),
             }
             start = start.advanced_by(u32::from(block.duration));
         }
-        dropped
+        counts
     }
 
-    /// `block`, starting at `start`, entered in the event this source sends
-    /// now when it reports that event's segment or the segment after it;
+    /// `block`, starting at `start`, entered in the event it reports.
+    fn enter(
+        &mut self,
+        ssrc: Ssrc,
+        start: Timestamp,
+        block: TelephoneEvent,
+        events: &mut Vec<HeardEvent>,
+        cap: usize,
+    ) -> Entry {
+        if self.update_latest(start, block, events) {
+            return Entry::Kept;
+        }
+        match self.update_earlier(start, block, events) {
+            Some(true) => Entry::Kept,
+            Some(false) => Entry::Stale,
+            None if self.open(ssrc, start, block, events, cap) => Entry::Kept,
+            None => Entry::Dropped,
+        }
+    }
+
+    /// `block`, starting at `start`, entered in an earlier recent event of
+    /// its timestamp and code: true when that event had not ended, false
+    /// when it had and the block is ignored; `None` when it matches none.
+    fn update_earlier(
+        &mut self,
+        start: Timestamp,
+        block: TelephoneEvent,
+        events: &mut [HeardEvent],
+    ) -> Option<bool> {
+        let earlier = self.recent_events.len().saturating_sub(1);
+        for recent in self.recent_events.iter_mut().take(earlier) {
+            let Some(entry) = events.get_mut(recent.index) else {
+                continue;
+            };
+            if entry.event != block.event || recent.segment_start != start {
+                continue;
+            }
+            if entry.ended {
+                return Some(false);
+            }
+            recent.segment_duration = recent.segment_duration.max(block.duration);
+            entry.duration = recent.before.saturating_add(u32::from(recent.segment_duration));
+            entry.ended |= block.end;
+            return Some(true);
+        }
+        None
+    }
+
+    /// `block`, starting at `start`, entered in the event this source sent
+    /// last when it reports that event's segment or the segment after it;
     /// false when it reports another event.
-    fn update_open(
+    fn update_latest(
         &mut self,
         start: Timestamp,
         block: TelephoneEvent,
         events: &mut [HeardEvent],
     ) -> bool {
-        let Some(open) = &mut self.open_event else {
+        let Some(open) = self.recent_events.back_mut() else {
             return false;
         };
         let Some(entry) = events.get_mut(open.index) else {
@@ -131,8 +206,8 @@ impl Source {
         true
     }
 
-    /// `block`, starting at `start`, entered as a new event, unless `events`
-    /// holds `cap` already.
+    /// `block`, starting at `start`, entered as a new event, the source's
+    /// latest, unless `events` holds `cap` already.
     fn open(
         &mut self,
         ssrc: Ssrc,
@@ -141,11 +216,13 @@ impl Source {
         events: &mut Vec<HeardEvent>,
         cap: usize,
     ) -> bool {
-        self.open_event = None;
         if events.len() >= cap {
             return false;
         }
-        self.open_event = Some(OpenEvent {
+        if self.recent_events.len() >= RECENT_EVENTS {
+            self.recent_events.pop_front();
+        }
+        self.recent_events.push_back(OpenEvent {
             index: events.len(),
             segment_start: start,
             segment_duration: block.duration,
