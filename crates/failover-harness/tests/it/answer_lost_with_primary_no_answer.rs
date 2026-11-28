@@ -12,12 +12,14 @@
 //!   is rewound to the ringing body it genuinely held before the answer;
 //! - the callee answered while the primary was dead, so the SURVIVOR's takeover
 //!   copy answered the caller, and the rebooted primary reclaimed the ringing
-//!   body (`an_answer_served_by_the_takeover_copy_…`) — the endurance timeline.
+//!   body (`an_answer_served_by_the_takeover_copy_…`) — the endurance timeline;
+//!   with the reclaim first, the survivor relays the 2xx to the primary
+//!   (`an_answer_routed_to_the_survivor_…`).
 //!
 //! Unlike `stale_no_answer_reclaim.rs` (a Confirmed replica with a
 //! stale timer), both restored copies read the caller as unanswered.
 //!
-//! The two cells whose callee's 2xx takes the call over kill the primary
+//! The two cells whose callee's 2xx reaches the survivor kill the primary
 //! unannounced to the peers (ADR-0031 cases 3a and 4), so no departure sweep
 //! takes the ringing call over first.
 //!
@@ -472,13 +474,15 @@ async fn an_answer_served_by_the_takeover_copy_draws_no_second_final_from_no_ans
 
 /// The endurance timeline, second ordering: the primary reboots and reclaims
 /// the ringing body while the proxy still reads it dead, THEN the callee
-/// answers — the survivor's takeover copy answers alice — and only then does
-/// the proxy route to the primary again. The primary's reclaimed copy must
-/// take the survivor's answer, not re-answer the call at the ring deadline.
+/// answers. The proxy routes the 2xx and the caller's ACK to the survivor,
+/// whose stream hears the rebooted primary: it takes nothing over and relays
+/// both to the primary, which answers alice (ADR-0047 D1). Only then does the
+/// proxy route to the primary again. The primary's reclaimed copy holds the
+/// answer and does not re-answer the call at the ring deadline.
 #[tokio::test(start_paused = true)]
-async fn an_answer_served_by_the_takeover_copy_after_the_reclaim_draws_no_second_final() {
+async fn an_answer_routed_to_the_survivor_after_the_reclaim_draws_no_second_final() {
     let Cluster { mut fh, alice, bob, proxy, mut w_b1, mut w_b2 } =
-        spawn_cluster("answered-on-backup-after-reclaim").await;
+        spawn_cluster("answer-relayed-after-reclaim").await;
 
     // ── ring: the route arms NoAnswer and the ringing version reaches the backup
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
@@ -504,17 +508,24 @@ async fn an_answer_served_by_the_takeover_copy_after_the_reclaim_draws_no_second
     let new_addr = reboot_and_reclaim(&mut fh, b1, b2, &primary_ord, &proxy, false).await;
     assert!(b1.serves(&call_ref), "the rebooted primary reclaimed the ringing call");
     let hydrated_before = b2.metrics().repl_takeover_hydrated_total();
+    let relayed_before = b2.metrics().routed_relayed_total();
 
-    // ── the callee answers: the proxy still routes to the survivor, whose
-    //    takeover copy answers alice ────────────────────────────────────────────
+    // ── the callee answers: the proxy still routes to the survivor, which
+    //    relays the 2xx and the ACK to the primary ─────────────────────────────
     uas.respond(200, "OK").with_sdp(ANSWER).await;
     call.expect(200).await;
     let mut dialog = call.ack().await;
     bob.receive("ACK").await;
     fh.advance(Duration::from_millis(500)).await;
-    assert!(
-        b2.metrics().repl_takeover_hydrated_total() > hydrated_before,
-        "the callee's 2xx hydrated the call onto the survivor (takeover fired)",
+    assert_eq!(
+        b2.metrics().routed_relayed_total(),
+        relayed_before + 2,
+        "the survivor relays the callee's 2xx and the caller's ACK to the primary",
+    );
+    assert_eq!(
+        b2.metrics().repl_takeover_hydrated_total(),
+        hydrated_before,
+        "the survivor takes nothing over: its stream hears the rebooted primary",
     );
 
     // ── the proxy learns the primary's new address and reads it alive ────────
@@ -538,9 +549,9 @@ async fn an_answer_served_by_the_takeover_copy_after_the_reclaim_draws_no_second
     let passed = crossed.stray_final.is_none() && crossed.cancels_to_bob == 0;
     let written = fh
         .write_unified_report(
-            &report_dir("answered-on-backup-after-reclaim"),
+            &report_dir("answer-relayed-after-reclaim"),
             "report",
-            "The answer served by the takeover copy after the reclaim",
+            "The answer relayed to the primary after the reclaim",
             passed,
         )
         .expect("report written");
