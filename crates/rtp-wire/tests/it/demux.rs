@@ -56,6 +56,7 @@ proptest! {
             ssrc: Ssrc::new(3),
             csrcs: &[],
             extension: None,
+            padding: 0,
         };
         let mut buf = [0; 32];
         let n = header.write(&payload, &mut buf).expect("fits");

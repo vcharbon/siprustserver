@@ -34,21 +34,13 @@ fn mutations() -> impl Strategy<Value = (Vec<(usize, u8)>, usize)> {
     (vec((any::<usize>(), any::<u8>()), 0..3), prop_oneof![3 => Just(0usize), 1 => 1usize..6])
 }
 
-/// RTP packets written from arbitrary fields with padding of 0 to 8
-/// octets, mutated; and raw bytes.
+/// RTP packets written from arbitrary fields, padding included, mutated;
+/// and raw bytes.
 fn rtp_like() -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![
         1 => vec(any::<u8>(), 0..160),
-        3 => (header(), vec(any::<u8>(), 0..32), 0u8..=8, mutations()).prop_map(
-            |(h, payload, pad, (replaced, cut))| {
-                let mut d = h.packet(&payload);
-                if pad > 0 {
-                    d[0] |= 0x20;
-                    d.extend(std::iter::repeat_n(0, usize::from(pad) - 1));
-                    d.push(pad);
-                }
-                mutated(d, &replaced, cut)
-            }
+        3 => (header(), vec(any::<u8>(), 0..32), mutations()).prop_map(
+            |(h, payload, (replaced, cut))| mutated(h.packet(&payload), &replaced, cut)
         ),
     ]
 }

@@ -25,6 +25,7 @@ pub struct Header {
     pub ssrc: Ssrc,
     pub csrcs: Vec<Ssrc>,
     pub extension: Option<(u16, Vec<u8>)>,
+    pub padding: u8,
 }
 
 impl Header {
@@ -40,6 +41,7 @@ impl Header {
                 .extension
                 .as_ref()
                 .map(|(profile, body)| Extension { profile: *profile, body }),
+            padding: self.padding,
         }
     }
 
@@ -48,9 +50,14 @@ impl Header {
         12 + 4 * self.csrcs.len() + self.extension.as_ref().map_or(0, |(_, body)| 4 + body.len())
     }
 
+    /// The bytes of the packet of this header and `payload`.
+    pub fn packet_len(&self, payload: &[u8]) -> usize {
+        self.len() + payload.len() + usize::from(self.padding)
+    }
+
     /// The packet of this header and `payload`.
     pub fn packet(&self, payload: &[u8]) -> Vec<u8> {
-        let mut buf = vec![0; self.len() + payload.len()];
+        let mut buf = vec![0; self.packet_len(payload)];
         let n = self.rtp_header().write(payload, &mut buf).expect("fits");
         buf.truncate(n);
         buf
@@ -66,8 +73,9 @@ pub fn header() -> impl Strategy<Value = Header> {
         ssrc(),
         vec(ssrc(), 0..=15),
         option::of((any::<u16>(), (0usize..=8).prop_flat_map(|w| vec(any::<u8>(), w * 4)))),
+        prop_oneof![Just(0u8), 1u8..=8, any::<u8>()],
     )
-        .prop_map(|(marker, payload_type, seq, ts, ssrc, csrcs, extension)| Header {
+        .prop_map(|(marker, payload_type, seq, ts, ssrc, csrcs, extension, padding)| Header {
             marker,
             payload_type,
             seq: Seq::new(seq),
@@ -75,6 +83,7 @@ pub fn header() -> impl Strategy<Value = Header> {
             ssrc,
             csrcs,
             extension,
+            padding,
         })
 }
 

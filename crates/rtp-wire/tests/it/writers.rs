@@ -38,6 +38,7 @@ fn header(csrcs: &[Ssrc]) -> RtpHeader<'_> {
         ssrc: Ssrc::new(0),
         csrcs,
         extension: None,
+        padding: 0,
     }
 }
 
@@ -48,6 +49,7 @@ type Writer = (&'static str, usize, Box<dyn Fn(&mut [u8]) -> Result<usize, Write
 fn writers() -> Vec<Writer> {
     vec![
         ("rtp", 19, Box::new(|b| header(&[Ssrc::new(9)]).write(&[1, 2, 3], b))),
+        ("rtp-padded", 24, Box::new(|b| RtpHeader { padding: 5, ..header(&[]) }.write(&[1; 7], b))),
         ("sr", 52, Box::new(|b| write_sender_report(Ssrc::new(1), &sender(), &[block()], b))),
         ("rr", 32, Box::new(|b| write_receiver_report(Ssrc::new(1), &[block()], b))),
         ("cname", 28, Box::new(|b| write_cname(Ssrc::new(1), "user@192.0.2.1", b))),
@@ -71,6 +73,23 @@ fn every_writer_refuses_every_short_buffer() {
             );
         }
     }
+}
+
+/// RFC 3550 §5.1: the padding after the payload, the P bit set, null
+/// octets and the count of them all, itself included, last.
+#[test]
+fn rfc3550_5_1_padding_written_after_the_payload() {
+    let fixed = [0xa0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut buf = [0xff; 32];
+    let padded = RtpHeader { padding: 4, ..header(&[]) };
+    assert_eq!(padded.write(&[0xd5, 0xd5], &mut buf), Ok(18));
+    assert_eq!(buf[..12], fixed);
+    assert_eq!(buf[12..18], [0xd5, 0xd5, 0, 0, 0, 4]);
+    let one = RtpHeader { padding: 1, ..header(&[]) };
+    assert_eq!(one.write(&[0xd5], &mut buf), Ok(14));
+    assert_eq!(buf[..14], [&fixed[..], &[0xd5, 1]].concat()[..]);
+    assert_eq!(header(&[]).write(&[0xd5], &mut buf), Ok(13));
+    assert_eq!(buf[0], 0x80, "no padding, the P bit clear");
 }
 
 /// RFC 3550 §5.1: the CSRC count's 4 bits state 15 at most.

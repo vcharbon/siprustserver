@@ -114,6 +114,7 @@ fn rfc4733_5_table_5_written_and_read_back() {
             ssrc: Ssrc::new(0x5555_0001),
             csrcs: &[],
             extension: None,
+            padding: 0,
         };
         let mut buf = [0; 16];
         let n = header.write(&written.to_bytes().expect("in range"), &mut buf).expect("fits");

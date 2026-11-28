@@ -27,6 +27,7 @@ fn rtp(
     csrcs: &[Ssrc],
     extension: Option<Extension<'_>>,
     payload: &[u8],
+    padding: u8,
 ) -> Vec<u8> {
     let header = RtpHeader {
         marker,
@@ -36,6 +37,7 @@ fn rtp(
         ssrc: SOURCE,
         csrcs,
         extension,
+        padding,
     };
     let mut buf = vec![0; 1500];
     let n = header.write(payload, &mut buf).expect("fits");
@@ -69,15 +71,14 @@ fn append(d: &mut Vec<u8>, w: impl Fn(&mut [u8]) -> usize) {
 }
 
 pub fn all() -> Vec<Seed> {
-    let mut padded = rtp(
+    let padded = rtp(
         false,
         0,
         &[Ssrc::new(7), Ssrc::new(8)],
         Some(Extension { profile: 0xbede, body: &[0x10, 0xaa, 0, 0] }),
         &[0xd5; 160],
+        3,
     );
-    padded[0] |= 0x20;
-    padded.extend_from_slice(&[0, 0, 3]);
     let event = TelephoneEvent { event: 5, end: true, volume: 10, duration: 800 };
     let sender = SenderInfo {
         ntp: NtpTime { seconds: 0x83aa_7e80, fraction: 0x4000_0000 },
@@ -100,7 +101,7 @@ pub fn all() -> Vec<Seed> {
         },
         Seed {
             name: "rtp-telephone-event",
-            wire: rtp(true, 101, &[], None, &event.to_bytes().expect("in range")),
+            wire: rtp(true, 101, &[], None, &event.to_bytes().expect("in range"), 0),
             demux: Demux::Rtp,
             rtp: Some((0, 4)),
             events: 1,
