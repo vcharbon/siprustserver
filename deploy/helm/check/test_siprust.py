@@ -397,6 +397,19 @@ class RenderRelations(unittest.TestCase):
                "--set-string", "worker.env.B2BUA_DRAIN_GRACE_MS=7700")
 
 
+    def test_an_idle_bound_or_freeze_gap_past_the_shortest_verdict_fails_the_render(
+            self) -> None:
+        # The shortest verdict at the probe defaults: (2 - 1) x 1000 + 1600 ms.
+        for key in ("B2BUA_REPL_IDLE_TIMEOUT_MS", "B2BUA_FREEZE_GAP_MS"):
+            err = render_error(SIPRUST, *KIND, "--set-string", f"worker.env.{key}=2600")
+            for named in (f"{key}=2600", "HEALTH_THRESHOLD=2", "HEALTH_TIMEOUT_MS=1600"):
+                self.assertIn(named, err)
+            render(SIPRUST, *KIND, "--set-string", f"worker.env.{key}=2600",
+                   "--set-string", "proxy.env.HEALTH_TIMEOUT_MS=1700",
+                   "--set-string", "worker.env.B2BUA_DRAIN_ACCEPT_MS=2700",
+                   "--set-string", "worker.env.B2BUA_DRAIN_MIN_MS=2700",
+                   "--set-string", "worker.env.B2BUA_DRAIN_GRACE_MS=7700")
+
     def test_a_replication_cap_below_the_peers_flows_fails_the_render(self) -> None:
         # 20 workers: 19 peers x 2 flows x a reconnect each = 76 above the default 64.
         err = render_error(SIPRUST, *KIND, "--set", "worker.replicas=20")

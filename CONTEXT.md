@@ -92,6 +92,7 @@ Definitions: [ha-replication.md](docs/glossary/ha-replication.md).
 - **Seed**: a transaction materialisation rebuilds from a request record, one path for every method.
 - **Self-release**: a backup dropping its takeover copy, locally, once the call's last transaction ends. ADR-0014. Avoid: handback.
 - **Stand-down**: a takeover copy released locally on a primary write that contains it, or on the primary's delete. ADR-0047.
+- **Thaw fence**: after a gap in its running, a primary acts on no call until the call's backup answered a request sent after it, or a bound passes. ADR-0045. Avoid: freeze guard.
 - **Version vector `(p, b)`**: a call's `(primary_counter, backup_counter)`, each node bumping only its own per write. ADR-0014.
 - **State stamp**: the vector of a copy's last write that changed a compared field (all but the exempt list). ADR-0055.
 - **Containment**: R contains L when L's state stamp is at or below R's vector; at a meeting the container is taken. ADR-0055.
