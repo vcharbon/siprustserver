@@ -14,6 +14,7 @@ use sip_net_testkit::ParanoidSignalingNetwork;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use media_harness::player::{Player, PlayerConfig};
+use media_harness::SendLedger;
 
 pub const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
 pub const ALICE: &str = "192.0.2.10:49170";
@@ -28,10 +29,14 @@ pub const INACTIVITY: Duration = Duration::from_secs(30);
 pub const HOP: Duration = Duration::from_millis(100);
 pub const SESSION: SessionId = SessionId(1);
 
+/// `sends` watches every player the scene binds: a send one of them could
+/// not make fails the test at the scene's finish or drop, unless the test
+/// declares it.
 pub struct Scene {
     pub h: Harness,
     pub relay: RelayHandle,
     pub notices: UnboundedReceiver<Notice>,
+    pub sends: SendLedger,
 }
 
 /// The harness's recording fabric under the paranoid decorator: the network
@@ -51,12 +56,16 @@ impl Scene {
         let h = Harness::new(name);
         let config = RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, INACTIVITY).unwrap();
         let (relay, notices) = media_relay::spawn(recorded(&h), config);
-        Self { h, relay, notices }
+        Self { h, relay, notices, sends: SendLedger::default() }
     }
 
+    /// A player named `name` bound at `addr`, watched by [`sends`](Self::sends).
     pub async fn player(&self, name: &str, addr: &str) -> Player {
         let (endpoint, _) = self.h.bind_peer(name, addr).await;
-        Player::new(endpoint, PlayerConfig::for_address(addr.parse().unwrap())).unwrap()
+        let player =
+            Player::new(endpoint, PlayerConfig::for_address(addr.parse().unwrap())).unwrap();
+        self.sends.watch(name, &player);
+        player
     }
 
     /// Both sides of `session` allocated, side A facing Alice and side B
@@ -91,9 +100,11 @@ impl Scene {
         SocketAddr::new(RELAY_IP, port)
     }
 
-    /// Close the relay and finish the harness; the layer audit's verdict is
-    /// on the report.
+    /// Assert that no player met a refused send but those declared, close
+    /// the relay and finish the harness; the layer audit's verdict is on the
+    /// report.
     pub async fn finish(self) -> scenario_harness::run::RunReport {
+        self.sends.check();
         self.relay.close().await.unwrap();
         self.h.finish().await
     }

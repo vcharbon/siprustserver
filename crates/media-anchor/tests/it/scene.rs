@@ -11,7 +11,7 @@ use b2bua::anchor::AnchorPort;
 use b2bua_harness::{B2buaScene, B2buaSut, B2buaSutBuilder};
 use media_anchor::RelayAnchor;
 use media_harness::player::{Player, PlayerConfig};
-use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
+use media_harness::{classify, reference_clip, ClassifyOptions, ClipName, SendLedger};
 use media_relay::RelayHandle;
 use media_relay_core::{Notice, RelayConfig, SessionId, Side};
 use scenario_harness::run::RunReport;
@@ -41,10 +41,14 @@ pub const OFFER: &str = "v=0\r\no=alice 2890844526 2890844526 IN IP4 192.0.2.10\
 pub const ANSWER: &str = "v=0\r\no=bob 2808844564 2808844564 IN IP4 198.51.100.20\r\ns=-\r\n\
                           c=IN IP4 198.51.100.20\r\nt=0 0\r\nm=audio 5004 RTP/AVP 0\r\n";
 
+/// `sends` watches every player the scene binds: a send one of them could
+/// not make fails the test at the scene's finish or drop, unless the test
+/// declares it.
 pub struct Anchored {
     pub scene: B2buaScene,
     pub relay: RelayHandle,
     pub anchor: RelayAnchor,
+    pub sends: SendLedger,
     _notices: UnboundedReceiver<Notice>,
 }
 
@@ -78,12 +82,16 @@ impl Anchored {
         let anchor = RelayAnchor::spawn(relay.clone(), RELAY_IP, ANCHOR_INSTANCE);
         let port = port(anchor.clone());
         let scene = B2buaScene::on_harness(h, |bob_port| build(bob_port).anchor(port)).await;
-        Self { scene, relay, anchor, _notices: notices }
+        Self { scene, relay, anchor, sends: SendLedger::default(), _notices: notices }
     }
 
+    /// A player named `name` bound at `addr`, watched by [`sends`](Self::sends).
     pub async fn player(&self, name: &str, addr: &str) -> Player {
         let (endpoint, _) = self.scene.h.bind_peer(name, addr).await;
-        Player::new(endpoint, PlayerConfig::for_address(addr.parse().unwrap())).unwrap()
+        let player =
+            Player::new(endpoint, PlayerConfig::for_address(addr.parse().unwrap())).unwrap();
+        self.sends.watch(name, &player);
+        player
     }
 
     /// `alice` plays her clip to the relay's side A and `bob` his to side B
@@ -131,11 +139,13 @@ impl Anchored {
         self.relay.status().await.unwrap().counters.sessions
     }
 
-    /// Assert that the anchor met no refusal, close the relay, then finish
-    /// the scene: every call reaped, the RFC audit gated, and the layer
-    /// audit's verdict asserted.
+    /// Assert that the anchor met no refusal and no player a refused send
+    /// but those declared, close the relay, then finish the scene: every
+    /// call reaped, the RFC audit gated, and the layer audit's verdict
+    /// asserted.
     pub async fn finish(self) -> RunReport {
         assert_eq!(self.anchor.refused(), 0, "the relay took every command");
+        self.sends.check();
         self.relay.close().await.unwrap();
         let report = self.scene.finish().await;
         assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);

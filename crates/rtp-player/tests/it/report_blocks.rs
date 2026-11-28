@@ -6,7 +6,7 @@ use rtp_player::{Script, Verb};
 use rtp_wire::rtcp::{self, RtcpView};
 use sip_net::{BindUdpOpts, SignalingNetwork};
 
-use crate::scene::{addr, advance, fabric, ms, paired, single, ALICE, BOB, HOP};
+use crate::scene::{addr, advance, fabric, ms, paired, single, ALICE, BOB, HOP, REPORTS};
 
 const BOB_RTCP: &str = "198.51.100.20:5005";
 
@@ -42,4 +42,15 @@ async fn a_report_carries_the_block_of_the_source_heard() {
     listening.await.unwrap();
     alice.stop().await;
     bob.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_player_with_no_far_address_sends_no_report_and_counts_no_error() {
+    let net = fabric();
+    let alice = paired(&net, ALICE, "alice@192.0.2.10").await;
+    let errors = alice.send_errors();
+    advance(REPORTS * 2 + HOP).await;
+    assert_eq!(errors.count(), 0, "two reports due, none sent");
+    alice.stop().await;
+    assert_eq!(errors.count(), 0, "nor its goodbye");
 }

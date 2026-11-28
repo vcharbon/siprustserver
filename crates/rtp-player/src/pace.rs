@@ -59,14 +59,17 @@ pub(crate) async fn play(shared: Arc<Shared>, rtp: Arc<dyn UdpEndpoint>, play: P
                 }
             }
             RtpStep::Done => return sent,
-            RtpStep::Unwritable(_) => sent.refused = sent.refused.saturating_add(1),
+            RtpStep::Unwritable(_) => {
+                sent.refused = sent.refused.saturating_add(1);
+                shared.send_failed();
+            }
         }
     }
 }
 
 /// Send the stream's reports from `rtcp` to the far RTCP address, each at
 /// its deadline, with the listener's report blocks, until the stream sends
-/// no more.
+/// no more. A report due while no far RTCP address is set is not sent.
 pub(crate) async fn report(shared: Arc<Shared>, rtcp: Arc<dyn UdpEndpoint>) {
     loop {
         let now = shared.now();
@@ -81,19 +84,20 @@ pub(crate) async fn report(shared: Arc<Shared>, rtcp: Arc<dyn UdpEndpoint>) {
         let step = shared.stream().next_rtcp(now, &blocks);
         match step {
             RtcpStep::Send(bytes) => send_rtcp(&shared, rtcp.as_ref(), &bytes).await,
-            RtcpStep::Wait(_) | RtcpStep::Unwritable(_) => {}
+            RtcpStep::Unwritable(_) => shared.send_failed(),
+            RtcpStep::Wait(_) => {}
             RtcpStep::Off => return,
         }
     }
 }
 
-/// Send `bytes` from `rtcp` to the far RTCP address, a failure counted.
+/// Send `bytes` from `rtcp` to the far RTCP address, a refusal counted;
+/// nothing when no far RTCP address is set.
 pub(crate) async fn send_rtcp(shared: &Shared, rtcp: &dyn UdpEndpoint, bytes: &[u8]) {
-    let delivered = match shared.far().and_then(|far| far.rtcp) {
-        Some(to) => rtcp.send_to(bytes, to).await.is_ok(),
-        None => false,
+    let Some(to) = shared.far().and_then(|far| far.rtcp) else {
+        return;
     };
-    if !delivered {
+    if rtcp.send_to(bytes, to).await.is_err() {
         shared.send_failed();
     }
 }

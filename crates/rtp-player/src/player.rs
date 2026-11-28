@@ -10,6 +10,7 @@ use tokio::time::Instant;
 
 use crate::config::{Far, PlayerConfig, PlayerError};
 use crate::pace::{self, Sent};
+use crate::send_errors::SendErrors;
 use crate::shared::Shared;
 
 /// The inbound queue of each endpoint [`Player::bind`] binds.
@@ -134,8 +135,11 @@ impl Player {
         self.shared.listener().heard()
     }
 
-    /// The datagrams the endpoints refused, or that had no far address.
-    pub fn send_errors(&self) -> u64 {
+    /// The count of the datagrams the endpoints refused and the packets and
+    /// reports that could not be written, readable after the player is
+    /// gone. A report due while no far address is set is not sent, and not
+    /// counted.
+    pub fn send_errors(&self) -> SendErrors {
         self.shared.send_errors()
     }
 
@@ -152,8 +156,12 @@ impl Player {
         let blocks = self.shared.listener().report_blocks(now);
         let goodbye = self.shared.stream().goodbye(now, &blocks);
         self.shared.wake();
-        if let (RtcpStep::Send(bytes), Some(rtcp)) = (goodbye, &self.rtcp) {
-            pace::send_rtcp(&self.shared, rtcp.as_ref(), &bytes).await;
+        match (goodbye, &self.rtcp) {
+            (RtcpStep::Send(bytes), Some(rtcp)) => {
+                pace::send_rtcp(&self.shared, rtcp.as_ref(), &bytes).await;
+            }
+            (RtcpStep::Unwritable(_), _) => self.shared.send_failed(),
+            (RtcpStep::Send(_) | RtcpStep::Wait(_) | RtcpStep::Off, _) => {}
         }
         for task in self.readers.iter_mut().chain(self.reporter.as_mut()) {
             task.abort();

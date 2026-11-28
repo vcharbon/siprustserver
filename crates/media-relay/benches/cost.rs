@@ -17,7 +17,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::Arc;
 use std::time::Duration;
 
-use media_harness::{reference_clip, ClipName};
+use media_harness::{reference_clip, ClipName, SendLedger};
 use media_relay::RelayHandle;
 use media_relay_core::{FarAddress, RelayConfig, Release, SessionId, Side};
 use scenario_harness::Harness;
@@ -121,9 +121,12 @@ async fn run(fabric: Fabric, sessions: u8, length: Duration) -> String {
         RelayConfig::new(RELAY_IP, FIRST_PORT, u16::from(sessions) * 2, INACTIVITY).unwrap();
     let (relay, _notices) = media_relay::spawn(net.clone(), config);
     let mut talkers = Vec::new();
+    let sends = SendLedger::default();
     for i in 0..sessions {
         let a = bind(&net, h.as_ref(), format!("alice{i}"), alice(i)).await;
         let b = bind(&net, h.as_ref(), format!("bob{i}"), bob(i)).await;
+        sends.watch(&format!("alice{i}"), &a);
+        sends.watch(&format!("bob{i}"), &b);
         let ports = session(&relay, SessionId(u64::from(i)), alice(i), bob(i)).await;
         talkers.push((a, b, ports));
     }
@@ -152,6 +155,7 @@ async fn run(fabric: Fabric, sessions: u8, length: Duration) -> String {
     }
     let packets: u64 = sent.iter().map(|(alice_sent, bob_sent)| alice_sent + bob_sent).sum();
     assert_eq!(relay.status().await.unwrap().send_errors, 0, "no send is refused");
+    sends.check();
     let mut relayed = 0;
     for i in 0..sessions {
         relayed += forwarded(relay.release(SessionId(u64::from(i))).await.unwrap());

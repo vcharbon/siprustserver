@@ -3,7 +3,6 @@
 //! Every lock is held for one call into the core and never across an
 //! `await`, and no task holds two at once.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -13,6 +12,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::config::Far;
+use crate::send_errors::SendErrors;
 
 /// The player's named locks.
 static LOCKS: Recoveries<3> =
@@ -24,7 +24,7 @@ pub(crate) struct Shared {
     listener: Mutex<Listener>,
     far: Mutex<Option<Far>>,
     wake: watch::Sender<u64>,
-    send_errors: AtomicU64,
+    send_errors: SendErrors,
 }
 
 impl Shared {
@@ -37,7 +37,7 @@ impl Shared {
             listener: Mutex::new(listener),
             far: Mutex::new(None),
             wake: watch::Sender::new(0),
-            send_errors: AtomicU64::new(0),
+            send_errors: SendErrors::default(),
         }
     }
 
@@ -73,10 +73,10 @@ impl Shared {
     }
 
     pub(crate) fn send_failed(&self) {
-        self.send_errors.fetch_add(1, Ordering::Relaxed);
+        self.send_errors.add();
     }
 
-    pub(crate) fn send_errors(&self) -> u64 {
-        self.send_errors.load(Ordering::Relaxed)
+    pub(crate) fn send_errors(&self) -> SendErrors {
+        self.send_errors.clone()
     }
 }

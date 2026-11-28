@@ -37,6 +37,7 @@
 mod config;
 mod pace;
 mod player;
+mod send_errors;
 mod shared;
 
 pub use config::{Far, PlayerConfig, PlayerError};
@@ -46,3 +47,4 @@ pub use rtp_player_core::{
     Codec, Heard, HeardEvent, HeardRtcp, HeardStream, Limits, ListenConfig, ReportConfig, Script,
     ScriptError, StreamConfig, ToneEvent, Verb, FRAME_SAMPLES, PTIME,
 };
+pub use send_errors::SendErrors;
