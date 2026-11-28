@@ -10,10 +10,12 @@
 //! Reclaim readiness is reached — spawns the **Backup** pullers; it then
 //! subscribes to `changes()` and reconciles:
 //! - `Added` → spawn/Connecting (or un-Park: reconnect from the retained W).
-//! - `Removed` → `Parked`: interrupt both flows, **retain W forever** keyed by
-//!   `(ordinal, flow)`, and tell the router the peer departed (ADR-0047). A
-//!   snapshot with no member left, this node included, parks nothing
-//!   (ADR-0031 D6).
+//! - `Removed` → `Leaving`, then `Parked` once this node's Backup flow from the
+//!   peer confirms the departure, its stream ending with nothing heard: a
+//!   process that outlives its endpoint's removal still holds its calls. Parked
+//!   interrupts both flows, **retains W forever** keyed by `(ordinal, flow)`,
+//!   and tells the router the peer departed (ADR-0047). A snapshot with no
+//!   member left, this node included, parks nothing (ADR-0031 D6).
 //! - `AddressChanged` → reconnect both flows to the new binding (host or worker
 //!   identity, ADR-0055 §6) from the retained W.
 //! - `ConditionsChanged` → nothing moves: a member is **pulled while it is in the
@@ -72,6 +74,7 @@ use crate::poison::{locked, SUPERVISOR_PEERS, SUPERVISOR_WIRING};
 
 mod backup_deferral;
 mod bindings;
+mod departure;
 mod follow;
 mod peer_entry;
 mod peer_link;
@@ -149,6 +152,8 @@ struct SupervisorInner {
     departed: super::DepartedCount,
     /// The last run handed to a spawned puller ([`FlowState::run`]).
     runs: AtomicU64,
+    /// The last departure begun ([`PeerEntry::leaving`]).
+    departures: AtomicU64,
     /// Set by [`shutdown`](ReplicationSupervisor::shutdown) before it parks the
     /// pullers: a reconcile already running when the loop is aborted reads it
     /// under the `peers` lock and spawns nothing.
@@ -244,6 +249,7 @@ impl ReplicationSupervisor {
                 peers: Mutex::new(HashMap::new()),
                 departed: super::DepartedCount::default(),
                 runs: AtomicU64::new(0),
+                departures: AtomicU64::new(0),
                 stopped: AtomicBool::new(false),
                 reconcile: Mutex::new(None),
                 gate: Mutex::new(None),
@@ -286,8 +292,9 @@ impl ReplicationSupervisor {
     /// Reconcile the running pullers to a fresh membership `snapshot` (ADR-0012
     /// D1/D2). Acts only on drift: a desired peer whose Reclaim flow is **not
     /// running** or whose **host moved** is (re)spawned; once `backup_enabled` is
-    /// latched the Backup flow is spawned/maintained the same way. A running
-    /// puller whose ordinal is no longer desired is parked (both flows). An
+    /// latched the Backup flow is spawned/maintained the same way. A peer whose
+    /// ordinal is no longer desired is parked (both flows) once its departure
+    /// is confirmed, at once when no flow runs toward it. An
     /// unchanged set produces no work. Every member of the snapshot is desired,
     /// whatever its `ready` / `terminating` conditions (ADR-0031 D1): a condition
     /// flip is not drift, and only leaving the snapshot parks a peer. A
@@ -316,6 +323,14 @@ impl ReplicationSupervisor {
 
         for peer in &desired {
             let entry = peers.entry(peer.ordinal.clone()).or_insert_with(PeerEntry::cold);
+            if entry.leaving.take().is_some() {
+                tracing::info!(
+                    node = observe::node(),
+                    peer = %peer.ordinal,
+                    host = %peer.host,
+                    "replication peer back in the membership set: its departure is called off"
+                );
+            }
             let binding = (peer.host.clone(), peer.identity.clone());
             let drift = entry.binding.as_ref() != Some(&binding);
             entry.binding = Some(binding);
@@ -373,24 +388,15 @@ impl ReplicationSupervisor {
             }
         }
 
-        // Park: any peer whose ordinal departed the desired set (both flows).
-        // A peer still running is a real stop: the router is told once, so it
-        // takes over the peer's calls with an INVITE in flight (ADR-0047); a
-        // quiescent call stays reactive (ADR-0014 §1).
         let desired_ords: std::collections::HashSet<&str> =
             desired.iter().map(|p| p.ordinal.as_str()).collect();
         for (ord, entry) in peers.iter_mut() {
-            if !desired_ords.contains(ord.as_str()) {
-                if entry.reclaim.cancel_tx.is_some() || entry.backup.cancel_tx.is_some() {
-                    tracing::info!(
-                        node = observe::node(),
-                        peer = %ord,
-                        "replication peer parked (left the membership set)"
-                    );
-                    if let Some(sink) = wiring(&self.inner.repl_tx).as_ref() {
-                        sink.send(crate::router::ReplCommand::PeerDeparted(ord.clone()));
-                    }
-                }
+            if desired_ords.contains(ord.as_str()) {
+                continue;
+            }
+            if entry.pulled() {
+                self.confirm_departure(ord, entry);
+            } else {
                 entry.park();
             }
         }

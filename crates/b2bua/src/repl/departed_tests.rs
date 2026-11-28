@@ -1,7 +1,8 @@
 //! The departed probe answers `true` only for a peer this node pulled and
-//! parked when it left the membership set: a peer never seen, pulled while
-//! ready, or kept on presence while not ready has not departed, and a peer
-//! that rejoins has not either. The departed count follows the probe.
+//! parked once it left the membership set and its stream confirmed it: a peer
+//! never seen, pulled while ready, kept on presence while not ready, or still
+//! streaming after it left has not departed, and a peer that rejoins has not
+//! either. The departed count follows the probe.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -18,7 +19,7 @@ async fn only_a_parked_peer_has_departed() {
     let clock = Clock::test_at(0);
     let net = Arc::new(SimulatedReplicationNetwork::with_delay(1));
     let b = SocketAddr::from(([127, 0, 0, 1], 9451));
-    let _b = Node::spawn("B", b, 5, &net, &clock).await;
+    let node_b = Node::spawn("B", b, 5, &net, &clock).await;
     let store = ReplicatingCallStore::new(6, clock.clone());
     let sup = supervisor_for("A", &store, &net, &clock, vec![("B".into(), b)], fast_config());
     let membership =
@@ -41,6 +42,12 @@ async fn only_a_parked_peer_has_departed() {
 
     membership.remove("B");
     tick(500).await;
+    assert_eq!(sup.peer_link("B"), PeerLink::Leaving);
+    assert!(!departed("B"), "a peer still streaming after it left has not departed");
+    assert!(!count.any(), "nor is it counted");
+
+    node_b.crash();
+    tick(2_000).await;
     assert_eq!(sup.peer_link("B"), PeerLink::Parked);
     assert!(departed("B"), "a peer parked on leaving the set has departed");
     assert!(count.any(), "the count names the parked peer");

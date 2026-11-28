@@ -61,6 +61,9 @@ pub enum Belief {
     /// A replication peer that left membership: flows interrupted, watermarks
     /// retained.
     PeerParked,
+    /// A replication peer that left membership, its flows still running until
+    /// its stream confirms the departure.
+    PeerLeaving,
     /// The subject's process is up and serving at this incarnation gen.
     Running { gen: u64 },
     /// The process is up but draining (terminal, still serving live calls).
@@ -84,6 +87,7 @@ impl Belief {
             Belief::PeerActive => "peer active".into(),
             Belief::PeerKept => "peer kept (not ready)".into(),
             Belief::PeerParked => "peer parked".into(),
+            Belief::PeerLeaving => "peer leaving".into(),
             Belief::Running { gen } => format!("running gen {gen}"),
             Belief::Draining { gen } => format!("draining gen {gen}"),
             Belief::Dead { gen } => format!("dead gen {gen}"),
@@ -102,6 +106,7 @@ impl Belief {
             Belief::Registered(_)
             | Belief::PeerActive
             | Belief::PeerKept
+            | Belief::PeerLeaving
             | Belief::Running { .. } => "present",
             Belief::Admitted => "present",
         }
@@ -333,6 +338,7 @@ impl ViewLedger {
                     PeerLink::Active => Belief::PeerActive,
                     PeerLink::Kept => Belief::PeerKept,
                     PeerLink::Parked => Belief::PeerParked,
+                    PeerLink::Leaving => Belief::PeerLeaving,
                     PeerLink::Absent => Belief::Absent,
                 };
                 self.record_change(&key, subject, belief, "supervisor peers");

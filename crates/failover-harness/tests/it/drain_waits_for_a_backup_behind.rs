@@ -3,23 +3,22 @@
 //!
 //! The caught-up exit is an exit on *evidence*: the peer that holds the other
 //! copy of every live call has reported applying this worker's changelog head.
-//! Here the peer parks its flows to the terminating member instead of pulling it
-//! through its drain (what D1 forbids, and what a membership lag or a restart of
-//! the peer produces), so no flow carries the worker's Backup sub-log and
-//! nothing can report a position. The worker has no proof its calls survive it:
+//! Here every stream between the peer and the terminating member is cut through
+//! its drain, as a reset does, so no flow carries the worker's Backup sub-log
+//! and nothing can report a position. The worker has no proof its calls survive it:
 //! it waits out the whole grace and returns `grace_peers_behind` — a lost flush
 //! window, never a clean drain.
 //!
 //! The peer's copy is current all along: what the grace exit reports is missing
-//! evidence, not missing data. The flow comes back when the peer re-adds the
-//! member, the predicate holds again — it is not latched — and the abandoned call
+//! evidence, not missing data. The flow comes back when the cut heals, the
+//! predicate holds again — it is not latched — and the abandoned call
 //! is reclaimed from the peer by a replacement of the same ordinal and terminated
 //! properly.
 //!
 //! ```text
 //!   established · elder serves · survivor holds a current replica
-//!   t0-        the survivor parks its flows to the elder: no flow carries the
-//!              elder's Backup sub-log for it
+//!   t0-        every stream between the survivor and the elder is cut: no flow
+//!              carries the elder's Backup sub-log for it
 //!   t0         the endpoint reads terminating; the elder latches Draining and drains
 //!   t0+5 s     the grace ends with nothing reported ⇒ exit grace_peers_behind
 //!   then       the flow returns, the endpoint leaves the slice, the process exits
@@ -88,9 +87,8 @@ async fn a_withdrawn_worker_whose_backup_reports_nothing_drains_to_the_grace() {
     assert!(elder.serves(&call_ref), "the primary serves the call");
     assert!(elder.flow_caught_up(&bak_ord, Partition::Bak), "the backup's flow is at the head");
 
-    // ── the survivor parks its flows to the member the orchestrator is removing ─
-    fh.mark(&bak_ord, Some(&pri_ord), "park", "the peer drops the terminating member early");
-    survivor.simulate_peer_removed(&pri_ord);
+    // ── every stream between the survivor and the member is cut ──────────────
+    fh.cut_streams(&bak_ord, &pri_ord);
     fh.advance(Duration::from_millis(300)).await;
     assert!(
         !elder.flow_caught_up(&bak_ord, Partition::Bak),
@@ -151,8 +149,8 @@ async fn a_withdrawn_worker_whose_backup_reports_nothing_drains_to_the_grace() {
     assert!(elder.serves(&call_ref), "the drain does not stand the process down (D5)");
     assert!(elder.is_withdrawn() && elder.is_draining(), "it drained as a withdrawn worker");
 
-    // ── the peer re-adds the member: the predicate is not latched ────────────
-    survivor.simulate_peer_added(&pri_ord);
+    // ── the cut heals: the predicate is not latched ─────────────────────────
+    fh.heal(&bak_ord, &pri_ord);
     let resynced = fh
         .pump_until(Duration::from_millis(100), Duration::from_secs(30), async || {
             elder.flow_caught_up(&bak_ord, Partition::Bak)

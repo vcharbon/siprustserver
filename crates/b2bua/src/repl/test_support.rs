@@ -76,6 +76,8 @@ pub fn one_peer(ordinal: &str, clock: &Clock) -> Arc<SimulatedMembership> {
 pub struct Node {
     pub store: ReplicatingCallStore,
     pub addr: SocketAddr,
+    /// The [`ReplServer`]'s task: [`crash`](Self::crash) ends it.
+    server: tokio::task::AbortHandle,
 }
 
 impl Node {
@@ -91,8 +93,14 @@ impl Node {
         let store = ReplicatingCallStore::with_changelog(changelog.clone(), clock.clone());
         let listener = net.listen(addr).await.unwrap();
         let server = ReplServer::new(ordinal, changelog, Arc::new(store.clone()));
-        tokio::spawn(server.run(listener));
-        Self { store, addr }
+        let server = tokio::spawn(server.run(listener)).abort_handle();
+        Self { store, addr, server }
+    }
+
+    /// The node's process ends: its listener closes and every stream it serves
+    /// is cut.
+    pub fn crash(&self) {
+        self.server.abort();
     }
 }
 

@@ -284,11 +284,11 @@ async fn a_retransmission_placed_on_the_survivor_is_not_answered_for_the_departe
 
 /// The abrupt removal (ADR-0031 case 2): the endpoint leaves the membership
 /// at once while the process lives two more seconds, and a replacement of the
-/// same ordinal comes up beside it. The survivor's departure sweep asks the
-/// decision again; the replacement reclaims the call, writes it and asks too,
-/// and the copy, written over, applies nothing and stands down (ADR-0047 D7).
-/// The old process dies before its own decision returns. One final, one
-/// dialled INVITE, one CDR.
+/// same ordinal comes up beside it. The survivor's stream still hears the old
+/// process, so its departure waits; the replacement's return to the set calls
+/// it off, and the replacement reclaims the call and asks again. The old
+/// process dies before its own decision returns. One final, one dialled
+/// INVITE, one CDR.
 #[tokio::test(start_paused = true)]
 async fn an_undecided_call_of_a_node_replaced_at_once_is_asked_again_once() {
     let mut fh = FailoverHarness::new("undecided-call-abrupt-replacement", &["b1", "b2"]);
@@ -323,7 +323,7 @@ async fn an_undecided_call_of_a_node_replaced_at_once_is_asked_again_once() {
 
     assert_eq!(rejections_to(&fh, &alice), 0, "the caller is not refused");
     assert_eq!(dialled(&fh, &bob), 1, "the callee is dialled once");
-    assert_eq!(consults.load(Ordering::SeqCst), 3, "asked by the copy and the replacement");
+    assert_eq!(consults.load(Ordering::SeqCst), 2, "asked by the process and the replacement");
     let survivor = survivor_of(&pri_ord, &w_b1, &w_b2);
     let nodes = [&replacement, survivor];
     let drained = fh
@@ -345,10 +345,10 @@ async fn an_undecided_call_of_a_node_replaced_at_once_is_asked_again_once() {
 /// seconds, after a replacement came up: the removed process saw its ordinal
 /// bound to the replacement's worker identity and stopped authoring
 /// (ADR-0055 §6), so it neither applies the decision nor answers the caller.
-/// The backup asks the decision again on the departure; the replacement
-/// reclaims the call undecided, writes it and asks again too, and the copy,
-/// written over, applies nothing and stands down (ADR-0047 D7). The
-/// replacement alone dials the callee and answers the caller. One CDR.
+/// The backup's departure waits on its stream, which hears the process, until
+/// the replacement's return calls it off; the replacement reclaims the call
+/// undecided and asks again, and alone dials the callee and answers the
+/// caller. One CDR.
 #[tokio::test(start_paused = true)]
 async fn a_decision_returning_to_a_removed_process_is_not_applied() {
     let mut fh = FailoverHarness::new("undecided-call-abrupt-replacement-decision", &["b1", "b2"]);
@@ -385,7 +385,7 @@ async fn a_decision_returning_to_a_removed_process_is_not_applied() {
     assert_eq!(dialled(&fh, &bob), 1, "the replacement's INVITE alone");
     assert!(elder_superseded, "the removed process read its ordinal bound to its replacement");
     assert_eq!(rejections_to(&fh, &alice), 0, "the caller is not refused");
-    assert_eq!(consults.load(Ordering::SeqCst), 3, "asked by the copy and the replacement");
+    assert_eq!(consults.load(Ordering::SeqCst), 2, "asked by the process and the replacement");
     let survivor = survivor_of(&pri_ord, &w_b1, &w_b2);
     let nodes = [&replacement, survivor];
     let drained = fh

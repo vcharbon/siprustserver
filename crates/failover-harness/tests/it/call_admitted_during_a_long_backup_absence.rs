@@ -150,8 +150,8 @@ async fn a_call_its_backup_bootstrapped_after_the_dead_peer_ttl_is_left_to_it_at
         "the call has no entry in b's log toward a opened since: the no-entry case"
     );
 
-    // ── a parks its flows to b; b drains to its grace ───────────────────────
-    a.simulate_peer_removed("b2");
+    // ── every stream between a and b is cut; b drains to its grace ──────────
+    fh.cut_streams("b1", "b2");
     fh.advance(Duration::from_millis(300)).await;
     let out = drain(&mut fh, &b).await;
     assert_eq!(out.exit, DrainExit::GracePeersBehind, "got {out:?}");
@@ -162,7 +162,7 @@ async fn a_call_its_backup_bootstrapped_after_the_dead_peer_ttl_is_left_to_it_at
     );
     assert!(b.serves(&call.call_ref), "the call lives on");
 
-    a.simulate_peer_added("b2");
+    fh.heal("b1", "b2");
     fh.advance(Duration::from_millis(500)).await;
     exits(&mut fh, &mut b).await;
     caller_hangs_up(&mut call.dialog, &bob).await;

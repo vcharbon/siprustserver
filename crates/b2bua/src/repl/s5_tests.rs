@@ -240,7 +240,8 @@ async fn backoff_then_reconnect_converges() {
 }
 
 // ---------------------------------------------------------------------------
-// topology reconcile: add A, converge; remove → park (W retained); re-add.
+// topology reconcile: add A, converge; remove while A streams → still pulled;
+// re-add → the same puller, nothing respawned.
 // ---------------------------------------------------------------------------
 
 #[tokio::test(start_paused = true)]
@@ -271,31 +272,35 @@ async fn topology_add_remove_readd() {
     let w_before_remove = sup.flow_watermark("A", Partition::Bak);
     assert_eq!(w_before_remove, Watermark::new(1, 1));
 
-    // Remove A → puller parks; W retained.
+    // Remove A while it streams → its departure waits: still pulled.
     membership.remove("A");
     tick(50).await;
-    assert!(!sup.is_running("A"), "puller parked on Removed");
-    assert_eq!(sup.flow_watermark("A", Partition::Bak), w_before_remove, "W retained across Park");
+    assert_eq!(sup.peer_link("A"), PeerLink::Leaving, "a peer still streaming stays pulled");
 
-    // While parked, A adds another call.
+    // While leaving, A adds another call: it reaches B on the same stream.
     let c2 = cref("A", "2");
     a.store.put_call(PRI, "A", &c2, b"x2".to_vec(), &[], 0, 1, 0, &fwd("B")).await.unwrap();
-
-    // Re-add A → reconnect from retained W=(1,1), pull only the new delta.
-    membership.add(Peer::new("A", "A"));
-    tick(100).await;
-    assert!(sup.is_running("A"));
+    tick(50).await;
     assert_eq!(
         b.store.get_call(BAK, "A", &c2).await.unwrap().as_deref(),
         Some(&b"x2"[..]),
-        "B re-acquires the new delta after re-add"
+        "B pulls what A authors after it left"
+    );
+
+    // Re-add A → the departure is called off; the same puller, W continuous.
+    membership.add(Peer::new("A", "A"));
+    tick(100).await;
+    assert_eq!(sup.peer_link("A"), PeerLink::Active);
+    assert!(
+        sup.flow_watermark("A", Partition::Bak) > w_before_remove,
+        "the watermark advanced across the removal, with no respawn"
     );
 }
 
 // ---------------------------------------------------------------------------
 // topology conditions (ADR-0031 D1): a member flipped to not-ready stays pulled
 // on presence alone — no park, no respawn, the watermark keeps advancing; only
-// leaving the snapshot parks it.
+// leaving the snapshot, confirmed by the stream's end, parks it.
 // ---------------------------------------------------------------------------
 
 #[tokio::test(start_paused = true)]
@@ -340,9 +345,12 @@ async fn not_ready_member_stays_pulled_until_it_leaves() {
     assert_eq!(sup.metrics().repl_peers_pulled_not_ready(), 0);
     assert_eq!(sup.flow_watermark("A", Partition::Bak), w_kept);
 
-    // Leaving the snapshot is what parks it.
+    // Leaving the snapshot, then its stream's end, is what parks it.
     membership.remove("A");
     tick(50).await;
+    assert_eq!(sup.peer_link("A"), PeerLink::Leaving);
+    a.crash();
+    tick(2_000).await;
     assert_eq!(sup.peer_link("A"), PeerLink::Parked);
     assert!(!sup.is_running("A"));
     assert_eq!(sup.metrics().repl_peers_pulled_not_ready(), 0);

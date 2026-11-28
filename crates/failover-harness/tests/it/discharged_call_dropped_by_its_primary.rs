@@ -1,22 +1,19 @@
 //! **A call its backup discharged, still live at a node of its primary's
 //! ordinal.** A backup's takeover copy that ends the call of a departed primary
-//! discharges it — CDR, limiter release, delete (ADR-0047 D8). A node of that
-//! ordinal can still hold the call live: the departed process itself, withdrawn
-//! from the cluster while it keeps running, or a replacement that reclaimed the
-//! call before the backup saw it rejoin. The copy's delete reaches that node's
-//! store on its reclaim stream; the node then drops its live copy, writes no
-//! CDR and sends nothing, so the call ends with the copy's one CDR.
+//! discharges it — CDR, limiter release, delete (ADR-0047 D8). A replacement of
+//! that ordinal that reclaimed the call before the backup saw it rejoin still
+//! holds it live. The copy's delete reaches the replacement's store on its
+//! reclaim stream; the replacement then drops its live copy, writes no CDR and
+//! sends nothing, so the call ends with the copy's one CDR.
 //!
 //! ```text
 //!   established · P serves · B synchronized
-//!   (running)  P withdrawn, process up     (rejoin)  P killed and departed;
-//!                                                    P' reclaims the call, B
-//!                                                    not told P' joined
+//!   P killed and departed; P' reclaims the call, B not told P' joined
 //!   alice ──BYE──▶ proxy ──▶ B   (takeover copy: ends the call, discharges it)
-//!   B's delete ──▶ P / P'        (the live copy there is dropped)
+//!   B's delete ──▶ P'            (the live copy there is dropped)
 //! ```
 //!
-//! Beyond the failover sweep: a withdrawn or replaced primary drops the call its backup discharged.
+//! Beyond the failover sweep: a replaced primary drops the call its backup discharged.
 
 use std::time::Duration;
 
@@ -96,27 +93,6 @@ pub(crate) async fn hang_up_and_settle(
         .await;
     fh.linger_peers(&[alice, bob], Duration::from_secs(3)).await;
     (drained, total_cdrs_for(nodes, call_ref))
-}
-
-/// The primary is withdrawn while its process keeps running (ADR-0031 case
-/// 3b): the backup ends and discharges the call, and the running primary drops
-/// its live copy on the backup's delete.
-#[tokio::test(start_paused = true)]
-async fn a_running_primary_drops_the_call_its_backup_discharged() {
-    let Established { mut fh, alice, bob, proxy, w_b1, w_b2, pri_ord, call_ref, mut dialog } =
-        establish("discharged-call-dropped-by-a-running-primary").await;
-    fh.withdraw(&pri_ord);
-    fh.advance(Duration::from_secs(1)).await;
-    let (primary, backup) = if pri_ord == "b1" { (&w_b1, &w_b2) } else { (&w_b2, &w_b1) };
-    assert!(primary.serves(&call_ref), "the withdrawn primary's process still serves the call");
-
-    let nodes = [primary, backup];
-    let (drained, cdrs) =
-        hang_up_and_settle(&fh, &alice, &bob, &mut dialog, &nodes, &call_ref).await;
-    assert_eq!(cdrs, 1, "the backup's discharge is the call's one CDR");
-    assert!(drained, "the running primary dropped its live copy");
-    assert_call_fully_released(&nodes, &call_ref).await;
-    drop(proxy);
 }
 
 /// The primary is killed and departs; a replacement of its ordinal, whose own

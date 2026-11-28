@@ -125,11 +125,26 @@ pub(super) struct PeerEntry {
     /// condition flip never respawns a flow — only what [`PeerLink::Kept`], the
     /// transition log and the pulled-not-ready gauge read.
     pub(super) ready: bool,
+    /// The departure of a peer that left the membership set while its flows
+    /// ran, while this node's Backup flow from it has not confirmed it: its
+    /// flows run on until then. `None` for a member, or once parked.
+    pub(super) leaving: Option<Departure>,
 }
+
+/// One departure awaiting its confirmation; a peer back in the membership set
+/// calls it off, and a later departure is another one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Departure(pub(super) u64);
 
 impl PeerEntry {
     pub(super) fn cold() -> Self {
-        Self { reclaim: FlowState::cold(), backup: FlowState::cold(), binding: None, ready: true }
+        Self {
+            reclaim: FlowState::cold(),
+            backup: FlowState::cold(),
+            binding: None,
+            ready: true,
+            leaving: None,
+        }
     }
 
     /// Whether this peer's flows let the node read ready: the Reclaim flow is
@@ -159,9 +174,15 @@ impl PeerEntry {
         self.reclaim.status_rx.is_none()
     }
 
+    /// Whether a flow's puller runs toward this peer, parked by nothing.
+    pub(super) fn pulled(&self) -> bool {
+        self.reclaim.cancel_tx.is_some() || self.backup.cancel_tx.is_some()
+    }
+
     /// Park BOTH flows: fold progress, interrupt, drop the status receivers. The
-    /// retained watermarks/current flags survive.
+    /// retained watermarks/current flags survive; a departure in wait ends.
     pub(super) fn park(&mut self) {
+        self.leaving = None;
         for flow in [&mut self.reclaim, &mut self.backup] {
             flow.absorb();
             if let Some(tx) = flow.cancel_tx.take() {

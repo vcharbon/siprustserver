@@ -146,8 +146,8 @@ async fn a_call_its_restarted_primary_reclaimed_is_left_to_its_backup_at_the_gra
         .await;
     assert!(reclaimed, "b reclaimed the call");
 
-    // ── a parks its flows to b; b drains to its grace ───────────────────────
-    a.simulate_peer_removed("b2");
+    // ── every stream between a and b is cut; b drains to its grace ──────────
+    fh.cut_streams("b1", "b2");
     fh.advance(Duration::from_millis(300)).await;
     let out = drain(&mut fh, &b).await;
     assert_eq!(out.exit, DrainExit::GracePeersBehind, "got {out:?}");
@@ -159,8 +159,8 @@ async fn a_call_its_restarted_primary_reclaimed_is_left_to_its_backup_at_the_gra
     );
     assert!(b.serves(&call.call_ref), "the drain leaves the call to a's copy");
 
-    // ── a re-adds b; b exits; the caller's BYE reaches a ────────────────────
-    a.simulate_peer_added("b2");
+    // ── the streams flow again; b exits; the caller's BYE reaches a ─────────
+    fh.heal("b1", "b2");
     fh.advance(Duration::from_millis(500)).await;
     exits(&mut fh, &mut b).await;
     caller_hangs_up(&mut call.dialog, &bob).await;

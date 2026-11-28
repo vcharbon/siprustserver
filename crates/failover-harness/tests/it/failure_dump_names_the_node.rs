@@ -123,7 +123,9 @@ async fn a_two_node_dump_names_the_node_of_every_trace_fact_and_log_line() {
         assert!(logged.contains(&node), "{node} names itself in the log: {log}");
     }
     assert!(
-        log.lines().any(|l| l.contains("replication peer parked") && l.contains("node=b1#g1")),
+        log.lines()
+            .any(|l| l.contains("replication peer left the membership set")
+                && l.contains("node=b1#g1")),
         "b1's reconcile of the later membership delta names b1: {log}"
     );
 }

@@ -13,7 +13,8 @@
 //!            once b3 holds the three, inside the grace · b2 exits ·
 //!            BYEs ─▶ b3 ─▶ 200
 //!   past     as inside, nothing from b2 reaches b3 · b2 drains to its grace
-//!            ⇒ grace_peers_behind, three CDRs, no SIP · b2 exits · the
+//!            ⇒ grace_peers_behind, three CDRs, no SIP · b2 exits · b3's
+//!            stream ends and confirms the departure · the link heals · the
 //!            caller's and the callee's BYEs ─▶ b3 ─▶ 481
 //! ```
 //!
@@ -24,7 +25,7 @@
 
 use std::time::Duration;
 
-use failover_harness::{total_cdrs_for, DrainExit, FailoverHarness};
+use failover_harness::{total_cdrs_for, DrainExit, FailoverHarness, PeerLink};
 
 use crate::away_backup_support::{
     answered_with, caller_hangs_up, drain, exits, settle, Answered, ALICE, BOB, GRACE,
@@ -130,6 +131,12 @@ async fn calls_a_returned_backup_has_not_received_by_the_grace_are_ended_off_the
         .count();
     assert_eq!(sent_by_b2, 0, "the drain ends the calls off the wire");
     exits(&mut fh, &mut b2).await;
+    let departed = fh
+        .pump_until(Duration::from_millis(100), Duration::from_secs(10), async || {
+            b3.peer_link("b2") == PeerLink::Parked
+        })
+        .await;
+    assert!(departed, "b3's stream from the exited b2 ends and confirms its departure");
     fh.heal("b2", "b3");
     published_once_ready(&mut fh, &b3, &proxy).await;
 
