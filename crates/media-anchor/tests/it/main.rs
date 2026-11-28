@@ -6,3 +6,4 @@ mod discarded_turn;
 mod release;
 mod reoffer;
 mod scene;
+mod session_names;

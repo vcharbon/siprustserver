@@ -26,6 +26,8 @@ pub const ALICE_MEDIA: &str = "192.0.2.10:49170";
 pub const BOB_MEDIA: &str = "198.51.100.20:5004";
 /// One hop of the harness's fabric.
 pub const HOP: Duration = Duration::from_millis(100);
+/// The instance token of the scene's anchor.
+pub const ANCHOR_INSTANCE: &str = "anchor-a";
 /// The session the relay allocates first, and its two sides' RTP ports.
 pub const SESSION: SessionId = SessionId(1);
 pub const SIDE_A: u16 = FIRST_PORT;
@@ -72,7 +74,7 @@ impl Anchored {
         let config =
             RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, Duration::from_secs(30)).unwrap();
         let (relay, notices) = media_relay::spawn(recorded, config);
-        let anchor = RelayAnchor::spawn(relay.clone(), RELAY_IP);
+        let anchor = RelayAnchor::spawn(relay.clone(), RELAY_IP, ANCHOR_INSTANCE);
         let port = port(anchor.clone());
         let scene = B2buaScene::on_harness(h, |bob_port| build(bob_port).anchor(port)).await;
         Self { scene, relay, anchor, _notices: notices }

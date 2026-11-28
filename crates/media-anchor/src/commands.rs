@@ -6,8 +6,10 @@ use std::sync::Arc;
 
 use b2bua::anchor::{AnchorCommand, AnchorSideId};
 use media_relay::RelayHandle;
-use media_relay_core::{FarAddress, SessionId, Side};
+use media_relay_core::{FarAddress, Side};
 use tokio::sync::mpsc;
+
+use crate::names::Names;
 
 /// What the command task counts.
 #[derive(Debug, Default)]
@@ -32,10 +34,11 @@ enum Outcome {
 pub(crate) async fn run(
     relay: RelayHandle,
     mut queue: mpsc::UnboundedReceiver<AnchorCommand>,
+    names: Arc<Names>,
     counters: Arc<Counters>,
 ) {
     while let Some(command) = queue.recv().await {
-        let counter = match perform(&relay, command).await {
+        let counter = match perform(&relay, &names, command).await {
             Outcome::Taken => continue,
             Outcome::Refused => &counters.refused,
             Outcome::Unaddressed => &counters.unaddressed,
@@ -44,16 +47,17 @@ pub(crate) async fn run(
     }
 }
 
-/// What `relay` made of `command`.
-async fn perform(relay: &RelayHandle, command: AnchorCommand) -> Outcome {
+/// What `relay` made of `command`, a session `names` did not grant refused
+/// before the relay hears of it.
+async fn perform(relay: &RelayHandle, names: &Names, command: AnchorCommand) -> Outcome {
     let taken = match command {
         AnchorCommand::Far { session, side, far } => {
-            let Some(session) = session_id(&session) else { return Outcome::Refused };
+            let Some(session) = names.granted(&session) else { return Outcome::Refused };
             relay.expect_far(session, relay_side(side), FarAddress::new(far)).await.is_ok()
         }
         AnchorCommand::Unaddressed { .. } => return Outcome::Unaddressed,
         AnchorCommand::Release { session } => {
-            let Some(session) = session_id(&session) else { return Outcome::Refused };
+            let Some(session) = names.granted(&session) else { return Outcome::Refused };
             relay.release(session).await.is_ok()
         }
     };
@@ -62,11 +66,6 @@ async fn perform(relay: &RelayHandle, command: AnchorCommand) -> Outcome {
     } else {
         Outcome::Refused
     }
-}
-
-/// The relay session a name this anchor gave stands for.
-fn session_id(name: &str) -> Option<SessionId> {
-    name.parse().ok().map(SessionId)
 }
 
 /// The relay side facing the B2BUA's side `side`.
