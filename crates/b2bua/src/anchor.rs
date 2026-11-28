@@ -14,7 +14,7 @@ use call::{Call, TerminationCause};
 use sip_message::SipRequest;
 
 use crate::config::B2buaConfig;
-use crate::effects::HandlerResult;
+use crate::effects::{FireAndForgetEffect, HandlerResult};
 use crate::initial_invite::Initial;
 use crate::obligations::ObligationSet;
 use crate::router::RouterCtx;
@@ -140,6 +140,26 @@ pub(crate) fn owe_from_birth(ctx: &RouterCtx, call: &mut Call) {
     if let Some(port) = &ctx.anchor {
         owe_session(call, port.pair());
     }
+}
+
+/// Release, with no turn, the session `call`'s record owes, on the relay
+/// `ctx`'s worker was given: the release of an ended body met here, behind
+/// the gates its limiter key's release passed. A record owing none, or a
+/// worker given no relay, sends nothing.
+pub(crate) fn release_owed(ctx: &RouterCtx, call: &Call) {
+    let Some(port) = &ctx.anchor else { return };
+    if session_owed(call) {
+        port.command(AnchorCommand::Release { session: session_name(call).to_string() });
+    }
+}
+
+/// The session releases among `effects`, a deferred end's: what leaves with
+/// its wire when its primary is read dead, as its limiter keys do.
+pub(crate) fn releases_in(effects: Vec<FireAndForgetEffect>) -> Vec<FireAndForgetEffect> {
+    effects
+        .into_iter()
+        .filter(|e| matches!(e, FireAndForgetEffect::Anchor(AnchorCommand::Release { .. })))
+        .collect()
 }
 
 /// The obligation kinds of a worker: the core's, and the release of a

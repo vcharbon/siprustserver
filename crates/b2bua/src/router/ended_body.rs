@@ -1,7 +1,8 @@
 //! What an ended body met with no live copy of its call here is owed
 //! (ADR-0020 X3, ADR-0055 §3, §5): the final it may still owe its caller
 //! ([`super::owed_final`]), the limiter release sent with no turn
-//! ([`super::owed_limiter_key`]), and its discharge off the wire
+//! ([`super::owed_limiter_key`]) and, behind the same gates, its relay
+//! session's (`crate::anchor::release_owed`), and its discharge off the wire
 //! ([`super::off_wire`]), forced when the body was caught mid-teardown. No
 //! request the body awaits an answer to is sent again: a request the B2BUA
 //! sends is made for its answer, and an ended or ending call needs none.
@@ -47,6 +48,7 @@ pub(super) enum Discharge {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Disposition {
     pub(super) owed_final: bool,
+    /// The limiter release, and the relay session's, sent with no turn.
     pub(super) limiter_release: bool,
     pub(super) discharge: Option<Discharge>,
 }
@@ -105,6 +107,9 @@ pub(super) fn pay<'a>(
             super::owed_final::deliver(ctx, call_ref, &body.call).await;
         }
         let released = owed.limiter_release && super::owed_limiter_key::release(ctx, &body.call);
+        if owed.limiter_release {
+            crate::anchor::release_owed(ctx, &body.call);
+        }
         let discharge = owed.discharge.and_then(|how| discharge(ctx, call_ref, body, now_ms, how));
         let discharged = discharge.is_some();
         if let Some(commit) = discharge {

@@ -5,6 +5,7 @@
 
 use call::Call;
 
+use crate::effects::FireAndForgetEffect;
 use crate::router::RouterCtx;
 
 /// Leaves `to` as it is.
@@ -12,3 +13,11 @@ pub(crate) fn carry_anchor(_from: &Call, _to: &mut Call) {}
 
 /// Leaves `call` as it is: no relay is given, so no session is owed.
 pub(crate) fn owe_from_birth(_ctx: &RouterCtx, _call: &mut Call) {}
+
+/// Sends nothing: no call owes a relay session without the feature.
+pub(crate) fn release_owed(_ctx: &RouterCtx, _call: &Call) {}
+
+/// None: no effect is a session release without the feature.
+pub(crate) fn releases_in(_effects: Vec<FireAndForgetEffect>) -> Vec<FireAndForgetEffect> {
+    Vec::new()
+}

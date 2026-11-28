@@ -16,8 +16,8 @@ use super::{off_wire, RouterCtx};
 /// through the one enforcement path: its CDR, the release of its limiter key
 /// (owed whatever the record says: the stuck turn may have sent an admit),
 /// the delete, the backup's copy included. A record the stuck turn already
-/// landed terminated wrote its CDR then: its key is released and the call
-/// deleted as it stands, a takeover copy whose primary lives released here
+/// landed terminated wrote its CDR then: its key and its relay session are
+/// released and the call deleted as it stands, a takeover copy whose primary lives released here
 /// only. Every delete written states the discharge, so the peer applying it
 /// refuses the call's identity for
 /// [`DISCHARGED_WINDOW`](crate::repl::DISCHARGED_WINDOW). `true` when the
@@ -34,6 +34,7 @@ pub(crate) async fn discharge_stuck(ctx: &Arc<RouterCtx>, call_ref: &str, now_ms
             release_call(ctx, call_ref, ReleaseKind::SelfRelease { ended: true }).await;
         } else {
             ctx.limiter.release(call.limiter.key());
+            crate::anchor::release_owed(ctx, &call);
             ctx.state.log_delete(call_ref);
             release_call(ctx, call_ref, ReleaseKind::Terminated).await;
         }
