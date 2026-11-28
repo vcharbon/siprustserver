@@ -74,8 +74,14 @@ Its caller side faces the a-leg, its callee side every leg the stack dials.
 Each description the stack puts on a leg names the relay side facing that
 leg. Its author's address becomes the far address of the author's side as it
 crosses in the initial INVITE's exchange; inside the dialog, an offer's
-address takes effect once its answer crosses, and a refused offer leaves the
+address takes effect once its answer crosses in a 2xx, a reliable
+provisional (RFC 3262), an ACK, or a PRACK or UPDATE exchange. A provisional
+that is not reliable only previews the answer, and a refused offer leaves the
 side as it was.
+The anchor rides a core slot of the call record: no service's ext cap counts
+it, and no service's seed or rule writes it. Anchors that share a relay draw
+their sessions' relay ids from their instance tokens, so they hold sessions
+apart.
 A worker given no media relay anchors no call (`b2bua::anchor`). Not a
 message anchor (a shape's message name), nor a max-duration anchor.
 
@@ -90,3 +96,20 @@ Not built for an anchored call:
 - an IPv6 far address on an IPv4 relay;
 - a multipart dialled INVITE, which leaves as it is;
 - forking: the last fork's description gives the callee side's far address.
+
+An anchored call's relay session is left held, with no release, when:
+
+- the initial turn panics after its consult allocated, on the same route as
+  the route's limiter admit;
+- the poll watchdog reads the initial turn stuck after its consult
+  allocated: the discharge ends the call from a record that holds no grant;
+- the node stops between the allocation and the call's first commit;
+- the setup budget runs out between the allocation of the session's two
+  sides: side A stays held;
+- the re-ask of an undecided call allocated, and the call's primary wrote
+  meanwhile: the re-ask's result is dropped with its grant;
+- a copy ends the call and defers its end to the primary: that turn runs no
+  callouts.
+
+Nothing reclaims a session so left: no one reads the relay's inactivity
+notice.
