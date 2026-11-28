@@ -162,7 +162,7 @@ async fn media_through_a_proxy_is_judged_by_the_dialogs_ends() {
     proxy.forward_request(bob_at).await;
     h.advance(Duration::from_millis(50)).await;
     let now = u64::try_from(h.recorder().clock().now_ms()).unwrap();
-    bob_rtp.send_to(&rtp(0xb, 5, now, false), alice_rtp.local_addr()).await.unwrap();
+    bob_rtp.send_to(&rtp(0xb, 5, now, true), alice_rtp.local_addr()).await.unwrap();
     bob.receive("BYE").await.respond(200, "OK").await;
     proxy.forward_response(alice_at).await;
     bye.expect(200).await;

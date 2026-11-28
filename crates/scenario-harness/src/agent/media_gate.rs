@@ -4,14 +4,17 @@
 //! set and fail the run as its findings do. A run with no media plane reads
 //! no SIP for it and checks nothing.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet};
 use std::net::SocketAddr;
+use std::rc::Rc;
 
 use layer_harness::{Recorder, Stamped};
 use rtp_rules::{check, Elements, Finding, Hop, Options, Purpose, Tolerance};
 use rtp_trace::{MediaTrace, StreamOptions};
 use sip_net_testkit::{RfcFinding, SignalingNetworkEvent};
 
+use super::harness::element_binds::SharedElementPorts;
 use super::media_signalling::negotiated;
 use super::run_guards::{addr_names, sut_names};
 use super::waiver::{apply_waivers, WaiverState};
@@ -27,6 +30,35 @@ pub(super) struct MediaGate {
     pub gating: Vec<(RfcFinding, Option<String>)>,
     /// Per rule, the findings charged to the SUT a waiver covered.
     pub waived_sut: BTreeMap<String, usize>,
+}
+
+/// What a run's media is checked with as the run sets it, shared by the
+/// harness's `finish` and its Drop backstop.
+#[derive(Clone, Default)]
+pub(super) struct MediaSetup {
+    /// The tolerance the rules check with; exact by default.
+    pub tolerance: Rc<Cell<Tolerance>>,
+    /// How the run's RTP streams are read: its telephone-event payload
+    /// type.
+    pub streams: Rc<Cell<StreamOptions>>,
+    /// The ports bound through each media element, and their pairs.
+    pub elements: SharedElementPorts,
+}
+
+impl MediaSetup {
+    /// What the run's media is checked with now.
+    pub(super) fn checked(&self) -> Checked {
+        let (elements, element_names) = {
+            let ports = self.elements.lock().unwrap_or_else(|e| e.into_inner());
+            (ports.elements(), ports.names().clone())
+        };
+        Checked {
+            tolerance: self.tolerance.get(),
+            streams: self.streams.get(),
+            elements,
+            element_names,
+        }
+    }
 }
 
 /// What a run's media is checked with.

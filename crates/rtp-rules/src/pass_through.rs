@@ -27,6 +27,9 @@ struct Waiting {
     hop: (SocketAddr, SocketAddr),
     /// The kinds of finding the packet raised on its hop in.
     raised: BTreeSet<Kind>,
+    /// Whether the trace saw it reach the element, and the signalling
+    /// entitled it to be forwarded.
+    owed: bool,
 }
 
 /// What became of the packets sent to an element on one hop in: its source
@@ -93,12 +96,23 @@ impl PassThrough {
         self.out(record, findings).map(|w| w.raised).unwrap_or_default()
     }
 
-    /// `record` judged, the kinds it `raised`: sent to an element, it waits
+    /// `record` judged, the kinds it `raised`, `entitled` to be forwarded
+    /// when it reaches its element by then: sent to an element, it waits
     /// for its copy out.
-    pub(crate) fn judged(&mut self, record: &MediaRecord, raised: BTreeSet<Kind>) {
+    pub(crate) fn judged(
+        &mut self,
+        record: &MediaRecord,
+        raised: BTreeSet<Kind>,
+        entitled: Option<u64>,
+    ) {
         if self.elements.is_port(record.to) {
-            self.arrived(record, raised);
+            self.arrived(record, raised, entitled);
         }
+    }
+
+    /// Whether `at` is a port of an element.
+    pub(crate) fn is_port(&self, at: SocketAddr) -> bool {
+        self.elements.is_port(at)
     }
 
     /// The end of the trace: every packet in still waiting was not
@@ -112,7 +126,7 @@ impl PassThrough {
         self.hops.iter().map(|(hop, f)| (*hop, *f)).collect()
     }
 
-    fn arrived(&mut self, record: &MediaRecord, raised: BTreeSet<Kind>) {
+    fn arrived(&mut self, record: &MediaRecord, raised: BTreeSet<Kind>, entitled: Option<u64>) {
         let hop = (record.from, record.to);
         let counts = self.hops.entry(hop).or_default();
         counts.sent = counts.sent.saturating_add(1);
@@ -134,6 +148,8 @@ impl PassThrough {
             ready_ms,
             hop,
             raised,
+            owed: matches!(record.fate, Fate::Delivered { .. })
+                && entitled.is_some_and(|until| ready_ms <= until),
         });
         if let Some(number) = key.number() {
             let n = self.numbers.entry(number).or_default().entry(record.to).or_default();
@@ -262,13 +278,12 @@ impl PassThrough {
                 counts.not_forwarded = counts.not_forwarded.saturating_add(1);
             }
             let (from, to) = waiting.hop;
-            findings.note_on(
-                Kind::PassThroughNotForwarded,
-                stamp,
-                waiting.ready_ms,
-                (from, to, key.ssrc()),
-                || format!("reached {to} and never left it"),
-            );
+            let (kind, fact) = if waiting.owed {
+                (Kind::PassThroughNotForwarded, format!("reached {to} and never left it"))
+            } else {
+                (Kind::PassThroughDropped, format!("sent to {to}, which owed it nothing"))
+            };
+            findings.note_on(kind, stamp, waiting.ready_ms, (from, to, key.ssrc()), || fact);
         }
     }
 }

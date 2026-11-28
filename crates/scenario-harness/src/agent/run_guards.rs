@@ -13,6 +13,7 @@ use sip_net_testkit::{audit_wire_entries, RfcFinding, SignalingNetworkEvent};
 
 use super::dialog_gate::{render_dialog_panic, surviving_verdicts};
 use super::failure_dump::Judges;
+use super::media_gate::{media_gate, render_media_panic, MediaSetup};
 use super::waiver::{apply_waivers, WaiverState};
 use crate::report::wire::facets;
 
@@ -176,6 +177,8 @@ pub(super) struct CseqGate {
     recorder: Recorder,
     /// The dialog judges of the harness's UAs: their verdicts gate here too.
     judges: Judges,
+    /// What the media rules check the run with: they gate here too.
+    media: MediaSetup,
 }
 
 impl CseqGate {
@@ -185,8 +188,9 @@ impl CseqGate {
         waivers: Rc<RefCell<Vec<WaiverState>>>,
         recorder: Recorder,
         judges: Judges,
+        media: MediaSetup,
     ) -> Self {
-        Self { name, channel, armed: Cell::new(true), waivers, recorder, judges }
+        Self { name, channel, armed: Cell::new(true), waivers, recorder, judges, media }
     }
 
     pub(super) fn disarm(&self) {
@@ -218,6 +222,19 @@ impl Drop for CseqGate {
         };
         if !findings.is_empty() {
             panic!("{}", render_rfc_panic(&self.name, &findings));
+        }
+        let media = {
+            let waivers = self.waivers.borrow();
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let events = self.channel.snapshot();
+                media_gate(&self.recorder, &events, self.media.checked(), &waivers)
+                    .map(|m| m.gating)
+                    .unwrap_or_default()
+            }))
+            .unwrap_or_default()
+        };
+        if !media.is_empty() {
+            panic!("{}", render_media_panic(&self.name, &media));
         }
     }
 }

@@ -34,13 +34,27 @@ const STATIC_RATES: [(u8, u32); 24] = [
     (34, 90000),
 ];
 
+/// What a payload type carries, as the rules inside a flow tell it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Carried {
+    /// Audio or video.
+    Media,
+    /// RFC 4733 telephone events.
+    TelephoneEvent,
+    /// RFC 3389 comfort noise: silence, as RFC 3551 §4.1 reads a
+    /// talkspurt.
+    ComfortNoise,
+}
+
+/// The static payload type of comfort noise (RFC 3389 §5, RFC 3551 §6).
+const COMFORT_NOISE: u8 = 13;
+
 /// One payload type's format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Format {
     /// Ticks per second of its timestamp.
     pub clock_rate: u32,
-    /// Whether it carries RFC 4733 telephone events.
-    pub telephone_event: bool,
+    pub carried: Carried,
 }
 
 /// The formats a check reads payload types by: the static ones of RFC 3551
@@ -63,7 +77,9 @@ impl Formats {
         let bound = STATIC_RATES
             .iter()
             .filter_map(|(number, rate)| {
-                let format = Format { clock_rate: *rate, telephone_event: false };
+                let carried =
+                    if *number == COMFORT_NOISE { Carried::ComfortNoise } else { Carried::Media };
+                let format = Format { clock_rate: *rate, carried };
                 PayloadType::new(*number).map(|pt| (pt, format))
             })
             .collect();
@@ -80,7 +96,7 @@ impl Formats {
     /// These formats with `payload_type` carrying telephone events at
     /// `clock_rate` (RFC 4733 §7.1.1).
     pub fn with_telephone_event(self, payload_type: PayloadType, clock_rate: u32) -> Self {
-        self.bind(payload_type, Format { clock_rate, telephone_event: true })
+        self.bind(payload_type, Format { clock_rate, carried: Carried::TelephoneEvent })
     }
 
     /// The format of `payload_type`, when known.

@@ -53,22 +53,36 @@ impl Negotiated {
     }
 
     /// `record` against the signalling; `rtp` its RTP fields, when it is
-    /// RTP.
+    /// RTP. An element's copy (`copy`) is judged by its addresses and its
+    /// payload type, not by rules 9 and 10 again: its sender is the party it
+    /// copies, judged on its own hop. When the record passed rules 8 to 10,
+    /// the instant until which its taker's end holds the session (its end
+    /// and the grace): what an element must forward.
     pub(crate) fn feed(
         &self,
         record: &MediaRecord,
         rtp: Option<&RtpFields>,
+        copy: bool,
         findings: &mut Findings,
-    ) {
-        let Some((sender, view)) = self.sender(record, findings) else { return };
-        let Some(end) = view.ends().get(sender.end) else { return };
-        if !self.lifetime(record, view, end, findings) || !self.address(record, end, findings) {
-            return;
+    ) -> Option<u64> {
+        let (sender, view) = self.sender(record, findings)?;
+        let end = view.ends().get(sender.end)?;
+        if !copy && !self.lifetime(record, view, end, findings) {
+            return None;
         }
+        if !self.address(record, end, findings) {
+            return None;
+        }
+        let mut open = true;
         if let Some(rtp) = rtp {
-            self.direction(record, view, end, findings);
+            open = copy || self.direction(record, view, end, findings);
             self.payload_type(record, rtp, view, end, findings);
         }
+        let taker = view.ends().iter().find(|e| e.own_addresses().any(|at| at == record.to));
+        let until = taker
+            .and_then(|t| view.ended_for(t))
+            .map_or(u64::MAX, |e| e.saturating_add(self.grace_ms));
+        open.then_some(until)
     }
 
     /// Rule 8: the end whose own address is the record's source and whose
@@ -160,14 +174,14 @@ impl Negotiated {
     }
 
     /// Rule 9: the sender's exchange in force sends from it and receives at
-    /// its peer, at the send or the grace before it.
+    /// its peer, at the send or the grace before it; whether it does.
     fn direction(
         &self,
         record: &MediaRecord,
         view: &SessionView,
         end: &End,
         findings: &mut Findings,
-    ) {
+    ) -> bool {
         let closed = |at: u64| -> Option<String> {
             let (own, peer) = view.in_force(end, at)?;
             if !own.direction.sends() {
@@ -180,10 +194,10 @@ impl Negotiated {
                 .then(|| format!("its taker's description is {}", peer.direction.token()))
         };
         let earlier = record.at_ms.saturating_sub(self.grace_ms);
-        if let (Some(why), Some(_)) = (closed(record.at_ms), closed(earlier)) {
-            let (from, to) = (record.from, record.to);
-            findings.note(Kind::DirectionClosed, record, || format!("{from} to {to}: {why}"));
-        }
+        let (Some(why), Some(_)) = (closed(record.at_ms), closed(earlier)) else { return true };
+        let (from, to) = (record.from, record.to);
+        findings.note(Kind::DirectionClosed, record, || format!("{from} to {to}: {why}"));
+        false
     }
 
     /// Rule 5: a payload type the receiver's description in force lists,

@@ -8,9 +8,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rtp_rules::{Description, Exchange, Instants, Outcome, Session};
+use rtp_rules::{Description, Exchange, Outcome, Session};
 use sip_message::sniff;
-use sip_net_testkit::RecordedSipEntry;
+
+use super::media_messages::Message;
 
 /// A request by its sender's From tag, CSeq number and method.
 type Transaction = (String, u32, String);
@@ -30,9 +31,9 @@ pub(super) struct Rounds {
 }
 
 impl Rounds {
-    /// `entry`, carrying `description` when it carries one.
-    pub(super) fn feed(&mut self, entry: &RecordedSipEntry, description: Option<Description>) {
-        let raw = &entry.raw;
+    /// `message`, carrying `description` when it carries one.
+    pub(super) fn feed(&mut self, message: &Message<'_>, description: Option<Description>) {
+        let raw = message.raw;
         let Some(cseq) = sniff::cseq_number(raw) else { return };
         let Some(method) = sniff::cseq_method_token(raw) else { return };
         let from_tag = sniff::from_tag(raw);
@@ -43,7 +44,7 @@ impl Rounds {
                 let rack = sniff::rack_cseq(raw);
                 self.request(transaction, initial, rack, description)
             }
-            Some(status) => self.response(entry, transaction, status, description),
+            Some(status) => self.response(message, transaction, status, description),
         }
     }
 
@@ -83,17 +84,17 @@ impl Rounds {
 
     fn response(
         &mut self,
-        entry: &RecordedSipEntry,
+        message: &Message<'_>,
         transaction: Transaction,
         status: u16,
         description: Option<Description>,
     ) {
         let offered = self.offered.get(&transaction).copied();
-        let reliable = sniff::identity(&entry.raw).reliable;
+        let reliable = sniff::identity(message.raw).reliable;
         let binding = (200..300).contains(&status) || ((101..200).contains(&status) && reliable);
         match (offered, description) {
             (Some(index), _) if status >= 300 => {
-                let at = Instants { sent_ms: entry.sent_ms, delivered_ms: entry.received_ms };
+                let at = message.at;
                 if let Some(e) = self.session.exchanges.get_mut(index) {
                     if e.outcome == Outcome::Pending {
                         e.outcome = Outcome::Refused(at);

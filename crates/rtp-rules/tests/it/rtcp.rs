@@ -1,6 +1,7 @@
-//! Rule 7 (RFC 3550 §6.4.1, §11; RFC 5761 §4): an SR names a source that
-//! sent RTP on the paired flow; an RR's source need not send; RTCP goes to
-//! the port above an RTP address, or to the RTP address itself.
+//! Rule 7 (RFC 3550 §6.4.1, §11; RFC 3605 §2.1; RFC 5761 §5.1): an SR
+//! names a source that sent RTP on the paired flow; an RR's source need not
+//! send; RTCP goes to the port above an RTP address, to the RTP address
+//! itself, or to the RTCP address a description stated.
 
 use rtp_player_core::Script;
 use rtp_rules::{Kind, Level};

@@ -37,13 +37,17 @@ fn played_events_between_audio_and_a_long_event_in_segments_are_well_formed() {
     assert_eq!(kinds(&report), []);
 }
 
+/// The event follows an audio packet in order: its first packet is seen,
+/// and carries no marker.
 #[test]
 fn an_event_begun_without_the_marker_fails_a_test() {
+    let audio = Rtp { ssrc: 0x6666, seq: 9, timestamp: 640, payload_type: 0, marker: true };
     let sent = vec![
-        event(0, 10, 800, false, 160, false),
-        event(20, 11, 800, false, 320, true),
-        event(40, 12, 800, false, 320, true),
-        event(60, 13, 800, false, 320, true),
+        crate::records::hand(0, ALICE, BOB, audio, 0xd5),
+        event(20, 10, 800, false, 160, false),
+        event(40, 11, 800, false, 320, true),
+        event(60, 12, 800, false, 320, true),
+        event(80, 13, 800, false, 320, true),
     ];
     let report = asserted(sent);
     let missing = only(&report);

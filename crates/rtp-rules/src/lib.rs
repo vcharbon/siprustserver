@@ -58,7 +58,7 @@ mod tolerance;
 pub use checker::{check, Checker, Options};
 pub use elements::Elements;
 pub use finding::Finding;
-pub use formats::{Format, Formats};
+pub use formats::{Carried, Format, Formats};
 pub use pass_through::{Forwarding, Hop};
 pub use report::{Fitness, Report, Screened};
 pub use rule::{Kind, Level, Purpose, Rule};

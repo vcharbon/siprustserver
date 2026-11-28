@@ -2,6 +2,7 @@
 //! with the state each rule keeps between packets.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::SocketAddr;
 
 use rtp_trace::{Fate, Flow, MediaRecord, MediaTrace, Packet};
 
@@ -79,6 +80,7 @@ impl Checker {
     /// first record: a capture reader reads the capture's SIP first.
     pub fn new(mut options: Options) -> Self {
         let findings = Findings::new(options.purpose);
+        let stated_rtcp = options.signalling.as_ref().map(stated_rtcp).unwrap_or_default();
         let grace_ms = options.tolerance.grace_ms;
         let negotiated = options.signalling.take().map(|s| Negotiated::new(s, grace_ms));
         let elements = std::mem::take(&mut options.elements);
@@ -90,7 +92,7 @@ impl Checker {
             findings,
             flows: BTreeMap::new(),
             paths: Paths::default(),
-            rtcp: Rtcp::default(),
+            rtcp: Rtcp::new(stated_rtcp),
             losses: Losses::new(),
             negotiated,
         }
@@ -105,18 +107,21 @@ impl Checker {
             None => BTreeSet::new(),
         };
         self.findings.begin(record.stamp, inherited);
-        self.judge(record);
+        let entitled = self.judge(record);
         let raised = self.findings.end();
         if let Some(pass_through) = &mut self.pass_through {
-            pass_through.judged(record, raised);
+            pass_through.judged(record, raised, entitled);
         }
     }
 
-    /// The rules but rule 11 on `record`.
-    fn judge(&mut self, record: &MediaRecord) {
-        if let Some(negotiated) = &self.negotiated {
-            negotiated.feed(record, record.seen.rtp(), &mut self.findings);
-        }
+    /// The rules but rule 11 on `record`; until when an element it reaches
+    /// must forward it, by the signalling.
+    fn judge(&mut self, record: &MediaRecord) -> Option<u64> {
+        let copy = self.pass_through.as_ref().is_some_and(|p| p.is_port(record.from));
+        let entitled = self
+            .negotiated
+            .as_ref()
+            .and_then(|n| n.feed(record, record.seen.rtp(), copy, &mut self.findings));
         match &record.seen.packet {
             Packet::Rtp(rtp) => {
                 let flow = rtp_trace::Flow { from: record.from, to: record.to, ssrc: rtp.ssrc };
@@ -136,6 +141,7 @@ impl Checker {
             Packet::Rtcp(rtcp) => self.rtcp.rtcp(record, rtcp, &mut self.findings),
             Packet::Unreadable { .. } => {}
         }
+        entitled
     }
 
     /// The end of the trace: what the rules judge once every record is in.
@@ -154,6 +160,13 @@ impl Checker {
         let packets = self.flows.iter().map(|(flow, state)| (*flow, state.packets())).collect();
         Report::new(self.findings.into_vec(), packets, forwarding)
     }
+}
+
+/// Each RTCP address `signalling`'s descriptions state, with the RTP
+/// address each pairs it with.
+fn stated_rtcp(signalling: &Signalling) -> BTreeMap<SocketAddr, SocketAddr> {
+    let descriptions = signalling.sessions.iter().flat_map(|s| s.descriptions());
+    descriptions.filter_map(|d| Some((d.rtcp?, d.rtp?))).collect()
 }
 
 /// The rules over every record of `trace`.

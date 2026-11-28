@@ -23,7 +23,7 @@ use super::artifact_dump::ArtifactDump;
 use super::dialog_gate::{as_findings, render_dialog_panic, surviving_verdicts};
 use super::failure_dump::{first_cause, FailureDump, FailureView, FailureViews, Judges};
 use super::ids::Ids;
-use super::media_gate::render_media_panic;
+use super::media_gate::{render_media_panic, MediaSetup};
 use super::party::Party;
 use super::rr_fold::decide_rr_fold;
 use super::rule_coverage::{self, WaivedFindings};
@@ -38,7 +38,7 @@ use crate::absorption::Absorption;
 use crate::dialogs::{DialogJudging, DialogOptIns};
 use crate::run::RunReport;
 mod dialog_judges;
-mod element_binds;
+pub(in crate::agent) mod element_binds;
 pub use element_binds::MediaElement;
 mod loss_notes;
 mod media_binds;
@@ -71,12 +71,11 @@ pub struct Harness {
     /// How the run's artifacts and failure dump read its RTP streams
     /// ([`read_streams_with`](Harness::read_streams_with)), shared with both.
     stream_options: Rc<Cell<rtp_trace::StreamOptions>>,
-    /// The tolerance the media rules check the run's media plane with
-    /// ([`media_tolerance`](Harness::media_tolerance)); exact by default.
-    media_tolerance: Cell<rtp_rules::Tolerance>,
-    /// The ports bound through each [`media_element`](Harness::media_element)
-    /// and their pairs: the elements the media rules check pass-through on.
-    element_ports: element_binds::SharedElementPorts,
+    /// What the media rules check the run's media plane with: the
+    /// [`media_tolerance`](Harness::media_tolerance), the stream options,
+    /// the ports bound through each [`media_element`](Harness::media_element)
+    /// and their pairs; shared with the Drop backstop.
+    media: MediaSetup,
     /// MANDATORY HARD GATE: fails the test on Drop if the recorded trace violates
     /// any non-advisory RFC rule — the backstop for a harness dropped WITHOUT
     /// [`finish`](Harness::finish) (which enforces the same gate inline).
@@ -218,12 +217,14 @@ impl Harness {
             stream_options.clone(),
         );
         let waivers: Rc<RefCell<Vec<WaiverState>>> = Rc::new(RefCell::new(Vec::new()));
+        let media = MediaSetup { streams: stream_options.clone(), ..MediaSetup::default() };
         let cseq_gate = CseqGate::new(
             name.clone(),
             wrapped.recording.channel(),
             waivers.clone(),
             recorder.clone(),
             judges.clone(),
+            media.clone(),
         );
         Self {
             network: wrapped.network,
@@ -233,8 +234,7 @@ impl Harness {
             name,
             description,
             stream_options,
-            media_tolerance: Cell::new(rtp_rules::Tolerance::EXACT),
-            element_ports: Default::default(),
+            media,
             cseq_gate,
             dump,
             artifact_dump,

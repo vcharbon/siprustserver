@@ -69,8 +69,8 @@ fn comfort_noise_between_two_talkspurts_is_silence() {
     assert_eq!(kinds(&asserted(sent)), []);
 }
 
-/// A marker on every packet of a talkspurt: each after the first is
-/// inside it.
+/// A marker on every packet of a talkspurt: the first two teach the step,
+/// and each after them is inside it.
 #[test]
 fn a_marker_on_every_packet_is_a_note() {
     let sent: Vec<_> = (0..10u16)
@@ -78,5 +78,5 @@ fn a_marker_on_every_packet_is_a_note() {
             hand(20 * u64::from(k), ALICE, BOB, Rtp { marker: true, ..Rtp::pcmu(0x3333, k) }, 0xd5)
         })
         .collect();
-    assert_eq!(kinds(&asserted(sent)), [(Kind::MarkerInTalkspurt, 9)]);
+    assert_eq!(kinds(&asserted(sent)), [(Kind::MarkerInTalkspurt, 8)]);
 }

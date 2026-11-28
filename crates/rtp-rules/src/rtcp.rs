@@ -1,5 +1,7 @@
 //! Rule 7: an SR names a source that sends RTP on the paired flow, and
-//! RTCP goes where RTP is.
+//! RTCP goes where RTP is: to the port above an RTP address (RFC 3550
+//! §11), the RTP address itself (RFC 5761 §5.1), or the RTCP address a
+//! description stated for it (RFC 3605).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
@@ -26,12 +28,26 @@ struct FirstReport {
 /// destinations they judge at the end.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Rtcp {
+    /// Each RTCP address a description stated, with its RTP address.
+    stated: BTreeMap<SocketAddr, SocketAddr>,
     rtp_endpoints: BTreeSet<SocketAddr>,
     rtp_sent: BTreeSet<(IpAddr, SocketAddr, Ssrc)>,
     destinations: BTreeMap<SocketAddr, FirstReport>,
 }
 
 impl Rtcp {
+    /// The checks with `stated`'s RTCP addresses, each with the RTP address
+    /// its description pairs it with.
+    pub(crate) fn new(stated: BTreeMap<SocketAddr, SocketAddr>) -> Self {
+        Self { stated, ..Self::default() }
+    }
+
+    /// The RTP addresses RTCP to `at` reports on: `at` itself, the port
+    /// below, and the RTP address a description paired `at` with.
+    fn rtp_of(&self, at: SocketAddr) -> impl Iterator<Item = SocketAddr> + '_ {
+        [Some(at), below(at), self.stated.get(&at).copied()].into_iter().flatten()
+    }
+
     /// `rtp`, of `record`, sent.
     pub(crate) fn rtp(&mut self, record: &MediaRecord, rtp: &RtpFields) {
         self.rtp_endpoints.insert(record.from);
@@ -57,8 +73,7 @@ impl Rtcp {
             return;
         };
         let host = record.from.ip();
-        let sent_to = |to: SocketAddr| self.rtp_sent.contains(&(host, to, sender));
-        if sent_to(record.to) || below(record.to).is_some_and(sent_to) {
+        if self.rtp_of(record.to).any(|to| self.rtp_sent.contains(&(host, to, sender))) {
             return;
         }
         let (ssrc, to) = (sender.get(), record.to);
@@ -67,12 +82,11 @@ impl Rtcp {
         });
     }
 
-    /// The end of the check: each RTCP destination is an RTP address or the
-    /// port above one (RFC 3550 §11, RFC 5761 §4).
+    /// The end of the check: each RTCP destination is an RTP address, the
+    /// port above one, or the RTCP address stated for one.
     pub(crate) fn close(&self, findings: &mut Findings) {
         for (to, first) in &self.destinations {
-            let rtp_at = |at: SocketAddr| self.rtp_endpoints.contains(&at);
-            if rtp_at(*to) || below(*to).is_some_and(rtp_at) {
+            if self.rtp_of(*to).any(|at| self.rtp_endpoints.contains(&at)) {
                 continue;
             }
             let to = *to;

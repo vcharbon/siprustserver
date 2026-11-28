@@ -13,7 +13,7 @@ use rtp_trace::StreamOptions;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::{ParanoidSignalingNetwork, SignalingNetworkEvent};
 
-use super::super::media_gate::{media_gate, Checked, MediaGate};
+use super::super::media_gate::{media_gate, MediaGate};
 use super::super::waiver::WaiverState;
 use super::element_binds::MediaElement;
 use super::{Harness, SUT_QUEUE_MAX};
@@ -27,7 +27,7 @@ impl Harness {
     /// forward to each other. At `finish`, every packet out of one port must
     /// equal a packet that reached its pair (ADR-0072 §7).
     pub fn media_element(&self, name: impl Into<String>) -> MediaElement {
-        let ports = self.element_ports.clone();
+        let ports = self.media.elements.clone();
         MediaElement::new(name.into(), ports, self.media_view_network(), self.recorder.clone())
     }
 
@@ -66,7 +66,7 @@ impl Harness {
     /// [`Tolerance::CAPTURE`] for a run on the real clock. The paused
     /// clock's default is [`Tolerance::EXACT`].
     pub fn media_tolerance(&self, tolerance: Tolerance) {
-        self.media_tolerance.set(tolerance);
+        self.media.tolerance.set(tolerance);
     }
 
     /// The media rules over the run so far, its SIP `events` read for its
@@ -76,12 +76,6 @@ impl Harness {
         events: &[Stamped<SignalingNetworkEvent>],
         waivers: &[WaiverState],
     ) -> Option<MediaGate> {
-        let (tolerance, streams) = (self.media_tolerance.get(), self.stream_options.get());
-        let (elements, element_names) = {
-            let ports = self.element_ports.lock().unwrap_or_else(|e| e.into_inner());
-            (ports.elements(), ports.names().clone())
-        };
-        let checked = Checked { tolerance, streams, elements, element_names };
-        media_gate(&self.recorder, events, checked, waivers)
+        media_gate(&self.recorder, events, self.media.checked(), waivers)
     }
 }

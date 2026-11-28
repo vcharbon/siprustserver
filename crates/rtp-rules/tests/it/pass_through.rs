@@ -101,7 +101,7 @@ fn a_packet_out_numbered_as_one_in_but_unlike_it_is_altered() {
     let mut out = forwarded(&sent, 0);
     out[2] = hand(out[2].at_ms, SIDE_B, BOB, Rtp::pcmu(0x1111, 2), 0x55);
     let report = through([sent, out].concat(), Tolerance::EXACT);
-    assert_eq!(kinds(&report), [(Kind::PassThroughNotForwarded, 1), (Kind::PassThroughAltered, 1)]);
+    assert_eq!(kinds(&report), [(Kind::PassThroughDropped, 1), (Kind::PassThroughAltered, 1)]);
     assert_eq!(
         report.findings()[1].fact,
         "sequence 1002 of SSRC 0x00001111 left 203.0.113.1:30002 unlike it came in"
@@ -121,6 +121,8 @@ fn a_packet_held_past_the_delay_bound_is_late() {
     assert_eq!(kinds(&through(all, Tolerance::CAPTURE)), []);
 }
 
+/// With no signalling known, nothing entitles the packet to be forwarded:
+/// the element may have kept it by its own rules, a note.
 #[test]
 fn a_packet_the_element_kept_is_counted_not_forwarded() {
     let sent = to_relay(6);
@@ -128,7 +130,7 @@ fn a_packet_the_element_kept_is_counted_not_forwarded() {
     out.remove(5);
     let report = through([sent, out].concat(), Tolerance::EXACT);
     let kept = only(&report);
-    assert_eq!((kept.kind, kept.level), (Kind::PassThroughNotForwarded, Level::Advisory));
+    assert_eq!((kept.kind, kept.level), (Kind::PassThroughDropped, Level::Advisory));
     assert_eq!(kept.from, addr(ALICE));
     let counts = Forwarding { sent: 6, forwarded: 5, not_forwarded: 1, ..Forwarding::default() };
     assert_eq!(hop_in(&report), counts);

@@ -22,7 +22,8 @@ pub enum Rule {
     /// the marker and no other does, the final one is sent three times.
     TelephoneEvent,
     /// An SR names a source that sends RTP on the paired flow; RTCP goes to
-    /// the port above an RTP address, or to the RTP address itself.
+    /// the port above an RTP address, to the RTP address itself, or to the
+    /// RTCP address a description stated.
     Rtcp,
     /// RTP carries a payload type the receiver's description lists.
     PayloadType,
@@ -80,7 +81,7 @@ impl Rule {
             Rule::Marker => "RFC 3551 §4.1",
             Rule::Ssrc => "RFC 3550 §5.1, §8; one source per path at a time is this project's rule",
             Rule::TelephoneEvent => "RFC 4733 §2.5.1",
-            Rule::Rtcp => "RFC 3550 §6.4.1, §11; RFC 5761 §4",
+            Rule::Rtcp => "RFC 3550 §6.4.1, §11; RFC 3605 §2.1; RFC 5761 §5.1",
             Rule::PayloadType => "RFC 3264 §5.1, §6.1",
             Rule::Address => {
                 "this project's rule for a strict relay; RFC 3264 §8.3.1 for an address change"
@@ -148,6 +149,10 @@ pub enum Kind {
     SsrcInterleaved,
     /// An event's first packet without the marker (RFC 4733 §2.5.1.2 MUST).
     EventMarkerMissing,
+    /// An event first seen on a packet without the marker where its first
+    /// packet may be unseen: the flow starts with it, or numbers are
+    /// missing just before it.
+    EventStartUnseen,
     /// The marker on an event packet that does not begin an event, or on
     /// the first packet of a long event's next segment (§2.5.1.2, §2.5.1.3
     /// MUST NOT).
@@ -187,8 +192,15 @@ pub enum Kind {
     /// A packet out of an element past the delay bound after its copy in
     /// reached the element.
     PassThroughLate,
-    /// A packet that reached an element and never left it.
+    /// A packet the signalling entitled to be forwarded (a stated source,
+    /// an open direction, inside the call for both ends) that reached an
+    /// element and never left it by the paired port.
     PassThroughNotForwarded,
+    /// A packet sent to an element and never forwarded that the signalling
+    /// did not entitle (an unstated source, a closed direction, past an
+    /// end's end, or no signalling known), or that the trace never saw
+    /// reach it: the element may drop it by its own rules.
+    PassThroughDropped,
     /// A copy out of an element toward the source of the packet it equals.
     PassThroughEchoed,
     /// A copy out of one port of an element equal to a packet that reached
@@ -211,9 +223,10 @@ impl Kind {
             Kind::TimestampStep => Rule::Timestamp,
             Kind::MarkerMissing | Kind::MarkerInTalkspurt => Rule::Marker,
             Kind::SsrcChange | Kind::SsrcContinues | Kind::SsrcInterleaved => Rule::Ssrc,
-            Kind::EventMarkerMissing | Kind::EventMarkerRepeated | Kind::EventFinalNotRepeated => {
-                Rule::TelephoneEvent
-            }
+            Kind::EventMarkerMissing
+            | Kind::EventStartUnseen
+            | Kind::EventMarkerRepeated
+            | Kind::EventFinalNotRepeated => Rule::TelephoneEvent,
             Kind::RtcpSenderSilent | Kind::RtcpPort => Rule::Rtcp,
             Kind::PayloadTypeOutside => Rule::PayloadType,
             Kind::AddressUnstated | Kind::AddressUnpaired | Kind::AddressNotInForce => {
@@ -225,6 +238,7 @@ impl Kind {
             | Kind::PassThroughAltered
             | Kind::PassThroughLate
             | Kind::PassThroughNotForwarded
+            | Kind::PassThroughDropped
             | Kind::PassThroughEchoed
             | Kind::PassThroughCrossed
             | Kind::PassThroughUnpaired => Rule::PassThrough,
@@ -246,6 +260,7 @@ impl Kind {
             Kind::SsrcContinues => "continues",
             Kind::SsrcInterleaved => "interleaved",
             Kind::EventMarkerMissing => "marker-missing",
+            Kind::EventStartUnseen => "start-unseen",
             Kind::EventMarkerRepeated => "marker-repeated",
             Kind::EventFinalNotRepeated => "final-not-repeated",
             Kind::RtcpSenderSilent => "sender-silent",
@@ -261,6 +276,7 @@ impl Kind {
             Kind::PassThroughAltered => "altered",
             Kind::PassThroughLate => "late",
             Kind::PassThroughNotForwarded => "not-forwarded",
+            Kind::PassThroughDropped => "dropped",
             Kind::PassThroughEchoed => "echoed",
             Kind::PassThroughCrossed => "crossed",
             Kind::PassThroughUnpaired => "unpaired",
@@ -279,7 +295,9 @@ impl Kind {
                 | Kind::SequenceDuplicate
                 | Kind::TimestampStep
                 | Kind::SsrcInterleaved
-                | Kind::PassThroughUnpaired,
+                | Kind::PassThroughUnpaired
+                | Kind::PassThroughNotForwarded
+                | Kind::EventMarkerMissing,
                 Purpose::Screen,
             )
             | (
@@ -289,8 +307,9 @@ impl Kind {
                 | Kind::SsrcChange
                 | Kind::SsrcContinues
                 | Kind::EventFinalNotRepeated
+                | Kind::EventStartUnseen
                 | Kind::RtcpPort
-                | Kind::PassThroughNotForwarded,
+                | Kind::PassThroughDropped,
                 _,
             ) => Level::Advisory,
             (
@@ -316,7 +335,10 @@ impl Kind {
                 | Kind::PassThroughCrossed,
                 _,
             )
-            | (Kind::SsrcInterleaved | Kind::PassThroughUnpaired, Purpose::Assert) => Level::Gate,
+            | (
+                Kind::SsrcInterleaved | Kind::PassThroughUnpaired | Kind::PassThroughNotForwarded,
+                Purpose::Assert,
+            ) => Level::Gate,
         }
     }
 }

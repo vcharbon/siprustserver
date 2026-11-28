@@ -9,7 +9,7 @@ use rtp_trace::{Flow, MediaRecord, PayloadHash, RtpFields};
 use rtp_wire::{Arrival, Seq, SeqLimits, SeqTracker, Ssrc, Timestamp};
 
 use crate::finding::Findings;
-use crate::formats::{Format, Formats};
+use crate::formats::{Carried, Format, Formats};
 use crate::rule::Kind;
 use crate::tolerance::Tolerance;
 
@@ -41,13 +41,15 @@ struct Sample {
     clock_rate: Option<u32>,
 }
 
-/// The packets of one telephone event so far: its timestamp, and how many
-/// times in a row its latest payload was sent.
+/// The packets of one telephone event so far: its timestamp, how many
+/// times in a row its latest payload was sent, and whether a packet of
+/// another payload came before them.
 #[derive(Debug, Clone, Copy)]
 struct EventRun {
     timestamp: Timestamp,
     latest: PayloadHash,
     sends: u32,
+    earlier: bool,
     last_stamp: u64,
     last_ms: u64,
 }
@@ -57,7 +59,10 @@ struct EventRun {
 pub(crate) struct FlowState {
     tracker: SeqTracker,
     packets: u64,
-    previous_was_event: bool,
+    /// Whether the packet before was silence: an event or comfort noise.
+    after_silence: bool,
+    /// Whether numbers were missing just before the latest packet.
+    gap_before: bool,
     audio: Option<Sample>,
     step: Option<i64>,
     event: Option<EventRun>,
@@ -69,7 +74,8 @@ impl FlowState {
         Self {
             tracker: SeqTracker::start(rtp.seq, SeqLimits::RFC_3550),
             packets: 0,
-            previous_was_event: false,
+            after_silence: false,
+            gap_before: false,
             audio: None,
             step: None,
             event: None,
@@ -93,10 +99,17 @@ impl FlowState {
         self.packets = self.packets.saturating_add(1);
         let in_order = first || self.sequence(record, rtp, cx.losses, findings);
         let format = cx.formats.of(rtp.payload_type);
-        if format.is_some_and(|f| f.telephone_event) {
-            self.event(record, rtp, findings);
-            self.previous_was_event = true;
-            return;
+        match format.map(|f| f.carried) {
+            Some(Carried::TelephoneEvent) => {
+                self.event(record, rtp, first, findings);
+                self.after_silence = true;
+                return;
+            }
+            Some(Carried::ComfortNoise) => {
+                self.after_silence = true;
+                return;
+            }
+            Some(Carried::Media) | None => {}
         }
         let sample = Sample {
             seq: rtp.seq,
@@ -112,7 +125,7 @@ impl FlowState {
             self.marker(record, rtp, before, findings);
         }
         self.audio = Some(sample);
-        self.previous_was_event = false;
+        self.after_silence = false;
     }
 
     /// The end of `flow`: its last event's final packet counted.
@@ -133,6 +146,7 @@ impl FlowState {
         let highest = self.tracker.highest().seq();
         let seq = rtp.seq.get();
         let after = || format!("sequence {seq} after {}", highest.get());
+        self.gap_before = false;
         match self.tracker.observe(rtp.seq) {
             Arrival::InOrder { skipped: 0, .. } => true,
             Arrival::InOrder { skipped, .. } => {
@@ -142,6 +156,7 @@ impl FlowState {
                     Kind::SequenceGap
                 };
                 findings.note(kind, record, after);
+                self.gap_before = true;
                 true
             }
             Arrival::Duplicate { .. } => {
@@ -161,9 +176,11 @@ impl FlowState {
     }
 
     /// Rule 3 on `rtp`, an audio packet in order after `before`: a
-    /// talkspurt starts after an event, or where the timestamp advanced
-    /// more than one packet's step per sequence number. The step is learned
-    /// from two packets in a row with no marker between them.
+    /// talkspurt starts after silence (an event, comfort noise), or where
+    /// the timestamp advanced more than one packet's step per sequence
+    /// number. The step is learned from two packets in a row, the second
+    /// unmarked, else, while none is known, the least advance of two marked
+    /// ones.
     fn marker(
         &mut self,
         record: &MediaRecord,
@@ -174,7 +191,7 @@ impl FlowState {
         let numbers = i64::from(before.seq.distance(rtp.seq));
         let advanced = i64::from(before.timestamp.distance(rtp.timestamp));
         let silence = self.step.map(|step| advanced > numbers.saturating_mul(step));
-        let starts = self.previous_was_event || silence == Some(true);
+        let starts = self.after_silence || silence == Some(true);
         let seq = rtp.seq.get();
         if starts && !rtp.marker {
             findings.note(Kind::MarkerMissing, record, || {
@@ -185,13 +202,24 @@ impl FlowState {
                 format!("marker on sequence {seq}, {advanced} ticks after the packet before")
             });
         }
-        if numbers == 1 && !self.previous_was_event && !rtp.marker && advanced > 0 {
-            self.step = Some(advanced);
+        if numbers == 1 && !self.after_silence && advanced > 0 {
+            self.step = match (rtp.marker, self.step) {
+                (false, _) | (true, None) => Some(advanced),
+                (true, Some(step)) => Some(step),
+            };
         }
     }
 
-    /// Rule 6 on `rtp`, a telephone-event packet.
-    fn event(&mut self, record: &MediaRecord, rtp: &RtpFields, findings: &mut Findings) {
+    /// Rule 6 on `rtp`, a telephone-event packet, `first` of its flow. An
+    /// event whose first packet the flow may not have seen (the flow starts
+    /// with it, numbers are missing just before it) is noted, not judged.
+    fn event(
+        &mut self,
+        record: &MediaRecord,
+        rtp: &RtpFields,
+        first: bool,
+        findings: &mut Findings,
+    ) {
         let hash = record.seen.hash;
         let at = rtp.timestamp.get();
         match self.event {
@@ -201,7 +229,12 @@ impl FlowState {
                         format!("marker on a later packet of the event at timestamp {at}")
                     });
                 }
-                run.sends = if run.latest == hash { run.sends.saturating_add(1) } else { 1 };
+                if run.latest == hash {
+                    run.sends = run.sends.saturating_add(1);
+                } else {
+                    run.sends = 1;
+                    run.earlier = true;
+                }
                 run.latest = hash;
                 run.last_stamp = record.stamp;
                 run.last_ms = record.at_ms;
@@ -219,6 +252,10 @@ impl FlowState {
             findings.note(Kind::EventMarkerRepeated, record, || {
                 format!("marker on the segment at timestamp {at} of a longer event")
             });
+        } else if !segment && !rtp.marker && (first || self.gap_before) {
+            findings.note(Kind::EventStartUnseen, record, || {
+                format!("the event at timestamp {at} is seen from a packet without the marker, its first perhaps unseen")
+            });
         } else if !segment && !rtp.marker {
             findings.note(Kind::EventMarkerMissing, record, || {
                 format!("the event at timestamp {at} begins without the marker")
@@ -228,19 +265,23 @@ impl FlowState {
             timestamp: rtp.timestamp,
             latest: hash,
             sends: 1,
+            earlier: false,
             last_stamp: record.stamp,
             last_ms: record.at_ms,
         });
     }
 }
 
-/// The final packet of the event `run` counted, on `flow`.
+/// The final packet of the event `run` counted, on `flow`: the run of
+/// equal payloads that ends it, and the packet before when there is one,
+/// which may be the final packet's first send without the end bit (RFC
+/// 4733 §2.5.1.4: a sender MAY set it on the retransmissions alone).
 fn final_sends(
     run: EventRun,
     flow: (SocketAddr, SocketAddr, Option<Ssrc>),
     findings: &mut Findings,
 ) {
-    if run.sends >= FINAL_SENDS {
+    if run.sends.saturating_add(u32::from(run.earlier)) >= FINAL_SENDS {
         return;
     }
     let (at, sends) = (run.timestamp.get(), run.sends);

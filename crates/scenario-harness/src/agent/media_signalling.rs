@@ -6,42 +6,78 @@
 
 use std::collections::BTreeMap;
 
-use rtp_rules::{Description, Direction, Ending, Format, Formats, Instants, Signalling};
+use rtp_rules::{Carried, Description, Direction, Ending, Format, Formats, Signalling};
 use rtp_wire::PayloadType;
 use sip_message::sdp_doc::SdpDirection;
 use sip_message::sdp_stream::{first_audio_stream, StatedStream};
 use sip_message::sniff;
 use sip_net_testkit::RecordedSipEntry;
 
+use super::media_messages::{messages, Message};
 use super::media_rounds::Rounds;
 
 /// The sessions `entries` negotiate, and the formats their `rtpmap`s bind;
 /// `None` when no message carries a session description, so a run with no
 /// signalling of its media runs no rule against it.
 pub(super) fn negotiated(entries: &[RecordedSipEntry]) -> Option<(Signalling, Formats)> {
-    let mut sessions: BTreeMap<String, Rounds> = BTreeMap::new();
+    let mut calls: BTreeMap<String, Call> = BTreeMap::new();
     let mut formats = Formats::rfc3551();
-    let mut answered: BTreeMap<String, bool> = BTreeMap::new();
     let mut described = false;
-    for entry in entries {
-        let Some(call_id) = sniff::call_id(&entry.raw) else { continue };
-        let rounds = sessions.entry(call_id.clone()).or_default();
-        let stream = stated(&entry.raw);
+    for message in messages(entries) {
+        let Some(call_id) = sniff::call_id(message.raw) else { continue };
+        let call = calls.entry(call_id).or_default();
+        let stream = stated(message.raw);
         if let Some(stream) = &stream {
             formats = bound(formats, stream);
             described = true;
         }
-        rounds.feed(entry, stream.map(|s| description(entry, s)));
-        let session = &mut rounds.session;
-        let ok = answered.entry(call_id).or_default();
-        if session.ended.is_none() && ends(&entry.raw, ok) {
-            let at = Instants { sent_ms: entry.sent_ms, delivered_ms: entry.received_ms };
-            session.ended = Some(Ending { by: entry.from.to_string(), at });
+        call.rounds.feed(&message, stream.map(|s| description(&message, s)));
+        call.end(&message);
+    }
+    let sessions = calls
+        .into_values()
+        .map(|call| {
+            let mut session = call.rounds.session;
+            session.ended = call.bye.or(call.failed);
+            session
+        })
+        .filter(|s| !s.exchanges.is_empty())
+        .collect();
+    described.then_some((Signalling { sessions }, formats))
+}
+
+/// One Call-ID: its offers and their outcomes, its first BYE, and the
+/// failure final that ended it before any 2xx to an INVITE, until a later
+/// initial INVITE retries it (RFC 3261 §8.1.3.5, §22.2: the retry keeps the
+/// Call-ID).
+#[derive(Default)]
+struct Call {
+    rounds: Rounds,
+    answered: bool,
+    bye: Option<Ending>,
+    failed: Option<Ending>,
+}
+
+impl Call {
+    /// How `message` ends the call, or carries it on.
+    fn end(&mut self, message: &Message<'_>) {
+        let raw = message.raw;
+        let ending = |by: String| Ending { by, at: message.at };
+        let method = sniff::req_method(raw);
+        match method.as_deref() {
+            Some("BYE") if self.bye.is_none() => self.bye = Some(ending(sniff::from_tag(raw))),
+            Some("INVITE") if sniff::to_tag(raw).is_empty() => self.failed = None,
+            _ => {}
+        }
+        let invite = sniff::cseq_method_token(raw).as_deref() == Some("INVITE");
+        match sniff::resp_status(raw) {
+            Some(status) if invite && (200..300).contains(&status) => self.answered = true,
+            Some(status) if invite && status >= 300 && !self.answered => {
+                self.failed = Some(ending(sniff::to_tag(raw)));
+            }
+            _ => {}
         }
     }
-    let sessions =
-        sessions.into_values().map(|r| r.session).filter(|s| !s.exchanges.is_empty()).collect();
-    described.then_some((Signalling { sessions }, formats))
 }
 
 /// The first audio stream of `raw`'s session description, when it carries
@@ -53,30 +89,17 @@ fn stated(raw: &[u8]) -> Option<StatedStream> {
     first_audio_stream(sniff::body(raw)?)
 }
 
-/// Whether `raw` ends its session: a BYE, or a final failure of an INVITE
-/// before any 2xx to one; `answered` is whether a 2xx to an INVITE was seen
-/// so far.
-fn ends(raw: &[u8], answered: &mut bool) -> bool {
-    if sniff::req_method(raw).as_deref() == Some("BYE") {
-        return true;
-    }
-    let invite = sniff::cseq_method_token(raw).as_deref() == Some("INVITE");
-    match sniff::resp_status(raw) {
-        Some(status) if invite && (200..300).contains(&status) => {
-            *answered = true;
-            false
-        }
-        Some(status) if invite && status >= 300 => !*answered,
-        _ => false,
-    }
-}
-
-/// The description `entry` carries in `stream`.
-fn description(entry: &RecordedSipEntry, stream: StatedStream) -> Description {
+/// The description `message` carries in `stream`, its author the dialog
+/// end that sent it: a request's From tag, a response's To tag.
+fn description(message: &Message<'_>, stream: StatedStream) -> Description {
+    let party = match sniff::resp_status(message.raw) {
+        Some(_) => sniff::to_tag(message.raw),
+        None => sniff::from_tag(message.raw),
+    };
     Description {
-        party: entry.from.to_string(),
-        sent_ms: entry.sent_ms,
-        delivered_ms: entry.received_ms,
+        party,
+        sent_ms: message.at.sent_ms,
+        delivered_ms: message.at.delivered_ms,
         rtp: stream.rtp,
         rtcp: stream.rtcp,
         direction: match stream.direction {
@@ -94,7 +117,13 @@ fn description(entry: &RecordedSipEntry, stream: StatedStream) -> Description {
 fn bound(formats: Formats, stream: &StatedStream) -> Formats {
     stream.rtpmaps.iter().fold(formats, |formats, (pt, name, rate)| {
         let Some(pt) = PayloadType::new(*pt) else { return formats };
-        let telephone_event = name.eq_ignore_ascii_case("telephone-event");
-        formats.bind(pt, Format { clock_rate: *rate, telephone_event })
+        let carried = if name.eq_ignore_ascii_case("telephone-event") {
+            Carried::TelephoneEvent
+        } else if name.eq_ignore_ascii_case("CN") {
+            Carried::ComfortNoise
+        } else {
+            Carried::Media
+        };
+        formats.bind(pt, Format { clock_rate: *rate, carried })
     })
 }
