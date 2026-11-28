@@ -79,6 +79,19 @@ fn a_second_play_before_the_finals_changes_nothing_of_the_first_cut() {
 }
 
 #[test]
+fn a_cut_during_finals_with_the_e_bit_leaves_them_as_they_were() {
+    let mut s = stream();
+    let first = event_play(&mut s, ms(50));
+    let (before, sent_at) = take(&mut s, first, Duration::ZERO, 3);
+    assert!(Rtp::of(&before[2]).event().end, "the first final at 50 ms");
+    let second = s.play(Script::new(), sent_at + ms(5));
+    let after: Vec<Rtp> = run(&mut s, second, sent_at + ms(5)).iter().map(Rtp::of).collect();
+    let finals: Vec<(Duration, u16, bool)> =
+        after.iter().map(|p| (p.at, p.event().duration, p.event().end)).collect();
+    assert_eq!(finals, [(ms(70), 400, true), (ms(90), 400, true)]);
+}
+
+#[test]
 fn a_play_replacing_an_event_that_sent_nothing_sends_none_of_it() {
     let mut s = stream();
     event_play(&mut s, ms(200));

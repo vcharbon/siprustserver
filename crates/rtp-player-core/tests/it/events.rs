@@ -17,8 +17,8 @@ fn an_event_shares_the_stream_and_sends_its_final_packet_three_times() {
     assert_eq!(packets.len(), 1 + 5 + 1);
     assert!(packets.iter().all(|p| p.ssrc == packets[0].ssrc));
     assert_eq!(seq_steps(&packets), [0, 1, 2, 3, 4, 5, 6]);
-    assert_eq!(timestamp_steps(&packets), [0, 160, 160, 160, 160, 160, 960]);
-    assert_eq!(instants(&packets), [0, 20, 40, 60, 80, 100, 120].map(ms));
+    assert_eq!(timestamp_steps(&packets), [0, 160, 160, 160, 160, 160, 1040]);
+    assert_eq!(instants(&packets), [0, 40, 60, 70, 90, 110, 130].map(ms));
     assert_eq!(markers(&packets), [true, true, false, false, false, false, true]);
 
     let event = &packets[1..6];
@@ -57,8 +57,8 @@ fn an_event_shorter_than_a_packet_time_is_its_final_packet_three_times() {
 fn a_long_event_is_sent_in_segments_of_the_largest_duration() {
     let tone = ToneEvent::new(1, ms(10_000), 20).unwrap();
     let packets = played(Script::new().then(Verb::Event(tone)), Duration::ZERO);
-    let first_segment = 410 + 2;
-    let second_segment = 91 + 2;
+    let first_segment = 409 + 3;
+    let second_segment = 88 + 3;
     assert_eq!(packets.len(), first_segment + second_segment);
     let steps = seq_steps(&packets);
     assert!(steps.iter().enumerate().all(|(n, step)| usize::from(*step) == n), "one step each");
@@ -75,7 +75,8 @@ fn a_long_event_is_sent_in_segments_of_the_largest_duration() {
     assert_eq!(finals(one), [(65_535, false); 3], "the maximum, no E bit");
     assert_eq!(finals(two), [(14_465, true); 3], "80 000 ticks in all");
     assert_eq!(one[408].event().duration, 409 * 160, "growing by one packet time");
-    assert_eq!(two[0].event().duration, 160, "a new segment counts from its start");
+    assert_eq!(two[0].event().duration, 480, "counted from its start, three finals before it");
+    assert_eq!(two[0].at - one[first_segment - 3].at, ms(60), "the first's finals at its end");
 }
 
 #[test]
