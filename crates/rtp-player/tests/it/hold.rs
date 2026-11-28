@@ -28,6 +28,21 @@ async fn a_held_play_waits_for_its_resume_and_then_starts_a_talkspurt() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_stop_ends_a_play_waiting_out_a_silence_at_once() {
+    let net = fabric();
+    let alice = single(&net, ALICE).await;
+    let bob = single(&net, BOB).await;
+    let script = Script::say(vec![0; 160]).then(Verb::Silence(ms(60_000)));
+    let plays = alice.play(script, addr(BOB));
+    advance(ms(1000)).await;
+    let stopped_at = tokio::time::Instant::now();
+    alice.stop().await;
+    assert_eq!(plays.await.unwrap().packets, 1);
+    assert_eq!(tokio::time::Instant::now(), stopped_at, "not at the silence's end");
+    bob.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_stop_ends_a_play_in_mid_stream() {
     let net = fabric();
     let alice = single(&net, ALICE).await;

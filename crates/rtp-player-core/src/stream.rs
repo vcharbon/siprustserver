@@ -126,15 +126,22 @@ impl Stream {
     }
 
     /// Start playing `script` at `now`, in place of what is left of the play
-    /// before, an event cut short included. Its first packet is due at `now`,
-    /// or at the end of the previous packet's frame when that is later.
+    /// before. An event that play was sending is ended first, at the
+    /// duration it reached, by its three finals with the E bit (RFC 4733
+    /// §2.5.1.2). The first packet is due at `now`, or at the end of the
+    /// previous packet's frame when that is later.
     pub fn play(&mut self, script: Script, now: Duration) -> PlayId {
         self.play = PlayId(self.play.0.wrapping_add(1));
         self.verbs = script.into_verbs().into();
-        self.active = Active::Idle;
         self.next_tick = self.next_tick.max(ticks_ceil(now));
         self.ends_at = ticks_floor(now);
-        self.load_next();
+        let ending_event = match &mut self.active {
+            Active::Event(out) => out.cut(),
+            Active::Idle | Active::Say { .. } | Active::Held => false,
+        };
+        if !ending_event {
+            self.load_next();
+        }
         self.play
     }
 

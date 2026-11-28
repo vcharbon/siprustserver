@@ -22,6 +22,16 @@ fn alaw_decodes_and_encodes_the_tables_values() {
     assert_eq!([0x8a, 0x0a].map(alaw_decode), [8_064, -8_064], "the interval's middle");
 }
 
+/// ITU-T G.191's coders take a negative sample's one's complement, so -5
+/// meets the decision level that 4 meets, and -4 the one 3 meets.
+#[test]
+fn a_negative_sample_is_quantized_by_its_ones_complement() {
+    assert_eq!([3, 4].map(mulaw_encode), [0xff, 0xfe]);
+    assert_eq!([-4, -5].map(mulaw_encode), [0x7f, 0x7e]);
+    assert_eq!([15, 16].map(alaw_encode), [0xd5, 0xd4]);
+    assert_eq!([-16, -17].map(alaw_encode), [0x55, 0x54]);
+}
+
 #[test]
 fn every_code_decodes_to_a_sample_that_encodes_back_to_it() {
     for code in 0..=u8::MAX {

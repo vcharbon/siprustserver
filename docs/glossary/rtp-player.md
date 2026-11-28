@@ -23,7 +23,8 @@ A verb sends nothing outside its own time on the stream's timeline.
 One script being sent by a stream. Its first packet is due at the instant it starts, or
 at the end of the previous packet's frame when that is later, so two plays back to back
 continue one talkspurt. It ends at its last packet's instant, or at the end of a trailing
-silence or hold. A later play replaces what is left of it, an event cut short included.
+silence or hold. A later play replaces what is left of it; an event it was sending is
+ended first, at the duration it reached, by its three finals with the E bit.
 _Avoid_: "playback", which suggests a recording.
 
 **Numbering**:

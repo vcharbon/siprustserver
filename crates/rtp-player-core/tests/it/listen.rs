@@ -144,6 +144,19 @@ fn a_datagram_neither_rtp_nor_rtcp_is_counted_unread() {
     assert_eq!((heard.packets, heard.bytes), (3, 10 + 3 + 172));
 }
 
+/// RFC 3550 appendix A.8 by hand: transits of 0, 0, 80 and 0 ticks move the
+/// estimate by 80/16 to 5, then by (80 - 5)/16 to 9.6875, reported as 9.
+#[test]
+fn a_report_block_states_the_interarrival_jitter() {
+    let mut listener = Listener::new(ListenConfig::default());
+    for (n, arrival_ms) in [(0u16, 0u64), (1, 20), (2, 50), (3, 60)] {
+        let packet = rtp(4, n, 160 * u32::from(n), &[0xff; 160]);
+        listener.on_datagram(ms(arrival_ms), Flow::Rtp, far(), &packet);
+    }
+    let blocks = listener.report_blocks(ms(100));
+    assert_eq!(blocks.iter().map(|b| b.jitter).collect::<Vec<_>>(), [9]);
+}
+
 #[test]
 fn a_report_block_states_the_loss_and_the_last_sr_heard() {
     let mut listener = Listener::new(ListenConfig::default());

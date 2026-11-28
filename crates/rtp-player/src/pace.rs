@@ -19,7 +19,9 @@ pub struct Sent {
 }
 
 /// Send the packets of `play` from `rtp` to the far RTP address, each at its
-/// deadline, until the play is over; a hold waits for a wake-up.
+/// deadline, until the play is over. A wait ends at its deadline or at a
+/// wake-up, a hold at a wake-up: a resume, a later play or a stop is seen at
+/// once.
 pub(crate) async fn play(shared: Arc<Shared>, rtp: Arc<dyn UdpEndpoint>, play: PlayId) -> Sent {
     let mut sent = Sent::default();
     let mut wakes = shared.wakes();
@@ -41,7 +43,16 @@ pub(crate) async fn play(shared: Arc<Shared>, rtp: Arc<dyn UdpEndpoint>, play: P
                     shared.send_failed();
                 }
             }
-            RtpStep::Wait(at) => tokio::time::sleep(at.saturating_sub(now)).await,
+            RtpStep::Wait(at) => {
+                tokio::select! {
+                    () = tokio::time::sleep(at.saturating_sub(now)) => {}
+                    woken = wakes.changed() => {
+                        if woken.is_err() {
+                            return sent;
+                        }
+                    }
+                }
+            }
             RtpStep::Held => {
                 if wakes.changed().await.is_err() {
                     return sent;

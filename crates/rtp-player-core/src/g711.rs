@@ -1,6 +1,9 @@
 //! G.711 companding of 16-bit linear PCM, μ-law and A-law (ITU-T G.711,
 //! RFC 3551 §4.5.14), by bit arithmetic: every input maps to a code and
-//! every code to a sample, with no table and no panic.
+//! every code to a sample, with no table and no panic. A negative sample's
+//! magnitude is its one's complement, as in the ITU-T G.191 reference
+//! coders, so a decision level is met at the same magnitude on both sides
+//! of zero.
 
 const MULAW_BIAS: u32 = 0x84;
 const MULAW_CLIP: u32 = 32635;
@@ -10,8 +13,8 @@ const ALAW_TOGGLE_NEGATIVE: u8 = 0x55;
 
 /// The μ-law code of `sample`. Magnitudes past 32635 encode as 32635.
 pub fn mulaw_encode(sample: i16) -> u8 {
-    let sign = if sample < 0 { MULAW_SIGN } else { 0 };
-    let biased = u32::from(sample.unsigned_abs()).min(MULAW_CLIP).saturating_add(MULAW_BIAS);
+    let (sign, magnitude) = if sample < 0 { (MULAW_SIGN, !sample) } else { (0, sample) };
+    let biased = u32::from(magnitude.unsigned_abs()).min(MULAW_CLIP).saturating_add(MULAW_BIAS);
     let exponent = (biased >> 7).checked_ilog2().unwrap_or(0);
     let mantissa = (biased >> exponent.saturating_add(3)) & 0x0f;
     !(sign | low8((exponent << 4) | mantissa))

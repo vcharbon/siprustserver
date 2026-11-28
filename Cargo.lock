@@ -4106,6 +4106,7 @@ dependencies = [
 name = "rtp-player-core"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "rtp-wire",
  "thiserror 2.0.21",
 ]
