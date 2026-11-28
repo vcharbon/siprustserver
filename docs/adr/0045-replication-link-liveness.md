@@ -90,7 +90,11 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    after the start, or `B2BUA_THAW_CATCHUP_MS` passes. OPTIONS are answered.
    A turn in flight across the gap lands its write only then, and none when
    the backup wrote the call meanwhile: the backup's write is the record.
-   An unanswered catch-up starts no other on a reconnect until one answers.
+   After the answer, each call the backup backs keeps that check until a turn
+   finds no backup write past its live copy, so a turn taken before the
+   answer and run ahead of the meeting lands nothing either. A request whose
+   turn lands nothing leaves its server transaction unanswered and
+   relinquished: its next copy is served on the met call. An unanswered catch-up starts no other on a reconnect until one answers.
    Once caught up, the node writes once, on the call's own queue behind the
    flushes the catch-up brought, each such call with an INVITE to serve its
    backup wrote nothing of: a copy taken over on the verdict stands down on
@@ -103,22 +107,7 @@ positive integer refuses the boot. The idle timeout is at least twice the `Noop`
 and since a node's pullers read its peers' `Noop`s, a change raises the idle timeout first
 and the interval after.
 
-| key | default |
-|---|---|
-| `B2BUA_REPL_CONNECT_TIMEOUT_MS` | 2000 |
-| `B2BUA_REPL_BACKOFF_MAX_MS` (floor 100 ms) | 2000 |
-| `B2BUA_REPL_IDLE_TIMEOUT_MS` | 2000 |
-| `B2BUA_REPL_NOOP_INTERVAL_MS` | 500 |
-| `B2BUA_REPL_SEND_STALL_MS` | 15000 |
-| `B2BUA_REPL_OPEN_TIMEOUT_MS` | 4000 |
-| `B2BUA_REPL_MAX_CONNECTIONS` | 64 |
-| `B2BUA_REPL_KEEPALIVE_IDLE_MS` / `_INTERVAL_MS` / `_RETRIES` | 5000 / 2000 / 3 |
-| `B2BUA_REPL_USER_TIMEOUT_MS` | 15000 |
-| `B2BUA_REPL_LOOKUP_TIMEOUT_MS` | 2000 |
-| `B2BUA_REPL_DEAD_PEER_TTL_MS` | 60000 |
-| `B2BUA_FREEZE_GAP_MS` (≤ idle timeout and 2000) / `B2BUA_THAW_CATCHUP_MS` | 2000 / 2000 |
-
-Meanings and bounds: [appendix](appendix/0045-replication-link-liveness.md#settings-and-their-env-keys).
+Keys, meanings, bounds and defaults: [appendix](appendix/0045-replication-link-liveness.md#settings-and-their-env-keys).
 
 ## Consequences
 
