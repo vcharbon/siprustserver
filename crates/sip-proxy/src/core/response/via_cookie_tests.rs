@@ -408,3 +408,31 @@ async fn a_retransmitted_invite_repeats_its_first_copys_cookies() {
     assert_eq!(cookie_record_route(&again), cookie_record_route(&first), "so does the RR's");
     assert!(cookie_record_route(&first).is_some_and(|rr| rr.contains("w_bak=w2")));
 }
+
+/// A worker's request another proxy hands on: that proxy's Via sits on top
+/// of the worker's. This proxy's Via carries no cookie, and the response goes
+/// back to that proxy (RFC 3261 §16.7 step 9), never to a worker, which would
+/// find another proxy's Via on top and discard it (§18.1.2).
+#[tokio::test]
+async fn a_workers_request_handed_on_by_another_proxy_carries_no_cookie_and_its_response_goes_back_to_it(
+) {
+    let f = fixture();
+    let route = dialog_route(&cookie(&f));
+    let bye = request("BYE", "z9hG4bKby", &route, ";tag=b", "2 BYE").replacen(
+        "Via: ",
+        "Via: SIP/2.0/UDP 192.0.2.77:5060;branch=z9hG4bKprev;rport\r\nVia: ",
+        1,
+    );
+    let previous: SocketAddr = "192.0.2.77:5060".parse().unwrap();
+    f.core.handle_request_from(parse(&bye), previous).await;
+    let (_, fwd) = one_sent(&f);
+    let via = top_via(&fwd);
+    for (name, _) in &cookie(&f) {
+        assert!(!via.contains(&format!(";{name}=")), "no cookie field {name}: {via}");
+    }
+
+    f.registry.set_health("w1", WorkerHealth::Dead);
+    f.core.handle_response_from(answer(&fwd, "200 OK", ";tag=b", "2 BYE"), uas()).await;
+    let (to, _) = one_sent(&f);
+    assert_eq!(to, previous, "the 200 goes back to the proxy that handed the BYE on");
+}

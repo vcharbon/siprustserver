@@ -12,7 +12,8 @@
 //!   alice ─▶ A ─▶ primary ─▶ B ─▶ bob; established, replicated
 //!   bob ─BYE─▶ B ─▶ primary; 200; primary ─BYE─▶ B ─▶ A ─▶ alice
 //!   alice ─200─▶ A ─▶ B ─▶ primary            (no misread, or A's)
-//!   alice ─200─▶ A ─▶ B ─▶ backup ─relay─▶ primary          (B's)
+//!   alice ─200─▶ A ─▶ B ─▶ backup ─relay─▶ primary          (B's, which
+//!                          routes the callee's BYE the same way)
 //! ```
 //!
 //! Axes: which proxy misreads the live primary dead, if any, 500 ms before
@@ -88,11 +89,11 @@ async fn bye_answered_across_two_proxies(name: &str, misread: Misread) {
     let byes =
         fh.sip_entries().iter().filter(|e| e.to == alice.addr() && e.opens_with("BYE ")).count();
     assert_eq!(byes, 1, "the caller's 200 reaches the primary: its BYE leaves once");
-    let expected_relays = u64::from(misread == Misread::B);
+    let routed_to_the_backup = if misread == Misread::B { 2 } else { 0 };
     assert_eq!(
         backup.metrics().routed_relayed_total(),
-        relayed + expected_relays,
-        "only a 200 B routes to the backup is relayed"
+        relayed + routed_to_the_backup,
+        "what B routes to the backup is relayed: the callee's BYE and the caller's 200"
     );
     assert_eq!(
         backup.metrics().repl_takeover_hydrated_total(),
