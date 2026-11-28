@@ -10,7 +10,7 @@ use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay_core::{Release, SessionId, Side};
 
 use crate::scene::{Scene, ALICE, BOB, CAROL, HOP, SESSION};
-use media_harness::talker::FRAME_SAMPLES;
+use media_harness::player::FRAME_SAMPLES;
 
 const NEXT: SessionId = SessionId(2);
 const FRAMES: usize = 25;
@@ -18,13 +18,13 @@ const FRAMES: usize = 25;
 #[tokio::test(start_paused = true)]
 async fn stale_frames_on_a_reused_pair_reach_no_one_and_the_next_parties_hear_each_other() {
     let scene = Scene::with_pairs("relay-reuse-in-flight", 2);
-    let alice = scene.talker("alice", ALICE).await;
-    let bob = scene.talker("bob", BOB).await;
-    let carol = scene.talker("carol", CAROL).await;
+    let alice = scene.player("alice", ALICE).await;
+    let bob = scene.player("bob", BOB).await;
+    let carol = scene.player("carol", CAROL).await;
     let (a, _) = scene.call(SESSION).await;
 
     let clip = reference_clip(ClipName::Alice)[..FRAMES * FRAME_SAMPLES].to_vec();
-    let alice_plays = alice.play(clip, scene.at(a.rtp), 0x0A11_CE00);
+    let alice_plays = alice.say(clip, scene.at(a.rtp));
     scene.h.advance(Duration::from_millis(500)).await;
     assert_eq!(alice_plays.await.unwrap().packets, FRAMES as u64, "the last frame left at 480 ms");
     let Release::Released(first) = scene.relay.release(SESSION).await.unwrap() else {
@@ -42,8 +42,8 @@ async fn stale_frames_on_a_reused_pair_reach_no_one_and_the_next_parties_hear_ea
     assert_eq!(side_a.counters.received.packets, 0, "the next session took none of them");
     assert_eq!(bob.heard().packets, forwarded, "bob hears no stale frame");
 
-    let carol_plays = carol.play(reference_clip(ClipName::Charlie), scene.at(a2.rtp), 0x0CA2_0100);
-    let bob_plays = bob.play(reference_clip(ClipName::Bob), scene.at(b2.rtp), 0x0000_0B0B);
+    let carol_plays = carol.say(reference_clip(ClipName::Charlie), scene.at(a2.rtp));
+    let bob_plays = bob.say(reference_clip(ClipName::Bob), scene.at(b2.rtp));
     scene.h.advance(Duration::from_millis(2000)).await;
     let carol_sent = carol_plays.await.unwrap();
     let bob_sent = bob_plays.await.unwrap();

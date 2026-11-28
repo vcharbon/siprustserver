@@ -15,8 +15,8 @@ const FRAME: [u8; 172] = [0x80; 172];
 #[tokio::test(start_paused = true)]
 async fn sides_stated_as_each_others_relay_ports_are_refused_and_one_frame_is_forwarded_once() {
     let mut scene = Scene::new("relay-refused-own-address");
-    let alice = scene.talker("alice", ALICE).await;
-    let bob = scene.talker("bob", BOB).await;
+    let alice = scene.player("alice", ALICE).await;
+    let bob = scene.player("bob", BOB).await;
     let (a, b) = scene.call(SESSION).await;
 
     let toward_b = scene.relay.expect_far(SESSION, Side::A, FarAddress::new(scene.at(b.rtp))).await;

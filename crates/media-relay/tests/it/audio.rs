@@ -12,12 +12,12 @@ use crate::scene::{Scene, ALICE, BOB, HOP, SESSION};
 #[tokio::test(start_paused = true)]
 async fn alice_and_bob_hear_each_others_clip_through_the_relay() {
     let scene = Scene::new("relay-two-way-audio");
-    let alice = scene.talker("alice", ALICE).await;
-    let bob = scene.talker("bob", BOB).await;
+    let alice = scene.player("alice", ALICE).await;
+    let bob = scene.player("bob", BOB).await;
     let (a, b) = scene.call(SESSION).await;
 
-    let alice_plays = alice.play(reference_clip(ClipName::Alice), scene.at(a.rtp), 0x0A11_CE00);
-    let bob_plays = bob.play(reference_clip(ClipName::Bob), scene.at(b.rtp), 0x0000_0B0B);
+    let alice_plays = alice.say(reference_clip(ClipName::Alice), scene.at(a.rtp));
+    let bob_plays = bob.say(reference_clip(ClipName::Bob), scene.at(b.rtp));
     scene.h.advance(Duration::from_secs(2)).await;
     let alice_sent = alice_plays.await.unwrap();
     let bob_sent = bob_plays.await.unwrap();

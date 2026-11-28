@@ -3,41 +3,42 @@
 
 use std::time::Duration;
 
-use media::codec::mulaw_encode;
-use media::rtp::{encode_rtp, RtpHeader};
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay_core::Side;
+use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
 
 use crate::scene::{Scene, ALICE, BOB, HOP, MALLORY, SESSION};
-use media_harness::talker::{FRAME_SAMPLES, PTIME};
+use media_harness::player::{Codec, FRAME_SAMPLES, PTIME};
 
 const INTRUSIONS: u64 = 25;
 
 /// One PCMU frame of the Charlie clip, as an RTP packet of its own stream.
 fn intrusion() -> Vec<u8> {
     let header = RtpHeader {
-        version: 2,
-        padding: false,
-        extension: false,
         marker: false,
-        payload_type: 0,
-        sequence_number: 1,
-        timestamp: 160,
-        ssrc: 0x0BAD,
+        payload_type: PayloadType::new(0).unwrap(),
+        seq: Seq::new(1),
+        timestamp: Timestamp::new(160),
+        ssrc: Ssrc::new(0x0BAD),
+        csrcs: &[],
+        extension: None,
+        padding: 0,
     };
-    let frame = &reference_clip(ClipName::Charlie)[..FRAME_SAMPLES];
-    encode_rtp(&header, &mulaw_encode(frame))
+    let payload = Codec::Pcmu.encode(&reference_clip(ClipName::Charlie)[..FRAME_SAMPLES]);
+    let mut packet = vec![0; 12 + payload.len()];
+    header.write(&payload, &mut packet).unwrap();
+    packet
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_third_party_sending_to_a_sides_port_is_dropped_and_counted() {
     let scene = Scene::new("relay-strict-source");
-    let alice = scene.talker("alice", ALICE).await;
-    let bob = scene.talker("bob", BOB).await;
-    let mallory = scene.talker("mallory", MALLORY).await;
+    let alice = scene.player("alice", ALICE).await;
+    let bob = scene.player("bob", BOB).await;
+    let mallory = scene.player("mallory", MALLORY).await;
     let (a, _) = scene.call(SESSION).await;
 
-    let alice_plays = alice.play(reference_clip(ClipName::Alice), scene.at(a.rtp), 0x0A11_CE00);
+    let alice_plays = alice.say(reference_clip(ClipName::Alice), scene.at(a.rtp));
     scene.h.advance(Duration::from_millis(500)).await;
     let intrusion = intrusion();
     for _ in 0..INTRUSIONS {

@@ -44,10 +44,10 @@ async fn a_basic_call_is_anchored_on_the_relay_both_ways_and_released_at_its_end
     assert_eq!(stated(Side::A), Some(ALICE_MEDIA.parse().unwrap()), "side A hears alice");
     assert_eq!(stated(Side::B), Some(BOB_MEDIA.parse().unwrap()), "side B hears bob");
 
-    let alice = anchored.talker("alice-media", ALICE_MEDIA).await;
-    let bob = anchored.talker("bob-media", BOB_MEDIA).await;
-    let alice_plays = alice.play(reference_clip(ClipName::Alice), anchored.at(SIDE_A), 0x0A11_CE00);
-    let bob_plays = bob.play(reference_clip(ClipName::Bob), anchored.at(SIDE_B), 0x0000_0B0B);
+    let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+    let bob = anchored.player("bob-media", BOB_MEDIA).await;
+    let alice_plays = alice.say(reference_clip(ClipName::Alice), anchored.at(SIDE_A));
+    let bob_plays = bob.say(reference_clip(ClipName::Bob), anchored.at(SIDE_B));
     scene.h.advance(Duration::from_secs(2)).await;
     let alice_sent = alice_plays.await.unwrap();
     let bob_sent = bob_plays.await.unwrap();

@@ -11,7 +11,7 @@ use media_harness::{reference_clip, ClipName};
 use scenario_harness::run::RunReport;
 
 use crate::scene::{Scene, ALICE, BOB, HOP, SESSION};
-use media_harness::talker::FRAME_SAMPLES;
+use media_harness::player::FRAME_SAMPLES;
 
 /// Each failing finding of the run's layer audit: its check and detail.
 fn failing(report: &RunReport) -> Vec<(String, String)> {
@@ -27,14 +27,14 @@ fn failing(report: &RunReport) -> Vec<(String, String)> {
 #[tokio::test(start_paused = true)]
 async fn a_datagram_to_a_released_port_is_undeliverable_at_the_layer_close() {
     let scene = Scene::new("relay-audit-released-port");
-    let alice = scene.talker("alice", ALICE).await;
-    let bob = scene.talker("bob", BOB).await;
+    let alice = scene.player("alice", ALICE).await;
+    let bob = scene.player("bob", BOB).await;
     let (a, _) = scene.call(SESSION).await;
     let frame = reference_clip(ClipName::Alice)[..FRAME_SAMPLES].to_vec();
-    alice.play(frame.clone(), scene.at(a.rtp), 1).await.unwrap();
+    alice.say(frame.clone(), scene.at(a.rtp)).await.unwrap();
     scene.h.advance(HOP * 2).await;
     scene.relay.release(SESSION).await.unwrap();
-    alice.play(frame, scene.at(a.rtp), 1).await.unwrap();
+    alice.say(frame, scene.at(a.rtp)).await.unwrap();
     scene.h.advance(HOP).await;
     alice.stop().await;
     bob.stop().await;
@@ -50,10 +50,10 @@ async fn a_datagram_to_a_released_port_is_undeliverable_at_the_layer_close() {
 #[tokio::test(start_paused = true)]
 async fn media_still_playing_at_the_end_fails_the_layer_close() {
     let scene = Scene::new("relay-audit-media-in-flight");
-    let alice = scene.talker("alice", ALICE).await;
-    let bob = scene.talker("bob", BOB).await;
+    let alice = scene.player("alice", ALICE).await;
+    let bob = scene.player("bob", BOB).await;
     let (a, _) = scene.call(SESSION).await;
-    let playing = alice.play(reference_clip(ClipName::Alice), scene.at(a.rtp), 1);
+    let playing = alice.say(reference_clip(ClipName::Alice), scene.at(a.rtp));
     scene.h.advance(Duration::from_millis(500)).await;
     scene.relay.release(SESSION).await.unwrap();
     bob.stop().await;
@@ -72,11 +72,11 @@ async fn media_still_playing_at_the_end_fails_the_layer_close() {
 #[tokio::test(start_paused = true)]
 async fn media_a_bound_party_never_read_is_a_queue_leak_at_the_layer_close() {
     let scene = Scene::new("relay-audit-unread-media");
-    let alice = scene.talker("alice", ALICE).await;
+    let alice = scene.player("alice", ALICE).await;
     let (deaf_bob, _) = scene.h.bind_peer("bob", BOB).await;
     let (a, _) = scene.call(SESSION).await;
     let frames = reference_clip(ClipName::Alice)[..10 * FRAME_SAMPLES].to_vec();
-    alice.play(frames, scene.at(a.rtp), 1).await.unwrap();
+    alice.say(frames, scene.at(a.rtp)).await.unwrap();
     scene.h.advance(HOP * 2).await;
     alice.stop().await;
     scene.relay.release(SESSION).await.unwrap();

@@ -62,9 +62,9 @@ async fn an_accepted_reoffer_moves_the_callers_side_once_answered() {
         .answer(ANSWER)
         .establish()
         .await;
-    let alice = anchored.talker("alice-media", ALICE_MEDIA).await;
-    let moved = anchored.talker("alice-moved-media", ALICE_MOVED).await;
-    let bob = anchored.talker("bob-media", BOB_MEDIA).await;
+    let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+    let moved = anchored.player("alice-moved-media", ALICE_MOVED).await;
+    let bob = anchored.player("bob-media", BOB_MEDIA).await;
     assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "before the re-offer");
 
     let mut reinvite = dialog.reinvite(Some(REOFFER)).await;
@@ -97,8 +97,8 @@ async fn a_refused_reoffer_leaves_the_callers_side_where_it_was() {
         .answer(ANSWER)
         .establish()
         .await;
-    let alice = anchored.talker("alice-media", ALICE_MEDIA).await;
-    let bob = anchored.talker("bob-media", BOB_MEDIA).await;
+    let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+    let bob = anchored.player("bob-media", BOB_MEDIA).await;
 
     let mut reinvite = dialog.reinvite(Some(REOFFER)).await;
     let mut uas = scene.bob.receive("INVITE").await;
@@ -141,8 +141,8 @@ async fn a_reoffer_previewed_by_an_unreliable_183_then_refused_leaves_the_caller
         .answer(ANSWER)
         .establish()
         .await;
-    let alice = anchored.talker("alice-media", ALICE_MEDIA).await;
-    let bob = anchored.talker("bob-media", BOB_MEDIA).await;
+    let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+    let bob = anchored.player("bob-media", BOB_MEDIA).await;
 
     let mut reinvite = dialog.reinvite(Some(REOFFER)).await;
     let mut uas = scene.bob.receive("INVITE").await;
@@ -176,9 +176,9 @@ async fn a_reoffer_answered_by_a_reliable_183_moves_the_callers_side_before_the_
         .answer(ANSWER)
         .establish()
         .await;
-    let alice = anchored.talker("alice-media", ALICE_MEDIA).await;
-    let moved = anchored.talker("alice-moved-media", ALICE_MOVED).await;
-    let bob = anchored.talker("bob-media", BOB_MEDIA).await;
+    let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+    let moved = anchored.player("alice-moved-media", ALICE_MOVED).await;
+    let bob = anchored.player("bob-media", BOB_MEDIA).await;
 
     let mut reinvite = dialog
         .send_request(InDialogMethod::Invite)
@@ -227,8 +227,8 @@ async fn a_reoffer_previewed_by_a_183_shown_unreliable_then_refused_leaves_the_c
         .answer(ANSWER)
         .establish()
         .await;
-    let alice = anchored.talker("alice-media", ALICE_MEDIA).await;
-    let bob = anchored.talker("bob-media", BOB_MEDIA).await;
+    let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+    let bob = anchored.player("bob-media", BOB_MEDIA).await;
 
     let mut reinvite = dialog.reinvite(Some(REOFFER)).await;
     let mut uas = scene.bob.receive("INVITE").await;

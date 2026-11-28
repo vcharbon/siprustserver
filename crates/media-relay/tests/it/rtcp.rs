@@ -3,8 +3,9 @@
 //! RTP port plus one. RTCP from another port of a party's IP is dropped and
 //! counted, and reaches no one.
 
-use media::rtp::rtcp::{encode_receiver_report, encode_sender_report, SenderReportFields};
 use media_relay_core::Side;
+use rtp_wire::rtcp::{write_receiver_report, write_sender_report, NtpTime, SenderInfo};
+use rtp_wire::{Ssrc, Timestamp};
 
 use crate::scene::{Scene, ALICE, BOB, HOP, SESSION};
 
@@ -12,23 +13,31 @@ const ALICE_RTCP: &str = "192.0.2.10:49171";
 const ALICE_OTHER_PORT: &str = "192.0.2.10:40001";
 const BOB_RTCP: &str = "198.51.100.20:5005";
 
+/// The RTCP packet `write` writes.
+fn report(write: impl FnOnce(&mut [u8]) -> Result<usize, rtp_wire::WriteError>) -> Vec<u8> {
+    let mut buf = vec![0; 64];
+    let written = write(&mut buf).unwrap();
+    buf.truncate(written);
+    buf
+}
+
 #[tokio::test(start_paused = true)]
 async fn rtcp_crosses_both_ways_on_the_odd_ports_from_the_stated_rtcp_addresses() {
     let scene = Scene::new("relay-rtcp-both-ways");
-    let alice = scene.talker("alice", ALICE).await;
-    let alice_rtcp = scene.talker("alice-rtcp", ALICE_RTCP).await;
-    let alice_other = scene.talker("alice-other-port", ALICE_OTHER_PORT).await;
-    let bob = scene.talker("bob", BOB).await;
-    let bob_rtcp = scene.talker("bob-rtcp", BOB_RTCP).await;
+    let alice = scene.player("alice", ALICE).await;
+    let alice_rtcp = scene.player("alice-rtcp", ALICE_RTCP).await;
+    let alice_other = scene.player("alice-other-port", ALICE_OTHER_PORT).await;
+    let bob = scene.player("bob", BOB).await;
+    let bob_rtcp = scene.player("bob-rtcp", BOB_RTCP).await;
     let (a, b) = scene.call(SESSION).await;
-    let alice_report = encode_receiver_report(0x0A11_CE00);
-    let bob_report = encode_sender_report(&SenderReportFields {
-        ssrc: 0x0000_0B0B,
-        ntp_ms: 400,
-        rtp_timestamp: 160,
+    let alice_report = report(|buf| write_receiver_report(Ssrc::new(0x0A11_CE00), &[], buf));
+    let bob_info = SenderInfo {
+        ntp: NtpTime { seconds: 0, fraction: 0x6666_6666 },
+        rtp_timestamp: Timestamp::new(160),
         packet_count: 1,
         octet_count: 160,
-    });
+    };
+    let bob_report = report(|buf| write_sender_report(Ssrc::new(0x0000_0B0B), &bob_info, &[], buf));
     assert_ne!(alice_report.len(), bob_report.len(), "each party's report is told by its length");
 
     alice_rtcp.send(&alice_report, scene.at(a.rtcp)).await;

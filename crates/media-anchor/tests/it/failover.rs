@@ -66,8 +66,8 @@ async fn a_failover_leg_is_anchored_on_the_callee_side_and_hears_the_caller() {
     assert_eq!(consulted.len(), 1, "one failure consult");
     assert!(!consulted.concat().iter().any(|k| k == ANCHOR_EXT), "no anchor in {consulted:?}");
 
-    let alice = anchored.talker("alice-media", ALICE_MEDIA).await;
-    let carol_media = anchored.talker("carol-media", CAROL_MEDIA).await;
+    let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+    let carol_media = anchored.player("carol-media", CAROL_MEDIA).await;
     let heard = anchored.exchange(&alice, &carol_media).await;
     assert_eq!(heard, (Some(ClipName::Bob), Some(ClipName::Alice)), "the audio crosses to carol");
     alice.stop().await;

@@ -24,7 +24,7 @@ use scenario_harness::Harness;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::{ParanoidSignalingNetwork, SimulatedSignalingNetwork};
 
-use media_harness::talker::{Talker, FRAME_SAMPLES, PTIME};
+use media_harness::player::{Player, PlayerConfig, FRAME_SAMPLES, PTIME};
 
 const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
 const FIRST_PORT: u16 = 30000;
@@ -82,12 +82,12 @@ async fn bind(
     h: Option<&Harness>,
     name: String,
     addr: SocketAddr,
-) -> Talker {
+) -> Player {
     let endpoint: Box<dyn UdpEndpoint> = match h {
         Some(h) => h.bind_peer(name, &addr.to_string()).await.0,
         None => net.bind_udp(BindUdpOpts::new(addr, 1024)).await.unwrap(),
     };
-    Talker::new(endpoint)
+    Player::new(endpoint, PlayerConfig::for_address(addr)).unwrap()
 }
 
 async fn session(
@@ -133,8 +133,8 @@ async fn run(fabric: Fabric, sessions: u8, length: Duration) -> String {
     let started = (cpu_seconds(), std::time::Instant::now());
     let mut plays = Vec::new();
     for (a, b, (a_port, b_port)) in &talkers {
-        let alice_play = a.play(alice_pcm.clone(), SocketAddr::new(RELAY_IP, *a_port), 1);
-        let bob_play = b.play(bob_pcm.clone(), SocketAddr::new(RELAY_IP, *b_port), 2);
+        let alice_play = a.say(alice_pcm.clone(), SocketAddr::new(RELAY_IP, *a_port));
+        let bob_play = b.say(bob_pcm.clone(), SocketAddr::new(RELAY_IP, *b_port));
         plays.push((alice_play, bob_play));
     }
     sip_clock::testkit::advance_settled(length).await;

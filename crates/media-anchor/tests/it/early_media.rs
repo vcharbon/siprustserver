@@ -12,8 +12,8 @@ use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER};
 async fn an_opening_183_with_a_description_carries_early_media_both_ways() {
     let anchored = Anchored::new("anchored-early-media", 8).await;
     let scene = &anchored.scene;
-    let alice = anchored.talker("alice-media", ALICE_MEDIA).await;
-    let bob = anchored.talker("bob-media", BOB_MEDIA).await;
+    let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+    let bob = anchored.player("bob-media", BOB_MEDIA).await;
     let mut call =
         scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
     let mut uas = scene.bob.receive("INVITE").await;

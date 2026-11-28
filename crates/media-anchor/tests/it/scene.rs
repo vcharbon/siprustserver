@@ -10,7 +10,7 @@ use std::time::Duration;
 use b2bua::anchor::AnchorPort;
 use b2bua_harness::{B2buaScene, B2buaSut, B2buaSutBuilder};
 use media_anchor::RelayAnchor;
-use media_harness::talker::Talker;
+use media_harness::player::{Player, PlayerConfig};
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay::RelayHandle;
 use media_relay_core::{Notice, RelayConfig, SessionId, Side};
@@ -81,9 +81,9 @@ impl Anchored {
         Self { scene, relay, anchor, _notices: notices }
     }
 
-    pub async fn talker(&self, name: &str, addr: &str) -> Talker {
+    pub async fn player(&self, name: &str, addr: &str) -> Player {
         let (endpoint, _) = self.scene.h.bind_peer(name, addr).await;
-        Talker::new(endpoint)
+        Player::new(endpoint, PlayerConfig::for_address(addr.parse().unwrap())).unwrap()
     }
 
     /// `alice` plays her clip to the relay's side A and `bob` his to side B
@@ -91,12 +91,12 @@ impl Anchored {
     /// have heard meanwhile, alice's first.
     pub async fn exchange(
         &self,
-        alice: &Talker,
-        bob: &Talker,
+        alice: &Player,
+        bob: &Player,
     ) -> (Option<ClipName>, Option<ClipName>) {
         let (alice_before, bob_before) = (alice.heard().pcm.len(), bob.heard().pcm.len());
-        let alice_plays = alice.play(reference_clip(ClipName::Alice), self.at(SIDE_A), 0x0A11_CE00);
-        let bob_plays = bob.play(reference_clip(ClipName::Bob), self.at(SIDE_B), 0x0000_0B0B);
+        let alice_plays = alice.say(reference_clip(ClipName::Alice), self.at(SIDE_A));
+        let bob_plays = bob.say(reference_clip(ClipName::Bob), self.at(SIDE_B));
         self.scene.h.advance(Duration::from_secs(2)).await;
         alice_plays.await.unwrap();
         bob_plays.await.unwrap();

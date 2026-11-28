@@ -22,8 +22,8 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
-media = { path = "../media" }
 media-harness = { path = "../media-harness" }
+rtp-wire = { path = "../rtp-wire" }
 scenario-harness = { path = "../scenario-harness" }
 sip-clock = { path = "../sip-clock", features = ["testkit"] }
 sip-net-testkit = { path = "../sip-net-testkit" }

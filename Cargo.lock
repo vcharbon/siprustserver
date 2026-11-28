@@ -2809,6 +2809,7 @@ name = "media-harness"
 version = "0.1.0"
 dependencies = [
  "media",
+ "rtp-player",
  "rustfft",
  "sip-clock",
  "sip-net",
@@ -2820,9 +2821,9 @@ dependencies = [
 name = "media-relay"
 version = "0.1.0"
 dependencies = [
- "media",
  "media-harness",
  "media-relay-core",
+ "rtp-wire",
  "scenario-harness",
  "sip-clock",
  "sip-net",

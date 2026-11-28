@@ -13,7 +13,7 @@ use sip_net::SignalingNetwork;
 use sip_net_testkit::ParanoidSignalingNetwork;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use media_harness::talker::Talker;
+use media_harness::player::{Player, PlayerConfig};
 
 pub const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
 pub const ALICE: &str = "192.0.2.10:49170";
@@ -54,9 +54,9 @@ impl Scene {
         Self { h, relay, notices }
     }
 
-    pub async fn talker(&self, name: &str, addr: &str) -> Talker {
+    pub async fn player(&self, name: &str, addr: &str) -> Player {
         let (endpoint, _) = self.h.bind_peer(name, addr).await;
-        Talker::new(endpoint)
+        Player::new(endpoint, PlayerConfig::for_address(addr.parse().unwrap())).unwrap()
     }
 
     /// Both sides of `session` allocated, side A facing Alice and side B

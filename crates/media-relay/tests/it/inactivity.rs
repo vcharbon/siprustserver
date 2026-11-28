@@ -9,7 +9,7 @@ use media_harness::{reference_clip, ClipName};
 use media_relay_core::{Notice, Side};
 
 use crate::scene::{Scene, ALICE, BOB, HOP, INACTIVITY, SESSION};
-use media_harness::talker::{FRAME_SAMPLES, PTIME};
+use media_harness::player::{FRAME_SAMPLES, PTIME};
 
 const FRAMES: usize = 50;
 const FRAME: [u8; 172] = [0x80; 172];
@@ -22,8 +22,8 @@ const FRAME: [u8; 172] = [0x80; 172];
 #[tokio::test(start_paused = true)]
 async fn a_frame_reaching_its_port_at_the_deadline_is_forwarded_after_the_notice() {
     let mut scene = Scene::new("relay-inactivity-tie");
-    let alice = scene.talker("alice", ALICE).await;
-    let bob = scene.talker("bob", BOB).await;
+    let alice = scene.player("alice", ALICE).await;
+    let bob = scene.player("bob", BOB).await;
     let (a, _) = scene.call(SESSION).await;
 
     scene.h.advance(INACTIVITY - HOP).await;
@@ -50,12 +50,12 @@ async fn a_frame_reaching_its_port_at_the_deadline_is_forwarded_after_the_notice
 #[tokio::test(start_paused = true)]
 async fn the_notice_is_raised_at_the_deadline_exactly_and_once() {
     let mut scene = Scene::new("relay-inactivity");
-    let alice = scene.talker("alice", ALICE).await;
-    let bob = scene.talker("bob", BOB).await;
+    let alice = scene.player("alice", ALICE).await;
+    let bob = scene.player("bob", BOB).await;
     let (a, _) = scene.call(SESSION).await;
 
     let clip = reference_clip(ClipName::Alice)[..FRAMES * FRAME_SAMPLES].to_vec();
-    alice.play(clip, scene.at(a.rtp), 0x0A11_CE00).await.unwrap();
+    alice.say(clip, scene.at(a.rtp)).await.unwrap();
     let last_send = PTIME * (FRAMES as u32 - 1);
     let last_arrival = last_send + HOP;
     let deadline = last_arrival + INACTIVITY;
