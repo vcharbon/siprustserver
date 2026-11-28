@@ -29,13 +29,13 @@ pub(crate) const PROXY: &str = "127.0.0.1:5080";
 pub(crate) const B1: &str = "127.0.0.1:5091";
 pub(crate) const B2: &str = "127.0.0.1:5092";
 
-/// The deployed shutdown bounds: the 5 s grace with the caught-up exit's 1 s
-/// floor (ADR-0031 D2).
-pub(crate) const GRACE: Duration = Duration::from_secs(5);
-pub(crate) const FLOOR: Duration = Duration::from_millis(1000);
+/// The deployed shutdown bounds: the 8 s grace, the 2.6 s accept window and
+/// the caught-up exit's floor at it (ADR-0031 D2).
+pub(crate) const GRACE: Duration = Duration::from_secs(8);
+pub(crate) const FLOOR: Duration = Duration::from_millis(2_600);
 pub(crate) const BOUNDS: DrainBounds = DrainBounds {
     grace: GRACE,
-    accept: Duration::from_millis(2_600),
+    accept: FLOOR,
     floor: FLOOR,
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::ZERO,
