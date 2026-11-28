@@ -7,7 +7,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use b2bua_harness::{B2buaScene, B2buaSut};
+use b2bua::anchor::AnchorPort;
+use b2bua_harness::{B2buaScene, B2buaSut, B2buaSutBuilder};
 use media_anchor::RelayAnchor;
 use media_harness::talker::Talker;
 use media_relay::RelayHandle;
@@ -43,6 +44,23 @@ impl Anchored {
     /// A B2BUA routing every call to bob, anchored on a relay of `pairs`
     /// pairs from [`FIRST_PORT`].
     pub async fn new(name: &str, pairs: u16) -> Self {
+        Self::with(name, pairs, |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port)).await
+    }
+
+    /// The B2BUA `build` makes from bob's port, anchored on a relay of
+    /// `pairs` pairs from [`FIRST_PORT`].
+    pub async fn with(name: &str, pairs: u16, build: impl FnOnce(u16) -> B2buaSutBuilder) -> Self {
+        Self::through(name, pairs, |anchor| Arc::new(anchor), build).await
+    }
+
+    /// [`with`](Self::with), the B2BUA driving the relay's anchor through
+    /// the port `port` makes of it.
+    pub async fn through(
+        name: &str,
+        pairs: u16,
+        port: impl FnOnce(RelayAnchor) -> Arc<dyn AnchorPort>,
+        build: impl FnOnce(u16) -> B2buaSutBuilder,
+    ) -> Self {
         let h = Harness::new(name);
         let recorded: Arc<dyn SignalingNetwork> =
             Arc::new(ParanoidSignalingNetwork::new(Arc::new(h.recording())));
@@ -50,11 +68,8 @@ impl Anchored {
             RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, Duration::from_secs(30)).unwrap();
         let (relay, notices) = media_relay::spawn(recorded, config);
         let anchor = RelayAnchor::spawn(relay.clone(), RELAY_IP);
-        let port = Arc::new(anchor.clone());
-        let scene = B2buaScene::on_harness(h, |bob_port| {
-            B2buaSut::route_all_to("127.0.0.1", bob_port).anchor(port)
-        })
-        .await;
+        let port = port(anchor.clone());
+        let scene = B2buaScene::on_harness(h, |bob_port| build(bob_port).anchor(port)).await;
         Self { scene, relay, anchor, _notices: notices }
     }
 

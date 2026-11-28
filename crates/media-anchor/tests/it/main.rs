@@ -2,5 +2,6 @@
 //! the paused clock and the recorded fabric.
 
 mod basic_call;
+mod discarded_turn;
 mod release;
 mod scene;
