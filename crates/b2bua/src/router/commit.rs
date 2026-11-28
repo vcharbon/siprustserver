@@ -173,8 +173,9 @@ impl Prepared<'_> {
 /// notes are still undrained: they are drained once the record-size cap held
 /// the landed record, and drained as a discarded turn's when it tripped
 /// ([`super::record_cap`]): the turn then fails before its write. A turn the
-/// thaw fence holds lands once the call's backup caught up, and not at all
-/// when that backup wrote the call meanwhile ([`thaw_landing`]). `false`
+/// thaw fence holds or rechecks lands once the call's backup caught up, and
+/// not at all when that backup wrote the call meanwhile ([`thaw_landing`]).
+/// `false`
 /// when it tripped or landed nothing, so no outbox entry took what the layer
 /// holds for `trigger` ([`release_untaken`]).
 pub(super) async fn commit_turn(
