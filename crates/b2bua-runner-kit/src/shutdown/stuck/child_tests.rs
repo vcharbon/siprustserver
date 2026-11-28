@@ -97,9 +97,12 @@ const CDR_CASE_HARD_EXIT: Duration = Duration::from_secs(5);
 /// task queued on any worker: the drainer was then in its worker's deferred
 /// list, not stealable. A run with a task queued tests nothing.
 const CDR_CASE_RUNS: usize = 3;
+/// The pair's `Noop` period: short, so the only-worker case hears several
+/// within its hard exit bound.
+const NOOP_PERIOD: Duration = Duration::from_millis(100);
 /// The hard exit bound of the only-worker case: past several `Noop`
-/// periods (500 ms).
-const ONLY_WORKER_HARD_EXIT: Duration = Duration::from_millis(2_500);
+/// periods.
+const ONLY_WORKER_HARD_EXIT: Duration = Duration::from_millis(600);
 /// The line the backup apart prints once it heard `w0`'s stream during the
 /// spin, the router's age stated past one `Noop` period.
 const STREAM_TALKS: &str = "the backup hears w0's stream during the spin";
@@ -365,7 +368,7 @@ async fn report_backup_gone(store: Arc<ReplicatingCallStore>, call_ref: String) 
 /// period from now, stating a router age past that period. Runs on the
 /// backup's own runtime.
 async fn report_stream_talks(w1: Arc<B2buaCore>) {
-    let period = ServeConfig::default().noop_interval;
+    let period = NOOP_PERIOD;
     let since = tokio::time::Instant::now() + period;
     loop {
         let streams = w1.supervisor().expect("w1 pulls w0");
@@ -712,7 +715,7 @@ impl Parts {
             })),
             incarnation_gen: 1,
             puller: PullerConfig::fast_test(),
-            serve: ServeConfig::default(),
+            serve: ServeConfig { noop_interval: NOOP_PERIOD, ..ServeConfig::default() },
             replica: b2bua::ReplicaConfig::default(),
             write_path: Default::default(),
             verdict: Default::default(),
