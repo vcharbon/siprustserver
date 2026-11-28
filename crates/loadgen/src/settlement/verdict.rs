@@ -13,13 +13,23 @@ use crate::ctx::CallCtx;
 use crate::report::Reporter;
 use crate::scenarios::ScenarioId;
 
-/// What the audit reads of a finished call.
+/// What the audit, the checks and the reporter's record read of a finished
+/// call.
 pub(super) struct Audit<'a> {
     pub(super) id: ScenarioId,
     pub(super) binder: &'a AgentBinder,
     pub(super) ctx: &'a CallCtx,
     pub(super) caller: &'a str,
     pub(super) reporter: &'a Reporter,
+}
+
+/// The waivers a call's audit applies: its attached case's lowered
+/// `allowViolations`, then the scopes its body declared. Stable per
+/// scenario, so the run's unused-waiver tally aligns.
+pub(super) fn merged_waivers(case: Option<&CallCase>, plan: Vec<WaiverScope>) -> Vec<WaiverScope> {
+    let mut merged: Vec<WaiverScope> = case.map(|c| c.case.waivers().to_vec()).unwrap_or_default();
+    merged.extend(plan);
+    merged
 }
 
 /// The body's `result` as an outcome (a panic its message), and whether it

@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use b2bua_harness::settle_until;
 use e2e_model::ShapeDescriptor;
-use loadgen::outcome::OutcomeSink;
 use loadgen::{
     CallOutcome, CallTuning, Driver, DropDir, MixEntry, OneCall, Reporter, ReporterCfg,
     ResultClass, ScenarioInputs, ShapeRegistry, TargetedDrop,
@@ -21,7 +20,6 @@ use scenario_harness::actor::{
 };
 use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::{StepError, ANSWER_SDP, OFFER_SDP};
-use serde_json::Value;
 use sip_message::generators::InDialogMethod;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{Method, SipMessage, SipParser, SipRequest};
@@ -120,6 +118,9 @@ fn caller_infos(h: &scenario_harness::Harness, b2bua: std::net::SocketAddr) -> V
         .collect()
 }
 
+/// The call is unrecorded, so it is held rather than settled in place: its
+/// record is written once its release ends, which [`Driver::one_call`] waits
+/// for.
 #[tokio::test(start_paused = true)]
 async fn an_info_whose_final_is_lost_as_a_bye_crosses_it_is_answered_by_its_retransmission() {
     let (h, b2bua, core, transport) = setup_fake(7900).await;
@@ -128,28 +129,17 @@ async fn an_info_whose_final_is_lost_as_a_bye_crosses_it_is_answered_by_its_retr
     let mix = MixEntry::by_id(&registry, SHAPE, &ScenarioInputs::default(), 1.0).unwrap();
     let reporter =
         Arc::new(Reporter::new(ReporterCfg { sample_cap: 0, background_record_every: 0 }));
-    let file = std::env::temp_dir().join(format!("loadgen-pending-{}.jsonl", std::process::id()));
-    let _ = std::fs::remove_file(&file);
-    let sink = Arc::new(OutcomeSink::new("run-1", "loadgen", "main", &file, None).unwrap());
     let mut c = cfg(b2bua.addr, 1.0, 1, 4, 0x0823);
     c.default_tuning = CallTuning {
         retransmit: true,
         drop_nth: Some(TargetedDrop::final_response("INFO", 1, DropDir::Inbound)),
         ..CallTuning::default()
     };
-    let driver = Driver::new(c, vec![mix], reporter.clone(), transport).with_outcomes(sink.clone());
-    driver.run().await;
-    sink.close();
-    let records: Vec<Value> = std::fs::read_to_string(&file)
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).expect("one JSON record per line"))
-        .collect();
-    let _ = std::fs::remove_file(&file);
+    let call = Driver::new(c, vec![mix], reporter.clone(), transport).one_call().await;
 
+    let r = call.record.as_ref().expect("the held call wrote its record once released");
+    assert!(matches!(call.outcome, CallOutcome::Ok { .. }), "{:?}\n{r}", call.outcome);
     assert_eq!(reporter.count(SHAPE, &ResultClass::Ok), 1, "{}", reporter.render_prometheus());
-    assert_eq!(records.len(), 1, "one call placed");
-    let r = &records[0];
     assert_eq!(r["ending"], "answered", "{r}");
     assert_eq!(r["failures"], serde_json::json!([]), "no failed request: {r}");
     let received: Vec<&str> =
@@ -273,7 +263,6 @@ async fn require_info_call(
 /// reporter counts it ok.
 fn assert_clean(call: &OneCall, reporter: &Reporter) {
     let r = call.record.as_ref().expect("the placed call wrote its record");
-    assert!(call.findings.is_empty(), "{:?}\n{r}", call.findings);
     assert!(matches!(call.outcome, CallOutcome::Ok { .. }), "{:?}\n{r}", call.outcome);
     let prometheus = reporter.render_prometheus();
     assert_eq!(reporter.count(REQUIRE_SHAPE, &ResultClass::RfcAuditFail), 0, "{prometheus}\n{r}");

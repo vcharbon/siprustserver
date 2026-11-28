@@ -34,7 +34,9 @@ _Avoid_: "LoadScenario" as the trait name in new code (a re-export alias of
 What a placed load call goes through once its **Load body** returns, in one
 order: seal, hold or settle in place, audit and checks, class, then the
 outcome record write, the ladder fold and the judge-bytes reading, and last
-the in-flight count, the permit and the call's facts freed. A held call's
+the in-flight count, the permit and the call's facts freed. A call that
+settles in place gives up its permit at the hold and keeps the driver's drain
+waiting on a read lock until the end instead. A held call's
 release outlives the call's task and runs the steps that wait for the call's
 traffic to end.
 _Avoid_: teardown (the runner's CANCEL or BYE, one input of the hold).

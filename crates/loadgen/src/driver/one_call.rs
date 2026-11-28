@@ -23,8 +23,10 @@ pub struct OneCall {
 impl Driver {
     /// Run the first call the driver's seed picks from its mix, its outcome
     /// record held in memory (run `one-call`, stream `main`), and wait for
-    /// its release. The rate and the duration are not read. A panic of the
-    /// call resumes here.
+    /// its release. The in-memory sink replaces any sink set with
+    /// [`with_outcomes`](Self::with_outcomes), which then receives nothing.
+    /// The rate and the duration are not read. A panic of the call resumes
+    /// here.
     pub async fn one_call(mut self) -> OneCall {
         let sink = Arc::new(OutcomeSink::in_memory("one-call", "loadgen", "main"));
         self.run.outcomes = Some(sink.clone());

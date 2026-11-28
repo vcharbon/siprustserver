@@ -27,31 +27,3 @@ pub(crate) fn call_task<F: Future>(
         }
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::report::{Reporter, ReporterCfg};
-    use crate::settlement::InFlight;
-
-    /// A call that panics after an await, outside its scenario's boundary,
-    /// leaves the in-flight count as it found it and counts one generator
-    /// failure.
-    #[tokio::test]
-    #[ignore = "slow lane: loadgen"]
-    async fn a_call_that_panics_closes_its_in_flight_count() {
-        let reporter =
-            Arc::new(Reporter::new(ReporterCfg { sample_cap: 0, background_record_every: 0 }));
-        let sink = Arc::new(OutcomeSink::in_memory("run-1", "loadgen", "main"));
-        let admitted = reporter.clone();
-        let call = async move {
-            let _in_flight = InFlight::admit(admitted);
-            tokio::task::yield_now().await;
-            panic!("the call's bookkeeping panicked");
-        };
-        call_task(call, "basic_call", Some(sink.clone())).await;
-        let progress = reporter.progress();
-        assert_eq!((progress.placed, progress.in_flight), (1, 0));
-        assert_eq!(sink.generator_failures_total(), 1);
-    }
-}

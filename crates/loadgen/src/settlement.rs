@@ -10,7 +10,9 @@
 //!    transaction of its endpoints is open (the retransmission engine's
 //!    answer, what a hold waits on), and whether an in-dialog request other
 //!    than a BYE awaits its final (the wire facts' answer, read only with
-//!    outcome records: without them no record waits for a final).
+//!    outcome records: without them no record waits for a final). A call
+//!    that settles in place gives up its permit here, read-locks `tails`
+//!    instead until step 6, and waits for its client transactions to end.
 //! 3. **Audit**, then the attached case's **checks** ([`verdict`]).
 //! 4. **Class.** The from-user key is released while the endpoints still
 //!    hold it, the ringing tally folded, and the reporter records the class
@@ -21,8 +23,9 @@
 //!    to the hold's [`Tail`](hold::Tail): at once for a call not held, after
 //!    its release for a held one, whose record waits for the release only
 //!    when a final is awaited.
-//! 6. **Round trips, in-flight decrement, permit release, free.** The call's
-//!    task ends here. A held call's release outlives it: it holds the
+//! 6. **Round trips, in-flight decrement, release, free.** The call's task
+//!    ends here, giving up its permit, or the `tails` read lock of a call
+//!    settled in place. A held call's release outlives it: it holds the
 //!    `tails` lock instead of a permit, and the call's network and
 //!    endpoints, so the taps keep feeding the wire facts and the loss notes
 //!    after the record write of a call that awaited no final; its share of
@@ -119,7 +122,7 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
 
     let a =
         Audit { id, binder: &binder, ctx: &ctx, caller: caller.name(), reporter: &run.reporter };
-    let waivers = merged_waivers(case.as_ref(), plan_waivers);
+    let waivers = verdict::merged_waivers(case.as_ref(), plan_waivers);
     let (outcome, accepted) = verdict::audited(result, &waivers, &a);
     let (outcome, checks) = verdict::checked(outcome, case.as_ref(), &a, run.call.via);
     let class = ResultClass::from(&outcome);
@@ -142,13 +145,4 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     drop(in_flight);
     drop(held);
     outcome
-}
-
-/// The waivers a call's audit applies: its attached case's lowered
-/// `allowViolations`, then the scopes its body declared. Stable per
-/// scenario, so the run's unused-waiver tally aligns.
-fn merged_waivers(case: Option<&CallCase>, plan: Vec<WaiverScope>) -> Vec<WaiverScope> {
-    let mut merged: Vec<WaiverScope> = case.map(|c| c.case.waivers().to_vec()).unwrap_or_default();
-    merged.extend(plan);
-    merged
 }

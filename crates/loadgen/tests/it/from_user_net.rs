@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use b2bua_harness::{settle_until, B2buaSut, B2buaSutBuilder};
 use layer_harness::TransportKind;
+use loadgen::outcome::OutcomeSink;
 use loadgen::{
     CallConfig, CallTuning, Correlation, Driver, DriverCfg, EgressPolicy, EndpointSpec, LoadCase,
     MixEntry, MuxCore, MuxTransport, Reporter, ReporterCfg, ResultClass, Role, ScenarioInputs,
@@ -460,6 +461,39 @@ async fn a_panicking_build_is_a_counted_panic() {
     let total = reporter.total_calls();
     assert!(total >= 3, "panicking builds were not counted:\n{}", reporter.render_prometheus());
     assert_eq!(reporter.count("panicking_build", &ResultClass::Panic), total);
+    settle(&rig, &reporter).await;
+}
+
+/// A placed call that panics outside its Load body's boundary (here its
+/// case's malformed dwell, read as the call resolves its binding) is a
+/// generator failure that writes no record, and closes its in-flight count.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_call_that_panics_outside_its_body_closes_its_in_flight_count() {
+    let rig = rig(
+        7560,
+        Layout::Distinct,
+        Correlation::header("X-Loadgen-Id"),
+        B2buaSut::route_all_with_refer,
+        Some("X-Loadgen-Id"),
+    )
+    .await;
+    let reporter = reporter();
+    let sink = Arc::new(OutcomeSink::in_memory("run-1", "loadgen", "main"));
+    let malformed = case(r#""input": { "extras": { "ring_delay_ms": "soon" } }"#);
+    let driver = Driver::new(
+        cfg(rig.b2bua.addr, 2.0, 1, 0, 0xBAD2),
+        vec![mix("basic_call").with_case(Some(malformed))],
+        reporter.clone(),
+        rig.transport.clone(),
+    )
+    .with_outcomes(sink.clone());
+    driver.run().await;
+
+    let placed = reporter.progress().placed;
+    assert!(placed >= 2, "the governor placed {placed} calls");
+    assert_eq!(sink.generator_failures_total(), placed);
+    assert!(sink.held_records().is_empty(), "{:?}", sink.held_records());
     settle(&rig, &reporter).await;
 }
 
