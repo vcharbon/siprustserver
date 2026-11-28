@@ -45,6 +45,16 @@ impl B2buaCore {
         self.readiness.set_draining();
     }
 
+    /// [`begin_draining`](Self::begin_draining), opening the accept window
+    /// `accept` on the latch: a new call reaching the worker is accepted that
+    /// long after the latch's instant, then refused with a bare 503, and the
+    /// drain takes no clean exit before it ends
+    /// ([`DrainBounds::accept`](crate::drain::DrainBounds::accept)).
+    pub fn begin_draining_accepting(&self, accept: std::time::Duration) {
+        self.begin_draining();
+        self.readiness.open_drain_window(accept);
+    }
+
     /// Whether every live call this worker serves is held by a peer that has
     /// applied this worker's changelog head (ADR-0031 D2). The other copy's
     /// holder is `topology.bak` for a call this worker is primary for (the peer
@@ -61,7 +71,9 @@ impl B2buaCore {
 
     /// The probes the drain reads and the end it runs at its grace, OWNED —
     /// so a caller can run the drain without borrowing this core (the harness
-    /// drives it across a paused timeline).
+    /// drives it across a paused timeline). The accept window reads open
+    /// until [`begin_draining_accepting`](Self::begin_draining_accepting) has
+    /// opened one and it has ended.
     pub fn drain_probe(&self) -> crate::drain::DrainInputs {
         let ctx = self.ctx.clone();
         let changelog = self.repl_store.as_ref().map(|r| r.changelog().clone());
@@ -71,6 +83,7 @@ impl B2buaCore {
         });
         let supervisor = self.supervisor.clone();
         let limiter = self.ctx.limiter.clone();
+        let readiness = self.readiness.clone();
         crate::drain::DrainInputs {
             active: self.active_calls_probe(),
             backups_caught_up: Arc::new(move || match &changelog {
@@ -78,6 +91,7 @@ impl B2buaCore {
                 None => false,
             }),
             withdrawn: Arc::new(move || supervisor.as_ref().is_some_and(|s| s.is_withdrawn())),
+            accepting: Arc::new(move || !readiness.refuses_new_calls()),
             flush_releases: Arc::new({
                 let limiter = limiter.clone();
                 move |within| {
@@ -95,7 +109,9 @@ impl B2buaCore {
     }
 
     /// Graceful shutdown: latch `Draining` (so the proxy steers new calls away
-    /// via the OPTIONS / `/ready` self-report) and then wait for the first of:
+    /// via the OPTIONS / `/ready` self-report) with its accept window
+    /// ([`DrainBounds::accept`](crate::drain::DrainBounds::accept)), and once
+    /// the window has closed wait for the first of:
     /// the live call map clearing, a withdrawn worker's backups holding every
     /// live call past the floor (ADR-0031 D2), or the grace; the limiter
     /// release queue is flushed before the exit, a clean exit re-verified
@@ -105,7 +121,7 @@ impl B2buaCore {
     /// the single home for the drain state — there is no second flag to keep
     /// in sync.
     pub async fn drain(&self, bounds: crate::drain::DrainBounds) -> crate::drain::DrainOutcome {
-        self.begin_draining();
+        self.begin_draining_accepting(bounds.accept);
         let outcome = crate::drain::drain_until_quiescent(self.drain_probe(), bounds).await;
         self.metrics.record_drain_exit(&outcome);
         let flush = outcome.release_flush;

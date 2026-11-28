@@ -68,6 +68,7 @@ assert_exposition_order!(
     StartBound,
     OnSight,
     Discharged,
+    Draining,
 );
 assert_exposition_order!(Class: Normal, Emergency, InDialog);
 

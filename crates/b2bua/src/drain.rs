@@ -124,6 +124,10 @@ pub struct DrainInputs {
     /// Whether this node has observed its own withdrawal from routing
     /// (ADR-0031 D6) — the precondition that nothing new can arrive.
     pub withdrawn: Probe<bool>,
+    /// Whether the node still accepts a new call that reaches it, inside its
+    /// accept window ([`DrainBounds::accept`]): no clean exit is taken while
+    /// it does, so a call placed on it in that window is served.
+    pub accepting: Probe<bool>,
     /// Flush the worker's limiter release queue before an exit.
     pub flush_releases: ReleaseFlusher,
     /// Releases the worker's queue still has to send (none once it is
@@ -152,11 +156,19 @@ impl DrainInputs {
             active: Arc::new(active),
             backups_caught_up: Arc::new(backups_caught_up),
             withdrawn: Arc::new(withdrawn),
+            accepting: Arc::new(|| false),
             flush_releases: Arc::new(|_| Box::pin(async { ReleaseFlush::default() })),
             releases_waiting: Arc::new(|| 0),
             outboxes_waiting: Arc::new(|| 0),
             end_unheld: Arc::new(GraceEnd::none),
         }
+    }
+
+    /// These inputs with `accepting` as the accept window's reading (the
+    /// default reads it closed).
+    pub fn with_accepting(mut self, accepting: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.accepting = Arc::new(accepting);
+        self
     }
 
     /// These inputs with `end` as the grace's end of the calls no peer
@@ -226,9 +238,9 @@ pub struct DrainBounds {
 }
 
 /// Latch nothing here — the caller has already moved the node to `Draining` (so
-/// the proxy is steering new calls away). This waits for the first of: the
-/// live calls clearing, a withdrawn node's backups holding them past the floor,
-/// or the grace; then flushes the release queue within `release_flush`. An exit
+/// the proxy is steering new calls away). Once the node's accept window has
+/// closed, this waits for the first of: the live calls clearing, a withdrawn
+/// node's backups holding them past the floor, or the grace; then flushes the release queue within `release_flush`. An exit
 /// is taken only if it still holds once the flush is done (a clean exit's
 /// condition, and an empty release queue); otherwise the wait goes on, and the
 /// drain never returns later than the grace plus the flush bound, where what
@@ -334,6 +346,9 @@ fn exit_at(
     deadline: tokio::time::Instant,
 ) -> (Option<DrainExit>, usize) {
     let live = (inputs.active)();
+    if (inputs.accepting)() {
+        return (None, live);
+    }
     if live == 0 {
         return (Some(DrainExit::Quiescent), 0);
     }

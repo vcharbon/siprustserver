@@ -156,18 +156,22 @@ pub(super) async fn initial_invite_turn(
     // whose setup budget ran out before it ran (ADR-0022 X1).
     let cancelled = ctx.state.is_setup_cancelled(call_ref, cseq);
     let cordoned = !cancelled && ctx.readiness.state() == ReadinessState::Cordoned;
-    let late = !cancelled && !cordoned && budget.started_late();
-    let spent = !cancelled && !cordoned && !late && budget.spent();
-    let on_sight = if cancelled || cordoned || late || spent {
+    let closed = !cancelled && !cordoned && ctx.readiness.refuses_new_calls();
+    let cordoned_or_closed = cordoned || closed;
+    let late = !cancelled && !cordoned_or_closed && budget.started_late();
+    let spent = !cancelled && !cordoned_or_closed && !late && budget.spent();
+    let on_sight = if cancelled || cordoned_or_closed || late || spent {
         None
     } else {
         crate::initial_invite::OnSight::of(&call, &caller)
     };
-    let consults = !(cancelled || cordoned || late || spent) && on_sight.is_none();
+    let consults = !(cancelled || cordoned_or_closed || late || spent) && on_sight.is_none();
     if cancelled {
         ctx.metrics.new_calls().cancel(class);
     } else if cordoned {
         ctx.metrics.new_calls().reject(Refusal::Cordoned, class);
+    } else if closed {
+        ctx.metrics.new_calls().reject(Refusal::Draining, class);
     } else if late {
         ctx.metrics.new_calls().reject(Refusal::StartBound, class);
     } else if spent {
@@ -211,7 +215,7 @@ pub(super) async fn initial_invite_turn(
     let advertisement = &ctx.config.minted_final_advertisement;
     let mut handled = if cancelled {
         cancelled_setup(call.clone(), &caller, datagram, now_ms)
-    } else if cordoned || late || spent {
+    } else if cordoned_or_closed || late || spent {
         refused_unavailable(ctx, call.clone(), &caller, now_ms)
     } else if let Some(why) = on_sight {
         why.refuse(call.clone(), &caller, advertisement, now_ms)
