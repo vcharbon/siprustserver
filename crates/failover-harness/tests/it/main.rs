@@ -48,6 +48,7 @@ mod departure_support;
 mod discharged_call_dropped_by_its_primary;
 mod discharged_identity_refused;
 mod diverged_end;
+mod drain_accept_window;
 mod drain_exits_caught_up_inside_grace;
 mod drain_flushes_releases_before_a_verified_exit;
 mod drain_grace_ends_an_unheld_call_off_the_wire;
