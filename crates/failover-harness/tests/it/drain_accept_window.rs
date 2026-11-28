@@ -17,7 +17,16 @@
 //!            dead) when the drain returns · the decision lands at +3 s: b1
 //!            dials the callee, then exits caught up · the callee's 200 and
 //!            the BYE reach b2 · the caller is answered, one consult, one CDR
+//!   static   a static pool: no slice, the proxy places on its probe's
+//!            answers · a call on b1 backed by b2 · b1 drains, the host
+//!            exits it when the drain returns: caught up once W has ended,
+//!            inside the grace · the probe reads b1 dead · the caller's BYE
+//!            ─▶ b2 ─▶ 200, one CDR
 //! ```
+//!
+//! In a static pool no worker reads itself withdrawn: past W it refuses
+//! every new call, so nothing new can arrive, the caught-up exit's
+//! precondition.
 //!
 //! An exit while the decision is in flight would leave the copy to ask it
 //! again 4.2 s after the INVITE's receipt, past its start bound, and refuse
@@ -30,7 +39,7 @@ use std::time::Duration;
 use b2bua::decision::ScriptedDecisionEngine;
 use failover_harness::{
     worker_ordinals, DrainBounds, DrainExit, DrainOutcome, FailoverHarness, PendingDrain,
-    ReplicatedB2buaSut,
+    ReplicatedB2buaSut, WorkerHealth,
 };
 use scenario_harness::callflow::{hangup, ANSWER_SDP, OFFER_SDP};
 use sip_message::header::HeaderName;
@@ -249,6 +258,47 @@ async fn a_drain_exits_only_once_the_call_awaiting_its_routing_decision_is_decid
     assert_eq!(dialled(&fh, &bob), 1, "the callee is dialled once");
     assert_eq!(consults.load(Ordering::SeqCst), 1, "the decision is asked once");
     assert_eq!(rejections_to(&fh, &alice), 0, "the caller is answered");
+    settle_to_one_cdr(&fh, &[&alice, &bob], &[&b1, &b2], &call_ref).await;
+    fh.assert_sip_rfc_clean(name);
+    drop(proxy);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_static_pool_worker_exits_caught_up_once_its_window_has_ended() {
+    let name = "drain-window-static-pool";
+    let mut fh = FailoverHarness::new(name, &["b1", "b2"]);
+    let alice = fh.agent("alice", ALICE).await;
+    let bob = fh.agent("bob", BOB).await;
+    let route = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.1", 5070));
+    let (decision, consults) = CountedDecision::counting(route, Duration::from_millis(100));
+    let (proxy, mut b1, b2) = bring_up_deciding(&mut fh, decision).await;
+
+    let held = call_id_placed_on("b1", "static");
+    let invite = alice.invite(&bob).with_sdp(OFFER_SDP).through(proxy.addr());
+    let mut call = invite.with_call_id(&held).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    assert_eq!(worker_ordinals(uas.request()), ("b1".to_string(), "b2".to_string()));
+    uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+    let call_ref = format!("b1|{held}|{}", dialog.local_tag());
+    fh.advance(Duration::from_millis(500)).await;
+
+    let t0 = fh.now_ms();
+    let mut host = Host::drain(&mut fh, &b1, false);
+    host.advance(&mut fh, &mut b1, Duration::from_secs(4)).await;
+    let (out, exited_at) = host.exited.expect("the drain returned and the process exited");
+    assert_eq!(out.exit, DrainExit::CaughtUp, "b2 holds the live call: {out:?}");
+    assert!(exited_at - t0 >= i64::try_from(W.as_millis()).unwrap(), "no exit before W");
+    assert!(out.elapsed < BOUNDS.grace, "the exit comes inside the grace: {out:?}");
+
+    proxy.set_health("b1", WorkerHealth::Dead);
+    fh.advance(Duration::from_secs(1)).await;
+    hangup(&mut dialog, &bob).await;
+    fh.advance(Duration::from_secs(5)).await;
+    assert_eq!(consults.load(Ordering::SeqCst), 1);
+    assert_eq!(rejections_to(&fh, &alice), 0);
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&b1, &b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
     drop(proxy);
