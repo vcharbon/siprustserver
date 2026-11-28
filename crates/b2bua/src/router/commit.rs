@@ -188,11 +188,14 @@ pub(super) async fn commit_turn(
     trigger: Option<&CallEvent>,
     notes: Option<&mut TurnScope>,
 ) -> bool {
-    if thaw_landing::superseded(ctx, call_ref).await {
+    if thaw_landing::reads_the_store(ctx, call_ref)
+        && Box::pin(thaw_landing::superseded(ctx, call_ref)).await
+    {
+        drop(result);
         if let Some(scope) = notes {
             super::notes::drain_discarded(ctx, scope);
         }
-        thaw_landing::relinquish(ctx, trigger).await;
+        Box::pin(thaw_landing::relinquish(ctx, trigger)).await;
         return false;
     }
     let Some(prepared) = prepare(ctx, call_ref, result, now_ms, trigger) else {

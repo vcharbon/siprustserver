@@ -16,18 +16,26 @@ use sip_message::{Method, SipMessage};
 
 use super::super::RouterCtx;
 
+/// Whether a turn of `call_ref` reads the call's stored record before it
+/// lands: the fence holds or rechecks the call, and no stuck poll's
+/// discharge holds it.
+pub(super) fn reads_the_store(ctx: &RouterCtx, call_ref: &str) -> bool {
+    ctx.thaw.as_ref().is_some_and(|fence| {
+        !ctx.state.is_discharging(call_ref)
+            && (fence.holds_effects(call_ref) || fence.rechecks(call_ref))
+    })
+}
+
 /// Wait, when the fence holds `call_ref`, until it no longer does; `true`
 /// when the call's stored record then carries a write of its backup past the
-/// live copy the turn read, so the turn lands nothing.
+/// live copy the turn read, so the turn lands nothing. `false` at once for a
+/// call that does not [`reads_the_store`].
 pub(super) async fn superseded(ctx: &RouterCtx, call_ref: &str) -> bool {
     let Some(fence) = &ctx.thaw else { return false };
-    if ctx.state.is_discharging(call_ref) {
+    if !reads_the_store(ctx, call_ref) {
         return false;
     }
     let held = fence.holds_effects(call_ref);
-    if !held && !fence.rechecks(call_ref) {
-        return false;
-    }
     let Some(read) = ctx.state.topology(call_ref) else { return false };
     if held {
         fence.cleared(call_ref).await;
