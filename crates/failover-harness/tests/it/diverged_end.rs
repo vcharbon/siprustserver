@@ -67,7 +67,7 @@ pub(crate) async fn answer_the_clean_end(est: &mut Established) -> (Ended, Ended
 /// Answer every request queued at `party`, counting its BYEs into `took`;
 /// `ended` holds the Call-IDs whose dialog a BYE already ended there.
 /// Returns the copies of an INVITE's 2xx it read in a dialog still up.
-async fn answer(party: &Agent, ended: &mut HashSet<String>, took: &mut Ended) -> usize {
+pub(crate) async fn answer(party: &Agent, ended: &mut HashSet<String>, took: &mut Ended) -> usize {
     let mut repeats = 0;
     while let Some(inbound) = party.take_queued_inbound().await {
         let mut txn = match inbound {

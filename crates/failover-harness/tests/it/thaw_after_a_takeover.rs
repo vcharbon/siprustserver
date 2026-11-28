@@ -29,16 +29,18 @@
 //!
 //! Beyond the failover sweep: no sweep fault freezes a worker alone.
 
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua::decision::ScriptedDecisionEngine;
 use b2bua_harness::Pace;
-use failover_harness::{FailoverHarness, ProxySut, ReplicatedB2buaSut, WorkerHealth};
+use failover_harness::{FailoverHarness, Incident, ProxySut, ReplicatedB2buaSut, WorkerHealth};
 use scenario_harness::{Agent, Dialog};
 
 use crate::departure_support::{bring_up_deciding, call_id_placed_on, CountedDecision};
+use crate::diverged_end::{answer, Ended};
 use crate::inflight_resend::{settle_to_one_cdr, REPLICATE};
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
@@ -203,6 +205,59 @@ async fn a_primary_thawed_with_its_backups_stream_down_waits_for_the_stream() {
     assert_eq!(answers_to(&t.fh, ALICE.parse().unwrap()), 1, "the caller is answered once");
     assert_eq!(requests_to(&t.fh, t.bob.addr(), "BYE"), 0, "the call lives on");
     scenario_harness::callflow::hangup(&mut t.dialog, &t.bob).await;
+    settle_to_one_cdr(&t.fh, &[&t.alice, &t.bob], &[&t.w_b1, &t.w_b2], &t.call_ref).await;
+    t.fh.assert_sip_rfc_clean(name);
+}
+
+/// How long after the thaw a heal past the catch-up bound comes.
+const HEAL_PAST_THE_BOUND: Duration = Duration::from_millis(3_000);
+const _: () = assert!(HEAL_PAST_THE_BOUND.as_millis() > CATCH_UP.as_millis());
+
+/// How long the parties have to see the diverged call ended.
+const END_WITHIN: Duration = Duration::from_secs(40);
+
+/// The parties answer what the clean end of the diverged call sends them,
+/// the caller ACKing each copy of the 2xx in her dialog still up, for
+/// [`END_WITHIN`]. Returns what each took, `(caller, callee)`.
+async fn answer_the_clean_end(t: &mut TakenOver) -> (Ended, Ended) {
+    let mut ended = (HashSet::new(), HashSet::new());
+    let mut took = (Ended::default(), Ended::default());
+    let mut elapsed = Duration::ZERO;
+    while elapsed < END_WITHIN {
+        let repeats = answer(&t.alice, &mut ended.0, &mut took.0).await;
+        for _ in 0..repeats {
+            t.dialog.ack(None).await;
+        }
+        answer(&t.bob, &mut ended.1, &mut took.1).await;
+        t.fh.advance(Duration::from_millis(100)).await;
+        elapsed += Duration::from_millis(100);
+    }
+    took
+}
+
+/// **Past the catch-up bound.** The backup's stream is still down when the
+/// bound runs out: the primary's held work proceeds, it takes the callee's
+/// queued 2xx copies and answers the caller again under the tag she holds,
+/// and the two copies diverged. Once the stream comes back they meet and each
+/// worker ends the call cleanly from the union of both (ADR-0055 §7): the
+/// healed split's declared window, where a party may take a BYE from each
+/// worker at one CSeq (`W-split-two-byes`, `W-split-cseq`), the later one
+/// answered 481. Both parties' dialogs end and the call settles to one CDR.
+///
+/// Timing axes, from the freeze F: as the other cells to the thaw at F+8 s;
+/// the heal at F+11 s, 1 s past the catch-up bound.
+#[tokio::test(start_paused = true)]
+async fn a_primary_thawed_past_the_catch_up_bound_ends_the_call_as_a_healed_split() {
+    let name = "thaw-past-the-bound";
+    let mut t = taken_over_while_frozen(name).await;
+    thaw(&mut t);
+    advance_to(&t.fh, t.frozen, THAWS_AT + HEAL_PAST_THE_BOUND).await;
+    t.fh.strike(Incident::SplitHealed);
+    t.fh.heal(PRIMARY, BACKUP);
+    let (caller, callee) = answer_the_clean_end(&mut t).await;
+
+    assert!(caller.first_bye_cseq.is_some(), "the caller's dialog is ended");
+    assert!(callee.first_bye_cseq.is_some(), "the callee's dialog is ended");
     settle_to_one_cdr(&t.fh, &[&t.alice, &t.bob], &[&t.w_b1, &t.w_b2], &t.call_ref).await;
     t.fh.assert_sip_rfc_clean(name);
 }
