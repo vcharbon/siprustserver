@@ -165,6 +165,10 @@ pub enum Kind {
     PayloadTypeOutside,
     /// A source or destination no description states.
     AddressUnstated,
+    /// A source or destination its session states, out of force for the
+    /// sender at the send: one a refused or unanswered offer stated, or one
+    /// a later exchange replaced, past the grace (RFC 3264 §8.3.1).
+    AddressNotInForce,
     /// A source and destination both stated, but by no one session's two
     /// parties.
     AddressUnpaired,
@@ -212,7 +216,9 @@ impl Kind {
             }
             Kind::RtcpSenderSilent | Kind::RtcpPort => Rule::Rtcp,
             Kind::PayloadTypeOutside => Rule::PayloadType,
-            Kind::AddressUnstated | Kind::AddressUnpaired => Rule::Address,
+            Kind::AddressUnstated | Kind::AddressUnpaired | Kind::AddressNotInForce => {
+                Rule::Address
+            }
             Kind::DirectionClosed => Rule::Direction,
             Kind::BeforeDescription | Kind::AfterEnd => Rule::Lifetime,
             Kind::PassThroughInvented
@@ -247,6 +253,7 @@ impl Kind {
             Kind::PayloadTypeOutside => "outside",
             Kind::AddressUnstated => "unstated",
             Kind::AddressUnpaired => "unpaired",
+            Kind::AddressNotInForce => "not-in-force",
             Kind::DirectionClosed => "closed",
             Kind::BeforeDescription => "before",
             Kind::AfterEnd => "after-end",
@@ -298,6 +305,7 @@ impl Kind {
                 | Kind::PayloadTypeOutside
                 | Kind::AddressUnstated
                 | Kind::AddressUnpaired
+                | Kind::AddressNotInForce
                 | Kind::DirectionClosed
                 | Kind::BeforeDescription
                 | Kind::AfterEnd

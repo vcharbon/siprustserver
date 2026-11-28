@@ -92,8 +92,10 @@ async fn call(name: &str, media: Media, prepare: impl FnOnce(&Harness)) -> RunRe
     h.finish().await
 }
 
+/// Alice sent the BYE: the session ended for her at its send (RFC 3261
+/// §15.1.1), 200 ms before her late packet.
 #[tokio::test(start_paused = true)]
-async fn media_after_the_bye_reached_its_taker_fails_the_run() {
+async fn media_after_its_sender_sent_the_bye_fails_the_run() {
     let failed = expect_failure(async {
         call("media-rules-after-bye", Media { intrude: false, late: true }, |_| {}).await;
     })
@@ -103,7 +105,7 @@ async fn media_after_the_bye_reached_its_taker_fails_the_run() {
         "red because media rule media-lifetime fired (charged to alice-rtp)"
     );
     assert!(
-        failed.panic.contains("after-end: sent 100 ms after the session ended"),
+        failed.panic.contains("after-end: sent 200 ms after the session ended"),
         "{}",
         failed.panic
     );

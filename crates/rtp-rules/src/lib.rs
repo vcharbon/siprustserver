@@ -51,6 +51,7 @@ mod path;
 mod report;
 mod rtcp;
 mod rule;
+mod session_view;
 mod signalling;
 mod tolerance;
 

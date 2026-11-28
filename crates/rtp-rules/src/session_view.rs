@@ -1,0 +1,219 @@
+//! One session as each of its ends knows it over time (RFC 3264 §4 to §8):
+//! an answered exchange holds for the answerer from its answer's send and
+//! for the offerer from the answer's delivery; a refused or unanswered one
+//! changes nothing. An address is in force for an end over windows: those
+//! of each exchange that held for it, until the next one held plus the
+//! grace, and those its offers state while they wait for their outcome
+//! (§8.3.1: the offerer listens on a new address from its offer's send).
+
+use std::net::SocketAddr;
+
+use crate::signalling::{Description, Exchange, Outcome, Session};
+
+/// The instant past every trace's.
+const NEVER: u64 = u64::MAX;
+
+/// An address in force for an end from one instant to another, both
+/// included; `accepted` when an exchange that held put it in force.
+#[derive(Debug, Clone, Copy)]
+struct Window {
+    at: SocketAddr,
+    from_ms: u64,
+    until_ms: u64,
+    accepted: bool,
+}
+
+/// An exchange holding for an end from an instant: its index, and whether
+/// the end is its offerer.
+#[derive(Debug, Clone, Copy)]
+struct Epoch {
+    from_ms: u64,
+    exchange: usize,
+    offerer: bool,
+}
+
+/// One end of a session: its name, the exchanges that held for it, and the
+/// windows of the addresses it sends from and to.
+#[derive(Debug, Clone)]
+pub(crate) struct End {
+    name: String,
+    epochs: Vec<Epoch>,
+    own: Vec<Window>,
+    peer: Vec<Window>,
+}
+
+impl End {
+    fn new(name: &str) -> Self {
+        Self { name: name.to_string(), epochs: Vec::new(), own: Vec::new(), peer: Vec::new() }
+    }
+
+    /// Every address it states as its own.
+    pub(crate) fn own_addresses(&self) -> impl Iterator<Item = SocketAddr> + '_ {
+        self.own.iter().map(|w| w.at)
+    }
+
+    /// Whether its peer states `at` at any instant.
+    pub(crate) fn peer_states(&self, at: SocketAddr) -> bool {
+        self.peer.iter().any(|w| w.at == at)
+    }
+
+    /// Whether it may send from `at` at `at_ms`.
+    pub(crate) fn own_at(&self, at: SocketAddr, at_ms: u64) -> bool {
+        within(&self.own, at, at_ms)
+    }
+
+    /// Whether it may send to `at` at `at_ms`.
+    pub(crate) fn peer_at(&self, at: SocketAddr, at_ms: u64) -> bool {
+        within(&self.peer, at, at_ms)
+    }
+
+    /// When an exchange that held last took `at` out of force as its own
+    /// before `at_ms`.
+    pub(crate) fn own_retired(&self, at: SocketAddr, at_ms: u64) -> Option<u64> {
+        retired(&self.own, at, at_ms)
+    }
+
+    /// When an exchange that held last took `at` out of force as its peer's
+    /// before `at_ms`.
+    pub(crate) fn peer_retired(&self, at: SocketAddr, at_ms: u64) -> Option<u64> {
+        retired(&self.peer, at, at_ms)
+    }
+
+    /// The exchange that holds for it at `at_ms`.
+    fn epoch_index_at(&self, at_ms: u64) -> Option<Epoch> {
+        let held = self.epochs.partition_point(|e| e.from_ms <= at_ms);
+        self.epochs.get(held.checked_sub(1)?).copied()
+    }
+
+    /// Whether an exchange holds for it at `at_ms`.
+    pub(crate) fn holds_at(&self, at_ms: u64) -> bool {
+        self.epoch_index_at(at_ms).is_some()
+    }
+
+    /// When the first exchange held for it.
+    pub(crate) fn first_ms(&self) -> Option<u64> {
+        self.epochs.first().map(|e| e.from_ms)
+    }
+}
+
+fn within(windows: &[Window], at: SocketAddr, at_ms: u64) -> bool {
+    windows.iter().any(|w| w.at == at && w.from_ms <= at_ms && at_ms <= w.until_ms)
+}
+
+fn retired(windows: &[Window], at: SocketAddr, at_ms: u64) -> Option<u64> {
+    windows
+        .iter()
+        .filter(|w| w.at == at && w.accepted && w.until_ms < at_ms)
+        .map(|w| w.until_ms)
+        .max()
+}
+
+/// A session as its ends know it.
+#[derive(Debug, Clone)]
+pub(crate) struct SessionView {
+    session: Session,
+    ends: Vec<End>,
+}
+
+impl SessionView {
+    pub(crate) fn new(session: &Session, grace_ms: u64) -> Self {
+        let mut ends: Vec<End> = Vec::new();
+        for d in session.descriptions() {
+            if !ends.iter().any(|e| e.name == d.party) {
+                ends.push(End::new(&d.party));
+            }
+        }
+        for (index, exchange) in session.exchanges.iter().enumerate() {
+            hold(&mut ends, index, exchange, grace_ms);
+        }
+        for end in &mut ends {
+            end.epochs.sort_by_key(|e| e.from_ms);
+            let held: Vec<(Epoch, u64)> = end
+                .epochs
+                .iter()
+                .enumerate()
+                .map(|(i, e)| {
+                    let next = end.epochs.get(i.saturating_add(1)).map(|n| n.from_ms);
+                    (*e, next.map_or(NEVER, |n| n.saturating_add(grace_ms)))
+                })
+                .collect();
+            for (epoch, until_ms) in held {
+                let Some((own, peer)) = pair_of(session, epoch) else { continue };
+                let window = |at| Window { at, from_ms: epoch.from_ms, until_ms, accepted: true };
+                end.own.extend(addresses(own).into_iter().map(window));
+                end.peer.extend(addresses(peer).into_iter().map(window));
+            }
+        }
+        Self { session: session.clone(), ends }
+    }
+
+    pub(crate) fn ends(&self) -> &[End] {
+        &self.ends
+    }
+
+    /// When the session ended for `end`, if it did.
+    pub(crate) fn ended_for(&self, end: &End) -> Option<u64> {
+        self.session.ended.as_ref().map(|e| e.for_party(&end.name))
+    }
+
+    /// The descriptions in force for `end` at `at_ms`: its own and its
+    /// peer's.
+    pub(crate) fn in_force(&self, end: &End, at_ms: u64) -> Option<(&Description, &Description)> {
+        pair_of(&self.session, end.epoch_index_at(at_ms)?)
+    }
+}
+
+/// `exchange`, the `index`th of its session, in its ends' views: each
+/// address its offer states while it waits for its outcome, and, answered,
+/// the exchange holding for each end from the instant it knew the answer.
+fn hold(ends: &mut [End], index: usize, exchange: &Exchange, grace_ms: u64) {
+    let offer = &exchange.offer;
+    let Some(offerer) = ends.iter().position(|e| e.name == offer.party) else { return };
+    let answerer = match &exchange.outcome {
+        Outcome::Answered(answer) => ends.iter().position(|e| e.name == answer.party),
+        Outcome::Refused(_) | Outcome::Pending => ends.iter().position(|e| e.name != offer.party),
+    };
+    let Some(answerer) = answerer.filter(|a| *a != offerer) else { return };
+    let (offerer_closes, answerer_closes) = match &exchange.outcome {
+        Outcome::Answered(answer) => {
+            let held = |offerer, from_ms| Epoch { from_ms, exchange: index, offerer };
+            if let Some(e) = ends.get_mut(offerer) {
+                e.epochs.push(held(true, answer.known_ms()));
+            }
+            if let Some(e) = ends.get_mut(answerer) {
+                e.epochs.push(held(false, answer.sent_ms));
+            }
+            (answer.known_ms(), answer.sent_ms)
+        }
+        Outcome::Refused(at) => {
+            (at.known_ms().saturating_add(grace_ms), at.sent_ms.saturating_add(grace_ms))
+        }
+        Outcome::Pending => (NEVER, NEVER),
+    };
+    let waiting = |from_ms, until_ms| {
+        addresses(offer).into_iter().map(move |at| Window {
+            at,
+            from_ms,
+            until_ms,
+            accepted: false,
+        })
+    };
+    if let Some(e) = ends.get_mut(offerer) {
+        e.own.extend(waiting(offer.sent_ms, offerer_closes));
+    }
+    if let Some(e) = ends.get_mut(answerer) {
+        e.peer.extend(waiting(offer.known_ms(), answerer_closes));
+    }
+}
+
+/// The addresses `d` states.
+fn addresses(d: &Description) -> Vec<SocketAddr> {
+    [d.rtp, d.rtcp].into_iter().flatten().collect()
+}
+
+/// The descriptions `epoch` holds for its end: its own and its peer's.
+fn pair_of(session: &Session, epoch: Epoch) -> Option<(&Description, &Description)> {
+    let exchange = session.exchanges.get(epoch.exchange)?;
+    let answer = exchange.answer()?;
+    Some(if epoch.offerer { (&exchange.offer, answer) } else { (answer, &exchange.offer) })
+}

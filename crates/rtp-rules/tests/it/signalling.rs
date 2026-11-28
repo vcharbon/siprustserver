@@ -140,7 +140,10 @@ fn media_before_its_senders_description_fails_a_test() {
     let report = checked(sent, call(None, vec![]));
     let before = only(&report);
     assert_eq!((before.kind, before.count), (Kind::BeforeDescription, 5));
-    assert_eq!(before.fact, "sent at 100 ms, before 198.51.100.20:5004 was stated at 200 ms");
+    assert_eq!(
+        before.fact,
+        "sent at 100 ms, before the exchange that holds for its sender from 200 ms"
+    );
 }
 
 #[test]
@@ -172,8 +175,9 @@ fn media_between_two_sessions_fails_a_test() {
 
 /// Alice holds at 2000 (sendonly, bob has it at 2100) and bob answers
 /// recvonly at 2200; she resumes at 4000 and bob answers sendrecv at 4200.
-/// Bob stops when the hold reaches him and sends again with his answer to
-/// the resume; alice sends throughout; RTCP goes on both ways.
+/// Bob stops with his answer to the hold, which holds from then (RFC 3264
+/// §4, §6.1), and sends again with his answer to the resume; alice sends
+/// throughout; RTCP goes on both ways.
 fn hold_and_resume() -> Signalling {
     call(
         None,
@@ -206,10 +210,10 @@ fn rtp_through_a_hold_fails_a_test() {
     let report = checked(sent, hold_and_resume());
     let closed = only(&report);
     assert_eq!((closed.kind, closed.level), (Kind::DirectionClosed, Level::Gate));
-    assert_eq!(closed.at_ms, 2100, "from the instant the hold reached bob");
+    assert_eq!(closed.at_ms, 2200, "from the instant bob answered the hold");
     assert_eq!(
         closed.fact,
-        "198.51.100.20:5004 to 192.0.2.10:49170: its taker's description is sendonly"
+        "198.51.100.20:5004 to 192.0.2.10:49170: its source's description is recvonly"
     );
 }
 
