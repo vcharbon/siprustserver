@@ -4,6 +4,7 @@
 mod basic_call;
 mod core_slot;
 mod discarded_turn;
+mod early_media;
 mod failover;
 mod release;
 mod reoffer;

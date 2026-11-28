@@ -85,3 +85,38 @@ async fn a_refused_reoffer_leaves_the_callers_side_where_it_was() {
     scene.hangup(&mut dialog).await;
     anchored.finish().await;
 }
+
+/// A provisional that is not reliable previews the answer to a re-INVITE
+/// and answers nothing (RFC 3262 §1): the 488 after it still leaves the
+/// caller's side where it was.
+#[tokio::test(start_paused = true)]
+async fn a_reoffer_previewed_by_an_unreliable_183_then_refused_leaves_the_callers_side() {
+    let anchored = Anchored::new("anchored-reoffer-183-refused", 8).await;
+    let scene = &anchored.scene;
+    let mut dialog = callflow::Call::new(&scene.alice, &scene.bob, scene.b2bua.addr)
+        .offer(OFFER)
+        .answer(ANSWER)
+        .establish()
+        .await;
+    let alice = anchored.talker("alice-media", ALICE_MEDIA).await;
+    let bob = anchored.talker("bob-media", BOB_MEDIA).await;
+
+    let mut reinvite = dialog.reinvite(Some(REOFFER)).await;
+    let mut uas = scene.bob.receive("INVITE").await;
+    uas.respond(183, "Session Progress").with_sdp(ANSWER).await;
+    reinvite.expect(183).await;
+    scene.h.advance(HOP).await;
+    assert_eq!(anchored.stated(Side::A).await, Some(ALICE_MEDIA.parse().unwrap()), "previewed");
+
+    uas.respond(488, "Not Acceptable Here").await;
+    scene.bob.receive("ACK").await;
+    reinvite.expect(488).await;
+    scene.h.advance(HOP).await;
+    assert_eq!(anchored.stated(Side::A).await, Some(ALICE_MEDIA.parse().unwrap()), "refused");
+    assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "after the refusal");
+
+    alice.stop().await;
+    bob.stop().await;
+    scene.hangup(&mut dialog).await;
+    anchored.finish().await;
+}
