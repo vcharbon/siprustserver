@@ -66,3 +66,12 @@ stands. The session stays, and forwards, until its controller releases it.
 **Simulated relay**:
 The media relay on the simulated fabric under the paused clock, as tests run
 it: the same `media-relay` code as on real UDP.
+
+**Anchored call**:
+A call the B2BUA holds a relay session for: allocated, both sides, in the
+call's initial consult once it is routed, and released when the call ends.
+Its caller side faces the a-leg, its callee side every leg the stack dials.
+Each description the stack puts on a leg names the relay side facing that
+leg, and its author's address becomes the far address of the author's side.
+A worker given no media relay anchors no call (`b2bua::anchor`). Not a
+message anchor (a shape's message name), nor a max-duration anchor.
