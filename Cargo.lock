@@ -4069,6 +4069,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtp-wire"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "thiserror 2.0.21",
+ "wire-mutations",
+]
+
+[[package]]
 name = "rustc-demangle"
 version = "0.1.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"

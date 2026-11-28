@@ -321,3 +321,13 @@ Full definitions: [docs/glossary/media-relay.md](docs/glossary/media-relay.md).
 - **Strict source**: a relay port dropping, and counting, every datagram not from exactly its side's stated address of the port's component; before an address is stated the side hears no one.
 - **Inactivity notice**: what a relay session raises once when the relay forwarded none of its datagrams, RTP or RTCP, for the inactivity time; it stays until released.
 - **Simulated relay**: the media relay on the simulated fabric under the paused clock, as tests run it.
+
+## RTP wire vocabulary
+
+Full definitions: [docs/glossary/rtp-wire.md](docs/glossary/rtp-wire.md).
+
+- **Serial number**: an RTP sequence number (`Seq`) or timestamp (`Timestamp`), which wraps; compared and subtracted only by RFC 1982 arithmetic, never as a plain integer. Avoid: counter.
+- **Extended sequence number** (`ExtendedSeq`): a sequence number with its stream's wraps counted above it (RFC 3550 A.1); plain integer order is the stream's order.
+- **Arrival**: what a sequence number is to its stream so far: in order, a duplicate, reordered, a jump, or the restart a jump confirms (`SeqTracker`).
+- **Compound packet**: the RTCP packets of one datagram, walked in order; the walk checks each packet's version and lengths, the caller the rules of the whole. Avoid: RTCP bundle.
+- **Shared port**: a port carrying RTP and RTCP, told apart by the second octet (RFC 5761 §4). Avoid: muxed port.
