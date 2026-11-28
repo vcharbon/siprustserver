@@ -108,7 +108,8 @@ pub const fn service_id_check(id: &str) -> usize {
 /// nothing), and a factory for its state-gated rules.
 pub struct ServiceDef {
     /// Never begins with [`CORE_SLOT_PREFIX`]: [`define_service!`](crate::define_service)
-    /// refuses such an id at compile time.
+    /// refuses such an id at compile time, and a definition built by hand
+    /// with one still takes no core slot when it is seeded.
     pub id: &'static str,
     pub init: fn(&RuleCall) -> Option<ServiceSeed>,
     pub rules: fn() -> Vec<RuleDefinition>,
