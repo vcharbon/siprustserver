@@ -174,7 +174,8 @@ impl Prepared<'_> {
 /// the landed record, and drained as a discarded turn's when it tripped
 /// ([`super::record_cap`]): the turn then fails before its write. A turn the
 /// thaw fence holds or rechecks lands once the call's backup caught up, and
-/// not at all when that backup wrote the call meanwhile ([`thaw_landing`]).
+/// not at all when that backup wrote the call meanwhile ([`thaw_landing`]):
+/// the request `trigger` carries is then left unanswered for its next copy.
 /// `false`
 /// when it tripped or landed nothing, so no outbox entry took what the layer
 /// holds for `trigger` ([`release_untaken`]).
@@ -191,6 +192,7 @@ pub(super) async fn commit_turn(
         if let Some(scope) = notes {
             super::notes::drain_discarded(ctx, scope);
         }
+        thaw_landing::relinquish(ctx, trigger).await;
         return false;
     }
     let Some(prepared) = prepare(ctx, call_ref, result, now_ms, trigger) else {

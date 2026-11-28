@@ -5,9 +5,14 @@
 //! write whole, as though the turn had not run. Landed, the turn would make
 //! the two copies diverge, and the meeting would end the call. A turn of a
 //! call the fence rechecks once caught up reads the stored record the same
-//! way, whatever ran it ahead of that meeting. The discharge of a call a
-//! stuck poll holds is never held: it is the process's bounded exit
-//! (ADR-0057 §6).
+//! way, whatever ran it ahead of that meeting. The request a turn landing
+//! nothing took leaves its server transaction unanswered and relinquished,
+//! so its next copy reaches the router and the met call serves it. The
+//! discharge of a call a stuck poll holds is never held: it is the process's
+//! bounded exit (ADR-0057 §6).
+
+use b2bua_sdk::event::CallEvent;
+use sip_message::{Method, SipMessage};
 
 use super::super::RouterCtx;
 
@@ -40,4 +45,18 @@ pub(super) async fn superseded(ctx: &RouterCtx, call_ref: &str) -> bool {
         fence.recheck_passed(call_ref);
     }
     wrote
+}
+
+/// Relinquish, unanswered, the server transaction the request `trigger`
+/// carries opened here, as a message left to another worker does
+/// ([`super::super::one_owner::leave`]); an ACK opened none.
+pub(super) async fn relinquish(ctx: &RouterCtx, trigger: Option<&CallEvent>) {
+    let Some(CallEvent::Sip { message, .. }) = trigger else { return };
+    let SipMessage::Request(req) = message.as_ref() else { return };
+    if req.method() == Method::Ack {
+        return;
+    }
+    if let Some(key) = sip_txn::ServerTxnKey::of(req) {
+        let _ = ctx.txn.relinquish_unanswered_server(key).await;
+    }
 }
