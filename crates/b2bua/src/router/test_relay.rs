@@ -1,0 +1,82 @@
+//! A media relay for the router's tests: it grants every allocation the same
+//! two sides, on the relay pair [`PAIR`], and keeps the name of every
+//! session it granted and of every release it was handed.
+
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use b2bua_core::anchor::owe_session;
+use call::Call;
+
+use crate::anchor::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused};
+use crate::config::B2buaConfig;
+use crate::decision::CallDecisionEngine;
+use crate::initial_invite::build_initial_call;
+use crate::router::test_support::{invite, node_anchored, src, Node};
+
+/// The relay pair of the test relay.
+pub(crate) const PAIR: &str = "pair-a";
+
+/// A call as the INVITE's turn creates it on a worker given a relay, before
+/// the decision answers: owing its session on [`PAIR`].
+pub(crate) fn born() -> Call {
+    let config = B2buaConfig { self_ordinal: "w0".into(), ..Default::default() };
+    let invite = invite("w0", "w1", "anchored");
+    let mut call = build_initial_call(&invite, src(), &config, &mut sip_ids::TurnIds::fixed(1), 0);
+    owe_session(&mut call, PAIR);
+    call
+}
+
+/// A worker deciding by `decision`, tuned by `tune`, given `relay`.
+pub(crate) async fn node(
+    decision: Arc<dyn CallDecisionEngine>,
+    tune: impl FnOnce(&mut B2buaConfig),
+    relay: &Arc<Relay>,
+) -> Node {
+    let net = sip_net_testkit::SimulatedSignalingNetwork::new(1);
+    let port: Arc<dyn AnchorPort> = relay.clone();
+    node_anchored(&net, "w0", decision, tune, Vec::new(), Default::default(), Some(port)).await
+}
+
+/// The relay's address of `port` (RFC 5737).
+fn at(port: u16) -> SocketAddr {
+    SocketAddr::from(([203, 0, 113, 1], port))
+}
+
+/// The test relay.
+#[derive(Default)]
+pub(crate) struct Relay {
+    granted: Mutex<Vec<String>>,
+    released: Mutex<Vec<String>>,
+}
+
+impl Relay {
+    /// The names of the sessions granted so far, once per allocation.
+    pub(crate) fn granted(&self) -> Vec<String> {
+        self.granted.lock().unwrap().clone()
+    }
+
+    /// The names of the sessions released so far, once per release.
+    pub(crate) fn released(&self) -> Vec<String> {
+        self.released.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl AnchorPort for Relay {
+    fn pair(&self) -> &str {
+        PAIR
+    }
+
+    async fn allocate(&self, session: &str) -> Result<AnchorGrant, AnchorRefused> {
+        self.granted.lock().unwrap().push(session.to_string());
+        Ok(AnchorGrant { caller: at(30000), callee: at(30002) })
+    }
+
+    fn command(&self, command: AnchorCommand) {
+        if let AnchorCommand::Release { session } = command {
+            self.released.lock().unwrap().push(session);
+        }
+    }
+}

@@ -98,7 +98,11 @@ mod stand_down;
 mod store_fault_gate;
 mod stray_cancel;
 mod stuck;
+#[cfg(all(test, feature = "media"))]
+mod stuck_anchored_tests;
 pub(crate) mod takeover_window;
+#[cfg(all(test, feature = "media"))]
+pub(crate) mod test_relay;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub(crate) mod topology_cookie;

@@ -4,91 +4,19 @@
 //! name every owner allocates it under, whether the re-ask's route trips a
 //! per-call cap or its decision ends the call unrouted.
 
-use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
-use b2bua_core::anchor::{grant_session, owe_session};
+use b2bua_core::anchor::grant_session;
 use call::Call;
 
-use crate::anchor::{
-    session_name, AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, CallAnchor,
-};
+use crate::anchor::{session_name, AnchorCommand, AnchorPort, CallAnchor};
 use crate::config::{AgeCap, B2buaConfig, Cap};
 use crate::decision::test_adapter::reject;
-use crate::decision::{CallDecisionEngine, ScriptedDecisionEngine};
+use crate::decision::ScriptedDecisionEngine;
 use crate::effects::{FireAndForgetEffect, HandlerEffects};
-use crate::initial_invite::build_initial_call;
-use crate::router::test_support::{invite, node_anchored, src, Node};
+use crate::router::test_relay::{born, node, Relay, PAIR};
 use crate::setup_budget::SetupBudget;
-
-/// The relay pair of the test relay.
-const PAIR: &str = "pair-a";
-
-/// A call as the INVITE's turn creates it on a worker given a relay, before
-/// the decision answers.
-fn born() -> Call {
-    let config = B2buaConfig { self_ordinal: "w0".into(), ..Default::default() };
-    let invite = invite("w0", "w1", "anchored-reask");
-    let mut call = build_initial_call(&invite, src(), &config, &mut sip_ids::TurnIds::fixed(1), 0);
-    owe_session(&mut call, PAIR);
-    call
-}
-
-/// The relay's address of `port`.
-fn at(port: u16) -> SocketAddr {
-    SocketAddr::from(([203, 0, 113, 1], port))
-}
-
-/// A relay keeping the name of every session it granted and of every
-/// release it was handed.
-#[derive(Default)]
-struct Relay {
-    granted: Mutex<Vec<String>>,
-    released: Mutex<Vec<String>>,
-}
-
-impl Relay {
-    /// The names of the sessions granted so far, once per allocation.
-    fn granted(&self) -> Vec<String> {
-        self.granted.lock().unwrap().clone()
-    }
-
-    /// The names of the sessions released so far.
-    fn released(&self) -> Vec<String> {
-        self.released.lock().unwrap().clone()
-    }
-}
-
-#[async_trait]
-impl AnchorPort for Relay {
-    fn pair(&self) -> &str {
-        PAIR
-    }
-
-    async fn allocate(&self, session: &str) -> Result<AnchorGrant, AnchorRefused> {
-        self.granted.lock().unwrap().push(session.to_string());
-        Ok(AnchorGrant { caller: at(30000), callee: at(30002) })
-    }
-
-    fn command(&self, command: AnchorCommand) {
-        if let AnchorCommand::Release { session } = command {
-            self.released.lock().unwrap().push(session);
-        }
-    }
-}
-
-/// A worker deciding by `decision`, tuned by `tune`, given `relay`.
-async fn node(
-    decision: Arc<dyn CallDecisionEngine>,
-    tune: impl FnOnce(&mut B2buaConfig),
-    relay: &Arc<Relay>,
-) -> Node {
-    let net = sip_net_testkit::SimulatedSignalingNetwork::new(1);
-    let port: Arc<dyn AnchorPort> = relay.clone();
-    node_anchored(&net, "w0", decision, tune, Vec::new(), Default::default(), Some(port)).await
-}
 
 /// The sessions `call`'s end releases.
 fn released_at_the_end(ctx: &crate::router::RouterCtx, call: &Call) -> Vec<String> {
