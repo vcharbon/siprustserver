@@ -8,7 +8,9 @@
 //!   withdrawn worker's backups holding them past `B2BUA_DRAIN_MIN_MS`, or
 //!   `B2BUA_DRAIN_GRACE_MS`; the queued limiter
 //!   releases flushed within `B2BUA_DRAIN_RELEASE_FLUSH_MS` (ADR-0040 decision
-//!   9). Exit 0; the orchestrator restarts the ordinal.
+//!   9); once the CDR sink closed, the peers read the changelog head, waited
+//!   for within the grace (`B2buaCore::close_drained`). Exit 0; the
+//!   orchestrator restarts the ordinal.
 //! - **Superseded** — the membership binds the worker's ordinal to another
 //!   worker identity (ADR-0055 §6): the worker has stopped authoring, so no
 //!   drain and no limiter release flush; the CDR sink delivers what was
@@ -191,7 +193,10 @@ async fn drained(
             );
         }
     }
-    close_cdr(core, name, bounds.cdr_flush).await;
+    let behind = logged_close(core, name, core.close_drained(bounds)).await;
+    if !behind.is_empty() {
+        tracing::warn!(service = name, ?behind, "exiting with peers behind the changelog head");
+    }
     ExitCode::SUCCESS
 }
 
@@ -239,10 +244,17 @@ async fn loop_gone(core: &B2buaCore, name: &str, bounds: DrainBounds, out: LoopO
 /// Close the CDR sink within `bound` and log what the close delivered and
 /// dropped.
 pub(crate) async fn close_cdr(core: &B2buaCore, name: &str, bound: Duration) {
+    let deadline = tokio::time::Instant::now() + bound;
+    logged_close(core, name, core.cdr().close(deadline)).await;
+}
+
+/// Run `close`, which closes the CDR sink, and log what it delivered and
+/// dropped.
+async fn logged_close<T>(core: &B2buaCore, name: &str, close: impl Future<Output = T>) -> T {
     let metrics = core.metrics();
     let (written, dropped) = (metrics.cdr_written_total(), metrics.cdr_dropped_total());
     let started = tokio::time::Instant::now();
-    core.cdr().close(started + bound).await;
+    let closed = close.await;
     let cdr_written = metrics.cdr_written_total() - written;
     let cdr_dropped = metrics.cdr_dropped_total() - dropped;
     let elapsed_ms = millis_u64(started.elapsed());
@@ -251,6 +263,7 @@ pub(crate) async fn close_cdr(core: &B2buaCore, name: &str, bound: Duration) {
     } else {
         tracing::warn!(service = name, cdr_written, cdr_dropped, elapsed_ms, "CDR sink closed");
     }
+    closed
 }
 
 /// Await a SIGTERM (k8s sends this on pod termination). On non-unix this future

@@ -214,6 +214,25 @@ impl Changelog {
         inner.peers.get(peer).is_some_and(|log| log.sub(partition).streams > 0)
     }
 
+    /// The peers that reported applying one of this node's sub-logs under
+    /// its incarnation and have not reported applying that sub-log's head:
+    /// a write this node made, connected or not, is not theirs yet.
+    pub fn peers_behind_head(&self) -> Vec<String> {
+        let inner = crate::store::locked(&self.inner, crate::store::REPLICA_CHANGELOG);
+        let behind = |sub: &SubLog| {
+            let acked = *sub.acked.borrow();
+            acked.gen == self.gen && acked.counter < sub.head
+        };
+        inner
+            .peers
+            .iter()
+            .filter(|(_, log)| {
+                [Partition::Pri, Partition::Bak].into_iter().any(|p| behind(log.sub(p)))
+            })
+            .map(|(peer, _)| peer.clone())
+            .collect()
+    }
+
     /// Whether `peer`'s flow on `partition` is connected AND has reported,
     /// within the claim TTL, applying everything this sub-log ever logged. A
     /// report is required even for an empty sub-log: a reaped peer log

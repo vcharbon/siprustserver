@@ -3,13 +3,19 @@
 //! calls no peer holds at its grace included (ADR-0055 §3).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use b2bua_sdk::event::CallEvent;
 use repl_net::frame::Partition;
+use tokio::time::Instant;
 
 use super::B2buaCore;
-use crate::drain::GraceEnd;
+use crate::drain::{DrainBounds, GraceEnd};
+use crate::repl::PeerLink;
 use crate::router::RouterCtx;
+
+/// How often [`B2buaCore::close_drained`] reads its peers' positions.
+const HEAD_READ_TICK: Duration = Duration::from_millis(50);
 
 impl B2buaCore {
     /// Whether this worker has observed its own endpoint withdrawn from routing
@@ -107,6 +113,40 @@ impl B2buaCore {
             }),
             end_unheld,
         }
+    }
+
+    /// The close of a worker its drain returned on (ADR-0031 D2): the CDR
+    /// sink closes within `bounds.cdr_flush`, then the worker waits, until
+    /// its grace from the `Draining` latch, for every peer still in its
+    /// membership that read its flows under this incarnation to report
+    /// applying their heads. The writes it made last, the endings of the
+    /// calls it ended included, are then read before its streams end, so its
+    /// departure leaves no stale copy to take over. Returns the peers still
+    /// behind when it stopped waiting.
+    pub async fn close_drained(&self, bounds: DrainBounds) -> Vec<String> {
+        self.cdr().close(Instant::now() + bounds.cdr_flush).await;
+        let until =
+            self.readiness.draining_since().map_or_else(Instant::now, |at| at + bounds.grace);
+        loop {
+            let behind = self.peers_behind_head();
+            let now = Instant::now();
+            if behind.is_empty() || now >= until {
+                return behind;
+            }
+            tokio::time::sleep(HEAD_READ_TICK.min(until - now)).await;
+        }
+    }
+
+    /// The peers still in the membership that have not read this worker's
+    /// flows to their heads ([`crate::repl::Changelog::peers_behind_head`]);
+    /// a departed peer reads none.
+    fn peers_behind_head(&self) -> Vec<String> {
+        let (Some(repl), Some(supervisor)) = (&self.repl_store, &self.supervisor) else {
+            return Vec::new();
+        };
+        let departed =
+            |peer: &str| matches!(supervisor.peer_link(peer), PeerLink::Parked | PeerLink::Absent);
+        repl.changelog().peers_behind_head().into_iter().filter(|p| !departed(p)).collect()
     }
 
     /// Graceful shutdown: latch `Draining` (so the proxy steers new calls away

@@ -300,6 +300,12 @@ impl Readiness {
         }
     }
 
+    /// When the node latched `Draining`; `None` before. A drain's grace runs
+    /// from it.
+    pub fn draining_since(&self) -> Option<tokio::time::Instant> {
+        self.inner.drain_window.since()
+    }
+
     /// Accept new calls for `accept` after the drain latch's instant (the
     /// accept window W), refusing each one after it; the first drain's
     /// window stands.

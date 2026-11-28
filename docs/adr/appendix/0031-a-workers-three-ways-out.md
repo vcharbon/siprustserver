@@ -131,6 +131,13 @@ taken only with the queue empty, and a quiescent or caught-up one only if it sti
 once the flush is done, since the worker serves its calls meanwhile; the drain never
 outlasts the grace plus the flush, or the grace plus two flushes when its grace ended calls
 (their releases are flushed after they leave).
+Once the drain returned, the CDR sink closes within `B2BUA_DRAIN_CDR_FLUSH_MS`; the worker
+then waits, until its grace from the `Draining` latch, for every peer still in its
+membership that read its flows under this incarnation to report applying their heads. The
+endings the drain wrote last, of calls that left the live map and that no live-call
+holder check reads any more, reach the backups before the streams end, so a departure
+finds no stale copy to take over (`drain_exit_waits_for_its_last_write.rs`). A peer still
+behind at the grace is logged, and the exit goes on.
 Serves case 1. Case 2 runs the same drain for its 2 s: the
 peers have parked, (iii) never holds, SIGKILL ends it. Cases 3 and 4 run no drain.
 

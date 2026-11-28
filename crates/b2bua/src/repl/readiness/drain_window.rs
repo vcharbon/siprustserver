@@ -25,6 +25,11 @@ impl DrainWindow {
         let _ = self.since.set(now);
     }
 
+    /// The latch instant; `None` before the latch.
+    pub(super) fn since(&self) -> Option<Instant> {
+        self.since.get().copied()
+    }
+
     /// Accept new calls for `accept` after the latch instant; the first
     /// drain's window stands.
     pub(super) fn open(&self, accept: Duration) {
