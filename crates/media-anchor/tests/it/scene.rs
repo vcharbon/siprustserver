@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua::anchor::AnchorPort;
-use b2bua_harness::{B2buaScene, B2buaSut, B2buaSutBuilder, LimiterLeak};
+use b2bua_harness::{B2buaScene, B2buaSut, B2buaSutBuilder};
 use media_anchor::RelayAnchor;
 use media_harness::talker::Talker;
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
@@ -28,8 +28,9 @@ pub const BOB_MEDIA: &str = "198.51.100.20:5004";
 pub const HOP: Duration = Duration::from_millis(100);
 /// The instance token of the scene's anchor.
 pub const ANCHOR_INSTANCE: &str = "anchor-a";
-/// The session the relay allocates first, and its two sides' RTP ports.
-pub const SESSION: SessionId = SessionId(1);
+/// The name of the first session the scene's anchor grants, and its two
+/// sides' RTP ports.
+pub const SESSION: &str = "anchor-a#1";
 pub const SIDE_A: u16 = FIRST_PORT;
 pub const SIDE_B: u16 = FIRST_PORT + 2;
 
@@ -111,8 +112,13 @@ impl Anchored {
 
     /// The far address the relay holds for `side` of the call's session.
     pub async fn stated(&self, side: Side) -> Option<SocketAddr> {
-        let report = self.relay.query(SESSION).await.unwrap()?;
+        let report = self.relay.query(self.session()).await.unwrap()?;
         report.side(side).and_then(|s| s.stated).map(|far| far.rtp)
+    }
+
+    /// The relay's id of [`SESSION`], the call's session.
+    pub fn session(&self) -> SessionId {
+        self.anchor.relay_session(SESSION).expect("the anchor granted the call's session")
     }
 
     /// The relay's address of local port `port`.
@@ -131,7 +137,7 @@ impl Anchored {
     pub async fn finish(self) -> RunReport {
         assert_eq!(self.anchor.refused(), 0, "the relay took every command");
         self.relay.close().await.unwrap();
-        let report = self.scene.finish_leaving(LimiterLeak::default()).await;
+        let report = self.scene.finish().await;
         assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);
         report
     }

@@ -2,9 +2,9 @@
 //! ([`b2bua::anchor::AnchorPort`]).
 //!
 //! A call's allocation takes one relay session, named by this anchor's
-//! instance token and a counter it keeps, and both of its sides: side A
-//! faces the caller, side B every
-//! party the call dials. It answers with the relay's address of each side,
+//! instance token and a counter it keeps, its relay id drawn from both so
+//! that anchors sharing a relay hold sessions apart, and both of its sides:
+//! side A faces the caller, side B every party the call dials. It answers with the relay's address of each side,
 //! its IP and the side's RTP port. A failed side B releases side A first.
 //!
 //! The B2BUA's commands go to one task, which runs them against the relay in
@@ -42,7 +42,7 @@ use async_trait::async_trait;
 use b2bua::anchor::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused};
 use commands::Counters;
 use media_relay::RelayHandle;
-use media_relay_core::Side;
+use media_relay_core::{SessionId, Side};
 use names::Names;
 use tokio::sync::mpsc;
 
@@ -83,6 +83,11 @@ impl RelayAnchor {
     /// held, and its party's stream carries no media through the relay.
     pub fn unaddressed(&self) -> u64 {
         self.counters.unaddressed.load(Ordering::Relaxed)
+    }
+
+    /// The relay's id of the session `name`, where this anchor granted it.
+    pub fn relay_session(&self, name: &str) -> Option<SessionId> {
+        self.names.granted(name)
     }
 
     fn at(&self, port: u16) -> SocketAddr {

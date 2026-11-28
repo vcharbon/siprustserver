@@ -12,7 +12,7 @@ use std::time::Duration;
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay_core::{Flow, Side};
 
-use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER, SESSION, SIDE_A, SIDE_B};
+use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER, SIDE_A, SIDE_B};
 
 /// Alice's offer as bob receives it: received at side B.
 const OFFERED_TO_BOB: &str = "v=0\r\no=alice 2890844526 2890844526 IN IP4 192.0.2.10\r\ns=-\r\n\
@@ -38,7 +38,8 @@ async fn a_basic_call_is_anchored_on_the_relay_both_ways_and_released_at_its_end
 
     assert_eq!(offered, OFFERED_TO_BOB, "bob is offered side B");
     assert_eq!(answered, ANSWERED_TO_ALICE, "alice is answered side A");
-    let report = anchored.relay.query(SESSION).await.unwrap().expect("the call holds a session");
+    let report =
+        anchored.relay.query(anchored.session()).await.unwrap().expect("the call holds a session");
     let stated = |side| report.side(side).and_then(|s| s.stated).map(|far| far.rtp);
     assert_eq!(stated(Side::A), Some(ALICE_MEDIA.parse().unwrap()), "side A hears alice");
     assert_eq!(stated(Side::B), Some(BOB_MEDIA.parse().unwrap()), "side B hears bob");
@@ -59,7 +60,8 @@ async fn a_basic_call_is_anchored_on_the_relay_both_ways_and_released_at_its_end
     assert_eq!(classify(&bob_heard.pcm, &opts).matched, Some(ClipName::Alice), "bob hears alice");
     assert_eq!(alice_heard.sources, vec![anchored.at(SIDE_A)], "alice hears only the relay");
     assert_eq!(bob_heard.sources, vec![anchored.at(SIDE_B)], "bob hears only the relay");
-    let report = anchored.relay.query(SESSION).await.unwrap().expect("held until the BYE");
+    let report =
+        anchored.relay.query(anchored.session()).await.unwrap().expect("held until the BYE");
     let side_a = report.side(Side::A).unwrap().counters;
     let side_b = report.side(Side::B).unwrap().counters;
     let from_alice = Flow { packets: alice_sent.packets, bytes: alice_sent.bytes };
@@ -69,7 +71,11 @@ async fn a_basic_call_is_anchored_on_the_relay_both_ways_and_released_at_its_end
 
     scene.hangup(&mut dialog).await;
     scene.h.advance(HOP).await;
-    assert_eq!(anchored.relay.query(SESSION).await.unwrap(), None, "the BYE released it");
+    assert_eq!(
+        anchored.relay.query(anchored.session()).await.unwrap(),
+        None,
+        "the BYE released it"
+    );
     assert_eq!(anchored.sessions().await, 0);
     anchored.finish().await;
 }
