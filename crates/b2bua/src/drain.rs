@@ -1,7 +1,9 @@
 //! Quiesce-aware drain: wait for a node's live work to clear or for its peers to
 //! hold it, bounded by a grace deadline, then flush the node's limiter release
-//! queue. A node with no live calls exits at once; a withdrawn node whose
-//! backups hold every live call exits as soon as a floor has passed; anything
+//! queue. No clean exit comes before the node's accept window has closed;
+//! then a node with no live calls exits at once, and a withdrawn node, or one
+//! past its window, whose backups hold every live call exits as soon as a
+//! floor has passed; anything
 //! else is capped at `grace` and its residual is reported, never silently cut
 //! without a number. At the grace the calls no peer holds are ended
 //! ([`DrainInputs::end_unheld`]), and the drain waits for them to leave
@@ -65,9 +67,10 @@ pub type ReleaseFlusher =
 pub enum DrainExit {
     /// Every live call cleared — the node holds nothing.
     Quiescent,
-    /// The node is withdrawn from routing and, for every live call, the peer that
-    /// holds the other copy has applied this node's changelog head (ADR-0031 D2):
-    /// a *replicated* crash, deliberately, with calls still live.
+    /// The node is withdrawn from routing, or past its accept window, and, for
+    /// every live call, the peer that holds the other copy has applied this
+    /// node's changelog head (ADR-0031 D2): a *replicated* crash,
+    /// deliberately, with calls still live.
     CaughtUp,
     /// The grace elapsed with calls still live on a node that is **not**
     /// withdrawn: quiescence-or-grace, as for any non-orchestrated shutdown.
@@ -122,7 +125,7 @@ pub struct DrainInputs {
     /// this node's changelog head (ADR-0031 D2).
     pub backups_caught_up: Probe<bool>,
     /// Whether this node has observed its own withdrawal from routing
-    /// (ADR-0031 D6) — the precondition that nothing new can arrive.
+    /// (ADR-0031 D6): nothing new can arrive, as past a closed accept window.
     pub withdrawn: Probe<bool>,
     /// Where the node stands against its accept window
     /// ([`DrainBounds::accept`]): no clean exit is taken while it is open, so
@@ -370,8 +373,6 @@ fn exit_at(
         return (Some(DrainExit::Quiescent), 0);
     }
     let withdrawn = (inputs.withdrawn)();
-    // The caught-up exit needs all three preconditions: withdrawn, the floor
-    // passed, and every live call's peer flow at this node's head.
     let nothing_new = withdrawn || window == AcceptWindow::Closed;
     if nothing_new && now >= floor_at && (inputs.backups_caught_up)() {
         return (Some(DrainExit::CaughtUp), live);

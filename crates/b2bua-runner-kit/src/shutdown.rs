@@ -3,9 +3,10 @@
 //! - **Ctrl-C** (interactive): Draining, then no wait for the live calls,
 //!   only the limiter release flush, which a second Ctrl-C cuts short. Exit 0.
 //! - **SIGTERM**, or the worker's **own endpoint withdrawn** with no SIGTERM
-//!   (ADR-0031 D5, D6): the same D2 drain — Draining, then the first of the
-//!   live calls clearing, a withdrawn worker's backups holding them past
-//!   `B2BUA_DRAIN_MIN_MS`, or `B2BUA_DRAIN_GRACE_MS`; the queued limiter
+//!   (ADR-0031 D5, D6): the same D2 drain — Draining, new calls accepted for
+//!   `B2BUA_DRAIN_ACCEPT_MS`, then the first of the live calls clearing, a
+//!   withdrawn worker's backups holding them past `B2BUA_DRAIN_MIN_MS`, or
+//!   `B2BUA_DRAIN_GRACE_MS`; the queued limiter
 //!   releases flushed within `B2BUA_DRAIN_RELEASE_FLUSH_MS` (ADR-0040 decision
 //!   9). Exit 0; the orchestrator restarts the ordinal.
 //! - **Superseded** — the membership binds the worker's ordinal to another
