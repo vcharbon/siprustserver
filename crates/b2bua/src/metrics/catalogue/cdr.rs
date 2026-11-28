@@ -59,6 +59,12 @@ pub const DROPPED: Family = Family::counter(
     "CDRs that ended undelivered, by reason: buffer_full (the submit queue was full), closed (handed to the sink after its close began), close_deadline (queued, being written or awaiting its confirm when the close deadline passed), encode (the encoder refused the call), no_broker (no broker session: the reconnect backoff, or a failed or timed-out connect), window_full (the confirm window stayed full past the publish bound), publish_failed (the session ended before or during the publish), nacked, returned (unroutable), unconfirmed (no confirm: the confirm bound passed, the connection was lost or the session ended first; the record may still reach the queue), file_write (the file refused the line), panic (the sink, its drainer or its confirm tracker panicked). Each record handed to the sink counts once, here or in b2bua_cdr_written_total",
 );
 
+pub const QUEUE_OLDEST_AGE: Family = Family::gauge(
+    "b2bua_cdr_queue_oldest_age_ms",
+    Labels::None,
+    "How long the oldest record the CDR buffer holds, queued or being written, has waited, ms, read at scrape time; 0 while it holds none. A sink that stalls shows here while the calls go on",
+);
+
 pub const BROKER_CONNECTED: Family = Family::gauge(
     "b2bua_cdr_broker_connected",
     Labels::None,

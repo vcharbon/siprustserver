@@ -39,6 +39,7 @@ mod socket_kill;
 mod tally;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use b2bua::cdr::{
@@ -50,7 +51,7 @@ use call::Call;
 use sip_clock::wall::millis_u64;
 use tokio::sync::{watch, Mutex};
 use tokio::time::error::Elapsed;
-use tokio::time::{timeout_at, Instant};
+use tokio::time::{timeout, timeout_at, Instant};
 
 use backoff::Backoff;
 use brokers::{drawn_start, Brokers, Unreached};
@@ -287,6 +288,9 @@ impl CdrWriter for RabbitMqCdrWriter {
 
     /// A write still holding the link at `deadline` keeps its session: its
     /// tracker counts that session's publishes by the deadline all the same.
+    /// Every wait, the confirm trackers' included, ends at `deadline`: a
+    /// tracker resolves each of its publishes there itself, and is given the
+    /// turn it takes for that.
     async fn close(&self, deadline: Instant) {
         self.close_by.send_if_modified(|by| {
             let first = by.is_none();
@@ -298,11 +302,20 @@ impl CdrWriter for RabbitMqCdrWriter {
         let Ok(mut link) = timeout_at(deadline, self.link.lock()).await else {
             return;
         };
-        if let Some(session) = link.session.take() {
-            session.close().await;
-        }
-        for tracker in std::mem::take(&mut link.retired) {
-            let _ = tracker.await;
+        let session = link.session.take();
+        let retired = std::mem::take(&mut link.retired);
+        let resolved = async move {
+            if let Some(session) = session {
+                session.close().await;
+            }
+            for tracker in retired {
+                let _ = tracker.await;
+            }
+        };
+        tokio::pin!(resolved);
+        if timeout_at(deadline, &mut resolved).await.is_err() {
+            tokio::task::yield_now().await;
+            let _ = timeout(Duration::ZERO, &mut resolved).await;
         }
     }
 }

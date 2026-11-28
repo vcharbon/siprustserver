@@ -16,6 +16,11 @@
 //!   run writes the queue until the deadline. A second run that panics in
 //!   the close is not made again: the rest of the queue is counted dropped,
 //!   the sink closed and the close reported, so a close ends by its deadline.
+//! - Each record the drainer takes is settled once its end is counted; a
+//!   record it takes after a close abandoned the queue was counted by that
+//!   close, and the drainer passes it over ([`Unsettled`]).
+//! - The age of the record it is on, and of none once the queue is empty, is
+//!   the buffer's oldest ([`B2buaMetrics::cdr_oldest_queued`]).
 
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
@@ -29,9 +34,11 @@ use tokio::time::{timeout, timeout_at, Instant};
 
 use call::Call;
 
-use super::Dropped;
+use super::{Dropped, Queued, Unsettled};
 use crate::abort_on_drop::AbortOnDrop;
 use crate::cdr::{CdrDrop, CdrWriter, LineRate, LINE_INTERVAL};
+#[cfg(doc)]
+use crate::metrics::B2buaMetrics;
 use crate::supervise::{CDR_DRAINER, RESTARTS};
 
 /// The drainer's half of the buffer: it holds no sender, so the queue ends
@@ -40,8 +47,9 @@ use crate::supervise::{CDR_DRAINER, RESTARTS};
 pub(super) struct Drainer {
     pub(super) inner: Arc<dyn CdrWriter>,
     pub(super) dropped: Dropped,
+    pub(super) unsettled: Arc<Unsettled>,
     /// The submit queue's receiving end, held by one run at a time.
-    pub(super) queue: Arc<Mutex<mpsc::Receiver<(Call, i64)>>>,
+    pub(super) queue: Arc<Mutex<mpsc::Receiver<Queued>>>,
     pub(super) close_by: Arc<watch::Sender<Option<Instant>>>,
     pub(super) closed: Arc<watch::Sender<bool>>,
     /// The caught write panics, every run's, and the rate of their line.
@@ -94,37 +102,64 @@ impl Drainer {
                 biased;
                 Ok(()) = close_by.changed() => {}
                 record = rx.recv() => match record {
-                    Some((call, at)) => self.write(&call, at, &mut close_by).await,
+                    Some(record) => self.take(record, &rx, &mut close_by).await,
                     None => return,
                 },
             }
         };
         rx.close();
-        while let Some((call, at)) = rx.recv().await {
+        while let Some(record) = rx.recv().await {
             if Instant::now() < deadline {
-                self.write(&call, at, &mut close_by).await;
-            } else {
+                self.take(record, &rx, &mut close_by).await;
+            } else if self.unsettled.settle() {
                 self.dropped.one(CdrDrop::CloseDeadline);
             }
         }
         drop(rx);
+        self.dropped.metrics.cdr_oldest_queued(None);
         self.close_inner(deadline).await;
         self.closed.send_replace(true);
+    }
+
+    /// Writes one record taken off `rx`, unless a close abandoned it, then
+    /// clears the oldest record's age once `rx` is empty.
+    async fn take(
+        &self,
+        (call, at, queued_at): Queued,
+        rx: &mpsc::Receiver<Queued>,
+        close_by: &mut watch::Receiver<Option<Instant>>,
+    ) {
+        if self.unsettled.abandoned() {
+            return;
+        }
+        self.dropped.metrics.cdr_oldest_queued(Some(queued_at));
+        self.write(&call, at, close_by).await;
+        if rx.is_empty() {
+            self.dropped.metrics.cdr_oldest_queued(None);
+        }
     }
 
     /// Writes one record; once a close deadline is set the write runs until
     /// that deadline at most, and a write cut there is dropped. A write that
     /// panics counts its record dropped, then `inner` drops its partial state
-    /// within the same bound.
+    /// within the same bound. The record is settled either way.
     async fn write(&self, call: &Call, at: i64, close_by: &mut watch::Receiver<Option<Instant>>) {
         let handed_at = Instant::now();
         match until_close(caught(self.inner.write(call, at)), close_by).await {
-            Some(Ok(())) => {}
+            Some(Ok(())) => {
+                self.unsettled.settle();
+            }
             Some(Err(Panicked)) => {
-                self.write_panicked(call, handed_at);
+                if self.unsettled.settle() {
+                    self.write_panicked(call, handed_at);
+                }
                 let _ = until_close(self.inner.after_panic(), close_by).await;
             }
-            None => self.unfinished(CdrDrop::CloseDeadline, handed_at),
+            None => {
+                if self.unsettled.settle() {
+                    self.unfinished(CdrDrop::CloseDeadline, handed_at);
+                }
+            }
         }
     }
 
@@ -176,17 +211,26 @@ impl Drainer {
         rx.close();
         let reserved = async {
             while rx.recv().await.is_some() {
-                self.dropped.one(CdrDrop::Panic);
+                self.given_up();
             }
         };
         if timeout_at(deadline, reserved).await.is_err() {
             while rx.try_recv().is_ok() {
-                self.dropped.one(CdrDrop::Panic);
+                self.given_up();
             }
         }
         drop(rx);
+        self.dropped.metrics.cdr_oldest_queued(None);
         self.close_inner(deadline).await;
         self.closed.send_replace(true);
+    }
+
+    /// One record the give-up takes: counted dropped for [`CdrDrop::Panic`]
+    /// unless a close abandoned it.
+    fn given_up(&self) {
+        if self.unsettled.settle() {
+            self.dropped.one(CdrDrop::Panic);
+        }
     }
 }
 

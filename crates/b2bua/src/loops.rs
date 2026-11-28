@@ -2,8 +2,9 @@
 //! layer's owner (recv, timer wheel, sweep) and the router. For each, whether
 //! it is turning ([`LoopPulse`]: a loop idle on its input is alive, one parked
 //! on a single piece of work is not) and whether its task still runs. Beside
-//! them, the vital tasks the loops depend on (the timer driver, the store and
-//! CDR drainers, the changelog server): whether each still runs. The host
+//! them, the vital tasks the loops depend on (the timer driver, the
+//! changelog server): whether each still runs. The CDR drainer is none: a
+//! sink that fails costs records, never the worker. The host
 //! judges the pulses against a stall threshold for its probes, and exits when
 //! a task ends or a loop stays stalled past a longer one ([`LoopOut`]).
 

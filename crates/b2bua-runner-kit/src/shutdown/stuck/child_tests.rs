@@ -271,6 +271,7 @@ fn child() {
     let Some(spin) = Spin::from_env() else { return };
     let log = observe::init_production("stuck-child").expect("the log writer starts");
     let watchdog = Watchdog::process();
+    crate::threads::start().expect("the runtime threads start");
     let runtime = crate::runtime::runtime().expect("the runtime builds");
     let code = runtime.block_on(async {
         let pair = Pair::start(spin).await;
@@ -416,7 +417,7 @@ impl Pair {
         let parts = Parts { membership: membership.clone(), clock };
         let w0_cdrs = InMemoryCdrWriter::new();
         let w0_buffer = (spin == Spin::BehindACdrYield).then(|| {
-            BufferedCdrWriter::spawn(Arc::new(w0_cdrs.clone()), CDR_QUEUE, B2buaMetrics::new())
+            crate::buffered_cdr_writer(Arc::new(w0_cdrs.clone()), CDR_QUEUE, B2buaMetrics::new())
         });
         let w0_cdr: Arc<dyn CdrWriter> = match &w0_buffer {
             Some(buffer) => Arc::new(buffer.clone()),

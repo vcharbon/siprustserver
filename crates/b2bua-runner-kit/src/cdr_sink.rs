@@ -6,7 +6,8 @@
 use std::env;
 use std::sync::Arc;
 
-use b2bua::cdr::{CdrEncoder, CdrWriter};
+use b2bua::cdr::{BufferedCdrWriter, CdrEncoder, CdrWriter};
+use b2bua::metrics::B2buaMetrics;
 
 use crate::cdr_file::{file_cdr_writer_from_lookup, FileCdrWriter};
 use crate::cdr_rabbitmq::{
@@ -14,6 +15,17 @@ use crate::cdr_rabbitmq::{
     RabbitMqCdrWriter,
 };
 use crate::RunnerBase;
+
+/// `sink` behind a buffer of `depth` records whose drainer runs on the CDR
+/// thread ([`crate::threads::cdr`]): a sink that blocks holds that thread
+/// alone, never a call's turn.
+pub fn buffered_cdr_writer(
+    sink: Arc<dyn CdrWriter>,
+    depth: usize,
+    metrics: B2buaMetrics,
+) -> BufferedCdrWriter {
+    BufferedCdrWriter::spawn_on(&crate::threads::cdr(), sink, depth, metrics)
+}
 
 impl RunnerBase {
     /// The CDR sink the env selects: the file `B2BUA_CDR_FILE` names, else

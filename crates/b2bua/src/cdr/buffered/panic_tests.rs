@@ -1,20 +1,18 @@
 //! The drainer through panics of the sink it drives: every record counted
-//! once, the worker's vital list never seeing the drainer end, and a close
-//! ending by its deadline.
+//! once, the drainer's supervisor never ending on one, and a close ending
+//! by its deadline.
 
 use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser};
-use sip_txn::LoopPulse;
 use task_restart::RESTART_DELAY;
 
 use super::*;
 use crate::cdr::InMemoryCdrWriter;
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
-use crate::loops::WorkerLoops;
 use crate::supervise::{CDR_DRAINER, RESTARTS};
 
 const MS: Duration = Duration::from_millis(1);
@@ -130,24 +128,10 @@ impl CdrWriter for PanickySink {
     }
 }
 
-/// A task that never ends.
-fn parked() -> tokio::task::AbortHandle {
-    tokio::spawn(std::future::pending::<()>()).abort_handle()
-}
-
-/// Loops that never end beside `buf`'s drainer as the vital `cdr_drainer`,
-/// as the worker holds it.
-fn worker_loops(buf: &BufferedCdrWriter) -> WorkerLoops {
-    let pulse = || Arc::new(LoopPulse::new());
-    let drainer = buf.task().expect("a buffering writer has a drainer");
-    WorkerLoops::new((pulse(), parked()), (pulse(), parked())).with_vital("cdr_drainer", drainer)
-}
-
 struct Rig {
     sink: Arc<PanickySink>,
     buf: BufferedCdrWriter,
     metrics: B2buaMetrics,
-    loops: WorkerLoops,
     restarts_before: u64,
 }
 
@@ -157,11 +141,15 @@ impl Rig {
         let restarts_before = RESTARTS.count(CDR_DRAINER);
         let metrics = B2buaMetrics::new();
         let buf = BufferedCdrWriter::spawn(sink.clone(), 64, metrics.clone());
-        let loops = worker_loops(&buf);
         for _ in 0..records {
             buf.write(&a_call(), 2_000).await;
         }
-        Self { sink, buf, metrics, loops, restarts_before }
+        Self { sink, buf, metrics, restarts_before }
+    }
+
+    /// Whether the drainer's supervisor still runs.
+    fn supervised(&self) -> bool {
+        self.buf.drainer().is_some_and(|drainer| !drainer.is_finished())
     }
 
     fn dropped(&self) -> u64 {
@@ -182,7 +170,7 @@ async fn a_write_that_panics_counts_its_record_dropped_once_and_the_next_records
     assert_eq!(rig.sink.told(), [CdrDrop::Panic], "counted through the sink");
     assert_eq!(rig.restarts(), 1, "the caught panic is counted");
     assert_eq!(rig.sink.hooks(), 1, "the sink dropped its partial state once");
-    assert_eq!(rig.loops.ended(), None, "the worker serves on");
+    assert!(rig.supervised(), "the drainer serves on");
     rig.buf.close(Instant::now() + Duration::from_secs(1)).await;
     assert_eq!((rig.sink.written(), rig.dropped()), (2, 1), "the close counts nothing twice");
     assert_eq!(rig.metrics.cdr_drops(), [(CdrDrop::Panic, 1)]);
@@ -201,7 +189,7 @@ async fn a_drop_count_that_panics_counts_its_record_once_in_the_registry() {
     assert!(rig.sink.told().is_empty(), "the sink's count panicked before it was told");
     assert_eq!(rig.restarts(), 2, "the write's panic and its count's, both caught");
     assert_eq!(rig.sink.hooks(), 1, "the same run told the sink to drop its partial state");
-    assert_eq!(rig.loops.ended(), None);
+    assert!(rig.supervised());
 }
 
 /// The sink's `after_panic` panics after a caught write panic: the run ends,
@@ -213,13 +201,13 @@ async fn a_run_that_panics_is_made_again_after_the_restart_delay_and_writes_the_
     tokio::time::sleep(10 * MS).await;
     assert_eq!((rig.sink.written(), rig.dropped()), (0, 1));
     assert_eq!(rig.restarts(), 2, "the caught write panic and the run's panic");
-    assert_eq!(rig.loops.ended(), None, "the worker serves on through the delay");
+    assert!(rig.supervised(), "the drainer serves on through the delay");
     tokio::time::sleep(RESTART_DELAY - 20 * MS).await;
     assert_eq!(rig.sink.written(), 0, "no run inside the restart delay");
     tokio::time::sleep(20 * MS).await;
     assert_eq!((rig.sink.written(), rig.dropped()), (2, 1), "the queue outlived the run");
     assert_eq!(rig.sink.hooks(), 2, "the new run told the sink first");
-    assert_eq!(rig.loops.ended(), None);
+    assert!(rig.supervised());
 }
 
 /// A close begun inside the restart delay starts the next run at once: it
@@ -282,11 +270,12 @@ async fn a_second_run_that_panics_during_the_close_gives_the_queue_up_and_the_cl
 async fn a_record_sent_on_a_slot_reserved_before_the_queue_is_given_up_is_counted() {
     let rig = Rig::new(PanickySink::new(100 * MS, 1, 2), 5).await;
     let slot = rig.buf.tx.as_ref().expect("buffering").try_reserve().expect("a free slot");
+    assert!(rig.buf.unsettled.hold(), "the record is held as a write holds it");
     let deadline = Instant::now() + Duration::from_secs(10);
     let buf = rig.buf.clone();
     let closing = tokio::spawn(async move { buf.close(deadline).await });
     tokio::time::sleep(10 * MS).await;
-    slot.send((a_call(), 2_000));
+    slot.send((a_call(), 2_000, Instant::now()));
     closing.await.expect("the close returns");
     assert_eq!(rig.sink.written(), 0);
     let six = "the one whose write panicked, the four given up and the one sent on its slot";

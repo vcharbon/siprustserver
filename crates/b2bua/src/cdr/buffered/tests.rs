@@ -154,6 +154,24 @@ async fn a_second_close_waits_for_the_first() {
     assert_eq!(*sink.closed_by.lock().unwrap(), Some(deadline), "the first deadline holds");
 }
 
+/// The oldest record's age runs from its queueing while it waits and while
+/// it is written, passes to the next one's, and reads zero once the queue is
+/// drained.
+#[tokio::test(start_paused = true)]
+async fn the_oldest_record_ages_from_its_queueing_until_the_queue_is_drained() {
+    let (sink, metrics) = (SlowSink::new(Duration::from_secs(1)), B2buaMetrics::new());
+    let buf = buffer_of(2, &sink, &metrics).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(metrics.cdr_oldest_queued_age(), Duration::from_millis(600));
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(sink.written(), 1);
+    assert_eq!(metrics.cdr_oldest_queued_age(), Duration::from_millis(1_200), "the second's");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(sink.written(), 2);
+    assert_eq!(metrics.cdr_oldest_queued_age(), Duration::ZERO);
+    assert!(buf.drainer().is_some_and(|drainer| !drainer.is_finished()));
+}
+
 /// Its write holds its thread until the gate opens; it then writes.
 struct WedgedSink {
     gate: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,

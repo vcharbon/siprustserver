@@ -151,6 +151,7 @@ static WORKER_FAMILIES: [Family; plain::FAMILIES.len() + WORKER_REST.len()] =
 const WORKER_REST: &[Family] = &[
     cdr::WRITTEN,
     cdr::DROPPED,
+    cdr::QUEUE_OLDEST_AGE,
     cdr::BROKER_CONNECTED,
     cdr::BROKER_CONNECTS,
     cdr::BROKER_SESSION_ENDS,
