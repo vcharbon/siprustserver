@@ -10,8 +10,8 @@
 use std::net::SocketAddr;
 
 use rtp_rules::{
-    check, Description, Direction, Elements, Ending, Exchange, Instants, Options, Outcome, Report,
-    Rule, Session, Signalling,
+    check, Description, Direction, Elements, Ending, Exchange, Finding, Instants, Kind, Options,
+    Outcome, Report, Rule, Session, Signalling,
 };
 use rtp_trace::{Fate, MediaTrace};
 use rtp_wire::PayloadType;
@@ -20,7 +20,10 @@ use crate::records::{addr, formats, hand, records, Rtp, Sent, ALICE, BOB};
 
 const SIDE_A: &str = "203.0.113.1:30000";
 const SIDE_B: &str = "203.0.113.1:30002";
+const SIDE_A2: &str = "203.0.113.1:30004";
 const MALLORY: &str = "192.0.2.66:40000";
+const CAROL: &str = "192.0.2.30:49170";
+const DAVE: &str = "198.51.100.40:5004";
 
 fn described(party: &str, rtp: &str, sent_ms: u64, direction: Direction) -> Description {
     let rtp = addr(rtp);
@@ -72,10 +75,16 @@ fn anchored(hold: bool, bye: bool) -> Signalling {
     Signalling { sessions: vec![alice_leg, bob_leg] }
 }
 
-/// `from`'s packets to `to`, of `ssrc`, every 20 ms from `start_ms` before
-/// `until_ms`, each timestamped at its send.
+/// `from`'s PCMU packets to `to`, of `ssrc`, every 20 ms from `start_ms`
+/// before `until_ms`, each timestamped at its send.
 fn spurt(from: &str, to: &str, ssrc: u32, start_ms: u64, until_ms: u64) -> Vec<Sent> {
-    (start_ms..until_ms)
+    spurt_of(0, from, to, ssrc, (start_ms, until_ms))
+}
+
+/// [`spurt`] of payload type `payload_type`, from the first instant of
+/// `span` before the second.
+fn spurt_of(payload_type: u8, from: &str, to: &str, ssrc: u32, span: (u64, u64)) -> Vec<Sent> {
+    (span.0..span.1)
         .step_by(20)
         .enumerate()
         .map(|(i, at_ms)| {
@@ -84,7 +93,7 @@ fn spurt(from: &str, to: &str, ssrc: u32, start_ms: u64, until_ms: u64) -> Vec<S
                 ssrc,
                 seq: 1000 + n,
                 timestamp: 8000 + 8 * u32::try_from(at_ms).unwrap(),
-                payload_type: 0,
+                payload_type,
                 marker: n == 0,
             };
             hand(at_ms, from, to, fields, 0xd5)
@@ -108,10 +117,15 @@ fn relayed(sent: &[Sent], from: &str, to: &str, forwards: impl Fn(&Sent) -> bool
 }
 
 fn checked(sent: Vec<Sent>, signalling: Signalling) -> Report {
+    let elements = Elements::none().with_pair(addr(SIDE_A), addr(SIDE_B), 0);
+    checked_through(sent, signalling, elements)
+}
+
+fn checked_through(sent: Vec<Sent>, signalling: Signalling, elements: Elements) -> Report {
     let options = Options {
         formats: formats(),
         signalling: Some(signalling),
-        elements: Elements::none().with_pair(addr(SIDE_A), addr(SIDE_B), 0),
+        elements,
         ..Options::assert_exact()
     };
     check(&MediaTrace::new(records(sent)), options)
@@ -209,4 +223,95 @@ fn a_relay_that_stops_at_the_bye_before_ending_the_far_leg_trips_no_gating_rule(
     let to_alice = relayed(&bob, SIDE_A, ALICE, |s| s.at_ms < 2100);
     let report = checked([alice, to_bob, bob, to_alice].concat(), signalling);
     assert_eq!(failing(&report), []);
+}
+
+/// Each finding of rule 11 on what the relay kept: kind, source and count.
+fn kept(report: &Report) -> Vec<(Kind, SocketAddr, u64)> {
+    let kept =
+        |f: &&Finding| matches!(f.kind, Kind::PassThroughNotForwarded | Kind::PassThroughDropped);
+    report.findings().iter().filter(kept).map(|f| (f.kind, f.from, f.count)).collect()
+}
+
+/// The relay answers alice recvonly, so its side A sends her nothing,
+/// while bob's leg is sendrecv both ways: what bob sends is not owed
+/// toward alice, and the relay keeps it.
+#[test]
+fn a_packet_toward_a_leg_whose_element_end_does_not_send_is_not_owed() {
+    let mut signalling = anchored(false, false);
+    signalling.sessions[0].exchanges[0] = answered(
+        described("alice", ALICE, 0, Direction::SendRecv),
+        described("relay-a", SIDE_A, 300, Direction::RecvOnly),
+    );
+    let alice = spurt(ALICE, SIDE_A, 0xa, 500, 700);
+    let to_bob = relayed(&alice, SIDE_B, BOB, |_| true);
+    let bob = spurt(BOB, SIDE_B, 0xb, 500, 700);
+    let report = checked([alice, to_bob, bob].concat(), signalling);
+    assert_eq!(failing(&report), []);
+    assert_eq!(kept(&report), [(Kind::PassThroughDropped, addr(BOB), 10)]);
+}
+
+/// Alice re-offers on her leg at 1000, answered by the relay at 1300 and
+/// known to her at 1400, while bob's leg stays settled; she stops sending
+/// as the answer reaches her. What she sends meanwhile is not owed with
+/// her leg's exchange under way, and the relay keeps it.
+#[test]
+fn a_packet_to_a_leg_with_an_exchange_under_way_is_not_owed() {
+    let mut signalling = anchored(false, false);
+    signalling.sessions[0].exchanges.push(answered(
+        described("alice", ALICE, 1000, Direction::SendRecv),
+        described("relay-a", SIDE_A, 1300, Direction::SendRecv),
+    ));
+    let alice = spurt(ALICE, SIDE_A, 0xa, 500, 1400);
+    let to_bob = relayed(&alice, SIDE_B, BOB, |s| s.at_ms < 1000);
+    let report = checked([alice, to_bob].concat(), signalling);
+    assert_eq!(failing(&report), []);
+    assert_eq!(kept(&report), [(Kind::PassThroughDropped, addr(ALICE), 20)]);
+}
+
+/// Alice sends payload type 8, which neither the relay's description nor
+/// bob's lists, and the relay forwards it unchanged: the breach is hers,
+/// charged once.
+#[test]
+fn a_partys_payload_type_through_a_relay_is_charged_to_her_once() {
+    let alice = spurt_of(8, ALICE, SIDE_A, 0xa, (500, 600));
+    let to_bob = relayed(&alice, SIDE_B, BOB, |_| true);
+    let report = checked([alice, to_bob].concat(), anchored(false, false));
+    assert_eq!(failing(&report), [(Rule::PayloadType, addr(ALICE), 5)]);
+}
+
+/// Call 1 as [`anchored`] has it, and call 2: carol's leg with the relay's
+/// side A2 from 900, and the relay's leg toward dave, on side B again, from
+/// 1000.
+fn two_calls_on_side_b() -> Signalling {
+    let mut signalling = anchored(false, false);
+    let leg = |offer, answer| Session { exchanges: vec![answered(offer, answer)], ended: None };
+    signalling.sessions.push(leg(
+        described("carol", CAROL, 900, Direction::SendRecv),
+        described("relay-a2", SIDE_A2, 1200, Direction::SendRecv),
+    ));
+    signalling.sessions.push(leg(
+        described("relay-b2", SIDE_B, 1000, Direction::SendRecv),
+        described("dave", DAVE, 1100, Direction::SendRecv),
+    ));
+    signalling
+}
+
+/// The relay grants side B to call 2 at 1000, paired with side A2, while
+/// call 1's leg toward bob still states it: dave's packets reach a port
+/// two live sessions state at once, which fails the test whatever the
+/// relay then does with them.
+#[test]
+fn a_port_two_live_sessions_state_at_once_fails_a_test() {
+    let elements = Elements::none().with_pair(addr(SIDE_A), addr(SIDE_B), 0).with_pair(
+        addr(SIDE_A2),
+        addr(SIDE_B),
+        1000,
+    );
+    let dave = spurt(DAVE, SIDE_B, 0xd, 1500, 1600);
+    let to_carol = relayed(&dave, SIDE_A2, CAROL, |_| true);
+    let report = checked_through([dave, to_carol].concat(), two_calls_on_side_b(), elements);
+    let found: Vec<(Rule, SocketAddr, String)> =
+        report.failing().map(|f| (f.rule(), f.from, f.fact.clone())).collect();
+    let shared = "203.0.113.1:30002 is stated at once by two live sessions".to_string();
+    assert_eq!(found, [(Rule::PassThrough, addr(DAVE), shared)]);
 }

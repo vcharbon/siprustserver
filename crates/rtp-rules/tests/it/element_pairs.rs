@@ -160,3 +160,113 @@ fn a_new_source_after_the_earlier_one_stopped_passes_a_test() {
     assert_eq!(failing(&report), BTreeSet::new());
     assert!(report.findings().iter().any(|f| f.rule() == Rule::Ssrc), "{:?}", report.findings());
 }
+
+/// Alice's sources take turns on one path, each talkspurt after the other
+/// stopped: `0xa`, `0xb` a second later, `0xa` again, then `0xb` again.
+#[test]
+fn a_source_back_after_the_other_stopped_passes_a_test() {
+    let spurt = |start_ms: u64, ssrc: u32, first: u16| {
+        (0..5u16).map(move |k| packet(start_ms + 20 * u64::from(k), ALICE, BOB, ssrc, first + k))
+    };
+    let sent: Vec<Sent> =
+        spurt(0, 0xa, 0).chain(spurt(1000, 0xb, 40)).chain(spurt(2000, 0xa, 5)).collect();
+    let report = through(sent.clone(), Elements::none(), Options::assert_exact());
+    assert_eq!(failing(&report), BTreeSet::new());
+    assert!(report.findings().iter().any(|f| f.rule() == Rule::Ssrc), "{:?}", report.findings());
+    let turns: Vec<Sent> = sent.into_iter().chain(spurt(3000, 0xb, 45)).collect();
+    assert_eq!(
+        failing(&through(turns, Elements::none(), Options::assert_exact())),
+        BTreeSet::new()
+    );
+}
+
+/// The relay sends alice's packets back to her from side B, the port
+/// paired with the one they reached, and keeps bob's.
+#[test]
+fn a_copy_back_to_its_source_by_the_paired_port_fails_a_test() {
+    let mut sent = Vec::new();
+    for k in 0..10u16 {
+        let a = packet(500 + 20 * u64::from(k), ALICE, SIDE_A, 0xa, k);
+        sent.push(copy(&a, SIDE_B, ALICE));
+        sent.push(a);
+        sent.push(packet(505 + 20 * u64::from(k), BOB, SIDE_B, 0xb, k));
+    }
+    let report = through(sent, one_call(), Options::assert_exact());
+    let back = "sequence 1000 of SSRC 0x0000000a left 203.0.113.1:30002 back to its source";
+    assert_eq!(failing(&report), [gate(Rule::PassThrough, SIDE_B, 0xa, back)].into());
+}
+
+/// Call 2's caller, carol, reaches side A2, and the relay sends her
+/// packets out of side B2, its pair, toward bob, whom side B of call 1
+/// sends alice's to.
+#[test]
+fn a_copy_toward_a_party_of_another_pair_fails_a_test() {
+    let mut sent = Vec::new();
+    for k in 0..10u16 {
+        let a = packet(500 + 20 * u64::from(k), ALICE, SIDE_A, 0xa, k);
+        sent.push(copy(&a, SIDE_B, BOB));
+        sent.push(a);
+        let c = packet(507 + 20 * u64::from(k), CAROL, SIDE_A2, 0xc, k);
+        sent.push(copy(&c, SIDE_B2, BOB));
+        sent.push(c);
+    }
+    let two_calls = one_call().with_pair(addr(SIDE_A2), addr(SIDE_B2), 0);
+    let report = through(sent, two_calls, Options::assert_exact());
+    let toward = "sequence 1000 of SSRC 0x0000000c left 203.0.113.1:30006 toward \
+                  198.51.100.20:5004, a party of 203.0.113.1:30002";
+    assert_eq!(failing(&report), [gate(Rule::PassThrough, SIDE_B2, 0xc, toward)].into());
+}
+
+/// Side A is paired again with side B2 at 1000: side B's pair ends there,
+/// and a packet that reached side A at 1500 may not leave by side B.
+#[test]
+fn a_copy_out_of_a_port_whose_partner_was_paired_again_fails_a_test() {
+    let elements = one_call().with_pair(addr(SIDE_A), addr(SIDE_B2), 1000);
+    let late = packet(1500, ALICE, SIDE_A, 0xa, 0);
+    let sent = vec![copy(&late, SIDE_B, BOB), late];
+    let report = through(sent, elements, Options::assert_exact());
+    let crossed = "sequence 1000 of SSRC 0x0000000a left 203.0.113.1:30002, having reached \
+                   203.0.113.1:30000, paired then with 203.0.113.1:30006";
+    assert_eq!(failing(&report), [gate(Rule::PassThrough, SIDE_B, 0xa, crossed)].into());
+}
+
+/// The relay grants side B to a second session at 1000, paired with side
+/// A2: side A's pair ends there. Bob's packets reaching side B at 1500
+/// leave by side A toward alice.
+#[test]
+fn a_port_paired_again_ends_its_former_partners_pair() {
+    let elements = one_call().with_pair(addr(SIDE_A2), addr(SIDE_B), 1000);
+    let mut sent = Vec::new();
+    for k in 0..5u16 {
+        let b = packet(1500 + 20 * u64::from(k), BOB, SIDE_B, 0xb, k);
+        sent.push(copy(&b, SIDE_A, ALICE));
+        sent.push(b);
+    }
+    let report = through(sent, elements, Options::assert_exact());
+    let crossed = "sequence 1000 of SSRC 0x0000000b left 203.0.113.1:30000, having reached \
+                   203.0.113.1:30002, paired then with 203.0.113.1:30004";
+    assert_eq!(failing(&report), [gate(Rule::PassThrough, SIDE_A, 0xb, crossed)].into());
+    let forwarded: u64 = report.forwarding().iter().map(|(_, f)| f.forwarded).sum();
+    assert_eq!(forwarded, 0, "{:?}", report.forwarding());
+}
+
+/// Alice skips sequence 1002 and the relay keeps 1001: her gap is hers,
+/// and the gap out of the relay, 1003 after 1000, is another fact, the
+/// relay's own.
+#[test]
+fn a_copy_raises_a_kind_its_packet_in_raised_when_its_fact_differs() {
+    let mut sent = Vec::new();
+    for (i, k) in [0u16, 1, 3, 4, 5].into_iter().enumerate() {
+        let a = packet(500 + 20 * u64::try_from(i).unwrap(), ALICE, SIDE_A, 0xa, k);
+        if k != 1 {
+            sent.push(copy(&a, SIDE_B, BOB));
+        }
+        sent.push(a);
+    }
+    let report = through(sent, one_call(), Options::assert_exact());
+    let expected = [
+        gate(Rule::Sequence, ALICE, 0xa, "sequence 1003 after 1001"),
+        gate(Rule::Sequence, SIDE_B, 0xa, "sequence 1003 after 1000"),
+    ];
+    assert_eq!(failing(&report), expected.into());
+}
