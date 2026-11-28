@@ -401,3 +401,31 @@ fn the_probes_answer_while_the_metrics_runtime_runs_nothing() {
     let metrics = get_within(server.addr(), "/metrics", bound);
     assert!(metrics.is_some_and(|r| r.contains("demo 1")), "rendered once its runtime runs");
 }
+
+/// A `/metrics` whose rendering runtime runs nothing answers `503` once its
+/// render bound passes, and the probes still answer meanwhile. Real threads
+/// and a real clock, a 100 ms bound.
+#[test]
+fn a_metrics_render_past_its_bound_answers_503() {
+    let (built, control) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        built.send(runtime.handle().clone()).unwrap();
+        runtime.block_on(std::future::pending::<()>());
+    });
+    let control = control.recv().unwrap();
+    let main = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let routes = routes("demo 1\n", always(ProbeState::Ready));
+    let render = RenderOn { runtime: main.handle().clone(), bound: Duration::from_millis(100) };
+    let server =
+        ProbeServer::serve_std_rendering_on(&control, render, listener, routes, None).unwrap();
+    let metrics = get_within(server.addr(), "/metrics", Duration::from_secs(2));
+    assert!(
+        metrics.as_deref().is_some_and(|r| r.contains("503") && r.contains("render timed out")),
+        "answered past the bound: {metrics:?}"
+    );
+    let ready = get_within(server.addr(), "/ready", Duration::from_millis(300));
+    assert!(ready.is_some_and(|r| r.contains("200 OK")), "/ready answers");
+    drop(main);
+}
