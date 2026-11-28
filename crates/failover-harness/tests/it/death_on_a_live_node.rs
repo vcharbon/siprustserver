@@ -36,9 +36,7 @@ use crate::inflight_resend::{settle_to_one_cdr, split_mut, survivor_of};
 use crate::ringing_call_taken_over_on_departure::{
     final_at, place, place_ringing_for, replicated_deadline, ring_until, Callee, Placed, OFFER,
 };
-use crate::swept_call_primary_returns::{
-    answer, hang_up_and_settle, hang_up_quiet_and_settle, port, sent,
-};
+use crate::swept_call_primary_returns::{hang_up_quiet_and_settle, port, sent};
 use crate::undecided_call_settled_on_departure::{answer_and_hang_up, dialled, rejections_to};
 
 const ALICE: &str = "127.0.0.1:5060";
