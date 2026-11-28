@@ -49,6 +49,7 @@ const B2: &str = "127.0.0.1:5092";
 const GRACE: Duration = Duration::from_secs(5);
 const BOUNDS: DrainBounds = DrainBounds {
     grace: GRACE,
+    accept: Duration::from_millis(2_600),
     floor: Duration::from_millis(1000),
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::ZERO,

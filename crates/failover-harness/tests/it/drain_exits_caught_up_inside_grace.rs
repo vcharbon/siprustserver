@@ -44,6 +44,7 @@ const GRACE: Duration = Duration::from_secs(5);
 const FLOOR: Duration = Duration::from_millis(1000);
 const BOUNDS: DrainBounds = DrainBounds {
     grace: GRACE,
+    accept: Duration::from_millis(2_600),
     floor: FLOOR,
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::ZERO,

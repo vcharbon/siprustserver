@@ -60,6 +60,7 @@ const LAST_POLLS: Duration = Duration::from_millis(100);
 /// the backup applied it, so a passing run never waits them out.
 const CHILD_BOUNDS: DrainBounds = DrainBounds {
     grace: Duration::from_secs(1),
+    accept: Duration::ZERO,
     floor: Duration::from_millis(100),
     release_flush: Duration::from_secs(10),
     cdr_flush: Duration::from_millis(100),

@@ -51,6 +51,8 @@ use std::sync::{Arc, OnceLock};
 
 use tokio::sync::watch;
 
+use drain_window::DrainWindow;
+
 use super::backend_gate::BackendGate;
 use super::ReplicationSupervisor;
 use crate::overload::EventQueueGate;
@@ -208,6 +210,8 @@ struct ReadinessInner {
     /// Drain latch (SIGTERM or self-observed withdrawal) — once set,
     /// [`Readiness::state`] is terminally `Draining`.
     draining: AtomicBool,
+    /// The drain latch's instant and the accept window a drain opened on it.
+    drain_window: DrainWindow,
     /// Sticky readiness — once the gate opens it stays open (X6 anti-flap).
     ready_latched: AtomicBool,
     /// The operator's cordon: set only over a latched `Ready`, so a set flag
@@ -248,6 +252,7 @@ impl Readiness {
             inner: Arc::new(ReadinessInner {
                 source,
                 draining: AtomicBool::new(false),
+                drain_window: DrainWindow::default(),
                 ready_latched: AtomicBool::new(false),
                 cordoned: AtomicBool::new(false),
                 transitions: std::sync::Mutex::new(()),
@@ -290,8 +295,23 @@ impl Readiness {
     fn latch_draining(&self, reason: &'static str) {
         let _transition = self.transition();
         if !self.inner.draining.swap(true, Ordering::SeqCst) {
+            self.inner.drain_window.latch(tokio::time::Instant::now());
             self.line_transition("Draining", reason);
         }
+    }
+
+    /// Accept new calls for `accept` after the drain latch's instant (the
+    /// accept window W), refusing each one after it; the first drain's
+    /// window stands.
+    pub fn open_drain_window(&self, accept: std::time::Duration) {
+        self.inner.drain_window.open(accept);
+    }
+
+    /// Whether a new call reaching the node now is refused because its drain's
+    /// accept window has ended. A node not draining, or draining with no
+    /// window opened, refuses none this way.
+    pub fn refuses_new_calls(&self) -> bool {
+        self.inner.drain_window.refuses(tokio::time::Instant::now())
     }
 
     /// Whether this node's own endpoint reads ready
@@ -458,5 +478,6 @@ impl Readiness {
     }
 }
 
+mod drain_window;
 #[cfg(test)]
 mod tests;

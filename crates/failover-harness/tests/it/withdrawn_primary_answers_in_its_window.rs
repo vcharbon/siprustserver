@@ -93,6 +93,7 @@ const GRACE: Duration = Duration::from_secs(5);
 /// (ADR-0031 D2) — a request routed before the withdrawal is still served.
 pub(crate) const BOUNDS: failover_harness::DrainBounds = failover_harness::DrainBounds {
     grace: GRACE,
+    accept: Duration::from_millis(2_600),
     floor: Duration::from_millis(1000),
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::ZERO,

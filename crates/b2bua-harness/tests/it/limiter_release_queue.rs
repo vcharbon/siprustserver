@@ -48,6 +48,7 @@ const RELEASE_FLUSH: Duration = Duration::from_secs(3);
 /// to the release flush.
 const DRAIN: DrainBounds = DrainBounds {
     grace: Duration::from_secs(5),
+    accept: Duration::ZERO,
     floor: Duration::ZERO,
     release_flush: RELEASE_FLUSH,
     cdr_flush: Duration::ZERO,

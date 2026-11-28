@@ -57,6 +57,7 @@ const IDS: [&str; 3] = ["x", "y", "z"];
 const FLOOR: Duration = Duration::from_millis(1000);
 const BOUNDS: DrainBounds = DrainBounds {
     grace: Duration::from_secs(5),
+    accept: Duration::from_millis(2_600),
     floor: FLOOR,
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::ZERO,

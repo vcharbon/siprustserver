@@ -206,6 +206,13 @@ pub struct DrainBounds {
     /// The ceiling of the wait for the live calls: it never returns later
     /// than this.
     pub grace: Duration,
+    /// The accept window W: from the instant the node latched `Draining`, it
+    /// accepts a new INVITE that reaches it for this long, then answers each
+    /// with a bare 503, and it takes no clean exit before the window ends. The
+    /// node's drain opens it ([`B2buaCore::drain`](crate::B2buaCore::drain));
+    /// [`drain_until_quiescent`] reads the window through
+    /// [`DrainInputs::accepting`].
+    pub accept: Duration,
     /// The floor a [`DrainExit::CaughtUp`] exit waits out, so a request routed
     /// before the withdrawal reached the proxy is still served (ADR-0031 D2).
     pub floor: Duration,

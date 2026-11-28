@@ -47,6 +47,7 @@ const CALLEE: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 3)), 5090);
 const BOUNDS: DrainBounds = DrainBounds {
     grace: Duration::from_secs(5),
+    accept: Duration::ZERO,
     floor: Duration::from_secs(1),
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::from_secs(3),
