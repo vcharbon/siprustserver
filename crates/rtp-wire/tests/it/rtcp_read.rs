@@ -154,6 +154,37 @@ fn rfc3550_6_5_sdes_of_two_chunks_and_several_items() {
     assert_eq!(chunks[1].cname(), None);
 }
 
+/// RFC 3550 §12.2: the SDES item types 1 to 8, and any other kept as its
+/// code.
+#[test]
+fn rfc3550_12_2_sdes_item_types() {
+    let mut body = be32(1).to_vec();
+    for code in 1..=10 {
+        body.extend_from_slice(&[code, 1, b'v']);
+    }
+    body.extend_from_slice(&[0, 0]);
+    let d = packet(1, 202, &body, false);
+    let items = walk(&d);
+    let RtcpView::SourceDescription(sdes) = view(&items[0]) else { panic!("an SDES") };
+    let kinds: Vec<SdesItemKind> =
+        sdes.chunks().flat_map(|c| c.items().map(|i| i.kind).collect::<Vec<_>>()).collect();
+    assert_eq!(
+        kinds,
+        [
+            SdesItemKind::Cname,
+            SdesItemKind::Name,
+            SdesItemKind::Email,
+            SdesItemKind::Phone,
+            SdesItemKind::Location,
+            SdesItemKind::Tool,
+            SdesItemKind::Note,
+            SdesItemKind::Private,
+            SdesItemKind::Other(9),
+            SdesItemKind::Other(10),
+        ]
+    );
+}
+
 /// RFC 3550 §6.4.2: an empty RR, and an RR's profile extension after its
 /// blocks.
 #[test]

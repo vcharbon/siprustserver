@@ -10,8 +10,8 @@ pub struct Seen {
     pub demux: Demux,
     /// The CSRCs and the payload's length, when the datagram reads as RTP.
     pub rtp: Option<(usize, usize)>,
-    /// Whether the RTP payload reads as a telephone event.
-    pub event: bool,
+    /// The telephone events the RTP payload reads as.
+    pub events: usize,
     /// The RTCP packets walked before the end or an error.
     pub rtcp_packets: usize,
     /// The views read without an error.
@@ -28,7 +28,8 @@ pub fn case(d: &[u8]) -> Seen {
     let mut seen = Seen {
         demux: demux(d),
         rtp: rtp.map(|p| (p.csrcs().count(), p.payload().len())),
-        event: rtp.is_some_and(|p| TelephoneEvent::parse(p.payload()).is_ok()),
+        events: rtp
+            .map_or(0, |p| TelephoneEvent::parse_all(p.payload()).map_or(0, Iterator::count)),
         rtcp_packets: 0,
         rtcp_views: 0,
         rtcp_entries: 0,

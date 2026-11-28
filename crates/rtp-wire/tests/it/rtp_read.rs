@@ -1,7 +1,7 @@
 //! RTP packets built by hand from the header layout of RFC 3550 §5.1 and
 //! §5.3.1, read field by field, and each refusal of the reader.
 
-use rtp_wire::{Extension, RtpError, RtpPacket, Ssrc};
+use rtp_wire::{Extension, PayloadType, RtpError, RtpPacket, Ssrc};
 
 /// A fixed header: V=2, the given first-octet flags and CSRC count, the
 /// second octet, sequence 0x1234, timestamp 0xdeadbeef, SSRC 0x01020304.
@@ -95,6 +95,15 @@ fn rfc3550_5_csrc_extension_and_padding_together() {
     assert_eq!(p.extension().map(|e| e.body), Some(&[0x10, 0xaa, 0, 0][..]));
     assert_eq!(p.payload(), &[1, 2, 3, 4, 5]);
     assert_eq!(p.padding(), 2);
+}
+
+/// RFC 3550 §5.1: a payload type is 7 bits.
+#[test]
+fn a_payload_type_is_7_bits() {
+    assert_eq!(PayloadType::new(127).map(PayloadType::get), Some(127));
+    assert_eq!(PayloadType::new(0).map(PayloadType::get), Some(0));
+    assert_eq!(PayloadType::new(128), None);
+    assert_eq!(PayloadType::new(255), None);
 }
 
 #[test]

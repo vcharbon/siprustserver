@@ -35,7 +35,7 @@ fn every_seed_reads_to_its_fields() {
             let seen = case(&seed.wire);
             assert_eq!(seen.demux, seed.demux, "{}", seed.name);
             if seed.demux == Demux::Rtp {
-                assert_eq!((seen.rtp, seen.event), (seed.rtp, seed.event), "{}", seed.name);
+                assert_eq!((seen.rtp, seen.events), (seed.rtp, seed.events), "{}", seed.name);
             } else {
                 let rtcp = (seen.rtcp_packets, seen.rtcp_views, seen.rtcp_entries);
                 assert_eq!(Some(rtcp), seed.rtcp, "{}", seed.name);

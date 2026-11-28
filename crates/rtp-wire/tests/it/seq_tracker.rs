@@ -196,6 +196,18 @@ fn rfc3550_a1_a_lone_jump_leaves_the_count() {
     assert_eq!(t.highest(), ext(101));
 }
 
+/// RFC 3550 appendix A.1 keeps the number a jump awaits (`bad_seq`) across
+/// the packets accepted after it: that number, arriving later, is still the
+/// restart.
+#[test]
+fn rfc3550_a1_the_awaited_number_outlives_accepted_packets() {
+    let mut t = SeqTracker::start(Seq::new(100), SeqLimits::default());
+    assert_eq!(t.observe(Seq::new(40000)), Arrival::Jump);
+    assert_eq!(t.observe(Seq::new(101)), Arrival::InOrder { extended: ext(101), skipped: 0 });
+    assert_eq!(t.observe(Seq::new(102)), Arrival::InOrder { extended: ext(102), skipped: 0 });
+    assert_eq!(t.observe(Seq::new(40001)), Arrival::Restart { extended: ext(40001) });
+}
+
 /// RFC 3550 appendix A.1: `MAX_DROPOUT` 3000 ahead and `MAX_MISORDER` 100
 /// behind are the first distances taken for a jump.
 #[test]

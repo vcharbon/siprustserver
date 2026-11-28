@@ -5,8 +5,8 @@
 //!   extension and the payload with its padding removed (RFC 3550 §5.1,
 //!   §5.3.1). [`rtcp::packets`] walks a compound RTCP packet (RFC 3550 §6.1)
 //!   and [`rtcp::RtcpPacket::view`] reads an SR, RR, SDES or BYE body; any
-//!   other type is its type, count and body. [`TelephoneEvent::parse`] reads
-//!   the RFC 4733 payload. Every length is checked against the bytes left
+//!   other type is its type, count and body. [`TelephoneEvent::parse_all`]
+//!   reads the RFC 4733 payload. Every length is checked against the bytes left
 //!   before it is used, and an error names what was short or inconsistent.
 //! - **Writing** goes into a caller's buffer, `&mut [u8]`, and answers the
 //!   length written or [`WriteError`]: a short buffer is refused, never
@@ -18,8 +18,11 @@
 //!   each sequence number its [`ExtendedSeq`] (RFC 3550 appendix A.1).
 //! - [`demux`] tells RTP from RTCP on one port (RFC 5761 §4).
 //!
-//! No input panics: the crate indexes nothing, and every arithmetic
-//! operation is checked, wrapping or saturating by name.
+//! No input panics: the crate indexes nothing, and clippy's
+//! `arithmetic_side_effects` is denied, so every addition, subtraction and
+//! multiplication is checked, wrapping or saturating by name; the plain
+//! operators left cannot overflow: a shift, a division or a remainder by a
+//! constant.
 
 #![cfg_attr(
     not(test),
@@ -52,7 +55,7 @@ mod rtp_write;
 mod serial;
 
 pub use demux::{demux, Demux};
-pub use event::{EventError, TelephoneEvent, EVENT_PAYLOAD_LEN, MAX_VOLUME};
+pub use event::{EventError, TelephoneEvent, EVENT_BLOCK_LEN, MAX_VOLUME};
 pub use extended::{Arrival, ExtendedSeq, SeqLimits, SeqTracker};
 pub use ids::{PayloadType, Ssrc};
 pub use out::WriteError;

@@ -7,14 +7,15 @@ use rtp_wire::rtcp::{
 };
 use rtp_wire::{Demux, Extension, PayloadType, RtpHeader, Seq, Ssrc, TelephoneEvent, Timestamp};
 
-/// A seed and what reading it unmutated gives: `rtcp` is the packets, views
-/// and entries of an RTCP seed, unchecked for an RTP one.
+/// A seed and what reading it unmutated gives: `rtp` and `events` are
+/// checked of an RTP seed, `rtcp`, the packets, views and entries, of an
+/// RTCP one.
 pub struct Seed {
     pub name: &'static str,
     pub wire: Vec<u8>,
     pub demux: Demux,
     pub rtp: Option<(usize, usize)>,
-    pub event: bool,
+    pub events: usize,
     pub rtcp: Option<(usize, usize, usize)>,
 }
 
@@ -94,7 +95,7 @@ pub fn all() -> Vec<Seed> {
             wire: padded,
             demux: Demux::Rtp,
             rtp: Some((2, 160)),
-            event: false,
+            events: 40,
             rtcp: None,
         },
         Seed {
@@ -102,7 +103,7 @@ pub fn all() -> Vec<Seed> {
             wire: rtp(true, 101, &[], None, &event.to_bytes().expect("in range")),
             demux: Demux::Rtp,
             rtp: Some((0, 4)),
-            event: true,
+            events: 1,
             rtcp: None,
         },
         Seed {
@@ -116,7 +117,7 @@ pub fn all() -> Vec<Seed> {
             }),
             demux: Demux::Rtcp,
             rtp: None,
-            event: false,
+            events: 0,
             rtcp: Some((3, 3, 5)),
         },
         Seed {
@@ -127,7 +128,7 @@ pub fn all() -> Vec<Seed> {
             }),
             demux: Demux::Rtcp,
             rtp: None,
-            event: false,
+            events: 0,
             rtcp: Some((2, 2, 1)),
         },
     ]

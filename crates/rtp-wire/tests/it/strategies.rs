@@ -5,7 +5,7 @@ use proptest::collection::vec;
 use proptest::option;
 use proptest::prelude::*;
 use rtp_wire::rtcp::{NtpTime, ReportBlock, SenderInfo, MAX_CUMULATIVE_LOST, MIN_CUMULATIVE_LOST};
-use rtp_wire::{PayloadType, Seq, Ssrc, Timestamp};
+use rtp_wire::{Extension, PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
 
 pub fn ssrc() -> impl Strategy<Value = Ssrc> {
     any::<u32>().prop_map(Ssrc::new)
@@ -25,6 +25,36 @@ pub struct Header {
     pub ssrc: Ssrc,
     pub csrcs: Vec<Ssrc>,
     pub extension: Option<(u16, Vec<u8>)>,
+}
+
+impl Header {
+    pub fn rtp_header(&self) -> RtpHeader<'_> {
+        RtpHeader {
+            marker: self.marker,
+            payload_type: self.payload_type,
+            seq: self.seq,
+            timestamp: self.timestamp,
+            ssrc: self.ssrc,
+            csrcs: &self.csrcs,
+            extension: self
+                .extension
+                .as_ref()
+                .map(|(profile, body)| Extension { profile: *profile, body }),
+        }
+    }
+
+    /// The bytes before the payload.
+    pub fn len(&self) -> usize {
+        12 + 4 * self.csrcs.len() + self.extension.as_ref().map_or(0, |(_, body)| 4 + body.len())
+    }
+
+    /// The packet of this header and `payload`.
+    pub fn packet(&self, payload: &[u8]) -> Vec<u8> {
+        let mut buf = vec![0; self.len() + payload.len()];
+        let n = self.rtp_header().write(payload, &mut buf).expect("fits");
+        buf.truncate(n);
+        buf
+    }
 }
 
 pub fn header() -> impl Strategy<Value = Header> {
