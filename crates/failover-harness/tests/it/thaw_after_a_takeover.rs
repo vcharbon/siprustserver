@@ -38,7 +38,7 @@ use b2bua_harness::Pace;
 use failover_harness::{FailoverHarness, ProxySut, ReplicatedB2buaSut, WorkerHealth};
 use scenario_harness::{Agent, Dialog};
 
-use crate::departure_support::{bring_up_deciding, call_id_placed_on};
+use crate::departure_support::{bring_up_deciding, call_id_placed_on, CountedDecision};
 use crate::inflight_resend::{settle_to_one_cdr, REPLICATE};
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
@@ -205,4 +205,87 @@ async fn a_primary_thawed_with_its_backups_stream_down_waits_for_the_stream() {
     scenario_harness::callflow::hangup(&mut t.dialog, &t.bob).await;
     settle_to_one_cdr(&t.fh, &[&t.alice, &t.bob], &[&t.w_b1, &t.w_b2], &t.call_ref).await;
     t.fh.assert_sip_rfc_clean(name);
+}
+
+/// How long the routing decision takes to answer.
+const DECISION_DELAY: Duration = Duration::from_millis(500);
+/// From the INVITE to the freeze: the primary's consult is in flight.
+const CONSULT_IN_FLIGHT: Duration = Duration::from_millis(200);
+/// When the primary thaws, after the freeze with its decision in flight:
+/// past the backup's confirmation and its dial.
+const THAWS_DECIDING_AT: Duration = Duration::from_millis(4_000);
+
+/// The workers that sent an INVITE toward the callee, by port.
+fn dialled_by(fh: &FailoverHarness, proxy: SocketAddr, workers: &[SocketAddr]) -> Vec<u16> {
+    let mut ports: Vec<u16> = fh
+        .sip_entries()
+        .iter()
+        .filter(|e| e.to == proxy && workers.contains(&e.from) && e.opens_with("INVITE "))
+        .map(|e| e.from.port())
+        .collect();
+    ports.dedup();
+    ports
+}
+
+/// **A decision in flight at the freeze.** The primary's routing decision
+/// answers while it is frozen, and the turn that dials the callee waits on
+/// its frozen run. The proxy reads the primary dead, and the backup, its
+/// stream from the primary cut, confirms at once, takes the undecided call
+/// over inside the start bound (ADR-0070), asks the decision again and dials
+/// the callee, who rings. The primary thaws with the replication path back:
+/// it catches up before it dials, so the callee is dialled by one worker, the
+/// call is answered once and lives to the caller's BYE with one CDR.
+#[tokio::test(start_paused = true)]
+async fn a_decision_answered_while_the_primary_was_frozen_dials_the_callee_once() {
+    let name = "thaw-decision-in-flight";
+    let mut fh = FailoverHarness::new(name, &[PRIMARY, BACKUP]);
+    let alice = fh.agent("alice", ALICE).await;
+    let bob = fh.agent("bob", BOB).await;
+    let route = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.1", 5070));
+    let (decision, _consults) = CountedDecision::counting(route, DECISION_DELAY);
+    let (proxy, w_b1, w_b2) = bring_up_deciding(&mut fh, decision).await;
+    let pace = fh.turn_points().router_pace().clone();
+    let awake = w_b1.awake().expect("the primary replicates");
+
+    let mut call = alice
+        .invite(&bob)
+        .with_sdp(OFFER)
+        .with_call_id(call_id_placed_on(PRIMARY, name))
+        .through(proxy.addr())
+        .send()
+        .await;
+    call.expect(100).await;
+    fh.advance(CONSULT_IN_FLIGHT).await;
+    let call_ref = w_b2.scan_one_backed_up(PRIMARY).await.expect("the call reached its backup");
+    let frozen = fh.now_ms();
+    fh.mark(PRIMARY, None, "freeze", "the primary stops with its consult in flight");
+    pace.set(PRIMARY, Pace::Frozen);
+    awake.hold();
+    fh.partition(PRIMARY, BACKUP);
+    fh.mark("proxy", None, "verdict", "the proxy reads the frozen primary dead");
+    proxy.set_health(PRIMARY, WorkerHealth::Dead);
+
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    assert!(w_b2.serves(&call_ref), "the backup dialled the callee");
+    advance_to(&fh, frozen, THAWS_DECIDING_AT).await;
+    fh.mark(PRIMARY, None, "thaw", "the primary runs again; its dial waits on the catch-up");
+    fh.heal(PRIMARY, BACKUP);
+    awake.release();
+    pace.set(PRIMARY, Pace::Free);
+    proxy.set_health(PRIMARY, WorkerHealth::Alive);
+    fh.advance(LATE_HEAL).await;
+    let workers = [w_b1.sip_addr(), w_b2.sip_addr()];
+    assert_eq!(dialled_by(&fh, proxy.addr(), &workers).len(), 1, "one worker dials the callee");
+
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+    fh.advance(Duration::from_millis(500)).await;
+    assert_eq!(answers_to(&fh, ALICE.parse().unwrap()), 1, "the caller is answered once");
+    scenario_harness::callflow::hangup(&mut dialog, &bob).await;
+    settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.assert_sip_rfc_clean(name);
 }
