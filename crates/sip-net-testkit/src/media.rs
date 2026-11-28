@@ -9,7 +9,7 @@
 //! A send records a `Sent` and holds its stamp in flight; the delivery, the
 //! loss or the refusal of the same datagram records a `Settled` naming that
 //! stamp, so [`media_records`] folds each pair into one
-//! [`MediaRecord`] without a search.
+//! [`MediaRecord`] without a search. ADR-0071 states the plane.
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};

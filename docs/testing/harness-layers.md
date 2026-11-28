@@ -34,6 +34,7 @@ Note the crate boundary people trip on: `callflow`/`Harness`/`Agent` live in
 | HA failover with SIP: kill/reboot/partition mid-call, takeover transparency, limiter parity | `failover-harness` |
 | Replication-plane correctness in isolation (convergence, split-brain) | `ha-harness` |
 | A SUT's HTTP exchanges stated as a program: any request the program does not state fails the run | `http-net-testkit::scripted` — `ScriptedHttpService` bound on the scene's `SimulatedHttpNetwork` (or `RealHttpNetwork`), one `add` per expected conversation, `verdict()` at the end; served through a `RecordingHttpNetwork` built on `Harness::recorder()`, its exchanges join the ladder and `report::http::verdict_anomalies` puts the verdict in the report |
+| RTP and RTCP a test sends on the harness's recorded fabric | nothing to add: the recording keeps one `rtp_trace::MediaRecord` per datagram on its media plane (never in the SIP trace or the RFC audit); `RunReport::media` queries them by flow, `RunReport::streams` gives one stream view per RTP flow, and the ladder draws each stream as one bar |
 | Real cluster / load / endurance | `crates/loadgen` + `e2e/` (see their READMEs) — out of scope for this doc |
 
 ## What is checked automatically vs. what you must assert
@@ -308,6 +309,9 @@ The dump follows, in this order:
 
 1. `══ FAILED '<name>': <digest> ══` — the line above.
 2. **wire ladder** — every recorded message, sender → receiver, relative time.
+   When the run recorded RTP or RTCP, a **media** section follows: each RTP
+   stream with its events, then every media packet sent within 100 ms of the
+   instant the run failed (header fields, payload hash, fate).
 3. **SUT trace per call** — each sampled call's trace-plane facts (ADR-0026),
    grouped per call, one line each: `sip.in`/`sip.out` with the message's
    first line, `rule.fired`, `rule.lifecycle`, `rule.transition`,
