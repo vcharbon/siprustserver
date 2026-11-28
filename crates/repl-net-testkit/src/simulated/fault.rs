@@ -1,11 +1,12 @@
 //! [`Fault`] — the faults a [`SimulatedReplicationNetwork`] injects.
 
 use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 #[cfg(doc)]
 use super::super::{AcceptError, ConnectError, SendError};
-#[cfg(doc)]
-use super::SimulatedReplicationNetwork;
+use super::{Pair, SimulatedReplicationNetwork};
 
 /// A directed connection fault, keyed by `(src, dst)` direction or by endpoint.
 ///
@@ -132,4 +133,148 @@ pub enum Fault {
         /// How many accepts fail.
         count: usize,
     },
+    /// The process of the node listening at `node` dies: every wire it
+    /// sends on, from its listen address or a puller's ephemeral local, dies
+    /// now with what it holds in transit, so its peers receive no frame of
+    /// it after the fault and read each of its streams ended. Applied before
+    /// the node's connections drop, while their ephemerals are still
+    /// attributed to it. A stream opened later, by a restart listening at
+    /// `node` included, starts clean.
+    Crash {
+        /// The listen address of the node whose process dies.
+        node: SocketAddr,
+    },
+}
+
+impl SimulatedReplicationNetwork {
+    /// Install one fault. A directed fault between two declared endpoints
+    /// lands in the node-fault overlay (see the module docs); any other
+    /// directed fault edits its wire direction, pre-seeding the state of a
+    /// not-yet-connected one so the next `connect` inherits it.
+    ///
+    /// May be called before or after the fabric is shared — all state is behind
+    /// interior mutability, so a fault flips the **live** actor's flags.
+    pub fn apply_fault(&self, fault: Fault) {
+        let sh = &self.shared;
+        let node_pair = |src, dst| sh.is_declared(src) && sh.is_declared(dst);
+        match fault {
+            Fault::Delay { src, dst, ms } if node_pair(src, dst) => {
+                sh.edit_node_fault(src, dst, |n| n.delay_ms = Some(ms.max(1)));
+            }
+            Fault::Delay { src, dst, ms } => {
+                sh.dir(src, dst).delay_ms.store(ms.max(1), Ordering::SeqCst);
+            }
+            Fault::Stall { src, dst } if node_pair(src, dst) => {
+                sh.edit_node_fault(src, dst, |n| n.stalled = true);
+            }
+            Fault::Stall { src, dst } => {
+                sh.dir(src, dst).stalled.store(true, Ordering::SeqCst);
+            }
+            Fault::Resume { src, dst } => {
+                // Resume clears any pause on this direction: a `Stall` (delivery
+                // hold, node or wire) and a `Block` (writer backpressure
+                // black-hole, wire only) alike.
+                if node_pair(src, dst) {
+                    sh.edit_node_fault(src, dst, |n| n.stalled = false);
+                } else {
+                    let d = sh.dir(src, dst);
+                    d.stalled.store(false, Ordering::SeqCst);
+                    d.block.store(false, Ordering::SeqCst);
+                    d.wake.notify_waiters();
+                }
+            }
+            Fault::Cut { src, dst } if node_pair(src, dst) => {
+                sh.edit_node_fault(src, dst, |n| n.cut = true);
+            }
+            Fault::Cut { src, dst } => {
+                let d = sh.dir(src, dst);
+                d.cut.store(true, Ordering::SeqCst);
+                d.wake.notify_waiters();
+            }
+            Fault::Partition { a, b } => {
+                {
+                    let mut p = sh.partitions.lock().unwrap();
+                    p.insert((a, b));
+                    p.insert((b, a));
+                }
+                for (s, d) in [(a, b), (b, a)] {
+                    let st = sh.dir(s, d);
+                    st.cut.store(true, Ordering::SeqCst);
+                    st.wake.notify_waiters();
+                }
+                // Streams the two nodes' pullers already opened run between
+                // ephemeral locals, not the listen pair: they are held at
+                // delivery on the owner compare, so wake them to re-read it.
+                sh.wake_all();
+            }
+            Fault::Heal { a, b } => {
+                {
+                    let mut p = sh.partitions.lock().unwrap();
+                    p.remove(&(a, b));
+                    p.remove(&(b, a));
+                    // The cut DirStates stay cut (existing conns are dead); a fresh
+                    // connect creates new DirStates. Drop the stale ones so the new
+                    // direction starts clean.
+                    let mut ds = sh.dir_state.lock().unwrap();
+                    ds.remove(&(a, b));
+                    ds.remove(&(b, a));
+                    // Every node fault between the two, both directions.
+                    let mut nf = sh.node_faults.lock().unwrap();
+                    nf.remove(&(a, b));
+                    nf.remove(&(b, a));
+                    let mut holes = sh.black_holes.lock().unwrap();
+                    holes.remove(&a);
+                    holes.remove(&b);
+                }
+                sh.black_hole_lifted.notify_waiters();
+                // Held streams between the two nodes flush now, in order.
+                sh.wake_all();
+            }
+            Fault::DropOnOverflow { src, dst } => {
+                sh.drop_on_overflow_pairs.lock().unwrap().insert((src, dst));
+                sh.dir(src, dst).drop_on_overflow.store(true, Ordering::SeqCst);
+            }
+            Fault::Block { src, dst } => {
+                // Arm the flow-control black-hole. No wake needed: arming only
+                // makes a *future* send park once the window fills.
+                sh.dir(src, dst).block.store(true, Ordering::SeqCst);
+            }
+            Fault::ErrorAfter { src, dst, ms } => {
+                let d = sh.dir(src, dst);
+                let at = tokio::time::Instant::now() + Duration::from_millis(ms);
+                *d.error_at.lock().unwrap() = Some(at);
+                // Drive the error on the live (established) connection: after the
+                // delay, flip `errored` and wake the actor so it tears the inbound
+                // down (recv → None) even if the connection is otherwise idle.
+                let d2 = d.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep_until(at).await;
+                    d2.errored.store(true, Ordering::SeqCst);
+                    d2.wake.notify_waiters();
+                });
+            }
+            Fault::BlackHole { dst } => {
+                sh.black_holes.lock().unwrap().insert(dst);
+            }
+            Fault::Crash { node } => {
+                let pairs: Vec<Pair> = sh.dir_state.lock().unwrap().keys().copied().collect();
+                for pair in pairs.into_iter().filter(|&(src, _)| sh.owner(src) == node) {
+                    let wire = sh.dir_state.lock().unwrap().remove(&pair);
+                    if let Some(wire) = wire {
+                        wire.cut.store(true, Ordering::SeqCst);
+                        wire.wake.notify_waiters();
+                    }
+                }
+            }
+            Fault::AcceptErrors { local, count } => {
+                sh.accept_errors.lock().unwrap().insert(local, count);
+            }
+        }
+    }
+
+    /// Builder form of [`apply_fault`](Self::apply_fault).
+    pub fn with_fault(self, fault: Fault) -> Self {
+        self.apply_fault(fault);
+        self
+    }
 }

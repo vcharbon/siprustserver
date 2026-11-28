@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use b2bua::repl::ReplicatingCallStore;
 use b2bua::B2buaCore;
+use repl_net_testkit::Fault;
 
 use super::{incarnation_key, ReplicatedB2buaSut};
 use crate::views::{Belief, Incarnation};
@@ -14,16 +15,24 @@ use crate::views::{Belief, Incarnation};
 impl ReplicatedB2buaSut {
     /// CRASH: abort the core's tasks + park its pullers, then drop it and replace
     /// the store with a fresh empty one (memory wiped). The node is inert until
-    /// [`reboot`](Self::reboot). Closing the core's tasks closes its repl
-    /// connections cleanly (crash-to-close, not a fabric partition). The
-    /// dropped core releases the last store and supervisor `Arc`s it held, and
-    /// a lingering `get` sees an empty store at this gen.
+    /// [`reboot`](Self::reboot). Its repl wires die first, with the frames
+    /// they hold in transit: a peer receives nothing of it after this call and
+    /// reads each of its streams ended (crash-to-close, not a fabric
+    /// partition). The dropped core releases the last store and supervisor
+    /// `Arc`s it held, and a lingering `get` sees an empty store at this gen.
     pub fn crash(&mut self) {
-        if let Some(mut core) = self.core.take() {
-            core.abort();
-        }
+        self.end_process();
         self.store = Arc::new(ReplicatingCallStore::new(self.gen, self.clock.clone()));
         self.retire_incarnation("crash");
+    }
+
+    /// End the live process, if any: its repl wires die with what they hold
+    /// in transit, then its core's tasks are aborted.
+    fn end_process(&mut self) {
+        if let Some(mut core) = self.core.take() {
+            self.wiring.fabric.apply_fault(Fault::Crash { node: self.wiring.listen_addr });
+            core.abort();
+        }
     }
 
     /// The ledger key of this node's live incarnation (`b1#g2`), also its
@@ -106,14 +115,13 @@ impl ReplicatedB2buaSut {
 
     /// The next incarnation, on a fresh SIP address when `new_ip` (a new pod
     /// IP: no network continuity with the dead one), else at the one it held.
-    /// Any prior core is aborted first, its timers and SIP endpoint with it,
+    /// Any prior process ends first ([`crash`](Self::crash)'s repl wires and
+    /// aborted core), its timers and SIP endpoint with it,
     /// and the store swap frees the prior store and changelog. The addresses
     /// are set before the core spawns, which reads them; the new core holds no
     /// live call before its reclaim, the pristine restart invariant.
     async fn boot_next(&mut self, new_ip: bool) -> SocketAddr {
-        if let Some(mut core) = self.core.take() {
-            core.abort();
-        }
+        self.end_process();
         self.retire_incarnation("reboot");
         self.alive = Arc::new(AtomicBool::new(true));
         self.gen += 1;

@@ -11,6 +11,7 @@ use b2bua::repl::{
 };
 use b2bua::ReplicationSetup;
 use repl_net::transport::{ListenError, ReplicationListener, ReplicationNetwork};
+use repl_net_testkit::SimulatedReplicationNetwork;
 use sip_clock::Clock;
 use topology::{Peer, SimulatedMembership};
 
@@ -19,6 +20,9 @@ use topology::{Peer, SimulatedMembership};
 pub(super) struct ReplWiring {
     /// Shared (recording) replication fabric every node listens/connects on.
     pub(super) network: Arc<dyn ReplicationNetwork>,
+    /// The simulated fabric under `network`, where the node's process death
+    /// kills the wires it sends on ([`Fault::Crash`](repl_net_testkit::Fault::Crash)).
+    pub(super) fabric: Arc<SimulatedReplicationNetwork>,
     /// The cluster's LIVE replication addresses, shared by every node: the
     /// resolver reads them per connect attempt (ADR-0012 D3), so re-pointing
     /// an ordinal at a replacement's listen address reaches the running peers.
