@@ -17,6 +17,9 @@ pub enum CdrDrop {
     /// No broker session could publish: the reconnect backoff held, or the
     /// connect attempt failed or timed out.
     NoBroker,
+    /// The broker blocked the connection (`connection.blocked`, a resource
+    /// alarm): the record was not published, the connection kept.
+    Blocked,
     /// Every slot of the confirm window stayed taken past the publish bound.
     WindowFull,
     /// The broker session ended before or during the publish.
@@ -37,12 +40,13 @@ pub enum CdrDrop {
 
 impl CdrDrop {
     /// Every reason, in declaration order.
-    pub const ALL: [CdrDrop; 12] = [
+    pub const ALL: [CdrDrop; 13] = [
         CdrDrop::BufferFull,
         CdrDrop::Closed,
         CdrDrop::CloseDeadline,
         CdrDrop::Encode,
         CdrDrop::NoBroker,
+        CdrDrop::Blocked,
         CdrDrop::WindowFull,
         CdrDrop::PublishFailed,
         CdrDrop::Nacked,
@@ -60,6 +64,7 @@ impl CdrDrop {
             CdrDrop::CloseDeadline => "close_deadline",
             CdrDrop::Encode => "encode",
             CdrDrop::NoBroker => "no_broker",
+            CdrDrop::Blocked => "blocked",
             CdrDrop::WindowFull => "window_full",
             CdrDrop::PublishFailed => "publish_failed",
             CdrDrop::Nacked => "nacked",

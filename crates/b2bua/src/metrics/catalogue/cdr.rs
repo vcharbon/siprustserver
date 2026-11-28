@@ -26,6 +26,7 @@ assert_exposition_order!(
     CloseDeadline,
     Encode,
     NoBroker,
+    Blocked,
     WindowFull,
     PublishFailed,
     Nacked,
@@ -56,7 +57,7 @@ pub const WRITTEN: Family = Family::counter(
 pub const DROPPED: Family = Family::counter(
     "b2bua_cdr_dropped_total",
     Labels::Product(&[DROP_REASON]),
-    "CDRs that ended undelivered, by reason: buffer_full (the submit queue was full), closed (handed to the sink after its close began), close_deadline (queued, being written or awaiting its confirm when the close deadline passed), encode (the encoder refused the call), no_broker (no broker session: the reconnect backoff, or a failed or timed-out connect), window_full (the confirm window stayed full past the publish bound), publish_failed (the session ended before or during the publish), nacked, returned (unroutable), unconfirmed (no confirm: the confirm bound passed, the connection was lost or the session ended first; the record may still reach the queue), file_write (the file refused the line), panic (the sink, its drainer or its confirm tracker panicked). Each record handed to the sink counts once, here or in b2bua_cdr_written_total",
+    "CDRs that ended undelivered, by reason: buffer_full (the submit queue was full), closed (handed to the sink after its close began), close_deadline (queued, being written or awaiting its confirm when the close deadline passed), encode (the encoder refused the call), no_broker (no broker session: the reconnect backoff, or a failed or timed-out connect), blocked (the broker blocked the connection under a resource alarm; the connection is kept and publishes resume once it unblocks), window_full (the confirm window stayed full past the publish bound), publish_failed (the session ended before or during the publish), nacked, returned (unroutable), unconfirmed (no confirm: the confirm bound passed, the connection was lost or the session ended first; the record may still reach the queue), file_write (the file refused the line), panic (the sink, its drainer or its confirm tracker panicked). Each record handed to the sink counts once, here or in b2bua_cdr_written_total",
 );
 
 pub const QUEUE_OLDEST_AGE: Family = Family::gauge(

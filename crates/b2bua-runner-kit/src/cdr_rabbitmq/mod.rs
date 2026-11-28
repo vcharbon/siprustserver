@@ -18,6 +18,10 @@
 //! half-used is retired, its earlier publishes still counted by their confirms
 //! ([`CdrWriter::after_panic`]).
 //!
+//! A connection the broker blocks (`connection.blocked`, a resource alarm)
+//! is kept: each record is dropped at once ([`CdrDrop::Blocked`]) until the
+//! broker unblocks it, so an alarm costs records, never a reconnect storm.
+//!
 //! Bounds: the writer runs behind the kit's `BufferedCdrWriter` drainer (the
 //! grammar refuses `B2BUA_CDR_QUEUE=0` beside a URL); every broker wait is
 //! bounded by [`CdrDeliveryBounds`], so a broker fault becomes dropped records,
@@ -244,6 +248,9 @@ impl CdrWriter for RabbitMqCdrWriter {
         let Some(session) = self.session(&mut link).await else {
             return self.tally.dropped(handed_at, CdrDrop::NoBroker);
         };
+        if session.blocked() {
+            return self.tally.dropped(handed_at, CdrDrop::Blocked);
+        }
         #[cfg(test)]
         fault::panic_if(payload == fault::PANICS_HOLDING_THE_LINK, "holding the link");
         let deadline = Instant::now() + self.settings.bounds.publish_timeout;

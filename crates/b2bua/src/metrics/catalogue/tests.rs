@@ -142,7 +142,7 @@ fn a_cdr_series_carries_its_own_count() {
         let got = value_of(&text, &cdr::DROPPED, &[("reason", why.label())]);
         assert_eq!(got, (n + 1).to_string(), "{why:?}");
     }
-    assert_eq!(m.cdr_dropped_total(), (1..=12).sum::<u64>());
+    assert_eq!(m.cdr_dropped_total(), (1..=13).sum::<u64>());
     for (n, outcome) in BrokerConnect::ALL.into_iter().enumerate() {
         let got = value_of(&text, &cdr::BROKER_CONNECTS, &[("outcome", outcome.label())]);
         assert_eq!(got, (n + 1).to_string(), "{outcome:?}");

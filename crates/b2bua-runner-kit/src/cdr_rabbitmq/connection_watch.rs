@@ -3,7 +3,8 @@
 //! or failed, a missed heartbeat, a broker's `connection.close` or
 //! `channel.close` with an error code), so a connection that dies while no
 //! record is publishing is retired then, its socket shut down and its end
-//! logged, rather than at the next record.
+//! logged, rather than at the next record. A block and its lift are logged;
+//! the session reads the block itself before each publish.
 
 use std::sync::Arc;
 
@@ -21,9 +22,18 @@ pub(super) fn watch_connection(connection: &Connection, health: Arc<Health>) -> 
     let mut events = connection.events_listener();
     tokio::spawn(async move {
         while let Some(event) = events.next().await {
-            if let Event::Error(e) = event {
-                health.end_on_error(BrokerSessionEnd::ConnectionLost, &e);
-                return;
+            match event {
+                Event::Error(e) => {
+                    health.end_on_error(BrokerSessionEnd::ConnectionLost, &e);
+                    return;
+                }
+                Event::ConnectionBlocked(reason) => {
+                    tracing::warn!(%reason, "the CDR broker blocked the connection: records drop until it unblocks");
+                }
+                Event::ConnectionUnblocked => {
+                    tracing::info!("the CDR broker unblocked the connection");
+                }
+                _ => {}
             }
         }
     })
