@@ -218,7 +218,6 @@ fn rfc3550_a1_a_restart_begins_a_numbering_the_restarts_order() {
     assert_eq!(t.observe(Seq::new(10)), Arrival::Jump);
     assert_eq!(t.observe(Seq::new(11)), Arrival::Restart { extended: ext(11), jump: ext(10) });
     assert_eq!(t.restarts(), 1);
-    assert!((0, ext(50001)) < (t.restarts(), ext(10)), "the jump's packet comes after");
     assert_eq!(t.observe(Seq::new(40000)), Arrival::Jump);
     assert_eq!(
         t.observe(Seq::new(40001)),

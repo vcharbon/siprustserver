@@ -153,7 +153,7 @@ proptest! {
 struct Reach {
     full_rtp: usize,
     views: [usize; 5],
-    padded_views: usize,
+    padded_views: [usize; 5],
     report_extensions: usize,
     sdes_of_chunks: usize,
 }
@@ -178,7 +178,7 @@ impl Reach {
             RtcpView::Opaque => 4,
         };
         self.views[kind] += 1;
-        self.padded_views += usize::from(p.padding() > 0 && kind < 4);
+        self.padded_views[kind] += usize::from(p.padding() > 0);
     }
 }
 
@@ -210,7 +210,7 @@ fn the_near_forms_reach_every_view() {
     let tenth = draws / 10;
     assert!(reach.full_rtp >= tenth, "{reach:?}");
     assert!(reach.views.iter().all(|n| *n > 20), "{reach:?}");
-    assert!(reach.padded_views >= tenth, "{reach:?}");
+    assert!(reach.padded_views[..4].iter().all(|n| *n > 20), "{reach:?}");
     assert!(reach.report_extensions >= tenth, "{reach:?}");
     assert!(reach.sdes_of_chunks >= tenth, "{reach:?}");
 }
