@@ -3,6 +3,7 @@
 //! side; the two uses' levels; arbitrary records and arbitrary scripts.
 
 mod arbitrary;
+mod element_pairs;
 mod marker;
 mod pass_through;
 mod records;
