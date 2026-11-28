@@ -243,6 +243,43 @@ mod tests {
         done_rx.recv_timeout(JOIN_TIMEOUT).expect("guard drop joins the writer thread");
     }
 
+    /// A sink whose every write holds its thread until the test ends: a
+    /// stdout nobody reads.
+    struct Stalled(Mutex<std::sync::mpsc::Receiver<()>>);
+
+    impl Write for Stalled {
+        fn write(&mut self, _data: &[u8]) -> io::Result<usize> {
+            let _ = self.0.lock().unwrap().recv();
+            Err(io::Error::other("the reader is gone"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A stdout that no longer reads, the queue full behind the line it
+    /// holds: the guard's drop returns within half a second all the same, the
+    /// queued lines dropped. Real threads and a real clock.
+    #[test]
+    fn a_stalled_stdout_holds_the_guards_drop_half_a_second_at_most() {
+        let (_never, gate) = std::sync::mpsc::channel();
+        let (make, guard) = spawn_into(Stalled(Mutex::new(gate)), 4).expect("the writer starts");
+        for i in 0..8 {
+            let mut w = make.make_writer();
+            w.write_all(format!("line-{i}\n").as_bytes()).unwrap();
+        }
+        let (done_tx, done_rx) = sync_channel::<Duration>(1);
+        std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            drop(guard);
+            let _ = done_tx.send(started.elapsed());
+        });
+        let took = done_rx.recv_timeout(Duration::from_millis(900));
+        assert!(took.is_ok_and(|took| took >= Duration::from_millis(500)), "{took:?}");
+        drop(make);
+    }
+
     #[test]
     fn the_spawned_writer_writes_a_burst_in_emission_order() {
         const LINES: usize = 200;
