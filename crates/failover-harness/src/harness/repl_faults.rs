@@ -60,6 +60,20 @@ impl FailoverHarness {
         self.mark(from, Some(to), "stall", &format!("{src} → {dst} held"));
     }
 
+    /// Hold the writes `from` serves to `to`: the frames `from`'s listener
+    /// serves down the streams `to`'s pullers opened, present and future.
+    /// `to`'s pull requests still reach `from`, and `from`'s pullers stream
+    /// from `to` both ways, so `to`'s writes reach `from` while none of
+    /// `from`'s reach `to`. What is held flushes in order on
+    /// [`resume`](Self::resume) or [`heal`](Self::heal). Names each ordinal's
+    /// current incarnation. Marker.
+    pub fn hold_writes(&mut self, from: &str, to: &str) {
+        self.tamper();
+        let (src, dst) = (self.repl_listen(from), self.repl_listen(to));
+        self.repl_sim.apply_fault(Fault::StallServed { src, dst });
+        self.mark(from, Some(to), "hold-writes", &format!("{src} → {dst} served frames held"));
+    }
+
     /// Close every replication stream between two workers, both directions,
     /// as a reset does: each end reads its stream ended. A stream either
     /// opens while the cut lasts dies as soon as it is attributed, until

@@ -42,8 +42,21 @@ pub enum Fault {
         /// Destination endpoint.
         dst: SocketAddr,
     },
-    /// Resume a paused direction: a [`Fault::Stall`] (node or wire) and a
-    /// [`Fault::Block`] (wire only) alike; buffered frames flush in order.
+    /// Pause what `src`'s listener serves toward `dst`, between two declared
+    /// endpoints: the frames on the streams `dst`'s pullers opened to `src`
+    /// are held, buffered in order until a [`Fault::Resume`] or
+    /// [`Fault::Heal`]. Every other wire between the two runs: `dst`'s pull
+    /// requests still reach `src`, and the streams `src`'s pullers open to
+    /// `dst` carry both directions.
+    StallServed {
+        /// The declared endpoint whose listener's frames are held.
+        src: SocketAddr,
+        /// The declared endpoint whose pullers read them.
+        dst: SocketAddr,
+    },
+    /// Resume a paused direction: a [`Fault::Stall`] (node or wire), a
+    /// [`Fault::StallServed`] and a [`Fault::Block`] (wire only) alike;
+    /// buffered frames flush in order.
     Resume {
         /// Source endpoint.
         src: SocketAddr,
@@ -174,9 +187,15 @@ impl SimulatedReplicationNetwork {
             Fault::Stall { src, dst } => {
                 sh.dir(src, dst).stalled.store(true, Ordering::SeqCst);
             }
+            Fault::StallServed { src, dst } => {
+                sh.edit_node_fault(src, dst, |n| n.served_stalled = true);
+            }
             Fault::Resume { src, dst } => {
                 if node_pair(src, dst) {
-                    sh.edit_node_fault(src, dst, |n| n.stalled = false);
+                    sh.edit_node_fault(src, dst, |n| {
+                        n.stalled = false;
+                        n.served_stalled = false;
+                    });
                 } else {
                     let d = sh.dir(src, dst);
                     d.stalled.store(false, Ordering::SeqCst);

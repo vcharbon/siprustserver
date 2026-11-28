@@ -181,6 +181,9 @@ struct NodeFault {
     delay_ms: Option<u64>,
     /// Delivery held; buffered in order until a `Resume` or `Heal`.
     stalled: bool,
+    /// Delivery held on the wires whose source is the listener itself, the
+    /// frames it serves; buffered in order until a `Resume` or `Heal`.
+    served_stalled: bool,
     /// Every wire in the direction dies; a reopened one dies once attributed.
     cut: bool,
 }
@@ -626,8 +629,10 @@ fn spawn_wire(shared: Arc<SimShared>, src: SocketAddr, dst: SocketAddr) -> Wire 
         };
         let dead = || dir_actor.is_dead() || view.node_fault().cut;
         let held = || {
+            let node = view.node_fault();
             dir_actor.stalled.load(Ordering::SeqCst)
-                || view.node_fault().stalled
+                || node.stalled
+                || (node.served_stalled && shared_actor.is_listener(view.wire.0))
                 || view.partitioned()
         };
 
