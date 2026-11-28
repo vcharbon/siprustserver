@@ -242,21 +242,23 @@ fn stated_lines(set: &StatedHeaders) -> u64 {
 }
 
 /// The longest JSON encoding of one service's value in the call's ext or a
-/// leg's. The media relay anchor's slot ([`crate::anchor::ANCHOR_EXT`]) is
-/// the core's, no service's, and is not counted.
+/// leg's. The media relay anchor's slot of the call's ext
+/// ([`crate::anchor::ANCHOR_EXT`]) is the core's, no service's, and is not
+/// counted; a leg's ext holds no core slot, and each of its values counts.
 pub fn ext_bytes(call: &Call) -> u64 {
     let legs = std::iter::once(&call.a_leg).chain(call.b_legs.iter());
-    legs.map(|l| longest(l.ext.as_ref()))
-        .chain(std::iter::once(longest(call.ext.as_ref())))
+    legs.map(|l| longest(l.ext.as_ref(), None))
+        .chain(std::iter::once(longest(call.ext.as_ref(), Some(crate::anchor::ANCHOR_EXT))))
         .max()
         .unwrap_or(0)
 }
 
-/// The longest JSON encoding of one service's value in `ext`.
-fn longest(ext: Option<&ExtMap>) -> u64 {
+/// The longest JSON encoding of one value in `ext`, the value of `core`'s
+/// slot left out.
+fn longest(ext: Option<&ExtMap>, core: Option<&str>) -> u64 {
     let services = |ext: &ExtMap| {
         ext.iter()
-            .filter(|(key, _)| key.as_str() != crate::anchor::ANCHOR_EXT)
+            .filter(|(key, _)| Some(key.as_str()) != core)
             .map(|(_, value)| encoded_len(value))
             .max()
             .unwrap_or(0)

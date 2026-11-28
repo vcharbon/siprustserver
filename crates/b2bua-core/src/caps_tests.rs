@@ -139,6 +139,10 @@ fn the_media_relay_anchors_slot_is_no_services_value() {
     let at = "203.0.113.1:30000".parse().unwrap();
     crate::anchor::set_anchor(&mut call, &crate::anchor::CallAnchor::granted(session, at, at));
     assert_eq!(ext_bytes(&call), r#""ab""#.len() as u64);
+    let a_leg = call.a_leg.leg_id.clone();
+    let on_a_leg = serde_json::json!("abcd");
+    call::helpers::set_leg_ext(&mut call, &a_leg, crate::anchor::ANCHOR_EXT, on_a_leg);
+    assert_eq!(ext_bytes(&call), r#""abcd""#.len() as u64, "a leg's slot of that name counts");
 }
 
 #[test]
