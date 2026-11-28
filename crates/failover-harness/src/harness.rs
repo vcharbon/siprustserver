@@ -1030,14 +1030,8 @@ impl FailoverHarness {
             .map(|p| self.bound_member(p))
             .chain(published.map(|p| Peer::new(p, p).with_identity(incarnation_key(p, gen))))
             .collect();
-        // The node connects through its own handle on the fabric: a stream it opens
-        // is attributed to its listen address at `connect`, so a partition refuses
-        // the connect rather than holding a stream the puller counts as reached, and
-        // an elder incarnation beside its replacement keeps its own streams. A
-        // reboot keeps the handle: it listens where the incarnation it replaces did.
-        let network = self.repl_recording.over(Arc::new(self.repl_sim.as_node(listen_addr)));
         let wiring = ReplWiring {
-            network: Arc::new(network) as Arc<dyn ReplicationNetwork>,
+            network: self.node_network(listen_addr),
             fabric: self.repl_sim.clone(),
             addresses: self.repl_resolver.clone(),
             peers: peer_list,

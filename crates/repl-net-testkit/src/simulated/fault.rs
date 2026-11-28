@@ -42,7 +42,8 @@ pub enum Fault {
         /// Destination endpoint.
         dst: SocketAddr,
     },
-    /// Resume a stalled direction: buffered frames flush in order.
+    /// Resume a paused direction: a [`Fault::Stall`] (node or wire) and a
+    /// [`Fault::Block`] (wire only) alike; buffered frames flush in order.
     Resume {
         /// Source endpoint.
         src: SocketAddr,
@@ -61,7 +62,8 @@ pub enum Fault {
     },
     /// Partition two endpoints: hold delivery in **both** directions (frames
     /// buffer in order and flush on [`Fault::Heal`]) and refuse new `connect`s
-    /// between them until then.
+    /// between them until then. The streams the two nodes' pullers opened
+    /// from ephemeral locals are held too, at their next delivery.
     Partition {
         /// One endpoint.
         a: SocketAddr,
@@ -70,7 +72,9 @@ pub enum Fault {
     },
     /// Heal a partition: clear the block so a fresh `connect` succeeds, and
     /// clear every node fault between the two endpoints, both directions, and
-    /// a [`Fault::BlackHole`] on either.
+    /// a [`Fault::BlackHole`] on either. A connection the partition cut stays
+    /// dead; a fresh one starts on a clean wire state. Held streams between
+    /// the two flush now, in order.
     Heal {
         /// One endpoint.
         a: SocketAddr,
@@ -94,7 +98,7 @@ pub enum Fault {
     /// window slot), the block is cleared by [`Fault::Resume`], or the direction
     /// is later [`Cut`](Fault::Cut)/[`ErrorAfter`](Fault::ErrorAfter). This is the
     /// half-open / hung-peer case that a clean `Cut` (immediate close) does not
-    /// cover.
+    /// cover. Arming it only makes a later `send` park once the window fills.
     Block {
         /// Source endpoint.
         src: SocketAddr,
@@ -103,8 +107,8 @@ pub enum Fault {
     },
     /// **Network error after a delay** on `src → dst`: after `ms` elapse, an
     /// established `send` returns [`SendError::Io`], the delivery actor tears the
-    /// inbound down (`recv` → `None`), and a fresh [`connect_from`] on this pair
-    /// is rejected with [`ConnectError::Io`] — modelling a reset (ECONNRESET)
+    /// inbound down (`recv` → `None`, an idle connection included), and a fresh
+    /// [`connect_from`] on this pair is rejected with [`ConnectError::Io`] — modelling a reset (ECONNRESET)
     /// some time into the connection's life, distinct from a clean `Cut`.
     ///
     /// [`connect_from`]: SimulatedReplicationNetwork::connect_from
@@ -171,9 +175,6 @@ impl SimulatedReplicationNetwork {
                 sh.dir(src, dst).stalled.store(true, Ordering::SeqCst);
             }
             Fault::Resume { src, dst } => {
-                // Resume clears any pause on this direction: a `Stall` (delivery
-                // hold, node or wire) and a `Block` (writer backpressure
-                // black-hole, wire only) alike.
                 if node_pair(src, dst) {
                     sh.edit_node_fault(src, dst, |n| n.stalled = false);
                 } else {
@@ -202,9 +203,6 @@ impl SimulatedReplicationNetwork {
                     st.cut.store(true, Ordering::SeqCst);
                     st.wake.notify_waiters();
                 }
-                // Streams the two nodes' pullers already opened run between
-                // ephemeral locals, not the listen pair: they are held at
-                // delivery on the owner compare, so wake them to re-read it.
                 sh.wake_all();
             }
             Fault::Heal { a, b } => {
@@ -212,13 +210,9 @@ impl SimulatedReplicationNetwork {
                     let mut p = sh.partitions.lock().unwrap();
                     p.remove(&(a, b));
                     p.remove(&(b, a));
-                    // The cut DirStates stay cut (existing conns are dead); a fresh
-                    // connect creates new DirStates. Drop the stale ones so the new
-                    // direction starts clean.
                     let mut ds = sh.dir_state.lock().unwrap();
                     ds.remove(&(a, b));
                     ds.remove(&(b, a));
-                    // Every node fault between the two, both directions.
                     let mut nf = sh.node_faults.lock().unwrap();
                     nf.remove(&(a, b));
                     nf.remove(&(b, a));
@@ -227,7 +221,6 @@ impl SimulatedReplicationNetwork {
                     holes.remove(&b);
                 }
                 sh.black_hole_lifted.notify_waiters();
-                // Held streams between the two nodes flush now, in order.
                 sh.wake_all();
             }
             Fault::DropOnOverflow { src, dst } => {
@@ -235,17 +228,12 @@ impl SimulatedReplicationNetwork {
                 sh.dir(src, dst).drop_on_overflow.store(true, Ordering::SeqCst);
             }
             Fault::Block { src, dst } => {
-                // Arm the flow-control black-hole. No wake needed: arming only
-                // makes a *future* send park once the window fills.
                 sh.dir(src, dst).block.store(true, Ordering::SeqCst);
             }
             Fault::ErrorAfter { src, dst, ms } => {
                 let d = sh.dir(src, dst);
                 let at = tokio::time::Instant::now() + Duration::from_millis(ms);
                 *d.error_at.lock().unwrap() = Some(at);
-                // Drive the error on the live (established) connection: after the
-                // delay, flip `errored` and wake the actor so it tears the inbound
-                // down (recv → None) even if the connection is otherwise idle.
                 let d2 = d.clone();
                 tokio::spawn(async move {
                     tokio::time::sleep_until(at).await;

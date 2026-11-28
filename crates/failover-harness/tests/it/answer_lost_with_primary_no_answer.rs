@@ -510,8 +510,6 @@ async fn an_answer_routed_to_the_survivor_after_the_reclaim_draws_no_second_fina
     let hydrated_before = b2.metrics().repl_takeover_hydrated_total();
     let relayed_before = b2.metrics().routed_relayed_total();
 
-    // ── the callee answers: the proxy still routes to the survivor, which
-    //    relays the 2xx and the ACK to the primary ─────────────────────────────
     uas.respond(200, "OK").with_sdp(ANSWER).await;
     call.expect(200).await;
     let mut dialog = call.ack().await;

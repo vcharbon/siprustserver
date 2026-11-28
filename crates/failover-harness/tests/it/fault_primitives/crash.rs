@@ -23,7 +23,6 @@ async fn crash_stops_every_frame_and_datagram_from_the_node() {
     let name = "fault-crash-stops-everything";
     let Cluster { mut fh, alice, bob, proxy, mut w_b1, mut w_b2 } = spawn_cluster(name).await;
 
-    // ── an established, replicated call ──────────────────────────────────────
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
     let mut uas = bob.receive("INVITE").await;
     let (pri_ord, _bak_ord) = worker_ordinals(uas.request());
@@ -43,7 +42,6 @@ async fn crash_stops_every_frame_and_datagram_from_the_node() {
     assert!(owned.len() >= 2, "the primary owns its lane and its pullers' locals: {owned:?}");
     let pri_sip = primary.sip_addr();
 
-    // ── the crash ────────────────────────────────────────────────────────────
     fh.mark(&pri_ord, None, "crash", "the serving node dies");
     let crash_seq = last_marker_seq(&fh);
     primary.crash();
@@ -51,11 +49,9 @@ async fn crash_stops_every_frame_and_datagram_from_the_node() {
     survivor.simulate_peer_removed(&pri_ord);
     fh.advance(Duration::from_secs(2)).await;
 
-    // ── the caller ends the call: the survivor takes it over ─────────────────
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     fh.advance(Duration::from_secs(2)).await;
 
-    // ── nothing left the dead node since the marker ──────────────────────────
     let report = fh.repl_report();
     let sent_by_dead: Vec<&CapturedFrame> = report
         .frames
@@ -83,7 +79,6 @@ async fn crash_stops_every_frame_and_datagram_from_the_node() {
         "the survivor saw the dead node's stream close",
     );
 
-    // ── reboot: the ended call is discharged once ───────────────────────────
     fh.advance(Duration::from_secs(30)).await;
     reboot_and_ready(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     let reboot_seq = last_marker_seq(&fh);

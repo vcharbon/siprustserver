@@ -46,6 +46,16 @@ impl super::FailoverHarness {
         self.worker_replica = replica;
         self
     }
+
+    /// The recorded replication network of the node listening at `listen_addr`:
+    /// its own handle on the fabric. A stream it opens is attributed to its
+    /// listen address at `connect`, so a partition refuses the connect rather
+    /// than holding a stream the puller counts as reached, and an elder
+    /// incarnation beside its replacement keeps its own streams. A reboot keeps
+    /// the handle: it listens where the incarnation it replaces did.
+    pub(super) fn node_network(&self, listen_addr: SocketAddr) -> Arc<dyn ReplicationNetwork> {
+        Arc::new(self.repl_recording.over(Arc::new(self.repl_sim.as_node(listen_addr))))
+    }
 }
 
 impl ReplWiring {
