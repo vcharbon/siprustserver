@@ -13,6 +13,7 @@ use super::{
     UnsupportedExtension420, UnsupportedExtension421, UnsupportedMethod405Allow,
 };
 
+mod answers;
 mod relayed;
 
 const ALICE: &str = "127.0.0.1:5060";
@@ -423,6 +424,22 @@ fn a_recognised_require_is_not_an_occasion() {
     assert!(run(&UnsupportedExtension420, &msgs).is_empty());
 }
 
+/// RFC 3261 §8.2.2.3: a UAS ignores `Require` in a CANCEL and in the ACK of a
+/// non-2xx, and no ACK draws a response, so neither opens a 420 occasion; the
+/// sender's own miss is `no-require-on-cancel-or-ack`'s.
+#[test]
+fn a_cancel_or_an_ack_demanding_an_extension_opens_no_require_occasion() {
+    let cancelled = [
+        taken(1_000, "INVITE", "z9hG4bK-i", 1, ""),
+        taken(2_000, "CANCEL", "z9hG4bK-i", 1, "Require: frobnicate\r\n"),
+        answered(3_000, 200, "CANCEL", "z9hG4bK-i", 1, ""),
+        answered(4_000, 487, "INVITE", "z9hG4bK-i", 1, ""),
+        taken(5_000, "ACK", "z9hG4bK-i", 1, "Require: frobnicate\r\n"),
+    ];
+    let f = run(&UnsupportedExtension420, &cancelled);
+    assert!(f.is_empty(), "{f:?}");
+}
+
 /// The `Require` tags are what make the occasion exist, so a request the
 /// vantage carried no header block for is no occasion.
 #[test]
@@ -433,69 +450,6 @@ fn a_request_with_no_head_opens_no_require_occasion() {
     ];
     msgs[0].head = None;
     assert!(run(&UnsupportedExtension420, &msgs).is_empty());
-}
-
-/// [`taken`] on the dialog `at`/`bt`.
-fn taken_in_dialog(at_us: u64, method: &str, branch: &str, cseq: u32, extra: &str) -> Msg {
-    Msg { to_tag: Some("bt".to_string()), ..taken(at_us, method, branch, cseq, extra) }
-}
-
-/// Alice's BYE of the dialog `at`/`bt`, answered 200 at `at_us`.
-fn bye_ended(at_us: u64) -> [Msg; 2] {
-    [
-        taken_in_dialog(at_us - 500, "BYE", "z9hG4bK-b", 2, ""),
-        answered(at_us, 200, "BYE", "z9hG4bK-b", 2, ""),
-    ]
-}
-
-/// RFC 3261 §12.2.2: a UAS matches a To-tagged request to its dialogs before
-/// it applies the §8.2 checks; one naming a dialog a BYE ended is refused
-/// 481, which discharges the `Require` occasion.
-#[test]
-fn a_481_to_a_request_on_a_dialog_a_bye_ended_discharges_the_require() {
-    let [bye, ok] = bye_ended(2_000);
-    let msgs = [
-        bye,
-        ok,
-        taken_in_dialog(3_000, "INFO", "z9hG4bK-i", 3, "Require: frobnicate\r\n"),
-        answered(4_000, 481, "INFO", "z9hG4bK-i", 3, ""),
-    ];
-    let all = run(&UnsupportedExtension420, &msgs);
-    assert_eq!(all.len(), 1, "{all:?}");
-    assert!(matches!(all[0].decision, Decision::Compliant), "{:?}", all[0].decision);
-}
-
-/// So for an unrecognised method: the 481 is the answer its ended dialog
-/// owes, before §8.2.1 is reached.
-#[test]
-fn a_481_to_an_unknown_method_on_a_dialog_a_bye_ended_discharges_the_405() {
-    let [bye, ok] = bye_ended(2_000);
-    let msgs = [
-        bye,
-        ok,
-        taken_in_dialog(3_000, "FROBNICATE", "z9hG4bK-x", 3, ""),
-        answered(4_000, 481, "FROBNICATE", "z9hG4bK-x", 3, ""),
-    ];
-    assert!(violations(&UnsupportedMethod405Allow, &msgs).is_empty());
-}
-
-/// A 481 on a dialog no BYE ended, to a request on no dialog (no To-tag),
-/// or to one that arrived before the BYE's 2xx, still owes the 420.
-#[test]
-fn a_481_anywhere_else_is_violated() {
-    let info = |at_us, to_tag: Option<&str>| Msg {
-        to_tag: to_tag.map(str::to_string),
-        ..taken(at_us, "INFO", "z9hG4bK-i", 3, "Require: frobnicate\r\n")
-    };
-    let refused = answered(4_000, 481, "INFO", "z9hG4bK-i", 3, "");
-    let live = [info(3_000, Some("bt")), refused.clone()];
-    assert_eq!(violations(&UnsupportedExtension420, &live).len(), 1, "a live dialog");
-    let [bye, ok] = bye_ended(2_000);
-    let out_of_dialog = [bye.clone(), ok.clone(), info(3_000, None), refused.clone()];
-    assert_eq!(violations(&UnsupportedExtension420, &out_of_dialog).len(), 1, "no To-tag");
-    let [_, late_ok] = bye_ended(3_500);
-    let before_the_end = [bye, info(3_000, Some("bt")), late_ok, refused];
-    assert_eq!(violations(&UnsupportedExtension420, &before_the_end).len(), 1, "before the 2xx");
 }
 
 /// A request the strict reading refuses owes its 400, whatever method it
@@ -649,6 +603,23 @@ fn the_ack_of_a_non_2xx_demanding_an_extension_is_violated() {
         panic!("require evidence: {:?}", f[0].decision)
     };
     assert_eq!((on.as_str(), header.as_str()), ("ACK", "Proxy-Require"));
+}
+
+/// The 200 to a CANCEL answers the CANCEL's own transaction (RFC 3261 §9.2),
+/// never the INVITE's: the cancelled INVITE's branch ends in its 487, so the
+/// ACK riding it acknowledges a non-2xx and owes §8.2.2.3.
+#[test]
+fn the_ack_of_a_cancelled_invite_s_487_demanding_an_extension_is_violated() {
+    let msgs = [
+        taken(1_000, "INVITE", "z9hG4bK-i", 1, ""),
+        taken(2_000, "CANCEL", "z9hG4bK-i", 1, ""),
+        answered(3_000, 200, "CANCEL", "z9hG4bK-i", 1, ""),
+        answered(4_000, 487, "INVITE", "z9hG4bK-i", 1, ""),
+        taken(5_000, "ACK", "z9hG4bK-i", 1, "Require: 100rel\r\n"),
+    ];
+    let f = violations(&NoRequireOnCancelOrAck, &msgs);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].anchor, 4, "the ACK is charged, not the CANCEL");
 }
 
 /// The §13.2.2.4 2xx ACK is a fresh transaction on its own branch: §8.2.2.3

@@ -533,3 +533,12 @@ the call has one CDR.
   cannot tell the two apart; reading the peer's last applied position instead trades
   the duplicate for a lost CDR
   (`deferred_end_of_a_departed_primary.rs`, the reconciled-then-departed cell).
+- **Flush bodies are not bounded by bytes.** A forward write applied to a live takeover
+  copy and a refused forward or reverse flush ride up with their record body: through
+  the router's command channel, then into the call's turn queue as a notice carrying a
+  copy of the body. Neither bounds bytes, and a call's queue always takes an internal
+  event. Each body is at most one record (`B2BUA_CAP_RECORD_BYTES`), one per forward
+  write on a takeover copy, so a router or a call whose turns run slower than the
+  primary writes holds one record per write queued. A refused copy a puller holds until
+  its batch is read whole is one per call the store holds; the readmission gate holds
+  every refused reverse flush that arrives while the endpoint does not read ready.

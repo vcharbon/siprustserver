@@ -1,7 +1,9 @@
 //! The router's rungs of the admission ladder (ADR-0037): a new INVITE is
 //! judged at ingress — capacity, shed, panic-ELU, bucket, event queue, in
 //! [`LADDER`](crate::admission::LADDER) order — before the dispatch offer, so
-//! a refusal opens no per-call queue and waits for no handler permit. A
+//! a refusal opens no per-call queue and waits for no handler permit. An
+//! INVITE on the identity of a call a peer discharged is refused ahead of
+//! the rungs ([`super::discharged`]). A
 //! refused INVITE is answered through its server transaction, which absorbs
 //! its retransmissions and the ACK, and is counted once. An admitted one
 //! spends its CPS token when the offer queues its turn, and counts against
@@ -17,7 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use call::Call;
-use sip_message::SipRequest;
+use sip_message::{SipRequest, SipResponse};
 use sip_txn::TransactionLayer;
 
 use super::RouterCtx;
@@ -170,9 +172,10 @@ pub(super) async fn absorbs_retransmission(
     true
 }
 
-/// Judge the new INVITE `req` of `call_ref` offered as `dispatch` on the
-/// router rungs: refused, it is answered and counted here and `None` is
-/// returned; admitted, the returned hold counts it until its call is born.
+/// Judge the new INVITE `req` of `call_ref` offered as `dispatch`: refused
+/// on the identity of a call a peer discharged ([`super::discharged`]), then
+/// on the router rungs. Refused, it is answered and counted here and `None`
+/// is returned; admitted, the returned hold counts it until its call is born.
 pub(super) async fn admit(
     ctx: &RouterCtx,
     call_ref: &str,
@@ -180,6 +183,10 @@ pub(super) async fn admit(
     src: SocketAddr,
     dispatch: DispatchClass,
 ) -> Option<UnbornCall> {
+    if super::discharged::refuses(ctx, req) {
+        super::discharged::refuse(ctx, req, src).await;
+        return None;
+    }
     match judge(ctx, call_ref, req, dispatch) {
         Some(refused) => {
             answer(&ctx.txn, &ctx.refusals, req, src, refused).await;
@@ -255,9 +262,19 @@ pub(super) async fn answer(
     src: SocketAddr,
     refused: Refused,
 ) {
-    if let Ok(resp) = refusals.answer(req, refused) {
-        let _ = txn.send_response(resp, super::reply_to::reply_to(req, src)).await;
-    }
+    let Ok(resp) = refusals.answer(req, refused) else { return };
+    send(txn, resp, req, src).await;
+}
+
+/// Send `resp`, the final refusing the new INVITE `req` from `src`, through
+/// its server transaction ([`reply_to`](super::reply_to::reply_to)).
+pub(super) async fn send(
+    txn: &TransactionLayer,
+    resp: SipResponse,
+    req: &SipRequest,
+    src: SocketAddr,
+) {
+    let _ = txn.send_response(resp, super::reply_to::reply_to(req, src)).await;
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 use super::*;
+use crate::{Frame, SendError};
 use std::sync::Arc as StdArc;
 use std::time::Duration;
 
@@ -22,6 +23,7 @@ fn data_frame(counter: u64, body: &[u8]) -> Frame {
         body: Some(StdArc::from(body)),
         answered: false,
         incarnation: None,
+        discharged: false,
     }
 }
 

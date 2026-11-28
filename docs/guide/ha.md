@@ -205,6 +205,17 @@ stops immediately (ADR-0055 §6).
 The backup of a call is any peer. The selection does not know zones or racks. Do not put the
 workers of one pool on links that cannot complete the round trip in the sync cap.
 
+**The two owners of a call do not change.** The proxy selects them when the call starts, and
+they stay the owners until the call ends. This is a design restriction:
+
+- When one owner is lost, the call does not get a new backup on a third worker. The other
+  owner serves the call alone. The call has a backup again only when the lost worker returns
+  and completes its bootstrap.
+- Thus the pool tolerates one lost worker at a time. If a second worker is lost while the
+  first is away, the calls whose two owners are those two workers are lost.
+- Put each worker of a pool on its own node: use a required pod anti-affinity on the node.
+  If two workers share a node, one node fault loses each call that they own together.
+
 ## Incidents and timings
 
 All values are the defaults.
@@ -212,6 +223,7 @@ All values are the defaults.
 | Incident | How the pool sees it | What it does | The parties see |
 |---|---|---|---|
 | Planned exit: rolling update, drain, scale-down | The worker gets SIGTERM, or sees its own endpoint withdrawn. | It serves its calls until its backups hold them or the calls end, for 5 s at most. Then it sends its last limiter releases and CDRs, and exits (ADR-0031). A worker with no call exits immediately. | Nothing, for a call that a backup holds. |
+| Worker Service deleted and created again | All endpoints leave the slice at the same time, the endpoint of each worker included. | No worker drains and no backup takes over. Each worker keeps its calls. Until the endpoints return, the proxy has no worker to route a new call to and answers it 503, and it drops an in-dialog request (BYE, re-INVITE) unanswered (ADR-0031). A peer that fails during the gap is taken over only when the endpoints return. | New calls get a 503 for the time of the gap. An in-dialog request goes through on a retransmission after the endpoints return, before the client's transaction timeout (Timer F or B, 32 s); a longer gap fails it, and a selector that matches no pod keeps the gap open. |
 | Worker killed or node lost | The probe of the proxy reads it dead in 2.6 to 3.6 s. Each backup confirms on its own replication stream. | The backup takes over the calls with work in flight, 6 to 8 s at most after the verdict. A quiet call moves on its next request (ADR-0047). | Retransmissions, then the call continues. |
 | Worker slow: its probe answers arrive between 1.6 s and 2 s after the probe | The proxy reads it slow in 2.6 to 3.6 s, and alive after three answers in time. | Nothing is taken over. The worker keeps its calls and gets no new call (ADR-0069). | Slower answers from that worker. |
 | Worker slow, then killed | The proxy reads it dead at most 3.6 s after the last answer it received from it, 3 s after a late one (the slow window and one probe interval). | As for a kill. | As for a kill. |
@@ -226,6 +238,7 @@ All values are the defaults.
 | One proxy lost | The routers remove its routes. | The other proxy routes with the cookie. | Retransmissions. |
 | The POP returns after a total outage | Its proxies read fit again. | It takes its full share at once. The workers' admission refuses the excess with fast 503s. | The SBC retries the refused calls elsewhere. |
 | A backend answers slowly, inside its budget | The request has a deadline (ADR-0039). | The call waits for the answer. | A longer setup. |
+| A turn of a call never returns: a poll stays on the CPU (a query of death) | The watchdog of the worker reads the poll stuck after 10 s of CPU (ADR-0057). | The worker ends that call with its CDR, deletes the copy on the backup, and exits. The backup takes over the other calls. For 212 s after it deletes the copy (a proxy's Timer C of 3 min, plus 64·T1), the backup answers 503 with no `Retry-After` to each new INVITE with the Call-ID and From tag of that call, before it asks the decision backend. It serves all other calls. | Nothing more for the parties of that call. A retry of that call that reaches the backup within 212 s gets 503. When the backup deleted the copy before the exit, and every retry comes within 212 s, the incident costs one worker, not two. A later retry, from a hop whose timeout is longer, is routed and stops the backup the same way. |
 
 At the end of the grace of a planned exit, the worker ends each call that no backup holds. A
 caller in setup gets 503. An established call gets its CDR and nothing on the wire, so the
@@ -239,7 +252,9 @@ when its next request arrives. This prevents a burst of traffic on each failover
 
 1. **Two workers or more.** Each call has one backup. A pool of one worker runs with no HA.
 2. **A fast link between all the workers.** The round trip must complete well below the sync
-   cap. Put the pool in one site.
+   cap. Put the pool in one site. The link must also carry one record at the record cap in
+   2 s: 8 MiB/s at the default cap of 16 MiB. On a slower link, a backup gives up on its
+   replication stream each time the stream carries a record at the cap, then pulls it again.
 3. **One shared key, on the workers and on the proxies.** Each worker gets the same
    `B2BUA_CLUSTER_KEY`, 32 to 64 bytes of text. A worker with replication on refuses to start without it. Give the same
    key to each proxy as `PROXY_CLUSTER_KEY`. A proxy with no key cannot tell the backups that a
@@ -283,6 +298,7 @@ relation and the effect of a higher or lower value.
 | `b2bua_drain_exits_total{reason}` | How each planned exit ended. `caught_up` and `quiescent` are the transparent ones. |
 | `b2bua_clock_wall_divergence_ms` | The drift of the wall clock of the host against its monotonic clock. A step of the host clock shows here. The worker warns above 500 ms. |
 | `b2bua_cdr_dropped_total{reason}` | CDRs that a worker did not deliver, by reason. `close_deadline` counts the CDRs that the exit bound cut. |
+| `b2bua_new_calls_total{reason="discharged"}` | New INVITEs refused because a peer ended a call with the same Call-ID and From tag after a stuck poll. A rise follows a query of death on a peer. |
 
 ## How the guarantee is proven
 

@@ -77,6 +77,36 @@ reconnect and recovery path on a cut.
    call's changelog entry compacts away, so only the scan is a complete snapshot),
    capturing `W = head at scan-start`, then the partition-filtered tail.
 
+   The scan sends its bodies in batches of at most 128 bodies and 4 MiB, a larger
+   body alone, each batch one send under the server's 15 s send stall (ADR-0045).
+   The link between two workers must carry one record at the record cap within the
+   puller's 2 s idle bound: 8 MiB/s at the 16 MiB default. A slower link drops the
+   stream on its largest records, whatever the batching.
+
+   A cold stream cut before its catch-up `Noop` leaves the watermark cold: the next
+   pass scans again, and its tail starts past every delete of the outage, so a call
+   the holder ended between the two passes is in neither. The puller records, per
+   `(peer, flow)` and holder incarnation, the copies each cold pass of a bootstrap
+   left, kept by the supervisor across a respawn. On the first catch-up `Noop`,
+   before the flow reads current or its bootstrap complete, it drops, local-only,
+   each copy an earlier pass left and the last pass did not carry in any frame: no
+   BYE and no CDR, the call ended on its holder
+   (`b2bua_repl_bootstrap_swept_total{flow}`). On the Backup flow the drop is the
+   holder's `Delete` the tail never sent: only an Element the `Delete` guard keeps
+   (ADR-0031 D3) is spared, and a live takeover copy hears the delete as its
+   primary's: it stands down unless it holds a request only it can finish, and then
+   plays on until it sheds (ADR-0047 D7). On the Reclaim flow a copy written here
+   since its pass is spared, and the router reads each drop as a backup's delete
+   (ADR-0047 D8), ahead of the bulk reclaim, so nothing dropped is re-served.
+   Residuals, each held to its body TTL: a bootstrap whose hard timer reclaimed a
+   partial seed sweeps nothing (`b2bua_repl_bootstrap_stalled_total`); a copy a bulk
+   reclaim of another Reclaim flow wrote since its pass is spared; the sweep states
+   no answer to the `Delete` guard, so an Element answered here whose holder
+   answered too, unpublished behind the cut, is kept; a pass of another holder
+   incarnation drops nothing an earlier one left, since that incarnation may not
+   hold its calls yet; a copy the warm tail left before a `ResetToBootstrap` is not
+   recorded.
+
 ### 9. Inbound apply is changelog-silent
 
 9. **Inbound apply is changelog-silent (loopback prevention).** Applying a received
@@ -136,7 +166,7 @@ Tags renumber freely with a proto version bump. Frames:
     | Frame | Dir | Fields | Role |
     |---|---|---|---|
     | **PullRequest** | C→S | `proto_ver, caller, partition, since` | Open one flow. Bootstrap is **implicit** when `since==(0,0)`; else tail. |
-    | **Data** | S→C | `at, op, partition, call_ref, p, b, body_ttl_ms, origin_now_ms, indexes, body?, answered, incarnation?` | One mutation. `op∈{Put,Delete}` — **Create and Update are merged into one idempotent `Put`** (carries a body); `Delete` carries none (delete-wins), and states in `answered` whether the deleting node had answered the call (ADR-0031 D3). A `Put` names the call incarnation its body is of, a `Delete` the one it removed (§"Amendment: `(p,b)` orders one call incarnation"). |
+    | **Data** | S→C | `at, op, partition, call_ref, p, b, body_ttl_ms, origin_now_ms, indexes, body?, answered, incarnation?, discharged` | One mutation. `op∈{Put,Delete}` — **Create and Update are merged into one idempotent `Put`** (carries a body); `Delete` carries none (delete-wins), and states in `answered` whether the deleting node had answered the call (ADR-0031 D3). A `Put` names the call incarnation its body is of, a `Delete` the one it removed (§"Amendment: `(p,b)` orders one call incarnation"). `discharged` is set on a `Delete` only, when the deleting node discharged the call after a stuck poll (ADR-0057 §6): the receiver that applies it refuses a new INVITE on the call's Call-ID and From-tag for 212 s; `false` on a `Put` and on every other `Delete` (`PROTO_VER` 8). |
     | **Noop** | S→C | `at` | Catch-up edge (first ⇒ ready) + idle keepalive (ADR-0045). |
     | **ResetToBootstrap** | S→C | `reason` | `since` fell below the compacted tail → re-bootstrap from `(0,0)`. |
     | **Position** | C→S | `at` | "I have applied everything up to `at`" — the drain's exit signal only (ADR-0031 D2), never a retention or readiness input. |

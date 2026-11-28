@@ -60,6 +60,15 @@ rules close the window's escapes:
   framework-only types: a rule's arm of one is dropped as a defect, as an
   undeclared lifecycle action is.
 
+A rule's other delay is held to `MAX_DELAY_MS` (`i32::MAX` ms, about 24.8 days),
+a longer one armed at it and noted as a defect; a route's maximum call duration,
+on the first route, a failover or a reroute, is held to it too, so the caps that
+grow with the grant read the held value. The startup check refuses a
+`B2BUA_KEEPALIVE_SEC` past it. Every deadline sum on the clock in the pure crates
+saturates; the shell's restore and reclaim passes
+(`router/restore_hygiene.rs`, `router/reclaim/bulk.rs`) move and measure
+ledger deadlines by plain arithmetic, outside this claim.
+
 ### 2. The call record's collections are capped at the insert
 
 `b2bua-core` checks each collection's length when an action would grow it:
@@ -101,6 +110,19 @@ and the teardown's retirement of the call's timers clears it. The shell then:
 - writes the safepoint owing the release of the call's limiter key (ADR-0040), so
   the termination releases every hold the call took, an initial turn's admission
   or an off-turn fold's alike;
+- writes on the safepoint what the transaction layer made true of the event in
+  hand whatever became of the turn, so the teardown starts from the wire as it
+  stands. A non-2xx final to the INVITE that dialled a leg: the client
+  transaction completed and ACKed it (RFC 3261 §17.1.1.3), so that leg awaits no
+  final and is owed no CANCEL (§9.1). An INVITE's `Response` timeout (nothing
+  answered it): the leg's CANCEL then waits unsent in the transaction and the
+  leg awaits nothing.
+  The caller's CANCEL: the layer answered it 200 and her INVITE 487 (§9.2), so
+  she is owed no 503 and the CDR states none. A callee's refusal or dead hop on a
+  route that fails over leaves no leg alive, and the teardown answers the caller
+  at once. A 2xx is not written (its ACK is the call's to send), nor is a
+  provisional, nor the timeout of an INVITE that rang: that INVITE still rings,
+  and its CANCEL's 487 is still coming;
 - answers an in-dialog request in hand, when it holds a server transaction the
   turn would have answered, with the stack's bare `500` built from the event. The
   caller's initial INVITE is not answered here: the verdict's teardown answers it
@@ -111,7 +133,7 @@ and the teardown's retirement of the call's timers clears it. The shell then:
 
 The `fatal-error` verdict then ends the call from its safepoint through the
 normal rules, as it ends a panicked call: `teardown_on_the_wire` sends a BYE to
-each confirmed leg, a CANCEL to each early leg and the bare `503` an unanswered
+each confirmed leg, a CANCEL to each leg whose INVITE still rings and the bare `503` an unanswered
 caller is owed, with `TerminatingTimeout` bounding the wait. The CDR, the limiter
 release and the delete, the backup's copy included, run through the one
 enforcement path. The reaper's verdict turns run with the collection caps off
@@ -227,9 +249,25 @@ other calls over (ADR-0047). The front proxy's runner carries the same watchdog
 and hard exit (`PROXY_STUCK_POLL_CPU_MS`); it holds no call, and its traffic
 moves off it as its route is withdrawn (ADR-0056).
 
+The discharge's delete states the discharge (the mark on the replication
+`Delete`), and the peer that applies it refuses the call's identity, its Call-ID
+and From-tag, until 212 s after the apply: an initial INVITE on it, the previous
+hop's retry placed on that peer or a copy of the stuck INVITE placed there under
+the dead primary's cookie, gets the bare 503 at router ingress, ahead of the
+admission ladder and of any routing consult, and no call is born
+(`b2bua_new_calls_total{reason="discharged"}`). The window is a previous hop's
+Timer C (more than 3 min, RFC 3261 §16.6 item 11), on which a hop that heard the
+100 retries, plus 64·T1 for the copies of the retry, which also covers the copies
+a hop still in Calling sends. The 503 states no `Retry-After`, which would keep
+the previous hop off a healthy node (RFC 3261 §21.5.4). Once the peer applied the
+delete, the caller's own retry placed on it within 212 s does not carry the input
+there; a retry later than that, from a hop whose Timer C or timeout is longer, is
+consulted. The peer holds at most 1 024 identities, the oldest forgotten first;
+an ordinary delete refuses nothing, and a lookup never extends the window.
+
 A spin that escapes §5 thus costs one node per delivery of the input that causes
-it, and the discharge keeps the record from delivering it again; §5 and fuzzing
-are what keep that input from existing.
+it, and the discharge keeps the record, and the call's retries within 212 s, from
+delivering it again; §5 and fuzzing are what keep that input from existing.
 
 ### 7. Detection
 

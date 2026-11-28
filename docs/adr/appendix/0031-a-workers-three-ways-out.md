@@ -42,9 +42,10 @@ ledger and the kind cluster's logs:
   peer, lose the TCP stream, back off (100 ms → 30 s) and retry.
 - **The leaving worker itself** learns nothing from membership: a node filters its own
   ordinal out of its desired peer set and never observes its own withdrawal. SIGTERM is the
-  only signal it has. On SIGTERM it latches `Draining` (OPTIONS 503, `/ready` 503), keeps
-  serving, and waits for its live calls to clear or the grace to elapse. It keeps pulling
-  its peers throughout, so it still folds their progress on its own calls.
+  only signal it has. On SIGTERM it latches `Draining` (OPTIONS `200` with `new=refuse;
+  cause=draining`, `/ready` 503), keeps serving, and waits for its live calls to clear or the
+  grace to elapse. It keeps pulling its peers throughout, so it still folds their progress on
+  its own calls.
 
 The drain's purpose is to keep serving in-flight transactions and to have the time to flush
 the call context to the backup. Without D1 the second half never happens: the peers park the
@@ -203,6 +204,26 @@ kubelet), and it is the precondition D2 needs to know that nothing new will arri
 worker on a static membership never observes itself and keeps quiescence-or-grace. This
 does not make the worker stop serving (D5); it makes it know what the proxy knows, and
 drain then exit as on SIGTERM.
+
+**The whole set gone at once.** Deleting the pool's Service (a forced or replacing
+upgrade, a selector edit) deletes its endpoint list: every member leaves at once, the
+worker itself included, and no member was singled out. A synced snapshot that lists no
+member, after one that listed the worker, is therefore no sighting: the worker latches
+nothing, parks no peer and runs no departure sweep, and keeps its calls and the backup
+copies it holds. One membership reconcile is one stored snapshot, so no
+worker reads the shrinking set in between. The next snapshot that lists a member is read
+as usual: the worker absent beside a peer is a withdrawal, a peer absent beside the
+worker a departure. Residuals: the proxy's registry empties with the list, so it answers
+a new call 503 and drops an in-dialog request unanswered (no ordinal resolves) until the
+list returns; a retransmission after that reaches the worker, within the client's Timer F
+or B (32 s), and a selector that matches no pod keeps the gap open. A peer that dies in the
+gap is not taken over until the list returns: no snapshot shows its departure, and the
+proxy, with no worker listed, sends no dead notice. A pool spread over several slices
+loses them in separate watch events, whose partial sets read as departures; a lone worker
+whose endpoint alone leaves reads the same empty set: it is not withdrawn, and drains only
+on SIGTERM. The
+chart keeps the worker Service when a helm operation would delete it
+(`helm.sh/resource-policy: keep`).
 
 ## The cases after this decision
 
@@ -520,6 +541,14 @@ ADR-0020 X3). Toward a BACKUP the live takeover copy is the record and only its 
 end it, so a `Terminating` or `Terminated` body folds no further than its counter: no CDR,
 no limiter release, no reverse delete. A `Terminating` body ends no call in either
 direction; its counter is adopted and the terminal flush is awaited.
+
+## Considered and rejected
+
+- Stop authoring on SIGTERM: a direct-bound worker must finish its calls (D5).
+- A fixed tombstone TTL from departure: it expires under a live elder whose grace was raised.
+- A compaction that keeps a `Put` ahead of a `Delete`: every call end ships a body plus a
+  `Delete`, and a re-bootstrap still sees the `Delete` alone.
+- A push-based flush: replication stays pull-only (ADR-0011).
 
 ## Residuals
 

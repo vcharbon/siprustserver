@@ -19,7 +19,7 @@ use tokio::sync::Mutex;
 
 use crate::{decode_frame, try_read_framed, Frame};
 
-use super::wire_bytes;
+use super::{append_wire_bytes, wire_bytes, wire_len_bound};
 use super::{
     AcceptError, ConnectError, ListenError, ReplicationConnection, ReplicationListener,
     ReplicationNetwork, SendError, SocketSettings,
@@ -165,18 +165,19 @@ impl ReplicationConnection for RealConnection {
         Ok(())
     }
 
+    /// Every frame encoded, each behind its own length prefix, into ONE
+    /// buffer reserved up front ([`wire_len_bound`]), then a SINGLE write +
+    /// flush: a bootstrap batch costs one
+    /// syscall, one flush and one write-lock acquisition. The bytes on the
+    /// wire are byte-for-byte those of the frames sent one by one, so the
+    /// receiver's framed `recv` is unchanged.
     async fn send_batch(&self, frames: Vec<Frame>) -> Result<(), SendError> {
         if frames.is_empty() {
             return Ok(());
         }
-        // Encode every frame (each with its own length prefix) into ONE buffer,
-        // then a SINGLE write + flush — so a 128-body bootstrap chunk costs one
-        // syscall / one flush / one write-lock acquisition instead of 128. The
-        // bytes on the wire are byte-for-byte identical to sending them
-        // individually, so the receiver's framed `recv` is unchanged.
-        let mut buf = Vec::new();
-        for frame in &frames {
-            buf.extend_from_slice(&wire_bytes(frame)?);
+        let mut buf = Vec::with_capacity(frames.iter().map(wire_len_bound).sum());
+        for frame in frames {
+            append_wire_bytes(&frame, &mut buf)?;
         }
         let mut w = self.write.lock().await;
         w.write_all(&buf).await.map_err(|e| classify_write(&e))?;
@@ -281,6 +282,7 @@ mod tests {
             body: Some(StdArc::from(&b"the-encoded-call-body-bytes"[..])),
             answered: false,
             incarnation: None,
+            discharged: false,
         };
 
         client.send(noop.clone()).await.unwrap();

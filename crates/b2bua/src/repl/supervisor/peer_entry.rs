@@ -5,7 +5,7 @@
 use repl_net::frame::{Partition, Watermark};
 use tokio::sync::watch;
 
-use crate::repl::puller::{ConnectNow, PullerStatus};
+use crate::repl::puller::{CarriedCopies, ConnectNow, PullerStatus};
 
 /// Per-`(ordinal, flow)` retained replication state — survives Park/disconnect/
 /// re-add. One of these per flow lives inside a [`PeerEntry`].
@@ -24,7 +24,12 @@ pub(super) struct FlowState {
     pub(super) current: bool,
     /// Sticky bootstrap-complete flag (X5) — retained across Park. Set when the
     /// puller hit the first catch-up `Noop`, the hard timer fired, or it resumed
-    /// warm.
+    /// warm. Set by the timer, bodies of the scan may be missing: it gates the
+    /// readiness of a flow never connected ([`ready`](Self::ready),
+    /// [`PeerEntry::ready`]) and, on the Reclaim flow,
+    /// [`all_bootstrapped`](super::ReplicationSupervisor::all_bootstrapped);
+    /// never a reached flow's readiness, which reads `current`, nor a drain's
+    /// caught-up read, which reads the flow's `Position` claim.
     pub(super) bootstrap_complete: bool,
     /// Highest reset generation absorbed from any puller for this flow. A puller
     /// bumps its `reset_gen` when the server pushes `ResetToBootstrap` (watermark
@@ -38,6 +43,10 @@ pub(super) struct FlowState {
     pub(super) ever_connected: bool,
     /// Sticky: a connect of this flow to its peer failed at least once.
     pub(super) connect_failed: bool,
+    /// What the cold passes of the flow's bootstrap carried, handed to each
+    /// puller spawned, so a respawn between two passes still sweeps what the
+    /// earlier ones left (ADR-0014 §8).
+    pub(super) carried: CarriedCopies,
 }
 
 impl FlowState {
@@ -59,6 +68,7 @@ impl FlowState {
             reset_gen: 0,
             ever_connected: false,
             connect_failed: false,
+            carried: CarriedCopies::default(),
         }
     }
 

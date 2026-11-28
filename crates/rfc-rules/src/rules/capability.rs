@@ -115,6 +115,8 @@ fn uas_key<'a>(sides: &Sides<'a>, msg: &'a Msg) -> Option<TxnKey<'a>> {
 /// how many rows of the header the correct rejection owes it carried.
 #[derive(Clone, Copy)]
 struct Answer {
+    /// Index into the view's `msgs`.
+    msg: usize,
     status: u16,
     /// `None` where the vantage carried no header block for the answer.
     listed_rows: Option<u32>,
@@ -219,11 +221,12 @@ impl Obligation for AllowSupportedOnInvite {
 ///
 /// The occasion is ONE unrecognised request the endpoint TOOK, keyed by its
 /// transaction. Charges that endpoint. The answer that discharges it is a 405
-/// carrying at least one `Allow` row, or a 481 to a request naming a dialog a
-/// BYE had ended at its taker (§12.2.2: the dialog is matched first) — any
-/// other final, or none at all, is the miss. A request the vantage carried no branch for names no transaction and
-/// is no occasion; an answer whose header block the vantage lost is
-/// `Undecidable`.
+/// carrying at least one `Allow` row, or a 481 to a request that reached its
+/// taker after a BYE on its dialog (§12.2.2: the dialog is matched first) —
+/// any other final, or none at all, is the miss. A 481 to a request that may
+/// have crossed its taker's own BYE is `Undecidable`. A request the vantage
+/// carried no branch for names no transaction and is no occasion; an answer
+/// whose header block the vantage lost is `Undecidable`.
 pub struct UnsupportedMethod405Allow;
 
 impl Obligation for UnsupportedMethod405Allow {
@@ -262,16 +265,23 @@ impl Obligation for UnsupportedMethod405Allow {
 /// The occasion is ONE request the endpoint TOOK whose `Require` names a tag
 /// outside the recognised set, keyed by its transaction. Charges that endpoint.
 /// A 420 carrying at least one `Unsupported` row discharges it, and so does a
-/// 481 to a request naming a dialog a BYE had ended at its taker: the taker
-/// matches the dialog before it reads `Require` (§12.2.2). A request whose
-/// header block the vantage lost is NOT an occasion — the `Require` tags are
-/// what would make it one.
+/// 481 to a request that reached its taker after a BYE on its dialog: the
+/// taker matches the dialog before it reads `Require` (§12.2.2). A 481 to a
+/// request that may have crossed its taker's own BYE is `Undecidable`. A
+/// request whose header block the vantage lost is NOT an occasion — the
+/// `Require` tags are what would make it one. Nor is a CANCEL or an ACK: the
+/// UAS ignores their `Require` (§8.2.2.3), and no ACK draws a response.
 pub struct UnsupportedExtension420;
 
 impl Obligation for UnsupportedExtension420 {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let taken = |msg: &Msg| {
-            matches!(msg.kind, Kind::Request { .. }) && !unsupported_require(msg).is_empty()
+        let taken = |msg: &Msg| match &msg.kind {
+            Kind::Request { method } => {
+                !method.eq_ignore_ascii_case("CANCEL")
+                    && !method.eq_ignore_ascii_case("ACK")
+                    && !unsupported_require(msg).is_empty()
+            }
+            Kind::Response { .. } => false,
         };
         rejections(
             wire,
