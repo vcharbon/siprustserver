@@ -217,6 +217,7 @@ fn a_later_call_from_the_addresses_an_ended_one_stated_trips_no_rule() {
             described("bob-tag-2", BOB, 2200, Direction::SendRecv),
         )],
         ended: None,
+        opening_unseen: false,
     });
     let mut sent = spurt(ALICE, BOB, 0xa, 0, 35, 300);
     sent.extend(spurt(BOB, ALICE, 0xb, 0, 40, 300));
