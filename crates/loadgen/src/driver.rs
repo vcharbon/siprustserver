@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use scenario_harness::actor::ScenarioVerdict;
-use scenario_harness::{AgentBinder, WaiverScope};
+use scenario_harness::WaiverScope;
 use sip_clock::Clock;
 use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore};
 
@@ -40,7 +40,7 @@ mod one_call;
 mod record;
 mod seeds;
 pub(crate) use binding::CALLER;
-use binding::{bind_agents, bind_refusal, call_key, call_routing, KEY_DRAWS};
+use binding::{bind_agents, bind_refusal, call_binder, call_key, call_routing, KEY_DRAWS};
 pub use call_config::{CallConfig, CallTuning};
 pub(crate) use one_call::LossViewsSlot;
 pub use one_call::{LossViews, OneCall};
@@ -300,9 +300,8 @@ pub(crate) async fn run_one(
             Some(w) => mux_net.with_wire_tap(w.tap()),
             None => mux_net,
         });
-        let binder =
-            AgentBinder::mux(net.clone(), transport.clock.clone(), transport.recv_timeout, record);
-        binder.judge_ahead_of_final(losses.ahead_of_final());
+        let timing = (transport.clock.clone(), transport.recv_timeout);
+        let binder = call_binder(net.clone(), timing, record, &losses);
         binder.seed_ids(next_seed(seed_base));
         if let Some(sink) = outcomes {
             binder.call_id_nonce(&sink.call_id_nonce);

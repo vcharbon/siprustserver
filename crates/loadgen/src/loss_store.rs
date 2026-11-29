@@ -153,6 +153,13 @@ impl LossStore {
     }
 }
 
+/// A call's loss-fact store as its mux network is handed it
+/// ([`crate::mux::MuxNetwork::with_copy_tap`]), as [`LossStore::new`] makes
+/// it.
+pub fn loss_fact_store(lossy: bool, wire: Option<CallWire>) -> Arc<dyn CopyTap> {
+    LossStore::new(lossy, wire)
+}
+
 /// The index of `lane` among `lanes`, added when new.
 fn lane_of(lanes: &mut Vec<LaneState>, lane: &Lane) -> usize {
     match lanes.iter().position(|l| l.lane == *lane) {

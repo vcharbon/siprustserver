@@ -1,14 +1,33 @@
-//! A call's agent layout on the mux: its routing, its agent binds, its
-//! correlation key, and the outcome of a refused bind.
+//! A call's agent layout on the mux: its routing, its binder, its agent
+//! binds, its correlation key, and the outcome of a refused bind.
+
+use std::sync::Arc;
+use std::time::Duration;
 
 use e2e_model::LegSpec;
 use scenario_harness::{Agent, AgentBinder};
+use sip_clock::Clock;
 
 use super::seeds::mint_token;
 use super::MuxTransport;
 use crate::class::CallOutcome;
-use crate::mux::{labelled_prefix_leg_picker_defaulting, CallRouting};
+use crate::loss_store::LossStore;
+use crate::mux::{labelled_prefix_leg_picker_defaulting, CallRouting, MuxNetwork};
 use crate::Correlation;
+
+/// The binder of one call's agents on `net`, recording when `record`, each
+/// `recv` bounded by `recv_timeout`. Its dialog judges read from `losses`
+/// whether a request reached the peer ahead of its UA's own final.
+pub(super) fn call_binder(
+    net: Arc<MuxNetwork>,
+    (clock, recv_timeout): (Clock, Duration),
+    record: bool,
+    losses: &Arc<LossStore>,
+) -> AgentBinder {
+    let binder = AgentBinder::mux(net, clock, recv_timeout, record);
+    binder.judge_ahead_of_final(losses.ahead_of_final());
+    binder
+}
 
 /// The per-call routing the driver declares: one correlation token per call,
 /// the callee legs on the callee address, and the R-URI picker when there are
@@ -108,3 +127,6 @@ pub(crate) const CALLER: &str = "alice";
 /// How many numbers a from-user call draws from its case's pool before it is
 /// rejected for contention (every draw held or cooling).
 pub(super) const KEY_DRAWS: usize = 8;
+
+#[cfg(test)]
+mod tests;

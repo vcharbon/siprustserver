@@ -96,10 +96,16 @@ impl LossNotes {
         LossNotes(Backing::Read(source))
     }
 
-    /// Note one dropped datagram, handing it to the watching sink first. A
-    /// set read from a source keeps nothing of its own: its source notes.
+    /// Note one dropped datagram, handing it to the watching sink first.
+    ///
+    /// # Panics
+    ///
+    /// On a set read from a source ([`read_from`](Self::read_from)): its
+    /// source notes, so a datagram noted here would reach no reader.
     pub fn note(&self, lost: LostMessage) {
-        let Backing::Kept(inner) = &self.0 else { return };
+        let Backing::Kept(inner) = &self.0 else {
+            panic!("a loss-note set read from a source is noted by its source");
+        };
         let mut g = inner.lock().unwrap();
         if let Some(sink) = &g.sink {
             sink(&lost);

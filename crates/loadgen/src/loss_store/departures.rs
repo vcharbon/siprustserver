@@ -7,11 +7,11 @@
 //! An early dialog is open at its UAS from its first provisional above 100
 //! carrying the dialog's To-tag, sent whatever its fate, until that tag's
 //! first INVITE final leaves. The order keeps that final, and the first
-//! departure of each request the dialog's tag sends while it is open, or of
-//! a request a copy of which was lost or held, whenever it leaves: a request
-//! first sent and left after the final reached the peer behind it, and so
-//! does the UA's own send order, which the dialog judge reads where the
-//! order holds nothing.
+//! departure of each request the dialog's tag sends while it is open, or,
+//! whenever it leaves, of a request a copy of which was lost or held, sent
+//! under a tag that opened an early dialog: a request first sent and left
+//! after the final reached the peer behind it, and so does the UA's own send
+//! order, which the dialog judge reads where the order holds nothing.
 
 use sip_message::sniff;
 use sip_message::SipResponse;
@@ -38,24 +38,37 @@ struct Departed {
     sender_tag: String,
 }
 
+/// The early dialog one To-tag opened at its UAS.
+#[derive(Debug)]
+struct Window {
+    tag: String,
+    /// No INVITE final under the tag has left yet.
+    open: bool,
+}
+
 /// The departures one call keeps, in the order they left.
 #[derive(Debug, Default)]
 pub(super) struct Departures {
-    /// The To-tags of the early dialogs open at their UAS.
-    open: Vec<String>,
+    /// The early dialogs opened at their UAS, open or closed.
+    windows: Vec<Window>,
     log: Vec<Departed>,
 }
 
 impl Departures {
     /// A copy of `d` was sent, whatever its fate: a provisional above 100 to
-    /// an INVITE opens the early dialog its To-tag names.
+    /// an INVITE opens the early dialog its To-tag names, once.
     pub(super) fn sent(&mut self, d: &Datagram<'_>) {
         let id = d.id();
         let ring = id.status.is_some_and(|s| (101..200).contains(&s));
         let Some(tag) = id.to_tag.filter(|t| ring && !t.is_empty()) else { return };
-        if id.cseq_method == Some("INVITE") && !self.open.iter().any(|t| t == tag) {
-            self.open.push(tag.to_string());
+        if id.cseq_method == Some("INVITE") && !self.windows.iter().any(|w| w.tag == tag) {
+            self.windows.push(Window { tag: tag.to_string(), open: true });
         }
+    }
+
+    /// Whether an early dialog under `tag` is open.
+    fn open(&self, tag: &str) -> bool {
+        self.windows.iter().any(|w| w.open && w.tag == tag)
     }
 
     /// `d` left for the wire; `touched`: a copy of it was lost or held.
@@ -74,14 +87,17 @@ impl Departures {
         match (id.method, id.status) {
             (None, Some(status)) if status >= 200 && id.cseq_method == Some("INVITE") => {
                 let tag = id.to_tag.unwrap_or_default();
-                let Some(at) = self.open.iter().position(|t| t == tag) else { return };
-                self.open.remove(at);
+                let Some(w) = self.windows.iter_mut().find(|w| w.open && w.tag == tag) else {
+                    return;
+                };
+                w.open = false;
                 self.log.push(departed(tag.to_string()));
             }
-            (Some(_), None) if touched || !self.open.is_empty() => {
+            (Some(_), None) if !self.windows.is_empty() => {
                 let tag = sniff::from_tag(d.raw());
                 let entry = departed(tag);
-                let kept = touched || self.open.contains(&entry.sender_tag);
+                let opened = || self.windows.iter().any(|w| w.tag == entry.sender_tag);
+                let kept = self.open(&entry.sender_tag) || (touched && opened());
                 if kept && !self.log.iter().any(|l| l.same_request(&entry)) {
                     self.log.push(entry);
                 }
@@ -124,8 +140,15 @@ impl Departures {
 
 impl HeldBytes for Departures {
     fn held_bytes(&self) -> usize {
-        let Departures { open, log } = self;
-        open.held_bytes() + log.held_bytes()
+        let Departures { windows, log } = self;
+        windows.held_bytes() + log.held_bytes()
+    }
+}
+
+impl HeldBytes for Window {
+    fn held_bytes(&self) -> usize {
+        let Window { tag, open: _ } = self;
+        tag.held_bytes()
     }
 }
 

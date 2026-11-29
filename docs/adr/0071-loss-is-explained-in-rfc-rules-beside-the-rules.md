@@ -56,8 +56,9 @@ gap was explained by one lost number at one site and by every lost number at ano
    transaction's lifetime (64·T1) is not in a later lost copy's chain. It keeps a UA's
    departures only while one of the UA's own early dialogs is open, plus the departure of
    any request with a lost copy. To the actors, a held unreliable provisional reads as lost.
-   On the same call the two providers give each explanation the same answer (`loadgen`
-   `tests/it/loss_views.rs`).
+   On the same call, run on one thread with no copy held or duplicated and every copy of a
+   message within 64·T1 of the one before, the two providers state the same copies in the
+   same order, so each explanation gives the same answer (`loadgen` `tests/it/loss_views.rs`).
 5. **Rules stay batch.** A rule judges a call's whole stream once its traffic is over, and an
    explanation reads the whole call's facts. A load call the generator does not sample runs no
    rules.

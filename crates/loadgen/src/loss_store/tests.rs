@@ -147,6 +147,28 @@ fn a_forks_final_is_no_end_of_the_uas_dialog() {
     assert_eq!(ahead, Some(true));
 }
 
+/// A request a copy of which was lost, sent under a tag that opened no early
+/// dialog (alice's, the caller's), leaves no departure: no final of its
+/// sender's ends a dialog it is on.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn a_lost_request_under_a_tag_that_opened_no_early_dialog_leaves_no_departure() {
+    let ringing = || {
+        let store = LossStore::new(true, None);
+        send(&store, &bob(), &bob_invite_response(180, "B", ""), Fate::Delivered);
+        store
+    };
+    let info = format!(
+        "INFO sip:s@{SUT} SIP/2.0\r\nVia: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK-a1\r\n\
+         From: <sip:a@host>;tag=A\r\nTo: <sip:s@host>;tag=S2\r\nCall-ID: c0@host\r\n\
+         CSeq: 2 INFO\r\nMax-Forwards: 70\r\nContent-Length: 0\r\n\r\n"
+    );
+    let store = ringing();
+    send(&store, &alice(), &info, Fate::Lost);
+    send(&store, &alice(), &info, Fate::Delivered);
+    assert_eq!(store.held_bytes().departures, ringing().held_bytes().departures);
+}
+
 /// The SUT's keepalive OPTIONS `cseq` to bob, and bob's 200 to it.
 fn keepalive(cseq: u32) -> (String, String) {
     let head = |start: &str| {
@@ -250,4 +272,15 @@ fn a_sink_is_handed_each_lost_copy_once() {
     assert_eq!(notes.all().len(), 3);
     store.free();
     assert!(notes.all().is_empty() && store.loss_facts().datagrams.is_empty());
+}
+
+/// The notes read from the store take no note of their own: the store notes.
+#[test]
+#[ignore = "slow lane: loadgen"]
+#[should_panic(expected = "noted by its source")]
+fn the_notes_read_from_the_store_refuse_a_note() {
+    let store = LossStore::new(true, None);
+    send(&store, &alice(), &bob_request("INFO", 2, "z9hG4bK-i2"), Fate::Lost);
+    let noted = store.notes().all().remove(0);
+    store.notes().note(noted);
 }

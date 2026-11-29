@@ -80,6 +80,7 @@ pub use catalogue::CATALOGUE;
 pub use class::{CallOutcome, ResultClass};
 pub use ctx::{CallCtx, CallEnv, CoreIdentity, CorrelationStamp};
 pub use driver::{CallConfig, CallTuning, Driver, DriverCfg, LossViews, MuxTransport, OneCall};
+pub use loss_store::loss_fact_store;
 pub use metrics_server::{serve_metrics, serve_metrics_on, LiveReport, MetricsSurface};
 pub use mix_entry::MixEntry;
 pub use mux::{
