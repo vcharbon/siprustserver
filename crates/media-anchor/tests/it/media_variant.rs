@@ -56,3 +56,20 @@ async fn a_hold_through_the_anchored_b2bua_silences_bob_until_the_resume() {
     let report = anchored.finish().await;
     assert!(report.media_findings().iter().all(|f| !f.gates()), "{:?}", report.media_findings());
 }
+
+/// Alice hangs up by hand while both talk: what bob sends until the BYE
+/// reaches him meets a relay that released the call's ports, as in any
+/// call; the run passes, and those packets are recorded toward a released
+/// bind.
+#[tokio::test(start_paused = true)]
+async fn a_bye_by_hand_with_media_running_through_the_anchored_b2bua_passes() {
+    let anchored = Anchored::new("anchored-media-variant-bye-by-hand", 8).await;
+    let scene = &anchored.scene;
+    let mut dialog = anchored.call().establish().await;
+    scene.h.advance(CLIP).await;
+    let mut bye = dialog.bye().await;
+    scene.bob.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+    let report = anchored.finish().await;
+    assert!(report.media_findings().iter().all(|f| !f.gates()), "{:?}", report.media_findings());
+}
