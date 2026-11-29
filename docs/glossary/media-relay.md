@@ -164,12 +164,15 @@ bound):
   is asked, when the command queue holds its cap of names (10 000, an
   opening still awaited counted as one: the queue's memory bound), or when
   the queue is behind: more than `admit_pending` commands wait to be sent
-  (500), or the oldest has waited more than `admit_wait` (200 ms: a far
-  address that waits longer is a cut the caller hears). A command queued
-  again after a failed send keeps its hand-over, so one that waits its
-  backoff past `admit_wait` refuses every new call until it is answered or
-  given up. Only an opening is refused: a call admitted always queues its
-  far addresses and its release, and no command is ever dropped for room.
+  (500), or one that could be sent has waited more than `admit_wait` for a
+  place (200 ms: a far address that waits longer is a cut the caller
+  hears), counted from its hand-over or the end of its own name's backoff,
+  whichever is later. A pool kept full, or the whole queue backing off
+  from a relay that answers nothing, makes commands wait; a command behind
+  its own name's backoff or its own name's send in flight does not, so one
+  name failing or slow alone refuses no call. Only an opening is refused: a
+  call admitted always queues its far addresses and its release, and no
+  command is ever dropped for room.
 - **The opening's bound**, 200 ms by default, inside what the setup budget
   has left. An `Open` refused at admission or by the breaker gives the
   caller a 503 before the relay is asked: a call's first consult then owes
@@ -199,8 +202,10 @@ bound):
   and started again should it panic.
 - **Retry and give-up**: a failed send backs its name off (200 ms, doubling
   to 5 s), and the whole queue when no send was answered since it started,
-  doubling once per round of sends. A command is given up, counted and left
-  to the relay's timeouts at a failed send of its own once its hand-over and
+  doubling once per round of sends. A command whose failed send a newer
+  statement of its side or its name's release overtook is dropped,
+  uncounted. A command still to be sent is given up, counted and left to
+  the relay's timeouts at a failed send of its own once its hand-over and
   its name's first failure in a row are one retry bound (30 s) ago, and at
   any failed send once its hand-over and the relay's last answer are both
   one retry bound ago. A command waiting its turn while the relay answers is
@@ -211,13 +216,15 @@ bound):
   far addresses and unaddressed sides given up apart, the failed sends, the
   panics, and the openings refused full and behind;
   `B2buaCore::relay_backlog` reads what waits, what is in flight, the
-  openings still awaited and how long the oldest waiting command has
-  waited.
+  openings still awaited and how long the first command that could be sent
+  has waited for a place, the wait admission reads.
 - **The drain's flush**: a drained worker's exit waits, within the drain's
   release flush bound, for the queue to be sent and for every opening still
   awaited, whose late grant's release is then sent, as for the limiter's
-  release queue; what is left at the bound, late openings included, is
-  given up, counted and logged. A crash loses the queue.
+  release queue; what is left at the bound, late openings and sends in
+  flight included, is given up, counted and logged, and a name whose send
+  was in flight sends nothing more until that send settles. A crash loses
+  the queue.
 
 **Media feature**:
 The cargo feature `media` of `sip-message`, `b2bua-core`, `b2bua` and

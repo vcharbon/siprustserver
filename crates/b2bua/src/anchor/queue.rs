@@ -18,33 +18,38 @@
 //!
 //! A failed send (unanswered, [`Unreachable`] or panicked) queues its command
 //! again, unless a newer statement of its side or its name's release took
-//! its place; its name waits a backoff that doubles with its own failures in
-//! a row, and every name waits it too when no send was answered since the
-//! failed one started, doubled once per round of sends. A command is given
-//! up and counted at a failed send of its own once its hand-over and the
-//! first of its name's failed sends in a row are both one retry bound ago,
-//! and at any failed send once its hand-over and the relay's last answer are
-//! both one retry bound ago. So a command that waits its turn while the
-//! relay answers is not given up, a name failing alone while the relay
-//! answers the others is given up one retry bound after its failures began,
-//! and a dead relay's commands are all given up one retry bound, one backoff
-//! and one send bound after the later of their hand-over and its last
-//! answer at most, tried or not. An answer,
-//! whatever it says, settles the command: the port counts what the relay
-//! refused.
+//! its place, which drops it uncounted; its name waits a backoff that
+//! doubles with its own failures in a row, and every name waits it too when
+//! no send was answered since the failed one started, doubled once per
+//! round of sends. A command still to be sent is given up and counted at a
+//! failed send of its own once its hand-over and the first of its name's
+//! failed sends in a row are both one retry bound ago, and at any failed
+//! send once its hand-over and the relay's last answer are both one retry
+//! bound ago. So a command that waits its turn while the relay answers is
+//! not given up, a name failing alone while the relay answers the others is
+//! given up one retry bound after its failures began, and a dead relay's
+//! commands are all given up one retry bound, one backoff and one send
+//! bound after the later of their hand-over and its last answer at most,
+//! tried or not. An answer, whatever it says, settles the command: the port
+//! counts what the relay refused.
 //!
 //! Admission: a new opening is refused once the queue holds `queue_cap`
 //! names, an opening missed and still awaited counted as one (its memory
 //! bound), and before that once more than `admit_pending` commands wait to
-//! be sent or the oldest waited more than `admit_wait`; a command queued
-//! again keeps its hand-over. No command handed over is ever refused or
-//! dropped for room.
+//! be sent or one that could be sent waited more than `admit_wait` for a
+//! place, from its hand-over or the end of its name's own backoff, whichever
+//! is later: a pool kept full, or the whole queue backing off from a relay
+//! that answers nothing, makes commands wait; one name failing or slow
+//! alone does not. No command handed over is ever refused or dropped for
+//! room.
 //!
 //! [`CommandQueue::flush`] is a planned exit's last send, as the limiter's
 //! release queue's: every backoff is cleared, and the flush returns once
 //! nothing is queued, in flight or awaited as a late opening, or at its
-//! bound, where what is left is given up, counted and logged. The queue is
-//! not replicated: a worker that crashes loses it ([`CommandQueue::stop`]).
+//! bound, where what is left is given up, counted and logged; a name whose
+//! send was given up in flight sends nothing more until that send settles.
+//! The queue is not replicated: a worker that crashes loses it
+//! ([`CommandQueue::stop`]).
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -91,11 +96,14 @@ pub struct RelayCounts {
 pub struct RelayBacklog {
     /// Commands queued, not in flight.
     pub waiting: usize,
-    /// Commands in flight.
+    /// Commands in flight, those given up at an exit while their send runs
+    /// included.
     pub in_flight: usize,
     /// Openings missed and still awaited for their late answer.
     pub late_opens: usize,
-    /// How long the oldest waiting command has waited; zero with none.
+    /// How long the waiting command that could be sent first has waited
+    /// for a place in the pool: from its hand-over or the end of its own
+    /// name's backoff, whichever is later; zero with none.
     pub oldest_wait: Duration,
 }
 
@@ -109,6 +117,9 @@ pub(crate) struct CommandQueue {
     settled: Notify,
     /// Moved on each time the late openings awaited are given up.
     abandoned: watch::Sender<u64>,
+    /// Set by a test: the dispatcher panics at its next turn.
+    #[cfg(test)]
+    dispatch_panics: std::sync::atomic::AtomicBool,
 }
 
 impl CommandQueue {
@@ -123,7 +134,16 @@ impl CommandQueue {
             wake: Notify::new(),
             settled: Notify::new(),
             abandoned: watch::Sender::new(0),
+            #[cfg(test)]
+            dispatch_panics: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    /// The dispatcher panics once a test set `dispatch_panics`.
+    #[cfg(test)]
+    fn panic_when_asked(&self) {
+        let asked = self.dispatch_panics.swap(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(!asked, "the dispatcher panics at the test's say");
     }
 
     /// The queue's state. Every transition keeps its indices in step before
@@ -200,8 +220,9 @@ impl CommandQueue {
     /// A planned exit's last send: every backoff is cleared, and the flush
     /// returns once nothing is left to send or await, or `within` has
     /// passed; what is left then, the commands in flight and the late
-    /// openings included, is given up, counted and logged. A stopped queue
-    /// has nothing to flush.
+    /// openings included, is given up, counted and logged, and a name whose
+    /// send was in flight sends nothing more until it settles. A stopped
+    /// queue has nothing to flush.
     pub(crate) async fn flush(&self, within: Duration) -> ReleaseFlush {
         let start = Instant::now();
         let deadline = sip_clock::deadline::after(start, within);

@@ -29,7 +29,8 @@ impl CommandQueue {
     }
 
     /// The dispatcher panicked at `now`: its sends in flight failed, and
-    /// the queue backs off, once.
+    /// the queue backs off, once; a flush waiting for those sends is woken
+    /// once nothing is left.
     pub(super) fn recover(&self) {
         let now = Instant::now();
         let mut state = self.lock();
@@ -38,6 +39,7 @@ impl CommandQueue {
             state.back_off(now);
         }
         state.counts.restarts += 1;
+        self.settled_if_empty(&state);
         drop(state);
         tracing::error!(in_flight, "relay command dispatcher panicked; restarting it");
     }
@@ -48,6 +50,8 @@ impl CommandQueue {
         let mut sends: JoinSet<Sent> = JoinSet::new();
         let mut names = InFlight::new();
         loop {
+            #[cfg(test)]
+            self.panic_when_asked();
             let due = self.start_due(&mut sends, &mut names);
             tokio::select! {
                 Some(joined) = sends.join_next_with_id(), if !sends.is_empty() => {

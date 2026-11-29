@@ -14,6 +14,8 @@ use crate::anchor::{
     SessionReport, Unaddressed,
 };
 
+mod settles;
+
 /// A relay port that logs every command sent and answers it, fails it,
 /// panics on it or never answers it, at the test's say.
 #[derive(Default)]
@@ -290,21 +292,48 @@ async fn an_opening_is_refused_once_the_oldest_waiting_command_waited_past_the_a
     assert_eq!(queue.admit(), Ok(()));
 }
 
-/// A command queued again after its send failed keeps its hand-over: while
-/// it waits its backoff past the admission wait, every opening is refused.
+/// One name's send hangs to its bound while the relay answers another: the
+/// command queued again waits its own name's backoff, then its own send in
+/// flight, and neither is a wait for a place: openings are admitted.
 #[tokio::test(start_paused = true)]
-async fn a_command_queued_again_after_a_failed_send_counts_from_its_hand_over_at_admission() {
+async fn one_name_whose_send_fails_while_the_relay_answers_holds_no_opening_back() {
+    let port = Arc::new(Scripted::default());
+    port.hung.lock().unwrap().insert("a".to_string());
+    let bounds = RelayBounds { admit_wait: BACKOFF_INITIAL / 2, ..RelayBounds::default() };
+    let queue = idle(&port, bounds);
+    start(&queue);
+    queue.push(far("a", AnchorSideId::Caller, 49170));
+    queue.push(far("b", AnchorSideId::Caller, 49180));
+    settle().await;
+    advance_settled(bounds.send).await;
+    assert_eq!(queue.backlog().waiting, 1, "a is queued again, backing off alone");
+    advance_settled(bounds.admit_wait + Duration::from_millis(1)).await;
+    assert_eq!(queue.admit(), Ok(()), "a waits its own backoff, not a place");
+    assert_eq!(queue.backlog().oldest_wait, Duration::ZERO);
+    advance_settled(BACKOFF_INITIAL).await;
+    assert_eq!(port.times(&far("a", AnchorSideId::Caller, 49170)), 2, "a's second send hangs");
+    advance_settled(bounds.admit_wait + Duration::from_millis(1)).await;
+    assert_eq!(queue.admit(), Ok(()), "a waits its own send in flight");
+    assert_eq!(queue.counts().refused_behind, 0);
+}
+
+/// The relay answers nothing: the whole queue backs off, and a command
+/// handed over meanwhile waits for a place; once it waited past the
+/// admission wait, every opening is refused until the relay answers.
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_answers_nothing_holds_openings_back_through_the_queue_s_backoff() {
     let port = Arc::new(Scripted { failing: AtomicUsize::new(1), ..Scripted::default() });
     let bounds = RelayBounds { admit_wait: BACKOFF_INITIAL / 2, ..RelayBounds::default() };
     let queue = idle(&port, bounds);
     start(&queue);
     queue.push(far("a", AnchorSideId::Caller, 49170));
     settle().await;
-    assert_eq!(queue.backlog().waiting, 1, "queued again, backing off");
+    assert_eq!(queue.backlog().waiting, 1, "queued again, the whole queue backing off");
+    queue.push(far("b", AnchorSideId::Caller, 49180));
     advance_settled(bounds.admit_wait + Duration::from_millis(1)).await;
-    assert_eq!(queue.admit(), Err(Refusal::Behind));
+    assert_eq!(queue.admit(), Err(Refusal::Behind), "b waited past the bound for a place");
     advance_settled(BACKOFF_INITIAL).await;
-    assert_eq!(port.sent().len(), 2, "sent again past its backoff");
+    assert_eq!(port.sent().len(), 3, "both sent past the queue's backoff");
     assert_eq!(queue.admit(), Ok(()), "answered: admitted again");
 }
 

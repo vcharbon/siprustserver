@@ -35,12 +35,14 @@ enum Statement {
 }
 
 /// The command a name has in flight: when it was handed over, when its send
-/// started, and the number its settle must name.
+/// started, the number its settle must name, and whether an exit gave it up
+/// while it ran.
 struct Sending {
     command: AnchorCommand,
     at: Instant,
     started: Instant,
     ticket: u64,
+    abandoned: bool,
 }
 
 /// What one name has queued and in flight, each queued command with the
@@ -103,6 +105,13 @@ impl Pending {
         }
     }
 
+    fn stated(&self, side: AnchorSideId) -> bool {
+        match side {
+            AnchorSideId::Caller => self.caller.is_some(),
+            AnchorSideId::Callee => self.callee.is_some(),
+        }
+    }
+
     fn queued(&self) -> usize {
         usize::from(self.caller.is_some())
             + usize::from(self.callee.is_some())
@@ -145,7 +154,8 @@ impl Pending {
     /// side's, then the release, put in flight as `ticket`.
     fn send_next(&mut self, name: &str, now: Instant, ticket: u64) -> Option<AnchorCommand> {
         let (command, at) = self.next_command(name)?;
-        let sending = Sending { command: command.clone(), at, started: now, ticket };
+        let sending =
+            Sending { command: command.clone(), at, started: now, ticket, abandoned: false };
         self.sending = Some(sending);
         Some(command)
     }
@@ -166,22 +176,33 @@ impl Pending {
         Some((AnchorCommand::Release(Release::new(name)), at))
     }
 
+    /// Whether `command`, whose send failed, is still to be sent: a release
+    /// always, a statement unless a newer statement of its side or the
+    /// name's release took its place.
+    fn still_owed(&self, command: &AnchorCommand) -> bool {
+        match command {
+            AnchorCommand::Release(_) => true,
+            _ if self.released => false,
+            AnchorCommand::Far(far) => !self.stated(far.side),
+            AnchorCommand::Unaddressed(unaddressed) => !self.stated(unaddressed.side),
+        }
+    }
+
     /// `command`, handed over at `at`, whose send failed, queued again
-    /// unless a newer statement of its side or the name's release took its
-    /// place.
+    /// when it is still to be sent ([`still_owed`](Self::still_owed)).
     fn put_back(&mut self, command: AnchorCommand, at: Instant) {
-        let (side, statement) = match command {
-            AnchorCommand::Release(_) => {
-                self.release = Some(at);
-                return;
+        if !self.still_owed(&command) {
+            return;
+        }
+        match command {
+            AnchorCommand::Release(_) => self.release = Some(at),
+            AnchorCommand::Far(far) => {
+                let side = far.side;
+                *self.side(side) = Some((Statement::Far(far), at));
             }
-            _ if self.released => return,
-            AnchorCommand::Far(far) => (far.side, Statement::Far(far)),
-            AnchorCommand::Unaddressed(unaddressed) => (unaddressed.side, Statement::Unaddressed),
-        };
-        let slot = self.side(side);
-        if slot.is_none() {
-            *slot = Some((statement, at));
+            AnchorCommand::Unaddressed(unaddressed) => {
+                *self.side(unaddressed.side) = Some((Statement::Unaddressed, at));
+            }
         }
     }
 
@@ -198,13 +219,26 @@ impl Pending {
         }
     }
 
-    /// Its commands, queued and in flight, counted as given up.
+    /// Its commands, queued and in flight, counted as given up; a send in
+    /// flight already abandoned is not counted again.
     fn give_up(&self, given_up: &mut GivenUp) {
         given_up.releases += u64::from(self.release.is_some());
         given_up.statements += u64::from(self.caller.is_some()) + u64::from(self.callee.is_some());
-        if let Some(sending) = &self.sending {
+        if let Some(sending) = self.sending.as_ref().filter(|sending| !sending.abandoned) {
             given_up.count(&sending.command);
         }
+    }
+
+    /// Drop what it has queued and abandon its send in flight, if any;
+    /// whether a send is in flight. The name stays known with its send
+    /// alone, a release keeping it released, so it sends nothing more
+    /// until that send settles.
+    fn abandon(&mut self) -> bool {
+        let Some(mut sending) = self.sending.take() else { return false };
+        sending.abandoned = true;
+        let released = matches!(sending.command, AnchorCommand::Release(_));
+        *self = Self { released, sending: Some(sending), ..Self::new(self.seq) };
+        true
     }
 }
 
@@ -242,8 +276,10 @@ pub(super) struct State {
     seq: u64,
     /// Commands queued, not in flight.
     queued: usize,
-    /// Names with a command in flight.
+    /// Names with a command in flight, `abandoned` of them given up by an
+    /// exit while their send runs.
     in_flight: usize,
+    abandoned: usize,
     /// Rounds of failed sends in a row with no send answered since each
     /// started, the last backed off at `backed_off_at`, and no send of any
     /// name before `retry_at`.
@@ -295,11 +331,15 @@ impl State {
 
     /// Queue `command`, handed over at `now`.
     pub(super) fn push(&mut self, command: AnchorCommand, now: Instant) {
-        let name: Arc<str> = Arc::from(command.session());
-        if !self.pending.contains_key(&name) {
-            let seq = self.next_seq();
-            self.pending.insert(name.clone(), Pending::new(seq));
-        }
+        let name = match self.pending.get_key_value(command.session()) {
+            Some((name, _)) => name.clone(),
+            None => {
+                let name: Arc<str> = Arc::from(command.session());
+                let seq = self.next_seq();
+                self.pending.insert(name.clone(), Pending::new(seq));
+                name
+            }
+        };
         self.edit(&name, |pending| pending.take(command, now));
     }
 
@@ -337,43 +377,47 @@ impl State {
             pending.failures = 0;
             pending.failing_since = None;
             pending.cool_until = None;
-            Some(sending)
+            Some(sending.abandoned)
         });
-        if settled.flatten().is_none() {
-            return;
-        }
-        self.in_flight = self.in_flight.saturating_sub(1);
+        let Some(abandoned) = settled.flatten() else { return };
+        self.settled(abandoned);
         self.last_answer = Some(now);
         self.failures = 0;
         self.retry_at = None;
     }
 
-    /// `name`'s send `ticket` failed at `now`. The command is given up when
-    /// its hand-over and the first of its name's failed sends in a row are
-    /// both `retry` or more before, else queued again; the name backs off on
-    /// its own failures in a row, and the whole queue does too when no send
-    /// was answered since this one started, once per round: a send started
-    /// before the queue last backed off doubles nothing. Then, when the last
-    /// answered send is `retry` or more before, every queued command handed
-    /// over `retry` or more before is given up.
+    /// `name`'s send `ticket` failed at `now`. A send an exit abandoned
+    /// only settles. Else the command is given up when its hand-over and
+    /// the first of its name's failed sends in a row are both `retry` or
+    /// more before, and counted when it was still to be sent; else it is
+    /// queued again. The name backs off on its own failures in a row, and
+    /// the whole queue does too when no send was answered since this one
+    /// started, once per round: a send started before the queue last backed
+    /// off doubles nothing. Then, when the last answered send is `retry` or
+    /// more before, every queued command handed over `retry` or more before
+    /// is given up.
     pub(super) fn failed(&mut self, name: &Arc<str>, ticket: u64, now: Instant, retry: Duration) {
         let answered = self.last_answer;
         let mut given_up = GivenUp::default();
         let failed = self.edit(name, |pending| {
             let sending = pending.sending.take_if(|sending| sending.ticket == ticket)?;
+            if sending.abandoned {
+                return Some(None);
+            }
             pending.failures = pending.failures.saturating_add(1);
             pending.cool_until = Some(sip_clock::deadline::after(now, backoff(pending.failures)));
             let failing_since = *pending.failing_since.get_or_insert(now);
-            if now.saturating_duration_since(sending.at.max(failing_since)) >= retry {
-                given_up.count(&sending.command);
-            } else {
+            if now.saturating_duration_since(sending.at.max(failing_since)) < retry {
                 pending.put_back(sending.command, sending.at);
+            } else if pending.still_owed(&sending.command) {
+                given_up.count(&sending.command);
             }
-            Some(sending.started)
+            Some(Some(sending.started))
         });
         let Some(started) = failed.flatten() else { return };
-        self.in_flight = self.in_flight.saturating_sub(1);
         self.counts.failed_sends += 1;
+        self.settled(started.is_none());
+        let Some(started) = started else { return };
         let unanswered = answered.is_none_or(|answered| answered < started);
         let new_round = self.backed_off_at.is_none_or(|at| at < started);
         if unanswered && new_round {
@@ -381,6 +425,14 @@ impl State {
         }
         self.give_up_unanswered(now, retry, &mut given_up);
         self.add_given_up(&given_up);
+    }
+
+    /// A send in flight settled, `abandoned` by an exit or not.
+    fn settled(&mut self, abandoned: bool) {
+        self.in_flight = self.in_flight.saturating_sub(1);
+        if abandoned {
+            self.abandoned = self.abandoned.saturating_sub(1);
+        }
     }
 
     /// The whole queue waits a backoff that doubles with each round in a
@@ -451,7 +503,9 @@ impl State {
     }
 
     /// Give up everything queued and in flight, and every opening awaited
-    /// for its late answer, counted; how many.
+    /// for its late answer, counted; how many. A send in flight is
+    /// abandoned, not forgotten: its name sends nothing more until it
+    /// settles, so a name never has two sends at once.
     pub(super) fn give_up_all(&mut self) -> usize {
         let mut given_up = GivenUp::default();
         for pending in self.pending.values() {
@@ -459,11 +513,11 @@ impl State {
         }
         given_up.releases += self.late_opens as u64;
         self.late_opens = 0;
-        self.pending.clear();
+        self.pending.retain(|_, pending| pending.abandon());
         self.ages.clear();
         self.ready.clear();
         self.queued = 0;
-        self.in_flight = 0;
+        self.abandoned = self.in_flight;
         self.counts.releases_given_up += given_up.releases;
         self.counts.statements_given_up += given_up.statements;
         usize::try_from(given_up.releases + given_up.statements).unwrap_or(usize::MAX)
@@ -483,18 +537,24 @@ impl State {
         Ok(())
     }
 
+    /// How long the command that could be sent first has waited for a
+    /// place: from its hand-over or the end of its name's own backoff,
+    /// whichever is later. A command behind its name's backoff or its
+    /// name's send in flight does not wait for a place; one behind a full
+    /// pool or the whole queue's backoff does.
     fn oldest_wait(&self, now: Instant) -> Duration {
-        self.ages
+        self.ready
             .first_key_value()
-            .map_or(Duration::ZERO, |(&(at, _), _)| now.saturating_duration_since(at))
+            .map_or(Duration::ZERO, |(&(due, _), _)| now.saturating_duration_since(due))
     }
 
-    /// What a flush still waits for: the commands queued and in flight, and
-    /// the openings awaited for their late answer; none once stopped.
+    /// What a flush still waits for: the commands queued and in flight, an
+    /// abandoned send apart, and the openings awaited for their late
+    /// answer; none once stopped.
     pub(super) fn unsent(&self) -> usize {
         match self.stopped {
             true => 0,
-            false => self.queued + self.in_flight + self.late_opens,
+            false => self.queued + self.in_flight.saturating_sub(self.abandoned) + self.late_opens,
         }
     }
 

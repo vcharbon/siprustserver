@@ -65,8 +65,9 @@ pub struct RelayBounds {
     /// The commands waiting to be sent, past which a new opening is
     /// refused. Below `queue_cap`. Default 500.
     pub admit_pending: usize,
-    /// How long the oldest command waiting to be sent may have waited
-    /// before a new opening is refused. Default 200 ms.
+    /// How long a command that could be sent may have waited for a place
+    /// in the pool, from its hand-over or the end of its own name's
+    /// backoff, before a new opening is refused. Default 200 ms.
     pub admit_wait: Duration,
     /// A command is given up at a failed send of its own once its hand-over
     /// and the first of its name's failed sends in a row are this long ago,
