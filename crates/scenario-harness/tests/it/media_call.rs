@@ -9,7 +9,7 @@ use std::time::Duration;
 use media_harness::ClipName;
 use scenario_harness::callflow::{self, Call};
 use scenario_harness::run::RunReport;
-use scenario_harness::{expect_failure, Agent, Harness};
+use scenario_harness::{expect_failure, Agent, Harness, Inbound};
 use sip_net_testkit::{MediaEvent, MEDIA_TAG};
 
 /// One clip of the reference set.
@@ -180,6 +180,23 @@ async fn a_bye_sent_by_hand_stops_its_sender_at_the_send_and_its_taker_at_the_re
     let bob_sent = alice.media().heard().packets;
     h.advance(CLIP).await;
     assert!(bob.media().heard().packets <= alice_sent + 1, "alice stopped at her BYE");
+    assert_eq!(alice.media().heard().packets, bob_sent, "bob stopped at its receipt");
+    let report = h.finish().await;
+    assert_eq!(gating(&report), 0, "{:?}", report.media_findings());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bye_taken_by_any_receive_stops_its_taker_at_the_receipt() {
+    let (h, alice, bob) = parties("media-call-bye-taken-by-recv-any").await;
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    h.advance(CLIP).await;
+    let mut bye = dialog.bye().await;
+    let Ok(Inbound::Request(mut txn)) = bob.recv_any().await else { panic!("bob took no request") };
+    assert_eq!(txn.request().method(), "BYE");
+    txn.respond(200, "OK").await;
+    bye.expect(200).await;
+    let bob_sent = alice.media().heard().packets;
+    h.advance(CLIP).await;
     assert_eq!(alice.media().heard().packets, bob_sent, "bob stopped at its receipt");
     let report = h.finish().await;
     assert_eq!(gating(&report), 0, "{:?}", report.media_findings());
