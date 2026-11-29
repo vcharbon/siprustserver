@@ -18,7 +18,8 @@
 //!   no source  the backup is given no source: both calls are ended
 //!   re-ask     the primary dies during the first call's decision: the
 //!              backup asks again under generation 1, whose INVITE relays
-//!              the caller's asserted identity the node's own values drop
+//!              the caller's asserted identity the node's own values drop;
+//!              with generation 1 retired, it asks nothing and refuses her
 //! ```
 //!
 //! Beyond the failover sweep: the generation a call pinned at its creation.
@@ -88,7 +89,7 @@ mod stamping {
             matcher: Match::response().method("INFO").status_class(2),
             handle: |ctx: &RuleContext| {
                 let Stamp(value) = ctx.config.service_params.get::<Stamp>()?;
-                let stamp = Entry::raw(HeaderName::from(STAMP), SipStr::owned(*value));
+                let stamp = Entry::raw(HeaderName::from(STAMP), SipStr::owned(value));
                 let transform = MessageTransform { add_headers: vec![stamp], ..Default::default() };
                 Some(RuleHandleResult::new(vec![RuleAction::RelayToPeer { transform }]))
             },
@@ -119,6 +120,11 @@ impl Held {
         let mut held = self.generations.lock().unwrap();
         held.1.insert(generation, Arc::new(values));
         held.0 = generation;
+    }
+
+    /// `generation` is held no more.
+    fn retire(&self, generation: u64) {
+        self.generations.lock().unwrap().1.remove(&generation);
     }
 }
 
@@ -475,6 +481,41 @@ async fn a_reasked_decision_dials_under_the_generation_the_call_pinned() {
     uas.respond(486, "Busy Here").await;
     bob.receive("ACK").await;
     call.expect(486).await;
+
+    let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
+    reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
+    settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.assert_sip_rfc_clean(name);
+    drop(proxy);
+}
+
+/// The primary dies while the call's decision is in flight, and generation 1
+/// is retired from the source both workers share: the backup's re-ask asks
+/// nothing, refuses the caller the bare 503 and counts the call once.
+#[tokio::test(start_paused = true)]
+async fn a_reask_under_a_generation_the_backup_lacks_refuses_the_caller() {
+    let name = "generation-pin-reask-unheld";
+    let held = Held::holding(&[FIRST]);
+    let shared = held.clone();
+    let mut fh = FailoverHarness::new(name, &["b1", "b2"]).with_worker_generations(Arc::new(
+        move |_| -> Option<Arc<dyn ConfigGenerationSource>> { Some(shared.clone()) },
+    ));
+    let alice = fh.agent("alice", ALICE).await;
+    let bob = fh.agent("bob", BOB).await;
+    let route = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.1", 5070));
+    let (decision, consults) = CountedDecision::counting(route, DECISION_DELAY);
+    let (proxy, mut w_b1, mut w_b2) = bring_up_deciding(&mut fh, decision).await;
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
+    call.expect(100).await;
+    let (pri_ord, call_ref) = placed(&fh, &w_b1, &w_b2).await;
+    held.retire(FIRST.0);
+    let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
+    kill_announced(&mut fh, primary, survivor, &pri_ord, &proxy).await;
+    call.expect(503).await;
+    assert_eq!(survivor.metrics().config_generation_unheld_total(), 1, "the call, once");
+    let asked = consults.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(asked, 1, "only the dead primary asked the decision");
 
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
