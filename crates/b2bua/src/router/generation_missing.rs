@@ -92,12 +92,8 @@ pub(super) async fn end_missing(
         by_leg: None,
     });
     let actions = off_wire::Actions { topic: MISSING, list, owners: ctx.owners(call_ref) };
-    let ending = if holds_2xx {
-        let held = off_wire::Held { event, source_leg_id, direction };
-        off_wire::Ending::Holding { before: &call, actions, held }
-    } else {
-        off_wire::Ending::Actions { before: &call, actions }
-    };
+    let held = holds_2xx.then_some(off_wire::Held { event, source_leg_id, direction });
+    let ending = off_wire::Ending::Missing { before: &call, actions, held };
     let label = &"the end of a call whose generation this node does not hold";
     off_wire::end(ctx, call_ref, ending, off_wire::Caller::Answer, now_ms, label).await;
     if peer_bye {

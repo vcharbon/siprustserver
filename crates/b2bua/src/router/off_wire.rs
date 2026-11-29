@@ -14,6 +14,7 @@ use b2bua_sdk::model::RuleAction;
 use call::{Call, CallModelState, Direction};
 
 use super::commit::commit_turn;
+use super::pinned::TurnConfig;
 use super::RouterCtx;
 use crate::effects::HandlerResult;
 use crate::owners::Owners;
@@ -31,9 +32,11 @@ pub(super) enum Ending<'a> {
     Forced { before: &'a Call },
     /// Rule actions run on the call end it.
     Actions { before: &'a Call, actions: Actions },
-    /// Rule actions run on the call under the event the turn held end it:
-    /// what they take from that event, a 2xx's dialog, is the turn's.
-    Holding { before: &'a Call, actions: Actions, held: Held<'a> },
+    /// Rule actions run on a call whose pinned generation this node does not
+    /// hold end it, under the node's own values, the source asked nothing:
+    /// under the event the turn held when `held` names it, so what they take
+    /// from that event, a 2xx's dialog, is the turn's.
+    Missing { before: &'a Call, actions: Actions, held: Option<Held<'a>> },
     /// The other owner's ended `body`, met here: actions run on the call
     /// answer what this node still holds open, their effects riding `body`.
     Met { before: &'a Call, body: Call, actions: Actions },
@@ -53,6 +56,13 @@ pub(super) struct Held<'a> {
     pub(super) event: &'a CallEvent,
     pub(super) source_leg_id: &'a str,
     pub(super) direction: Direction,
+}
+
+/// What the actions of an ending read beside the call: the event the turn
+/// held, else an internal event of the actions' topic, and `config`.
+struct Reading<'a> {
+    held: Option<Held<'a>>,
+    config: TurnConfig<'a>,
 }
 
 /// Whether the ending answers a caller its INVITE leaves unanswered.
@@ -112,20 +122,23 @@ fn landed(
         }
         Ending::Actions { before, actions } => {
             let mut turn = scope(ctx);
-            let result = execute(ctx, call_ref, before, actions, None, &mut turn, now_ms);
+            let reading = Reading { held: None, config: ctx.ending_config_of(before) };
+            let result = execute(call_ref, before, actions, reading, &mut turn, now_ms);
             (Cow::Borrowed(before), result, turn)
         }
-        Ending::Holding { before, actions, held } => {
+        Ending::Missing { before, actions, held } => {
             let mut turn = scope(ctx);
-            let result = execute(ctx, call_ref, before, actions, Some(held), &mut turn, now_ms);
+            let reading = Reading { held, config: TurnConfig::Node(&ctx.config) };
+            let result = execute(call_ref, before, actions, reading, &mut turn, now_ms);
             (Cow::Borrowed(before), result, turn)
         }
         Ending::Met { before, body, actions } => {
             let mut turn = scope(ctx);
             let mut result = HandlerResult::new(body);
             if !actions.list.is_empty() {
+                let reading = Reading { held: None, config: ctx.ending_config_of(before) };
                 let answered =
-                    execute(ctx, call_ref, before, actions, None, &mut turn, now_ms).effects;
+                    execute(call_ref, before, actions, reading, &mut turn, now_ms).effects;
                 result.effects.extend(answered);
             }
             (Cow::Borrowed(before), result, turn)
@@ -142,19 +155,17 @@ fn landed(
     result
 }
 
-/// The result of `actions` run on `call` as the turn of `held`, else of an
-/// internal event, under the configuration an ending of the call reads
-/// ([`RouterCtx::ending_config_of`]).
+/// The result of `actions` run on `call` as `reading` states.
 fn execute(
-    ctx: &RouterCtx,
     call_ref: &str,
     call: &Call,
     actions: Actions,
-    held: Option<Held<'_>>,
+    reading: Reading<'_>,
     turn: &mut TurnScope,
     now_ms: i64,
 ) -> HandlerResult {
     let Actions { topic, list, owners } = actions;
+    let Reading { held, config } = reading;
     let internal = CallEvent::InternalEvent {
         call_ref: call_ref.to_string(),
         topic: topic.into(),
@@ -165,7 +176,6 @@ fn execute(
     };
     let held =
         held.unwrap_or(Held { event: &internal, source_leg_id: "", direction: Direction::FromA });
-    let config = ctx.ending_config_of(call);
     let rule_ctx = RuleContext {
         call: RuleCall::new(call),
         call_ref,

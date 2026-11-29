@@ -53,8 +53,8 @@ impl KeptGenerations {
         Some(composed)
     }
 
-    /// The configuration kept of `generation`.
-    fn kept(&self, generation: ConfigGenerationId) -> Option<Arc<B2buaConfig>> {
+    /// The configuration kept of `generation`, the source asked nothing.
+    pub(crate) fn kept(&self, generation: ConfigGenerationId) -> Option<Arc<B2buaConfig>> {
         let kept = read(&self.kept, CONFIG_GENERATIONS);
         kept.iter().find(|(id, _)| *id == generation).map(|(_, config)| config.clone())
     }

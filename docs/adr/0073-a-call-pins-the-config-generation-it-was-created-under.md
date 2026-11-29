@@ -87,8 +87,9 @@ embedder's: the engine needs only to name it in the record and ask for its value
      the caller still unanswered gets a 503, every confirmed leg a BYE and every ringing leg a
      CANCEL; a re-ask and an initial INVITE dial no one.
    - *Under which values.* The ending reads the node's own, the only ones it holds, as does
-     each later turn of the ending call and an ending made off the wire, which keeps its own
-     cause. Each turn's kind and site: the
+     an ending made off the wire, which keeps its own cause. A terminating call's turn reads the
+     generation the node keeps, else the node's own, and asks the source nothing. Each turn's
+     kind and site: the
      [appendix](appendix/0073-a-call-pins-the-config-generation-it-was-created-under.md).
 7. **Services stay HA-blind.** A service reads its configuration and never the pin (ADR-0055
    §1).

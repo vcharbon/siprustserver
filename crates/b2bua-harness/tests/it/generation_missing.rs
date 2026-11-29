@@ -26,19 +26,25 @@ use scenario_harness::Dialog;
 use sip_message::generators::InDialogMethod;
 
 /// A source whose current generation the test changes, retiring the one it
-/// replaces.
+/// replaces, that counts how often it is asked the values of each.
 struct Retiring {
     held: Mutex<(u64, Vec<u64>)>,
+    asked: Mutex<Vec<u64>>,
 }
 
 impl Retiring {
     fn holding(current: u64) -> Arc<Self> {
-        Arc::new(Self { held: Mutex::new((current, vec![current])) })
+        Arc::new(Self { held: Mutex::new((current, vec![current])), asked: Mutex::default() })
     }
 
     /// `next` becomes current, and the generation it replaces is no more.
     fn replace_with(&self, next: u64) {
         *self.held.lock().unwrap() = (next, vec![next]);
+    }
+
+    /// How often the source was asked the values of `generation`.
+    fn asked_of(&self, generation: u64) -> usize {
+        self.asked.lock().unwrap().iter().filter(|asked| **asked == generation).count()
     }
 }
 
@@ -48,6 +54,7 @@ impl ConfigGenerationSource for Retiring {
     }
 
     fn values(&self, generation: ConfigGenerationId) -> Option<Arc<GenerationValues>> {
+        self.asked.lock().unwrap().push(generation.0);
         let held = self.held.lock().unwrap().1.contains(&generation.0);
         held.then(|| Arc::new(GenerationValues::default()))
     }
@@ -100,8 +107,10 @@ fn ended_missing_then_hung_up(cause: TerminationCause) -> [(Option<TerminationCa
 
 /// An established call whose generation the node no longer holds: alice's
 /// INFO draws the bare 500, both legs are BYEd, and the call closes under
-/// `supervisor`, its last event naming the missing generation, counted once. The call created under the current
-/// generation is served to its end.
+/// `supervisor`, its last event naming the missing generation, counted once.
+/// The source is asked of the missing generation once, by the turn that
+/// finds it missing: neither the ending nor its later turns ask again. The
+/// call created under the current generation is served to its end.
 #[tokio::test(start_paused = true)]
 async fn an_established_call_whose_generation_is_gone_is_byed_on_both_legs() {
     let source = Retiring::holding(1);
@@ -109,12 +118,15 @@ async fn an_established_call_whose_generation_is_gone_is_byed_on_both_legs() {
     let mut created_under_one = s.establish().await;
     let mut created_under_two = retire_the_first_generation(&s, &source).await;
     assert_eq!(s.b2bua.metrics().config_generation_missing_total(), 0);
+    let asked_before = source.asked_of(1);
 
     let mut info = created_under_one.request(InDialogMethod::Info, None).await;
     s.alice.receive("BYE").await.respond(200, "OK").await;
     s.bob.receive("BYE").await.respond(200, "OK").await;
     info.expect(500).await;
     assert_eq!(s.b2bua.metrics().config_generation_missing_total(), 1);
+    settle_until(|| s.b2bua.cdr_records().len() == 1).await;
+    assert_eq!(source.asked_of(1) - asked_before, 1, "asked once, by the turn that met it");
 
     s.hangup(&mut created_under_two).await;
     assert_eq!(endings(&s).await, ended_missing_then_hung_up(TerminationCause::Supervisor));

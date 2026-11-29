@@ -6,16 +6,20 @@
 //!
 //! A call whose pin this node cannot serve it under, [`Missing`], is ended
 //! by the turn that meets it (ADR-0073 §6): this node holds no source, its
-//! source does not hold the generation, or the slot names none.
+//! source does not hold the generation, or the slot names none. A call
+//! already terminating reads the generation this node keeps and never has
+//! the source asked again: its ending runs on, under the node's own values
+//! where the node keeps none.
 
 use std::ops::Deref;
 use std::sync::Arc;
 
 use b2bua_core::config_generation::{self, Pin};
-use call::Call;
+use call::{Call, CallModelState};
 
 use super::RouterCtx;
 use crate::config::B2buaConfig;
+use crate::generation_source::KeptGenerations;
 
 /// The configuration one turn of a call reads.
 pub(crate) enum TurnConfig<'a> {
@@ -41,18 +45,33 @@ impl Deref for TurnConfig<'_> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Missing;
 
+/// The configuration a turn of `call` reads on the node `node` configures,
+/// which keeps `generations`; [`Missing`] when the call pins a generation
+/// the node does not hold. Only a live call's turn may have the source
+/// asked.
+fn turn_config<'a>(
+    node: &'a B2buaConfig,
+    generations: Option<&KeptGenerations>,
+    call: &Call,
+) -> Result<TurnConfig<'a>, Missing> {
+    let live = call.state == CallModelState::Active;
+    match (config_generation::pin_of(call), generations) {
+        (Pin::Unpinned, _) => Ok(TurnConfig::Node(node)),
+        (Pin::Generation(pinned), Some(generations)) if live => {
+            generations.config_of(node, pinned).map(TurnConfig::Generation).ok_or(Missing)
+        }
+        (Pin::Generation(pinned), Some(generations)) => {
+            generations.kept(pinned).map(TurnConfig::Generation).ok_or(Missing)
+        }
+        (Pin::Generation(_), None) | (Pin::Unreadable, _) => Err(Missing),
+    }
+}
+
 impl RouterCtx {
     /// The configuration a turn of `call` reads on this node; [`Missing`]
     /// when the call pins a generation this node does not hold.
     pub(crate) fn config_of(&self, call: &Call) -> Result<TurnConfig<'_>, Missing> {
-        match (config_generation::pin_of(call), self.generations.as_ref()) {
-            (Pin::Unpinned, _) => Ok(TurnConfig::Node(&self.config)),
-            (Pin::Generation(pinned), Some(generations)) => generations
-                .config_of(&self.config, pinned)
-                .map(TurnConfig::Generation)
-                .ok_or(Missing),
-            (Pin::Generation(_), None) | (Pin::Unreadable, _) => Err(Missing),
-        }
+        turn_config(&self.config, self.generations.as_ref(), call)
     }
 
     /// The configuration a turn that ends `call` reads: the pinned one, else,
@@ -71,3 +90,6 @@ impl RouterCtx {
         crate::rule_chain::Framework { config, rules: &self.rules, obligations: &self.obligations }
     }
 }
+
+#[cfg(test)]
+mod tests;
