@@ -203,6 +203,29 @@ fn media_between_two_sessions_fails_a_test() {
     assert_eq!(only(&report).kind, Kind::AddressUnpaired);
 }
 
+/// Alice calls bob again from the addresses of a call whose BYE reached bob
+/// at 1100: her offer at 2000, bob's answer at 2200, a new source each way.
+/// Each packet of the second call is the second session's, which holds for
+/// it; the ended one does not claim it. The new source on each path is a
+/// note (RFC 3550 §8).
+#[test]
+fn a_later_call_from_the_addresses_an_ended_one_stated_trips_no_rule() {
+    let mut signalling = call(Some(1100), vec![]);
+    signalling.sessions.push(Session {
+        exchanges: vec![answered(
+            described("alice-tag-2", ALICE, 2000, Direction::SendRecv),
+            described("bob-tag-2", BOB, 2200, Direction::SendRecv),
+        )],
+        ended: None,
+    });
+    let mut sent = spurt(ALICE, BOB, 0xa, 0, 35, 300);
+    sent.extend(spurt(BOB, ALICE, 0xb, 0, 40, 300));
+    sent.extend(spurt(ALICE, BOB, 0xc, 0, 50, 2300));
+    sent.extend(spurt(BOB, ALICE, 0xd, 0, 50, 2300));
+    let new_source = (Kind::SsrcChange, 1);
+    assert_eq!(kinds(&checked(sent, signalling)), [new_source, new_source]);
+}
+
 /// Alice holds at 2000 (sendonly, bob has it at 2100) and bob answers
 /// recvonly at 2200; she resumes at 4000 and bob answers sendrecv at 4200.
 /// Bob stops with his answer to the hold, which holds from then (RFC 3264
