@@ -52,6 +52,7 @@ mod drain_accept_window;
 mod drain_exit_waits_for_its_last_write;
 mod drain_exits_caught_up_inside_grace;
 mod drain_flushes_releases_before_a_verified_exit;
+mod drain_grace_ending_read_after_the_grace;
 mod drain_grace_ends_an_unheld_call_off_the_wire;
 mod drain_grace_meets_a_ringing_setup;
 mod drain_grace_meets_the_callers_bye;
