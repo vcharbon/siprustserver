@@ -1,0 +1,240 @@
+//! [`AgentMedia`]: the media verbs of a scripted agent, through
+//! [`Agent::media`]. The agent binds its media once, through the run's media
+//! view; its descriptions name what it bound; what it says follows the
+//! descriptions in force; what it heard is judged against the reference
+//! clips by `media-harness`'s classifier.
+
+use std::net::SocketAddr;
+use std::sync::{Arc, PoisonError};
+use std::time::Duration;
+
+use media_harness::player::{Heard, Script, ToneEvent, Verb};
+use media_harness::{classify, Classification, ClassifyOptions, ClipName};
+use sip_message::sdp_doc::SdpDirection;
+use sip_message::{SipRequest, SipResponse};
+
+use super::{AgentVoice, Voice};
+use crate::agent::Agent;
+
+/// The media of one agent: its verbs and its expectations. Every verb but
+/// [`bind`](Self::bind) panics on an agent whose media is not bound.
+///
+/// An agent says its own clip, one of the run's distinct clips (alice's,
+/// bob's, charlie's): the clip of its name when no other agent of the run
+/// says it, else the first no other agent says. It says it from the moment the
+/// descriptions in force let it send until its call's BYE. An expectation
+/// judges what the agent heard since its last expectation or the last
+/// exchange it took part in, whichever is later. A listener declared with
+/// [`hears`](Self::hears) is judged at the run's end over the whole run.
+pub struct AgentMedia {
+    agent: String,
+    ip: std::net::IpAddr,
+    hold: AgentVoice,
+}
+
+impl Agent {
+    /// The agent's media verbs.
+    pub fn media(&self) -> AgentMedia {
+        AgentMedia { agent: self.name.clone(), ip: self.addr.ip(), hold: self.voice.clone() }
+    }
+}
+
+impl AgentMedia {
+    /// Bind the agent's media, once: a player on the run's media view at the
+    /// next even RTP port of the agent's address, its sends watched by the
+    /// run's ledger. Returns the address it receives RTP at.
+    pub async fn bind(&self) -> SocketAddr {
+        if let Some(voice) = self.hold.voice() {
+            return voice.local;
+        }
+        let Some(run) = &self.hold.run else {
+            panic!("{} is bound on no harness and has no media view", self.agent);
+        };
+        let voice = run.bind(&self.agent, self.ip).await;
+        let local = voice.local;
+        *self.hold.bound.lock().unwrap_or_else(PoisonError::into_inner) = Some(voice);
+        local
+    }
+
+    #[track_caller]
+    fn voice(&self) -> Arc<Voice> {
+        self.hold.voice().unwrap_or_else(|| panic!("{} has bound no media", self.agent))
+    }
+
+    /// The address the agent receives RTP at.
+    #[track_caller]
+    pub fn addr(&self) -> SocketAddr {
+        self.voice().local
+    }
+
+    /// The agent's own clip.
+    #[track_caller]
+    pub fn clip(&self) -> ClipName {
+        self.voice().clip
+    }
+
+    /// The description the agent offers: its address and the direction it
+    /// wishes, send-receive unless it holds the call.
+    #[track_caller]
+    pub fn offer(&self) -> String {
+        self.voice().offer()
+    }
+
+    /// The description answering the offer the agent took: its address and
+    /// the direction its wish and the offer leave (RFC 3264 §6.1).
+    #[track_caller]
+    pub fn answer(&self) -> String {
+        self.voice().answer()
+    }
+
+    /// `request`'s description is an offer the agent answers next.
+    #[track_caller]
+    pub fn take_offer(&self, request: &SipRequest) {
+        self.voice().take_offer(request.body(), request.call_id().as_str());
+    }
+
+    /// The agent sent its answer: the exchange is in force for it, and it
+    /// talks when the exchange lets it.
+    #[track_caller]
+    pub fn answered(&self) {
+        self.voice().answered();
+    }
+
+    /// `response`'s description answers the agent's offer: the exchange is in
+    /// force for it, and it talks when the exchange lets it.
+    #[track_caller]
+    pub fn take_answer(&self, response: &SipResponse) {
+        self.voice().take_answer(response.body(), response.call_id().as_str());
+    }
+
+    /// The agent's listener judgement at the run's end: it heard `speaker`'s
+    /// own clip, or no audio when `speaker` never spoke.
+    #[track_caller]
+    pub fn hears(&self, speaker: &Agent) {
+        let Some(run) = &self.hold.run else {
+            panic!("{} is bound on no harness", self.agent);
+        };
+        run.hears(self.voice(), speaker.media().voice());
+    }
+
+    /// Say the agent's own clip from now on, again and again.
+    #[track_caller]
+    pub fn say(&self) {
+        let voice = self.voice();
+        voice.say(Some(voice.clip));
+    }
+
+    /// Say `clip` from now on in place of the agent's own: a party that says
+    /// what it should not. The run's end still judges its listeners against
+    /// its own clip.
+    #[track_caller]
+    pub fn say_clip(&self, clip: ClipName) {
+        self.voice().say(Some(clip));
+    }
+
+    /// Stay silent from now on: the agent sends nothing, its stream stays
+    /// open. A party silent from before its call never spoke: its listeners
+    /// are judged to hear no audio.
+    #[track_caller]
+    pub fn silence(&self) {
+        self.voice().say(None);
+    }
+
+    /// Send the telephone event `event` lasting `duration` now, then go on
+    /// saying what the agent says (RFC 4733); panics when no description in
+    /// force lets it send.
+    #[track_caller]
+    pub fn event(&self, event: u8, duration: Duration) {
+        let tone = ToneEvent::new(event, duration, 10)
+            .unwrap_or_else(|e| panic!("{}'s event {event}: {e}", self.agent));
+        self.voice().play_then_talk(Script::new().then(Verb::Event(tone)), "send an event");
+    }
+
+    /// Restart the agent's stream now, a new SSRC, sequence and timestamp
+    /// (RFC 3550 §8), then go on saying what it says.
+    #[track_caller]
+    pub fn restart(&self) {
+        self.voice().play_then_talk(Script::new().then(Verb::Restart), "restart its stream");
+    }
+
+    /// Hold the call: the agent's next offer states send-only (RFC 3264
+    /// §8.4), so the far party stops sending once it answers.
+    #[track_caller]
+    pub fn hold(&self) {
+        self.voice().wish(SdpDirection::SendOnly);
+    }
+
+    /// Resume a held call: the agent's next offer states send-receive.
+    #[track_caller]
+    pub fn resume(&self) {
+        self.voice().wish(SdpDirection::SendRecv);
+    }
+
+    /// Stop sending for good.
+    #[track_caller]
+    pub fn stop(&self) {
+        self.voice().stop();
+    }
+
+    /// Declare that the agent's player refuses `count` sends by the run's end.
+    #[track_caller]
+    pub fn declare_refused(&self, count: u64) {
+        let Some(run) = &self.hold.run else {
+            panic!("{} is bound on no harness", self.agent);
+        };
+        run.declare_refused(&self.agent, count);
+    }
+
+    /// What the agent heard so far.
+    #[track_caller]
+    pub fn heard(&self) -> Heard {
+        self.voice().player.heard()
+    }
+
+    /// Assert that what the agent heard since the last mark is `clip`.
+    #[track_caller]
+    pub fn expect_heard(&self, clip: ClipName) {
+        let (heard, since) = self.voice().heard_since_mark();
+        let samples = heard.pcm.get(since.samples..).unwrap_or_default();
+        let verdict = classify(samples, &ClassifyOptions::default());
+        assert_eq!(
+            verdict.matched,
+            Some(clip),
+            "{} heard {:?} ({:?}, {} samples) where {clip}'s clip was expected",
+            self.agent,
+            verdict.matched,
+            verdict.classification,
+            samples.len()
+        );
+    }
+
+    /// Assert that the agent heard no audio since the last mark: no more than
+    /// the classifier's shortest sample, or audio under its energy floor.
+    #[track_caller]
+    pub fn expect_silence(&self) {
+        let (heard, since) = self.voice().heard_since_mark();
+        let samples = heard.pcm.get(since.samples..).unwrap_or_default();
+        let verdict = classify(samples, &ClassifyOptions::default());
+        assert!(
+            matches!(verdict.classification, Classification::NoAudio | Classification::Silence),
+            "{} heard {:?} ({:?}, {} samples) where silence was expected",
+            self.agent,
+            verdict.matched,
+            verdict.classification,
+            samples.len()
+        );
+    }
+
+    /// Assert that the agent heard the telephone event `event` end since the
+    /// last mark (RFC 4733 §2.5.1.4).
+    #[track_caller]
+    pub fn expect_event(&self, event: u8) {
+        let (heard, since) = self.voice().heard_since_mark();
+        let events = heard.events.get(since.events..).unwrap_or_default();
+        assert!(
+            events.iter().any(|e| e.event == event && e.ended),
+            "{} heard no end of event {event} since its last mark: {events:?}",
+            self.agent
+        );
+    }
+}

@@ -7,4 +7,5 @@
 
 mod audio_comparator;
 mod media_e2e;
+mod negotiate;
 mod send_ledger;

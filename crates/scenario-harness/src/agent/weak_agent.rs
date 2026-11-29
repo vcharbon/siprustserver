@@ -14,6 +14,7 @@ use super::ids::Ids;
 use super::party::Party;
 use super::rr_fold::RecordRouteFold;
 use super::step::{StepCounter, StepError};
+use super::voice::AgentVoice;
 use super::Agent;
 use crate::absorption::{Absorption, TwoXxAcks};
 use crate::dialogs::DialogJudge;
@@ -36,6 +37,7 @@ pub(crate) struct WeakAgent {
     answers_as: Party,
     advertised: Option<SocketAddr>,
     arrivals: Option<Clock>,
+    voice: AgentVoice,
 }
 
 impl WeakAgent {
@@ -57,6 +59,7 @@ impl WeakAgent {
             answers_as: self.answers_as,
             advertised: self.advertised,
             arrivals: self.arrivals.clone(),
+            voice: self.voice.clone(),
         })
     }
 }
@@ -80,6 +83,7 @@ impl Agent {
             answers_as: self.answers_as,
             advertised: self.advertised,
             arrivals: self.arrivals.clone(),
+            voice: self.voice.clone(),
         }
     }
 }

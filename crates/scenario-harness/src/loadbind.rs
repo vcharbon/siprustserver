@@ -297,6 +297,7 @@ impl AgentBinder {
             answers_as: crate::Party::Callee,
             advertised: None,
             arrivals: None,
+            voice: crate::agent::AgentVoice::default(),
         })
     }
 

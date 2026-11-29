@@ -1,0 +1,152 @@
+//! The canonical call's media variant on a direct call, no element in the
+//! path: each party binds its media through the run's media view, states it
+//! in its description, says its own clip from the answer to the BYE, and the
+//! run's end judges what each heard and the media rules over both streams.
+//! A call that does not ask binds nothing.
+
+use std::time::Duration;
+
+use media_harness::ClipName;
+use scenario_harness::callflow::{self, Call};
+use scenario_harness::run::RunReport;
+use scenario_harness::{expect_failure, Agent, Harness};
+use sip_net_testkit::{MediaEvent, MEDIA_TAG};
+
+/// One clip of the reference set.
+const CLIP: Duration = Duration::from_secs(2);
+
+/// Alice calls bob directly on a fresh harness named `name`; the call's
+/// parties.
+async fn parties(name: &str) -> (Harness, Agent, Agent) {
+    let h = Harness::new(name);
+    let alice = h.agent_auto("alice").await;
+    let bob = h.agent_auto("bob").await;
+    (h, alice, bob)
+}
+
+/// Whether the run's recording opened its media channel.
+fn media_opened(h: &Harness) -> bool {
+    h.recorder().opened::<MediaEvent>(MEDIA_TAG).is_some()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_with_media_carries_each_partys_clip_to_the_other_and_meets_the_rules() {
+    let (h, alice, bob) = parties("media-call-direct").await;
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    callflow::hangup(&mut dialog, &bob).await;
+    assert_eq!(alice.media().clip(), ClipName::Alice);
+    assert_eq!(bob.media().clip(), ClipName::Bob);
+    let heard = (alice.media().heard(), bob.media().heard());
+    assert_eq!(heard.0.sources, vec![bob.media().addr()], "alice hears bob's bind only");
+    assert_eq!(heard.1.sources, vec![alice.media().addr()], "bob hears alice's bind only");
+    let report = h.finish().await;
+    assert_eq!(report.streams(&Default::default()).len(), 2, "one stream each way");
+    assert!(report.media_forwarding().is_empty(), "no element between the parties");
+    assert_eq!(gating(&report), 0, "{:?}", report.media_findings());
+}
+
+/// The media findings of `report` that gate.
+fn gating(report: &RunReport) -> usize {
+    report.media_findings().iter().filter(|f| f.gates()).count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_that_asks_for_no_media_opens_no_media_channel_and_one_with_media_does() {
+    let (h, alice, bob) = parties("media-call-none").await;
+    let mut dialog = callflow::establish(&alice, &bob, bob.addr()).await;
+    callflow::hangup(&mut dialog, &bob).await;
+    assert!(!media_opened(&h), "a call that asks for no media records none");
+    let report = h.finish().await;
+    assert!(report.media().is_empty());
+    let lanes = report.scenario().lanes;
+    assert!(lanes.iter().flat_map(|l| &l.names).all(|n| !n.ends_with("-media")), "{lanes:?}");
+
+    let (h, alice, bob) = parties("media-call-some").await;
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    callflow::hangup(&mut dialog, &bob).await;
+    assert!(media_opened(&h), "a call with media records it");
+    let report = h.finish().await;
+    assert!(!report.media().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_party_that_says_the_wrong_clip_fails_the_run_on_what_its_listener_heard() {
+    let failed = expect_failure(async {
+        let (h, alice, bob) = parties("media-call-wrong-clip").await;
+        let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+        bob.media().say_clip(ClipName::Charlie);
+        h.advance(CLIP).await;
+        callflow::hangup(&mut dialog, &bob).await;
+        h.finish().await;
+    })
+    .await;
+    assert!(failed.digest().contains("heard the wrong audio"), "{}", failed.panic);
+    assert!(failed.panic.contains("alice heard charlie's clip"), "{}", failed.panic);
+    assert!(!failed.panic.contains("bob heard"), "{}", failed.panic);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_party_silent_from_the_start_is_heard_as_silence_and_fails_nothing() {
+    let (h, alice, bob) = parties("media-call-silent").await;
+    bob.media().bind().await;
+    bob.media().silence();
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    h.advance(CLIP).await;
+    alice.media().expect_silence();
+    bob.media().expect_heard(ClipName::Alice);
+    callflow::hangup(&mut dialog, &bob).await;
+    assert_eq!(alice.media().heard().packets, 0, "bob sent nothing");
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hold_silences_the_held_party_and_a_resume_brings_it_back() {
+    let (h, alice, bob) = parties("media-call-hold").await;
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    h.advance(CLIP).await;
+    alice.media().expect_heard(ClipName::Bob);
+    bob.media().expect_heard(ClipName::Alice);
+
+    callflow::hold(&mut dialog, &bob).await;
+    let held = alice.media().heard().packets;
+    h.advance(CLIP).await;
+    alice.media().expect_silence();
+    bob.media().expect_heard(ClipName::Alice);
+    assert!(alice.media().heard().packets <= held + 1, "bob stopped at his answer");
+
+    callflow::resume(&mut dialog, &bob).await;
+    h.advance(CLIP).await;
+    alice.media().expect_heard(ClipName::Bob);
+    bob.media().expect_heard(ClipName::Alice);
+    callflow::hangup(&mut dialog, &bob).await;
+    let report = h.finish().await;
+    assert_eq!(gating(&report), 0, "{:?}", report.media_findings());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_telephone_event_is_heard_and_the_clip_goes_on_after_it() {
+    let (h, alice, bob) = parties("media-call-event").await;
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    h.advance(CLIP / 2).await;
+    alice.media().event(5, Duration::from_millis(100));
+    h.advance(CLIP / 2).await;
+    bob.media().expect_event(5);
+    h.advance(CLIP).await;
+    bob.media().expect_heard(ClipName::Alice);
+    callflow::hangup(&mut dialog, &bob).await;
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_restarted_stream_takes_a_new_source_and_is_heard_on() {
+    let (h, alice, bob) = parties("media-call-restart").await;
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    h.advance(CLIP).await;
+    alice.media().restart();
+    h.advance(CLIP).await;
+    bob.media().expect_heard(ClipName::Alice);
+    callflow::hangup(&mut dialog, &bob).await;
+    let streams = bob.media().heard().streams;
+    assert_eq!(streams.len(), 2, "two sources from alice: {streams:?}");
+    h.finish().await;
+}

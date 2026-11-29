@@ -121,6 +121,9 @@ pub struct Agent {
     /// `None` where the network keeps its own (a load mux): a datagram is
     /// then judged when it is read.
     pub(crate) arrivals: Option<Clock>,
+    /// This UA's media ([`Agent::media`]), unbound until it asks. Shared
+    /// across clones.
+    pub(crate) voice: super::voice::AgentVoice,
 }
 
 impl Agent {
@@ -454,6 +457,9 @@ impl Agent {
                             expected: method.to_string(),
                             got: r.method().to_string(),
                         });
+                    }
+                    if r.method() == "BYE" {
+                        self.voice.hang_up(r.call_id().as_str());
                     }
                     return Ok(ServerTxn::from_request(self.clone(), r));
                 }

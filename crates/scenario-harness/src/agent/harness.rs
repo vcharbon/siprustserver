@@ -129,6 +129,8 @@ pub struct Harness {
     /// Whether the fabric runs a loss model: its datagrams may be lost or
     /// held ([`with_transit_delay_and_send_fate`](Self::with_transit_delay_and_send_fate)).
     lossy: bool,
+    /// The media of its agents ([`Agent::media`]), judged at `finish`.
+    voices: Arc<super::Voices>,
 }
 
 impl Harness {
@@ -226,7 +228,9 @@ impl Harness {
             judges.clone(),
             media.clone(),
         );
+        let voices = Arc::new(super::Voices::new(wrapped.recording.clone(), recorder.clone()));
         Self {
+            voices,
             network: wrapped.network,
             recording: wrapped.recording,
             recorder,
@@ -492,6 +496,7 @@ impl Harness {
             answers_as: Party::Callee,
             advertised: None,
             arrivals: Some(arrivals),
+            voice: self.agent_voice(),
         };
         self.keep_bound(&agent);
         agent
@@ -629,6 +634,7 @@ impl Harness {
         // gate panic unwinds with them live, so a finish-time failure is dumped
         // (ladder included) and leaves its artifacts.
         self.cseq_gate.disarm();
+        self.voices.quiet();
         self.run_finish_settles().await;
         self.settle_network().await;
         self.judge_unread();
@@ -671,6 +677,7 @@ impl Harness {
                     panic!("{}", render_media_panic(&self.name, &m.gating));
                 }
             }
+            self.judge_voices();
             gate.waived_sut.extend(waived_dialog);
             gate.waived_sut.extend(media.iter().flat_map(|m| m.waived_sut.clone()));
             if let Some(line) = waived_sut_line(&gate.waived_sut) {

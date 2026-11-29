@@ -353,6 +353,15 @@ Full definitions: [docs/glossary/rtp-player.md](docs/glossary/rtp-player.md).
 - **Seed**: the value a stream draws its numberings from, by its own generator; one seed, one script, the same bytes.
 - **Listener**: what reads an endpoint's two flows into what it heard: decoded PCM in arrival order, events, per-SSRC reception and RTCP; bounded per SSRC.
 
+## Agent media vocabulary
+
+Full definitions: [docs/glossary/agent-media.md](docs/glossary/agent-media.md).
+
+- **Agent media** (`Agent::media`): a scripted agent's player, bound through the run's media view on its first ask, the descriptions it states and takes, what it says and what it heard. Avoid: talker.
+- **Own clip**: the reference clip an agent's media says unless told otherwise: the clip of its name, else the first no other agent of the run says.
+- **Media variant**: the canonical call with media (`callflow::Call::with_media`): both parties say their own clips from the answer to the BYE, and `finish` judges what each heard. Avoid: media call.
+- **Listener judgement**: the run's end check that a listener heard its speaker's own clip, or no audio from a speaker that never spoke (`AgentMedia::hears`).
+
 ## Media trace vocabulary
 
 Full definitions: [docs/glossary/rtp-trace.md](docs/glossary/rtp-trace.md).

@@ -108,6 +108,7 @@ mod stepped_over;
 mod tests;
 mod tolerant_recv;
 mod ua;
+mod voice;
 pub(crate) mod waiver;
 mod weak_agent;
 mod wire_out;
@@ -128,6 +129,8 @@ pub use rr_fold::RecordRouteFold;
 pub use server_txn::{Respond, ServerTxn};
 pub use step::StepError;
 pub use ua::{Agent, Inbound};
+pub use voice::AgentMedia;
+pub(crate) use voice::{AgentVoice, Voices};
 pub use waiver::WaiverScope;
 
 // Crate-internal seams: the Send agent factory (`loadbind`) and the shared-

@@ -151,6 +151,11 @@ impl Dialog {
         &self.dialog.local_tag
     }
 
+    /// The UA this dialog is a side of.
+    pub fn owner(&self) -> &Agent {
+        &self.agent
+    }
+
     /// The dialog's Call-ID (RFC 3261 §12): with the caller's tag, it names
     /// the call a B2BUA serves.
     pub fn call_id(&self) -> &str {
@@ -592,6 +597,9 @@ impl<'a> InDialogRequest<'a> {
             &self.remote_emits,
         );
         let wire = emitted_wire(&msg, &headers);
+        if matches!(self.method, InDialogMethod::Bye) {
+            self.agent.voice.hang_up(&self.dialog.call_id);
+        }
         self.agent.try_send_emitted(&msg, &wire, dst).await?;
         let txn = InDialogTxn::new(
             self.agent.clone(),

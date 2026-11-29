@@ -120,8 +120,15 @@ impl UdpEndpoint for KeepingEndpoint {
 /// The recorded network `recorded` as the test relay binds through it,
 /// keeping one datagram toward bob.
 fn keeping_one_toward_bob(recorded: Arc<dyn SignalingNetwork>) -> Arc<dyn SignalingNetwork> {
-    let to = BOB_MEDIA.parse().unwrap();
-    Arc::new(Keeping { inner: recorded, to, sent: Arc::default() })
+    keeping_one_toward(BOB_MEDIA.parse().unwrap())(recorded)
+}
+
+/// The network a test relay binds through: the recorded one, keeping the
+/// [`KEPT`]th datagram toward `to`.
+pub fn keeping_one_toward(
+    to: SocketAddr,
+) -> impl FnOnce(Arc<dyn SignalingNetwork>) -> Arc<dyn SignalingNetwork> {
+    move |recorded| Arc::new(Keeping { inner: recorded, to, sent: Arc::default() })
 }
 
 /// Alice and bob talk through an anchored call on the test relay, once the

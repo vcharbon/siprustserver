@@ -14,6 +14,7 @@ use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::{ParanoidSignalingNetwork, SignalingNetworkEvent};
 
 use super::super::media_gate::{media_gate, render_media_panic, MediaGate};
+use super::super::voice::AgentVoice;
 use super::super::waiver::WaiverState;
 use super::element_binds::MediaElement;
 use super::{Harness, SUT_QUEUE_MAX};
@@ -53,6 +54,23 @@ impl Harness {
         let network = self.media_view_network();
         let ep = network.bind_udp(opts).await.unwrap_or_else(|e| panic!("bind {addr} failed: {e}"));
         (ep, addr)
+    }
+
+    /// The media hold of an agent bound on this harness: unbound until the
+    /// agent asks ([`Agent::media`](crate::Agent::media)).
+    pub(crate) fn agent_voice(&self) -> AgentVoice {
+        AgentVoice::on(self.voices.clone())
+    }
+
+    /// Fail the run when a listener heard other than its speaker's own clip
+    /// or a player met a refused send it did not declare.
+    pub(in crate::agent) fn judge_voices(&self) {
+        if std::thread::panicking() {
+            return;
+        }
+        if let Err(wrong) = self.voices.judge() {
+            panic!("[{}] red because a listener heard the wrong audio:\n{wrong}", self.name);
+        }
     }
 
     /// Read the run's RTP streams with `options` in its artifacts and its

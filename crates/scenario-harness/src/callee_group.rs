@@ -371,6 +371,7 @@ impl<'h> CalleeGroupBuilder<'h> {
                 answers_as: crate::Party::Callee,
                 advertised: None,
                 arrivals: Some(arrivals.clone()),
+                voice: self.harness.agent_voice(),
             };
             self.harness.keep_bound(&agent);
             agents.insert(name.clone(), agent);

@@ -9,6 +9,7 @@ mod early_media;
 mod failover;
 mod flows_fixture;
 mod kept_packet;
+mod media_variant;
 mod owed_from_birth;
 mod release;
 mod reoffer;

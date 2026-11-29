@@ -34,6 +34,7 @@ Note the crate boundary people trip on: `callflow`/`Harness`/`Agent` live in
 | HA failover with SIP: kill/reboot/partition mid-call, takeover transparency, limiter parity | `failover-harness` |
 | Replication-plane correctness in isolation (convergence, split-brain) | `ha-harness` |
 | A SUT's HTTP exchanges stated as a program: any request the program does not state fails the run | `http-net-testkit::scripted` — `ScriptedHttpService` bound on the scene's `SimulatedHttpNetwork` (or `RealHttpNetwork`), one `add` per expected conversation, `verdict()` at the end; served through a `RecordingHttpNetwork` built on `Harness::recorder()`, its exchanges join the ladder and `report::http::verdict_anomalies` puts the verdict in the report |
+| A call whose parties talk | the canonical call's media variant, `callflow::Call::new(..).with_media()` ([below](#writing-a-new-b2bua-or-failover-test)): each scripted agent's media (`Agent::media`) is bound through the run's media view and judged at `finish` |
 | RTP and RTCP a test sends on the harness's recorded fabric | bind each media endpoint as a media bind: a player with `Harness::bind_media_peer`, a relay on `Harness::media_element(name).network()` (ADR-0071 §1). The recording keeps one `rtp_trace::MediaRecord` per datagram between two media binds on its media plane (never in the SIP trace or the RFC audit); any other bind's datagrams are SIP. `RunReport::media` queries them by flow, `RunReport::streams` gives one stream view per RTP flow, the ladder draws each stream as one bar, and `Harness::read_streams_with` names the run's telephone-event payload type for its ladder and dump |
 | Real cluster / load / endurance | `crates/loadgen` + `e2e/` (see their READMEs) — out of scope for this doc |
 
@@ -225,6 +226,35 @@ ONLY for the uninterrupted happy-path setup, any dance that asserts on the 18x,
 reads the relayed cookie/SDP, or injects a crash/partition mid-handshake stays
 hand-rolled (those are the subject of the test). When unsure, hand-roll it.
 
+The canonical call sends no media: a test that does not ask binds no media
+endpoint, opens no media channel and leaves the same report. A test that wants
+media asks with one word, `Call::new(..).with_media()` (`B2buaScene::call()`
+is that builder on the scene's parties; a test of a B2BUA anchored on a relay
+uses it by default):
+
+```rust
+let s = B2buaScene::new("my-media-test").await;
+let mut dialog = s.call().with_media().establish().await;
+// ... the interesting part, between the answer and the BYE ...
+s.hangup(&mut dialog).await;
+s.finish().await;
+```
+
+Each party binds its media through the run's media view (an even RTP port of
+its address from 16384 up), states it in its description (PCMU and telephone
+events, its direction always stated), and says its own clip (alice's, bob's,
+charlie's reference clip, by its name, else the first free one) to the address
+the description it received states: the callee from its answer's send, the
+caller from the answer's receipt (RFC 3264 §8.3.2). `hangup` first lets the
+call go on until each party heard one clip of the other, then both fall
+silent and what they sent is delivered before the BYE. `finish` then asserts,
+unasked: each heard the other's own clip (or no audio from a party that never
+spoke), no player met a refused send it did not declare, and the media rules
+over every hop, a relay being an element with its pairs. `offer()` and
+`answer()` are refused with `with_media()`. A hand-rolled handshake drives
+the same verbs one by one (`take_offer`, `answer`, `answered`, `take_answer`,
+`hears`), as `Call::establish` does.
+
 ## Cookbook
 
 The agent verbs a test reaches for most, each in a few lines.
@@ -282,6 +312,23 @@ the winner's tag, then send the 2xx.
 let mut uas = bob.receive("INVITE").await;
 let tag = uas.answer_unrung();
 uas.respond(200, "OK").with_sdp(ANSWER).send().await;
+```
+
+**Drive a party's media** in a call with media (`agent.media()`): each verb
+acts from now, each expectation judges what the party heard since its last
+expectation or the last exchange it took part in. A party silent from before
+its call never spoke, and its listener is judged to hear no audio.
+
+```rust
+s.h.advance(Duration::from_secs(2)).await;       // a clip's worth
+s.alice.media().expect_heard(ClipName::Bob);
+callflow::hold(&mut dialog, &s.bob).await;       // a=sendonly, bob answers a=recvonly and stops
+s.h.advance(Duration::from_secs(2)).await;
+s.alice.media().expect_silence();
+callflow::resume(&mut dialog, &s.bob).await;     // a=sendrecv both ways
+s.alice.media().event(5, Duration::from_millis(100)); // RFC 4733, then the clip goes on
+s.bob.media().expect_event(5);
+s.bob.media().silence();                         // also: say(), say_clip(clip), restart(), stop()
 ```
 
 **Take addresses from the harness** instead of picking ports:

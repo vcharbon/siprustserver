@@ -43,6 +43,10 @@ rtp-rules = { path = "../rtp-rules" }
 # What the run's SIP negotiated for its media, as those rules read it.
 media-signalling = { path = "../media-signalling" }
 rtp-wire = { path = "../rtp-wire" }
+# An agent's media: the RTP player it talks through, the reference clips it
+# says, the classifier that judges what it heard, the ledger of its refused
+# sends.
+media-harness = { path = "../media-harness" }
 layer-harness = { path = "../layer-harness" }
 seq-report = { path = "../seq-report" }
 # HTTP exchanges a run records on its `Recorder` join the ladder.
