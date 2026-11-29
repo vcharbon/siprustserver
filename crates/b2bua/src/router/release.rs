@@ -55,7 +55,7 @@ impl ReleaseKind {
     /// Why what the call's outbox still holds leaves before the teardown
     /// (ADR-0055 §3): a terminal turn drained it, and on a release the copy's
     /// write records it; on a discharge by the backup the backup served the
-    /// call, and nothing of it leaves.
+    /// call, and none of the queued turns' SIP leaves.
     fn leaves_queued(&self) -> crate::turn_probe::Released {
         use crate::turn_probe::Released;
         match self {
