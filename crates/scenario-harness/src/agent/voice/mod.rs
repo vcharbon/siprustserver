@@ -153,7 +153,8 @@ pub(super) enum FarStated {
 }
 
 /// A voice's state: what it says, the directions in force and stated, the
-/// far party's description in force and the one it answers next, and the
+/// far party's description in force and the one it answers next, whether
+/// the answer it wrote and has not sent yet closes its sending, and the
 /// calls it took part in, the last its current one unless it ended.
 #[derive(Debug)]
 struct State {
@@ -163,6 +164,7 @@ struct State {
     offered_with: Option<SdpDirection>,
     stated: SdpDirection,
     to_answer: Option<Far>,
+    answering_closed: bool,
     far: Option<Far>,
     calls: Vec<CallSpan>,
     ended: bool,
@@ -189,6 +191,7 @@ impl State {
             unjudged: false,
         });
         self.ended = false;
+        self.answering_closed = false;
         self.own = None;
         self.far = None;
     }
@@ -246,6 +249,7 @@ impl Voice {
             offered_with: None,
             stated: SdpDirection::SendRecv,
             to_answer: None,
+            answering_closed: false,
             far: None,
             calls: Vec::new(),
             ended: false,
@@ -278,7 +282,7 @@ impl Voice {
     /// The far party's RTP address while the descriptions in force let the
     /// voice send there.
     fn sendable(state: &State) -> Option<SocketAddr> {
-        let far = state.far.filter(|_| !state.ended)?;
+        let far = state.far.filter(|_| !state.ended && !state.answering_closed)?;
         let own = state.own?;
         (sends(own) && receives(far.direction)).then_some(far.rtp).flatten()
     }
@@ -345,8 +349,10 @@ impl Voice {
     }
 
     /// The description answering the offer it took: its address, and the
-    /// direction its wish and the offer leave (RFC 3264 §6.1); what it sends
-    /// changes once the answer is sent ([`answered`](Self::answered)).
+    /// direction its wish and the offer leave (RFC 3264 §6.1). An answer
+    /// that closes the voice's sending silences it now, before the answer
+    /// leaves; one that opens it lets it send once the answer is sent
+    /// ([`answered`](Self::answered)).
     #[track_caller]
     fn answer(&self) -> String {
         let mut state = self.state();
@@ -354,6 +360,9 @@ impl Voice {
             panic!("{} answers no offer: take one first", self.agent);
         };
         let direction = sip_message::sdp_answer::answer_direction(state.wish, offer.direction);
+        let closes = !sends(direction) || offer.rtp.is_none() || !receives(offer.direction);
+        state.answering_closed = closes;
+        self.apply(&mut state);
         self.write(&mut state, direction)
     }
 
@@ -368,6 +377,8 @@ impl Voice {
         let mut state = self.state();
         state.join(call_id, &heard);
         state.to_answer = Some(far);
+        state.answering_closed = false;
+        self.apply(&mut state);
     }
 
     /// The voice sent its answer: the exchange is in force for it.
@@ -380,6 +391,7 @@ impl Voice {
         };
         state.put_in_force(far);
         state.own = Some(state.stated);
+        state.answering_closed = false;
         state.mark = Mark::of(&heard);
         self.apply(&mut state);
     }

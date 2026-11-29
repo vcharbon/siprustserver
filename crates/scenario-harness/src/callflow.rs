@@ -31,13 +31,8 @@
 //! must keep driving the dance by hand. When in doubt, leave it by hand.
 
 use std::net::SocketAddr;
-use std::time::Duration;
 
 use crate::{Agent, Dialog};
-
-/// How long a party with media takes to answer a re-offer once it took it
-/// ([`reoffer`]).
-pub const ANSWER_TURN: Duration = Duration::from_millis(1);
 
 /// Canonical minimal SDP offer used by [`establish`] / [`Call`]. A single audio
 /// `m=` line — enough for the B2BUA to relay; tests that don't probe media
@@ -86,11 +81,8 @@ pub async fn resume(dialog: &mut Dialog, callee: &Agent) {
 
 /// `dialog`'s owner re-INVITEs `callee` with its current offer; `callee`
 /// answers 200 with its answer; the ACK is relayed. Each party takes the
-/// exchange as the RFC puts it in force for it (RFC 3264 §8.3.2). The answer
-/// leaves [`ANSWER_TURN`] after the offer's receipt: an answer is in force
-/// for its sender from the millisecond of its send, so a packet the callee
-/// sent at the offer's instant, before its answer silenced it, never shares
-/// that millisecond.
+/// exchange as the RFC puts it in force for it (RFC 3264 §8.3.2): the
+/// verbs a test drives by hand, in this order.
 pub async fn reoffer(dialog: &mut Dialog, callee: &Agent) {
     let caller = dialog.owner().media();
     let offer = caller.offer();
@@ -98,7 +90,6 @@ pub async fn reoffer(dialog: &mut Dialog, callee: &Agent) {
     let mut uas = callee.receive("INVITE").await;
     callee.media().take_offer(uas.request());
     let answer = callee.media().answer();
-    sip_clock::testkit::advance_settled(ANSWER_TURN).await;
     uas.respond(200, "OK").with_sdp(&answer).await;
     callee.media().answered();
     let ok = reinvite.expect(200).await;
