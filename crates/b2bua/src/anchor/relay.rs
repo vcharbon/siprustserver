@@ -10,8 +10,9 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 
 use super::breaker::OpenBreaker;
+use super::opening::OpenRefused;
 use super::queue::{CommandQueue, RelayBacklog, RelayCounts};
-use super::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, NoticeAddress, Open};
+use super::{AnchorCommand, AnchorGrant, AnchorPort, NoticeAddress, Open};
 use crate::limiter::release_queue::ReleaseFlush;
 use crate::setup_budget::SetupBudget;
 
@@ -167,7 +168,7 @@ impl WorkerRelay {
         &self,
         open: Open,
         budget: SetupBudget,
-    ) -> Result<AnchorGrant, AnchorRefused> {
+    ) -> Result<AnchorGrant, OpenRefused> {
         super::opening::open(&self.port, &self.queue, &self.breaker, self.bounds.open, open, budget)
             .await
     }

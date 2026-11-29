@@ -121,7 +121,7 @@ async fn a_call_behind_a_slow_relay_s_backlog_is_refused_and_the_calls_admitted_
     let sessions = by_session(&answered.lock().unwrap());
     let admitted: Vec<_> = sessions.values().filter(|(fars, _)| *fars > 0).collect();
     assert_eq!(admitted, [&(2, 1); 3], "each admitted call's two sides, then its release");
-    assert_eq!(sessions.len(), 4, "and the refused call's release: {sessions:?}");
+    assert_eq!(sessions.len(), 3, "the refused call owes nothing: {sessions:?}");
     assert_eq!(anchored.sessions().await, 0);
     anchored.finish().await;
 }

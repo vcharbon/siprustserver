@@ -1,10 +1,10 @@
-//! A call's opening on the worker's relay: refused at once when the command
-//! queue is full or behind, or the breaker is open, else awaited at most the
-//! opening's own bound within what the setup budget has left. An opening not
-//! answered by then is refused all the same, its session still owed by the
-//! call, and is awaited on, off the call, for one retry bound or until the
-//! queue abandons it: a grant landing then is released by name through the
-//! queue, since the call it was for has been answered 503.
+//! A call's opening on the worker's relay: refused at once, before the relay
+//! is asked, when the command queue is full or behind, or the breaker is
+//! open, else awaited at most the opening's own bound within what the setup
+//! budget has left. An opening not answered by then is refused all the same,
+//! the relay asked, and is awaited on, off the call, for one retry bound or
+//! until the queue abandons it: a grant landing then is released by name
+//! through the queue, since the call it was for has been answered 503.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -32,6 +32,26 @@ pub(crate) const BUDGET_SPENT: &str = "the setup budget ran out";
 /// An opening's answer, awaited.
 type Opening = Pin<Box<dyn Future<Output = Result<AnchorGrant, AnchorRefused>> + Send>>;
 
+/// An opening refused: why, and whether the relay was asked for the session
+/// first, so that it may hold it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OpenRefused {
+    pub(crate) why: AnchorRefused,
+    pub(crate) asked: bool,
+}
+
+impl OpenRefused {
+    /// Refused for `why` before the relay was asked.
+    pub(crate) fn unasked(why: &str) -> Self {
+        Self { why: AnchorRefused(why.to_string()), asked: false }
+    }
+
+    /// Refused for `why` once the relay was asked.
+    pub(crate) fn asked(why: AnchorRefused) -> Self {
+        Self { why, asked: true }
+    }
+}
+
 /// Open `open` on `port`, waiting at most `bound` within what `budget` has
 /// left (see the module doc).
 pub(crate) async fn open(
@@ -41,16 +61,16 @@ pub(crate) async fn open(
     bound: Duration,
     open: Open,
     budget: SetupBudget,
-) -> Result<AnchorGrant, AnchorRefused> {
+) -> Result<AnchorGrant, OpenRefused> {
     if let Err(refusal) = queue.admit() {
         let why = match refusal {
             Refusal::Full => QUEUE_FULL,
             Refusal::Behind => QUEUE_BEHIND,
         };
-        return Err(AnchorRefused(why.to_string()));
+        return Err(OpenRefused::unasked(why));
     }
     let Some(attempt) = breaker.attempt(Instant::now()) else {
-        return Err(AnchorRefused(BREAKER_OPEN.to_string()));
+        return Err(OpenRefused::unasked(BREAKER_OPEN));
     };
     let left = budget.remaining().unwrap_or(bound);
     let own_bound = bound <= left;
@@ -62,7 +82,7 @@ pub(crate) async fn open(
     match tokio::time::timeout(bound.min(left), &mut opening).await {
         Ok(answer) => {
             attempt.answered();
-            answer
+            answer.map_err(OpenRefused::asked)
         }
         Err(_) => {
             let why = if own_bound {
@@ -72,7 +92,7 @@ pub(crate) async fn open(
                 BUDGET_SPENT
             };
             await_late(queue.late_open(), name, opening);
-            Err(AnchorRefused(why.to_string()))
+            Err(OpenRefused::asked(AnchorRefused(why.to_string())))
         }
     }
 }

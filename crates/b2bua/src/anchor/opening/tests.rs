@@ -89,7 +89,7 @@ impl Rig {
         &self,
         name: &str,
         budget: SetupBudget,
-    ) -> (Result<AnchorGrant, AnchorRefused>, Duration) {
+    ) -> (Result<AnchorGrant, OpenRefused>, Duration) {
         let start = Instant::now();
         let open = Open::new(name, "pair-a");
         let answer =
@@ -108,8 +108,14 @@ fn budget(length: Duration) -> SetupBudget {
     SetupBudget::from_receipt(Instant::now(), length)
 }
 
-fn refused(why: &str) -> Result<AnchorGrant, AnchorRefused> {
-    Err(AnchorRefused(why.to_string()))
+/// Refused for `why` before the relay was asked: the call owes nothing.
+fn unasked(why: &str) -> Result<AnchorGrant, OpenRefused> {
+    Err(OpenRefused::unasked(why))
+}
+
+/// Refused for `why` once the relay was asked: the call owes its session.
+fn asked(why: &str) -> Result<AnchorGrant, OpenRefused> {
+    Err(OpenRefused::asked(AnchorRefused(why.to_string())))
 }
 
 async fn settle() {
@@ -123,7 +129,7 @@ async fn an_opening_answered_late_is_refused_at_its_bound_and_its_late_grant_rel
     let late = Duration::from_millis(500);
     let rig = Rig::new(Slow { delay: late, ..Slow::default() }, RelayBounds::default());
     let (answer, waited) = rig.open("a", budget(Duration::from_secs(5))).await;
-    assert_eq!(answer, refused(UNANSWERED));
+    assert_eq!(answer, asked(UNANSWERED));
     assert_eq!(waited, rig.bounds.open, "refused at its own bound");
     settle().await;
     assert!(rig.sent().is_empty(), "nothing to release before the grant lands");
@@ -141,9 +147,9 @@ async fn an_opening_whose_late_answer_never_lands_is_dropped_after_the_retry_bou
         RelayBounds { queue_cap: 1, ..RelayBounds::default() },
     );
     let (answer, _) = rig.open("a", budget(Duration::from_secs(5))).await;
-    assert_eq!(answer, refused(UNANSWERED));
+    assert_eq!(answer, asked(UNANSWERED));
     let (answer, _) = rig.open("b", budget(Duration::from_secs(5))).await;
-    assert_eq!(answer, refused(QUEUE_FULL), "the opening awaited fills the queue of one");
+    assert_eq!(answer, unasked(QUEUE_FULL), "the opening awaited fills the queue of one");
     assert_eq!(rig.slow.asked.load(Ordering::SeqCst), 1, "the relay is not asked");
 
     advance_settled(rig.bounds.retry).await;
@@ -162,7 +168,7 @@ async fn an_opening_behind_a_queue_past_its_admission_bound_is_refused_at_once()
         rig.queue.push(AnchorCommand::Release(Release::new(name)));
     }
     let (answer, waited) = rig.open("a", budget(Duration::from_secs(5))).await;
-    assert_eq!((answer, waited), (refused(QUEUE_BEHIND), Duration::ZERO));
+    assert_eq!((answer, waited), (unasked(QUEUE_BEHIND), Duration::ZERO));
     assert_eq!(rig.slow.asked.load(Ordering::SeqCst), 0, "the relay is not asked");
     let counts = rig.queue.counts();
     assert_eq!((counts.refused_behind, counts.refused_full), (1, 0));
@@ -183,7 +189,7 @@ async fn a_relay_that_stops_answering_is_met_by_the_admission_before_the_breaker
     advance_settled(rig.bounds.admit_wait + Duration::from_millis(1)).await;
     for name in ["a", "b", "c", "d"] {
         let (answer, waited) = rig.open(name, budget(Duration::from_secs(5))).await;
-        assert_eq!((answer, waited), (refused(QUEUE_BEHIND), Duration::ZERO));
+        assert_eq!((answer, waited), (unasked(QUEUE_BEHIND), Duration::ZERO));
     }
     assert_eq!(rig.slow.asked.load(Ordering::SeqCst), 0, "no opening tried, no miss");
     assert!(!rig.breaker.is_open(Instant::now()));
@@ -196,7 +202,7 @@ async fn a_flush_waits_for_an_opening_awaited_and_sends_its_late_grant_s_release
     let late = Duration::from_millis(500);
     let rig = Rig::new(Slow { delay: late, ..Slow::default() }, RelayBounds::default());
     let (answer, _) = rig.open("a", budget(Duration::from_secs(5))).await;
-    assert_eq!(answer, refused(UNANSWERED));
+    assert_eq!(answer, asked(UNANSWERED));
     assert_eq!(rig.queue.unsent(), 1, "the opening awaited");
     let flush = rig.queue.flush(Duration::from_secs(1)).await;
     let waited = late - rig.bounds.open;
@@ -211,7 +217,7 @@ async fn an_opening_still_awaited_at_the_flush_bound_is_given_up_and_counted_onc
     let rig =
         Rig::new(Slow { hung: AtomicBool::new(true), ..Slow::default() }, RelayBounds::default());
     let (answer, _) = rig.open("a", budget(Duration::from_secs(5))).await;
-    assert_eq!(answer, refused(UNANSWERED));
+    assert_eq!(answer, asked(UNANSWERED));
     let within = Duration::from_millis(500);
     let flush = rig.queue.flush(within).await;
     assert_eq!(flush, ReleaseFlush { queued: 1, given_up: 1, elapsed: within });
@@ -228,7 +234,7 @@ async fn the_setup_budget_cuts_an_opening_before_its_bound_and_no_miss_is_counte
     let left = rig.bounds.open / 2;
     for name in ["a", "b", "c", "d"] {
         let (answer, waited) = rig.open(name, budget(left)).await;
-        assert_eq!(answer, refused(BUDGET_SPENT));
+        assert_eq!(answer, asked(BUDGET_SPENT));
         assert_eq!(waited, left, "the budget's end, not the opening's bound");
     }
     assert_eq!(rig.slow.asked.load(Ordering::SeqCst), 4, "the breaker stays closed");
@@ -241,10 +247,10 @@ async fn the_breaker_opens_after_a_run_of_misses_and_closes_again() {
     let five = || budget(Duration::from_secs(5));
     for name in ["a", "b", "c"] {
         let (answer, waited) = rig.open(name, five()).await;
-        assert_eq!((answer, waited), (refused(UNANSWERED), rig.bounds.open));
+        assert_eq!((answer, waited), (asked(UNANSWERED), rig.bounds.open));
     }
     let (answer, waited) = rig.open("d", five()).await;
-    assert_eq!((answer, waited), (refused(BREAKER_OPEN), Duration::ZERO), "refused at once");
+    assert_eq!((answer, waited), (unasked(BREAKER_OPEN), Duration::ZERO), "refused at once");
     assert_eq!(rig.slow.asked.load(Ordering::SeqCst), 3, "the relay is not asked");
 
     rig.slow.hung.store(false, Ordering::SeqCst);

@@ -171,10 +171,13 @@ bound):
   given up. Only an opening is refused: a call admitted always queues its
   far addresses and its release, and no command is ever dropped for room.
 - **The opening's bound**, 200 ms by default, inside what the setup budget
-  has left. An `Open` refused at admission, not answered by then, or
-  refused, gives the caller a 503 with the session's release still owed.
-  An opening not answered is still awaited, off the call, for one retry
-  bound: a grant landing then is released by name.
+  has left. An `Open` refused at admission or by the breaker gives the
+  caller a 503 before the relay is asked: a call's first consult then owes
+  nothing and queues nothing, and a later consult still owes the session an
+  earlier one may have opened. An `Open` not answered by then, or refused
+  by the relay, gives the caller a 503 with the session's release still
+  owed. An opening not answered is still awaited, off the call, for one
+  retry bound: a grant landing then is released by name.
 - **The breaker**: after a run of openings missed at their own bound (3 by
   default) every opening is refused at once for a stated time (5 s), then
   one opening is tried; its answer closes the breaker, its miss opens it

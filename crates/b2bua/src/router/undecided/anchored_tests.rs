@@ -84,6 +84,76 @@ async fn a_reask_refused_by_its_decision_still_releases_the_session() {
     assert_eq!(relay.released(), vec![name], "the session is released once, by its name");
 }
 
+/// A relay whose sends of a name beginning [`STALLED`] are never answered,
+/// and which answers every other command, keeping the name of each
+/// release.
+#[derive(Default)]
+struct Stalling {
+    opened: Mutex<Vec<String>>,
+    released: Mutex<Vec<String>>,
+}
+
+/// The prefix of the names a [`Stalling`] relay never answers.
+const STALLED: &str = "stalled-";
+
+#[async_trait]
+impl AnchorPort for Stalling {
+    fn pair(&self) -> &str {
+        PAIR
+    }
+
+    async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
+        self.opened.lock().unwrap().push(open.session.clone());
+        Err(AnchorRefused("not in this test".to_string()))
+    }
+
+    async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
+        if command.session().starts_with(STALLED) {
+            std::future::pending::<()>().await;
+        }
+        if let AnchorCommand::Release(release) = command {
+            self.released.lock().unwrap().push(release.session.clone());
+        }
+        Ok(Answer::Taken)
+    }
+
+    async fn list(&self) -> Result<BTreeSet<String>, Unreachable> {
+        Ok(BTreeSet::new())
+    }
+
+    async fn probe(&self) -> Result<Probe, Unreachable> {
+        Ok(Probe::default())
+    }
+}
+
+/// The earlier owner may have allocated before it stopped: a re-ask whose
+/// opening the worker's command queue refuses before the relay is asked
+/// still releases the session by its name.
+#[tokio::test(start_paused = true)]
+async fn a_reask_refused_behind_the_relay_s_command_queue_still_releases_the_session() {
+    let decision = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.2", 9));
+    let relay = Arc::new(Stalling::default());
+    let node = node_on(decision, |_| {}, relay.clone()).await;
+    let ctx = node.core.router_ctx().clone();
+    let worker_relay = ctx.anchor.as_ref().expect("the worker is given the relay");
+    let bounds = crate::anchor::RelayBounds::default();
+    for n in 0..=bounds.in_flight {
+        let release = crate::anchor::Release::new(format!("{STALLED}{n}"));
+        worker_relay.hand_over(AnchorCommand::Release(release));
+    }
+    tokio::time::sleep(bounds.admit_wait + Duration::from_millis(1)).await;
+    assert_eq!(worker_relay.backlog().waiting, 1, "one waits behind a full pool");
+    let call = born();
+    let (call_ref, name) = (call.call_ref.clone(), session_name(&call).to_string());
+    ctx.state.create(call, None);
+
+    super::reask_turn(&ctx, &call_ref, budget()).await;
+    assert_eq!(worker_relay.counts().refused_behind, 1, "refused before the relay is asked");
+    tokio::time::sleep(bounds.send * 2).await;
+    assert!(relay.opened.lock().unwrap().is_empty(), "the relay is asked for no session");
+    assert_eq!(*relay.released.lock().unwrap(), vec![name], "released once, by its name");
+}
+
 /// A relay that takes a session's side A and never answers its allocation:
 /// the setup stops between the session's two sides.
 #[derive(Default)]

@@ -72,7 +72,9 @@ impl<'a> Anchoring<'a> {
     }
 
     /// `call`, routed, holding its session, opened within `budget`. The
-    /// call owes the session's release whatever the relay answers.
+    /// call owes the session's release whatever the relay answers; a birth
+    /// consult refused before the relay was asked owes none, since no
+    /// consult asked for the session.
     pub(crate) async fn allocate(
         self,
         call: &mut Call,
@@ -81,9 +83,18 @@ impl<'a> Anchoring<'a> {
         let pair = self.relay.pair();
         owe_session(call, pair);
         let open = Open::new(session_name(call), pair);
-        let grant = self.relay.open(open, budget).await?;
-        grant_session(call, pair, &CallAnchor::granted(grant.caller, grant.callee));
-        Ok(())
+        match self.relay.open(open, budget).await {
+            Ok(grant) => {
+                grant_session(call, pair, &CallAnchor::granted(grant.caller, grant.callee));
+                Ok(())
+            }
+            Err(refused) => {
+                if self.birth && !refused.asked {
+                    disown_session(call);
+                }
+                Err(refused.why)
+            }
+        }
     }
 }
 
@@ -91,10 +102,11 @@ impl<'a> Anchoring<'a> {
 /// `a_invite`, once `anchor`, the relay the worker was given, granted a
 /// routed call its session within `budget`, so the INVITE the route dials
 /// names the relay. A route the relay grants no session is refused
-/// ([`refused`]), its session still owed. A final the call's birth turn
-/// treats it with owes no session; a final of a later consult still owes
-/// the one an earlier consult may have allocated. Any treatment of a worker
-/// given no relay stands as it is.
+/// ([`refused`]), its session still owed unless the birth turn's opening was
+/// refused before the relay was asked. A final the call's birth turn treats
+/// it with owes no session; a final of a later consult still owes the one an
+/// earlier consult may have allocated. Any treatment of a worker given no
+/// relay stands as it is.
 pub(crate) async fn allocated(
     anchor: Option<Anchoring<'_>>,
     treated: Initial,
