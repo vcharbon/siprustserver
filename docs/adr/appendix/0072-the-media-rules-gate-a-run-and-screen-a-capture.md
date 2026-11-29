@@ -58,6 +58,10 @@ packet's source.
   test, and is a note when screening, where a capture may miss a session's end. It is judged on
   the packets reaching the port; a session with an offer never answered nor refused, and no end,
   stays live and would make a later session on its port shared.
+- **A sender's session.** A packet belongs to the session live for its sender at its send: of
+  the sessions whose ends state its two addresses, one holding both in force then and not ended
+  past the grace, before an ended one. A later call from the addresses an ended call stated is
+  the later call's, never judged after the ended one's end (rule 8, rule 10).
 - **A copy's facts.** A copy inherits a fact, not a kind, from its packet in; the facts of a
   payload type and of a silent sender name no hop, so a faithful copy's equal its packet's.
 

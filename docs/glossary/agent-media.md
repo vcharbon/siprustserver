@@ -30,7 +30,9 @@ B2BUA anchored on a relay uses it by default.
 _Avoid_: "media call", which says nothing of the judgement.
 
 **Listener judgement**:
-The check at a run's `finish` (and in `Harness::media_gate_failure`) that a listener declared with
+The check at a run's `finish` (and in `Harness::media_gate_failure`, in the Drop backstop of a run
+never finished, and in `finish_collecting`, which returns it as a gating finding of rule
+`listener-heard`) that a listener declared with
 `AgentMedia::hears` heard, in the call it was declared in, its speaker's own clip by the
 classifier (`media_harness::classify`), or no audio when the speaker never spoke in its own. What
 a listener heard in a call runs to the start of its next. A failure names each listener judged

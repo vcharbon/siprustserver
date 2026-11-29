@@ -35,7 +35,7 @@ Note the crate boundary people trip on: `callflow`/`Harness`/`Agent` live in
 | Replication-plane correctness in isolation (convergence, split-brain) | `ha-harness` |
 | A SUT's HTTP exchanges stated as a program: any request the program does not state fails the run | `http-net-testkit::scripted` — `ScriptedHttpService` bound on the scene's `SimulatedHttpNetwork` (or `RealHttpNetwork`), one `add` per expected conversation, `verdict()` at the end; served through a `RecordingHttpNetwork` built on `Harness::recorder()`, its exchanges join the ladder and `report::http::verdict_anomalies` puts the verdict in the report |
 | A call whose parties talk | the canonical call's media variant, `callflow::Call::new(..).with_media()` ([below](#writing-a-new-b2bua-or-failover-test)): each scripted agent's media (`Agent::media`) is bound through the run's media view and judged at `finish` |
-| RTP and RTCP a test sends on the harness's recorded fabric | bind each media endpoint as a media bind: a player with `Harness::bind_media_peer`, a relay on `Harness::media_element(name).network()` (ADR-0071 §1). The recording keeps one `rtp_trace::MediaRecord` per datagram between two media binds on its media plane (never in the SIP trace or the RFC audit); any other bind's datagrams are SIP. `RunReport::media` queries them by flow, `RunReport::streams` gives one stream view per RTP flow, the ladder draws each stream as one bar, and `Harness::read_streams_with` names the run's telephone-event payload type for its ladder and dump |
+| RTP and RTCP a test sends on the harness's recorded fabric | bind each media endpoint as a media bind: a player with `Harness::media_player` (or `media_player_with_rtcp`), watched by the run's ledger of refused sends, a raw endpoint with `Harness::bind_media_peer`, a relay on `Harness::media_element(name).network()` (ADR-0071 §1). The recording keeps one `rtp_trace::MediaRecord` per datagram between two media binds on its media plane (never in the SIP trace or the RFC audit); any other bind's datagrams are SIP. `RunReport::media` queries them by flow, `RunReport::streams` gives one stream view per RTP flow, the ladder draws each stream as one bar, and `Harness::read_streams_with` names the run's telephone-event payload type for its ladder and dump |
 | Real cluster / load / endurance | `crates/loadgen` + `e2e/` (see their READMEs) — out of scope for this doc |
 
 ## What is checked automatically vs. what you must assert
@@ -253,8 +253,10 @@ party that never spoke in it), no player met a refused send it did not
 declare (`AgentMedia::declare_refused` declares one), and the media rules
 over every hop, a relay being an element with its pairs. A later call of the
 same parties restarts each stream and is judged on its own. A wrapper that
-closes through `Harness::media_gate_failure` meets the same judgement;
-`finish_collecting` does not judge what the parties heard. `offer()` and
+closes through `Harness::media_gate_failure` meets the same judgement, and so
+does a run dropped without `finish` (its Drop backstop); `finish_collecting`
+returns each listener judged wrong as a gating finding of rule
+`listener-heard` on the listener's media lane. `offer()` and
 `answer()` are refused with `with_media()`. A hand-rolled handshake drives
 the same verbs one by one (`take_offer`, `answer`, `answered`, `take_answer`,
 `hears`), as `Call::establish` does.
