@@ -369,7 +369,6 @@ async fn c3_bye_on_backup__primary_alive__peer_silent() {
     proxy.set_health(&primary_ord, WorkerHealth::Dead);
     fh.advance(Duration::from_millis(200)).await;
 
-    // alice BYEs → routed to the backup → relayed to the primary → bob, who STAYS SILENT.
     let _bye = dialog.bye().await;
     let _buas = bob.receive("BYE").await; // confirm relay; do NOT respond.
     let _ = &alice;
@@ -644,8 +643,9 @@ async fn c7_bye_on_backup__primary_crashed__peer_silent__reboot() {
 
 // =============================================================================
 // C10 — both parties send a terminal for the same dialog. alice's BYE reaches the
-// backup (misroute), which relays it to the primary; then bob BYEs the (re-Alive)
-// primary. No node is killed: one CDR, one limiter release.
+// backup (misroute), which relays it to the primary, ending the call; then bob BYEs
+// the (re-Alive) primary and draws 481. No node is killed: one CDR, one limiter
+// release.
 // =============================================================================
 #[tokio::test(start_paused = true)]
 async fn c10_bye_split_brain__primary_and_backup() {
@@ -665,24 +665,11 @@ async fn c10_bye_split_brain__primary_and_backup() {
         mut bob_dialog,
     } = establish("cterm-c10-split-brain").await;
 
-    // (1) Misroute alice's BYE to the backup, which relays it to the live primary.
     proxy.set_health(&primary_ord, WorkerHealth::Dead);
     fh.advance(Duration::from_millis(200)).await;
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     fh.advance(Duration::from_millis(500)).await;
 
-    // (2) Heal the misroute; bob now BYEs the SAME dialog. alice's BYE, relayed by
-    //     the backup, already ENDED the call at the primary, so bob's redundant BYE
-    //     finds NO call at the primary → 481 (RFC-correct; the
-    //     call is gone). alice therefore never receives a relayed BYE. No node is
-    //     killed, so the cell holds one CDR cluster-wide despite both parties
-    //     issuing a terminal, which `assert_call_fully_over` checks below.
-    //
-    //     bob MUST receive that 481: the LB proxy relays the owning b2bua's 481 back
-    //     down bob's BYE client transaction (the relayed response carries bob's own
-    //     top Via branch, so it matches). This only fails to land if the test tears
-    //     down before pumping the clock — `expect_tolerating` auto-advances under the
-    //     paused runtime, completing the BYE → 481 → bob round trip.
     proxy.set_health(&primary_ord, WorkerHealth::Alive);
     fh.advance(Duration::from_millis(200)).await;
     let mut bye_b = bob_dialog.bye().await; // redundant terminal → 481 at the primary
@@ -731,7 +718,6 @@ async fn c11_reinvite_on_backup__primary_alive__no_terminal() {
         bob_dialog: _bd,
     } = establish("cterm-c11-reinvite-backup-no-terminal").await;
 
-    // Misroute a non-terminal re-INVITE to the backup, which relays it to the primary.
     proxy.set_health(&primary_ord, WorkerHealth::Dead);
     fh.advance(Duration::from_millis(200)).await;
     let mut tx = dialog.request(InDialogMethod::Invite, Some(OFFER)).await;
