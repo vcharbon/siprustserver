@@ -179,7 +179,7 @@ pub struct DialogTable {
     /// UA, on a run that declares a loss model; with none, no loss explains
     /// a CSeq out of the remote sequence.
     lost_on_the_way: Option<LostOnTheWay>,
-    /// What the wire record, or a load call's departure log, shows of a
+    /// What the wire record, or a load call's loss-fact store, shows of a
     /// request the UA sent reaching the peer before the final that ended its
     /// dialog took effect there, on a run that declares a loss model or a
     /// load call; with none, or where it cannot tell, the UA's send order

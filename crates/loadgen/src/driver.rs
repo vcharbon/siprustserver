@@ -19,13 +19,13 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use scenario_harness::actor::ScenarioVerdict;
-use scenario_harness::dialogs::Departures;
 use scenario_harness::{AgentBinder, WaiverScope};
 use sip_clock::Clock;
 use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore};
 
 use crate::class::CallOutcome;
 use crate::ctx::{CallCtx, CallEnv};
+use crate::loss_store::LossStore;
 use crate::mix_entry::{LoadBody, MixEntry};
 use crate::mux::{CallTally, Correlation, MuxCore};
 use crate::outcome::{CallWire, OutcomeSink};
@@ -36,14 +36,14 @@ use crate::{call_rtt::CallRtts, call_task::call_task};
 
 mod binding;
 mod call_config;
-mod loss;
 mod one_call;
 mod record;
 mod seeds;
 pub(crate) use binding::CALLER;
 use binding::{bind_agents, bind_refusal, call_key, call_routing, KEY_DRAWS};
 pub use call_config::{CallConfig, CallTuning};
-pub use one_call::OneCall;
+pub(crate) use one_call::LossViewsSlot;
+pub use one_call::{LossViews, OneCall};
 use record::record_unrun;
 use seeds::{next_seed, xorshift};
 
@@ -101,6 +101,8 @@ pub(crate) struct Run {
     pub(crate) outcomes: Option<Arc<OutcomeSink>>,
     /// Read-held by each held call's release; the drain write-locks it.
     pub(crate) tails: Arc<RwLock<()>>,
+    /// Where a one-call run is handed its call's loss facts; `None` on a run.
+    pub(crate) loss_views: Option<LossViewsSlot>,
 }
 
 /// Offers calls at the live CPS target, one task per call picked from the
@@ -150,6 +152,7 @@ impl Driver {
                 overload_reject: cfg.overload_reject,
                 outcomes: None,
                 tails: Arc::default(),
+                loss_views: None,
             },
         }
     }
@@ -263,7 +266,8 @@ pub(crate) async fn run_one(
     let record = reporter.should_record(id);
     let draws = if from_user && case.is_some() { KEY_DRAWS } else { 1 };
     let mut draw = 0;
-    let ctx = CallCtx::new();
+    let losses = LossStore::new(tuning.loses_copies(), wire.clone());
+    let ctx = CallCtx::new().with_loss_notes(losses.notes());
     let rtts = CallRtts::new(reporter.clone(), id);
     let tally = Arc::new(CallTally::new(CALLER).with_late_sink(reporter.late_sink(id)));
     let (core, dwells, bound, token, net, binder, alice, callee_agents) = loop {
@@ -279,7 +283,6 @@ pub(crate) async fn run_one(
                 return record_unrun(reporter, outcomes, id, CallOutcome::Rejected(reason))
             }
         };
-        let departures = Departures::default();
         let mux_net = transport
             .core
             .network_tuned(
@@ -292,15 +295,14 @@ pub(crate) async fn run_one(
             .with_faults(tuning.faults)
             .with_rtt_sink(rtts.sink())
             .with_tally(tally.clone())
-            .with_loss_tap(loss::loss_tap(&ctx, wire.as_ref()))
-            .with_departure_tap(loss::departure_tap(&departures));
+            .with_copy_tap(losses.clone());
         let net = Arc::new(match &wire {
             Some(w) => mux_net.with_wire_tap(w.tap()),
             None => mux_net,
         });
         let binder =
             AgentBinder::mux(net.clone(), transport.clock.clone(), transport.recv_timeout, record);
-        binder.judge_departures(departures);
+        binder.judge_ahead_of_final(losses.ahead_of_final());
         binder.seed_ids(next_seed(seed_base));
         if let Some(sink) = outcomes {
             binder.call_id_nonce(&sink.call_id_nonce);
@@ -349,8 +351,17 @@ pub(crate) async fn run_one(
     drop(env);
 
     let case = case.zip(bound).map(|(case, (input, banner))| CallCase { case, input, banner });
-    let call =
-        CallHandles { ctx, rtts, tally, wire, net, binder, caller: alice, callees: callee_agents };
+    let call = CallHandles {
+        ctx,
+        rtts,
+        tally,
+        wire,
+        losses,
+        net,
+        binder,
+        caller: alice,
+        callees: callee_agents,
+    };
     let finished = Finished { id, result, plan_waivers, case, key, call, in_flight, permit };
     settlement::settle(finished, &run).await
 }

@@ -49,7 +49,7 @@ use sip_net::{BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::{with_all_contracts, ScopedAuditOptions, SimulatedSignalingNetwork};
 
 use crate::agent::{decide_rr_fold, Agent, Ids};
-use crate::dialogs::{AheadOfFinal, Departures, DialogJudge, DialogJudging, DialogOptIns};
+use crate::dialogs::{AheadOfFinal, DialogJudge, DialogJudging, DialogOptIns};
 
 mod judge_state;
 pub use judge_state::JudgeState;
@@ -79,10 +79,9 @@ pub struct AgentBinder {
     /// The dialog judge of every agent bound, for the call's verdicts.
     judges: std::sync::Mutex<Vec<Arc<DialogJudge>>>,
     /// What the judges read of a request reaching the SUT ahead of its UA's
-    /// own final, once [`judge_departures`](Self::judge_departures) set it.
+    /// own final, once [`judge_ahead_of_final`](Self::judge_ahead_of_final)
+    /// set it.
     ahead_of_final: std::sync::Mutex<Option<AheadOfFinal>>,
-    /// The departure log [`judge_departures`](Self::judge_departures) set.
-    departures: std::sync::Mutex<Option<Departures>>,
 }
 
 impl AgentBinder {
@@ -166,7 +165,6 @@ impl AgentBinder {
                 recv_timeout,
                 judges: Default::default(),
                 ahead_of_final: Default::default(),
-                departures: Default::default(),
             };
         }
         // Recording path: wrap the raw network in the recorder + the default RFC
@@ -192,7 +190,6 @@ impl AgentBinder {
             recv_timeout,
             judges: Default::default(),
             ahead_of_final: Default::default(),
-            departures: Default::default(),
         }
     }
 
@@ -212,25 +209,30 @@ impl AgentBinder {
     }
 
     /// Let the dialog judge of every agent bound, before and after, read from
-    /// the call's departure log `log` whether a request its UA sent reached
-    /// the SUT ahead of the UA's own final ([`Departures`]): the call's loss
-    /// model drops and holds copies the judge never sees.
-    pub fn judge_departures(&self, log: Departures) {
-        let ahead = AheadOfFinal::from_departures(log.clone());
+    /// `ahead` whether a request its UA sent reached the SUT ahead of the
+    /// UA's own final: the call's loss model drops and holds copies the judge
+    /// never sees.
+    pub fn judge_ahead_of_final(&self, ahead: AheadOfFinal) {
         for judge in self.judges.lock().unwrap().iter() {
             judge.set_ahead_of_final(ahead.clone());
         }
         *self.ahead_of_final.lock().unwrap() = Some(ahead);
-        *self.departures.lock().unwrap() = Some(log);
     }
 
-    /// A handle on the dialog judges of the agents bound so far and the
-    /// departure log they read, which outlives the binder.
+    /// A handle on the dialog judges of the agents bound so far, which
+    /// outlives the binder.
     pub fn judge_state(&self) -> JudgeState {
-        JudgeState {
-            judges: self.judges.lock().unwrap().clone(),
-            departures: self.departures.lock().unwrap().clone(),
-        }
+        JudgeState { judges: self.judges.lock().unwrap().clone() }
+    }
+
+    /// What reads the loss facts of this call's recording
+    /// ([`rfc_rules::loss`]) as they stand when it runs, and outlives the
+    /// binder; `None` when the call was not sampled.
+    pub fn recorded_loss_facts(
+        &self,
+    ) -> Option<impl Fn() -> rfc_rules::loss::LossFacts + Send + Sync + 'static> {
+        let channel = self.recording.as_ref()?.channel();
+        Some(move || sip_net_testkit::recorded_loss_facts(&channel.snapshot()))
     }
 
     /// Whether this binder records (the call was sampled).

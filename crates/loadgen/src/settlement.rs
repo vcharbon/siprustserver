@@ -22,15 +22,16 @@
 //! 5. **Record write, ladder fold, judge-bytes reading** ([`after`]), handed
 //!    to the hold's [`Tail`](hold::Tail): at once for a call not held, after
 //!    its release for a held one, whose record waits for the release only
-//!    when a final is awaited.
+//!    when a final is awaited. The reading, last, frees the call's
+//!    loss-fact store: no reader of it runs after.
 //! 6. **Round trips, in-flight decrement, release, free.** The call's task
 //!    ends here, giving up its permit, or the `tails` read lock of a call
 //!    settled in place. A held call's release outlives it: it holds the
 //!    `tails` lock instead of a permit, and the call's network and
-//!    endpoints, so the taps keep feeding the wire facts and the loss notes
-//!    after the record write of a call that awaited no final; its share of
-//!    the call's facts goes when the release ends. Past these two points
-//!    the reporter keeps only a sample's rendered page and detail.
+//!    endpoints, so the taps keep feeding the wire facts and the loss-fact
+//!    store after the record write of a call that awaited no final; its
+//!    share of the call's facts goes when the release ends. Past these two
+//!    points the reporter keeps only a sample's rendered page and detail.
 
 mod after;
 mod hold;
@@ -50,6 +51,7 @@ use crate::case::LoadCase;
 use crate::class::{CallOutcome, ResultClass};
 use crate::ctx::CallCtx;
 use crate::driver::Run;
+use crate::loss_store::LossStore;
 use crate::mux::{CallTally, MuxNetwork};
 use crate::outcome::CallWire;
 use crate::scenarios::ScenarioId;
@@ -89,6 +91,8 @@ pub(crate) struct CallHandles {
     pub(crate) tally: Arc<CallTally>,
     /// The call's wire facts, with outcome records only.
     pub(crate) wire: Option<CallWire>,
+    /// The call's loss-fact store, fed by its network's endpoints.
+    pub(crate) losses: Arc<LossStore>,
     pub(crate) net: Arc<MuxNetwork>,
     pub(crate) binder: AgentBinder,
     pub(crate) caller: Agent,
@@ -108,7 +112,7 @@ pub(crate) fn seal_at_verdict(ctx: &CallCtx, wire: &Option<CallWire>, tally: &Ar
 /// Settle `call` in the module's order; its final outcome.
 pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let Finished { id, result, plan_waivers, case, key, call, in_flight, permit } = call;
-    let CallHandles { ctx, rtts, tally, wire, net, binder, caller, callees } = call;
+    let CallHandles { ctx, rtts, tally, wire, losses, net, binder, caller, callees } = call;
     tally.mark_outcome();
     let ended_at_ms = run.transport.clock.now_ms();
     let e2e = ctx.elapsed();
@@ -136,8 +140,10 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
 
     let fold = after::ladder_fold(&run.reporter, id, &tally, &outcome);
     let excused = binder.loss_excused(ctx.loss_notes(), caller.name().to_string());
-    let (state, notes) = (binder.judge_state(), ctx.loss_notes());
-    let judged = after::Judged { reporter: run.reporter.clone(), state, notes, wire: wire.clone() };
+    let views = run.loss_views.clone().map(|slot| after::Views::new(slot, &binder));
+    let state = binder.judge_state();
+    let judged =
+        after::Judged { reporter: run.reporter.clone(), state, losses, wire: wire.clone(), views };
     let sink = run.outcomes.clone();
     let write = after::outcome_write(sink, wire, id, outcome.clone(), ended_at_ms, excused);
     tail.finish(fold, Box::new(write), Box::new(judged.reading(id)), awaits);

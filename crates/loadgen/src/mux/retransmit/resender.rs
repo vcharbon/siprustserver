@@ -11,7 +11,8 @@ use super::{T1, T2, TXN_TIMEOUT};
 use crate::mux::datagram::Datagram;
 use crate::mux::loss::DropModel;
 use crate::mux::stats::MuxStats;
-use crate::mux::taps::{Dir, ResendCount, Taps};
+use crate::mux::taps::{ResendCount, Taps};
+use rfc_rules::loss::Fate;
 
 /// Where the engine reports a re-send: the recording's send tap and the
 /// call's taps.
@@ -28,7 +29,7 @@ impl Reports {
             tap(bytes, dst, SendNote::LossModel);
         }
         if let Some(taps) = &self.taps {
-            taps.on_lost(Dir::Out, &Datagram::sniff(bytes));
+            taps.on_sent(&Datagram::sniff(bytes), dst, Fate::Lost);
         }
     }
 
@@ -40,7 +41,7 @@ impl Reports {
             tap(bytes, dst, SendNote::ReEmit(kind));
         }
         if let Some(taps) = &self.taps {
-            taps.on_departed(bytes);
+            taps.on_sent(&Datagram::sniff(bytes), dst, Fate::Delivered);
         }
     }
 }

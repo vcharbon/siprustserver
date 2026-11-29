@@ -223,10 +223,11 @@ keepalives on both legs for `--long-hold-secs`, then BYEs.
 by `--sample-cap` per bucket); watch `loadgen_process_resident_memory_bytes`.
 `--report-interval-secs N` rewrites the on-disk report every N s.
 
-Each call's judge state (its UAs' dialog judges, its departure log, its loss
-notes and the facts its outcome record states) is measured once the call's
-traffic is over (a held call's after its release), an estimate of the heap
-bytes it holds by capacity.
+Each call's judge state (its UAs' dialog judges, its loss-fact store, split
+into its loss facts and its departures, and the facts its outcome record
+states) is measured once the call's traffic is over (a held call's after its
+release), an estimate of the heap bytes it holds by capacity. The loss-fact
+store is freed right after.
 `loadgen_judge_held_bytes_total{stream,shape,state}` sums them per structure,
 `loadgen_judge_calls_total{stream,shape}` counts the calls measured, and
 `loadgen_judge_held_bytes_max{stream,shape}` is the largest call. The

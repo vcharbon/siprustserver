@@ -1,5 +1,5 @@
 //! A call's [`MuxNetwork`]: its construction over the shared [`MuxCore`],
-//! what watches its endpoints (round trips, the tally, the wire and loss
+//! what watches its endpoints (round trips, the tally, the wire and copy
 //! taps) and its endpoints' open transactions.
 
 use std::collections::HashMap;
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use super::super::retransmit::CallTxns;
 use super::super::rtt::RttSink;
 use super::super::tally::CallTally;
-use super::super::taps::{DepartureTap, LossTap, WireTap};
+use super::super::taps::{CopyTap, WireTap};
 use super::super::{routing, CallGate, CallRouting, MuxCore, TargetedDrop};
 use super::MuxNetwork;
 
@@ -42,17 +42,10 @@ impl MuxNetwork {
         self
     }
 
-    /// Hand every datagram the loss model drops on this network's endpoints
-    /// to `tap`.
-    pub fn with_loss_tap(mut self, tap: LossTap) -> Self {
-        self.loss_tap = Some(tap);
-        self
-    }
-
-    /// Hand every datagram this network's endpoints put on the wire to `tap`,
-    /// as it leaves.
-    pub fn with_departure_tap(mut self, tap: DepartureTap) -> Self {
-        self.departure_tap = Some(tap);
+    /// Hand every copy this network's endpoints send or take to `tap`, with
+    /// its fate ([`CopyTap`]).
+    pub fn with_copy_tap(mut self, tap: Arc<dyn CopyTap>) -> Self {
+        self.copy_tap = Some(tap);
         self
     }
 
@@ -129,8 +122,7 @@ impl MuxCore {
             rtt_sink: None,
             tally: None,
             wire_tap: None,
-            loss_tap: None,
-            departure_tap: None,
+            copy_tap: None,
             engines: Mutex::new(Vec::new()),
         }
     }

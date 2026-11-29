@@ -18,7 +18,7 @@ use sip_message::header::{cause_key, retry_after_seconds};
 use sip_message::sip_str::SipStr;
 use sip_message::sniff::{header_values, session_description, Identity};
 
-use crate::mux::{Datagram, Dir, LossTap, Side, WireTap};
+use crate::mux::{Datagram, Dir, Side, WireTap};
 
 mod excuse;
 mod finals;
@@ -173,36 +173,33 @@ impl CallWire {
         self.facts.lock().unwrap().awaits_finals()
     }
 
-    /// The loss tap that tells the facts which of a side's requests the loss
-    /// model dropped: on their way out, or on their way to it (an in-dialog
-    /// request the side was still sent, a BYE whose copy it missed).
-    pub fn loss_tap(&self) -> LossTap {
-        let (clock, facts) = (self.clock.clone(), self.facts.clone());
-        Arc::new(move |side, dir, d, _| {
-            let id = d.id();
-            let (None, Some(method), Some(cseq)) = (id.status, id.method, id.cseq) else {
-                return;
-            };
-            let mut f = facts.lock().unwrap();
-            let finals = match side {
-                Side::Caller => Some(&mut f.finals),
-                Side::Leg(role) => {
-                    f.legs.iter_mut().find(|l| l.role == role).map(|l| &mut l.finals)
+    /// The loss model dropped the copy `d` of `side`, travelling `dir`: the
+    /// facts learn which of a side's requests were dropped on their way out,
+    /// or on their way to it (an in-dialog request the side was still sent, a
+    /// BYE whose copy it missed). The call's loss-fact store tells each lost
+    /// copy as it is lost.
+    pub(crate) fn lost(&self, side: Side<'_>, dir: Dir, d: &Datagram<'_>) {
+        let id = d.id();
+        let (None, Some(method), Some(cseq)) = (id.status, id.method, id.cseq) else {
+            return;
+        };
+        let mut f = self.facts.lock().unwrap();
+        let finals = match side {
+            Side::Caller => Some(&mut f.finals),
+            Side::Leg(role) => f.legs.iter_mut().find(|l| l.role == role).map(|l| &mut l.finals),
+        };
+        let Some(finals) = finals else { return };
+        match dir {
+            Dir::Out => finals.sent.lost(cseq),
+            Dir::In if in_dialog(method, id) => {
+                let now = self.clock.now_ms();
+                finals.took(method, cseq, now);
+                if method == "BYE" {
+                    finals.bye_lost(cseq, now);
                 }
-            };
-            let Some(finals) = finals else { return };
-            match dir {
-                Dir::Out => finals.sent.lost(cseq),
-                Dir::In if in_dialog(method, id) => {
-                    let now = clock.now_ms();
-                    finals.took(method, cseq, now);
-                    if method == "BYE" {
-                        finals.bye_lost(cseq, now);
-                    }
-                }
-                Dir::In => {}
             }
-        })
+            Dir::In => {}
+        }
     }
 
     /// Forget the in-dialog failures the `refusals` excuse ([`Refusal`]): a

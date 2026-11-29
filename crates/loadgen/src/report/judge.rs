@@ -14,10 +14,12 @@ use crate::scenarios::ScenarioId;
 pub struct JudgeBytes {
     /// The dialog judge of each of the call's UAs.
     pub dialogs: u64,
-    /// The order the call's datagrams left for the wire.
+    /// The call's loss-fact store, its departures aside: the copies of the
+    /// messages the loss model touched, the endpoints and the responses they
+    /// took.
+    pub loss_facts: u64,
+    /// The departures the call's loss-fact store keeps.
     pub departures: u64,
-    /// The datagrams the loss model dropped.
-    pub loss_notes: u64,
     /// The facts the call's outcome record states.
     pub call_wire: u64,
 }
@@ -28,8 +30,8 @@ impl JudgeBytes {
     pub fn parts(&self) -> [(&'static str, u64); 4] {
         [
             ("dialogs", self.dialogs),
+            ("loss_facts", self.loss_facts),
             ("departures", self.departures),
-            ("loss_notes", self.loss_notes),
             ("call_wire", self.call_wire),
         ]
     }
@@ -41,8 +43,8 @@ impl JudgeBytes {
 
     fn add(&mut self, other: &JudgeBytes) {
         self.dialogs += other.dialogs;
+        self.loss_facts += other.loss_facts;
         self.departures += other.departures;
-        self.loss_notes += other.loss_notes;
         self.call_wire += other.call_wire;
     }
 }

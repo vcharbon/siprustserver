@@ -141,8 +141,9 @@ without its final or a dialog left open still fails the call.
 model dropped (`CallCtx::loss_notes`): a 2xx lost on its way to the caller,
 sent before any final to her CANCEL (arrived or itself lost), crossed the
 CANCEL; a lost provisional sent unreliably stands for her ringing, a
-reliable one being recovered by its retransmission. The load generator's
-loss model notes them; on a
+reliable one being recovered by its retransmission. On a load call they are
+read from the call's loss-fact store, where a held unreliable provisional
+reads as lost; on a
 harness fabric with a loss model, `Harness::note_losses` notes each
 `SendLost` the recording shows to or from a party of the call, ordered
 against the responses delivered to that party before it and, for a datagram

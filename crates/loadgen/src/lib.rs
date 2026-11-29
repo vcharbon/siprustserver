@@ -63,6 +63,7 @@ pub mod driver;
 #[cfg(test)]
 mod driver_future_size;
 mod hist;
+mod loss_store;
 mod metrics_server;
 mod mix_entry;
 pub mod mux;
@@ -78,7 +79,7 @@ pub use case::{DwellOverrides, LoadCase, ResolvedCall};
 pub use catalogue::CATALOGUE;
 pub use class::{CallOutcome, ResultClass};
 pub use ctx::{CallCtx, CallEnv, CoreIdentity, CorrelationStamp};
-pub use driver::{CallConfig, CallTuning, Driver, DriverCfg, MuxTransport, OneCall};
+pub use driver::{CallConfig, CallTuning, Driver, DriverCfg, LossViews, MuxTransport, OneCall};
 pub use metrics_server::{serve_metrics, serve_metrics_on, LiveReport, MetricsSurface};
 pub use mix_entry::MixEntry;
 pub use mux::{

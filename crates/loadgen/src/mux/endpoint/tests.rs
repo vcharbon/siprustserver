@@ -2,18 +2,20 @@
 //! them.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use layer_harness::{Recorder, RunContext, TransportKind};
+use rfc_rules::loss::{Datagram as Copied, Fate, LossFacts, Side as Record};
 use sip_clock::Clock;
 use sip_net::{BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::{
-    audit_wire_entries, to_sip_entries, RecordingSignalingNetwork, RecvNote, ScopedAuditOptions,
-    SimulatedSignalingNetwork,
+    audit_wire_entries, recorded_loss_facts, to_sip_entries, RecordingSignalingNetwork, RecvNote,
+    ScopedAuditOptions, SimulatedSignalingNetwork,
 };
 
-use crate::mux::{CallRouting, Correlation, EndpointSpec, MuxCore, Role};
+use crate::loss_store::LossStore;
+use crate::mux::{CallRouting, CopyTap, Correlation, Datagram, EndpointSpec, Lane, MuxCore, Role};
 
 const CALLER: &str = "127.0.0.1:5060";
 const PEER: &str = "127.0.0.1:5070";
@@ -70,10 +72,11 @@ async fn a_send_the_loss_model_drops_is_recorded_lost() {
     }
 }
 
-/// Every datagram the loss model drops reaches the call's loss tap and its
-/// recording, the retransmit engine's re-sends included: the INVITE dropped
-/// on its first send and again on its Timer A re-send is noted twice, each
-/// time leaving the caller.
+/// Every datagram the loss model drops reaches the call's loss-fact store and
+/// its recording, the retransmit engine's re-sends included: the INVITE
+/// dropped on its first send and again on its Timer A re-send is noted twice,
+/// each time leaving the caller, and both providers state the same two lost
+/// copies.
 #[tokio::test(start_paused = true)]
 async fn each_drop_of_a_send_and_its_resend_is_noted_and_recorded() {
     let (caller, peer): (SocketAddr, SocketAddr) = (CALLER.parse().unwrap(), PEER.parse().unwrap());
@@ -89,10 +92,10 @@ async fn each_drop_of_a_send_and_its_resend_is_noted_and_recorded() {
     )
     .await
     .unwrap();
-    let notes = scenario_harness::realcall::LossNotes::default();
+    let store = LossStore::new(true, None);
     let lossy = core
         .network_tuned(CallRouting::new("lgLOSS"), 1.0, true, 7, None)
-        .with_loss_tap(crate::mux::notes_tap(notes.clone()));
+        .with_copy_tap(store.clone());
     let recording = RecordingSignalingNetwork::new(
         Arc::new(lossy),
         Recorder::with_clock(TransportKind::Fake, Clock::test_at(0)),
@@ -117,14 +120,22 @@ async fn each_drop_of_a_send_and_its_resend_is_noted_and_recorded() {
         cseq: 1,
         arrived_before: vec![],
     };
-    assert_eq!(notes.all(), vec![lost.clone(), lost], "the first send and the Timer A re-send");
-    let recorded = recording
-        .channel()
-        .snapshot()
+    let notes = store.notes().all();
+    assert_eq!(notes, vec![lost.clone(), lost], "the first send and the Timer A re-send");
+    let events = recording.channel().snapshot();
+    let recorded = events
         .iter()
         .filter(|s| matches!(s.event, sip_net_testkit::SignalingNetworkEvent::SendLost { .. }))
         .count();
     assert_eq!(recorded, 2, "both drops on the recording");
+    let copies = |facts: LossFacts| -> Vec<(String, String, Fate, Record)> {
+        let copy = |d: Copied| (d.ident.src, d.ident.dst, d.fate, d.side);
+        facts.datagrams.into_iter().map(copy).collect()
+    };
+    let lost = (CALLER.to_string(), PEER.to_string(), Fate::Lost, Record::Sender);
+    let stated = copies(store.loss_facts());
+    assert_eq!(stated, [lost.clone(), lost], "the store states both lost copies");
+    assert_eq!(stated, copies(recorded_loss_facts(&events)), "as the recording does");
 }
 
 /// The 200 the peer sends to the caller's `method` request `cseq`.
@@ -157,11 +168,11 @@ async fn a_drop_is_noted_after_the_responses_delivered_before_it() {
     )
     .await
     .unwrap();
-    let notes = scenario_harness::realcall::LossNotes::default();
+    let store = LossStore::new(true, None);
     let answer_lost = crate::TargetedDrop::final_response("INVITE", 1, crate::DropDir::Inbound);
     let lossy = core
         .network_tuned(CallRouting::new("lgLOSS"), 0.0, false, 7, Some(answer_lost))
-        .with_loss_tap(crate::mux::notes_tap(notes.clone()));
+        .with_copy_tap(store.clone());
     let bob = sim.bind_udp(BindUdpOpts::new(peer, 64)).await.unwrap();
     let alice = lossy.bind_udp(BindUdpOpts::new(caller, 64)).await.unwrap();
     alice.send_to(&invite(), peer).await.unwrap();
@@ -169,7 +180,7 @@ async fn a_drop_is_noted_after_the_responses_delivered_before_it() {
     bob.send_to(&ok(1, "INVITE"), caller).await.unwrap();
     tokio::time::sleep(Duration::from_millis(20)).await;
 
-    let lost = notes.all();
+    let lost = store.notes().all();
     let [lost] = lost.as_slice() else { panic!("one drop: {lost:?}") };
     assert_eq!((lost.status, lost.cseq_method.as_str()), (Some(200), "INVITE"));
     assert_eq!(lost.arrived_before, vec![(200, "CANCEL".to_string())]);
@@ -188,20 +199,45 @@ fn ack() -> Vec<u8> {
     .into_bytes()
 }
 
-/// The departure tap of a call `network` builds, and the methods or statuses
-/// it saw leave, in order.
-fn departures(network: crate::mux::MuxNetwork) -> (crate::mux::MuxNetwork, DepartureLog) {
-    let log = DepartureLog::default();
-    let noted = log.clone();
-    let tap: crate::mux::DepartureTap = Arc::new(move |raw| {
-        let id = sip_message::sniff::identity(raw);
+/// A copy tap that notes the method or status of each datagram leaving for
+/// the wire, in order: a copy sent delivered as it is sent, a held one or a
+/// duplicate as it departs.
+#[derive(Default)]
+struct DepartureLog(Mutex<Vec<String>>);
+
+impl DepartureLog {
+    fn note(&self, d: &Datagram<'_>) {
+        let id = d.id();
         let what = id.method.map(str::to_string).or(id.status.map(|s| s.to_string()));
-        noted.lock().unwrap().push(what.unwrap_or_default());
-    });
-    (network.with_departure_tap(tap), log)
+        self.0.lock().unwrap().push(what.unwrap_or_default());
+    }
+
+    fn left(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
 }
 
-type DepartureLog = Arc<std::sync::Mutex<Vec<String>>>;
+impl CopyTap for DepartureLog {
+    fn sent(&self, _: &Lane, d: &Datagram<'_>, _: SocketAddr, fate: Fate) {
+        if fate == Fate::Delivered {
+            self.note(d);
+        }
+    }
+
+    fn received(&self, _: &Lane, _: &Datagram<'_>, _: SocketAddr, _: Fate) {}
+
+    fn departed(&self, _: &Lane, d: &Datagram<'_>, _: SocketAddr) {
+        self.note(d);
+    }
+
+    fn arrived(&self, _: &Lane, _: &Datagram<'_>) {}
+}
+
+/// The departure log of a call `network` builds.
+fn departures(network: crate::mux::MuxNetwork) -> (crate::mux::MuxNetwork, Arc<DepartureLog>) {
+    let log = Arc::new(DepartureLog::default());
+    (network.with_copy_tap(log.clone()), log)
+}
 
 /// A send the loss model drops never departs; the engine's Timer A re-send
 /// of it does, when it leaves.
@@ -225,9 +261,9 @@ async fn a_dropped_send_never_departs_and_its_resend_does() {
         departures(core.network_tuned(CallRouting::new("lgLOSS"), 0.0, true, 7, Some(first_lost)));
     let alice = lossy.bind_udp(BindUdpOpts::new(caller, 64)).await.unwrap();
     alice.send_to(&invite(), peer).await.unwrap();
-    assert!(log.lock().unwrap().is_empty(), "the dropped first copy never left");
+    assert!(log.left().is_empty(), "the dropped first copy never left");
     tokio::time::sleep(Duration::from_millis(600)).await;
-    assert_eq!(*log.lock().unwrap(), ["INVITE"], "the Timer A re-send left");
+    assert_eq!(log.left(), ["INVITE"], "the Timer A re-send left");
 }
 
 /// A datagram the loss model holds departs when its hold ends: an ACK held,
@@ -258,7 +294,7 @@ async fn a_held_send_departs_when_its_hold_ends() {
     let alice = lossy.bind_udp(BindUdpOpts::new(caller, 64)).await.unwrap();
     alice.send_to(&ack(), peer).await.unwrap();
     alice.send_to(&invite(), peer).await.unwrap();
-    assert_eq!(*log.lock().unwrap(), ["INVITE"], "the held ACK has not left yet");
+    assert_eq!(log.left(), ["INVITE"], "the held ACK has not left yet");
     tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(*log.lock().unwrap(), ["INVITE", "ACK"], "the ACK left when its hold ended");
+    assert_eq!(log.left(), ["INVITE", "ACK"], "the ACK left when its hold ended");
 }

@@ -55,3 +55,11 @@ pub struct CallTuning {
     /// (RFC 3261 §18), on top of `drop_rate`. Default off.
     pub faults: crate::mux::NetFaults,
 }
+
+impl CallTuning {
+    /// Whether the call's loss model may lose or hold a copy: a drop rate, a
+    /// targeted drop, or late delivery.
+    pub fn loses_copies(&self) -> bool {
+        self.drop_rate > 0.0 || self.drop_nth.is_some() || self.faults.late_rate > 0.0
+    }
+}

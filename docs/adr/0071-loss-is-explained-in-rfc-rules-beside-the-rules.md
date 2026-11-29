@@ -4,7 +4,8 @@
 
 **Owner:** `crates/rfc-rules/src/loss.rs` and `loss/` (the loss-fact view and the
 explanations), `crates/sip-net-testkit/src/rfc_audit/loss_facts.rs` (the recording's provider),
-the unless-lost rows of `crates/sip-net-testkit/src/rfc_audit/wire_adapter/`.
+the unless-lost rows of `crates/sip-net-testkit/src/rfc_audit/wire_adapter/`,
+`crates/loadgen/src/loss_store.rs` and `loss_store/` (a load call's store).
 
 Amends ADR-0049 §4.1.
 
@@ -50,7 +51,12 @@ gap was explained by one lost number at one site and by every lost number at ano
    datagram goes out; two sends from different tasks closer than one scheduling step are not
    ordered by the record. Every load call, sampled or not, takes a compact per-call store fed by the load
    generator's taps; a sampled call's recording feeds its rules and its report, never its
-   outcome record. The store keeps a held copy apart from a lost one.
+   outcome record. The store keeps a held copy apart from a lost one, and chains a call's
+   copies as the recording does, by record, ends and bytes; a delivered copy older than a
+   transaction's lifetime (64·T1) is not in a later lost copy's chain. It keeps a UA's
+   departures only while an early dialog of its own is open, and a request's whose copy was
+   lost; a held unreliable provisional reads as lost to the actors. On the same call the two
+   providers give each explanation the same answer (`loadgen` `tests/it/loss_views.rs`).
 5. **Rules stay batch.** A rule judges a call's whole stream once its traffic is over, and an
    explanation reads the whole call's facts. A load call the generator does not sample runs no
    rules.

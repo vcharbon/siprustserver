@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use rfc_rules::loss::Fate;
 use scenario_harness::claim::{resolve_claim, ClaimRule};
 use scenario_harness::legpick::LegInfo;
 use sip_message::preparse::is_invite_request_buffer;
@@ -20,7 +21,6 @@ use super::datagram::Datagram;
 use super::late_answer::{refuse_cancel, LateReply};
 use super::late_final::Reply;
 use super::stats::{MuxStats, OrphanReason};
-use super::taps::Dir;
 use super::{CallSlot, Delivery, Key, MuxSocket};
 
 /// One socket's dispatcher: parse the routing key, deliver or count-and-drop.
@@ -255,7 +255,7 @@ fn handle_inbound(mux: &MuxSocket, d: &Delivery, dg: &Datagram<'_>, pkt: &UdpPac
         // tagged as modeled loss — the RFC audit filters it out.
         tap_discard(mux, d, pkt, sip_net::RecvDisposition::LossModel);
         if let Some(taps) = &d.taps {
-            taps.on_lost(Dir::In, dg);
+            taps.on_received(dg, pkt.src, Fate::Lost);
         }
         d.answers.on_request_in(dg);
         return;
@@ -277,6 +277,9 @@ fn handle_inbound(mux: &MuxSocket, d: &Delivery, dg: &Datagram<'_>, pkt: &UdpPac
             tap_discard(mux, d, pkt, sip_net::RecvDisposition::AbsorbedRetransmit);
             return;
         }
+    }
+    if let Some(taps) = &d.taps {
+        taps.on_received(dg, pkt.src, Fate::Delivered);
     }
     let arrival_ms = mux.clock.now_ms().max(0) as u64;
     deliver(&mux.stats, &d.queue, UdpPacket::unparsed(pkt.raw.clone(), pkt.src, arrival_ms));

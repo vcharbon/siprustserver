@@ -111,3 +111,13 @@ was lost or held, every copy its record shows, with the copy's fate, record and 
 The recording provides it on functional and fuzz runs and on sampled load audits; the
 capture census provides none. Only the **Explanations** read it.
 _Avoid_: drops, loss notes.
+
+**Loss-fact store** (`loadgen::loss_store`):
+A load call's one provider of loss facts, sampled or not: fed by the load generator's
+mux taps, it keeps per message any copy of which was lost or held every copy its
+endpoints sent or took, a held copy apart from a lost one, and the departures that say
+whether a request reached the peer ahead of its UA's own final. Its size follows the
+call's dialogs, losses and holds, never its datagrams; the settlement frees it last.
+The actors' lost datagrams, the dialog judges' departure fact and the outcome record's
+loss facts are read from it. ADR-0071 §4.
+_Avoid_: loss notes, departure log.

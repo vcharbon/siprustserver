@@ -1,0 +1,129 @@
+//! A load call's two providers of loss facts (ADR-0071 §4) explain its
+//! losses alike. Each call is a sampled `basic_call` on the paused-clock rig,
+//! its mux endpoints dropping a share of their datagrams, the retransmission
+//! engine on. Once its traffic is over, its loss-fact store, fed by the mux,
+//! and its recording, the UA lanes' recorded events, each state its loss
+//! facts. Every `rfc_rules::loss` explanation, asked of every message those
+//! facts hold, at every place between and on their copies, answers the same
+//! three ways from both. The places are compared by their order: each
+//! provider's places are renumbered by rank first.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use b2bua_harness::settle_until;
+use loadgen::{CallTuning, Driver, Reporter, ReporterCfg};
+use rfc_rules::loss::{self, DialogEnd, Explanation, Fate, Ident, LossFacts, Owed, Side};
+
+use crate::fake_rig::{cfg, mix, setup_fake};
+
+/// The call seeds: each draws its own losses.
+const SEEDS: [u64; 8] = [0x1055, 0x1056, 0x1057, 0x1058, 0x1059, 0x105A, 0x105B, 0x105C];
+
+/// `facts` with each copy's place its rank's `2·(rank + 1)`, so the odd
+/// places fall between two copies.
+fn by_order(facts: &LossFacts) -> LossFacts {
+    let mut datagrams = facts.datagrams.clone();
+    datagrams.sort_by_key(|d| d.at);
+    for (rank, d) in datagrams.iter_mut().enumerate() {
+        d.at = 2 * (rank as u64 + 1);
+    }
+    LossFacts { datagrams }
+}
+
+/// Every explanation's answer over `facts`, asked of each message `of`
+/// names, at each place up to `places`.
+fn answers(facts: &LossFacts, of: &[Ident], places: u64) -> Vec<(String, Explanation)> {
+    let mut said = Vec::new();
+    let mut say = |q: String, a: Explanation| said.push((q, a));
+    for (i, m) in of.iter().enumerate() {
+        say(format!("ack_missing {i}"), loss::ack_missing(facts, m));
+        say(format!("prack_missing {i}"), loss::prack_missing(facts, m, 1));
+        for (status, owed) in [(405, Owed::Allow), (420, Owed::Unsupported)] {
+            say(
+                format!("owed_final_lost {i} {status}"),
+                loss::owed_final_lost(facts, m, (status, owed)),
+            );
+        }
+        let ends = (m.src.as_str(), m.dst.as_str());
+        let tag = m.to_tag.as_deref().unwrap_or_default();
+        let tag_lost = loss::final_tag_of_a_lost_provisional(facts, ends, &m.call_id, tag);
+        say(format!("final_tag {i}"), tag_lost);
+        for prior in m.cseq.saturating_sub(3)..m.cseq {
+            let gap = loss::cseq_gap(facts, ends, &m.call_id, (prior, m.cseq));
+            say(format!("cseq_gap {i} {prior}"), gap);
+        }
+        for at in 1..=places {
+            say(format!("cseq_backwards {i} {at}"), loss::cseq_backwards(facts, m, at));
+            say(format!("re_invite {i} {at}"), loss::re_invite_over_a_lost_ack(facts, m, at));
+            for end in [DialogEnd::AtSender(at), DialogEnd::AtTaker(at)] {
+                let on_ended = loss::request_on_an_ended_dialog(facts, m, end);
+                say(format!("on_ended {i} {end:?}"), on_ended);
+            }
+            for answered in at..=places {
+                let refused = loss::refused_on_an_ended_dialog(facts, m, (at, answered));
+                say(format!("refused_ended {i} {at} {answered}"), refused);
+            }
+            for (j, other) in of.iter().enumerate() {
+                let at_481 = loss::owed_final_answered_481(facts, m, Some(&(other.clone(), at)));
+                say(format!("answered_481 {i} {j} {at}"), at_481);
+                let overtaken = loss::refused_out_of_order(facts, m, &[(other.clone(), at)]);
+                say(format!("out_of_order {i} {j} {at}"), overtaken);
+            }
+        }
+    }
+    said
+}
+
+/// The messages `facts` holds, each once, in the order of its first copy.
+fn messages(facts: &LossFacts) -> Vec<Ident> {
+    let mut seen: Vec<Ident> = Vec::new();
+    for d in &facts.datagrams {
+        if !seen.contains(&d.ident) {
+            seen.push(d.ident.clone());
+        }
+    }
+    seen
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn the_store_and_the_recording_explain_a_lossy_calls_losses_alike() {
+    let (h, b2bua, core, transport) = setup_fake(7720).await;
+    let (mut lost, mut excused) = ([0usize; 2], 0usize);
+    for seed in SEEDS {
+        let reporter =
+            Arc::new(Reporter::new(ReporterCfg { sample_cap: 0, background_record_every: 1 }));
+        let mut c = cfg(b2bua.addr, 1.0, 1, 4, seed);
+        c.default_tuning = CallTuning { drop_rate: 0.2, retransmit: true, ..CallTuning::default() };
+        let driver = Driver::new(c, vec![mix("basic_call", 1.0)], reporter, transport.clone());
+        let views = driver.one_call().await.losses;
+        let recorded = views.recording.expect("every call is sampled");
+        let (store, recording) = (by_order(&views.store), by_order(&recorded));
+        let of = messages(&recording);
+        let places = 2 * recording.datagrams.len() as u64 + 1;
+        let (from_store, from_recording) =
+            (answers(&store, &of, places), answers(&recording, &of, places));
+        let differ: Vec<_> =
+            from_store.iter().zip(&from_recording).filter(|(s, r)| s != r).collect();
+        assert!(
+            differ.is_empty() && messages(&store) == of,
+            "seed {seed:#x}: {} answers differ, first {:?}\nstore {:#?}\nrecording {:#?}",
+            differ.len(),
+            differ.first(),
+            store.datagrams,
+            recording.datagrams,
+        );
+        for d in recording.datagrams.iter().filter(|d| d.fate == Fate::Lost) {
+            lost[usize::from(d.side == Side::Taker)] += 1;
+        }
+        excused += from_recording.iter().filter(|(_, a)| a.excuses()).count();
+    }
+    assert!(lost[0] > 0 && lost[1] > 0, "copies lost on send and on arrival: {lost:?}");
+    assert!(excused > 0, "some explanation excuses a finding");
+
+    settle_until(|| core.registry_size() == 0).await;
+    h.advance(Duration::from_secs(40)).await;
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+}

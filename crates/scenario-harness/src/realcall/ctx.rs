@@ -72,6 +72,12 @@ impl CallCtx {
         }
     }
 
+    /// The same recorder, its lost datagrams read from `losses`: the notes
+    /// of a store that keeps them ([`LossNotes::read_from`]).
+    pub fn with_loss_notes(self, losses: LossNotes) -> Self {
+        Self { losses, ..self }
+    }
+
     /// From now on, a party the system under test ends cleanly — a non-2xx
     /// final to her establishing INVITE, a BYE she answers 200 — drops her
     /// remaining goals, and a caller ended cleanly ends the call cleanly: a
@@ -102,8 +108,9 @@ impl CallCtx {
         self.lost_provisionals.load(Ordering::Relaxed)
     }
 
-    /// Where the call's loss model notes each datagram it drops: the network
-    /// that simulates the loss holds a clone.
+    /// The notes of each datagram the call's loss model drops: noted into
+    /// by the network that simulates the loss, or read from the store it
+    /// feeds.
     pub fn loss_notes(&self) -> LossNotes {
         self.losses.clone()
     }

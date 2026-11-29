@@ -213,6 +213,7 @@ Definitions: [e2e-test-management.md](docs/glossary/e2e-test-management.md).
 - **Check set**: a committed reusable JSON bundle of checks keyed by message anchor, referenced by name.
 - **Explanation** (`rfc_rules::loss`): whether a recorded loss explains a finding: yes, no, or can't tell here. ADR-0071.
 - **Loss-fact view**: every copy of a message any copy of which was lost or held, beside the message view. ADR-0071.
+- **Loss-fact store**: a load call's provider of its loss-fact view, fed by the mux taps, sized by dialogs, losses and holds. ADR-0071 §4.
 
 ## Loadgen fusion vocabulary
 

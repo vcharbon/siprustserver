@@ -14,9 +14,8 @@
 //!   requests the network lost on their way to the UA.
 //! - `wire_ahead` — [`AheadOfFinal`]: what the run's recording shows of a
 //!   request the UA sent reaching the peer before the final that ended its
-//!   dialog took effect there.
-//! - `departures` — [`Departures`]: the order a load call's datagrams left
-//!   for the wire, where no recording shows the peer's arrivals.
+//!   dialog took effect there, or what a load call's loss-fact store shows
+//!   of it.
 //!
 //! Two requests on an ended dialog draw no verdict:
 //! - a PRACK on an early dialog a non-2xx final ended (RFC 3262 §3);
@@ -36,7 +35,7 @@
 //! taken to reach the peer in the order it sent them, so one it sent before
 //! its own final, or before the peer's reached it, was so taken; on a run
 //! that declares a loss model, the wire record shows when a copy arrived, and
-//! on a load call, the call's departure log when a copy left ahead of the
+//! on a load call, the call's loss-fact store when a copy left ahead of the
 //! UA's own final.
 //!
 //! On a run that declares a loss model, on a dialog a final or a BYE ended,
@@ -57,7 +56,6 @@
 //! opts it out (`WaiverScope::rule(DIALOG_UNKNOWN, why).on_party("alice")`);
 //! one naming no UA covers nothing.
 
-mod departures;
 mod judge;
 mod reliable;
 mod table;
@@ -66,7 +64,6 @@ mod wire_ahead;
 mod wire_crossing;
 mod wire_loss;
 
-pub use departures::Departures;
 pub use judge::{
     covers, covers_at, is_partyless_dialog_waiver, DialogJudge, DialogJudging, DialogOptIns,
     RecordedVerdict,

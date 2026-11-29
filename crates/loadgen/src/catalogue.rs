@@ -143,7 +143,7 @@ pub const RTT_SECONDS: Family = Family::histogram(
 
 /// One structure of a call's judge state, as `JudgeBytes::parts` names it.
 pub const JUDGE_STATE: Dim =
-    Dim::new("state", &["dialogs", "departures", "loss_notes", "call_wire"]);
+    Dim::new("state", &["dialogs", "loss_facts", "departures", "call_wire"]);
 
 pub const JUDGE_CALLS: Family = Family::counter(
     "loadgen_judge_calls_total",
