@@ -261,24 +261,18 @@ impl Voice {
         self.talk.say(prefix, to, clip);
     }
 
-    /// The description the voice offers: its address and its wish. An offer
-    /// that does not let it send silences it at once, before it is sent.
+    /// The description the voice offers: its address and its wish; what it
+    /// sends changes only once the offer is answered.
     fn offer(&self) -> String {
         let mut state = self.state();
         let direction = state.wish;
         state.offered_with = Some(direction);
-        let body = self.write(&mut state, direction);
-        if !sends(direction) {
-            state.own = Some(direction);
-            self.apply(&mut state);
-        }
-        body
+        self.write(&mut state, direction)
     }
 
     /// The description answering the offer it took: its address, and the
-    /// direction its wish and the offer leave (RFC 3264 §6.1). An answer
-    /// that does not let it send silences it at once, before it is sent:
-    /// the exchange is in force for the answerer from its send.
+    /// direction its wish and the offer leave (RFC 3264 §6.1); what it sends
+    /// changes once the answer is sent ([`answered`](Self::answered)).
     #[track_caller]
     fn answer(&self) -> String {
         let mut state = self.state();
@@ -286,13 +280,7 @@ impl Voice {
             panic!("{} answers no offer: take one first", self.agent);
         };
         let direction = sip_message::sdp_answer::answer_direction(state.wish, offer.direction);
-        let body = self.write(&mut state, direction);
-        if !(sends(direction) && receives(offer.direction)) {
-            state.own = Some(direction);
-            state.far = Some(offer);
-            self.apply(&mut state);
-        }
-        body
+        self.write(&mut state, direction)
     }
 
     /// `body`, of `call_id`'s call, is an offer the voice answers next; the
