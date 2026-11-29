@@ -20,6 +20,7 @@ use std::time::Duration;
 use failover_harness::WorkerHealth;
 
 use crate::departure_support::{B1, B2};
+use crate::inflight_resend::settle_to_one_cdr;
 use crate::ringing_call_taken_over_on_departure::{
     final_at, place, replicated_deadline, ring_until, Callee, Placed,
 };
@@ -67,6 +68,50 @@ async fn a_live_workers_readiness_flip_leaves_its_dialogs_with_it() {
     assert!(!p.w_b2.serves(&p.ringing_ref), "the ringing call stays with its primary");
     assert!(p.w_b1.serves(&p.ringing_ref), "the primary serves the answered call");
     hang_up_and_settle(p, answered, &[]).await;
+}
+
+/// How long the restarted process's streams to its backup stay down: it has
+/// not bootstrapped, so it has reclaimed none of its calls.
+const BOOTSTRAP_HELD: Duration = Duration::from_millis(200);
+/// From the heal to the restarted process's reclaim: its recovery puller's
+/// next attempt and its bootstrap. The caller's BYE goes again then, as
+/// Timer E's third copy does 3.5 s after the first (RFC 3261 §17.1.2.2).
+const RECLAIMED_WITHIN: Duration = Duration::from_millis(1_500);
+
+/// `b1`'s process dies and its container restarts in its pod, at its address;
+/// the caller's BYE of the answered call reaches the new process before it
+/// bootstrapped from its backup. The process holds no record of the call yet
+/// and leaves the BYE unanswered, so no 481 ends the caller's dialog while
+/// the callee's stays up: once its bootstrap reclaimed the call, the BYE's
+/// next copy is answered 200, the callee gets its BYE, and every call
+/// settles to one CDR.
+#[tokio::test(start_paused = true)]
+async fn a_bye_reaching_an_in_place_restart_before_its_reclaim_is_served_once_reclaimed() {
+    let mut p = place_probed("in-place-restart-bye-before-reclaim").await;
+    p.fh.mark("b1", None, "crash", "the process dies, its container restarts in its pod");
+    p.w_b1.crash();
+    p.fh.advance(RESTART_IN_PLACE).await;
+    p.fh.partition("b1", "b2");
+    p.w_b1.restart_in_place().await;
+    let mut bye = p.quiet.bye().await;
+    p.fh.advance(BOOTSTRAP_HELD).await;
+    assert!(sent(&p, p.alice.addr(), b"SIP/2.0 481").is_empty(), "no 481 ends the caller's dialog");
+    p.fh.heal("b1", "b2");
+    p.fh.advance(RECLAIMED_WITHIN).await;
+    let (copy, to) =
+        crate::inflight_resend::last_request_sent(&p.fh, p.alice.addr(), &sip_message::Method::Bye);
+    p.alice.try_send_datagram(&copy, to).await.expect("the caller's BYE goes again");
+
+    p.bob.receive_tolerating("BYE", &["OPTIONS"]).await.respond(200, "OK").await;
+    bye.expect_tolerating(200, &["OPTIONS"]).await;
+    let mut answered = answer(&mut p).await;
+    let mut ringing_bye = answered.bye().await;
+    p.bob.receive_tolerating("BYE", &["OPTIONS"]).await.respond(200, "OK").await;
+    ringing_bye.expect_tolerating(200, &["OPTIONS"]).await;
+    p.fh.advance(Duration::from_secs(60)).await;
+    for call_ref in [&p.ringing_ref, &p.quiet_ref] {
+        settle_to_one_cdr(&p.fh, &[&p.alice, &p.bob], &[&p.w_b1, &p.w_b2], call_ref).await;
+    }
 }
 
 /// `b1`'s process dies and its container restarts in its pod, at its address,
