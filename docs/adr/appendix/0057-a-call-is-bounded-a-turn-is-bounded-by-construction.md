@@ -204,8 +204,9 @@ hooks, under `tokio_unstable`), through a thread-local: only threads that run
 polls register, so blocking-pool threads, which tokio also starts its workers
 from, never do. The runtimes built with its hooks are the main runtime, the
 control thread (the probes, the limiter's release sender) and the replication
-thread (the changelog server); the CDR thread and the logging thread are never
-watched, a sink that stalls costing counted records, never the process. Each
+thread (the changelog server). The CDR thread is never watched, and the log
+writer is a plain std thread that runs no polls: a sink that stalls costs
+counted records or counted log lines, never the process. Each
 registered thread keeps a sequence number in its slot, odd
 inside a poll and even between polls, and its thread id. A watchdog std thread
 reads the slots once a second (twice per threshold below two seconds), and each

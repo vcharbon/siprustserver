@@ -1,12 +1,13 @@
-//! The "call terminated on the backup" matrix. Every cell drives one call to a terminal that is (in
-//! most cells) served by the **backup**, then asserts the universal invariants via
+//! The "call terminated on the backup" matrix. Every cell drives one call to a terminal that
+//! reaches the **backup**, then asserts the universal invariants via
 //! [`assert_call_fully_over`]: one CDR across the cluster, the call fully over everywhere (0
 //! owners, no resurrectable replica, memory clean), and the shared limiter released. No cell kills
 //! a primary inside its call's replication window, so none leaves the second CDR ADR-0055 §5
 //! accepts there.
 //!
 //! C1 (`bye_on_primary`) and C11 (`reinvite_on_backup`, the no-discharge guard rail) are the
-//! controls; C2–C10 exercise the backup terminating a call. Each cell's `FailoverHarness` name is
+//! controls; C2, C3 and C10 misroute a live primary's request to the backup, which relays it;
+//! C4–C9 exercise the backup terminating a call. Each cell's `FailoverHarness` name is
 //! unique, so its unified callflow is written to `target/seq-reports/<cell>/report.html` on drop
 //! (including on failure) for review.
 //!
@@ -14,9 +15,9 @@
 //! ADR-0014: a partition can route an in-dialog request to the backup at any time with the primary
 //! perfectly healthy. We model that **without a production routing change** by flipping the proxy's
 //! *health view* of the primary to `Dead` (`set_health`) while leaving the primary worker running
-//! and owning the live call. The proxy then cookie-routes the in-dialog request to the backup; the
-//! primary never learns the call ended. (We use `spawn_proxy` — no health probe — so `set_health`
-//! is authoritative and deterministic.)
+//! and owning the live call. The proxy cookie-routes the in-dialog request to the backup, which
+//! hears the primary and relays it there unchanged (ADR-0047 D1). (We use `spawn_proxy` — no
+//! health probe — so `set_health` is authoritative and deterministic.)
 //!
 //! Beyond the failover sweep: `c1` is the sweep's uncut basic call; the other cells misroute a live
 //! primary, keep a dead one past the replica TTL, or end the call by keepalive or maximum duration.
@@ -297,8 +298,8 @@ async fn c1_bye_on_primary__no_fault() {
 }
 
 // =============================================================================
-// C2 — BYE on the backup, primary ALIVE (misroute). The backup self-releases
-// (no CDR / no limiter release), the live primary never learns the call ended.
+// C2 — BYE on the backup, primary ALIVE (misroute). The backup relays it to the
+// live primary, which serves it: one CDR, one limiter release, the primary's.
 // =============================================================================
 #[tokio::test(start_paused = true)]
 async fn c2_bye_on_backup__primary_alive__misroute() {
@@ -344,8 +345,8 @@ async fn c2_bye_on_backup__primary_alive__misroute() {
 }
 
 // =============================================================================
-// C3 — BYE on the backup, primary ALIVE, PEER SILENT. bob never 200s the relayed
-// BYE: the served txn clears only at Timer F (~32 s) and CallQuiesced preempts.
+// C3 — BYE on the backup, primary ALIVE, PEER SILENT, relayed to the primary; bob
+// never 200s its BYE: the transaction clears only at Timer F (~32 s).
 // =============================================================================
 #[tokio::test(start_paused = true)]
 async fn c3_bye_on_backup__primary_alive__peer_silent() {
@@ -368,7 +369,7 @@ async fn c3_bye_on_backup__primary_alive__peer_silent() {
     proxy.set_health(&primary_ord, WorkerHealth::Dead);
     fh.advance(Duration::from_millis(200)).await;
 
-    // alice BYEs → relayed to the backup → relayed to bob, who STAYS SILENT.
+    // alice BYEs → routed to the backup → relayed to the primary → bob, who STAYS SILENT.
     let _bye = dialog.bye().await;
     let _buas = bob.receive("BYE").await; // confirm relay; do NOT respond.
     let _ = &alice;
@@ -642,9 +643,9 @@ async fn c7_bye_on_backup__primary_crashed__peer_silent__reboot() {
 }
 
 // =============================================================================
-// C10 — SPLIT-BRAIN: both nodes serve a terminal for the same dialog. alice BYEs
-// to the backup (misroute), then bob BYEs to the (re-Alive) primary. No node is
-// killed: still one CDR, one limiter release.
+// C10 — both parties send a terminal for the same dialog. alice's BYE reaches the
+// backup (misroute), which relays it to the primary; then bob BYEs the (re-Alive)
+// primary. No node is killed: one CDR, one limiter release.
 // =============================================================================
 #[tokio::test(start_paused = true)]
 async fn c10_bye_split_brain__primary_and_backup() {
@@ -664,16 +665,15 @@ async fn c10_bye_split_brain__primary_and_backup() {
         mut bob_dialog,
     } = establish("cterm-c10-split-brain").await;
 
-    // (1) Misroute alice's BYE to the backup; the live primary still owns it.
+    // (1) Misroute alice's BYE to the backup, which relays it to the live primary.
     proxy.set_health(&primary_ord, WorkerHealth::Dead);
     fh.advance(Duration::from_millis(200)).await;
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     fh.advance(Duration::from_millis(500)).await;
 
-    // (2) Heal the misroute; bob now BYEs the SAME dialog. alice's BYE via the
-    //     backup already ENDED the call — the backup deferred its terminal to the
-    //     live primary (ADR-0055 §5), which met it and discharged the call — so
-    //     bob's redundant BYE finds NO call at the primary → 481 (RFC-correct; the
+    // (2) Heal the misroute; bob now BYEs the SAME dialog. alice's BYE, relayed by
+    //     the backup, already ENDED the call at the primary, so bob's redundant BYE
+    //     finds NO call at the primary → 481 (RFC-correct; the
     //     call is gone). alice therefore never receives a relayed BYE. No node is
     //     killed, so the cell holds one CDR cluster-wide despite both parties
     //     issuing a terminal, which `assert_call_fully_over` checks below.
@@ -708,10 +708,10 @@ async fn c10_bye_split_brain__primary_and_backup() {
 }
 
 // =============================================================================
-// C11 — GUARD RAIL: a NON-terminal in-dialog request (re-INVITE) served by the
-// backup must NOT discharge — the call genuinely continues at the primary. We
-// then end the call normally and assert one CDR (a backup that discharges on the
-// re-INVITE is wrong).
+// C11 — GUARD RAIL: a NON-terminal in-dialog request (re-INVITE) misrouted to the
+// backup is relayed to the primary and must NOT discharge — the call continues at
+// the primary. We then end the call normally and assert one CDR (a discharge on
+// the re-INVITE is wrong).
 // =============================================================================
 #[tokio::test(start_paused = true)]
 async fn c11_reinvite_on_backup__primary_alive__no_terminal() {
@@ -731,7 +731,7 @@ async fn c11_reinvite_on_backup__primary_alive__no_terminal() {
         bob_dialog: _bd,
     } = establish("cterm-c11-reinvite-backup-no-terminal").await;
 
-    // Misroute a non-terminal re-INVITE to the backup.
+    // Misroute a non-terminal re-INVITE to the backup, which relays it to the primary.
     proxy.set_health(&primary_ord, WorkerHealth::Dead);
     fh.advance(Duration::from_millis(200)).await;
     let mut tx = dialog.request(InDialogMethod::Invite, Some(OFFER)).await;
