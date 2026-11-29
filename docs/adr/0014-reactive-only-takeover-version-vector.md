@@ -68,8 +68,7 @@ primary and backup mutations. [Detail](appendix/0014-reactive-only-takeover-vers
     reachable ready peer hit its first Noop. A node reads ready only
     once it holds the calls its peers named it backup of. A hard timer bounds a peer never
     reached (ADR-0011 X5). Detail: [appendix §11](appendix/0014-reactive-only-takeover-version-vector.md#11-readiness).
-12. **Wire message set.** `PullRequest` (C→S, naming the server it pulls, bootstrap when
-    `since==(0,0)`, else tail),
+12. **Wire message set.** `PullRequest` (C→S, bootstrap when `since==(0,0)`, else tail),
     `Data`, `Noop`, `ResetToBootstrap` (S→C) and `Position` (C→S, the drain's exit,
     ADR-0031 D2). Detail: [appendix §12](appendix/0014-reactive-only-takeover-version-vector.md#12-wire-message-set).
 

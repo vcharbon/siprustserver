@@ -413,7 +413,11 @@ impl Puller {
 
     /// One connect-and-stream cycle: connect (racing the hard deadline), send the
     /// single `PullRequest{ partition, since = retained W }`, then apply the
-    /// scan-then-tail stream until the socket cuts. `deadline` is the bootstrap
+    /// scan-then-tail stream until the socket cuts. A refused stream, the node
+    /// reached speaking another protocol or being another node than the peer,
+    /// is left with nothing of the peer read from it, the address it was
+    /// reached at unknown, and pulled again after the backoff (ADR-0045).
+    /// `deadline` is the bootstrap
     /// hard timer (X5); while bootstrap is outstanding the connect wait and the
     /// first-`Noop` wait race it, marking complete best-effort if it fires (the
     /// connection keeps streaming regardless — `*deadline` is set `None`).
@@ -657,10 +661,6 @@ impl Puller {
                     self.note_state("reset_to_bootstrap", "server dropped our watermark");
                     break self.ended(connected_at);
                 }
-                // The node reached speaks another protocol, or is another node
-                // than the peer: nothing of the peer is read from it, so the
-                // stream is left, the address it was reached at unknown, and
-                // pulled again after the backoff (ADR-0045).
                 Some(Frame::StreamRefused { proto_ver, reason }) => {
                     self.metrics.bump_repl_stream_refused();
                     self.status_tx.send_modify(|s| s.peer_addr = None);

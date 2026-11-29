@@ -63,6 +63,13 @@ seam (literal `SocketAddr`s) and the legacy static-`B2BUA_PEERS` path working
 unchanged. The per-connect resolver is the seam; the sim resolver returns its
 fixed mapping, so tiers 1–2 (ADR-0011 X10) are untouched.
 
+An address found, or the one kept, may by now be another peer's: a pod's IP is
+reused once it is gone. Each `PullRequest` names the peer it pulls, and a node
+reached at an address another peer held refuses it with a `StreamRefused`; the
+puller reads the stream ended with no frame of that peer, so a dead verdict on
+it is confirmed rather than refuted by another node's stream
+(`stale_address_held_by_another_worker.rs`).
+
 ## Decision D4. The proxy joins the same informer (ADR-0011 X7); it still reaches workers by direct Pod IP
 
 The proxy replaces its baked-IP `StaticWorkerRegistry` with a
