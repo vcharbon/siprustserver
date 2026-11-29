@@ -273,7 +273,8 @@ impl Voice {
 
     /// `body`, of `call_id`'s call in the dialog `tags` name, answers the
     /// voice's offer: the exchange is in force for it, and a 2xx carrying it
-    /// (`confirmed`) confirms the call (RFC 3261 §13.2.2.4).
+    /// (`confirmed`) confirms the call (RFC 3261 §13.2.2.4). A call it
+    /// begins is held from the offer when the offer held it.
     #[track_caller]
     fn take_answer(&self, body: &[u8], call_id: &str, tags: Tags, confirmed: bool) {
         let Some(far) = Far::of(body) else {
@@ -284,7 +285,9 @@ impl Voice {
         let Some((offered, offered_at, offered_from)) = state.offered_with.take() else {
             panic!("{} took an answer to no offer", self.agent);
         };
-        state.join(call_id, tags, offered_at, offered_from, confirmed);
+        if state.join(call_id, tags, offered_at, offered_from, confirmed) {
+            state.held_from_offer(offered, offered_at);
+        }
         state.own = Some(offered);
         state.put_in_force(far, offered);
         state.mark = Mark::of(&heard);

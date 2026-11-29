@@ -189,7 +189,7 @@ impl State {
     /// from `at`, a 2xx having `confirmed` it or not: a call other than its
     /// current one begins with nothing in force, what the voice heard from
     /// `from` on its own; the call before ends at `at`. A tag the current
-    /// call does not know yet it learns.
+    /// call does not know yet it learns. Whether a call began.
     pub(super) fn join(
         &mut self,
         call_id: &str,
@@ -197,13 +197,13 @@ impl State {
         at: Moment,
         from: Mark,
         confirmed: bool,
-    ) {
+    ) -> bool {
         let current = self.calls.last_mut().filter(|c| c.call_id == call_id);
         if let Some(call) = current.filter(|_| !self.ended) {
             call.tags.local = call.tags.local.take().or(tags.local);
             call.tags.remote = call.tags.remote.take().or(tags.remote);
             call.confirmed |= confirmed;
-            return;
+            return false;
         }
         if let Some(before) = self.calls.last_mut() {
             before.closed.set(at.ms, None);
@@ -229,6 +229,17 @@ impl State {
         self.own = None;
         self.wish_in_force = None;
         self.far = None;
+        true
+    }
+
+    /// The voice's current call, which began at its offer of `offered`:
+    /// the test holds it from that offer when `offered` does not receive,
+    /// the transits before the voice took the answer included.
+    pub(super) fn held_from_offer(&mut self, offered: SdpDirection, at: Moment) {
+        let call = self.calls.last_mut().filter(|_| !receives(offered));
+        if let Some(call) = call {
+            call.holding.set(at.ms, Some(()));
+        }
     }
 
     /// The far party's RTP address while the descriptions in force let the
