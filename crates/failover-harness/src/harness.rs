@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use b2bua::cdr::{CdrRecord, InMemoryCdrWriter};
+use b2bua::cdr::CdrRecord;
 use b2bua::decision::{CallDecisionEngine, ScriptedDecisionEngine};
 use b2bua::drain::{DrainBounds, DrainOutcome};
 use b2bua::limiter::{CallLimiter, NoopLimiter};
@@ -101,7 +101,7 @@ pub struct ReplicatedB2buaSut {
     sip_name: String,
     sip_bind: String,
     gen: u64,
-    cdr: InMemoryCdrWriter,
+    cdr: lifecycle::NodeCdr,
     metrics: B2buaMetrics,
     /// The default route destination (kept for reference; the live decision is
     /// stored in `decision`, which a limiter scenario may override).
@@ -482,7 +482,7 @@ impl ReplicatedB2buaSut {
             replication,
             clock: self.clock.clone(),
             id_gen: Arc::new(IdGen::seeded(self.id_seed())),
-            cdr: Arc::new(self.cdr.clone()),
+            cdr: Arc::new(self.cdr.incarnation_sink()),
             // DETERMINISTIC overload signal (ELU pinned to 0). The default `None`
             // rides `OverloadSignal::live`, whose `LiveLoadSampler` reads the REAL
             // tokio `worker_total_busy_duration` over REAL wall-clock — a signal
@@ -1046,7 +1046,7 @@ impl FailoverHarness {
         // flushes stamps `origin_now_ms` from ITS wall clock and the receiver
         // computes the true cross-node skew offset (clock-skew hardening harness).
         let node_clock = self.worker_clock(ordinal);
-        let cdr = InMemoryCdrWriter::new();
+        let cdr = lifecycle::NodeCdr::default();
         let mut sut = ReplicatedB2buaSut {
             ordinal: ordinal.to_string(),
             sip_addr,

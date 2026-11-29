@@ -12,6 +12,9 @@ use repl_net_testkit::Fault;
 use super::{incarnation_key, ReplicatedB2buaSut};
 use crate::views::{Belief, Incarnation};
 
+mod closing_cdr;
+pub(crate) use closing_cdr::NodeCdr;
+
 impl ReplicatedB2buaSut {
     /// CRASH: abort the core's tasks + park its pullers, then drop it and replace
     /// the store with a fresh empty one (memory wiped). The node is inert until
