@@ -494,7 +494,12 @@ async fn a_name_sends_one_command_at_a_time_whatever_room_the_pool_has() {
     queue.push(callee.clone());
     start(&queue);
     settle().await;
-    assert_eq!(port.sent(), [caller.clone()], "the callee side waits for the caller side's answer");
+    let first = port.sent();
+    assert_eq!(
+        first,
+        std::slice::from_ref(&caller),
+        "the callee side waits for the caller's answer"
+    );
     port.let_go(1);
     settle().await;
     assert_eq!(port.sent(), [caller, callee]);
