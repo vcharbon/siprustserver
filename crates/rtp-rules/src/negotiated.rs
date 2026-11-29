@@ -15,6 +15,9 @@ use crate::rule::Kind;
 use crate::session_view::{End, SessionView};
 use crate::signalling::{Description, Signalling};
 
+/// The millisecond a trace's instants are rounded to (ADR-0072 §10).
+const ROUNDED_MS: u64 = 1;
+
 /// The session and the end of it a packet's sender is.
 #[derive(Debug, Clone, Copy)]
 struct Sender {
@@ -253,7 +256,10 @@ impl Negotiated {
     }
 
     /// Rule 9: the sender's exchange in force sends from it and receives at
-    /// its peer, at the send or the grace before it; whether it does.
+    /// its peer, at the send or the grace before it, the grace never under
+    /// the millisecond a trace's instants are rounded to: a packet in the
+    /// millisecond of the answer that closes its direction may precede it,
+    /// as one in the BYE's millisecond precedes the end; whether it does.
     fn direction(
         &self,
         record: &MediaRecord,
@@ -272,7 +278,7 @@ impl Negotiated {
             (!peer.direction.receives())
                 .then(|| format!("its taker's description is {}", peer.direction.token()))
         };
-        let earlier = record.at_ms.saturating_sub(self.grace_ms);
+        let earlier = record.at_ms.saturating_sub(self.grace_ms.max(ROUNDED_MS));
         let (Some(why), Some(_)) = (closed(record.at_ms), closed(earlier)) else { return true };
         let (from, to) = (record.from, record.to);
         findings.note(Kind::DirectionClosed, record, || format!("{from} to {to}: {why}"));

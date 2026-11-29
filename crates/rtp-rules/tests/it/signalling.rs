@@ -282,7 +282,7 @@ fn rtp_through_a_hold_fails_a_test() {
     let report = checked(sent, hold_and_resume());
     let closed = only(&report);
     assert_eq!((closed.kind, closed.level), (Kind::DirectionClosed, Level::Gate));
-    assert_eq!(closed.at_ms, 2200, "from the instant bob answered the hold");
+    assert_eq!(closed.at_ms, 2220, "from his first packet past the millisecond of his answer");
     assert_eq!(
         closed.fact,
         "198.51.100.20:5004 to 192.0.2.10:49170: its source's description is recvonly"
