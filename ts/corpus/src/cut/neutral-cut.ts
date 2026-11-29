@@ -2,8 +2,12 @@
  * The NEUTRAL cut of one capture: what the base's case generator
  * (`base-generator.ts`) makes of a flows document when no deployment states a
  * rule. The flows document is the one `*.flows.json` the capture's source
- * directory holds. The system under test is the address that took the
- * capture's earliest dialog-creating INVITE; its legs are joined into calls by
+ * directory holds. The system under test is the address set a statement
+ * (`Sut.StatedSut`) names for the capture, else the address that took the
+ * capture's earliest dialog-creating INVITE. A set holding both addresses of
+ * an element that takes a call on one and sends it on from the other makes
+ * both hops of the call boundaries of the cut, so its case dials the called
+ * side the capture shows; its legs are joined into calls by
  * the Call-ID derivation (`derivation.ts`) and the leg rules of the policy the
  * `CaseAssembler` is bound to (the base generator binds the neutral policy with
  * the derivation and the rules its caller names), and each call at its boundary
@@ -92,13 +96,14 @@ const indexFailure = (error: unknown): string =>
  * case set both read that index. A document that does not project a header a
  * leg rule of a `require` set reads is {@link Unreadable}, naming the
  * deployment's `Tools.emitHeaders`; a rule of a `skip` set is left out of its
- * joins and named in {@link NeutralCut.skipped}.
+ * joins and named in {@link NeutralCut.skipped}. The system under test is the
+ * set `stated` names for `work.capture`, detected where it names none.
  */
-export const cutCapture = Effect.fn("NeutralCut.cutCapture")(function*(work: CaptureWork) {
+export const cutCapture = Effect.fn("NeutralCut.cutCapture")(function*(work: CaptureWork, stated?: Sut.StatedSut) {
   const fs = yield* FileSystem.FileSystem
   const assembler = yield* CaseAssembler.Service
   const flows = yield* flowsOf(work)
-  const decision = Sut.decideSut(flows, ANY_ADDRESS, work.capture)
+  const decision = Sut.decideSut(flows, ANY_ADDRESS, work.capture, stated)
   const index = yield* Effect.try({
     try: () => assembler.index(flows, NO_PLAN),
     catch: (error) => new Unreadable({ reason: `${work.capture}: ${indexFailure(error)}` })

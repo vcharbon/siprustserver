@@ -8,7 +8,11 @@
  * headers is not cut; where none is named, the default set joins them, and a
  * document that does not project its headers is cut without it, its line
  * saying so; a rule file that does not read as leg rules is refused whole,
- * exit 2 naming it.
+ * exit 2 naming it. A call through an element on two addresses that keeps
+ * the Call-ID is cut with its called side where `--stated-sut` names both
+ * addresses for its capture, and as a call dialling nobody where the address
+ * is detected; a statement that does not read is refused whole, exit 2
+ * naming it.
  */
 import { Pivot } from "@sip/contracts"
 import { spawnSync } from "node:child_process"
@@ -20,6 +24,7 @@ import { serialHuntFlows } from "../../../pipeline/test/fixtures.js"
 import { calleeLeg, callerLeg, linkedDoc, linkedHuntFlows } from "../../../pipeline/test/linked-legs.js"
 import { BASE } from "../../src/cut/generator.js"
 import { DEFAULT_RULES } from "../../src/cut/leg-rules.js"
+import { ELEMENT_ADDRESSES, throughElementFlows } from "./through-element.js"
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "base-generator-test-"))
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -67,6 +72,23 @@ const casesOf = (name: string, flows: unknown, extra: ReadonlyArray<string>) => 
 /** The one case `name` of a run's out directory, decoded. */
 const pivotOf = (outDir: string, name: string) =>
   Pivot.decodePivotSync(JSON.parse(fs.readFileSync(path.join(outDir, "cases", name, `${name}.v3.json`), "utf8")) as unknown)
+
+/** A SUT statement at `name` in the test directory naming `addresses` for each capture of `captures`. */
+const statementFile = (name: string, captures: ReadonlyArray<string>, addresses: ReadonlyArray<string>): string => {
+  const file = path.join(dir, name)
+  const stated = Object.fromEntries(captures.map((capture) => [capture, { addresses, reason: "the element's two sides" }]))
+  fs.writeFileSync(file, JSON.stringify({ captures: stated }))
+  return file
+}
+
+/** Per call of `pivot`: its attempts' final statuses, and whether each attempt's endpoint is one no caller actor stands on. */
+const dialsOf = (pivot: ReturnType<typeof pivotOf>) => {
+  const actorOf = (leg: string) => pivot.actors.find((actor) => actor.id === pivot.legs.find((l) => l.id === leg)?.actor)
+  const callerEndpoints = new Set(pivot.actors.filter((actor) => actor.kind === "uac").map((actor) => actor.endpoint))
+  return pivot.calls.map((call) =>
+    call.attempts.map((attempt) => [attempt.final?.status, !callerEndpoints.has(actorOf(attempt.leg)?.endpoint ?? "")])
+  )
+}
 
 /** A rule file at `name` in the test directory holding `rules`. */
 const ruleFile = (name: string, rules: ReadonlyArray<unknown>): string => {
@@ -166,5 +188,31 @@ describe("the base generator", () => {
     expect([status, manifest]).toEqual([2, false])
     expect(stderr).toContain(`the rule file ${rules} does not read`)
     expect(stderr).toContain(`rule "broken": "left.pattern" does not compile`)
+  })
+
+  it("cuts a call through an element stated on its two addresses with its called side, answered on an endpoint no caller stands on", () => {
+    const statement = statementFile("element.sut.json", ["element.pcap"], ELEMENT_ADDRESSES)
+    const { outDir } = run("element", throughElementFlows(), ["--stated-sut", statement])
+    expect(fs.readdirSync(path.join(outDir, "cases"))).toEqual(["element-1"])
+    expect(fs.existsSync(path.join(outDir, "excluded.json")), "nothing refused").toBe(false)
+    expect(dialsOf(pivotOf(outDir, "element-1")), "one attempt, answered by the called side").toEqual([[[200, true]]])
+  })
+
+  it("cuts that call with the detected address where the statement names another capture: it dials nobody, refused", () => {
+    const statement = statementFile("other.sut.json", ["other.pcap"], ELEMENT_ADDRESSES)
+    expect(casesOf("element-detected", throughElementFlows(), ["--stated-sut", statement])).toMatchObject({
+      cases: [],
+      refused: ["element-detected-1 source-dial-not-captured"]
+    })
+  })
+
+  it("refuses a SUT statement that does not read, exit 2, naming it, and cuts no capture", () => {
+    const statement = path.join(dir, "no-addresses.sut.json")
+    fs.writeFileSync(statement, JSON.stringify({ captures: { "one.pcap": { addresses: [], reason: "none" } } }))
+    const list = path.join(dir, "statement-list.json")
+    fs.writeFileSync(list, JSON.stringify([]))
+    const { status, stderr, manifest } = generate(list, ["--stated-sut", statement])
+    expect([status, manifest]).toEqual([2, false])
+    expect(stderr).toContain(`the SUT statement ${statement} does not read`)
   })
 })

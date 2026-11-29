@@ -4,6 +4,7 @@
  *
  *   tsx src/cut/base-generator.ts --work-list <file> [--manifest <file>] [--census-report <file>]
  *     [--call-id-derivation none|counter-prefix] [--correlation-rules <file>]
+ *     [--stated-sut <file>]
  *
  * `--call-id-derivation` names how the system under test derives the Call-ID
  * of a leg it dials, which joins its legs into one call: none (the default),
@@ -18,25 +19,33 @@
  * capture's `[cut]` line naming the rule skipped. A rule file that does not
  * read, or whose patterns do not compile, is refused whole, exit 2 naming it.
  *
+ * `--stated-sut` names a statement of the system under test's addresses per
+ * capture (`@sip/pipeline` `Sut.StatedSut`): a capture it names is cut with
+ * that set, every other with the detected address. An element seen on two
+ * addresses, one per side, is stated with both, so a call it takes on one
+ * and sends on from the other is cut with its called side. A statement that
+ * does not read is refused whole, exit 2 naming it.
+ *
  * Each capture of the work list (`cut-contract.ts`) is cut by the neutral cut
  * (`neutral-cut.ts`) from the one flows document its source directory holds,
  * and its line (`CaptureCut`) appended to the manifest once it is done: cut,
  * or not cut with the reason. The census report is accepted and not read: the
  * neutral policy declares nothing a census would decide.
  *
- * Exit 0 once every capture has its line; 2 where the work list or the rule
- * file does not read.
+ * Exit 0 once every capture has its line; 2 where the work list, the rule
+ * file or the SUT statement does not read.
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Tokens } from "@sip/contracts"
 import { ANY_LANE } from "@sip/driver/lanes"
-import { CaseAssembler, type HeaderPairJoin, LogicExtractor, Policy } from "@sip/pipeline"
+import { CaseAssembler, type HeaderPairJoin, LogicExtractor, Policy, Sut } from "@sip/pipeline"
 import { type CallIdDerivation, counterPrefixed, neverDerives } from "@sip/pipeline/derivation"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
 import { Command, Flag } from "effect/unstable/cli"
 import { type CaptureCut, decodeWorkList } from "./cut-contract.js"
 import { DEFAULT_RULES, legRulesOf } from "./leg-rules.js"
@@ -60,8 +69,28 @@ const flags = {
         "Call-ID, as Asterisk dialplans set it), skipped on a capture not projecting X-CID"
     ),
     Flag.optional
+  ),
+  statedSut: Flag.string("stated-sut").pipe(
+    Flag.withDescription(
+      "A JSON statement of the system under test's addresses per capture ({ captures: { <capture>: { addresses, reason } } }): " +
+        "a capture it names is cut with that set, every other with the detected address"
+    ),
+    Flag.optional
   )
 }
+
+const decodeStatedSut = Schema.decodeUnknownSync(Sut.StatedSut)
+
+/** The SUT statement the file `named` holds, decoded; none where none is named. */
+const statedSutNamed = (named: Option.Option<string>) =>
+  Option.match(named, {
+    onNone: () => Effect.succeed(undefined),
+    onSome: (file) =>
+      Effect.gen(function*() {
+        const text = yield* (yield* FileSystem.FileSystem).readFileString(file)
+        return yield* Effect.try(() => decodeStatedSut(JSON.parse(text)))
+      }).pipe(Effect.mapError((error) => new Error(`the SUT statement ${file} does not read: ${String(error)}`)))
+  })
 
 /**
  * The leg rules `named` states, required of every document; the default set
@@ -123,9 +152,15 @@ const command = Command.make("base-generator", flags, (input) =>
       process.exitCode = 2
       return
     }
+    const stated = yield* statedSutNamed(input.statedSut).pipe(Effect.result)
+    if (stated._tag === "Failure") {
+      yield* Console.error(`base-generator: ${stated.failure.message}`)
+      process.exitCode = 2
+      return
+    }
     yield* Effect.gen(function*() {
       for (const work of read.success) {
-        const done = yield* cutCapture(work).pipe(Effect.result)
+        const done = yield* cutCapture(work, stated.success).pipe(Effect.result)
         const line: CaptureCut = done._tag === "Success"
           ? { capture: work.capture, cut: true }
           : { capture: work.capture, cut: false, error: done.failure.message }
