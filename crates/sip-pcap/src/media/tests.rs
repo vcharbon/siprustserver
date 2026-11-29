@@ -194,6 +194,65 @@ fn a_flow_is_attached_to_the_description_in_force_that_states_its_destination() 
     assert_eq!(statement(unstated_destination).msg, 0);
 }
 
+/// `message` with each of `swaps` replaced.
+fn rewritten(message: &[u8], swaps: &[(&str, &str)]) -> Vec<u8> {
+    let text = String::from_utf8(message.to_vec()).unwrap();
+    swaps.iter().fold(text, |text, (from, to)| text.replace(from, to)).into_bytes()
+}
+
+/// An element at 203.0.113.1 keeps the Call-ID, changes the tags and
+/// states its own media addresses on each side: one leg, two hops, four
+/// descriptions.
+#[test]
+fn an_element_keeping_the_call_id_attaches_each_side_to_its_hop_and_its_own_caller() {
+    let element_sip = "203.0.113.1:5060";
+    let element_out = "203.0.113.1:5070";
+    let (side_a, side_b) = ("203.0.113.1:30000", "203.0.113.1:30002");
+    let toward_bob = [("tag=caller", "tag=element-b")];
+    let toward_alice = [("tag=callee", "tag=element-a")];
+    let invite_in = invite("kept-1", &sdp("alice", "192.0.2.10", 49170));
+    let invite_out =
+        rewritten(&invite("kept-1", &sdp("element", "203.0.113.1", 30002)), &toward_bob);
+    let ok_out = rewritten(&ok("kept-1", &sdp("bob", "198.51.100.20", 5004)), &toward_bob);
+    let ok_in = rewritten(&ok("kept-1", &sdp("element", "203.0.113.1", 30000)), &toward_alice);
+    let mut datagrams = vec![
+        dg(1_000_000, ALICE_SIP, element_sip, &invite_in),
+        dg(1_001_000, element_out, BOB_SIP, &invite_out),
+        dg(1_002_000, BOB_SIP, element_out, &ok_out),
+        dg(1_003_000, element_sip, ALICE_SIP, &ok_in),
+    ];
+    let packets = [
+        (1_100_000, ALICE_RTP, side_a, ALICE_SSRC),
+        (1_100_100, side_b, BOB_RTP, ALICE_SSRC),
+        (1_100_200, BOB_RTP, side_b, BOB_SSRC),
+        (1_100_300, side_a, ALICE_RTP, BOB_SSRC),
+    ];
+    datagrams.extend(
+        packets.iter().map(|(t, src, dst, ssrc)| dg(*t, src, dst, &rtp(*ssrc, 1, 8, true))),
+    );
+    let flows = read(&datagrams);
+    assert_eq!(flows.legs.len(), 1, "one Call-ID");
+    assert_eq!(flows.legs[0].hops.len(), 2);
+    let seen: Vec<(usize, usize, Option<Author>, AnnouncedBy)> = packets
+        .iter()
+        .map(|(_, src, dst, ssrc)| {
+            let attachment = flows.media.attachment(&flow(src, dst, *ssrc)).unwrap();
+            let statement = &flows.media.statements()[attachment.statement];
+            (statement.msg, statement.hop, statement.author, attachment.announced_by)
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (3, 0, Some(Author::Callee), AnnouncedBy::Both),
+            (2, 1, Some(Author::Callee), AnnouncedBy::Both),
+            (1, 1, Some(Author::Caller), AnnouncedBy::Both),
+            (0, 0, Some(Author::Caller), AnnouncedBy::Both),
+        ],
+        "each side's flows on its own hop; the element is the caller of the hop it dials"
+    );
+}
+
 #[test]
 fn a_reused_address_attaches_each_flow_to_the_call_that_stated_it_last_before_it() {
     let mut datagrams = call("media-early", 1_000_000, 5004);
@@ -219,9 +278,10 @@ fn a_copy_the_capture_saw_twice_is_kept_once_and_counted_on_its_flow() {
     datagrams.push(dg(1_100_040, ALICE_RTP, BOB_RTP, &packet));
     let other_probe = Datagram { probe: 1, ..dg(1_130_000, ALICE_RTP, BOB_RTP, &packet) };
     datagrams.push(other_probe);
-    let repeated = rtp(ALICE_SSRC, 2, 8, false);
-    datagrams.push(dg(1_120_000, ALICE_RTP, BOB_RTP, &repeated));
-    datagrams.push(dg(1_125_000, ALICE_RTP, BOB_RTP, &repeated));
+    let doubled = rtp(ALICE_SSRC, 2, 8, false);
+    datagrams.push(dg(1_120_000, ALICE_RTP, BOB_RTP, &doubled));
+    datagrams.push(dg(1_135_000, ALICE_RTP, BOB_RTP, &doubled));
+    datagrams.push(dg(1_900_000, ALICE_RTP, BOB_RTP, &packet));
     let garbage = [0u8; 4];
     datagrams.push(dg(1_950_000, ALICE_RTP, BOB_RTP, &garbage));
     datagrams.push(dg(1_950_010, ALICE_RTP, BOB_RTP, &garbage));
@@ -230,10 +290,10 @@ fn a_copy_the_capture_saw_twice_is_kept_once_and_counted_on_its_flow() {
         flows.media.trace().records().iter().map(|r| flows.media.at_us(r.stamp).unwrap()).collect();
     assert_eq!(
         kept,
-        [1_100_000, 1_120_000, 1_125_000, 1_950_000],
-        "a copy one probe wrote 5 ms later is the sender's repeat, a packet"
+        [1_100_000, 1_120_000, 1_900_000, 1_950_000],
+        "a copy within the window by either probe is the capture's; one past it is a packet"
     );
-    assert_eq!(flows.media.capture_dups(&flow(ALICE_RTP, BOB_RTP, ALICE_SSRC)), 2);
+    assert_eq!(flows.media.capture_dups(&flow(ALICE_RTP, BOB_RTP, ALICE_SSRC)), 3);
     assert_eq!(flows.media.unreadable_dups(), 1);
 }
 

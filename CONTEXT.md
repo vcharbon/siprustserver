@@ -364,7 +364,7 @@ Full definitions: [docs/glossary/rtp-trace.md](docs/glossary/rtp-trace.md).
 - **Stream event**: what happened in a stream at one packet: start, an SSRC change (the stream takes over a path every earlier stream left), a marker, an RFC 4733 event, a gap (a silence of the sender), stop.
 - **Media statement**: one description's first audio stream as one message of a capture's leg carried it, at its hop, by its author; the addresses it states make a capture's datagrams media (`sip_pcap::media::Statement`). ADR-0074.
 - **Attachment**: the statement a capture's flow belongs to, the one of its destination in force at its first packet, else of its source, and which ends were stated (`Attachment`, `AnnouncedBy`). ADR-0074.
-- **Capture copy**: one packet a capture wrote twice, by one probe within 1 ms or by two probes within the dedup window; counted, not kept. A later copy is the sender's repeat, a packet.
+- **Capture copy**: one packet a capture wrote twice, identical and within the dedup window by any probe once aligned; counted on its flow, not kept. ADR-0074.
 
 ## Media rules vocabulary
 

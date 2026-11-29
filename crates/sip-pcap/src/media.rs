@@ -15,12 +15,12 @@
 //!   the aligned instant of [`crate::align`]; its microseconds are kept
 //!   beside it ([`CaptureMedia::at_us`]). Never the payload: its length and
 //!   hash only.
-//! - **Capture duplicates.** Identical datagrams (source, destination,
-//!   bytes) are one packet the capture saw twice when one probe wrote both
-//!   less than [`SAME_PROBE_COPY_US`] apart, or two probes less than the
-//!   flow model's dedup window apart once aligned: kept once, counted per
-//!   flow. A copy one probe wrote later is the sender's own repeat, a
-//!   packet of its stream that the media rules judge.
+//! - **Capture copies.** Identical datagrams (source, destination, bytes)
+//!   closer than the flow model's dedup window, by any probe once aligned,
+//!   are one packet the capture saw twice, as SIP's are: kept once, counted
+//!   per flow ([`CaptureMedia::capture_dups`]). A sender's own repeat of a
+//!   packet within the window reads the same: the count is what is left of
+//!   it.
 //! - **Attachment.** A flow is attached to the descriptions in force at its
 //!   first packet that state its destination and its source
 //!   ([`Attachment`]); a call's media is the records attached to its legs
@@ -39,7 +39,6 @@ use rtp_trace::{Flow, MediaTrace};
 
 pub use attach::{AnnouncedBy, Attachment};
 pub use call::{AttachedStream, CallMedia};
-pub use keep::SAME_PROBE_COPY_US;
 pub use statement::{Author, Statement};
 
 use crate::flow::FlowLeg;

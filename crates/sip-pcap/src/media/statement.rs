@@ -10,10 +10,10 @@ use sip_message::{sniff, Method, SipMessage};
 
 use crate::flow::{FlowLeg, FlowMsg, HopId, LegId};
 
-/// Which end of its leg's dialog authored a description.
+/// Which end of the dialog seen at its hop authored a description.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Author {
-    /// The end that sent the leg's initial INVITE.
+    /// The end that sent the initial INVITE seen at the hop.
     Caller,
     /// The other end.
     Callee,
@@ -31,8 +31,8 @@ pub struct Statement {
     /// epoch.
     pub at_us: u64,
     /// The dialog end whose tag the message carries as its own: a
-    /// request's From, a response's To. `None` when the leg holds no
-    /// initial INVITE to name its caller, or the message no such tag.
+    /// request's From, a response's To. `None` when its hop shows no
+    /// initial INVITE to name the caller, or the message no such tag.
     pub author: Option<Author>,
     pub stream: StatedStream,
 }
@@ -97,21 +97,23 @@ impl Stated {
 
 /// The statements of leg `leg`, in its capture order.
 fn of_leg(leg: LegId, flow_leg: &FlowLeg) -> impl Iterator<Item = Statement> + '_ {
-    let caller = caller_tag(flow_leg);
+    let callers = caller_tags(flow_leg);
     flow_leg.msgs.iter().enumerate().filter(|(_, m)| !m.retx).filter_map(move |(msg, m)| {
         let stream = stated(m.raw())?;
-        let author =
-            caller.zip(own_tag(m)).map(
-                |(caller, own)| {
-                    if caller == own {
-                        Author::Caller
-                    } else {
-                        Author::Callee
-                    }
-                },
-            );
+        let caller = callers.get(&m.hop).copied();
+        let author = caller.zip(own_tag(m)).map(|(caller, own)| author(caller, own));
         Some(Statement { leg, msg, hop: m.hop, at_us: m.ts_us, author, stream })
     })
+}
+
+/// The author of a message carrying `own` as its own tag, at a hop whose
+/// caller's tag is `caller`.
+fn author(caller: &str, own: &str) -> Author {
+    if caller == own {
+        Author::Caller
+    } else {
+        Author::Callee
+    }
 }
 
 /// The first audio stream of `raw`'s session description, when it carries
@@ -123,14 +125,19 @@ fn stated(raw: &[u8]) -> Option<StatedStream> {
     first_audio_stream(sniff::body(raw)?)
 }
 
-/// The From tag of the leg's first INVITE that has no To tag.
-fn caller_tag(leg: &FlowLeg) -> Option<&str> {
-    leg.msgs.iter().find_map(|m| match &m.parsed {
-        SipMessage::Request(r) if r.method() == Method::Invite && r.to().tag().is_none() => {
-            r.from().tag()
+/// For each hop of the leg, the From tag of the first INVITE with no To tag
+/// seen there: an element that keeps the Call-ID and changes the tags is
+/// the caller of the hop it dials.
+fn caller_tags(leg: &FlowLeg) -> BTreeMap<HopId, &str> {
+    let mut callers = BTreeMap::new();
+    for m in &leg.msgs {
+        if let SipMessage::Request(r) = &m.parsed {
+            if let (Method::Invite, None, Some(tag)) = (r.method(), r.to().tag(), r.from().tag()) {
+                callers.entry(m.hop).or_insert(tag);
+            }
         }
-        SipMessage::Request(_) | SipMessage::Response(_) => None,
-    })
+    }
+    callers
 }
 
 /// The tag of the dialog end that sent `m`: a request's From tag, a

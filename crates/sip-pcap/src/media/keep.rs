@@ -18,24 +18,17 @@ pub(super) struct Kept {
     pub unreadable_dups: u64,
 }
 
-/// How close one probe writes two copies of one packet: the capture stack
-/// seeing it on two interfaces (`-i any`), microseconds apart. A sender
-/// that puts a packet on the wire twice does so a packet time apart or
-/// less, and that repeat is a packet of its stream.
-pub const SAME_PROBE_COPY_US: u64 = 1_000;
-
 /// What makes two datagrams one packet the capture saw twice.
 type CopyKey = (SocketAddr, SocketAddr, PayloadHash, usize);
 
 /// The records of the datagrams of `capture` the SIP filter passed over
 /// whose source or destination a statement of `stated` names, in
-/// capture-time order. A datagram identical to one kept before it is
-/// counted as a capture duplicate and not kept when the same probe wrote
-/// both less than [`SAME_PROBE_COPY_US`] apart, or two probes less than
-/// the dedup window apart once aligned.
+/// capture-time order. A datagram identical to one kept less than the
+/// dedup window before it, by any probe once aligned, is counted as a
+/// capture copy and not kept, as a SIP datagram is.
 pub(super) fn keep(capture: &Capture<'_>, stated: &Stated) -> Kept {
     let mut kept = Kept::default();
-    let mut last_kept: HashMap<CopyKey, (u64, u32)> = HashMap::new();
+    let mut last_kept: HashMap<CopyKey, u64> = HashMap::new();
     for (position, input) in capture.order.iter().enumerate() {
         let (Some(d), Some(&at_us), Some(None)) =
             (capture.datagrams.get(*input), capture.ts.get(*input), capture.sip.get(*input))
@@ -47,11 +40,9 @@ pub(super) fn keep(capture: &Capture<'_>, stated: &Stated) -> Kept {
         }
         let seen = Seen::of(&d.payload);
         let key = (d.src, d.dst, PayloadHash::of(&d.payload), d.payload.len());
-        let copy = last_kept.get(&key).is_some_and(|(before, probe)| {
-            let window =
-                if *probe == d.probe { SAME_PROBE_COPY_US } else { capture.dedup_window_us };
-            at_us.saturating_sub(*before) < window
-        });
+        let copy = last_kept
+            .get(&key)
+            .is_some_and(|before| at_us.saturating_sub(*before) < capture.dedup_window_us);
         let stamp = u64::try_from(position).unwrap_or(u64::MAX);
         let record = MediaRecord {
             stamp,
@@ -71,7 +62,7 @@ pub(super) fn keep(capture: &Capture<'_>, stated: &Stated) -> Kept {
             }
             continue;
         }
-        last_kept.insert(key, (at_us, d.probe));
+        last_kept.insert(key, at_us);
         kept.records.push(record);
         kept.at_us.push(at_us);
     }

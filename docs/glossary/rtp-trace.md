@@ -59,7 +59,7 @@ reader's threshold (100 ms by default); the stop.
 **Media statement**:
 The first audio stream of one description, as one message of a capture's leg carried it
 (`sip_pcap::media::Statement`): the leg, the message, its hop, its instant, its author (the
-caller when its tag is the From tag of the leg's initial INVITE, else the callee) and what the
+caller when its own tag is the From tag of the initial INVITE seen at its hop, else the callee) and what the
 stream states (its RTP and RTCP addresses, direction, payload types and `rtpmap`s). A datagram of
 a capture that is not SIP is media when a statement states its source or its destination
 (ADR-0074).
@@ -72,8 +72,7 @@ were stated, the source's, the destination's or both (`AnnouncedBy`). A call's m
 records attached to its legs.
 
 **Capture copy**:
-One packet that a capture wrote twice: identical source, destination and bytes, by one probe
-less than 1 ms apart (an interface seen twice), or by two probes less than the dedup window apart
-once aligned. It is counted on its flow and not kept. A later copy by one probe is the sender's
-repeat: a packet of its stream.
-_Avoid_: "capture duplicate" for the sender's repeat.
+One packet that a capture wrote twice: identical source, destination and bytes, less than the
+flow model's dedup window apart, by any probe once its clock is aligned. It is counted on its
+flow and not kept. A sender's own repeat of an identical packet within the window reads as a
+copy: no timing tells the two apart.

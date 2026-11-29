@@ -31,19 +31,20 @@ has no bind. Its only statement of where media flows is its own signalling.
    datagram, so media and SIP order on one sequence; its instant is the capture time with the
    probes aligned onto one clock (`sip_pcap::align`) in milliseconds, its microseconds kept beside it
    (`CaptureMedia::at_us`). Never the payload: its length and hash only.
-3. **Capture copies.** Two identical datagrams (source, destination, bytes) are one packet the
-   capture saw twice when one probe wrote them less than 1 ms apart (an interface seen twice),
-   or two probes less than the flow model's dedup window apart once aligned. The copy is
-   counted on its flow and not kept. A copy one probe wrote later is the sender's own repeat: a
-   packet of its stream, which the media rules judge as a duplicate. SIP's 200 ms window, set
-   under Timer T1, would hide such repeats, which come a few milliseconds after the original.
+3. **Capture copies.** Two identical datagrams (source, destination, bytes) less than the flow
+   model's dedup window apart, by any probe once aligned, are one packet the capture saw twice,
+   as two SIP datagrams are. The copy is counted on its flow and not kept. A capture point that
+   sees a path twice writes its copies up to tens of milliseconds apart, its SIP and its media
+   alike, and no timing tells such a copy from a sender's own repeat of an identical packet:
+   the repeat is read as a copy, and its count is all that is left of it.
 4. **Attachment.** A flow (source, destination, SSRC) is attached to the statement of its
    destination in force at its first packet: the latest made at or before it, else the earliest
    after it. A capture's port reused by a later call attaches to the later call. When no
    description states the destination, the flow is attached to the statement of its source. It
    carries which of its addresses were stated: the source's, the destination's or both. A
-   statement names its leg, its hop and its author (the caller when its tag is the From tag of
-   the leg's initial INVITE). Of the copies of one description on a proxy chain, the one in force
+   statement names its leg, its hop and its author: the caller when its own tag is the From tag
+   of the initial INVITE seen at its hop, so an element that keeps the Call-ID and changes the
+   tags is the caller of the hop it dials. Of the copies of one description on a proxy chain, the one in force
    is the latest before the stream: the hop where its sender learned where to send.
 5. **A call's media.** The records of the flows attached to the call's legs, and the records
    of no flow (unreadable, or RTCP naming no sender) at an address a statement of those legs
