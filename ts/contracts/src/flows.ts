@@ -18,8 +18,11 @@
  */
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import * as Media from "./flows-media.js"
 import * as Wire from "./wire.js"
 import { defaulted, nullable } from "./serde.js"
+
+export * as Media from "./flows-media.js"
 
 /** Value of the top-level `schema` field. Consumers reject versions they do not know. */
 export const EMIT_SCHEMA_VERSION = 5
@@ -361,7 +364,9 @@ export const Group = Schema.Struct({
   final_us: Schema.optionalKey(Schema.Int),
   /** The status of the LAST response of status 200 or above to an INVITE, across every leg. */
   final_status: Schema.optionalKey(Schema.Int),
-  methods: Schema.optionalKey(Schema.Record(Schema.String, MethodFacts))
+  methods: Schema.optionalKey(Schema.Record(Schema.String, MethodFacts)),
+  /** The call's media, read from the capture: absent when it has none. */
+  media: Schema.optionalKey(Media.CallMedia)
 })
 export interface Group extends Schema.Schema.Type<typeof Group> {}
 
