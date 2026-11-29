@@ -81,6 +81,6 @@ packet's source.
   packet raised: the breach is charged once, to the party; a fact only the copy shows (a gap the
   relay made beside the party's own) is charged to the element by name.
 - **A forked call.** One branch fails with a 486 its proxy absorbs, another answers: the failure
-  refuses the offer for its own dialog, and the 2xx answers it and clears the failure.
+  refuses the offer for its own dialog, the 2xx answers it, and the call ends at its BYE.
 - **An event seen from its middle** (a capture started mid-event, or its first packet lost before
   a relay): start-unseen, a note; an event whose first packet the flow saw unmarked: marker-missing.

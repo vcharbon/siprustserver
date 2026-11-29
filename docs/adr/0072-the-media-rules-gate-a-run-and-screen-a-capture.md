@@ -44,8 +44,9 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    nothing. An offer is answered by a 2xx, a reliable 1xx (RFC 3262) or the ACK or PRACK of an
    offerless INVITE; refused by a failure final, for its dialog only (§13.2.1: another fork's
    answer still answers it). A failure final before any 2xx ends the session until an initial
-   INVITE retries the Call-ID (RFC 3261 §8.1.3.5, §22.2) or a 2xx answers it. Once an offerless
-   INVITE's exchange completed, a response's description in that dialog offers nothing (§13.3.1.4).
+   INVITE retries the Call-ID (RFC 3261 §8.1.3.5, §22.2); an answered call ends at its BYE. Once
+   an offerless INVITE's exchange completed, a response's description in that dialog offers
+   nothing (§13.3.1.4).
 6. **The gate is the RFC audit's.** At `finish`, and in the Drop backstop of a run that never
    reaches it, a run that recorded media is checked, exact on the paused clock
    (`Harness::media_tolerance` for another); each gating finding becomes an `RfcFinding` charged
