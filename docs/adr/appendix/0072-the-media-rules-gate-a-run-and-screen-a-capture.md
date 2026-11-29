@@ -49,11 +49,15 @@ packet's source.
   address makes it that port's party: of two ports copying toward one silent party, the later is
   charged.
 - **Pairs and calls.** The signalling states sessions, not calls: which two sessions are one
-  call's legs is the element's own correlation (a B2BUA's), which no caller states. A pair whose
-  two ports two calls' sessions state is not judged against the signalling; its copies are judged
-  by their destination (rule 8: a session's two ends) and by the parties each port shows. A port
-  two live sessions state at once is shared: it gates a test, and is a note when screening, where
-  a capture may miss a session's end.
+  call's legs is the B2BUA's own correlation. Its two legs share no header, and the only mark
+  their descriptions can share, the origin line (RFC 4566 §5.2), is one a B2BUA may copy or
+  rewrite (topology hiding), so it proves nothing either way; the element's pairs come from its
+  own grant. A pair whose two ports two calls' sessions state is therefore not judged against
+  the signalling; its copies are judged by their destination (rule 8: a session's two ends) and
+  by the parties each port shows. A port two live sessions state at once is shared: it gates a
+  test, and is a note when screening, where a capture may miss a session's end. It is judged on
+  the packets reaching the port; a session with an offer never answered nor refused, and no end,
+  stays live and would make a later session on its port shared.
 - **A copy's facts.** A copy inherits a fact, not a kind, from its packet in; the facts of a
   payload type and of a silent sender name no hop, so a faithful copy's equal its packet's.
 
@@ -81,6 +85,8 @@ packet's source.
   packet raised: the breach is charged once, to the party; a fact only the copy shows (a gap the
   relay made beside the party's own) is charged to the element by name.
 - **A forked call.** One branch fails with a 486 its proxy absorbs, another answers: the failure
-  refuses the offer for its own dialog, the 2xx answers it, and the call ends at its BYE.
+  refuses the offer for its own dialog, the 2xx answers it, and the call ends at its BYE. A
+  branch that answered with early media and then failed keeps its answer in force, and a forked
+  offer is known at its first delivery, to whichever branch.
 - **An event seen from its middle** (a capture started mid-event, or its first packet lost before
   a relay): start-unseen, a note; an event whose first packet the flow saw unmarked: marker-missing.

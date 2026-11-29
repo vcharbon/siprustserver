@@ -17,6 +17,7 @@ const SIDE_A: &str = "203.0.113.1:30000";
 const SIDE_B: &str = "203.0.113.1:30002";
 const SIDE_A2: &str = "203.0.113.1:30004";
 const SIDE_B2: &str = "203.0.113.1:30006";
+const SIDE_B3: &str = "203.0.113.1:30008";
 const CAROL: &str = "192.0.2.30:49170";
 
 /// Packet `n` of `ssrc` sent at `at_ms`: sequence `1000 + n`, its
@@ -269,4 +270,90 @@ fn a_copy_raises_a_kind_its_packet_in_raised_when_its_fact_differs() {
         gate(Rule::Sequence, SIDE_B, 0xa, "sequence 1003 after 1000"),
     ];
     assert_eq!(failing(&report), expected.into());
+}
+
+/// Alice's two sources take turns of two packets 20 ms apart, each turn
+/// 5 ms after the other's last: each still sends, at its pace, when the
+/// other returns.
+#[test]
+fn two_sources_taking_turns_within_their_pace_fail_a_test() {
+    let turns = [(0, 0xa, 0), (25, 0xb, 0), (50, 0xa, 2), (75, 0xb, 2)];
+    let sent: Vec<Sent> = turns
+        .into_iter()
+        .flat_map(|(start_ms, ssrc, first)| {
+            (0..2u16)
+                .map(move |k| packet(start_ms + 20 * u64::from(k), ALICE, BOB, ssrc, first + k))
+        })
+        .collect();
+    let report = through(sent, Elements::none(), Options::assert_exact());
+    let a_again = "SSRC 0x0000000a again after 0x0000000b, interleaved on one path";
+    let b_again = "SSRC 0x0000000b again after 0x0000000a, interleaved on one path";
+    let expected = [gate(Rule::Ssrc, ALICE, 0xa, a_again), gate(Rule::Ssrc, ALICE, 0xb, b_again)];
+    assert_eq!(failing(&report), expected.into());
+}
+
+/// Bob sends to call 1's side B and has heard nothing yet; the relay sends
+/// carol's packets of call 2 out of side B2 toward him.
+#[test]
+fn a_copy_toward_a_party_that_sends_to_another_port_fails_a_test() {
+    let mut sent = Vec::new();
+    for k in 0..5u16 {
+        sent.push(packet(500 + 20 * u64::from(k), BOB, SIDE_B, 0xb, k));
+        let c = packet(507 + 20 * u64::from(k), CAROL, SIDE_A2, 0xc, k);
+        sent.push(copy(&c, SIDE_B2, BOB));
+        sent.push(c);
+    }
+    let two_calls = one_call().with_pair(addr(SIDE_A2), addr(SIDE_B2), 0);
+    let report = through(sent, two_calls, Options::assert_exact());
+    let toward = "sequence 1000 of SSRC 0x0000000c left 203.0.113.1:30006 toward \
+                  198.51.100.20:5004, a party of 203.0.113.1:30002";
+    assert_eq!(failing(&report), [gate(Rule::PassThrough, SIDE_B2, 0xc, toward)].into());
+}
+
+/// Carol's packets reaching side B2 from 1500, which the relay sends out
+/// of side A2 toward alice.
+fn carol_to_alice_out_of_side_a2() -> Vec<Sent> {
+    let mut sent = Vec::new();
+    for k in 0..5u16 {
+        let c = packet(1500 + 20 * u64::from(k), CAROL, SIDE_B2, 0xc, k);
+        sent.push(copy(&c, SIDE_A2, ALICE));
+        sent.push(c);
+    }
+    sent
+}
+
+/// Alice talked through call 1's side A until 80; call 2 pairs side A2
+/// with side B2 at 1000, and alice is its party there: what she showed
+/// side A before side A2's pair makes her no other port's party.
+#[test]
+fn a_party_of_a_port_before_the_copys_port_was_paired_passes() {
+    let elements = one_call().with_pair(addr(SIDE_A2), addr(SIDE_B2), 1000);
+    let mut sent = carol_to_alice_out_of_side_a2();
+    for k in 0..5u16 {
+        let a = packet(20 * u64::from(k), ALICE, SIDE_A, 0xa, k);
+        sent.push(copy(&a, SIDE_B, BOB));
+        sent.push(a);
+    }
+    let report = through(sent, elements, Options::assert_exact());
+    assert_eq!(failing(&report), BTreeSet::new());
+}
+
+/// Alice sends to side A until 1080, after call 2 paired side A2 at 900;
+/// side A is paired again at 1200: what alice showed side A before its
+/// new pair makes her its party no more.
+#[test]
+fn a_party_of_a_port_paired_again_since_passes() {
+    let elements = one_call().with_pair(addr(SIDE_A2), addr(SIDE_B2), 900).with_pair(
+        addr(SIDE_A),
+        addr(SIDE_B3),
+        1200,
+    );
+    let mut sent = carol_to_alice_out_of_side_a2();
+    for k in 0..5u16 {
+        let a = packet(1000 + 20 * u64::from(k), ALICE, SIDE_A, 0xa, k);
+        sent.push(copy(&a, SIDE_B, BOB));
+        sent.push(a);
+    }
+    let report = through(sent, elements, Options::assert_exact());
+    assert_eq!(failing(&report), BTreeSet::new());
 }
