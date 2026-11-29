@@ -75,10 +75,10 @@ evidence names, writes one CDR and releases every hold. It repairs nothing.
 
 ### 5. The CDR: whoever ends the call writes it
 
-The CDR carries the `call_ref` and the call incarnation, with no key and no dedupe. A kill of a
-primary with a backup never loses the CDR and may write two. A split may lose it. A call with no
-backup leaves one or none. A quiet call of a departed primary stays reactive: the replica's TTL
-reap ends it and writes its CDR.
+The CDR carries the `call_ref` and the call incarnation, no key, no dedupe. A kill of a primary
+with a backup never loses the CDR and may write two. A split may lose it. A call with no backup
+leaves one or none. A quiet call stays reactive; the TTL reap ends it with its CDR when its
+primary departed, or reads dead and not ready.
 
 ### 6. One author per ordinal: identity, compared for equality
 

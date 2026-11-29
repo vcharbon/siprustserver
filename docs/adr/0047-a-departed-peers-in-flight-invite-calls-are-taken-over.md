@@ -103,14 +103,16 @@ A takeover copy that reaches `Terminated` while its primary is departed writes t
 releases the limiter key and deletes the call. A copy whose primary is a member, or was never
 seen, defers (ADR-0020 X3). The departure sweep discharges every ended Element of the
 departed peer once. A dead verdict that acted releases the limiter key of every ended call of
-the peer, keyed by the call (ADR-0040); the CDR waits for the departure or the reconcile.
+the peer, keyed by the call (ADR-0040); the CDR waits for the departure, the reconcile, or the
+replica's TTL reap while the peer reads dead and not ready.
 [Detail](appendix/0047-a-departed-peers-in-flight-invite-calls-are-taken-over.md#d8-a-call-whose-primary-has-departed-is-discharged-by-its-backup-once).
 
 ## Residuals
 
 A death no proxy reads dead stays reactive. A primary read dead while it lives behind a
 two-plane partition may see its calls dialled twice. A node lost whole is taken over 6 to 8 s
-after the verdict by default. A primary that neither returns nor leaves the set loses the CDRs
-its backup deferred to it, and one that reconciled a deferred end then departed draws two.
+after the verdict by default. A primary that neither returns nor leaves the set, and reads ready
+or was heard since its verdict, loses the CDRs its backup deferred to it, and one that
+reconciled a deferred end then departed draws two.
 Every residual with its cell:
 [appendix](appendix/0047-a-departed-peers-in-flight-invite-calls-are-taken-over.md#residuals).

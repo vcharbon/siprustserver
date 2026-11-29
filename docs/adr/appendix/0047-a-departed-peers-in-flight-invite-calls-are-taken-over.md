@@ -29,6 +29,8 @@ Decision part: [ADR-0047](../0047-a-departed-peers-in-flight-invite-calls-are-ta
 - D2 and D8: a dead verdict that acted releases the limiter key of every ended call of
   the peer here, and a copy that ends a call while its primary reads dead releases the
   key at its end. The CDR still waits for the departure or the reconcile.
+- ADR-0055 §5 has D8's deferred end of a peer that reads dead and not ready at the
+  replica's TTL discharged by the reap, with its CDR.
 
 ## Owner
 
@@ -416,6 +418,17 @@ call's hold is taken; the ended call counts again at most from the fence's lapse
 that reconcile, as it counted throughout before the verdict released it
 (`limiter_release_at_the_verdict.rs`; its unconfirmed cell releases nothing).
 
+**A deferred end of a peer lost whole is discharged at the replica's TTL.** A node lost
+whole leaves its pod object, so its endpoint reads not ready and it never departs. When
+the replica of an ended Element reaches its TTL while its peer still reads dead here and
+its endpoint reads not ready, the reap discharges it as the departure sweep does: its
+CDR written, nothing sent, its key released again for nothing
+(`replica_of_a_lost_member.rs`, the cell of a call ended during the loss). Either
+condition alone leaves the eviction, CDR lost (see Residuals): a peer heard since its
+verdict, or reading ready, may still reconcile the end. The reap reads the same two
+conditions for a quiet call's replica (ADR-0055 §5; the cells there of a primary that
+reads ready and of one heard after its verdict).
+
 A node of the departed ordinal that applies the backup's delete on its reclaim stream
 while it holds the call live — the departed process itself, still running (ADR-0031
 case 3b), or a replacement that reclaimed the call before the backup saw it rejoin —
@@ -519,10 +532,15 @@ the call has one CDR.
 - **A retransmission placed as a call of its own.** The departed call it duplicates is
   settled off the wire but still discharged, with a CDR, by the backup (D8)
   (`undecided_call_settled_on_departure.rs`, the retransmission cell).
-- **A primary that neither returns nor leaves the set loses the CDRs its backup
-  deferred to it.** A copy that ends a call while its primary is a member defers
-  (ADR-0020 X3); with no departure the sweep never runs, and the ended Element is
-  reaped past its TTL, CDR lost (`call_terminate_on_backup.rs`, C4 and C5).
+- **A primary that neither returns nor leaves the set, and reads ready or was heard
+  since its verdict, loses the CDRs its backup deferred to it.** A copy that ends a
+  call while its primary is a member defers (ADR-0020 X3); with no departure the sweep
+  never runs, and the ended Element is reaped past its TTL, CDR lost
+  (`call_terminate_on_backup.rs`, C4 and C5).
+- **A primary alive, not ready and cut from its backup for the whole TTL** is taken
+  for lost whole: the reap writes a second CDR for a deferred end the primary may have
+  reconciled, and at the heal the backup's propagated delete drops whatever the primary
+  still holds live (`router/dropped_on_delete.rs`).
 - **A primary that reconciled a deferred end and departed before its delete landed.**
   The primary wrote the CDR and sent its delete; the departure parks both of the
   backup's flows at once, so the delete never lands, and the sweep discharges the

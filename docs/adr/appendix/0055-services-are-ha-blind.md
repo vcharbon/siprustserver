@@ -486,7 +486,16 @@ primary stays reactive (ADR-0014 §1): no eager takeover. The trade-off is a
 ghost call whose parties stay silent: it ends at the endpoints' own timers
 (session refresh, RTP inactivity) and at the replica's TTL, with no BYE; the
 reap that evicts the replica of a departed primary's call ends it, off the
-wire, with its CDR. A takeover copy that sheds once the transactions it served
+wire, with its CDR. So does the reap of a primary read dead here (a dead
+verdict acted, no frame from it since, ADR-0047 D1) whose endpoint reads not
+ready: a node lost whole whose pod object stays, which never departs. A ghost
+of a primary that reads ready, or was heard since its verdict, is evicted
+silently: that primary may still serve the call, cut from this backup alone
+(`replica_of_a_lost_member.rs`, all four cells). Two residuals: a primary
+alive, not ready and cut from its backup for the whole TTL draws a second CDR
+from the backup, and the backup's propagated delete drops its live copy at
+the heal (`router/dropped_on_delete.rs`); a ghost's CDR ends at the reap's
+instant, as no node left knows the call's real end. A takeover copy that sheds once the transactions it served
 cleared leaves the call to that reap the same way; a copy that holds the end
 of a call whose primary departed (the call ending, or a 2xx awaiting its ACK)
 never sheds, as no other node runs those deadlines, and it writes the CDR once
