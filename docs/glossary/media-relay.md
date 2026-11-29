@@ -130,8 +130,10 @@ node and any port on the relay pair:
   (none yet: the relay's choice). It is awaited at the call's opening and
   answers the grant, the relay's address of each side, or a refusal; a
   repeated `Open` answers the grant again.
-- `Far` states a side's far address: stream 0, the RTP and RTCP addresses,
-  the direction its party states (`sendrecv`, `sendonly`, `recvonly`,
+- `Far` states a side's far address: stream 0, the RTP and RTCP addresses
+  (the party's own `a=rtcp`, else the port above RTP, as for an `a=rtcp`
+  on port 0, at the unspecified address or naming a domain), the direction
+  its party states (`sendrecv`, `sendonly`, `recvonly`,
   `inactive`; a party at `0.0.0.0` receives nothing), and the commanding
   node's notice address, a value the host gives the worker with its relay.
 - `Unaddressed` tells that a side's party names a domain; `Release` frees
@@ -149,34 +151,68 @@ record releases the call's session by name. With a healthy link one node
 acts on a call at a time. Under a partition, or with a node removed while
 its process lives, nothing is guaranteed: one side's end can cut the
 session the other side still uses, and a session can be left held. The
-reconciliation and the relay's timeouts clean up afterwards.
+relay's timeouts, and the reconciliation once it is built, clean up
+afterwards.
 
-A worker holds its relay under node values (`b2bua::anchor::RelayBounds`):
+A worker holds its relay under node values (`b2bua::anchor::RelayBounds`),
+given with it (`MediaRelay::with_bounds`, which refuses a zero `open`,
+`send`, `retry`, `admit_wait`, `queue_cap`, `in_flight`, `admit_pending` or
+`breaker_misses`, and an `admit_pending` not below `queue_cap`, naming the
+bound):
 
+- **Admission**: a new call's opening is refused at once, before the relay
+  is asked, when the command queue holds its cap of names (10 000, an
+  opening still awaited counted as one: the queue's memory bound), or when
+  the queue is behind: more than `admit_pending` commands wait to be sent
+  (500), or the oldest has waited more than `admit_wait` (200 ms: a far
+  address that waits longer is a cut the caller hears). A command queued
+  again after a failed send keeps its hand-over, so one that waits its
+  backoff past `admit_wait` refuses every new call until it is answered or
+  given up. Only an opening is refused: a call admitted always queues its
+  far addresses and its release, and no command is ever dropped for room.
 - **The opening's bound**, 200 ms by default, inside what the setup budget
-  has left. An `Open` not answered by then, or refused, gives the caller a
-  503 with the session's release still owed. The opening is still awaited,
-  off the call, for one retry bound: a grant landing then is released by
-  name.
+  has left. An `Open` refused at admission, not answered by then, or
+  refused, gives the caller a 503 with the session's release still owed.
+  An opening not answered is still awaited, off the call, for one retry
+  bound: a grant landing then is released by name.
 - **The breaker**: after a run of openings missed at their own bound (3 by
   default) every opening is refused at once for a stated time (5 s), then
   one opening is tried; its answer closes the breaker, its miss opens it
-  again. A refusal is an answer; an opening the setup budget cut first is no
-  miss.
-- **The command queue**, keyed by name: it keeps the latest `Far` of each
-  side and whether each side was told unaddressed; a `Release` drops its
-  name's queued commands. A name's commands leave in order, caller side,
-  callee side, release; names leave in the order first queued. Only
-  distinct names fill it: past its cap (10 000) a new opening is refused,
-  and no command handed over is ever dropped. A send not answered within
-  its bound (1 s), or unreachable, is retried with a backoff; each command
-  handed over one retry bound ago (30 s) or more is given up at
-  the next failed send, counted (`B2buaCore::relay_counts`), and left to the
-  reconciliation.
+  again. A refusal is an answer; an opening refused at admission, or cut
+  first by the setup budget, is no miss.
+- **The command queue**, keyed by name: per side it keeps the latest
+  statement, a `Far` or an `Unaddressed`, the newer replacing the older; a
+  `Release` drops its name's queued statements, and nothing is queued for
+  the name after it. A name's commands leave in order, caller side, callee
+  side, release.
+- **The pool**: up to `in_flight` commands (16) are sent at once, at most
+  one per name, the name whose oldest queued command was handed over first
+  going first: a slow or hung name holds its own place only. A call costs
+  three sends at least, so with a relay round trip r a worker serves about
+  `in_flight` / (3 r) calls a second; past that the backlog grows until
+  admission refuses new calls. Each send is a task of its own under the
+  send bound (1 s): one that panics or is not answered costs its own
+  command only, queued again and counted, and the dispatcher is supervised
+  and started again should it panic.
+- **Retry and give-up**: a failed send backs its name off (200 ms, doubling
+  to 5 s), and the whole queue when no send was answered since it started.
+  A command is given up, counted and left to the relay's timeouts at a
+  failed send of its own once its hand-over and its name's first failure in
+  a row are one retry bound (30 s) ago, and at any failed send once its
+  hand-over is one retry bound ago and the relay answered no send since. A
+  command waiting its turn while the relay answers is not given up, and a
+  dead relay starves no name.
+- **Readings**: `B2buaCore::relay_counts` counts the releases given up, the
+  far addresses and unaddressed sides given up apart, the failed sends, the
+  panics, and the openings refused full and behind;
+  `B2buaCore::relay_backlog` reads what waits, what is in flight, the
+  openings still awaited and how long the oldest waiting command has
+  waited.
 - **The drain's flush**: a drained worker's exit waits, within the drain's
-  release flush bound, for the queue to be sent, as for the limiter's
-  release queue; what is left at the bound is given up, counted and logged.
-  A crash loses the queue.
+  release flush bound, for the queue to be sent and for every opening still
+  awaited, whose late grant's release is then sent, as for the limiter's
+  release queue; what is left at the bound, late openings included, is
+  given up, counted and logged. A crash loses the queue.
 
 **Media feature**:
 The cargo feature `media` of `sip-message`, `b2bua-core`, `b2bua` and
@@ -221,7 +257,9 @@ Not built for an anchored call:
   at the unspecified address as receiving nothing, but the simulated relay
   forwards both ways whatever it states;
 - `a=rtcp-mux` (RFC 5761): a party's own `a=rtcp` is its RTCP address, else
-  the port above RTP;
+  the port above RTP, where `sip_message`'s stream reader
+  (`first_audio_stream`) reads a muxed stream's RTCP on its RTP port; the
+  two readers are made one with the per-dialog addresses;
 - an IPv6 far address on an IPv4 relay;
 - a multipart dialled INVITE, which leaves as it is;
 - forking: the last fork's description gives the callee side's far address.
@@ -236,11 +274,17 @@ An anchored call's relay session is left held, with no release, when:
   from carries no slot;
 - a record carrying the slot ends on a worker given no relay: that worker
   registers no anchor obligation, so nothing is released;
-- the worker's release is given up: the relay stayed unreachable past the
-  retry bound, or a drain's flush bound ended with it queued, or the worker
+- the worker's release is given up: its own sends failed for a retry
+  bound, or the relay answered no send for a retry bound after it was
+  handed over, or a drain's flush bound ended with it queued, or the worker
   crashed with it queued;
-- an opening missed at its bound is granted after the retry bound, or after
-  its worker stopped.
+- an opening missed at its bound is granted after the retry bound, after a
+  drain's flush bound gave it up, or after its worker stopped.
+
+A far address or an unaddressed side given up
+(`RelayCounts::statements_given_up`) leaves a side the relay was never
+told: its party's media is not heard until the call's next description
+states that side again.
 
 A worker's opening is awaited by the call's turn and its other commands
 leave through its command queue, after the opening: on the in-process
