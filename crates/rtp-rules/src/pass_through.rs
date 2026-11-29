@@ -46,6 +46,9 @@ pub struct Forwarding {
     /// Refused before the element: the sender's send, or the element's
     /// inbox.
     pub refused: u64,
+    /// Sent toward the element's port once it released it, within the grace
+    /// ([`Fate::Released`]).
+    pub released: u64,
     /// Sent on by the element, unchanged, by the port paired with this
     /// hop's.
     pub forwarded: u64,
@@ -147,6 +150,10 @@ impl PassThrough {
             }
             Fate::Refused => {
                 counts.refused = counts.refused.saturating_add(1);
+                return;
+            }
+            Fate::Released => {
+                counts.released = counts.released.saturating_add(1);
                 return;
             }
             Fate::Delivered { at_ms, .. } => at_ms,

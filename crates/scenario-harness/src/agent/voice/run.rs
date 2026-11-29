@@ -7,7 +7,6 @@
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use layer_harness::{NetworkTag, Recorder};
 use media_harness::player::{Player, PlayerConfig, FRAME_SAMPLES, PTIME};
@@ -34,10 +33,6 @@ const QUEUE_MAX: usize = 1024;
 
 /// How long [`Voices::let_talk`] lets a call run at most: three clips.
 const TALK_STEPS: usize = 300;
-
-/// How long [`Voices::fall_silent`] waits at most for the fabric to deliver
-/// what is in flight.
-const DRAIN: Duration = Duration::from_secs(1);
 
 /// The run's voices.
 pub(crate) struct Voices {
@@ -138,15 +133,6 @@ impl Voices {
             }
             sip_clock::testkit::advance_settled(PTIME).await;
         }
-    }
-
-    /// `voices` stop sending, then the fabric delivers what is in flight,
-    /// [`DRAIN`] at most.
-    pub(super) async fn fall_silent(&self, voices: &[Arc<Voice>]) {
-        for voice in voices {
-            voice.stop();
-        }
-        self.recording.await_in_flight(DRAIN).await;
     }
 
     /// Every voice stops sending.

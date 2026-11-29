@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use media_harness::ClipName;
+use rtp_trace::Fate;
 use scenario_harness::callflow;
 
 use crate::scene::{Anchored, ALICE_VOICE, BOB_VOICE, SIDE_A, SIDE_B};
@@ -72,4 +73,6 @@ async fn a_bye_by_hand_with_media_running_through_the_anchored_b2bua_passes() {
     bye.expect(200).await;
     let report = anchored.finish().await;
     assert!(report.media_findings().iter().all(|f| !f.gates()), "{:?}", report.media_findings());
+    let released = report.media().records().iter().filter(|r| r.fate == Fate::Released).count();
+    assert!(released > 0, "bob's last packets meet the released relay");
 }

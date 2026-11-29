@@ -164,6 +164,9 @@ pub enum MediaFate {
     Lost,
     /// The sender's send or the taker's inbox refused it.
     Refused,
+    /// Sent toward a taker released within the grace a recording gives a
+    /// call's last packets.
+    Released,
     /// No fate was seen: still in transit when the trace was read, or seen
     /// at one point only, as a capture sees every packet.
     InFlight,

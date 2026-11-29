@@ -49,7 +49,7 @@ async fn sent_after_release(after: Duration) -> (Result<(), String>, Fate) {
 async fn a_media_packet_sent_within_the_grace_after_its_takers_release_passes_the_audit() {
     let (verdict, fate) = sent_after_release(Duration::from_millis(TRANSIT_MS)).await;
     assert_eq!(verdict, Ok(()));
-    assert_ne!(fate, Fate::InFlight, "its fate is recorded");
+    assert_eq!(fate, Fate::Released);
 }
 
 #[tokio::test(start_paused = true)]

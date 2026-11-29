@@ -154,7 +154,7 @@ impl Checker {
                 state.feed(record, rtp, &cx, &mut self.findings);
                 self.paths.feed(record, rtp, self.options.tolerance, &mut self.findings);
                 self.rtcp.rtp(record, rtp);
-                if matches!(record.fate, Fate::Lost | Fate::Refused) {
+                if matches!(record.fate, Fate::Lost | Fate::Refused | Fate::Released) {
                     self.losses.record(rtp.ssrc, rtp.seq);
                 }
             }

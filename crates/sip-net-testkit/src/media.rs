@@ -21,7 +21,7 @@ use std::sync::{Mutex, OnceLock, RwLock};
 use layer_harness::{Channel, Recorder, Stamped};
 use rtp_trace::{Fate, MediaRecord, MediaTrace, Seen};
 
-use crate::types::{RecvDisposition, SendNote};
+use crate::types::{RecvDisposition, SendNote, UndeliveredPacket};
 
 /// The `layer-harness` channel key of the media plane.
 pub const MEDIA_TAG: &str = "sip-net/Media";
@@ -35,6 +35,26 @@ pub enum Settled {
     /// The send failed, or the taker's inbox was full, closed, or routed it
     /// to no endpoint.
     Refused,
+    /// Sent toward a media bind released no more than the grace before
+    /// ([`release_grace_ms`]): it reached no endpoint, as a call's last
+    /// packets do once its element let go of its ports.
+    Released,
+}
+
+/// What [`release_grace_ms`] adds to one hop of the fabric: an element
+/// relays the BYE in the turn it releases the call's ports, and the far
+/// party's last packet leaves in the millisecond the BYE reaches it, so a
+/// paused clock needs no margin; 20 ms, one packet time, covers a real
+/// clock's scheduling and a packet paced in that millisecond.
+pub const RELEASE_MARGIN_MS: u64 = 20;
+
+/// How long after a media bind's release a datagram sent toward it is the
+/// call's last packet and not a fault, on a fabric whose hop takes
+/// `transit_ms`: the BYE's hop from the element that released the bind to
+/// the far party, which sends until it takes the BYE, plus
+/// [`RELEASE_MARGIN_MS`]. Measured from the release to the datagram's send.
+pub fn release_grace_ms(transit_ms: u64) -> u64 {
+    transit_ms.saturating_add(RELEASE_MARGIN_MS)
 }
 
 impl Settled {
@@ -86,6 +106,11 @@ impl InFlight {
         }
     }
 
+    /// The stamp of the first send of `key` in flight.
+    fn oldest(&self, key: &InFlightKey) -> Option<u64> {
+        self.first.get(key).copied()
+    }
+
     /// The stamp of the first send of `key` in flight, no longer in flight.
     fn take_oldest(&mut self, key: &InFlightKey) -> Option<u64> {
         let stamp = self.first.remove(key)?;
@@ -125,6 +150,9 @@ pub(crate) struct MediaPlane {
     /// changes plane while a datagram to or from it is in flight puts that
     /// datagram's send on one plane and its arrival on the other.
     binds: RwLock<HashSet<SocketAddr>>,
+    /// The instant, on the recorder's clock, each media bind released and
+    /// not bound again was released at.
+    released: Mutex<HashMap<SocketAddr, u64>>,
 }
 
 impl MediaPlane {
@@ -134,7 +162,63 @@ impl MediaPlane {
             channel: OnceLock::new(),
             in_flight: Mutex::default(),
             binds: RwLock::default(),
+            released: Mutex::default(),
         }
+    }
+
+    /// Note that the media bind at `addr` is released now.
+    pub(crate) fn released(&self, addr: SocketAddr) {
+        let now = u64::try_from(self.recorder.clock().now_ms()).unwrap_or(0);
+        self.released.lock().unwrap().insert(addr, now);
+    }
+
+    /// Settle on this plane each of `undelivered` that is a media datagram
+    /// sent toward a media bind released no more than `grace_ms` before its
+    /// send: [`Settled::Released`]. Returns the others, each still the
+    /// fault it was.
+    pub(crate) fn settle_released(
+        &self,
+        undelivered: Vec<UndeliveredPacket>,
+        grace_ms: u64,
+    ) -> Vec<UndeliveredPacket> {
+        let mut sent_at: Option<HashMap<u64, u64>> = None;
+        let mut faults = Vec::new();
+        for packet in undelivered {
+            let (from, to) = (packet.src, packet.dst);
+            let released = self.released.lock().unwrap().get(&to).copied();
+            let candidate = released.filter(|_| self.binds(from) && self.binds(to));
+            let Some(released) = candidate else {
+                faults.push(packet);
+                continue;
+            };
+            let seen = Seen::of(&packet.raw);
+            let stamp = self.in_flight.lock().unwrap().oldest(&(from, to, seen));
+            let sends = sent_at.get_or_insert_with(|| self.send_instants());
+            let sent = stamp.and_then(|s| sends.get(&s).copied());
+            match sent.filter(|at| *at <= released.saturating_add(grace_ms)) {
+                Some(_) => self.arrived_released(from, to, seen),
+                None => faults.push(packet),
+            }
+        }
+        faults
+    }
+
+    /// The send instant of each `Sent` recorded, by its stamp.
+    fn send_instants(&self) -> HashMap<u64, u64> {
+        let events = self.recorder.opened::<MediaEvent>(MEDIA_TAG).map(|c| c.snapshot());
+        let sends = events.unwrap_or_default().into_iter();
+        sends
+            .filter(|s| matches!(s.event, MediaEvent::Sent { .. }))
+            .map(|s| (s.seq, s.at_ms))
+            .collect()
+    }
+
+    /// Record that the first datagram `seen` in flight from `from` to `to`
+    /// met a released taker.
+    fn arrived_released(&self, from: SocketAddr, to: SocketAddr, seen: Seen) {
+        let sent = self.in_flight.lock().unwrap().take_oldest(&(from, to, seen));
+        let settled = Settled::Released;
+        self.channel().record(MediaEvent::Settled { sent, from, to, seen, settled });
     }
 
     fn channel(&self) -> &Channel<MediaEvent> {
@@ -144,6 +228,7 @@ impl MediaPlane {
     /// Note a media bind at `addr`.
     pub(crate) fn bound(&self, addr: SocketAddr) {
         self.binds.write().unwrap().insert(addr);
+        self.released.lock().unwrap().remove(&addr);
     }
 
     /// Note a SIP bind at `addr`: the address is no media bind's any more.
@@ -263,5 +348,6 @@ fn fate_of(settled: Settled, s: &Stamped<MediaEvent>) -> Fate {
         Settled::Delivered => Fate::Delivered { stamp: s.seq, at_ms: s.at_ms },
         Settled::Lost => Fate::Lost,
         Settled::Refused => Fate::Refused,
+        Settled::Released => Fate::Released,
     }
 }

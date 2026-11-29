@@ -16,14 +16,16 @@ pub(crate) fn names(kind: RowKind) -> Option<(&'static str, &'static str)> {
 }
 
 /// Whether a message row is drawn as reaching its target: a media row
-/// unless its packet was lost or refused, so a trace of no seen fate draws
-/// every arrow whole.
+/// unless its packet was lost, refused or sent toward a released taker, so
+/// a trace of no seen fate draws every arrow whole.
 pub(crate) fn reached(kind: RowKind) -> bool {
     match kind {
         RowKind::Sip { delivered } | RowKind::Repl { delivered } | RowKind::Http { delivered } => {
             delivered
         }
-        RowKind::Media { fate } => !matches!(fate, MediaFate::Lost | MediaFate::Refused),
+        RowKind::Media { fate } => {
+            !matches!(fate, MediaFate::Lost | MediaFate::Refused | MediaFate::Released)
+        }
         RowKind::Lifecycle => true,
     }
 }
@@ -34,6 +36,7 @@ pub(crate) fn media_fate_note(kind: RowKind) -> Option<(&'static str, &'static s
     match kind {
         RowKind::Media { fate: MediaFate::Lost } => Some(("✗", "LOST IN TRANSIT")),
         RowKind::Media { fate: MediaFate::Refused } => Some(("✗", "REFUSED")),
+        RowKind::Media { fate: MediaFate::Released } => Some(("✗", "TAKER RELEASED")),
         RowKind::Media { fate: MediaFate::InFlight } => Some(("?", "NO FATE SEEN")),
         _ => None,
     }

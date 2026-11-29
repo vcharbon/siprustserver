@@ -54,10 +54,10 @@ pub async fn establish(caller: &Agent, callee: &Agent, via: SocketAddr) -> Dialo
 /// `dialog` owner sends BYE; `callee` answers 200. The teardown half of a call —
 /// the BYE/200 pattern nearly every test repeats after the interesting part.
 /// A call with media ([`Call::with_media`]) first goes on until each party
-/// heard one clip of the other; then both fall silent and what they sent is
-/// delivered before the BYE leaves.
+/// heard enough of the other to be judged, one clip; each stops talking at
+/// the BYE, its sender at the send and its taker at the receipt.
 pub async fn hangup(dialog: &mut Dialog, callee: &Agent) {
-    dialog.owner().voice.wind_down(&callee.voice).await;
+    dialog.owner().voice.talk_enough(&callee.voice).await;
     let mut bye = dialog.bye().await;
     callee.receive("BYE").await.respond(200, "OK").await;
     bye.expect(200).await;

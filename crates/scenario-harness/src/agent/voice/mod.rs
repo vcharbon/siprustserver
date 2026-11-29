@@ -61,15 +61,13 @@ impl AgentVoice {
     }
 
     /// Before the BYE of a call between this agent and `far`: let the run's
-    /// media calls go on until each listener heard one clip
-    /// ([`Voices::let_talk`]), then both fall silent and the fabric delivers
-    /// what they sent, so no packet meets an element that released the call.
-    /// Nothing when neither bound media.
-    pub(crate) async fn wind_down(&self, far: &AgentVoice) {
-        let voices: Vec<Arc<Voice>> = [self.voice(), far.voice()].into_iter().flatten().collect();
-        let Some(run) = self.run.as_ref().filter(|_| !voices.is_empty()) else { return };
-        run.let_talk().await;
-        run.fall_silent(&voices).await;
+    /// media calls go on until each listener heard enough to be judged
+    /// ([`Voices::let_talk`]). Nothing when neither bound media.
+    pub(crate) async fn talk_enough(&self, far: &AgentVoice) {
+        let bound = self.voice().is_some() || far.voice().is_some();
+        if let Some(run) = self.run.as_ref().filter(|_| bound) {
+            run.let_talk().await;
+        }
     }
 }
 

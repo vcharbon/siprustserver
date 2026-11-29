@@ -570,7 +570,9 @@ impl Harness {
     /// nothing: a passive test agent's queue is untouched — its unread
     /// datagrams are already recorded at DELIVERY (arrival is a wire fact,
     /// tagged `unconsumed` on the ladder), so the audit sees them without any
-    /// explicit read.
+    /// explicit read. A call's last media packets toward a media bind
+    /// released within the grace are settled on the media plane then, so the
+    /// snapshot shows their fate (ADR-0071).
     async fn settle_network(&self) {
         self.network.await_in_flight(Duration::from_millis(200)).await;
         for _ in 0..8 {
@@ -579,6 +581,7 @@ impl Harness {
         // The reads above may themselves send (an auto-answered keepalive) —
         // one more drain so the snapshot closes on a quiet wire.
         self.network.await_in_flight(Duration::from_millis(200)).await;
+        self.recording.settle_released_media().await;
     }
 
     /// The run's recorder, so a scene records other channels (an HTTP

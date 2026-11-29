@@ -23,6 +23,10 @@ pub enum Fate {
     /// Not taken: the sending endpoint's send failed, or the taker's inbox
     /// was full, closed, or had no endpoint to route it to.
     Refused,
+    /// Sent toward a media endpoint that was released, within the grace a
+    /// recording gives a call's last packets (ADR-0071): its taker had
+    /// gone, as in any call that ends.
+    Released,
 }
 
 /// One media datagram of a trace: an RTP packet, an RTCP compound, or an

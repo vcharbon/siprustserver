@@ -40,6 +40,7 @@ fn row_fate(fate: Fate) -> MediaFate {
         Fate::Delivered { .. } => MediaFate::Delivered,
         Fate::Lost => MediaFate::Lost,
         Fate::Refused => MediaFate::Refused,
+        Fate::Released => MediaFate::Released,
         Fate::InFlight => MediaFate::InFlight,
     }
 }
@@ -52,6 +53,7 @@ pub(crate) fn fate_counts(stream: &StreamView) -> String {
         (stream.delivered, "delivered"),
         (stream.lost, "lost"),
         (stream.refused, "refused"),
+        (stream.released, "toward a released taker"),
         (stream.in_flight, "with no fate seen"),
     ];
     let met: Vec<String> =

@@ -43,10 +43,11 @@ export interface HttpRow extends Schema.Schema.Type<typeof HttpRow> {}
 
 /**
  * What became of the packet of a media row: delivered, lost by the network's loss model,
- * refused by the sender's send or the taker's inbox, or of no fate seen (still in transit,
- * or seen at one point only, as a capture sees every packet).
+ * refused by the sender's send or the taker's inbox, sent toward a taker released within the
+ * grace a recording gives a call's last packets, or of no fate seen (still in transit, or seen
+ * at one point only, as a capture sees every packet).
  */
-export const MediaFate = Schema.Literals(["delivered", "lost", "refused", "inFlight"])
+export const MediaFate = Schema.Literals(["delivered", "lost", "refused", "released", "inFlight"])
 export type MediaFate = typeof MediaFate.Type
 
 /** One event of an RTP stream, with the fate of its packet. */

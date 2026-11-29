@@ -76,13 +76,17 @@ pub struct StreamView {
     pub first_ms: u64,
     pub last_stamp: u64,
     pub last_ms: u64,
-    /// The packets sent: those delivered, lost, refused and in flight.
+    /// The packets sent: those delivered, lost, refused, sent toward a
+    /// released taker and in flight.
     pub packets: u64,
     pub delivered: u64,
     /// The packets the network's loss model discarded.
     pub lost: u64,
     /// The packets the sender's send or the taker's inbox refused.
     pub refused: u64,
+    /// The packets sent toward a taker released within the grace
+    /// ([`Fate::Released`]).
+    pub released: u64,
     /// The packets of no seen fate ([`Fate::InFlight`]): every packet of a
     /// capture's trace.
     pub in_flight: u64,
@@ -120,6 +124,7 @@ fn count(view: &mut StreamView, fate: Fate) {
         Fate::Delivered { .. } => &mut view.delivered,
         Fate::Lost => &mut view.lost,
         Fate::Refused => &mut view.refused,
+        Fate::Released => &mut view.released,
         Fate::InFlight => &mut view.in_flight,
     };
     *counter = counter.saturating_add(1);
@@ -200,6 +205,7 @@ fn empty(flow: &Flow, record: &MediaRecord, start: StreamEvent) -> StreamView {
         delivered: 0,
         lost: 0,
         refused: 0,
+        released: 0,
         in_flight: 0,
         payload_types: Vec::new(),
         events: vec![start],

@@ -122,6 +122,10 @@ struct RecordingInner {
     /// The media binds and where the datagrams between them go instead of
     /// the SIP events.
     media: Arc<MediaPlane>,
+    /// The datagrams the fabric could not deliver, taken from it by
+    /// [`RecordingSignalingNetwork::settle_released_media`] and not settled
+    /// there: what `close` reports.
+    undelivered: Mutex<Vec<UndeliveredPacket>>,
 }
 
 /// What a recording hands each `SendLost` it records.
@@ -169,7 +173,25 @@ impl RecordingSignalingNetwork {
             closed: AtomicBool::new(false),
             loss_watch: Arc::default(),
             media,
+            undelivered: Mutex::default(),
         }))
+    }
+
+    /// Settle on the media plane each datagram the fabric could not deliver
+    /// that is a media datagram sent toward a media bind released within
+    /// the grace before ([`crate::media::release_grace_ms`] of the fabric's
+    /// hop), as [`Settled::Released`]: a call's last packets, not a fault.
+    /// Every other undelivered datagram is kept for `close`, which reports
+    /// it as before. A fabric that reports no transit delay is left alone.
+    pub async fn settle_released_media(&self) {
+        let Some(transit) = self.0.inner.transit_delay_ms() else { return };
+        let undelivered = self.0.inner.drain_undeliverable().await;
+        if undelivered.is_empty() {
+            return;
+        }
+        let grace = crate::media::release_grace_ms(transit);
+        let faults = self.0.media.settle_released(undelivered, grace);
+        self.0.undelivered.lock().unwrap().extend(faults);
     }
 
     /// The media trace so far: one record per datagram between two of the
@@ -254,7 +276,9 @@ impl RecordingSignalingNetwork {
                 );
             }
 
-            for pkt in inner.drain_undeliverable().await {
+            self.settle_released_media().await;
+            let undelivered = std::mem::take(&mut *self.0.undelivered.lock().unwrap());
+            for pkt in undelivered {
                 self.push_layer_anomaly(
                     "undeliverable",
                     "A2_undeliverable",
@@ -599,6 +623,9 @@ impl Drop for RecordedEndpoint {
     /// The per-bind scope close.
     fn drop(&mut self) {
         self.channel.record(SignalingNetworkEvent::BindRelease { bind_key: self.bind_key.clone() });
+        if let Some(media) = &self.media {
+            media.released(self.local);
+        }
 
         // Queue-leak: capture depth BEFORE the inner endpoint drops and closes
         // its queue. Advisory — many fixtures release a bind with packets

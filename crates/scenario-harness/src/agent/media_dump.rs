@@ -77,6 +77,7 @@ fn packet_line(r: &MediaRecord, parties: &Parties, at: &impl Fn(u64) -> String) 
         Fate::InFlight => "no fate seen".to_string(),
         Fate::Lost => "lost".to_string(),
         Fate::Refused => "refused".to_string(),
+        Fate::Released => "toward a released taker".to_string(),
     };
     format!(
         "[{}] {} → {}  {fields} hash {:#018x}  {fate}",
