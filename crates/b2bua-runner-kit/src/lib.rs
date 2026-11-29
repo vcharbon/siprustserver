@@ -35,6 +35,9 @@
 //!   — core spawn, the `/metrics`+`/ready`+`/healthz` probe, the memory
 //!   sampler, and the stop handling (SIGTERM or the worker's own withdrawal
 //!   drains; its supersession or a loop task ending exits non-zero);
+//! - with the `media` feature, `RunnerBase::spawn_anchored` — the core
+//!   spawned as [`RunnerBase::spawn`] does, given the media relay the runner
+//!   has (`b2bua::anchor::MediaRelay`), or none;
 //! - the shared helpers ([`env_or`], [`env_switch`], [`resolve`],
 //!   [`split_host_port`], [`NullCdrWriter`]).
 //!

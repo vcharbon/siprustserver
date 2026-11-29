@@ -229,13 +229,16 @@ bound):
 **Media feature**:
 The cargo feature `media` of `sip-message`, `b2bua-core`, `b2bua` and
 `b2bua-harness`, off by default; `media-anchor` turns it on, and so do the
-tests of `failover-harness`, whose own `media` feature forwards it. A build
+tests of `failover-harness` and of `b2bua-runner-kit`, whose own `media`
+features forward it. A build
 without it compiles none of the anchored call: `sip_message::sdp_anchor`,
 the `anchor` modules of `b2bua-core` and `b2bua`, the `Anchor` effect, the
 anchor's obligation kind, `RouterCtx::anchor`, the relay parameter of
 `handle_initial_invite`, `B2buaCore::spawn_anchored`, the harness's
-`anchor` builder and `spawn_anchored_b2bua_core`, and the failover
-harness's `with_worker_anchor`. Each other place the engine reaches the
+`anchor` builder and `spawn_anchored_b2bua_core`, the failover
+harness's `with_worker_anchor`, and the runner kit's
+`RunnerBase::spawn_anchored`, through which a runner gives its worker the
+relay it has. Each other place the engine reaches the
 anchor is one call whose feature-off twin (`anchor_off.rs`) leaves what it
 is handed as it is.
 The three crates' public API is then that of a worker with no relay, and no
@@ -252,9 +255,10 @@ The workspace's own runs build every member with the feature on, since
 `media-anchor` asks for it. `just media-off` builds without it: it fails
 first when a dependency of `sip-message`, `b2bua-core`, `b2bua` or
 `b2bua-harness`, dev-dependencies included, or a normal or build
-dependency of `failover-harness` turns the feature on; then it checks and
-tests the three engine crates alone, lints the four, and lints the
-failover harness's library in a run of its own.
+dependency of `failover-harness` or `b2bua-runner-kit` turns the feature
+on; then it checks and tests the three engine crates alone, lints the
+four, and lints the libraries of the failover harness and the runner kit
+in a run of their own.
 `just api-off` diffs the public API of the engine's crates built without
 the feature against `origin/develop`'s.
 

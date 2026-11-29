@@ -15,6 +15,13 @@ side = "aware"
 [lints]
 workspace = true
 
+[features]
+# The media relay a runner may give its worker (`RunnerBase::spawn_anchored`):
+# the engine's `media` feature, forwarded. Off by default: a build that does
+# not turn it on has none of it (docs/glossary/media-relay.md). Its own tests
+# turn it on.
+media = ["b2bua/media"]
+
 [dependencies]
 # The cluster key a worker signs its via-extension with (`B2BUA_CLUSTER_KEY`).
 sip-ids = { path = "../sip-ids" }
@@ -59,7 +66,9 @@ kube = { version = "4.2.0", default-features = false, features = ["client", "rus
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [dev-dependencies]
-poll-watchdog = { path = "../poll-watchdog", features = ["testkit"] }
+# The kit's own tests spawn a worker given a media relay (tests/relay_wiring.rs).
+b2bua-runner-kit = { path = ".", features = ["media"] }
+poll-watchdog ={ path = "../poll-watchdog", features = ["testkit"] }
 b2bua = { path = "../b2bua", features = ["testkit"] }
 # The fixed-key turn a test call is built under.
 sip-ids = { path = "../sip-ids", features = ["testkit"] }

@@ -124,24 +124,26 @@ lint: file-size comments purity panic-sites audit-gate media-off
 # included, turns the feature on anyway. Then the libraries of the three
 # crates that gate it are checked, clippy with every warning denied (but
 # too_many_lines, the ratchet) runs over them and the harness, and their
-# tests run. The failover harness's library, which another workspace may
-# link, is linted alone without it too: its own tests turn its `media`
-# feature on through a dev-dependency on itself, so its graph is read and
-# linted without dev edges, in a run of its own that no test target joins.
+# tests run. The libraries of the failover harness and of the runner kit,
+# which another workspace may link, are linted alone without it too: the
+# tests of each turn its `media` feature on through a dev-dependency on
+# itself, so their graph is read and linted without dev edges, in a run of
+# their own that no test target joins.
 media-off:
     #!/usr/bin/env bash
     set -euo pipefail
     engine=(-p sip-message -p b2bua-core -p b2bua)
     linted=("${engine[@]}" -p b2bua-harness)
+    linked=(-p failover-harness -p b2bua-runner-kit)
     tree="$(cargo tree -e features "${linted[@]}")"
-    harness="$(cargo tree -e features,no-dev -p failover-harness)"
+    harness="$(cargo tree -e features,no-dev "${linked[@]}")"
     if grep -F 'feature "media"' <<<"$tree"$'\n'"$harness"; then
         echo 'media-off: the graph above turns the media feature on; the build would not be the one without it' >&2
         exit 1
     fi
     cargo check "${engine[@]}" --lib
     cargo clippy "${linted[@]}" --all-targets -- -D warnings -A clippy::too_many_lines
-    cargo clippy -p failover-harness --lib -- -D warnings -A clippy::too_many_lines
+    cargo clippy "${linked[@]}" --lib -- -D warnings -A clippy::too_many_lines
     cargo nextest run "${engine[@]}" --no-fail-fast
 
 # The public API of the engine's crates built without the `media` feature

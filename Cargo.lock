@@ -572,6 +572,7 @@ dependencies = [
  "amqp-connect",
  "async-trait",
  "b2bua",
+ "b2bua-runner-kit",
  "call",
  "call-limiter",
  "futures-util",

@@ -197,6 +197,10 @@ writer and its format, the limiter client, the replication. `ConfigCheck` takes 
 between your own settings. The worker then refuses to start on a bad set, with the same message
 format as the platform checks.
 
+To anchor the media of each call on a media relay, turn on the kit's `media` feature. Then call
+`spawn_anchored` with your relay (`b2bua::anchor::MediaRelay`) in place of `spawn`. With
+`None`, the worker anchors no call, as `spawn` does.
+
 ## What the engine does for a service
 
 A service author writes logic for one worker. The engine supplies the rest (ADR-0055).
