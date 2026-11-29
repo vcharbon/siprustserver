@@ -53,7 +53,11 @@ port of the stated IP, the former address after a change, and the party of a
 released session on a reused pair are all foreign. Before its far address is
 stated a side hears no one, and those datagrams are counted apart. A party
 behind an address translator, whose source is not its stated address, is not
-heard.
+heard. What it costs at a call's start: a callee sends from its answer, and
+its first packets reach the relay while that answer reaches the element
+that states the callee's address to it; those the relay reads before then
+are dropped, the first packet at most where media and signalling take the
+same hop.
 
 **Inactivity notice**:
 What a relay session raises once when the relay forwarded none of its

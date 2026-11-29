@@ -8,7 +8,9 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use media_harness::player::PTIME;
 use media_harness::ClipName;
+use media_relay_core::Side;
 use rtp_trace::Fate;
 use scenario_harness::callflow;
 
@@ -17,13 +19,29 @@ use crate::scene::{Anchored, ALICE_VOICE, BOB_VOICE, SIDE_A, SIDE_B};
 /// One clip of the reference set.
 const CLIP: Duration = Duration::from_secs(2);
 
-/// The relay forwards bob's media from his second packet on: alice's
-/// judgement reports the 20 ms she never heard, and passes.
+/// The time `detail`, a listener's figure, says it never heard.
+fn never_heard(detail: &str) -> Duration {
+    let (before, _) = detail.split_once(" ms never heard").unwrap_or_else(|| panic!("{detail}"));
+    let figure = before.rsplit('(').next().unwrap();
+    Duration::from_millis(figure.parse().unwrap_or_else(|_| panic!("{detail}")))
+}
+
+/// Bob sends from his answer, which reaches the B2BUA a hop later, as his
+/// first packet reaches the relay: the relay hears bob's side only once
+/// the B2BUA states his address, so it drops what it reads of him before
+/// then, his first packet at most, whichever the paused instant runs first.
+/// Alice never hears what it dropped, 20 ms at most, and passes; bob hears
+/// all of alice, whose side the B2BUA stated from her offer.
 #[tokio::test(start_paused = true)]
 async fn the_media_variant_through_the_anchored_b2bua_crosses_the_relay_both_ways() {
     let anchored = Anchored::new("anchored-media-variant", 8).await;
     let scene = &anchored.scene;
     let mut dialog = anchored.call().establish().await;
+    let session = anchored.relay.query(anchored.session()).await.unwrap().unwrap();
+    let dropped = |side| session.side(side).unwrap().counters.dropped_not_stated;
+    let (alice_side, bob_side) = (dropped(Side::A), dropped(Side::B));
+    assert_eq!(alice_side, 0, "alice's side was stated from her offer");
+    assert!(bob_side <= 1, "bob's first packet at most: {bob_side}");
     scene.hangup(&mut dialog).await;
     let (alice, bob) = (scene.alice.media().heard(), scene.bob.media().heard());
     assert_eq!(alice.sources, vec![anchored.at(SIDE_A)], "alice hears only the relay");
@@ -41,10 +59,10 @@ async fn the_media_variant_through_the_anchored_b2bua_crosses_the_relay_both_way
         .filter(|f| f.rule == "listener-heard")
         .map(|f| f.detail.as_str())
         .collect();
-    let alice_lost = "alice heard bob's clip in its call 1: 20 ms lost of the 2200 ms bob said";
-    let bob_lost = "bob heard alice's clip in its call 1: 0 ms lost of the 2180 ms alice said";
-    assert!(heard.len() == 2 && heard[0].starts_with(alice_lost), "{heard:?}");
-    assert!(heard[1].starts_with(bob_lost), "{heard:?}");
+    assert!(heard.len() == 2, "{heard:?}");
+    assert!(heard[0].starts_with("alice heard bob's clip in its call 1: "), "{heard:?}");
+    assert_eq!(never_heard(heard[0]), PTIME * u32::try_from(bob_side).unwrap(), "{heard:?}");
+    assert!(heard[1].starts_with("bob heard alice's clip in its call 1: 0 ms lost"), "{heard:?}");
 }
 
 /// Alice holds the call and resumes it, each a re-INVITE through the B2BUA:
