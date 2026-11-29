@@ -47,7 +47,9 @@ the media trace; the windows it heard silent or unclear; and the time the descri
 speaker against the test's wish, the finding naming what closed it. A speaker that owed under 2 s
 is too short to judge, failing unless the test declared the call unjudged
 (`AgentMedia::expect_no_judgement`); one that never sent is judged to be heard silent only when it
-owed nothing. Its figure is reported under rule `listener-heard` and waived by that rule, on the
+owed nothing. A listener whose player refused a source or dropped samples in the call, past
+the 16 sources or the ten minutes of samples it keeps, cannot be judged: the run fails naming the
+bound. Its figure is reported under rule `listener-heard` and waived by that rule, on the
 listener's name. The windows a listener heard in a call run to the start of its next.
 
 **Listener quality**:

@@ -16,11 +16,15 @@
 //! unless the test declared the call unjudged. A speaker that never sent is
 //! heard right as no audio only when it owed nothing; otherwise the
 //! descriptions kept it silent, which fails the run with what they state.
+//! A listener whose player refused a source or dropped samples in the call,
+//! past the bounds it keeps, cannot be judged, which fails the run naming
+//! the bound.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use media_harness::player::Limits;
 use media_harness::{classify, Classification, ClassifyOptions, ClipName, CLIP_SAMPLE_RATE};
 use rtp_trace::MediaTrace;
 
@@ -160,6 +164,9 @@ impl Hearing {
         if listening.call.unjudged {
             return None;
         }
+        if let Some(unkept) = self.unkept(&listening) {
+            return Some(Judged::fails(unkept));
+        }
         let (speaking, _) = self.speaker.call(self.speaker_call)?;
         let latency_ms = latency.map_or(0, |l| u64::try_from(l.as_millis()).unwrap_or(u64::MAX));
         let hung_up_ms = listening.call.hung_up.map(|(at, _)| at.ms);
@@ -192,6 +199,38 @@ impl Hearing {
     /// The listener's call, counted from one.
     fn call(&self) -> usize {
         self.listener_call.saturating_add(1)
+    }
+
+    /// What the listener's player kept no more in its call, past the
+    /// bounds of what a listener keeps: the packets of a source past the
+    /// sources it keeps, never read, or the samples past those it keeps,
+    /// never kept. Either leaves audio the windows cannot judge, so the
+    /// call cannot be judged; `None` when it kept all it heard.
+    fn unkept(&self, listening: &Listening) -> Option<String> {
+        let end = listening.next.map_or_else(|| Mark::of(&self.listener.player.heard()), |n| n.1);
+        let from = listening.call.from;
+        let limits = Limits::default();
+        let refused = end.refused_sources.saturating_sub(from.refused_sources);
+        let dropped = end.pcm_dropped.saturating_sub(from.pcm_dropped);
+        let what = if refused > 0 {
+            format!(
+                "refused {refused} packets of sources past the {} sources it keeps",
+                limits.sources
+            )
+        } else if dropped > 0 {
+            let seconds = limits.pcm_samples / per_ms() / 1000;
+            format!(
+                "dropped {dropped} samples past the {} it keeps, {seconds} s",
+                limits.pcm_samples
+            )
+        } else {
+            return None;
+        };
+        Some(format!(
+            "{} cannot be judged in its call {}: its player {what}",
+            self.listener.agent,
+            self.call()
+        ))
     }
 
     /// The samples the listener heard in its call, and how many of them it

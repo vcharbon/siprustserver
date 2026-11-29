@@ -37,17 +37,26 @@ impl Far {
 }
 
 /// What a voice heard up to an instant: the samples, the events and the
-/// datagrams, so what came after is judged on its own.
+/// datagrams, and the packets of sources and the samples its player kept
+/// no more past its bounds, so what came after is judged on its own.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Mark {
     pub(super) samples: usize,
     pub(super) events: usize,
     pub(super) packets: u64,
+    pub(super) refused_sources: u64,
+    pub(super) pcm_dropped: u64,
 }
 
 impl Mark {
     pub(super) fn of(heard: &Heard) -> Self {
-        Self { samples: heard.pcm.len(), events: heard.events.len(), packets: heard.packets }
+        Self {
+            samples: heard.pcm.len(),
+            events: heard.events.len(),
+            packets: heard.packets,
+            refused_sources: heard.refused_sources,
+            pcm_dropped: heard.pcm_dropped,
+        }
     }
 }
 

@@ -286,7 +286,9 @@ sets other thresholds (`ListenerQuality { reported_up_to, fails_past }`). A
 speaker that owed under 2 s in its call is too short to judge, which fails
 unless the test declared it (`AgentMedia::expect_no_judgement`); one the
 descriptions in force never let send fails with what they state, unless it
-owed nothing. A test whose subject is a
+owed nothing. A listener whose player refused a source or dropped samples in
+the call (past the 16 sources or the ten minutes of samples a player keeps)
+cannot be judged: the run fails naming the bound. A test whose subject is a
 lossy element waives the judgement like a rule:
 `h.waive(WaiverScope::rule("listener-heard", why).on_party("alice"))`. A
 later call of the same parties restarts each stream and is judged on its own.
