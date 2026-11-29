@@ -45,10 +45,8 @@ impl HeldBytes for Dialog {
             invite,
             remote_cseq: _,
             pending_bye: _,
-            taken_bye: _,
             end: _,
-            end_stamp: _,
-            raised,
+            stamps,
             subscriptions: _,
             received,
             answered,
@@ -56,7 +54,7 @@ impl HeldBytes for Dialog {
             final_unseen: _,
         } = self;
         invite.held_bytes()
-            + raised.held_bytes()
+            + stamps.held_bytes()
             + received.held_bytes()
             + answered.held_bytes()
             + sent_live.held_bytes()

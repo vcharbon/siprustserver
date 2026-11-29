@@ -38,6 +38,9 @@ use super::wire_crossing::{DialogEnd, Ending};
 use crate::agent::top_via_branch;
 
 mod held;
+mod stamps;
+
+use stamps::Stamps;
 
 /// What a CSeq below the last remote CSeq draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -118,22 +121,14 @@ struct Dialog {
     /// The initial INVITE that created it.
     invite: InviteKey,
     remote_cseq: Option<u32>,
-    /// The CSeq of the last BYE the UA sent on it, with the lane's place as
-    /// it sent it, where the table stamps places ([`LossVantage::stamp`]).
-    pending_bye: Option<(u32, Option<u64>)>,
-    /// The CSeq of the last BYE the UA took on it, with the lane's place as
-    /// it took it, where the table stamps places.
-    taken_bye: Option<(u32, Option<u64>)>,
+    /// The CSeq of the last BYE the UA sent on it.
+    pending_bye: Option<u32>,
     /// The final or the BYE that ended it, the first of them; `None` while it
     /// is early or confirmed.
     end: Option<DialogEnd>,
-    /// The lane's place as a BYE ended it: as the UA sent its own, or took
-    /// the peer's; where the table stamps places.
-    end_stamp: Option<u64>,
-    /// Each raise of the remote CSeq, with the lane's place as the request
-    /// that raised it was taken, where the table stamps places: the first
-    /// arrival above a CSeq gone backwards.
-    raised: Vec<(u32, u64)>,
+    /// The places the table stamped on it, where its lane's provider keeps
+    /// no record of them.
+    stamps: Option<Box<Stamps>>,
     /// Subscriptions the UA opened on it (a REFER's implicit one, RFC 3515
     /// §2.4.4, or a SUBSCRIBE) not yet terminated: a BYE ends the invite
     /// usage only, and their NOTIFYs stay legal (RFC 5057 §5.2).
@@ -164,11 +159,13 @@ struct Dialog {
 impl Dialog {
     /// The transaction of the BYE numbered `cseq`, which the peer sent when
     /// `by_peer`, took its final: it ends the dialog unless a BYE ended it
-    /// before, at the lane's place `stamp`.
-    fn end_by_bye(&mut self, cseq: u32, by_peer: bool, stamp: Option<u64>) {
+    /// before.
+    fn end_by_bye(&mut self, cseq: u32, by_peer: bool) {
         if self.state != DialogState::EndedByBye {
             self.end = Some(DialogEnd { ending: Ending::Bye { cseq }, by_peer });
-            self.end_stamp = stamp;
+            if let Some(stamps) = &mut self.stamps {
+                stamps.bye_ended(cseq, by_peer);
+            }
         }
         self.state = DialogState::EndedByBye;
     }
@@ -176,7 +173,9 @@ impl Dialog {
     /// The remote CSeq becomes `cseq`, taken at the lane's place `stamp`.
     fn raise(&mut self, cseq: u32, stamp: Option<u64>) {
         if self.remote_cseq.is_none_or(|last| cseq > last) {
-            self.raised.extend(stamp.map(|at| (cseq, at)));
+            if let Some((stamps, at)) = Stamps::at(&mut self.stamps, stamp) {
+                stamps.raised(cseq, at);
+            }
         }
         self.remote_cseq = Some(cseq);
     }
@@ -184,7 +183,7 @@ impl Dialog {
     /// The lane's place as the first request numbered above `cseq` was
     /// taken, as the table stamped it.
     fn first_above(&self, cseq: u32) -> Option<u64> {
-        self.raised.iter().find(|(n, _)| *n > cseq).map(|(_, at)| *at)
+        self.stamps.as_ref()?.first_above(cseq)
     }
 }
 
@@ -328,7 +327,12 @@ impl DialogTable {
             d.sent_live.insert((cseq, method.to_string()));
         }
         match method {
-            "BYE" => d.pending_bye = Some((cseq, stamp)),
+            "BYE" => {
+                d.pending_bye = Some(cseq);
+                if let Some((stamps, at)) = Stamps::at(&mut d.stamps, stamp) {
+                    stamps.bye_sent(cseq, at);
+                }
+            }
             "REFER" | "SUBSCRIBE" if opens_subscription(request) => d.subscriptions += 1,
             _ => {}
         }
@@ -359,10 +363,8 @@ impl DialogTable {
                 }
             }
             "BYE" if (200..300).contains(&status) => {
-                let cseq = response.cseq().seq();
                 if let Some(d) = self.dialogs.get_mut(&id) {
-                    let taken = d.taken_bye.filter(|(c, _)| *c == cseq).and_then(|(_, at)| at);
-                    d.end_by_bye(cseq, true, taken);
+                    d.end_by_bye(response.cseq().seq(), true);
                 }
             }
             _ if status >= 300 && !self.dialogs.contains_key(&id) => {
@@ -433,10 +435,8 @@ impl DialogTable {
             }
             "BYE" if status >= 200 => {
                 if let Some(d) = self.dialogs.get_mut(&id) {
-                    if let Some((cseq, stamp)) =
-                        d.pending_bye.filter(|(c, _)| *c == response.cseq().seq())
-                    {
-                        d.end_by_bye(cseq, false, stamp);
+                    if d.pending_bye == Some(response.cseq().seq()) {
+                        d.end_by_bye(response.cseq().seq(), false);
                     }
                 }
             }
@@ -487,10 +487,8 @@ impl DialogTable {
             invite: key.clone(),
             remote_cseq,
             pending_bye: None,
-            taken_bye: None,
             end: matches!(state, DialogState::EndedByFinal(_)).then_some(final_end),
-            end_stamp: None,
-            raised: Vec::new(),
+            stamps: None,
             subscriptions: 0,
             received: BTreeSet::new(),
             answered: BTreeSet::new(),
@@ -629,12 +627,14 @@ impl DialogTable {
         let state = dialog.state;
         let final_unseen = dialog.final_unseen;
         let subscribed = method == "NOTIFY" && dialog.subscriptions > 0;
-        let end = dialog.end.map(|end| (end, dialog.end_stamp));
+        let end = dialog.end.map(|end| (end, dialog.stamps.as_ref().and_then(|s| s.end())));
         let stamp = self.stamp();
         let dialog = self.dialogs.get_mut(&id).expect("looked up above");
         dialog.received.insert(txn);
         if method == "BYE" {
-            dialog.taken_bye = Some((cseq, stamp));
+            if let Some((stamps, at)) = Stamps::at(&mut dialog.stamps, stamp) {
+                stamps.bye_taken(cseq, at);
+            }
         }
         if subscribed && notify_terminates(request) {
             dialog.subscriptions -= 1;
