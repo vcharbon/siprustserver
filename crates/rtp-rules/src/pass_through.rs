@@ -1,17 +1,18 @@
 //! Rule 11: through an element that does not touch RTP, every packet out
-//! equals a packet in that reached the port paired with the one it leaves,
-//! within the delay bound; nothing is invented, nothing goes back to its
-//! source or across pairs; what the element did not forward is counted, by
-//! cause where the trace shows it.
+//! equals a packet in that reached the port paired, at its arrival, with
+//! the one it leaves, within the delay bound; nothing is invented, nothing
+//! goes back to its source, across pairs or toward another pair's party;
+//! what the element did not forward is counted, by cause where the trace
+//! shows it.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
 
 use rtp_trace::{Fate, MediaRecord};
 
 use crate::copy_key::Key;
 use crate::elements::Elements;
-use crate::finding::Findings;
+use crate::finding::{Facts, Findings};
 use crate::rule::Kind;
 
 /// How long past the delay bound a packet in waits for its copy out: a
@@ -25,8 +26,10 @@ struct Waiting {
     ready_ms: u64,
     /// The packet's source and the element's port it reached.
     hop: (SocketAddr, SocketAddr),
-    /// The kinds of finding the packet raised on its hop in.
-    raised: BTreeSet<Kind>,
+    /// The port paired with the one it reached, at its arrival.
+    pair: Option<SocketAddr>,
+    /// The facts the packet raised on its hop in, by kind.
+    raised: Facts,
     /// Whether the trace saw it reach the element, and the signalling
     /// entitled it to be forwarded.
     owed: bool,
@@ -66,6 +69,10 @@ pub(crate) struct PassThrough {
     numbers: BTreeMap<(u32, u16), BTreeMap<SocketAddr, u64>>,
     deadlines: BTreeMap<(u64, u64), Key>,
     hops: BTreeMap<(SocketAddr, SocketAddr), Forwarding>,
+    /// Per address, each element port it is a party of and the latest
+    /// instant it showed it: it sent to the port, or the port forwarded it
+    /// a copy.
+    parties: BTreeMap<SocketAddr, BTreeMap<SocketAddr, u64>>,
 }
 
 impl PassThrough {
@@ -77,32 +84,29 @@ impl PassThrough {
             numbers: BTreeMap::new(),
             deadlines: BTreeMap::new(),
             hops: BTreeMap::new(),
+            parties: BTreeMap::new(),
         }
     }
 
     /// `record` as it leaves: the packets in waiting past the horizon not
     /// forwarded, then, out of an element, matched to a packet in. The
-    /// kinds that packet in raised, when `record` is its faithful copy: the
+    /// facts that packet in raised, when `record` is its faithful copy: the
     /// rules raise none of them again on it.
-    pub(crate) fn leaving(
-        &mut self,
-        record: &MediaRecord,
-        findings: &mut Findings,
-    ) -> BTreeSet<Kind> {
+    pub(crate) fn leaving(&mut self, record: &MediaRecord, findings: &mut Findings) -> Facts {
         self.expire(Some(record.at_ms), findings);
         if !self.elements.is_port(record.from) {
-            return BTreeSet::new();
+            return Facts::new();
         }
         self.out(record, findings).map(|w| w.raised).unwrap_or_default()
     }
 
-    /// `record` judged, the kinds it `raised`: sent to an element, it waits
+    /// `record` judged, the facts it `raised`: sent to an element, it waits
     /// for its copy out, owed when the trace saw it reach the element and
     /// `owed` holds of the instant it did and of the port paired then.
     pub(crate) fn judged(
         &mut self,
         record: &MediaRecord,
-        raised: BTreeSet<Kind>,
+        raised: Facts,
         owed: impl FnOnce(u64, Option<SocketAddr>) -> bool,
     ) {
         if self.elements.is_port(record.to) {
@@ -129,10 +133,11 @@ impl PassThrough {
     fn arrived(
         &mut self,
         record: &MediaRecord,
-        raised: BTreeSet<Kind>,
+        raised: Facts,
         owed: impl FnOnce(u64, Option<SocketAddr>) -> bool,
     ) {
         let hop = (record.from, record.to);
+        self.shows_party(record.from, record.to, record.at_ms);
         let counts = self.hops.entry(hop).or_default();
         counts.sent = counts.sent.saturating_add(1);
         let ready_ms = match record.fate {
@@ -148,13 +153,14 @@ impl PassThrough {
             Fate::InFlight => record.at_ms,
         };
         let key = Key::of(record);
+        let pair = self.elements.paired(record.to, ready_ms);
         self.waiting.entry(key).or_default().push_back(Waiting {
             stamp: record.stamp,
             ready_ms,
             hop,
+            pair,
             raised,
-            owed: matches!(record.fate, Fate::Delivered { .. })
-                && owed(ready_ms, self.elements.paired(record.to, ready_ms)),
+            owed: matches!(record.fate, Fate::Delivered { .. }) && owed(ready_ms, pair),
         });
         if let Some(number) = key.number() {
             let n = self.numbers.entry(number).or_default().entry(record.to).or_default();
@@ -164,16 +170,14 @@ impl PassThrough {
         self.deadlines.insert((deadline, record.stamp), key);
     }
 
-    /// `record`, out of the port `record.from`: the copy of a packet that
-    /// reached its pair (returned), else what it is instead.
+    /// `record`, out of the port `record.from`: the copy of a packet whose
+    /// port was paired with it at its arrival (returned), else what it is
+    /// instead. A copy toward the source of a packet equal to it is an echo
+    /// whatever port it leaves by, and one toward a party of another port
+    /// crossed; either leaves its packet waiting.
     fn out(&mut self, record: &MediaRecord, findings: &mut Findings) -> Option<Waiting> {
         let key = Key::of(record);
         let (port, at_ms) = (record.from, record.at_ms);
-        let pair = self.elements.paired(port, at_ms);
-        if let Some(waiting) = pair.and_then(|q| self.take(key, at_ms, |w| w.hop.1 == q)) {
-            self.forwarded(record, &waiting, findings);
-            return Some(waiting);
-        }
         let named = || key.named();
         if self.peek(key, at_ms, |w| w.hop.0 == record.to).is_some() {
             findings.note(Kind::PassThroughEchoed, record, || {
@@ -181,22 +185,40 @@ impl PassThrough {
             });
             return None;
         }
-        if let Some(q) = pair {
-            if let Some(reached) = self.peek(key, at_ms, |_| true).map(|w| w.hop.1) {
+        if self.peek(key, at_ms, |w| w.pair == Some(port)).is_some() {
+            if let Some(other) = self.party_elsewhere(record.to, port, at_ms) {
+                let to = record.to;
                 findings.note(Kind::PassThroughCrossed, record, || {
-                    format!("{} left {port}, having reached {reached}, not its pair {q}", named())
+                    format!("{} left {port} toward {to}, a party of {other}", named())
                 });
                 return None;
             }
-        } else {
+            return self
+                .take(key, at_ms, |w| w.pair == Some(port))
+                .inspect(|waiting| self.forwarded(record, waiting, findings));
+        }
+        let paired = self.elements.is_paired_ever(port);
+        if !paired {
             findings.note(Kind::PassThroughUnpaired, record, || {
                 format!("left {port}, whose pair is not stated")
             });
-            if let Some(waiting) = self.take(key, at_ms, |_| true) {
+            if let Some(waiting) = self.take(key, at_ms, |w| w.pair.is_none()) {
                 self.forwarded(record, &waiting, findings);
                 return Some(waiting);
             }
         }
+        if let Some(w) = self.peek(key, at_ms, |_| true) {
+            let (reached, then) = (w.hop.1, w.pair);
+            findings.note(Kind::PassThroughCrossed, record, || {
+                let then = then.map_or_else(|| "no port".to_string(), |q| q.to_string());
+                format!(
+                    "{} left {port}, having reached {reached}, paired then with {then}",
+                    named()
+                )
+            });
+            return None;
+        }
+        let pair = self.elements.paired(port, at_ms);
         let numbered = key
             .number()
             .and_then(|n| self.numbers.get(&n))
@@ -219,6 +241,7 @@ impl PassThrough {
         if let Some(counts) = self.hops.get_mut(&waiting.hop) {
             counts.forwarded = counts.forwarded.saturating_add(1);
         }
+        self.shows_party(record.to, record.from, record.at_ms);
         let held = record.at_ms.saturating_sub(waiting.ready_ms);
         if held > self.delay_ms {
             let bound = self.delay_ms;
@@ -226,6 +249,32 @@ impl PassThrough {
                 format!("left the element {held} ms after it reached it, past {bound} ms")
             });
         }
+    }
+
+    /// `party` showed at `at_ms` that it is a party of the element's `port`.
+    fn shows_party(&mut self, party: SocketAddr, port: SocketAddr, at_ms: u64) {
+        self.parties.entry(party).or_default().insert(port, at_ms);
+    }
+
+    /// Another port of the element that `party` is a party of, and `port`
+    /// not, at `at_ms`: each showed since the latest pair of each port was
+    /// stated, so a party of a port granted to an earlier session counts
+    /// for neither.
+    fn party_elsewhere(
+        &self,
+        party: SocketAddr,
+        port: SocketAddr,
+        at_ms: u64,
+    ) -> Option<SocketAddr> {
+        let current = |at: SocketAddr, shown_ms: u64| {
+            let since = |p: SocketAddr| self.elements.paired_since(p, at_ms).unwrap_or_default();
+            shown_ms >= since(port) && shown_ms >= since(at)
+        };
+        let ports = self.parties.get(&party)?;
+        if ports.get(&port).is_some_and(|shown| current(port, *shown)) {
+            return None;
+        }
+        ports.iter().find(|(at, shown)| **at != port && current(**at, **shown)).map(|(at, _)| *at)
     }
 
     /// The earliest packet in equal to `key` that reached the element by

@@ -86,20 +86,44 @@ impl Negotiated {
     pub(crate) fn owes(&self, port: SocketAddr, pair: Option<SocketAddr>, at_ms: u64) -> bool {
         let Some(pair) = pair else { return false };
         let holds = |at: SocketAddr, sends: bool| {
-            self.owners.get(&at).into_iter().flatten().any(|s| {
-                let Some(view) = self.views.get(s.session) else { return false };
-                let Some(end) = view.ends().get(s.end) else { return false };
-                let ended =
-                    view.ended_for(end).map_or(u64::MAX, |e| e.saturating_add(self.grace_ms));
+            self.ends_of(at).any(|(view, end)| {
                 let open = || {
                     view.in_force(end, at_ms).is_some_and(|(own, peer)| {
                         own.direction.sends() && peer.rtp.is_some() && peer.direction.receives()
                     })
                 };
-                at_ms <= ended && view.settled_at(at_ms, self.grace_ms) && (!sends || open())
+                self.live(view, end, at_ms)
+                    && view.settled_at(at_ms, self.grace_ms)
+                    && (!sends || open())
             })
         };
         holds(port, false) && holds(pair, true)
+    }
+
+    /// Whether two sessions state `port` as an end's own at `at_ms`, each
+    /// live for that end then: an element granted it twice.
+    pub(crate) fn shared(&self, port: SocketAddr, at_ms: u64) -> bool {
+        let mut holding = self.owners.get(&port).into_iter().flatten().filter(|s| {
+            let Some(view) = self.views.get(s.session) else { return false };
+            let Some(end) = view.ends().get(s.end) else { return false };
+            self.live(view, end, at_ms) && end.own_at(port, at_ms)
+        });
+        let Some(first) = holding.next().map(|s| s.session) else { return false };
+        holding.any(|s| s.session != first)
+    }
+
+    /// The ends that state `at` as their own, each with its session.
+    fn ends_of(&self, at: SocketAddr) -> impl Iterator<Item = (&SessionView, &End)> + '_ {
+        self.owners.get(&at).into_iter().flatten().filter_map(|s| {
+            let view = self.views.get(s.session)?;
+            Some((view, view.ends().get(s.end)?))
+        })
+    }
+
+    /// Whether the session `view` has not ended for `end` past the grace at
+    /// `at_ms`.
+    fn live(&self, view: &SessionView, end: &End, at_ms: u64) -> bool {
+        view.ended_for(end).is_none_or(|e| at_ms <= e.saturating_add(self.grace_ms))
     }
 
     /// Rule 8: the end whose own address is the record's source and whose
@@ -235,9 +259,9 @@ impl Negotiated {
         if lists(record.at_ms) || lists(record.at_ms.saturating_sub(self.grace_ms)) {
             return;
         }
-        let (pt, to) = (rtp.payload_type.get(), record.to);
+        let pt = rtp.payload_type.get();
         findings.note(Kind::PayloadTypeOutside, record, || {
-            format!("payload type {pt} to {to}, which its description does not list")
+            format!("payload type {pt}, which its taker's description does not list")
         });
     }
 }

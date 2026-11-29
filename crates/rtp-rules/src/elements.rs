@@ -6,8 +6,9 @@ use std::net::SocketAddr;
 
 /// The ports of the elements a check judges pass-through on, and their
 /// pairs: a packet that reaches one port of a pair leaves by the other. A
-/// port's pair holds from the instant it was stated until a later pair
-/// names that port (a relay reuses a port for another session).
+/// pair holds from the instant it was stated while both its ports' latest
+/// pairs name each other: pairing a port again ends the pair its former
+/// partner was in (a relay grants a port to another session).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Elements {
     ports: BTreeSet<SocketAddr>,
@@ -27,7 +28,7 @@ impl Elements {
     }
 
     /// These elements with `a` and `b` forwarding to each other from
-    /// `from_ms` on.
+    /// `from_ms` on, each in place of any pair it was in before.
     pub fn with_pair(mut self, a: SocketAddr, b: SocketAddr, from_ms: u64) -> Self {
         for (port, other) in [(a, b), (b, a)] {
             self.ports.insert(port);
@@ -46,9 +47,25 @@ impl Elements {
         self.ports.contains(&at)
     }
 
+    /// Whether a pair names `port`, at any instant.
+    pub fn is_paired_ever(&self, port: SocketAddr) -> bool {
+        self.pairs.contains_key(&port)
+    }
+
     /// The port `port` forwards to and from at `at_ms`: the latest pair
-    /// stated for it by then.
+    /// stated for it by then, when that port's latest names it back.
     pub fn paired(&self, port: SocketAddr, at_ms: u64) -> Option<SocketAddr> {
-        self.pairs.get(&port)?.range(..=at_ms).next_back().map(|(_, other)| *other)
+        let (_, other) = self.latest(port, at_ms)?;
+        let (_, back) = self.latest(other, at_ms)?;
+        (back == port).then_some(other)
+    }
+
+    /// When the latest pair stated for `port` by `at_ms` was stated.
+    pub fn paired_since(&self, port: SocketAddr, at_ms: u64) -> Option<u64> {
+        self.latest(port, at_ms).map(|(since, _)| since)
+    }
+
+    fn latest(&self, port: SocketAddr, at_ms: u64) -> Option<(u64, SocketAddr)> {
+        self.pairs.get(&port)?.range(..=at_ms).next_back().map(|(at, other)| (*at, *other))
     }
 }

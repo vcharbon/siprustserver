@@ -226,8 +226,6 @@ fn a_payload_type_the_takers_description_does_not_list_fails_a_test() {
     let report = checked(sent, call(None, vec![]));
     let outside = only(&report);
     assert_eq!((outside.kind, outside.level), (Kind::PayloadTypeOutside, Level::Gate));
-    assert_eq!(
-        outside.fact,
-        "payload type 8 to 198.51.100.20:5004, which its description does not list"
-    );
+    assert_eq!(outside.fact, "payload type 8, which its taker's description does not list");
+    assert_eq!(outside.to, addr(BOB));
 }

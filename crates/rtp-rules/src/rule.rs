@@ -37,7 +37,8 @@ pub enum Rule {
     Lifetime,
     /// Through an element that does not touch RTP, every packet out equals
     /// a packet that reached its port's pair, within the delay bound, and
-    /// every packet the signalling entitles is forwarded.
+    /// goes to that pair's party; every packet the signalling entitles is
+    /// forwarded, and no live session shares a port with another.
     PassThrough,
 }
 
@@ -206,11 +207,15 @@ pub enum Kind {
     /// A copy out of an element toward the source of the packet it equals.
     PassThroughEchoed,
     /// A copy out of one port of an element equal to a packet that reached
-    /// a port other than its pair.
+    /// a port not paired with it at its arrival, or sent toward a party of
+    /// another of the element's ports.
     PassThroughCrossed,
     /// A copy out of a port of an element whose pair is not stated, so
     /// where it came in cannot be judged.
     PassThroughUnpaired,
+    /// A packet reaching an element's port that two live sessions state at
+    /// once as their own end's: the element granted it twice.
+    PassThroughShared,
 }
 
 impl Kind {
@@ -243,8 +248,19 @@ impl Kind {
             | Kind::PassThroughDropped
             | Kind::PassThroughEchoed
             | Kind::PassThroughCrossed
-            | Kind::PassThroughUnpaired => Rule::PassThrough,
+            | Kind::PassThroughUnpaired
+            | Kind::PassThroughShared => Rule::PassThrough,
         }
+    }
+
+    /// Whether a finding of this kind holds the packet's taker, an
+    /// element's port, responsible: what the element did with a packet it
+    /// took, or a port it must not hold.
+    pub const fn charges_the_taker(self) -> bool {
+        matches!(
+            self,
+            Kind::PassThroughNotForwarded | Kind::PassThroughDropped | Kind::PassThroughShared
+        )
     }
 
     /// The kind's name within its rule.
@@ -282,6 +298,7 @@ impl Kind {
             Kind::PassThroughEchoed => "echoed",
             Kind::PassThroughCrossed => "crossed",
             Kind::PassThroughUnpaired => "unpaired",
+            Kind::PassThroughShared => "shared",
         }
     }
 
@@ -299,6 +316,7 @@ impl Kind {
                 | Kind::SsrcInterleaved
                 | Kind::PassThroughUnpaired
                 | Kind::PassThroughNotForwarded
+                | Kind::PassThroughShared
                 | Kind::EventMarkerMissing,
                 Purpose::Screen,
             )
@@ -338,7 +356,10 @@ impl Kind {
                 _,
             )
             | (
-                Kind::SsrcInterleaved | Kind::PassThroughUnpaired | Kind::PassThroughNotForwarded,
+                Kind::SsrcInterleaved
+                | Kind::PassThroughUnpaired
+                | Kind::PassThroughNotForwarded
+                | Kind::PassThroughShared,
                 Purpose::Assert,
             ) => Level::Gate,
         }

@@ -66,7 +66,8 @@ fn a_sender_report_of_a_source_that_sent_no_rtp_fails_a_test() {
     let report = asserted(sent);
     let silent = only(&report);
     assert_eq!((silent.kind, silent.level), (Kind::RtcpSenderSilent, Level::Gate));
-    assert_eq!(silent.fact, "SR of SSRC 0x00008888, which sent no RTP toward 192.0.2.10:49171");
+    assert_eq!(silent.fact, "SR of SSRC 0x00008888, which sent no RTP on the paired flow");
+    assert_eq!(silent.to, addr(ALICE_RTCP));
 }
 
 #[test]

@@ -98,7 +98,7 @@ fn a_copy_of_a_packet_another_pair_took_fails_a_test() {
     let two_calls = one_call().with_pair(addr(SIDE_A2), addr(SIDE_B2), 0);
     let report = through(sent, two_calls, Options::assert_exact());
     let crossed = "sequence 1000 of SSRC 0x0000000c left 203.0.113.1:30002, having reached \
-                   203.0.113.1:30004, not its pair 203.0.113.1:30000";
+                   203.0.113.1:30004, paired then with 203.0.113.1:30006";
     let a_again = "SSRC 0x0000000a again after 0x0000000c, interleaved on one path";
     let c_again = "SSRC 0x0000000c again after 0x0000000a, interleaved on one path";
     let expected = [

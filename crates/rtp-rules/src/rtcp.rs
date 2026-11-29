@@ -76,9 +76,9 @@ impl Rtcp {
         if self.rtp_of(record.to).any(|to| self.rtp_sent.contains(&(host, to, sender))) {
             return;
         }
-        let (ssrc, to) = (sender.get(), record.to);
+        let ssrc = sender.get();
         findings.note(Kind::RtcpSenderSilent, record, || {
-            format!("SR of SSRC {ssrc:#010x}, which sent no RTP toward {to}")
+            format!("SR of SSRC {ssrc:#010x}, which sent no RTP on the paired flow")
         });
     }
 

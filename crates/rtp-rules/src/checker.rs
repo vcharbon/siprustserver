@@ -1,13 +1,13 @@
 //! The incremental checker: records fed in stamp order, each read once,
 //! with the state each rule keeps between packets.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
 use rtp_trace::{Fate, Flow, MediaRecord, MediaTrace, Packet};
 
 use crate::elements::Elements;
-use crate::finding::Findings;
+use crate::finding::{Facts, Findings};
 use crate::flow::{Context, FlowState};
 use crate::formats::Formats;
 use crate::losses::Losses;
@@ -16,7 +16,7 @@ use crate::pass_through::PassThrough;
 use crate::path::Paths;
 use crate::report::Report;
 use crate::rtcp::Rtcp;
-use crate::rule::Purpose;
+use crate::rule::{Kind, Purpose};
 use crate::signalling::Signalling;
 use crate::tolerance::Tolerance;
 
@@ -100,21 +100,36 @@ impl Checker {
     }
 
     /// The trace's next record, at a stamp after the last one fed. An
-    /// element's faithful copy of a packet in raises none of the kinds that
+    /// element's faithful copy of a packet in raises none of the facts that
     /// packet raised: the element did nothing (ADR-0072 §7).
     pub fn feed(&mut self, record: &MediaRecord) {
         let inherited = match &mut self.pass_through {
             Some(pass_through) => pass_through.leaving(record, &mut self.findings),
-            None => BTreeSet::new(),
+            None => Facts::new(),
         };
         self.findings.begin(record.stamp, inherited);
         let entitled = self.judge(record);
+        self.granted_once(record);
         let raised = self.findings.end();
         let negotiated = &self.negotiated;
         if let Some(pass_through) = &mut self.pass_through {
             pass_through.judged(record, raised, |ready_ms, pair| {
                 let owes = |n: &Negotiated| n.owes(record.to, pair, ready_ms);
                 entitled && negotiated.as_ref().is_some_and(owes)
+            });
+        }
+    }
+
+    /// Rule 11 against the signalling on `record`, sent to an element's
+    /// port: no two live sessions state the port at once.
+    fn granted_once(&mut self, record: &MediaRecord) {
+        let (Some(negotiated), Some(pass_through)) = (&self.negotiated, &self.pass_through) else {
+            return;
+        };
+        let port = record.to;
+        if pass_through.is_port(port) && negotiated.shared(port, record.at_ms) {
+            self.findings.note(Kind::PassThroughShared, record, || {
+                format!("{port} is stated at once by two live sessions")
             });
         }
     }
@@ -137,7 +152,7 @@ impl Checker {
                 };
                 let state = self.flows.entry(flow).or_insert_with(|| FlowState::starting(rtp));
                 state.feed(record, rtp, &cx, &mut self.findings);
-                self.paths.feed(record, rtp, &mut self.findings);
+                self.paths.feed(record, rtp, self.options.tolerance, &mut self.findings);
                 self.rtcp.rtp(record, rtp);
                 if matches!(record.fate, Fate::Lost | Fate::Refused) {
                     self.losses.record(rtp.ssrc, rtp.seq);

@@ -1,7 +1,7 @@
 //! A finding, and the findings of a check: one per kind and flow, the first
 //! occurrence's stamp, instant and fact kept, the later ones counted.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
 use rtp_trace::MediaRecord;
@@ -39,18 +39,32 @@ impl Finding {
     pub fn gates(&self) -> bool {
         self.level == Level::Gate
     }
+
+    /// The address whose owner the finding holds responsible: the packet's
+    /// source, but the element's port it reached for what the element did
+    /// with it or must not have held (ADR-0072 §6).
+    pub const fn charged(&self) -> SocketAddr {
+        if self.kind.charges_the_taker() {
+            self.to
+        } else {
+            self.from
+        }
+    }
 }
+
+/// The facts a record raised, one per kind.
+pub(crate) type Facts = BTreeMap<Kind, String>;
 
 /// The key one finding is counted under.
 type Key = (Kind, SocketAddr, SocketAddr, Option<Ssrc>);
 
-/// The record the rules judge now: its stamp, the kinds its packet in
-/// raised when it is an element's faithful copy, and the kinds it raised.
+/// The record the rules judge now: its stamp, the facts its packet in
+/// raised when it is an element's faithful copy, and the facts it raised.
 #[derive(Debug, Clone, Default)]
 struct Current {
     stamp: u64,
-    inherited: BTreeSet<Kind>,
-    raised: BTreeSet<Kind>,
+    inherited: Facts,
+    raised: Facts,
 }
 
 /// The findings of a check in the order each was first seen.
@@ -67,29 +81,34 @@ impl Findings {
         Self { purpose, list: Vec::new(), by_key: BTreeMap::new(), current: None }
     }
 
-    /// The rules judge the record at `stamp` from now on; a kind in
+    /// The rules judge the record at `stamp` from now on; a fact in
     /// `inherited`, which its packet in already raised, is not raised again.
-    pub(crate) fn begin(&mut self, stamp: u64, inherited: BTreeSet<Kind>) {
-        self.current = Some(Current { stamp, inherited, raised: BTreeSet::new() });
+    pub(crate) fn begin(&mut self, stamp: u64, inherited: Facts) {
+        self.current = Some(Current { stamp, inherited, raised: Facts::new() });
     }
 
-    /// The kinds the record begun last raised, its judging over.
-    pub(crate) fn end(&mut self) -> BTreeSet<Kind> {
+    /// The facts the record begun last raised, its judging over.
+    pub(crate) fn end(&mut self) -> Facts {
         self.current.take().map(|c| c.raised).unwrap_or_default()
     }
 
     /// `kind` seen at `record`: a new finding of `fact` when it is the
     /// first of its kind on the record's flow, else one more of it; nothing
-    /// when the record is a faithful copy whose packet in raised it.
+    /// when the record is a faithful copy whose packet in raised the same
+    /// fact (the element did nothing).
     pub(crate) fn note(&mut self, kind: Kind, record: &MediaRecord, fact: impl FnOnce() -> String) {
-        if let Some(current) = self.current.as_mut().filter(|c| c.stamp == record.stamp) {
-            if current.inherited.contains(&kind) {
-                return;
-            }
-            current.raised.insert(kind);
-        }
         let ssrc = record.seen.ssrc();
-        self.note_on(kind, record.stamp, record.at_ms, (record.from, record.to, ssrc), fact);
+        let flow = (record.from, record.to, ssrc);
+        let Some(current) = self.current.as_mut().filter(|c| c.stamp == record.stamp) else {
+            self.note_on(kind, record.stamp, record.at_ms, flow, fact);
+            return;
+        };
+        let fact = fact();
+        let inherited = current.inherited.get(&kind) == Some(&fact);
+        current.raised.entry(kind).or_insert_with(|| fact.clone());
+        if !inherited {
+            self.note_on(kind, record.stamp, record.at_ms, flow, || fact);
+        }
     }
 
     /// `kind` seen at stamp `stamp` and instant `at_ms` on `flow`.

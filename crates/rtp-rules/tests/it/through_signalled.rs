@@ -131,17 +131,21 @@ fn checked_through(sent: Vec<Sent>, signalling: Signalling, elements: Elements) 
     check(&MediaTrace::new(records(sent)), options)
 }
 
-/// The gating findings of `report`: rule, source and count.
+/// The gating findings of `report`: rule, the address charged, and count.
 fn failing(report: &Report) -> Vec<(Rule, SocketAddr, u64)> {
-    report.failing().map(|f| (f.rule(), f.from, f.count)).collect()
+    report.failing().map(|f| (f.rule(), f.charged(), f.count)).collect()
 }
 
+/// The relay keeps alice's packets from 600: not-forwarded, charged to the
+/// relay's side A they reached, on alice's flow.
 #[test]
 fn a_relay_that_stops_forwarding_a_stated_source_fails_a_test() {
     let alice = spurt(ALICE, SIDE_A, 0xa, 500, 700);
     let out = relayed(&alice, SIDE_B, BOB, |s| s.at_ms < 600);
     let report = checked([alice, out].concat(), anchored(false, false));
-    assert_eq!(failing(&report), [(Rule::PassThrough, addr(ALICE), 5)]);
+    assert_eq!(failing(&report), [(Rule::PassThrough, addr(SIDE_A), 5)]);
+    let kept: Vec<(SocketAddr, SocketAddr)> = report.failing().map(|f| (f.from, f.to)).collect();
+    assert_eq!(kept, [(addr(ALICE), addr(SIDE_A))]);
 }
 
 /// Mallory's packets reach side A from an address no description states:
@@ -310,8 +314,8 @@ fn a_port_two_live_sessions_state_at_once_fails_a_test() {
     let dave = spurt(DAVE, SIDE_B, 0xd, 1500, 1600);
     let to_carol = relayed(&dave, SIDE_A2, CAROL, |_| true);
     let report = checked_through([dave, to_carol].concat(), two_calls_on_side_b(), elements);
-    let found: Vec<(Rule, SocketAddr, String)> =
-        report.failing().map(|f| (f.rule(), f.from, f.fact.clone())).collect();
+    let found: Vec<(Rule, SocketAddr, SocketAddr, String)> =
+        report.failing().map(|f| (f.rule(), f.from, f.charged(), f.fact.clone())).collect();
     let shared = "203.0.113.1:30002 is stated at once by two live sessions".to_string();
-    assert_eq!(found, [(Rule::PassThrough, addr(DAVE), shared)]);
+    assert_eq!(found, [(Rule::PassThrough, addr(DAVE), addr(SIDE_B), shared)]);
 }
