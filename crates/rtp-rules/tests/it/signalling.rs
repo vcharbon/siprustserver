@@ -227,6 +227,35 @@ fn a_later_call_from_the_addresses_an_ended_one_stated_trips_no_rule() {
     assert_eq!(kinds(&checked(sent, signalling)), [new_source, new_source]);
 }
 
+/// Bob moves to another port by his answer to a re-offer at 600, and the
+/// call ends for him at 1100; he is called again at his first port, the
+/// second call ending for him at 3100. His packets past 3100 come from an
+/// address the first session no longer holds for him at their send: they
+/// are the second session's, each sent after it ended.
+#[test]
+fn a_packet_after_two_sessions_ended_is_charged_to_the_one_that_holds_its_addresses() {
+    let moved = answered(
+        described(ALICE_END, ALICE, 500, Direction::SendRecv),
+        described(BOB_END, "198.51.100.20:5006", 600, Direction::SendRecv),
+    );
+    let mut signalling = call(Some(1100), vec![moved]);
+    signalling.sessions.push(Session {
+        exchanges: vec![answered(
+            described("alice-tag-2", ALICE, 2000, Direction::SendRecv),
+            described("bob-tag-2", BOB, 2200, Direction::SendRecv),
+        )],
+        ended: Some(Ending {
+            by: "alice-tag-2".to_string(),
+            at: Instants { sent_ms: 3000, delivered_ms: Some(3100) },
+        }),
+        opening_unseen: false,
+    });
+    let report = checked(spurt(BOB, ALICE, 0xb, 0, 45, 2300), signalling);
+    let after = only(&report);
+    assert_eq!((after.kind, after.count), (Kind::AfterEnd, 4));
+    assert_eq!(after.fact, "sent 20 ms after the session ended");
+}
+
 /// Alice holds at 2000 (sendonly, bob has it at 2100) and bob answers
 /// recvonly at 2200; she resumes at 4000 and bob answers sendrecv at 4200.
 /// Bob stops with his answer to the hold, which holds from then (RFC 3264
