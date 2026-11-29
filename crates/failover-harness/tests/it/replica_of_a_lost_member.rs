@@ -137,10 +137,32 @@ fn read_dead_reaps(backup: &ReplicatedB2buaSut) -> (u64, u64) {
     )
 }
 
+/// Pump `fh` a second at a time, up to the replica TTL and a margin, until
+/// `backup` holds no trace of `call_ref`: the instant of the last look that
+/// still found one and of the first that found none; `None` when one stays.
+async fn reap_window(
+    fh: &FailoverHarness,
+    backup: &ReplicatedB2buaSut,
+    call_ref: &str,
+) -> Option<(i64, i64)> {
+    let held_at = std::cell::Cell::new(None);
+    let gone = fh
+        .pump_until(Duration::from_secs(1), Duration::from_secs(720), async || {
+            let gone = backup.memory_clean() && !backup.holds_any_trace(call_ref).await;
+            if !gone {
+                held_at.set(Some(fh.now_ms()));
+            }
+            gone
+        })
+        .await;
+    gone.then_some((held_at.get()?, fh.now_ms()))
+}
+
 /// A quiet call of the lost primary: no party speaks, no node takes it over.
 /// At its replica's TTL the backup's reap ends it off the wire with its CDR,
-/// the call's only one, and the parties' own hangups then meet no dialog
-/// (RFC 3261 §12.2.2).
+/// the call's only one, ending at the reap's instant: no node knows when the
+/// call really ended. The parties' own hangups then meet no dialog (RFC 3261
+/// §12.2.2).
 #[tokio::test(start_paused = true)]
 async fn a_quiet_call_of_a_lost_member_is_reaped_with_its_cdr() {
     let Established {
@@ -161,16 +183,17 @@ async fn a_quiet_call_of_a_lost_member_is_reaped_with_its_cdr() {
     assert!(!backup.serves(&call_ref), "the quiet call stays reactive");
     read_dead_and_kept(backup, &pri_ord, &call_ref).await;
 
-    let reaped = fh
-        .settle_lossy_cleanup(async || {
-            backup.memory_clean() && !backup.holds_any_trace(&call_ref).await
-        })
-        .await;
-    assert!(reaped, "the reap ends the call past the replica's TTL");
+    let (held_at, gone_at) =
+        reap_window(&fh, backup, &call_ref).await.expect("the reap ends the call past its TTL");
     assert!(alice.take_queued().await.is_none(), "nothing reaches the caller");
     assert!(bob.take_queued().await.is_none(), "nothing reaches the callee");
     assert_eq!(total_cdrs_for(&[backup], &call_ref), 1, "the reap writes the call's one CDR");
     assert_eq!(read_dead_reaps(backup), (1, 0), "counted as one ghost of a read-dead primary");
+    let ended_at = backup.cdr_records()[0].terminated_at;
+    assert!(
+        held_at < ended_at && ended_at <= gone_at,
+        "the CDR ends at the reap's instant, in ({held_at}, {gone_at}], not {ended_at}"
+    );
 
     let mut bye = dialog.bye().await;
     bye.expect(481).await;
