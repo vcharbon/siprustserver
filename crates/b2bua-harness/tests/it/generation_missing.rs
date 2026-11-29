@@ -182,6 +182,32 @@ async fn a_ringing_call_whose_generation_is_gone_is_cancelled_and_refused() {
     let _report = s.finish().await;
 }
 
+/// Alice's CANCEL is the turn that finds the ringing call's generation gone:
+/// her INVITE takes the 487 her CANCEL drew, bob is CANCELled, and the call,
+/// never answered, closes under `admission`.
+#[tokio::test(start_paused = true)]
+async fn a_callers_cancel_meeting_a_missing_generation_ends_the_setup() {
+    let source = Retiring::holding(1);
+    let s = scene("generation-missing-caller-cancel", source.clone()).await;
+    let mut ringing = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    ringing.expect(180).await;
+    let mut created_under_two = retire_the_first_generation(&s, &source).await;
+
+    let mut cancel = ringing.cancel().await;
+    cancel.expect(200).await;
+    ringing.expect(487).await;
+    s.bob.receive("CANCEL").await.respond(200, "OK").await;
+    uas.respond(487, "Request Terminated").await;
+    s.bob.receive("ACK").await;
+    assert_eq!(s.b2bua.metrics().config_generation_missing_total(), 1);
+
+    s.hangup(&mut created_under_two).await;
+    assert_eq!(endings(&s).await, ended_missing_then_hung_up(TerminationCause::Admission));
+    let _report = s.finish().await;
+}
+
 /// A source that does not hold the generation it names current: the INVITE
 /// is refused the bare 503 before any decision, no one is dialled, and the
 /// refusal is counted once among the new calls and once as a missing

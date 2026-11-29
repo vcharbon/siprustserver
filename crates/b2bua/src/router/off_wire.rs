@@ -34,9 +34,9 @@ pub(super) enum Ending<'a> {
     Actions { before: &'a Call, actions: Actions },
     /// Rule actions run on a call whose pinned generation this node does not
     /// hold end it, under the node's own values, the source asked nothing:
-    /// under the event the turn held when `held` names it, so what they take
+    /// under the event the turn holds when `in_hand` names it, so what they take
     /// from that event, a 2xx's dialog, is the turn's.
-    Missing { before: &'a Call, actions: Actions, held: Option<Held<'a>> },
+    Missing { before: &'a Call, actions: Actions, in_hand: Option<InHand<'a>> },
     /// The other owner's ended `body`, met here: actions run on the call
     /// answer what this node still holds open, their effects riding `body`.
     Met { before: &'a Call, body: Call, actions: Actions },
@@ -51,17 +51,17 @@ pub(super) struct Actions {
     pub(super) owners: Owners,
 }
 
-/// The event a turn held, from `source_leg_id` in `direction`.
-pub(super) struct Held<'a> {
+/// The event a turn holds, from `source_leg_id` in `direction`.
+pub(super) struct InHand<'a> {
     pub(super) event: &'a CallEvent,
     pub(super) source_leg_id: &'a str,
     pub(super) direction: Direction,
 }
 
 /// What the actions of an ending read beside the call: the event the turn
-/// held, else an internal event of the actions' topic, and `config`.
+/// holds, else an internal event of the actions' topic, and `config`.
 struct Reading<'a> {
-    held: Option<Held<'a>>,
+    in_hand: Option<InHand<'a>>,
     config: TurnConfig<'a>,
 }
 
@@ -122,13 +122,13 @@ fn landed(
         }
         Ending::Actions { before, actions } => {
             let mut turn = scope(ctx);
-            let reading = Reading { held: None, config: ctx.ending_config_of(before) };
+            let reading = Reading { in_hand: None, config: ctx.ending_config_of(before) };
             let result = execute(call_ref, before, actions, reading, &mut turn, now_ms);
             (Cow::Borrowed(before), result, turn)
         }
-        Ending::Missing { before, actions, held } => {
+        Ending::Missing { before, actions, in_hand } => {
             let mut turn = scope(ctx);
-            let reading = Reading { held, config: TurnConfig::Node(&ctx.config) };
+            let reading = Reading { in_hand, config: TurnConfig::Node(&ctx.config) };
             let result = execute(call_ref, before, actions, reading, &mut turn, now_ms);
             (Cow::Borrowed(before), result, turn)
         }
@@ -136,7 +136,7 @@ fn landed(
             let mut turn = scope(ctx);
             let mut result = HandlerResult::new(body);
             if !actions.list.is_empty() {
-                let reading = Reading { held: None, config: ctx.ending_config_of(before) };
+                let reading = Reading { in_hand: None, config: ctx.ending_config_of(before) };
                 let answered =
                     execute(call_ref, before, actions, reading, &mut turn, now_ms).effects;
                 result.effects.extend(answered);
@@ -165,7 +165,7 @@ fn execute(
     now_ms: i64,
 ) -> HandlerResult {
     let Actions { topic, list, owners } = actions;
-    let Reading { held, config } = reading;
+    let Reading { in_hand, config } = reading;
     let internal = CallEvent::InternalEvent {
         call_ref: call_ref.to_string(),
         topic: topic.into(),
@@ -174,14 +174,17 @@ fn execute(
         body: Vec::new(),
         incarnation: None,
     };
-    let held =
-        held.unwrap_or(Held { event: &internal, source_leg_id: "", direction: Direction::FromA });
+    let in_hand = in_hand.unwrap_or(InHand {
+        event: &internal,
+        source_leg_id: "",
+        direction: Direction::FromA,
+    });
     let rule_ctx = RuleContext {
         call: RuleCall::new(call),
         call_ref,
-        event: held.event,
-        source_leg_id: held.source_leg_id,
-        direction: held.direction,
+        event: in_hand.event,
+        source_leg_id: in_hand.source_leg_id,
+        direction: in_hand.direction,
         now_ms,
         config: &config,
         discharged: None,

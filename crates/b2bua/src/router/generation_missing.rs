@@ -10,8 +10,9 @@
 //! §13.2.2.4, §15). The call then ends as a clean teardown ends it: a 503 to
 //! a caller still unanswered, a BYE to each confirmed leg, a CANCEL to each
 //! ringing one, under the node's own values, the only ones it holds. A call
-//! being set up ends under the cause [`TerminationCause::Admission`], an
-//! established one under [`TerminationCause::Supervisor`]; a CDR event of
+//! whose caller holds a 2xx ends under the cause
+//! [`TerminationCause::Supervisor`], any other under
+//! [`TerminationCause::Admission`], her CANCEL in hand included; a CDR event of
 //! the call names the missing generation, [`MISSING`]. The call is counted
 //! once: its ending turns run as a terminating call's do.
 
@@ -50,16 +51,16 @@ pub(super) fn refused(
 }
 
 /// End `call_ref`, resident as `call`, whose pinned generation this node
-/// does not hold, on the turn of the event `held` at `now_ms`. The caller
+/// does not hold, on the turn of the event `in_hand` at `now_ms`. The caller
 /// holds the per-call lock.
 pub(super) async fn end_missing(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     mut call: Call,
-    held: off_wire::Held<'_>,
+    in_hand: off_wire::InHand<'_>,
     now_ms: i64,
 ) {
-    let off_wire::Held { event, source_leg_id, direction } = held;
+    let off_wire::InHand { event, source_leg_id, direction } = in_hand;
     ctx.metrics.bump_config_generation_missing();
     super::tripped_event::record(&mut call, event, now_ms);
     let peer_bye = peer_bye_on_confirmed_leg(&call, event, source_leg_id);
@@ -75,8 +76,9 @@ pub(super) async fn end_missing(
         status_code: None,
         reason: Some(MISSING.into()),
     });
-    let in_setup = call.a_leg.invite_final_sent().is_none();
-    if in_setup {
+    let final_to_caller = call.a_leg.invite_final_sent();
+    let established = final_to_caller.is_some_and(|status| (200..300).contains(&status));
+    if final_to_caller.is_none() {
         list.push(RuleAction::RespondToALeg {
             status: 503,
             reason: "Service Unavailable".into(),
@@ -88,12 +90,12 @@ pub(super) async fn end_missing(
     list.extend(taken);
     list.push(RuleAction::BeginTermination {
         reason: Some(MISSING.into()),
-        cause: if in_setup { TerminationCause::Admission } else { TerminationCause::Supervisor },
+        cause: if established { TerminationCause::Supervisor } else { TerminationCause::Admission },
         by_leg: None,
     });
     let actions = off_wire::Actions { topic: MISSING, list, owners: ctx.owners(call_ref) };
-    let held = holds_2xx.then_some(off_wire::Held { event, source_leg_id, direction });
-    let ending = off_wire::Ending::Missing { before: &call, actions, held };
+    let in_hand = holds_2xx.then_some(off_wire::InHand { event, source_leg_id, direction });
+    let ending = off_wire::Ending::Missing { before: &call, actions, in_hand };
     let label = &"the end of a call whose generation this node does not hold";
     off_wire::end(ctx, call_ref, ending, off_wire::Caller::Answer, now_ms, label).await;
     if peer_bye {
