@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use b2bua_harness::{callflow, B2buaSut};
+use b2bua_harness::B2buaSut;
 use scenario_harness::run::RunReport;
 use scenario_harness::{expect_failure, Harness, WaiverScope};
 use sip_net::{
@@ -17,7 +17,7 @@ use sip_net::{
     UdpEndpoint, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
 };
 
-use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, OFFER};
+use crate::scene::{Anchored, BOB_VOICE};
 
 /// The datagram toward bob the test relay keeps, counted from one: one in
 /// the middle of alice's clip.
@@ -118,22 +118,14 @@ impl UdpEndpoint for KeepingEndpoint {
 }
 
 /// The recorded network `recorded` as the test relay binds through it,
-/// keeping one datagram toward bob.
+/// keeping one datagram toward bob's media.
 fn keeping_one_toward_bob(recorded: Arc<dyn SignalingNetwork>) -> Arc<dyn SignalingNetwork> {
-    keeping_one_toward(BOB_MEDIA.parse().unwrap())(recorded)
+    let to = BOB_VOICE.parse().unwrap();
+    Arc::new(Keeping { inner: recorded, to, sent: Arc::default() })
 }
 
-/// The network a test relay binds through: the recorded one, keeping the
-/// [`KEPT`]th datagram toward `to`.
-pub fn keeping_one_toward(
-    to: SocketAddr,
-) -> impl FnOnce(Arc<dyn SignalingNetwork>) -> Arc<dyn SignalingNetwork> {
-    move |recorded| Arc::new(Keeping { inner: recorded, to, sent: Arc::default() })
-}
-
-/// Alice and bob talk through an anchored call on the test relay, once the
-/// call is established, the scene's harness given `prepare` first; the
-/// run's report.
+/// Alice and bob talk through an anchored call with media on the test
+/// relay, the scene's harness given `prepare` first; the run's report.
 async fn talk_through_the_test_relay(name: &str, prepare: impl FnOnce(&Harness)) -> RunReport {
     let anchored = Anchored::on_network(
         name,
@@ -144,18 +136,9 @@ async fn talk_through_the_test_relay(name: &str, prepare: impl FnOnce(&Harness))
     )
     .await;
     prepare(&anchored.scene.h);
-    let scene = &anchored.scene;
-    let mut dialog = callflow::Call::new(&scene.alice, &scene.bob, scene.b2bua.addr)
-        .offer(OFFER)
-        .answer(ANSWER)
-        .establish()
-        .await;
-    let alice = anchored.player("alice-media", ALICE_MEDIA).await;
-    let bob = anchored.player("bob-media", BOB_MEDIA).await;
-    anchored.exchange(&alice, &bob).await;
-    alice.stop().await;
-    bob.stop().await;
-    scene.hangup(&mut dialog).await;
+    let mut dialog = anchored.call().establish().await;
+    assert_eq!(anchored.scene.bob.media().addr(), BOB_VOICE.parse().unwrap());
+    anchored.scene.hangup(&mut dialog).await;
     anchored.finish().await
 }
 

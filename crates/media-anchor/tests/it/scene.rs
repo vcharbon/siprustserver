@@ -1,7 +1,8 @@
 //! The scene every anchored-call test plays on: a `B2buaScene` (alice, bob,
 //! a real B2BUA routing to bob) whose B2BUA is anchored on a media relay
 //! bound on the scene's own recorded fabric, and each party's media address
-//! (RFC 5737), apart from the relay's.
+//! (RFC 5737), apart from the relay's. Its call is the canonical call's
+//! media variant.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -9,10 +10,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use b2bua::anchor::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused};
-use b2bua_harness::{B2buaScene, B2buaSut, B2buaSutBuilder};
+use b2bua_harness::{callflow, B2buaScene, B2buaSut, B2buaSutBuilder};
 use media_anchor::RelayAnchor;
 use media_harness::player::{Player, PlayerConfig};
-use media_harness::{classify, reference_clip, ClassifyOptions, ClipName, SendLedger};
+use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay::RelayHandle;
 use media_relay_core::{Notice, RelayConfig, SessionId, Side};
 use scenario_harness::run::RunReport;
@@ -39,14 +40,18 @@ pub const OFFER: &str = "v=0\r\no=alice 2890844526 2890844526 IN IP4 192.0.2.10\
 pub const ANSWER: &str = "v=0\r\no=bob 2808844564 2808844564 IN IP4 198.51.100.20\r\ns=-\r\n\
                           c=IN IP4 198.51.100.20\r\nt=0 0\r\nm=audio 5004 RTP/AVP 0\r\n";
 
-/// `sends` watches every player the scene binds: a send one of them could
-/// not make fails the test at the scene's finish or drop, unless the test
-/// declares it.
+/// Where alice's media binds in a call with media: the run's first voice.
+pub const ALICE_VOICE: &str = "127.0.0.1:16384";
+/// Where bob's media binds in a call with media: the run's second voice.
+pub const BOB_VOICE: &str = "127.0.0.1:16386";
+
+/// A call is the canonical call's media variant ([`call`](Self::call)); a
+/// test that drives the handshake by hand plays its parties' media through
+/// [`player`](Self::player)s, watched by the run's ledger.
 pub struct Anchored {
     pub scene: B2buaScene,
     pub relay: RelayHandle,
     pub anchor: RelayAnchor,
-    pub sends: SendLedger,
     named: Arc<Named>,
     _notices: UnboundedReceiver<Notice>,
 }
@@ -134,30 +139,27 @@ impl Anchored {
         let named = Arc::new(Named { port: port(anchor.clone()), names: Mutex::default() });
         let port: Arc<dyn AnchorPort> = Arc::new(Pairing { inner: named.clone(), element });
         let scene = B2buaScene::on_harness(h, |bob_port| build(bob_port).anchor(port)).await;
-        let sends = SendLedger::default();
-        Self { scene, relay, anchor, sends, named, _notices: notices }
+        Self { scene, relay, anchor, named, _notices: notices }
     }
 
-    /// A player named `name` bound at `addr`, watched by [`sends`](Self::sends).
+    /// The canonical call through the anchored B2BUA, with media: each party
+    /// says its own clip from the answer to the BYE, and the run's end
+    /// judges what each heard and the media rules, the relay an element
+    /// with its pairs.
+    pub fn call(&self) -> callflow::Call<'_> {
+        self.scene.call().with_media()
+    }
+
+    /// A player named `name` bound at `addr`, watched by the run's ledger.
     pub async fn player(&self, name: &str, addr: &str) -> Player {
-        let (endpoint, _) = self.scene.h.bind_media_peer(name, addr).await;
-        let player =
-            Player::new(endpoint, PlayerConfig::for_address(addr.parse().unwrap())).unwrap();
-        self.sends.watch(name, &player);
-        player
+        self.scene.h.media_player(name, addr).await
     }
 
     /// A player named `name` configured by `config`, bound at `addr` for
-    /// RTP and at the port above for RTCP (RFC 3550 §11), watched by
-    /// [`sends`](Self::sends).
+    /// RTP and at the port above for RTCP (RFC 3550 §11), watched by the
+    /// run's ledger.
     pub async fn player_with_rtcp(&self, name: &str, addr: &str, config: PlayerConfig) -> Player {
-        let rtp: SocketAddr = addr.parse().unwrap();
-        let rtcp = SocketAddr::new(rtp.ip(), rtp.port() + 1).to_string();
-        let (rtp_endpoint, _) = self.scene.h.bind_media_peer(name, addr).await;
-        let (rtcp_endpoint, _) = self.scene.h.bind_media_peer(format!("{name}-rtcp"), &rtcp).await;
-        let player = Player::with_rtcp(rtp_endpoint, rtcp_endpoint, config).unwrap();
-        self.sends.watch(name, &player);
-        player
+        self.scene.h.media_player_with_rtcp(name, addr, config).await
     }
 
     /// `alice` plays her clip to the relay's side A and `bob` his to side B
@@ -206,13 +208,12 @@ impl Anchored {
         self.relay.status().await.unwrap().counters.sessions
     }
 
-    /// Assert that the anchor met no refusal and no player a refused send
-    /// but those declared, close the relay, then finish the scene: every
-    /// call reaped, the RFC audit gated, and the layer audit's verdict
-    /// asserted.
+    /// Assert that the anchor met no refusal, close the relay, then finish
+    /// the scene: every call reaped, the RFC audit and the media rules
+    /// gated, no player's refused send undeclared, and the layer audit's
+    /// verdict asserted.
     pub async fn finish(self) -> RunReport {
         assert_eq!(self.anchor.refused(), 0, "the relay took every command");
-        self.sends.check();
         self.relay.close().await.unwrap();
         let report = self.scene.finish().await;
         assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);

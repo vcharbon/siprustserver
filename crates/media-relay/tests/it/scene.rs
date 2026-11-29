@@ -13,7 +13,6 @@ use sip_net::SignalingNetwork;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use media_harness::player::{Player, PlayerConfig};
-use media_harness::SendLedger;
 
 pub const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
 pub const ALICE: &str = "192.0.2.10:49170";
@@ -28,16 +27,15 @@ pub const INACTIVITY: Duration = Duration::from_secs(30);
 pub const HOP: Duration = Duration::from_millis(100);
 pub const SESSION: SessionId = SessionId(1);
 
-/// `sends` watches every player the scene binds: a send one of them could
-/// not make fails the test at the scene's finish or drop, unless the test
-/// declares it. `element` is the relay as the media rules see it: its
-/// ports, and the pairs each call's sides make.
+/// `element` is the relay as the media rules see it: its ports, and the
+/// pairs each call's sides make. Every player the scene binds is watched by
+/// the run's ledger: a send one of them could not make fails the test at the
+/// scene's finish or drop.
 pub struct Scene {
     pub h: Harness,
     pub element: MediaElement,
     pub relay: RelayHandle,
     pub notices: UnboundedReceiver<Notice>,
-    pub sends: SendLedger,
 }
 
 /// The relay as an element of the harness's media plane.
@@ -69,29 +67,18 @@ impl Scene {
         let config = RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, INACTIVITY).unwrap();
         let element = relay_element(&h);
         let (relay, notices) = media_relay::spawn(element.network(), config);
-        Self { h, element, relay, notices, sends: SendLedger::default() }
+        Self { h, element, relay, notices }
     }
 
-    /// A player named `name` bound at `addr`, watched by [`sends`](Self::sends).
+    /// A player named `name` bound at `addr`.
     pub async fn player(&self, name: &str, addr: &str) -> Player {
-        let (endpoint, _) = self.h.bind_media_peer(name, addr).await;
-        let player =
-            Player::new(endpoint, PlayerConfig::for_address(addr.parse().unwrap())).unwrap();
-        self.sends.watch(name, &player);
-        player
+        self.h.media_player(name, addr).await
     }
 
     /// A player named `name` bound as a pair, RTP at `addr` and RTCP on the
-    /// port above (RFC 3550 §11), playing by `config`, watched by
-    /// [`sends`](Self::sends).
+    /// port above (RFC 3550 §11), playing by `config`.
     pub async fn paired(&self, name: &str, addr: &str, config: PlayerConfig) -> Player {
-        let rtp: SocketAddr = addr.parse().unwrap();
-        let rtcp = SocketAddr::new(rtp.ip(), rtp.port() + 1).to_string();
-        let (rtp_endpoint, _) = self.h.bind_media_peer(name, addr).await;
-        let (rtcp_endpoint, _) = self.h.bind_media_peer(format!("{name}-rtcp"), &rtcp).await;
-        let player = Player::with_rtcp(rtp_endpoint, rtcp_endpoint, config).unwrap();
-        self.sends.watch(name, &player);
-        player
+        self.h.media_player_with_rtcp(name, addr, config).await
     }
 
     /// Both sides of `session` allocated, side A facing Alice and side B
@@ -129,11 +116,9 @@ impl Scene {
         SocketAddr::new(RELAY_IP, port)
     }
 
-    /// Assert that no player met a refused send but those declared, close
-    /// the relay and finish the harness; the layer audit's verdict is on the
-    /// report.
+    /// Close the relay and finish the harness, no player's refused send
+    /// undeclared; the layer audit's verdict is on the report.
     pub async fn finish(self) -> scenario_harness::run::RunReport {
-        self.sends.check();
         self.relay.close().await.unwrap();
         self.h.finish().await
     }
