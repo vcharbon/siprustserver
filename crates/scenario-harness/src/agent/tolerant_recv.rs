@@ -76,6 +76,7 @@ impl Agent {
                 continue; // unparseable noise: nothing to answer
             };
             self.dialogs.sight(&msg, pkt.src);
+            self.sight_bye(&msg);
             let SipMessage::Request(r) = msg else {
                 continue; // responses: nothing to answer
             };
@@ -122,6 +123,7 @@ impl Agent {
                 .read(&pkt.raw)
                 .unwrap_or_else(|e| panic!("{} drained an unparseable datagram: {e}", self.name));
             self.dialogs.sight(&msg, pkt.src);
+            self.sight_bye(&msg);
             let r = match msg {
                 SipMessage::Request(r) => r,
                 SipMessage::Response(resp) => panic!(

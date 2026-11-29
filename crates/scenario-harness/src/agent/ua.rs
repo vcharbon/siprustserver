@@ -420,7 +420,18 @@ impl Agent {
         if matches!(sighting.owner, Owner::Tu | Owner::TxnHopAck) && !sighting.repeat {
             self.dialogs.sight(&msg, pkt.src);
         }
+        self.sight_bye(&msg);
         Some(msg)
+    }
+
+    /// A BYE this UA takes, by whatever pull, ends its call's media at the
+    /// sighting (RFC 3261 §15).
+    pub(super) fn sight_bye(&self, msg: &SipMessage) {
+        if let SipMessage::Request(r) = msg {
+            if r.method() == "BYE" {
+                self.voice.hang_up(r.call_id().as_str());
+            }
+        }
     }
 
     /// When `pkt` arrived, on the runtime's clock: read off its arrival stamp
@@ -457,9 +468,6 @@ impl Agent {
                             expected: method.to_string(),
                             got: r.method().to_string(),
                         });
-                    }
-                    if r.method() == "BYE" {
-                        self.voice.hang_up(r.call_id().as_str());
                     }
                     return Ok(ServerTxn::from_request(self.clone(), r));
                 }
@@ -592,6 +600,7 @@ impl Agent {
         while let Some(pkt) = self.ep.try_recv() {
             if let Ok(msg) = self.parse(&pkt.raw) {
                 self.dialogs.sight(&msg, pkt.src);
+                self.sight_bye(&msg);
             }
             n += 1;
         }
