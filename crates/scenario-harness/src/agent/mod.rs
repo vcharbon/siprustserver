@@ -141,3 +141,4 @@ pub(crate) use addressing::top_via_branch;
 pub(crate) use client_invite::{InviteResponseFate, WonInvite};
 pub(crate) use ids::Ids;
 pub(crate) use rr_fold::decide_rr_fold;
+pub(crate) use run_shared::StepCounter;

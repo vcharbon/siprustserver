@@ -293,7 +293,7 @@ impl AgentBinder {
             txn: Arc::new(crate::absorption::Absorption::raw_wire()),
             two_xx_acks: Arc::default(),
             holdback: Arc::default(),
-            steps: Arc::default(),
+            steps: crate::agent::StepCounter::default(),
             answers_as: crate::Party::Callee,
             advertised: None,
             arrivals: None,

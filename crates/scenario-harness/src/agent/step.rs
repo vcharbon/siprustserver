@@ -7,7 +7,7 @@
 use std::panic::Location;
 use std::time::Duration;
 
-use super::run_shared::RunShared;
+pub(crate) use super::run_shared::StepCounter;
 use crate::dialogs::DialogVerdict;
 
 /// A fallible step outcome — the error type of the agent's ONE receive/expect/
@@ -83,10 +83,6 @@ impl std::fmt::Display for StepError {
     }
 }
 impl std::error::Error for StepError {}
-
-/// The ordinal source of a run's scripted steps, shared by every agent one
-/// harness binds, in what the harness shares with them ([`RunShared`]).
-pub(crate) type StepCounter = std::sync::Arc<RunShared>;
 
 /// Where a scripted wait (a `receive` or an `expect`) was called from: its
 /// ordinal among the run's waits and the test line that called it. Captured

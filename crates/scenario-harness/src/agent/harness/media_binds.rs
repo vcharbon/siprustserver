@@ -94,7 +94,7 @@ impl Harness {
     /// The media hold of an agent bound on this harness: unbound until the
     /// agent asks ([`Agent::media`](crate::Agent::media)).
     pub(crate) fn agent_voice(&self) -> AgentVoice {
-        AgentVoice::on(self.steps())
+        AgentVoice::on(self.run_shared())
     }
 
     /// Fail the run when a player met a refused send it did not declare or

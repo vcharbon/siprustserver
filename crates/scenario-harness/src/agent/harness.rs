@@ -124,7 +124,7 @@ pub struct Harness {
     /// What the run shares with its agents: the ordinal source of its
     /// scripted waits, and their media ([`Agent::media`]), judged at
     /// `finish`.
-    steps: StepCounter,
+    run: Arc<RunShared>,
     /// The `dialog-…` waivers, shared with every UA so a scripted receive
     /// honours them.
     dialog_opt_ins: DialogOptIns,
@@ -222,7 +222,7 @@ impl Harness {
         );
         let waivers: Rc<RefCell<Vec<WaiverState>>> = Rc::new(RefCell::new(Vec::new()));
         let media = MediaSetup { streams: stream_options.clone(), ..MediaSetup::default() };
-        let steps = RunShared::of_run(wrapped.recording.clone(), recorder.clone());
+        let run = RunShared::of_run(wrapped.recording.clone(), recorder.clone());
         let cseq_gate = CseqGate::new(
             name.clone(),
             wrapped.recording.channel(),
@@ -230,7 +230,7 @@ impl Harness {
             recorder.clone(),
             judges.clone(),
             media.clone(),
-            steps.clone(),
+            run.clone(),
         );
         Self {
             network: wrapped.network,
@@ -251,7 +251,7 @@ impl Harness {
             judges,
             bound: RefCell::new(Vec::new()),
             views,
-            steps,
+            run,
             dialog_opt_ins: DialogOptIns::default(),
             addrs: AddrAlloc::default(),
             lossy: false,
@@ -266,12 +266,17 @@ impl Harness {
 
     /// The ordinal source of the run's scripted waits.
     pub(crate) fn steps(&self) -> StepCounter {
-        self.steps.clone()
+        StepCounter::Run(self.run.clone())
+    }
+
+    /// What the run shares with its agents.
+    pub(crate) fn run_shared(&self) -> Arc<RunShared> {
+        self.run.clone()
     }
 
     /// The media of the run's agents.
     pub(crate) fn voices(&self) -> &super::RunVoices {
-        self.steps.harness_voices()
+        self.run.voices()
     }
 
     /// Re-seed the shared branch/tag/Call-ID counter. The default (1) is
@@ -499,7 +504,7 @@ impl Harness {
             two_xx_acks: Arc::default(),
             holdback: Arc::default(),
             dialogs,
-            steps: self.steps.clone(),
+            steps: self.steps(),
             answers_as: Party::Callee,
             advertised: None,
             arrivals: Some(arrivals),

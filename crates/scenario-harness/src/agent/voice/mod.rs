@@ -69,7 +69,7 @@ impl AgentVoice {
 
     /// The run's media, `None` for an agent no harness binds.
     fn run(&self) -> Option<&RunVoices> {
-        self.0.as_ref()?.voices()
+        Some(self.0.as_ref()?.voices())
     }
 
     /// The run's voices, once a bind built them.
