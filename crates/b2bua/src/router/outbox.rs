@@ -348,10 +348,9 @@ impl Outboxes {
 
 /// Wait until `fence` clears `call_ref`, then tell the head entry, queued
 /// with the call's live copy at backup generation `read`, why it leaves:
-/// [`Released::Superseded`] when the call's backup wrote the call since
-/// (ADR-0045 item 12), `released` otherwise. The live copy says so once a
-/// meeting took the backup's write; while the fence holds or rechecks the
-/// call, its stored record is read too, as a turn's landing reads it.
+/// [`Released::Superseded`] when the fence held or rechecks the call and its
+/// stored record says the backup wrote the call since, as a turn's landing
+/// reads it (ADR-0045 item 12), `released` otherwise.
 async fn past_the_fence(
     fence: &crate::repl::ThawFence,
     call_ref: &str,
@@ -360,12 +359,12 @@ async fn past_the_fence(
 ) -> Released {
     let fenced = fence.holds_effects(call_ref) || fence.rechecks(call_ref);
     fence.cleared(call_ref).await;
-    let Some(read) = read else { return released };
-    let met = fence.backup_gen(call_ref).is_some_and(|now| now > read);
-    if met || (fenced && fence.backup_wrote_since(call_ref, read).await) {
-        return Released::Superseded;
+    match read {
+        Some(read) if fenced && fence.backup_wrote_since(call_ref, read).await => {
+            Released::Superseded
+        }
+        _ => released,
     }
-    released
 }
 
 /// Takes a drainer's outbox out of the map however the drainer ends.
