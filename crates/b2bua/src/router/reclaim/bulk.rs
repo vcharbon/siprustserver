@@ -262,15 +262,21 @@ pub(in crate::router) fn announce_reclaim(ctx: &Arc<RouterCtx>, call: Call) -> b
 /// none of it: the backup may have taken it over and written nothing, and the
 /// write stands its copy down (ADR-0047 D7, ADR-0045 item 12). A call the
 /// backup wrote met its copy on an earlier turn of its queue, and the meeting
-/// wrote it. Whether it wrote.
-pub(in crate::router) fn announce_caught_up(ctx: &Arc<RouterCtx>, call_ref: &str) -> bool {
-    let backup_wrote = ctx
-        .state
-        .peek_enveloped(call_ref)
-        .and_then(|held| held.topology)
-        .is_some_and(|topology| topology.bak_gen > 0);
+/// wrote it; one whose stored record holds a backup write past the live copy
+/// waits for that meeting, which the readmission gate may hold past the
+/// catch-up, and is not written over it. Whether it wrote.
+pub(in crate::router) async fn announce_caught_up(ctx: &Arc<RouterCtx>, call_ref: &str) -> bool {
+    let live = ctx.state.peek_enveloped(call_ref).and_then(|held| held.topology);
+    let live_bak_gen = live.map_or(0, |topology| topology.bak_gen);
     let Some(call) = ctx.state.peek(call_ref) else { return false };
-    let written = !backup_wrote && has_invite_to_serve(&call);
+    if live_bak_gen > 0 || !has_invite_to_serve(&call) {
+        return false;
+    }
+    let stored = ctx.state.peek_reclaimable_raw(call_ref).await;
+    let backup_wrote = stored
+        .and_then(|(copy, _)| copy.topology)
+        .is_some_and(|topology| topology.bak_gen > live_bak_gen);
+    let written = !backup_wrote;
     if written {
         ctx.state.update(call.clone());
         ctx.state.flush(&call);

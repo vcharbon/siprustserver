@@ -105,7 +105,7 @@ pub(super) async fn flush_turn(ctx: &Arc<RouterCtx>, event: &CallEvent) {
         REFUSED_FORWARD => {
             meet_refused_flush(ctx, FlushDirection::Forward, call_ref, body, origin_now_ms).await
         }
-        CAUGHT_UP => _ = announce_caught_up(ctx, call_ref),
+        CAUGHT_UP => _ = announce_caught_up(ctx, call_ref).await,
         _ => {}
     }
     if !ctx.state.contains(call_ref) && ctx.dispatcher.is_idle(call_ref) {
