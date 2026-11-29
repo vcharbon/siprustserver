@@ -8,9 +8,8 @@
 //!   [`Description`](rtp_rules::Description) per session description a
 //!   message carries (the first audio stream of each,
 //!   [`sip_message::sdp_stream`]), and how the session ended.
-//! - [`Reading::finish`] gives the [`Signalling`](rtp_rules::Signalling) the
-//!   rules against the signalling read, and the [`Formats`](rtp_rules::Formats)
-//!   the descriptions' `rtpmap`s bind; `None` when no message carried a
+//! - [`Reading::finish`] gives the [`Signalling`] the rules against the
+//!   signalling read, and the [`Formats`] the descriptions' `rtpmap`s bind; `None` when no message carried a
 //!   session description, so a trace whose media no SIP negotiated runs no
 //!   rule against it.
 

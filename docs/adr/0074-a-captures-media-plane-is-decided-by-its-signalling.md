@@ -77,6 +77,22 @@ has no bind. Its only statement of where media flows is its own signalling.
      whose SSRC it names from the same host (its RTCP), else on no stream; a gating one
      makes the stream unfit, an advisory one fit with notes.
 
+7. **The document.** A group of `sipflow --json` carries its call's media as `media`
+   (`sip_pcap::doc::CallMediaJson`, built by `media/document.rs`): per stream its
+   attachment, addresses, SSRC, counts, instants, payload types, interval figures,
+   timestamp step, numbering (RFC 3550 A.3), markers, telephone events, gaps of more than
+   200 ms, RTCP and verdict; per call its streams by verdict and every kind counted. Every
+   instant is in microseconds after the group's `t0_us`. The section is a capture fact, not
+   enrichment: a transformed document keeps it. An event's code, duration and end bit are
+   not in it: a record keeps no payload. A stream takes under 800 bytes.
+8. **Anonymisation.** Every text field of the section is classified: a stream's addresses
+   are rewritten by the anonymiser's text rewrite, the one the messages' bytes go through,
+   so each still names the address its description states; the kinds are vocabulary. SSRCs,
+   counts and instants are kept. The document carries no payload hash, of a packet or a
+   stream, before or after anonymisation: a hash names its payload to whoever holds a
+   candidate (an RFC 4733 payload is four octets, so its hash gives the digit pressed), and
+   neither the summary nor a replay of the stream's shape needs one.
+
 ## Consequences
 
 - A video stream, a second audio stream and a description in a multipart body are not read: their

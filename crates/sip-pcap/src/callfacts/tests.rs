@@ -320,6 +320,7 @@ fn the_call_summary_reads_across_every_leg() {
         final_us: None,
         final_status: None,
         methods: BTreeMap::new(),
+        media: None,
     };
     summarize(&legs, &mut group);
     assert_eq!(group.t0_us, 1_000);

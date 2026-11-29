@@ -8,7 +8,8 @@
 //! silence of the party a hold put to receive only. Screened by the media
 //! rules, every stream is fit; with alice's numbering made to jump on
 //! every hop, her stream is unfit and the relay's faithful copy of it is
-//! not charged.
+//! not charged. The flows document carries each stream, its figures and
+//! its verdict in at most [`STREAM_BYTES`].
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -22,9 +23,12 @@ use rtp_wire::PayloadType;
 use scenario_harness::{callflow, Harness};
 use sip_message::ToolReading;
 use sip_net_testkit::{Fate, SendFate, SimulatedSignalingNetwork};
+use sip_pcap::doc::{AuthorJson, FitnessJson, PassThroughJson};
+use sip_pcap::emit::flows_to_doc;
+use sip_pcap::enrich::EnrichOptions;
 use sip_pcap::flow::{build_flows, FlowConfig, Flows};
 use sip_pcap::media::{AnnouncedBy, Author};
-use sip_pcap::Datagram;
+use sip_pcap::{Datagram, DecodeStats};
 
 use crate::scene::{Anchored, ALICE_MEDIA, BOB_MEDIA, HOP, SIDE_A, SIDE_B};
 
@@ -42,6 +46,10 @@ const PROBED_HOP_MS: u64 = 1;
 const JUMP: u16 = 10_000;
 /// The packet of alice's stream from which her numbering jumps.
 const JUMP_AFTER: u16 = 40;
+/// The most a stream of this call takes in the flows document, in bytes
+/// of JSON: about what a stream of a few seconds with a hold, an event and
+/// RTCP takes on real captures.
+const STREAM_BYTES: usize = 800;
 
 /// Alice's offer: PCMA and telephone events, received at [`ALICE_MEDIA`].
 const OFFER: &str = "v=0\r\no=alice 2890844526 2890844526 IN IP4 192.0.2.10\r\ns=-\r\n\
@@ -320,5 +328,50 @@ async fn a_capture_whose_caller_jumps_its_numbering_screens_her_stream_unfit() {
     for (from, to) in [(side_b, bob_at), (bob_at, side_b), (side_a, alice_at)] {
         let other = verdict(from, to);
         assert_eq!(other.fitness, Fitness::Fit, "{from} to {to}: {:?}", other.counts);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_anchored_calls_capture_in_the_flows_document_is_its_streams_and_their_verdicts() {
+    let name = "anchored-call-captured-document";
+    let Captured { written, side_a, side_b, .. } = captured_call(name).await;
+    let flows = read_back(name, &written);
+    let options = EnrichOptions::under(ToolReading::plain_rfc());
+    let doc = flows_to_doc(&flows, &DecodeStats::default(), &options).unwrap();
+    let [group] = &doc.groups[..] else { panic!("one call") };
+    let media = group.media.as_ref().expect("the call's media");
+    let screening = &media.screening;
+    assert!(screening.signalled);
+    assert_eq!((screening.fit, screening.fit_with_notes, screening.unfit), (4, 0, 0));
+    assert!(screening.kinds.is_empty(), "{:?}", screening.kinds);
+
+    let (alice_at, bob_at) = (addr(ALICE_MEDIA), addr(BOB_MEDIA));
+    let stream = |from: SocketAddr, to: SocketAddr| {
+        let found = media
+            .streams
+            .iter()
+            .find(|s| (s.src.as_str(), s.dst.as_str()) == (&*from.to_string(), &*to.to_string()));
+        found.unwrap_or_else(|| panic!("{from} to {to} in {:?}", media.streams))
+    };
+    let alices = stream(alice_at, side_a);
+    assert_eq!((alices.leg, alices.author), (group.legs[0], Some(AuthorJson::Callee)));
+    let pts: Vec<u8> = alices.payload_types.iter().map(|p| p.pt).collect();
+    assert_eq!(pts, [8, TELEPHONE_EVENT]);
+    let [event] = &alices.telephone_events[..] else { panic!("{:?}", alices.telephone_events) };
+    assert!(event.packets >= 3, "the event's packets, its end sent three times: {event:?}");
+    let reports = alices.rtcp.as_ref().expect("alice's reports");
+    assert!(reports.types.contains(&200), "sender reports: {reports:?}");
+    let held = u64::try_from(HELD.as_millis()).unwrap();
+    for (from, to) in [(bob_at, side_b), (side_a, alice_at)] {
+        assert!(stream(from, to).gaps.iter().any(|g| g.silent_ms >= held), "bob held");
+    }
+    for s in &media.streams {
+        assert_eq!(s.screening.fitness, FitnessJson::Fit, "{s:?}");
+        assert_eq!(s.screening.pass_through, PassThroughJson::Applied);
+        assert_eq!(s.interval_us.as_ref().map(|i| i.p50), Some(20_000), "{s:?}");
+        assert_eq!(s.timestamp_step, Some(160));
+        assert_eq!((s.sequence.lost, s.sequence.reordered), (0, 0));
+        let size = serde_json::to_string(s).unwrap().len();
+        assert!(size <= STREAM_BYTES, "{} to {}: {size} bytes", s.src, s.dst);
     }
 }

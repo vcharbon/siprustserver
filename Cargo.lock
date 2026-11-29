@@ -2806,6 +2806,7 @@ dependencies = [
  "rtp-trace",
  "rtp-wire",
  "scenario-harness",
+ "serde_json",
  "sip-message",
  "sip-net",
  "sip-net-testkit",

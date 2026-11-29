@@ -100,7 +100,7 @@ pub fn flows_to_doc_selected(
         groups: groups
             .iter()
             .filter_map(|&g| flows.groups.get(g))
-            .map(|g| group_json(g, &remap))
+            .map(|g| group_json(flows, g, &remap))
             .collect(),
     };
     enrich(&mut doc, opts)?;
@@ -158,7 +158,7 @@ fn summary_json(msg: &SipMessage) -> Summary {
     }
 }
 
-fn group_json(group: &CallGroup, remap: &impl Fn(usize) -> usize) -> GroupJson {
+fn group_json(flows: &Flows, group: &CallGroup, remap: &impl Fn(usize) -> usize) -> GroupJson {
     GroupJson {
         legs: group.legs.iter().map(|&l| remap(l)).collect(),
         evidence: group.evidence.iter().map(|e| evidence_json(e, remap)).collect(),
@@ -167,6 +167,7 @@ fn group_json(group: &CallGroup, remap: &impl Fn(usize) -> usize) -> GroupJson {
         final_us: None,
         final_status: None,
         methods: Default::default(),
+        media: flows.media.document(&flows.legs, group, remap),
     }
 }
 

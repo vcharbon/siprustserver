@@ -79,6 +79,18 @@ capture-stack duplicates. Each stretch is one
 `# aligned-probe=… reference=… from-us=… offset-ms=… pairs=…` line and a
 `flow_stats.aligned_probes` entry of the document, a zero stretch included.
 
+## Media
+
+The capture's own descriptions say which datagrams are media: RTP and RTCP to
+or from an address an SDP body states. Each RTP stream is attached to the leg
+whose description stated it. `--json` writes a call's media in its group's
+`media`: per stream its addresses, SSRC, counts, payload types, intervals,
+timestamp step, numbering, markers, telephone events, gaps, RTCP, and the
+media rules' verdict (`fit`, `fit_with_notes` or `unfit`, with the count of each
+kind of finding). Instants are microseconds after the group's `t0_us`. The
+payload is never in the document, nor its hash. The decisions are in
+[ADR-0074](adr/0074-a-captures-media-plane-is-decided-by-its-signalling.md).
+
 ## A document back into a capture
 
 ```sh

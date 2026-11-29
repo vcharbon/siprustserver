@@ -35,6 +35,8 @@
 mod attach;
 mod call;
 mod chain;
+mod document;
+mod figures;
 mod keep;
 mod screen;
 mod sessions;
@@ -46,6 +48,7 @@ use rtp_trace::{Flow, MediaTrace};
 
 pub use attach::{AnnouncedBy, Attachment};
 pub use call::{AttachedStream, CallMedia};
+pub use document::DOCUMENT_GAP_MS;
 pub use screen::{CallScreening, StreamScreening};
 pub use statement::{Author, Statement};
 

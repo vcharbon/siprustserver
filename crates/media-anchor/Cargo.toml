@@ -30,6 +30,7 @@ rtp-rules = { path = "../rtp-rules" }
 rtp-trace = { path = "../rtp-trace" }
 rtp-wire = { path = "../rtp-wire" }
 scenario-harness = { path = "../scenario-harness" }
+serde_json = { workspace = true }
 sip-message = { path = "../sip-message" }
 sip-pcap = { path = "../sip-pcap" }
 sip-net = { path = "../sip-net" }
