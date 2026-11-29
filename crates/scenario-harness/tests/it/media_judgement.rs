@@ -77,6 +77,50 @@ async fn an_offer_relayed_send_only_fails_the_party_it_kept_silent() {
 const ANSWER_TO_ACK: Duration = Duration::from_millis(200);
 
 #[tokio::test(start_paused = true)]
+async fn a_party_silent_through_its_first_call_and_speaking_in_its_second_is_judged_per_call() {
+    let h = Harness::new("media-judged-silent-then-speaking");
+    let (alice, bob) = parties(&h).await;
+    bob.media().bind().await;
+    bob.media().silence();
+    let mut first = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    h.advance(CLIP).await;
+    callflow::hangup(&mut first, &bob).await;
+    bob.media().say();
+    let mut second = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    callflow::hangup(&mut second, &bob).await;
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_party_the_descriptions_kept_silent_fails_its_call_whatever_the_test_says_later() {
+    let failed = expect_failure(async {
+        let h = Harness::new("media-judged-inactive-then-silenced");
+        let (alice, bob) = parties(&h).await;
+        alice.media().bind().await;
+        bob.media().bind().await;
+        let offer = alice.media().offer().replace("a=sendrecv", "a=sendonly");
+        let mut call = alice.invite(&bob).with_sdp(&offer).through(bob.addr()).send().await;
+        let mut uas = bob.receive("INVITE").await;
+        bob.media().take_offer(uas.request());
+        let answer = bob.media().answer();
+        uas.respond(200, "OK").with_sdp(&answer).await;
+        bob.media().answered();
+        let ok = call.expect(200).await;
+        alice.media().take_answer(&ok);
+        let mut dialog = call.ack().await;
+        bob.receive("ACK").await;
+        alice.media().hears(&bob);
+        bob.media().hears(&alice);
+        h.advance(CLIP).await;
+        callflow::hangup(&mut dialog, &bob).await;
+        bob.media().silence();
+        h.finish().await;
+    })
+    .await;
+    assert!(failed.panic.contains("bob sent nothing in its call 1"), "{}", failed.panic);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_speaker_silenced_300_ms_into_a_10_s_call_is_too_short_to_judge() {
     let failed = expect_failure(async {
         let h = Harness::new("media-judged-cut-by-the-test");
