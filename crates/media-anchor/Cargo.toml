@@ -26,8 +26,11 @@ tokio = { workspace = true }
 b2bua-harness = { path = "../b2bua-harness", features = ["media"] }
 call = { path = "../call" }
 media-harness = { path = "../media-harness" }
+rtp-trace = { path = "../rtp-trace" }
+rtp-wire = { path = "../rtp-wire" }
 scenario-harness = { path = "../scenario-harness" }
 sip-message = { path = "../sip-message" }
+sip-pcap = { path = "../sip-pcap" }
 sip-net = { path = "../sip-net" }
 sip-net-testkit = { path = "../sip-net-testkit" }
 tokio = { workspace = true, features = ["test-util"] }

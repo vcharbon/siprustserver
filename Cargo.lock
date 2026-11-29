@@ -2802,10 +2802,13 @@ dependencies = [
  "media-harness",
  "media-relay",
  "media-relay-core",
+ "rtp-trace",
+ "rtp-wire",
  "scenario-harness",
  "sip-message",
  "sip-net",
  "sip-net-testkit",
+ "sip-pcap",
  "tokio",
 ]
 
@@ -4753,6 +4756,8 @@ dependencies = [
  "clap",
  "flate2",
  "rfc-rules",
+ "rtp-trace",
+ "rtp-wire",
  "schemars",
  "serde",
  "serde_json",

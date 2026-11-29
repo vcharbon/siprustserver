@@ -108,7 +108,23 @@ impl Anchored {
         port: impl FnOnce(RelayAnchor) -> Arc<dyn AnchorPort>,
         build: impl FnOnce(u16) -> B2buaSutBuilder,
     ) -> Self {
-        let h = Harness::new(name);
+        Self::built_on(Harness::new(name), pairs, network, port, build).await
+    }
+
+    /// [`new`](Self::new) on the harness `h`: a fabric of the test's own.
+    pub async fn on_harness(h: Harness, pairs: u16) -> Self {
+        let route = |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port);
+        Self::built_on(h, pairs, |recorded| recorded, |anchor| Arc::new(anchor), route).await
+    }
+
+    /// [`on_network`](Self::on_network) on the harness `h`.
+    async fn built_on(
+        h: Harness,
+        pairs: u16,
+        network: impl FnOnce(Arc<dyn SignalingNetwork>) -> Arc<dyn SignalingNetwork>,
+        port: impl FnOnce(RelayAnchor) -> Arc<dyn AnchorPort>,
+        build: impl FnOnce(u16) -> B2buaSutBuilder,
+    ) -> Self {
         let element = h.media_element("relay");
         let recorded: Arc<dyn SignalingNetwork> = network(element.network());
         let config =
@@ -127,6 +143,19 @@ impl Anchored {
         let (endpoint, _) = self.scene.h.bind_media_peer(name, addr).await;
         let player =
             Player::new(endpoint, PlayerConfig::for_address(addr.parse().unwrap())).unwrap();
+        self.sends.watch(name, &player);
+        player
+    }
+
+    /// A player named `name` configured by `config`, bound at `addr` for
+    /// RTP and at the port above for RTCP (RFC 3550 §11), watched by
+    /// [`sends`](Self::sends).
+    pub async fn player_with_rtcp(&self, name: &str, addr: &str, config: PlayerConfig) -> Player {
+        let rtp: SocketAddr = addr.parse().unwrap();
+        let rtcp = SocketAddr::new(rtp.ip(), rtp.port() + 1).to_string();
+        let (rtp_endpoint, _) = self.scene.h.bind_media_peer(name, addr).await;
+        let (rtcp_endpoint, _) = self.scene.h.bind_media_peer(format!("{name}-rtcp"), &rtcp).await;
+        let player = Player::with_rtcp(rtp_endpoint, rtcp_endpoint, config).unwrap();
         self.sends.watch(name, &player);
         player
     }

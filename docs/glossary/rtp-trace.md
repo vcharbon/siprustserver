@@ -53,3 +53,27 @@ packet of an RFC 4733 event, by the telephone-event payload type that the reader
 event's code is in the payload, which a record does not keep); a gap, when the sender's silence
 before a packet (between the two sends, so a lost packet makes no gap) is more than the
 reader's threshold (100 ms by default); the stop.
+
+## A capture's media
+
+**Media statement**:
+The first audio stream of one description, as one message of a capture's leg carried it
+(`sip_pcap::media::Statement`): the leg, the message, its hop, its instant, its author (the
+caller when its tag is the From tag of the leg's initial INVITE, else the callee) and what the
+stream states (its RTP and RTCP addresses, direction, payload types and `rtpmap`s). A datagram of
+a capture that is not SIP is media when a statement states its source or its destination
+(ADR-0074).
+
+**Attachment**:
+The statement a capture's flow belongs to (`Attachment`): the statement of its destination in
+force at its first packet (the latest made at or before it, else the earliest after it), or,
+when no description states the destination, the statement of its source; and which of its ends
+were stated, the source's, the destination's or both (`AnnouncedBy`). A call's media is the
+records attached to its legs.
+
+**Capture copy**:
+One packet that a capture wrote twice: identical source, destination and bytes, by one probe
+less than 1 ms apart (an interface seen twice), or by two probes less than the dedup window apart
+once aligned. It is counted on its flow and not kept. A later copy by one probe is the sender's
+repeat: a packet of its stream.
+_Avoid_: "capture duplicate" for the sender's repeat.

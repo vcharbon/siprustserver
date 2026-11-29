@@ -15,5 +15,6 @@ scan crates/rtp-player-core
 scan crates/rtp-rules
 scan crates/rtp-trace
 scan crates/rtp-wire
+scan crates/sip-pcap/src/media
 scan crates/sip-proxy
 scan crates/sip-proxy-runner
