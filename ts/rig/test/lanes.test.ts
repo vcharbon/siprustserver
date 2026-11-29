@@ -278,6 +278,37 @@ describe("the lanes of a root", () => {
     expect(await reasonOf(REAL("none", "", fixed) + paced(1))).toBeUndefined()
   })
 
+  it("refuses a fixed called address no endpoint binds for the target to dial, and an invocation sharing it, naming the field", async () => {
+    const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
+    const paced = `\n[pacing.campaign]\nconcurrency = 1\nstarts_per_second = 1\ntiming_tolerance_ms = 250\n`
+    const at = (address: string, extra = "") => REAL("none", extra, `addresses = ["${address}"]`) + paced
+    expect(await reasonOf(at("192.0.2.2:0"))).toBe(
+      "target.called.addresses: 192.0.2.2:0 names port 0: a fixed called address names the port its endpoint binds"
+    )
+    expect(await reasonOf(at("192.0.2.2:65536"))).toBe("target.called.addresses[0]: a port of at most 65535")
+    expect(await reasonOf(at("192.0.2.2:65535"))).toBeUndefined()
+    expect(await reasonOf(at("0.0.0.0:5062"))).toBe(
+      "target.called.addresses: 0.0.0.0:5062 is unspecified: a fixed called address names the one host its endpoint binds and the target dials"
+    )
+    expect(await reasonOf(at("[::]:5062"))).toMatch(/^target\.called\.addresses: \[::\]:5062 is unspecified: /)
+    expect(await reasonOf(at("192.0.2.10:5060"))).toBe(
+      "target.called.addresses: 192.0.2.10:5060 is target.chain[0].caller_side: a called endpoint binds an address apart from the target's"
+    )
+    expect(await reasonOf(at("192.0.2.2:5062").replace(`lifecycle = "standing"\n`, `lifecycle = "standing"\nexclusive = false\n`))).toBe(
+      "sip.exclusive: a lane binding its called endpoints at fixed addresses is driven by one invocation at a time: state none, or true"
+    )
+    expect(await reasonOf(at("192.0.2.2:5062").replace(`lifecycle = "standing"\n`, `lifecycle = "standing"\nexclusive = true\n`))).toBeUndefined()
+    expect(await reasonOf(REAL("none", "", `host = "192.0.2.1"`).replace(`lifecycle = "standing"\n`, `lifecycle = "standing"\nexclusive = false\n`)))
+      .toBeUndefined()
+  })
+
+  it("refuses a port over 65535 wherever a lane names a socket address", async () => {
+    const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
+    expect(await reasonOf(REAL("none").replace(`caller_side = "192.0.2.10:5060"`, `caller_side = "192.0.2.10:70000"`))).toBe(
+      "target.chain[0].caller_side: a port of at most 65535"
+    )
+  })
+
   it("reads a chain of several elements, whose run the runner refuses", async () => {
     const second = `[[target.chain]]\nname = "proxy"\ncaller_side = "192.0.2.11:5060"\ncalled_side = "192.0.2.11:5060"\nmedia = true\ncall_id = "kept"\n`
     const dir = workspace({ "lanes/two.toml": REAL("none").replace("[target.caller]", `${second}[target.caller]`) })

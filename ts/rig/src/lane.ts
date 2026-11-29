@@ -17,6 +17,7 @@
  */
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
+import { isIPv4, isIPv6 } from "node:net"
 import * as Collection from "./collection.js"
 import { decoderOf, Name, Params, type Refusal, refuse, Text, tomlOf } from "./manifest-file.js"
 
@@ -41,8 +42,24 @@ export type Lifecycle = (typeof LIFECYCLES)[number]
 export const BACKEND_MODES = ["served", "proxied", "none"] as const
 export type BackendMode = (typeof BACKEND_MODES)[number]
 
-/** A `host:port` socket address. */
-export const HostPort = Schema.String.check(Schema.isPattern(/^(\[[0-9a-fA-F:.]+\]|[^\s:[\]]+):\d{1,5}$/, { title: "host:port" }))
+/** The highest port a socket address names. */
+const MAX_PORT = 65535
+
+/** A `host:port` socket address, an IPv6 host bracketed, its port at most {@link MAX_PORT}. */
+export const HostPort = Schema.String.check(
+  Schema.isPattern(/^(\[[0-9a-fA-F:.]+\]|[^\s:[\]]+):\d{1,5}$/, { title: "host:port" }),
+  Schema.makeFilter((address) => Number(/\d+$/.exec(address)?.[0] ?? 0) <= MAX_PORT || `a port of at most ${MAX_PORT}`)
+)
+
+/** The host of the socket address `address`, brackets off an IPv6 one. */
+const hostOf = (address: string): string => address.slice(0, address.lastIndexOf(":")).replace(/^\[(.*)\]$/, "$1")
+
+/** The port of the socket address `address`. */
+const portOf = (address: string): number => Number(address.slice(address.lastIndexOf(":") + 1))
+
+/** Whether `host` is the unspecified address, IPv4's or IPv6's. */
+const unspecified = (host: string): boolean =>
+  isIPv4(host) ? host.split(".").every((octet) => Number(octet) === 0) : isIPv6(host) && host.split(":").every((group) => /^0*$/.test(group))
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 
@@ -203,7 +220,26 @@ const simulatedTargetOf = (target: NonNullable<LaneFile["target"]>): string | un
   return at < 0 ? undefined : `target.chain[${at}]: a simulated lane's element runs in process, at no address`
 }
 
-/** The rules of a real lane's `[target]`: an address per side of each element, both ends stated, fixed called addresses distinct and held one cell at a time. */
+/**
+ * Why `address`, a fixed called address of `chain`'s lane, is none the
+ * target can dial an endpoint bound at, or `undefined`: it names port 0, the
+ * unspecified host, or a side of one of the chain's elements.
+ */
+const unbindableOf = (address: string, chain: ReadonlyArray<Element>): string | undefined => {
+  if (portOf(address) === 0) return `${address} names port 0: a fixed called address names the port its endpoint binds`
+  if (unspecified(hostOf(address))) return `${address} is unspecified: a fixed called address names the one host its endpoint binds and the target dials`
+  for (const [i, element] of chain.entries()) {
+    const side = element.caller_side === address ? "caller_side" : element.called_side === address ? "called_side" : undefined
+    if (side !== undefined) return `${address} is target.chain[${i}].${side}: a called endpoint binds an address apart from the target's`
+  }
+  return undefined
+}
+
+/**
+ * The rules of a real lane's `[target]`: an address per side of each
+ * element, both ends stated, fixed called addresses distinct, bindable, and
+ * held by one cell of one invocation at a time.
+ */
 const realTargetOf = (lane: LaneFile): string | undefined => {
   const target = lane.target
   if (target === undefined) return "target: a real lane states its target: its chain of elements, an address per side each, and where the rig's endpoints bind at its two ends"
@@ -216,9 +252,17 @@ const realTargetOf = (lane: LaneFile): string | undefined => {
   const addresses: ReadonlyArray<string> = called.addresses ?? []
   const twice = addresses.find((address, i) => addresses.indexOf(address) !== i)
   if (twice !== undefined) return `target.called.addresses: ${twice} stands twice: each called endpoint binds an address of its own`
+  for (const address of addresses) {
+    const unbindable = unbindableOf(address, target.chain)
+    if (unbindable !== undefined) return `target.called.addresses: ${unbindable}`
+  }
+  if (addresses.length === 0) return undefined
+  if (lane.sip?.exclusive === false) {
+    return "sip.exclusive: a lane binding its called endpoints at fixed addresses is driven by one invocation at a time: state none, or true"
+  }
   const concurrency = lane.pacing?.campaign?.concurrency
   const knob = lane.pacing?.concurrency
-  if (addresses.length > 0 && (concurrency !== FIXED_CONCURRENCY || (knob !== undefined && knob !== FIXED_CONCURRENCY))) {
+  if (concurrency !== FIXED_CONCURRENCY || (knob !== undefined && knob !== FIXED_CONCURRENCY)) {
     return `pacing: a lane binding its called endpoints at fixed addresses runs one cell at a time: state [pacing.campaign] concurrency = ${FIXED_CONCURRENCY}`
   }
   return undefined
@@ -275,12 +319,12 @@ export const statesNoSchema = (text: string): boolean => {
   return Result.isSuccess(raw) && unschemed(raw.success)
 }
 
-/** The keys of `[sip]` a lane file stated before its target was a chain: its addresses, now `[target]`'s. */
+/** The keys of `[sip]` that would state a target's addresses, which `lane.v1` states in `[target]` alone: a file stating one is refused ({@link OLD_SIP}). */
 export const OLD_SIP_KEYS = ["ingress", "endpoint_host"] as const
 
-/** Why a file stating {@link OLD_SIP_KEYS} is refused: its addresses moved to `[target]`. */
+/** Why a file stating {@link OLD_SIP_KEYS} is refused, naming the keys of `[target]` that state those addresses. */
 export const OLD_SIP =
-  "sip: states ingress or endpoint_host, which a lane file states in [target] now: rewrite them as [[target.chain]] " +
+  "sip: states ingress or endpoint_host, which a lane.v1 file states in [target]: rewrite them as [[target.chain]] " +
   "(caller_side and called_side the ingress), [target.caller] and [target.called] (host the endpoint_host) (ADR-0060 appendix §11)"
 
 /** Whether the TOML value `raw` states a key of {@link OLD_SIP_KEYS} in its `[sip]`. */

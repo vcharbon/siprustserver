@@ -1,7 +1,8 @@
 /**
  * The base's hosted lane is refused before it is driven where the base
  * cannot host it: a lane serving a backend its B2BUA runner never asks, a
- * lane naming no `b2bua-runner` part, a part lacking an address the base
+ * lane whose element takes each side on an address of its own, a lane naming
+ * no `b2bua-runner` part, a part lacking an address the base
  * stands the runner with, a `runner-log`, `runner-pid`, `sip-capture` or
  * `cdr-file` part lacking its file or named by a standing lane, whose runner
  * the base does not start. A lane stating all of it is hosted, its runner
@@ -28,6 +29,7 @@ interface Named {
   readonly pid?: Record<string, unknown>
   readonly lifecycle?: "managed" | "standing"
   readonly ingress?: string
+  readonly calledSide?: string
 }
 
 /** A hosted lane serving `mode`, naming the parts `named` states. */
@@ -48,11 +50,14 @@ const laneOf = (mode: string, named: Named = {}): LaneView.Hosted => {
   if (named.pid !== undefined) {
     parts.push([PID_PART, { kind: PID_PART, name: "lab", file: "targets/runner-pid/lab.toml", value: named.pid }])
   }
+  const ingress = named.ingress ?? "127.0.0.1:5160"
+  const element = { name: "b2bua", caller_side: ingress, called_side: named.calledSide ?? ingress, media: false, call_id: "replaced" }
   return {
     kind: "hosted",
     id: "reference",
     backendMode: mode,
-    sip: { lifecycle: named.lifecycle ?? "managed", ingress: named.ingress ?? "127.0.0.1:5160" },
+    chain: { elements: [element], media: false },
+    sip: { lifecycle: named.lifecycle ?? "managed", ingress },
     loaded: { parts: new Map(parts) }
   } as unknown as LaneView.Hosted
 }
@@ -60,6 +65,13 @@ const laneOf = (mode: string, named: Named = {}): LaneView.Hosted => {
 describe("the base's hosted lane", () => {
   it("is refused where it serves a backend, naming the mode it must state", () => {
     expect(hostedRefusalOf(laneOf("served", { part: PART }))).toContain(`state [backend] mode = "none"`)
+  })
+
+  it("is refused where its element takes each side on an address of its own, which the base's runner does not", () => {
+    expect(hostedRefusalOf(laneOf("none", { part: PART, calledSide: "127.0.0.1:5161" }))).toBe(
+      "reference: target.chain[0].called_side differs from its caller_side: the base stands its runner on one address for both sides, " +
+        "and an element taking each side on an address of its own is not built"
+    )
   })
 
   it("is refused where it names no runner part, or a part lacking an address", () => {

@@ -142,10 +142,19 @@ const unspecified = (address: string): boolean => {
 /** The `cdr-file` part `lane` names, none where it names none, or why the base cannot set it. */
 export const cdrPartOf = (lane: LaneView.Hosted) => filePartOf(lane, CDR)
 
-/** Why the base cannot host `lane`, or null: it serves no backend, reads the runner's part, and sets the files of a runner it stands alone. */
+/**
+ * Why the base cannot host `lane`, or null: it serves no backend, stands its
+ * runner on one address for both sides of each element, reads the runner's
+ * part, and sets the files of a runner it stands alone.
+ */
 export const hostedRefusalOf = (lane: LaneView.Hosted): string | null => {
   if (lane.backendMode !== "none") {
     return `${lane.id}: the base serves no backend to its B2BUA runner, which routes each call itself: state [backend] mode = "none"`
+  }
+  const apart = lane.chain.elements.findIndex((element) => element.called_side !== element.caller_side)
+  if (apart >= 0) {
+    return `${lane.id}: target.chain[${apart}].called_side differs from its caller_side: the base stands its runner on one address ` +
+      "for both sides, and an element taking each side on an address of its own is not built"
   }
   const parts: ReadonlyArray<Result.Result<unknown, string>> = [
     runnerPartOf(lane),
