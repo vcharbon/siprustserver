@@ -333,13 +333,10 @@ impl ThawFence {
 
     /// Whether the backup of `call_ref` wrote the call since this node's copy
     /// stood at backup generation `read`: the stored record carries a later
-    /// write of the backup, or the backup's delete removed it while the call
-    /// is still live here (its discharge, ADR-0047 D8).
+    /// write of the backup.
     pub(crate) async fn backup_wrote_since(&self, call_ref: &str, read: i64) -> bool {
-        match self.0.calls.peek_reclaimable_raw(call_ref).await {
-            Some((copy, _)) => copy.topology.is_some_and(|t| t.bak_gen > read),
-            None => self.0.calls.topology(call_ref).is_some(),
-        }
+        let stored = self.0.calls.peek_reclaimable_raw(call_ref).await;
+        stored.and_then(|(copy, _)| copy.topology).is_some_and(|t| t.bak_gen > read)
     }
 
     /// The backup of `call_ref` when this node is its primary.
