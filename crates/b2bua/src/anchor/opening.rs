@@ -5,6 +5,8 @@
 //! the relay asked, and is awaited on, off the call, for one retry bound or
 //! until the queue abandons it: a grant landing then is released by name
 //! through the queue, since the call it was for has been answered 503.
+//! Each refusal is counted and logged once, by its reason
+//! (`CommandQueue::refused`).
 
 use std::future::Future;
 use std::pin::Pin;
@@ -14,7 +16,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::breaker::OpenBreaker;
-use super::queue::{CommandQueue, LateOpen, Refusal};
+use super::queue::{CommandQueue, LateOpen, OpeningRefused, Refusal};
 use super::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Open, Release};
 use crate::setup_budget::SetupBudget;
 
@@ -70,6 +72,7 @@ pub(crate) async fn open(
         return Err(OpenRefused::unasked(why));
     }
     let Some(attempt) = breaker.attempt(Instant::now()) else {
+        queue.refused(OpeningRefused::BreakerOpen);
         return Err(OpenRefused::unasked(BREAKER_OPEN));
     };
     let left = budget.remaining().unwrap_or(bound);
@@ -82,15 +85,25 @@ pub(crate) async fn open(
     match tokio::time::timeout(bound.min(left), &mut opening).await {
         Ok(answer) => {
             attempt.answered();
-            answer.map_err(OpenRefused::asked)
+            match answer {
+                Ok(grant) => {
+                    queue.granted();
+                    Ok(grant)
+                }
+                Err(why) => {
+                    queue.refused(OpeningRefused::ByRelay);
+                    Err(OpenRefused::asked(why))
+                }
+            }
         }
         Err(_) => {
-            let why = if own_bound {
+            let (why, reason) = if own_bound {
                 attempt.missed(Instant::now());
-                UNANSWERED
+                (UNANSWERED, OpeningRefused::Unanswered)
             } else {
-                BUDGET_SPENT
+                (BUDGET_SPENT, OpeningRefused::BudgetSpent)
             };
+            queue.refused(reason);
             await_late(queue.late_open(), name, opening);
             Err(OpenRefused::asked(AnchorRefused(why.to_string())))
         }

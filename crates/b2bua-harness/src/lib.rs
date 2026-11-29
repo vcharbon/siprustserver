@@ -551,6 +551,12 @@ impl B2buaSut {
         &self.metrics
     }
 
+    /// The worker, for an embedder's own reading of it, as its production
+    /// node reads it (an exposition over the worker's counts).
+    pub fn core(&self) -> &B2buaCore {
+        &self._core
+    }
+
     /// What the command queue of the media relay the worker was given
     /// counted (`B2buaCore::relay_counts`); `None` for a worker given none.
     #[cfg(feature = "media")]

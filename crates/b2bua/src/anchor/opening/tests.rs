@@ -8,15 +8,21 @@ use sip_clock::testkit::advance_settled;
 
 use super::*;
 use crate::anchor::relay::RelayBounds;
+use crate::anchor::RelayCounts;
 use crate::anchor::{Answer, Probe, SessionReport, Unreachable};
 use crate::limiter::release_queue::ReleaseFlush;
 
-/// A relay port whose openings answer a grant after `delay`, or never while
-/// `hung`, and whose commands are never answered while `sends_hung`, logging
-/// every opening asked and every command sent.
+/// What the relay says of an opening it refuses.
+const NO_PORT: &str = "no free port";
+
+/// A relay port whose openings answer a grant after `delay`, a refusal
+/// while `refuses`, or never while `hung`, and whose commands are never
+/// answered while `sends_hung`, logging every opening asked and every
+/// command sent.
 #[derive(Default)]
 struct Slow {
     delay: Duration,
+    refuses: AtomicBool,
     hung: AtomicBool,
     sends_hung: AtomicBool,
     asked: AtomicUsize,
@@ -36,6 +42,9 @@ impl AnchorPort for Slow {
             std::future::pending::<()>().await;
         }
         tokio::time::sleep(self.delay).await;
+        if self.refuses.load(Ordering::SeqCst) {
+            return Err(AnchorRefused(NO_PORT.to_string()));
+        }
         self.granted.lock().unwrap().push(open.session.clone());
         let at = |port| SocketAddr::from(([203, 0, 113, 1], port));
         Ok(AnchorGrant { caller: at(30000), callee: at(30002) })
@@ -138,6 +147,23 @@ async fn an_opening_answered_late_is_refused_at_its_bound_and_its_late_grant_rel
     settle().await;
     assert_eq!(*rig.slow.granted.lock().unwrap(), ["a"], "the relay granted it late");
     assert_eq!(rig.sent(), [AnchorCommand::Release(Release::new("a"))], "and it is released");
+    let counts = rig.queue.counts();
+    assert_eq!(counts, RelayCounts { refused_unanswered: 1, ..RelayCounts::default() });
+}
+
+/// An opening the relay refuses is answered: counted under its own reason,
+/// once, and no miss of the breaker's.
+#[tokio::test(start_paused = true)]
+async fn an_opening_the_relay_refuses_is_counted_by_its_reason_and_is_no_miss() {
+    let refusing = Slow { refuses: AtomicBool::new(true), ..Slow::default() };
+    let rig = Rig::new(refusing, RelayBounds::default());
+    for name in ["a", "b", "c", "d"] {
+        let (answer, _) = rig.open(name, budget(Duration::from_secs(5))).await;
+        assert_eq!(answer, asked(NO_PORT));
+    }
+    assert_eq!(rig.slow.asked.load(Ordering::SeqCst), 4, "the breaker stays closed");
+    let counts = rig.queue.counts();
+    assert_eq!(counts, RelayCounts { refused_by_relay: 4, ..RelayCounts::default() });
 }
 
 #[tokio::test(start_paused = true)]
@@ -238,6 +264,8 @@ async fn the_setup_budget_cuts_an_opening_before_its_bound_and_no_miss_is_counte
         assert_eq!(waited, left, "the budget's end, not the opening's bound");
     }
     assert_eq!(rig.slow.asked.load(Ordering::SeqCst), 4, "the breaker stays closed");
+    let counts = rig.queue.counts();
+    assert_eq!(counts, RelayCounts { refused_budget_spent: 4, ..RelayCounts::default() });
 }
 
 #[tokio::test(start_paused = true)]
@@ -252,6 +280,9 @@ async fn the_breaker_opens_after_a_run_of_misses_and_closes_again() {
     let (answer, waited) = rig.open("d", five()).await;
     assert_eq!((answer, waited), (unasked(BREAKER_OPEN), Duration::ZERO), "refused at once");
     assert_eq!(rig.slow.asked.load(Ordering::SeqCst), 3, "the relay is not asked");
+    let counts = rig.queue.counts();
+    let refused = (counts.refused_unanswered, counts.refused_breaker_open);
+    assert_eq!(refused, (3, 1), "each refusal under its reason");
 
     rig.slow.hung.store(false, Ordering::SeqCst);
     advance_settled(rig.bounds.breaker_open).await;

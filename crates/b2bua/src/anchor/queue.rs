@@ -41,7 +41,9 @@
 //! is later: a pool kept full, or the whole queue backing off from a relay
 //! that answers nothing, makes commands wait; one name failing or slow
 //! alone does not. No command handed over is ever refused or dropped for
-//! room.
+//! room. Every opening refused, at admission or past it (`opening`), is
+//! counted by its reason and logged in an episode of the relay pair's
+//! ([`CommandQueue::refused`]).
 //!
 //! [`CommandQueue::flush`] is a planned exit's last send, as the limiter's
 //! release queue's: every backoff is cleared, and the flush returns once
@@ -66,7 +68,8 @@ use line::State;
 mod line;
 mod pool;
 
-/// What a worker's relay command queue counted over its life.
+/// What a worker's relay command queue counted over its life: its
+/// commands, and every new call's opening refused, once, by its reason.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RelayCounts {
     /// Releases given up, past the retry bound or at a planned exit, an
@@ -89,6 +92,49 @@ pub struct RelayCounts {
     /// `admit_pending` commands waiting, or the oldest waiting more than
     /// `admit_wait`.
     pub refused_behind: u64,
+    /// Openings refused because the breaker was open: the relay not asked.
+    pub refused_breaker_open: u64,
+    /// Openings the relay did not answer within their own bound, each a
+    /// miss of the breaker's.
+    pub refused_unanswered: u64,
+    /// Openings the setup budget ran out on before their own bound did.
+    pub refused_budget_spent: u64,
+    /// Openings the relay answered with a refusal.
+    pub refused_by_relay: u64,
+}
+
+/// Why a new call's opening is refused, one count of [`RelayCounts`] each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OpeningRefused {
+    QueueFull,
+    QueueBehind,
+    BreakerOpen,
+    Unanswered,
+    BudgetSpent,
+    ByRelay,
+}
+
+impl OpeningRefused {
+    /// The reason's name in the relay's log line.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::QueueFull => "queue_full",
+            Self::QueueBehind => "queue_behind",
+            Self::BreakerOpen => "breaker_open",
+            Self::Unanswered => "unanswered",
+            Self::BudgetSpent => "budget_spent",
+            Self::ByRelay => "refused_by_relay",
+        }
+    }
+}
+
+impl From<Refusal> for OpeningRefused {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Full => Self::QueueFull,
+            Refusal::Behind => Self::QueueBehind,
+        }
+    }
 }
 
 /// What a worker's relay command queue holds now.
@@ -117,6 +163,10 @@ pub(crate) struct CommandQueue {
     settled: Notify,
     /// Moved on each time the late openings awaited are given up.
     abandoned: watch::Sender<u64>,
+    /// The episodes of refused openings, keyed by the relay pair, each
+    /// reason a counter: a rising line, summaries, and the totals once the
+    /// pair grants again and stays quiet.
+    refusals: Arc<observe::WaveSet>,
     /// Set by a test: the dispatcher panics at its next turn.
     #[cfg(test)]
     dispatch_panics: std::sync::atomic::AtomicBool,
@@ -134,6 +184,7 @@ impl CommandQueue {
             wake: Notify::new(),
             settled: Notify::new(),
             abandoned: watch::Sender::new(0),
+            refusals: crate::lifecycle::backend_waves("media-relay"),
             #[cfg(test)]
             dispatch_panics: std::sync::atomic::AtomicBool::new(false),
         })
@@ -163,9 +214,30 @@ impl CommandQueue {
         self.wake.notify_one();
     }
 
-    /// Whether a new opening may be tried now; a refusal is counted.
+    /// Whether a new opening may be tried now; a refusal is counted and
+    /// logged ([`refused`](Self::refused)).
     pub(crate) fn admit(&self) -> Result<(), Refusal> {
-        self.lock().admit(Instant::now(), &self.bounds)
+        let admitted = self.lock().admit(Instant::now(), &self.bounds);
+        if let Err(refusal) = admitted {
+            self.refused(refusal.into());
+        }
+        admitted
+    }
+
+    /// A new call's opening refused for `why`: counted, and recorded in the
+    /// relay pair's episode of refusals (`backend degraded`, backend
+    /// `media-relay`, its target the pair).
+    pub(crate) fn refused(&self, why: OpeningRefused) {
+        self.lock().count_refused(why);
+        self.refusals.record(self.port.pair(), why.label(), 1);
+    }
+
+    /// A new call's opening granted: an episode of refusals the relay pair
+    /// is in ends once it stays quiet.
+    pub(crate) fn granted(&self) {
+        if self.refusals.is_active() {
+            self.refusals.recovered(self.port.pair());
+        }
     }
 
     /// An opening missed is awaited for its late answer until the guard

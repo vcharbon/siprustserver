@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::{RelayBacklog, RelayCounts};
+use super::{OpeningRefused, RelayBacklog, RelayCounts};
 use crate::anchor::relay::RelayBounds;
 use crate::anchor::{AnchorCommand, AnchorSideId, Far, Release, Unaddressed};
 
@@ -523,18 +523,29 @@ impl State {
         usize::try_from(given_up.releases + given_up.statements).unwrap_or(usize::MAX)
     }
 
-    /// Whether a new opening may be tried at `now` under `bounds`, a
-    /// refusal counted.
-    pub(super) fn admit(&mut self, now: Instant, bounds: &RelayBounds) -> Result<(), Refusal> {
+    /// Whether a new opening may be tried at `now` under `bounds`.
+    pub(super) fn admit(&self, now: Instant, bounds: &RelayBounds) -> Result<(), Refusal> {
         if self.pending.len() + self.late_opens >= bounds.queue_cap {
-            self.counts.refused_full += 1;
             return Err(Refusal::Full);
         }
         if self.queued > bounds.admit_pending || self.oldest_wait(now) > bounds.admit_wait {
-            self.counts.refused_behind += 1;
             return Err(Refusal::Behind);
         }
         Ok(())
+    }
+
+    /// Count an opening refused for `why`.
+    pub(super) fn count_refused(&mut self, why: OpeningRefused) {
+        let counts = &mut self.counts;
+        let count = match why {
+            OpeningRefused::QueueFull => &mut counts.refused_full,
+            OpeningRefused::QueueBehind => &mut counts.refused_behind,
+            OpeningRefused::BreakerOpen => &mut counts.refused_breaker_open,
+            OpeningRefused::Unanswered => &mut counts.refused_unanswered,
+            OpeningRefused::BudgetSpent => &mut counts.refused_budget_spent,
+            OpeningRefused::ByRelay => &mut counts.refused_by_relay,
+        };
+        *count += 1;
     }
 
     /// How long the command that could be sent first has waited for a

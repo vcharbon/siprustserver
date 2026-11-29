@@ -186,6 +186,11 @@ bound):
   one opening is tried; its answer closes the breaker, its miss opens it
   again. A refusal is an answer; an opening refused at admission, or cut
   first by the setup budget, is no miss.
+- **Refusals**: every refused opening is counted once, by its reason
+  (`RelayCounts`: `refused_full`, `refused_behind`, `refused_breaker_open`,
+  `refused_unanswered`, `refused_budget_spent`, `refused_by_relay`), and
+  logged as an episode of the relay pair's (`backend degraded`, backend
+  `media-relay`, the pair its target), never a line per call.
 - **The command queue**, keyed by name: per side it keeps the latest
   statement, a `Far` or an `Unaddressed`, the newer replacing the older; a
   `Release` drops its name's queued statements, and nothing is queued for
