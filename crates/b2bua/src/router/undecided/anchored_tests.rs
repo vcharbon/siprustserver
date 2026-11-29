@@ -14,7 +14,8 @@ use b2bua_core::anchor::grant_session;
 use call::{Call, CallModelState};
 
 use crate::anchor::{
-    session_name, session_owed, AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, CallAnchor,
+    session_name, session_owed, AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer,
+    CallAnchor, Open, Probe, Unreachable,
 };
 use crate::config::{AgeCap, B2buaConfig, Cap};
 use crate::decision::test_adapter::reject;
@@ -31,7 +32,7 @@ fn released_at_the_end(ctx: &crate::router::RouterCtx, call: &Call) -> Vec<Strin
         .fire_and_forget
         .into_iter()
         .filter_map(|effect| match effect {
-            FireAndForgetEffect::Anchor(AnchorCommand::Release { session }) => Some(session),
+            FireAndForgetEffect::Anchor(AnchorCommand::Release(release)) => Some(release.session),
             _ => None,
         })
         .collect()
@@ -50,7 +51,7 @@ async fn a_reask_past_a_cap_on_a_record_holding_a_session_leaves_every_session_o
     let node = node(decision, tune, &relay).await;
     let ctx = node.core.router_ctx().clone();
     let mut call = born();
-    let earlier = relay.allocate(session_name(&call)).await.unwrap();
+    let earlier = relay.open(&Open::new(session_name(&call), PAIR)).await.unwrap();
     grant_session(&mut call, PAIR, &CallAnchor::granted(earlier.caller, earlier.callee));
     let call_ref = call.call_ref.clone();
     ctx.state.create(call, None);
@@ -109,16 +110,26 @@ impl AnchorPort for SideAOnly {
         PAIR
     }
 
-    async fn allocate(&self, session: &str) -> Result<AnchorGrant, AnchorRefused> {
-        self.asked.lock().unwrap().push(session.to_string());
-        self.held.lock().unwrap().insert(session.to_string());
+    async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
+        self.asked.lock().unwrap().push(open.session.clone());
+        self.held.lock().unwrap().insert(open.session.clone());
         std::future::pending().await
     }
 
-    fn command(&self, command: AnchorCommand) {
-        if let AnchorCommand::Release { session } = command {
-            self.held.lock().unwrap().remove(&session);
+    async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
+        if let AnchorCommand::Release(release) = command {
+            self.held.lock().unwrap().remove(&release.session);
         }
+        Ok(Answer::Taken)
+    }
+
+    async fn list(&self) -> Result<BTreeSet<String>, Unreachable> {
+        Ok(self.held.lock().unwrap().clone())
+    }
+
+    async fn probe(&self) -> Result<Probe, Unreachable> {
+        let held = self.held.lock().unwrap().clone();
+        Ok(Probe { held, ..Probe::default() })
     }
 }
 

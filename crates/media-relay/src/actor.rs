@@ -14,6 +14,7 @@ use tokio::time::Instant;
 
 use crate::bound::{Arrival, BoundPort};
 use crate::handle::{AllocateFailure, Command, RelayHandle, RelayStatus};
+use crate::ledger::Ledger;
 
 #[cfg(test)]
 mod tests;
@@ -54,6 +55,7 @@ struct Actor {
     ports: BTreeMap<u16, BoundPort>,
     arrivals_tx: mpsc::Sender<Arrival>,
     notices: mpsc::UnboundedSender<Notice>,
+    ledger: Ledger,
     generations: u64,
     send_errors: u64,
     stale_arrivals: u64,
@@ -73,6 +75,7 @@ impl Actor {
             ports: BTreeMap::new(),
             arrivals_tx,
             notices,
+            ledger: Ledger::default(),
             generations: 0,
             send_errors: 0,
             stale_arrivals: 0,
@@ -134,8 +137,12 @@ impl Actor {
     /// Answer `command`; `Break` once it closed the relay.
     async fn command(&mut self, command: Command) -> ControlFlow<()> {
         match command {
-            Command::Allocate { session, side, reply } => {
-                let _ = reply.send(self.allocate(session, side).await);
+            Command::Allocate { session, name, side, reply } => {
+                let allocated = self.allocate(session, side).await;
+                if let (Ok(_), Some(name)) = (&allocated, name) {
+                    self.ledger.opened(session, name);
+                }
+                let _ = reply.send(allocated);
             }
             Command::ExpectFar { session, side, far, reply } => {
                 let _ = reply.send(self.core.expect_far(session, side, far));
@@ -143,6 +150,7 @@ impl Actor {
             Command::Release { session, reply } => {
                 let release = self.core.release(session);
                 if let media_relay_core::Release::Released(report) = &release {
+                    self.ledger.released(session);
                     for side in [report.a, report.b].into_iter().flatten() {
                         self.unbind(side.ports).await;
                     }
@@ -158,6 +166,9 @@ impl Actor {
                     send_errors: self.send_errors,
                     stale_arrivals: self.stale_arrivals,
                 });
+            }
+            Command::Names { reply } => {
+                let _ = reply.send(self.ledger.names());
             }
             Command::Close { reply } => {
                 self.unbind_all().await;

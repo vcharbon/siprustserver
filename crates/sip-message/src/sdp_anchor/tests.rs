@@ -1,6 +1,7 @@
 use std::net::SocketAddr;
 
-use super::{anchor_description, anchored_stream, StreamAddress};
+use super::{anchor_description, anchored_stream, AnchoredStream, StreamAddress};
+use crate::sdp_doc::SdpDirection;
 
 const RELAY: &str = "203.0.113.1:30000";
 
@@ -12,8 +13,15 @@ fn anchored(sdp: &str) -> String {
     String::from_utf8(anchor_description(sdp.as_bytes(), relay())).unwrap()
 }
 
-fn at(addr: &str) -> Option<StreamAddress> {
-    Some(StreamAddress::At(addr.parse().unwrap()))
+/// A `sendrecv` stream received at `rtp`, its RTCP on the port above.
+fn at(rtp: &str) -> Option<AnchoredStream> {
+    let rtp: SocketAddr = rtp.parse().unwrap();
+    let rtcp = Some(SocketAddr::new(rtp.ip(), rtp.port() + 1));
+    stated(Some(StreamAddress::At { rtp, rtcp }), SdpDirection::SendRecv)
+}
+
+fn stated(address: Option<StreamAddress>, direction: SdpDirection) -> Option<AnchoredStream> {
+    Some(AnchoredStream { address, direction })
 }
 
 #[test]
@@ -40,13 +48,46 @@ fn a_media_level_connection_line_overrides_the_sessions_and_both_move() {
 }
 
 #[test]
-fn a_hold_keeps_its_unspecified_address_and_states_no_stream() {
+fn a_hold_keeps_its_unspecified_address_and_states_its_direction_and_no_address() {
     let hold = "v=0\r\nc=IN IP4 0.0.0.0\r\nm=audio 49170 RTP/AVP 0\r\na=sendonly\r\n";
     assert_eq!(
         anchored(hold),
         "v=0\r\nc=IN IP4 0.0.0.0\r\nm=audio 30000 RTP/AVP 0\r\na=sendonly\r\n"
     );
-    assert_eq!(anchored_stream(hold.as_bytes()), None);
+    assert_eq!(anchored_stream(hold.as_bytes()), stated(None, SdpDirection::SendOnly));
+}
+
+/// The stream's own direction attribute stands over the session's (RFC 3264
+/// §6.1), at its address as at the unspecified one.
+#[test]
+fn a_streams_direction_stands_over_the_sessions() {
+    let sdp =
+        "v=0\r\nc=IN IP4 192.0.2.10\r\na=sendonly\r\nm=audio 49170 RTP/AVP 0\r\na=recvonly\r\n";
+    let rtcp = Some("192.0.2.10:49171".parse().unwrap());
+    let address = Some(StreamAddress::At { rtp: "192.0.2.10:49170".parse().unwrap(), rtcp });
+    assert_eq!(anchored_stream(sdp.as_bytes()), stated(address, SdpDirection::RecvOnly));
+    let session_only = "v=0\r\nc=IN IP4 192.0.2.10\r\na=inactive\r\nm=audio 49170 RTP/AVP 0\r\n";
+    assert_eq!(anchored_stream(session_only.as_bytes()), stated(address, SdpDirection::Inactive));
+}
+
+/// The anchored stream's `a=rtcp` states its RTCP address (RFC 3605 §2.1):
+/// its port at the stream's IP, or at the address it names.
+#[test]
+fn an_rtcp_attribute_states_the_rtcp_address() {
+    let rtp: SocketAddr = "192.0.2.10:49170".parse().unwrap();
+    let with =
+        |line: &str| format!("v=0\r\nc=IN IP4 192.0.2.10\r\nm=audio 49170 RTP/AVP 0\r\n{line}\r\n");
+    let rtcp_of = |sdp: String| match anchored_stream(sdp.as_bytes()).and_then(|s| s.address) {
+        Some(StreamAddress::At { rtp: stated, rtcp }) if stated == rtp => rtcp,
+        other => panic!("not at {rtp}: {other:?}"),
+    };
+    assert_eq!(rtcp_of(with("a=rtcp:53020")), Some("192.0.2.10:53020".parse().unwrap()));
+    let elsewhere = with("a=rtcp:53020 IN IP4 198.51.100.7");
+    assert_eq!(rtcp_of(elsewhere), Some("198.51.100.7:53020".parse().unwrap()));
+    let top = "v=0\r\nc=IN IP4 192.0.2.10\r\nm=audio 65535 RTP/AVP 0\r\n";
+    let top_rtp = "192.0.2.10:65535".parse().unwrap();
+    let no_port_above = Some(StreamAddress::At { rtp: top_rtp, rtcp: None });
+    assert_eq!(anchored_stream(top.as_bytes()), stated(no_port_above, SdpDirection::SendRecv));
 }
 
 #[test]
@@ -109,7 +150,10 @@ fn a_description_with_no_active_stream_states_none() {
 #[test]
 fn a_named_address_is_stated_as_named_and_moved() {
     let sdp = "v=0\r\nc=IN IP4 media.example.com\r\nm=audio 49170 RTP/AVP 0\r\n";
-    assert_eq!(anchored_stream(sdp.as_bytes()), Some(StreamAddress::Named));
+    assert_eq!(
+        anchored_stream(sdp.as_bytes()),
+        stated(Some(StreamAddress::Named), SdpDirection::SendRecv)
+    );
     assert_eq!(anchored(sdp), "v=0\r\nc=IN IP4 203.0.113.1\r\nm=audio 30000 RTP/AVP 0\r\n");
 }
 

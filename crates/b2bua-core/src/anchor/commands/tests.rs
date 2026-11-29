@@ -1,0 +1,124 @@
+use call::Call;
+
+use crate::anchor::tests::{addr, anchored, commands, session};
+use crate::anchor::{
+    anchor_on_leg, state_far_addresses, AnchorCommand, AnchorSideId, Direction, Far,
+};
+use crate::effects::HandlerEffects;
+use crate::rules::relay::{Author, Carried};
+
+const CALLEE: &str = "b-1";
+const ALICE: &str = "192.0.2.10:49170";
+const BOB: &str = "198.51.100.20:5004";
+
+/// A description of one stream received at `c` and `port`, with `lines`
+/// after its `m=` line.
+fn description(c: &str, port: u16, lines: &str) -> String {
+    format!(
+        "v=0\r\no=- 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 {c}\r\nt=0 0\r\n\
+         m=audio {port} RTP/AVP 0\r\n{lines}"
+    )
+}
+
+/// `call` once `sdp`, written by `from`'s party, crossed toward the other
+/// side standing `carried`, and what the turn closing then tells the shell.
+fn cross(call: &mut Call, from: &str, carried: Carried, sdp: &str) -> Vec<AnchorCommand> {
+    let caller = call.a_leg.leg_id.clone();
+    let to = if from == caller { CALLEE.to_string() } else { caller };
+    let range = Some(0..sdp.len());
+    let _ = anchor_on_leg(call, &to, Author::Leg(from), carried, sdp.as_bytes().to_vec(), range);
+    let mut effects = HandlerEffects::new();
+    state_far_addresses(call, &mut effects);
+    commands(&effects)
+}
+
+/// Side `side` stated at `at`, RTCP on the port above, flowing `direction`.
+fn far(side: AnchorSideId, at: &str, direction: Direction) -> AnchorCommand {
+    let rtp = addr(at);
+    let rtcp = Some(addr(&format!("{}:{}", rtp.ip(), rtp.port() + 1)));
+    AnchorCommand::Far(Far::new(session(), side, rtp, rtcp, direction))
+}
+
+/// An answered call: alice at [`ALICE`], bob at [`BOB`], both `sendrecv`.
+fn answered() -> Call {
+    let mut call = anchored();
+    let caller = call.a_leg.leg_id.clone();
+    cross(&mut call, &caller, Carried::Opening, &description("192.0.2.10", 49170, ""));
+    cross(&mut call, CALLEE, Carried::Opening, &description("198.51.100.20", 5004, ""));
+    call
+}
+
+/// A hold at the same address (RFC 3264 §8.4): alice's `sendonly` re-offer
+/// answered `recvonly`, then her `sendrecv` re-offer answered `sendrecv`.
+/// Each side is told its direction once its answer crosses, and the address
+/// it holds with it.
+#[test]
+fn a_hold_and_its_resume_state_each_sides_direction_once_answered() {
+    let mut call = answered();
+    let caller = call.a_leg.leg_id.clone();
+    let held = description("192.0.2.10", 49170, "a=sendonly\r\n");
+    assert_eq!(cross(&mut call, &caller, Carried::InDialog, &held), vec![], "held unanswered");
+    let held_answer = description("198.51.100.20", 5004, "a=recvonly\r\n");
+    assert_eq!(
+        cross(&mut call, CALLEE, Carried::Answering, &held_answer),
+        vec![
+            far(AnchorSideId::Caller, ALICE, Direction::SendOnly),
+            far(AnchorSideId::Callee, BOB, Direction::RecvOnly),
+        ]
+    );
+    let resumed = description("192.0.2.10", 49170, "a=sendrecv\r\n");
+    cross(&mut call, &caller, Carried::InDialog, &resumed);
+    assert_eq!(
+        cross(&mut call, CALLEE, Carried::Answering, &description("198.51.100.20", 5004, "")),
+        vec![
+            far(AnchorSideId::Caller, ALICE, Direction::SendRecv),
+            far(AnchorSideId::Callee, BOB, Direction::SendRecv),
+        ]
+    );
+}
+
+/// A hold at the unspecified address (RFC 3264 §8.4) keeps the address the
+/// side holds and receives nothing: its `sendrecv` is told `sendonly`.
+#[test]
+fn a_hold_at_the_unspecified_address_keeps_the_address_and_receives_nothing() {
+    let mut call = answered();
+    let caller = call.a_leg.leg_id.clone();
+    cross(&mut call, &caller, Carried::InDialog, &description("0.0.0.0", 49170, ""));
+    let answer = description("198.51.100.20", 5004, "a=recvonly\r\n");
+    assert_eq!(
+        cross(&mut call, CALLEE, Carried::Answering, &answer),
+        vec![
+            far(AnchorSideId::Caller, ALICE, Direction::SendOnly),
+            far(AnchorSideId::Callee, BOB, Direction::RecvOnly),
+        ]
+    );
+}
+
+/// A party's own `a=rtcp` (RFC 3605 §2.1) is told as its RTCP address.
+#[test]
+fn a_partys_rtcp_attribute_is_told_as_its_rtcp_address() {
+    let mut call = anchored();
+    let caller = call.a_leg.leg_id.clone();
+    let offer = description("192.0.2.10", 49170, "a=rtcp:53020\r\n");
+    let rtcp = Some(addr("192.0.2.10:53020"));
+    let told = Far::new(session(), AnchorSideId::Caller, addr(ALICE), rtcp, Direction::SendRecv);
+    assert_eq!(cross(&mut call, &caller, Carried::Opening, &offer), vec![AnchorCommand::Far(told)]);
+}
+
+/// A party naming a domain is told unaddressed once: a later change of its
+/// direction alone tells the shell nothing more.
+#[test]
+fn a_named_side_is_told_unaddressed_once_whatever_its_direction() {
+    let mut call = anchored();
+    let caller = call.a_leg.leg_id.clone();
+    let named = description("media.example.com", 49170, "");
+    assert_eq!(cross(&mut call, &caller, Carried::Opening, &named).len(), 1);
+    cross(&mut call, CALLEE, Carried::Opening, &description("198.51.100.20", 5004, ""));
+    let held = description("media.example.com", 49170, "a=sendonly\r\n");
+    cross(&mut call, &caller, Carried::InDialog, &held);
+    let answer = description("198.51.100.20", 5004, "a=recvonly\r\n");
+    assert_eq!(
+        cross(&mut call, CALLEE, Carried::Answering, &answer),
+        vec![far(AnchorSideId::Callee, BOB, Direction::RecvOnly)]
+    );
+}

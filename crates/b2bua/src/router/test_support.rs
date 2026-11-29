@@ -222,7 +222,9 @@ async fn node_given(
             services,
             None,
             #[cfg(feature = "media")]
-            anchor,
+            anchor.map(|port| {
+                crate::anchor::MediaRelay::new(port, crate::anchor::NoticeAddress::new(ordinal))
+            }),
         ),
         membership: view,
         store,

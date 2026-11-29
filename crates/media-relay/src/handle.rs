@@ -1,6 +1,8 @@
 //! The relay's command side: a cloneable handle whose every call is one
 //! command to the relay task, answered on its own channel.
 
+use std::sync::Arc;
+
 use media_relay_core::{
     ExpectFarError, FarAddress, FarChange, PortPair, RelayCounters, Release, SessionId,
     SessionReport, Side,
@@ -8,10 +10,13 @@ use media_relay_core::{
 use sip_net::BindError;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::ledger::Names;
+
 /// One command to the relay task, with the channel its answer goes back on.
 pub(crate) enum Command {
     Allocate {
         session: SessionId,
+        name: Option<Arc<str>>,
         side: Side,
         reply: oneshot::Sender<Result<PortPair, AllocateFailure>>,
     },
@@ -31,6 +36,9 @@ pub(crate) enum Command {
     },
     Status {
         reply: oneshot::Sender<RelayStatus>,
+    },
+    Names {
+        reply: oneshot::Sender<Names>,
     },
     Close {
         reply: oneshot::Sender<()>,
@@ -102,7 +110,19 @@ impl RelayHandle {
         session: SessionId,
         side: Side,
     ) -> Result<PortPair, AllocateFailure> {
-        self.ask(|reply| Command::Allocate { session, side, reply }).await?
+        self.ask(|reply| Command::Allocate { session, name: None, side, reply }).await?
+    }
+
+    /// [`allocate`](Self::allocate) `side` of `session`, the session named
+    /// `name` in [`names`](Self::names) until it is released.
+    pub async fn open(
+        &self,
+        session: SessionId,
+        name: &str,
+        side: Side,
+    ) -> Result<PortPair, AllocateFailure> {
+        let name = Some(Arc::from(name));
+        self.ask(|reply| Command::Allocate { session, name, side, reply }).await?
     }
 
     /// State the far address of `side` of `session`: the one source it hears
@@ -130,6 +150,11 @@ impl RelayHandle {
     /// The relay's counters.
     pub async fn status(&self) -> Result<RelayStatus, RelayClosed> {
         self.ask(|reply| Command::Status { reply }).await
+    }
+
+    /// The names the relay holds and held its sessions under ([`Names`]).
+    pub async fn names(&self) -> Result<Names, RelayClosed> {
+        self.ask(|reply| Command::Names { reply }).await
     }
 
     /// End the relay task. Every port it held is unbound when this answers.

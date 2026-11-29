@@ -1,0 +1,171 @@
+//! What the shell hands a call's relay with no call waiting on it: a side's
+//! far address and direction ([`Far`]), a side whose party names no address
+//! ([`Unaddressed`]), the session's release ([`Release`]). Each names the
+//! session by the call's name ([`super::session_name`]) and nothing else, so
+//! any node holding the record commands it alike.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use sip_message::SdpDirection;
+
+use super::AnchorSideId;
+
+/// A field reserved for a later relay feature: always `None`, since no
+/// value of it exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unbuilt {}
+
+/// Which way a party's anchored stream flows, as that party states it
+/// (RFC 3264 §6.1): `SendOnly` is a party that sends and receives nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    #[default]
+    SendRecv,
+    SendOnly,
+    RecvOnly,
+    Inactive,
+}
+
+impl Direction {
+    /// Whether this is `SendRecv`, the direction a description stating none
+    /// has.
+    pub fn is_sendrecv(&self) -> bool {
+        *self == Direction::SendRecv
+    }
+
+    /// This direction with no receiving: what a party at the unspecified
+    /// address states, since nothing can be sent to it (RFC 3264 §8.4).
+    pub(crate) fn unreceiving(self) -> Self {
+        match self {
+            Direction::SendRecv | Direction::SendOnly => Direction::SendOnly,
+            Direction::RecvOnly | Direction::Inactive => Direction::Inactive,
+        }
+    }
+}
+
+impl From<SdpDirection> for Direction {
+    fn from(stated: SdpDirection) -> Self {
+        match stated {
+            SdpDirection::SendRecv => Direction::SendRecv,
+            SdpDirection::SendOnly => Direction::SendOnly,
+            SdpDirection::RecvOnly => Direction::RecvOnly,
+            SdpDirection::Inactive => Direction::Inactive,
+        }
+    }
+}
+
+/// Where a relay sends the notices of the sessions a node commands: a value
+/// the host gives the node with its relay, which the engine carries and
+/// never reads.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NoticeAddress(Arc<str>);
+
+impl NoticeAddress {
+    pub fn new(address: impl Into<Arc<str>>) -> Self {
+        Self(address.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A command the shell hands a call's relay with no call waiting on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AnchorCommand {
+    Far(Far),
+    Unaddressed(Unaddressed),
+    Release(Release),
+}
+
+impl AnchorCommand {
+    /// The name of the session the command is on.
+    pub fn session(&self) -> &str {
+        match self {
+            AnchorCommand::Far(far) => &far.session,
+            AnchorCommand::Unaddressed(unaddressed) => &unaddressed.session,
+            AnchorCommand::Release(release) => &release.session,
+        }
+    }
+}
+
+/// Side `side` of `session` hears its party only from `rtp` and `rtcp`, and
+/// sends the other side's media to them, as far as `direction` lets it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Far {
+    pub session: String,
+    pub side: AnchorSideId,
+    /// The side's stream: 0, the one stream a session carries.
+    pub stream: u16,
+    pub rtp: SocketAddr,
+    /// Where the party receives RTCP; `None`: nowhere the relay can send to.
+    pub rtcp: Option<SocketAddr>,
+    /// The direction the side's party states of its stream.
+    pub direction: Direction,
+    /// Where the relay sends the session's notices: the commanding node's
+    /// [`NoticeAddress`]. The core emits `None`; the node states its own as
+    /// it hands the command over.
+    pub notices: Option<NoticeAddress>,
+    pub keys: Option<Unbuilt>,
+    pub ice: Option<Unbuilt>,
+    pub dtls: Option<Unbuilt>,
+}
+
+impl Far {
+    /// Side `side` of `session`'s stream 0 at `rtp` and `rtcp`, flowing
+    /// `direction`, no notice address stated.
+    pub fn new(
+        session: impl Into<String>,
+        side: AnchorSideId,
+        rtp: SocketAddr,
+        rtcp: Option<SocketAddr>,
+        direction: Direction,
+    ) -> Self {
+        Self {
+            session: session.into(),
+            side,
+            stream: 0,
+            rtp,
+            rtcp,
+            direction,
+            notices: None,
+            keys: None,
+            ice: None,
+            dtls: None,
+        }
+    }
+}
+
+/// Side `side`'s party of `session` names a domain, no address the relay can
+/// send to ([`super::PartyAddress::Named`]): the side keeps the far address
+/// it holds, and the shell counts the case.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unaddressed {
+    pub session: String,
+    pub side: AnchorSideId,
+    /// The side's stream: 0, the one stream a session carries.
+    pub stream: u16,
+}
+
+impl Unaddressed {
+    /// Side `side` of `session`'s stream 0, unaddressed.
+    pub fn new(session: impl Into<String>, side: AnchorSideId) -> Self {
+        Self { session: session.into(), side, stream: 0 }
+    }
+}
+
+/// `session` is released: the call holding it has ended. The relay answers
+/// with the session's report, or that it held no such session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Release {
+    pub session: String,
+}
+
+impl Release {
+    pub fn new(session: impl Into<String>) -> Self {
+        Self { session: session.into() }
+    }
+}

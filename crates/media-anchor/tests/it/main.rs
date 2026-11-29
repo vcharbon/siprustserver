@@ -9,6 +9,7 @@ mod discarded_turn;
 mod early_media;
 mod failover;
 mod flows_fixture;
+mod hold;
 mod kept_packet;
 mod media_variant;
 mod owed_from_birth;

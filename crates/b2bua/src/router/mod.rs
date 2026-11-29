@@ -282,7 +282,7 @@ pub struct RouterCtx {
     /// The media relay the host gave the worker ([`crate::anchor`]); `None`:
     /// no call is anchored.
     #[cfg(feature = "media")]
-    pub anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
+    pub(crate) anchor: Option<crate::anchor::WorkerRelay>,
 }
 
 impl RouterCtx {

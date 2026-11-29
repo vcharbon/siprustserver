@@ -42,11 +42,11 @@ pub(super) fn anchored() -> Call {
 }
 
 /// The name of the test call's session.
-fn session() -> String {
+pub(super) fn session() -> String {
     session_name(&call()).to_string()
 }
 
-fn commands(effects: &HandlerEffects) -> Vec<AnchorCommand> {
+pub(super) fn commands(effects: &HandlerEffects) -> Vec<AnchorCommand> {
     effects
         .fire_and_forget
         .iter()
@@ -93,11 +93,9 @@ fn a_crossing_names_the_side_facing_its_leg_and_notes_its_authors_address_once()
     let mut effects = HandlerEffects::new();
     state_far_addresses(&mut call, &mut effects);
     state_far_addresses(&mut call, &mut effects);
-    let far = AnchorCommand::Far {
-        session: session(),
-        side: AnchorSideId::Caller,
-        far: addr("192.0.2.10:49170"),
-    };
+    let (rtp, rtcp) = (addr("192.0.2.10:49170"), Some(addr("192.0.2.10:49171")));
+    let far = Far::new(session(), AnchorSideId::Caller, rtp, rtcp, Direction::SendRecv);
+    let far = AnchorCommand::Far(far);
     assert_eq!(commands(&effects), vec![far], "stated once, however often the turn closes");
 }
 
@@ -118,7 +116,7 @@ fn a_named_address_is_moved_and_told_unaddressed_once() {
     let mut effects = HandlerEffects::new();
     state_far_addresses(&mut call, &mut effects);
     state_far_addresses(&mut call, &mut effects);
-    let told = AnchorCommand::Unaddressed { session: session(), side: AnchorSideId::Caller };
+    let told = AnchorCommand::Unaddressed(Unaddressed::new(session(), AnchorSideId::Caller));
     assert_eq!(commands(&effects), vec![told]);
 }
 
@@ -137,7 +135,7 @@ fn an_anchored_call_owes_its_release_once() {
     let mut effects = HandlerEffects::new();
     AnchorObligation.settle(&call, &mut effects);
     AnchorObligation.settle(&call, &mut effects);
-    assert_eq!(commands(&effects), vec![AnchorCommand::Release { session: session() }]);
+    assert_eq!(commands(&effects), vec![AnchorCommand::Release(Release::new(session()))]);
     assert_eq!(AnchorObligation.owed(&call).len(), 1);
 }
 
@@ -155,7 +153,7 @@ fn a_slot_with_no_grant_owes_the_release_and_anchors_nothing() {
     state_far_addresses(&mut call, &mut effects);
     assert_eq!(call, before);
     AnchorObligation.settle(&call, &mut effects);
-    assert_eq!(commands(&effects), vec![AnchorCommand::Release { session: session() }]);
+    assert_eq!(commands(&effects), vec![AnchorCommand::Release(Release::new(session()))]);
 }
 
 /// Two calls born on one `call_ref`, a retried INVITE's and the call it
@@ -227,5 +225,5 @@ fn an_unreadable_slot_still_owes_the_release() {
     assert_eq!(anchor_of(&call), None);
     let mut effects = HandlerEffects::new();
     AnchorObligation.settle(&call, &mut effects);
-    assert_eq!(commands(&effects), vec![AnchorCommand::Release { session: session() }]);
+    assert_eq!(commands(&effects), vec![AnchorCommand::Release(Release::new(session()))]);
 }

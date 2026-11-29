@@ -4,6 +4,7 @@
 //! [`B2buaSpawnParams`]; everything from building the config to spawning the
 //! core is [`spawn_b2bua_core`].
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use b2bua::config::B2buaConfig;
@@ -142,19 +143,24 @@ pub(crate) fn spawn_core(
         capacity,
         generations,
     };
-    observe::NodeScope::named(node).enter(|| spawned(endpoint, deps, services, overload, anchor))
+    let anchored = (anchor, sip_addr);
+    observe::NodeScope::named(node).enter(|| spawned(endpoint, deps, services, overload, anchored))
 }
 
-/// The worker on `endpoint`, given the media relay `anchor`.
+/// The worker on `endpoint`, given the media relay `anchor` of the pair
+/// `(anchor, sip_addr)`, the relay sending its notices to the worker's SIP
+/// address.
 #[cfg(feature = "media")]
 fn spawned(
     endpoint: Box<dyn UdpEndpoint>,
     deps: B2buaDeps,
     services: Vec<ServiceDef>,
     overload: Option<OverloadSignal>,
-    anchor: Relay,
+    (anchor, sip_addr): (Relay, SocketAddr),
 ) -> B2buaCore {
-    B2buaCore::spawn_anchored(endpoint, deps, services, overload, anchor)
+    let notices = b2bua::anchor::NoticeAddress::new(sip_addr.to_string());
+    let given = anchor.map(|port| b2bua::anchor::MediaRelay::new(port, notices));
+    B2buaCore::spawn_anchored(endpoint, deps, services, overload, given)
 }
 
 /// The worker on `endpoint`; no relay is given.
@@ -164,7 +170,7 @@ fn spawned(
     deps: B2buaDeps,
     services: Vec<ServiceDef>,
     overload: Option<OverloadSignal>,
-    _anchor: Relay,
+    _anchored: (Relay, SocketAddr),
 ) -> B2buaCore {
     B2buaCore::spawn_with_overload(endpoint, deps, services, overload)
 }

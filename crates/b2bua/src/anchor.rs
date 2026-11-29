@@ -1,14 +1,12 @@
-//! The media relay a host may give the worker ([`AnchorPort`]): a call routed
+//! The media relay a host may give the worker ([`MediaRelay`]): a call routed
 //! while one is given holds a relay session from its initial consult to its
 //! end, and its descriptions name the relay's addresses (`b2bua_core::anchor`).
 //! The session is named from the call ([`session_name`]) and owed from its
 //! creation write, so any node holding the record releases it, by name, with
-//! or without the grant. A worker given none allocates nothing, awaits
-//! nothing more and sends no command: its calls carry no anchor.
+//! or without the grant. The worker drives the relay through the media port
+//! ([`AnchorPort`]). A worker given none opens nothing, awaits nothing more
+//! and sends no command: its calls carry no anchor.
 
-use std::net::SocketAddr;
-
-use async_trait::async_trait;
 use b2bua_core::anchor::{disown_session, grant_session, owe_session};
 use call::{Call, TerminationCause};
 use sip_message::SipRequest;
@@ -20,48 +18,25 @@ use crate::obligations::ObligationSet;
 use crate::router::RouterCtx;
 use crate::setup_budget::SetupBudget;
 
+mod port;
+mod relay;
+
 pub use b2bua_core::anchor::{
     anchor_of, carry_anchor, session_name, session_owed, AnchorCommand, AnchorObligation,
-    AnchorSide, AnchorSideId, CallAnchor, HeldOffer, PartyAddress, ANCHOR_EXT,
+    AnchorSide, AnchorSideId, CallAnchor, Direction, Far, HeldOffer, NoticeAddress, PartyAddress,
+    Release, Statement, Told, Unaddressed, Unbuilt, ANCHOR_EXT,
 };
-
-/// What the relay granted a session: where it receives each side's party.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AnchorGrant {
-    /// Where the relay receives the caller.
-    pub caller: SocketAddr,
-    /// Where the relay receives every party the call dials.
-    pub callee: SocketAddr,
-}
-
-/// The relay granted no session; the text says why.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("media relay refused: {0}")]
-pub struct AnchorRefused(pub String);
+pub use port::{
+    AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, OpenSide, Probe, SessionReport,
+    SideReport, Tally, Unreachable,
+};
+pub use relay::MediaRelay;
+pub(crate) use relay::WorkerRelay;
 
 /// The reason phrase of the 503 a call the relay granted no session gets.
 pub const NO_ANCHOR_REASON: &str = "Service Unavailable - no media relay session";
 
-/// A media relay as the worker drives it. A session is known by its name
-/// alone: an allocation repeated under one name answers the grant it gave,
-/// and a command naming it is taken from any port on the same relay pair,
-/// whichever port allocated it.
-#[async_trait]
-pub trait AnchorPort: Send + Sync {
-    /// The name of the relay pair this port drives: the anchor slot of every
-    /// call it holds a session for names it, from the call's creation write.
-    fn pair(&self) -> &str;
-
-    /// The session `session` of two sides, allocated if the relay holds none
-    /// of that name.
-    async fn allocate(&self, session: &str) -> Result<AnchorGrant, AnchorRefused>;
-
-    /// Hand `command` over, after the commands handed before it; never waits
-    /// for the relay.
-    fn command(&self, command: AnchorCommand);
-}
-
-/// The media relay an initial consult allocates on.
+/// The media relay an initial consult opens on.
 #[derive(Clone, Copy)]
 pub struct Anchoring<'a> {
     port: &'a dyn AnchorPort,
@@ -74,17 +49,17 @@ impl<'a> Anchoring<'a> {
     /// The relay `ctx`'s worker was given, for the consult of the turn a
     /// call is born in; `None` where it was given none.
     pub(crate) fn at_birth(ctx: &'a RouterCtx) -> Option<Self> {
-        ctx.anchor.as_deref().map(|port| Self { port, birth: true })
+        ctx.anchor.as_ref().map(|relay| Self { port: relay.port(), birth: true })
     }
 
     /// The relay `ctx`'s worker was given, for the consult of a call an
-    /// earlier owner's consult may have allocated for; `None` where it was
+    /// earlier owner's consult may have opened for; `None` where it was
     /// given none.
     pub(crate) fn resumed(ctx: &'a RouterCtx) -> Option<Self> {
-        ctx.anchor.as_deref().map(|port| Self { port, birth: false })
+        ctx.anchor.as_ref().map(|relay| Self { port: relay.port(), birth: false })
     }
 
-    /// `call`, routed, holding its session, allocated within `budget`. The
+    /// `call`, routed, holding its session, opened within `budget`. The
     /// call owes the session's release whatever the relay answers.
     pub(crate) async fn allocate(
         self,
@@ -93,8 +68,9 @@ impl<'a> Anchoring<'a> {
     ) -> Result<(), AnchorRefused> {
         let pair = self.port.pair();
         owe_session(call, pair);
+        let open = Open::new(session_name(call), pair);
         let grant = budget
-            .bound(self.port.allocate(session_name(call)))
+            .bound(self.port.open(&open))
             .await
             .unwrap_or_else(|| Err(AnchorRefused("the setup budget ran out".to_string())))?;
         grant_session(call, pair, &CallAnchor::granted(grant.caller, grant.callee));
@@ -137,8 +113,8 @@ pub(crate) async fn allocated(
 /// consulted in, owing the release of a session on the relay `ctx`'s worker
 /// was given; a worker given none leaves it as it is.
 pub(crate) fn owe_from_birth(ctx: &RouterCtx, call: &mut Call) {
-    if let Some(port) = &ctx.anchor {
-        owe_session(call, port.pair());
+    if let Some(relay) = &ctx.anchor {
+        owe_session(call, relay.port().pair());
     }
 }
 
@@ -147,9 +123,9 @@ pub(crate) fn owe_from_birth(ctx: &RouterCtx, call: &mut Call) {
 /// the gates its limiter key's release passed. A record owing none, or a
 /// worker given no relay, sends nothing.
 pub(crate) fn release_owed(ctx: &RouterCtx, call: &Call) {
-    let Some(port) = &ctx.anchor else { return };
+    let Some(relay) = &ctx.anchor else { return };
     if session_owed(call) {
-        port.command(AnchorCommand::Release { session: session_name(call).to_string() });
+        relay.hand_over(AnchorCommand::Release(Release::new(session_name(call))));
     }
 }
 
@@ -158,7 +134,7 @@ pub(crate) fn release_owed(ctx: &RouterCtx, call: &Call) {
 pub(crate) fn releases_in(effects: Vec<FireAndForgetEffect>) -> Vec<FireAndForgetEffect> {
     effects
         .into_iter()
-        .filter(|e| matches!(e, FireAndForgetEffect::Anchor(AnchorCommand::Release { .. })))
+        .filter(|e| matches!(e, FireAndForgetEffect::Anchor(AnchorCommand::Release(_))))
         .collect()
 }
 

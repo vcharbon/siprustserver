@@ -17,15 +17,17 @@ use std::net::SocketAddr;
 
 use call::Call;
 use serde::{Deserialize, Serialize};
-use sip_message::StreamAddress;
+use sip_message::{AnchoredStream, StreamAddress};
 
 mod commands;
 mod crossing;
 mod exchange;
+mod port;
 
 pub use commands::{state_far_addresses, AnchorObligation};
 pub use crossing::{anchor_dialled_invite, anchor_on_leg};
 pub use exchange::{exchange_opened, offer_refused, previewing};
+pub use port::{AnchorCommand, Direction, Far, NoticeAddress, Release, Unaddressed, Unbuilt};
 
 /// The core-reserved `Call.ext` slot the anchor rides in: named with
 /// [`b2bua_sdk::service::CORE_SLOT_PREFIX`], so no service's slice takes it,
@@ -56,16 +58,36 @@ pub struct CallAnchor {
 pub struct HeldOffer {
     /// The side whose party made the offer.
     pub side: AnchorSideId,
-    /// Where the offer says that party receives, once answered.
+    /// What the offer states of the anchored stream, once answered; `None`:
+    /// it has no stream to anchor.
+    pub stated: Option<Statement>,
+}
+
+/// What a party's description states of the anchored stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Statement {
+    /// Where the party receives; `None`: at the unspecified address, a hold
+    /// (RFC 3264 §8.4), its side keeping the address it had.
     pub far: Option<PartyAddress>,
+    /// Its stream's direction, receiving nothing at the unspecified address.
+    pub direction: Direction,
+}
+
+impl From<AnchoredStream> for Statement {
+    fn from(stated: AnchoredStream) -> Self {
+        let far = stated.address.map(PartyAddress::from);
+        let direction = Direction::from(stated.direction);
+        let direction = if far.is_some() { direction } else { direction.unreceiving() };
+        Self { far, direction }
+    }
 }
 
 /// Where a party says it receives the anchored stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PartyAddress {
-    /// At this IP literal and port: the relay hears the party there and
-    /// sends to it.
-    At(SocketAddr),
+    /// RTP at this IP literal and port, RTCP at `rtcp`: the relay hears the
+    /// party there and sends to it.
+    At { rtp: SocketAddr, rtcp: Option<SocketAddr> },
     /// At a domain name (RFC 4566 §5.7), which the stack does not resolve:
     /// the relay is told of no address, and the stream carries no media.
     Named,
@@ -74,10 +96,17 @@ pub enum PartyAddress {
 impl From<StreamAddress> for PartyAddress {
     fn from(stated: StreamAddress) -> Self {
         match stated {
-            StreamAddress::At(at) => Self::At(at),
+            StreamAddress::At { rtp, rtcp } => Self::At { rtp, rtcp },
             StreamAddress::Named => Self::Named,
         }
     }
+}
+
+/// What the shell was last told of a side: its far address and direction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Told {
+    pub far: PartyAddress,
+    pub direction: Direction,
 }
 
 /// One side of the relay session.
@@ -89,13 +118,17 @@ pub struct AnchorSide {
     /// Where this side's party receives, by the last of its descriptions in
     /// effect: an in-dialog offer takes effect once answered.
     pub far: Option<PartyAddress>,
-    /// The far address the shell was last told of.
-    pub stated: Option<PartyAddress>,
+    /// The direction this side's party states, by the last of its
+    /// descriptions in effect.
+    #[serde(default, skip_serializing_if = "Direction::is_sendrecv")]
+    pub direction: Direction,
+    /// What the shell was last told of this side.
+    pub stated: Option<Told>,
 }
 
 impl AnchorSide {
     fn new(local: SocketAddr) -> Self {
-        Self { local, far: None, stated: None }
+        Self { local, far: None, direction: Direction::SendRecv, stated: None }
     }
 }
 
@@ -106,21 +139,6 @@ pub enum AnchorSideId {
     Caller,
     /// The side facing every leg the stack dials.
     Callee,
-}
-
-/// What the shell does for an anchored call, after the turn and with no
-/// answer for the call to wait on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AnchorCommand {
-    /// Side `side` of `session` hears its party only from `far`, and sends
-    /// the other side's media to it.
-    Far { session: String, side: AnchorSideId, far: SocketAddr },
-    /// Side `side`'s party of `session` names a domain, no address the
-    /// relay can send to ([`PartyAddress::Named`]): the side keeps the far
-    /// address it holds, and the shell counts the case.
-    Unaddressed { session: String, side: AnchorSideId },
-    /// `session` is released: the call holding it has ended.
-    Release { session: String },
 }
 
 impl CallAnchor {

@@ -47,7 +47,7 @@ fn bench_of(pairs: u16) -> Bench {
 
 async fn allocate(actor: &mut Actor, session: SessionId, side: Side) -> PortPair {
     let (reply, answer) = oneshot::channel();
-    let _ = actor.command(Command::Allocate { session, side, reply }).await;
+    let _ = actor.command(Command::Allocate { session, name: None, side, reply }).await;
     answer.await.unwrap().unwrap()
 }
 
@@ -89,7 +89,10 @@ async fn a_stale_arrival_queued_beside_release_and_allocate_reaches_no_session()
     let (release, released) = oneshot::channel();
     commands_tx.send(Command::Release { session: first, reply: release }).await.unwrap();
     let (reply, allocated) = oneshot::channel();
-    commands_tx.send(Command::Allocate { session: next, side: Side::A, reply }).await.unwrap();
+    commands_tx
+        .send(Command::Allocate { session: next, name: None, side: Side::A, reply })
+        .await
+        .unwrap();
     let far = FarAddress::new(ALICE.parse().unwrap());
     let (reply, stated) = oneshot::channel();
     commands_tx

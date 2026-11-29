@@ -2,6 +2,7 @@
 //! two sides, on the relay pair [`PAIR`], and keeps the name of every
 //! session it granted and of every release it was handed.
 
+use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
@@ -9,7 +10,9 @@ use async_trait::async_trait;
 use b2bua_core::anchor::owe_session;
 use call::Call;
 
-use crate::anchor::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused};
+use crate::anchor::{
+    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, Probe, Unreachable,
+};
 use crate::config::B2buaConfig;
 use crate::decision::CallDecisionEngine;
 use crate::initial_invite::build_initial_call;
@@ -84,14 +87,26 @@ impl AnchorPort for Relay {
         PAIR
     }
 
-    async fn allocate(&self, session: &str) -> Result<AnchorGrant, AnchorRefused> {
-        self.granted.lock().unwrap().push(session.to_string());
+    async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
+        self.granted.lock().unwrap().push(open.session.clone());
         Ok(AnchorGrant { caller: at(30000), callee: at(30002) })
     }
 
-    fn command(&self, command: AnchorCommand) {
-        if let AnchorCommand::Release { session } = command {
-            self.released.lock().unwrap().push(session);
+    async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
+        if let AnchorCommand::Release(release) = command {
+            self.released.lock().unwrap().push(release.session.clone());
         }
+        Ok(Answer::Taken)
+    }
+
+    async fn list(&self) -> Result<BTreeSet<String>, Unreachable> {
+        Ok(self.probe().await?.held)
+    }
+
+    async fn probe(&self) -> Result<Probe, Unreachable> {
+        let granted: BTreeSet<String> = self.granted().into_iter().collect();
+        let released: BTreeSet<String> = self.released().into_iter().collect();
+        let held = granted.difference(&released).cloned().collect();
+        Ok(Probe { held, granted, released })
     }
 }

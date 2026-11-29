@@ -148,7 +148,7 @@ impl B2buaCore {
         deps: B2buaDeps,
         services: Vec<ServiceDef>,
         overload: Option<OverloadSignal>,
-        anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
+        anchor: Option<crate::anchor::MediaRelay>,
     ) -> Self {
         Self::spawn_given(endpoint, deps, services, overload, anchor)
     }
@@ -160,7 +160,7 @@ impl B2buaCore {
         deps: B2buaDeps,
         services: Vec<ServiceDef>,
         overload: Option<OverloadSignal>,
-        #[cfg(feature = "media")] anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
+        #[cfg(feature = "media")] anchor: Option<crate::anchor::MediaRelay>,
     ) -> Self {
         let B2buaDeps {
             config,
@@ -379,6 +379,12 @@ impl B2buaCore {
         );
         #[cfg(feature = "media")]
         let obligations = crate::anchor::obligations(anchor.is_some());
+        #[cfg(feature = "media")]
+        let anchor = anchor.map(|given| {
+            let (relay, sender) = crate::anchor::WorkerRelay::start(given);
+            tasks.push(sender);
+            relay
+        });
         #[cfg(not(feature = "media"))]
         let obligations = crate::obligations::ObligationSet::core();
         let ctx = Arc::new(RouterCtx {

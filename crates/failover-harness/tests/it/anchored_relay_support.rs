@@ -5,12 +5,15 @@
 //! rules, and each party's player at its own address (RFC 5737), apart from
 //! the relay's.
 
+use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use b2bua::anchor::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused};
+use b2bua::anchor::{
+    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, Probe, Unreachable,
+};
 use failover_harness::FailoverHarness;
 use media_anchor::RelayAnchor;
 use media_harness::player::{Player, PlayerConfig};
@@ -63,7 +66,7 @@ pub(crate) fn forwarding(name: &str) -> (FailoverHarness, ForwardingRelay) {
     let element = fh.media_element("relay");
     let config = RelayConfig::new(RELAY_IP, FIRST_PORT, 8, Duration::from_secs(30)).unwrap();
     let (relay, notices) = media_relay::spawn(element.network(), config);
-    let anchor = RelayAnchor::spawn(relay.clone(), RELAY_IP, PAIR);
+    let anchor = RelayAnchor::new(relay.clone(), RELAY_IP, PAIR);
     let named = Arc::new(Named { port: Arc::new(anchor.clone()), names: Mutex::default() });
     let port: Arc<dyn AnchorPort> = Arc::new(Pairing { inner: named.clone(), element });
     let relay =
@@ -149,13 +152,21 @@ impl AnchorPort for Named {
         self.port.pair()
     }
 
-    async fn allocate(&self, session: &str) -> Result<AnchorGrant, AnchorRefused> {
-        self.names.lock().unwrap().push(session.to_string());
-        self.port.allocate(session).await
+    async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
+        self.names.lock().unwrap().push(open.session.clone());
+        self.port.open(open).await
     }
 
-    fn command(&self, command: AnchorCommand) {
-        self.port.command(command);
+    async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
+        self.port.send(command).await
+    }
+
+    async fn list(&self) -> Result<BTreeSet<String>, Unreachable> {
+        self.port.list().await
+    }
+
+    async fn probe(&self) -> Result<Probe, Unreachable> {
+        self.port.probe().await
     }
 }
 
@@ -173,15 +184,23 @@ impl AnchorPort for Pairing {
         self.inner.pair()
     }
 
-    async fn allocate(&self, session: &str) -> Result<AnchorGrant, AnchorRefused> {
-        let grant = self.inner.allocate(session).await?;
+    async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
+        let grant = self.inner.open(open).await?;
         let rtcp = |rtp: SocketAddr| SocketAddr::new(rtp.ip(), rtp.port() + 1);
         self.element.pair(grant.caller, grant.callee);
         self.element.pair(rtcp(grant.caller), rtcp(grant.callee));
         Ok(grant)
     }
 
-    fn command(&self, command: AnchorCommand) {
-        self.inner.command(command)
+    async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
+        self.inner.send(command).await
+    }
+
+    async fn list(&self) -> Result<BTreeSet<String>, Unreachable> {
+        self.inner.list().await
+    }
+
+    async fn probe(&self) -> Result<Probe, Unreachable> {
+        self.inner.probe().await
     }
 }

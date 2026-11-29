@@ -34,7 +34,7 @@ fn far(call: &Call, side: AnchorSideId) -> Option<std::net::SocketAddr> {
         AnchorSideId::Callee => anchor.callee.far,
     };
     match far? {
-        PartyAddress::At(at) => Some(at),
+        PartyAddress::At { rtp, .. } => Some(rtp),
         PartyAddress::Named => None,
     }
 }

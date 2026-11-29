@@ -5,7 +5,7 @@
 
 use std::net::SocketAddr;
 
-use crate::sdp_address::connection_ip;
+use crate::sdp_address::{attribute, connection_ip, stated_rtcp};
 use crate::sdp_doc::{extract_direction, extract_rtpmaps, parse_sdp_body, MediaLine, SdpDirection};
 
 /// What a description states of its first audio stream.
@@ -65,22 +65,10 @@ fn rtp_address(media: &MediaLine, session_c: Option<&str>) -> Option<SocketAddr>
 
 /// Where `media`, its RTP received at `rtp`, receives RTCP.
 fn rtcp_address(media: &MediaLine, rtp: SocketAddr) -> SocketAddr {
-    let attribute = |name: &str| {
-        media.attributes.iter().find_map(|a| {
-            let (key, value) = a.split_once(':').unwrap_or((a.as_str(), ""));
-            let trim = crate::whitespace::trim;
-            trim(key).eq_ignore_ascii_case(name).then(|| trim(value))
-        })
-    };
-    if let Some(value) = attribute("rtcp") {
-        let mut fields = crate::whitespace::split(value);
-        if let Some(port) = fields.next().and_then(|p| p.parse::<u16>().ok()) {
-            let rest: Vec<&str> = fields.collect();
-            let ip = connection_ip(&rest.join(" ")).unwrap_or(rtp.ip());
-            return SocketAddr::new(ip, port);
-        }
+    if let Some(stated) = stated_rtcp(media, rtp) {
+        return stated;
     }
-    if attribute("rtcp-mux").is_some() {
+    if attribute(media, "rtcp-mux").is_some() {
         return rtp;
     }
     SocketAddr::new(rtp.ip(), rtp.port().saturating_add(1))

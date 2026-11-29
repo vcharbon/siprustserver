@@ -1,17 +1,16 @@
-//! The anchor's command task: each command the B2BUA handed over, run
-//! against the relay in the order handed over, one at a time.
+//! The port's commands as the relay runs them, each answered and counted.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 
-use b2bua::anchor::{AnchorCommand, AnchorSideId};
-use media_relay::RelayHandle;
-use media_relay_core::{FarAddress, Side};
-use tokio::sync::mpsc;
+use b2bua::anchor::{
+    AnchorCommand, AnchorSideId, Answer, SessionReport, SideReport, Tally, Unreachable,
+};
+use media_relay::{ExpectFarFailure, RelayHandle};
+use media_relay_core::{ExpectFarError, FarAddress, Flow, Release, Side};
 
 use crate::session_id;
 
-/// What the command task counts.
+/// What the port counts.
 #[derive(Debug, Default)]
 pub(crate) struct Counters {
     /// The commands the relay refused or could not take.
@@ -21,46 +20,56 @@ pub(crate) struct Counters {
     pub(crate) unaddressed: AtomicU64,
 }
 
-/// What became of one command.
-enum Outcome {
-    Taken,
-    Refused,
-    Unaddressed,
-}
-
-/// Run every command of `queue` on `relay` until the queue closes, counting
-/// on `counters` each one the relay refuses or cannot take and each side
-/// left unaddressed.
-pub(crate) async fn run(
-    relay: RelayHandle,
-    mut queue: mpsc::UnboundedReceiver<AnchorCommand>,
-    counters: Arc<Counters>,
-) {
-    while let Some(command) = queue.recv().await {
-        let counter = match perform(&relay, command).await {
-            Outcome::Taken => continue,
-            Outcome::Refused => &counters.refused,
-            Outcome::Unaddressed => &counters.unaddressed,
-        };
-        counter.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-/// What `relay` made of `command`, its session known by its name alone.
-async fn perform(relay: &RelayHandle, command: AnchorCommand) -> Outcome {
-    let taken = match command {
-        AnchorCommand::Far { session, side, far } => {
-            let session = session_id::of(&session);
-            relay.expect_far(session, relay_side(side), FarAddress::new(far)).await.is_ok()
+/// What `relay` made of `command`, its session known by its name alone,
+/// counted on `counters`: each command refused or not taken, and each side
+/// unaddressed.
+pub(crate) async fn perform(
+    relay: &RelayHandle,
+    command: &AnchorCommand,
+    counters: &Counters,
+) -> Result<Answer, Unreachable> {
+    let answer = match command {
+        AnchorCommand::Far(far) => {
+            let session = session_id::of(&far.session);
+            let stated = FarAddress { rtp: far.rtp, rtcp: far.rtcp };
+            match relay.expect_far(session, relay_side(far.side), stated).await {
+                Ok(_) => Ok(Answer::Taken),
+                Err(ExpectFarFailure::Refused(ExpectFarError::NotHeld(_))) => Ok(Answer::NotHeld),
+                Err(ExpectFarFailure::Refused(refused)) => Ok(Answer::Refused(refused.to_string())),
+                Err(ExpectFarFailure::Closed(closed)) => Err(Unreachable(closed.to_string())),
+            }
         }
-        AnchorCommand::Unaddressed { .. } => return Outcome::Unaddressed,
-        AnchorCommand::Release { session } => relay.release(session_id::of(&session)).await.is_ok(),
+        AnchorCommand::Unaddressed(_) => {
+            counters.unaddressed.fetch_add(1, Ordering::Relaxed);
+            return Ok(Answer::Taken);
+        }
+        AnchorCommand::Release(release) => {
+            match relay.release(session_id::of(&release.session)).await {
+                Ok(Release::Released(report)) => Ok(Answer::Released(reported(&report))),
+                Ok(Release::NotHeld) => return Ok(Answer::NotHeld),
+                Err(closed) => Err(Unreachable(closed.to_string())),
+            }
+        }
     };
-    if taken {
-        Outcome::Taken
-    } else {
-        Outcome::Refused
+    if !matches!(answer, Ok(Answer::Taken | Answer::Released(_))) {
+        counters.refused.fetch_add(1, Ordering::Relaxed);
     }
+    answer
+}
+
+/// The B2BUA's report of the relay's `report`, its side A the caller's.
+fn reported(report: &media_relay_core::SessionReport) -> SessionReport {
+    let side = |side| {
+        report.side(side).map(|s| SideReport {
+            received: tally(s.counters.received),
+            sent: tally(s.counters.sent),
+        })
+    };
+    SessionReport { caller: side(Side::A), callee: side(Side::B) }
+}
+
+fn tally(flow: Flow) -> Tally {
+    Tally { packets: flow.packets, bytes: flow.bytes }
 }
 
 /// The relay side facing the B2BUA's side `side`.

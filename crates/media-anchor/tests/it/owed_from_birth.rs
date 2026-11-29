@@ -6,12 +6,15 @@
 //! INVITE's turn created. A call its decision refuses in that turn owes no
 //! session and asks the relay for nothing.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use b2bua::anchor::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused};
+use b2bua::anchor::{
+    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, Probe, Unreachable,
+};
 use b2bua::decision::test_adapter::reject;
 use b2bua::decision::ScriptedDecisionEngine;
 use b2bua_harness::{settle_until, B2buaSut};
@@ -33,14 +36,22 @@ impl AnchorPort for Granted {
         self.anchor.pair()
     }
 
-    async fn allocate(&self, call: &str) -> Result<AnchorGrant, AnchorRefused> {
-        let granted = self.anchor.allocate(call).await;
+    async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
+        let granted = self.anchor.open(open).await;
         assert!(granted.is_ok(), "the relay grants the call its session");
         panic!("the opening turn panics once the relay allocated");
     }
 
-    fn command(&self, command: AnchorCommand) {
-        self.anchor.command(command);
+    async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
+        self.anchor.send(command).await
+    }
+
+    async fn list(&self) -> Result<BTreeSet<String>, Unreachable> {
+        self.anchor.list().await
+    }
+
+    async fn probe(&self) -> Result<Probe, Unreachable> {
+        self.anchor.probe().await
     }
 }
 
@@ -57,15 +68,23 @@ impl AnchorPort for SideAOnly {
         self.anchor.pair()
     }
 
-    async fn allocate(&self, call: &str) -> Result<AnchorGrant, AnchorRefused> {
+    async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
         let relay = self.relay.get().expect("the scene's relay is handed over");
-        let side_a = relay.allocate(RelayAnchor::relay_session(call), Side::A).await;
+        let side_a = relay.allocate(RelayAnchor::relay_session(&open.session), Side::A).await;
         assert!(side_a.is_ok(), "the relay grants the session's side A");
         std::future::pending().await
     }
 
-    fn command(&self, command: AnchorCommand) {
-        self.anchor.command(command);
+    async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
+        self.anchor.send(command).await
+    }
+
+    async fn list(&self) -> Result<BTreeSet<String>, Unreachable> {
+        self.anchor.list().await
+    }
+
+    async fn probe(&self) -> Result<Probe, Unreachable> {
+        self.anchor.probe().await
     }
 }
 
@@ -139,14 +158,22 @@ impl AnchorPort for Counted {
         self.anchor.pair()
     }
 
-    async fn allocate(&self, call: &str) -> Result<AnchorGrant, AnchorRefused> {
+    async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
         self.asked.allocations.fetch_add(1, Ordering::Relaxed);
-        self.anchor.allocate(call).await
+        self.anchor.open(open).await
     }
 
-    fn command(&self, command: AnchorCommand) {
+    async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
         self.asked.commands.fetch_add(1, Ordering::Relaxed);
-        self.anchor.command(command);
+        self.anchor.send(command).await
+    }
+
+    async fn list(&self) -> Result<BTreeSet<String>, Unreachable> {
+        self.anchor.list().await
+    }
+
+    async fn probe(&self) -> Result<Probe, Unreachable> {
+        self.anchor.probe().await
     }
 }
 

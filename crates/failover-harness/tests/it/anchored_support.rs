@@ -9,7 +9,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use b2bua::anchor::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused};
+use b2bua::anchor::{
+    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, Probe, SessionReport,
+    Unreachable,
+};
 use failover_harness::FailoverHarness;
 
 /// The shared relay's sessions, by name.
@@ -61,9 +64,9 @@ impl AnchorPort for SharedRelay {
         "pair-a"
     }
 
-    async fn allocate(&self, session: &str) -> Result<AnchorGrant, AnchorRefused> {
-        self.held.lock().unwrap().insert(session.to_string());
-        self.asked.lock().unwrap().push(session.to_string());
+    async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
+        self.held.lock().unwrap().insert(open.session.clone());
+        self.asked.lock().unwrap().push(open.session.clone());
         if self.hang_next.swap(false, Ordering::SeqCst) {
             *self.hung.lock().unwrap() = tokio::task::try_id();
             std::future::pending::<()>().await;
@@ -71,11 +74,22 @@ impl AnchorPort for SharedRelay {
         Ok(AnchorGrant { caller: at(30000), callee: at(30002) })
     }
 
-    fn command(&self, command: AnchorCommand) {
-        if let AnchorCommand::Release { session } = command {
-            self.held.lock().unwrap().remove(&session);
-            self.released.lock().unwrap().push(session);
-        }
+    async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
+        let AnchorCommand::Release(release) = command else { return Ok(Answer::Taken) };
+        let held = self.held.lock().unwrap().remove(&release.session);
+        self.released.lock().unwrap().push(release.session.clone());
+        Ok(if held { Answer::Released(SessionReport::default()) } else { Answer::NotHeld })
+    }
+
+    async fn list(&self) -> Result<BTreeSet<String>, Unreachable> {
+        Ok(self.held.lock().unwrap().clone())
+    }
+
+    async fn probe(&self) -> Result<Probe, Unreachable> {
+        let held = self.held.lock().unwrap().clone();
+        let granted = self.asked.lock().unwrap().iter().cloned().collect();
+        let released = self.released.lock().unwrap().iter().cloned().collect();
+        Ok(Probe { held, granted, released })
     }
 }
 

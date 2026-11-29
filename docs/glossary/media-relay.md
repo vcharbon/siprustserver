@@ -160,7 +160,11 @@ Not built for an anchored call:
 - more than one stream: the first audio stream on a port other than 0 is
   anchored, every other one is put on port 0;
 - ICE: `a=candidate` and `a=remote-candidates` ride as written;
-- a party's own `a=rtcp` port: the relay sends RTCP to the port above RTP;
+- a stream's direction (RFC 3264 §6.1): each `Far` states it, and a party
+  at the unspecified address as receiving nothing, but the simulated relay
+  forwards both ways whatever it states;
+- `a=rtcp-mux` (RFC 5761): a party's own `a=rtcp` is its RTCP address, else
+  the port above RTP;
 - an IPv6 far address on an IPv4 relay;
 - a multipart dialled INVITE, which leaves as it is;
 - forking: the last fork's description gives the callee side's far address.

@@ -1,24 +1,39 @@
-//! A session description anchored on a media relay: where its author receives
-//! the stream the relay carries, and the description moved onto the relay.
+//! A session description anchored on a media relay: what its author states
+//! of the stream the relay carries, and the description moved onto the relay.
 //!
 //! A relay that anchors a call's media receives each party's stream on an
 //! address of its own, so the description a party receives names the relay's
 //! address in place of the other party's ([`anchor_description`]), and the
-//! relay is told where each author receives ([`anchored_stream`]). One stream
-//! of a description is anchored: its first audio stream on a port other than
-//! 0. The rewrite works on octets (RFC 4566 §5): a
-//! line it does not rewrite rides as written, whatever bytes it holds.
+//! relay is told where each author receives and in which direction its
+//! stream flows ([`anchored_stream`]). One stream of a description is
+//! anchored: its first audio stream on a port other than 0. The rewrite
+//! works on octets (RFC 4566 §5): a line it does not rewrite rides as
+//! written, whatever bytes it holds.
 
 use std::net::{IpAddr, SocketAddr};
 
-use crate::sdp_address::{address_type, connection_ip};
-use crate::sdp_doc::{media_line, parse_sdp_body, MediaLine};
+use crate::sdp_address::{address_type, connection_ip, stated_rtcp};
+use crate::sdp_doc::{extract_direction, media_line, parse_sdp_body, MediaLine, SdpDirection};
+
+/// What an author states of its anchored stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnchoredStream {
+    /// Where it receives the stream; `None` at the unspecified address
+    /// (`0.0.0.0` or `::`, a hold, RFC 3264 §8.4) or with no connection
+    /// address.
+    pub address: Option<StreamAddress>,
+    /// The direction its attributes state, media-level over session-level,
+    /// `sendrecv` where neither states one (RFC 3264 §6.1).
+    pub direction: SdpDirection,
+}
 
 /// Where an author says it receives the anchored stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StreamAddress {
-    /// At this IP literal and port.
-    At(SocketAddr),
+    /// RTP at this IP literal and port, and RTCP at `rtcp`: the stream's own
+    /// `a=rtcp` (RFC 3605 §2.1), else the port above RTP's (RFC 3550 §11);
+    /// `None` on RTP port 65535 with no `a=rtcp`.
+    At { rtp: SocketAddr, rtcp: Option<SocketAddr> },
     /// At an address that is no IP literal of its address type (a domain
     /// name, RFC 4566 §5.7), which the stack does not resolve.
     Named,
@@ -36,21 +51,28 @@ fn is_active(media: &MediaLine) -> bool {
     media.port.is_some_and(|port| port != 0)
 }
 
-/// Where `sdp` says its anchored stream is received: the connection address
-/// that applies to it (its own `c=` line, else the session's, RFC 4566 §5.7)
-/// and its `m=` port. `None` where it has no anchored stream, or that
-/// address is unspecified (`0.0.0.0` or `::`, a hold, RFC 3264 §8.4) or
-/// absent.
-pub fn anchored_stream(sdp: &[u8]) -> Option<StreamAddress> {
+/// What `sdp` states of its anchored stream: where it is received, by the
+/// connection address that applies to it (its own `c=` line, else the
+/// session's, RFC 4566 §5.7) and its `m=` port, and its direction. `None`
+/// where it has no anchored stream.
+pub fn anchored_stream(sdp: &[u8]) -> Option<AnchoredStream> {
     let doc = parse_sdp_body(sdp)?;
     let media = doc.media.iter().find(|m| is_anchored_stream(m))?;
     let port = u16::try_from(media.port?).ok()?;
-    let c_line = media.c_line.as_deref().or(doc.c_line.as_deref())?;
-    match connection_ip(c_line) {
+    let direction = extract_direction(&doc, media);
+    let c_line = media.c_line.as_deref().or(doc.c_line.as_deref());
+    let address = c_line.and_then(|c_line| match connection_ip(c_line) {
         Some(ip) if ip.is_unspecified() => None,
-        Some(ip) => Some(StreamAddress::At(SocketAddr::new(ip, port))),
+        Some(ip) => Some(received_at(media, SocketAddr::new(ip, port))),
         None => Some(StreamAddress::Named),
-    }
+    });
+    Some(AnchoredStream { address, direction })
+}
+
+/// The stream `media` receives RTP of at `rtp`, with where it receives RTCP.
+fn received_at(media: &MediaLine, rtp: SocketAddr) -> StreamAddress {
+    let above = || rtp.port().checked_add(1).map(|port| SocketAddr::new(rtp.ip(), port));
+    StreamAddress::At { rtp, rtcp: stated_rtcp(media, rtp).or_else(above) }
 }
 
 /// `sdp` with its anchored stream received at `at`:

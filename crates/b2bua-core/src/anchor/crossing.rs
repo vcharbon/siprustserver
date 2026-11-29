@@ -1,5 +1,5 @@
 //! A description crossing an anchored call: moved onto the relay's side
-//! facing the leg it leaves on, and its author's address noted for that
+//! facing the leg it leaves on, and what its author states noted for that
 //! author's side ([`sip_message::anchored_stream`], [`super::exchange`]).
 
 use std::ops::Range;
@@ -7,14 +7,14 @@ use std::ops::Range;
 use call::{Call, Leg};
 use sip_message::{anchor_description, anchored_stream, Bytes};
 
-use super::{anchor_of, facing, session_owed, set_anchor, PartyAddress};
+use super::{anchor_of, facing, session_owed, set_anchor, Statement};
 use crate::effects::{OutboundBody, OutboundSipEffect};
 use crate::rules::relay::{Author, Carried};
 
 /// `body`, holding a description at `description` written by `author`, as it
 /// leaves on `leg_id` of an anchored `call`, with where `body` then holds the
 /// description: moved onto the side facing `leg_id`, the author's side noting
-/// where a peer author receives. A description outside any exchange, a body
+/// what a peer author states. A description outside any exchange, a body
 /// holding none, and a call carrying no anchor leave as they are.
 pub fn anchor_on_leg(
     call: &mut Call,
@@ -42,7 +42,7 @@ pub fn anchor_on_leg(
 
 /// The INVITE `effect` dials on `leg` of an anchored `call`, its
 /// description, written by `by` (`None`: the caller, her INVITE's
-/// description), moved onto the callee side and a peer author's address
+/// description), moved onto the callee side and what a peer author states
 /// noted. The leg's record of the INVITE is rebound to the moved bytes, so
 /// every copy a node sends from the record is the INVITE that left
 /// (RFC 3261 §17.1.1.2). A body that is not one description whole (a
@@ -69,7 +69,7 @@ pub fn anchor_dialled_invite(
 }
 
 /// `sdp`, standing `carried`, moved onto the side of `call`'s anchor facing
-/// `leg_id`, the side facing a peer `author` noting where it receives
+/// `leg_id`, the side facing a peer `author` noting what it states
 /// ([`super::exchange`]); `None` when `call` carries no anchor.
 fn anchored(
     call: &mut Call,
@@ -82,8 +82,8 @@ fn anchored(
     let moved = anchor_description(sdp, anchor.side(facing(call, leg_id)).local);
     if let Author::Leg(from) = author {
         let before = anchor.clone();
-        let far = anchored_stream(sdp).map(PartyAddress::from);
-        super::exchange::note(&mut anchor, facing(call, from), carried, far);
+        let stated = anchored_stream(sdp).map(Statement::from);
+        super::exchange::note(&mut anchor, facing(call, from), carried, stated);
         if anchor != before {
             set_anchor(call, &anchor);
         }

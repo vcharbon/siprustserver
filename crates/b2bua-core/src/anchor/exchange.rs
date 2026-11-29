@@ -1,7 +1,8 @@
-//! Where each side's party receives, exchange by exchange (RFC 3264 §8). A
-//! description of the initial INVITE's exchange, and the first a side's
-//! party states, take effect as they cross: no earlier address stands.
-//! Inside the dialog an offer's address is held ([`HeldOffer`]) until its
+//! Where each side's party receives and which way its stream flows, exchange
+//! by exchange (RFC 3264 §8). A description of the initial INVITE's
+//! exchange, and the first a side's party states, take effect as they
+//! cross: no earlier address stands.
+//! Inside the dialog what an offer states is held ([`HeldOffer`]) until its
 //! answer crosses, the session staying as it was meanwhile (§8.3.1): in a
 //! 2xx, a provisional that reaches the offerer reliable (RFC 3262), an ACK,
 //! or a PRACK or UPDATE exchange; a provisional that reaches it unreliable
@@ -10,38 +11,42 @@
 
 use call::Call;
 
-use super::{anchor_of, facing, set_anchor, AnchorSideId, CallAnchor, HeldOffer, PartyAddress};
+use super::{anchor_of, facing, set_anchor, AnchorSideId, CallAnchor, HeldOffer, Statement};
 use crate::rules::relay::Carried;
 
-/// `anchor`, `side`'s party having stated `far` (`None`: it states none, a
-/// hold or no stream to anchor) in a description standing `carried`.
+/// `anchor`, `side`'s party having stated `stated` (`None`: no stream to
+/// anchor) in a description standing `carried`.
 pub(super) fn note(
     anchor: &mut CallAnchor,
     side: AnchorSideId,
     carried: Carried,
-    far: Option<PartyAddress>,
+    stated: Option<Statement>,
 ) {
     if carried != Carried::Opening {
         match anchor.offered.take() {
             Some(offer) if offer.side != side => {
-                settle(anchor, offer.side, offer.far);
-                settle(anchor, side, far);
+                settle(anchor, offer.side, offer.stated);
+                settle(anchor, side, stated);
                 return;
             }
             _ if anchor.side(side).far.is_some() => {
-                anchor.offered = Some(HeldOffer { side, far });
+                anchor.offered = Some(HeldOffer { side, stated });
                 return;
             }
             _ => {}
         }
     }
-    settle(anchor, side, far);
+    settle(anchor, side, stated);
 }
 
-/// `side`'s party receives at `far`, where it names one.
-fn settle(anchor: &mut CallAnchor, side: AnchorSideId, far: Option<PartyAddress>) {
-    if let Some(far) = far {
-        anchor.side_mut(side).far = Some(far);
+/// `side`'s party states `stated`: its direction, and where it receives,
+/// where it names that.
+fn settle(anchor: &mut CallAnchor, side: AnchorSideId, stated: Option<Statement>) {
+    let Some(stated) = stated else { return };
+    let side = anchor.side_mut(side);
+    side.direction = stated.direction;
+    if let Some(far) = stated.far {
+        side.far = Some(far);
     }
 }
 
