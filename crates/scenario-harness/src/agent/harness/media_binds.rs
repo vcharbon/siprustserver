@@ -8,6 +8,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use layer_harness::{NetworkTag, Stamped};
+use media_harness::player::{Player, PlayerConfig};
 use rtp_rules::Tolerance;
 use rtp_trace::StreamOptions;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
@@ -56,6 +57,36 @@ impl Harness {
         (ep, addr)
     }
 
+    /// A simulated party's RTP player named `name`, bound at `addr` by
+    /// [`bind_media_peer`](Self::bind_media_peer), its refused sends watched
+    /// by the run's ledger: a send it could not make fails the run at
+    /// [`finish`](Self::finish) or drop.
+    pub async fn media_player(&self, name: &str, addr: &str) -> Player {
+        let (endpoint, at) = self.bind_media_peer(name, addr).await;
+        let player = Player::new(endpoint, PlayerConfig::for_address(at))
+            .unwrap_or_else(|e| panic!("{name}'s player: {e}"));
+        self.voices.watch(name, &player);
+        player
+    }
+
+    /// [`media_player`](Self::media_player) playing by `config`, bound for
+    /// RTP at `addr` and for RTCP at the port above (RFC 3550 §11), the RTCP
+    /// bind on a lane `<name>-rtcp`.
+    pub async fn media_player_with_rtcp(
+        &self,
+        name: &str,
+        addr: &str,
+        config: PlayerConfig,
+    ) -> Player {
+        let (rtp, at) = self.bind_media_peer(name, addr).await;
+        let rtcp_at = SocketAddr::new(at.ip(), at.port().saturating_add(1)).to_string();
+        let (rtcp, _) = self.bind_media_peer(format!("{name}-rtcp"), &rtcp_at).await;
+        let player =
+            Player::with_rtcp(rtp, rtcp, config).unwrap_or_else(|e| panic!("{name}'s player: {e}"));
+        self.voices.watch(name, &player);
+        player
+    }
+
     /// The media hold of an agent bound on this harness: unbound until the
     /// agent asks ([`Agent::media`](crate::Agent::media)).
     pub(crate) fn agent_voice(&self) -> AgentVoice {
@@ -69,16 +100,9 @@ impl Harness {
             return;
         }
         self.voices.check_sends();
-        if let Some(failure) = self.misheard_failure() {
+        if let Some(failure) = self.voices.misheard_failure(&self.name) {
             panic!("{failure}");
         }
-    }
-
-    /// The listener judgement's failure ([`AgentMedia::hears`](crate::AgentMedia::hears)),
-    /// `None` when every listener heard right.
-    fn misheard_failure(&self) -> Option<String> {
-        let wrong = self.voices.misheard()?;
-        Some(format!("[{}] red because a listener heard the wrong audio:\n{wrong}", self.name))
     }
 
     /// Read the run's RTP streams with `options` in its artifacts and its
@@ -115,6 +139,6 @@ impl Harness {
         let rules = self.media_gate(&events, &self.waivers.borrow()).and_then(|gate| {
             (!gate.gating.is_empty()).then(|| render_media_panic(&self.name, &gate.gating))
         });
-        rules.or_else(|| self.misheard_failure())
+        rules.or_else(|| self.voices.misheard_failure(&self.name))
     }
 }

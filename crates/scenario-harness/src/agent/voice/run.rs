@@ -15,7 +15,7 @@ use media_harness::{
     classify, reference_clip, Classification, ClassifyOptions, ClipName, SendLedger,
 };
 use sip_net::{BindUdpOpts, SignalingNetwork};
-use sip_net_testkit::{ParanoidSignalingNetwork, RecordingSignalingNetwork};
+use sip_net_testkit::{ParanoidSignalingNetwork, RecordingSignalingNetwork, RfcFinding};
 
 use super::Voice;
 
@@ -25,6 +25,10 @@ const FIRST_PORT: u16 = 16384;
 
 /// The clips the run's voices say, one each.
 const CLIPS: [ClipName; 3] = [ClipName::Alice, ClipName::Bob, ClipName::Charlie];
+
+/// The rule a listener that heard other than the run expects is reported
+/// under where the run's end collects its findings.
+const LISTENER_RULE: &str = "listener-heard";
 
 /// The inbound queue bound of a voice's bind.
 const QUEUE_MAX: usize = 1024;
@@ -73,7 +77,7 @@ impl Voices {
             })
         };
         let at = SocketAddr::new(ip, self.take_port());
-        let lane = format!("{agent}-media");
+        let lane = media_lane(agent);
         self.recorder.register_lane(at, lane.clone(), NetworkTag::Ext);
         let roles = HashSet::from([sip_net::UaRole::Uac, sip_net::UaRole::Uas]);
         let opts = BindUdpOpts::new(at, QUEUE_MAX).with_roles(roles);
@@ -151,6 +155,12 @@ impl Voices {
         }
     }
 
+    /// Watch the refused sends of `player`, a simulated party's named
+    /// `name`, on the run's ledger.
+    pub(crate) fn watch(&self, name: &str, player: &Player) {
+        self.sends.watch(name, player);
+    }
+
     /// Assert that no player met a refused send but those declared.
     pub(crate) fn check_sends(&self) {
         self.sends.check();
@@ -158,18 +168,45 @@ impl Voices {
 
     /// The listener judgement: each listener heard, in its call, its
     /// speaker's own clip, or no audio from a speaker that never spoke in
-    /// its own. `None` when every listener heard right, else a line per
-    /// listener judged wrong.
-    pub(crate) fn misheard(&self) -> Option<String> {
-        let wrong: Vec<String> = lock(&self.hears).iter().filter_map(Hearing::misheard).collect();
-        (!wrong.is_empty()).then(|| wrong.join("\n"))
+    /// its own. A gating finding of rule [`LISTENER_RULE`] per listener
+    /// judged wrong, on the listener's media lane, its speaker's the
+    /// counterpart; none when every listener heard right.
+    pub(crate) fn misheard_findings(&self) -> Vec<RfcFinding> {
+        lock(&self.hears)
+            .iter()
+            .filter_map(|h| {
+                Some(RfcFinding {
+                    rule: LISTENER_RULE.to_string(),
+                    lane: media_lane(&h.listener.agent),
+                    detail: h.misheard()?,
+                    advisory: false,
+                    offending: None,
+                    charged: None,
+                    counterpart: Some(media_lane(&h.speaker.agent)),
+                })
+            })
+            .collect()
+    }
+
+    /// The listener judgement's failure of the run named `run`: `None` when
+    /// every listener heard right, else a line per listener judged wrong.
+    pub(crate) fn misheard_failure(&self, run: &str) -> Option<String> {
+        let wrong: Vec<String> = self.misheard_findings().into_iter().map(|f| f.detail).collect();
+        (!wrong.is_empty()).then(|| {
+            format!("[{run}] red because a listener heard the wrong audio:\n{}", wrong.join("\n"))
+        })
     }
 
     /// Declare that the player of `agent` refuses `count` sends by the run's
     /// end.
     pub(super) fn declare_refused(&self, agent: &str, count: u64) {
-        self.sends.declare_refused(&format!("{agent}-media"), count);
+        self.sends.declare_refused(&media_lane(agent), count);
     }
+}
+
+/// The lane of `agent`'s media bind.
+fn media_lane(agent: &str) -> String {
+    format!("{agent}-media")
 }
 
 /// A listener hearing a speaker, each in one call of its own, by the index of

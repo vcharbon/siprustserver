@@ -20,7 +20,7 @@ use sip_net::{BindUdpOpts, SignalingNetwork};
 
 use super::addr_alloc::AddrAlloc;
 use super::artifact_dump::ArtifactDump;
-use super::dialog_gate::{as_findings, render_dialog_panic, surviving_verdicts};
+use super::dialog_gate::{render_dialog_panic, surviving_verdicts};
 use super::failure_dump::{first_cause, FailureDump, FailureView, FailureViews, Judges};
 use super::ids::Ids;
 use super::media_gate::{render_media_panic, MediaSetup};
@@ -37,6 +37,7 @@ use super::{Agent, Proxy};
 use crate::absorption::Absorption;
 use crate::dialogs::{DialogJudging, DialogOptIns};
 use crate::run::RunReport;
+mod collecting;
 mod dialog_judges;
 pub(in crate::agent) mod element_binds;
 pub use element_binds::MediaElement;
@@ -220,6 +221,7 @@ impl Harness {
         );
         let waivers: Rc<RefCell<Vec<WaiverState>>> = Rc::new(RefCell::new(Vec::new()));
         let media = MediaSetup { streams: stream_options.clone(), ..MediaSetup::default() };
+        let voices = Arc::new(super::Voices::new(wrapped.recording.clone(), recorder.clone()));
         let cseq_gate = CseqGate::new(
             name.clone(),
             wrapped.recording.channel(),
@@ -227,8 +229,8 @@ impl Harness {
             recorder.clone(),
             judges.clone(),
             media.clone(),
+            voices.clone(),
         );
-        let voices = Arc::new(super::Voices::new(wrapped.recording.clone(), recorder.clone()));
         Self {
             voices,
             network: wrapped.network,
@@ -725,70 +727,6 @@ impl Harness {
             report.seed_media(media.trace, media.findings, media.forwarding);
         }
         report
-    }
-
-    /// [`finish`](Self::finish) that **collects** the hard-gate findings
-    /// instead of panicking — for executors (the e2e run core) that want a
-    /// gating RFC violation to FAIL the cell *with the full report intact*
-    /// (diagram, checks, findings table) rather than crash it report-less.
-    /// The returned findings are exactly the set `finish` would have panicked
-    /// on: non-advisory, subject-applicable to the originating bind's declared
-    /// roles, and not waived via a scoped waiver / [`allow_violation`](Self::allow_violation).
-    ///
-    /// The unused-waiver check is [`finish`](Self::finish)-only: this collecting
-    /// path applies the waivers but does NOT error on one that filtered nothing
-    /// (an executor keeps the report over a dead-waiver abort).
-    pub async fn finish_collecting(self) -> (RunReport, Vec<sip_net_testkit::RfcFinding>) {
-        self.dump.disarm();
-        self.artifact_dump.disarm();
-        self.cseq_gate.disarm();
-        self.run_finish_settles().await;
-        self.settle_network().await;
-        self.judge_unread();
-        let events = self.recording.channel().snapshot();
-        // The full RFC suite runs ONCE per finished run: this set feeds the gate,
-        // the returned gating findings, and (seeded) the report projection.
-        let audit = sip_net_testkit::evaluate_rfc_audit(&events);
-        let rfc_findings = audit.findings;
-        // The gating set the scoped waivers leave unwaived. Computed in a scope
-        // so the borrow is released before the `close().await` below.
-        let (gate, verdicts, media) = {
-            let waivers = self.waivers.borrow();
-            let mut gate = rfc_hard_gate_findings(&rfc_findings, &events, &waivers, &self.recorder);
-            rule_coverage::record(&self.name, &audit.population, waived_findings(&gate));
-            let (verdicts, waived_dialog) = surviving_verdicts(&self.judges.borrow(), &waivers);
-            let media = self.media_gate(&events, &waivers);
-            gate.waived_sut.extend(waived_dialog);
-            gate.waived_sut.extend(media.iter().flat_map(|m| m.waived_sut.clone()));
-            (gate, verdicts, media)
-        };
-        if let Some(line) = waived_sut_line(&gate.waived_sut) {
-            eprintln!("[{}] {line}", self.name);
-        }
-        let mut gating = as_findings(verdicts);
-        gating.extend(gate.gating.into_iter().map(|g| g.finding));
-        let media = media.map(|m| {
-            gating.extend(m.gating.into_iter().map(|(finding, _)| finding));
-            (m.trace, m.findings, m.forwarding)
-        });
-        let audit = self.recording.close().await;
-        let anchors = self.anchors.borrow().clone();
-        let description = self.description.borrow().clone();
-        let mut report = RunReport::from_recording(
-            self.name,
-            description,
-            self.recorder,
-            events,
-            audit,
-            anchors,
-        )
-        .reading_streams_with(self.stream_options.get());
-        report.seed_rfc_findings(rfc_findings);
-        report.seed_waived_sut_findings(gate.waived_sut);
-        if let Some((trace, findings, forwarding)) = media {
-            report.seed_media(trace, findings, forwarding);
-        }
-        (report, gating)
     }
 }
 

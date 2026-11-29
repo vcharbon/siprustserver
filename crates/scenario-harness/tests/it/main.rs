@@ -27,6 +27,7 @@ mod load_dialog_judges;
 mod media_call;
 mod media_exchanges;
 mod media_plane;
+mod media_player;
 mod media_rules;
 mod non_2xx_ack_hop;
 mod presentation;

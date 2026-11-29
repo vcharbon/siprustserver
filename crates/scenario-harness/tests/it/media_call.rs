@@ -98,6 +98,44 @@ async fn a_wrapper_closing_on_the_media_gate_meets_the_listener_judgement() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_run_dropped_without_finish_meets_the_listener_judgement() {
+    let failed = expect_failure(async {
+        let (h, alice, bob) = parties("media-call-wrong-clip-dropped").await;
+        let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+        bob.media().say_clip(ClipName::Charlie);
+        h.advance(CLIP).await;
+        callflow::hangup(&mut dialog, &bob).await;
+        drop(h);
+    })
+    .await;
+    assert!(failed.digest().contains("heard the wrong audio"), "{}", failed.panic);
+    assert!(failed.panic.contains("alice heard charlie's clip"), "{}", failed.panic);
+}
+
+/// A call that ends `finish_collecting`'s run: its listener judgement among
+/// the gating findings returned.
+async fn collected(name: &str, bob_says: ClipName) -> Vec<sip_net_testkit::RfcFinding> {
+    let (h, alice, bob) = parties(name).await;
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    bob.media().say_clip(bob_says);
+    h.advance(CLIP).await;
+    callflow::hangup(&mut dialog, &bob).await;
+    h.finish_collecting().await.1
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_collecting_finish_returns_a_listener_that_heard_the_wrong_clip_as_a_gating_finding() {
+    let right = collected("media-call-collected", ClipName::Bob).await;
+    assert!(right.is_empty(), "{right:?}");
+    let wrong = collected("media-call-collected-wrong-clip", ClipName::Charlie).await;
+    let found: Vec<(&str, &str, bool)> =
+        wrong.iter().map(|f| (f.rule.as_str(), f.lane.as_str(), f.advisory)).collect();
+    assert_eq!(found, [("listener-heard", "alice-media", false)], "{wrong:?}");
+    assert!(wrong[0].detail.contains("alice heard charlie's clip"), "{wrong:?}");
+    assert_eq!(wrong[0].counterpart.as_deref(), Some("bob-media"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_second_call_between_the_same_parties_is_heard_and_judged_on_its_own() {
     let (h, alice, bob) = parties("media-call-twice").await;
     let mut first = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
