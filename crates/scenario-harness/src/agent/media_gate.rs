@@ -110,10 +110,14 @@ pub(super) fn media_gate(
     Some(MediaGate { trace, findings, forwarding, gating: waived.gating, waived_sut: waived.sut })
 }
 
-/// `finding` in the form a SIP finding takes: charged to the packet's
-/// source (an element's port charges the element, a system under test),
-/// the other end of its hop its destination, no message.
+/// `finding` in the form a SIP finding takes: charged to the address it
+/// holds responsible (the packet's source, or the element's port for what
+/// the element did with a packet it took; an element's port charges the
+/// element, a system under test), the other end of its hop the
+/// counterpart, no message.
 fn rfc_finding(finding: &Finding) -> RfcFinding {
+    let charged = finding.charged();
+    let counterpart = if charged == finding.from { finding.to } else { finding.from };
     let rule = finding.rule();
     let times = match finding.count {
         1 => String::new(),
@@ -122,7 +126,7 @@ fn rfc_finding(finding: &Finding) -> RfcFinding {
     let ssrc = finding.ssrc.map(|s| format!(" SSRC {:#010x}", s.get())).unwrap_or_default();
     RfcFinding {
         rule: rule.token().to_string(),
-        lane: finding.from.to_string(),
+        lane: charged.to_string(),
         detail: format!(
             "{}: {}{times} at {} ms, {} → {}{ssrc} ({})",
             finding.kind.name(),
@@ -134,8 +138,8 @@ fn rfc_finding(finding: &Finding) -> RfcFinding {
         ),
         advisory: !finding.gates(),
         offending: None,
-        charged: Some(finding.from.to_string()),
-        counterpart: Some(finding.to.to_string()),
+        charged: Some(charged.to_string()),
+        counterpart: Some(counterpart.to_string()),
     }
 }
 
