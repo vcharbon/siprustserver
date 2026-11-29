@@ -59,7 +59,17 @@ async fn the_bye_of_a_dropped_fork_leaves_the_kept_dialogs_media_talking() {
     assert!(alice.media().heard().packets > alice_heard + 90, "bob talks on");
     assert!(bob.media().heard().packets > bob_heard + 90, "alice talks on");
     callflow::hangup(&mut dialog, &bob).await;
-    h.finish().await;
+    let (report, gating) = h.finish_collecting().await;
+    let judged: Vec<_> = gating.iter().filter(|f| f.rule.starts_with("listener-")).collect();
+    assert!(judged.is_empty(), "{judged:?}");
+    let figures: Vec<&str> = report
+        .rfc_findings()
+        .iter()
+        .filter(|f| f.rule == "listener-heard")
+        .map(|f| f.detail.as_str())
+        .collect();
+    assert_eq!(figures.len(), 2, "{figures:?}");
+    assert!(figures.iter().all(|f| f.contains(": 0 ms lost of the ")), "{figures:?}");
 }
 
 /// Bob answers alice's offer in a reliable 183 and both talk on the early

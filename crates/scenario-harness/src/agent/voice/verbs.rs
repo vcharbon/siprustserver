@@ -13,7 +13,7 @@ use media_harness::{classify, Classification, ClassifyOptions, ClipName};
 use sip_message::sdp_doc::SdpDirection;
 use sip_message::{SipRequest, SipResponse};
 
-use super::{AgentVoice, RunVoices, Voice};
+use super::{AgentVoice, RunVoices, Tags, Voice};
 use crate::agent::Agent;
 
 /// The media of one agent: its verbs and its expectations. Every verb but
@@ -99,7 +99,11 @@ impl AgentMedia {
     /// `request`'s description is an offer the agent answers next.
     #[track_caller]
     pub fn take_offer(&self, request: &SipRequest) {
-        self.voice().take_offer(request.body(), request.call_id().as_str());
+        let tags = Tags {
+            local: request.to().tag().map(str::to_owned),
+            remote: request.from().tag().map(str::to_owned),
+        };
+        self.voice().take_offer(request.body(), request.call_id().as_str(), tags);
     }
 
     /// The agent sent its answer: the exchange is in force for it, and it
@@ -113,7 +117,11 @@ impl AgentMedia {
     /// force for it, and it talks when the exchange lets it.
     #[track_caller]
     pub fn take_answer(&self, response: &SipResponse) {
-        self.voice().take_answer(response.body(), response.call_id().as_str());
+        let tags = Tags {
+            local: response.from().tag().map(str::to_owned),
+            remote: response.to().tag().map(str::to_owned),
+        };
+        self.voice().take_answer(response.body(), response.call_id().as_str(), tags);
     }
 
     /// The agent's listener judgement at the run's end, over the current

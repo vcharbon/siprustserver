@@ -82,7 +82,28 @@ impl Said {
     }
 }
 
-/// One call a voice took part in: its Call-ID, when it began and what the
+/// The tags of a voice's dialog, its own and the far party's, each once
+/// known (RFC 3261 §12): its own from its first response to the INVITE, or
+/// from its request, the far party's from the message that carried the
+/// far party's description.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Tags {
+    pub(super) local: Option<String>,
+    pub(super) remote: Option<String>,
+}
+
+impl Tags {
+    /// Whether a request whose From and To carry `tags` names this dialog:
+    /// each tag known is one of them.
+    pub(super) fn named_by(&self, tags: [Option<&str>; 2]) -> bool {
+        [&self.local, &self.remote]
+            .into_iter()
+            .all(|tag| tag.as_deref().is_none_or(|tag| tags.contains(&Some(tag))))
+    }
+}
+
+/// One call a voice took part in: its Call-ID and its dialog's tags,
+/// whether a 2xx confirmed it, when it began and what the
 /// voice had heard by then, the spans it said a clip over, the far party's
 /// description last in force, the spans the descriptions in force closed
 /// against the test's wish (the test let it speak, an exchange was in force,
@@ -94,6 +115,8 @@ impl Said {
 #[derive(Debug, Clone)]
 pub(super) struct CallSpan {
     pub(super) call_id: String,
+    pub(super) tags: Tags,
+    pub(super) confirmed: bool,
     pub(super) at: Moment,
     pub(super) from: Mark,
     pub(super) said: Vec<Said>,
@@ -162,12 +185,15 @@ impl State {
         }
     }
 
-    /// The voice takes part in `call_id`'s call from `at`: a call other
-    /// than its current one begins with nothing in force, what the voice
-    /// heard from `from` on its own; the call before ends at `at`.
-    pub(super) fn join(&mut self, call_id: &str, at: Moment, from: Mark) {
-        let current = self.calls.last().is_some_and(|c| c.call_id == call_id);
-        if current && !self.ended {
+    /// The voice takes part in `call_id`'s call, in the dialog `tags` name,
+    /// from `at`: a call other than its current one begins with nothing in
+    /// force, what the voice heard from `from` on its own; the call before
+    /// ends at `at`. A tag the current call does not know yet it learns.
+    pub(super) fn join(&mut self, call_id: &str, tags: Tags, at: Moment, from: Mark) {
+        let current = self.calls.last_mut().filter(|c| c.call_id == call_id);
+        if let Some(call) = current.filter(|_| !self.ended) {
+            call.tags.local = call.tags.local.take().or(tags.local);
+            call.tags.remote = call.tags.remote.take().or(tags.remote);
             return;
         }
         if let Some(before) = self.calls.last_mut() {
@@ -176,6 +202,8 @@ impl State {
         }
         self.calls.push(CallSpan {
             call_id: call_id.to_string(),
+            tags,
+            confirmed: false,
             at,
             from,
             said: Vec::new(),

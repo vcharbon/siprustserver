@@ -423,26 +423,19 @@ impl Agent {
         Some(msg)
     }
 
-    /// What this UA takes, by whatever pull, meets its dialog table, and a
-    /// BYE ends its call's media at the sighting (RFC 3261 §15).
+    /// What this UA takes, by whatever pull, meets its dialog table and its
+    /// media: what ends its call ends the call's media at the sighting (RFC
+    /// 3261 §15).
     pub(super) fn sight(&self, msg: &SipMessage, src: SocketAddr) {
         self.dialogs.sight(msg, src);
-        self.hang_up_at_bye(msg);
+        self.voice.at_message(&self.name, msg, false);
     }
 
-    /// What this UA sends meets its dialog table, and a BYE ends its call's
-    /// media before it leaves.
+    /// What this UA sends meets its dialog table and its media: what ends
+    /// its call ends the call's media before it leaves.
     fn note_sent(&self, msg: &SipMessage) {
         self.dialogs.note_sent(msg);
-        self.hang_up_at_bye(msg);
-    }
-
-    fn hang_up_at_bye(&self, msg: &SipMessage) {
-        if let SipMessage::Request(r) = msg {
-            if r.method() == "BYE" {
-                self.voice.hang_up(&self.name, r.call_id().as_str());
-            }
-        }
+        self.voice.at_message(&self.name, msg, true);
     }
 
     /// When `pkt` arrived, on the runtime's clock: read off its arrival stamp

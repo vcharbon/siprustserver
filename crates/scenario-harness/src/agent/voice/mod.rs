@@ -7,6 +7,7 @@
 //!
 //! - `description`: the session description a voice states.
 //! - `state`: what a voice states, says and took part in.
+//! - `ending`: where a voice's call ends.
 //! - `timeline`: the spans of a call's time a voice notes.
 //! - `talk`: the plays that say a clip for as long as the voice talks.
 //! - `run`: the run's voices, the ledger of their sends, who hears whom.
@@ -18,6 +19,7 @@
 //! - `verbs`: [`AgentMedia`], the agent's media verbs a test calls.
 
 mod description;
+mod ending;
 mod frames;
 mod judgement;
 mod latency;
@@ -35,6 +37,7 @@ use layer_harness::Recorder;
 use media_harness::player::{Heard, Player, Script, Verb};
 use media_harness::ClipName;
 use sip_message::sdp_doc::SdpDirection;
+use sip_message::SipMessage;
 
 pub use judgement::ListenerQuality;
 use run::Voices;
@@ -42,7 +45,7 @@ pub use shared::collected_finding_gates;
 pub(crate) use shared::RunVoices;
 pub use verbs::AgentMedia;
 
-use state::{receives, sends, CallSpan, Far, FarStated, Mark, Moment, State};
+use state::{receives, sends, CallSpan, Far, FarStated, Mark, Moment, State, Tags};
 use talk::Talk;
 
 /// The agent's hold on its media: the run's voices when a harness binds the
@@ -77,11 +80,11 @@ impl AgentVoice {
         self.voice(agent).is_some()
     }
 
-    /// The voice of `agent` stops for good when the BYE of `call_id` is sent
-    /// or received, `call_id` being its call's.
-    pub(crate) fn hang_up(&self, agent: &str, call_id: &str) {
+    /// `msg`, which `agent` sent (`sent`) or took, meets its voice: one that
+    /// ends its call stops it for good ([`Voice::at_message`]).
+    pub(crate) fn at_message(&self, agent: &str, msg: &SipMessage, sent: bool) {
         if let Some(voice) = self.voice(agent) {
-            voice.hang_up(call_id);
+            voice.at_message(msg, sent);
         }
     }
 
@@ -229,17 +232,17 @@ impl Voice {
         self.write(&mut state, direction)
     }
 
-    /// `body`, of `call_id`'s call, is an offer the voice answers next; the
-    /// voice takes part in that call from now.
+    /// `body`, of `call_id`'s call in the dialog `tags` name, is an offer
+    /// the voice answers next; the voice takes part in that call from now.
     #[track_caller]
-    fn take_offer(&self, body: &[u8], call_id: &str) {
+    fn take_offer(&self, body: &[u8], call_id: &str, tags: Tags) {
         let Some(far) = Far::of(body) else {
             panic!("{} took an offer that describes no audio stream", self.agent);
         };
         let heard = self.player.heard();
         let now = self.now();
         let mut state = self.state();
-        state.join(call_id, now, Mark::of(&heard));
+        state.join(call_id, tags, now, Mark::of(&heard));
         state.to_answer = Some(far);
         state.answering_closed = false;
         self.apply(&mut state);
@@ -261,10 +264,10 @@ impl Voice {
         self.apply(&mut state);
     }
 
-    /// `body`, of `call_id`'s call, answers the voice's offer: the exchange is
-    /// in force for it.
+    /// `body`, of `call_id`'s call in the dialog `tags` name, answers the
+    /// voice's offer: the exchange is in force for it.
     #[track_caller]
-    fn take_answer(&self, body: &[u8], call_id: &str) {
+    fn take_answer(&self, body: &[u8], call_id: &str, tags: Tags) {
         let Some(far) = Far::of(body) else {
             panic!("{} took an answer that describes no audio stream", self.agent);
         };
@@ -273,24 +276,11 @@ impl Voice {
         let Some((offered, offered_at, offered_from)) = state.offered_with.take() else {
             panic!("{} took an answer to no offer", self.agent);
         };
-        state.join(call_id, offered_at, offered_from);
+        state.join(call_id, tags, offered_at, offered_from);
         state.own = Some(offered);
         state.put_in_force(far, offered);
         state.mark = Mark::of(&heard);
         self.apply(&mut state);
-    }
-
-    /// The BYE of `call_id` was sent or received: the voice stops when it is
-    /// its call's.
-    fn hang_up(&self, call_id: &str) {
-        let heard = Mark::of(&self.player.heard());
-        let now = self.now();
-        let mut state = self.state();
-        if let Some(call) = state.calls.last_mut().filter(|c| c.call_id == call_id) {
-            call.hung_up.get_or_insert((now, heard));
-            state.ended = true;
-            self.apply(&mut state);
-        }
     }
 
     /// The voice says `clip` from now on, or nothing.
