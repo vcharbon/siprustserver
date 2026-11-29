@@ -183,6 +183,7 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
     // The INVITE as it arrived is in no record: a trace backfills its image.
     let wire = caller.image().to_vec();
     let refused = budget.started_late() || budget.spent();
+    let config = ctx.config_of(&call);
     let advertisement = &ctx.config.minted_final_advertisement;
     let on_sight = || {
         crate::initial_invite::refused_on_sight(&call, &caller, advertisement, now_ms).map(Box::new)
@@ -200,7 +201,7 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
             &ctx.limiter,
             #[cfg(feature = "media")]
             crate::anchor::Anchoring::resumed(ctx),
-            &ctx.config,
+            &config,
             &owners,
             &mut turn,
             &ctx.services,
@@ -240,12 +241,8 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
         enforce(&ctx.obligations, &call, finalize(handled), now_ms, advertisement, &mut turn.notes);
     let closed = {
         let closed_ms = ctx.clock.now_ms();
-        let mut exec = ActionExecutor {
-            config: &ctx.config,
-            owners: &owners,
-            turn: &mut turn,
-            now_ms: closed_ms,
-        };
+        let mut exec =
+            ActionExecutor { config: &config, owners: &owners, turn: &mut turn, now_ms: closed_ms };
         close_turn(&ctx.rules, &TurnStart::unborn(), enforced, &mut exec)
     };
     let mut result =

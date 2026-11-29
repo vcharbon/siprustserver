@@ -1,17 +1,32 @@
 //! [`CallDecisionEngine`]: the backend that decides how to handle a call.
 
 use async_trait::async_trait;
+use b2bua_core::config_generation::ConfigGenerationId;
 use b2bua_core::decision::{
     CallDecisionError, CallFailureRequest, CallFailureResponse, CallReferRequest,
     CallReferResponse, CallReleaseRequest, CallReleaseResponse, NewCallRequest, NewCallResponse,
 };
 
 /// The backend that decides how to handle a call. In production it is an HTTP
-/// client; in tests it is the scripted adapter.
+/// client; in tests it is the scripted adapter. A consult on a call that
+/// pinned a config generation names it (ADR-0073): `new_call_under` is handed
+/// it, and every other request carries it in its snapshot
+/// ([`CallSnapshot::generation`](b2bua_core::decision::CallSnapshot::generation)).
 #[async_trait]
 pub trait CallDecisionEngine: Send + Sync {
     /// Decide routing/services for a new INVITE.
     async fn new_call(&self, req: NewCallRequest) -> Result<NewCallResponse, CallDecisionError>;
+    /// Decide a new INVITE whose call pinned `generation`, `None` for a call
+    /// that pins none: the router asks every new call's decision here, the
+    /// first one and a re-ask alike. By default [`new_call`](Self::new_call),
+    /// for an engine that reads the request alone.
+    async fn new_call_under(
+        &self,
+        _generation: Option<ConfigGenerationId>,
+        req: NewCallRequest,
+    ) -> Result<NewCallResponse, CallDecisionError> {
+        self.new_call(req).await
+    }
     /// Decide failover vs terminate when a b-leg fails.
     async fn call_failure(
         &self,

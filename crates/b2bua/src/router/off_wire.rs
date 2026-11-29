@@ -126,7 +126,8 @@ fn landed(
     result
 }
 
-/// The result of `actions` run on `call` as the turn of an internal event.
+/// The result of `actions` run on `call` as the turn of an internal event,
+/// under the configuration the call reads ([`RouterCtx::config_of`]).
 fn execute(
     ctx: &RouterCtx,
     call_ref: &str,
@@ -144,6 +145,7 @@ fn execute(
         body: Vec::new(),
         incarnation: None,
     };
+    let config = ctx.config_of(call);
     let rule_ctx = RuleContext {
         call: RuleCall::new(call),
         call_ref,
@@ -151,10 +153,10 @@ fn execute(
         source_leg_id: "",
         direction: Direction::FromA,
         now_ms,
-        config: &ctx.config,
+        config: &config,
         discharged: None,
         resolved: &call::helpers::UNRESOLVED,
     };
-    let mut exec = ActionExecutor { config: &ctx.config, owners: &owners, turn, now_ms };
+    let mut exec = ActionExecutor { config: &config, owners: &owners, turn, now_ms };
     exec.execute(&list, call, &rule_ctx)
 }

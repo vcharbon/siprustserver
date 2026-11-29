@@ -313,6 +313,11 @@ pub struct CallSnapshot {
     pub features: Option<FeatureActivations>,
     /// The ids of the limiter set the call holds.
     pub limiter_ids: Vec<String>,
+    /// The config generation the call pinned at its creation (ADR-0073): the
+    /// decision reads its own values of that generation. `None`, and absent
+    /// from the serialized request, for a call that pins none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation: Option<crate::config_generation::ConfigGenerationId>,
 }
 
 impl CallSnapshot {
@@ -351,6 +356,7 @@ impl CallSnapshot {
                 .collect(),
             features: call.features.clone(),
             limiter_ids: call.limiter.held_ids(),
+            generation: crate::config_generation::pinned(call),
         }
     }
 }

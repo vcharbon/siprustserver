@@ -24,7 +24,7 @@ use async_trait::async_trait;
 use b2bua::decision::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallFailureResponse,
     CallReferRequest, CallReferResponse, CallReleaseRequest, CallReleaseResponse, CallTreatment,
-    NewCallRequest, NewCallResponse, RouteDecision,
+    ConfigGenerationId, NewCallRequest, NewCallResponse, RouteDecision,
 };
 use b2bua::limiter::http::HttpCallLimiter;
 use b2bua::limiter::{
@@ -450,6 +450,14 @@ fn treatment_with_default_entry(treatment: CallTreatment) -> CallTreatment {
 impl CallDecisionEngine for DefaultLimiterDecision {
     async fn new_call(&self, req: NewCallRequest) -> Result<NewCallResponse, CallDecisionError> {
         self.inner.new_call(req).await.map(treatment_with_default_entry)
+    }
+
+    async fn new_call_under(
+        &self,
+        generation: Option<ConfigGenerationId>,
+        req: NewCallRequest,
+    ) -> Result<NewCallResponse, CallDecisionError> {
+        self.inner.new_call_under(generation, req).await.map(treatment_with_default_entry)
     }
 
     async fn call_failure(

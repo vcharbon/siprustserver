@@ -255,7 +255,8 @@ pub(super) async fn process(
                 now_ms,
                 owners: ctx.owners(&call_ref),
             };
-            rule_chain_turn(&ctx.framework(), call, input, &mut turn)
+            let config = ctx.config_of(&call);
+            rule_chain_turn(&ctx.framework_under(&config), call, input, &mut turn)
         }
     };
     if super::commit::fenced(ctx, &call_ref) {

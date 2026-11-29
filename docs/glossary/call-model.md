@@ -97,3 +97,13 @@ The generation current when a call was created, written into the core slot
 call, so every node that serves the call reads the same one, and no service,
 rule or decision writes it. A node given no source pins nothing and its
 records carry no slot (ADR-0073).
+
+**Generation values** (`b2bua::config::GenerationValues`):
+The fields of `B2buaConfig` a call reads under its pin, on whichever node
+serves it: what a deployment states of the calls it treats (its relay and
+release policy, its services' parameters). Each node composes a generation's
+whole configuration once, from its own node values and these.
+
+**Node values**:
+Every other field of `B2buaConfig`: what a node binds, bounds and times. Never
+pinned; a field whose kind is in doubt is one (ADR-0073 §5).

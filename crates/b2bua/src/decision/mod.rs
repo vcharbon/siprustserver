@@ -61,13 +61,16 @@ impl DeadlineDecisionEngine {
         std::sync::Arc::new(Self { inner, deadline, breaches })
     }
 
-    /// The new-call round trip under what is left of `budget`.
+    /// The new-call round trip of a call pinned to `generation`, under what is
+    /// left of `budget`.
     pub async fn new_call_within(
         &self,
+        generation: Option<ConfigGenerationId>,
         req: NewCallRequest,
         budget: SetupBudget,
     ) -> Result<NewCallResponse, CallDecisionError> {
-        self.bounded("/call/new", self.within(budget), self.inner.new_call(req)).await
+        let ask = self.inner.new_call_under(generation, req);
+        self.bounded("/call/new", self.within(budget), ask).await
     }
 
     /// The limiter-refusal failure consult under what is left of `budget`.
@@ -141,6 +144,14 @@ fn expired(method: &str, bound: Duration) -> CallDecisionError {
 impl CallDecisionEngine for DeadlineDecisionEngine {
     async fn new_call(&self, req: NewCallRequest) -> Result<NewCallResponse, CallDecisionError> {
         self.bounded("/call/new", self.deadline, self.inner.new_call(req)).await
+    }
+    async fn new_call_under(
+        &self,
+        generation: Option<ConfigGenerationId>,
+        req: NewCallRequest,
+    ) -> Result<NewCallResponse, CallDecisionError> {
+        let ask = self.inner.new_call_under(generation, req);
+        self.bounded("/call/new", self.deadline, ask).await
     }
     async fn call_failure(
         &self,

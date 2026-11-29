@@ -427,7 +427,7 @@ impl B2buaCore {
             // Arc-shared into every per-call `ctx.clone()`, like `decision`;
             // its default no longer than the service HTTP cap (ADR-0057 §2).
             adaptation_http: adaptation_http.map(|p| Arc::new(p.capped(http_cap))),
-            generations,
+            generations: generations.map(crate::generation_source::KeptGenerations::new),
             #[cfg(feature = "media")]
             anchor,
         });

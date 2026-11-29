@@ -1,0 +1,212 @@
+//! A call reads the values of the config generation it pinned at its
+//! creation, end to end through one SUT.
+//!
+//!   alice ──▶ b2bua (w0) ──▶ bob
+//!
+//! The node's own configuration relays every header. Each generation the
+//! source holds drops one header of its own from a relayed BYE, so the BYE bob
+//! receives tells which generation the call's turn read. The decision engine
+//! is handed the pin on every consult of a pinned call.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use b2bua::config::GenerationValues;
+use b2bua::config_generation::ConfigGenerationId;
+use b2bua::decision::test_adapter::route_to;
+use b2bua::decision::{
+    CallDecisionEngine, CallDecisionError, CallFailureRequest, CallFailureResponse,
+    CallReferRequest, CallReferResponse, CallTreatment, NewCallRequest, NewCallResponse,
+    ScriptedDecisionEngine,
+};
+use b2bua::generation_source::ConfigGenerationSource;
+use b2bua_harness::{B2buaScene, B2buaSut};
+use scenario_harness::Dialog;
+use sip_message::generators::{InDialogMethod, MessageClass, RelayPolicy};
+use sip_message::header::HeaderName;
+use sip_message::method::Method;
+use sip_message::SipRequest;
+
+const ONE: &str = "X-Generation-One";
+const TWO: &str = "X-Generation-Two";
+const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
+
+/// A source holding a fixed set of generations, whose current one the test
+/// switches.
+struct Held {
+    current: AtomicU64,
+    held: Vec<(ConfigGenerationId, Arc<GenerationValues>)>,
+}
+
+impl Held {
+    fn new(current: u64, held: Vec<(u64, GenerationValues)>) -> Self {
+        let held = held.into_iter().map(|(id, v)| (ConfigGenerationId(id), Arc::new(v))).collect();
+        Self { current: AtomicU64::new(current), held }
+    }
+
+    fn switch_to(&self, generation: u64) {
+        self.current.store(generation, Ordering::Relaxed);
+    }
+}
+
+impl ConfigGenerationSource for Held {
+    fn current(&self) -> ConfigGenerationId {
+        ConfigGenerationId(self.current.load(Ordering::Relaxed))
+    }
+
+    fn values(&self, generation: ConfigGenerationId) -> Option<Arc<GenerationValues>> {
+        self.held.iter().find(|(id, _)| *id == generation).map(|(_, values)| values.clone())
+    }
+}
+
+/// The values of a generation that drops `header` from every relayed BYE.
+fn dropping_from_bye(header: &str) -> GenerationValues {
+    let policy =
+        RelayPolicy::transparent().dropping(header, MessageClass::Request(Method::Bye), None);
+    GenerationValues { relay_policy: policy, ..GenerationValues::default() }
+}
+
+fn req_lines(req: &SipRequest, name: &str) -> Vec<String> {
+    req.raw(HeaderName::from(name)).map(str::to_string).collect()
+}
+
+/// alice's BYE on `dialog`, stating both headers, as bob receives it: the
+/// lines of [`ONE`], then those of [`TWO`].
+async fn bye_seen_by_bob(s: &B2buaScene, dialog: &mut Dialog) -> [Vec<String>; 2] {
+    let mut bye = dialog
+        .send_request(InDialogMethod::Bye)
+        .with_header(ONE, "one")
+        .with_header(TWO, "two")
+        .send()
+        .await;
+    let mut bob_bye = s.bob.receive("BYE").await;
+    let seen = [req_lines(bob_bye.request(), ONE), req_lines(bob_bye.request(), TWO)];
+    bob_bye.respond(200, "OK").await;
+    bye.expect(200).await;
+    seen
+}
+
+/// A call created under generation 1 keeps reading it once generation 2 is
+/// current, and a call created then reads generation 2: neither reads the
+/// node's own values, nor the other's.
+#[tokio::test(start_paused = true)]
+async fn each_call_reads_the_generation_it_pinned_after_the_current_one_changes() {
+    let held = vec![(1, dropping_from_bye(ONE)), (2, dropping_from_bye(TWO))];
+    let source = Arc::new(Held::new(1, held));
+    let given = source.clone();
+    let s = B2buaScene::with_b2bua("generation-values-pinned", |bob| {
+        B2buaSut::route_all_to("127.0.0.1", bob).generations(given)
+    })
+    .await;
+    let mut created_under_one = s.establish().await;
+    source.switch_to(2);
+    let mut created_under_two = s.establish().await;
+
+    let [one, two] = bye_seen_by_bob(&s, &mut created_under_one).await;
+    assert_eq!(one, Vec::<String>::new(), "generation 1 drops {ONE}");
+    assert_eq!(two, ["two"], "generation 1 relays {TWO}");
+    let [one, two] = bye_seen_by_bob(&s, &mut created_under_two).await;
+    assert_eq!(one, ["one"], "generation 2 relays {ONE}");
+    assert_eq!(two, Vec::<String>::new(), "generation 2 drops {TWO}");
+    let _report = s.finish().await;
+}
+
+/// A decision engine that routes every call to bob, asks about his failure
+/// and relays it, and records the generation each consult names.
+struct Recording {
+    inner: ScriptedDecisionEngine,
+    named: Mutex<Vec<(&'static str, Option<ConfigGenerationId>)>>,
+}
+
+impl Recording {
+    fn routing_to(bob: u16) -> Self {
+        let inner = ScriptedDecisionEngine::builder()
+            .fallback(move |_| {
+                let mut route = route_to("127.0.0.1", bob);
+                route.callback_context = Some("consult".into());
+                CallTreatment::Route(route)
+            })
+            .on_failure(|_| CallTreatment::Relay { label: None })
+            .build();
+        Self { inner, named: Mutex::new(Vec::new()) }
+    }
+
+    fn named(&self) -> Vec<(&'static str, Option<ConfigGenerationId>)> {
+        self.named.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl CallDecisionEngine for Recording {
+    async fn new_call(&self, req: NewCallRequest) -> Result<NewCallResponse, CallDecisionError> {
+        self.named.lock().unwrap().push(("new_call", None));
+        self.inner.new_call(req).await
+    }
+
+    async fn new_call_under(
+        &self,
+        generation: Option<ConfigGenerationId>,
+        req: NewCallRequest,
+    ) -> Result<NewCallResponse, CallDecisionError> {
+        self.named.lock().unwrap().push(("new_call_under", generation));
+        self.inner.new_call(req).await
+    }
+
+    async fn call_failure(
+        &self,
+        req: CallFailureRequest,
+    ) -> Result<CallFailureResponse, CallDecisionError> {
+        self.named.lock().unwrap().push(("call_failure", req.snapshot.generation));
+        self.inner.call_failure(req).await
+    }
+
+    async fn call_refer(
+        &self,
+        req: CallReferRequest,
+    ) -> Result<CallReferResponse, CallDecisionError> {
+        self.inner.call_refer(req).await
+    }
+}
+
+/// The consults of one call bob refuses busy, on a SUT given `source`.
+async fn consults_of_a_refused_call(
+    name: &str,
+    source: Option<Arc<dyn ConfigGenerationSource>>,
+) -> Vec<(&'static str, Option<ConfigGenerationId>)> {
+    let engine = Arc::new(Mutex::new(None));
+    let kept = engine.clone();
+    let s = B2buaScene::with_b2bua(name, move |bob| {
+        let recording = Arc::new(Recording::routing_to(bob));
+        *kept.lock().unwrap() = Some(recording.clone());
+        let sut = B2buaSut::builder(recording);
+        match source {
+            Some(source) => sut.generations(source),
+            None => sut,
+        }
+    })
+    .await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(486, "Busy Here").await;
+    s.bob.receive("ACK").await;
+    call.expect(486).await;
+    let _report = s.finish().await;
+    let recording = engine.lock().unwrap().take().expect("the SUT was built");
+    recording.named()
+}
+
+/// The new-call consult and the failure consult of a pinned call each name
+/// its generation; those of a call on a node given no source name none.
+#[tokio::test(start_paused = true)]
+async fn the_decision_is_handed_the_generation_the_call_pinned() {
+    let pinned = ConfigGenerationId(u64::MAX - 7);
+    let source: Arc<dyn ConfigGenerationSource> =
+        Arc::new(Held::new(pinned.0, vec![(pinned.0, GenerationValues::default())]));
+
+    let named = consults_of_a_refused_call("generation-values-decision", Some(source)).await;
+    assert_eq!(named, [("new_call_under", Some(pinned)), ("call_failure", Some(pinned))]);
+
+    let named = consults_of_a_refused_call("generation-values-decision-unpinned", None).await;
+    assert_eq!(named, [("new_call_under", None), ("call_failure", None)]);
+}

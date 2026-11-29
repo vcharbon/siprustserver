@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use b2bua::decision::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallFailureResponse,
-    CallReferRequest, CallReferResponse, CallReleaseRequest, CallReleaseResponse, NewCallRequest,
-    NewCallResponse,
+    CallReferRequest, CallReferResponse, CallReleaseRequest, CallReleaseResponse,
+    ConfigGenerationId, NewCallRequest, NewCallResponse,
 };
 use seq_report::{Lane, LaneKind, RowKind, SeqDoc, SeqRow};
 use sip_clock::Clock;
@@ -149,6 +149,19 @@ impl CallDecisionEngine for Recorded {
     async fn new_call(&self, req: NewCallRequest) -> Result<NewCallResponse, CallDecisionError> {
         let detail = format!("{req:#?}");
         self.log.around(&self.node, "new call", detail, self.inner.new_call(req)).await
+    }
+
+    async fn new_call_under(
+        &self,
+        generation: Option<ConfigGenerationId>,
+        req: NewCallRequest,
+    ) -> Result<NewCallResponse, CallDecisionError> {
+        let detail = match generation {
+            Some(generation) => format!("under {generation:?}\n{req:#?}"),
+            None => format!("{req:#?}"),
+        };
+        let ask = self.inner.new_call_under(generation, req);
+        self.log.around(&self.node, "new call", detail, ask).await
     }
 
     async fn call_failure(

@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use b2bua::config::GenerationValues;
 use b2bua::config_generation::{pinned, ConfigGenerationId, GENERATION_EXT};
 use b2bua::generation_source::ConfigGenerationSource;
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut, B2buaSutBuilder};
@@ -26,12 +27,17 @@ use call::{Call, CallBodyCodec, MsgpackCodec};
 /// ended call's.
 const UNPINNED_RECORDS: &str = include_str!("generation_pin/unpinned_records.hex");
 
-/// A source whose current generation the test switches.
+/// A source whose current generation the test switches, every generation
+/// holding the default values.
 struct Switched(AtomicU64);
 
 impl ConfigGenerationSource for Switched {
     fn current(&self) -> ConfigGenerationId {
         ConfigGenerationId(self.0.load(Ordering::Relaxed))
+    }
+
+    fn values(&self, _generation: ConfigGenerationId) -> Option<Arc<GenerationValues>> {
+        Some(Arc::new(GenerationValues::default()))
     }
 }
 

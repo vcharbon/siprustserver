@@ -5,7 +5,11 @@
 **Owner:** the identity, the slot and its reading in
 `crates/b2bua-core/src/config_generation.rs`; the source and the pin at creation in
 `crates/b2bua/src/generation_source.rs`; the seam in `crates/b2bua/src/node/deps.rs`
-(`B2buaDeps::generations`); the pin's site in `crates/b2bua/src/router/initial_turn.rs`.
+(`B2buaDeps::generations`); the pin's site in `crates/b2bua/src/router/initial_turn.rs`; the
+generation values in `crates/b2bua-sdk/src/config/generation_values.rs`; what a node keeps of
+them in `crates/b2bua/src/generation_source/kept.rs`; what a turn reads in
+`crates/b2bua/src/router/pinned.rs`; the decision's side in `crates/b2bua-decision/src/engine.rs`.
+Each field's kind and each read: [appendix](appendix/0073-a-call-pins-the-config-generation-it-was-created-under.md).
 
 Applies ADR-0016 (the core slots of a call's ext), ADR-0052 §2 (what a turn takes) and
 ADR-0055 §1 (services are HA-blind).
@@ -36,7 +40,7 @@ embedder's: the engine needs only to name it in the record and ask for its value
    slot `@generation` of the call it builds, before the creation write and before the routing
    decision. The slot rides the record, so every node that serves the call reads the same pin,
    and it is a core slot: no service takes it, no rule's merge writes it, no decision is sent it
-   or writes it (ADR-0016). `config_generation::pinned` reads it from the record alone. It
+   as a slot or writes it (ADR-0016); the decision is handed the pin itself (§5). `config_generation::pinned` reads it from the record alone. It
    costs the record 13 to 21 bytes by the identity's magnitude: 21 for a content hash.
 4. **Inert without a source.** A node given no source writes no slot: its records are byte for
    byte those of an engine with no pin, and every turn reads the node's own configuration. The
@@ -49,6 +53,22 @@ embedder's: the engine needs only to name it in the record and ask for its value
    rules, the re-asked decision, the endings made off the wire, and the decision engine is given
    the pin. A field whose kind is in doubt stays a node value. Each node resolves a generation's
    values once and keeps them; the entry goes when the source no longer holds the generation.
+   - *The two types.* `GenerationValues` holds the generation values, and the source answers
+     them by identity (`ConfigGenerationSource::values`). `B2buaConfig` stays the whole a turn
+     reads, flat: a service reads `ctx.config` whole, its node values and generation values
+     alike, and passes it on. A node composes a generation's whole configuration once, its own
+     node values with the generation's (`B2buaConfig::with_generation`), and every turn of a
+     call that pins it shares that one.
+   - *Kept and dropped.* A node keeps a composed configuration by identity. Each time it
+     resolves a generation it does not keep, it asks the source of every one it keeps and drops
+     those the source no longer holds.
+   - *The decision.* The new-call consult, the first and a re-ask, is handed the call's pin
+     beside its request (`CallDecisionEngine::new_call_under`, whose default asks `new_call`);
+     every other consult carries it in its snapshot (`CallSnapshot::generation`). The pin goes
+     beside the new-call request, not in it, because embedders build that request whole in
+     their tests, and a defaulted method keeps every engine compiling and deciding as before.
+     A decision backend reads its own values of the generation: the engine knows the identity
+     only.
 6. **A generation the node does not hold.** A node asked to serve a call whose generation it
    does not hold ends the call cleanly: a BYE on both legs of an established call, the
    caller's final on a call being set up, a termination cause of its own, and a counter. It is
@@ -61,6 +81,10 @@ embedder's: the engine needs only to name it in the record and ask for its value
 
 - `B2buaDeps` gains a field: an embedder that builds its literal adds `generations: None`, and
   one that takes the runner kit's dependencies changes nothing.
+- `CallSnapshot` gains a field, absent from its serialized form when `None`; an embedder that
+  builds one from `Default` changes nothing. `DeadlineDecisionEngine::new_call_within` takes the
+  pin. An engine that wraps another forwards `new_call_under`, or the pin stops there.
+- A node given no source reads its own configuration in every turn, as an engine with no pin.
 - A record names the generation it was created under; a node that receives it learns the
   generation, not its values.
 - Every `Call.ext` key starting with `@` stays the engine's in both builds.

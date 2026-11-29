@@ -13,8 +13,10 @@ pub const GENERATION_EXT: &str = "@generation";
 
 /// The identity of one config generation: opaque to the engine, and the same
 /// on every node that holds the generation, so a call's record names it on
-/// whichever node serves the call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// whichever node serves the call. A decision request states it as its bare
+/// number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+#[serde(transparent)]
 pub struct ConfigGenerationId(pub u64);
 
 /// The generation `call` pinned; `None` when it carries no pin, or a slot

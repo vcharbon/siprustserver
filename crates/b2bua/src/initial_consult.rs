@@ -61,7 +61,8 @@ pub enum Consulted {
 /// relay, grants a routed call its session before the route is applied, so
 /// the INVITE it dials names the relay (`anchor::allocated`). `cancelled`
 /// reads whether the caller CANCELed the setup; it is read once, after the
-/// consult's last await.
+/// consult's last await. `config` is what the call's turn reads, under its
+/// pin when it pins a generation; the decision is handed the pin itself.
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_initial_invite(
     mut call: Call,
@@ -90,7 +91,8 @@ pub async fn handle_initial_invite(
     let mut request_json = trace::intake::request_body(&call, &req);
 
     let sent_at_ms = clock.now_ms();
-    let response = decision.new_call_within(req, budget).await;
+    let generation = crate::config_generation::pinned(&call);
+    let response = decision.new_call_within(generation, req, budget).await;
     let received_at_ms = clock.now_ms();
     if let Ok(NewCallResponse::Route(route)) = &response {
         // The route that turned the trace on arrived after its own request was

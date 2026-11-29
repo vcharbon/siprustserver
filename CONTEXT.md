@@ -175,6 +175,7 @@ Full definitions: [docs/glossary/call-model.md](docs/glossary/call-model.md).
 - **Active peer**: the one pair of legs the call bridges, or none; merge and split re-point it, never a set.
 - **Config generation**: one whole, immutable configuration a node holds beside others, named by an opaque `ConfigGenerationId` its embedder gives (`ConfigGenerationSource`). ADR-0073. Avoid: version, gen (a boot's epoch).
 - **Pin** (of a config generation): the generation current when a call was created, held in the core slot `@generation` of its record to its end, on any node; none without a source. ADR-0073.
+- **Generation values** / **Node values**: the fields of `B2buaConfig` a call reads under its pin (`GenerationValues`), and every other one, the node's own and never pinned. ADR-0073 §5.
 
 ## Dialog model vocabulary
 

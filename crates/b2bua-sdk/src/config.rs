@@ -12,6 +12,7 @@ mod cdr;
 mod defaults;
 mod event_queue_gate;
 mod front;
+mod generation_values;
 mod relayed_options;
 mod retry_after;
 mod validate;
@@ -20,11 +21,15 @@ pub use capacity::{CapacityConfig, Ceilings};
 pub use cdr::CdrConfig;
 pub use event_queue_gate::{EventQueueGateConfig, GateBound, GateViolation, EVENT_QUEUE_CAPACITY};
 pub use front::Front;
+pub use generation_values::GenerationValues;
 pub use relayed_options::RelayedOptionsAdvertisement;
 pub use retry_after::RetryAfterRange;
 
 /// Tunables for a B2BUA worker. Cheap to clone (a handful of scalars + two
-/// short strings); share one instance across the stack.
+/// short strings); share one instance across the stack. The fields
+/// [`GenerationValues`] names are generation values, which a call pinned to a
+/// config generation reads under its pin; every other field is a node value
+/// (ADR-0073 §5).
 #[derive(Clone, Debug)]
 pub struct B2buaConfig {
     /// What the process reads the wire under: stated once at startup, held by

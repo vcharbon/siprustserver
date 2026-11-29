@@ -12,6 +12,7 @@ pub(crate) const ADMIT_BY_CALL: &str = "admit_by_call";
 pub(crate) const BACKEND_GATE: &str = "backend_gate";
 pub(crate) const CAPACITY_LIMITS: &str = "capacity_limits";
 pub(crate) const CDR_MEMORY: &str = "cdr_memory";
+pub(crate) const CONFIG_GENERATIONS: &str = "config_generations";
 pub(crate) const DEAD_VERDICTS: &str = "dead_verdicts";
 pub(crate) const DISPATCH_BODIES: &str = "dispatch_bodies";
 pub(crate) const DISPATCH_QUEUE: &str = "dispatch_queue";
@@ -37,11 +38,12 @@ pub(crate) const TRACE_SPANS: &str = "trace_spans";
 pub(crate) const UNHELD_ANSWERS: &str = "unheld_answers";
 
 /// Every lock name, in counter order: the `lock` label's values.
-pub const LOCKS: [&str; 27] = [
+pub const LOCKS: [&str; 28] = [
     ADMIT_BY_CALL,
     BACKEND_GATE,
     CAPACITY_LIMITS,
     CDR_MEMORY,
+    CONFIG_GENERATIONS,
     DEAD_VERDICTS,
     DISPATCH_BODIES,
     DISPATCH_QUEUE,

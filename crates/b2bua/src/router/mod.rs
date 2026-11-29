@@ -65,6 +65,7 @@ mod owed;
 mod owed_final;
 mod owed_limiter_key;
 mod peer_metrics;
+mod pinned;
 #[cfg(test)]
 mod possibly_confirmed_tests;
 pub(crate) use peer_metrics::outbound_proxy_target;
@@ -273,9 +274,10 @@ pub struct RouterCtx {
     /// `None` → the `ServiceHttpRequest` dispatch arm folds an `outcome:"error"`
     /// re-entry instead of hitting a wire.
     pub adaptation_http: Option<Arc<AdaptationHttpPort>>,
-    /// The config generations the host gave the worker
-    /// ([`crate::generation_source`]); `None`: no call is pinned.
-    pub(crate) generations: Option<Arc<dyn crate::generation_source::ConfigGenerationSource>>,
+    /// The config generations the host gave the worker, with the
+    /// configurations it keeps of them ([`crate::generation_source`]);
+    /// `None`: no call is pinned.
+    pub(crate) generations: Option<crate::generation_source::KeptGenerations>,
     /// The media relay the host gave the worker ([`crate::anchor`]); `None`:
     /// no call is anchored.
     #[cfg(feature = "media")]
@@ -283,13 +285,10 @@ pub struct RouterCtx {
 }
 
 impl RouterCtx {
-    /// The per-process values a turn reads (ADR-0052 §2).
+    /// The per-process values a turn reads (ADR-0052 §2), under the node's
+    /// own configuration.
     pub(crate) fn framework(&self) -> crate::rule_chain::Framework<'_> {
-        crate::rule_chain::Framework {
-            config: &self.config,
-            rules: &self.rules,
-            obligations: &self.obligations,
-        }
+        self.framework_under(&self.config)
     }
 
     /// What a turn's result lands under: the configuration, the budgets the

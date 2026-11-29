@@ -137,6 +137,8 @@ begins with it (`define_service!` refuses one), no rule's `MergeCallExt`
 and no service's seed writes one, no decision is sent one, no decision's
 answer writes one, no such slot of an answer defers routing, and the ext cap
 counts none. The anchor's slot is one of them.
+Unconditional too: the config generation pin (ADR-0073), its identity, its
+source, the generation values and what the decision is handed of it.
 The workspace's own runs build every member with the feature on, since
 `media-anchor` asks for it. `just media-off` builds without it: it fails
 first when a dependency of `sip-message`, `b2bua-core`, `b2bua` or
