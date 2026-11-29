@@ -139,6 +139,7 @@ mod ringing_call_taken_over_on_departure;
 mod rolling_restart;
 mod round_the_primary_never_read;
 mod routed_answer_queued_behind_a_frozen_pair;
+mod routed_request_while_the_primary_leaves;
 mod routed_request_while_the_stream_hears_the_primary;
 mod router_age_on_a_live_stream;
 mod served_across_a_sip_plane_cut;
