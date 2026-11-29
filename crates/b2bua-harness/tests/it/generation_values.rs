@@ -18,8 +18,8 @@ use b2bua::config_generation::ConfigGenerationId;
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallFailureResponse,
-    CallReferRequest, CallReferResponse, CallTreatment, NewCallRequest, NewCallResponse,
-    ScriptedDecisionEngine,
+    CallReferRequest, CallReferResponse, CallTreatment, NewCallOrigin, NewCallRequest,
+    NewCallResponse, ScriptedDecisionEngine,
 };
 use b2bua::generation_source::ConfigGenerationSource;
 use b2bua_harness::{B2buaScene, B2buaSut};
@@ -196,10 +196,10 @@ impl CallDecisionEngine for Recording {
 
     async fn new_call_under(
         &self,
-        generation: Option<ConfigGenerationId>,
+        origin: NewCallOrigin,
         req: NewCallRequest,
     ) -> Result<NewCallResponse, CallDecisionError> {
-        self.named.lock().unwrap().push(("new_call_under", generation));
+        self.named.lock().unwrap().push(("new_call_under", origin.generation));
         self.inner.new_call(req).await
     }
 

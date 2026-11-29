@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use b2bua::config::GenerationValues;
 use b2bua::config_generation::ConfigGenerationId;
-use b2bua::decision::ScriptedDecisionEngine;
+use b2bua::decision::{NewCallOrigin, ScriptedDecisionEngine};
 use b2bua::drain::{DrainBounds, DrainExit};
 use b2bua::generation_source::ConfigGenerationSource;
 use b2bua_sdk::ServiceParams;
@@ -447,7 +447,9 @@ const DECISION_DELAY: Duration = Duration::from_secs(3);
 /// asks it again on the call's turn, under generation 1, which is inside the
 /// trust domain: the INVITE it dials relays the caller's asserted identity,
 /// which the node's own values, the privacy service, leave behind (RFC 3323
-/// §5, RFC 3325 §7). Bob refuses it busy.
+/// §5, RFC 3325 §7). Both consults are handed the pin and the INVITE's
+/// source the dead primary's record states, the front proxy. Bob refuses it
+/// busy.
 #[tokio::test(start_paused = true)]
 async fn a_reasked_decision_dials_under_the_generation_the_call_pinned() {
     let name = "generation-pin-reask";
@@ -459,7 +461,7 @@ async fn a_reasked_decision_dials_under_the_generation_the_call_pinned() {
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let route = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.1", 5070));
-    let (decision, _consults, pins) = CountedDecision::counting_pins(route, DECISION_DELAY);
+    let (decision, _consults, origins) = CountedDecision::counting_origins(route, DECISION_DELAY);
     let (proxy, mut w_b1, mut w_b2) = bring_up_deciding(&mut fh, decision).await;
 
     let mut call = alice
@@ -478,8 +480,10 @@ async fn a_reasked_decision_dials_under_the_generation_the_call_pinned() {
     let mut uas = bob.receive("INVITE").await;
     let seen: Vec<String> = uas.request().raw(HeaderName::from(PAI)).map(str::to_string).collect();
     assert_eq!(seen, [CALLER_PAI], "the re-ask dials under generation 1");
-    let first = Some(ConfigGenerationId(FIRST.0));
-    assert_eq!(*pins.lock().unwrap(), [first, first], "the consult and its re-ask, each pinned");
+    let generation = Some(ConfigGenerationId(FIRST.0));
+    let from_the_proxy = NewCallOrigin { generation, source: Some(proxy.addr()) };
+    let handed = origins.lock().unwrap().clone();
+    assert_eq!(handed, [from_the_proxy, from_the_proxy], "the consult and its re-ask, alike");
     uas.respond(486, "Busy Here").await;
     bob.receive("ACK").await;
     call.expect(486).await;

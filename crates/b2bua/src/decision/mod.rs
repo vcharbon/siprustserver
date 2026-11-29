@@ -61,15 +61,15 @@ impl DeadlineDecisionEngine {
         std::sync::Arc::new(Self { inner, deadline, breaches })
     }
 
-    /// The new-call round trip of a call pinned to `generation`, under what is
-    /// left of `budget`.
+    /// The new-call round trip of a call from `origin`, under what is left of
+    /// `budget`.
     pub async fn new_call_within(
         &self,
-        generation: Option<ConfigGenerationId>,
+        origin: NewCallOrigin,
         req: NewCallRequest,
         budget: SetupBudget,
     ) -> Result<NewCallResponse, CallDecisionError> {
-        let ask = self.inner.new_call_under(generation, req);
+        let ask = self.inner.new_call_under(origin, req);
         self.bounded("/call/new", self.within(budget), ask).await
     }
 
@@ -147,10 +147,10 @@ impl CallDecisionEngine for DeadlineDecisionEngine {
     }
     async fn new_call_under(
         &self,
-        generation: Option<ConfigGenerationId>,
+        origin: NewCallOrigin,
         req: NewCallRequest,
     ) -> Result<NewCallResponse, CallDecisionError> {
-        let ask = self.inner.new_call_under(generation, req);
+        let ask = self.inner.new_call_under(origin, req);
         self.bounded("/call/new", self.deadline, ask).await
     }
     async fn call_failure(

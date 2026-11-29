@@ -14,7 +14,7 @@ use sip_message::SipRequest;
 use crate::config::B2buaConfig;
 use crate::decision::apply_route::apply_route;
 use crate::decision::route_fold::Routed;
-use crate::decision::{DeadlineDecisionEngine, NewCallResponse};
+use crate::decision::{DeadlineDecisionEngine, NewCallOrigin, NewCallResponse};
 use crate::effects::{HandlerEffects, HandlerResult};
 use crate::initial_invite::{build_request, setup_event, treatment, Initial};
 use crate::limiter::LimiterWorker;
@@ -62,7 +62,8 @@ pub enum Consulted {
 /// the INVITE it dials names the relay (`anchor::allocated`). `cancelled`
 /// reads whether the caller CANCELed the setup; it is read once, after the
 /// consult's last await. `config` is what the call's turn reads, under its
-/// pin when it pins a generation; the decision is handed the pin itself.
+/// pin when it pins a generation; the decision is handed the pin itself and
+/// the INVITE's source, both from `call`'s record ([`NewCallOrigin::of`]).
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_initial_invite(
     mut call: Call,
@@ -91,8 +92,8 @@ pub async fn handle_initial_invite(
     let mut request_json = trace::intake::request_body(&call, &req);
 
     let sent_at_ms = clock.now_ms();
-    let generation = crate::config_generation::pinned(&call);
-    let response = decision.new_call_within(generation, req, budget).await;
+    let origin = NewCallOrigin::of(&call);
+    let response = decision.new_call_within(origin, req, budget).await;
     let received_at_ms = clock.now_ms();
     if let Ok(NewCallResponse::Route(route)) = &response {
         // The route that turned the trace on arrived after its own request was

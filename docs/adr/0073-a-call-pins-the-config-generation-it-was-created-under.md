@@ -63,7 +63,8 @@ embedder's: the engine needs only to name it in the record and ask for its value
      resolves a generation it does not keep, it asks the source of every one it keeps and drops
      those the source no longer holds.
    - *The decision.* The new-call consult, the first and a re-ask, is handed the call's pin
-     beside its request (`CallDecisionEngine::new_call_under`, whose default asks `new_call`);
+     and its INVITE's transport source, both read from the record (`NewCallOrigin`), beside its
+     request (`CallDecisionEngine::new_call_under`, whose default asks `new_call`);
      every other consult carries it in its snapshot (`CallSnapshot::generation`). The pin goes
      beside the new-call request, not in it, because embedders build that request whole in
      their tests, and a defaulted method keeps every engine compiling and deciding as before.
@@ -100,7 +101,7 @@ embedder's: the engine needs only to name it in the record and ask for its value
   one that takes the runner kit's dependencies changes nothing.
 - `CallSnapshot` gains a field, absent from its serialized form when `None`; an embedder that
   builds one from `Default` changes nothing. `DeadlineDecisionEngine::new_call_within` takes the
-  pin. An engine that wraps another forwards `new_call_under`, or the pin stops there.
+  origin. An engine that wraps another forwards `new_call_under`, or the pin stops there.
 - A node given no source reads its own configuration in every turn, as an engine with no pin.
 - A record names the generation it was created under; a node that receives it learns the
   generation, not its values.
