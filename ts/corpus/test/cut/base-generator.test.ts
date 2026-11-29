@@ -11,8 +11,10 @@
  * exit 2 naming it. A call through an element on two addresses that keeps
  * the Call-ID is cut with its called side where `--stated-sut` names both
  * addresses for its capture, and as a call dialling nobody where the address
- * is detected; a statement that does not read is refused whole, exit 2
- * naming it.
+ * is detected; dialled by number, its called leg is claimed by R-URI position
+ * and its callee states no dial form, the claim the interpreter takes by
+ * arrival order on a case's only called leg; a statement that does not read
+ * is refused whole, exit 2 naming it.
  */
 import { Pivot } from "@sip/contracts"
 import { spawnSync } from "node:child_process"
@@ -24,7 +26,7 @@ import { serialHuntFlows } from "../../../pipeline/test/fixtures.js"
 import { calleeLeg, callerLeg, linkedDoc, linkedHuntFlows } from "../../../pipeline/test/linked-legs.js"
 import { BASE } from "../../src/cut/generator.js"
 import { DEFAULT_RULES } from "../../src/cut/leg-rules.js"
-import { ELEMENT_ADDRESSES, throughElementFlows } from "./through-element.js"
+import { ELEMENT_ADDRESSES, NUMERIC_BOB, throughElementFlows } from "./through-element.js"
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "base-generator-test-"))
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -196,6 +198,16 @@ describe("the base generator", () => {
     expect(fs.readdirSync(path.join(outDir, "cases"))).toEqual(["element-1"])
     expect(fs.existsSync(path.join(outDir, "excluded.json")), "nothing refused").toBe(false)
     expect(dialsOf(pivotOf(outDir, "element-1")), "one attempt, answered by the called side").toEqual([[[200, true]]])
+  })
+
+  it("cuts that call to a numeric Bob with its one called leg claimed by R-URI position, its callee stating no dial form", () => {
+    const statement = statementFile("numeric.sut.json", ["numeric.pcap"], ELEMENT_ADDRESSES)
+    const { outDir } = run("numeric", throughElementFlows(NUMERIC_BOB), ["--stated-sut", statement])
+    const pivot = pivotOf(outDir, "numeric-1")
+    const receiving = pivot.legs.filter((leg) => leg.dir === "in")
+    const callee = pivot.calls[0]?.attempts[0]?.callee.identity
+    expect(receiving.map((leg) => pivot.actors.find((actor) => actor.id === leg.actor)?.claim)).toEqual([{ by: "ruri-pos" }])
+    expect(pivot.identities.find((identity) => identity.name === callee)?.forms ?? []).toEqual([])
   })
 
   it("cuts that call with the detected address where the statement names another capture: it dials nobody, refused", () => {

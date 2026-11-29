@@ -15,6 +15,10 @@
 //!
 //! A leg claims once. An INVITE no candidate claims is an UNCLAIMED arrival, and
 //! the run says so rather than delivering it to whoever is next.
+//!
+//! A `ruri-pos` claim whose callee identity declares no dial form, and that the
+//! lane binds no number for, is a candidate by `arrival-order` where its leg is
+//! the document's only receiving one (`Instance`'s claim table).
 
 use std::collections::BTreeSet;
 

@@ -17,7 +17,7 @@ use pivot_schema::bundle::{
     TimingNote, Waived,
 };
 use pivot_schema::known_bug::KnownBug;
-use pivot_schema::placement::ClaimBy;
+use pivot_schema::placement::{ClaimBy, Direction, Leg};
 
 use crate::background::{Background, Policy};
 use crate::claim::{Candidate, ClaimError, ClaimIndex};
@@ -278,17 +278,34 @@ impl<'p> Instance<'p> {
 }
 
 /// One claim candidate per leg an actor RECEIVES on, in document order.
+///
+/// A receiving actor the document leaves claim-less is claimed by arrival
+/// order. So is a `ruri-pos` claim no lane can bind
+/// ([`binds_nothing_on_any_lane`]) on the document's only receiving leg: the
+/// one initial INVITE that reaches the called side is that leg's. A dial form
+/// the lane left unbound still refuses before the run dials.
 fn claim_candidates(plan: &Plan, config: &RunConfig) -> Vec<Candidate> {
+    let receiving: Vec<(usize, &Leg)> = plan
+        .document()
+        .legs
+        .iter()
+        .enumerate()
+        .filter(|(_, leg)| leg.dir == Direction::In)
+        .collect();
+    let sole = receiving.len() == 1;
     let mut out = Vec::new();
-    for (order, leg) in plan.document().legs.iter().enumerate() {
-        if leg.dir != pivot_schema::placement::Direction::In {
-            continue;
-        }
+    for (order, leg) in receiving {
         let Some(actor) = plan.actor(&leg.actor) else { continue };
-        // A receiving actor the document leaves claim-less falls back to arrival
-        // order — the last-resort rule, stated rather than guessed at.
-        let by = actor.claim.map(|c| c.by).unwrap_or(ClaimBy::ArrivalOrder);
+        let declared = actor.claim.map(|c| c.by).unwrap_or(ClaimBy::ArrivalOrder);
         let numbers = callee_numbers(plan, config, &leg.id);
+        let by = if declared == ClaimBy::RuriPos
+            && sole
+            && binds_nothing_on_any_lane(plan, &leg.id, &numbers)
+        {
+            ClaimBy::ArrivalOrder
+        } else {
+            declared
+        };
         out.push(Candidate {
             leg: leg.id.clone(),
             actor: actor.id.clone(),
@@ -299,6 +316,16 @@ fn claim_candidates(plan: &Plan, config: &RunConfig) -> Vec<Candidate> {
         });
     }
     out
+}
+
+/// Whether a `ruri-pos` claim on `leg` can bind no number on any lane: this
+/// lane bound none (`numbers`), and the leg's callee identity declares no dial
+/// form a lane could bind, as for a party a neutral cut classifies under no
+/// numbering plan.
+fn binds_nothing_on_any_lane(plan: &Plan, leg: &str, numbers: &BTreeSet<String>) -> bool {
+    numbers.is_empty()
+        && callee_identity(plan, leg)
+            .is_some_and(|name| plan.forms(&name).is_none_or(BTreeSet::is_empty))
 }
 
 /// A fresh dialog-identity nonce. Wall time plus a process counter: the counter

@@ -2,6 +2,7 @@ use super::*;
 use crate::IdentityBindings;
 use pivot_schema::bundle::ClockMode;
 use pivot_schema::scoping::CheckClass;
+use sip_message::SipParser;
 
 /// A two-leg document whose callee leg claims by the `by` given, stating
 /// the origin lane its content came from where it names one.
@@ -88,6 +89,135 @@ fn a_ruri_pos_claim_the_lane_left_unbound_refuses_before_the_run_dials() {
     let bound =
         Instance::new(&plan, config(IdentityBindings::new().bind("called-0-0", "e164", "0900004")));
     assert!(bound.verdict().passed(), "{:?}", bound.verdict().failures);
+}
+
+/// A document in which alice, on `ep0`, calls `callees` parties in turn on
+/// the one endpoint `ep1`, each claimed by R-URI position, as a neutral cut
+/// states a numeric party: every callee identity declares `forms` (none
+/// where it is empty).
+fn plan_of_callees(callees: usize, forms: &[&str]) -> Plan {
+    let forms = if forms.is_empty() {
+        String::new()
+    } else {
+        let quoted: Vec<String> = forms.iter().map(|form| format!("{form:?}")).collect();
+        format!(r#", "forms": [{}]"#, quoted.join(", "))
+    };
+    let range = 0..callees;
+    let identities: Vec<String> = range
+        .clone()
+        .map(|s| format!(r#"{{ "name": "called-0-{s}", "kind": "unknown", "observed": "1555010{s}"{forms} }}"#))
+        .collect();
+    let attempts: Vec<String> = range
+        .clone()
+        .map(|s| {
+            format!(r#"{{ "branch": 0, "position": {s}, "leg": "B{s}", "callee": {{ "identity": "called-0-{s}" }} }}"#)
+        })
+        .collect();
+    let actors: Vec<String> = range
+        .clone()
+        .map(|s| format!(r#"{{ "id": "uas{s}", "kind": "uas", "endpoint": "ep1", "claim": {{ "by": "ruri-pos" }} }}"#))
+        .collect();
+    let legs: Vec<String> =
+        range.map(|s| format!(r#"{{ "id": "B{s}", "actor": "uas{s}", "dir": "in" }}"#)).collect();
+    let text = format!(
+        r#"{{
+              "pivot_version": 3,
+              "case": {{ "id": "t", "title": "t", "family": "transparent", "variant": "repro",
+                        "origin": "authored", "lanes": {{ "upstream-fake": "ok" }} }},
+              "identities": [
+                {{ "name": "caller", "kind": "unknown", "observed": "alice" }}, {identities} ],
+              "calls": [ {{ "id": "c1", "caller_leg": "A", "attempts": [ {attempts} ] }} ],
+              "endpoints": [
+                {{ "id": "ep0", "observed": "192.0.2.10:5060", "side": "peer", "binding": "dedicated" }},
+                {{ "id": "ep1", "observed": "192.0.2.20:5060", "side": "peer", "binding": "dedicated" }} ],
+              "actors": [ {{ "id": "uac1", "kind": "uac", "endpoint": "ep0" }}, {actors} ],
+              "legs": [ {{ "id": "A", "actor": "uac1", "dir": "out" }}, {legs} ],
+              "flow": [ {{ "id": "s1", "leg": "A", "op": "send", "msg": {{ "method": "INVITE" }},
+                          "delay": {{ "ms": 0, "from": "trigger", "compressible": true, "timer_linked": false }} }} ],
+              "postconditions": {{ "cdr": {{ "absent": "unit test" }} }},
+              "timing": {{ "expect_budget_ms": 1000, "settle_budget_ms": 1000 }}
+            }}"#,
+        identities = identities.join(", "),
+        attempts = attempts.join(", "),
+        actors = actors.join(", "),
+        legs = legs.join(", "),
+    );
+    Plan::compile(pivot_schema::PivotV3::from_json(&text).expect("the fixture parses"))
+        .expect("the fixture compiles")
+}
+
+/// The system's INVITE to the called side, its Request-URI user `user`.
+fn invite_to(user: &str) -> Inbound {
+    let raw = format!(
+        "INVITE sip:{user}@192.0.2.20:5060 SIP/2.0\r\n\
+         Via: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK-1\r\n\
+         Max-Forwards: 69\r\n\
+         From: <sip:alice@192.0.2.1>;tag=a1\r\n\
+         To: <sip:{user}@192.0.2.20>\r\n\
+         Call-ID: c-1@192.0.2.1\r\n\
+         CSeq: 1 INVITE\r\n\
+         Contact: <sip:192.0.2.1:5060>\r\n\
+         Content-Length: 0\r\n\r\n"
+    );
+    let parsed = sip_message::CustomParser::new().parse(raw.as_bytes()).expect("the INVITE parses");
+    Inbound::of(&parsed)
+}
+
+#[test]
+fn a_position_claim_no_lane_can_bind_on_the_only_callee_takes_the_call_that_reaches_it() {
+    let plan = plan_of_callees(1, &[]);
+    let mut instance = Instance::new(&plan, config(IdentityBindings::new()));
+    assert!(instance.verdict().passed(), "{:?}", instance.verdict().failures);
+    assert_eq!(instance.claim("ep1", "15550100", &invite_to("15550100")).unwrap(), "B0");
+    assert!(
+        matches!(
+            instance.claim("ep1", "15550100", &invite_to("15550100")),
+            Err(ClaimError::AllClaimed { .. })
+        ),
+        "the one leg claims once"
+    );
+
+    let mut other_user = Instance::new(&plan, config(IdentityBindings::new()));
+    assert_eq!(
+        other_user.claim("ep1", "15559999", &invite_to("15559999")).unwrap(),
+        "B0",
+        "the R-URI user the system dials is not what tells the leg"
+    );
+}
+
+#[test]
+fn a_position_claim_no_lane_can_bind_beside_another_callee_still_refuses() {
+    let plan = plan_of_callees(2, &[]);
+    let instance = Instance::new(&plan, config(IdentityBindings::new()));
+    let unbound: Vec<&Failure> = instance
+        .verdict()
+        .failures
+        .iter()
+        .filter(|failure| matches!(failure, Failure::IdentityUnbound { .. }))
+        .collect();
+    assert_eq!(unbound.len(), 2, "{:?}", instance.verdict().failures);
+    assert!(
+        matches!(unbound[0], Failure::IdentityUnbound { identity, detail, .. }
+            if identity == "called-0-0" && detail.contains("declares no dial form")),
+        "{:?}",
+        unbound[0]
+    );
+}
+
+#[test]
+fn a_position_claim_on_the_only_callee_with_a_number_bound_matches_that_number_alone() {
+    let plan = plan_of_callees(1, &[]);
+    let lane = config(IdentityBindings::new()).with_claim_number("called-0-0", "15550100");
+    let mut instance = Instance::new(&plan, lane);
+    assert!(instance.verdict().passed(), "{:?}", instance.verdict().failures);
+    assert!(
+        matches!(
+            instance.claim("ep1", "15559999", &invite_to("15559999")),
+            Err(ClaimError::NoMatch { .. })
+        ),
+        "a claim the lane binds keeps its discriminator"
+    );
+    assert_eq!(instance.claim("ep1", "15550100", &invite_to("15550100")).unwrap(), "B0");
 }
 
 #[test]

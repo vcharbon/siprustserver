@@ -26,6 +26,12 @@
  * and sends on from the other is cut with its called side. A statement that
  * does not read is refused whole, exit 2 naming it.
  *
+ * The neutral policy classifies no number, so a called party dialled by
+ * number is claimed by R-URI position with no dial form a lane could bind.
+ * The interpreter claims such a leg by arrival order where it is the case's
+ * only called leg (`pivot-interpreter` `claim.rs`); beside another called leg
+ * it stays unbound, and the run fails `identity-unbound` before it dials.
+ *
  * Each capture of the work list (`cut-contract.ts`) is cut by the neutral cut
  * (`neutral-cut.ts`) from the one flows document its source directory holds,
  * and its line (`CaptureCut`) appended to the manifest once it is done: cut,
