@@ -48,12 +48,12 @@ pub fn owed_final_lost(
 /// rejection and was answered 481; `ended_by` is the BYE that ended its
 /// dialog before the 481, with its place in the requester's message view
 /// (sent or taken), `None` where there was none. The end's place is that of
-/// the BYE's first copy taken: a copy lost ends nothing. Explained where a
-/// copy of `request` was lost and its first copy taken left after the end:
-/// the UAS took it on an ended dialog. Can't tell where a copy was lost, the
-/// dialog ended before the 481, and the record states no copy taken of the
-/// request or of the BYE: the 481 or the BYE's answer rests on a copy the
-/// record misses.
+/// the BYE's first copy taken: a copy of the requester's BYE lost on its way
+/// to the UAS ends nothing. Explained where a copy of `request` was lost and
+/// its first copy taken left after the end: the UAS took it on an ended
+/// dialog. Can't tell where a copy was lost, the dialog ended before the 481,
+/// and the record states no copy taken of the request or of the BYE: the 481
+/// or the BYE's answer rests on a copy the record misses.
 pub fn owed_final_answered_481(
     facts: &LossFacts,
     request: &Ident,

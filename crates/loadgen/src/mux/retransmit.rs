@@ -181,8 +181,9 @@ impl CallTxns {
     /// Best-effort fire-and-forget send for the reactive resends (re-ACK /
     /// re-answer) that run on the inbound (sync, lock-holding) path — re-applies
     /// the loss model. The actual transmission is a detached task (the fabric's
-    /// `send_to` is async). `kind` classifies the re-emission for the ladder; a
-    /// frame the loss model dropped is reported as lost.
+    /// `send_to` is async), which records the re-emission just before its send
+    /// ([`Reports::reemitted`]). `kind` classifies the re-emission for the
+    /// ladder; a frame the loss model dropped is reported as lost.
     fn send(&self, sent: Sent, kind: ReEmitKind) {
         let Sent { bytes, dst, count } = sent;
         if let Some(count) = &count {
@@ -194,9 +195,9 @@ impl CallTxns {
             reports.lost(&bytes, dst);
             return;
         }
-        reports.reemitted(&bytes, dst, kind);
         let endpoint = self.endpoint.clone();
         tokio::spawn(async move {
+            reports.reemitted(&bytes, dst, kind);
             let _ = endpoint.as_ref().send_to(&bytes, dst).await;
         });
     }
