@@ -198,3 +198,103 @@ async fn a_run_dropped_without_finish_is_gated_by_the_media_rules() {
     .await;
     assert_eq!(failed.digest(), "red because media rule media-address fired (charged to mallory)");
 }
+
+/// A proxy forks alice's INVITE to bob and to carol (RFC 3261 §16.6).
+/// Carol's branch fails with a 486, which the proxy absorbs; bob answers.
+/// Each branch is a dialog of its own (§13.2.1): carol's failure refuses
+/// the offer for no one but her, and ends nothing bob's 200 began.
+#[tokio::test(start_paused = true)]
+async fn media_of_a_forked_call_whose_other_branch_failed_passes() {
+    let h = Harness::new("media-exchanges-forked");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let carol = h.agent("carol", "127.0.0.1:5072").await;
+    let proxy = h.proxy("proxy", "127.0.0.1:5080").await;
+    let alice_at: SocketAddr = "127.0.0.1:5060".parse().unwrap();
+    let (bob_at, carol_at): (SocketAddr, SocketAddr) =
+        ("127.0.0.1:5070".parse().unwrap(), "127.0.0.1:5072".parse().unwrap());
+    let (alice_rtp, _) = h.bind_media_peer("alice-rtp", ALICE_RTP).await;
+    let (bob_rtp, _) = h.bind_media_peer("bob-rtp", BOB_RTP).await;
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
+    let branches = proxy.fork_request(&[bob_at, carol_at]).await;
+    carol.receive("INVITE").await.respond(486, "Busy Here").await;
+    proxy.absorb_failure(&branches[1], carol_at).await;
+    carol.receive("ACK").await;
+    bob.receive("INVITE").await.respond(200, "OK").with_sdp(ANSWER).send().await;
+    proxy.forward_response(alice_at).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    proxy.forward_request(bob_at).await;
+    bob.receive("ACK").await;
+    talk(&h, &*alice_rtp, &*bob_rtp, 0xa, 0..5).await;
+    talk(&h, &*bob_rtp, &*alice_rtp, 0xb, 0..5).await;
+
+    let mut bye = dialog.bye().await;
+    proxy.forward_request(bob_at).await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+    proxy.forward_response(alice_at).await;
+    bye.expect(200).await;
+    drop((alice_rtp, bob_rtp));
+    let report = h.finish().await;
+    assert_eq!(report.media_findings(), []);
+}
+
+/// Bob's offer, its stream moved to [`BOB_MOVED_RTP`].
+const BOB_MOVED: &str = "v=0\r\no=bob 2890 2891 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20002 RTP/AVP 0\r\n";
+const BOB_MOVED_RTP: &str = "127.0.0.1:20002";
+
+/// Alice's INVITE carries no offer: bob offers in a reliable 183, alice
+/// answers in its PRACK (RFC 3262 §5), and bob's 200 repeats his
+/// description, which offers nothing once the exchange is complete (RFC
+/// 3261 §13.3.1.4). Bob then moves his stream with a re-INVITE alice
+/// accepts; alice sending on to his old address breaks rule 8.
+#[tokio::test(start_paused = true)]
+async fn media_to_an_address_a_delayed_offer_moved_away_from_fails_the_run() {
+    let failed = expect_failure(async {
+        let h = Harness::new("media-exchanges-delayed-offer");
+        let alice = h.agent("alice", "127.0.0.1:5060").await;
+        let bob = h.agent("bob", "127.0.0.1:5070").await;
+        let (alice_rtp, _) = h.bind_media_peer("alice-rtp", ALICE_RTP).await;
+        let (bob_rtp, _) = h.bind_media_peer("bob-rtp", BOB_RTP).await;
+        let (bob_moved, _) = h.bind_media_peer("bob-moved-rtp", BOB_MOVED_RTP).await;
+        let mut call = alice.invite(&bob).with_header("Supported", "100rel").send().await;
+        let mut uas = bob.receive("INVITE").await;
+        uas.respond(183, "Session Progress").reliable(1).with_sdp(ANSWER).send().await;
+        let shown = call.expect(183).await;
+        let tag = shown.to().tag().map(str::to_owned).expect("the 183's To tag");
+        let rack = format!("1 {} INVITE", Party::Caller.first_cseq());
+        let mut prack = call
+            .send_request(sip_message::generators::InDialogMethod::Prack)
+            .with_to_tag(&tag)
+            .with_rack(&rack)
+            .with_sdp(OFFER)
+            .send()
+            .await;
+        bob.receive("PRACK").await.respond(200, "OK").await;
+        prack.expect(200).await;
+        uas.respond(200, "OK").with_sdp(ANSWER).send().await;
+        call.expect(200).await;
+        let mut dialog = call.ack().await;
+        bob.receive("ACK").await;
+        talk(&h, &*alice_rtp, &*bob_rtp, 0xa, 0..5).await;
+
+        let mut bob_dialog = uas.dialog();
+        let mut moving = bob_dialog.reinvite(Some(BOB_MOVED)).await;
+        alice.receive("INVITE").await.respond(200, "OK").with_sdp(OFFER).send().await;
+        moving.expect(200).await;
+        bob_dialog.ack(None).await;
+        alice.receive("ACK").await;
+        talk(&h, &*alice_rtp, &*bob_rtp, 0xa, 5..10).await;
+
+        let mut bye = dialog.bye().await;
+        bob.receive("BYE").await.respond(200, "OK").await;
+        bye.expect(200).await;
+        drop((alice_rtp, bob_rtp, bob_moved));
+        h.finish().await;
+    })
+    .await;
+    assert_eq!(
+        failed.digest(),
+        "red because media rule media-address fired (charged to alice-rtp)"
+    );
+}
