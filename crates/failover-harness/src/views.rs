@@ -34,6 +34,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use b2bua::metrics::B2buaMetrics;
 use b2bua::repl::{PeerLink, Readiness, ReplicationSupervisor};
 use layer_harness::EventSequencer;
 use sip_clock::Clock;
@@ -152,6 +153,8 @@ pub struct Incarnation {
     /// The node's membership view, so a cluster primitive can drive a peer
     /// delta into it.
     pub membership: Arc<SimulatedMembership>,
+    /// The node's counters, read after it died too.
+    pub metrics: B2buaMetrics,
 }
 
 impl Incarnation {
@@ -464,5 +467,12 @@ impl ViewLedger {
     /// must name them all — a worker bind is never judged as a UA).
     pub fn all_sip_addrs(&self) -> Vec<SocketAddr> {
         self.inner.lock().unwrap().incarnations.iter().map(|i| i.sip_addr).collect()
+    }
+
+    /// Whether any incarnation, live or dead, relayed a routed message to the
+    /// worker holding its call this run (ADR-0047 D1).
+    pub fn relayed(&self) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.incarnations.iter().any(|i| i.metrics.routed_relayed_total() > 0)
     }
 }

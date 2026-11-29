@@ -88,6 +88,7 @@ impl ReplicatedB2buaSut {
             supervisor: core.supervisor().cloned(),
             readiness: core.readiness(),
             membership: self.membership.clone(),
+            metrics: core.metrics().clone(),
         });
     }
 

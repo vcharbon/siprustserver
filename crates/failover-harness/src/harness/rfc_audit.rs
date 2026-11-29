@@ -10,7 +10,7 @@ use layer_harness::{NetworkTag, Stamped};
 use sip_net_testkit::{cross_audit_event, SignalingNetworkEvent};
 
 use super::FailoverHarness;
-use crate::rfc_acceptance::{lane_details, Accepted, Finding, Partitioned};
+use crate::rfc_acceptance::{lane_details, Accepted, Finding, Partitioned, ServingChanges};
 
 impl FailoverHarness {
     /// Run the FULL RFC audit suite — the per-bind **peer** rules (Via echo /
@@ -31,11 +31,8 @@ impl FailoverHarness {
     /// transactions (e.g. `response-echoes-request-via` §8.1.3/§17.1.3 response matching).
     pub fn assert_full_rfc_clean(&self, cell: &str) {
         let events = self.harness.recording().channel().snapshot();
-        let findings = self.rfc_acceptance.full_suite_gating(
-            &events,
-            self.is_sut(),
-            self.turn_points.reasked(),
-        );
+        let findings =
+            self.rfc_acceptance.full_suite_gating(&events, self.is_sut(), self.serving_changes());
         assert!(
             findings.is_empty(),
             "[{cell}] full-suite RFC audit violation(s) on the recorded trace:\n{}",
@@ -84,12 +81,13 @@ impl FailoverHarness {
     /// [`RfcAcceptance::partition`](crate::rfc_acceptance::RfcAcceptance::partition).
     pub(super) fn partition_rfc_findings(&self) -> Partitioned {
         let (events, scoped_out) = self.audited_events();
-        self.rfc_acceptance.partition(
-            &events,
-            &scoped_out,
-            self.is_sut(),
-            self.turn_points.reasked(),
-        )
+        self.rfc_acceptance.partition(&events, &scoped_out, self.is_sut(), self.serving_changes())
+    }
+
+    /// What this run did so far that may explain a caller's extra 100: a
+    /// decision asked again, a routed message relayed.
+    fn serving_changes(&self) -> ServingChanges {
+        ServingChanges { reasked: self.turn_points.reasked(), relayed: self.views.relayed() }
     }
 
     /// Every address the run bound as a system under test: each lane bound as
