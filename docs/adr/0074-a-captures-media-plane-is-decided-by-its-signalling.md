@@ -64,7 +64,7 @@ has no bind. Its only statement of where media flows is its own signalling.
      reading of offers, answers and endings for the harness and the capture.
    - *A start the capture misses.* A hop with no initial INVITE in the capture (it starts in
      mid-call, or lost the INVITE) is a session whose opening is unseen: no packet at an
-     address it states is judged against the signalling before the first exchange the
+     address only such sessions state is judged against the signalling before the first exchange the
      capture shows answered there, and none when there is no such exchange. Its streams say
      `start_unseen`, the call's `signalled` says `start_unseen`, and no instant is measured
      from an answer that may not be the call's (`after_answer_us` is absent).

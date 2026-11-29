@@ -30,7 +30,7 @@ pub(crate) struct Negotiated {
     stated: BTreeSet<SocketAddr>,
     /// Per address, the ends that state it as their own.
     owners: BTreeMap<SocketAddr, Vec<Sender>>,
-    /// Per address a session whose opening the trace misses states, the
+    /// Per address only sessions whose opening the trace misses state, the
     /// instant its media is judged from; `None`, never.
     unseen: BTreeMap<SocketAddr, Option<u64>>,
     grace_ms: u64,
@@ -41,16 +41,20 @@ impl Negotiated {
         let mut stated = BTreeSet::new();
         let mut owners: BTreeMap<SocketAddr, Vec<Sender>> = BTreeMap::new();
         let mut unseen: BTreeMap<SocketAddr, Option<u64>> = BTreeMap::new();
+        let mut seen: BTreeSet<SocketAddr> = BTreeSet::new();
         let mut views = Vec::new();
         for (session, s) in signalling.sessions.iter().enumerate() {
+            let addresses = s.descriptions().flat_map(|d| [d.rtp, d.rtcp]).flatten();
             if s.opening_unseen {
                 let from = s.judged_from_ms();
-                for at in s.descriptions().flat_map(|d| [d.rtp, d.rtcp]).flatten() {
+                for at in addresses.clone() {
                     let judged = unseen.entry(at).or_insert(from);
                     *judged = later(*judged, from);
                 }
+            } else {
+                seen.extend(addresses.clone());
             }
-            stated.extend(s.descriptions().flat_map(|d| [d.rtp, d.rtcp]).flatten());
+            stated.extend(addresses);
             let view = SessionView::new(s, grace_ms);
             for (end, e) in view.ends().iter().enumerate() {
                 for at in e.own_addresses() {
@@ -60,6 +64,7 @@ impl Negotiated {
             }
             views.push(view);
         }
+        unseen.retain(|at, _| !seen.contains(at));
         Self { views, stated, owners, unseen, grace_ms }
     }
 

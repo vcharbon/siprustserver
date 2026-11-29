@@ -2,7 +2,7 @@
 //! figures, read with a gap past [`DOCUMENT_GAP_MS`], and the media rules'
 //! screening of each (ADR-0074 §7).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rtp_rules::{Fitness, Kind};
 use rtp_trace::{MediaRecord, Packet, RtpFields, StreamEventKind};
@@ -218,9 +218,19 @@ impl CaptureMedia {
     }
 }
 
-/// The capture instant of `leg`'s first 2xx to its initial INVITE.
+/// The capture instant of `leg`'s first 2xx to an initial INVITE it shows
+/// (one with no To tag, its first or a retry of it).
 fn first_answer_us(leg: &FlowLeg) -> Option<u64> {
-    let initial = leg.invite.as_ref()?.cseq;
+    let initial: BTreeSet<u32> = leg
+        .msgs
+        .iter()
+        .filter_map(|m| match &m.parsed {
+            SipMessage::Request(r) if r.method() == Method::Invite && r.to().tag().is_none() => {
+                Some(r.cseq().seq())
+            }
+            SipMessage::Request(_) | SipMessage::Response(_) => None,
+        })
+        .collect();
     leg.msgs
         .iter()
         .find(|m| match &m.parsed {
@@ -228,7 +238,7 @@ fn first_answer_us(leg: &FlowLeg) -> Option<u64> {
                 let cseq = r.cseq();
                 (200..300).contains(&r.status())
                     && *cseq.method() == Method::Invite
-                    && cseq.seq() == initial
+                    && initial.contains(&cseq.seq())
             }
             SipMessage::Request(_) => false,
         })

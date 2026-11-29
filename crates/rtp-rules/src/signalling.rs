@@ -148,9 +148,9 @@ pub struct Session {
     /// `None` while it lasts.
     pub ended: Option<Ending>,
     /// Whether the trace misses the exchange that opened it, as a capture
-    /// that starts after it does: no packet to or from an address it states
-    /// is judged against the signalling before its first answered exchange,
-    /// and none at all when it has none.
+    /// that starts after it does: no packet to or from an address only such
+    /// sessions state is judged against the signalling before its first
+    /// answered exchange, and none at all when it has none.
     pub opening_unseen: bool,
 }
 

@@ -1,7 +1,7 @@
 //! A capture that misses the start of a call: its media before the first
 //! offer and answer the capture shows is not judged against the
 //! signalling, and no instant is measured from an answer that is not the
-//! call's.
+//! call's; an initial INVITE's retry is the call's.
 
 use rtp_rules::{Fitness, Kind};
 
@@ -86,4 +86,60 @@ fn a_call_whose_initial_invite_the_capture_lost_has_no_address_judged() {
         assert!(!verdict.counts.contains_key(&Kind::AddressUnstated));
         assert_eq!(*after_answer_us, None, "{flow:?}: the answer's offer is unseen");
     }
+}
+
+/// Each stream's `after_answer_us` in the flows document of the one call
+/// of `datagrams`, whose start the capture shows.
+fn after_answer(datagrams: &[Datagram]) -> Vec<Option<i64>> {
+    let (flows, _, signalled) = screened(datagrams);
+    assert_eq!(signalled, Signalled::Read);
+    let [group] = &flows.groups[..] else { panic!("one call") };
+    let media = flows.media.document(&flows.legs, group, &|leg| leg).expect("the call's media");
+    media.streams.iter().map(|s| s.after_answer_us).collect()
+}
+
+/// Alice's INVITE is challenged with a 407 and retried in transaction 2,
+/// which bob answers at 1 020 ms: her media 10 ms later is measured from
+/// the retry's answer.
+#[test]
+fn a_stream_is_measured_from_the_answer_to_a_retried_initial_invite() {
+    let offer = sdp("alice", "192.0.2.10", 49170);
+    let challenge = "SIP/2.0 407 Proxy Authentication Required";
+    let retry = rewritten(&invite("retried", &offer), &[("CSeq: 1 INVITE", "CSeq: 2 INVITE")]);
+    let answer = sdp("bob", "198.51.100.20", 5004);
+    let mut datagrams = vec![
+        dg(1_000_000, ALICE_SIP, BOB_SIP, &invite("retried", &offer)),
+        dg(1_001_000, BOB_SIP, ALICE_SIP, &response("retried", 1, challenge, "")),
+        dg(1_010_000, ALICE_SIP, BOB_SIP, &retry),
+        dg(1_020_000, BOB_SIP, ALICE_SIP, &response("retried", 2, "SIP/2.0 200 OK", &answer)),
+    ];
+    datagrams.extend(talk(1_030_000, ALICE_RTP, BOB_RTP, ALICE_SSRC, 5));
+    assert_eq!(after_answer(&datagrams), [Some(10_000)]);
+}
+
+/// The capture shows alice's INVITE but loses bob's 200 to it; a re-INVITE
+/// at 1 500 ms is answered: her media is measured from no answer, the
+/// re-INVITE's not being the call's.
+#[test]
+fn a_stream_is_not_measured_from_a_reinvites_answer() {
+    let mut datagrams = vec![dg(
+        1_000_000,
+        ALICE_SIP,
+        BOB_SIP,
+        &invite("lost-200", &sdp("alice", "192.0.2.10", 49170)),
+    )];
+    datagrams.extend(talk(1_010_000, ALICE_RTP, BOB_RTP, ALICE_SSRC, 5));
+    datagrams.push(dg(
+        1_500_000,
+        ALICE_SIP,
+        BOB_SIP,
+        &reinvite("lost-200", 2, &sdp("alice", "192.0.2.10", 49170)),
+    ));
+    datagrams.push(dg(
+        1_501_000,
+        BOB_SIP,
+        ALICE_SIP,
+        &response("lost-200", 2, "SIP/2.0 200 OK", &sdp("bob", "198.51.100.20", 5004)),
+    ));
+    assert_eq!(after_answer(&datagrams), [None]);
 }

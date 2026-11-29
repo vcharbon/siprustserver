@@ -66,9 +66,10 @@ pub struct StreamJson {
     pub packets: u64,
     pub first_us: i64,
     pub last_us: i64,
-    /// Its first packet against its leg's first 2xx to the leg's initial
-    /// INVITE: negative for early media. Absent when the leg shows none,
-    /// or the capture misses the opening of the stream's hop.
+    /// Its first packet against its leg's first 2xx to an initial INVITE
+    /// (no To tag, the first or a retry): negative for early media. Absent
+    /// when the leg shows none, or the capture misses the opening of the
+    /// stream's hop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_answer_us: Option<i64>,
     /// In the order the stream first carried each.

@@ -109,7 +109,13 @@ fn media_before_what_the_trace_shows_of_a_session_whose_opening_it_misses_is_not
     let pending = Exchange { offer, outcome: Outcome::Pending };
     let unanswered = Session { exchanges: vec![pending], ended: None, opening_unseen: true };
     let sent = spurt(ALICE, MALLORY, 0xa, 0, 50, 500);
-    assert_eq!(kinds(&checked(sent, Signalling { sessions: vec![unanswered] })), []);
+    let unjudged = Signalling { sessions: vec![unanswered.clone()] };
+    assert_eq!(kinds(&checked(sent.clone(), unjudged)), []);
+
+    let mut beside_a_seen_one = call(None, vec![]);
+    beside_a_seen_one.sessions.push(unanswered);
+    let report = checked(sent, beside_a_seen_one);
+    assert_eq!(kinds(&report), [(Kind::AddressUnstated, 50)], "alice's address is also seen");
 }
 
 /// Bob's 183 answers at 100; he sends before his 200.
