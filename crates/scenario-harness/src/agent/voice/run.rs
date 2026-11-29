@@ -62,6 +62,11 @@ impl Voices {
     /// run's ledger, saying the clip of its name when no voice says it yet,
     /// else the first clip no voice of the run says.
     pub(super) async fn bind(&self, agent: &str, ip: std::net::IpAddr) -> Arc<Voice> {
+        assert!(
+            clock_paused(),
+            "{agent} binds media on a clock that is not paused: an agent's media runs on the \
+             paused clock only (#[tokio::test(start_paused = true)])"
+        );
         let clip = {
             let bound = lock(&self.bound);
             let free = |clip: &&ClipName| bound.iter().all(|v| v.clip != **clip);
@@ -194,6 +199,18 @@ impl Voices {
 fn media_lane(agent: &str) -> String {
     format!("{agent}-media")
 }
+
+/// Whether the runtime's clock is paused: its instant stays still while the
+/// wall clock moves on.
+fn clock_paused() -> bool {
+    let clock = tokio::time::Instant::now();
+    std::thread::sleep(WALL_STEP);
+    tokio::time::Instant::now() == clock
+}
+
+/// How far the wall clock moves while [`clock_paused`] watches the
+/// runtime's.
+const WALL_STEP: std::time::Duration = std::time::Duration::from_micros(50);
 
 /// The packets `clip` is said in, one frame each.
 fn packets_of(clip: ClipName) -> u64 {
