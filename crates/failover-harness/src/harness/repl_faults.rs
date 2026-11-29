@@ -115,6 +115,17 @@ impl FailoverHarness {
         self.mark(ordinal, None, "lookups-restored", "its replication address resolves");
     }
 
+    /// Resolve `ordinal`'s replication address to `onto`'s listener from now
+    /// on, as a name record left stale once another worker took the address
+    /// does: a puller pulling `ordinal` connects to `onto`. A later fault
+    /// naming `ordinal` reaches `onto`'s listener. Marker.
+    pub fn readdress(&mut self, ordinal: &str, onto: &str) {
+        self.tamper();
+        let addr = self.repl_listen(onto);
+        self.repl_resolver.point(ordinal, addr);
+        self.mark(ordinal, Some(onto), "readdress", &format!("{ordinal} resolves to {addr}"));
+    }
+
     /// Lift a [`stall`](Self::stall) from `from` to `to`: every held stream
     /// still open flushes in order. Marker.
     pub fn resume(&mut self, from: &str, to: &str) {

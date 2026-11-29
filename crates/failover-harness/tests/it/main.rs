@@ -150,6 +150,7 @@ mod slow_primary;
 mod spiral_takeover;
 mod split_dialog_sequence;
 mod split_proxy_views;
+mod stale_address_held_by_another_worker;
 mod stale_no_answer_reclaim;
 mod stalled_worker_exits;
 mod stood_down_round;
