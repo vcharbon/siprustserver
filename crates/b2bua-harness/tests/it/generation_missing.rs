@@ -8,6 +8,8 @@
 //! created under 2 makes the node resolve it, and drop 1. The next turn of a
 //! call created under 1 then meets a generation the node does not hold.
 
+mod two_xx_in_hand;
+
 use std::sync::{Arc, Mutex};
 
 use b2bua::admission::Class;
