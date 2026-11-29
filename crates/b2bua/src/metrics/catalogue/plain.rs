@@ -328,16 +328,9 @@ plain_counters! {
         "b2bua_repl_stand_down_total",
         "acting-backup takeover copies stood down on a write of their primary that covers every write the copy made, or on its delete (ADR-0047 D7)",
     ) => repl_stand_down, bump_repl_stand_down, repl_stand_down_total;
-    // A backup-held deferred terminal whose primary, still a member, never came
-    // back to reclaim it (past the replica TTL), and is not read dead and not
-    // ready here. A copy whose primary is a member defers the CDR to it
-    // (ADR-0055 §5, ADR-0020 X3), so its periodic reap releases the call's
-    // limiter hold(s) + frees the replica memory but writes **no CDR**.
-    // This counter is that lost-CDR count: it should stay ~0 in a healthy cluster
-    // and only climbs when a primary is lost mid-call while it reads ready here.
     REPL_TERMINAL_LOST = (
         "b2bua_repl_terminal_lost_total",
-        "backup-held deferred terminals whose primary, a member that reads ready here or that no dead verdict here holds, never reclaimed them past the replica TTL: limiter released + memory freed by the periodic reap, but NO CDR — the accepted lost-CDR double-failure (ADR-0020 X3)",
+        "backup-held deferred terminals whose primary, a member that reads ready here or that no dead verdict here holds, never reclaimed them past the replica TTL: limiter released + memory freed by the periodic reap, but NO CDR — the accepted lost-CDR double-failure (ADR-0020 X3). Stays ~0 in a healthy cluster",
     ) => repl_terminal_lost, bump_repl_terminal_lost, repl_terminal_lost_total;
     REPL_BOOTSTRAP_SEEDED = (
         "b2bua_repl_bootstrap_seeded_total",
