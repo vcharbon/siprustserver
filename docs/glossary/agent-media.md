@@ -42,7 +42,7 @@ latency, are measured against the run's listener quality. The speaker owes every
 let it speak: it says a clip, the test did not silence it, the listener did not hold the call
 (from its hold until the exchange that resumes is in force for it), an exchange is in force and
 the call is not hung up. What it lost is the audio frames the speaker sent in time and the
-listener never took, each taken frame counted once per SSRC and sequence number, both read off
+listener never took, each taken frame counted once per SSRC, sequence number and RTP timestamp, both read off
 the media trace; the windows it heard silent or unclear; and the time the descriptions closed the
 speaker against the test's wish, the finding naming what closed it. A speaker that owed under 2 s
 is too short to judge, failing unless the test declared the call unjudged

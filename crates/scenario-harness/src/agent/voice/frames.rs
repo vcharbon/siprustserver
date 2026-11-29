@@ -47,9 +47,10 @@ pub(super) fn said(
 
 /// The audio frames delivered to the bind at `to` and stamped above
 /// `from_stamp`, not above `until_stamp` when there is one, delivered by
-/// `cut_ms` when there is one: their time, each frame counted once per SSRC
-/// and sequence number, by which a receiver restores a stream's sequence
-/// (RFC 3550 §5.1).
+/// `cut_ms` when there is one: their time, each frame counted once per SSRC,
+/// sequence number and RTP timestamp (RFC 3550 §5.1), so a repeat counts
+/// once and a frame numbered again after the sequence number wraps counts
+/// anew.
 pub(super) fn heard(
     trace: &MediaTrace,
     to: SocketAddr,
@@ -63,7 +64,7 @@ pub(super) fn heard(
         let Some(rtp) = audio(record) else { continue };
         let within = stamp > from_stamp && until_stamp.is_none_or(|until| stamp <= until);
         if within && cut_ms.is_none_or(|cut| at_ms <= cut) {
-            once.insert((rtp.ssrc, rtp.seq));
+            once.insert((rtp.ssrc, rtp.seq, rtp.timestamp));
         }
     }
     frames(once.len())
