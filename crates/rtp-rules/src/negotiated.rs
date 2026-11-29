@@ -160,7 +160,9 @@ impl Negotiated {
 
     /// Rule 8: the end whose own address is the record's source and whose
     /// peer's address is its destination, one holding both in force at the
-    /// send first.
+    /// send first, of a session live for it then before an ended one: a
+    /// later call from the addresses an ended call stated is the later
+    /// call's.
     fn sender(
         &self,
         record: &MediaRecord,
@@ -181,12 +183,16 @@ impl Negotiated {
             .filter(|(s, v)| v.ends().get(s.end).is_some_and(|e| e.peer_states(record.to)))
             .collect();
         let at = record.at_ms;
-        let held = candidates.iter().find(|(s, v)| {
-            v.ends()
-                .get(s.end)
-                .is_some_and(|e| e.own_at(record.from, at) && e.peer_at(record.to, at))
-        });
-        let chosen = held.or_else(|| candidates.first()).copied();
+        let held = |live_only: bool| {
+            candidates.iter().find(|(s, v)| {
+                v.ends().get(s.end).is_some_and(|e| {
+                    e.own_at(record.from, at)
+                        && e.peer_at(record.to, at)
+                        && (!live_only || self.live(v, e, at))
+                })
+            })
+        };
+        let chosen = held(true).or_else(|| held(false)).or_else(|| candidates.first()).copied();
         if chosen.is_none() && self.stated.contains(&record.to) {
             let (from, to) = (record.from, record.to);
             findings.note(Kind::AddressUnpaired, record, || {
