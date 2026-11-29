@@ -6,13 +6,11 @@ use super::*;
 
 /// A confirmed UAS whose table reads that the network lost on their way to
 /// it a copy of each [`request`] `losses` names by `(CSeq, method)` on the
-/// dialog `A1`/`B1`.
+/// dialog `A1`/`B1`, before any later request arrived.
 fn uas_losing(losses: &'static [(u32, &'static str)]) -> DialogTable {
     let mut t = ringing_uas(BackwardsCseq::Verdict);
-    t.set_lost_on_the_way(LostOnTheWay::new(move |call_id, from, to| match (call_id, from, to) {
-        (CALL, "A1", "B1") => losses.iter().map(|(c, m)| lost(*c, m)).collect(),
-        _ => Vec::new(),
-    }));
+    let lost = losses.iter().map(|&(c, m)| (c, m, "A1", "B1")).collect();
+    t.set_losses(Lane { lost, ..Lane::default() }.vantage());
     t.note_sent_response(&response(200, "INVITE", 1, "A1", "B1"), 0);
     t
 }
@@ -24,13 +22,13 @@ fn uas_losing(losses: &'static [(u32, &'static str)]) -> DialogTable {
 #[test]
 fn a_cseq_out_of_sequence_a_loss_explains_is_no_finding() {
     let mut t = uas_losing(&[(2, "PRACK")]);
-    let v = t.judge_received(&request("UPDATE", 3, "A1", Some("B1")), 0).expect("the skip");
+    let v = t.judge_received(&request("UPDATE", 3, "A1", Some("B1")), 0, PEER).expect("the skip");
     let skip = VerdictKind::CseqSkip { cseq: 3, last: 1 };
     assert_eq!(v.kind, VerdictKind::LossExplained { broke: Box::new(skip) });
     assert_eq!(v.rule(), DIALOG_CSEQ_SKIP);
     assert!(!v.kind.is_finding());
     assert_eq!(v.kind.refusal(), None, "taken");
-    let v = t.judge_received(&request("PRACK", 2, "A1", Some("B1")), 0).expect("backwards");
+    let v = t.judge_received(&request("PRACK", 2, "A1", Some("B1")), 0, PEER).expect("backwards");
     let back = VerdictKind::CseqBackwards { cseq: 2, last: 3 };
     assert_eq!(v.kind, VerdictKind::LossExplained { broke: Box::new(back) });
     assert_eq!(v.rule(), DIALOG_CSEQ_BACKWARDS);
@@ -52,15 +50,15 @@ fn a_cseq_out_of_sequence_a_loss_explains_is_no_finding() {
 fn a_cseq_out_of_sequence_no_loss_explains_is_a_finding() {
     let mut t = uas_losing(&[(2, "PRACK"), (3, "UPDATE"), (5, "ACK")]);
     assert!(t
-        .judge_received(&request("INFO", 4, "A1", Some("B1")), 0)
+        .judge_received(&request("INFO", 4, "A1", Some("B1")), 0, PEER)
         .is_some_and(|v| !v.kind.is_finding()));
-    let v = t.judge_received(&request("INFO", 3, "A1", Some("B1")), 0).expect("backwards");
+    let v = t.judge_received(&request("INFO", 3, "A1", Some("B1")), 0, PEER).expect("backwards");
     assert_eq!(v.kind, VerdictKind::CseqBackwards { cseq: 3, last: 4 });
-    let v = t.judge_received(&request("INFO", 6, "A1", Some("B1")), 0).expect("a skip");
+    let v = t.judge_received(&request("INFO", 6, "A1", Some("B1")), 0, PEER).expect("a skip");
     assert_eq!(v.kind, VerdictKind::CseqSkip { cseq: 6, last: 4 });
     let mut t = ringing_uas(BackwardsCseq::Verdict);
     t.note_sent_response(&response(200, "INVITE", 1, "A1", "B1"), 0);
-    let v = t.judge_received(&request("UPDATE", 3, "A1", Some("B1")), 0).expect("the skip");
+    let v = t.judge_received(&request("UPDATE", 3, "A1", Some("B1")), 0, PEER).expect("the skip");
     assert_eq!(v.kind, VerdictKind::CseqSkip { cseq: 3, last: 1 });
 }
 
@@ -71,10 +69,10 @@ fn a_cseq_out_of_sequence_no_loss_explains_is_a_finding() {
 #[test]
 fn a_new_transaction_reusing_a_lost_requests_cseq_is_a_finding() {
     let mut t = uas_losing(&[(2, "INFO")]);
-    assert_eq!(t.judge_received(&request("INFO", 2, "A1", Some("B1")), 0), None);
-    assert_eq!(t.judge_received(&request("INFO", 3, "A1", Some("B1")), 0), None);
+    assert_eq!(t.judge_received(&request("INFO", 2, "A1", Some("B1")), 0, PEER), None);
+    assert_eq!(t.judge_received(&request("INFO", 3, "A1", Some("B1")), 0, PEER), None);
     let reused = request_through("INFO", 2, "A1", Some("B1"), 1);
-    let v = t.judge_received(&reused, 0).expect("backwards");
+    let v = t.judge_received(&reused, 0, PEER).expect("backwards");
     assert_eq!(v.kind, VerdictKind::CseqBackwards { cseq: 2, last: 3 });
 }
 
@@ -84,7 +82,7 @@ fn a_new_transaction_reusing_a_lost_requests_cseq_is_a_finding() {
 #[test]
 fn a_skip_over_numbers_no_loss_accounts_for_is_a_finding() {
     let mut t = uas_losing(&[(2, "INFO")]);
-    let v = t.judge_received(&request("INFO", 5, "A1", Some("B1")), 0).expect("the skip");
+    let v = t.judge_received(&request("INFO", 5, "A1", Some("B1")), 0, PEER).expect("the skip");
     assert_eq!(v.kind, VerdictKind::CseqSkip { cseq: 5, last: 1 });
 }
 

@@ -5,15 +5,15 @@
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
+use rfc_rules::loss::Explanation;
 use sip_message::{SipMessage, SipRequest, SipResponse};
 use tokio::time::Instant;
 
+use super::loss_vantage::LossVantage;
 use super::reliable::ReliableSent;
 use super::table::{BackwardsCseq, DialogTable};
 use super::verdict::DialogVerdict;
 use super::wire_ahead::AheadOfFinal;
-use super::wire_crossing::SentBeforeEnd;
-use super::wire_loss::LostOnTheWay;
 use crate::WaiverScope;
 
 mod held;
@@ -45,6 +45,10 @@ pub struct RecordedVerdict {
     /// The address the UA read the judged message from: the party the
     /// verdict charges.
     pub sender: SocketAddr,
+    /// The lane's place in its loss facts' order when it was recorded, where
+    /// the table stamps places ([`LossVantage::stamp`]): after the judged
+    /// message arrived, before the UA's answer to it left.
+    pub placed: Option<u64>,
 }
 
 struct Inner {
@@ -88,29 +92,15 @@ impl DialogJudge {
         DialogJudge::new(party, opt_ins, DialogJudging::Harness)
     }
 
-    /// This judge, its table reading from the wire record which requests the
-    /// network lost on their way to the UA (`lost`), whether a request
-    /// reaching a dialog a final or a BYE ended crossed that end (`crossed`),
-    /// and whether a request the UA sent reached the peer before the final
-    /// that ended its dialog took effect there (`ahead`): the judge of a run
-    /// that declares a loss model.
-    pub fn explaining_losses(
-        mut self,
-        lost: LostOnTheWay,
-        crossed: SentBeforeEnd,
-        ahead: AheadOfFinal,
-    ) -> Self {
-        let table = &mut self.inner.get_mut().unwrap().table;
-        table.set_lost_on_the_way(lost);
-        table.set_sent_before_end(crossed);
+    /// Explain from now on the verdicts the lane's loss facts explain, read
+    /// through `losses` ([`DialogTable::set_losses`]), and read from `ahead`
+    /// whether a request the UA sent reached the peer before the final that
+    /// ended its dialog took effect there: the judge of a run that declares a
+    /// loss model, or of a load call.
+    pub fn explain_losses(&self, losses: LossVantage, ahead: AheadOfFinal) {
+        let table = &mut self.inner.lock().unwrap().table;
+        table.set_losses(losses);
         table.set_ahead_of_final(ahead);
-        self
-    }
-
-    /// Read from `ahead` whether a request the UA sent reached the peer before
-    /// the final that ended its dialog took effect there, from now on.
-    pub fn set_ahead_of_final(&self, ahead: AheadOfFinal) {
-        self.inner.lock().unwrap().table.set_ahead_of_final(ahead);
     }
 
     /// The UA this judge belongs to.
@@ -169,11 +159,12 @@ impl DialogJudge {
         }
         let verdict = match msg {
             SipMessage::Response(r) => inner.table.note_received_response(r, now_us),
-            SipMessage::Request(r) => inner.table.judge_received(r, now_us),
+            SipMessage::Request(r) => inner.table.judge_received(r, now_us, sender),
         };
         if let Some(verdict) = verdict {
             if !inner.recorded.iter().any(|r| r.verdict == verdict) {
-                inner.recorded.push(RecordedVerdict { verdict, at: Instant::now(), sender });
+                let (at, placed) = (Instant::now(), inner.table.stamp());
+                inner.recorded.push(RecordedVerdict { verdict, at, sender, placed });
             }
         }
     }
@@ -263,6 +254,23 @@ impl DialogJudge {
             lines.push(format!("verdict [{}]{judged_by}{finding}: {v}", v.rule()));
         }
         lines
+    }
+
+    /// The verdicts recorded under harness judging that a loss explanation
+    /// excused ([`DialogVerdict::explained`]) and the UA refuses on the wire,
+    /// each with that explanation and the lane's place as it was recorded:
+    /// refusals the system under test may relay to another side of the call.
+    pub fn loss_refusals(&self) -> Vec<(DialogVerdict, Explanation, u64)> {
+        let inner = self.inner.lock().unwrap();
+        if inner.judging != DialogJudging::Harness {
+            return Vec::new();
+        }
+        inner
+            .recorded
+            .iter()
+            .filter(|r| r.verdict.kind.refusal().is_some())
+            .filter_map(|r| Some((r.verdict.clone(), r.verdict.explained?, r.placed?)))
+            .collect()
     }
 
     /// Every verdict the harness gates: the findings recorded under harness

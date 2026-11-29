@@ -25,9 +25,10 @@ use std::sync::{Arc, Mutex};
 
 use rfc_rules::loss::{Fate, Ident, LossFacts, Side as Record};
 use rfc_rules::Kind;
-use scenario_harness::dialogs::AheadOfFinal;
+use scenario_harness::dialogs::{AheadOfFinal, DialogEnd, LaneLosses};
 use scenario_harness::held::{in_arc, HeldBytes};
 use scenario_harness::realcall::{LossNotes, LossSink, LossSource, LostMessage};
+use sip_message::SipRequest;
 
 use crate::mux::{CopyTap, Datagram, Dir, Lane};
 use crate::outcome::CallWire;
@@ -225,6 +226,27 @@ impl CopyTap for LossStore {
         if !arrived.iter().any(|(s, m)| *s == status && m == method) {
             arrived.push((status, method.to_string()));
         }
+    }
+}
+
+/// The store as the provider the call's dialog tables ask while they judge:
+/// they stamp the places they need as they go, since the store keeps no
+/// copy no loss touched to search them in.
+impl LaneLosses for LossStore {
+    fn facts(&self) -> LossFacts {
+        self.loss_facts()
+    }
+
+    fn stamp(&self) -> Option<u64> {
+        Some(self.place())
+    }
+
+    fn end_known_at(&self, _: &SipRequest, _: DialogEnd) -> Option<u64> {
+        None
+    }
+
+    fn higher_arrival(&self, _: SocketAddr, _: &SipRequest) -> Option<u64> {
+        None
     }
 }
 

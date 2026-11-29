@@ -7,27 +7,26 @@
 use std::sync::Arc;
 
 use rfc_rules::loss::LossFacts;
-use scenario_harness::{AgentBinder, JudgeState};
+use scenario_harness::{AgentBinder, JudgeState, LossRefusal};
 
 use crate::class::CallOutcome;
 use crate::driver::{LossViews, LossViewsSlot};
 use crate::loss_store::LossStore;
 use crate::mux::CallTally;
-use crate::outcome::wire::Refusal;
 use crate::outcome::{CallWire, OutcomeSink};
 use crate::report::{JudgeBytes, Reporter};
 use crate::scenarios::ScenarioId;
 
 /// What writes the call's outcome record into `sink` from `wire`'s facts as
 /// they stand when it runs, the call ended at `ended_at_ms`, less the
-/// refusals `excused` names then ([`CallWire::excuse`]).
+/// failures the refusals `excused` names then explain ([`CallWire::excuse`]).
 pub(super) fn outcome_write(
     sink: Option<Arc<OutcomeSink>>,
     wire: Option<CallWire>,
     id: ScenarioId,
     outcome: CallOutcome,
     ended_at_ms: i64,
-    excused: impl FnOnce() -> Vec<Refusal> + Send,
+    excused: impl FnOnce() -> Vec<LossRefusal> + Send,
 ) -> impl FnOnce() + Send {
     move || {
         if let (Some(sink), Some(wire)) = (sink, wire) {

@@ -151,7 +151,7 @@ async fn in_dialog_finals_are_failures_and_the_bye_is_kept() {
     assert_eq!(f.answered_at_ms, Some(0));
     assert_eq!(
         f.failures,
-        vec![WireFailure { at_ms: 0, method: "INVITE".into(), code: Some(481) }]
+        vec![WireFailure { at_ms: 0, method: "INVITE".into(), code: Some(481), placed: None }]
     );
     assert!(f.saw_481);
     assert_eq!(f.bye, Some(Some(200)));
@@ -335,11 +335,11 @@ async fn a_leg_s_own_failed_in_dialog_request_is_a_failure_of_the_leg() {
     let leg = &f.legs[0];
     assert_eq!(
         leg.failures,
-        vec![WireFailure { at_ms: 9_000, method: "REFER".into(), code: Some(503) }]
+        vec![WireFailure { at_ms: 9_000, method: "REFER".into(), code: Some(503), placed: None }]
     );
     assert_eq!(
         leg.unanswered(),
-        vec![WireFailure { at_ms: 9_000, method: "INFO".into(), code: None }]
+        vec![WireFailure { at_ms: 9_000, method: "INFO".into(), code: None, placed: None }]
     );
 }
 
@@ -382,7 +382,7 @@ async fn a_request_pending_at_the_seal_is_settled_by_its_later_final() {
     assert_eq!(f.unanswered(), vec![]);
     assert_eq!(
         f.failures,
-        vec![WireFailure { at_ms: 7_500, method: "UPDATE".into(), code: Some(491) }]
+        vec![WireFailure { at_ms: 7_500, method: "UPDATE".into(), code: Some(491), placed: None }]
     );
     assert_eq!(f.bye, Some(None), "the BYE stays as the seal left it");
     assert!(f.teardown_released);

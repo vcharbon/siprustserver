@@ -129,7 +129,8 @@ fn without_a_final_the_result_names_the_ending() {
 #[test]
 #[ignore = "slow lane: loadgen"]
 fn after_answer_the_dialog_facts_name_the_ending() {
-    let failed = WireFailure { at_ms: 2_000, method: "INVITE".into(), code: Some(481) };
+    let failed =
+        WireFailure { at_ms: 2_000, method: "INVITE".into(), code: Some(481), placed: None };
     let cut =
         WireFacts { saw_481: true, failures: vec![failed], bye: Some(Some(200)), ..answered() };
     let wrong = step(StepError::WrongStatus {
@@ -328,7 +329,7 @@ fn a_protocol_stop_after_answer_is_failed_whatever_the_teardown() {
 #[test]
 #[ignore = "slow lane: loadgen"]
 fn a_leg_s_failed_request_is_a_failure_naming_the_leg() {
-    let refer = WireFailure { at_ms: 7, method: "REFER".into(), code: Some(503) };
+    let refer = WireFailure { at_ms: 7, method: "REFER".into(), code: Some(503), placed: None };
     let mut callee =
         LegFacts { role: "callee".into(), final_code: Some(200), ..LegFacts::default() };
     callee.failures.push(refer);

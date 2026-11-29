@@ -48,11 +48,31 @@ use sip_clock::Clock;
 use sip_net::{BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::{with_all_contracts, ScopedAuditOptions, SimulatedSignalingNetwork};
 
+use rfc_rules::loss::Explanation;
+
 use crate::agent::{decide_rr_fold, Agent, Ids};
-use crate::dialogs::{AheadOfFinal, DialogJudge, DialogJudging, DialogOptIns};
+use crate::dialogs::{
+    AheadOfFinal, DialogJudge, DialogJudging, DialogOptIns, LaneLosses, LossVantage,
+};
 
 mod judge_state;
 pub use judge_state::JudgeState;
+
+/// A refusal one of a load call's UAs gave a request its lane's losses
+/// explain, which the system under test may relay to another side of the
+/// call as the failure of that side's request (ADR-0071).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LossRefusal {
+    /// The refusing UA's callee leg; `None` for the caller.
+    pub leg: Option<String>,
+    pub method: String,
+    pub code: u16,
+    /// The loss explanation that excused the request it refuses.
+    pub explained: Explanation,
+    /// The lane's place in its loss facts' order as the UA judged that
+    /// request: after it arrived, before the refusal left.
+    pub placed: u64,
+}
 
 /// The result of applying the structural waivers to a sampled call's audit
 /// (ADR-0024 §6): the surviving findings plus a per-waiver "did it filter
@@ -76,12 +96,13 @@ pub struct AgentBinder {
     recorder: Option<Recorder>,
     ids: Arc<Ids>,
     recv_timeout: Duration,
-    /// The dialog judge of every agent bound, for the call's verdicts.
-    judges: std::sync::Mutex<Vec<Arc<DialogJudge>>>,
-    /// What the judges read of a request reaching the SUT ahead of its UA's
-    /// own final, once [`judge_ahead_of_final`](Self::judge_ahead_of_final)
-    /// set it.
-    ahead_of_final: std::sync::Mutex<Option<AheadOfFinal>>,
+    /// The dialog judge of every agent bound, with the agent's address, for
+    /// the call's verdicts.
+    judges: std::sync::Mutex<Vec<(Arc<DialogJudge>, SocketAddr)>>,
+    /// The call's loss facts the judges explain verdicts from, and what they
+    /// read of a request reaching the SUT ahead of its UA's own final, once
+    /// [`judge_losses`](Self::judge_losses) set them.
+    losses: std::sync::Mutex<Option<(Arc<dyn LaneLosses>, AheadOfFinal)>>,
 }
 
 impl AgentBinder {
@@ -164,7 +185,7 @@ impl AgentBinder {
                 ids,
                 recv_timeout,
                 judges: Default::default(),
-                ahead_of_final: Default::default(),
+                losses: Default::default(),
             };
         }
         // Recording path: wrap the raw network in the recorder + the default RFC
@@ -189,7 +210,7 @@ impl AgentBinder {
             ids,
             recv_timeout,
             judges: Default::default(),
-            ahead_of_final: Default::default(),
+            losses: Default::default(),
         }
     }
 
@@ -208,21 +229,27 @@ impl AgentBinder {
         self.ids.set_nonce(nonce);
     }
 
-    /// Let the dialog judge of every agent bound, before and after, read from
-    /// `ahead` whether a request its UA sent reached the SUT ahead of the
-    /// UA's own final: the call's loss model drops and holds copies the judge
-    /// never sees.
-    pub fn judge_ahead_of_final(&self, ahead: AheadOfFinal) {
-        for judge in self.judges.lock().unwrap().iter() {
-            judge.set_ahead_of_final(ahead.clone());
+    /// Let the dialog judge of every agent bound, before and after, explain
+    /// its verdicts from `lane`, the call's loss facts, and read from `ahead`
+    /// whether a request its UA sent reached the SUT ahead of the UA's own
+    /// final: the call's loss model drops and holds copies the judge never
+    /// sees.
+    pub fn judge_losses(&self, lane: Arc<dyn LaneLosses>, ahead: AheadOfFinal) {
+        for (judge, addr) in self.judges.lock().unwrap().iter() {
+            judge.explain_losses(LossVantage::new(*addr, lane.clone()), ahead.clone());
         }
-        *self.ahead_of_final.lock().unwrap() = Some(ahead);
+        *self.losses.lock().unwrap() = Some((lane, ahead));
     }
 
     /// A handle on the dialog judges of the agents bound so far, which
     /// outlives the binder.
     pub fn judge_state(&self) -> JudgeState {
-        JudgeState { judges: self.judges.lock().unwrap().clone() }
+        JudgeState { judges: self.judges() }
+    }
+
+    /// The dialog judges of the agents bound so far.
+    fn judges(&self) -> Vec<Arc<DialogJudge>> {
+        self.judges.lock().unwrap().iter().map(|(judge, _)| judge.clone()).collect()
     }
 
     /// What reads the loss facts of this call's recording
@@ -290,10 +317,10 @@ impl AgentBinder {
             DialogOptIns::default(),
             DialogJudging::Harness,
         ));
-        if let Some(ahead) = self.ahead_of_final.lock().unwrap().clone() {
-            dialogs.set_ahead_of_final(ahead);
+        if let Some((lane, ahead)) = self.losses.lock().unwrap().clone() {
+            dialogs.explain_losses(LossVantage::new(addr, lane), ahead);
         }
-        self.judges.lock().unwrap().push(dialogs.clone());
+        self.judges.lock().unwrap().push((dialogs.clone(), addr));
         Ok(Agent {
             uri: format!("sip:{name}@{}", addr.ip()),
             rr_fold: decide_rr_fold(&name),
@@ -366,25 +393,15 @@ impl AgentBinder {
     ///
     /// The dialog verdicts of the call's UAs ([`crate::dialogs`]) join the
     /// findings whether or not the call recorded, each under its rule and its
-    /// UA's name, waived by a `dialog-…` scope on that UA.
+    /// UA's name, waived by a `dialog-…` scope on that UA; a verdict the
+    /// call's losses explain was no finding when it was judged
+    /// ([`judge_losses`](Self::judge_losses)).
     pub fn rfc_findings(&self, waivers: &[crate::WaiverScope]) -> WaiverOutcome {
-        self.rfc_findings_under_loss(waivers, &[])
-    }
-
-    /// [`rfc_findings`](Self::rfc_findings), less the dialog verdicts the
-    /// call's loss model explains (`lost`, each dropped datagram with the
-    /// party it was to or from).
-    pub fn rfc_findings_under_loss(
-        &self,
-        waivers: &[crate::WaiverScope],
-        lost: &[(String, crate::realcall::LostMessage)],
-    ) -> WaiverOutcome {
         use crate::agent::dialog_gate::{as_findings, surviving_verdicts};
         use crate::agent::waiver::{apply_waivers_findings, Attribution, WaiverState};
         let states: Vec<WaiverState> = waivers.iter().cloned().map(WaiverState::new).collect();
-        let (verdicts, _) = surviving_verdicts(&self.judges.lock().unwrap(), &states);
-        let unexplained = verdicts.into_iter().filter(|g| !g.explained_by_loss(lost)).collect();
-        let mut findings = as_findings(unexplained);
+        let (verdicts, _) = surviving_verdicts(&self.judges(), &states);
+        let mut findings = as_findings(verdicts);
         if let Some(rec) = &self.recording {
             let events = rec.channel().snapshot();
             findings.extend(apply_waivers_findings(&events, &states, &Attribution::SubLane));
@@ -402,35 +419,25 @@ impl AgentBinder {
         Some(crate::report::project::normalize_doc(&doc))
     }
 
-    /// What, once the call's traffic is over, its UAs answered the requests
-    /// the loss model's drops explain (`notes`, the caller's datagrams under
-    /// `caller`, as [`rfc_findings`](Self::rfc_findings) reads them): each
-    /// refusal's party (its callee leg, `None` for `caller`), request method
-    /// and status, which the system under test may relay to another side of
-    /// the call.
-    pub fn loss_excused(
+    /// What, once the call's traffic is over, its UAs refused of the requests
+    /// the call's losses explain ([`DialogJudge::loss_refusals`]): each
+    /// refusal, its party the callee leg, `None` for `caller`, which the
+    /// system under test may relay to another side of the call.
+    pub fn loss_refusals(
         &self,
-        notes: crate::realcall::LossNotes,
         caller: String,
-    ) -> impl FnOnce() -> Vec<(Option<String>, String, u16)> + Send + 'static {
-        use crate::agent::dialog_gate::GatedVerdict;
-        let judges = self.judges.lock().unwrap().clone();
+    ) -> impl FnOnce() -> Vec<LossRefusal> + Send + 'static {
+        let judges = self.judges();
         move || {
-            let lost = notes.by_party(&caller);
-            let gated = judges.iter().flat_map(|j| {
-                let party = j.party().to_string();
-                j.gated().into_iter().map(move |r| GatedVerdict {
-                    party: party.clone(),
-                    verdict: r.verdict,
-                    sender: r.sender,
-                })
-            });
-            gated
-                .filter(|g| g.explained_by_loss(&lost))
-                .filter_map(|g| {
-                    let (code, _) = g.verdict.kind.refusal()?;
-                    let leg = Some(g.party).filter(|party| *party != caller);
-                    Some((leg, g.verdict.method, code))
+            judges
+                .iter()
+                .flat_map(|j| {
+                    let leg = Some(j.party().to_string()).filter(|party| *party != caller);
+                    j.loss_refusals().into_iter().filter_map(move |(verdict, explained, placed)| {
+                        let (code, _) = verdict.kind.refusal()?;
+                        let (leg, method) = (leg.clone(), verdict.method);
+                        Some(LossRefusal { leg, method, code, explained, placed })
+                    })
                 })
                 .collect()
         }

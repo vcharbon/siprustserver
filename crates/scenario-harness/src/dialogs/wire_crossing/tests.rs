@@ -1,4 +1,5 @@
-//! The crossing fact, read from a recording of a simulated fabric: a peer `S`
+//! The crossing fact, read from a recording of a simulated fabric as the
+//! loss explanations answer it ([`LossVantage::ended_dialog`]): a peer `S`
 //! (192.0.2.1) sends its UPDATE (CSeq 7) to the UA `U` (192.0.2.2), the
 //! fabric losing its first copy; the dialog ends by `U`'s BYE numbered 3, or
 //! by `S`'s own 487 to `U`'s INVITE numbered 1 or its own BYE numbered 8.
@@ -9,12 +10,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use layer_harness::{Recorder, RunContext};
+use rfc_rules::loss::Explanation;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{sniff, SipMessage, SipParser, SipRequest};
 use sip_net::BindUdpOpts;
 use sip_net_testkit::{with_all_contracts, Fate, ScopedAuditOptions, SimulatedSignalingNetwork};
 
-use super::{DialogEnd, Ending, SentBeforeEnd};
+use super::{DialogEnd, Ending};
+use crate::dialogs::LossVantage;
 
 const PEERS_UPDATE: &str =
     "UPDATE sip:u@192.0.2.2 SIP/2.0\r\nVia: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK-s7\r\n\
@@ -103,7 +106,8 @@ async fn fact_after(lose: bool, steps: &[Step], end: DialogEnd) -> bool {
         }
         net.await_in_flight(Duration::from_secs(1)).await;
     }
-    SentBeforeEnd::from_wire(wrapped.recording.channel()).holds(&peers_update(), end)
+    let vantage = LossVantage::from_wire(wrapped.recording.channel(), u.local_addr());
+    vantage.ended_dialog(&peers_update(), peer, (end, None)) == Explanation::Explained
 }
 
 use Step::{PeerCopy, PeerReads, PeerSends, Tick, UasBye};

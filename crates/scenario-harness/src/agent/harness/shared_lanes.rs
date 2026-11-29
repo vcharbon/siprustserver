@@ -66,9 +66,9 @@ impl Harness {
     /// [`serve_parties_until`](Self::serve_parties_until)
     /// sends what the parties' timers owe and waits out the SUT's own 64·T1
     /// give-up; a UA's CSeq out of sequence that a recorded loss explains is
-    /// no finding ([`LostOnTheWay`](crate::dialogs::LostOnTheWay)), nor is a
-    /// retransmission crossing the end of its dialog after the recorded loss
-    /// of its first copy ([`SentBeforeEnd`](crate::dialogs::SentBeforeEnd)).
+    /// no finding, nor is a retransmission crossing the end of its dialog
+    /// after the recorded loss of its first copy
+    /// ([`LossVantage::from_wire`](crate::dialogs::LossVantage::from_wire)).
     pub fn with_transit_delay_and_send_fate(
         scenario_name: impl Into<String>,
         transit_delay_ms: u64,

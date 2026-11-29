@@ -124,8 +124,7 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let quiesce = run.call.teardown_quiesce;
     let (tail, held) = hold::hold(end, permit, run.tails.clone(), net, agents, quiesce).await;
 
-    let a =
-        Audit { id, binder: &binder, ctx: &ctx, caller: caller.name(), reporter: &run.reporter };
+    let a = Audit { id, binder: &binder, ctx: &ctx, reporter: &run.reporter };
     let waivers = verdict::merged_waivers(case.as_ref(), plan_waivers);
     let (outcome, accepted) = verdict::audited(result, &waivers, &a);
     let (outcome, checks) = verdict::checked(outcome, case.as_ref(), &a, run.call.via);
@@ -139,7 +138,7 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     reporting::record(&outcome, &class, &a, classed);
 
     let fold = after::ladder_fold(&run.reporter, id, &tally, &outcome);
-    let excused = binder.loss_excused(ctx.loss_notes(), caller.name().to_string());
+    let excused = binder.loss_refusals(caller.name().to_string());
     let views = run.loss_views.clone().map(|slot| after::Views::new(slot, &binder));
     let state = binder.judge_state();
     let judged =

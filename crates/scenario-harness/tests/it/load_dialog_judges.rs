@@ -3,11 +3,38 @@
 //! that reached the SUT behind that final drew a 2xx on a dialog gone, a
 //! `dialog-ended-answered` finding of the call.
 
+use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
-use scenario_harness::dialogs::{AheadOfFinal, Ending, DIALOG_ENDED_ANSWERED};
+use rfc_rules::loss::LossFacts;
+use scenario_harness::dialogs::{
+    AheadOfFinal, DialogEnd, Ending, LaneLosses, DIALOG_ENDED_ANSWERED,
+};
 use scenario_harness::AgentBinder;
 use sip_message::generators::InDialogMethod;
+use sip_message::SipRequest;
+
+/// A call that lost nothing, its places stamped by the tables.
+struct NoLoss;
+
+impl LaneLosses for NoLoss {
+    fn facts(&self) -> LossFacts {
+        LossFacts::default()
+    }
+
+    fn stamp(&self) -> Option<u64> {
+        Some(0)
+    }
+
+    fn end_known_at(&self, _: &SipRequest, _: DialogEnd) -> Option<u64> {
+        None
+    }
+
+    fn higher_arrival(&self, _: SocketAddr, _: &SipRequest) -> Option<u64> {
+        None
+    }
+}
 
 /// bob rings alice's call, sends her an INFO on the early dialog and refuses
 /// the call 487; alice answers the INFO 200. The binder is told the INFO
@@ -16,10 +43,11 @@ use sip_message::generators::InDialogMethod;
 /// 200 fails on a verdict.
 async fn findings_when(info_first: bool) -> Vec<String> {
     let binder = AgentBinder::fake(1, Duration::from_secs(5), false);
-    binder.judge_ahead_of_final(AheadOfFinal::new(move |answer, end| {
+    let ahead = AheadOfFinal::new(move |answer, end| {
         let own_487 = matches!(end.ending, Ending::Final { status: 487, .. }) && !end.by_peer;
         (own_487 && answer.cseq().method().as_str() == "INFO").then_some(info_first)
-    }));
+    });
+    binder.judge_losses(Arc::new(NoLoss), ahead);
     let alice = binder.agent("alice", "127.0.0.1:5060").await;
     let bob = binder.agent("bob", "127.0.0.1:5070").await;
     let mut call = alice.invite(&bob).send().await;

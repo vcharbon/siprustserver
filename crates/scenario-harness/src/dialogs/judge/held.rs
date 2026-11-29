@@ -45,15 +45,23 @@ impl HeldBytes for WaiverScope {
 
 impl HeldBytes for RecordedVerdict {
     fn held_bytes(&self) -> usize {
-        let RecordedVerdict { verdict, at: _, sender: _ } = self;
+        let RecordedVerdict { verdict, at: _, sender: _, placed: _ } = self;
         verdict.held_bytes()
     }
 }
 
 impl HeldBytes for DialogVerdict {
     fn held_bytes(&self) -> usize {
-        let DialogVerdict { method, call_id, from_tag, to_tag, cseq: _, terminating: _, kind } =
-            self;
+        let DialogVerdict {
+            method,
+            call_id,
+            from_tag,
+            to_tag,
+            cseq: _,
+            terminating: _,
+            kind,
+            explained: _,
+        } = self;
         method.held_bytes()
             + call_id.held_bytes()
             + from_tag.held_bytes()

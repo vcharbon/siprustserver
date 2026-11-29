@@ -452,7 +452,7 @@ impl Harness {
             "[harness] UA {name}: Record-Route fold = {rr_fold:?} \
              (set HARNESS_RR_FOLD=separate|combined to pin)"
         );
-        let dialogs = self.dialog_judge(&name);
+        let dialogs = self.dialog_judge(&name, addr);
         if !holds_dialogs {
             dialogs.set_judging(DialogJudging::Off);
         }

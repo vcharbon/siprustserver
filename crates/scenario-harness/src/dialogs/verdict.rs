@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use crate::realcall::LostMessage;
+use rfc_rules::loss::Explanation;
 
 /// What is wrong with a received in-dialog request (RFC 3261 §12.2.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,20 +22,19 @@ pub enum VerdictKind {
     /// BYE (`by: None`) ended, and the peer may have sent it before it knew
     /// of that end: an early dialog a final the UA sent ended, the peer not
     /// yet shown to have seen it (RFC 3261 §12.3); or, on a run that
-    /// declares a loss model, a dialog a final or a BYE of either side ended,
-    /// the request a retransmission whose lost first copy left before the
-    /// peer sent or read that end (§12.2.2,
-    /// §15.1.2, §17.1.2.2). The UA refuses it as it refuses
-    /// [`VerdictKind::Ended`]. Judged as on the dialog before it ended, it is
-    /// a finding only of the rule it `broke` there.
+    /// declares a loss model or a load call, a dialog a final or a BYE of
+    /// either side ended, the request a retransmission whose lost first copy
+    /// left before the peer sent or read that end, as the lane's loss facts
+    /// explain it (§12.2.2, §15.1.2, §17.1.2.2). The UA refuses it as it
+    /// refuses [`VerdictKind::Ended`]. Judged as on the dialog before it
+    /// ended, it is a finding only of the rule it `broke` there.
     Crossed { by: Option<u16>, broke: Option<Box<VerdictKind>> },
     /// The request `broke` the remote sequence (a CSeq gone backwards, or
-    /// one skipping), and on a run that declares a loss model the wire record
-    /// shows a loss that explains it: the network lost a first copy of the
-    /// request's own transaction, overtaken since by a later request, or one
+    /// one skipping), and on a run that declares a loss model or a load call
+    /// the lane's loss facts explain it: the network lost a copy of the
+    /// request's own transaction before a later request arrived, or one
     /// request numbered each number of the gap (RFC 3261 §12.2.2,
-    /// §17.1.2.2). The UA answers it as it answers
-    /// `broke`; it is no finding.
+    /// §17.1.2.2). The UA answers it as it answers `broke`; it is no finding.
     LossExplained { broke: Box<VerdictKind> },
     /// The CSeq is below the last one the peer used on this dialog.
     CseqBackwards { cseq: u32, last: u32 },
@@ -132,40 +131,16 @@ pub struct DialogVerdict {
     /// `Subscription-State: terminated` (RFC 6665 §4.1.3).
     pub terminating: bool,
     pub kind: VerdictKind,
+    /// The loss explanation that excused the request's crossing of its
+    /// dialog's end, or the rule it broke ([`VerdictKind::LossExplained`]),
+    /// where one did (ADR-0071).
+    pub explained: Option<Explanation>,
 }
 
 impl DialogVerdict {
     /// The rule name a `WaiverScope` opts out of.
     pub fn rule(&self) -> &'static str {
         self.kind.rule()
-    }
-
-    /// Whether the loss model's drops of requests on their way to the UA,
-    /// `lost`, explain this verdict: a skip over a CSeq a dropped request of
-    /// the dialog carried; a CSeq going backwards, or a request on a dialog a
-    /// BYE ended, that is the retransmission of a dropped copy (RFC 3261
-    /// §17.1.2: it was sent before the later request or the BYE arrived). A
-    /// request crossing the UA's final or BYE is explained as the rule it
-    /// broke is.
-    pub fn explained_by(&self, lost: &[&LostMessage]) -> bool {
-        let of_dialog =
-            |m: &&&LostMessage| m.call_id == self.call_id && m.from_tag == self.from_tag;
-        let same =
-            |m: &LostMessage| m.cseq == self.cseq && m.method.as_deref() == Some(&self.method);
-        let kind = match &self.kind {
-            VerdictKind::Crossed { broke: Some(broke), .. }
-            | VerdictKind::LossExplained { broke } => broke.as_ref(),
-            kind => kind,
-        };
-        match *kind {
-            VerdictKind::CseqSkip { cseq, last } => {
-                lost.iter().filter(of_dialog).any(|m| (last + 1..cseq).contains(&m.cseq))
-            }
-            VerdictKind::CseqBackwards { .. } | VerdictKind::Ended { by: None } => {
-                lost.iter().filter(of_dialog).any(|m| same(m))
-            }
-            _ => false,
-        }
     }
 }
 

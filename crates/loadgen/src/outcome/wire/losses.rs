@@ -1,13 +1,18 @@
 //! What a side's in-dialog finals read of the call's loss-fact store: the
-//! place a datagram takes in the store's order, and the explanation of a
-//! refusal a lost copy may cause (ADR-0071).
+//! place a datagram takes in the store's order, the explanation of a
+//! refusal a lost copy may cause, and of one another side's UA gave, relayed
+//! (ADR-0071).
 
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock, Weak};
 
-use rfc_rules::loss::{refused_on_an_ended_dialog, refused_out_of_order, Ident, LossFacts};
+use rfc_rules::loss::{
+    refused_on_an_ended_dialog, refused_out_of_order, relayed_refusal, Ident, LossFacts,
+};
 use rfc_rules::Kind;
+use scenario_harness::LossRefusal;
 
+use super::WireFailure;
 use crate::loss_store::{answered_request, LossStore};
 use crate::mux::{Datagram, Lane};
 
@@ -91,6 +96,44 @@ impl Answer<'_> {
             .collect();
         refused_out_of_order(&self.view.facts(), &request, &overtakers).excuses()
     }
+
+    /// The places of a failure this final gives the request the side first
+    /// sent at `placed`, on a call with a store ([`WireFailure::placed`]).
+    pub(super) fn failed(&self, placed: u64) -> Option<(u64, u64)> {
+        self.view.store().map(|_| (placed, self.at))
+    }
+}
+
+/// Which of `side`'s `failures` stay (`side`: the callee leg's role, `None`:
+/// the caller): each of `refusals` another party gave excuses at most one
+/// failure of its method and status, the first whose request left before the
+/// refusal and failed after it, as far as the refusal's own explanation goes
+/// ([`relayed_refusal`]). A refusal never excuses one on its own party's
+/// side, nor one with no places.
+pub(super) fn relayed(
+    failures: &[WireFailure],
+    side: Option<&str>,
+    refusals: &[LossRefusal],
+) -> Vec<bool> {
+    let mut kept = vec![true; failures.len()];
+    for r in refusals.iter().filter(|r| r.leg.as_deref() != side) {
+        let carried = |f: &WireFailure| {
+            f.method == r.method
+                && f.code == Some(r.code)
+                && f.placed.is_some_and(|p| relayed_refusal(r.explained, r.placed, p).excuses())
+        };
+        let relayed = failures.iter().zip(&kept).position(|(f, k)| *k && carried(f));
+        if let Some(i) = relayed {
+            kept[i] = false;
+        }
+    }
+    kept
+}
+
+/// `failures` less those `kept` marks excused.
+pub(super) fn retain(failures: &mut Vec<WireFailure>, kept: &[bool]) {
+    let mut marks = kept.iter();
+    failures.retain(|_| marks.next().copied().unwrap_or(true));
 }
 
 /// The identity of `s`, a request of `request`'s dialog its side sent to the

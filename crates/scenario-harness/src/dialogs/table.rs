@@ -13,27 +13,28 @@
 //! UA sent on the dialog a finding only when that request reached the peer
 //! after the final took effect there: by the UA's send order, or as a run
 //! that declares a loss model, or a load call, shows it ([`AheadOfFinal`]). A
-//! request reaching a dialog a BYE or a
-//! final ended, whichever side sent it, is a finding unless, on a run that
-//! declares a loss model, the wire record shows it a retransmission whose
-//! lost first copy left before its sender knew of that end
-//! ([`SentBeforeEnd`]); the UA refuses it either way. A CSeq out of the
-//! remote sequence that a loss the wire record shows explains, on such a run,
-//! is answered as ever and no finding ([`LostOnTheWay`]). It keeps the last
-//! remote CSeq: as UAS it starts at the
-//! initial INVITE's CSeq, as UAC it is empty until the peer's first request
-//! (§12.1.1, §12.1.2).
+//! request reaching a dialog a BYE or a final ended, whichever side sent it,
+//! is a finding unless the lane's loss facts explain it, on a run that
+//! declares a loss model or a load call ([`LossVantage::ended_dialog`]): a
+//! retransmission whose lost first copy left before its sender knew of that
+//! end; the UA refuses it either way. A CSeq out of the remote sequence the
+//! lane's loss facts explain is answered as ever and no finding
+//! ([`LossVantage::cseq_backwards`], [`LossVantage::cseq_gap`]). It keeps the
+//! last remote CSeq: as UAS it starts at the initial INVITE's CSeq, as UAC it
+//! is empty until the peer's first request (§12.1.1, §12.1.2).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::net::SocketAddr;
 
+use rfc_rules::loss::Explanation;
 use rfc_rules::rules::correlation::EARLY_DIALOG_WINDOW_US;
 use sip_message::header;
 use sip_message::{SipRequest, SipResponse};
 
+use super::loss_vantage::LossVantage;
 use super::verdict::{DialogVerdict, VerdictKind};
 use super::wire_ahead::AheadOfFinal;
-use super::wire_crossing::{DialogEnd, Ending, SentBeforeEnd};
-use super::wire_loss::LostOnTheWay;
+use super::wire_crossing::{DialogEnd, Ending};
 use crate::agent::top_via_branch;
 
 mod held;
@@ -117,11 +118,22 @@ struct Dialog {
     /// The initial INVITE that created it.
     invite: InviteKey,
     remote_cseq: Option<u32>,
-    /// The CSeq of the last BYE the UA sent on it.
-    pending_bye: Option<u32>,
+    /// The CSeq of the last BYE the UA sent on it, with the lane's place as
+    /// it sent it, where the table stamps places ([`LossVantage::stamp`]).
+    pending_bye: Option<(u32, Option<u64>)>,
+    /// The CSeq of the last BYE the UA took on it, with the lane's place as
+    /// it took it, where the table stamps places.
+    taken_bye: Option<(u32, Option<u64>)>,
     /// The final or the BYE that ended it, the first of them; `None` while it
     /// is early or confirmed.
     end: Option<DialogEnd>,
+    /// The lane's place as a BYE ended it: as the UA sent its own, or took
+    /// the peer's; where the table stamps places.
+    end_stamp: Option<u64>,
+    /// Each raise of the remote CSeq, with the lane's place as the request
+    /// that raised it was taken, where the table stamps places: the first
+    /// arrival above a CSeq gone backwards.
+    raised: Vec<(u32, u64)>,
     /// Subscriptions the UA opened on it (a REFER's implicit one, RFC 3515
     /// §2.4.4, or a SUBSCRIBE) not yet terminated: a BYE ends the invite
     /// usage only, and their NOTIFYs stay legal (RFC 5057 §5.2).
@@ -152,12 +164,27 @@ struct Dialog {
 impl Dialog {
     /// The transaction of the BYE numbered `cseq`, which the peer sent when
     /// `by_peer`, took its final: it ends the dialog unless a BYE ended it
-    /// before.
-    fn end_by_bye(&mut self, cseq: u32, by_peer: bool) {
+    /// before, at the lane's place `stamp`.
+    fn end_by_bye(&mut self, cseq: u32, by_peer: bool, stamp: Option<u64>) {
         if self.state != DialogState::EndedByBye {
             self.end = Some(DialogEnd { ending: Ending::Bye { cseq }, by_peer });
+            self.end_stamp = stamp;
         }
         self.state = DialogState::EndedByBye;
+    }
+
+    /// The remote CSeq becomes `cseq`, taken at the lane's place `stamp`.
+    fn raise(&mut self, cseq: u32, stamp: Option<u64>) {
+        if self.remote_cseq.is_none_or(|last| cseq > last) {
+            self.raised.extend(stamp.map(|at| (cseq, at)));
+        }
+        self.remote_cseq = Some(cseq);
+    }
+
+    /// The lane's place as the first request numbered above `cseq` was
+    /// taken, as the table stamped it.
+    fn first_above(&self, cseq: u32) -> Option<u64> {
+        self.raised.iter().find(|(n, _)| *n > cseq).map(|(_, at)| *at)
     }
 }
 
@@ -170,15 +197,12 @@ pub struct DialogTable {
     /// Dialog IDs the UA answered a request on without holding them (its
     /// `481`): the hop ACK of such a refused INVITE names them legitimately.
     refused: HashSet<DialogId>,
-    /// What the wire record shows of a request reaching a dialog a final or
-    /// a BYE ended, on a run that declares a loss model; with none, every
-    /// such request is a finding (the UA's own final unseen by the peer
-    /// excepted).
-    sent_before_end: Option<SentBeforeEnd>,
-    /// What the wire record shows of the requests lost on their way to the
-    /// UA, on a run that declares a loss model; with none, no loss explains
-    /// a CSeq out of the remote sequence.
-    lost_on_the_way: Option<LostOnTheWay>,
+    /// The UA's vantage on its lane's loss facts, on a run that declares a
+    /// loss model or a load call; with none, no loss explains a verdict:
+    /// every request on an ended dialog is a finding (the UA's own final
+    /// unseen by the peer excepted), and every CSeq out of the remote
+    /// sequence.
+    losses: Option<LossVantage>,
     /// What the wire record, or a load call's loss-fact store, shows of a
     /// request the UA sent reaching the peer before the final that ended its
     /// dialog took effect there, on a run that declares a loss model or a
@@ -220,17 +244,17 @@ impl DialogTable {
         self.backwards = backwards;
     }
 
-    /// Read from `wire` whether a request reaching a dialog a final or a BYE
-    /// ended crossed that end.
-    pub fn set_sent_before_end(&mut self, wire: SentBeforeEnd) {
-        self.sent_before_end = Some(wire);
+    /// Explain the verdicts the lane's loss facts may explain from
+    /// `losses`: a request on an ended dialog that crossed its end, a CSeq
+    /// out of the remote sequence a loss on the way to the UA put there (a
+    /// [`VerdictKind::LossExplained`]).
+    pub fn set_losses(&mut self, losses: LossVantage) {
+        self.losses = Some(losses);
     }
 
-    /// Read from `wire` which requests the network lost on their way to the
-    /// UA: a CSeq out of the remote sequence they explain is a
-    /// [`VerdictKind::LossExplained`].
-    pub fn set_lost_on_the_way(&mut self, wire: LostOnTheWay) {
-        self.lost_on_the_way = Some(wire);
+    /// The lane's place now, where the table stamps places.
+    pub(super) fn stamp(&self) -> Option<u64> {
+        self.losses.as_ref().and_then(LossVantage::stamp)
     }
 
     /// Read from `wire` whether a request the UA sent reached the peer before
@@ -298,12 +322,13 @@ impl DialogTable {
             }
             return;
         };
+        let stamp = self.stamp();
         let Some(d) = self.dialogs.get_mut(&DialogId { call_id, local, remote }) else { return };
         if matches!(d.state, DialogState::Early | DialogState::Confirmed) {
             d.sent_live.insert((cseq, method.to_string()));
         }
         match method {
-            "BYE" => d.pending_bye = Some(cseq),
+            "BYE" => d.pending_bye = Some((cseq, stamp)),
             "REFER" | "SUBSCRIBE" if opens_subscription(request) => d.subscriptions += 1,
             _ => {}
         }
@@ -334,8 +359,10 @@ impl DialogTable {
                 }
             }
             "BYE" if (200..300).contains(&status) => {
+                let cseq = response.cseq().seq();
                 if let Some(d) = self.dialogs.get_mut(&id) {
-                    d.end_by_bye(response.cseq().seq(), true);
+                    let taken = d.taken_bye.filter(|(c, _)| *c == cseq).and_then(|(_, at)| at);
+                    d.end_by_bye(cseq, true, taken);
                 }
             }
             _ if status >= 300 && !self.dialogs.contains_key(&id) => {
@@ -391,6 +418,7 @@ impl DialogTable {
                     cseq: response.cseq().seq(),
                     terminating: false,
                     kind: VerdictKind::EndedAnswered { status, by },
+                    explained: None,
                 });
             }
         }
@@ -405,8 +433,10 @@ impl DialogTable {
             }
             "BYE" if status >= 200 => {
                 if let Some(d) = self.dialogs.get_mut(&id) {
-                    if d.pending_bye == Some(response.cseq().seq()) {
-                        d.end_by_bye(response.cseq().seq(), false);
+                    if let Some((cseq, stamp)) =
+                        d.pending_bye.filter(|(c, _)| *c == response.cseq().seq())
+                    {
+                        d.end_by_bye(cseq, false, stamp);
                     }
                 }
             }
@@ -457,7 +487,10 @@ impl DialogTable {
             invite: key.clone(),
             remote_cseq,
             pending_bye: None,
+            taken_bye: None,
             end: matches!(state, DialogState::EndedByFinal(_)).then_some(final_end),
+            end_stamp: None,
+            raised: Vec::new(),
             subscriptions: 0,
             received: BTreeSet::new(),
             answered: BTreeSet::new(),
@@ -515,25 +548,31 @@ impl DialogTable {
         }
     }
 
-    /// Feed a request the UA received and judge it: `Some` when it names no
-    /// dialog the UA holds, a dialog that ended (a PRACK excepted on a dialog
-    /// a non-2xx final ended), or a CSeq out of the remote sequence (RFC 3261
-    /// §12.2.2). One on a dialog the UA's own final ended before the peer
-    /// provably saw it is a [`VerdictKind::Crossed`], refused, judged as on
-    /// the still early dialog and a finding only of a rule it broke there
-    /// (`Dialog::final_unseen`); so is one on a dialog a final or a BYE ended,
-    /// whichever side sent it, that the wire record shows a retransmission
-    /// whose lost first copy left before the peer knew of that end
-    /// ([`SentBeforeEnd`]), judged as on the dialog before it. A CSeq out
-    /// of sequence that a loss on the way to the UA explains is a
-    /// [`VerdictKind::LossExplained`] ([`LostOnTheWay`]). A request
-    /// with no To-tag is out of
-    /// dialog and only teaches the table an initial INVITE. An ACK or a
-    /// CANCEL carries its INVITE's number, so only its dialog is judged, and
-    /// a retransmission of a request already taken is not judged again. The
-    /// ACK of a non-2xx final the UA sent, or a new INVITE of the same caller
-    /// at a higher CSeq, shows the peer saw that final.
-    pub fn judge_received(&mut self, request: &SipRequest, now_us: u64) -> Option<DialogVerdict> {
+    /// Feed a request the UA received from `sender` and judge it: `Some` when
+    /// it names no dialog the UA holds, a dialog that ended (a PRACK excepted
+    /// on a dialog a non-2xx final ended), or a CSeq out of the remote
+    /// sequence (RFC 3261 §12.2.2). One on a dialog the UA's own final ended
+    /// before the peer provably saw it is a [`VerdictKind::Crossed`], refused,
+    /// judged as on the still early dialog and a finding only of a rule it
+    /// broke there (`Dialog::final_unseen`); so is one on a dialog a final or
+    /// a BYE ended, whichever side sent it, that the lane's loss facts show a
+    /// retransmission whose lost first copy left before the peer knew of that
+    /// end ([`LossVantage::ended_dialog`]), judged as on the dialog before it.
+    /// A CSeq out of sequence that a loss on the way to the UA explains is a
+    /// [`VerdictKind::LossExplained`]. A verdict a loss explanation excused,
+    /// or the rule it broke, carries it ([`DialogVerdict::explained`]). A
+    /// request with no To-tag is out of dialog and only teaches the table an
+    /// initial INVITE. An ACK or a CANCEL carries its INVITE's number, so only
+    /// its dialog is judged, and a retransmission of a request already taken
+    /// is not judged again. The ACK of a non-2xx final the UA sent, or a new
+    /// INVITE of the same caller at a higher CSeq, shows the peer saw that
+    /// final.
+    pub fn judge_received(
+        &mut self,
+        request: &SipRequest,
+        now_us: u64,
+        sender: SocketAddr,
+    ) -> Option<DialogVerdict> {
         let call_id = request.call_id().to_string();
         let method = request.method().as_str().to_string();
         let remote = tag_of(request.from().tag()).unwrap_or_default();
@@ -559,7 +598,7 @@ impl DialogTable {
             return None;
         };
         let cseq = request.cseq().seq();
-        let verdict = |kind| DialogVerdict {
+        let verdict = |kind, explained| DialogVerdict {
             method: method.clone(),
             call_id: call_id.clone(),
             from_tag: remote.clone(),
@@ -567,6 +606,7 @@ impl DialogTable {
             cseq,
             terminating: method == "NOTIFY" && notify_terminates(request),
             kind,
+            explained,
         };
         let id =
             DialogId { call_id: call_id.clone(), local: local.clone(), remote: remote.clone() };
@@ -575,7 +615,7 @@ impl DialogTable {
             if !sequenced && self.refused.contains(&id) {
                 return None;
             }
-            return Some(verdict(self.unknown(&id)));
+            return Some(verdict(self.unknown(&id), None));
         };
         if method == "ACK" && self.acks_own_final(dialog, request) {
             let key = dialog.invite.clone();
@@ -589,52 +629,77 @@ impl DialogTable {
         let state = dialog.state;
         let final_unseen = dialog.final_unseen;
         let subscribed = method == "NOTIFY" && dialog.subscriptions > 0;
-        let end = dialog.end;
+        let end = dialog.end.map(|end| (end, dialog.end_stamp));
+        let stamp = self.stamp();
         let dialog = self.dialogs.get_mut(&id).expect("looked up above");
         dialog.received.insert(txn);
+        if method == "BYE" {
+            dialog.taken_bye = Some((cseq, stamp));
+        }
         if subscribed && notify_terminates(request) {
             dialog.subscriptions -= 1;
         }
-        let crossed_end =
-            || end.zip(self.sent_before_end.as_ref()).is_some_and(|(end, w)| w.holds(request, end));
-        let crossed_by = match state {
+        let crossing = match state {
             // A NOTIFY of a subscription the UA opened outlives the BYE that
             // ended the invite usage (RFC 5057 §5.2).
             DialogState::EndedByBye if subscribed => None,
             // A PRACK names a reliable provisional, and its transaction does
             // not end with the INVITE's (RFC 3262 §3, §4): one owed before the
             // final may follow it.
-            DialogState::EndedByFinal(_) if method == "PRACK" => None,
-            DialogState::EndedByFinal(by) if final_unseen || crossed_end() => Some(Some(by)),
-            DialogState::EndedByFinal(status) => {
-                return Some(verdict(VerdictKind::Ended { by: Some(status) }))
+            DialogState::EndedByFinal(_) if method == "PRACK" || final_unseen => None,
+            DialogState::EndedByFinal(_) | DialogState::EndedByBye => {
+                self.crossing(request, sender, end).filter(|e| e.excuses())
             }
-            DialogState::EndedByBye if crossed_end() => Some(None),
-            DialogState::EndedByBye => return Some(verdict(VerdictKind::Ended { by: None })),
+            DialogState::Early | DialogState::Confirmed => None,
+        };
+        let crossed_by = match state {
+            DialogState::EndedByBye if subscribed => None,
+            DialogState::EndedByFinal(_) if method == "PRACK" => None,
+            DialogState::EndedByFinal(by) if final_unseen || crossing.is_some() => Some(Some(by)),
+            DialogState::EndedByFinal(status) => {
+                return Some(verdict(VerdictKind::Ended { by: Some(status) }, None))
+            }
+            DialogState::EndedByBye if crossing.is_some() => Some(None),
+            DialogState::EndedByBye => return Some(verdict(VerdictKind::Ended { by: None }, None)),
             DialogState::Early | DialogState::Confirmed => None,
         };
         let early = state == DialogState::Early || matches!(crossed_by, Some(Some(_)));
-        let branch = top_via_branch(request);
         let broke = self
-            .judge_in_sequence(&id, &method, cseq, early, now_us)
-            .map(|kind| self.explained_by_loss(&id, &method, branch.as_deref(), kind));
-        match crossed_by {
-            Some(by) => Some(verdict(VerdictKind::Crossed { by, broke: broke.map(Box::new) })),
-            None => broke.map(verdict),
+            .judge_in_sequence(&id, (&method, cseq), early, now_us)
+            .map(|kind| self.explained_by_loss(&id, (request, sender), kind));
+        match (crossed_by, broke) {
+            (Some(by), broke) => {
+                let (broke, explained) = broke.unzip();
+                let kind = VerdictKind::Crossed { by, broke: broke.map(Box::new) };
+                Some(verdict(kind, crossing.or(explained.flatten())))
+            }
+            (None, broke) => broke.map(|(kind, explained)| verdict(kind, explained)),
         }
     }
 
-    /// The rule a request numbered `cseq` on the dialog `id` breaks, judged
-    /// as on an early dialog when `early`: an early dialog another branch's
-    /// 2xx abandoned (§13.2.2.4), a re-INVITE on an early dialog (§14.1: its
-    /// INVITE is in progress), a callee's BYE on one (§15), a CSeq out of the
-    /// remote sequence (§12.2.2). A CSeq not going backwards becomes the last
-    /// remote CSeq.
+    /// The loss explanation of `request`, taken from `sender`, on a dialog
+    /// `end` ended, with the lane's place as it did where the table stamped
+    /// it ([`LossVantage::ended_dialog`]); `None` with no vantage.
+    fn crossing(
+        &self,
+        request: &SipRequest,
+        sender: SocketAddr,
+        end: Option<(DialogEnd, Option<u64>)>,
+    ) -> Option<Explanation> {
+        let (losses, end) = (self.losses.as_ref()?, end?);
+        Some(losses.ended_dialog(request, sender, end))
+    }
+
+    /// The rule a `method` request numbered `cseq` on the dialog `id` breaks,
+    /// judged as on an early dialog when `early`: an early dialog another
+    /// branch's 2xx abandoned (§13.2.2.4), a re-INVITE on an early dialog
+    /// (§14.1: its INVITE is in progress), a callee's BYE on one (§15), a
+    /// CSeq out of the remote sequence (§12.2.2). A CSeq not going backwards
+    /// becomes the last remote CSeq.
     fn judge_in_sequence(
         &mut self,
         id: &DialogId,
-        method: &str,
-        cseq: u32,
+        (method, cseq): (&str, u32),
         early: bool,
         now_us: u64,
     ) -> Option<VerdictKind> {
@@ -651,7 +716,7 @@ impl DialogTable {
         if early && (method == "INVITE" || (method == "BYE" && role == Role::Uac)) {
             return Some(VerdictKind::OnEarlyDialog { reinvite: method == "INVITE" });
         }
-        let backwards = self.backwards;
+        let (backwards, stamp) = (self.backwards, self.stamp());
         let dialog = self.dialogs.get_mut(id)?;
         match dialog.remote_cseq {
             Some(last) if cseq < last => match backwards {
@@ -659,48 +724,40 @@ impl DialogTable {
                 BackwardsCseq::Accept => None,
             },
             Some(last) if cseq > last.saturating_add(1) => {
-                dialog.remote_cseq = Some(cseq);
+                dialog.raise(cseq, stamp);
                 Some(VerdictKind::CseqSkip { cseq, last })
             }
             _ => {
-                dialog.remote_cseq = Some(cseq);
+                dialog.raise(cseq, stamp);
                 None
             }
         }
     }
 
-    /// `kind`, the rule a `method` request of top-Via `branch` on the dialog
-    /// `id` broke, as a [`VerdictKind::LossExplained`] when the wire record
-    /// shows the network lost on its way to the UA a copy of the request
-    /// itself, its CSeq, method and branch, for a CSeq gone backwards (this
-    /// is a retransmission of it, overtaken); or, for a CSeq skipping, a
-    /// request numbered each number of the gap (RFC 3261 §12.2.2,
-    /// §17.1.2.2). Any other kind, or one no loss explains, stays.
+    /// `kind`, the rule `request`, taken from `sender` on the dialog `id`,
+    /// broke, as a [`VerdictKind::LossExplained`] with its explanation where
+    /// the lane's loss facts explain it: a CSeq gone backwards behind a lost
+    /// copy of its transaction ([`LossVantage::cseq_backwards`]), a CSeq
+    /// skipping over requests all lost ([`LossVantage::cseq_gap`]) (RFC 3261
+    /// §12.2.2, §17.1.2.2). Any other kind, or one no loss explains, stays.
     fn explained_by_loss(
         &self,
         id: &DialogId,
-        method: &str,
-        branch: Option<&str>,
+        (request, sender): (&SipRequest, SocketAddr),
         kind: VerdictKind,
-    ) -> VerdictKind {
-        let Some(wire) = &self.lost_on_the_way else { return kind };
-        let lost = || wire.lost(&id.call_id, &id.remote, &id.local);
-        let explained = match kind {
+    ) -> (VerdictKind, Option<Explanation>) {
+        let Some(losses) = &self.losses else { return (kind, None) };
+        let explanation = match kind {
             VerdictKind::CseqBackwards { cseq, .. } => {
-                lost().iter().any(|l| l.is_copy_of(cseq, method, branch))
+                let higher = self.dialogs.get(id).and_then(|d| d.first_above(cseq));
+                losses.cseq_backwards(request, sender, higher)
             }
-            VerdictKind::CseqSkip { cseq, last } => {
-                let lost = lost();
-                (last + 1..cseq).all(|n| {
-                    lost.iter()
-                        .any(|l| l.cseq == n && !matches!(l.method.as_str(), "ACK" | "CANCEL"))
-                })
-            }
-            _ => false,
+            VerdictKind::CseqSkip { last, .. } => losses.cseq_gap(request, sender, last),
+            _ => return (kind, None),
         };
-        match explained {
-            true => VerdictKind::LossExplained { broke: Box::new(kind) },
-            false => kind,
+        match explanation.excuses() {
+            true => (VerdictKind::LossExplained { broke: Box::new(kind) }, Some(explanation)),
+            false => (kind, None),
         }
     }
 

@@ -1,11 +1,9 @@
 //! The heap bytes a [`DialogTable`] holds, an estimate ([`crate::held`]):
 //! its invites, its dialogs with the requests and answers each keeps, and
-//! the dialog IDs it refused. The wire facts it reads ([`SentBeforeEnd`],
-//! [`LostOnTheWay`], [`AheadOfFinal`]) are shared with their source and not
-//! counted.
+//! the dialog IDs it refused. The facts it reads ([`LossVantage`],
+//! [`AheadOfFinal`]) are shared with their source and not counted.
 //!
-//! [`SentBeforeEnd`]: super::SentBeforeEnd
-//! [`LostOnTheWay`]: super::LostOnTheWay
+//! [`LossVantage`]: super::LossVantage
 //! [`AheadOfFinal`]: super::AheadOfFinal
 
 use super::{Dialog, DialogId, DialogTable, Invite, InviteKey};
@@ -13,15 +11,8 @@ use crate::held::HeldBytes;
 
 impl HeldBytes for DialogTable {
     fn held_bytes(&self) -> usize {
-        let DialogTable {
-            backwards: _,
-            invites,
-            dialogs,
-            refused,
-            sent_before_end: _,
-            lost_on_the_way: _,
-            ahead_of_final: _,
-        } = self;
+        let DialogTable { backwards: _, invites, dialogs, refused, losses: _, ahead_of_final: _ } =
+            self;
         invites.held_bytes() + dialogs.held_bytes() + refused.held_bytes()
     }
 }
@@ -54,13 +45,20 @@ impl HeldBytes for Dialog {
             invite,
             remote_cseq: _,
             pending_bye: _,
+            taken_bye: _,
             end: _,
+            end_stamp: _,
+            raised,
             subscriptions: _,
             received,
             answered,
             sent_live,
             final_unseen: _,
         } = self;
-        invite.held_bytes() + received.held_bytes() + answered.held_bytes() + sent_live.held_bytes()
+        invite.held_bytes()
+            + raised.held_bytes()
+            + received.held_bytes()
+            + answered.held_bytes()
+            + sent_live.held_bytes()
     }
 }

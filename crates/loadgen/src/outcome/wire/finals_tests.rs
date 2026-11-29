@@ -1,6 +1,7 @@
 //! Which finals fail a side's in-dialog requests, read off the call's wire facts.
 
-use rfc_rules::loss::Fate;
+use rfc_rules::loss::{Explanation, Fate};
+use scenario_harness::LossRefusal;
 use sip_clock::Clock;
 
 use crate::loss_store::LossStore;
@@ -53,6 +54,12 @@ fn under_loss(wire: &CallWire, events: &[(Side<'_>, Hop, Vec<u8>)]) -> WireFacts
     wire.facts()
 }
 
+/// Each of `failures` by its method and status, as a call under a loss-fact
+/// store states them, their places apart.
+fn named(failures: &[WireFailure]) -> Vec<(String, Option<u16>)> {
+    failures.iter().map(|w| (w.method.clone(), w.code)).collect()
+}
+
 /// A 481 to an INFO the caller sent before the peer's BYE reached her answers
 /// a request in flight when the dialog ended (RFC 3261 §15.1.2): no failure,
 /// and the dialog is not read as gone. The same 481 with no BYE is one.
@@ -78,7 +85,10 @@ async fn a_481_crossing_a_bye_is_no_failure() {
     let mut alone = setup("c10");
     alone.push((Side::Caller, Dir::In, msg("SIP/2.0 481 No Dialog", "c10", "2 INFO", "t1", "")));
     let f = feed(&CallWire::new(Clock::test_at(0)), &alone);
-    assert_eq!(f.failures, vec![WireFailure { at_ms: 0, method: "INFO".into(), code: Some(481) }]);
+    assert_eq!(
+        f.failures,
+        vec![WireFailure { at_ms: 0, method: "INFO".into(), code: Some(481), placed: None }]
+    );
 }
 
 /// A 491 to a re-INVITE the side then re-sent is no failure: the retry's own
@@ -106,7 +116,7 @@ async fn a_491_the_side_retried_is_no_failure() {
     );
     assert_eq!(
         f.failures,
-        vec![WireFailure { at_ms: 0, method: "INVITE".into(), code: Some(488) }]
+        vec![WireFailure { at_ms: 0, method: "INVITE".into(), code: Some(488), placed: None }]
     );
 }
 
@@ -130,39 +140,80 @@ async fn a_request_numbered_below_a_491_retries_nothing() {
     );
     assert_eq!(
         f.failures,
-        vec![WireFailure { at_ms: 0, method: "INVITE".into(), code: Some(491) }]
+        vec![WireFailure { at_ms: 0, method: "INVITE".into(), code: Some(491), placed: None }]
     );
 }
 
-/// A refusal a UA gave a request the loss model's drops explain, relayed to
-/// the other side, is excused there: the caller's OPTIONS 500 goes, her INFO
-/// 488 stays, and the dialog is no longer read as gone once its 481 went.
+/// The facts of `wire` once `events` crossed it and a loss-fact store of its
+/// own that lost no copy: each event takes the next place in the store's
+/// order, 0, 1, ….
+fn under_a_store(wire: &CallWire, events: &[(Side<'_>, Dir, Vec<u8>)]) -> WireFacts {
+    let hops: Vec<(Side<'_>, Hop, Vec<u8>)> = events
+        .iter()
+        .map(|(side, dir, raw)| {
+            let hop = match dir {
+                Dir::Out => Hop::Sent(Fate::Delivered),
+                Dir::In => Hop::Taken,
+            };
+            (*side, hop, raw.clone())
+        })
+        .collect();
+    under_loss(wire, &hops)
+}
+
+/// The refusal `code` of a `method` request the callee leg gave at `placed`,
+/// excused by a loss.
+fn callee_refusal(method: &str, code: u16, placed: u64) -> LossRefusal {
+    let (leg, method) = (Some("callee".to_string()), method.to_string());
+    LossRefusal { leg, method, code, explained: Explanation::Explained, placed }
+}
+
+/// A refusal a UA gave a request the call's losses explain, relayed to the
+/// other side, is excused there when that side's request left before it and
+/// failed after it: the caller's OPTIONS 500 goes, her INFO 488 stays, and
+/// the dialog is no longer read as gone once its 481 went. The same refusals
+/// given after the caller's failures arrived excuse nothing.
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn an_excused_refusal_is_no_failure() {
-    let wire = CallWire::new(Clock::test_at(0));
-    let f = feed(
-        &wire,
-        &[
-            (Side::Caller, Dir::Out, msg("INVITE sip:b@h SIP/2.0", "c12", "1 INVITE", "", "")),
-            (Side::Caller, Dir::In, msg("SIP/2.0 200 OK", "c12", "1 INVITE", "t1", "")),
-            (Side::Caller, Dir::Out, msg("OPTIONS sip:b@h SIP/2.0", "c12", "2 OPTIONS", "t1", "")),
-            (Side::Caller, Dir::In, msg("SIP/2.0 500 Out Of Order", "c12", "2 OPTIONS", "t1", "")),
-            (Side::Caller, Dir::Out, msg("INFO sip:b@h SIP/2.0", "c12", "3 INFO", "t1", "")),
-            (Side::Caller, Dir::In, msg("SIP/2.0 488 Not Here", "c12", "3 INFO", "t1", "")),
-            (Side::Caller, Dir::Out, msg("PRACK sip:b@h SIP/2.0", "c12", "4 PRACK", "t1", "")),
-            (Side::Caller, Dir::In, msg("SIP/2.0 481 No Dialog", "c12", "4 PRACK", "t1", "")),
-        ],
-    );
-    assert!(f.saw_481);
-    let callee = Some("callee".to_string());
-    wire.excuse(&[
-        (callee.clone(), "OPTIONS".to_string(), 500),
-        (callee, "PRACK".to_string(), 481),
+    let (caller, callee) = (Side::Caller, Side::Leg("callee"));
+    let relayed = |method: &str, cseq: &str, refusal: &str| {
+        [
+            (caller, Dir::Out, msg(&format!("{method} sip:b@h SIP/2.0"), "c12", cseq, "t1", "")),
+            (callee, Dir::In, msg(&format!("{method} sip:q@h SIP/2.0"), "b12", cseq, "q1", "")),
+            (callee, Dir::Out, msg(refusal, "b12", cseq, "q1", "")),
+            (caller, Dir::In, msg(refusal, "c12", cseq, "t1", "")),
+        ]
+    };
+    let mut events = vec![
+        (caller, Dir::Out, msg("INVITE sip:b@h SIP/2.0", "c12", "1 INVITE", "", "")),
+        (caller, Dir::In, msg("SIP/2.0 200 OK", "c12", "1 INVITE", "t1", "")),
+        (callee, Dir::In, msg("INVITE sip:q@h SIP/2.0", "b12", "1 INVITE", "", "")),
+        (callee, Dir::Out, msg("SIP/2.0 200 OK", "b12", "1 INVITE", "q1", "")),
+    ];
+    // The OPTIONS leaves the caller at 4, its 500 leaves the callee at 6.
+    events.extend(relayed("OPTIONS", "2 OPTIONS", "SIP/2.0 500 Out Of Order"));
+    events.extend([
+        (caller, Dir::Out, msg("INFO sip:b@h SIP/2.0", "c12", "3 INFO", "t1", "")),
+        (caller, Dir::In, msg("SIP/2.0 488 Not Here", "c12", "3 INFO", "t1", "")),
     ]);
-    let f = wire.facts();
-    assert_eq!(f.failures, vec![WireFailure { at_ms: 0, method: "INFO".into(), code: Some(488) }]);
-    assert!(!f.saw_481);
+    // The PRACK leaves the caller at 10, its 481 leaves the callee at 12.
+    events.extend(relayed("PRACK", "4 PRACK", "SIP/2.0 481 No Dialog"));
+    for (options_at, prack_at, excused) in [(6, 12, true), (14, 14, false)] {
+        let wire = CallWire::new(Clock::test_at(0));
+        assert!(under_a_store(&wire, &events).saw_481);
+        let options = callee_refusal("OPTIONS", 500, options_at);
+        wire.excuse(&[options, callee_refusal("PRACK", 481, prack_at)]);
+        let f = wire.facts();
+        let kept = [("OPTIONS", Some(500)), ("INFO", Some(488)), ("PRACK", Some(481))];
+        let kept: Vec<_> = kept
+            .into_iter()
+            .filter(|(m, _)| !excused || *m == "INFO")
+            .map(|(m, code)| (m.to_string(), code))
+            .collect();
+        assert_eq!(named(&f.failures), kept, "refused at {options_at}, {prack_at}");
+        assert_eq!(f.saw_481, !excused);
+    }
 }
 
 /// When the copies of the UPDATE a 500 refuses leave the caller, around the
@@ -221,9 +272,9 @@ async fn a_500_to_a_request_a_higher_cseq_overtook_after_a_loss_is_no_failure() 
             Hop::Taken,
             msg("SIP/2.0 500 Out Of Order", "c13", "3 UPDATE", "t1", ""),
         ));
-        under_loss(&CallWire::new(Clock::test_at(0)), &events).failures
+        named(&under_loss(&CallWire::new(Clock::test_at(0)), &events).failures)
     };
-    let failed = vec![WireFailure { at_ms: 0, method: "UPDATE".into(), code: Some(500) }];
+    let failed = vec![("UPDATE".to_string(), Some(500))];
     let overtaken = run(UpdateCopies::ResentAfterInfo);
     assert!(overtaken.is_empty(), "{overtaken:?}");
     assert_eq!(run(UpdateCopies::Delivered), failed, "no copy dropped");
@@ -256,7 +307,10 @@ async fn a_487_before_the_bye_that_ended_the_dialog_is_excused() {
         wire.facts().failures
     };
     assert!(run(true).is_empty(), "{:?}", run(true));
-    assert_eq!(run(false), vec![WireFailure { at_ms: 0, method: "INFO".into(), code: Some(487) }]);
+    assert_eq!(
+        run(false),
+        vec![WireFailure { at_ms: 0, method: "INFO".into(), code: Some(487), placed: None }]
+    );
 }
 
 /// A 481 to a side's own BYE, with no other BYE on its dialog, says the
@@ -283,7 +337,7 @@ async fn a_481_to_the_side_s_own_bye_stays_a_failure() {
             (Side::Leg("callee"), Dir::In, msg("SIP/2.0 481 No Dialog", "b15", "5 BYE", "q1", "")),
         ],
     );
-    let failed = WireFailure { at_ms: 0, method: "BYE".into(), code: Some(481) };
+    let failed = WireFailure { at_ms: 0, method: "BYE".into(), code: Some(481), placed: None };
     assert_eq!(f.failures, vec![failed.clone()]);
     assert!(f.saw_481);
     assert_eq!(f.legs[0].failures, vec![failed]);
@@ -318,7 +372,7 @@ async fn a_487_far_from_any_bye_stays_a_failure() {
     wire.excuse(&[]);
     assert_eq!(
         wire.facts().failures,
-        vec![WireFailure { at_ms: 0, method: "INFO".into(), code: Some(487) }]
+        vec![WireFailure { at_ms: 0, method: "INFO".into(), code: Some(487), placed: None }]
     );
 }
 
@@ -375,7 +429,7 @@ async fn a_487_is_excused_only_by_a_leg_the_request_was_relayed_to() {
     assert!(a_487_as_the_callee_leg_ends(Some(true)).await.is_empty(), "dropped on its way");
     assert_eq!(
         a_487_as_the_callee_leg_ends(None).await,
-        vec![WireFailure { at_ms: 0, method: "INFO".into(), code: Some(487) }],
+        vec![WireFailure { at_ms: 0, method: "INFO".into(), code: Some(487), placed: None }],
         "the leg was sent no INFO"
     );
 }
@@ -422,7 +476,7 @@ async fn a_487_as_another_leg_ends_is_excused_only_within_t2() {
         assert!(run(dir, false).await.is_empty(), "{dir:?}: the leg's BYE in the same instant");
         assert_eq!(
             run(dir, true).await,
-            vec![WireFailure { at_ms: 0, method: "INFO".into(), code: Some(487) }],
+            vec![WireFailure { at_ms: 0, method: "INFO".into(), code: Some(487), placed: None }],
             "{dir:?}: the leg's BYE 10 s later"
         );
     }
@@ -499,10 +553,10 @@ async fn a_481_behind_a_lost_bye_of_the_peer_is_excused() {
         assert!(f.failures.is_empty(), "{lost:?}, re-sent {resent:?}: {:?}", f.failures);
         assert!(!f.saw_481, "{lost:?}, re-sent {resent:?}");
     }
-    let failed = vec![WireFailure { at_ms: 0, method: "INFO".into(), code: Some(481) }];
+    let failed = vec![("INFO".to_string(), Some(481))];
     for lost in [ByeLost::Never, ByeLost::OnAnotherDialog] {
         let f = run(lost, Some(0)).await;
-        assert_eq!(f.failures, failed, "{lost:?}");
+        assert_eq!(named(&f.failures), failed, "{lost:?}");
         assert!(f.saw_481, "{lost:?}");
     }
 }
@@ -528,7 +582,10 @@ async fn a_500_without_retry_after_stays_a_failure_when_retried() {
         )
         .failures
     };
-    assert_eq!(run(""), vec![WireFailure { at_ms: 0, method: "INVITE".into(), code: Some(500) }]);
+    assert_eq!(
+        run(""),
+        vec![WireFailure { at_ms: 0, method: "INVITE".into(), code: Some(500), placed: None }]
+    );
     assert_eq!(run("Retry-After: 2\r\n"), vec![]);
 }
 
@@ -550,22 +607,26 @@ async fn a_late_481_after_the_seal_never_reads_the_dialog_gone() {
     feed(&wire, &[(Side::Caller, Dir::In, msg("SIP/2.0 481 No", "c18", "2 INFO", "t1", ""))]);
     wire.excuse(&[]);
     let f = wire.facts();
-    assert_eq!(f.failures, vec![WireFailure { at_ms: 0, method: "INFO".into(), code: Some(481) }]);
+    assert_eq!(
+        f.failures,
+        vec![WireFailure { at_ms: 0, method: "INFO".into(), code: Some(481), placed: None }]
+    );
     assert!(!f.saw_481, "the seal's ending stands, never cut");
 }
 
 /// One refusal a UA gave excuses one failure of its method and status on
 /// each other side, never one on its own side: the callee's OPTIONS 500
 /// excuses one of the caller's two, none of its own leg's; the caller's
-/// excuses the leg's.
+/// excuses the leg's. Each refusal is placed after every request left and
+/// before any failed.
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn a_refusal_excuses_one_failure_on_each_other_side() {
     let options = |side, cid: &str, cseq: &str, tag: &str| {
-        [
-            (side, Dir::Out, msg("OPTIONS sip:b@h SIP/2.0", cid, cseq, tag, "")),
-            (side, Dir::In, msg("SIP/2.0 500 Out Of Order", cid, cseq, tag, "")),
-        ]
+        (side, Dir::Out, msg("OPTIONS sip:b@h SIP/2.0", cid, cseq, tag, ""))
+    };
+    let refused = |side, cid: &str, cseq: &str, tag: &str| {
+        (side, Dir::In, msg("SIP/2.0 500 Out Of Order", cid, cseq, tag, ""))
     };
     let callee = Side::Leg("callee");
     let mut events = vec![
@@ -574,13 +635,22 @@ async fn a_refusal_excuses_one_failure_on_each_other_side() {
         (callee, Dir::In, msg("INVITE sip:q@h SIP/2.0", "b19", "1 INVITE", "", "")),
         (callee, Dir::Out, msg("SIP/2.0 200 OK", "b19", "1 INVITE", "q1", "")),
     ];
-    events.extend(options(Side::Caller, "c19", "2 OPTIONS", "t1"));
-    events.extend(options(Side::Caller, "c19", "3 OPTIONS", "t1"));
-    events.extend(options(callee, "b19", "2 OPTIONS", "q1"));
+    // The three OPTIONS leave at 4, 5 and 6, the callee's 2xx goes again at
+    // 7, the refusal's place; their 500s arrive at 8, 9 and 10.
+    events.extend([
+        options(Side::Caller, "c19", "2 OPTIONS", "t1"),
+        options(Side::Caller, "c19", "3 OPTIONS", "t1"),
+        options(callee, "b19", "2 OPTIONS", "q1"),
+        (callee, Dir::Out, msg("SIP/2.0 200 OK", "b19", "1 INVITE", "q1", "")),
+        refused(Side::Caller, "c19", "2 OPTIONS", "t1"),
+        refused(Side::Caller, "c19", "3 OPTIONS", "t1"),
+        refused(callee, "b19", "2 OPTIONS", "q1"),
+    ]);
     let run = |by: Option<&str>| {
         let wire = CallWire::new(Clock::test_at(0));
-        feed(&wire, &events);
-        wire.excuse(&[(by.map(str::to_string), "OPTIONS".to_string(), 500)]);
+        under_a_store(&wire, &events);
+        let leg = by.map(str::to_string);
+        wire.excuse(&[LossRefusal { leg, ..callee_refusal("OPTIONS", 500, 7) }]);
         let f = wire.facts();
         (f.failures.len(), f.legs[0].failures.len())
     };

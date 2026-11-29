@@ -239,7 +239,8 @@ impl Finals {
         if !fails {
             return false;
         }
-        let failure = WireFailure { at_ms: now, method: req.method.to_string(), code: Some(code) };
+        let (method, placed) = (req.method.to_string(), answer.failed(req.placed));
+        let failure = WireFailure { at_ms: now, method, code: Some(code), placed };
         if code == 487 {
             self.terminated.push((failure.clone(), req.sent_at));
         }
@@ -296,7 +297,12 @@ pub(super) fn unanswered(pending: &Pending) -> Vec<WireFailure> {
     let mut left: Vec<WireFailure> = pending
         .values()
         .filter(|a| a.method != "BYE")
-        .map(|a| WireFailure { at_ms: a.sent_at, method: a.method.clone(), code: None })
+        .map(|a| WireFailure {
+            at_ms: a.sent_at,
+            method: a.method.clone(),
+            code: None,
+            placed: None,
+        })
         .collect();
     left.sort_by_key(|f| f.at_ms);
     left

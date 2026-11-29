@@ -16,8 +16,9 @@ use crate::mux::{labelled_prefix_leg_picker_defaulting, CallRouting, MuxNetwork}
 use crate::Correlation;
 
 /// The binder of one call's agents on `net`, recording when `record`, each
-/// `recv` bounded by `recv_timeout`. Its dialog judges read from `losses`
-/// whether a request reached the peer ahead of its UA's own final.
+/// `recv` bounded by `recv_timeout`. Its dialog judges explain their verdicts
+/// from `losses`, the call's loss facts, and read from it whether a request
+/// reached the peer ahead of its UA's own final.
 pub(super) fn call_binder(
     net: Arc<MuxNetwork>,
     (clock, recv_timeout): (Clock, Duration),
@@ -25,7 +26,7 @@ pub(super) fn call_binder(
     losses: &Arc<LossStore>,
 ) -> AgentBinder {
     let binder = AgentBinder::mux(net, clock, recv_timeout, record);
-    binder.judge_ahead_of_final(losses.ahead_of_final());
+    binder.judge_losses(losses.clone(), losses.ahead_of_final());
     binder
 }
 

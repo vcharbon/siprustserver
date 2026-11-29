@@ -14,6 +14,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, Weak};
 
 use scenario_harness::held::{in_arc, HeldBytes};
+use scenario_harness::LossRefusal;
 use sip_clock::Clock;
 use sip_message::header::{cause_key, retry_after_seconds};
 use sip_message::sip_str::SipStr;
@@ -22,16 +23,14 @@ use sip_message::sniff::{header_values, session_description, Identity};
 use crate::loss_store::LossStore;
 use crate::mux::{Datagram, Dir, Lane, Side, WireTap};
 
-mod excuse;
 mod finals;
 mod held;
 mod losses;
 mod received;
 
-pub use excuse::Refusal;
 use finals::{pending_key, settle_pending, unanswered, Request};
 pub(crate) use finals::{Awaiting, Finals, Pending};
-use losses::{Answer, SentRequest, StoreView};
+use losses::{relayed, retain, Answer, SentRequest, StoreView};
 use received::note_request;
 pub use received::{LegRequest, LEG_REQUESTS_MAX, LEG_REQUEST_BODY_MAX};
 
@@ -42,6 +41,10 @@ pub struct WireFailure {
     pub at_ms: i64,
     pub method: String,
     pub code: Option<u16>,
+    /// On a call with a loss-fact store, the places the request's first copy
+    /// and its final took in the store's order: what a refusal another side
+    /// gave is read against ([`LossRefusal`]).
+    pub(crate) placed: Option<(u64, u64)>,
 }
 
 /// What one callee leg did with the INVITE that opened it.
@@ -209,22 +212,22 @@ impl CallWire {
         }
     }
 
-    /// Forget the in-dialog failures the `refusals` excuse ([`Refusal`]): a
-    /// UA of the call refused a request the loss model's drops explain, and
-    /// the system under test relayed that refusal to another side. The
-    /// dialog stays read as gone while a 481 failure from before the seal
-    /// stays.
-    pub fn excuse(&self, refusals: &[Refusal]) {
+    /// Forget the in-dialog failures the `refusals` explain, relayed: a UA
+    /// of the call refused a request the call's losses explain, and the
+    /// system under test may have relayed that refusal to another side
+    /// ([`relayed`]). The dialog stays read as gone while a 481 failure from
+    /// before the seal stays.
+    pub fn excuse(&self, refusals: &[LossRefusal]) {
         let mut f = self.facts.lock().unwrap();
-        let kept = excuse::kept(&f.failures, None, refusals);
+        let kept = relayed(&f.failures, None, refusals);
         let before_seal = if f.sealed { f.failures_at_seal } else { f.failures.len() };
         let gone = f.failures.iter().zip(&kept).take(before_seal);
         let dialog_gone = gone.into_iter().any(|(w, k)| *k && w.code == Some(481));
         f.saw_481 &= dialog_gone;
-        excuse::retain(&mut f.failures, &kept);
+        retain(&mut f.failures, &kept);
         for leg in &mut f.legs {
-            let kept = excuse::kept(&leg.failures, Some(&leg.role), refusals);
-            excuse::retain(&mut leg.failures, &kept);
+            let kept = relayed(&leg.failures, Some(&leg.role), refusals);
+            retain(&mut leg.failures, &kept);
         }
     }
 

@@ -366,7 +366,7 @@ impl<'h> CalleeGroupBuilder<'h> {
                 txn: std::sync::Arc::new(crate::absorption::Absorption::transaction_view()),
                 two_xx_acks: std::sync::Arc::default(),
                 holdback: std::sync::Arc::default(),
-                dialogs: self.harness.dialog_judge(name),
+                dialogs: self.harness.dialog_judge(name, self.addr),
                 steps: self.harness.steps(),
                 answers_as: crate::Party::Callee,
                 advertised: None,

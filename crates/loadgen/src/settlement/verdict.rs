@@ -19,7 +19,6 @@ pub(super) struct Audit<'a> {
     pub(super) id: ScenarioId,
     pub(super) binder: &'a AgentBinder,
     pub(super) ctx: &'a CallCtx,
-    pub(super) caller: &'a str,
     pub(super) reporter: &'a Reporter,
 }
 
@@ -49,8 +48,7 @@ pub(super) fn audited(
     };
     let accepted = outcome.is_checkable();
     let outcome = outcome.audited(|| {
-        let lost = a.ctx.loss_notes().by_party(a.caller);
-        let wo = a.binder.rfc_findings_under_loss(waivers, &lost);
+        let wo = a.binder.rfc_findings(waivers);
         a.reporter.record_waiver_use(a.id, waivers, &wo.used);
         wo.findings
     });

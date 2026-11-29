@@ -8,10 +8,11 @@
 //!   name, and the wire answer a UA gives it.
 //! - `judge` — [`DialogJudge`]: one UA's table and the verdicts it recorded,
 //!   gated by the harness or handed to a driver.
-//! - `wire_crossing` — [`SentBeforeEnd`]: what the run's recording shows of
-//!   a request reaching a dialog a final or a BYE ended.
-//! - `wire_loss` — [`LostOnTheWay`]: what the run's recording shows of the
-//!   requests the network lost on their way to the UA.
+//! - `loss_vantage` — [`LossVantage`]: what the table asks of its lane's loss
+//!   facts while the call runs, through [`rfc_rules::loss`] (ADR-0071).
+//! - `wire_losses` — the run's recording as that lane's provider.
+//! - `wire_crossing` — [`DialogEnd`]: what ended a dialog, and where the
+//!   run's recording shows a request's sender learned of it.
 //! - `wire_ahead` — [`AheadOfFinal`]: what the run's recording shows of a
 //!   request the UA sent reaching the peer before the final that ended its
 //!   dialog took effect there, or what a load call's loss-fact store shows
@@ -38,18 +39,21 @@
 //! on a load call, the call's loss-fact store when a copy left ahead of the
 //! UA's own final.
 //!
-//! On a run that declares a loss model, on a dialog a final or a BYE ended,
-//! whichever side sent it, a request of the peer draws a 481 that is a
-//! finding only of a rule it broke on the dialog before that end when the
-//! wire record shows it a retransmission whose lost first copy the peer sent
-//! before it sent that end itself, or no later than it read the UA's from
-//! its socket (§12.2.2, §15.1.2, §17.1.2.2); any other, and any on a run that
-//! declares none, is a `dialog-ended` finding.
+//! On a run that declares a loss model, and on a load call, the table asks
+//! the lane's loss facts (the run's recording, a load call's loss-fact store)
+//! whether a loss explains a verdict, as it judges it ([`LossVantage`]). On
+//! a dialog a final or a BYE ended, whichever side sent it, a request of the
+//! peer draws a 481 that is a finding only of a rule it broke on the dialog
+//! before that end when they show it a retransmission whose lost first copy
+//! the peer sent before it sent that end itself, or no later than it read
+//! the UA's from its socket (§12.2.2, §15.1.2, §17.1.2.2); on a load call,
+//! whose store keeps no record of the peer, a BYE's end is read at the UA.
+//! Any other, and any on a run that declares no loss model, is a
+//! `dialog-ended` finding.
 //!
-//! On a run that declares a loss model, a CSeq gone backwards whose request's
-//! first copy (that transaction's) the network lost on its way to the UA (a
-//! later request overtook it), or a CSeq skipping over requests all so lost,
-//! is answered as ever (500, taken) and no finding
+//! A CSeq gone backwards behind a lost copy of its transaction (a later
+//! request overtook it), or a CSeq skipping over requests all lost on their
+//! way to the UA, is answered as ever (500, taken) and no finding
 //! ([`VerdictKind::LossExplained`], RFC 3261 §12.2.2).
 //!
 //! A verdict fails the run unless a `dialog-…` waiver naming the receiving UA
@@ -57,26 +61,26 @@
 //! one naming no UA covers nothing.
 
 mod judge;
+mod loss_vantage;
 mod reliable;
 mod table;
 mod verdict;
 mod wire_ahead;
 mod wire_crossing;
-mod wire_loss;
+mod wire_losses;
 
 pub use judge::{
     covers, covers_at, is_partyless_dialog_waiver, DialogJudge, DialogJudging, DialogOptIns,
     RecordedVerdict,
 };
+pub use loss_vantage::{LaneLosses, LossVantage};
 pub use table::{BackwardsCseq, DialogState, DialogTable};
 pub use verdict::{
     DialogVerdict, VerdictKind, DIALOG_CSEQ_BACKWARDS, DIALOG_CSEQ_SKIP, DIALOG_EARLY_REQUEST,
     DIALOG_ENDED, DIALOG_ENDED_ANSWERED, DIALOG_UNKNOWN,
 };
 pub use wire_ahead::AheadOfFinal;
-pub use wire_crossing::{DialogEnd, Ending, SentBeforeEnd};
-pub(crate) use wire_loss::send_lost;
-pub use wire_loss::{LostOnTheWay, LostRequest};
+pub use wire_crossing::{DialogEnd, Ending};
 
 #[cfg(test)]
 mod tests;

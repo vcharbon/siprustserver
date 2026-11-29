@@ -1,18 +1,15 @@
-//! What the wire record shows of a request that reaches a dialog already
-//! ended at the receiving UA: whether it is a retransmission whose first copy
-//! the network lost, that first copy sent before its sender knew the dialog
-//! ended (RFC 3261 §12.2.2, §15.1.2, §17.1.2.2). The fact lives on the
-//! sender's lane only, so the receiving UA's dialog table reads it from the
-//! run's recording; only a run that declares a loss model hands it over.
+//! What ended a dialog at a UA, and where the wire record shows the sender
+//! of a request reaching that dialog learned of the end (RFC 3261 §12.2.2,
+//! §15.1.2, §17.1.2.2). The fact lives on the sender's lane only, so the
+//! receiving UA's table reads it from the run's recording; whether the
+//! request's loss explains it is the loss explanations' question
+//! ([`super::LossVantage::ended_dialog`]).
 
-use std::sync::Arc;
-
-use layer_harness::{Channel, Stamped};
+use layer_harness::Stamped;
 use sip_message::sniff::{self, Identity};
 use sip_message::SipRequest;
 use sip_net_testkit::SignalingNetworkEvent;
 
-use super::wire_loss::send_lost;
 use crate::agent::top_via_branch;
 
 /// The message that ended a dialog at a UA, and which side sent it.
@@ -33,54 +30,22 @@ pub enum Ending {
     Final { invite_cseq: u32, status: u16 },
 }
 
-/// Whether a request, received on a dialog a [`DialogEnd`] ended, is a
-/// retransmission whose first copy the network lost, and whose first copy
-/// its sender sent before it knew of that end.
-#[derive(Clone)]
-pub struct SentBeforeEnd(Arc<Holds>);
-
-/// The fact of a request and the end of its dialog.
-type Holds = dyn Fn(&SipRequest, DialogEnd) -> bool + Send + Sync;
-
-impl SentBeforeEnd {
-    /// The fact as `holds` states it.
-    pub fn new(holds: impl Fn(&SipRequest, DialogEnd) -> bool + Send + Sync + 'static) -> Self {
-        SentBeforeEnd(Arc::new(holds))
-    }
-
-    /// The fact as the run's recording `channel` shows it at each call.
-    pub fn from_wire(channel: Channel<SignalingNetworkEvent>) -> Self {
-        Self::new(move |request, end| sent_before_end(&channel.snapshot(), request, end))
-    }
-
-    /// Whether it holds of `request` and the `end` of its dialog.
-    pub fn holds(&self, request: &SipRequest, end: DialogEnd) -> bool {
-        (self.0)(request, end)
-    }
-}
-
-impl std::fmt::Debug for SentBeforeEnd {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SentBeforeEnd")
-    }
-}
-
-/// The recorded events, in record order: the first `SendCalled` of
-/// `request` (its Call-ID, CSeq, method and top-Via branch) is lost, its
-/// `SendLost` recorded on its lane before that lane's next send; and that
-/// lane shows the `end` after it. An end the peer sent is the lane's first
-/// `SendCalled` of it, after that first copy: a retransmission of the end
-/// (§17.1.2.2, §17.2.1) was sent when its first copy left. An end the UA
-/// sent is one the lane took from its socket (`RecvConsumed`) at no instant
-/// strictly earlier than the request's first copy: an end that arrived but
-/// was not read yet is not known, and one read at the same instant is not
-/// ordered against the send (two lanes' events of one instant have no
-/// order), so it crossed.
-fn sent_before_end(
+/// The recorded events, in record order: where the lane that sent the first
+/// copy of `request` (its Call-ID, CSeq, method and top-Via branch) learned
+/// of `end`, as that lane shows it. An end the peer sent is the lane's first
+/// `SendCalled` of it: a retransmission of the end (§17.1.2.2, §17.2.1) was
+/// sent when its first copy left. An end the UA sent is learned at the close
+/// of the instant the lane first took it from its socket (`RecvConsumed`):
+/// an end that arrived but was not read yet is not known, and one read at
+/// the instant a copy left is not ordered against that send (two lanes'
+/// events of one instant have no order), so the copy left before it. An end
+/// the UA sent and the lane never read is learned past the record. `None`
+/// where the record shows no copy of `request`, or no end the peer sent.
+pub(super) fn end_known_at(
     events: &[Stamped<SignalingNetworkEvent>],
     request: &SipRequest,
     end: DialogEnd,
-) -> bool {
+) -> Option<u64> {
     let branch = top_via_branch(request);
     let is_request = |id: &Identity<'_>| {
         id.method == Some(request.method().as_str())
@@ -88,33 +53,33 @@ fn sent_before_end(
             && id.cseq == Some(request.cseq().seq())
             && id.branch == branch.as_deref()
     };
-    let Some((at, lane)) = events.iter().enumerate().find_map(|(i, s)| match &s.event {
+    let lane = events.iter().find_map(|s| match &s.event {
         SignalingNetworkEvent::SendCalled { bind_key, msg, .. }
             if is_request(&sniff::identity(msg)) =>
         {
-            Some((i, bind_key))
+            Some(bind_key)
         }
         _ => None,
-    }) else {
-        return false;
-    };
-    let lost = send_lost(events, at);
+    })?;
     let is_the_end = |raw: &[u8]| is_end_of(request, end, &sniff::identity(raw));
-    let known_before = if end.by_peer {
-        let first_end = events.iter().position(|s| {
-            matches!(&s.event, SignalingNetworkEvent::SendCalled { bind_key, msg, .. }
-            if bind_key == lane && is_the_end(msg))
+    if end.by_peer {
+        return events.iter().find_map(|s| match &s.event {
+            SignalingNetworkEvent::SendCalled { bind_key, msg, .. }
+                if bind_key == lane && is_the_end(msg) =>
+            {
+                Some(s.seq)
+            }
+            _ => None,
         });
-        !first_end.is_some_and(|i| i > at)
-    } else {
-        let sent_at_ms = events[at].at_ms;
-        events.iter().any(|s| {
-            s.at_ms < sent_at_ms
-                && matches!(&s.event, SignalingNetworkEvent::RecvConsumed { bind_key, packet }
-                if bind_key == lane && is_the_end(&packet.raw))
-        })
-    };
-    lost && !known_before
+    }
+    let past_the_record = events.last().map_or(0, |s| s.seq + 1);
+    let read = events.iter().find(|s| {
+        matches!(&s.event, SignalingNetworkEvent::RecvConsumed { bind_key, packet }
+            if bind_key == lane && is_the_end(&packet.raw))
+    });
+    let Some(read) = read else { return Some(past_the_record) };
+    let instant_closed = events.iter().find(|s| s.at_ms > read.at_ms);
+    Some(instant_closed.map_or(past_the_record, |s| s.seq))
 }
 
 /// Whether `id` is the message that is `end` of `request`'s dialog: a BYE of

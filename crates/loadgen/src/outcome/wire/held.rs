@@ -72,7 +72,7 @@ impl HeldBytes for LegRequest {
 
 impl HeldBytes for WireFailure {
     fn held_bytes(&self) -> usize {
-        let WireFailure { at_ms: _, method, code: _ } = self;
+        let WireFailure { at_ms: _, method, code: _, placed: _ } = self;
         method.held_bytes()
     }
 }
