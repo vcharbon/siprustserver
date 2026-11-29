@@ -32,6 +32,10 @@ b2bua_sdk::config::B2buaConfig::with_generation
 b2bua_core::decision::CallSnapshot::generation
 b2bua::decision::DeadlineDecisionEngine
 
+# The new-call consult is handed, beside the pin, the transport source the
+# call's INVITE arrived from, read from the call, in both builds.
+b2bua_core::decision::NewCallOrigin
+
 # The lock of the configurations a node keeps of its generations.
 b2bua::poison::LOCKS
 
