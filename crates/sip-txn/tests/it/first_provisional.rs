@@ -4,6 +4,7 @@
 //! the INVITE arrived states the delay in its `Timestamp` (§8.2.6.1). Under
 //! `consumer_arms_initial_trying` an initial INVITE's bound runs from its
 //! consumer's arming alone (ADR-0070); an in-dialog INVITE's from its opening.
+//! A 100 its consumer holds leaves only at the bound from its next arming.
 //! A seeded INVITE arms no bound and sends its 100 on its consumer's release.
 
 use std::sync::Arc;
@@ -162,6 +163,30 @@ async fn an_in_dialog_invite_keeps_its_bound_from_its_opening() {
     let _ = stack.drain_events();
     elapse_ms(20).await;
     assert_eq!(count_responses(&stack.drain_peer(), 100), 1, "the bound sends the 100");
+}
+
+/// An in-dialog INVITE whose consumer holds its 100 draws none at the bound
+/// from its opening, its copy absorbed unanswered; armed again, its 100
+/// leaves at the bound from the arming.
+#[tokio::test(start_paused = true)]
+async fn a_held_100_leaves_only_at_the_bound_from_the_next_arming() {
+    let mut stack = stack().await;
+    let raw = inbound_request("INVITE", "z9hG4bK-held", "held-call", Some("uas-tag"));
+    stack.inject(&raw).await;
+    elapse_ms(TRANSIT + 10).await;
+    let invite = request_of(&raw);
+    stack.txn.hold_trying(&invite).await.unwrap();
+    elapse_ms(T1).await;
+    stack.inject(&raw).await;
+    elapse_ms(T1).await;
+    assert_eq!(count_responses(&stack.drain_peer(), 100), 0, "no 100 while held");
+    assert_eq!(messages(&stack.drain_events()), 1, "the copy absorbed, unanswered");
+
+    stack.txn.arm_trying(&invite).await.unwrap();
+    elapse_ms(TRYING_BOUND - 10).await;
+    assert_eq!(count_responses(&stack.drain_peer(), 100), 0, "no 100 before the armed bound");
+    elapse_ms(20).await;
+    assert_eq!(count_responses(&stack.drain_peer(), 100), 1, "the armed bound sends the 100");
 }
 
 /// A seeded INVITE that has sent nothing sends its 100 on its consumer's

@@ -114,7 +114,12 @@ the named worker alone, so the primary reads it as received from that source (RF
 §18.2.1, RFC 3581) and answers along its top Via; a relayed message is never relayed
 again, and the server transaction it opened here is relinquished unanswered
 (`crate::relay`). Otherwise it is held, up to `HELD_MAX` per worker, while the flow is
-asked to confirm, and taken in again once confirmed or relayed once refuted. A frame
+asked to confirm, and taken in again once confirmed or relayed once refuted. The server
+transaction a held INVITE opened here sends no 100 while it waits: relayed, the primary
+sends the caller's one 100; taken in again, its RFC 3261 §17.2.1 bound runs from then
+(`cancel_and_retransmission_follow_a_live_hop.rs`). A peer leaving the membership set is
+heard as a member while its stream speaks, so its routed messages are relayed at once
+(`routed_request_while_the_primary_leaves.rs`). A frame
 reporting a router last-turn age past its bound refutes nothing (`Open::Stuck`), and the
 flow's silence counts only time this node was running (ADR-0045 11). A call this node
 already took over is served here. A message relayed in the window between a silent

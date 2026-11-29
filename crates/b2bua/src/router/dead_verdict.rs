@@ -359,7 +359,7 @@ fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String
             if confirmed {
                 act(&task_ctx, &ordinal, told, generation, run);
                 for event in held {
-                    let _ = task_ctx.reentry_tx.send(event);
+                    super::one_owner::take_in(&task_ctx, event).await;
                 }
                 return;
             }

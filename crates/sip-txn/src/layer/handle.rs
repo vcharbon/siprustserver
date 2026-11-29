@@ -403,6 +403,20 @@ impl TransactionLayer {
         self.cmd_tx.send(Command::ArmTrying { key }).await.map_err(|_| TransactionLayerClosed)
     }
 
+    /// Hold the 100 Trying of the server INVITE transaction `invite` opened:
+    /// no §17.2.1 bound armed before sends it, until
+    /// [`arm_trying`](Self::arm_trying) arms the bound again or
+    /// [`release_trying`](Self::release_trying) sends it. For a consumer that
+    /// may yet hand the INVITE to another node, which answers it itself. A
+    /// transaction past `Trying`, or none, holds nothing. Returns once the
+    /// command is queued, never awaiting the owner's turn.
+    pub async fn hold_trying(&self, invite: &SipRequest) -> Result<(), TransactionLayerClosed> {
+        let Some(key) = ServerTxnId::of_request(invite).map(ServerTxnId::to_key) else {
+            return Ok(());
+        };
+        self.cmd_tx.send(Command::HoldTrying { key }).await.map_err(|_| TransactionLayerClosed)
+    }
+
     /// Release the ACK of the non-2xx final the client INVITE transaction at
     /// `branch` took ([`TransactionConfig::ack_bound_ms`](crate::TransactionConfig)):
     /// it leaves now if it is still held. `true` when it left; `false` when

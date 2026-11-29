@@ -146,7 +146,7 @@ pub(super) async fn process(
         {
             return false;
         }
-        let owner = super::one_owner::owner_of(ctx, &call_ref, event);
+        let owner = super::one_owner::owner_of(ctx, &call_ref, event).await;
         if owner != super::one_owner::Owner::Here {
             if let super::one_owner::Owner::Primary(primary) = &owner {
                 super::one_owner::leave(ctx, event, primary).await;

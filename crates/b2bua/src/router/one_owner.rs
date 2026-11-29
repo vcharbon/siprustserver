@@ -9,7 +9,10 @@
 //! - Otherwise, while the flow runs, the message is held while the worker's
 //!   death is asked of the flow ([`super::dead_verdict::confirm_routed`]), the
 //!   pending confirmation of a proxy's verdict included, and taken in again
-//!   once confirmed, or left to the worker once refuted.
+//!   once confirmed, or left to the worker once refuted. The server
+//!   transaction a held INVITE opened here sends no 100 while it waits, so
+//!   a caller hears one, the worker's once relayed; taken in again, it owes
+//!   its 100 within the §17.2.1 bound from then.
 //! - A call this node already took over, its Element authored here as acting
 //!   backup, is served here: the worker's writes on it are a refused branch.
 //! - A node that pulls no stream from the worker, the worker departed
@@ -45,8 +48,9 @@ pub(super) enum Owner {
 }
 
 /// Who serves `event` for `call_ref` (module doc). Holds it while the Backup
-/// flow is asked to confirm the primary dead.
-pub(super) fn owner_of(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) -> Owner {
+/// flow is asked to confirm the primary dead; the 100 of the INVITE
+/// transaction it opened is held first, ahead of the confirmation's end.
+pub(super) async fn owner_of(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) -> Owner {
     if !matches!(event, CallEvent::Sip { .. })
         || ctx.state.contains(call_ref)
         || ctx.state.acted_as_backup(call_ref)
@@ -59,12 +63,36 @@ pub(super) fn owner_of(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) 
     }
     let Some(streams) = &ctx.peer_streams else { return Owner::Here };
     match streams.hearing(primary) {
-        Hearing::NoFlow => Owner::Here,
-        Hearing::Heard if !confirming(ctx, primary) => Owner::Primary(primary.to_string()),
-        Hearing::Heard | Hearing::Unheard if confirm_routed(ctx, primary, event.clone()) => {
-            Owner::Held
-        }
-        Hearing::Heard | Hearing::Unheard => Owner::Primary(primary.to_string()),
+        Hearing::NoFlow => return Owner::Here,
+        Hearing::Heard if !confirming(ctx, primary) => return Owner::Primary(primary.to_string()),
+        Hearing::Heard | Hearing::Unheard => {}
+    }
+    if let Some(invite) = invite_of(event) {
+        let _ = ctx.txn.hold_trying(invite).await;
+    }
+    if confirm_routed(ctx, primary, event.clone()) {
+        Owner::Held
+    } else {
+        Owner::Primary(primary.to_string())
+    }
+}
+
+/// Take `event`, a message held on its primary's confirmed death, in again
+/// here: the 100 its INVITE transaction held is owed within its §17.2.1 bound
+/// from now.
+pub(super) async fn take_in(ctx: &RouterCtx, event: CallEvent) {
+    if let Some(invite) = invite_of(&event) {
+        let _ = ctx.txn.arm_trying(invite).await;
+    }
+    let _ = ctx.reentry_tx.send(event);
+}
+
+/// The INVITE request `event` carries, if it carries one.
+fn invite_of(event: &CallEvent) -> Option<&sip_message::SipRequest> {
+    let CallEvent::Sip { message, .. } = event else { return None };
+    match message.as_ref() {
+        SipMessage::Request(req) if req.method() == Method::Invite => Some(req),
+        _ => None,
     }
 }
 
