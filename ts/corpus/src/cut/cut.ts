@@ -31,6 +31,7 @@ import * as Schema from "effect/Schema"
 import * as path from "node:path"
 import { Launcher, Tools } from "../deployment/index.js"
 import * as Fingerprint from "../fingerprint.js"
+import * as IngestRecord from "../ingest/record.js"
 import type { Options } from "../options.js"
 import { prepDir, stemOf } from "../paths.js"
 import * as Provenance from "../provenance.js"
@@ -245,11 +246,23 @@ const cutInto = Effect.fn("Cut.cutInto")(function*(request: CutRequest, scratch:
   // Every call the store already names keeps its name: the frozen ids travel
   // with each capture's work entry, and the cut names a call by them first.
   const frozen = yield* Effect.flatMap(CaseIds.Service, (ids) => ids.of(enriched.map((slot) => slot.capture)))
+  const hashes = new Map<string, ReadonlyArray<string>>()
+  for (const slot of enriched) {
+    const ingested = yield* IngestRecord.read(request.corpus, slot.capture).pipe(Effect.orElseSucceed(() => null))
+    if (ingested !== null) hashes.set(slot.capture, ingested.pcaps.map((pcap) => pcap.sha256))
+  }
   const generateClock = Timing.stopwatch()
   const reading = enriched.length === 0
     ? { cut: new Map<string, string | undefined>(), tail: "" }
     : yield* cutAll(
-      enriched.map((slot) => ({ ...work.get(slot.capture)!, frozen: frozen.get(slot.capture) ?? [] })),
+      enriched.map((slot) => {
+        const captureSha256 = hashes.get(slot.capture)
+        return {
+          ...work.get(slot.capture)!,
+          ...(captureSha256 === undefined ? {} : { captureSha256 }),
+          frozen: frozen.get(slot.capture) ?? []
+        }
+      }),
       request.prepDir,
       request.part,
       request.memoryMax,

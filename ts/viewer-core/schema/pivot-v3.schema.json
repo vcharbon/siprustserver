@@ -2232,6 +2232,13 @@
         "capture": {
           "description": "Capture file the case was cut from.",
           "type": "string"
+        },
+        "capture_sha256": {
+          "description": "The capture's content hash: the SHA-256 of each of its files' bytes\nas stored (a compressed file's compressed bytes), lowercase hex, in\nthe order they were read. The per-flow payload cache a replay in\nexact mode reads is keyed by it. Filled by the pipeline from the\ncapture's ingest record; absent for an authored case.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [

@@ -109,6 +109,7 @@ export const cutCapture = Effect.fn("NeutralCut.cutCapture")(function*(work: Cap
     flows,
     index,
     capture: work.capture,
+    ...(work.captureSha256 === undefined ? {} : { captureSha256: work.captureSha256 }),
     specs: cut.calls.map((call) => ({
       id: call.id,
       uac: call.uac,

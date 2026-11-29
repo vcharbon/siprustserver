@@ -13,6 +13,8 @@ import * as Schema from "effect/Schema"
 /** One capture's cut: where its enriched flows are, and where its cases go. */
 export const CaptureWork = Schema.Struct({
   capture: Schema.String,
+  /** Each file of the capture's SHA-256, as its ingest record holds them: its cases' `source.capture_sha256`. */
+  captureSha256: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Holds `<capture>.anon.flows.json`. */
   srcDir: Schema.String,
   /** Receives `cases/`, `excluded.json` and `names.json`; WIPED before the capture is cut. */

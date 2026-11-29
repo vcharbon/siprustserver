@@ -84,6 +84,8 @@ export interface CaptureCases {
 export interface CaseSetInput {
   readonly flows: Flows.FlowsDoc
   readonly capture: string
+  /** Each file of the capture's SHA-256, as its ingest record holds them: every case's `source.capture_sha256`. */
+  readonly captureSha256?: ReadonlyArray<string>
   readonly specs: ReadonlyArray<CaseSpec>
   readonly sut: SutSet
   readonly plan: Plan
@@ -111,6 +113,7 @@ const build = (
       built: assemble({
         flows: input.flows,
         capture: input.capture,
+        ...(input.captureSha256 === undefined ? {} : { captureSha256: input.captureSha256 }),
         spec,
         sut: input.sut,
         plan: input.plan,

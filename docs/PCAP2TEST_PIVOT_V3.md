@@ -80,6 +80,12 @@ projection of packets a tool saw: everything it carries is readable off them, an
 what they justify (`source`, per-step `observed`, `timing.capture_span_ms`). An authored
 document may use the whole format and carries no capture coordinate.
 
+`source.capture_sha256` is the capture's content hash: the SHA-256 of each of its files' bytes
+as stored (a compressed file's compressed bytes), 64 lowercase hex digits each, in the order
+the files were read. The pipeline fills it from the capture's ingest record; the per-flow
+payload cache a replay in exact mode reads (§12) is keyed by it. Lint refuses another shape
+(`capture/hash-shape`).
+
 ### 3.2 requires
 
 Informative open capability tokens; the interpreter never reads them. They make an impossible
@@ -648,7 +654,8 @@ Read by nothing yet: it is what a replay in shape mode plays or expects. Distinc
   replay receives it), told from the end whose description the stream is attached to: its
   receiver's, or its sender's when only its source was stated.
 - **No address, no payload, no payload hash.** `observed` names the stream in the flows
-  document (group, stream index), the capture's own key with `case.source`.
+  document (group, stream index), the capture's own key with `case.source.capture_sha256`
+  (§3.1); the anonymised document keeps the raw one's group and stream order.
 - **Timing.** `start` names the latest step of its leg observed at or before its first packet
   (else the leg's first step) and the offset after that step's `observed.at_us`. Every other
   instant is in microseconds after the stream's first packet.
@@ -665,7 +672,7 @@ does not carry: an event's digit, duration, volume and end; the audio; which pac
 reordered or copied; each payload type's runs between its first and last packet; a silence
 under 200 ms other than by its marker; CSRCs, header extensions, padding; RTCP's contents. A
 replay in **exact mode** takes every packet from the per-flow payload cache (`observed` and the
-capture's content hash): its header fields and payload at its captured offset from `start`, the
+capture's content hash, `case.source.capture_sha256`): its header fields and payload at its captured offset from `start`, the
 losses and the order as captured. Only the IP and port are adapted.
 
 ## 13. Validation

@@ -847,6 +847,14 @@ export interface Source {
    * Capture file the case was cut from.
    */
   capture: string
+  /**
+   * The capture's content hash: the SHA-256 of each of its files' bytes
+   * as stored (a compressed file's compressed bytes), lowercase hex, in
+   * the order they were read. The per-flow payload cache a replay in
+   * exact mode reads is keyed by it. Filled by the pipeline from the
+   * capture's ingest record; absent for an authored case.
+   */
+  capture_sha256?: string[]
 }
 /**
  * One reproduced non-compliance.

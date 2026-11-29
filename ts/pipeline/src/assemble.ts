@@ -87,6 +87,8 @@ const CAPTURED_LANE = "captured-platform"
 interface AssembleInput {
   readonly flows: Flows.FlowsDoc
   readonly capture: string
+  /** Each file of the capture's SHA-256, as its ingest record holds them: the case's `source.capture_sha256`. */
+  readonly captureSha256?: ReadonlyArray<string>
   readonly spec: CaseSpec
   readonly sut: SutSet
   readonly plan: Plan
@@ -259,7 +261,14 @@ export const assemble = (input: AssembleInput): Assembled => {
       variant: "repro",
       origin: "capture",
       origin_lane: CAPTURED_LANE,
-      source: { capture, call_groups: callGroups, anonymized: true },
+      source: {
+        capture,
+        ...(input.captureSha256 === undefined || input.captureSha256.length === 0
+          ? {}
+          : { capture_sha256: [...input.captureSha256] }),
+        call_groups: callGroups,
+        anonymized: true
+      },
       ...(defect ? { defect } : {}),
       lanes: policy.lanes(view),
       ...(flags.length > 0 ? { annotations: { flags } } : {})

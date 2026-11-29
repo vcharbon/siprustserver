@@ -88,6 +88,13 @@ pub enum Origin {
 pub struct Source {
     /// Capture file the case was cut from.
     pub capture: String,
+    /// The capture's content hash: the SHA-256 of each of its files' bytes
+    /// as stored (a compressed file's compressed bytes), lowercase hex, in
+    /// the order they were read. The per-flow payload cache a replay in
+    /// exact mode reads is keyed by it. Filled by the pipeline from the
+    /// capture's ingest record; absent for an authored case.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capture_sha256: Vec<String>,
     /// Upstream call groups the case spans.
     pub call_groups: Vec<u32>,
     /// Whether identities went through the anonymizer.
