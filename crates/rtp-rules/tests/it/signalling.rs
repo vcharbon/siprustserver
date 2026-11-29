@@ -52,7 +52,7 @@ fn call(ended_ms: Option<u64>, more: Vec<Exchange>) -> Signalling {
         by: ALICE_END.to_string(),
         at: Instants { sent_ms: at - 100, delivered_ms: Some(at) },
     });
-    Signalling { sessions: vec![Session { exchanges, ended }] }
+    Signalling { sessions: vec![Session { exchanges, ended, opening_unseen: false }] }
 }
 
 /// A talkspurt of `n` PCMU packets of `ssrc` from `from` to `to`, a packet
@@ -91,6 +91,27 @@ fn an_answered_call_both_ways_trips_no_rule() {
     assert_eq!(kinds(&checked(sent, call(Some(1500), vec![]))), []);
 }
 
+/// A trace that misses the call's opening shows bob's answer to a re-offer
+/// at 1 000 ms: alice's media to an address no description states is not
+/// judged against the signalling before it, and is after it; with the
+/// re-offer unanswered, none of it is.
+#[test]
+fn media_before_what_the_trace_shows_of_a_session_whose_opening_it_misses_is_not_judged() {
+    let offer = described(ALICE_END, ALICE, 900, Direction::SendRecv);
+    let reoffer = answered(offer.clone(), described(BOB_END, BOB, 1000, Direction::SendRecv));
+    let session = Session { exchanges: vec![reoffer], ended: None, opening_unseen: true };
+    let mut sent = spurt(ALICE, MALLORY, 0xa, 0, 20, 500);
+    sent.extend(spurt(ALICE, MALLORY, 0xa, 20, 5, 1200));
+    let report = checked(sent, Signalling { sessions: vec![session] });
+    let finding = only(&report);
+    assert_eq!((finding.kind, finding.count, finding.at_ms), (Kind::AddressUnstated, 5, 1200));
+
+    let pending = Exchange { offer, outcome: Outcome::Pending };
+    let unanswered = Session { exchanges: vec![pending], ended: None, opening_unseen: true };
+    let sent = spurt(ALICE, MALLORY, 0xa, 0, 50, 500);
+    assert_eq!(kinds(&checked(sent, Signalling { sessions: vec![unanswered] })), []);
+}
+
 /// Bob's 183 answers at 100; he sends before his 200.
 #[test]
 fn early_media_after_a_provisional_answer_trips_no_rule() {
@@ -98,7 +119,9 @@ fn early_media_after_a_provisional_answer_trips_no_rule() {
         described(ALICE_END, ALICE, 0, Direction::SendRecv),
         described(BOB_END, BOB, 100, Direction::SendRecv),
     );
-    let signalling = Signalling { sessions: vec![Session { exchanges: vec![early], ended: None }] };
+    let signalling = Signalling {
+        sessions: vec![Session { exchanges: vec![early], ended: None, opening_unseen: false }],
+    };
     let sent = spurt(BOB, ALICE, 0xb, 0, 10, 150);
     assert_eq!(kinds(&checked(sent, signalling)), []);
 }
@@ -168,6 +191,7 @@ fn media_between_two_sessions_fails_a_test() {
             described("dave-tag", "203.0.113.9:40000", 200, Direction::SendRecv),
         )],
         ended: None,
+        opening_unseen: false,
     });
     let report = checked(spurt(ALICE, CAROL, 0xa, 0, 5, 300), signalling);
     assert_eq!(only(&report).kind, Kind::AddressUnpaired);

@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::is_zero;
+use super::{is_false, is_zero};
 
 /// The media of one call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -66,8 +66,9 @@ pub struct StreamJson {
     pub packets: u64,
     pub first_us: i64,
     pub last_us: i64,
-    /// Its first packet against its leg's first 2xx to an INVITE: negative
-    /// for early media. Absent when the leg shows none.
+    /// Its first packet against its leg's first 2xx to the leg's initial
+    /// INVITE: negative for early media. Absent when the leg shows none,
+    /// or the capture misses the opening of the stream's hop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_answer_us: Option<i64>,
     /// In the order the stream first carried each.
@@ -175,9 +176,11 @@ pub enum FitnessJson {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PassThroughJson {
-    /// A pair of an element's ports names its source or destination.
+    /// A pair of an element's ports in force while it lasts names its
+    /// source or destination.
     Applied,
-    /// No pair could be derived for it: the rule was not applied.
+    /// No pair could be derived for it while it lasts: the rule was not
+    /// applied.
     NoPair,
 }
 
@@ -186,18 +189,36 @@ pub enum PassThroughJson {
 pub struct StreamScreeningJson {
     pub fitness: FitnessJson,
     pub pass_through: PassThroughJson,
+    /// Whether the capture misses the opening of the hop whose description
+    /// the stream is attached to (no initial INVITE seen there): its
+    /// packets before the first exchange the capture shows answered there
+    /// were not judged against the signalling. Absent when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub start_unseen: bool,
     /// Per kind of finding (`<rule token>/<kind>`), its occurrences.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub kinds: BTreeMap<String, u64>,
+}
+
+/// How much of a call's negotiation of its media the capture shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SignalledJson {
+    /// No message carries a description: no rule against the signalling
+    /// ran.
+    None,
+    /// Every hop that negotiated, from its initial INVITE on.
+    Read,
+    /// A hop negotiated without its initial INVITE in the capture: the
+    /// rules against the signalling judged what the capture shows of it.
+    StartUnseen,
 }
 
 /// The media rules' verdict on one call: its streams by fitness and the
 /// occurrences of each kind of finding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CallScreeningJson {
-    /// Whether the call's SIP negotiated its media, so the rules against
-    /// the signalling ran.
-    pub signalled: bool,
+    pub signalled: SignalledJson,
     pub fit: u64,
     pub fit_with_notes: u64,
     pub unfit: u64,

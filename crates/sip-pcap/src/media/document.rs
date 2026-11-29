@@ -10,11 +10,12 @@ use sip_message::{Method, SipMessage};
 
 use super::call::AttachedStream;
 use super::figures::{deltas, intervals, rtcp, sequence, timestamp_step};
-use super::screen::StreamScreening;
+use super::screen::{Signalled, StreamScreening};
 use super::{AnnouncedBy, Author, CaptureMedia};
 use crate::doc::{
     AnnouncedByJson, AuthorJson, CallMediaJson, CallScreeningJson, FitnessJson, GapJson,
-    PassThroughJson, PayloadTypeJson, StreamJson, StreamScreeningJson, TelephoneEventJson,
+    PassThroughJson, PayloadTypeJson, SignalledJson, StreamJson, StreamScreeningJson,
+    TelephoneEventJson,
 };
 use crate::flow::{CallGroup, FlowLeg};
 
@@ -81,7 +82,11 @@ impl CaptureMedia {
         Some(CallMediaJson {
             streams,
             screening: CallScreeningJson {
-                signalled: screening.signalled,
+                signalled: match screening.signalled {
+                    Signalled::None => SignalledJson::None,
+                    Signalled::Read => SignalledJson::Read,
+                    Signalled::StartUnseen => SignalledJson::StartUnseen,
+                },
                 fit: by_fitness(Fitness::Fit),
                 fit_with_notes: by_fitness(Fitness::FitWithNotes),
                 unfit: by_fitness(Fitness::Unfit),
@@ -164,7 +169,8 @@ impl CaptureMedia {
             .map(|r| (r, self.at_us(r.stamp).unwrap_or_default()))
             .collect();
         let first_us = self.at_us(view.first_stamp).unwrap_or_default();
-        let answered_us = legs.get(statement.leg).and_then(first_answer_us);
+        let answered_us =
+            legs.get(statement.leg).filter(|_| !verdict.start_unseen).and_then(first_answer_us);
         Some(StreamJson {
             leg: remap(statement.leg),
             hop: statement.hop,
@@ -205,19 +211,24 @@ impl CaptureMedia {
                 } else {
                     PassThroughJson::NoPair
                 },
+                start_unseen: verdict.start_unseen,
                 kinds: named(&verdict.counts),
             },
         })
     }
 }
 
-/// The capture instant of `leg`'s first 2xx to an INVITE.
+/// The capture instant of `leg`'s first 2xx to its initial INVITE.
 fn first_answer_us(leg: &FlowLeg) -> Option<u64> {
+    let initial = leg.invite.as_ref()?.cseq;
     leg.msgs
         .iter()
         .find(|m| match &m.parsed {
             SipMessage::Response(r) => {
-                (200..300).contains(&r.status()) && *r.cseq().method() == Method::Invite
+                let cseq = r.cseq();
+                (200..300).contains(&r.status())
+                    && *cseq.method() == Method::Invite
+                    && cseq.seq() == initial
             }
             SipMessage::Request(_) => false,
         })

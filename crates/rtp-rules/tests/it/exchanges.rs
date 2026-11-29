@@ -49,7 +49,13 @@ fn reoffered(reoffer: Description, outcome: Outcome) -> Signalling {
         outcome: Outcome::Answered(described(BOB_END, BOB, 200, Direction::SendRecv, &[0])),
     };
     let second = Exchange { offer: reoffer, outcome };
-    Signalling { sessions: vec![Session { exchanges: vec![first, second], ended: None }] }
+    Signalling {
+        sessions: vec![Session {
+            exchanges: vec![first, second],
+            ended: None,
+            opening_unseen: false,
+        }],
+    }
 }
 
 /// Bob's refusal of the re-offer: sent at 1100, delivered at 1200.

@@ -69,7 +69,7 @@ export interface Rtcp extends Schema.Schema.Type<typeof Rtcp> {}
 export const Fitness = Schema.Literals(["fit", "fit_with_notes", "unfit"])
 export type Fitness = typeof Fitness.Type
 
-/** Whether the pass-through rule judged a stream: a pair of an element's ports names it, or none could be derived. */
+/** Whether the pass-through rule judged a stream: a pair of an element's ports in force while it lasts names it, or none could be derived. */
 export const PassThrough = Schema.Literals(["applied", "no_pair"])
 export type PassThrough = typeof PassThrough.Type
 
@@ -77,6 +77,8 @@ export type PassThrough = typeof PassThrough.Type
 export const StreamScreening = Schema.Struct({
   fitness: Fitness,
   pass_through: PassThrough,
+  /** The capture misses the opening of the stream's hop: its packets before the first exchange answered there were not judged against the signalling. */
+  start_unseen: Schema.optionalKey(Schema.Boolean),
   kinds: Schema.optionalKey(Schema.Record(Schema.String, Schema.Int))
 })
 export interface StreamScreening extends Schema.Schema.Type<typeof StreamScreening> {}
@@ -98,7 +100,7 @@ export const Stream = Schema.Struct({
   packets: Schema.Int,
   first_us: Schema.Int,
   last_us: Schema.Int,
-  /** Its first packet against its leg's first 2xx to an INVITE: negative for early media. */
+  /** Its first packet against its leg's first 2xx to the initial INVITE: negative for early media; absent when the capture misses the opening of its hop. */
   after_answer_us: Schema.optionalKey(Schema.Int),
   /** In the order the stream first carried each. */
   payload_types: Schema.Array(PayloadType),
@@ -118,10 +120,17 @@ export const Stream = Schema.Struct({
 })
 export interface Stream extends Schema.Schema.Type<typeof Stream> {}
 
+/**
+ * How much of a call's negotiation of its media the capture shows: `none` (no description, no rule
+ * against the signalling ran), `read` (every hop from its initial INVITE on), `start_unseen` (a hop
+ * negotiated without its initial INVITE in the capture: judged on what the capture shows).
+ */
+export const Signalled = Schema.Literals(["none", "read", "start_unseen"])
+export type Signalled = typeof Signalled.Type
+
 /** The media rules' verdict on one call: its streams by fitness and the occurrences of each kind of finding. */
 export const CallScreening = Schema.Struct({
-  /** Whether the call's SIP negotiated its media, so the rules against the signalling ran. */
-  signalled: Schema.Boolean,
+  signalled: Signalled,
   fit: Schema.Int,
   fit_with_notes: Schema.Int,
   unfit: Schema.Int,

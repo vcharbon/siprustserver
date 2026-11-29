@@ -1630,7 +1630,7 @@
           }
         ],
         "screening": {
-          "signalled": true,
+          "signalled": "read",
           "fit": 3,
           "fit_with_notes": 0,
           "unfit": 1,

@@ -30,6 +30,9 @@ pub(crate) struct Negotiated {
     stated: BTreeSet<SocketAddr>,
     /// Per address, the ends that state it as their own.
     owners: BTreeMap<SocketAddr, Vec<Sender>>,
+    /// Per address a session whose opening the trace misses states, the
+    /// instant its media is judged from; `None`, never.
+    unseen: BTreeMap<SocketAddr, Option<u64>>,
     grace_ms: u64,
 }
 
@@ -37,8 +40,16 @@ impl Negotiated {
     pub(crate) fn new(signalling: Signalling, grace_ms: u64) -> Self {
         let mut stated = BTreeSet::new();
         let mut owners: BTreeMap<SocketAddr, Vec<Sender>> = BTreeMap::new();
+        let mut unseen: BTreeMap<SocketAddr, Option<u64>> = BTreeMap::new();
         let mut views = Vec::new();
         for (session, s) in signalling.sessions.iter().enumerate() {
+            if s.opening_unseen {
+                let from = s.judged_from_ms();
+                for at in s.descriptions().flat_map(|d| [d.rtp, d.rtcp]).flatten() {
+                    let judged = unseen.entry(at).or_insert(from);
+                    *judged = later(*judged, from);
+                }
+            }
             stated.extend(s.descriptions().flat_map(|d| [d.rtp, d.rtcp]).flatten());
             let view = SessionView::new(s, grace_ms);
             for (end, e) in view.ends().iter().enumerate() {
@@ -49,14 +60,27 @@ impl Negotiated {
             }
             views.push(view);
         }
-        Self { views, stated, owners, grace_ms }
+        Self { views, stated, owners, unseen, grace_ms }
+    }
+
+    /// Whether `record` precedes what the trace shows of a session whose
+    /// opening it misses, a session stating its source or destination: no
+    /// rule against the signalling judges it.
+    fn before_seen(&self, record: &MediaRecord) -> bool {
+        [record.from, record.to].iter().filter_map(|at| self.unseen.get(at)).any(
+            |from| match from {
+                Some(from_ms) => record.at_ms < *from_ms,
+                None => true,
+            },
+        )
     }
 
     /// `record` against the signalling; `rtp` its RTP fields, when it is
     /// RTP. An element's copy (`copy`) is judged by its addresses and its
     /// payload type, not by rules 9 and 10 again: its sender is the party it
-    /// copies, judged on its own hop. Whether the record passed rules 8 to
-    /// 10.
+    /// copies, judged on its own hop. A record before what the trace shows
+    /// of a session whose opening it misses is not judged. Whether the
+    /// record passed rules 8 to 10.
     pub(crate) fn feed(
         &self,
         record: &MediaRecord,
@@ -64,6 +88,9 @@ impl Negotiated {
         copy: bool,
         findings: &mut Findings,
     ) -> bool {
+        if self.before_seen(record) {
+            return false;
+        }
         let Some((sender, view)) = self.sender(record, findings) else { return false };
         let Some(end) = view.ends().get(sender.end) else { return false };
         if !copy && !self.lifetime(record, view, end, findings) {
@@ -264,4 +291,9 @@ impl Negotiated {
             format!("payload type {pt}, which its taker's description does not list")
         });
     }
+}
+
+/// The later of two instants media is judged from, `None` the latest.
+fn later(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    a.zip(b).map(|(a, b)| a.max(b))
 }

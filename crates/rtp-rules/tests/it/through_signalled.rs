@@ -70,8 +70,16 @@ fn anchored(hold: bool, bye: bool) -> Signalling {
         by: by.to_string(),
         at: Instants { sent_ms, delivered_ms: Some(sent_ms + 100) },
     };
-    let alice_leg = Session { exchanges: alice_leg, ended: bye.then(|| ending("alice", 2000)) };
-    let bob_leg = Session { exchanges: bob_leg, ended: bye.then(|| ending("relay-b", 2100)) };
+    let alice_leg = Session {
+        exchanges: alice_leg,
+        ended: bye.then(|| ending("alice", 2000)),
+        opening_unseen: false,
+    };
+    let bob_leg = Session {
+        exchanges: bob_leg,
+        ended: bye.then(|| ending("relay-b", 2100)),
+        opening_unseen: false,
+    };
     Signalling { sessions: vec![alice_leg, bob_leg] }
 }
 
@@ -288,7 +296,11 @@ fn a_partys_payload_type_through_a_relay_is_charged_to_her_once() {
 /// 1000.
 fn two_calls_on_side_b() -> Signalling {
     let mut signalling = anchored(false, false);
-    let leg = |offer, answer| Session { exchanges: vec![answered(offer, answer)], ended: None };
+    let leg = |offer, answer| Session {
+        exchanges: vec![answered(offer, answer)],
+        ended: None,
+        opening_unseen: false,
+    };
     signalling.sessions.push(leg(
         described("carol", CAROL, 900, Direction::SendRecv),
         described("relay-a2", SIDE_A2, 1200, Direction::SendRecv),

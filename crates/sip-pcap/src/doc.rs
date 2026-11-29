@@ -479,8 +479,8 @@ pub enum Evidence {
 mod media;
 pub use media::{
     AnnouncedByJson, AuthorJson, CallMediaJson, CallScreeningJson, FitnessJson, GapJson,
-    IntervalsJson, PassThroughJson, PayloadTypeJson, RtcpJson, SequenceJson, StreamJson,
-    StreamScreeningJson, TelephoneEventJson,
+    IntervalsJson, PassThroughJson, PayloadTypeJson, RtcpJson, SequenceJson, SignalledJson,
+    StreamJson, StreamScreeningJson, TelephoneEventJson,
 };
 
 #[cfg(test)]

@@ -38,7 +38,7 @@ mod rounds;
 
 use std::collections::BTreeMap;
 
-use rtp_rules::{Formats, Instants, Signalling};
+use rtp_rules::{Formats, Instants, Session, Signalling};
 
 pub use described::{bound, description, stated};
 
@@ -98,16 +98,24 @@ impl<K: Ord> Reading<K> {
     /// and the formats their descriptions bind; `None` when no message
     /// carried a session description.
     pub fn finish(self) -> Option<(Signalling, Formats)> {
+        let (sessions, formats) = self.finish_by_session()?;
+        let sessions = sessions.into_values().filter(|s| !s.exchanges.is_empty()).collect();
+        Some((Signalling { sessions }, formats))
+    }
+
+    /// Every session read, by the `K` that named it, and the formats their
+    /// descriptions bind; `None` when no message carried a session
+    /// description.
+    pub fn finish_by_session(self) -> Option<(BTreeMap<K, Session>, Formats)> {
         let sessions = self
             .sessions
-            .into_values()
-            .map(|read| {
+            .into_iter()
+            .map(|(key, read)| {
                 let mut session = read.rounds.session;
                 session.ended = read.ending.ended();
-                session
+                (key, session)
             })
-            .filter(|s| !s.exchanges.is_empty())
             .collect();
-        self.described.then_some((Signalling { sessions }, self.formats))
+        self.described.then_some((sessions, self.formats))
     }
 }

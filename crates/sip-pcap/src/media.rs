@@ -27,8 +27,9 @@
 //!   ([`CaptureMedia::call`]).
 //! - **Screening.** The media rules in their screening use over a call's
 //!   media ([`CaptureMedia::screen`]): against the sessions its hops state,
-//!   through the elements its descriptions show relaying the media, a
-//!   verdict per stream.
+//!   one offer/answer exchange at a time, through the elements its answered
+//!   exchanges show relaying the media, a verdict per stream; what the
+//!   capture does not show of a call's start is not judged.
 //!
 //! ADR-0074 holds the decisions.
 
@@ -38,6 +39,7 @@ mod chain;
 mod document;
 mod figures;
 mod keep;
+mod pairs;
 mod screen;
 mod sessions;
 mod statement;
@@ -49,7 +51,7 @@ use rtp_trace::{Flow, MediaTrace};
 pub use attach::{AnnouncedBy, Attachment};
 pub use call::{AttachedStream, CallMedia};
 pub use document::DOCUMENT_GAP_MS;
-pub use screen::{CallScreening, StreamScreening};
+pub use screen::{CallScreening, Signalled, StreamScreening};
 pub use statement::{Author, Statement};
 
 use crate::flow::FlowLeg;

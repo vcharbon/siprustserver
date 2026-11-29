@@ -23,11 +23,11 @@ use rtp_wire::PayloadType;
 use scenario_harness::{callflow, Harness};
 use sip_message::ToolReading;
 use sip_net_testkit::{Fate, SendFate, SimulatedSignalingNetwork};
-use sip_pcap::doc::{AuthorJson, FitnessJson, PassThroughJson};
+use sip_pcap::doc::{AuthorJson, FitnessJson, PassThroughJson, SignalledJson};
 use sip_pcap::emit::flows_to_doc;
 use sip_pcap::enrich::EnrichOptions;
 use sip_pcap::flow::{build_flows, FlowConfig, Flows};
-use sip_pcap::media::{AnnouncedBy, Author};
+use sip_pcap::media::{AnnouncedBy, Author, Signalled};
 use sip_pcap::{Datagram, DecodeStats};
 
 use crate::scene::{Anchored, ALICE_MEDIA, BOB_MEDIA, HOP, SIDE_A, SIDE_B};
@@ -273,7 +273,7 @@ async fn an_anchored_call_read_back_from_its_capture_is_its_streams_on_its_legs(
     }
 
     let screening = flows.media.screen(&flows.legs, group, &call);
-    assert!(screening.signalled, "the call's SIP negotiated its media");
+    assert_eq!(screening.signalled, Signalled::Read, "the call's SIP negotiated its media");
     assert_eq!(screening.streams.len(), call.streams.len());
     for (stream, verdict) in call.streams.iter().zip(&screening.streams) {
         let flow = stream.view.flow;
@@ -346,7 +346,7 @@ async fn the_anchored_calls_capture_in_the_flows_document_is_its_streams_and_the
     let [group] = &doc.groups[..] else { panic!("one call") };
     let media = group.media.as_ref().expect("the call's media");
     let screening = &media.screening;
-    assert!(screening.signalled);
+    assert_eq!(screening.signalled, SignalledJson::Read);
     assert_eq!((screening.fit, screening.fit_with_notes, screening.unfit), (4, 0, 0));
     assert!(screening.kinds.is_empty(), "{:?}", screening.kinds);
 

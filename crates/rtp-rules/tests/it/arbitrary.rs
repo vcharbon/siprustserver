@@ -93,7 +93,7 @@ fn exchange() -> impl Strategy<Value = Exchange> {
 fn signalling() -> impl Strategy<Value = Signalling> {
     let ending = (0u8..3, instants()).prop_map(|(by, at)| Ending { by: format!("end-{by}"), at });
     let session = (vec(exchange(), 0..4), proptest::option::of(ending))
-        .prop_map(|(exchanges, ended)| Session { exchanges, ended });
+        .prop_map(|(exchanges, ended)| Session { exchanges, ended, opening_unseen: false });
     vec(session, 0..3).prop_map(|sessions| Signalling { sessions })
 }
 

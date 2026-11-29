@@ -5,7 +5,7 @@ use rtp_wire::rtcp::write_receiver_report;
 use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
 use sip_message::ToolReading;
 
-use super::{AnnouncedBy, Attachment, Author, StreamScreening};
+use super::{AnnouncedBy, Attachment, Author, Signalled, StreamScreening};
 use crate::flow::{build_flows, FlowConfig, Flows};
 use crate::Datagram;
 
@@ -214,7 +214,7 @@ fn packet(t_us: u64, src: &str, dst: &str, ssrc: u32, seq: u16) -> Datagram {
 }
 
 /// The one call of `datagrams`, screened: each stream's flow and verdict.
-fn screened(datagrams: &[Datagram]) -> (Flows, Vec<(Flow, StreamScreening)>, bool) {
+fn screened(datagrams: &[Datagram]) -> (Flows, Vec<(Flow, StreamScreening)>, Signalled) {
     let flows = read(datagrams);
     let [group] = &flows.groups[..] else { panic!("one call: {:?}", flows.groups) };
     let call = flows.media.call(group, DEFAULT_GAP_MS);

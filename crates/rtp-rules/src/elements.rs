@@ -52,6 +52,16 @@ impl Elements {
         self.pairs.contains_key(&port)
     }
 
+    /// Whether `port` forwards to and from a pair at some instant from
+    /// `from_ms` to `until_ms`, both included.
+    pub fn is_paired_within(&self, port: SocketAddr, from_ms: u64, until_ms: u64) -> bool {
+        let Some(own) = self.pairs.get(&port) else { return false };
+        let partners = own.values().filter_map(|other| self.pairs.get(other));
+        let changes = own.keys().chain(partners.flat_map(|p| p.keys()));
+        let within = changes.copied().filter(|at| from_ms < *at && *at <= until_ms);
+        std::iter::once(from_ms).chain(within).any(|at| self.paired(port, at).is_some())
+    }
+
     /// The port `port` forwards to and from at `at_ms`: the latest pair
     /// stated for it by then, when that port's latest names it back.
     pub fn paired(&self, port: SocketAddr, at_ms: u64) -> Option<SocketAddr> {

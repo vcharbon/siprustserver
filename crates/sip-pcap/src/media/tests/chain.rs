@@ -1,8 +1,8 @@
 //! A call's chain as screening reads it: an element that relays the media
 //! and keeps the Call-ID and the tags, its pair dated from the earlier of
-//! its two statements; a proxy's hop, a copy of the hop before it, read
-//! into no session of its own; a fork whose one branch states a
-//! description, paired with that branch only.
+//! its two statements; a proxy's hop, whose exchanges copy the hop before
+//! it, read into no session of its own, before a relay as alone; a fork
+//! whose one branch states a description, paired with that branch only.
 
 use rtp_rules::{Fitness, Kind};
 
@@ -51,7 +51,7 @@ fn a_relay_keeping_the_call_id_and_the_tags_is_paired_from_its_earlier_statement
     }
     let (flows, verdicts, signalled) = screened(&datagrams);
     assert_eq!((flows.legs.len(), flows.legs[0].hops.len()), (1, 2), "one Call-ID, two hops");
-    assert!(signalled);
+    assert_eq!(signalled, Signalled::Read);
     assert_eq!(verdicts.len(), 4, "{verdicts:?}");
     for (flow, verdict) in &verdicts {
         assert_eq!(verdict.fitness, Fitness::Fit, "{flow:?}: {:?}", verdict.counts);
@@ -81,12 +81,57 @@ fn a_proxys_hop_is_a_copy_of_the_hop_before_it_and_no_session_of_its_own() {
     }
     let (flows, verdicts, signalled) = screened(&datagrams);
     assert_eq!((flows.legs.len(), flows.legs[0].hops.len()), (1, 2), "one Call-ID, two hops");
-    assert!(signalled, "the copy's hop leaves the first hop's session in place");
+    assert_eq!(signalled, Signalled::Read, "the copy's hop leaves the first hop's session");
     assert_eq!(verdicts.len(), 2, "{verdicts:?}");
     for (flow, verdict) in &verdicts {
         assert_eq!(verdict.fitness, Fitness::Fit, "{flow:?}: {:?}", verdict.counts);
         assert!(!verdict.pass_through, "no element relays {flow:?}");
         assert!(!verdict.counts.contains_key(&Kind::PassThroughInvented));
+    }
+}
+
+/// The proxy of the test before stands between alice and the relay of the
+/// first test: its far hop copies the relay's port toward alice from the
+/// near one. Read once, the port is one live session's; read on both hops,
+/// two sessions would state it at once and alice's stream to it would
+/// screen as shared.
+#[test]
+fn a_proxys_copy_of_a_relays_port_is_read_once() {
+    let (proxy_in, proxy_out) = ("203.0.113.5:5060", "203.0.113.5:5070");
+    let offer = invite("proxied-relay", &sdp("alice", "192.0.2.10", 49170));
+    let toward_alice = ok("proxied-relay", &sdp("element", "203.0.113.1", 30000));
+    let mut datagrams = vec![
+        dg(1_000_000, ALICE_SIP, proxy_in, &offer),
+        dg(1_001_000, proxy_out, ELEMENT_SIP, &offer),
+        dg(
+            1_002_000,
+            ELEMENT_OUT,
+            BOB_SIP,
+            &invite("proxied-relay", &sdp("element", "203.0.113.1", 30002)),
+        ),
+        dg(
+            1_005_000,
+            BOB_SIP,
+            ELEMENT_OUT,
+            &ok("proxied-relay", &sdp("bob", "198.51.100.20", 5004)),
+        ),
+        dg(1_006_000, ELEMENT_SIP, proxy_out, &toward_alice),
+        dg(1_007_000, proxy_in, ALICE_SIP, &toward_alice),
+    ];
+    for seq in 1..=4u16 {
+        let t_us = 1_010_000 + 20_000 * u64::from(seq - 1);
+        datagrams.push(packet(t_us, ALICE_RTP, SIDE_A, ALICE_SSRC, seq));
+        datagrams.push(packet(t_us + 1_000, SIDE_B, BOB_RTP, ALICE_SSRC, seq));
+        datagrams.push(packet(t_us + 5_000, BOB_RTP, SIDE_B, BOB_SSRC, seq));
+        datagrams.push(packet(t_us + 6_000, SIDE_A, ALICE_RTP, BOB_SSRC, seq));
+    }
+    let (flows, verdicts, signalled) = screened(&datagrams);
+    assert_eq!((flows.legs.len(), flows.legs[0].hops.len()), (1, 3), "one Call-ID, three hops");
+    assert_eq!(signalled, Signalled::Read);
+    assert_eq!(verdicts.len(), 4, "{verdicts:?}");
+    for (flow, verdict) in &verdicts {
+        assert_eq!(verdict.fitness, Fitness::Fit, "{flow:?}: {:?}", verdict.counts);
+        assert!(verdict.pass_through, "the relay's pair names {flow:?}");
     }
 }
 
@@ -135,7 +180,7 @@ fn a_fork_whose_one_branch_states_a_description_pairs_the_element_with_that_bran
     }
     let (flows, verdicts, signalled) = screened(&datagrams);
     assert_eq!((flows.legs.len(), flows.legs[0].hops.len()), (1, 3), "one Call-ID, three hops");
-    assert!(signalled);
+    assert_eq!(signalled, Signalled::Read);
     assert_eq!(verdicts.len(), 4, "{verdicts:?}");
     for (flow, verdict) in &verdicts {
         assert_eq!(verdict.fitness, Fitness::Fit, "{flow:?}: {:?}", verdict.counts);

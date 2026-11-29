@@ -107,8 +107,9 @@ fn rtcp_to_a_stated_rtcp_port_is_well_formed() {
         offer: described("alice", ALICE, ALICE_RTCP, 0),
         outcome: Outcome::Answered(described("bob", BOB, "198.51.100.20:6000", 1)),
     };
-    let signalling =
-        Signalling { sessions: vec![Session { exchanges: vec![exchange], ended: None }] };
+    let signalling = Signalling {
+        sessions: vec![Session { exchanges: vec![exchange], ended: None, opening_unseen: false }],
+    };
     let mut sent = crate::records::talk(0x7777, 5, 10);
     sent.push(rtcp(200, ALICE_RTCP, "198.51.100.20:6000", compound(0x7777, true)));
     let options = Options {

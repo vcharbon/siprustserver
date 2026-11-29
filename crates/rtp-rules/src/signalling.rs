@@ -147,9 +147,24 @@ pub struct Session {
     pub exchanges: Vec<Exchange>,
     /// `None` while it lasts.
     pub ended: Option<Ending>,
+    /// Whether the trace misses the exchange that opened it, as a capture
+    /// that starts after it does: no packet to or from an address it states
+    /// is judged against the signalling before its first answered exchange,
+    /// and none at all when it has none.
+    pub opening_unseen: bool,
 }
 
 impl Session {
+    /// When its media is judged against the signalling from: always for a
+    /// session whose opening the trace shows, else from the send of its
+    /// first answer, never when none.
+    pub fn judged_from_ms(&self) -> Option<u64> {
+        if !self.opening_unseen {
+            return Some(0);
+        }
+        self.exchanges.iter().filter_map(|e| e.answer()).map(|a| a.sent_ms).min()
+    }
+
     /// Every description of the session, offers and answers, in the order
     /// of their exchanges.
     pub fn descriptions(&self) -> impl Iterator<Item = &Description> + Clone {
