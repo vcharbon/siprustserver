@@ -310,6 +310,7 @@ async fn a_primary_heard_after_its_verdict_is_not_reaped_as_lost() {
         if pri_ord == "b1" { (&mut w_b1, &mut w_b2) } else { (&mut w_b2, &mut w_b1) };
     let lost_at = silence_the_node(&mut fh, &proxy, primary, &pri_ord).await;
     flip_not_ready(&mut fh, &pri_ord, lost_at).await;
+    read_dead_and_kept(backup, &pri_ord, &call_ref).await;
     let heal_at = lost_at + HEARD_AT.as_millis() as i64;
     fh.advance(Duration::from_millis((heal_at - fh.now_ms()) as u64)).await;
     fh.heal(&pri_ord, backup_of(&pri_ord));

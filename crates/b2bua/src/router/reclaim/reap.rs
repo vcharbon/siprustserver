@@ -25,7 +25,9 @@ use crate::store::Enveloped;
 /// one (ADR-0055 §5); a deferred terminal is discharged as the departure sweep
 /// discharges one (ADR-0047 D8). A ghost of any other primary is evicted
 /// silently: that primary may still hold the call. A deferred terminal of any other
-/// primary ([`evict`]) frees its limiter key and its memory, its **CDR lost**.
+/// primary ([`evict`]) frees its limiter key and its memory, its **CDR lost**,
+/// and so does a displaced one, whatever its primary: its ref names the call
+/// that replaced it, which a discharge would end.
 /// A release this pass sends for a call another node already released frees
 /// nothing: the release is keyed by the call. Spawned as a paced task by
 /// `b2bua_core`.
@@ -49,6 +51,9 @@ pub(crate) async fn reap_expired_replicas(ctx: &Arc<RouterCtx>, now_ms: i64) {
             }
             None => evict(ctx, terminal, now_ms).await,
         }
+    }
+    for terminal in reaped.displaced {
+        evict(ctx, terminal, now_ms).await;
     }
 }
 
@@ -119,9 +124,9 @@ async fn end_locked(ctx: &Arc<RouterCtx>, call_ref: &str, reaped: Reaped, now_ms
     }
 }
 
-/// Release `terminal`'s limiter key and count its CDR lost: its primary, a
-/// member, may still reconcile it. Nothing is discharged, so no lock is
-/// taken: the decoded snapshot is all the release needs.
+/// Release `terminal`'s limiter key and count its CDR lost: a deferred
+/// terminal this node does not discharge. Nothing is discharged, so no lock
+/// is taken: the decoded snapshot is all the release needs.
 async fn evict(ctx: &Arc<RouterCtx>, terminal: Enveloped, now_ms: i64) {
     let call_ref = terminal.call.call_ref.clone();
     ended_body::pay(ctx, &call_ref, Cause::Evicted, terminal, now_ms).await;

@@ -83,3 +83,43 @@ async fn a_ghost_whose_lock_holder_queued_its_release_is_still_ended() {
     drop(held);
     ended_once(&n, &r).await;
 }
+
+/// A node whose sweep runs every second, backing up `w0`, which departed
+/// before a call of it that a node here ended reached this node's store, so
+/// no departure sweep met it; its replica outlives its TTL a second on: the
+/// deferred terminal's callRef.
+async fn terminal_of_a_departed_primary(n: &Node) -> String {
+    n.membership.add(topology::Peer::new("w0", "w0"));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    n.membership.remove("w0");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut ended = answered("w0", "w1", "deferred");
+    call::testkit::stage_leg(&mut ended.a_leg, call::LegState::Terminated);
+    ended.state = call::CallModelState::Terminated;
+    call::helpers::record_termination(&mut ended, 0, call::TerminationCause::RemoteBye, None);
+    let r = ended.call_ref.clone();
+    let body = crate::store::envelope::placed_body(&ended).unwrap();
+    let keys = call::call_index_keys(&ended);
+    let opts = PutOpts::default();
+    let bak = PartitionRole::Backup;
+    n.store.put_call(bak, "w0", &r, body, &keys, 1_000, 1, 0, &opts).await.unwrap();
+    r
+}
+
+/// A deferred terminal of a departed primary is discharged at the reap with
+/// its CDR, as the departure sweep discharges one (ADR-0047 D8), once the
+/// turn holding its lock let it go; none is counted lost.
+#[tokio::test(start_paused = true)]
+async fn a_deferred_terminal_of_a_departed_primary_is_discharged_at_the_reap() {
+    let n = node_with("w1", |c| c.reaper_sweep_interval_sec = 1).await;
+    let ctx = n.core.router_ctx();
+    let r = terminal_of_a_departed_primary(&n).await;
+    let held = ctx.state.lock(&r).await;
+
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(n.cdr.snapshot().is_empty(), "the terminal waits for the lock");
+
+    drop(held);
+    ended_once(&n, &r).await;
+    assert_eq!(n.metrics.repl_terminal_lost_total(), 0, "no ended call is counted lost");
+}

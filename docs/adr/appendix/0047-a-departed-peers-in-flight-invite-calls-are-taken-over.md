@@ -402,7 +402,8 @@ the departed peer: a copy here ended the call and deferred it while the peer was
 member, and the peer left without reconciling it
 (`deferred_end_of_a_departed_primary.rs`, its limiter cell counting the release).
 
-**The limiter key of a deferred end leaves at the verdict, its CDR at the departure.**
+**The limiter key of a deferred end leaves at the verdict, its CDR at the departure** (or
+at the replica's TTL, below).
 A peer reads dead here from a dead verdict that acted (D1) until a frame from it
 arrives. The verdict's sweep releases the limiter key every ended call of the peer owes
 (an ended Element, a `Terminating` call with nothing left to serve), and a copy that
