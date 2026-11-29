@@ -186,6 +186,34 @@ async fn a_primary_thawed_after_its_takeover_sends_nothing_its_backup_did_not() 
     t.fh.assert_sip_rfc_clean(name);
 }
 
+/// How long after the thaw the primary's endpoint reads ready again: its
+/// readiness probe answers once the process runs.
+const READY_AFTER_THAW: Duration = Duration::from_millis(30);
+
+/// The primary's readiness probe goes unanswered through the freeze, so its
+/// endpoint reads not ready from the verdict until just after the thaw; the
+/// streams come back with the thaw. The backup's takeover reaches the
+/// primary while its readmission gate is closed, and still before anything
+/// the primary would send: the caller is answered once, the callee gets no
+/// BYE, and the call lives to the caller's BYE with one CDR.
+#[tokio::test(start_paused = true)]
+async fn a_primary_thawed_not_ready_after_its_takeover_sends_nothing_its_backup_did_not() {
+    let name = "thaw-answer-queued-not-ready";
+    let mut t = taken_over_while_frozen(name).await;
+    t.fh.flap_not_ready(PRIMARY);
+    t.fh.heal(PRIMARY, BACKUP);
+    thaw(&mut t);
+    t.fh.advance(READY_AFTER_THAW).await;
+    t.fh.flap_ready(PRIMARY);
+    t.fh.advance(LATE_HEAL).await;
+
+    assert_eq!(answers_to(&t.fh, ALICE.parse().unwrap()), 1, "the caller is answered once");
+    assert_eq!(requests_to(&t.fh, t.bob.addr(), "BYE"), 0, "the call lives on");
+    scenario_harness::callflow::hangup(&mut t.dialog, &t.bob).await;
+    settle_to_one_cdr(&t.fh, &[&t.alice, &t.bob], &[&t.w_b1, &t.w_b2], &t.call_ref).await;
+    t.fh.assert_sip_rfc_clean(name);
+}
+
 /// The backup's stream is still down at the thaw and comes back inside the
 /// catch-up bound: the primary sends nothing of the call until the stream
 /// answers, then the call goes on as when the streams come back with the
