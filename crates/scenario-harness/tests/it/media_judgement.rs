@@ -1,6 +1,8 @@
 //! The listener judgement of a call with media bites: a party the test let
 //! speak and that the descriptions in force never let send, a speaker cut
-//! short, another clip heard for part of a call, a call too short to judge.
+//! short, another clip heard for part of a call, a call too short to judge,
+//! a speaker past what its listener's player keeps; and it does not bite a
+//! call held from its first offer.
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -365,4 +367,72 @@ async fn a_call_too_short_to_judge_passes_once_its_parties_expect_no_judgement()
     bye.expect(200).await;
     assert!(alice.media().heard().packets > 0, "bob's media reached alice");
     h.finish().await;
+}
+
+/// Alice holds the call from her first offer (RFC 3264 §8.4): bob answers
+/// receive-only and owes her nothing from her offer on, the transits before
+/// each takes the exchange included; she says her clip and he hears all of
+/// it.
+#[tokio::test(start_paused = true)]
+async fn a_call_held_from_its_first_offer_passes() {
+    let h = Harness::new("media-judged-held-from-the-offer");
+    let (alice, bob) = parties(&h).await;
+    alice.media().bind().await;
+    bob.media().bind().await;
+    alice.media().hold();
+    let offer = alice.media().offer();
+    let mut call = alice.invite(&bob).with_sdp(&offer).through(bob.addr()).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    bob.media().take_offer(uas.request());
+    let answer = bob.media().answer();
+    uas.respond(200, "OK").with_sdp(&answer).await;
+    bob.media().answered();
+    let ok = call.expect(200).await;
+    alice.media().take_answer(&ok);
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+    alice.media().hears(&bob);
+    bob.media().hears(&alice);
+    h.advance(CLIP + CLIP).await;
+    callflow::hangup(&mut dialog, &bob).await;
+    let report = h.finish().await;
+    assert_eq!(alice.media().heard().packets, 0, "bob never sends");
+    let judged: Vec<(&str, &str)> = report
+        .rfc_findings()
+        .iter()
+        .filter(|f| f.rule.starts_with("listener-"))
+        .map(|f| (f.lane.as_str(), f.detail.as_str()))
+        .collect();
+    assert_eq!(judged.len(), 1, "bob alone is judged: {judged:?}");
+    let (lane, figure) = judged[0];
+    assert_eq!(lane, "bob-media", "{judged:?}");
+    assert!(figure.starts_with("bob heard alice's clip in its call 1: 0 ms lost"), "{figure}");
+}
+
+/// Alice restarts her stream 16 times (RFC 3550 §8), so her 17th SSRC is
+/// past the 16 sources bob's player keeps, then says charlie's clip on it:
+/// his player decodes none of it, and his judgement fails naming the limit
+/// rather than reading what it never decoded as heard.
+#[tokio::test(start_paused = true)]
+async fn a_speaker_past_the_sources_its_listeners_player_keeps_fails_naming_the_limit() {
+    let failed = expect_failure(async {
+        let h = Harness::new("media-judged-past-the-sources");
+        let (alice, bob) = parties(&h).await;
+        let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+        h.advance(CLIP).await;
+        for _ in 0..16 {
+            h.advance(Duration::from_millis(100)).await;
+            alice.media().restart();
+        }
+        h.advance(Duration::from_millis(100)).await;
+        alice.media().say_clip(ClipName::Charlie);
+        h.advance(CLIP + CLIP).await;
+        callflow::hangup(&mut dialog, &bob).await;
+        h.finish().await;
+    })
+    .await;
+    let limit = "bob cannot be judged in its call 1: its player refused";
+    assert!(failed.panic.contains(limit), "{}", failed.panic);
+    assert!(failed.panic.contains("past the 16 sources it keeps"), "{}", failed.panic);
+    assert!(!failed.panic.contains("bob heard alice's clip"), "{}", failed.panic);
 }

@@ -68,3 +68,51 @@ pub(super) fn heard(
     }
     frames(once.len())
 }
+
+#[cfg(test)]
+mod tests {
+    use rtp_trace::Seen;
+    use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
+
+    use super::*;
+
+    /// The RTP timestamps of one full turn of a stream's sequence numbers:
+    /// 65 536 frames of 160 samples.
+    const SEQUENCE_TURN: u32 = 65_536 * 160;
+
+    /// A PCMU frame of one SSRC numbered `seq` and stamped `timestamp`,
+    /// sent at the trace's stamp `stamp` and delivered at the next.
+    fn delivered(seq: u16, timestamp: u32, stamp: u64) -> MediaRecord {
+        let header = RtpHeader {
+            marker: false,
+            payload_type: PayloadType::new(0).expect("PCMU is a payload type"),
+            seq: Seq::new(seq),
+            timestamp: Timestamp::new(timestamp),
+            ssrc: Ssrc::new(0xa1),
+            csrcs: &[],
+            extension: None,
+            padding: 0,
+        };
+        let mut datagram = [0u8; 172];
+        let len = header.write(&[0xff; 160], &mut datagram).expect("a frame fits 172 octets");
+        MediaRecord {
+            stamp,
+            at_ms: stamp,
+            from: "192.0.2.1:16384".parse().expect("an address"),
+            to: "192.0.2.2:16386".parse().expect("an address"),
+            seen: Seen::of(&datagram[..len]),
+            fate: Fate::Delivered { stamp: stamp.saturating_add(1), at_ms: stamp },
+        }
+    }
+
+    #[test]
+    fn a_frame_numbered_again_one_sequence_turn_later_counts_anew_and_a_repeat_once() {
+        let trace = MediaTrace::new(vec![
+            delivered(7, 7 * 160, 1),
+            delivered(7, 7 * 160, 3),
+            delivered(7, 7 * 160 + SEQUENCE_TURN, 5),
+        ]);
+        let to = "192.0.2.2:16386".parse().expect("an address");
+        assert_eq!(heard(&trace, to, 0, None, None), PTIME * 2);
+    }
+}

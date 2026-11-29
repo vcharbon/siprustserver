@@ -2,12 +2,14 @@
 //! Call-ID and both its tags, a BYE of another dialog of the same Call-ID
 //! leaving it talking (RFC 3261 §12, §15); and at the non-2xx final of the
 //! INVITE that set up an early dialog whose media started before the
-//! answer (§13.2.2.3, RFC 3262).
+//! answer (§13.2.2.3, RFC 3262). A re-INVITE refused with a non-2xx ends
+//! nothing: the session stays as it was (§14.1), whichever party sent it;
+//! and a BYE a party read before it took its call's answer ends that call.
 
 use std::time::Duration;
 
 use scenario_harness::callflow;
-use scenario_harness::{Harness, Party};
+use scenario_harness::{Agent, Dialog, Harness, Party, RunReport};
 use sip_message::generators::InDialogMethod;
 
 /// One clip of the reference set.
@@ -118,5 +120,109 @@ async fn a_non_2xx_final_ends_the_media_of_an_early_dialog() {
     h.advance(CLIP).await;
     assert!(alice.media().heard().packets <= alice_heard + 5, "bob stopped at his 487");
     assert_eq!(bob.media().heard().packets, bob_heard, "alice stopped at its receipt");
+    h.finish().await;
+}
+
+/// Alice calls bob with media through the handshake driven by hand, each
+/// listening to the other: alice's dialog, and bob's from his INVITE's
+/// server transaction.
+async fn talking(h: &Harness) -> (Agent, Agent, Dialog, Dialog) {
+    let alice = h.agent_auto("alice").await;
+    let bob = h.agent_auto("bob").await;
+    alice.media().bind().await;
+    bob.media().bind().await;
+    let mut call = alice.invite(&bob).with_sdp(&alice.media().offer()).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    bob.media().take_offer(uas.request());
+    let answer = bob.media().answer();
+    uas.respond(200, "OK").with_sdp(&answer).await;
+    bob.media().answered();
+    let ok = call.expect(200).await;
+    alice.media().take_answer(&ok);
+    let dialog = call.ack().await;
+    bob.receive("ACK").await;
+    alice.media().hears(&bob);
+    bob.media().hears(&alice);
+    let bob_dialog = uas.dialog();
+    (alice, bob, dialog, bob_dialog)
+}
+
+/// What `listener` was owed of its speaker, in milliseconds, as its figure
+/// in `report` states it; panics unless it lost none of it.
+fn owed_losslessly(report: &RunReport, listener: &str) -> u64 {
+    let lane = format!("{listener}-media");
+    let findings = report.rfc_findings();
+    let figure = findings.iter().find(|f| f.rule == "listener-heard" && f.lane == lane);
+    let figure = figure.unwrap_or_else(|| panic!("no figure of {listener}: {findings:?}"));
+    let owed = figure
+        .detail
+        .split_once(": 0 ms lost of the ")
+        .and_then(|(_, rest)| rest.split_once(" ms").and_then(|(ms, _)| ms.parse().ok()));
+    owed.unwrap_or_else(|| panic!("{listener} lost some of it: {}", figure.detail))
+}
+
+/// Both talk 2 s; `refuse` has one party re-INVITE the other with its
+/// offer and the other refuse it with a 488: the session stays as it was
+/// (RFC 3261 §14.1), so both talk 4 s more and each listener is owed the
+/// whole call and loses none of it.
+async fn refused_reinvite_talks_on(h: Harness, alice_offers: bool) {
+    let (alice, bob, mut dialog, mut bob_dialog) = talking(&h).await;
+    h.advance(CLIP).await;
+    if alice_offers {
+        let mut reinvite = dialog.reinvite(Some(&alice.media().offer())).await;
+        bob.receive("INVITE").await.respond(488, "Not Acceptable Here").await;
+        reinvite.expect(488).await;
+    } else {
+        let mut reinvite = bob_dialog.reinvite(Some(&bob.media().offer())).await;
+        alice.receive("INVITE").await.respond(488, "Not Acceptable Here").await;
+        reinvite.expect(488).await;
+    }
+    let (alice_heard, bob_heard) = (alice.media().heard().packets, bob.media().heard().packets);
+    h.advance(CLIP + CLIP).await;
+    assert!(bob.media().heard().packets > bob_heard + 190, "alice talks on");
+    assert!(alice.media().heard().packets > alice_heard + 190, "bob talks on");
+    callflow::hangup(&mut dialog, &bob).await;
+    let report = h.finish().await;
+    for listener in ["alice", "bob"] {
+        let owed = owed_losslessly(&report, listener);
+        assert!(owed > 5_900, "{listener} is owed the whole call, {owed} ms");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reinvite_the_callee_refuses_leaves_both_talking() {
+    refused_reinvite_talks_on(Harness::new("media-end-callee-refuses-reinvite"), true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reinvite_the_caller_refuses_leaves_both_talking() {
+    refused_reinvite_talks_on(Harness::new("media-end-caller-refuses-reinvite"), false).await;
+}
+
+/// Alice takes the 200's answer only after her BYE ended the dialog, as a
+/// test driving the handshake by hand may: the dialog is over (RFC 3261
+/// §15), so the answer starts nothing.
+#[tokio::test(start_paused = true)]
+async fn an_answer_taken_after_its_dialogs_bye_starts_no_media() {
+    let h = Harness::new("media-end-answer-after-the-bye");
+    let alice = h.agent_auto("alice").await;
+    let bob = h.agent_auto("bob").await;
+    alice.media().bind().await;
+    bob.media().bind().await;
+    let mut call = alice.invite(&bob).with_sdp(&alice.media().offer()).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    bob.media().take_offer(uas.request());
+    let answer = bob.media().answer();
+    uas.respond(200, "OK").with_sdp(&answer).await;
+    bob.media().answered();
+    let ok = call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+    let mut bye = dialog.bye().await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+    alice.media().take_answer(&ok);
+    h.advance(CLIP).await;
+    assert_eq!(bob.media().heard().packets, 0, "alice never talks");
     h.finish().await;
 }
