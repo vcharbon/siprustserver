@@ -28,12 +28,12 @@ async fn ghost_of_a_departed_primary(n: &Node) -> String {
     r
 }
 
-/// The ghost's one CDR is written and nothing of it is left.
+/// The reaped call's one CDR is written and nothing of it is left.
 async fn ended_once(n: &Node, r: &str) {
     let ctx = n.core.router_ctx();
     sip_clock::testkit::settle().await;
     let cdrs: Vec<String> = n.cdr.snapshot().into_iter().map(|c| c.call_ref).collect();
-    assert_eq!(cdrs, [r.to_string()], "the ghost's one CDR, written once its lock is free");
+    assert_eq!(cdrs, [r.to_string()], "the call's one CDR, written once its lock is free");
     assert!(!ctx.state.contains(r), "no copy is left");
     assert!(!ctx.dispatcher.has_queue(r), "no queue is left behind");
     assert_eq!(ctx.state.lock_count(), 0, "no lock entry is left behind");

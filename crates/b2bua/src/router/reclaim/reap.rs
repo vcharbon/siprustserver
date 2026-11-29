@@ -35,25 +35,27 @@ use crate::store::Enveloped;
 /// The pass shares its task with the call reaper's sweep, whose aborts free a
 /// hung turn, so it waits on no call's lock: a body whose lock a turn holds
 /// is ended by a task of its own once that turn let the lock go
-/// ([`end_after_its_holder`]).
+/// ([`end_after_its_holder`]). Each body is paid in a boxed future of its
+/// own, so the pass holds no body across an await.
 pub(crate) async fn reap_expired_replicas(ctx: &Arc<RouterCtx>, now_ms: i64) {
     let reaped = ctx.state.reap_replica(now_ms).await;
     for ghost in reaped.ghosts {
         if let Some(gone) = primary_gone(ctx, &ghost.call.call_ref) {
-            end(ctx, Reaped { body: ghost, kind: ReapedReplica::Ghost, gone }, now_ms).await;
+            let kind = ReapedReplica::Ghost;
+            Box::pin(end(ctx, Reaped { body: ghost, kind, gone }, now_ms)).await;
         }
     }
     for terminal in reaped.deferred_terminals {
         match primary_gone(ctx, &terminal.call.call_ref) {
             Some(gone) => {
                 let kind = ReapedReplica::DeferredTerminal;
-                end(ctx, Reaped { body: terminal, kind, gone }, now_ms).await;
+                Box::pin(end(ctx, Reaped { body: terminal, kind, gone }, now_ms)).await;
             }
-            None => evict(ctx, terminal, now_ms).await,
+            None => Box::pin(evict(ctx, terminal, now_ms)).await,
         }
     }
     for terminal in reaped.displaced {
-        evict(ctx, terminal, now_ms).await;
+        Box::pin(evict(ctx, terminal, now_ms)).await;
     }
 }
 
@@ -99,7 +101,7 @@ async fn end(ctx: &Arc<RouterCtx>, reaped: Reaped, now_ms: i64) {
         end_after_its_holder(ctx, reaped);
         return;
     };
-    end_locked(ctx, &call_ref, reaped, now_ms).await;
+    Box::pin(end_locked(ctx, &call_ref, reaped, now_ms)).await;
 }
 
 /// End `reaped`, its call's lock held, unless a copy of the call is live here:
@@ -110,7 +112,7 @@ async fn end_locked(ctx: &Arc<RouterCtx>, call_ref: &str, reaped: Reaped, now_ms
     let Reaped { body, kind, gone } = reaped;
     if ctx.state.contains(call_ref) {
         if kind == ReapedReplica::DeferredTerminal {
-            evict(ctx, body, now_ms).await;
+            Box::pin(evict(ctx, body, now_ms)).await;
         }
         return;
     }
