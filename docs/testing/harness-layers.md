@@ -253,8 +253,9 @@ so. `hangup` first lets the call go on until each listener heard one clip of
 its speaker, then sends the BYE: each party stops talking where the BYE is
 sighted, whatever verb takes it, its sender at the send and its taker at the
 receipt. Datagrams still in flight toward a media bind that a party or an
-element released within the grace (one hop of the fabric plus 20 ms,
-`sip_net_testkit::media::release_grace_ms`) are recorded as released, not as
+element released, sent while that bind lived or within the grace after its
+release (one hop of the fabric plus 20 ms,
+`sip_net_testkit::media::release_grace_ms`), are recorded as released, not as
 undeliverable (ADR-0071 §3), so a BYE sent by hand with media running passes
 too.
 

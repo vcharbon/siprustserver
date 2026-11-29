@@ -48,12 +48,14 @@ same rules screen a capture, so what they read cannot be a harness type.
    hands the recording no identity per datagram, so two identical copies (same source,
    destination, header and payload) that a delay reorders swap their delivery stamps and
    instants; no other datagram is affected. A media datagram the fabric could not deliver, sent
-   toward a media bind released no more than the grace before its send, is a call's last packet,
-   not a fault: it settles as `Released` when the run settles its network, and the layer audit
+   toward a media bind while that bind lived or no more than the grace after its release, is a
+   call's last packet, not a fault: it settles as `Released` when the run settles its network,
+   and the layer audit
    records no `A2_undeliverable` for it. The grace is one hop of the fabric (the BYE's hop from
    the element that released its ports to the far party, which sends until it takes the BYE)
-   plus 20 ms, one packet time, for a real clock's scheduling. Every other undeliverable
-   datagram, a SIP one above all, fails the audit as it always did.
+   plus 20 ms, one packet time, for a real clock's scheduling. Each bind at an address has a
+   life of its own, so a later bind at that address and its release never take an earlier
+   fault in. Every other undeliverable datagram, a SIP one above all, fails the audit.
 4. **The record.** Stamp and instant of the send, source, destination, fate (in flight,
    delivered with its stamp and instant, lost, refused, toward a released bind), and the
    packet: for RTP the payload type, marker, sequence number, timestamp, SSRC, payload length

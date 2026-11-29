@@ -35,9 +35,9 @@ pub enum Settled {
     /// The send failed, or the taker's inbox was full, closed, or routed it
     /// to no endpoint.
     Refused,
-    /// Sent toward a media bind released no more than the grace before
-    /// ([`release_grace_ms`]): it reached no endpoint, as a call's last
-    /// packets do once its element let go of its ports.
+    /// Sent toward a media bind while it lived or no more than the grace
+    /// after its release ([`release_grace_ms`]), and taken by no endpoint:
+    /// a call's last packets once its element let go of its ports.
     Released,
 }
 
@@ -150,9 +150,27 @@ pub(crate) struct MediaPlane {
     /// changes plane while a datagram to or from it is in flight puts that
     /// datagram's send on one plane and its arrival on the other.
     binds: RwLock<HashSet<SocketAddr>>,
-    /// The instant, on the recorder's clock, each media bind released and
-    /// not bound again was released at.
-    released: Mutex<HashMap<SocketAddr, u64>>,
+    /// The lives of the media binds made at each address, in the order they
+    /// were made.
+    lives: Mutex<HashMap<SocketAddr, Vec<BindLife>>>,
+}
+
+/// The life of one media bind, on the recorder's clock: from its bind to
+/// its release, `None` while it holds.
+#[derive(Debug, Clone, Copy)]
+struct BindLife {
+    bound_ms: u64,
+    released_ms: Option<u64>,
+}
+
+impl BindLife {
+    /// Whether a datagram sent at `sent_ms` toward the bind is its last
+    /// packet: sent while it lived, or no more than `grace_ms` after its
+    /// release.
+    fn takes_late(&self, sent_ms: u64, grace_ms: u64) -> bool {
+        let Some(released_ms) = self.released_ms else { return false };
+        (self.bound_ms..=released_ms.saturating_add(grace_ms)).contains(&sent_ms)
+    }
 }
 
 impl MediaPlane {
@@ -162,20 +180,43 @@ impl MediaPlane {
             channel: OnceLock::new(),
             in_flight: Mutex::default(),
             binds: RwLock::default(),
-            released: Mutex::default(),
+            lives: Mutex::default(),
         }
+    }
+
+    /// The instant of the recorder's clock, in milliseconds.
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.recorder.clock().now_ms()).unwrap_or(0)
     }
 
     /// Note that the media bind at `addr` is released now.
     pub(crate) fn released(&self, addr: SocketAddr) {
-        let now = u64::try_from(self.recorder.clock().now_ms()).unwrap_or(0);
-        self.released.lock().unwrap().insert(addr, now);
+        let now = self.now_ms();
+        let mut lives = self.lives.lock().unwrap();
+        let held =
+            lives.get_mut(&addr).and_then(|l| l.last_mut()).filter(|l| l.released_ms.is_none());
+        if let Some(life) = held {
+            life.released_ms = Some(now);
+        }
+    }
+
+    /// Whether a released media bind at `to` takes a datagram sent at
+    /// `sent_ms` as its last packet ([`BindLife::takes_late`]).
+    fn released_takes(&self, to: SocketAddr, sent_ms: u64, grace_ms: u64) -> bool {
+        let lives = self.lives.lock().unwrap();
+        lives.get(&to).is_some_and(|l| l.iter().any(|life| life.takes_late(sent_ms, grace_ms)))
+    }
+
+    /// Whether a media bind at `addr` was ever released.
+    fn ever_released(&self, addr: SocketAddr) -> bool {
+        let lives = self.lives.lock().unwrap();
+        lives.get(&addr).is_some_and(|l| l.iter().any(|life| life.released_ms.is_some()))
     }
 
     /// Settle on this plane each of `undelivered` that is a media datagram
-    /// sent toward a media bind released no more than `grace_ms` before its
-    /// send: [`Settled::Released`]. Returns the others, each still the
-    /// fault it was.
+    /// sent toward a media bind while it lived or no more than `grace_ms`
+    /// after its release: [`Settled::Released`]. Returns the others, each
+    /// still the fault it was.
     pub(crate) fn settle_released(
         &self,
         undelivered: Vec<UndeliveredPacket>,
@@ -185,17 +226,15 @@ impl MediaPlane {
         let mut faults = Vec::new();
         for packet in undelivered {
             let (from, to) = (packet.src, packet.dst);
-            let released = self.released.lock().unwrap().get(&to).copied();
-            let candidate = released.filter(|_| self.binds(from) && self.binds(to));
-            let Some(released) = candidate else {
+            if !(self.ever_released(to) && self.binds(from) && self.binds(to)) {
                 faults.push(packet);
                 continue;
-            };
+            }
             let seen = Seen::of(&packet.raw);
             let stamp = self.in_flight.lock().unwrap().oldest(&(from, to, seen));
             let sends = sent_at.get_or_insert_with(|| self.send_instants());
             let sent = stamp.and_then(|s| sends.get(&s).copied());
-            match sent.filter(|at| *at <= released.saturating_add(grace_ms)) {
+            match sent.filter(|at| self.released_takes(to, *at, grace_ms)) {
                 Some(_) => self.arrived_released(from, to, seen),
                 None => faults.push(packet),
             }
@@ -225,10 +264,11 @@ impl MediaPlane {
         self.channel.get_or_init(|| self.recorder.for_tag(MEDIA_TAG))
     }
 
-    /// Note a media bind at `addr`.
+    /// Note a media bind at `addr`, its life starting now.
     pub(crate) fn bound(&self, addr: SocketAddr) {
         self.binds.write().unwrap().insert(addr);
-        self.released.lock().unwrap().remove(&addr);
+        let life = BindLife { bound_ms: self.now_ms(), released_ms: None };
+        self.lives.lock().unwrap().entry(addr).or_default().push(life);
     }
 
     /// Note a SIP bind at `addr`: the address is no media bind's any more.
