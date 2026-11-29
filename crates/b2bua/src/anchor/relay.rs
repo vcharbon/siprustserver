@@ -69,9 +69,9 @@ pub struct RelayBounds {
     pub admit_wait: Duration,
     /// A command is given up at a failed send of its own once its hand-over
     /// and the first of its name's failed sends in a row are this long ago,
-    /// and at any failed send once its hand-over is this long ago and the
-    /// relay answered no send since; an opening missed is awaited this long
-    /// for its late answer. Default 30 s.
+    /// and at any failed send once its hand-over and the relay's last answer
+    /// are this long ago; an opening missed is awaited this long for its
+    /// late answer. Default 30 s.
     pub retry: Duration,
     /// The longest one command's send is awaited; past it the send failed.
     /// Default 1 s.

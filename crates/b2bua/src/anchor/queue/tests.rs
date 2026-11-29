@@ -399,11 +399,11 @@ async fn a_name_failing_alone_is_given_up_at_its_own_failed_send_past_its_retry_
     assert!((4..=6).contains(&sends), "backing off, not a tight loop: {sends} sends");
 }
 
-/// The relay is down for 1.5 s, then answers each send in 300 ms: the
+/// The relay is down for 1.4 s, then answers each send in 300 ms: the
 /// backlog of releases handed over at the start drains past its retry
-/// bound, and the first send after the relay is back hangs to its bound:
-/// no release is given up at that failed send, since the relay answered
-/// sends after each one's hand-over, and the hung one's own failures began
+/// bound, and the first send started after the relay is back hangs to its
+/// bound: no release is given up at that failed send, since the relay
+/// answered within the retry bound, and the hung one's own failures began
 /// at its bound. Each is sent and answered.
 #[tokio::test(start_paused = true)]
 async fn a_command_never_tried_while_the_relay_answers_is_not_given_up() {
@@ -417,7 +417,7 @@ async fn a_command_never_tried_while_the_relay_answers_is_not_given_up() {
     for name in &names {
         queue.push(release(name));
     }
-    advance_settled(Duration::from_millis(1_500)).await;
+    advance_settled(Duration::from_millis(1_400)).await;
     port.down.store(false, Ordering::SeqCst);
     port.hang_next.store(true, Ordering::SeqCst);
     advance_settled(delay * 20 + bounds.send).await;
@@ -446,6 +446,24 @@ async fn a_dead_relay_gives_up_every_command_one_retry_bound_after_its_hand_over
     assert_eq!(queue.commands(), 0);
     assert_eq!(given_up(&queue), (40, 0));
     assert!(port.names().len() < 40, "some were never tried: {}", port.names().len());
+}
+
+/// A full pool of sends failing together is one round: the queue backs off
+/// once, and the next round leaves one initial backoff later.
+#[tokio::test(start_paused = true)]
+async fn a_round_of_sends_failing_together_backs_the_queue_off_once() {
+    let port = Arc::new(Scripted { down: AtomicBool::new(true), ..Scripted::default() });
+    let queue = idle(&port, RelayBounds::default());
+    for n in 0..16 {
+        queue.push(release(&format!("r{n}")));
+    }
+    start(&queue);
+    settle().await;
+    assert_eq!(port.sent().len(), 16, "the pool's first round");
+    advance_settled(BACKOFF_INITIAL).await;
+    assert_eq!(port.sent().len(), 32, "the second round, one initial backoff later");
+    advance_settled(BACKOFF_INITIAL * 2).await;
+    assert_eq!(port.sent().len(), 48, "the third, the backoff doubled once");
 }
 
 /// The relay answers two sends, then dies, with a backlog handed over

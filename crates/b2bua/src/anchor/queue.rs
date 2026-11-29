@@ -20,15 +20,16 @@
 //! again, unless a newer statement of its side or its name's release took
 //! its place; its name waits a backoff that doubles with its own failures in
 //! a row, and every name waits it too when no send was answered since the
-//! failed one started. A command is given up and counted at a failed send
-//! of its own once its hand-over and the first of its name's failed sends in
-//! a row are both one retry bound ago, and at any failed send once its
-//! hand-over is one retry bound ago and the relay answered no send since. So
-//! a command that waits its turn while the relay answers is not given up, a
-//! name failing alone while the relay answers the others is given up one
-//! retry bound after its failures began, and a dead relay's commands are all
-//! given up one retry bound, one backoff and one send bound after their
-//! hand-over at most, tried or not. An answer,
+//! failed one started, doubled once per round of sends. A command is given
+//! up and counted at a failed send of its own once its hand-over and the
+//! first of its name's failed sends in a row are both one retry bound ago,
+//! and at any failed send once its hand-over and the relay's last answer are
+//! both one retry bound ago. So a command that waits its turn while the
+//! relay answers is not given up, a name failing alone while the relay
+//! answers the others is given up one retry bound after its failures began,
+//! and a dead relay's commands are all given up one retry bound, one backoff
+//! and one send bound after the later of their hand-over and its last
+//! answer at most, tried or not. An answer,
 //! whatever it says, settles the command: the port counts what the relay
 //! refused.
 //!

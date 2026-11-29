@@ -195,13 +195,15 @@ bound):
   command only, queued again and counted, and the dispatcher is supervised
   and started again should it panic.
 - **Retry and give-up**: a failed send backs its name off (200 ms, doubling
-  to 5 s), and the whole queue when no send was answered since it started.
-  A command is given up, counted and left to the relay's timeouts at a
-  failed send of its own once its hand-over and its name's first failure in
-  a row are one retry bound (30 s) ago, and at any failed send once its
-  hand-over is one retry bound ago and the relay answered no send since. A
-  command waiting its turn while the relay answers is not given up, and a
-  dead relay starves no name.
+  to 5 s), and the whole queue when no send was answered since it started,
+  doubling once per round of sends. A command is given up, counted and left
+  to the relay's timeouts at a failed send of its own once its hand-over and
+  its name's first failure in a row are one retry bound (30 s) ago, and at
+  any failed send once its hand-over and the relay's last answer are both
+  one retry bound ago. A command waiting its turn while the relay answers is
+  not given up, and a dead relay starves no name: each command is given up
+  a retry bound after the later of its hand-over and the relay's last
+  answer, plus a backoff and a send bound at most.
 - **Readings**: `B2buaCore::relay_counts` counts the releases given up, the
   far addresses and unaddressed sides given up apart, the failed sends, the
   panics, and the openings refused full and behind;
@@ -275,9 +277,9 @@ An anchored call's relay session is left held, with no release, when:
 - a record carrying the slot ends on a worker given no relay: that worker
   registers no anchor obligation, so nothing is released;
 - the worker's release is given up: its own sends failed for a retry
-  bound, or the relay answered no send for a retry bound after it was
-  handed over, or a drain's flush bound ended with it queued, or the worker
-  crashed with it queued;
+  bound, or the relay answered no send for a retry bound once it was
+  handed over a retry bound ago, or a drain's flush bound ended with it
+  queued, or the worker crashed with it queued;
 - an opening missed at its bound is granted after the retry bound, after a
   drain's flush bound gave it up, or after its worker stopped.
 

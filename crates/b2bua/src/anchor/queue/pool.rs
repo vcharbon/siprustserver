@@ -29,12 +29,14 @@ impl CommandQueue {
     }
 
     /// The dispatcher panicked at `now`: its sends in flight failed, and
-    /// the queue backs off.
+    /// the queue backs off, once.
     pub(super) fn recover(&self) {
         let now = Instant::now();
         let mut state = self.lock();
         let in_flight = state.fail_in_flight(now, self.bounds.retry);
-        state.back_off(now);
+        if !state.backing_off(now) {
+            state.back_off(now);
+        }
         state.counts.restarts += 1;
         drop(state);
         tracing::error!(in_flight, "relay command dispatcher panicked; restarting it");

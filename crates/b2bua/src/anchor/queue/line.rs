@@ -185,15 +185,9 @@ impl Pending {
         }
     }
 
-    /// Give up the queued commands handed over after `answered`, the last
-    /// answered send, and at or before `cutoff`.
-    fn give_up_unanswered(
-        &mut self,
-        answered: Option<Instant>,
-        cutoff: Instant,
-        given_up: &mut GivenUp,
-    ) {
-        let stale = |at: Instant| at <= cutoff && answered.is_none_or(|answered| answered < at);
+    /// Give up the queued commands handed over at or before `cutoff`.
+    fn give_up_older(&mut self, cutoff: Instant, given_up: &mut GivenUp) {
+        let stale = |at: Instant| at <= cutoff;
         for side in [AnchorSideId::Caller, AnchorSideId::Callee] {
             if self.side(side).take_if(|(_, at)| stale(*at)).is_some() {
                 given_up.statements += 1;
@@ -250,9 +244,11 @@ pub(super) struct State {
     queued: usize,
     /// Names with a command in flight.
     in_flight: usize,
-    /// Failed sends in a row with no send answered since each started, and
-    /// no send of any name before `retry_at`.
+    /// Rounds of failed sends in a row with no send answered since each
+    /// started, the last backed off at `backed_off_at`, and no send of any
+    /// name before `retry_at`.
     failures: u32,
+    backed_off_at: Option<Instant>,
     retry_at: Option<Instant>,
     /// When a send was last answered.
     last_answer: Option<Instant>,
@@ -356,9 +352,10 @@ impl State {
     /// its hand-over and the first of its name's failed sends in a row are
     /// both `retry` or more before, else queued again; the name backs off on
     /// its own failures in a row, and the whole queue does too when no send
-    /// was answered since this one started. Then every queued command past
-    /// its retry bound and handed over after the last answered send is
-    /// given up.
+    /// was answered since this one started, once per round: a send started
+    /// before the queue last backed off doubles nothing. Then, when the last
+    /// answered send is `retry` or more before, every queued command handed
+    /// over `retry` or more before is given up.
     pub(super) fn failed(&mut self, name: &Arc<str>, ticket: u64, now: Instant, retry: Duration) {
         let answered = self.last_answer;
         let mut given_up = GivenUp::default();
@@ -377,28 +374,39 @@ impl State {
         let Some(started) = failed.flatten() else { return };
         self.in_flight = self.in_flight.saturating_sub(1);
         self.counts.failed_sends += 1;
-        if answered.is_none_or(|answered| answered < started) {
+        let unanswered = answered.is_none_or(|answered| answered < started);
+        let new_round = self.backed_off_at.is_none_or(|at| at < started);
+        if unanswered && new_round {
             self.back_off(now);
         }
         self.give_up_unanswered(now, retry, &mut given_up);
         self.add_given_up(&given_up);
     }
 
-    /// The whole queue waits a backoff that doubles with each call in a row.
+    /// The whole queue waits a backoff that doubles with each round in a
+    /// row.
     pub(super) fn back_off(&mut self, now: Instant) {
         self.failures = self.failures.saturating_add(1);
+        self.backed_off_at = Some(now);
         self.retry_at = Some(sip_clock::deadline::after(now, backoff(self.failures)));
     }
 
-    /// Give up every queued command past its retry bound at `now` and
-    /// handed over after the last answered send.
+    /// Whether the whole queue waits a backoff at `now`.
+    pub(super) fn backing_off(&self, now: Instant) -> bool {
+        self.retry_at.is_some_and(|at| at > now)
+    }
+
+    /// When the relay answered no send for `retry` before `now`, give up
+    /// every queued command handed over `retry` or more before.
     fn give_up_unanswered(&mut self, now: Instant, retry: Duration, given_up: &mut GivenUp) {
         let Some(cutoff) = now.checked_sub(retry) else { return };
+        if self.last_answer.is_some_and(|answered| answered > cutoff) {
+            return;
+        }
         let stale: Vec<Arc<str>> =
             self.ages.range(..=(cutoff, u64::MAX)).map(|(_, name)| name.clone()).collect();
-        let answered = self.last_answer;
         for name in &stale {
-            self.edit(name, |pending| pending.give_up_unanswered(answered, cutoff, given_up));
+            self.edit(name, |pending| pending.give_up_older(cutoff, given_up));
         }
     }
 
@@ -433,6 +441,7 @@ impl State {
     /// leave at `now`.
     pub(super) fn clear_backoff(&mut self, now: Instant) {
         self.failures = 0;
+        self.backed_off_at = None;
         self.retry_at = None;
         let after_now = (Bound::Excluded((now, u64::MAX)), Bound::Unbounded);
         let cooling: Vec<Arc<str>> = self.ready.range(after_now).map(|(_, n)| n.clone()).collect();
