@@ -261,6 +261,112 @@ async fn the_decision_is_handed_the_generation_the_call_pinned() {
     assert_eq!(named, [("new_call_under", None), ("call_failure", None)]);
 }
 
+/// The refusing service's parameter: the delay, from an attempt's start,
+/// after which it refuses the call.
+#[derive(Debug)]
+struct RefuseAfterMs(i64);
+
+mod refusing {
+    use b2bua::rules::{
+        Effect, Match, RuleAction, RuleCall, RuleContext, RuleDefinition, RuleHandleResult,
+        ServiceSeed, Terminal, TimerDelay,
+    };
+    use b2bua::{define_service, sm_rule};
+    use call::{TimerKey, TimerType};
+
+    use super::RefuseAfterMs;
+
+    const DEADLINE: TimerType = TimerType::service(REFUSING, "deadline");
+
+    define_service! {
+        id: "refusing",
+        machine: REFUSING,
+        states: RefusingState { Watching, Armed },
+        init: |_call: &RuleCall| Some(ServiceSeed::new(RefusingState::Watching.label())),
+        rules: [ arm_at_attempt(), refuse_at_deadline() ],
+    }
+
+    /// Arm the deadline the call's configuration states as its attempt
+    /// starts; a configuration that states none arms nothing.
+    fn arm_at_attempt() -> RuleDefinition {
+        sm_rule! {
+            id: "refusing-arm",
+            machine: REFUSING,
+            active: [ RefusingState::Watching ],
+            transitions: [ RefusingState::Watching => RefusingState::Armed ],
+            effects: [
+                Effect::GuardTimer { timer: DEADLINE, scope: call::TimerScopeKind::Call, label: "arm the deadline" },
+            ],
+            matcher: Match::attempt_started(),
+            handle: |ctx: &RuleContext| {
+                let RefuseAfterMs(after) = ctx.config.service_params.get::<RefuseAfterMs>()?;
+                Some(RuleHandleResult::new(vec![
+                    RuleAction::arm(TimerKey::call(DEADLINE), TimerDelay::millis(*after)),
+                    RuleAction::SetState { machine: REFUSING, to: RefusingState::Armed.label() },
+                ]))
+            },
+        }
+    }
+
+    /// Refuse the call 480 at its deadline.
+    fn refuse_at_deadline() -> RuleDefinition {
+        sm_rule! {
+            id: "refusing-fire",
+            machine: REFUSING,
+            active: [ RefusingState::Armed ],
+            transitions: [ RefusingState::Armed => Terminal ],
+            effects: [
+                Effect::Respond { status: 480, label: "refused at the deadline" },
+                Effect::LifecycleCommand { label: "terminate the call" },
+            ],
+            matcher: Match::timer().timer_type(DEADLINE),
+            handle: |_ctx: &RuleContext| {
+                Some(RuleHandleResult::new(vec![
+                    RuleAction::RespondToALeg {
+                        status: 480,
+                        reason: "Temporarily Unavailable".into(),
+                        header_updates: vec![],
+                        contacts: vec![],
+                    },
+                    RuleAction::BeginTermination {
+                        reason: Some("refused".into()),
+                        cause: call::TerminationCause::DecisionRelease,
+                        by_leg: None,
+                    },
+                    RuleAction::ClearState { machine: REFUSING },
+                ]))
+            },
+        }
+    }
+}
+
+/// The rules the initial INVITE's turn closes with, its attempt's start
+/// delivered, read the generation the call pinned: generation 1 asks the
+/// refusing service to refuse the call 2 s into its attempt, which the
+/// node's own values do not.
+#[tokio::test(start_paused = true)]
+async fn the_attempt_start_of_a_new_call_reads_the_generation_it_pinned() {
+    let mut service_params = b2bua_sdk::ServiceParams::default();
+    service_params.insert(RefuseAfterMs(2_000));
+    let refusing = GenerationValues { service_params, ..GenerationValues::default() };
+    let source = Arc::new(Held::new(1, vec![(1, refusing)]));
+    let s = B2buaScene::with_b2bua("generation-values-attempt-start", move |bob| {
+        let sut = B2buaSut::route_all_to("127.0.0.1", bob).generations(source);
+        sut.services(vec![refusing::service_def()])
+    })
+    .await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    s.h.advance(std::time::Duration::from_secs(2)).await;
+    s.bob.receive("CANCEL").await.respond(200, "OK").await;
+    uas.respond(487, "Request Terminated").await;
+    s.bob.receive("ACK").await;
+    call.expect(480).await;
+    let _report = s.finish().await;
+}
+
 /// A re-route reads the generation the call pinned, not the one current when
 /// it dials: a call created under generation 1, inside the trust domain, is
 /// re-routed to bob once he refuses it busy, after generation 2, the privacy
