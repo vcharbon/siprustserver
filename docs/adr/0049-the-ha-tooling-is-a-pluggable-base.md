@@ -70,11 +70,11 @@ Items 3.1–3.15: [appendix §3](appendix/0049-the-ha-tooling-is-a-pluggable-bas
 
 Every caller-side generator writes one `call-outcome.v1` record per call
 placed, on every exit path. It states the caller's facts and never a
-judgement; `producer_verdict` is not read by the classifier, so a generator
-cannot excuse a call. SIPp UAC scenarios follow lint-checked rules so every
-path writes a record. loadgen maps its result classes to the record. Records
-reach VictoriaLogs in one shape, and the verdict reads the run directory's
-export. Records plus calls not placed plus calls the generator failed equal
+judgement but one: its `failures` are read after loss explanation
+(ADR-0071). The classifier reads no `producer_verdict`. SIPp UAC scenarios
+follow lint-checked rules so every path writes a record; loadgen maps its
+result classes to it. Records reach VictoriaLogs in one shape; the verdict
+reads the run directory's export. Records plus calls not placed plus calls the generator failed equal
 the generator's offered-call counter, else a `record_gap`. The classifier is
 the one pure module `tooling/hakit/src/hakit/classify.py`.
 Items 4.1–4.6: [appendix §4](appendix/0049-the-ha-tooling-is-a-pluggable-base.md#4-the-call-outcome-record).
