@@ -120,17 +120,16 @@ async fn a_party_the_descriptions_kept_silent_fails_its_call_whatever_the_test_s
     assert!(failed.panic.contains("bob sent nothing in its call 1"), "{}", failed.panic);
 }
 
-/// Both talk 3 s; then alice re-offers her stream send-receive and it
-/// reaches bob send-only, as an element that rewrites directions relays
+/// Both talk for `before`; then alice re-offers her stream send-receive and
+/// it reaches bob send-only, as an element that rewrites directions relays
 /// it; bob answers receive-only as the RFC asks (RFC 3264 §6.1) and is
 /// silent the 7 s left, the test never having silenced him.
-#[tokio::test(start_paused = true)]
-async fn a_speaker_the_descriptions_silence_mid_call_costs_its_listener_the_time_closed() {
-    let failed = expect_failure(async {
-        let h = Harness::new("media-judged-closed-mid-call");
+async fn closed_mid_call(name: &'static str, before: Duration) -> FailedRun {
+    expect_failure(async move {
+        let h = Harness::new(name);
         let (alice, bob) = parties(&h).await;
         let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
-        h.advance(Duration::from_secs(3)).await;
+        h.advance(before).await;
         let offer = alice.media().offer();
         let rewritten = offer.replace("a=sendrecv", "a=sendonly").replace(" 1 IN IP4", " 2 IN IP4");
         let mut reinvite = dialog.reinvite(Some(&rewritten)).await;
@@ -147,11 +146,27 @@ async fn a_speaker_the_descriptions_silence_mid_call_costs_its_listener_the_time
         callflow::hangup(&mut dialog, &bob).await;
         h.finish().await;
     })
-    .await;
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_speaker_the_descriptions_silence_mid_call_costs_its_listener_the_time_closed() {
+    let failed = closed_mid_call("media-judged-closed-mid-call", Duration::from_secs(3)).await;
     let closed = "the description bob took from alice states a=sendonly";
     assert!(failed.panic.contains(closed), "{}", failed.panic);
     assert!(failed.panic.contains("alice heard bob's clip in its call 1: "), "{}", failed.panic);
     assert!(!failed.panic.contains("bob heard"), "{}", failed.panic);
+}
+
+/// Bob said his clip for 1 s before the descriptions closed him: what he
+/// owed is long enough to judge, and the time closed is what alice lost.
+#[tokio::test(start_paused = true)]
+async fn a_speaker_closed_1_s_in_is_judged_on_what_it_owed_not_too_short() {
+    let failed = closed_mid_call("media-judged-closed-1-s-in", Duration::from_secs(1)).await;
+    let closed = "closed though the test let it speak: \
+                  the description bob took from alice states a=sendonly";
+    assert!(failed.panic.contains(closed), "{}", failed.panic);
+    assert!(!failed.panic.contains("too short"), "{}", failed.panic);
 }
 
 /// Alice holds the call and resumes it; then her re-offer reaches bob

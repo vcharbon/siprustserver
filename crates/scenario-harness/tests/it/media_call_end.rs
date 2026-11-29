@@ -60,8 +60,10 @@ async fn the_bye_of_a_dropped_fork_leaves_the_kept_dialogs_media_talking() {
     assert!(bob.media().heard().packets > bob_heard + 90, "alice talks on");
     callflow::hangup(&mut dialog, &bob).await;
     let (report, gating) = h.finish_collecting().await;
-    let judged: Vec<_> = gating.iter().filter(|f| f.rule.starts_with("listener-")).collect();
-    assert!(judged.is_empty(), "{judged:?}");
+    let mut rules: Vec<&str> = gating.iter().map(|f| f.rule.as_str()).collect();
+    rules.sort_unstable();
+    rules.dedup();
+    assert_eq!(rules, ["media-address", "media-lifetime"], "{gating:?}");
     let figures: Vec<&str> = report
         .rfc_findings()
         .iter()
