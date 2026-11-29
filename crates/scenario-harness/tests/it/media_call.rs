@@ -276,6 +276,31 @@ async fn a_hold_silences_the_held_party_and_a_resume_brings_it_back() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_hold_driven_verb_by_verb_meets_the_rules() {
+    let (h, alice, bob) = parties("media-call-hold-by-hand").await;
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    h.advance(CLIP).await;
+    alice.media().hold();
+    let offer = alice.media().offer();
+    let mut reinvite = dialog.reinvite(Some(&offer)).await;
+    let mut uas = bob.receive("INVITE").await;
+    bob.media().take_offer(uas.request());
+    let answer = bob.media().answer();
+    uas.respond(200, "OK").with_sdp(&answer).await;
+    bob.media().answered();
+    let ok = reinvite.expect(200).await;
+    alice.media().take_answer(&ok);
+    dialog.ack(None).await;
+    bob.receive("ACK").await;
+    let held = alice.media().heard().packets;
+    h.advance(CLIP).await;
+    assert_eq!(alice.media().heard().packets, held, "bob stopped at his answer");
+    callflow::hangup(&mut dialog, &bob).await;
+    let report = h.finish().await;
+    assert_eq!(gating(&report), 0, "{:?}", report.media_findings());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_telephone_event_is_heard_and_the_clip_goes_on_after_it() {
     let (h, alice, bob) = parties("media-call-event").await;
     let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
