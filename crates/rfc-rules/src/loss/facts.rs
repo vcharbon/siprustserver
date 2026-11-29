@@ -158,6 +158,19 @@ impl LossFacts {
         let sent = of(Side::Sender);
         Copies(if sent.is_empty() { of(Side::Taker) } else { sent })
     }
+
+    /// The place of the first copy of `m` its taker took: where the record
+    /// states copies of `m`, the first not lost ([`Copies::first_taken`]),
+    /// else `seen_at`, its one copy's place in the message view. `None` where
+    /// every copy the record states was lost.
+    pub(super) fn first_taken_or(&self, m: &Ident, seen_at: u64) -> Option<u64> {
+        let copies = self.copies_of(m);
+        if copies.any() {
+            copies.first_taken()
+        } else {
+            Some(seen_at)
+        }
+    }
 }
 
 /// The copies one record states of one message, in no order.

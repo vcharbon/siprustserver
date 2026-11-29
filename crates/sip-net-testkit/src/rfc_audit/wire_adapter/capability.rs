@@ -89,17 +89,18 @@ fn rejection_explained(
     match answered_status {
         0 => rfc_rules::loss::owed_final_lost(facts, &request, owed),
         481 => {
-            let ended_at = view.msgs.get(*rejection_msg).and_then(|m| ended_before_481(view, m));
-            rfc_rules::loss::owed_final_answered_481(facts, &request, ended_at)
+            let end = view.msgs.get(*rejection_msg).and_then(|m| ended_before_481(view, m));
+            let ended_by = end.and_then(|at| Some((view.ident(at)?, view.order(at)?)));
+            rfc_rules::loss::owed_final_answered_481(facts, &request, ended_by.as_ref())
         }
         _ => Explanation::NotExplained,
     }
 }
 
-/// The place of the BYE that ended `request`'s dialog, in the view, when a 2xx
-/// to it came before the 481 its taker answered `request` with: the BYE's
-/// first sighting, sent or taken, else the 2xx's where the view holds no BYE.
-fn ended_before_481(view: &view::BindView, request: &Msg) -> Option<u64> {
+/// The view's index of the BYE that ended `request`'s dialog, when a 2xx to it
+/// came before the 481 its taker answered `request` with: the BYE, sent or
+/// taken, else the 2xx where the view holds no BYE.
+fn ended_before_481(view: &view::BindView, request: &Msg) -> Option<usize> {
     let msgs = &view.msgs;
     let answered_at = msgs.iter().find_map(|m| {
         let answers = m.status() == Some(481)
@@ -122,7 +123,7 @@ fn ended_before_481(view: &view::BindView, request: &Msg) -> Option<u64> {
             && m.cseq == ok.cseq
             && dialog(m) == dialog(ok)
     });
-    view.order(bye.unwrap_or(bye_ok))
+    Some(bye.unwrap_or(bye_ok))
 }
 
 /// The dialog `m` names: its Call-ID and its two tags in a fixed order, so

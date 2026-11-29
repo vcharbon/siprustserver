@@ -46,33 +46,53 @@ fn only_the_owed_rejection_lost_explains_its_absence() {
     );
 }
 
-/// §12.2.2: a 481 to a request whose dialog ended at 10 is owed where the
+/// Alice's BYE (CSeq 2) on the request's dialog.
+fn bye() -> Ident {
+    request(A, B, "BYE", 2, "z9hG4bK-b")
+}
+
+/// §12.2.2: a 481 to a request whose dialog ended where its BYE, seen at 10
+/// in Alice's view and none of its copies lost, was taken, is owed where the
 /// first copy Bob took left after the end.
 #[test]
 fn a_481_is_explained_where_the_first_copy_taken_left_after_the_end() {
     let request = frobnicate();
+    let ended_by = (bye(), 10);
     let copies = |later: Option<u64>| {
         let mut copies = vec![sent(&request, Fate::Lost, 1)];
         copies.extend(later.map(|at| sent(&request, Fate::Delivered, at)));
         facts(copies)
     };
+    let explain = |facts: &LossFacts, ended_by| owed_final_answered_481(facts, &request, ended_by);
+    assert_eq!(explain(&copies(Some(12)), Some(&ended_by)), Explanation::Explained);
+    assert_eq!(explain(&copies(Some(8)), Some(&ended_by)), Explanation::NotExplained);
+    assert_eq!(explain(&copies(None), Some(&ended_by)), Explanation::CannotTell);
     assert_eq!(
-        owed_final_answered_481(&copies(Some(12)), &request, Some(10)),
-        Explanation::Explained
-    );
-    assert_eq!(
-        owed_final_answered_481(&copies(Some(8)), &request, Some(10)),
-        Explanation::NotExplained
-    );
-    assert_eq!(owed_final_answered_481(&copies(None), &request, Some(10)), Explanation::CannotTell);
-    assert_eq!(
-        owed_final_answered_481(&copies(Some(12)), &request, None),
+        explain(&copies(Some(12)), None),
         Explanation::NotExplained,
         "no end before the 481"
     );
     assert_eq!(
-        owed_final_answered_481(&LossFacts::default(), &request, Some(10)),
+        explain(&LossFacts::default(), Some(&ended_by)),
         Explanation::NotExplained,
         "no copy lost"
     );
+}
+
+/// §12.2.2: a BYE's copy lost ends nothing. The dialog ends where Bob took
+/// the BYE's first copy; with every BYE copy lost the record misses the one
+/// its 2xx answers.
+#[test]
+fn a_481_dates_the_end_from_the_bye_s_first_copy_taken() {
+    let request = frobnicate();
+    let ended_by = (bye(), 10);
+    let explain = |bye_copies: &[(Fate, u64)]| {
+        let mut copies = vec![sent(&request, Fate::Lost, 1), sent(&request, Fate::Delivered, 15)];
+        copies.extend(bye_copies.iter().map(|&(fate, at)| sent(&bye(), fate, at)));
+        owed_final_answered_481(&facts(copies), &request, Some(&ended_by))
+    };
+    use Fate::{Delivered, Lost};
+    assert_eq!(explain(&[(Lost, 10), (Delivered, 12)]), Explanation::Explained);
+    assert_eq!(explain(&[(Lost, 10), (Delivered, 20)]), Explanation::NotExplained);
+    assert_eq!(explain(&[(Lost, 10), (Lost, 20)]), Explanation::CannotTell);
 }

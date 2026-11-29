@@ -26,10 +26,7 @@ pub fn refused_out_of_order(
         return Explanation::CannotTell;
     };
     let taken_first = |(overtaker, first_sent): &(Ident, u64)| {
-        let overtaker_copies = facts.copies_of(overtaker);
-        let taken =
-            if overtaker_copies.any() { overtaker_copies.first_taken() } else { Some(*first_sent) };
-        taken.is_some_and(|taken| taken < request_taken)
+        facts.first_taken_or(overtaker, *first_sent).is_some_and(|taken| taken < request_taken)
     };
     Explanation::told(overtakers.iter().any(taken_first))
 }

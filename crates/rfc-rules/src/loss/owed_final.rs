@@ -45,23 +45,26 @@ pub fn owed_final_lost(
 
 /// **RFC 3261 §12.2.2, §15.1.1: a request taken on a dialog its UAS holds
 /// ended is answered 481.** `request`, as its requester sent it, owed a
-/// rejection and was answered 481; `ended_at` places the BYE that ended its
-/// dialog in the requester's record before the 481 (sent or taken), `None`
-/// where there was none. Explained where a copy of `request` was lost and its
-/// first copy taken left after `ended_at`: the UAS took it on an ended dialog.
-/// Can't tell where a copy was lost, the dialog ended before the 481, and the
-/// record states no copy taken: the 481 answers one the record misses.
+/// rejection and was answered 481; `ended_by` is the BYE that ended its
+/// dialog before the 481, with its place in the requester's message view
+/// (sent or taken), `None` where there was none. The end's place is that of
+/// the BYE's first copy taken: a copy lost ends nothing. Explained where a
+/// copy of `request` was lost and its first copy taken left after the end:
+/// the UAS took it on an ended dialog. Can't tell where a copy was lost, the
+/// dialog ended before the 481, and the record states no copy taken of the
+/// request or of the BYE: the 481 or the BYE's answer rests on a copy the
+/// record misses.
 pub fn owed_final_answered_481(
     facts: &LossFacts,
     request: &Ident,
-    ended_at: Option<u64>,
+    ended_by: Option<&(Ident, u64)>,
 ) -> Explanation {
     let copies = facts.copies_of(request);
-    let Some(ended_at) = ended_at.filter(|_| copies.any_lost()) else {
+    let Some((bye, seen_at)) = ended_by.filter(|_| copies.any_lost()) else {
         return Explanation::NotExplained;
     };
-    match copies.first_taken() {
-        None => Explanation::CannotTell,
-        Some(taken) => Explanation::told(taken > ended_at),
+    match (copies.first_taken(), facts.first_taken_or(bye, *seen_at)) {
+        (Some(taken), Some(ended_at)) => Explanation::told(taken > ended_at),
+        _ => Explanation::CannotTell,
     }
 }
