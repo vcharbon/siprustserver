@@ -18,6 +18,8 @@ struct Scripted {
     down: AtomicBool,
     /// The next send is never answered.
     hang_next: AtomicBool,
+    /// The next send panics.
+    panic_next: AtomicBool,
 }
 
 #[async_trait]
@@ -32,6 +34,7 @@ impl AnchorPort for Scripted {
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
         self.sent.lock().unwrap().push(command.clone());
+        assert!(!self.panic_next.swap(false, Ordering::SeqCst), "the port panics on {command:?}");
         if self.hang_next.swap(false, Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
@@ -61,6 +64,11 @@ impl AnchorPort for Scripted {
 impl Scripted {
     fn sent(&self) -> Vec<AnchorCommand> {
         self.sent.lock().unwrap().clone()
+    }
+
+    /// How many times `command` was sent.
+    fn times(&self, command: &AnchorCommand) -> usize {
+        self.sent.lock().unwrap().iter().filter(|sent| *sent == command).count()
     }
 }
 
@@ -254,6 +262,23 @@ async fn a_newer_far_address_takes_the_place_of_the_one_whose_send_failed() {
     let sent = [far("a", AnchorSideId::Caller, 49170), far("a", AnchorSideId::Caller, 49172)];
     assert_eq!(port.sent(), sent);
     assert_eq!(queue.commands(), 0);
+}
+
+/// A later call's release is handed over once the panic is over.
+#[tokio::test(start_paused = true)]
+async fn a_send_that_panics_is_sent_again_and_a_later_release_is_sent() {
+    let port = Arc::new(Scripted { panic_next: AtomicBool::new(true), ..Scripted::default() });
+    let queue = idle(&port, RelayBounds::default());
+    start(&queue);
+    queue.push(release("a"));
+    settle().await;
+    assert_eq!(port.sent(), [release("a")], "the send that panicked");
+    queue.push(release("b"));
+    advance_settled(BACKOFF_MAX).await;
+    settle().await;
+    assert_eq!(port.times(&release("a")), 2, "sent again after its panic: {:?}", port.sent());
+    assert_eq!(port.times(&release("b")), 1, "the later release is sent: {:?}", port.sent());
+    assert_eq!(queue.unsent(), 0);
 }
 
 #[tokio::test(start_paused = true)]
