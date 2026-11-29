@@ -19,7 +19,10 @@
 //! cookie does. Every other response, a non-INVITE one above all
 //! (RFC 3261 §17.1.2), is held by its sender. The holder holds its
 //! transaction while the proxy does not read it `Dead`: a departed address
-//! reads `Dead` for its window (`registry::tombstone`). Past that, the
+//! reads `Dead` for its window (`registry::tombstone`). At an address it
+//! moved to, the holder takes the response once its dialogs are routed to it
+//! (`Alive` or `Slow`), as a request's are; a new address not yet probed
+//! (`Unknown`) holds no transaction of the call. Past that, the
 //! strategy places the response as it places a request on the cookie
 //! (`RoutingStrategy::decode_stickiness`): the cookie's two workers are the
 //! call's two owners, and the one it picks while the holder is not alive is
@@ -84,7 +87,7 @@ impl ProxyCore {
         if named.as_ref().is_some_and(|n| n.id == holder && n.health != WorkerHealth::Dead) {
             return OwnerRoute::Via { owner_named: true };
         }
-        let at_now = self.registry.resolve(holder).filter(|w| w.health != WorkerHealth::Dead);
+        let at_now = self.registry.resolve(holder).filter(WorkerEntry::serves_dialogs);
         if let Some(holder) = at_now {
             return OwnerRoute::To(holder.address);
         }
@@ -105,11 +108,12 @@ impl ProxyCore {
     }
 
     /// The address the worker `dead` names holds now, when it is a member at
-    /// another address the proxy does not read `Dead`.
+    /// another address whose dialogs the proxy routes to it (`Alive` or
+    /// `Slow`).
     fn moved(&self, dead: &WorkerEntry) -> Option<ProxyAddr> {
         self.registry
             .resolve(&dead.id)
-            .filter(|w| w.address != dead.address && w.health != WorkerHealth::Dead)
+            .filter(|w| w.address != dead.address && w.serves_dialogs())
             .map(|w| w.address)
     }
 
