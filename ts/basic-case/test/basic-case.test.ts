@@ -199,6 +199,12 @@ describe("an operation step", () => {
     expect(plain.document.flow.every((node) => node.op !== "inject" && node.after === undefined)).toBe(true)
     expect(plain.tags).toBeUndefined()
   })
+
+  it("carries the planes the case states beside its document, none where it states none", () => {
+    const both = defineBasicCase({ title: "alice calls bob", shape: "basic_call", ...PARTIES, final: [], planes: ["signalling", "media"] })
+    expect(both.planes).toEqual(["signalling", "media"])
+    expect(defineBasicCase({ title: "alice calls bob", shape: "basic_call", ...PARTIES, final: [] }).planes).toBeUndefined()
+  })
 })
 
 describe("a case that does not hold", () => {

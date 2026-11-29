@@ -11,6 +11,7 @@
  * status than the one its shape ends with, and when an operation step is at a
  * point its shape does not reach or shares its point with another.
  */
+import { Planes } from "@sip/rig"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 
@@ -65,6 +66,8 @@ const Common = {
   claims: Schema.optionalKey(Schema.Record(Name, Schema.Unknown)),
   /** The campaign tags the case carries; a case stating a step carries one stating alone, or its campaign refuses it. */
   tags: Schema.optionalKey(Schema.Array(Name)),
+  /** What the case injects around the system (`@sip/rig` `Planes`): its signalling alone where it states none. */
+  planes: Schema.optionalKey(Planes.Stated),
   /** The operations injected as steps of the call, one per point. */
   steps: Schema.optionalKey(Schema.Array(OperationStep))
 }

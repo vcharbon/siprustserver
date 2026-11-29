@@ -13,7 +13,7 @@
  * is refused (`claims.ts`).
  */
 import { Postcondition } from "@sip/contracts"
-import { type CompiledCell, OperationStep } from "@sip/rig"
+import { type CompiledCell, OperationStep, Planes } from "@sip/rig"
 import * as Result from "effect/Result"
 import type { Cell, Checked } from "./cell.js"
 import { checkedOf } from "./checked.js"
@@ -89,6 +89,7 @@ export const cellOfSource = ({ compiled, notRequested }: Answered, placing: Plac
     dir: placing.dir,
     endpoints: compiled.document.endpoints.map((e) => e.id),
     called: placing.called,
+    planes: Planes.askedOf(compiled.planes),
     egress: placing.egress,
     notRequested,
     ...(operations.length === 0 ? {} : { operations })

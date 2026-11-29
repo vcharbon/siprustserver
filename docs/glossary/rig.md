@@ -102,6 +102,18 @@ A named property of a lane beyond its SIP target, the clock, the backend mode, t
 tags: a file `targets/<kind>/<name>.toml` several lanes may name, validated against a schema a
 pack or a workspace declares. A lane's capabilities derive from its parts.
 
+**Target** (lane), **element**:
+What a lane's cells run through, as its file's `[target]` states it: an ordered chain of
+elements, the caller's side first, each with an address per side, whether media crosses it and
+how a call's legs are joined across it (its Call-ID kept or replaced), and the hosts or fixed
+addresses the rig's endpoints bind at its two ends. It carries media where one element does.
+The runner runs a chain of one.
+
+**Planes**:
+What a case injects around a lane's target: its signalling, its media, or both; its signalling
+alone where it states none. A case asking for media on a lane whose target carries none runs its
+signalling alone, and its cell's informative `planes` line says media was not exercised there.
+
 **Registration seam**:
 What a product registers into the replay library, in process: its backend double, its simulated
 system under test, its in-process verifications, its exports and keys. The product builds its own

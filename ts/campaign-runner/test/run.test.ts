@@ -27,6 +27,7 @@ const cell = (id: string): Cell => ({
   dir: `/cells/${id}`,
   endpoints: ["alice", "bob"],
   called: ["bob"],
+  planes: ["signalling"],
   egress: "bob"
 })
 

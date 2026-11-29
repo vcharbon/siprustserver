@@ -74,6 +74,15 @@ describe("a source's default export", () => {
     expect(refusalOf([{ ...cellNamed("one"), id: "Not A Name" }])).toMatch(/^cases\.ts: cell 0: id: /)
   })
 
+  it("carries the planes a cell states it injects, each once, of signalling and media", () => {
+    const planes = (stated: unknown) => Result.map(CaseSource.cellsOf("cases.ts", [{ ...cellNamed("one"), planes: stated }]), ([cell]) => cell!.planes)
+    expect(planes(["signalling", "media"])).toEqual(Result.succeed(["signalling", "media"]))
+    expect(Result.map(CaseSource.cellsOf("cases.ts", [cellNamed("one")]), ([cell]) => cell!.planes)).toEqual(Result.succeed(undefined))
+    expect(refusalOf([{ ...cellNamed("one"), planes: ["signalling", "signalling"] }])).toMatch(/^cases\.ts: cell 0: planes: /)
+    expect(refusalOf([{ ...cellNamed("one"), planes: ["video"] }])).toMatch(/^cases\.ts: cell 0: planes\[0\]: /)
+    expect(refusalOf([{ ...cellNamed("one"), planes: [] }])).toBe("cases.ts: cell 0: planes[0]: Missing key")
+  })
+
   it("is refused when a body names a resource the cell does not carry", () => {
     expect(refusalOf([cellNamed("one", "resources/missing.sdp")])).toBe(
       "cases.ts: cell one: its document names the resource resources/missing.sdp, which the cell does not carry"

@@ -46,6 +46,7 @@ const cell = (over: Partial<Cell> = {}): Cell => ({
   dir: "/cells/c",
   endpoints: ["alice", "bob"],
   called: ["bob"],
+  planes: ["signalling"],
   egress: "bob",
   ...over
 })

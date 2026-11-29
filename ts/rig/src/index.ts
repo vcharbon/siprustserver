@@ -11,8 +11,8 @@
  * answer, an on-demand run, a batch's cell-scope ones), its pre-checks, its exports, the join of its
  * records and its
  * judges, the main
- * of a process that runs them, the cell description, and the compiled cells a
- * case source yields. `defineCollector`, which a collector module runs as its
+ * of a process that runs them, the cell description, the compiled cells a
+ * case source yields and the planes a case injects. `defineCollector`, which a collector module runs as its
  * main, is `@sip/rig/define-collector`.
  */
 export * as Attached from "./attached.js"
@@ -48,6 +48,7 @@ export * as OperationRun from "./operation-run.js"
 export * as OperationStep from "./operation-step.js"
 export * as Pack from "./pack.js"
 export * as Part from "./part.js"
+export * as Planes from "./planes.js"
 export * as PreCheck from "./pre-check.js"
 export * as RigPath from "./rig-path.js"
 export * as RunMain from "./run-main.js"

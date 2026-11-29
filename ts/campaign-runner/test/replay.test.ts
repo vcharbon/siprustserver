@@ -36,6 +36,7 @@ const cell = (id: string): Cell => ({
   dir: `/cells/${id}`,
   endpoints: ["alice", "bob"],
   called: ["bob"],
+  planes: ["signalling"],
   egress: "bob"
 })
 
@@ -72,11 +73,15 @@ const AT = new Date("2026-11-12T10:00:00Z")
 const placedUnder = (under: string): ReadonlyArray<Placed> =>
   ["a", "b"].map((id) => ({ cell: cell(id), spec: `${under}/${id}.json`, bundle: path.join(dir, under, id), locks: [] }))
 
-/** The results `judgeAll` lands of `placed` ended as `ended`, in the order they landed. */
-const landedOf = async (placed: ReadonlyArray<Placed>, ended: LaneBatch.Ended<ReadonlyArray<Ended>>) => {
+/** The results `judgeAll` lands of `placed` ended as `ended` on `found`, in the order they landed. */
+const landedOf = async (
+  placed: ReadonlyArray<Placed>,
+  ended: LaneBatch.Ended<ReadonlyArray<Ended>>,
+  found: Pick<LaneView.View, "chain"> = SIM
+) => {
   const landed: Array<{ readonly result: CellResult; readonly startedAt: Date }> = []
   const context = { landed: (result: CellResult, startedAt: Date) => Effect.sync(() => void landed.push({ result, startedAt })) }
-  await Effect.runPromise(judgeAll(PACK, HOSTING, "sim", placed, ended, context).pipe(Effect.provide(NodeServices.layer)))
+  await Effect.runPromise(judgeAll(PACK, HOSTING, "sim", found, placed, ended, context).pipe(Effect.provide(NodeServices.layer)))
   return landed
 }
 
@@ -111,5 +116,52 @@ describe("a batch's cells judged", () => {
     ], false))
     expect(landed.map(({ result }) => [result.cell.id, result.status])).toEqual([["a", "error"], ["b", "error"]])
     expect(landed[0]!.result.message).toBe("not judged: the batch's end did not run: the batch's end gate wrote no end line")
+  })
+})
+
+describe("the planes a judged cell exercised", () => {
+  const OK = { code: 0, summary: "ok", startedAt: AT }
+  /** The cells `a` asking for `planes` and `b` for signalling, placed under `under`, both ended `ok` on `found`: their landed results. */
+  const asking = async (under: string, planes: Cell["planes"], found: Pick<LaneView.View, "chain"> = SIM) => {
+    const placed = placedUnder(under).map((p) => (p.cell.id === "a" ? { ...p, cell: { ...p.cell, planes } } : p))
+    return (await landedOf(placed, batchOf([OK, OK], true), found)).map(({ result }) => result)
+  }
+
+  it("are a pass of the rig's informative line where the case asks for its signalling alone", async () => {
+    const [a] = await asking("signalling", ["signalling"])
+    expect(a!.status).toBe("pass")
+    expect(a!.collected).toEqual([{
+      name: "planes",
+      source: "rig",
+      informative: true,
+      detail: { expected: "signalling", seen: "signalling" },
+      answer: "pass"
+    }])
+  })
+
+  it("report media not exercised on a lane whose target carries none, the cell passing on its signalling", async () => {
+    const [a, b] = await asking("no-media", ["signalling", "media"])
+    expect([a!.status, b!.status]).toEqual(["pass", "pass"])
+    expect(a!.collected).toEqual([{
+      name: "planes",
+      source: "rig",
+      informative: true,
+      detail: { expected: "signalling + media", seen: "signalling" },
+      answer: "not-checkable",
+      message: "media not exercised on this lane"
+    }])
+    expect(b!.collected?.map((line) => line.answer)).toEqual(["pass"])
+  })
+
+  it("report media not injected on a lane whose target carries it, since the rig replays none", async () => {
+    const carrying = { chain: { elements: LaneView.IN_PROCESS.elements, media: true } }
+    const [a] = await asking("media", ["signalling", "media"], carrying)
+    expect(a!.status).toBe("pass")
+    expect(a!.collected?.map((line) => [line.answer, line.message])).toEqual([["not-checkable", "media not injected: the rig replays no media yet"]])
+  })
+
+  it("are no line of a cell no call was judged in", async () => {
+    const landed = await landedOf(placedUnder("errored"), batchOf([{ code: 3, summary: "environment: gone", startedAt: AT }, OK], true))
+    expect(landed.map(({ result }) => [result.status, result.collected?.length ?? 0])).toEqual([["error", 0], ["pass", 1]])
   })
 })

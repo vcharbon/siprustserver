@@ -8,6 +8,7 @@
  * the pack's own.
  */
 import { Verification } from "@sip/contracts"
+import type { Planes } from "@sip/rig"
 import type { Check } from "@sip/store/campaign-results"
 
 /** A lane a campaign run drives, in its short form (its catalog id less the pack's lane prefix). */
@@ -63,6 +64,8 @@ export interface Cell {
   readonly endpoints: ReadonlyArray<string>
   /** The endpoints its calls dial, at its lane's called end, in the order they are dialled (`cases.ts` `calledOf`). */
   readonly called: ReadonlyArray<string>
+  /** What its case injects around its lane's target (`@sip/rig` `Planes`), its signalling alone where it states none. */
+  readonly planes: ReadonlyArray<Planes.Plane>
   /** The endpoint the first call's routed b-legs land on (its caller's where it dials nobody). */
   readonly egress: string
   /** The lane timers the cell was compiled with, by name: a lane stating another value does not run it. */

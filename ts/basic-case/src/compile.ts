@@ -85,7 +85,8 @@ export const compile = (c: BasicCase): CompiledCell.CompiledCell => ({
   document: documentOf(c),
   resources: RESOURCES,
   claims: { ...c.claims },
-  ...(c.tags === undefined ? {} : { tags: c.tags })
+  ...(c.tags === undefined ? {} : { tags: c.tags }),
+  ...(c.planes === undefined ? {} : { planes: c.planes })
 })
 
 /**

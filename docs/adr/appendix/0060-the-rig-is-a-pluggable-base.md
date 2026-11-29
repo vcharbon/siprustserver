@@ -528,6 +528,15 @@ is read, and its run refused as not built, since joining a call's legs across se
 needs a correlation today's calls do not carry. A file stating `ingress` or `endpoint_host` in
 `[sip]`, the form before the chain, is refused naming where they go.
 
+A case states the planes it injects (`planes`, beside its document: `signalling`, `media`, or
+both; `signalling` where it states none). The runner injects a case's signalling and no media
+yet. Every judged cell carries one informative line of the rig's, `planes`: `expected` what its
+case asks for, `seen` what the lane exercised; `pass` for a case asking for its signalling
+alone, else `not-checkable` with `media not exercised on this lane` where the target carries no
+media, `media not injected: the rig replays no media yet` where it does. The line decides
+nothing: such a cell runs its signalling, sends no media around the target, and does not fail
+for it.
+
 A part file `targets/<kind>/<name>.toml` is validated against `parts/<kind>.schema.json` of the
 path, a JSON Schema whose root is an object, written in the Draft 2020-12 subset Effect's importer
 translates: a keyword outside it refuses the schema, naming its JSON Pointer. A refusal of a part
@@ -584,6 +593,7 @@ defineBasicCase({
   final: [{ field: "status", eq: 200 }],
   claims: { "call-records": { count: 1 } },
   tags: ["disruptive"],                                    // optional
+  planes: ["signalling", "media"],                         // optional (§11)
   steps: [{ operation: "restart-worker", at: "answered" }] // optional
 })
 ```
@@ -641,7 +651,7 @@ package that is no Debian package name.
 
 A case source is a module whose default export is an array of compiled cells
 (`@sip/rig` `CompiledCell`: id, case, sub-case, title, the pivot v3 document,
-its resources by path, its claims, its tags). `CaseSource.load` refuses, naming the
+its resources by path, its claims, its tags, its planes). `CaseSource.load` refuses, naming the
 module, one that does not load, an export that is no such array, a cell that
 does not decode, a body naming a resource the cell does not carry, and two
 cells of one id. A module, not a glob: a pack keeps its own case form and

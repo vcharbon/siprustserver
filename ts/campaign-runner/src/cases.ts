@@ -21,7 +21,7 @@
  * tag stating alone breaks its file (`operation-needs.ts`).
  */
 import type { Pivot } from "@sip/contracts"
-import { CompiledCell, OperationStep } from "@sip/rig"
+import { CompiledCell, OperationStep, Planes } from "@sip/rig"
 import type { Declared } from "@sip/workspace/campaign-tags"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -56,6 +56,8 @@ export interface Compiled {
   readonly needs: ReadonlyArray<string>
   readonly document: Pivot.PivotV3
   readonly laneTimers?: Readonly<Partial<Record<string, number>>>
+  /** What the case injects around the lane's target; its signalling alone where it states none. */
+  readonly planes?: ReadonlyArray<Planes.Plane>
 }
 
 /** How a pack compiles its case files `S` into its sub-cases `K` and its cells `C`. */
@@ -149,6 +151,7 @@ const cellOf = <C extends Cell, K extends Compiled>(
     dir,
     endpoints: compiled.document.endpoints.map((e) => e.id),
     called: calledOf(compiled.document),
+    planes: Planes.askedOf(compiled.planes),
     egress,
     ...(compiled.laneTimers === undefined ? {} : { laneTimers: compiled.laneTimers }),
     ...(notRequested.length === 0 ? {} : { notRequested }),

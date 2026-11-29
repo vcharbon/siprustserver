@@ -82,9 +82,10 @@ const STEPPED_FLOW = [
   { id: "i1", op: "inject", action: "operation:restart-worker", after: ["s1"] }
 ]
 
-/** What a source cell states beside its id: its tags, and whether its document injects `restart-worker` as a step. */
+/** What a source cell states beside its id: its tags, its planes, and whether its document injects `restart-worker` as a step. */
 interface SourceOptions {
   readonly tags?: ReadonlyArray<string>
+  readonly planes?: CompiledCell.CompiledCell["planes"]
   readonly stepped?: boolean
 }
 
@@ -107,7 +108,8 @@ const sourceFile = (name: string, id: string, options: SourceOptions = {}): Case
     } as unknown as Pivot.PivotV3,
     resources: {},
     claims: { [Postcondition.CALL_RECORDS]: { count: 1 } },
-    ...(options.tags === undefined ? {} : { tags: options.tags })
+    ...(options.tags === undefined ? {} : { tags: options.tags }),
+    ...(options.planes === undefined ? {} : { planes: options.planes })
   }
   return { ...file(name), cells: [cell] }
 }
@@ -303,8 +305,11 @@ describe("the endpoints at a lane's called end", () => {
     expect(calledOf(placing(["alice"], [{ from: "alice", dials: [] }]))).toEqual([])
   })
 
-  it("are a compiled cell's", async () => {
+  it("are a compiled cell's, beside the planes it injects: its signalling where its case states none", async () => {
     const compiled = await compile([sourceFile("called", "called-1")], null, DECLARED)
-    expect(compiled._tag === "Success" ? compiled.success.cells.map((cell) => cell.called) : compiled.failure).toEqual([["bob"]])
+    expect(compiled._tag === "Success" ? compiled.success.cells.map((cell) => [cell.called, cell.planes]) : compiled.failure)
+      .toEqual([[["bob"], ["signalling"]]])
+    const media = await compile([sourceFile("media", "media-1", { planes: ["signalling", "media"] })], null, DECLARED)
+    expect(media._tag === "Success" ? media.success.cells.map((cell) => cell.planes) : media.failure).toEqual([["signalling", "media"]])
   })
 })
