@@ -41,9 +41,9 @@ pub use port::{
     AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, OpenSide, Probe, SessionReport,
     SideReport, Tally, Unreachable,
 };
-pub use queue::RelayCounts;
+pub use queue::{RelayBacklog, RelayCounts};
 pub(crate) use relay::WorkerRelay;
-pub use relay::{MediaRelay, RelayBounds};
+pub use relay::{InvalidRelayBounds, MediaRelay, RelayBounds};
 
 /// The reason phrase of the 503 a call the relay granted no session gets.
 pub const NO_ANCHOR_REASON: &str = "Service Unavailable - no media relay session";

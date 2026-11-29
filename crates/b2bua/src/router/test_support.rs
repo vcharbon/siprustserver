@@ -123,15 +123,17 @@ pub async fn node_probed(
         tune,
         services,
         turn_probe,
+        Arc::new(NoopLimiter),
         #[cfg(feature = "media")]
         None,
     )
     .await
 }
 
-/// [`node_probed`] given the media relay `anchor` ([`crate::anchor`]);
-/// `None` anchors nothing.
+/// [`node_probed`] on `limiter`, given the media relay `anchor`
+/// ([`crate::anchor`]); `None` anchors nothing.
 #[cfg(feature = "media")]
+#[allow(clippy::too_many_arguments)]
 pub async fn node_anchored(
     net: &SimulatedSignalingNetwork,
     ordinal: &str,
@@ -139,13 +141,15 @@ pub async fn node_anchored(
     tune: impl FnOnce(&mut B2buaConfig),
     services: Vec<crate::rules::ServiceDef>,
     turn_probe: crate::turn_probe::TurnProbes,
+    limiter: Arc<dyn crate::limiter::CallLimiter>,
     anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
 ) -> Node {
-    node_given(net, ordinal, decision, tune, services, turn_probe, anchor).await
+    node_given(net, ordinal, decision, tune, services, turn_probe, limiter, anchor).await
 }
 
-/// The node [`node_probed`] spawns, given, with the `media` feature, the
-/// media relay `anchor`.
+/// The node [`node_probed`] spawns on `limiter`, given, with the `media`
+/// feature, the media relay `anchor`.
+#[allow(clippy::too_many_arguments)]
 async fn node_given(
     net: &SimulatedSignalingNetwork,
     ordinal: &str,
@@ -153,6 +157,7 @@ async fn node_given(
     tune: impl FnOnce(&mut B2buaConfig),
     services: Vec<crate::rules::ServiceDef>,
     turn_probe: crate::turn_probe::TurnProbes,
+    limiter: Arc<dyn crate::limiter::CallLimiter>,
     #[cfg(feature = "media")] anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
 ) -> Node {
     let clock = Clock::test_at(0);
@@ -198,7 +203,7 @@ async fn node_given(
         config,
         identity: String::new(),
         decision,
-        limiter: Arc::new(NoopLimiter),
+        limiter,
         cdr: Arc::new(cdr.clone()),
         store: Arc::new(InMemoryCallStore::new()),
         store_faults: Default::default(),

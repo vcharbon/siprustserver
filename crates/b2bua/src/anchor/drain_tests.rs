@@ -15,7 +15,11 @@ use crate::anchor::{
 };
 use crate::decision::ScriptedDecisionEngine;
 use crate::drain::{DrainBounds, DrainExit};
-use crate::router::test_relay::{node_on, PAIR};
+use crate::limiter::{
+    AdmitOutcome, CallLimiter, LimiterEntry, LimiterHeld, LimiterReports, RefreshAnswer,
+    RefreshCall, ReleaseAnswer,
+};
+use crate::router::test_relay::{node_limited, node_on, PAIR};
 
 /// A relay that answers a release only once the test lets one go, keeping
 /// the name of each release it answered.
@@ -50,6 +54,38 @@ impl AnchorPort for Gated {
     }
 }
 
+/// A call limiter that never answers a release, so a flush of its queue
+/// lasts its bound.
+struct Unanswering;
+
+#[async_trait]
+impl CallLimiter for Unanswering {
+    fn admit_budget(&self) -> Duration {
+        crate::limiter::LOCAL_ADMIT_BUDGET
+    }
+
+    async fn admit(
+        &self,
+        _: &str,
+        _: u64,
+        _: &LimiterHeld,
+        _: &[LimiterEntry],
+        _: bool,
+    ) -> AdmitOutcome {
+        AdmitOutcome::NotSent
+    }
+
+    async fn release(&self, _: &[String]) -> ReleaseAnswer {
+        std::future::pending().await
+    }
+
+    async fn refresh(&self, _: &[RefreshCall]) -> RefreshAnswer {
+        RefreshAnswer::Unavailable
+    }
+
+    fn report_to(&self, _: LimiterReports) {}
+}
+
 const BOUNDS: DrainBounds = DrainBounds {
     grace: Duration::from_secs(5),
     floor: Duration::from_secs(1),
@@ -81,6 +117,31 @@ async fn a_worker_drained_with_releases_queued_sends_them_before_it_exits() {
     assert_eq!(outcome.exit, DrainExit::Quiescent);
     assert_eq!(outcome.elapsed, Duration::from_secs(1), "the exit followed the last answer");
     assert_eq!(node.core.relay_counts(), Some(RelayCounts::default()), "nothing given up");
+}
+
+/// A call ends while the drain's flush is in progress, after the relay's
+/// queue first emptied: the limiter's half of the flush still runs (its
+/// queue is held, so it lasts its bound), and the call's release is handed
+/// over then. The exit waits for it to be sent.
+#[tokio::test(start_paused = true)]
+async fn a_release_handed_over_after_the_relay_queue_emptied_is_sent_before_the_exit() {
+    let relay = Arc::new(Gated { go: Semaphore::new(0), released: Mutex::default() });
+    let decision = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.2", 9));
+    let node = node_limited(decision, Arc::new(Unanswering), relay.clone()).await;
+    let ctx = node.core.router_ctx().clone();
+    ctx.limiter.release("limiter-key-1");
+    let drain = tokio::spawn(async move { (node.core.drain(BOUNDS).await, node) });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let worker_relay = ctx.anchor.as_ref().expect("the worker is given the relay");
+    assert_eq!(worker_relay.unsent(), 0, "the relay's queue is empty, its flush done");
+    worker_relay.hand_over(AnchorCommand::Release(Release::new(NAMES[0])));
+    tokio::time::sleep(BOUNDS.release_flush).await;
+    assert!(!drain.is_finished(), "the limiter's flush ended; the exit waits for the release");
+
+    relay.go.add_permits(1);
+    let (outcome, _node) = drain.await.unwrap();
+    assert_eq!(*relay.released.lock().unwrap(), [NAMES[0]], "sent before the exit");
+    assert_eq!(outcome.elapsed, Duration::from_secs(1) + BOUNDS.release_flush);
 }
 
 #[tokio::test(start_paused = true)]

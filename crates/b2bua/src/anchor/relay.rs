@@ -1,8 +1,8 @@
 //! The media relay a host gives a worker ([`MediaRelay`]), its bounds
 //! ([`RelayBounds`]), and the worker's hold on it ([`WorkerRelay`]): the
 //! commands its calls hand over go through the worker's command queue
-//! (`queue`), and its openings through their own bound and breaker
-//! (`opening`).
+//! (`queue`), and its openings through the queue's admission, their own
+//! bound and the breaker (`opening`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,19 +10,19 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 
 use super::breaker::OpenBreaker;
-use super::queue::{CommandQueue, RelayCounts};
+use super::queue::{CommandQueue, RelayBacklog, RelayCounts};
 use super::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, NoticeAddress, Open};
 use crate::limiter::release_queue::ReleaseFlush;
 use crate::setup_budget::SetupBudget;
 
 /// The media relay a host gives a worker: the port it drives, where the
 /// relay sends the notices of the sessions this worker commands, and the
-/// worker's bounds on it.
+/// worker's bounds on it, valid ([`RelayBounds::validate`]).
 #[derive(Clone)]
 pub struct MediaRelay {
     pub port: Arc<dyn AnchorPort>,
     pub notices: NoticeAddress,
-    pub bounds: RelayBounds,
+    bounds: RelayBounds,
 }
 
 impl MediaRelay {
@@ -32,9 +32,15 @@ impl MediaRelay {
         Self { port, notices, bounds: RelayBounds::default() }
     }
 
-    /// This relay under `bounds`.
-    pub fn with_bounds(self, bounds: RelayBounds) -> Self {
-        Self { bounds, ..self }
+    /// This relay under `bounds`; `Err` naming the bound out of range.
+    pub fn with_bounds(self, bounds: RelayBounds) -> Result<Self, InvalidRelayBounds> {
+        bounds.validate()?;
+        Ok(Self { bounds, ..self })
+    }
+
+    /// The worker's bounds on this relay.
+    pub fn bounds(&self) -> RelayBounds {
+        self.bounds
     }
 }
 
@@ -50,12 +56,22 @@ pub struct RelayBounds {
     /// How long an open breaker refuses every opening at once. Default 5 s.
     pub breaker_open: Duration,
     /// The session names the command queue holds, an opening missed and
-    /// still awaited counted as one, past which a new opening is refused.
-    /// Default 10 000.
+    /// still awaited counted as one, past which a new opening is refused:
+    /// the queue's memory bound. Default 10 000.
     pub queue_cap: usize,
-    /// How long a queued command whose send failed is retried, counted
-    /// from its name's oldest queued command, and how long an opening
-    /// missed is awaited for its late answer. Default 30 s.
+    /// The commands sent at once, each of its own name. Default 16.
+    pub in_flight: usize,
+    /// The commands waiting to be sent, past which a new opening is
+    /// refused. Below `queue_cap`. Default 500.
+    pub admit_pending: usize,
+    /// How long the oldest command waiting to be sent may have waited
+    /// before a new opening is refused. Default 200 ms.
+    pub admit_wait: Duration,
+    /// A command is given up at a failed send of its own once its hand-over
+    /// and the first of its name's failed sends in a row are this long ago,
+    /// and at any failed send once its hand-over is this long ago and the
+    /// relay answered no send since; an opening missed is awaited this long
+    /// for its late answer. Default 30 s.
     pub retry: Duration,
     /// The longest one command's send is awaited; past it the send failed.
     /// Default 1 s.
@@ -69,9 +85,53 @@ impl Default for RelayBounds {
             breaker_misses: 3,
             breaker_open: Duration::from_secs(5),
             queue_cap: 10_000,
+            in_flight: 16,
+            admit_pending: 500,
+            admit_wait: Duration::from_millis(200),
             retry: Duration::from_secs(30),
             send: Duration::from_secs(1),
         }
+    }
+}
+
+/// A [`RelayBounds`] refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidRelayBounds {
+    #[error("the relay bound `{0}` is zero")]
+    Zero(&'static str),
+    #[error(
+        "the relay bound `admit_pending` ({admit_pending}) is not below `queue_cap` ({queue_cap})"
+    )]
+    AdmitPastCap { admit_pending: usize, queue_cap: usize },
+}
+
+impl RelayBounds {
+    /// `Err` naming the first bound out of range: a zero `open`, `send`,
+    /// `retry`, `admit_wait`, `queue_cap`, `in_flight`, `admit_pending` or
+    /// `breaker_misses`, or an `admit_pending` not below `queue_cap`.
+    pub fn validate(&self) -> Result<(), InvalidRelayBounds> {
+        let durations = [
+            ("open", self.open),
+            ("send", self.send),
+            ("retry", self.retry),
+            ("admit_wait", self.admit_wait),
+        ];
+        let counts = [
+            ("queue_cap", self.queue_cap),
+            ("in_flight", self.in_flight),
+            ("admit_pending", self.admit_pending),
+            ("breaker_misses", self.breaker_misses as usize),
+        ];
+        let zero = durations.iter().find(|(_, d)| d.is_zero()).map(|(field, _)| *field);
+        let zero = zero.or_else(|| counts.iter().find(|(_, n)| *n == 0).map(|(field, _)| *field));
+        if let Some(field) = zero {
+            return Err(InvalidRelayBounds::Zero(field));
+        }
+        if self.admit_pending >= self.queue_cap {
+            let (admit_pending, queue_cap) = (self.admit_pending, self.queue_cap);
+            return Err(InvalidRelayBounds::AdmitPastCap { admit_pending, queue_cap });
+        }
+        Ok(())
     }
 }
 
@@ -127,7 +187,7 @@ impl WorkerRelay {
         self.queue.flush(within).await
     }
 
-    /// The commands a flush still has to send: none once stopped.
+    /// What a flush still waits for: none once stopped.
     pub(crate) fn unsent(&self) -> usize {
         self.queue.unsent()
     }
@@ -137,9 +197,38 @@ impl WorkerRelay {
         self.queue.counts()
     }
 
+    /// What the worker's command queue holds now.
+    pub(crate) fn backlog(&self) -> RelayBacklog {
+        self.queue.backlog()
+    }
+
     /// The worker crashed: its queued commands are lost as they stand, and
     /// every opening still awaited for its late answer is dropped.
     pub(crate) fn stop(&self) {
         self.queue.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_bounds_are_valid() {
+        assert_eq!(RelayBounds::default().validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_zero_bound_or_an_admission_past_the_cap_is_refused_by_name() {
+        let zero_send = RelayBounds { send: Duration::ZERO, ..RelayBounds::default() };
+        let port = Arc::new(crate::router::test_relay::Relay::default());
+        let refused = MediaRelay::new(port, NoticeAddress::new("w0")).with_bounds(zero_send).err();
+        assert_eq!(refused, Some(InvalidRelayBounds::Zero("send")));
+        assert_eq!(refused.map(|e| e.to_string()), Some("the relay bound `send` is zero".into()));
+        let no_pool = RelayBounds { in_flight: 0, ..RelayBounds::default() };
+        assert_eq!(no_pool.validate(), Err(InvalidRelayBounds::Zero("in_flight")));
+        let past = RelayBounds { admit_pending: 10_000, ..RelayBounds::default() };
+        let why = InvalidRelayBounds::AdmitPastCap { admit_pending: 10_000, queue_cap: 10_000 };
+        assert_eq!(past.validate(), Err(why));
     }
 }

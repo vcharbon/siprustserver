@@ -171,8 +171,12 @@ fn spawned(
     (anchor, sip_addr): (Relay, SocketAddr),
 ) -> B2buaCore {
     let notices = b2bua::anchor::NoticeAddress::new(sip_addr.to_string());
-    let given = anchor
-        .map(|(port, bounds)| b2bua::anchor::MediaRelay::new(port, notices).with_bounds(bounds));
+    let given = anchor.map(|(port, bounds)| {
+        let relay = b2bua::anchor::MediaRelay::new(port, notices);
+        relay
+            .with_bounds(bounds)
+            .unwrap_or_else(|refused| panic!("a test's relay bounds: {refused}"))
+    });
     B2buaCore::spawn_anchored(endpoint, deps, services, overload, given)
 }
 

@@ -9,6 +9,7 @@ use sip_clock::testkit::advance_settled;
 use super::*;
 use crate::anchor::relay::RelayBounds;
 use crate::anchor::{Answer, Probe, SessionReport, Unreachable};
+use crate::limiter::release_queue::ReleaseFlush;
 
 /// A relay port whose openings answer a grant after `delay`, or never while
 /// `hung`, logging every opening asked and every command sent.
@@ -64,10 +65,16 @@ struct Rig {
 
 impl Rig {
     fn new(slow: Slow, bounds: RelayBounds) -> Self {
+        let rig = Self::idle(slow, bounds);
+        tokio::spawn(rig.queue.clone().run());
+        rig
+    }
+
+    /// The rig, its queue's dispatcher not started.
+    fn idle(slow: Slow, bounds: RelayBounds) -> Self {
         let slow = Arc::new(slow);
         let port: Arc<dyn AnchorPort> = slow.clone();
         let queue = CommandQueue::new(port.clone(), &bounds);
-        tokio::spawn(queue.clone().run());
         let breaker = OpenBreaker::new(bounds.breaker_misses, bounds.breaker_open);
         Self { slow, port, queue, breaker, bounds }
     }
@@ -130,15 +137,62 @@ async fn an_opening_whose_late_answer_never_lands_is_dropped_after_the_retry_bou
     );
     let (answer, _) = rig.open("a", budget(Duration::from_secs(5))).await;
     assert_eq!(answer, refused(UNANSWERED));
-    assert!(!rig.queue.admits_open(), "the opening awaited fills the queue of one");
     let (answer, _) = rig.open("b", budget(Duration::from_secs(5))).await;
-    assert_eq!(answer, refused(QUEUE_FULL));
+    assert_eq!(answer, refused(QUEUE_FULL), "the opening awaited fills the queue of one");
     assert_eq!(rig.slow.asked.load(Ordering::SeqCst), 1, "the relay is not asked");
 
     advance_settled(rig.bounds.retry).await;
     settle().await;
-    assert!(rig.queue.admits_open(), "no longer awaited");
+    assert_eq!(rig.queue.admit(), Ok(()), "no longer awaited");
     assert!(rig.sent().is_empty(), "no grant landed, nothing to release");
+}
+
+/// The queue's admission comes before the relay is asked: an opening
+/// refused for a queue behind costs no wait and is counted apart.
+#[tokio::test(start_paused = true)]
+async fn an_opening_behind_a_queue_past_its_admission_bound_is_refused_at_once() {
+    let rig =
+        Rig::idle(Slow::default(), RelayBounds { admit_pending: 1, ..RelayBounds::default() });
+    for name in ["x", "y"] {
+        rig.queue.push(AnchorCommand::Release(Release::new(name)));
+    }
+    let (answer, waited) = rig.open("a", budget(Duration::from_secs(5))).await;
+    assert_eq!((answer, waited), (refused(QUEUE_BEHIND), Duration::ZERO));
+    assert_eq!(rig.slow.asked.load(Ordering::SeqCst), 0, "the relay is not asked");
+    let counts = rig.queue.counts();
+    assert_eq!((counts.refused_behind, counts.refused_full), (1, 0));
+}
+
+/// A drained worker's flush waits for an opening missed and still awaited:
+/// its late grant's release is sent before the flush returns.
+#[tokio::test(start_paused = true)]
+async fn a_flush_waits_for_an_opening_awaited_and_sends_its_late_grant_s_release() {
+    let late = Duration::from_millis(500);
+    let rig = Rig::new(Slow { delay: late, ..Slow::default() }, RelayBounds::default());
+    let (answer, _) = rig.open("a", budget(Duration::from_secs(5))).await;
+    assert_eq!(answer, refused(UNANSWERED));
+    assert_eq!(rig.queue.unsent(), 1, "the opening awaited");
+    let flush = rig.queue.flush(Duration::from_secs(1)).await;
+    let waited = late - rig.bounds.open;
+    assert_eq!(flush, ReleaseFlush { queued: 1, given_up: 0, elapsed: waited });
+    assert_eq!(rig.sent(), [AnchorCommand::Release(Release::new("a"))]);
+}
+
+/// An opening still awaited at the flush's bound is given up, counted as a
+/// release given up once, and no longer awaited.
+#[tokio::test(start_paused = true)]
+async fn an_opening_still_awaited_at_the_flush_bound_is_given_up_and_counted_once() {
+    let rig =
+        Rig::new(Slow { hung: AtomicBool::new(true), ..Slow::default() }, RelayBounds::default());
+    let (answer, _) = rig.open("a", budget(Duration::from_secs(5))).await;
+    assert_eq!(answer, refused(UNANSWERED));
+    let within = Duration::from_millis(500);
+    let flush = rig.queue.flush(within).await;
+    assert_eq!(flush, ReleaseFlush { queued: 1, given_up: 1, elapsed: within });
+    settle().await;
+    assert_eq!(rig.queue.unsent(), 0, "abandoned");
+    assert_eq!(rig.queue.flush(within).await.given_up, 0, "given up once");
+    assert_eq!(rig.queue.counts().releases_given_up, 1);
 }
 
 #[tokio::test(start_paused = true)]

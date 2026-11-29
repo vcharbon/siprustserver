@@ -30,10 +30,11 @@ pub(crate) struct OpenBreaker {
 }
 
 impl OpenBreaker {
-    /// A closed breaker opening after `misses` misses in a row, for
+    /// A closed breaker opening after `misses` misses in a row, at least
+    /// one ([`RelayBounds::validate`](super::RelayBounds::validate)), for
     /// `open_for`.
     pub(crate) fn new(misses: u32, open_for: Duration) -> Self {
-        Self { misses: misses.max(1), open_for, state: Mutex::new(State::Closed { misses: 0 }) }
+        Self { misses, open_for, state: Mutex::new(State::Closed { misses: 0 }) }
     }
 
     /// The breaker's state. Each step writes it whole, so a poisoned lock is

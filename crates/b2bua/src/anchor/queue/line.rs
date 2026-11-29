@@ -1,0 +1,526 @@
+//! The state of a worker's relay command queue ([`State`]): what each session
+//! name has queued and in flight, and two indices over the names. `ages`
+//! holds every name with a command queued, by its oldest queued command's
+//! hand-over; `ready` holds the names that may send now (a command queued,
+//! none in flight), by that hand-over or the end of the name's own backoff,
+//! whichever is later. Every change of a name goes through [`State::edit`],
+//! which restates the name's keys in both indices and the count of queued
+//! commands before it returns, and forgets a name left with nothing.
+
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Bound;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::time::Instant;
+
+use super::{RelayBacklog, RelayCounts};
+use crate::anchor::relay::RelayBounds;
+use crate::anchor::{AnchorCommand, AnchorSideId, Far, Release, Unaddressed};
+
+/// The wait before the first send after a failed send.
+pub(super) const BACKOFF_INITIAL: Duration = Duration::from_millis(200);
+
+/// The longest wait between two sends while the relay keeps failing.
+pub(super) const BACKOFF_MAX: Duration = Duration::from_secs(5);
+
+/// A key of an index: an instant, and the name's own number, which keeps
+/// two names' keys apart.
+type Key = (Instant, u64);
+
+/// What one side of a name last stated and has not sent.
+enum Statement {
+    Far(Far),
+    Unaddressed,
+}
+
+/// The command a name has in flight: when it was handed over, when its send
+/// started, and the number its settle must name.
+struct Sending {
+    command: AnchorCommand,
+    at: Instant,
+    started: Instant,
+    ticket: u64,
+}
+
+/// What one name has queued and in flight, each queued command with the
+/// instant it was handed over.
+struct Pending {
+    seq: u64,
+    caller: Option<(Statement, Instant)>,
+    callee: Option<(Statement, Instant)>,
+    release: Option<Instant>,
+    /// A release was handed over: it is queued or in flight, and no
+    /// statement is queued after it.
+    released: bool,
+    sending: Option<Sending>,
+    /// The name's own failed sends in a row, the first of them at
+    /// `failing_since`, and no send of it before `cool_until`.
+    failures: u32,
+    failing_since: Option<Instant>,
+    cool_until: Option<Instant>,
+    age_key: Option<Key>,
+    ready_key: Option<Key>,
+}
+
+/// What a sweep or an exit gave up, by kind.
+#[derive(Default)]
+struct GivenUp {
+    releases: u64,
+    statements: u64,
+}
+
+impl GivenUp {
+    fn count(&mut self, command: &AnchorCommand) {
+        match command {
+            AnchorCommand::Release(_) => self.releases += 1,
+            AnchorCommand::Far(_) | AnchorCommand::Unaddressed(_) => self.statements += 1,
+        }
+    }
+}
+
+impl Pending {
+    fn new(seq: u64) -> Self {
+        Self {
+            seq,
+            caller: None,
+            callee: None,
+            release: None,
+            released: false,
+            sending: None,
+            failures: 0,
+            failing_since: None,
+            cool_until: None,
+            age_key: None,
+            ready_key: None,
+        }
+    }
+
+    fn side(&mut self, side: AnchorSideId) -> &mut Option<(Statement, Instant)> {
+        match side {
+            AnchorSideId::Caller => &mut self.caller,
+            AnchorSideId::Callee => &mut self.callee,
+        }
+    }
+
+    fn queued(&self) -> usize {
+        usize::from(self.caller.is_some())
+            + usize::from(self.callee.is_some())
+            + usize::from(self.release.is_some())
+    }
+
+    /// The hand-over of its oldest queued command.
+    fn oldest(&self) -> Option<Instant> {
+        let caller = self.caller.as_ref().map(|(_, at)| *at);
+        let callee = self.callee.as_ref().map(|(_, at)| *at);
+        [caller, callee, self.release].into_iter().flatten().min()
+    }
+
+    /// `command`, handed over at `at`: a statement takes its side's place,
+    /// the newer of a far address and an unaddressed side standing; the
+    /// first release drops the sides' statements; once released, the name
+    /// takes nothing more.
+    fn take(&mut self, command: AnchorCommand, at: Instant) {
+        if self.released {
+            return;
+        }
+        match command {
+            AnchorCommand::Release(_) => {
+                self.caller = None;
+                self.callee = None;
+                self.release = Some(at);
+                self.released = true;
+            }
+            AnchorCommand::Far(far) => {
+                let side = far.side;
+                *self.side(side) = Some((Statement::Far(far), at));
+            }
+            AnchorCommand::Unaddressed(unaddressed) => {
+                *self.side(unaddressed.side) = Some((Statement::Unaddressed, at));
+            }
+        }
+    }
+
+    /// Its next command, the caller side's statement, then the callee
+    /// side's, then the release, put in flight as `ticket`.
+    fn send_next(&mut self, name: &str, now: Instant, ticket: u64) -> Option<AnchorCommand> {
+        let (command, at) = self.next_command(name)?;
+        let sending = Sending { command: command.clone(), at, started: now, ticket };
+        self.sending = Some(sending);
+        Some(command)
+    }
+
+    fn next_command(&mut self, name: &str) -> Option<(AnchorCommand, Instant)> {
+        for side in [AnchorSideId::Caller, AnchorSideId::Callee] {
+            if let Some((statement, at)) = self.side(side).take() {
+                let command = match statement {
+                    Statement::Far(far) => AnchorCommand::Far(far),
+                    Statement::Unaddressed => {
+                        AnchorCommand::Unaddressed(Unaddressed::new(name, side))
+                    }
+                };
+                return Some((command, at));
+            }
+        }
+        let at = self.release.take()?;
+        Some((AnchorCommand::Release(Release::new(name)), at))
+    }
+
+    /// `command`, handed over at `at`, whose send failed, queued again
+    /// unless a newer statement of its side or the name's release took its
+    /// place.
+    fn put_back(&mut self, command: AnchorCommand, at: Instant) {
+        let (side, statement) = match command {
+            AnchorCommand::Release(_) => {
+                self.release = Some(at);
+                return;
+            }
+            _ if self.released => return,
+            AnchorCommand::Far(far) => (far.side, Statement::Far(far)),
+            AnchorCommand::Unaddressed(unaddressed) => (unaddressed.side, Statement::Unaddressed),
+        };
+        let slot = self.side(side);
+        if slot.is_none() {
+            *slot = Some((statement, at));
+        }
+    }
+
+    /// Give up the queued commands handed over after `answered`, the last
+    /// answered send, and at or before `cutoff`.
+    fn give_up_unanswered(
+        &mut self,
+        answered: Option<Instant>,
+        cutoff: Instant,
+        given_up: &mut GivenUp,
+    ) {
+        let stale = |at: Instant| at <= cutoff && answered.is_none_or(|answered| answered < at);
+        for side in [AnchorSideId::Caller, AnchorSideId::Callee] {
+            if self.side(side).take_if(|(_, at)| stale(*at)).is_some() {
+                given_up.statements += 1;
+            }
+        }
+        if self.release.take_if(|at| stale(*at)).is_some() {
+            given_up.releases += 1;
+        }
+    }
+
+    /// Its commands, queued and in flight, counted as given up.
+    fn give_up(&self, given_up: &mut GivenUp) {
+        given_up.releases += u64::from(self.release.is_some());
+        given_up.statements += u64::from(self.caller.is_some()) + u64::from(self.callee.is_some());
+        if let Some(sending) = &self.sending {
+            given_up.count(&sending.command);
+        }
+    }
+}
+
+/// A command taken out of the queue to be sent, and the ticket its settle
+/// names.
+pub(super) struct Taken {
+    pub(super) name: Arc<str>,
+    pub(super) ticket: u64,
+    pub(super) command: AnchorCommand,
+}
+
+/// What the dispatcher does next.
+pub(super) enum Next {
+    Send(Taken),
+    /// Nothing to send before this instant (or before a wake, when `None`).
+    Wait(Option<Instant>),
+}
+
+/// Why the queue refuses a new opening.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// It holds its cap of names.
+    Full,
+    /// More than `admit_pending` commands wait, or the oldest waited more
+    /// than `admit_wait`.
+    Behind,
+}
+
+/// The queue's state. See the module doc.
+#[derive(Default)]
+pub(super) struct State {
+    pending: HashMap<Arc<str>, Pending>,
+    ages: BTreeMap<Key, Arc<str>>,
+    ready: BTreeMap<Key, Arc<str>>,
+    seq: u64,
+    /// Commands queued, not in flight.
+    queued: usize,
+    /// Names with a command in flight.
+    in_flight: usize,
+    /// Failed sends in a row with no send answered since each started, and
+    /// no send of any name before `retry_at`.
+    failures: u32,
+    retry_at: Option<Instant>,
+    /// When a send was last answered.
+    last_answer: Option<Instant>,
+    /// Openings missed and still awaited for their late answer.
+    pub(super) late_opens: usize,
+    /// The worker crashed: nothing is sent, flushed or waited for.
+    pub(super) stopped: bool,
+    pub(super) counts: RelayCounts,
+}
+
+impl State {
+    fn next_seq(&mut self) -> u64 {
+        self.seq = self.seq.wrapping_add(1);
+        self.seq
+    }
+
+    /// Apply `change` to `name`'s entry, then restate its keys and the
+    /// queued count, forgetting it once it has nothing queued or in flight.
+    fn edit<R>(&mut self, name: &Arc<str>, change: impl FnOnce(&mut Pending) -> R) -> Option<R> {
+        let pending = self.pending.get_mut(name)?;
+        let before = pending.queued();
+        let out = change(pending);
+        self.queued = self.queued.saturating_sub(before) + pending.queued();
+        self.index(name);
+        Some(out)
+    }
+
+    fn index(&mut self, name: &Arc<str>) {
+        let Some(pending) = self.pending.get_mut(name) else { return };
+        let oldest = pending.oldest();
+        let age = oldest.map(|at| (at, pending.seq));
+        let sendable = oldest.filter(|_| pending.sending.is_none());
+        let ready =
+            sendable.map(|at| (pending.cool_until.map_or(at, |until| until.max(at)), pending.seq));
+        let idle = oldest.is_none() && pending.sending.is_none();
+        let old_age = std::mem::replace(&mut pending.age_key, age);
+        let old_ready = std::mem::replace(&mut pending.ready_key, ready);
+        rekey(&mut self.ages, old_age, age, name);
+        rekey(&mut self.ready, old_ready, ready, name);
+        if idle {
+            self.pending.remove(name);
+        }
+    }
+
+    /// Queue `command`, handed over at `now`.
+    pub(super) fn push(&mut self, command: AnchorCommand, now: Instant) {
+        let name: Arc<str> = Arc::from(command.session());
+        if !self.pending.contains_key(&name) {
+            let seq = self.next_seq();
+            self.pending.insert(name.clone(), Pending::new(seq));
+        }
+        self.edit(&name, |pending| pending.take(command, now));
+    }
+
+    /// The next command to send at `now` with at most `limit` in flight, or
+    /// until when to wait: the ready name whose key is oldest.
+    pub(super) fn next(&mut self, now: Instant, limit: usize) -> Next {
+        if self.stopped || self.in_flight >= limit {
+            return Next::Wait(None);
+        }
+        if let Some(at) = self.retry_at.filter(|at| *at > now) {
+            return Next::Wait(Some(at));
+        }
+        let Some((&(due, _), name)) = self.ready.first_key_value() else {
+            return Next::Wait(None);
+        };
+        if due > now {
+            return Next::Wait(Some(due));
+        }
+        let name = name.clone();
+        let ticket = self.next_seq();
+        match self.edit(&name, |pending| pending.send_next(&name, now, ticket)).flatten() {
+            Some(command) => {
+                self.in_flight += 1;
+                Next::Send(Taken { name, ticket, command })
+            }
+            None => Next::Wait(None),
+        }
+    }
+
+    /// `name`'s send `ticket` was answered at `now`: the relay answers, so
+    /// no backoff stands, the name's own included.
+    pub(super) fn answered(&mut self, name: &Arc<str>, ticket: u64, now: Instant) {
+        let settled = self.edit(name, |pending| {
+            let sending = pending.sending.take_if(|sending| sending.ticket == ticket)?;
+            pending.failures = 0;
+            pending.failing_since = None;
+            pending.cool_until = None;
+            Some(sending)
+        });
+        if settled.flatten().is_none() {
+            return;
+        }
+        self.in_flight = self.in_flight.saturating_sub(1);
+        self.last_answer = Some(now);
+        self.failures = 0;
+        self.retry_at = None;
+    }
+
+    /// `name`'s send `ticket` failed at `now`. The command is given up when
+    /// its hand-over and the first of its name's failed sends in a row are
+    /// both `retry` or more before, else queued again; the name backs off on
+    /// its own failures in a row, and the whole queue does too when no send
+    /// was answered since this one started. Then every queued command past
+    /// its retry bound and handed over after the last answered send is
+    /// given up.
+    pub(super) fn failed(&mut self, name: &Arc<str>, ticket: u64, now: Instant, retry: Duration) {
+        let answered = self.last_answer;
+        let mut given_up = GivenUp::default();
+        let failed = self.edit(name, |pending| {
+            let sending = pending.sending.take_if(|sending| sending.ticket == ticket)?;
+            pending.failures = pending.failures.saturating_add(1);
+            pending.cool_until = Some(sip_clock::deadline::after(now, backoff(pending.failures)));
+            let failing_since = *pending.failing_since.get_or_insert(now);
+            if now.saturating_duration_since(sending.at.max(failing_since)) >= retry {
+                given_up.count(&sending.command);
+            } else {
+                pending.put_back(sending.command, sending.at);
+            }
+            Some(sending.started)
+        });
+        let Some(started) = failed.flatten() else { return };
+        self.in_flight = self.in_flight.saturating_sub(1);
+        self.counts.failed_sends += 1;
+        if answered.is_none_or(|answered| answered < started) {
+            self.back_off(now);
+        }
+        self.give_up_unanswered(now, retry, &mut given_up);
+        self.add_given_up(&given_up);
+    }
+
+    /// The whole queue waits a backoff that doubles with each call in a row.
+    pub(super) fn back_off(&mut self, now: Instant) {
+        self.failures = self.failures.saturating_add(1);
+        self.retry_at = Some(sip_clock::deadline::after(now, backoff(self.failures)));
+    }
+
+    /// Give up every queued command past its retry bound at `now` and
+    /// handed over after the last answered send.
+    fn give_up_unanswered(&mut self, now: Instant, retry: Duration, given_up: &mut GivenUp) {
+        let Some(cutoff) = now.checked_sub(retry) else { return };
+        let stale: Vec<Arc<str>> =
+            self.ages.range(..=(cutoff, u64::MAX)).map(|(_, name)| name.clone()).collect();
+        let answered = self.last_answer;
+        for name in &stale {
+            self.edit(name, |pending| pending.give_up_unanswered(answered, cutoff, given_up));
+        }
+    }
+
+    fn add_given_up(&mut self, given_up: &GivenUp) {
+        self.counts.releases_given_up += given_up.releases;
+        self.counts.statements_given_up += given_up.statements;
+        let total = given_up.releases + given_up.statements;
+        if total > 0 {
+            tracing::debug!(
+                given_up = total,
+                "relay commands given up past the retry bound; the reconciliation and the relay's \
+                 timeouts take them"
+            );
+        }
+    }
+
+    /// Every send in flight failed at `now` (its dispatcher is gone); how
+    /// many.
+    pub(super) fn fail_in_flight(&mut self, now: Instant, retry: Duration) -> usize {
+        let in_flight: Vec<(Arc<str>, u64)> = self
+            .pending
+            .iter()
+            .filter_map(|(name, p)| p.sending.as_ref().map(|s| (name.clone(), s.ticket)))
+            .collect();
+        for (name, ticket) in &in_flight {
+            self.failed(name, *ticket, now, retry);
+        }
+        in_flight.len()
+    }
+
+    /// No backoff stands, the queue's or any name's: everything queued may
+    /// leave at `now`.
+    pub(super) fn clear_backoff(&mut self, now: Instant) {
+        self.failures = 0;
+        self.retry_at = None;
+        let after_now = (Bound::Excluded((now, u64::MAX)), Bound::Unbounded);
+        let cooling: Vec<Arc<str>> = self.ready.range(after_now).map(|(_, n)| n.clone()).collect();
+        for name in &cooling {
+            self.edit(name, |pending| pending.cool_until = None);
+        }
+    }
+
+    /// Give up everything queued and in flight, and every opening awaited
+    /// for its late answer, counted; how many.
+    pub(super) fn give_up_all(&mut self) -> usize {
+        let mut given_up = GivenUp::default();
+        for pending in self.pending.values() {
+            pending.give_up(&mut given_up);
+        }
+        given_up.releases += self.late_opens as u64;
+        self.late_opens = 0;
+        self.pending.clear();
+        self.ages.clear();
+        self.ready.clear();
+        self.queued = 0;
+        self.in_flight = 0;
+        self.counts.releases_given_up += given_up.releases;
+        self.counts.statements_given_up += given_up.statements;
+        usize::try_from(given_up.releases + given_up.statements).unwrap_or(usize::MAX)
+    }
+
+    /// Whether a new opening may be tried at `now` under `bounds`, a
+    /// refusal counted.
+    pub(super) fn admit(&mut self, now: Instant, bounds: &RelayBounds) -> Result<(), Refusal> {
+        if self.pending.len() + self.late_opens >= bounds.queue_cap {
+            self.counts.refused_full += 1;
+            return Err(Refusal::Full);
+        }
+        if self.queued > bounds.admit_pending || self.oldest_wait(now) > bounds.admit_wait {
+            self.counts.refused_behind += 1;
+            return Err(Refusal::Behind);
+        }
+        Ok(())
+    }
+
+    fn oldest_wait(&self, now: Instant) -> Duration {
+        self.ages
+            .first_key_value()
+            .map_or(Duration::ZERO, |(&(at, _), _)| now.saturating_duration_since(at))
+    }
+
+    /// What a flush still waits for: the commands queued and in flight, and
+    /// the openings awaited for their late answer; none once stopped.
+    pub(super) fn unsent(&self) -> usize {
+        match self.stopped {
+            true => 0,
+            false => self.queued + self.in_flight + self.late_opens,
+        }
+    }
+
+    /// The commands queued and in flight.
+    #[cfg(test)]
+    pub(super) fn commands(&self) -> usize {
+        self.queued + self.in_flight
+    }
+
+    /// What the queue holds at `now`.
+    pub(super) fn backlog(&self, now: Instant) -> RelayBacklog {
+        RelayBacklog {
+            waiting: self.queued,
+            in_flight: self.in_flight,
+            late_opens: self.late_opens,
+            oldest_wait: self.oldest_wait(now),
+        }
+    }
+}
+
+/// Move `name` in `index` from `old` to `new`.
+fn rekey(index: &mut BTreeMap<Key, Arc<str>>, old: Option<Key>, new: Option<Key>, name: &Arc<str>) {
+    if old == new {
+        return;
+    }
+    if let Some(old) = old {
+        index.remove(&old);
+    }
+    if let Some(new) = new {
+        index.insert(new, name.clone());
+    }
+}
+
+/// The wait after `failures` failed sends in a row.
+fn backoff(failures: u32) -> Duration {
+    let doublings = failures.saturating_sub(1).min(16);
+    BACKOFF_INITIAL.saturating_mul(1 << doublings).min(BACKOFF_MAX)
+}

@@ -16,6 +16,7 @@ use crate::anchor::{
 use crate::config::B2buaConfig;
 use crate::decision::CallDecisionEngine;
 use crate::initial_invite::build_initial_call;
+use crate::limiter::{CallLimiter, NoopLimiter};
 use crate::router::test_support::{invite, node_anchored, src, Node};
 
 /// The relay pair of the test relay.
@@ -54,7 +55,20 @@ pub(crate) async fn node_on(
     port: Arc<dyn AnchorPort>,
 ) -> Node {
     let net = sip_net_testkit::SimulatedSignalingNetwork::new(1);
-    node_anchored(&net, "w0", decision, tune, Vec::new(), Default::default(), Some(port)).await
+    let (turns, limiter) = (Default::default(), Arc::new(NoopLimiter));
+    node_anchored(&net, "w0", decision, tune, Vec::new(), turns, limiter, Some(port)).await
+}
+
+/// A worker deciding by `decision`, on `limiter`, given the relay `port`
+/// drives.
+pub(crate) async fn node_limited(
+    decision: Arc<dyn CallDecisionEngine>,
+    limiter: Arc<dyn CallLimiter>,
+    port: Arc<dyn AnchorPort>,
+) -> Node {
+    let net = sip_net_testkit::SimulatedSignalingNetwork::new(1);
+    let turns = Default::default();
+    node_anchored(&net, "w0", decision, |_| {}, Vec::new(), turns, limiter, Some(port)).await
 }
 
 /// The relay's address of `port` (RFC 5737).

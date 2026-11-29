@@ -1,10 +1,10 @@
 //! A call's opening on the worker's relay: refused at once when the command
-//! queue is full or the breaker is open, else awaited at most the opening's
-//! own bound within what the setup budget has left. An opening not answered
-//! by then is refused all the same, its session still owed by the call, and
-//! is awaited on, off the call, for one retry bound: a grant landing then is
-//! released by name through the queue, since the call it was for has been
-//! answered 503.
+//! queue is full or behind, or the breaker is open, else awaited at most the
+//! opening's own bound within what the setup budget has left. An opening not
+//! answered by then is refused all the same, its session still owed by the
+//! call, and is awaited on, off the call, for one retry bound or until the
+//! queue abandons it: a grant landing then is released by name through the
+//! queue, since the call it was for has been answered 503.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -14,12 +14,14 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::breaker::OpenBreaker;
-use super::queue::{CommandQueue, LateOpen};
+use super::queue::{CommandQueue, LateOpen, Refusal};
 use super::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Open, Release};
 use crate::setup_budget::SetupBudget;
 
 /// Why an opening the queue is too full for is refused.
 pub(crate) const QUEUE_FULL: &str = "the relay's command queue is full";
+/// Why an opening the queue is too far behind for is refused.
+pub(crate) const QUEUE_BEHIND: &str = "the relay's command queue is behind";
 /// Why an opening the breaker holds is refused.
 pub(crate) const BREAKER_OPEN: &str = "the relay is not answering";
 /// Why an opening its wait ran out on is refused.
@@ -40,8 +42,12 @@ pub(crate) async fn open(
     open: Open,
     budget: SetupBudget,
 ) -> Result<AnchorGrant, AnchorRefused> {
-    if !queue.admits_open() {
-        return Err(AnchorRefused(QUEUE_FULL.to_string()));
+    if let Err(refusal) = queue.admit() {
+        let why = match refusal {
+            Refusal::Full => QUEUE_FULL,
+            Refusal::Behind => QUEUE_BEHIND,
+        };
+        return Err(AnchorRefused(why.to_string()));
     }
     let Some(attempt) = breaker.attempt(Instant::now()) else {
         return Err(AnchorRefused(BREAKER_OPEN.to_string()));
@@ -72,16 +78,17 @@ pub(crate) async fn open(
 }
 
 /// Await `opening`, missed, off the call for one retry bound, or until the
-/// worker stops; a grant landing then is released by `name`.
-fn await_late(late: LateOpen, name: String, opening: Opening) {
+/// queue abandons it; a grant landing then is released by `name`, queued
+/// before the opening stops counting as awaited.
+fn await_late(mut late: LateOpen, name: String, opening: Opening) {
     observe::spawn_keeping_node(async move {
-        let queue = late.queue();
+        let retry = late.queue().retry();
         let landed = tokio::select! {
-            landed = tokio::time::timeout(queue.retry(), opening) => landed.ok(),
-            () = queue.stopped() => None,
+            landed = tokio::time::timeout(retry, opening) => landed.ok(),
+            () = late.abandoned() => None,
         };
         if let Some(Ok(_)) = landed {
-            queue.push(AnchorCommand::Release(Release::new(name)));
+            late.queue().push(AnchorCommand::Release(Release::new(name)));
         }
     });
 }
