@@ -18,13 +18,25 @@ pub(crate) use kept::KeptGenerations;
 /// The config generations one node holds, as the embedder names them. The
 /// engine sees each generation's identity, opaque, and asks the source which
 /// one a call created now pins and the values of the one a call pinned.
+///
+/// From the moment it is given to the engine, the source answers the values
+/// of every generation a live call of the cluster may pin, its current one
+/// included: a generation is installed on every node before it is current
+/// on any, and kept while a call may pin it (ADR-0073 §6). Both are asked on
+/// a turn's path, with no lock of the engine's held, and answer at once.
 pub trait ConfigGenerationSource: Send + Sync {
-    /// The generation a call created now pins: the node's current one.
+    /// The generation a call created now pins: the node's current one. Asked
+    /// once per new call, before its creation write.
     fn current(&self) -> ConfigGenerationId;
 
-    /// The values of `generation`; `None` when the source does not hold it,
-    /// never did or holds it no more. The node keeps what this answers and
-    /// asks again only of a generation it does not keep.
+    /// The values of `generation`, `None` when the source does not hold it.
+    /// `None` is final: every call pinned to `generation` is ended at its
+    /// next turn on this node, and counted; a generation still loading is
+    /// not one to answer `None` for. The node keeps each answer: a live
+    /// call's turn that reads a generation the node does not keep asks of
+    /// it, then of every generation the node keeps, dropping those answered
+    /// `None`. A turn that reads a kept generation, and a terminating call's
+    /// turn, ask nothing.
     fn values(&self, generation: ConfigGenerationId) -> Option<Arc<GenerationValues>>;
 }
 
