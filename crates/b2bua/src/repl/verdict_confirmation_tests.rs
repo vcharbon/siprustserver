@@ -22,7 +22,7 @@
 //!   the last frame at the verdict, then silence  → the one connect, never refuted
 //!   only Noops past the router-age bound          → confirmed past the silence bound
 //!   hearing: a new generation that wrote nothing  → unheard until its first write
-//!   hearing: the peer left the set               → unheard, then no flow once confirmed
+//!   hearing: the peer left the set, still speaking → heard, then no flow once confirmed
 //!   a freeze shared with the peer after the connect → not confirmed at the thaw
 //!   the same freeze as a clock jump, any poll order  → not confirmed
 //!   no address found, one kept                   → the connect goes to it: not confirmed
@@ -711,11 +711,11 @@ async fn a_restarted_peer_is_not_heard_until_its_new_generation_writes() {
     assert_eq!(sup.hearing(PEER), Hearing::Heard, "its first write: heard");
 }
 
-/// A peer that left the membership set is not heard while its departure
-/// waits on its stream's confirmation, frames arriving or not; once the
-/// stream ends and the departure is confirmed, no flow runs.
+/// A peer that left the membership set is heard as a member is while its
+/// departure waits on its stream's confirmation and the stream speaks; once
+/// the stream ends and the departure is confirmed, no flow runs.
 #[tokio::test(start_paused = true)]
-async fn a_peer_leaving_the_set_is_not_heard_while_its_departure_is_confirmed() {
+async fn a_peer_leaving_the_set_is_heard_until_its_departure_is_confirmed() {
     let (sup, script, membership) = backing_up_in(fast_config()).await;
     tick(1_000).await;
     assert_eq!(sup.hearing(PEER), Hearing::Heard, "a streaming member: heard");
@@ -723,7 +723,7 @@ async fn a_peer_leaving_the_set_is_not_heard_while_its_departure_is_confirmed() 
     membership.remove(PEER);
     tick(500).await;
     assert!(sup.heard_from_since(PEER, Instant::now() - Duration::from_millis(450)));
-    assert_eq!(sup.hearing(PEER), Hearing::Unheard, "its stream speaks, it left the set: unheard");
+    assert_eq!(sup.hearing(PEER), Hearing::Heard, "it left the set, its stream speaks: heard");
 
     script.answer(Answer::Refuse);
     script.hang_up();

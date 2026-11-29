@@ -3,9 +3,9 @@
 //! over only once this node's own Backup flow from that worker confirms it
 //! dead, or a verdict here already did and nothing was heard from it since.
 //!
-//! - While the flow hears the worker ([`Hearing::Heard`]) and no confirmation
-//!   of its death is pending, the worker holds the call and the message is
-//!   left to it ([`leave`]).
+//! - While the flow hears the worker ([`Hearing::Heard`]), one leaving the
+//!   membership set included, and no confirmation of its death is pending,
+//!   the worker holds the call and the message is left to it ([`leave`]).
 //! - Otherwise, while the flow runs, the message is held while the worker's
 //!   death is asked of the flow ([`super::dead_verdict::confirm_routed`]), the
 //!   pending confirmation of a proxy's verdict included, and taken in again

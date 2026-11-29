@@ -187,14 +187,12 @@ impl ReplicationSupervisor {
 
     /// How this node hears `peer` on its Backup flow now, a pure read: a
     /// frame counts as in [`heard_from_since`](Self::heard_from_since). A peer
-    /// whose departure waits on its confirmation is not heard.
+    /// that left the membership set is read as a member is while its
+    /// departure waits: its departure loop alone confirms it, and parks it.
     pub fn hearing(&self, peer: &str) -> Hearing {
         let peers = self.inner.peers();
         let Some(entry) = peers.get(peer) else { return Hearing::NoFlow };
         let Some(rx) = entry.backup.status_rx.as_ref() else { return Hearing::NoFlow };
-        if entry.leaving.is_some() {
-            return Hearing::Unheard;
-        }
         let status = rx.borrow();
         let recent = status
             .last_live_frame_at
@@ -285,8 +283,8 @@ pub enum Hearing {
     /// No Backup flow from the peer runs: none to confirm a reading with.
     NoFlow,
     /// The flow's stream is open, its last frame arrived within
-    /// [`HEARD_WITHIN`], it comes from the incarnation whose writes the flow
-    /// last carried, and the peer is in the membership set.
+    /// [`HEARD_WITHIN`], and it comes from the incarnation whose writes the
+    /// flow last carried, the peer in the membership set or leaving it.
     Heard,
     /// The flow runs, its stream down, reconnecting, or silent.
     Unheard,
