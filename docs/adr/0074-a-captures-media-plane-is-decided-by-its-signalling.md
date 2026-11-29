@@ -3,8 +3,8 @@
 **Status:** accepted.
 
 **Owner:** `crates/sip-pcap/src/media.rs` and `crates/sip-pcap/src/media/` (statements,
-records, attachment, a call's media, its screening in `screen.rs`, `chain.rs`, `sessions.rs`),
-over `crates/media-signalling`. The example is `crates/media-anchor/tests/it/capture.rs`.
+records, attachment, a call's media, its screening in `screen.rs`, `chain.rs`, `sessions.rs`,
+`pairs.rs`), over `crates/media-signalling` and `rtp_rules::Session::opening_unseen`. The example is `crates/media-anchor/tests/it/capture.rs`.
 
 Applies ADR-0071 (the media record, the payload hash, the stream view) to a capture, and serves
 ADR-0072's screening use.
@@ -52,24 +52,33 @@ has no bind. Its only statement of where media flows is its own signalling.
 6. **Screening.** A call's media is screened by the media rules in their screening use
    (ADR-0072), within a capture's tolerance (`media/screen.rs`):
    - *The chain.* The hops of the call's legs where an initial INVITE was seen, in the order
-     of its first one there. A step from a hop to the next is a copy when the first
-     statement of each side states the same addresses at both (a proxy, or an element that
-     re-originates the call with its descriptions untouched); a relay when the caller's side
-     of the far hop and the callee's side of the near hop both state other addresses than
-     the hop beyond; anything else otherwise (`media/chain.rs`).
-   - *The signalling.* One session per hop of the call that is no copy, every message seen
-     there read into it, known at its capture instant (`media/sessions.rs`). An element that
-     relays the media may keep the Call-ID and the tags, so a session per Call-ID would
-     merge its two sides; a session per hop with copies left out keeps one
-     per dialog end the media sees. The reading of offers, answers and endings is the
-     harness's own: `media-signalling` holds it for both.
-   - *The pairs.* At each relay step, the address the element states as the callee of the
-     near hop is paired with the one it states as the caller of the far hop, RTP with RTP
-     and RTCP with RTCP when distinct, from the earlier of the first two such statements (a
-     relay grants a session's two ports at once, and relays before the capture shows its
-     second description) and again at each statement that changes either. Where no step is
-     a relay, no pair is derived: the pass-through rule judges no stream of the call, and
-     the stream's verdict says it was not applied.
+     of its first one there (`media/chain.rs`); a step goes from a hop to the next.
+   - *The signalling.* Each hop of the call is read into a session of its own, every message
+     seen there known at its capture instant (`media/sessions.rs`). An element that relays
+     the media may keep the Call-ID and the tags, so a session per Call-ID would merge its
+     two sides. An exchange the far hop of a step copies from the near hop (the same offer
+     and outcome stating the same addresses: a proxy, or an element that re-originates the
+     call with its descriptions untouched) is the near hop's exchange, read once, at the
+     earliest instant the capture saw each of its messages. Copy or relay is decided per
+     exchange; every other exchange stays in its hop's session. `media-signalling` holds the
+     reading of offers, answers and endings for the harness and the capture.
+   - *A start the capture misses.* A hop with no initial INVITE in the capture (it starts in
+     mid-call, or lost the INVITE) is a session whose opening is unseen: no packet at an
+     address it states is judged against the signalling before the first exchange the
+     capture shows answered there, and none when there is no such exchange. Its streams say
+     `start_unseen`, the call's `signalled` says `start_unseen`, and no instant is measured
+     from an answer that may not be the call's (`after_answer_us` is absent).
+   - *The pairs.* At each step, from each answered exchange of either hop on, the exchanges
+     in force at both are compared: where the caller's side of the far hop and the callee's
+     side of the near hop both state other addresses than the hop beyond, the element
+     between them relays, and the address it states as the callee of the near hop is paired
+     with the one it states as the caller of the far hop, RTP with RTP and RTCP with RTCP
+     when distinct (`media/pairs.rs`). The first pair holds from the earlier of the
+     element's two descriptions (a relay grants a session's two ports at once, and relays
+     before the capture shows its second description), a later one from the description
+     that changed it. A refused or unanswered offer pairs nothing. A stream is judged
+     pass-through when a pair in force while it lasts names its source or destination;
+     otherwise its verdict says the rule was not applied.
    - *The verdict.* A finding counts on the stream whose flow it names, else on the stream
      whose SSRC it names from the same host (its RTCP), else on no stream; a gating one
      makes the stream unfit, an advisory one fit with notes.
@@ -77,8 +86,10 @@ has no bind. Its only statement of where media flows is its own signalling.
 7. **The document.** A group of `sipflow --json` carries its call's media as `media`
    (`sip_pcap::doc::CallMediaJson`, built by `media/document.rs`): per stream its
    attachment, addresses, SSRC, counts, instants, payload types, interval figures,
-   timestamp step, numbering (RFC 3550 A.3), markers, telephone events, gaps of more than
-   200 ms, RTCP and verdict; per call its streams by verdict and every kind counted. Every
+   timestamp step, numbering (`rtp-wire`'s tracker: RFC 3550 A.1's restart, A.3's loss per
+   numbering, so a jump is no loss), markers, telephone events, gaps of more than 200 ms,
+   RTCP and verdict; per call how much of its negotiation was read, its streams by verdict
+   and every kind counted. Every
    instant is in microseconds after the group's `t0_us`. A capture fact, not enrichment: a
    transformed document keeps it. No event code, duration or end bit: a record keeps no
    payload. A stream of the example takes under 800 bytes. A case's pivot reads its `media`
@@ -106,5 +117,6 @@ has no bind. Its only statement of where media flows is its own signalling.
   guess what kind of element the capture holds.
 - A capture sees no delivery: an answer holds for both ends from its capture instant, and
   no packet in is owed forwarding, so a packet an element kept is a note, never a breach.
-- Screened wrong: a fork whose two branches state descriptions, and a callee sending before
-  a proxy's copy of its answer ([appendix](appendix/0074-a-captures-media-plane-is-decided-by-its-signalling.md)).
+- Screened wrong: a fork whose two branches state descriptions, and a serial retry whose
+  failed branch stated one
+  ([appendix](appendix/0074-a-captures-media-plane-is-decided-by-its-signalling.md)).

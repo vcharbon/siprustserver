@@ -2,16 +2,18 @@
 
 The decision part: [ADR-0074](../0074-a-captures-media-plane-is-decided-by-its-signalling.md).
 
-## Forks
+## Forks and retries
 
 The chain (§6) is the hops where an initial INVITE was seen, in time order, and each step is
-read between two consecutive hops. A fork puts its branches next to each other in that order:
-the step between two sibling branches is no step of the call, and nothing in the chain says so.
+read between two consecutive hops. A fork, or a serial retry, puts its branches next to each
+other in that order: the step between two sibling branches is no step of the call, and
+nothing in the chain says so.
 
 - **One branch states a description** (the usual fork: one callee answers, the others ring and
-  are cancelled). The step between the siblings compares a callee side that states addresses
-  with one that states none: it is no relay and no copy, so no pair is derived from it. The
-  sibling without a description adds no address to the call. The verdicts are not changed.
+  are cancelled). The step between the siblings compares the answered callee's exchange with
+  a branch whose offer nothing answered: no exchange is in force there, so no pair is
+  derived from it. The sibling without a description adds no address to the call. The
+  verdicts are not changed.
 - **Two branches state descriptions** (early media from two callees, or two answers). When the
   element offers each branch a port of its own, the step between the siblings reads as a relay:
   it pairs the first callee's address with the port the element offered the second. The first
@@ -20,21 +22,40 @@ the step between two sibling branches is no step of the call, and nothing in the
   with notes. Taking each branch's step from the hop that forked it does not fix it alone: the
   element's description toward the caller then pairs with both branches' ports, and the later
   pair ends the earlier. A correct reading pairs the description toward the caller with the
-  branch whose early dialog it answers (its To tag), which the chain does not read.
+  branch whose early dialog it answers (its To tag), which the chain does not read; an
+  element that changes the tags leaves no To tag to read it by.
+- **A serial retry whose failed branch stated a description.** The element dials a first
+  callee, who answers early (a 183 with a description) and then fails (a 486); the element
+  then dials a second callee, who answers. The failed branch's early answer stays the
+  exchange in force at its hop, and the second branch's hop follows it in the chain: the step
+  between them reads as a relay and pairs the first callee's address with the element's port
+  toward the second, as for two forked branches.
 
-A verdict on a call with two branches that state descriptions is not to be trusted. The call's
-`media` section in the flows document still holds every stream and its figures.
+A verdict on a call with two branches that state descriptions, forked or retried, is not to
+be trusted. The call's `media` section in the flows document still holds every stream and
+its figures.
 
 ## Copies and the sessions
 
-A hop that is a copy of the one before it (§6) is read into no session: the session holds the
-near hop's messages, at the instants the near hop saw them. A test holds that a copy leaves its
-own hop out and nothing more (`crates/sip-pcap/src/media/tests/chain.rs`): reading a whole leg
-out because one of its hops is a copy leaves a proxied call with no session at all.
+An exchange a hop copies from the hop before it (§6) is read once, in the near hop's session,
+at the earliest capture instant of each of its messages: the caller's offer as the near hop saw
+it, the callee's answer as the far hop did. Tests hold each half
+(`crates/sip-pcap/src/media/tests/`): a callee sending 2 ms after its answer, which a proxy
+forwards in 7 ms, is fit; a proxy between the caller and a relay copies the relay's port,
+which, read on both hops, two live sessions would state at once (`pass-through/shared`); an
+element that copies the first exchange and relays the next is paired from the second.
 
-The near hop sees the callee's answer last. When the callee's first packets leave between its
-answer at the far hop and the answer's copy at the near hop, the session does not hold the
-answer yet: the callee's stream screens unfit, `media-lifetime/before`, though
-the callee sent after it answered. A proxy that takes 7 ms to forward the answer and a callee
-that sends 2 ms after answering show it. Reading each message at the earliest hop of the copy
-chain that saw it would not.
+Copies are matched in order between consecutive hops by their offered stream and their
+outcome. Two hops that state the same addresses for two exchanges that are not the same (a
+far hop's own re-offer repeating a stream the near hop stated) read as a copy: the far one's
+messages then move the near one's instants earlier, never later than the capture saw them.
+
+## A start the capture misses
+
+A hop with no initial INVITE in the capture has no caller to name, so its statements have no
+author, and the first exchange it shows may be a re-INVITE's: an answer there is not the
+call's, and a stream's `after_answer_us` is absent rather than measured from it. A 2xx whose
+INVITE the capture lost reads as an offer the ACK would answer; without an answering ACK no
+exchange of that hop is ever answered, and nothing of its media is judged against the
+signalling. What the rules against the media itself find (numbering, timing, markers, RTCP)
+is judged on every packet.
