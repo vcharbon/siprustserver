@@ -2,11 +2,9 @@
 
 **Status:** accepted.
 
-**Owner:** the reader of a capture's media in `crates/sip-pcap/src/media.rs` and
-`crates/sip-pcap/src/media/`: the statements in `statement.rs`, the records in `keep.rs`, the
-attachment in `attach.rs`, a call's media in `call.rs`, its screening in `screen.rs`,
-`chain.rs` and `sessions.rs`, over `crates/media-signalling`. The example is
-`crates/media-anchor/tests/it/capture.rs`.
+**Owner:** `crates/sip-pcap/src/media.rs` and `crates/sip-pcap/src/media/` (statements,
+records, attachment, a call's media, its screening in `screen.rs`, `chain.rs`, `sessions.rs`),
+over `crates/media-signalling`. The example is `crates/media-anchor/tests/it/capture.rs`.
 
 Applies ADR-0071 (the media record, the payload hash, the stream view) to a capture, and serves
 ADR-0072's screening use.
@@ -35,9 +33,8 @@ has no bind. Its only statement of where media flows is its own signalling.
 3. **Capture copies.** Two identical datagrams (source, destination, bytes) less than the flow
    model's dedup window apart, by any probe once aligned, are one packet the capture saw twice,
    as two SIP datagrams are. The copy is counted on its flow and not kept. A capture point that
-   sees a path twice writes its copies up to tens of milliseconds apart, its SIP and its media
-   alike, and no timing tells such a copy from a sender's own repeat of an identical packet:
-   the repeat is read as a copy, and its count is all that is left of it.
+   sees a path twice writes its copies up to tens of milliseconds apart, SIP and media alike;
+   no timing tells such a copy from a sender's own repeat, which is read as a copy.
 4. **Attachment.** A flow (source, destination, SSRC) is attached to the statement of its
    destination in force at its first packet: the latest made at or before it, else the earliest
    after it. A capture's port reused by a later call attaches to the later call. When no
@@ -82,10 +79,10 @@ has no bind. Its only statement of where media flows is its own signalling.
    attachment, addresses, SSRC, counts, instants, payload types, interval figures,
    timestamp step, numbering (RFC 3550 A.3), markers, telephone events, gaps of more than
    200 ms, RTCP and verdict; per call its streams by verdict and every kind counted. Every
-   instant is in microseconds after the group's `t0_us`. The section is a capture fact, not
-   enrichment: a transformed document keeps it. An event's code, duration and end bit are
-   not in it: a record keeps no payload. Each stream of the example takes under 800 bytes;
-   the lists of markers, events and gaps grow with a stream.
+   instant is in microseconds after the group's `t0_us`. A capture fact, not enrichment: a
+   transformed document keeps it. No event code, duration or end bit: a record keeps no
+   payload. A stream of the example takes under 800 bytes. A case's pivot reads its `media`
+   off this section (`PCAP2TEST_PIVOT_V3.md` §12).
 8. **Anonymisation.** Every text field of the section is classified: a stream's addresses
    are rewritten by the anonymiser's text rewrite, the one the messages' bytes go through,
    so each still names the address its description states; the kinds are vocabulary. SSRCs,
@@ -109,3 +106,5 @@ has no bind. Its only statement of where media flows is its own signalling.
   guess what kind of element the capture holds.
 - A capture sees no delivery: an answer holds for both ends from its capture instant, and
   no packet in is owed forwarding, so a packet an element kept is a note, never a breach.
+- A fork whose two branches state descriptions is screened wrong; copies and sessions:
+  [appendix](appendix/0074-a-captures-media-plane-is-decided-by-its-signalling.md).

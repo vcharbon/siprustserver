@@ -3,9 +3,10 @@
 //! ([`crate::anonymize::Fakes`]). Every domain-shaped token, every address
 //! the scope maps, every word of free text (`words`), every digit run that
 //! is no protocol counter (`digits`) and every non-ASCII run, head and body
-//! alike, is identity-shaped; one that is neither a fake of the run, nor
-//! protocol vocabulary, nor a special-use name, nor an address the scope
-//! keeps names what the raw document named, and the distinct ones are counted
+//! alike, is identity-shaped, and so is every address a call's media
+//! streams name; one that is neither a fake of the run, nor protocol
+//! vocabulary, nor a special-use name, nor an address the scope keeps
+//! names what the raw document named, and the distinct ones are counted
 //! — never shown. Escapes are decoded before the datagram is read (`%40` hides
 //! no host), and so is base64 text that is beyond accident
 //! ([`crate::encoded::Text::sure`]), read as the clear text of the place it
@@ -128,6 +129,13 @@ fn tokens(anonymised: &Flows, scope: &Scope, fakes: &Fakes, reading: &Reading) -
             for run in raw.split(|b| b.is_ascii()).filter(|r| !r.is_empty()) {
                 out.non_ascii.insert(run.to_vec());
             }
+        }
+    }
+    let streams =
+        anonymised.groups.iter().filter_map(|g| g.media.as_ref()).flat_map(|m| &m.streams);
+    for stream in streams {
+        for bytes in [stream.src.as_bytes(), stream.dst.as_bytes()] {
+            addresses(bytes, scope, fakes, &mut out.addresses);
         }
     }
     out

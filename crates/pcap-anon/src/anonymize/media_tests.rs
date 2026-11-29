@@ -120,3 +120,22 @@ fn a_streams_addresses_are_mapped_as_its_descriptions_and_its_figures_kept() {
     let text = serde_json::to_string(&out).unwrap();
     assert!(!text.contains("hash"), "no payload hash in the document");
 }
+
+/// The leak check reads a stream's addresses: the anonymised document
+/// leaks none, and one with a stream's raw address put back leaks it.
+#[test]
+fn a_streams_raw_address_left_in_the_document_is_a_leak() {
+    let raw = captured();
+    let mut out = captured();
+    let scope = Scope::default();
+    let report =
+        anonymize_in(&mut out, &crate::testflow::plan(), &Seed::from_bytes([9; 32]), &scope)
+            .unwrap();
+    let reading = crate::testflow::reading();
+    let leaks = |doc: &Flows| crate::verify::leaks::leaks(doc, &scope, &report.fakes, &reading);
+    assert_eq!(leaks(&out).total(), 0, "{:?}", leaks(&out));
+    let stream = |doc: &Flows| doc.groups[0].media.as_ref().unwrap().streams[0].clone();
+    let mut left = out.clone();
+    left.groups[0].media.as_mut().unwrap().streams[0].dst = stream(&raw).dst;
+    assert_eq!(leaks(&left).addresses, 1, "bob's raw media address");
+}

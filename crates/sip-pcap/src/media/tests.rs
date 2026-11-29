@@ -9,6 +9,8 @@ use super::{AnnouncedBy, Attachment, Author};
 use crate::flow::{build_flows, FlowConfig, Flows};
 use crate::Datagram;
 
+mod chain;
+
 const ALICE_SIP: &str = "192.0.2.10:5060";
 const BOB_SIP: &str = "198.51.100.20:5060";
 const ALICE_RTP: &str = "192.0.2.10:49170";
