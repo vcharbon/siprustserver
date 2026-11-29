@@ -15,7 +15,7 @@ use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::{ParanoidSignalingNetwork, SignalingNetworkEvent};
 
 use super::super::media_gate::{media_gate, render_media_panic, MediaGate};
-use super::super::voice::AgentVoice;
+use super::super::voice::{AgentVoice, ListenerQuality};
 use super::super::waiver::WaiverState;
 use super::element_binds::MediaElement;
 use super::{Harness, SUT_QUEUE_MAX};
@@ -60,8 +60,11 @@ impl Harness {
     /// A simulated party's RTP player named `name`, bound at `addr` by
     /// [`bind_media_peer`](Self::bind_media_peer), its refused sends watched
     /// by the run's ledger: a send it could not make fails the run at
-    /// [`finish`](Self::finish) or drop.
+    /// [`finish`](Self::finish) or drop, unless declared
+    /// ([`declare_refused`](Self::declare_refused)). A name already a lane or
+    /// a player of the run, an agent's `<agent>-media` included, is refused.
     pub async fn media_player(&self, name: &str, addr: &str) -> Player {
+        self.voices.built().refuse_taken(name);
         let (endpoint, at) = self.bind_media_peer(name, addr).await;
         let player = Player::new(endpoint, PlayerConfig::for_address(at))
             .unwrap_or_else(|e| panic!("{name}'s player: {e}"));
@@ -78,6 +81,7 @@ impl Harness {
         addr: &str,
         config: PlayerConfig,
     ) -> Player {
+        self.voices.built().refuse_taken(name);
         let (rtp, at) = self.bind_media_peer(name, addr).await;
         let rtcp_at = SocketAddr::new(at.ip(), at.port().saturating_add(1)).to_string();
         let (rtcp, _) = self.bind_media_peer(format!("{name}-rtcp"), &rtcp_at).await;
@@ -93,16 +97,34 @@ impl Harness {
         AgentVoice::on(self.voices.clone())
     }
 
-    /// Fail the run when a listener heard other than its speaker's own clip
-    /// or a player met a refused send it did not declare.
-    pub(in crate::agent) fn judge_voices(&self) {
+    /// Fail the run when a player met a refused send it did not declare or
+    /// a listener judgement fails it; else print each listener's figure, a
+    /// degradation marked.
+    pub(in crate::agent) fn judge_voices(&self, waivers: &[WaiverState]) {
         if std::thread::panicking() {
             return;
         }
         self.voices.check_sends();
-        if let Some(failure) = self.voices.misheard_failure(&self.name) {
+        if let Some(failure) = self.voices.misheard_failure(&self.name, waivers) {
             panic!("{failure}");
         }
+        for line in self.voices.passing_lines(&self.name, waivers) {
+            eprintln!("{line}");
+        }
+    }
+
+    /// Declare that the player named `name`
+    /// ([`media_player`](Self::media_player)) refuses `count` sends by the
+    /// run's end, as a scene that injects a send fault does.
+    pub fn declare_refused(&self, name: &str, count: u64) {
+        self.voices.built().declare_refused_as(name, count);
+    }
+
+    /// Judge what each listener heard with `quality` instead of
+    /// [`ListenerQuality::DEFAULT`]: the one place a test tightens or widens
+    /// what the listener judgement accepts.
+    pub fn listener_quality(&self, quality: ListenerQuality) {
+        self.voices.set_quality(quality);
     }
 
     /// Read the run's RTP streams with `options` in its artifacts and its
@@ -139,6 +161,6 @@ impl Harness {
         let rules = self.media_gate(&events, &self.waivers.borrow()).and_then(|gate| {
             (!gate.gating.is_empty()).then(|| render_media_panic(&self.name, &gate.gating))
         });
-        rules.or_else(|| self.voices.misheard_failure(&self.name))
+        rules.or_else(|| self.voices.misheard_failure(&self.name, &self.waivers.borrow()))
     }
 }

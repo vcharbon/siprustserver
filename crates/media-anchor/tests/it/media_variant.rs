@@ -33,6 +33,14 @@ async fn the_media_variant_through_the_anchored_b2bua_crosses_the_relay_both_way
         report.media_forwarding().iter().map(|(hop, _)| *hop).collect();
     assert_eq!(hops, [alice_in, bob_in], "each party's stream enters the relay at its side");
     assert!(report.media_findings().iter().all(|f| !f.gates()), "{:?}", report.media_findings());
+    let heard: Vec<&str> = report
+        .rfc_findings()
+        .iter()
+        .filter(|f| f.rule == "listener-heard")
+        .map(|f| f.detail.as_str())
+        .collect();
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert!(heard.iter().all(|d| d.contains(": 0 ms lost of the ")), "{heard:?}");
 }
 
 /// Alice holds the call and resumes it, each a re-INVITE through the B2BUA:

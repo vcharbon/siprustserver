@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use layer_harness::{NetworkTag, Recorder};
 use media_harness::player::{Player, PlayerConfig, FRAME_SAMPLES, PTIME};
@@ -14,7 +14,8 @@ use media_harness::{reference_clip, ClipName, SendLedger};
 use sip_net::{BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::{ParanoidSignalingNetwork, RecordingSignalingNetwork, RfcFinding};
 
-use super::judgement::{Hearing, JUDGED_FROM};
+use super::judgement::{Hearing, Level, ListenerQuality, JUDGED_FROM};
+use super::latency::path_latency;
 use super::Voice;
 
 /// The first RTP port a voice binds: the start of the dynamic range RTP
@@ -24,70 +25,23 @@ const FIRST_PORT: u16 = 16384;
 /// The clips the run's voices say, one each.
 const CLIPS: [ClipName; 3] = [ClipName::Alice, ClipName::Bob, ClipName::Charlie];
 
-/// The rule a listener that heard other than the run expects is reported
+/// The rule a listener judgement's figure and its failure are reported
+/// under, and a waiver of the judgement names.
+pub(super) const LISTENER_RULE: &str = "listener-heard";
+
+/// The rule a listener that heard its speaker degraded is reported under:
+/// advisory, it never gates.
+pub(super) const LISTENER_DEGRADED: &str = "listener-degraded";
+
+/// The rule a player that refused sends it did not declare is reported
 /// under where the run's end collects its findings.
-const LISTENER_RULE: &str = "listener-heard";
+const REFUSED_RULE: &str = "refused-send";
 
 /// The inbound queue bound of a voice's bind.
 const QUEUE_MAX: usize = 1024;
 
 /// How long [`Voices::let_talk`] lets a call run at most: three clips.
 const TALK_STEPS: usize = 300;
-
-/// The run's voices as a harness and its agents share them: built at the
-/// run's first media bind or player, never for a run that binds none.
-pub(crate) struct RunVoices {
-    built: OnceLock<Voices>,
-    recording: RecordingSignalingNetwork,
-    recorder: Recorder,
-}
-
-impl RunVoices {
-    /// The voices of the run `recording` records on `recorder`, not built.
-    pub(crate) fn new(recording: RecordingSignalingNetwork, recorder: Recorder) -> Self {
-        Self { built: OnceLock::new(), recording, recorder }
-    }
-
-    /// The run's voices, once built.
-    pub(crate) fn get(&self) -> Option<&Voices> {
-        self.built.get()
-    }
-
-    /// The run's voices, built now if they were not.
-    pub(crate) fn built(&self) -> &Voices {
-        self.built.get_or_init(|| Voices::new(self.recording.clone(), self.recorder.clone()))
-    }
-
-    /// Every voice stops sending; nothing when none was built.
-    pub(crate) fn quiet(&self) {
-        if let Some(voices) = self.get() {
-            voices.quiet();
-        }
-    }
-
-    /// Watch the refused sends of `player`, a simulated party's named
-    /// `name`, on the run's ledger.
-    pub(crate) fn watch(&self, name: &str, player: &Player) {
-        self.built().watch(name, player);
-    }
-
-    /// Assert that no player met a refused send but those declared.
-    pub(crate) fn check_sends(&self) {
-        if let Some(voices) = self.get() {
-            voices.check_sends();
-        }
-    }
-
-    /// [`Voices::misheard_findings`], none when no voice was built.
-    pub(crate) fn misheard_findings(&self) -> Vec<RfcFinding> {
-        self.get().map(Voices::misheard_findings).unwrap_or_default()
-    }
-
-    /// [`Voices::misheard_failure`], `None` when no voice was built.
-    pub(crate) fn misheard_failure(&self, run: &str) -> Option<String> {
-        self.get()?.misheard_failure(run)
-    }
-}
 
 /// The run's voices.
 pub(crate) struct Voices {
@@ -101,7 +55,7 @@ pub(crate) struct Voices {
 
 impl Voices {
     /// The voices of the run `recording` records on `recorder`.
-    fn new(recording: RecordingSignalingNetwork, recorder: Recorder) -> Self {
+    pub(super) fn new(recording: RecordingSignalingNetwork, recorder: Recorder) -> Self {
         Self {
             recording,
             recorder,
@@ -127,11 +81,17 @@ impl Voices {
             let free = |clip: &&ClipName| bound.iter().all(|v| v.clip != **clip);
             let named = CLIPS.iter().filter(free).find(|clip| clip.as_str() == agent);
             *named.or_else(|| CLIPS.iter().find(free)).unwrap_or_else(|| {
-                panic!("{agent} binds media past the run's {} distinct clips", CLIPS.len())
+                panic!(
+                    "{agent} binds media past the run's {} voices: each voice says a reference \
+                     clip no other voice of the run says, and there are {} (alice, bob, charlie)",
+                    CLIPS.len(),
+                    CLIPS.len()
+                )
             })
         };
         let at = SocketAddr::new(ip, self.take_port());
         let lane = media_lane(agent);
+        self.refuse_taken(&lane);
         self.recorder.register_lane(at, lane.clone(), NetworkTag::Ext);
         let roles = HashSet::from([sip_net::UaRole::Uac, sip_net::UaRole::Uas]);
         let opts = BindUdpOpts::new(at, QUEUE_MAX).with_roles(roles);
@@ -161,7 +121,7 @@ impl Voices {
     }
 
     /// `listener` hears `speaker` in the current call of each, judged at the
-    /// run's end ([`Hearing::misheard`]).
+    /// run's end ([`Hearing::judge`]).
     #[track_caller]
     pub(super) fn hears(&self, listener: Arc<Voice>, speaker: Arc<Voice>) {
         let (Some(listener_call), Some(speaker_call)) =
@@ -213,39 +173,76 @@ impl Voices {
         self.sends.watch(name, player);
     }
 
+    /// Refuse to bind a player or a voice as `name` when a player is
+    /// watched or a lane is recorded as it already: they would share a
+    /// lane and a ledger entry.
+    pub(crate) fn refuse_taken(&self, name: &str) {
+        let laned =
+            self.recorder.snapshot().lanes.iter().any(|l| l.names.iter().any(|n| n == name));
+        assert!(
+            !self.sends.watches(name) && !laned,
+            "a media player is bound as {name}, a name the run already gives a lane or a player: \
+             name each player and each agent's media (<agent>-media) apart"
+        );
+    }
+
     /// Assert that no player met a refused send but those declared.
     pub(crate) fn check_sends(&self) {
         self.sends.check();
     }
 
-    /// The listener judgement ([`Hearing::misheard`]) of each listener in
-    /// its call. A gating finding of rule [`LISTENER_RULE`] per listener
-    /// judged wrong, on the listener's media lane, its speaker's the
-    /// counterpart; none when every listener heard right.
-    pub(crate) fn misheard_findings(&self) -> Vec<RfcFinding> {
-        lock(&self.hears)
-            .iter()
-            .filter_map(|h| {
-                Some(RfcFinding {
-                    rule: LISTENER_RULE.to_string(),
-                    lane: media_lane(&h.listener.agent),
-                    detail: h.misheard()?,
-                    advisory: false,
-                    offending: None,
-                    charged: None,
-                    counterpart: Some(media_lane(&h.speaker.agent)),
-                })
+    /// The players that met a refused send but those declared, each a
+    /// gating finding of rule [`REFUSED_RULE`] on the player's lane; the
+    /// ledger watches none any more.
+    pub(crate) fn refused_findings(&self) -> Vec<RfcFinding> {
+        let refused = self.sends.take().into_iter();
+        refused
+            .map(|r| RfcFinding {
+                rule: REFUSED_RULE.to_string(),
+                lane: r.name.clone(),
+                detail: format!("refused sends: {r}"),
+                advisory: false,
+                offending: None,
+                charged: None,
+                counterpart: None,
             })
             .collect()
     }
 
-    /// The listener judgement's failure of the run named `run`: `None` when
-    /// every listener heard right, else a line per listener judged wrong.
-    pub(crate) fn misheard_failure(&self, run: &str) -> Option<String> {
-        let wrong: Vec<String> = self.misheard_findings().into_iter().map(|f| f.detail).collect();
-        (!wrong.is_empty()).then(|| {
-            format!("[{run}] red because the listener judgement failed:\n{}", wrong.join("\n"))
-        })
+    /// Declare that the player watched as `name` refuses `count` sends by
+    /// the run's end.
+    pub(crate) fn declare_refused_as(&self, name: &str, count: u64) {
+        self.sends.declare_refused(name, count);
+    }
+
+    /// The listener judgement ([`Hearing::judge`]) of each listener in its
+    /// call against `quality`, its path's latency read off the run's media
+    /// trace: a finding of rule [`LISTENER_RULE`] per
+    /// listener judged, on the listener's media lane, its speaker's the
+    /// counterpart, advisory unless the judgement fails the run.
+    pub(super) fn judgements(&self, quality: &ListenerQuality) -> Vec<(Level, RfcFinding)> {
+        let trace = self.recording.media();
+        lock(&self.hears)
+            .iter()
+            .filter_map(|h| {
+                let latency = path_latency(&trace, h.speaker.local, h.listener.local);
+                let judged = h.judge(quality, latency)?;
+                let finding = RfcFinding {
+                    rule: match judged.level {
+                        Level::Degraded => LISTENER_DEGRADED,
+                        Level::Heard | Level::Fails => LISTENER_RULE,
+                    }
+                    .to_string(),
+                    lane: media_lane(&h.listener.agent),
+                    detail: judged.detail,
+                    advisory: judged.level != Level::Fails,
+                    offending: None,
+                    charged: None,
+                    counterpart: Some(media_lane(&h.speaker.agent)),
+                };
+                Some((judged.level, finding))
+            })
+            .collect()
     }
 
     /// Declare that the player of `agent` refuses `count` sends by the run's
@@ -256,7 +253,7 @@ impl Voices {
 }
 
 /// The lane of `agent`'s media bind.
-fn media_lane(agent: &str) -> String {
+pub(super) fn media_lane(agent: &str) -> String {
     format!("{agent}-media")
 }
 
@@ -278,6 +275,6 @@ fn packets_of(clip: ClipName) -> u64 {
     u64::try_from(packets).unwrap_or(u64::MAX)
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

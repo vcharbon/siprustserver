@@ -12,7 +12,7 @@ pub mod audio;
 mod sends;
 
 pub use rtp_player as player;
-pub use sends::SendLedger;
+pub use sends::{Refused, SendLedger};
 
 pub use audio::{
     classify, classify_sequence, matches_sequence, reference_clip, reference_clips, Classification,

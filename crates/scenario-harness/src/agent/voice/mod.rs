@@ -9,12 +9,17 @@
 //! - `state`: what a voice states, says and took part in.
 //! - `talk`: the plays that say a clip for as long as the voice talks.
 //! - `run`: the run's voices, the ledger of their sends, who hears whom.
+//! - `shared`: the run's voices as a harness and its agents share them,
+//!   and the listener judgement's findings, waivers applied.
 //! - `judgement`: the end-of-run judgement of what each listener heard.
+//! - `latency`: the media path's latency from a speaker to its listener.
 //! - `verbs`: [`AgentMedia`], the agent's media verbs a test calls.
 
 mod description;
 mod judgement;
+mod latency;
 mod run;
+mod shared;
 mod state;
 mod talk;
 mod verbs;
@@ -27,7 +32,10 @@ use media_harness::player::{Heard, Player, Script, Verb};
 use media_harness::ClipName;
 use sip_message::sdp_doc::SdpDirection;
 
-pub(crate) use run::{RunVoices, Voices};
+pub use judgement::ListenerQuality;
+use run::Voices;
+pub use shared::collected_finding_gates;
+pub(crate) use shared::RunVoices;
 pub use verbs::AgentMedia;
 
 use state::{receives, sends, Far, FarStated, Mark, Said, Spoken, State};
@@ -255,11 +263,19 @@ impl Voice {
     /// The BYE of `call_id` was sent or received: the voice stops when it is
     /// its call's.
     fn hang_up(&self, call_id: &str) {
+        let heard = Mark::of(&self.player.heard());
         let mut state = self.state();
-        if state.calls.last().is_some_and(|c| c.call_id == call_id) {
+        if let Some(call) = state.calls.last_mut().filter(|c| c.call_id == call_id) {
+            call.hung_up.get_or_insert((tokio::time::Instant::now(), heard));
             state.ended = true;
             self.apply(&mut state);
         }
+    }
+
+    /// When the voice hung its `call`th call up and what it had heard by
+    /// then, `None` while the call goes on.
+    fn hung_up(&self, call: usize) -> Option<(tokio::time::Instant, Mark)> {
+        self.state().calls.get(call).and_then(|c| c.hung_up)
     }
 
     /// The voice says `clip` from now on, or nothing.
@@ -291,8 +307,9 @@ impl Voice {
         self.state().calls.len().checked_sub(1)
     }
 
-    /// What the voice did in its `call`th call.
-    fn spoken_in(&self, call: usize) -> Spoken {
+    /// What the voice did in its `call`th call, what it said counted up to
+    /// `cut` when there is one.
+    fn spoken_in(&self, call: usize, cut: Option<tokio::time::Instant>) -> Spoken {
         let state = self.state();
         let Some(span) = state.calls.get(call) else { return Spoken::default() };
         let far = span.far.map(|far| match far.rtp {
@@ -301,9 +318,10 @@ impl Voice {
         });
         let mut said: Vec<(ClipName, Duration)> = Vec::new();
         for s in &span.said {
+            let length = s.length_until(cut);
             match said.iter_mut().find(|(clip, _)| *clip == s.clip) {
-                Some((_, length)) => *length = length.saturating_add(s.length()),
-                None => said.push((s.clip, s.length())),
+                Some((_, total)) => *total = total.saturating_add(length),
+                None => said.push((s.clip, length)),
             }
         }
         if let Some((_, own)) = said.iter_mut().find(|(clip, _)| *clip == self.clip) {

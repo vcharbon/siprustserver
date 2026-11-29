@@ -29,6 +29,7 @@ mod media_exchanges;
 mod media_judgement;
 mod media_plane;
 mod media_player;
+mod media_quality;
 mod media_rules;
 mod non_2xx_ack_hop;
 mod presentation;

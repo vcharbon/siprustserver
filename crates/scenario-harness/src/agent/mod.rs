@@ -129,7 +129,7 @@ pub use rr_fold::RecordRouteFold;
 pub use server_txn::{Respond, ServerTxn};
 pub use step::StepError;
 pub use ua::{Agent, Inbound};
-pub use voice::AgentMedia;
+pub use voice::{collected_finding_gates, AgentMedia, ListenerQuality};
 pub(crate) use voice::{AgentVoice, RunVoices};
 pub use waiver::WaiverScope;
 

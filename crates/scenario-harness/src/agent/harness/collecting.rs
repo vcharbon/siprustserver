@@ -15,8 +15,13 @@ impl Harness {
     /// The returned findings are exactly the set `finish` would have panicked
     /// on: non-advisory, subject-applicable to the originating bind's declared
     /// roles, and not waived via a scoped waiver / [`allow_violation`](Self::allow_violation),
-    /// then one per listener of the run's voices that heard other than its
-    /// speaker's own clip ([`AgentMedia::hears`](crate::AgentMedia::hears)).
+    /// then one per player that refused sends it did not declare
+    /// ([`declare_refused`](Self::declare_refused)), then one per listener
+    /// judgement that fails the run
+    /// ([`AgentMedia::hears`](crate::AgentMedia::hears)), and last, advisory,
+    /// one per listener that heard its speaker degraded
+    /// ([`ListenerQuality`](crate::ListenerQuality)). The report lists every
+    /// listener's figure.
     ///
     /// The unused-waiver check is [`finish`](Self::finish)-only: this collecting
     /// path applies the waivers but does NOT error on one that filtered nothing
@@ -30,12 +35,8 @@ impl Harness {
         self.settle_network().await;
         self.judge_unread();
         let events = self.recording.channel().snapshot();
-        // The full RFC suite runs ONCE per finished run: this set feeds the gate,
-        // the returned gating findings, and (seeded) the report projection.
         let audit = sip_net_testkit::evaluate_rfc_audit(&events);
         let rfc_findings = audit.findings;
-        // The gating set the scoped waivers leave unwaived. Computed in a scope
-        // so the borrow is released before the `close().await` below.
         let (gate, verdicts, media) = {
             let waivers = self.waivers.borrow();
             let mut gate = rfc_hard_gate_findings(&rfc_findings, &events, &waivers, &self.recorder);
@@ -55,7 +56,12 @@ impl Harness {
             gating.extend(m.gating.into_iter().map(|(finding, _)| finding));
             (m.trace, m.findings, m.forwarding)
         });
-        gating.extend(self.voices.misheard_findings());
+        gating.extend(self.voices.refused_findings());
+        let (collected, listened) = {
+            let waivers = self.waivers.borrow();
+            (self.voices.collected_findings(&waivers), self.voices.listener_findings(&waivers))
+        };
+        gating.extend(collected);
         let audit = self.recording.close().await;
         let anchors = self.anchors.borrow().clone();
         let description = self.description.borrow().clone();
@@ -68,7 +74,7 @@ impl Harness {
             anchors,
         )
         .reading_streams_with(self.stream_options.get());
-        report.seed_rfc_findings(rfc_findings);
+        report.seed_rfc_findings([rfc_findings, listened].concat());
         report.seed_waived_sut_findings(gate.waived_sut);
         if let Some((trace, findings, forwarding)) = media {
             report.seed_media(trace, findings, forwarding);

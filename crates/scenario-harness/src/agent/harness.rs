@@ -682,7 +682,7 @@ impl Harness {
                     panic!("{}", render_media_panic(&self.name, &m.gating));
                 }
             }
-            self.judge_voices();
+            self.judge_voices(&waivers);
             gate.waived_sut.extend(waived_dialog);
             gate.waived_sut.extend(media.iter().flat_map(|m| m.waived_sut.clone()));
             if let Some(line) = waived_sut_line(&gate.waived_sut) {
@@ -712,6 +712,7 @@ impl Harness {
         }
         self.dump.disarm();
         self.artifact_dump.disarm();
+        let listened = self.voices.listener_findings(&self.waivers.borrow());
         let audit = self.recording.close().await;
         let anchors = self.anchors.borrow().clone();
         let description = self.description.borrow().clone();
@@ -724,7 +725,7 @@ impl Harness {
             anchors,
         )
         .reading_streams_with(self.stream_options.get());
-        report.seed_rfc_findings(rfc_findings);
+        report.seed_rfc_findings([rfc_findings, listened].concat());
         report.seed_waived_sut_findings(waived_sut);
         if let Some(media) = media {
             report.seed_media(media.trace, media.findings, media.forwarding);

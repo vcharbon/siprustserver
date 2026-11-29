@@ -53,16 +53,24 @@ pub(super) struct Said {
 impl Said {
     /// How long the span lasted, up to now while it goes on.
     pub(super) fn length(&self) -> Duration {
-        self.until.unwrap_or_else(Instant::now).saturating_duration_since(self.from)
+        self.length_until(None)
+    }
+
+    /// How long the span lasted up to `cut`, or wholly without one.
+    pub(super) fn length_until(&self, cut: Option<Instant>) -> Duration {
+        let until = self.until.unwrap_or_else(Instant::now);
+        let until = cut.map_or(until, |cut| until.min(cut));
+        until.saturating_duration_since(self.from)
     }
 }
 
 /// One call a voice took part in: its Call-ID, what the voice had heard when
 /// it began, the spans it said a clip over, the time telephone events took
 /// from them, the far party's description last in force, whether the test
-/// silenced the voice or held the call at some point of it, and whether the
-/// test declared what the voice hears in it unjudged. What it heard in the
-/// call runs to the beginning of its next call.
+/// silenced the voice or held the call at some point of it, whether the
+/// test declared what the voice hears in it unjudged, and when the voice
+/// hung it up, with what it had heard by then. What it heard in the call runs to the beginning of its next
+/// call.
 #[derive(Debug)]
 pub(super) struct CallSpan {
     pub(super) call_id: String,
@@ -73,6 +81,7 @@ pub(super) struct CallSpan {
     pub(super) silenced: bool,
     pub(super) held: bool,
     pub(super) unjudged: bool,
+    pub(super) hung_up: Option<(Instant, Mark)>,
 }
 
 /// What a voice did in one of its calls, as the listener judgement reads
@@ -155,6 +164,7 @@ impl State {
             silenced: false,
             held: false,
             unjudged: false,
+            hung_up: None,
         });
         self.ended = false;
         self.note_intent();

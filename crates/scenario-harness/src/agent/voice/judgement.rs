@@ -1,13 +1,18 @@
 //! The listener judgement: what a listener heard of its speaker in one call,
 //! judged in windows of [`WINDOW`] against the reference clips by
-//! `media-harness`'s classifier. A speaker that said its clip for at least
-//! [`JUDGED_FROM`] is heard right when no window of what its listener heard
-//! is another clip and at least [`COVERED`] of the windows its sends fill
-//! are its own clip; one that said it for less is too short to judge, which
-//! fails the run unless the test declared the call unjudged. A speaker that
-//! never sent is heard right as no audio only when the test silenced it or
-//! its listener holds the call; otherwise the descriptions kept it silent,
-//! which fails the run with what they state.
+//! `media-harness`'s classifier. A window of another clip than the
+//! speaker's, the listener's own included, fails the run at once. Over what
+//! a speaker that said its clip for at least [`JUDGED_FROM`] said up to its
+//! listener's hang-up, the judgement measures what its listener lost: the
+//! time it never heard (cut at the start, lost on the way) and the windows
+//! it heard silent or unclear, in milliseconds, against the run's
+//! [`ListenerQuality`]. What it heard runs to its next call, so the packets
+//! in flight at its BYE count as heard. One that said it for less is too
+//! short to judge,
+//! which fails the run unless the test declared the call unjudged. A
+//! speaker that never sent is heard right as no audio only when the test
+//! silenced it or its listener holds the call; otherwise the descriptions
+//! kept it silent, which fails the run with what they state.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -26,15 +31,75 @@ pub(super) const WINDOW: Duration = Duration::from_millis(400);
 /// reference clip's length.
 pub(super) const JUDGED_FROM: Duration = Duration::from_secs(2);
 
-/// The share of the windows a speaker's sends fill its listener hears as
-/// its clip, as a fraction: what a call's last transit and an element that
-/// released its ports at the BYE take from the end stays above it.
-const COVERED: (usize, usize) = (3, 4);
+/// How much of what a speaker said its listener may lose: up to
+/// `reported_up_to` the run passes and the figure is reported; past it, up
+/// to `fails_past`, the run passes and reports a degradation; past
+/// `fails_past` the run fails. A run sets its own with
+/// [`Harness::listener_quality`](crate::Harness::listener_quality).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListenerQuality {
+    pub reported_up_to: Duration,
+    pub fails_past: Duration,
+}
+
+impl ListenerQuality {
+    /// 200 ms lost passes unnoticed, as a listener hears it; up to 500 ms is
+    /// a degradation; more fails.
+    pub const DEFAULT: ListenerQuality = ListenerQuality {
+        reported_up_to: Duration::from_millis(200),
+        fails_past: Duration::from_millis(500),
+    };
+
+    /// The level of a judgement that measured `lost`.
+    fn level(&self, lost: Duration) -> Level {
+        if lost > self.fails_past {
+            Level::Fails
+        } else if lost > self.reported_up_to {
+            Level::Degraded
+        } else {
+            Level::Heard
+        }
+    }
+}
+
+impl Default for ListenerQuality {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// How a listener's judgement ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Level {
+    /// Heard within what passes unnoticed: the figure is reported.
+    Heard,
+    /// Heard degraded: the run passes and reports it.
+    Degraded,
+    /// The run fails.
+    Fails,
+}
+
+/// One listener's judgement: its level and what it states.
+#[derive(Debug, Clone)]
+pub(super) struct Judged {
+    pub(super) level: Level,
+    pub(super) detail: String,
+}
+
+impl Judged {
+    fn fails(detail: String) -> Self {
+        Self { level: Level::Fails, detail }
+    }
+}
 
 /// The samples of one window.
 fn window_samples() -> usize {
-    let per_ms = usize::try_from(CLIP_SAMPLE_RATE / 1000).unwrap_or(8);
-    per_ms.saturating_mul(usize::try_from(WINDOW.as_millis()).unwrap_or(400))
+    per_ms().saturating_mul(usize::try_from(WINDOW.as_millis()).unwrap_or(400))
+}
+
+/// The samples of one millisecond.
+fn per_ms() -> usize {
+    usize::try_from(CLIP_SAMPLE_RATE / 1000).unwrap_or(8)
 }
 
 /// A listener hearing a speaker, each in one call of its own, by the index of
@@ -47,28 +112,38 @@ pub(super) struct Hearing {
 }
 
 impl Hearing {
-    /// What the listener heard of the speaker in its call, when it is not
-    /// what the run expects.
-    pub(super) fn misheard(&self) -> Option<String> {
-        if self.listener.spoken_in(self.listener_call).unjudged {
+    /// What the listener heard of the speaker in its call, judged against
+    /// `quality`, what the speaker said counted up to the listener's
+    /// hang-up less the path's `latency`: what could reach it by then.
+    /// `None` when the test declared it unjudged, or when a speaker the
+    /// test kept silent was heard silent.
+    pub(super) fn judge(
+        &self,
+        quality: &ListenerQuality,
+        latency: Option<Duration>,
+    ) -> Option<Judged> {
+        if self.listener.spoken_in(self.listener_call, None).unjudged {
             return None;
         }
-        let spoken = self.speaker.spoken_in(self.speaker_call);
+        let hung_up = self.listener.hung_up(self.listener_call);
+        let reachable =
+            hung_up.map(|(at, _)| at.checked_sub(latency.unwrap_or_default()).unwrap_or(at));
+        let spoken = self.speaker.spoken_in(self.speaker_call, reachable);
         if spoken.said.is_empty() {
-            return self.silent(&spoken);
+            return self.silent(&spoken).map(Judged::fails);
         }
         let said: Duration = spoken.said.iter().map(|(_, length)| *length).sum();
         if said < JUDGED_FROM {
-            return Some(format!(
+            return Some(Judged::fails(format!(
                 "{}'s call {} is too short to judge: {} said its clip for {} ms, under the {} ms of one clip",
                 self.listener.agent,
                 self.call(),
                 self.speaker.agent,
                 said.as_millis(),
                 JUDGED_FROM.as_millis()
-            ));
+            )));
         }
-        self.judged(&spoken)
+        Some(self.measured(&spoken, quality))
     }
 
     /// The listener's call, counted from one.
@@ -76,19 +151,24 @@ impl Hearing {
         self.listener_call.saturating_add(1)
     }
 
-    /// The samples the listener heard in its call.
-    fn heard(&self) -> Vec<i16> {
+    /// The samples the listener heard in its call, and how many of them it
+    /// heard by its hang-up, all when it never hung up.
+    fn heard(&self) -> (Vec<i16>, usize) {
         let heard = self.listener.player.heard().pcm;
         let (from, until) = self.listener.span(self.listener_call);
         let until = until.map_or(heard.len(), |m| m.samples);
-        heard.get(from.samples..until).unwrap_or_default().to_vec()
+        let samples = heard.get(from.samples..until).unwrap_or_default().to_vec();
+        let hung_up = self.listener.hung_up(self.listener_call);
+        let by_hang_up = hung_up.map(|(_, mark)| mark.samples.saturating_sub(from.samples));
+        let by_hang_up = by_hang_up.unwrap_or(samples.len()).min(samples.len());
+        (samples, by_hang_up)
     }
 
     /// A speaker that never sent in its call: heard right when its listener
     /// heard no audio and the test kept it silent.
     fn silent(&self, spoken: &Spoken) -> Option<String> {
         let (listener, speaker) = (&self.listener, &self.speaker);
-        let held = listener.spoken_in(self.listener_call).held;
+        let held = listener.spoken_in(self.listener_call, None).held;
         if !spoken.silenced && !held {
             let stated = match spoken.far {
                 Some(FarStated::Direction(direction)) => format!("states a={}", direction.token()),
@@ -102,7 +182,7 @@ impl Hearing {
                 listener.agent
             ));
         }
-        let samples = self.heard();
+        let (samples, _) = self.heard();
         let verdict = classify(&samples, &ClassifyOptions::default());
         let audible =
             matches!(verdict.classification, Classification::Matched | Classification::Ambiguous);
@@ -120,17 +200,25 @@ impl Hearing {
         })
     }
 
-    /// A speaker that said its clip long enough: what its listener heard,
-    /// window by window.
-    fn judged(&self, spoken: &Spoken) -> Option<String> {
+    /// A speaker that said its clip long enough: another clip in any window
+    /// of the call fails; else what the listener lost of what it said by
+    /// its hang-up, against `quality`.
+    fn measured(&self, spoken: &Spoken, quality: &ListenerQuality) -> Judged {
         let (listener, speaker) = (&self.listener, &self.speaker);
-        let windows = Windows::of(&self.heard());
-        let others = windows.matched.iter().filter(|(clip, _)| **clip != speaker.clip);
-        if let Some((clip, count)) = others.max_by_key(|(_, count)| **count) {
-            return Some(format!(
-                "{} heard {clip}'s clip in {count} of {} windows of {} ms in its call {}, not {}'s own clip ({})",
+        let (samples, by_hang_up) = self.heard();
+        let windows = Windows::of(&samples);
+        let others =
+            windows.matched(usize::MAX).into_iter().filter(|(clip, _)| *clip != speaker.clip);
+        if let Some((clip, count)) = others.max_by_key(|(_, count)| *count) {
+            let whose = if clip == listener.clip {
+                "its own clip".to_string()
+            } else {
+                format!("{clip}'s clip")
+            };
+            return Judged::fails(format!(
+                "{} heard {whose} in {count} of {} windows of {} ms in its call {}, not {}'s own clip ({})",
                 listener.agent,
-                windows.total,
+                windows.verdicts.len(),
                 WINDOW.as_millis(),
                 self.call(),
                 speaker.agent,
@@ -138,45 +226,81 @@ impl Hearing {
             ));
         }
         let own = spoken.said.iter().find(|(clip, _)| *clip == speaker.clip);
-        let filled = own.map_or(0, |(_, length)| windows_in(*length));
-        let heard = windows.matched.get(&speaker.clip).copied().unwrap_or(0);
-        let (part, whole) = COVERED;
-        (heard.saturating_mul(whole) < filled.saturating_mul(part)).then(|| {
-            format!(
-                "{} heard {}'s clip in {heard} windows of {} ms in its call {}, under {part}/{whole} of the {filled} windows {}'s sends fill",
-                listener.agent,
-                speaker.agent,
-                WINDOW.as_millis(),
-                self.call(),
-                speaker.agent
-            )
-        })
+        let said = own.map_or(Duration::ZERO, |(_, length)| *length);
+        let lost = Lost::of(said, by_hang_up, &windows, speaker.clip);
+        let figure = format!(
+            "{} heard {}'s clip in its call {}: {} ms lost of the {} ms {} said in time to be heard ({} ms never heard, {} ms heard silent or unclear)",
+            listener.agent,
+            speaker.agent,
+            self.call(),
+            lost.total().as_millis(),
+            said.as_millis(),
+            speaker.agent,
+            lost.never_heard.as_millis(),
+            lost.unclear.as_millis()
+        );
+        let level = quality.level(lost.total());
+        let detail = match level {
+            Level::Heard => figure,
+            Level::Degraded => format!(
+                "degraded: {figure}, past the {} ms that pass unnoticed",
+                quality.reported_up_to.as_millis()
+            ),
+            Level::Fails => format!(
+                "{figure}, past the {} ms the judgement accepts",
+                quality.fails_past.as_millis()
+            ),
+        };
+        Judged { level, detail }
     }
 }
 
-/// The whole windows `length` fills.
-fn windows_in(length: Duration) -> usize {
-    let windows = length.as_millis() / WINDOW.as_millis();
-    usize::try_from(windows).unwrap_or(usize::MAX)
+/// What a listener lost of what its speaker said in time to be heard: the
+/// time of the samples it did not hear by its hang-up, and the time of the
+/// whole windows among them that are not the speaker's clip.
+struct Lost {
+    never_heard: Duration,
+    unclear: Duration,
 }
 
-/// What the classifier made of each whole window of a listener's samples.
+impl Lost {
+    fn of(said: Duration, by_hang_up: usize, windows: &Windows, clip: ClipName) -> Self {
+        let heard_ms = u64::try_from(by_hang_up / per_ms()).unwrap_or(u64::MAX);
+        let never_heard = said.saturating_sub(Duration::from_millis(heard_ms));
+        let judged = by_hang_up / window_samples();
+        let own = windows.matched(judged).into_iter().find(|(c, _)| *c == clip);
+        let unclear = judged.saturating_sub(own.map_or(0, |(_, count)| count));
+        let unclear = WINDOW.saturating_mul(u32::try_from(unclear).unwrap_or(u32::MAX));
+        Self { never_heard, unclear }
+    }
+
+    fn total(&self) -> Duration {
+        self.never_heard.saturating_add(self.unclear)
+    }
+}
+
+/// What the classifier made of each whole window of a listener's samples,
+/// in order.
 struct Windows {
-    total: usize,
-    matched: BTreeMap<ClipName, usize>,
+    verdicts: Vec<Option<ClipName>>,
 }
 
 impl Windows {
     fn of(samples: &[i16]) -> Self {
+        let verdicts = samples
+            .chunks_exact(window_samples())
+            .map(|window| classify(window, &ClassifyOptions::default()).matched)
+            .collect();
+        Self { verdicts }
+    }
+
+    /// How many of the first `windows` each clip was matched in.
+    fn matched(&self, windows: usize) -> Vec<(ClipName, usize)> {
         let mut matched: BTreeMap<ClipName, usize> = BTreeMap::new();
-        let mut total = 0usize;
-        for window in samples.chunks_exact(window_samples()) {
-            total = total.saturating_add(1);
-            if let Some(clip) = classify(window, &ClassifyOptions::default()).matched {
-                let count = matched.entry(clip).or_default();
-                *count = count.saturating_add(1);
-            }
+        for clip in self.verdicts.iter().take(windows).flatten() {
+            let count = matched.entry(*clip).or_default();
+            *count = count.saturating_add(1);
         }
-        Self { total, matched }
+        matched.into_iter().collect()
     }
 }

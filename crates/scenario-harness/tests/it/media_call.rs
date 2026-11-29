@@ -350,3 +350,16 @@ async fn the_media_variant_on_a_clock_that_is_not_paused_is_refused_before_its_i
     let refused = "alice binds media on a clock that is not paused";
     assert!(failed.panic.contains(refused), "{}", failed.panic);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_fourth_agent_that_binds_media_is_refused_with_the_runs_three_voices() {
+    let failed = expect_failure(async {
+        let h = Harness::new("media-call-fourth-voice");
+        for name in ["alice", "bob", "charlie", "dave"] {
+            h.agent_auto(name).await.media().bind().await;
+        }
+    })
+    .await;
+    let limit = "dave binds media past the run's 3 voices: each voice says a reference clip";
+    assert!(failed.panic.contains(limit), "{}", failed.panic);
+}

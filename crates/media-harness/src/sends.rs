@@ -16,6 +16,21 @@ pub struct SendLedger {
     watched: Mutex<Vec<Watched>>,
 }
 
+/// A player that refused other than the sends declared: its name, the
+/// sends it refused and those declared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub name: String,
+    pub refused: u64,
+    pub declared: u64,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} refused {}, declared {}", self.name, self.refused, self.declared)
+    }
+}
+
 #[derive(Debug)]
 struct Watched {
     name: String,
@@ -40,16 +55,27 @@ impl SendLedger {
         entry.declared = count;
     }
 
+    /// Whether a player is watched as `name`.
+    pub fn watches(&self, name: &str) -> bool {
+        self.watched().iter().any(|w| w.name == name)
+    }
+
     /// Assert that each player watched refused the sends declared, and
     /// watch none any more.
     pub fn check(&self) {
-        let watched = std::mem::take(&mut *self.watched());
-        let wrong: Vec<String> = watched
-            .iter()
-            .filter(|w| w.errors.count() != w.declared)
-            .map(|w| format!("{} refused {}, declared {}", w.name, w.errors.count(), w.declared))
-            .collect();
+        let wrong: Vec<String> = self.take().into_iter().map(|w| w.to_string()).collect();
         assert!(wrong.is_empty(), "refused sends: {}", wrong.join("; "));
+    }
+
+    /// Each player watched that refused other than the sends declared, and
+    /// watch none any more.
+    pub fn take(&self) -> Vec<Refused> {
+        let watched = std::mem::take(&mut *self.watched());
+        watched
+            .into_iter()
+            .filter(|w| w.errors.count() != w.declared)
+            .map(|w| Refused { name: w.name, refused: w.errors.count(), declared: w.declared })
+            .collect()
     }
 
     fn watched(&self) -> MutexGuard<'_, Vec<Watched>> {

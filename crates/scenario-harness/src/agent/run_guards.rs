@@ -244,7 +244,7 @@ impl Drop for CseqGate {
             panic!("{}", render_media_panic(&self.name, &media));
         }
         let misheard = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.voices.misheard_failure(&self.name)
+            self.voices.misheard_failure(&self.name, &self.waivers.borrow())
         }))
         .unwrap_or_default();
         if let Some(failure) = misheard {
