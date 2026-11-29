@@ -1,12 +1,13 @@
 //! **Turns the dispatcher took before a freeze, run after the thaw.** The
 //! primary freezes with the callee's 200 and its first copy dispatched to the
-//! call's queue and not yet run: the worker took the 200 and waits, before
-//! its permit, for the node to run again; the copy waits behind it. The
+//! call's queue and not yet run: the worker took the 200, and its turn waits
+//! at its commit for the node to run again; the copy waits behind it. The
 //! backup takes the ringing call over on a later copy and sets it up. At the
 //! thaw the backup's stream sends its takeover write, then answers the
-//! catch-up; the two turns run once the call's backup caught up, ahead of the
-//! turn that meets the takeover write. Each lands nothing over the backup's
-//! write, so the caller is answered once and the call lives on.
+//! catch-up; the two turns reach their landing once the call's backup caught
+//! up, ahead of the turn that meets the takeover write. Each lands nothing
+//! over the backup's write, so the caller is answered once and the call lives
+//! on.
 //!
 //! ```text
 //!   alice ─INVITE─▶ proxy ─▶ b1 ─INVITE─▶ bob, 180 back; replicated to b2
@@ -17,7 +18,7 @@
 //!   F+3.5 s   bob's 2xx copy ─▶ proxy ─▶ b2, held until b2 confirms on the
 //!             silent stream; taken over, 200 ─▶ alice, ACK ─▶ bob
 //!   F+8 s     b1 thaws with the streams back; b2's takeover write, then
-//!             its catch-up answer; the two dispatched turns run
+//!             its catch-up answer; the two dispatched turns land nothing
 //!   the caller is answered once, the call lives to her BYE, one CDR
 //! ```
 //!

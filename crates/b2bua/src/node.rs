@@ -327,8 +327,7 @@ impl B2buaCore {
             metrics.clone(),
         )
         .with_new_call_bounds(config.new_call_permits(), config.new_call_queue_headroom())
-        .with_failure_hook(reaper.failure_hook())
-        .with_thaw_fence(thaw.clone());
+        .with_failure_hook(reaper.failure_hook());
         // The reaper's verdict ends a capped call, with its sweep on or off.
         let dispatcher = dispatcher.with_lifetime_cap(config.max_messages_per_call_lifetime);
         let awake = supervisor.as_ref().map(crate::repl::ReplicationSupervisor::awake);

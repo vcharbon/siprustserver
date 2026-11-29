@@ -50,7 +50,6 @@ pub struct PerCallDispatcher<T> {
     metrics: B2buaMetrics,
     failure_hook: Option<FailureHook>,
     in_flight: InFlight,
-    thaw: Option<crate::repl::ThawFence>,
 }
 
 impl<T> Clone for PerCallDispatcher<T> {
@@ -64,7 +63,6 @@ impl<T> Clone for PerCallDispatcher<T> {
             metrics: self.metrics.clone(),
             failure_hook: self.failure_hook.clone(),
             in_flight: self.in_flight.clone(),
-            thaw: self.thaw.clone(),
         }
     }
 }
@@ -85,15 +83,7 @@ impl<T: Runnable> PerCallDispatcher<T> {
             metrics,
             failure_hook: None,
             in_flight: InFlight::default(),
-            thaw: None,
         }
-    }
-
-    /// Hold a call's items, before their permits, while `fence` holds the
-    /// call (builder-style; ADR-0045 item 12).
-    pub fn with_thaw_fence(mut self, fence: Option<crate::repl::ThawFence>) -> Self {
-        self.thaw = fence;
-        self
     }
 
     /// Install the handler-failure hook (builder-style; the call reaper's
@@ -211,7 +201,6 @@ impl<T: Runnable> PerCallDispatcher<T> {
             metrics: self.metrics.clone(),
             failure_hook: self.failure_hook.clone(),
             in_flight: self.in_flight.clone(),
-            thaw: self.thaw.clone(),
         }
     }
 }

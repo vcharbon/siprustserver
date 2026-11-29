@@ -16,18 +16,19 @@
 //!   (ADR-0055 §8) ([`ReplCommand::CaughtUp`]); a stream
 //!   open when a catch-up starts is opened again, so its next request answers.
 //!   Past [`ThawBounds::catch_up`] from its start the held work proceeds.
-//! - **Who holds**: the router the events of such a call, the dispatcher its
-//!   turns before their permits, the commit a turn already in flight before
-//!   its write (one the backup wrote the call under lands nothing), the
-//!   outbox its entries before they leave (one queued before the backup wrote
-//!   the call sends nothing of it).
+//! - **Who holds**: the router the events of such a call, the commit a turn
+//!   already dispatched or in flight before its write (one the backup wrote
+//!   the call under lands nothing), the outbox its entries before they leave
+//!   (one queued before the backup wrote the call sends nothing of it). A
+//!   turn acts off the node only through its commit and the outbox, so the
+//!   dispatcher holds nothing.
 //! - **After the answer**, each call the peer backs reads its stored record
 //!   before a turn of it lands, until one finds no write of the backup past
 //!   its live copy ([`rechecks`](ThawFence::rechecks)): a turn its worker took
 //!   before the catch-up ended, ahead of the turn that meets the backup's
 //!   write, lands nothing over that write.
 //!   While the node reads as not running (the router's pulse older than the
-//!   freeze bound, a heartbeat gap open, the node held) the dispatcher and the
+//!   freeze bound, a heartbeat gap open, the node held) the commit and the
 //!   outbox hold too, for at most the catch-up bound of running time.
 //! - The out-of-dialog OPTIONS are answered throughout. A call born after
 //!   the catch-up started, with no envelope yet, is not held; nor is a copy

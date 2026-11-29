@@ -85,12 +85,14 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
 12. **Thaw fence.** A gap in the node's running past `B2BUA_FREEZE_GAP_MS`
    (the router's, from its last stamp, or the heartbeat's), or a Reclaim
    stream that opens, starts a catch-up per backup peer: the router, the
-   dispatcher and the outbox act on no call this node is primary of until a
+   commit and the outbox act on no call this node is primary of until a
    Reclaim stream of its backup answers with its first `Noop` a request sent
    after the start, or `B2BUA_THAW_CATCHUP_MS` passes. OPTIONS are answered.
-   A turn in flight across the gap lands its write only then, and none when
-   the backup wrote the call meanwhile: the backup's write is the record. An
-   outbox entry queued before that write sends nothing of the call.
+   A turn dispatched or in flight across the gap lands its write only then
+   (a turn acts off the node only through its commit and the outbox, so the
+   dispatcher holds nothing), and none when the backup wrote the call
+   meanwhile: the backup's write is the record. An outbox entry queued before
+   that write sends nothing of the call.
    After the answer, each call the backup backs keeps that check until a turn
    finds no backup write past its live copy, so a turn taken before the
    answer and run ahead of the meeting lands nothing either. A request whose

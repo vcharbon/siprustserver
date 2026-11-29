@@ -266,9 +266,6 @@ pub(super) struct WorkerCtx<T> {
     pub(super) metrics: B2buaMetrics,
     pub(super) failure_hook: Option<FailureHook>,
     pub(super) in_flight: InFlight,
-    /// Holds the call's items, before their permits, while it holds the
-    /// call (ADR-0045 item 12).
-    pub(super) thaw: Option<crate::repl::ThawFence>,
 }
 
 /// Run `slot`'s items for `call_ref` in order until a release with nothing
@@ -305,9 +302,6 @@ pub(super) async fn run<T: Runnable>(call_ref: String, slot: Arc<Slot<T>>, ctx: 
             Some(Popped::Item(_, _)) if ctx.in_flight.halted() => return,
             Some(Popped::Item(_, _)) if fenced => {}
             Some(Popped::Item(item, class)) => {
-                if let Some(fence) = &ctx.thaw {
-                    fence.cleared(&call_ref).await;
-                }
                 let due = item.due_by();
                 let held = ctx.permits.acquire_by(class.row().pool, due, &ctx.metrics).await;
                 let held_from = Instant::now();
