@@ -405,7 +405,10 @@ member, and the peer left without reconciling it
 **The limiter key of a deferred end leaves at the verdict, its CDR at the departure** (or
 at the replica's TTL, below).
 A peer reads dead here from a dead verdict that acted (D1) until a frame from it
-arrives. The verdict's sweep releases the limiter key every ended call of the peer owes
+arrives, or until this node's Backup puller from it is another run than the one the
+verdict was confirmed on, or none: the peer departed, or its endpoint was bound anew (a
+pod recreated under a new UID), and the new run has read nothing of the process that
+holds the ordinal now (`dead_verdict::primary_read_dead`). The verdict's sweep releases the limiter key every ended call of the peer owes
 (an ended Element, a `Terminating` call with nothing left to serve), and a copy that
 ends a call while its primary reads dead releases the key at its end, with the wire.
 Neither writes the CDR: on a misread that would be a second record (user ruling). The
@@ -421,14 +424,15 @@ that reconcile, as it counted throughout before the verdict released it
 
 **A deferred end of a peer lost whole is discharged at the replica's TTL.** A node lost
 whole leaves its pod object, so its endpoint reads not ready and it never departs. When
-the replica of an ended Element reaches its TTL while its peer still reads dead here and
-its endpoint reads not ready, the reap discharges it as the departure sweep does: its
-CDR written, nothing sent, its key released again for nothing
-(`replica_of_a_lost_member.rs`, the cell of a call ended during the loss). Either
-condition alone leaves the eviction, CDR lost (see Residuals): a peer heard since its
-verdict, or reading ready, may still reconcile the end. The reap reads the same two
-conditions for a quiet call's replica (ADR-0055 §5; the cells there of a primary that
-reads ready and of one heard after its verdict).
+the replica of an ended Element reaches its TTL while its peer still reads dead here (no
+frame from it from the verdict to the reap) and its endpoint reads not ready at the
+reap's instant, the reap discharges it as the departure sweep does: its CDR written,
+nothing sent, its key released again for nothing (`replica_of_a_lost_member.rs`, the
+cell of a call ended during the loss). Either condition alone leaves the eviction, CDR
+lost (see Residuals): a peer heard since its verdict, or reading ready, may still
+reconcile the end. The reap reads the same two conditions for a quiet call's replica
+(ADR-0055 §5; the cells there of a primary that reads ready, of one heard after its
+verdict, and of one replaced before the TTL).
 
 A node of the departed ordinal that applies the backup's delete on its reclaim stream
 while it holds the call live — the departed process itself, still running (ADR-0031
@@ -533,15 +537,26 @@ the call has one CDR.
 - **A retransmission placed as a call of its own.** The departed call it duplicates is
   settled off the wire but still discharged, with a CDR, by the backup (D8)
   (`undecided_call_settled_on_departure.rs`, the retransmission cell).
-- **A primary that neither returns nor leaves the set, and reads ready or was heard
-  since its verdict, loses the CDRs its backup deferred to it.** A copy that ends a
-  call while its primary is a member defers (ADR-0020 X3); with no departure the sweep
-  never runs, and the ended Element is reaped past its TTL, CDR lost
-  (`call_terminate_on_backup.rs`, C4 and C5).
-- **A primary alive, not ready and cut from its backup for the whole TTL** is taken
-  for lost whole: the reap writes a second CDR for a deferred end the primary may have
-  reconciled, and at the heal the backup's propagated delete drops whatever the primary
-  still holds live (`router/dropped_on_delete.rs`).
+- **A primary that neither returns nor leaves the set loses the CDRs its backup
+  deferred to it, unless the reap finds it read dead here and not ready.** A copy that
+  ends a call while its primary is a member defers (ADR-0020 X3); with no departure the
+  sweep never runs, and the ended Element of a primary that reads ready at the reap, was
+  heard since its verdict, or was read dead by no verdict here is reaped past its TTL,
+  CDR lost (`call_terminate_on_backup.rs`, C4 and C5).
+- **A primary alive and cut from its backup from its verdict to the reap, its endpoint
+  not ready at the reap's instant,** is taken for lost whole: the reap writes a second
+  CDR for a deferred end the primary may have reconciled, and at the heal the backup's
+  propagated delete drops whatever the primary still holds live
+  (`router/dropped_on_delete.rs`).
+- **A primary restarted in its pod, same UID and address, not ready while it starts.**
+  Its Backup puller here is the same run, so its verdict stands until the reconnected
+  stream reads its first frame. A call its reclaim makes live, whose replica here
+  reaches its TTL in that window (a reconnect: backoff and connect, a few seconds), is
+  discharged by the reap with a CDR, and the delete drops the live copy there
+  (`router/dropped_on_delete.rs`); the call's next request gets 481. No cell. A pod
+  recreated under a new UID, or a departure, starts another run, which clears the
+  verdict (`replica_of_a_lost_member.rs`, the cell of a primary replaced before the
+  TTL).
 - **A primary that reconciled a deferred end and departed before its delete landed.**
   The primary wrote the CDR and sent its delete; the departure parks both of the
   backup's flows at once, so the delete never lands, and the sweep discharges the

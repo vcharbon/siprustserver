@@ -111,8 +111,8 @@ replica's TTL reap while the peer reads dead and not ready.
 
 A death no proxy reads dead stays reactive. A primary read dead while it lives behind a
 two-plane partition may see its calls dialled twice. A node lost whole is taken over 6 to 8 s
-after the verdict by default. A primary that neither returns nor leaves the set, and reads ready
-or was heard since its verdict, loses the CDRs its backup deferred to it, and one that
+after the verdict by default. A primary that neither returns nor leaves the set loses the CDRs
+its backup deferred to it unless the reap reads it dead and not ready, and one that
 reconciled a deferred end then departed draws two.
 Every residual with its cell:
 [appendix](appendix/0047-a-departed-peers-in-flight-invite-calls-are-taken-over.md#residuals).
