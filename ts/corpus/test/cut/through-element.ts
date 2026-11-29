@@ -48,10 +48,13 @@ const side = (hop: number, sender: string, receiver: string, requestLag: number,
 export const throughElementFlows = (): Flows.FlowsDoc =>
   doc(
     [
-      leg(CALL_ID, [{ a: ALICE, b: ELEMENT_CALLER_SIDE }, { a: ELEMENT_CALLED_SIDE, b: BOB }], [
-        ...side(0, ALICE, ELEMENT_CALLER_SIDE, 0, TRANSIT_MS),
-        ...side(1, ELEMENT_CALLED_SIDE, BOB, TRANSIT_MS, 0)
-      ].sort((a, b) => a.ts_us - b.ts_us))
+      {
+        ...leg(CALL_ID, [{ a: ALICE, b: ELEMENT_CALLER_SIDE }, { a: ELEMENT_CALLED_SIDE, b: BOB }], [
+          ...side(0, ALICE, ELEMENT_CALLER_SIDE, 0, TRANSIT_MS),
+          ...side(1, ELEMENT_CALLED_SIDE, BOB, TRANSIT_MS, 0)
+        ].sort((a, b) => a.ts_us - b.ts_us)),
+        invite: { ruri: TO, from_uri: FROM, to_uri: TO, cseq: 1 }
+      }
     ],
     [{ legs: [0] }]
   )
