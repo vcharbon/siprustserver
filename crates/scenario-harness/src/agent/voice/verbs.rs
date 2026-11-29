@@ -114,14 +114,16 @@ impl AgentMedia {
     }
 
     /// `response`'s description answers the agent's offer: the exchange is in
-    /// force for it, and it talks when the exchange lets it.
+    /// force for it, and it talks when the exchange lets it; a 2xx confirms
+    /// the call, so a later re-INVITE's failure ends nothing.
     #[track_caller]
     pub fn take_answer(&self, response: &SipResponse) {
         let tags = Tags {
             local: response.from().tag().map(str::to_owned),
             remote: response.to().tag().map(str::to_owned),
         };
-        self.voice().take_answer(response.body(), response.call_id().as_str(), tags);
+        let confirmed = (200..300).contains(&response.status());
+        self.voice().take_answer(response.body(), response.call_id().as_str(), tags, confirmed);
     }
 
     /// The agent's listener judgement at the run's end, over the current

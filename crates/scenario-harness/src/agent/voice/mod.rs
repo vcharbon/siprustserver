@@ -249,7 +249,7 @@ impl Voice {
         let heard = self.player.heard();
         let now = self.now();
         let mut state = self.state();
-        state.join(call_id, tags, now, Mark::of(&heard));
+        state.join(call_id, tags, now, Mark::of(&heard), false);
         state.to_answer = Some(far);
         state.answering_closed = false;
         self.apply(&mut state);
@@ -272,9 +272,10 @@ impl Voice {
     }
 
     /// `body`, of `call_id`'s call in the dialog `tags` name, answers the
-    /// voice's offer: the exchange is in force for it.
+    /// voice's offer: the exchange is in force for it, and a 2xx carrying it
+    /// (`confirmed`) confirms the call (RFC 3261 §13.2.2.4).
     #[track_caller]
-    fn take_answer(&self, body: &[u8], call_id: &str, tags: Tags) {
+    fn take_answer(&self, body: &[u8], call_id: &str, tags: Tags, confirmed: bool) {
         let Some(far) = Far::of(body) else {
             panic!("{} took an answer that describes no audio stream", self.agent);
         };
@@ -283,7 +284,7 @@ impl Voice {
         let Some((offered, offered_at, offered_from)) = state.offered_with.take() else {
             panic!("{} took an answer to no offer", self.agent);
         };
-        state.join(call_id, tags, offered_at, offered_from);
+        state.join(call_id, tags, offered_at, offered_from, confirmed);
         state.own = Some(offered);
         state.put_in_force(far, offered);
         state.mark = Mark::of(&heard);

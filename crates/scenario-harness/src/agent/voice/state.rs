@@ -186,14 +186,23 @@ impl State {
     }
 
     /// The voice takes part in `call_id`'s call, in the dialog `tags` name,
-    /// from `at`: a call other than its current one begins with nothing in
-    /// force, what the voice heard from `from` on its own; the call before
-    /// ends at `at`. A tag the current call does not know yet it learns.
-    pub(super) fn join(&mut self, call_id: &str, tags: Tags, at: Moment, from: Mark) {
+    /// from `at`, a 2xx having `confirmed` it or not: a call other than its
+    /// current one begins with nothing in force, what the voice heard from
+    /// `from` on its own; the call before ends at `at`. A tag the current
+    /// call does not know yet it learns.
+    pub(super) fn join(
+        &mut self,
+        call_id: &str,
+        tags: Tags,
+        at: Moment,
+        from: Mark,
+        confirmed: bool,
+    ) {
         let current = self.calls.last_mut().filter(|c| c.call_id == call_id);
         if let Some(call) = current.filter(|_| !self.ended) {
             call.tags.local = call.tags.local.take().or(tags.local);
             call.tags.remote = call.tags.remote.take().or(tags.remote);
+            call.confirmed |= confirmed;
             return;
         }
         if let Some(before) = self.calls.last_mut() {
@@ -203,7 +212,7 @@ impl State {
         self.calls.push(CallSpan {
             call_id: call_id.to_string(),
             tags,
-            confirmed: false,
+            confirmed,
             at,
             from,
             said: Vec::new(),
