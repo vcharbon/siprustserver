@@ -89,6 +89,8 @@ const FINALS: &[Row] = &[
     ("b2bua/src/admission/render.rs", "503", InternalError),
     // The media relay granted a routed call no session.
     ("b2bua/src/anchor.rs", "503", InternalError),
+    // The node does not hold the generation a call in setup pinned.
+    ("b2bua/src/router/generation_unheld.rs", "503", InternalError),
     ("b2bua/src/router/initial_turn.rs", "503", InternalError),
     ("b2bua/src/router/responses.rs", "482", Rfc3261),
     ("b2bua/src/router/responses.rs", "500", InternalError),

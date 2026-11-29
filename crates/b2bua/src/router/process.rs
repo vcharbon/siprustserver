@@ -26,6 +26,8 @@ use super::stray_cancel::reject_stray_cancel;
 use super::unrecoverable::discharge_after_turn;
 use super::unroutable::answer_no_call;
 use super::RouterCtx;
+use crate::caps::Tripped;
+use crate::effects::HandlerResult;
 use crate::limiter::refresh_batch::RefreshAnswered;
 use crate::rule_chain::{enforced, fired, rule_chain_turn, TurnInput};
 use crate::setup_budget::SetupBudget;
@@ -67,7 +69,7 @@ pub(super) async fn process(
     }
 
     let mut probe_failed = false;
-    let result = if res.initial_invite {
+    let handled = if res.initial_invite {
         let (req, src, datagram) = match event {
             CallEvent::Sip { message, src, datagram } => match message.as_ref() {
                 SipMessage::Request(r) => (r.clone(), *src, datagram),
@@ -102,8 +104,8 @@ pub(super) async fn process(
                 release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
                 return false;
             }
-            super::initial_turn::Turn::Result(r) => Ok(*r),
-            super::initial_turn::Turn::Tripped(tripped) => Err(tripped),
+            super::initial_turn::Turn::Result(r) => Handled::Ran(Ok(*r)),
+            super::initial_turn::Turn::Tripped(tripped) => Handled::Ran(Err(tripped)),
         }
     } else if crate::off_turn::is_answer(event) && !ctx.state.contains(&call_ref) {
         // The answer to a request this node sent while it held the call: a
@@ -133,7 +135,7 @@ pub(super) async fn process(
         else {
             return false;
         };
-        Ok(enforced(&ctx.framework(), &before, res, now_ms, &mut turn.notes))
+        Handled::Ran(Ok(enforced(&ctx.framework(), &before, res, now_ms, &mut turn.notes)))
     } else {
         if of_another_incarnation(ctx, event, &res, |stamp| {
             ctx.state.is_incarnation(&call_ref, stamp) == Some(false)
@@ -237,44 +239,39 @@ pub(super) async fn process(
             answer_after_the_write(ctx, &call_ref, event, Some(Box::new(answer))).await;
             return false;
         }
-        let config = match ctx.config_of(&call) {
-            Ok(config) => config,
-            Err(Unheld) if call.state == CallModelState::Active => {
-                super::notes::drain(ctx, &call_ref, &mut turn);
-                let source = res.source_leg_id.as_str();
-                super::generation_unheld::end_unheld(ctx, &call_ref, call, event, source, now_ms)
-                    .await;
-                return false;
+        match ctx.config_of(&call) {
+            Err(Unheld) if call.state == CallModelState::Active => Handled::Unheld(Box::new(call)),
+            // The limiter-refresh timer marks the call due on the worker's refresh
+            // batch outside the rule chain; the call never waits on the limiter.
+            _ if fired(event, &TimerType::LimiterRefresh) => {
+                let before = call.clone();
+                let limiter = &ctx.limiter;
+                let res =
+                    crate::limiter::refresh_turn::on_refresh_due(limiter, call, &call_ref, now_ms);
+                Handled::Ran(Ok(enforced(&ctx.framework(), &before, res, now_ms, &mut turn.notes)))
             }
-            Err(Unheld) => TurnConfig::Node(&ctx.config),
-        };
-        // The limiter-refresh timer marks the call due on the worker's refresh
-        // batch outside the rule chain; the call never waits on the limiter.
-        if fired(event, &TimerType::LimiterRefresh) {
-            let before = call.clone();
-            let limiter = &ctx.limiter;
-            let res =
-                crate::limiter::refresh_turn::on_refresh_due(limiter, call, &call_ref, now_ms);
-            Ok(enforced(&ctx.framework(), &before, res, now_ms, &mut turn.notes))
-        } else {
-            let input = TurnInput {
-                event,
-                call_ref: &call_ref,
-                source_leg_id: &res.source_leg_id,
-                direction: res.direction,
-                resolved,
-                matched_client_txn,
-                now_ms,
-                owners: ctx.owners(&call_ref),
-            };
-            rule_chain_turn(&ctx.framework_under(&config), call, input, &mut turn)
+            config => {
+                let config = config.unwrap_or(TurnConfig::Node(&ctx.config));
+                let input = TurnInput {
+                    event,
+                    call_ref: &call_ref,
+                    source_leg_id: &res.source_leg_id,
+                    direction: res.direction,
+                    resolved,
+                    matched_client_txn,
+                    now_ms,
+                    owners: ctx.owners(&call_ref),
+                };
+                let framework = ctx.framework_under(&config);
+                Handled::Ran(rule_chain_turn(&framework, call, input, &mut turn))
+            }
         }
     };
     if super::commit::fenced(ctx, &call_ref) {
         return true;
     }
     if turn.notes.unrecoverable() {
-        if result.is_ok() {
+        if matches!(handled, Handled::Ran(Ok(_))) {
             super::notes::drain(ctx, &call_ref, &mut turn);
         } else {
             super::notes::drain_discarded(ctx, &mut turn);
@@ -286,13 +283,21 @@ pub(super) async fn process(
         }
         return false;
     }
-    let result = match result {
-        Ok(result) => result,
-        Err(tripped) => {
+    let result = match handled {
+        Handled::Ran(Ok(result)) => result,
+        Handled::Ran(Err(tripped)) => {
             super::notes::drain_discarded(ctx, &mut turn);
             let safepoint = ctx.state.peek(&call_ref);
             let in_hand = (!res.initial_invite).then_some(event);
             super::tripped::fail_turn(ctx, &call_ref, in_hand, tripped, safepoint, now_ms).await;
+            return false;
+        }
+        Handled::Unheld(call) => {
+            super::notes::drain(ctx, &call_ref, &mut turn);
+            let source = res.source_leg_id.as_str();
+            let ending =
+                super::generation_unheld::end_unheld(ctx, &call_ref, *call, event, source, now_ms);
+            Box::pin(ending).await;
             return false;
         }
     };
@@ -303,6 +308,16 @@ pub(super) async fn process(
 
     let label = super::turn_label::EventSummary { call_ref: &call_ref, event };
     commit_turn(ctx, &call_ref, result, now_ms, &label, Some(event), Some(&mut turn)).await
+}
+
+/// What a turn's handler came to.
+#[expect(clippy::large_enum_variant, reason = "Ran is every turn's; boxing it allocates per turn")]
+enum Handled {
+    /// The handler ran: its result, or the cap it crossed.
+    Ran(Result<HandlerResult, Tripped>),
+    /// The live call pins a generation this node does not hold: no handler
+    /// runs, the call is ended ([`super::generation_unheld`]).
+    Unheld(Box<Call>),
 }
 
 /// How a pre-handler gate resolved the event.
