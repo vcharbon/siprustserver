@@ -95,9 +95,22 @@ impl Anchored {
         port: impl FnOnce(RelayAnchor) -> Arc<dyn AnchorPort>,
         build: impl FnOnce(u16) -> B2buaSutBuilder,
     ) -> Self {
+        Self::on_network(name, pairs, |recorded| recorded, port, build).await
+    }
+
+    /// [`through`](Self::through), the relay binding its ports through the
+    /// network `network` makes of the recorded one: a test relay that drops
+    /// what it sends.
+    pub async fn on_network(
+        name: &str,
+        pairs: u16,
+        network: impl FnOnce(Arc<dyn SignalingNetwork>) -> Arc<dyn SignalingNetwork>,
+        port: impl FnOnce(RelayAnchor) -> Arc<dyn AnchorPort>,
+        build: impl FnOnce(u16) -> B2buaSutBuilder,
+    ) -> Self {
         let h = Harness::new(name);
         let element = h.media_element("relay");
-        let recorded: Arc<dyn SignalingNetwork> = element.network();
+        let recorded: Arc<dyn SignalingNetwork> = network(element.network());
         let config =
             RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, Duration::from_secs(30)).unwrap();
         let (relay, notices) = media_relay::spawn(recorded, config);

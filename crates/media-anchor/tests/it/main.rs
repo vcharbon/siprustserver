@@ -6,6 +6,7 @@ mod core_slot;
 mod discarded_turn;
 mod early_media;
 mod failover;
+mod kept_packet;
 mod owed_from_birth;
 mod release;
 mod reoffer;
