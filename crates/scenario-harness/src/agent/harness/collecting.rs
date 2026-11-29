@@ -20,8 +20,9 @@ impl Harness {
     /// judgement that fails the run
     /// ([`AgentMedia::hears`](crate::AgentMedia::hears)), and last, advisory,
     /// one per listener that heard its speaker degraded
-    /// ([`ListenerQuality`](crate::ListenerQuality)). The report lists every
-    /// listener's figure.
+    /// ([`ListenerQuality`](crate::ListenerQuality)). The report's RFC
+    /// findings list the refused sends returned and every listener's figure,
+    /// so a reader of the report alone gates on the same list.
     ///
     /// The unused-waiver check is [`finish`](Self::finish)-only: this collecting
     /// path applies the waivers but does NOT error on one that filtered nothing
@@ -56,7 +57,8 @@ impl Harness {
             gating.extend(m.gating.into_iter().map(|(finding, _)| finding));
             (m.trace, m.findings, m.forwarding)
         });
-        gating.extend(self.voices().refused_findings());
+        let refused = self.voices().refused_findings();
+        gating.extend(refused.iter().cloned());
         let (collected, listened) = {
             let waivers = self.waivers.borrow();
             (self.voices().collected_findings(&waivers), self.voices().listener_findings(&waivers))
@@ -74,7 +76,7 @@ impl Harness {
             anchors,
         )
         .reading_streams_with(self.stream_options.get());
-        report.seed_rfc_findings([rfc_findings, listened].concat());
+        report.seed_rfc_findings([rfc_findings, refused, listened].concat());
         report.seed_waived_sut_findings(gate.waived_sut);
         if let Some((trace, findings, forwarding)) = media {
             report.seed_media(trace, findings, forwarding);

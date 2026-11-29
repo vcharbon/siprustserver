@@ -152,7 +152,6 @@ impl<'a> Call<'a> {
         self
     }
 
-    /// Run the handshake and return the caller's confirmed [`Dialog`].
     /// Run the handshake and return the caller's confirmed [`Dialog`]. With
     /// media, the same handshake carries each party's own description and
     /// puts each exchange in force for it as it goes.

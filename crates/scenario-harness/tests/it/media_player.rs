@@ -51,12 +51,15 @@ async fn a_player_the_test_declares_refused_by_name_passes_the_run() {
 #[tokio::test(start_paused = true)]
 async fn the_collecting_finish_returns_a_refused_send_as_a_gating_finding() {
     let h = carol_refused("media-player-collected").await;
-    let (_, findings) = h.finish_collecting().await;
+    let (report, findings) = h.finish_collecting().await;
     let refused: Vec<_> = findings.iter().filter(|f| f.rule == "refused-send").collect();
     assert_eq!(refused.len(), 1, "{findings:?}");
     assert_eq!(refused[0].lane, "carol", "{findings:?}");
     assert!(!refused[0].advisory, "{findings:?}");
     assert_eq!(refused[0].detail, "refused sends: carol refused 100, declared 0", "{findings:?}");
+    let listed: Vec<_> =
+        report.rfc_findings().iter().filter(|f| f.rule == "refused-send").collect();
+    assert_eq!(listed, refused, "the report lists what the collecting finish returns");
 }
 
 #[tokio::test(start_paused = true)]
