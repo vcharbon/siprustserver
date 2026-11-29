@@ -365,7 +365,10 @@ probe and its dead notifier sign every OPTIONS they send, and a proxy with
 no key signs none. Any other out-of-dialog OPTIONS is still answered with
 no transaction, but rides the unattributed lane (§13), counted under its
 Call-ID's budget and dropped by an engaged brake, so a stranger's OPTIONS
-never take the probes' room. A full lane drops the newest and
+never take the probes' room. A worker with no cluster key (replication off)
+can verify no signature, so it takes every out-of-dialog OPTIONS on the lane
+and ahead of the brake, a stranger's included, and warns at start
+(`keyless_worker_probe.rs`). A full lane drops the newest and
 counts it (`b2bua_txn_keepalive_lane_drops_total`), and the prober
 repeats. The router takes the lane first whenever it waits for work, but
 after an OPTIONS turn takes other ready work first for one turn, so a

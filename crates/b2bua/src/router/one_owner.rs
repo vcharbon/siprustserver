@@ -78,11 +78,12 @@ pub(super) async fn owner_of(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallE
 }
 
 /// Take `event`, a message held on its primary's confirmed death, in again
-/// here: the 100 its INVITE transaction held is owed within its §17.2.1 bound
-/// from now.
+/// here: the 100 its in-dialog INVITE transaction held is owed within its
+/// §17.2.1 bound from now. An initial INVITE's bound stays the router's to arm
+/// (ADR-0070).
 pub(super) async fn take_in(ctx: &RouterCtx, event: CallEvent) {
-    if let Some(invite) = invite_of(&event) {
-        let _ = ctx.txn.arm_trying(invite).await;
+    if let Some(reinvite) = invite_of(&event).filter(|invite| invite.to().tag().is_some()) {
+        let _ = ctx.txn.arm_trying(reinvite).await;
     }
     let _ = ctx.reentry_tx.send(event);
 }
