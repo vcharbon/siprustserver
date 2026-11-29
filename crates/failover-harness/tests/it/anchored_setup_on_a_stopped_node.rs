@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use failover_harness::{assert_call_fully_released, WorkerHealth};
 
-use crate::anchored_support::{anchored_on, SharedRelay};
+use crate::anchored_support::anchored_hanging;
 use crate::departure_support::{kill_announced, placed};
 use crate::inflight_resend::{
     bring_up, reboot_and_reclaim, settle_to_one_cdr, split_mut, survivor_of,
@@ -36,7 +36,7 @@ const BOB: &str = "127.0.0.1:5070";
 #[tokio::test(start_paused = true)]
 async fn a_cancel_on_the_backup_releases_the_session_a_node_stopping_inside_its_allocation_left() {
     let name = "anchored-node-stops-inside-its-allocation";
-    let (mut fh, relay) = anchored_on(name, SharedRelay::hanging_first());
+    let (mut fh, relay) = anchored_hanging(name);
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let (mut proxy, mut w_b1, mut w_b2) = bring_up(&mut fh).await;
@@ -78,7 +78,7 @@ const START_BOUND_MS: i64 = b2bua::config::B2buaConfig::DEFAULT_CALL_START_BOUND
 #[tokio::test(start_paused = true)]
 async fn a_backup_refusing_the_call_unasked_releases_the_session_its_creation_write_owes() {
     let name = "anchored-node-stops-past-the-start-bound";
-    let (mut fh, relay) = anchored_on(name, SharedRelay::hanging_first());
+    let (mut fh, relay) = anchored_hanging(name);
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let (proxy, mut w_b1, mut w_b2) = bring_up(&mut fh).await;

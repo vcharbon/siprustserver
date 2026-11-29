@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use b2bua::StuckDischarge;
 
-use crate::anchored_support::{anchored_on, SharedRelay};
+use crate::anchored_support::anchored_hanging;
 use crate::departure_support::placed;
 use crate::inflight_resend::{bring_up, split_mut, survivor_of};
 
@@ -36,7 +36,7 @@ const GIVE_UP: Duration = Duration::from_secs(2);
 #[tokio::test(start_paused = true)]
 async fn a_birth_turn_stuck_inside_its_allocation_is_discharged_with_its_session_released() {
     let name = "anchored-birth-turn-stuck-inside-its-allocation";
-    let (mut fh, relay) = anchored_on(name, SharedRelay::hanging_first());
+    let (mut fh, relay) = anchored_hanging(name);
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let (proxy, mut w_b1, mut w_b2) = bring_up(&mut fh).await;

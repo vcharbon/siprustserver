@@ -106,7 +106,8 @@ impl AnchorPort for Relay {
     async fn probe(&self) -> Result<Probe, Unreachable> {
         let granted: BTreeSet<String> = self.granted().into_iter().collect();
         let released: BTreeSet<String> = self.released().into_iter().collect();
-        let held = granted.difference(&released).cloned().collect();
-        Ok(Probe { held, granted, released })
+        let held: BTreeSet<String> = granted.difference(&released).cloned().collect();
+        let (granted, held_now) = (granted.len() as u64, held.len() as u64);
+        Ok(Probe { held, granted, released: granted - held_now })
     }
 }

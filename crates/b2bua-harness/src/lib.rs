@@ -117,7 +117,9 @@ pub struct B2buaSutBuilder {
     turn_probe: Option<b2bua::TurnProbes>,
     untraced: bool,
     clock: Option<Clock>,
-    anchor: spawn::Relay,
+    anchor: spawn::RelayPort,
+    #[cfg(feature = "media")]
+    relay_bounds: b2bua::anchor::RelayBounds,
     generations: Option<Arc<dyn b2bua::generation_source::ConfigGenerationSource>>,
 }
 
@@ -168,6 +170,15 @@ impl B2buaSutBuilder {
     #[cfg(feature = "media")]
     pub fn anchor(mut self, anchor: Arc<dyn b2bua::anchor::AnchorPort>) -> Self {
         self.anchor = Some(anchor);
+        self
+    }
+
+    /// Hold the SUT to `bounds` on the media relay it is anchored on, given
+    /// before or after it ([`anchor`](Self::anchor)). Default:
+    /// `RelayBounds::default()`.
+    #[cfg(feature = "media")]
+    pub fn relay_bounds(mut self, bounds: b2bua::anchor::RelayBounds) -> Self {
+        self.relay_bounds = bounds;
         self
     }
 
@@ -343,8 +354,12 @@ impl B2buaSutBuilder {
             untraced,
             clock,
             anchor,
+            #[cfg(feature = "media")]
+            relay_bounds,
             generations,
         } = self;
+        #[cfg(feature = "media")]
+        let anchor = anchor.map(|port| (port, relay_bounds));
         if !untraced {
             failure_view::trace_every_call();
         }
@@ -507,6 +522,8 @@ impl B2buaSut {
             untraced: false,
             clock: None,
             anchor: None,
+            #[cfg(feature = "media")]
+            relay_bounds: b2bua::anchor::RelayBounds::default(),
             generations: None,
         }
     }

@@ -12,6 +12,7 @@ mod flows_fixture;
 mod hold;
 mod kept_packet;
 mod media_variant;
+mod open_bound;
 mod owed_from_birth;
 mod release;
 mod reoffer;

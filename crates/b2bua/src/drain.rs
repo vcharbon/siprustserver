@@ -124,9 +124,10 @@ pub struct DrainInputs {
     /// Whether this node has observed its own withdrawal from routing
     /// (ADR-0031 D6) — the precondition that nothing new can arrive.
     pub withdrawn: Probe<bool>,
-    /// Flush the worker's limiter release queue before an exit.
+    /// Flush the worker's limiter release queue, and the command queue of
+    /// the media relay a worker given one holds, before an exit.
     pub flush_releases: ReleaseFlusher,
-    /// Releases the worker's queue still has to send (none once it is
+    /// Releases the worker's queues still have to send (none once they are
     /// stopped): an exit is taken only with none.
     pub releases_waiting: Probe<usize>,
     /// Entries the calls' outboxes still have to send, each within the sync

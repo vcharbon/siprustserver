@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use b2bua::anchor::{
-    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, Probe, Unreachable,
+    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, Probe, RelayBounds,
+    Unreachable,
 };
 use b2bua::decision::test_adapter::reject;
 use b2bua::decision::ScriptedDecisionEngine;
@@ -92,12 +93,16 @@ impl AnchorPort for SideAOnly {
 const BUDGET: Duration = Duration::from_secs(2);
 
 /// A B2BUA driving the port `port` makes of the relay's anchor, under a
-/// setup budget of [`BUDGET`].
+/// setup budget of [`BUDGET`], which ends an opening's wait before the
+/// opening's own bound does.
 async fn anchored(name: &str, port: impl FnOnce(RelayAnchor) -> Arc<dyn AnchorPort>) -> Anchored {
     let budget = |c: &mut b2bua::config::B2buaConfig| {
         c.call_control_timeout_ms = i64::try_from(BUDGET.as_millis()).unwrap();
     };
-    let build = move |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port).tune(budget);
+    let bounds = RelayBounds { open: BUDGET * 2, ..RelayBounds::default() };
+    let build = move |bob_port| {
+        B2buaSut::route_all_to("127.0.0.1", bob_port).tune(budget).relay_bounds(bounds)
+    };
     Anchored::through(name, 8, port, build).await
 }
 

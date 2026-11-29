@@ -4,8 +4,13 @@
 //! The session is named from the call ([`session_name`]) and owed from its
 //! creation write, so any node holding the record releases it, by name, with
 //! or without the grant. The worker drives the relay through the media port
-//! ([`AnchorPort`]). A worker given none opens nothing, awaits nothing more
-//! and sends no command: its calls carry no anchor.
+//! ([`AnchorPort`]): a call's opening is awaited within its own bound and a
+//! breaker (`opening`, `breaker`), every other command goes through the
+//! worker's command queue (`queue`), under the [`RelayBounds`] the host
+//! gives. A worker given none opens nothing, awaits nothing more and sends no
+//! command: its calls carry no anchor.
+
+use std::time::Duration;
 
 use b2bua_core::anchor::{disown_session, grant_session, owe_session};
 use call::{Call, TerminationCause};
@@ -14,11 +19,17 @@ use sip_message::SipRequest;
 use crate::config::B2buaConfig;
 use crate::effects::{FireAndForgetEffect, HandlerResult};
 use crate::initial_invite::Initial;
+use crate::limiter::release_queue::ReleaseFlush;
 use crate::obligations::ObligationSet;
 use crate::router::RouterCtx;
 use crate::setup_budget::SetupBudget;
 
+mod breaker;
+#[cfg(test)]
+mod drain_tests;
+mod opening;
 mod port;
+mod queue;
 mod relay;
 
 pub use b2bua_core::anchor::{
@@ -30,8 +41,8 @@ pub use port::{
     AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, OpenSide, Probe, SessionReport,
     SideReport, Tally, Unreachable,
 };
-pub use relay::MediaRelay;
 pub(crate) use relay::WorkerRelay;
+pub use relay::{MediaRelay, RelayBounds};
 
 /// The reason phrase of the 503 a call the relay granted no session gets.
 pub const NO_ANCHOR_REASON: &str = "Service Unavailable - no media relay session";
@@ -39,7 +50,7 @@ pub const NO_ANCHOR_REASON: &str = "Service Unavailable - no media relay session
 /// The media relay an initial consult opens on.
 #[derive(Clone, Copy)]
 pub struct Anchoring<'a> {
-    port: &'a dyn AnchorPort,
+    relay: &'a WorkerRelay,
     /// The consult runs in the turn the call is born in: no consult asked
     /// the relay for its session before.
     birth: bool,
@@ -49,14 +60,14 @@ impl<'a> Anchoring<'a> {
     /// The relay `ctx`'s worker was given, for the consult of the turn a
     /// call is born in; `None` where it was given none.
     pub(crate) fn at_birth(ctx: &'a RouterCtx) -> Option<Self> {
-        ctx.anchor.as_ref().map(|relay| Self { port: relay.port(), birth: true })
+        ctx.anchor.as_ref().map(|relay| Self { relay, birth: true })
     }
 
     /// The relay `ctx`'s worker was given, for the consult of a call an
     /// earlier owner's consult may have opened for; `None` where it was
     /// given none.
     pub(crate) fn resumed(ctx: &'a RouterCtx) -> Option<Self> {
-        ctx.anchor.as_ref().map(|relay| Self { port: relay.port(), birth: false })
+        ctx.anchor.as_ref().map(|relay| Self { relay, birth: false })
     }
 
     /// `call`, routed, holding its session, opened within `budget`. The
@@ -66,13 +77,10 @@ impl<'a> Anchoring<'a> {
         call: &mut Call,
         budget: SetupBudget,
     ) -> Result<(), AnchorRefused> {
-        let pair = self.port.pair();
+        let pair = self.relay.pair();
         owe_session(call, pair);
         let open = Open::new(session_name(call), pair);
-        let grant = budget
-            .bound(self.port.open(&open))
-            .await
-            .unwrap_or_else(|| Err(AnchorRefused("the setup budget ran out".to_string())))?;
+        let grant = self.relay.open(open, budget).await?;
         grant_session(call, pair, &CallAnchor::granted(grant.caller, grant.callee));
         Ok(())
     }
@@ -114,7 +122,7 @@ pub(crate) async fn allocated(
 /// was given; a worker given none leaves it as it is.
 pub(crate) fn owe_from_birth(ctx: &RouterCtx, call: &mut Call) {
     if let Some(relay) = &ctx.anchor {
-        owe_session(call, relay.port().pair());
+        owe_session(call, relay.pair());
     }
 }
 
@@ -136,6 +144,21 @@ pub(crate) fn releases_in(effects: Vec<FireAndForgetEffect>) -> Vec<FireAndForge
         .into_iter()
         .filter(|e| matches!(e, FireAndForgetEffect::Anchor(AnchorCommand::Release(_))))
         .collect()
+}
+
+/// A planned exit's last send of the commands queued for the relay `ctx`'s
+/// worker was given, within `within`; a worker given none flushes nothing.
+pub(crate) async fn flush(ctx: &RouterCtx, within: Duration) -> ReleaseFlush {
+    match &ctx.anchor {
+        Some(relay) => relay.flush(within).await,
+        None => ReleaseFlush::default(),
+    }
+}
+
+/// The commands queued for the relay `ctx`'s worker was given that a flush
+/// still has to send; none for a worker given none.
+pub(crate) fn unsent(ctx: &RouterCtx) -> usize {
+    ctx.anchor.as_ref().map_or(0, WorkerRelay::unsent)
 }
 
 /// The obligation kinds of a worker: the core's, and the release of a

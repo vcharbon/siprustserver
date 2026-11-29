@@ -107,14 +107,14 @@ pub struct Tally {
     pub bytes: u64,
 }
 
-/// What a relay holds and held, by session name, for a test's leak check:
-/// the sessions it holds now, every one it granted, and every one it
-/// released.
+/// What a relay holds and held, for a test's leak check: the names of the
+/// sessions it holds now, and how many named sessions it granted and
+/// released over its life.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Probe {
     pub held: BTreeSet<String>,
-    pub granted: BTreeSet<String>,
-    pub released: BTreeSet<String>,
+    pub granted: u64,
+    pub released: u64,
 }
 
 /// A media relay pair as the worker drives it. A session is known by its

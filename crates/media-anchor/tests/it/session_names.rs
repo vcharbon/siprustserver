@@ -70,25 +70,26 @@ async fn two_anchor_instances_on_one_relay_hold_sessions_of_their_own() {
 }
 
 /// The relay lists the names of the sessions it holds, whichever port opened
-/// them, and its probe names every session it granted and every one it
-/// released.
+/// them, and its probe counts every named session it granted, once whatever
+/// the openings repeated, and every one it released, once whatever the
+/// releases repeated.
 #[tokio::test(start_paused = true)]
 async fn the_relay_lists_the_names_it_holds_and_probes_what_it_granted_and_released() {
     let anchored = Anchored::new("anchor-list-and-probe", 8).await;
     let other = RelayAnchor::new(anchored.relay.clone(), RELAY_IP, PAIR);
     anchored.anchor.open(&Open::new(CALL_1, PAIR)).await.unwrap();
     other.open(&Open::new(CALL_2, PAIR)).await.unwrap();
+    other.open(&Open::new(CALL_1, PAIR)).await.unwrap();
     assert_eq!(anchored.anchor.list().await.unwrap(), names(&[CALL_1, CALL_2]));
     assert_eq!(other.list().await.unwrap(), names(&[CALL_1, CALL_2]), "one relay, one list");
 
     release(&other, CALL_1).await;
-    let probe = Probe {
-        held: names(&[CALL_2]),
-        granted: names(&[CALL_1, CALL_2]),
-        released: names(&[CALL_1]),
-    };
+    release(&other, CALL_1).await;
+    let probe = Probe { held: names(&[CALL_2]), granted: 2, released: 1 };
     assert_eq!(anchored.anchor.probe().await.unwrap(), probe);
     release(&anchored.anchor, CALL_2).await;
     assert_eq!(other.list().await.unwrap(), BTreeSet::new());
+    let probe = Probe { held: BTreeSet::new(), granted: 2, released: 2 };
+    assert_eq!(other.probe().await.unwrap(), probe, "every session granted is released");
     anchored.finish().await;
 }

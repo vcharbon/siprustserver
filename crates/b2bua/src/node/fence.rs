@@ -51,7 +51,8 @@ impl Fence {
 }
 
 /// The context's part of a stop: in-flight turns halted, the transaction
-/// owner aborted, the limiter's release queue stopped.
+/// owner aborted, the limiter's release queue and the relay's command queue
+/// stopped.
 fn stop_ctx(ctx: &RouterCtx) {
     ctx.dispatcher.halt();
     // The transaction owner is spawned untracked inside
@@ -60,6 +61,10 @@ fn stop_ctx(ctx: &RouterCtx) {
     ctx.txn.abort_owner();
     // A stop loses the release queue; a drain still waiting flushes nothing.
     ctx.limiter.stop();
+    #[cfg(feature = "media")]
+    if let Some(relay) = &ctx.anchor {
+        relay.stop();
+    }
 }
 
 impl B2buaCore {

@@ -7,11 +7,12 @@ use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use b2bua::anchor::{
-    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, Probe, SessionReport,
-    Unreachable,
+    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, Probe, RelayBounds,
+    SessionReport, Unreachable,
 };
 use failover_harness::FailoverHarness;
 
@@ -87,8 +88,8 @@ impl AnchorPort for SharedRelay {
 
     async fn probe(&self) -> Result<Probe, Unreachable> {
         let held = self.held.lock().unwrap().clone();
-        let granted = self.asked.lock().unwrap().iter().cloned().collect();
-        let released = self.released.lock().unwrap().iter().cloned().collect();
+        let granted = self.asked.lock().unwrap().iter().collect::<BTreeSet<_>>().len() as u64;
+        let released = granted - held.len() as u64;
         Ok(Probe { held, granted, released })
     }
 }
@@ -103,5 +104,17 @@ pub(crate) fn anchored(name: &str) -> (FailoverHarness, Arc<SharedRelay>) {
 pub(crate) fn anchored_on(name: &str, relay: SharedRelay) -> (FailoverHarness, Arc<SharedRelay>) {
     let relay = Arc::new(relay);
     let fh = FailoverHarness::new(name, &["b1", "b2"]).with_worker_anchor(relay.clone());
+    (fh, relay)
+}
+
+/// [`anchored`] on a relay that never answers its first allocation
+/// ([`SharedRelay::hanging_first`]), every worker awaiting an opening past
+/// its setup budget: the node asking stays inside the allocation until the
+/// budget, or the scene, ends it.
+pub(crate) fn anchored_hanging(name: &str) -> (FailoverHarness, Arc<SharedRelay>) {
+    let relay = Arc::new(SharedRelay::hanging_first());
+    let bounds = RelayBounds { open: Duration::from_secs(60), ..RelayBounds::default() };
+    let fh =
+        FailoverHarness::new(name, &["b1", "b2"]).with_worker_anchor_bounded(relay.clone(), bounds);
     (fh, relay)
 }

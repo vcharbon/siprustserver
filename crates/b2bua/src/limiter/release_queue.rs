@@ -84,6 +84,16 @@ pub struct ReleaseFlush {
 }
 
 impl ReleaseFlush {
+    /// This flush and `other`, run at once, as one: their counts summed,
+    /// the longer wait.
+    pub(crate) fn alongside(self, other: ReleaseFlush) -> ReleaseFlush {
+        ReleaseFlush {
+            queued: self.queued + other.queued,
+            given_up: self.given_up + other.given_up,
+            elapsed: self.elapsed.max(other.elapsed),
+        }
+    }
+
     /// What the flush did, from its counts.
     pub(crate) fn outcome(&self) -> ReleaseFlushOutcome {
         match (self.queued, self.given_up) {

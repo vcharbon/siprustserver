@@ -1,56 +1,55 @@
-//! The names the relay task was given its sessions under: the sessions held
-//! now, and every name it ever opened or released, for a controller's
-//! listing and a test's leak check. A session allocated with no name is in
-//! none of them.
+//! The names the relay task holds its sessions under, for a controller's
+//! listing and a test's leak check: the name of each session held now, and
+//! how many named sessions it granted and released over its life. A name
+//! is kept only while its session is held, so the record grows with the
+//! sessions held, not with the relay's life. A session allocated with no
+//! name is in none of it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use media_relay_core::SessionId;
 
-/// The session names the relay holds and held.
+/// The session names the relay holds, and the named sessions it granted
+/// and released.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Names {
     /// The names of the sessions the relay holds now.
     pub held: BTreeSet<String>,
-    /// Every name a side was allocated under.
-    pub granted: BTreeSet<String>,
-    /// Every name whose session was released.
-    pub released: BTreeSet<String>,
+    /// The named sessions it granted: each once, at its first side.
+    pub granted: u64,
+    /// The named sessions it released.
+    pub released: u64,
 }
 
-/// The relay task's record of names: it keeps every name it is given over
-/// its life.
+/// The relay task's record of names.
 #[derive(Debug, Default)]
 pub(crate) struct Ledger {
     held: BTreeMap<SessionId, Arc<str>>,
-    granted: BTreeSet<Arc<str>>,
-    released: BTreeSet<Arc<str>>,
+    granted: u64,
+    released: u64,
 }
 
 impl Ledger {
     /// `session`, allocated a side under `name`.
     pub(crate) fn opened(&mut self, session: SessionId, name: Arc<str>) {
-        self.granted.insert(name.clone());
-        self.held.insert(session, name);
+        if self.held.insert(session, name).is_none() {
+            self.granted += 1;
+        }
     }
 
     /// `session`, released.
     pub(crate) fn released(&mut self, session: SessionId) {
-        if let Some(name) = self.held.remove(&session) {
-            self.released.insert(name);
+        if self.held.remove(&session).is_some() {
+            self.released += 1;
         }
     }
 
     pub(crate) fn names(&self) -> Names {
         Names {
-            held: texts(self.held.values()),
-            granted: texts(self.granted.iter()),
-            released: texts(self.released.iter()),
+            held: self.held.values().map(|name| name.to_string()).collect(),
+            granted: self.granted,
+            released: self.released,
         }
     }
-}
-
-fn texts<'a>(names: impl Iterator<Item = &'a Arc<str>>) -> BTreeSet<String> {
-    names.map(|name| name.to_string()).collect()
 }

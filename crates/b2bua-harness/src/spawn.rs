@@ -35,27 +35,39 @@ pub fn spawn_b2bua_core(
     spawn_core(endpoint, params, None, tune)
 }
 
-/// [`spawn_b2bua_core`], the worker given the media relay `anchor`
-/// (`B2buaCore::spawn_anchored`): the seam the `failover-harness` gives
-/// every worker of a cluster one relay through.
+/// [`spawn_b2bua_core`], the worker given the media relay `anchor` under
+/// `bounds` (`B2buaCore::spawn_anchored`): the seam the `failover-harness`
+/// gives every worker of a cluster one relay through.
 #[cfg(feature = "media")]
 pub fn spawn_anchored_b2bua_core(
     endpoint: Box<dyn UdpEndpoint>,
     params: B2buaSpawnParams,
     anchor: Arc<dyn b2bua::anchor::AnchorPort>,
+    bounds: b2bua::anchor::RelayBounds,
     tune: impl FnOnce(&mut B2buaConfig),
 ) -> B2buaCore {
-    spawn_core(endpoint, params, Some(anchor), tune)
+    spawn_core(endpoint, params, Some((anchor, bounds)), tune)
 }
 
-/// The media relay a SUT is given, with the engine's `media` feature.
+/// The media relay a SUT is given and the SUT's bounds on it, with the
+/// engine's `media` feature.
 #[cfg(feature = "media")]
-pub(crate) type Relay = Option<Arc<dyn b2bua::anchor::AnchorPort>>;
+pub(crate) type Relay = Option<(Arc<dyn b2bua::anchor::AnchorPort>, b2bua::anchor::RelayBounds)>;
+
+/// The media relay a SUT's builder is given, with the engine's `media`
+/// feature.
+#[cfg(feature = "media")]
+pub(crate) type RelayPort = Option<Arc<dyn b2bua::anchor::AnchorPort>>;
 
 /// The media relay a SUT is given: none can be, without the engine's
 /// `media` feature.
 #[cfg(not(feature = "media"))]
 pub(crate) type Relay = Option<std::convert::Infallible>;
+
+/// The media relay a SUT's builder is given: none can be, without the
+/// engine's `media` feature.
+#[cfg(not(feature = "media"))]
+pub(crate) type RelayPort = Relay;
 
 /// [`spawn_b2bua_core`], the worker anchored on the media relay `anchor`
 /// (`B2buaCore::spawn_anchored`); `None` anchors no call.
@@ -159,7 +171,8 @@ fn spawned(
     (anchor, sip_addr): (Relay, SocketAddr),
 ) -> B2buaCore {
     let notices = b2bua::anchor::NoticeAddress::new(sip_addr.to_string());
-    let given = anchor.map(|port| b2bua::anchor::MediaRelay::new(port, notices));
+    let given = anchor
+        .map(|(port, bounds)| b2bua::anchor::MediaRelay::new(port, notices).with_bounds(bounds));
     B2buaCore::spawn_anchored(endpoint, deps, services, overload, given)
 }
 

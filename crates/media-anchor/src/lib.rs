@@ -4,7 +4,8 @@
 //! A session is the B2BUA's to name ([`b2bua::anchor::session_name`]): its
 //! relay id is drawn from the name alone (`session_id`), so every port on
 //! one relay, whichever node it serves, knows a session by its name, and the
-//! relay keeps the name for its listing and its probe. An `Open` takes both
+//! relay keeps the name, while it holds the session, for its listing and its
+//! probe. An `Open` takes both
 //! sides of the session so named: side A faces the caller, side B every
 //! party the call dials. An `Open` repeated under one name answers the sides
 //! the relay holds for it. It answers with the relay's address of each

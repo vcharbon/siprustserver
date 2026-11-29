@@ -152,7 +152,8 @@ impl RelayHandle {
         self.ask(|reply| Command::Status { reply }).await
     }
 
-    /// The names the relay holds and held its sessions under ([`Names`]).
+    /// The names the relay holds its sessions under, and the named sessions
+    /// it granted and released ([`Names`]).
     pub async fn names(&self) -> Result<Names, RelayClosed> {
         self.ask(|reply| Command::Names { reply }).await
     }

@@ -3,9 +3,12 @@
 //! the call as it is. Each item stands in for its namesake of the feature's
 //! `anchor` module, so the router reaches either through one path.
 
+use std::time::Duration;
+
 use call::Call;
 
 use crate::effects::FireAndForgetEffect;
+use crate::limiter::release_queue::ReleaseFlush;
 use crate::router::RouterCtx;
 
 /// Leaves `to` as it is.
@@ -20,4 +23,14 @@ pub(crate) fn release_owed(_ctx: &RouterCtx, _call: &Call) {}
 /// None: no effect is a session release without the feature.
 pub(crate) fn releases_in(_effects: Vec<FireAndForgetEffect>) -> Vec<FireAndForgetEffect> {
     Vec::new()
+}
+
+/// Flushes nothing: no relay command is queued without the feature.
+pub(crate) async fn flush(_ctx: &RouterCtx, _within: Duration) -> ReleaseFlush {
+    ReleaseFlush::default()
+}
+
+/// None: no relay command is queued without the feature.
+pub(crate) fn unsent(_ctx: &RouterCtx) -> usize {
+    0
 }

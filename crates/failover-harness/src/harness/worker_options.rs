@@ -47,8 +47,20 @@ impl FailoverHarness {
     /// a session one worker allocated is the one another releases (the
     /// failover twin of `B2buaSutBuilder::anchor`).
     #[cfg(feature = "media")]
-    pub fn with_worker_anchor(mut self, anchor: Arc<dyn b2bua::anchor::AnchorPort>) -> Self {
-        self.worker_anchor = Some(anchor);
+    pub fn with_worker_anchor(self, anchor: Arc<dyn b2bua::anchor::AnchorPort>) -> Self {
+        self.with_worker_anchor_bounded(anchor, b2bua::anchor::RelayBounds::default())
+    }
+
+    /// [`with_worker_anchor`](Self::with_worker_anchor), every worker held
+    /// to `bounds` on the relay (the failover twin of
+    /// `B2buaSutBuilder::relay_bounds`).
+    #[cfg(feature = "media")]
+    pub fn with_worker_anchor_bounded(
+        mut self,
+        anchor: Arc<dyn b2bua::anchor::AnchorPort>,
+        bounds: b2bua::anchor::RelayBounds,
+    ) -> Self {
+        self.worker_anchor = Some((anchor, bounds));
         self
     }
 
@@ -85,8 +97,8 @@ impl ReplicatedB2buaSut {
         tune: impl FnOnce(&mut b2bua::B2buaConfig),
     ) -> B2buaCore {
         match self.anchor.clone() {
-            Some(anchor) => {
-                b2bua_harness::spawn_anchored_b2bua_core(endpoint, params, anchor, tune)
+            Some((anchor, bounds)) => {
+                b2bua_harness::spawn_anchored_b2bua_core(endpoint, params, anchor, bounds, tune)
             }
             None => b2bua_harness::spawn_b2bua_core(endpoint, params, tune),
         }
