@@ -127,6 +127,10 @@ fn rtp_of(ssrc: u32, seq: u16) -> Vec<u8> {
     packet
 }
 
+/// A group as its order shows: its legs, and each stream's SSRC, first
+/// instant and packets.
+type GroupOrder = (Vec<usize>, Vec<(u32, i64, u64)>);
+
 /// The anonymised document keeps the raw one's groups, and each group's
 /// streams, in their order: a case's `observed` names a stream by its
 /// group's index and its own.
@@ -136,7 +140,7 @@ fn the_anonymised_document_keeps_the_raw_order_of_groups_and_streams() {
     let mut out = calls(3);
     anonymize_in(&mut out, &crate::testflow::plan(), &Seed::from_bytes([9; 32]), &Scope::default())
         .unwrap();
-    let order = |doc: &Flows| -> Vec<(Vec<usize>, Vec<(u32, i64, u64)>)> {
+    let order = |doc: &Flows| -> Vec<GroupOrder> {
         let streams = |g: &model::Group| {
             let media = g.media.as_ref().expect("each call's media");
             media.streams.iter().map(|s| (s.ssrc, s.first_us, s.packets)).collect()
