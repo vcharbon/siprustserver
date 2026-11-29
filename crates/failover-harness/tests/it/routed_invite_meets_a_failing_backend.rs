@@ -110,7 +110,6 @@ async fn a_routed_invite_whose_backend_fails_on_the_backup_draws_a_bare_503_at_o
     let engine = Arc::new(DownAfterTheFirst { route, asked: AtomicUsize::new(0) });
     let (proxy, mut w_b1, w_b2) = bring_up_deciding(&mut fh, engine.clone()).await;
 
-    // ── the primary holds the call undecided; the caller hears nothing ──────
     let received = fh.now_ms();
     let mut call = alice
         .invite(&bob)
@@ -124,7 +123,6 @@ async fn a_routed_invite_whose_backend_fails_on_the_backup_draws_a_bare_503_at_o
     assert_eq!(pri_ord, PRIMARY);
     assert_eq!(engine.asked.load(Ordering::SeqCst), 1, "the primary asked the decision");
 
-    // ── the primary dies; the verdict and the retransmission reach the backup
     fh.mark(PRIMARY, None, "crash", "its decision in flight");
     w_b1.crash();
     let killed = fh.now_ms();
@@ -144,7 +142,6 @@ async fn a_routed_invite_whose_backend_fails_on_the_backup_draws_a_bare_503_at_o
         fh.sip_entries().iter().any(|e| e.to == w_b2.sip_addr() && e.opens_with("INVITE "));
     assert!(routed, "the proxy routes the caller's retransmission to the backup");
 
-    // ── the primary's endpoint leaves; the backup writes the one CDR ────────
     fh.mark(PRIMARY, None, "departure", "its endpoint leaves the slice");
     w_b2.simulate_peer_removed(PRIMARY);
     let released = fh
