@@ -103,7 +103,7 @@ impl Probe {
 }
 
 /// `written` as a pcap file, read back by the capture reader.
-fn read_back(name: &str, written: &[Datagram]) -> Flows {
+pub(crate) fn read_back(name: &str, written: &[Datagram]) -> Flows {
     let pcap = sip_pcap::pcapout::datagrams_to_pcap(written).unwrap();
     let path = std::env::temp_dir().join(format!("{name}-{}.pcap", std::process::id()));
     std::fs::write(&path, pcap).unwrap();
@@ -131,8 +131,8 @@ fn frames(clip: ClipName, from: usize, frames: usize) -> Vec<i16> {
 
 /// The call as the probe wrote it, the media the run recorded, and the
 /// addresses the assertions name.
-struct Captured {
-    written: Vec<Datagram>,
+pub(crate) struct Captured {
+    pub(crate) written: Vec<Datagram>,
     recorded: Vec<MediaRecord>,
     alice_sip: SocketAddr,
     side_a: SocketAddr,
@@ -141,7 +141,7 @@ struct Captured {
 
 /// The anchored call with PCMA both ways, one telephone event from alice,
 /// her RTCP, and bob on hold then resumed, ended by alice's BYE.
-async fn captured_call(name: &str) -> Captured {
+pub(crate) async fn captured_call(name: &str) -> Captured {
     let probe = Probe::default();
     let anchored = Anchored::on_harness(probe.harness(name), 8).await;
     let scene = &anchored.scene;
@@ -286,7 +286,7 @@ async fn an_anchored_call_read_back_from_its_capture_is_its_streams_on_its_legs(
 /// `written` with alice's numbering jumping by [`JUMP`] from her
 /// [`JUMP_AFTER`]th packet on, on every hop her packets cross: the relay
 /// forwards them unchanged, so the defect is alice's alone.
-fn jumped(written: &[Datagram]) -> Vec<Datagram> {
+pub(crate) fn jumped(written: &[Datagram]) -> Vec<Datagram> {
     let ssrc_at = |d: &Datagram| match Seen::of(&d.payload).packet {
         Packet::Rtp(rtp) => Some((rtp.ssrc, rtp.seq.get())),
         _ => None,
