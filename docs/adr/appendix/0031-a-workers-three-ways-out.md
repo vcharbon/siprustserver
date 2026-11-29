@@ -603,3 +603,8 @@ residuals follow.
   peer's close does, and the endings not yet delivered are lost: the backup takes each such
   call over on its parties' next request, which it serves, and the call has two CDRs, the
   drain's one partial. A double fault, accepted with no mechanism.
+- **A returned backup none of whose reports reached the worker.** Its cold pull resets
+  what the worker counts it as having applied, and no report followed, so the drained
+  close waits for it no more than for a peer that holds nothing. Endings the grace made
+  while its stream was down are lost when the stream does not come back before the exit,
+  and the backup serves those calls again after the departure: two CDRs, as above.

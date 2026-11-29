@@ -19,7 +19,8 @@
 //! - **Who holds**: the router the events of such a call, the commit a turn
 //!   already dispatched or in flight before its write (one the backup wrote
 //!   the call under lands nothing), the outbox its entries before they leave
-//!   (one queued before the backup wrote the call sends nothing of it). A
+//!   (a turn's entry queued before the backup wrote the call sends none of
+//!   its SIP). A
 //!   turn acts off the node only through its commit and the outbox, so the
 //!   dispatcher holds nothing.
 //! - **After the answer**, each call the peer backs reads its stored record

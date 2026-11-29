@@ -77,9 +77,9 @@ impl TurnEntry {
 
     /// Send everything, then mark the turn left, `released` as it was.
     /// [`Released::Superseded`]: the call's backup served the call since, so
-    /// the entry sends nothing of the call off the node; the transactions
-    /// its turn took go as a turn landing nothing leaves them
-    /// ([`super::thaw_landing`]).
+    /// none of the turn's SIP, limiter releases or outside requests leaves;
+    /// the transactions its turn took go as a turn landing nothing leaves
+    /// them ([`super::thaw_landing`]).
     pub async fn run(self, released: Released) {
         if released == Released::Superseded {
             return self.run_superseded().await;

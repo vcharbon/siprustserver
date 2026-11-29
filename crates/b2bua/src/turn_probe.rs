@@ -41,8 +41,9 @@ pub enum Released {
     CallReleased,
     /// The call's backup wrote the call since the entry was queued, while the
     /// thaw fence held it, or discharged it (ADR-0045 item 12, ADR-0047 D8):
-    /// the backup served the call meanwhile, and the entry sends nothing of
-    /// the call off the node.
+    /// the backup served the call meanwhile: a turn's entry sends none of its
+    /// SIP, limiter releases or outside requests, and releases what the
+    /// transaction layer holds for it as for a turn landing nothing.
     Superseded,
 }
 

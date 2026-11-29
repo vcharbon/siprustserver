@@ -91,8 +91,8 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    A turn dispatched or in flight across the gap lands its write only then
    (a turn acts off the node only through its commit and the outbox, so the
    dispatcher holds nothing), and none when the backup wrote the call
-   meanwhile: the backup's write is the record. An outbox entry queued before
-   that write sends nothing of the call.
+   meanwhile: the backup's write is the record. A turn's outbox entry queued
+   before that write sends none of the turn's SIP.
    After the answer, each call the backup backs keeps that check until a turn
    finds no backup write past its live copy, so a turn taken before the
    answer and run ahead of the meeting lands nothing either. A request whose
