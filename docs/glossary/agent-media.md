@@ -12,7 +12,7 @@ force let it: its own states a sending direction and the far party's a receiving
 §6.1), as answerer from its answer's send, as offerer from the answer's receipt (§8.3.2), never
 after its call's BYE. A later call restarts its stream, a new RTP session (RFC 3550 §8). An agent
 that does not ask binds nothing.
-_Avoid_: "talker", the retired paced sender.
+_Avoid_: "talker", which names a paced sender, not the agent's media.
 
 **Own clip**:
 The reference clip (`media_harness::reference_clip`) an agent's media says unless the test tells
@@ -22,18 +22,30 @@ against at the run's end, whatever the agent was told to say.
 
 **Media variant**:
 The canonical call with media, `callflow::Call::with_media` (`B2buaScene::call().with_media()`):
-each party binds its agent media and states its own description; the callee says its own clip
-from its answer, the caller from the answer's receipt; before the BYE the call goes on until each
-heard one clip of the other, then both fall silent and what they sent is delivered; and `finish`
-asserts, unasked, the listener judgement of each, the ledger and the media rules. A test of a
-B2BUA anchored on a relay uses it by default.
+the canonical handshake, each party binding its agent media and stating its own description; the
+callee says its own clip from its answer, the caller from the answer's receipt; `hangup` lets the
+call go on until each listener heard one clip of the other, then each stops talking at the BYE,
+its sender at the send and its taker at the receipt; and `finish` asserts, unasked, the listener
+judgement of each, the ledger and the media rules. Refused on a clock that is not paused. A test of
+a B2BUA anchored on a relay uses it by default.
 _Avoid_: "media call", which says nothing of the judgement.
 
 **Listener judgement**:
-The check at a run's `finish` (and in `Harness::media_gate_failure`, in the Drop backstop of a run
-never finished, and in `finish_collecting`, which returns it as a gating finding of rule
-`listener-heard`) that a listener declared with
-`AgentMedia::hears` heard, in the call it was declared in, its speaker's own clip by the
-classifier (`media_harness::classify`), or no audio when the speaker never spoke in its own. What
-a listener heard in a call runs to the start of its next. A failure names each listener judged
-wrong, the call and what it heard.
+The check at a run's end (`finish`, `Harness::media_gate_failure`, the Drop backstop of a run never
+finished, `finish_collecting`) of what a listener declared with `AgentMedia::hears` heard of its
+speaker in the call it was declared in, in windows of 400 ms by the classifier
+(`media_harness::classify`): a window of another clip, the listener's own included, fails at once;
+else the milliseconds it lost of what the speaker said by its hang-up, less the media path's
+latency, are measured against the run's listener quality. A speaker that said under 2 s is too
+short to judge, failing unless the test declared the call unjudged
+(`AgentMedia::expect_no_judgement`); one that never sent is judged to be heard silent only when the
+test silenced it or the listener held the call. Its figure is reported under rule `listener-heard`
+and waived by that rule, on the listener's name. What a listener heard in a call runs to the start
+of its next.
+
+**Listener quality**:
+What the listener judgement accepts, `scenario_harness::ListenerQuality`: up to 200 ms lost the run
+passes, its figure printed and in the report; up to 500 ms it passes with a degradation reported,
+advisory, under rule `listener-degraded` (`finish_collecting` returns it, and
+`collected_finding_gates` says it does not gate); past 500 ms it fails with the figure and the
+threshold. A run sets its own with `Harness::listener_quality`.

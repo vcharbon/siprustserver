@@ -243,20 +243,49 @@ s.finish().await;
 Each party binds its media through the run's media view (an even RTP port of
 its address from 16384 up), states it in its description (PCMU and telephone
 events, its direction always stated), and says its own clip (alice's, bob's,
-charlie's reference clip, by its name, else the first free one) to the address
-the description it received states: the callee from its answer's send, the
-caller from the answer's receipt (RFC 3264 §8.3.2). `hangup` first lets the
-call go on until each party heard one clip of the other, then both fall
-silent and what they sent is delivered before the BYE. `finish` then asserts,
-unasked: each heard, in that call, the other's own clip (or no audio from a
-party that never spoke in it), no player met a refused send it did not
-declare (`AgentMedia::declare_refused` declares one), and the media rules
-over every hop, a relay being an element with its pairs. A later call of the
-same parties restarts each stream and is judged on its own. A wrapper that
-closes through `Harness::media_gate_failure` meets the same judgement, and so
-does a run dropped without `finish` (its Drop backstop); `finish_collecting`
-returns each listener judged wrong as a gating finding of rule
-`listener-heard` on the listener's media lane. `offer()` and
+charlie's reference clip, by its name, else the first free one: three agents
+with media at most in a run) to the address the description it received
+states: the callee from its answer's send, the caller from the answer's
+receipt (RFC 3264 §8.3.2). An answer that closes its direction stops its
+sender at `answer()`, before the 200 leaves. Media runs on the paused clock
+only: a bind on a clock that is not paused is refused with a message that says
+so. `hangup` first lets the call go on until each listener heard one clip of
+its speaker, then sends the BYE: each party stops talking where the BYE is
+sighted, whatever verb takes it, its sender at the send and its taker at the
+receipt. Datagrams still in flight toward a media bind that a party or an
+element released within the grace (one hop of the fabric plus 20 ms,
+`sip_net_testkit::media::release_grace_ms`) are recorded as released, not as
+undeliverable (ADR-0071 §3), so a BYE sent by hand with media running passes
+too.
+
+`finish` then asserts, unasked: the listener judgement of each party, no
+player met a refused send it did not declare (`AgentMedia::declare_refused`
+for an agent, `Harness::declare_refused(name, n)` for a player bound with
+`media_player`, whose name is refused when the run already gives it), and the
+media rules over every hop, a relay being an element with its pairs. The
+judgement reads what a listener heard in windows of 400 ms against the
+reference clips: a window of another clip, the listener's own included, fails
+the run at once. It then measures in milliseconds what the listener lost of
+what its speaker said by the listener's hang-up, less the media path's
+latency (read off the trace): the time it never heard and the windows it
+heard silent or unclear. Up to 200 ms the run passes and `finish` prints the
+figure; up to 500 ms it passes and prints the figure marked `degraded`; past
+500 ms it fails with the figure and the threshold. `h.listener_quality(..)`
+sets other thresholds (`ListenerQuality { reported_up_to, fails_past }`). A
+speaker that said under 2 s in its call is too short to judge, which fails
+unless the test declared it (`AgentMedia::expect_no_judgement`); one the
+descriptions in force never let send fails with what they state, unless the
+test silenced it or the listener held the call. A test whose subject is a
+lossy element waives the judgement like a rule:
+`h.waive(WaiverScope::rule("listener-heard", why).on_party("alice"))`. A
+later call of the same parties restarts each stream and is judged on its own.
+A wrapper that closes through `Harness::media_gate_failure` meets the same
+judgement, and so does a run dropped without `finish` (its Drop backstop).
+The report lists each listener's figure under rule `listener-heard`, a
+degradation under `listener-degraded`; `finish_collecting` returns each
+undeclared refused send (rule `refused-send`) and each failing judgement as a
+gating finding, and each degradation as an advisory one that
+`scenario_harness::collected_finding_gates` says does not gate. `offer()` and
 `answer()` are refused with `with_media()`. A hand-rolled handshake drives
 the same verbs one by one (`take_offer`, `answer`, `answered`, `take_answer`,
 `hears`), as `Call::establish` does.
@@ -322,8 +351,9 @@ uas.respond(200, "OK").with_sdp(ANSWER).send().await;
 
 **Drive a party's media** in a call with media (`agent.media()`): each verb
 acts from now, each expectation judges what the party heard since its last
-expectation or the last exchange it took part in. A party silent from before
-its call never spoke, and its listener is judged to hear no audio.
+expectation or the last exchange it took part in. A party the test silenced
+from before its call never spoke, and its listener is judged to hear no audio.
+An event is heard a transit after it is sent: advance the clock between.
 
 ```rust
 s.h.advance(Duration::from_secs(2)).await;       // a clip's worth
@@ -333,6 +363,7 @@ s.h.advance(Duration::from_secs(2)).await;
 s.alice.media().expect_silence();
 callflow::resume(&mut dialog, &s.bob).await;     // a=sendrecv both ways
 s.alice.media().event(5, Duration::from_millis(100)); // RFC 4733, then the clip goes on
+s.h.advance(Duration::from_secs(1)).await;       // the event, its end and a transit
 s.bob.media().expect_event(5);
 s.bob.media().silence();                         // also: say(), say_clip(clip), restart(), stop()
 ```

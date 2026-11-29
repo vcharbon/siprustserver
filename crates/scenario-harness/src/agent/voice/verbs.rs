@@ -26,7 +26,8 @@ use crate::agent::Agent;
 /// judges what the agent heard since its last expectation or the last
 /// exchange it took part in, whichever is later. A listener declared with
 /// [`hears`](Self::hears) is judged at the run's end over the call it was
-/// declared in.
+/// declared in, against the run's
+/// [`ListenerQuality`](crate::ListenerQuality).
 pub struct AgentMedia {
     agent: String,
     ip: std::net::IpAddr,
@@ -43,7 +44,10 @@ impl Agent {
 impl AgentMedia {
     /// Bind the agent's media, once: a player on the run's media view at the
     /// next even RTP port of the agent's address, its sends watched by the
-    /// run's ledger. Returns the address it receives RTP at.
+    /// run's ledger. Returns the address it receives RTP at. A run binds the
+    /// media of three agents at most, one per distinct clip, and only on the
+    /// paused clock: a fourth, or a bind on a clock that is not paused, is
+    /// refused with a message that says so.
     pub async fn bind(&self) -> SocketAddr {
         let voices = self.run().built();
         if let Some(voice) = voices.voice_of(&self.agent) {

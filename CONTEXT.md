@@ -360,7 +360,8 @@ Full definitions: [docs/glossary/agent-media.md](docs/glossary/agent-media.md).
 - **Agent media** (`Agent::media`): a scripted agent's player, bound through the run's media view on its first ask, the descriptions it states and takes, what it says and what it heard. Avoid: talker.
 - **Own clip**: the reference clip an agent's media says unless told otherwise: the clip of its name, else the first no other agent of the run says.
 - **Media variant**: the canonical call with media (`callflow::Call::with_media`): both parties say their own clips from the answer to the BYE, and `finish` judges what each heard. Avoid: media call.
-- **Listener judgement**: the run's end check that a listener heard its speaker's own clip, or no audio from a speaker that never spoke (`AgentMedia::hears`).
+- **Listener judgement**: the run's end check of what a listener heard of its speaker (`AgentMedia::hears`): no window of another clip, and the milliseconds lost measured against the listener quality.
+- **Listener quality**: what the listener judgement accepts (`ListenerQuality`): 200 ms lost passes, 500 ms passes degraded, more fails; `Harness::listener_quality` sets another.
 
 ## Media trace vocabulary
 
