@@ -38,6 +38,18 @@ impl ReplicatedB2buaSut {
             .add(Peer::new(ordinal, ordinal).with_identity(super::incarnation_key(ordinal, gen)));
     }
 
+    /// Drive a `MemberDelta::Added` for `ordinal` bound to its newest
+    /// incarnation, not ready, into THIS node's membership: the slice lists a
+    /// recreated pod whose readiness probe has not passed yet. The node's
+    /// supervisor spawns its pullers to the peer and keeps it on presence alone
+    /// (ADR-0031 D1).
+    pub fn simulate_peer_starting(&self, ordinal: &str) {
+        let gen = self.views.max_gen(ordinal).max(1);
+        let member =
+            Peer::new(ordinal, ordinal).with_identity(super::incarnation_key(ordinal, gen));
+        self.membership.add(Peer { ready: false, ..member });
+    }
+
     /// List this incarnation's own endpoint under its identity, as the
     /// informer lists a restarted pod once ready, unless the orchestrator
     /// departed or withdrew the ordinal: [`readmit`](crate::FailoverHarness::readmit)

@@ -31,6 +31,8 @@ use failover_harness::{
     FailoverHarness, PeerLink, ProxySut, ReplicatedB2buaSut, WorkerHealth,
 };
 
+use scenario_harness::Agent;
+
 use crate::discharged_call_dropped_by_its_primary::{establish, hang_up_and_settle, Established};
 use crate::limiter_release_by_call::{
     limited_decision, replicated_call_ref, spawn_workers, LimiterRig,
@@ -53,6 +55,9 @@ const BYE_AT: Duration = Duration::from_secs(200);
 /// When the replication link from a primary not ready heals for a moment, from
 /// its loss.
 const HEARD_AT: Duration = Duration::from_secs(100);
+/// When the lost primary's pod is replaced, from its loss: a minute and more
+/// before the backup's reap meets the quiet call's replica past its TTL.
+const REPLACED_AT: Duration = Duration::from_secs(540);
 
 /// The latest verdict of the default probe.
 fn probe_reads_dead_after() -> Duration {
@@ -358,5 +363,89 @@ async fn a_primary_heard_after_its_verdict_is_not_reaped_as_lost() {
     bye.expect(481).await;
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    drop(proxy);
+}
+
+/// Answer each keepalive OPTIONS that reached `alice` or `bob`.
+async fn answer_keepalives(alice: &Agent, bob: &Agent) {
+    for party in [alice, bob] {
+        if let Some(mut t) = party.try_receive_tolerating("OPTIONS", &[]).await {
+            t.respond(200, "OK").await;
+        }
+    }
+}
+
+/// A lost primary replaced before its quiet call's replica reaches its TTL.
+/// At t0 + [`REPLACED_AT`] the lost pod leaves the slice and a new one of its
+/// ordinal starts at a new address: the backup lists it not ready, the proxy
+/// reads it alive. The replacement reclaims the call from the backup, whose
+/// new Backup puller from it reaches it with no frame through the reap: the
+/// connect is held. The verdict acted on the lost incarnation's puller, so the
+/// replacement does not read dead: the backup evicts the replica silently,
+/// writes no CDR and deletes nothing, and the call lives on at the replacement
+/// to the caller's BYE, with its one CDR.
+#[tokio::test(start_paused = true)]
+async fn a_lost_primary_replaced_before_the_ttl_keeps_its_reclaimed_call() {
+    let Established {
+        mut fh,
+        alice,
+        bob,
+        proxy,
+        mut w_b1,
+        mut w_b2,
+        pri_ord,
+        call_ref,
+        mut dialog,
+    } = establish("lost-primary-replaced-before-the-ttl").await;
+    let (primary, backup) =
+        if pri_ord == "b1" { (&mut w_b1, &mut w_b2) } else { (&mut w_b2, &mut w_b1) };
+    let lost_at = fh.now_ms();
+    lose_the_node(&mut fh, &proxy, primary, &pri_ord).await;
+    let backup = &*backup;
+    read_dead_and_kept(backup, &pri_ord, &call_ref).await;
+
+    let replaced_at = lost_at + REPLACED_AT.as_millis() as i64;
+    fh.advance(Duration::from_millis((replaced_at - fh.now_ms()) as u64)).await;
+    fh.depart(&pri_ord);
+    fh.advance(Duration::from_secs(1)).await;
+    assert_eq!(backup.peer_link(&pri_ord), PeerLink::Parked, "the lost pod left the slice");
+    fh.heal(&pri_ord, backup_of(&pri_ord));
+    fh.mark(&pri_ord, None, "reboot", "the replacement starts at a new address");
+    let new_addr = primary.reboot().await;
+    fh.note_worker_rebound(&pri_ord, new_addr);
+    fh.black_hole(&pri_ord);
+    fh.publish_to_itself(&pri_ord);
+    backup.simulate_peer_starting(&pri_ord);
+    proxy.add_worker(&pri_ord, new_addr);
+    proxy.set_health(&pri_ord, WorkerHealth::Alive);
+    let primary = &*primary;
+    let reclaimed = fh
+        .pump_until(Duration::from_millis(100), Duration::from_secs(30), async || {
+            answer_keepalives(&alice, &bob).await;
+            primary.serves(&call_ref)
+        })
+        .await;
+    assert!(reclaimed, "the replacement reclaims the call");
+    assert_eq!(backup.peer_link(&pri_ord), PeerLink::Kept, "the backup lists it not ready");
+
+    let reaped = fh
+        .pump_until(Duration::from_secs(2), Duration::from_secs(180), async || {
+            answer_keepalives(&alice, &bob).await;
+            backup.memory_clean() && !backup.holds_any_trace(&call_ref).await
+        })
+        .await;
+    assert!(reaped, "the backup's replica is evicted past its TTL");
+    assert_eq!(total_cdrs_for(&[backup], &call_ref), 0, "silently: no CDR from the backup");
+    assert_eq!(read_dead_reaps(backup), (0, 0), "nothing discharged for a read-dead primary");
+    assert!(primary.serves(&call_ref), "the replacement still serves the call");
+
+    fh.heal(&pri_ord, backup_of(&pri_ord));
+    fh.advance(Duration::from_secs(3)).await;
+    let nodes = [primary, backup];
+    let (drained, cdrs) =
+        hang_up_and_settle(&fh, &alice, &bob, &mut dialog, &nodes, &call_ref).await;
+    assert!(drained, "the replacement ends the call");
+    assert_eq!(cdrs, 1, "with the call's one CDR");
+    assert_call_fully_released(&nodes, &call_ref).await;
     drop(proxy);
 }
