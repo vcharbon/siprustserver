@@ -239,7 +239,10 @@ async fn a_retransmission_placed_afresh_on_the_backup_draws_the_replicated_2xx()
 /// proxy reads the primary alive again by then. The backup's stream hears the
 /// primary, so it relays both to the primary, where the round's transaction
 /// lives: the primary cancels the round and nothing is taken over. Timing
-/// axis: the round leaves once the stream refuted the told verdict.
+/// axis: the round leaves at the verdict, so the backup holds it while its
+/// stream is asked to confirm the verdict, its server transaction sending
+/// nothing, and relays it once the primary's next frame refutes it: the
+/// caller hears one 100, the primary's.
 #[tokio::test(start_paused = true)]
 async fn a_cancel_follows_its_reinvite_to_the_backup_which_relays_both_to_the_primary() {
     let name = "cancel-follows-its-reinvite-to-the-backup";
@@ -255,12 +258,12 @@ async fn a_cancel_follows_its_reinvite_to_the_backup_which_relays_both_to_the_pr
 
     fh.mark(&pri_ord, None, "misread dead", "the proxy reads the running primary dead");
     proxy.set_health(&pri_ord, WorkerHealth::Dead);
-    fh.advance(REFUTED_WITHIN).await;
-    assert_eq!(backup.metrics().dead_verdicts_unconfirmed_total(), 1, "the stream refuted it");
     let mut reinvite = dialog.reinvite(Some(REOFFER)).await;
     reinvite.expect(100).await;
     let mut at_bob = bob.receive("INVITE").await;
     at_bob.respond(100, "Trying").await;
+    fh.advance(REFUTED_WITHIN).await;
+    assert_eq!(backup.metrics().dead_verdicts_unconfirmed_total(), 1, "the stream refuted it");
     fh.advance(REPLICATE).await;
     assert_not_taken_over(backup, hydrated_before, &call_ref);
     let relayed_round = backup.metrics().routed_relayed_total();
