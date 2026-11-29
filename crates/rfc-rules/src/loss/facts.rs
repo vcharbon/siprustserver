@@ -1,0 +1,205 @@
+//! The loss-fact view: per message of which the record states a copy lost or
+//! held, every copy of it the record states, with its fate and its place in
+//! the record's order. It sits beside the [`Msg`] stream and is read by the
+//! explanations only.
+
+use crate::wire::{Endpoint, Kind, Msg};
+
+/// What became of one copy of a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fate {
+    /// It reached its taker.
+    Delivered,
+    /// The loss model dropped it: its taker never took it.
+    Lost,
+    /// The network held it back: its taker took it late.
+    Held,
+}
+
+/// The record a datagram stands in: its sender's, at departure, or its
+/// taker's, at arrival.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Sender,
+    Taker,
+}
+
+/// What every copy of one message shares: its two ends and the identity the
+/// message view reads off it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ident {
+    pub src: Endpoint,
+    pub dst: Endpoint,
+    pub kind: Kind,
+    pub call_id: String,
+    pub cseq: u32,
+    pub cseq_method: String,
+    /// The top-Via branch, `None` where the message carried none.
+    pub branch: Option<String>,
+    pub from_tag: Option<String>,
+    pub to_tag: Option<String>,
+}
+
+impl Ident {
+    /// The identity of the message view's `m`.
+    pub fn of(m: &Msg) -> Ident {
+        Ident {
+            src: m.src.clone(),
+            dst: m.dst.clone(),
+            kind: m.kind.clone(),
+            call_id: m.call_id.clone(),
+            cseq: m.cseq,
+            cseq_method: m.cseq_method.clone(),
+            branch: m.via_branch.clone(),
+            from_tag: m.from_tag.clone(),
+            to_tag: m.to_tag.clone(),
+        }
+    }
+
+    /// Whether `other` is a copy of this message: the same identity, its ends
+    /// the same parties ([`same_party`]).
+    fn copied_by(&self, other: &Ident) -> bool {
+        same_party(&self.src, &other.src)
+            && same_party(&self.dst, &other.dst)
+            && self.kind == other.kind
+            && self.call_id == other.call_id
+            && self.cseq == other.cseq
+            && self.cseq_method.eq_ignore_ascii_case(&other.cseq_method)
+            && self.branch == other.branch
+            && self.from_tag == other.from_tag
+            && self.to_tag == other.to_tag
+    }
+
+    /// Whether this is the request `method`.
+    pub(super) fn is_request(&self, method: &str) -> bool {
+        matches!(&self.kind, Kind::Request { method: m } if m.eq_ignore_ascii_case(method))
+    }
+
+    /// Whether this is a request that takes a CSeq number of its own: an ACK or
+    /// a CANCEL reuses its INVITE's.
+    pub(super) fn is_numbered_request(&self) -> bool {
+        matches!(&self.kind, Kind::Request { .. })
+            && !self.is_request("ACK")
+            && !self.is_request("CANCEL")
+    }
+
+    /// The response status, or `None` on a request.
+    pub(super) fn status(&self) -> Option<u16> {
+        match &self.kind {
+            Kind::Response { status } => Some(*status),
+            Kind::Request { .. } => None,
+        }
+    }
+
+    /// The dialog this message names: its Call-ID and its two tags in a fixed
+    /// order, so both directions of the dialog name it alike.
+    pub(super) fn dialog(&self) -> (&str, [Option<&str>; 2]) {
+        let mut tags = [self.from_tag.as_deref(), self.to_tag.as_deref()];
+        tags.sort_unstable();
+        (self.call_id.as_str(), tags)
+    }
+
+    /// Whether this message travelled from `src` to `dst`.
+    pub(super) fn between(&self, src: &str, dst: &str) -> bool {
+        same_party(&self.src, src) && same_party(&self.dst, dst)
+    }
+}
+
+/// The header facts an explanation reads off a copy, read by the provider
+/// through `sip_message`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Marks {
+    /// It carries an `Allow` row.
+    pub allow: bool,
+    /// It carries an `Unsupported` row.
+    pub unsupported: bool,
+    /// A response's `RSeq` (RFC 3262 §7.1).
+    pub rseq: Option<u64>,
+    /// A request's `RAck`: the response-num and the CSeq-num it acknowledges
+    /// (RFC 3262 §7.2).
+    pub rack: Option<(u64, u32)>,
+}
+
+/// One copy of a message, as one record states it.
+#[derive(Debug, Clone)]
+pub struct Datagram {
+    pub ident: Ident,
+    pub marks: Marks,
+    pub fate: Fate,
+    pub side: Side,
+    /// Its place in the record's total order of the call's events: its
+    /// departure in a sender's record, its arrival (or drop on arrival) in a
+    /// taker's. An order, never a duration.
+    pub at: u64,
+}
+
+/// The loss facts of one vantage: for every message of which a record states
+/// a copy lost or held, every copy of it that record states. A message none
+/// of whose copies was lost or held is not here: its first copy is the one
+/// the message view holds.
+#[derive(Debug, Clone, Default)]
+pub struct LossFacts {
+    pub datagrams: Vec<Datagram>,
+}
+
+impl LossFacts {
+    /// Whether a copy the loss model dropped, travelling from `src` to `dst`,
+    /// is one `which` admits.
+    pub(super) fn lost(&self, src: &str, dst: &str, which: impl Fn(&Datagram) -> bool) -> bool {
+        self.datagrams.iter().any(|d| d.fate == Fate::Lost && d.ident.between(src, dst) && which(d))
+    }
+
+    /// The copies of `m` one record states: its sender's where that record
+    /// holds any, else its taker's.
+    pub(super) fn copies_of<'a>(&'a self, m: &Ident) -> Copies<'a> {
+        let of = |side| -> Vec<&'a Datagram> {
+            self.datagrams.iter().filter(|d| d.side == side && m.copied_by(&d.ident)).collect()
+        };
+        let sent = of(Side::Sender);
+        Copies(if sent.is_empty() { of(Side::Taker) } else { sent })
+    }
+}
+
+/// The copies one record states of one message, in no order.
+pub(super) struct Copies<'a>(Vec<&'a Datagram>);
+
+impl Copies<'_> {
+    /// Whether the record states any copy of the message: one was lost or held.
+    pub(super) fn any(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    /// Whether the record states a copy lost.
+    pub(super) fn any_lost(&self) -> bool {
+        self.0.iter().any(|d| d.fate == Fate::Lost)
+    }
+
+    /// Whether the record states copies and every one was lost: the taker took
+    /// none.
+    pub(super) fn all_lost(&self) -> bool {
+        self.any() && self.0.iter().all(|d| d.fate == Fate::Lost)
+    }
+
+    /// The place of the first copy the taker took, or of the first a hold
+    /// delayed; `None` where every copy the record states was lost.
+    pub(super) fn first_taken(&self) -> Option<u64> {
+        self.0.iter().filter(|d| d.fate != Fate::Lost).map(|d| d.at).min()
+    }
+
+    /// The first copy the record states.
+    pub(super) fn first(&self) -> Option<&Datagram> {
+        self.0.iter().copied().min_by_key(|d| d.at)
+    }
+}
+
+/// Whether the endpoints `a` and `b` name one party: the same token, or the
+/// same socket where either names no `#label` (a taker reads its peer's socket,
+/// a sender's record labels its own lane).
+fn same_party(a: &str, b: &str) -> bool {
+    a == b || ((!a.contains('#') || !b.contains('#')) && socket(a) == socket(b))
+}
+
+/// The socket an endpoint names, its `#label` left off.
+fn socket(endpoint: &str) -> &str {
+    endpoint.split('#').next().unwrap_or(endpoint)
+}

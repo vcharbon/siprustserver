@@ -16,8 +16,14 @@
 //! (the census under-reports; the live gate may still fail hard) — the rule
 //! itself only ever states what the wire proves.
 //!
+//! **Loss is explained, never judged** ([`loss`]): a rule never sees a lost
+//! copy. Where a live finding may rest on one, the adapter asks the
+//! explanation of that question over the loss facts its provider recorded
+//! beside the stream (ADR-0071).
+//!
 //! Adding or editing a rule: the crate's `README.md`.
 
+pub mod loss;
 pub mod registry;
 pub mod rules;
 pub mod verdict;
