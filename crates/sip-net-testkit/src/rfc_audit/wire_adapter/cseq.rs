@@ -8,23 +8,27 @@ pub(super) const LIVE: &[Live] = &[
     Live::taker(RuleId::AckCseqMatchesInvite, ack_cseq_matches_invite),
 ];
 
-/// A CSeq skip at the taker `lane` over a request the loss model dropped on
-/// its way there from the emitter, its number inside the gap: the emitter
-/// sent it (RFC 3261 §12.2.1.1 holds).
+/// A CSeq skip at the taker the loss facts explain
+/// ([`rfc_rules::loss::cseq_gap`]): every number inside the gap a request the
+/// emitter sent and the loss model dropped on its way there, whichever record
+/// shows the drop.
 fn gap_over_a_lost_request(
-    dropped: &Dropped,
-    lane: &LaneKey,
+    facts: &LossFacts,
+    view: &view::BindView,
     f: &rfc_rules::Finding,
-    cid: &str,
-    _: &[Msg],
-) -> bool {
-    let Decision::Violated(rfc_rules::Evidence::CseqNotContiguous { cseq, prior_cseq, .. }) =
-        &f.decision
+) -> Explanation {
+    let Decision::Violated(rfc_rules::Evidence::CseqNotContiguous {
+        skip_msg,
+        cseq,
+        prior_cseq,
+        ..
+    }) = &f.decision
     else {
-        return false;
+        return Explanation::NotExplained;
     };
-    let gap = |c: u32| *prior_cseq < c && c < *cseq;
-    dropped.request_to((lane, &f.emitter, cid), gap)
+    let Some(skip) = view.msgs.get(*skip_msg) else { return Explanation::NotExplained };
+    let ends = (f.emitter.as_str(), f.taker.as_str());
+    rfc_rules::loss::cseq_gap(facts, ends, &skip.call_id, (*prior_cseq, *cseq))
 }
 
 /// The `Call-ID=… from-tag=… to-tag=…` descriptor the CSeq findings name the

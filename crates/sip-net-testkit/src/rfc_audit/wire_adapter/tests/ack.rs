@@ -220,3 +220,59 @@ fn a_missing_ack_on_a_lossless_call_is_charged_to_its_unrecorded_sender() {
         assert_eq!((charged[0].lane.as_str(), charged[0].charged.as_deref()), (BOB, Some(ALICE)));
     }
 }
+
+/// The callee's lane, the caller no recorded bind, her ACK to the first 2xx
+/// never in the view and `dropped` the loss model's drops on the call; the
+/// no-ACK and re-INVITE-overlap findings, by rule.
+fn missing_ack_under(dropped: Vec<Stamped<SignalingNetworkEvent>>) -> Vec<RfcFinding> {
+    let ok = resp(200, 1, "INVITE", "bt", "z9hG4bK-i");
+    let mut evs =
+        vec![recv(BOB, req("INVITE", "z9hG4bK-i", 1, None), ALICE, 0), sent(BOB, ok, ALICE, 1)];
+    evs.extend(dropped);
+    evs.extend([
+        recv(BOB, req("INVITE", "z9hG4bK-r", 2, Some("bt")), ALICE, 10),
+        sent(BOB, resp(200, 2, "INVITE", "bt", "z9hG4bK-r"), ALICE, 11),
+        recv(BOB, req("ACK", "z9hG4bK-a2", 2, Some("bt")), ALICE, 12),
+        recv(BOB, req("BYE", "z9hG4bK-b", 3, Some("bt")), ALICE, 13),
+        sent(BOB, resp(200, 3, "BYE", "bt", "z9hG4bK-b"), ALICE, 14),
+    ]);
+    evaluate_rfc_findings(&evs)
+        .into_iter()
+        .filter(|f| {
+            f.rule == RuleId::NoAckToDialogCreating2xx.token()
+                || f.rule == RuleId::NoReInviteWhileInviteInProgress.token()
+        })
+        .collect()
+}
+
+/// A drop of another message on the call explains neither the missing ACK
+/// (RFC 3261 §13.2.2.4) nor the re-INVITE over its INVITE (§14.1): both stay
+/// charged to the unrecorded caller.
+#[test]
+fn another_drop_on_the_call_explains_no_missing_ack() {
+    use crate::types::RecvDisposition::LossModel;
+    let info = req("INFO", "z9hG4bK-n", 5, Some("bt"));
+    let charged = missing_ack_under(vec![arrival(BOB, info, ALICE, 2, LossModel, None)]);
+    let mut rules: Vec<&str> = charged.iter().map(|f| f.rule.as_str()).collect();
+    rules.sort_unstable();
+    assert_eq!(
+        rules,
+        [RuleId::NoAckToDialogCreating2xx.token(), RuleId::NoReInviteWhileInviteInProgress.token()],
+        "{charged:?}"
+    );
+}
+
+/// RFC 3261 §13.3.1.4: every copy of the 2xx lost on send, its first and
+/// its re-sends below the recording, so the caller took none and owed no
+/// ACK. One re-send delivered owes it.
+#[test]
+fn a_2xx_every_copy_of_which_was_lost_owes_no_ack() {
+    let ok = || resp(200, 1, "INVITE", "bt", "z9hG4bK-i");
+    let every_copy = vec![lost_send(BOB, ok(), ALICE, 2), lost_send(BOB, ok(), ALICE, 3)];
+    let no_ack = |found: &[RfcFinding]| {
+        found.iter().filter(|f| f.rule == RuleId::NoAckToDialogCreating2xx.token()).count()
+    };
+    assert_eq!(no_ack(&missing_ack_under(every_copy)), 0);
+    let one_taken = vec![lost_send(BOB, ok(), ALICE, 2), re_emit(BOB, ok(), ALICE, 3)];
+    assert_eq!(no_ack(&missing_ack_under(one_taken)), 1);
+}

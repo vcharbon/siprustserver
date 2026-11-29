@@ -298,6 +298,84 @@ fn a_500_to_a_prack_the_loss_held_behind_a_higher_cseq_is_not_charged() {
     }
 }
 
+/// The caller's lane, the SUT no recorded bind, her re-sends recorded below
+/// the recording: her PRACK (CSeq 2) lost on send, re-sent and delivered
+/// before her INFO (CSeq 3) left when `before_info`, else after it, then the
+/// PRACK's 500. The prack-2xx-or-481 findings.
+fn prack_500_re_sent(before_info: bool) -> Vec<RfcFinding> {
+    let prack = prack_3262("z9hG4bK-p", "1 1 INVITE", false);
+    let mut evs = vec![
+        sent(ALICE, invite_3262("z9hG4bK-i", "Supported: 100rel\r\n", None, false), SUT, 0),
+        recv(ALICE, inv_resp_3262(183, "z9hG4bK-i", &reliable_rows(1), false), SUT, 1),
+        sent(ALICE, prack.clone(), SUT, 2),
+        lost_send(ALICE, prack.clone(), SUT, 3),
+    ];
+    let re_sent = |seq| re_emit(ALICE, prack.clone(), SUT, seq);
+    if before_info {
+        evs.push(re_sent(4));
+    }
+    evs.extend([
+        sent(ALICE, req("INFO", "z9hG4bK-n", 3, Some("bt")), SUT, 5),
+        recv(ALICE, resp(200, 3, "INFO", "bt", "z9hG4bK-n"), SUT, 6),
+    ]);
+    if !before_info {
+        evs.push(re_sent(7));
+    }
+    evs.extend([
+        recv(ALICE, prack_resp_3262(500, "z9hG4bK-p"), SUT, 8),
+        recv(ALICE, inv_resp_3262(200, "z9hG4bK-i", "", false), SUT, 9),
+        sent(ALICE, req("ACK", "z9hG4bK-a", 1, Some("bt")), SUT, 10),
+        sent(ALICE, req("BYE", "z9hG4bK-b", 4, Some("bt")), SUT, 11),
+        recv(ALICE, resp(200, 4, "BYE", "bt", "z9hG4bK-b"), SUT, 12),
+    ]);
+    evaluate_rfc_findings(&evs)
+        .into_iter()
+        .filter(|f| f.rule == RuleId::Prack2xxOr481.token())
+        .collect()
+}
+
+/// RFC 3261 §12.2.2 where the lane records its re-sends: the PRACK's copy
+/// that reached the SUT left after the INFO, so the SUT took the INFO first
+/// and owed the PRACK its 500. A re-send that reached it before the INFO left
+/// was taken in order, and the 500 is charged to the SUT.
+#[test]
+fn a_500_to_a_prack_is_charged_where_its_re_send_left_before_the_higher_cseq() {
+    let behind = prack_500_re_sent(false);
+    assert!(behind.is_empty(), "{behind:?}");
+    let in_order = prack_500_re_sent(true);
+    assert_eq!(in_order.len(), 1, "{in_order:?}");
+    assert_eq!((in_order[0].lane.as_str(), in_order[0].charged.as_deref()), (ALICE, Some(SUT)));
+}
+
+/// RFC 3262 §4 at the UAS lane, the UAC no recorded bind: a drop of another
+/// message on the call explains no missing PRACK.
+#[test]
+fn another_drop_on_the_call_owes_the_unrecorded_uac_its_prack() {
+    let invite = invite_3262("z9hG4bK-i", "Supported: 100rel\r\n", None, false);
+    let evs = vec![
+        recv(BOB, invite, ALICE, 0),
+        sent(BOB, inv_resp_3262(183, "z9hG4bK-i", &reliable_rows(1), false), ALICE, 1),
+        arrival(
+            BOB,
+            req("INFO", "z9hG4bK-n", 2, Some("bt")),
+            ALICE,
+            2,
+            crate::types::RecvDisposition::LossModel,
+            None,
+        ),
+        sent(BOB, inv_resp_3262(200, "z9hG4bK-i", "", false), ALICE, 3),
+        recv(BOB, req("ACK", "z9hG4bK-a", 1, Some("bt")), ALICE, 4),
+        recv(BOB, req("BYE", "z9hG4bK-b", 3, Some("bt")), ALICE, 5),
+        sent(BOB, resp(200, 3, "BYE", "bt", "z9hG4bK-b"), ALICE, 6),
+    ];
+    let charged: Vec<RfcFinding> = evaluate_rfc_findings(&evs)
+        .into_iter()
+        .filter(|f| f.rule == RuleId::UnackedReliableProvisional.token())
+        .collect();
+    assert_eq!(charged.len(), 1, "{charged:?}");
+    assert_eq!((charged[0].lane.as_str(), charged[0].charged.as_deref()), (BOB, Some(ALICE)));
+}
+
 /// RFC 3262 §4 live: a reliable 180 the SUT takes after its own CANCEL,
 /// the 487 two seconds later, is owed its PRACK — the CANCEL ends nothing.
 #[test]

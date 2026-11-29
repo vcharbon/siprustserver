@@ -6,11 +6,11 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 use layer_harness::{LaneKey, Stamped};
+use rfc_rules::loss::LossFacts;
 use rfc_rules::Observation;
 
 use crate::contracts::{audit_visible_event, SignalingNetworkEvent};
 use crate::report::wire_positions_by_stamp;
-use crate::rfc_audit::dropped::Dropped;
 use crate::rfc_audit::recorded::Recorded;
 use crate::rfc_audit::relay_lanes::relay_lanes;
 use crate::types::UaRole;
@@ -31,14 +31,15 @@ pub struct AuditPass<'e> {
     views: OnceCell<Vec<(BindView, Observation)>>,
     party_views: OnceCell<Vec<Option<(BindView, Observation)>>>,
     recorded: OnceCell<Recorded>,
-    dropped: OnceCell<Dropped>,
+    loss_facts: OnceCell<LossFacts>,
     relay_lanes: OnceCell<HashSet<LaneKey>>,
     proxy_only_lanes: OnceCell<HashSet<LaneKey>>,
 }
 
 impl<'e> AuditPass<'e> {
     /// The pass over `events`. The rules judge the audit-visible events; the
-    /// arrivals the loss model dropped stay readable as evidence only.
+    /// arrivals the loss model dropped and the re-sends below the recording
+    /// stay readable as loss facts only.
     pub fn new(events: &'e [Stamped<SignalingNetworkEvent>]) -> AuditPass<'e> {
         let visible = if events.iter().all(|s| audit_visible_event(&s.event)) {
             Cow::Borrowed(events)
@@ -52,7 +53,7 @@ impl<'e> AuditPass<'e> {
             views: OnceCell::new(),
             party_views: OnceCell::new(),
             recorded: OnceCell::new(),
-            dropped: OnceCell::new(),
+            loss_facts: OnceCell::new(),
             relay_lanes: OnceCell::new(),
             proxy_only_lanes: OnceCell::new(),
         }
@@ -123,12 +124,12 @@ impl<'e> AuditPass<'e> {
         })
     }
 
-    /// The datagrams the loss model dropped, on arrival or on send, over
-    /// every event.
-    pub(super) fn dropped(&self) -> &Dropped {
-        self.dropped.get_or_init(|| {
-            built("dropped");
-            Dropped::of(self.all)
+    /// The loss facts of every event: what the explanations read of the
+    /// copies the loss model dropped, on arrival or on send.
+    pub(super) fn loss_facts(&self) -> &LossFacts {
+        self.loss_facts.get_or_init(|| {
+            built("loss_facts");
+            crate::rfc_audit::loss_facts::of(self.all)
         })
     }
 

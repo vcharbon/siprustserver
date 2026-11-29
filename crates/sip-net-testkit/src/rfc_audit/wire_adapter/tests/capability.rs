@@ -294,6 +294,38 @@ fn a_481_to_an_unrecognised_method_after_the_requester_s_bye_is_excused_only_beh
     );
 }
 
+/// §12.2.2 where the requester's lane records its re-sends: the request's
+/// copy lost on send, its re-send delivered after her own BYE left, so the
+/// UAS took it on an ended dialog and owed it the 481. A re-send delivered
+/// before the BYE reached a UAS that still held the dialog, and the 481 is
+/// charged.
+#[test]
+fn a_481_behind_a_lost_copy_is_excused_only_where_its_re_send_left_after_the_bye() {
+    for (rule, method, extra) in [
+        (RuleId::UnsupportedExtension420, "INFO", "Require: frobnicate\r\n"),
+        (RuleId::UnsupportedMethod405Allow, "FROBNICATE", ""),
+    ] {
+        let request = || in_dialog(method, B, "z9hG4bK-n", 2, A, B, extra);
+        let re_sent = |seq| re_emit(ALICE, request(), SUT, seq);
+        let call = |re_sent: Stamped<SignalingNetworkEvent>| {
+            let mut then = vec![lost_on_send(request(), 1), re_sent];
+            then.extend([
+                sent(ALICE, in_dialog("BYE", B, "z9hG4bK-b", 3, A, B, ""), SUT, 100),
+                recv(ALICE, resp_with(200, 3, "BYE", "z9hG4bK-b", ""), SUT, 101),
+                recv(ALICE, resp_with(481, 2, method, "z9hG4bK-n", ""), SUT, 600),
+            ]);
+            then.sort_by_key(|s| s.seq);
+            owed_rejection(rule, request(), then)
+        };
+        let excused = call(re_sent(150));
+        assert!(excused.is_empty(), "{rule}: the re-send met the ended dialog: {excused:?}");
+        let found = call(re_sent(50));
+        assert_eq!(found.len(), 1, "{rule}: the re-send met a live dialog: {found:?}");
+        assert_eq!((found[0].lane.as_str(), found[0].charged.as_deref()), (ALICE, Some(SUT)));
+        assert!(found[0].detail.contains("got 481"), "{rule}: {}", found[0].detail);
+    }
+}
+
 /// A request whose copy is lost on send still owes its rejection: the
 /// requester retransmits it (RFC 3261 §17.1.2) and the UAS answers the copy
 /// it takes. The lane's view holds no retransmitted copy, but a view kept

@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) const LIVE: &[Live] = &[
-    Live::emitter_unless_lost(RuleId::NoAckToDialogCreating2xx, no_ack_to_dialog_creating_2xx),
+    Live::emitter_unless(RuleId::NoAckToDialogCreating2xx, ack_lost, no_ack_to_dialog_creating_2xx),
     Live::emitter(RuleId::Unacked2xxNotCleared, unacked_2xx_not_cleared),
     Live::emitter(RuleId::AckRequireSubsetOfInvite, ack_require_subset_of_invite)
         .skip(Skip::RelayLanes),
@@ -22,6 +22,16 @@ fn evidence_to_tag(f: &rfc_rules::Finding) -> &str {
         ) => to_tag,
         _ => "",
     }
+}
+
+/// A missing ACK the loss facts explain ([`rfc_rules::loss::ack_missing`]),
+/// off the 2xx the lane sent.
+fn ack_lost(facts: &LossFacts, view: &view::BindView, f: &rfc_rules::Finding) -> Explanation {
+    let Decision::Violated(rfc_rules::Evidence::NoAck { final_msg, .. }) = &f.decision else {
+        return Explanation::NotExplained;
+    };
+    let Some(ok) = view.ident(*final_msg) else { return Explanation::NotExplained };
+    rfc_rules::loss::ack_missing(facts, &ok)
 }
 
 fn no_ack_to_dialog_creating_2xx(f: &rfc_rules::Finding, cid: &str) -> String {

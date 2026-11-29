@@ -47,66 +47,60 @@ fn allow_supported_on_invite(f: &rfc_rules::Finding, _cid: &str) -> String {
         .join("; ")
 }
 
-/// A 405 with `Allow` the loss model explains ([`rejection_explained`]).
+/// A 405 with `Allow` the loss facts explain ([`rejection_explained`]).
 fn rejection_405_lost(
-    dropped: &Dropped,
-    lane: &LaneKey,
+    facts: &LossFacts,
+    view: &view::BindView,
     f: &rfc_rules::Finding,
-    cid: &str,
-    msgs: &[Msg],
-) -> bool {
-    rejection_explained(dropped, (lane, f, cid), msgs, (405, "Allow"))
+) -> Explanation {
+    rejection_explained(facts, view, f, (405, rfc_rules::loss::Owed::Allow))
 }
 
-/// A 420 with `Unsupported` the loss model explains ([`rejection_explained`]).
+/// A 420 with `Unsupported` the loss facts explain ([`rejection_explained`]).
 fn rejection_420_lost(
-    dropped: &Dropped,
-    lane: &LaneKey,
+    facts: &LossFacts,
+    view: &view::BindView,
     f: &rfc_rules::Finding,
-    cid: &str,
-    msgs: &[Msg],
-) -> bool {
-    rejection_explained(dropped, (lane, f, cid), msgs, (420, "Unsupported"))
+) -> Explanation {
+    rejection_explained(facts, view, f, (420, rfc_rules::loss::Owed::Unsupported))
 }
 
-/// Whether the loss model explains the rejection the taker `lane` misses,
-/// over its view `msgs`. With no final in view: the emitter's `status` final
-/// carrying an `owed_header` row was dropped on its way to the lane, and its
-/// §17.2.2 re-sent copy fell outside the view. With a 481 in view: the
-/// request's copy was dropped on its way to the emitter, and the dialog had
-/// ended in the lane's view before the 481 arrived, so the emitter took a
-/// later copy on an ended dialog and owed it the 481 (§12.2.2). A wrong
-/// final in view, a lost final of another status or without the owed
-/// header, and a 481 with no lost request copy, are never excused.
+/// The explanation of the rejection the taker misses, off the request it
+/// sent: with no final in its view, the owed final lost
+/// ([`rfc_rules::loss::owed_final_lost`]); with a 481, a copy of the request
+/// that reached the emitter on an ended dialog
+/// ([`rfc_rules::loss::owed_final_answered_481`]). Any other final in view is
+/// never excused.
 fn rejection_explained(
-    dropped: &Dropped,
-    (lane, f, cid): (&LaneKey, &rfc_rules::Finding, &str),
-    msgs: &[Msg],
-    owed: (u16, &str),
-) -> bool {
+    facts: &LossFacts,
+    view: &view::BindView,
+    f: &rfc_rules::Finding,
+    owed: (u16, rfc_rules::loss::Owed),
+) -> Explanation {
     let Decision::Violated(rfc_rules::Evidence::RejectionNotIssued {
         rejection_msg,
-        method,
         answered_status,
         ..
     }) = &f.decision
     else {
-        return false;
+        return Explanation::NotExplained;
     };
-    let ends = (lane.as_str(), f.emitter.as_str(), cid);
+    let Some(request) = view.ident(*rejection_msg) else { return Explanation::NotExplained };
     match answered_status {
-        0 => dropped.final_to(ends, (method, f.cseq), owed),
+        0 => rfc_rules::loss::owed_final_lost(facts, &request, owed),
         481 => {
-            dropped.request_from(ends, method, f.cseq)
-                && answered_on_ended_dialog(msgs, &msgs[*rejection_msg])
+            let ended_at = view.msgs.get(*rejection_msg).and_then(|m| ended_before_481(view, m));
+            rfc_rules::loss::owed_final_answered_481(facts, &request, ended_at)
         }
-        _ => false,
+        _ => Explanation::NotExplained,
     }
 }
 
-/// Whether, in the view `msgs`, a 2xx to a BYE on `request`'s dialog came
-/// before the 481 its taker answered it with.
-fn answered_on_ended_dialog(msgs: &[Msg], request: &Msg) -> bool {
+/// The place of the BYE that ended `request`'s dialog, in the view, when a 2xx
+/// to it came before the 481 its taker answered `request` with: the BYE's
+/// first sighting, sent or taken, else the 2xx's where the view holds no BYE.
+fn ended_before_481(view: &view::BindView, request: &Msg) -> Option<u64> {
+    let msgs = &view.msgs;
     let answered_at = msgs.iter().find_map(|m| {
         let answers = m.status() == Some(481)
             && m.call_id == request.call_id
@@ -114,14 +108,21 @@ fn answered_on_ended_dialog(msgs: &[Msg], request: &Msg) -> bool {
             && m.cseq_method == request.cseq_method
             && m.via_branch == request.via_branch;
         answers.then_some(m.at_us)
-    });
-    let Some(answered_at) = answered_at else { return false };
-    msgs.iter().any(|m| {
+    })?;
+    let bye_ok = msgs.iter().position(|m| {
         m.at_us < answered_at
             && m.cseq_method.eq_ignore_ascii_case("BYE")
             && m.status().is_some_and(|s| (200..300).contains(&s))
             && dialog(m) == dialog(request)
-    })
+    })?;
+    let ok = msgs.get(bye_ok)?;
+    let bye = msgs.iter().position(|m| {
+        m.is_request("BYE")
+            && m.call_id == ok.call_id
+            && m.cseq == ok.cseq
+            && dialog(m) == dialog(ok)
+    });
+    view.order(bye.unwrap_or(bye_ok))
 }
 
 /// The dialog `m` names: its Call-ID and its two tags in a fixed order, so

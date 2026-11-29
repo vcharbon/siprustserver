@@ -56,6 +56,35 @@ fn sent(bind: &str, raw: Vec<u8>, to: &str, seq: u64) -> Stamped<SignalingNetwor
     }
 }
 
+/// The `SendLost` of `raw` from `bind` to `to`: right after its `SendCalled`,
+/// that send's copy; else a re-send below the recording the loss model
+/// dropped.
+fn lost_send(bind: &str, raw: Vec<u8>, to: &str, seq: u64) -> Stamped<SignalingNetworkEvent> {
+    Stamped {
+        event: SignalingNetworkEvent::SendLost {
+            bind_key: bind.to_string(),
+            to: to.parse().unwrap(),
+            msg: raw,
+        },
+        seq,
+        at_ms: seq,
+    }
+}
+
+/// A re-send of `raw` from `bind` to `to` below the recording, delivered.
+fn re_emit(bind: &str, raw: Vec<u8>, to: &str, seq: u64) -> Stamped<SignalingNetworkEvent> {
+    Stamped {
+        event: SignalingNetworkEvent::ReEmit {
+            bind_key: bind.to_string(),
+            to: to.parse().unwrap(),
+            msg: raw,
+            kind: crate::types::ReEmitKind::Retransmit,
+        },
+        seq,
+        at_ms: seq,
+    }
+}
+
 fn recv(bind: &str, raw: Vec<u8>, src: &str, seq: u64) -> Stamped<SignalingNetworkEvent> {
     Stamped {
         event: SignalingNetworkEvent::RecvItem {

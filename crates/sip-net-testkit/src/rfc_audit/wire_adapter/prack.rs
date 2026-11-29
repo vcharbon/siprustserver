@@ -3,7 +3,11 @@
 use super::*;
 
 pub(super) const LIVE: &[Live] = &[
-    Live::emitter_unless_lost(RuleId::UnackedReliableProvisional, unacked_reliable_provisional),
+    Live::emitter_unless(
+        RuleId::UnackedReliableProvisional,
+        prack_lost,
+        unacked_reliable_provisional,
+    ),
     Live::emitter(RuleId::RackWithoutKnownInvite, rack_without_known_invite),
     Live::emitter(RuleId::NoOverlappingReliableProvisionals, no_overlapping_reliable_provisionals),
     Live::emitter(RuleId::NonContiguousRseq, non_contiguous_rseq),
@@ -37,6 +41,21 @@ pub(super) const LIVE: &[Live] = &[
         .roles(&[UaRole::Uac, UaRole::Uas])
         .skip(Skip::RelayLanes),
 ];
+
+/// A missing PRACK the loss facts explain
+/// ([`rfc_rules::loss::prack_missing`]), off the reliable provisional the lane
+/// sent.
+fn prack_lost(facts: &LossFacts, view: &view::BindView, f: &rfc_rules::Finding) -> Explanation {
+    let Decision::Violated(rfc_rules::Evidence::Unacked { provisional_msg, rseq, .. }) =
+        &f.decision
+    else {
+        return Explanation::NotExplained;
+    };
+    let Some(provisional) = view.ident(*provisional_msg) else {
+        return Explanation::NotExplained;
+    };
+    rfc_rules::loss::prack_missing(facts, &provisional, *rseq)
+}
 
 fn unacked_reliable_provisional(f: &rfc_rules::Finding, cid: &str) -> String {
     let (rseq, status) = match &f.decision {
@@ -175,18 +194,15 @@ fn unmatched_prack_proxied(f: &rfc_rules::Finding, cid: &str) -> String {
     )
 }
 
-/// A 500 to a PRACK whose copy the loss model dropped on its way from the
-/// taker `lane` to the emitter, the lane having sent a request of a higher
-/// CSeq on its dialog before the 500 arrived (`msgs`, the lane's view): the
-/// emitter took a later copy behind that request and owed it the 500 of a
-/// request out of order (RFC 3261 §12.2.2).
+/// A 500 to a PRACK the loss facts explain
+/// ([`rfc_rules::loss::refused_out_of_order`]): the PRACK the lane sent, and
+/// the first request of a higher CSeq on its dialog the lane sent before the
+/// 500 arrived, the one the emitter may have taken first (RFC 3261 §12.2.2).
 fn prack_held_behind_by_loss(
-    dropped: &Dropped,
-    lane: &LaneKey,
+    facts: &LossFacts,
+    view: &view::BindView,
     f: &rfc_rules::Finding,
-    cid: &str,
-    msgs: &[Msg],
-) -> bool {
+) -> Explanation {
     let Decision::Violated(rfc_rules::Evidence::PrackAnsweredWrongly {
         status: 500,
         answered_prack_msg,
@@ -194,11 +210,13 @@ fn prack_held_behind_by_loss(
         ..
     }) = &f.decision
     else {
-        return false;
+        return Explanation::NotExplained;
     };
-    let prack = &msgs[*answered_prack_msg];
+    let Some(prack) = view.msgs.get(*answered_prack_msg) else {
+        return Explanation::NotExplained;
+    };
     let numbered = |m: &Msg| matches!(&m.kind, rfc_rules::Kind::Request { method } if method != "ACK" && method != "CANCEL");
-    let overtaken = msgs.iter().any(|m| {
+    let overtaker = view.msgs.iter().position(|m| {
         numbered(m)
             && (&m.src, &m.dst) == (&prack.src, &prack.dst)
             && m.call_id == prack.call_id
@@ -206,7 +224,12 @@ fn prack_held_behind_by_loss(
             && m.cseq > prack.cseq
             && m.at_us < *prack_answer_ts_us
     });
-    overtaken && dropped.request_from((lane, &f.emitter, cid), "PRACK", f.cseq)
+    let overtaker = overtaker.and_then(|at| Some((view.ident(at)?, view.order(at)?)));
+    rfc_rules::loss::refused_out_of_order(
+        facts,
+        &rfc_rules::loss::Ident::of(prack),
+        overtaker.as_ref().map(|(ident, at)| (ident, *at)),
+    )
 }
 
 fn prack_2xx_or_481(f: &rfc_rules::Finding, cid: &str) -> String {

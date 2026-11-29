@@ -18,7 +18,7 @@ pub enum Fate {
 
 /// The record a datagram stands in: its sender's, at departure, or its
 /// taker's, at arrival.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Side {
     Sender,
     Taker,
