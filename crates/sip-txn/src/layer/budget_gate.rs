@@ -1,7 +1,7 @@
 //! Every datagram the owner receives or sends, held to its Call-ID's message
 //! budget (ADR-0063 §3, §4): counted, or dropped under a mute. The trip that
 //! mutes a Call-ID is counted, logged and told to the consumer on the
-//! lossless path. A signed probe on the keepalive lane, the answer of any
+//! lossless path. A probe on the keepalive lane, the answer of any
 //! out-of-dialog OPTIONS and the stateless 400 of a refused parse are outside
 //! the budget.
 
@@ -29,7 +29,7 @@ impl Owner {
     /// Whether `message`, just received, may be dispatched: nothing under a
     /// muted Call-ID is. It counts under its Call-ID when it matches a
     /// transaction or draws an answer: every request but an ACK no server
-    /// transaction holds and a signed probe on the keepalive lane, and a
+    /// transaction holds and a probe on the keepalive lane, and a
     /// response a client transaction holds. What the consumer sends
     /// for a message counted on neither side counts as it leaves.
     pub(super) fn admits_inbound(&mut self, message: &SipMessage) -> bool {
@@ -58,11 +58,11 @@ impl Owner {
     }
 
     /// Whether `req` rides the keepalive lane: one passed up with no
-    /// transaction that is a probe signed with the layer's
-    /// [`keepalive_key`](crate::TransactionConfig).
+    /// transaction that is a probe to the layer's
+    /// [`keepalive_key`](crate::TransactionConfig) ([`crate::is_probe`]).
     pub(super) fn rides_keepalive_lane(&self, req: &SipRequest) -> bool {
         self.answers_statelessly(req.method(), req.to().tag().is_none())
-            && self.keepalive_key.as_ref().is_some_and(|key| crate::is_signed_probe(req, key))
+            && crate::is_probe(req, self.keepalive_key.as_ref())
     }
 
     /// Send `buf` to `dest`, counted under `call_id`; nothing leaves under a

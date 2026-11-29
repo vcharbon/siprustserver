@@ -114,7 +114,7 @@ pub struct TransactionConfig {
     pub stateless_options: bool,
     /// The bound of the keepalive lane, which carries every out-of-dialog
     /// OPTIONS [`stateless_options`](Self::stateless_options) passes up that
-    /// is a probe signed with [`keepalive_key`](Self::keepalive_key), apart
+    /// is a probe to [`keepalive_key`](Self::keepalive_key), apart
     /// from the event queue: a consumer that takes the lane first answers a
     /// probe ahead of the events queued before it. A full lane drops the
     /// newest and counts it; the prober repeats. `None` — the default — runs
@@ -125,13 +125,13 @@ pub struct TransactionConfig {
     /// lane and to stand outside its Call-ID's message budget. Any other
     /// out-of-dialog OPTIONS is still passed up with no transaction, through
     /// the unattributed lane when the layer runs one, counted under its
-    /// Call-ID like any request. `None` — the default — lets no OPTIONS ride
-    /// the lane.
+    /// Call-ID like any request. `None` — the default — holds no key, so
+    /// every out-of-dialog OPTIONS is a probe ([`is_probe`](crate::is_probe)).
     pub keepalive_key: Option<SigningKey>,
     /// The bound of the unattributed lane, which carries, apart from the
     /// event queue, every request that matches no transaction here and whose
     /// Request-URI states no `callRef`, other than an initial INVITE (no
-    /// To-tag), a CANCEL and a signed probe on the keepalive lane: a request that
+    /// To-tag), a CANCEL and a probe on the keepalive lane: a request that
     /// can belong to no call this element names, or to one whose Request-URI
     /// an element on its path rewrote. The `Cancelled` of an INVITE such a
     /// request opened rides it too, behind that INVITE. A request that finds the lane

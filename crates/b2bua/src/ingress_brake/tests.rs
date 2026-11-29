@@ -380,6 +380,33 @@ fn an_unsigned_options_waits_its_turn_and_an_engaged_brake_drops_it() {
     assert_eq!(counters.unattributed_dropped(), 1, "counted");
 }
 
+/// A worker holding no cluster key reads every out-of-dialog OPTIONS as a
+/// probe, unsigned, signed or engaged alike; an in-dialog one waits its turn.
+#[test]
+fn a_keyless_brake_takes_every_out_of_dialog_options_ahead() {
+    let counters = IngressBrakeCounters::new();
+    let hook = build_ingress_brake_hook(
+        IngressBrakeConfig::by_depth(5, 40),
+        counters.clone(),
+        refusals_with_jitter(0),
+        CustomParser::new(),
+        None,
+    );
+    let judge = |raw: &[u8], depth: usize| {
+        hook(
+            &mut Arrival::new(sip_message::Bytes::copy_from_slice(raw)),
+            src(),
+            QueueLoad::at_depth(depth),
+        )
+    };
+    for depth in [0, 2, 99] {
+        assert_eq!(judge(&options_buf(0), depth), PreIngressAction::AcceptAhead, "{depth}");
+        assert_eq!(judge(&probe_buf(1), depth), PreIngressAction::AcceptAhead, "{depth}");
+        assert_eq!(judge(&in_dialog_options(2), depth), PreIngressAction::Accept, "{depth}");
+    }
+    assert_eq!(counters.unattributed_dropped(), 0, "none dropped");
+}
+
 #[test]
 fn below_the_threshold_a_request_naming_no_call_is_accepted() {
     let (hook, counters) = brake();

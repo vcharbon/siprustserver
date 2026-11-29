@@ -2,7 +2,8 @@
 //! statelessly and signed with the layer's key rides a bounded lane of its
 //! own, so it reaches a consumer that takes the lane first whatever the event
 //! queue holds; a full lane drops the newest and counts it. An unsigned one
-//! rides the event queue. With no lane the signed OPTIONS rides the event
+//! rides the event queue, unless the layer holds no key: then every one rides
+//! the lane. With no lane the signed OPTIONS rides the event
 //! queue too. The age of the oldest event waiting in the queue is read at any
 //! instant.
 
@@ -116,6 +117,35 @@ async fn an_options_signed_with_no_key_of_the_layer_rides_the_event_queue() {
     let queued = stack.drain_events();
     assert_eq!(queued.iter().filter_map(method).collect::<Vec<_>>(), ["OPTIONS", "OPTIONS"]);
     assert_eq!(stack.txn.metrics().active_transactions(), 0, "neither opens a transaction");
+}
+
+/// A layer holding no key takes every out-of-dialog OPTIONS on the lane,
+/// unsigned or signed, with no transaction.
+#[tokio::test(start_paused = true)]
+async fn a_layer_with_no_key_takes_every_out_of_dialog_options_on_the_lane() {
+    let mut stack = Stack::build_with_config(
+        TRANSIT,
+        1024,
+        TransactionConfig {
+            udp_queue_max: 16,
+            id_gen: Arc::new(IdGen::seeded(0x1a4f)),
+            stateless_options: true,
+            keepalive_lane: Some(4),
+            keepalive_key: None,
+            ..common::config()
+        },
+    )
+    .await;
+    let mut lane = stack.events.take_keepalive_lane().expect("the layer runs a lane");
+    fill_the_queue(&stack).await;
+    stack.inject(&inbound_request("OPTIONS", "z9hG4bK-unsigned", "unsigned", None)).await;
+    stack.inject(&signed_probe("z9hG4bK-signed", "signed")).await;
+    elapse_ms(TRANSIT + 1).await;
+    for _ in 0..2 {
+        let on_lane = lane.try_recv().expect("each OPTIONS is on the lane");
+        assert_eq!(method(&on_lane).as_deref(), Some("OPTIONS"));
+    }
+    assert_eq!(stack.txn.metrics().active_transactions(), QUEUE, "neither opens a transaction");
 }
 
 #[tokio::test(start_paused = true)]

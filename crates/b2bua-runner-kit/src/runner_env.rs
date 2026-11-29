@@ -84,8 +84,9 @@ pub struct RunnerEnv {
     /// `B2BUA_CLUSTER_KEY` — the secret every worker of the cluster shares to
     /// sign the via-extension on its own requests (ADR-0055 §12), and the
     /// proxies to sign their dead notices and probes (ADR-0050 §3, §12), 32 to
-    /// 64 bytes. Unset: the worker states none, trusts none, and takes no
-    /// probe on its keepalive lanes.
+    /// 64 bytes. Unset: the worker states none, trusts none, takes every
+    /// out-of-dialog OPTIONS on its keepalive lanes as a probe, and warns at
+    /// start.
     pub cluster_key: Option<sip_ids::SigningKey>,
     /// `B2BUA_CONCURRENCY` — handler concurrency ceiling (default 8192; a
     /// back-pressure SAFETY limit, not a rate governor).

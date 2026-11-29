@@ -30,7 +30,8 @@
 //! 64 and shares its turns with the queue, so a stream of OPTIONS neither
 //! stops the calls in progress nor is stopped by them. Any other out-of-dialog
 //! OPTIONS is a request that names no call: queued in its turn, dropped while
-//! the brake is engaged, so a stranger's never takes the probes' room.
+//! the brake is engaged, so a stranger's never takes the probes' room. A
+//! worker holding no cluster key reads every out-of-dialog OPTIONS as a probe.
 //!
 //! Its third goal is to **keep the queue's room for the calls**: while it is
 //! engaged, a request that can belong to no call is dropped before it is
@@ -227,7 +228,8 @@ impl IngressBrakeCounters {
 /// holds too ([`sip_txn::TransactionConfig::invite_refusals`]); `parser` is the
 /// process's one parser, so a datagram reads the same whether this hook or the
 /// transaction layer parses it; `probe_key` the cluster key a liveness probe is
-/// signed with, `None` reading no OPTIONS as one.
+/// signed with, `None` reading every out-of-dialog OPTIONS as one
+/// ([`sip_txn::is_probe`]).
 pub fn build_ingress_brake_hook(
     config: IngressBrakeConfig,
     counters: IngressBrakeCounters,
@@ -251,7 +253,7 @@ pub fn build_ingress_brake_hook(
         let Ok(Ok(SipMessage::Request(req))) = arrival.parse(&parser) else {
             return PreIngressAction::Accept;
         };
-        if probe_key.as_ref().is_some_and(|key| sip_txn::is_signed_probe(req, key)) {
+        if sip_txn::is_probe(req, probe_key.as_ref()) {
             return PreIngressAction::AcceptAhead;
         }
         if engaged && *req.method() != Method::Ack && sip_txn::names_no_call(req) {

@@ -1,6 +1,7 @@
 //! A liveness probe signed with a key the prober and the probed node share
 //! (`sip_message::probe_signature`): the one request the keepalive lane takes
-//! ([`TransactionConfig::keepalive_key`](crate::TransactionConfig)).
+//! ([`TransactionConfig::keepalive_key`](crate::TransactionConfig)). A node
+//! holding no key reads every out-of-dialog OPTIONS as a probe.
 
 use sip_ids::SigningKey;
 use sip_message::probe_signature::{header_value, probe_signature, signed_fields};
@@ -13,6 +14,16 @@ pub fn is_signed_probe(req: &SipRequest, key: &SigningKey) -> bool {
         && req.to().tag().is_none()
         && probe_signature(req)
             .is_some_and(|signature| key.verify(&signed_fields(req.call_id().as_str()), &signature))
+}
+
+/// Whether `req` is a liveness probe to a node holding `key`: a probe signed
+/// under it ([`is_signed_probe`]), or, to a node holding no key, any
+/// out-of-dialog OPTIONS, none being signable for it.
+pub fn is_probe(req: &SipRequest, key: Option<&SigningKey>) -> bool {
+    match key {
+        Some(key) => is_signed_probe(req, key),
+        None => *req.method() == Method::Options && req.to().tag().is_none(),
+    }
 }
 
 /// The `X-Probe-Signature` value `key` signs a probe whose Call-ID is

@@ -271,6 +271,12 @@ impl RunnerEnv {
             ingress_brake_pct = self.udp_ingress_brake_pct,
             "ingress brake armed: stateless-503 for new non-emergency INVITEs at ingress depth >= threshold, or while the event-queue gate refuses"
         );
+        if self.cluster_key.is_none() {
+            tracing::warn!(
+                service = name,
+                "no B2BUA_CLUSTER_KEY: every out-of-dialog OPTIONS rides the keepalive lane as a liveness probe, a stranger's included"
+            );
+        }
 
         // The worker's own address on every Via; behind the proxy, every
         // Contact names the proxy instead ([`front_env`]).
