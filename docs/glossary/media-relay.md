@@ -96,10 +96,9 @@ deferred terminal evicted at the replica reap release it with the key; a
 stuck poll's discharge releases it from the record as the store holds it.
 Its caller side faces the a-leg, its callee side every leg the stack dials.
 Each description the stack puts on a leg names the relay side facing that
-leg. The record keeps each message as it left, so a node that serves the
-call from the record, after a takeover or a reclaim, re-sends a request or
-a response byte for byte, the relay's side in it (RFC 3261 §17.1.1.2,
-§17.2.1). Its author's address becomes the far address of the author's side as it
+leg. The record keeps each message as it left, the dialled INVITE
+included, so a node that serves the call from the record, after a takeover
+or a reclaim, re-sends it byte for byte (RFC 3261 §17.1.1.2). Its author's address becomes the far address of the author's side as it
 crosses in the initial INVITE's exchange; inside the dialog, an offer's
 address takes effect once its answer crosses in a 2xx, a provisional that
 reaches the offerer reliable (RFC 3262), an ACK, or a PRACK or UPDATE
