@@ -3,8 +3,9 @@
 //! ([`crate::anonymize::Fakes`]). Every domain-shaped token, every address
 //! the scope maps, every word of free text (`words`), every digit run that
 //! is no protocol counter (`digits`) and every non-ASCII run, head and body
-//! alike, is identity-shaped, and so is every address a call's media
-//! streams name; one that is neither a fake of the run, nor protocol
+//! alike, is identity-shaped, and so is every address the document names
+//! outside its messages (a hop's ends, a correlation's sockets, a media
+//! stream's source and destination); one that is neither a fake of the run, nor protocol
 //! vocabulary, nor a special-use name, nor an address the scope keeps
 //! names what the raw document named, and the distinct ones are counted
 //! — never shown. Escapes are decoded before the datagram is read (`%40` hides
@@ -22,7 +23,7 @@ use sip_message::param_codec::decode_param;
 use crate::anonymize::Fakes;
 use crate::fake::address::{ipv4_octets, Scope};
 use crate::fake::names::{keeps_host, vocabulary};
-use crate::model::Flows;
+use crate::model::{Evidence, Flows};
 use crate::reading::Reading;
 
 /// The distinct identity-shaped tokens of the anonymised document no fake
@@ -131,14 +132,27 @@ fn tokens(anonymised: &Flows, scope: &Scope, fakes: &Fakes, reading: &Reading) -
             }
         }
     }
-    let streams =
-        anonymised.groups.iter().filter_map(|g| g.media.as_ref()).flat_map(|m| &m.streams);
-    for stream in streams {
-        for bytes in [stream.src.as_bytes(), stream.dst.as_bytes()] {
-            addresses(bytes, scope, fakes, &mut out.addresses);
-        }
+    for socket in sockets(anonymised) {
+        addresses(socket.as_bytes(), scope, fakes, &mut out.addresses);
     }
     out
+}
+
+/// Every address `flows` names outside its messages: each hop's two ends,
+/// the sockets and hosts of its groups' correlation evidence, and each
+/// media stream's source and destination.
+fn sockets(flows: &Flows) -> impl Iterator<Item = &str> {
+    let hops = flows.legs.iter().flat_map(|l| &l.hops).flat_map(|h| [h.a.as_str(), h.b.as_str()]);
+    let evidence = flows.groups.iter().flat_map(|g| &g.evidence).flat_map(|ev| match ev {
+        Evidence::DerivedCallId { as_socket, peer_socket, .. } => {
+            vec![as_socket.as_str(), peer_socket.as_str()]
+        }
+        Evidence::IdentityAdjacency { shared_host, .. } => vec![shared_host.as_str()],
+        Evidence::SharedToken { .. } | Evidence::SharedHeaderParam { .. } => Vec::new(),
+    });
+    let streams = flows.groups.iter().filter_map(|g| g.media.as_ref()).flat_map(|m| &m.streams);
+    let media = streams.flat_map(|s| [s.src.as_str(), s.dst.as_str()]);
+    hops.chain(evidence).chain(media)
 }
 
 /// Whether a word is explained: a fake of the run, vocabulary, or a mask or

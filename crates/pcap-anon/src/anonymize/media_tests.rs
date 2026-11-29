@@ -1,8 +1,9 @@
 //! A call's media anonymised with its messages: each stream's addresses
 //! mapped as the descriptions that state them are, its SSRC, its counts and
 //! its instants kept, its instants after the group's `t0_us`, no pair
-//! derived for a call with no element, and no payload hash in the
-//! document.
+//! derived for a call with no element, no payload hash in the document,
+//! the groups and streams in the raw order; and the leak check over every
+//! address the document names outside its messages.
 
 use std::net::SocketAddr;
 
@@ -14,6 +15,7 @@ use sip_pcap::flow::{build_flows, FlowConfig};
 use sip_pcap::{Datagram, DecodeStats};
 
 use super::*;
+use crate::model::{self, Evidence};
 
 /// RFC 9637 addresses, which the default scope maps as it maps a global
 /// address.
@@ -85,6 +87,68 @@ fn captured() -> Flows {
     flows_to_doc(&flows, &DecodeStats::default(), &options).unwrap()
 }
 
+/// `count` calls from alice to bob, the `n`th on Call-ID `media-call-n`
+/// and its own ports, each with media both ways.
+fn calls(count: u16) -> Flows {
+    let (alice, bob) = (at(ALICE, 5060), at(BOB, 5060));
+    let invite = "INVITE sip:bob@example.com SIP/2.0";
+    let mut datagrams = Vec::new();
+    for n in 0..count {
+        let of_call = |bytes: Vec<u8>| {
+            let text = String::from_utf8(bytes).unwrap();
+            text.replace("Call-ID: media-1", &format!("Call-ID: media-call-{n}")).into_bytes()
+        };
+        let (alice_rtp, bob_rtp) = (49170 + 2 * n, 5004 + 2 * n);
+        let start = 1_000_000 + 1_000_000 * u64::from(n);
+        let mut call = vec![
+            (alice, bob, of_call(sip(invite, "1 INVITE", false, Some(sdp(ALICE, alice_rtp))))),
+            (bob, alice, of_call(sip("SIP/2.0 200 OK", "1 INVITE", true, Some(sdp(BOB, bob_rtp))))),
+        ];
+        for seq in 0..10u16 {
+            call.push((at(ALICE, alice_rtp), at(BOB, bob_rtp), rtp_of(0x0a00 + u32::from(n), seq)));
+            call.push((at(BOB, bob_rtp), at(ALICE, alice_rtp), rtp_of(0x0b00 + u32::from(n), seq)));
+        }
+        datagrams.extend(call.into_iter().enumerate().map(|(i, (src, dst, payload))| Datagram {
+            ts_us: start + 10_000 * u64::try_from(i).unwrap(),
+            src,
+            dst,
+            payload,
+            probe: 0,
+        }));
+    }
+    let flows = build_flows(&datagrams, &FlowConfig::standard(ToolReading::plain_rfc()));
+    let options = EnrichOptions::under(ToolReading::plain_rfc());
+    flows_to_doc(&flows, &DecodeStats::default(), &options).unwrap()
+}
+
+fn rtp_of(ssrc: u32, seq: u16) -> Vec<u8> {
+    let mut packet = rtp(seq);
+    packet[8..12].copy_from_slice(&ssrc.to_be_bytes());
+    packet
+}
+
+/// The anonymised document keeps the raw one's groups, and each group's
+/// streams, in their order: a case's `observed` names a stream by its
+/// group's index and its own.
+#[test]
+fn the_anonymised_document_keeps_the_raw_order_of_groups_and_streams() {
+    let raw = calls(3);
+    let mut out = calls(3);
+    anonymize_in(&mut out, &crate::testflow::plan(), &Seed::from_bytes([9; 32]), &Scope::default())
+        .unwrap();
+    let order = |doc: &Flows| -> Vec<(Vec<usize>, Vec<(u32, i64, u64)>)> {
+        let streams = |g: &model::Group| {
+            let media = g.media.as_ref().expect("each call's media");
+            media.streams.iter().map(|s| (s.ssrc, s.first_us, s.packets)).collect()
+        };
+        doc.groups.iter().map(|g| (g.legs.clone(), streams(g))).collect()
+    };
+    let raw_order = order(&raw);
+    assert_eq!(raw_order.len(), 3);
+    assert!(raw_order.iter().all(|(_, streams)| streams.len() == 2), "{raw_order:?}");
+    assert_eq!(order(&out), raw_order);
+}
+
 /// The RTP address the description of the message at `msg` of `doc`'s
 /// first leg states.
 fn stated(doc: &Flows, msg: usize) -> SocketAddr {
@@ -121,10 +185,9 @@ fn a_streams_addresses_are_mapped_as_its_descriptions_and_its_figures_kept() {
     assert!(!text.contains("hash"), "no payload hash in the document");
 }
 
-/// The leak check reads a stream's addresses: the anonymised document
-/// leaks none, and one with a stream's raw address put back leaks it.
-#[test]
-fn a_streams_raw_address_left_in_the_document_is_a_leak() {
+/// The raw document, the anonymised one, and the leak check of the run
+/// that anonymised it.
+fn anonymised() -> (Flows, Flows, impl Fn(&Flows) -> crate::verify::leaks::Leaks) {
     let raw = captured();
     let mut out = captured();
     let scope = Scope::default();
@@ -132,10 +195,55 @@ fn a_streams_raw_address_left_in_the_document_is_a_leak() {
         anonymize_in(&mut out, &crate::testflow::plan(), &Seed::from_bytes([9; 32]), &scope)
             .unwrap();
     let reading = crate::testflow::reading();
-    let leaks = |doc: &Flows| crate::verify::leaks::leaks(doc, &scope, &report.fakes, &reading);
+    let leaks =
+        move |doc: &Flows| crate::verify::leaks::leaks(doc, &scope, &report.fakes, &reading);
+    (raw, out, leaks)
+}
+
+/// The leak check reads a stream's addresses: the anonymised document
+/// leaks none, and one with either raw address of a stream put back leaks
+/// it.
+#[test]
+fn a_streams_raw_address_left_in_the_document_is_a_leak() {
+    let (raw, out, leaks) = anonymised();
     assert_eq!(leaks(&out).total(), 0, "{:?}", leaks(&out));
     let stream = |doc: &Flows| doc.groups[0].media.as_ref().unwrap().streams[0].clone();
-    let mut left = out.clone();
-    left.groups[0].media.as_mut().unwrap().streams[0].dst = stream(&raw).dst;
-    assert_eq!(leaks(&left).addresses, 1, "bob's raw media address");
+    let mut source = out.clone();
+    source.groups[0].media.as_mut().unwrap().streams[0].src = stream(&raw).src;
+    assert_eq!(leaks(&source).addresses, 1, "alice's raw media address");
+    let mut destination = out.clone();
+    destination.groups[0].media.as_mut().unwrap().streams[0].dst = stream(&raw).dst;
+    assert_eq!(leaks(&destination).addresses, 1, "bob's raw media address");
+}
+
+/// The leak check reads the addresses the document names outside its
+/// messages: a hop's raw end, or a raw socket of a group's correlation
+/// evidence, put back is a leak.
+#[test]
+fn a_hops_end_or_a_correlations_raw_socket_left_in_the_document_is_a_leak() {
+    let (raw, out, leaks) = anonymised();
+    let mut hop = out.clone();
+    hop.legs[0].hops[0].b = raw.legs[0].hops[0].b.clone();
+    assert_eq!(leaks(&hop).addresses, 1, "a raw end of the call's hop");
+    let raw_socket = raw.legs[0].msgs[0].src.clone();
+    let fake_socket = out.legs[0].msgs[0].dst.clone();
+    let raw_host = raw_socket.parse::<SocketAddr>().unwrap().ip().to_string();
+    let derived = |as_socket: &str, peer_socket: &str| Evidence::DerivedCallId {
+        strategy: 0,
+        legs: vec![0],
+        prefix: "1-".to_string(),
+        as_socket: as_socket.to_string(),
+        peer_socket: peer_socket.to_string(),
+        shared_hop: false,
+        dt_us: 0,
+    };
+    for evidence in [
+        derived(&raw_socket, &fake_socket),
+        derived(&fake_socket, &raw_socket),
+        Evidence::IdentityAdjacency { strategy: 0, legs: vec![0], shared_host: raw_host, dt_us: 0 },
+    ] {
+        let mut correlated = out.clone();
+        correlated.groups[0].evidence.push(evidence.clone());
+        assert_eq!(leaks(&correlated).addresses, 1, "{evidence:?}");
+    }
 }
