@@ -258,6 +258,24 @@ fn a_hold_and_its_resume_trip_no_rule() {
 }
 
 #[test]
+fn a_packet_in_the_millisecond_of_the_answer_that_closes_its_direction_trips_no_rule() {
+    let mut sent = spurt(ALICE, BOB, 0xa, 0, 250, 300);
+    sent.extend(spurt(BOB, ALICE, 0xb, 0, 96, 300));
+    assert_eq!(sent.iter().filter(|s| s.at_ms == 2200).count(), 2, "bob's last at his answer");
+    assert_eq!(kinds(&checked(sent, hold_and_resume())), []);
+}
+
+#[test]
+fn a_packet_a_millisecond_after_the_answer_that_closes_its_direction_fails_a_test() {
+    let mut sent = spurt(ALICE, BOB, 0xa, 0, 250, 300);
+    sent.extend(spurt(BOB, ALICE, 0xb, 0, 95, 300));
+    sent.extend(spurt(BOB, ALICE, 0xb, 95, 1, 2201));
+    let report = checked(sent, hold_and_resume());
+    let closed = only(&report);
+    assert_eq!((closed.kind, closed.at_ms), (Kind::DirectionClosed, 2201));
+}
+
+#[test]
 fn rtp_through_a_hold_fails_a_test() {
     let mut sent = spurt(ALICE, BOB, 0xa, 0, 250, 300);
     sent.extend(spurt(BOB, ALICE, 0xb, 0, 200, 300));
