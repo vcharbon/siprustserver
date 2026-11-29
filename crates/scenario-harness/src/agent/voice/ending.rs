@@ -3,11 +3,12 @@
 //! and at the non-2xx final of the INVITE before a 2xx confirmed the call,
 //! which ends every early dialog it set up (§13.2.2.3) and so the media an
 //! early answer started. A 2xx to an INVITE of the call confirms it, so the
-//! failure of a later re-INVITE ends nothing (§14.1).
+//! failure of a later re-INVITE ends nothing (§14.1). A BYE seen before the
+//! voice joined its call ends that call once it joins.
 
 use sip_message::SipMessage;
 
-use super::state::{CallSpan, Mark};
+use super::state::{ByeSeen, CallSpan, Mark};
 use super::Voice;
 
 impl Voice {
@@ -19,9 +20,9 @@ impl Voice {
     pub(super) fn at_message(&self, msg: &SipMessage, sent: bool) {
         match msg {
             SipMessage::Request(r) if r.method() == "BYE" => {
-                self.end_if(r.call_id().as_str(), |call| {
-                    call.tags.named_by([r.from().tag(), r.to().tag()])
-                });
+                let (call_id, tags) = (r.call_id().as_str(), [r.from().tag(), r.to().tag()]);
+                self.end_if(call_id, |call| call.tags.named_by(tags));
+                self.note_bye_unjoined(call_id, tags);
             }
             SipMessage::Response(r) if r.cseq().method() == "INVITE" => {
                 let call_id = r.call_id().as_str();
@@ -46,6 +47,20 @@ impl Voice {
             call.tags.local = own_tag.map(str::to_owned);
         }
         call.confirmed |= (200..300).contains(&status);
+    }
+
+    /// A BYE of `call_id`'s call, its From and To carrying `tags`, when the
+    /// voice's current call is not that call: kept, so the call ends at it
+    /// if the voice joins it later ([`join`](super::state::State::join)).
+    fn note_bye_unjoined(&self, call_id: &str, tags: [Option<&str>; 2]) {
+        let heard = Mark::of(&self.player.heard());
+        let now = self.now();
+        let mut state = self.state();
+        if state.calls.last().is_some_and(|c| c.call_id == call_id) {
+            return;
+        }
+        let tags = tags.map(|tag| tag.map(str::to_owned));
+        state.byes_unjoined.push(ByeSeen { call_id: call_id.to_string(), tags, at: now, heard });
     }
 
     /// The voice's current call, when it is `call_id`'s and `ends` says so,

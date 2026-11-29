@@ -145,11 +145,31 @@ pub(super) enum FarStated {
     NoAddress,
 }
 
+/// A BYE the voice's agent sent or took for a call the voice had not joined
+/// yet: its Call-ID, the tags its From and To carry, when, and what the
+/// voice had heard by then.
+#[derive(Debug, Clone)]
+pub(super) struct ByeSeen {
+    pub(super) call_id: String,
+    pub(super) tags: [Option<String>; 2],
+    pub(super) at: Moment,
+    pub(super) heard: Mark,
+}
+
+impl ByeSeen {
+    /// Whether it ends the dialog `tags` name in `call_id`'s call.
+    fn ends(&self, call_id: &str, tags: &Tags) -> bool {
+        let [from, to] = &self.tags;
+        self.call_id == call_id && tags.named_by([from.as_deref(), to.as_deref()])
+    }
+}
+
 /// A voice's state: what it says, the directions in force and stated, the
 /// wish the exchange in force carried, the far party's description in force
 /// and the one it answers next, the wish its answer not sent yet carries
-/// and whether that answer closes its sending, and the calls it took part
-/// in, the last its current one unless it ended.
+/// and whether that answer closes its sending, the calls it took part in,
+/// the last its current one unless it ended, and the BYEs seen for a call
+/// before it joined it.
 #[derive(Debug)]
 pub(super) struct State {
     pub(super) saying: Option<ClipName>,
@@ -168,6 +188,7 @@ pub(super) struct State {
     pub(super) version: u64,
     pub(super) mark: Mark,
     pub(super) sending: Option<(SocketAddr, ClipName)>,
+    pub(super) byes_unjoined: Vec<ByeSeen>,
 }
 
 impl State {
@@ -191,14 +212,16 @@ impl State {
             version: 0,
             mark: Mark::default(),
             sending: None,
+            byes_unjoined: Vec::new(),
         }
     }
 
     /// The voice takes part in `call_id`'s call, in the dialog `tags` name,
     /// from `at`, a 2xx having `confirmed` it or not: a call other than its
     /// current one begins with nothing in force, what the voice heard from
-    /// `from` on its own; the call before ends at `at`. A tag the current
-    /// call does not know yet it learns. Whether a call began.
+    /// `from` on its own; the call before ends at `at`; a call whose
+    /// dialog's BYE was already seen begins ended at that BYE. A tag the
+    /// current call does not know yet it learns. Whether a call began.
     pub(super) fn join(
         &mut self,
         call_id: &str,
@@ -218,6 +241,8 @@ impl State {
             before.closed.set(at.ms, None);
             before.holding.set(at.ms, None);
         }
+        let bye = self.byes_unjoined.iter().find(|b| b.ends(call_id, &tags));
+        let hung_up = bye.map(|b| (b.at, b.heard));
         self.calls.push(CallSpan {
             call_id: call_id.to_string(),
             tags,
@@ -230,9 +255,9 @@ impl State {
             holding: Timeline::default(),
             lets_speak: false,
             unjudged: false,
-            hung_up: None,
+            hung_up,
         });
-        self.ended = false;
+        self.ended = hung_up.is_some();
         self.answering_closed = false;
         self.answering_with = None;
         self.own = None;
