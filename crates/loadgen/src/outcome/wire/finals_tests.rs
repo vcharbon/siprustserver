@@ -171,8 +171,10 @@ fn callee_refusal(method: &str, code: u16, placed: u64) -> LossRefusal {
 /// A refusal a UA gave a request the call's losses explain, relayed to the
 /// other side, is excused there when that side's request left before it and
 /// failed after it: the caller's OPTIONS 500 goes, her INFO 488 stays, and
-/// the dialog is no longer read as gone once its 481 went. The same refusals
-/// given after the caller's failures arrived excuse nothing.
+/// the dialog is no longer read as gone once its 481 went. The OPTIONS leaves
+/// the caller at place 4 and its 500 the callee at 6; the PRACK leaves at 10
+/// and its 481 at 12. The same refusals given after the caller's failures
+/// arrived excuse nothing.
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn an_excused_refusal_is_no_failure() {
@@ -191,13 +193,11 @@ async fn an_excused_refusal_is_no_failure() {
         (callee, Dir::In, msg("INVITE sip:q@h SIP/2.0", "b12", "1 INVITE", "", "")),
         (callee, Dir::Out, msg("SIP/2.0 200 OK", "b12", "1 INVITE", "q1", "")),
     ];
-    // The OPTIONS leaves the caller at 4, its 500 leaves the callee at 6.
     events.extend(relayed("OPTIONS", "2 OPTIONS", "SIP/2.0 500 Out Of Order"));
     events.extend([
         (caller, Dir::Out, msg("INFO sip:b@h SIP/2.0", "c12", "3 INFO", "t1", "")),
         (caller, Dir::In, msg("SIP/2.0 488 Not Here", "c12", "3 INFO", "t1", "")),
     ]);
-    // The PRACK leaves the caller at 10, its 481 leaves the callee at 12.
     events.extend(relayed("PRACK", "4 PRACK", "SIP/2.0 481 No Dialog"));
     for (options_at, prack_at, excused) in [(6, 12, true), (14, 14, false)] {
         let wire = CallWire::new(Clock::test_at(0));
@@ -617,7 +617,9 @@ async fn a_late_481_after_the_seal_never_reads_the_dialog_gone() {
 /// One refusal a UA gave excuses one failure of its method and status on
 /// each other side, never one on its own side: the callee's OPTIONS 500
 /// excuses one of the caller's two, none of its own leg's; the caller's
-/// excuses the leg's. Each refusal is placed after every request left and
+/// excuses the leg's. The three OPTIONS leave at places 4, 5 and 6, the
+/// callee's 2xx goes again at 7, the refusal's place, and their 500s arrive
+/// at 8, 9 and 10: each refusal is placed after every request left and
 /// before any failed.
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
@@ -635,8 +637,6 @@ async fn a_refusal_excuses_one_failure_on_each_other_side() {
         (callee, Dir::In, msg("INVITE sip:q@h SIP/2.0", "b19", "1 INVITE", "", "")),
         (callee, Dir::Out, msg("SIP/2.0 200 OK", "b19", "1 INVITE", "q1", "")),
     ];
-    // The three OPTIONS leave at 4, 5 and 6, the callee's 2xx goes again at
-    // 7, the refusal's place; their 500s arrive at 8, 9 and 10.
     events.extend([
         options(Side::Caller, "c19", "2 OPTIONS", "t1"),
         options(Side::Caller, "c19", "3 OPTIONS", "t1"),

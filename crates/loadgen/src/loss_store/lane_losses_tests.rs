@@ -102,7 +102,8 @@ fn request(raw: &str) -> SipRequest {
 /// it, the INFO's re-send then goes backwards; the OPTIONS numbered 5, lost
 /// before the BYE numbered 4 reached bob, comes again after it. Each is
 /// explained by its own lost copy, the INFO and the OPTIONS refused with
-/// their places.
+/// their places: the store's next as bob's table sighted each, after the
+/// INFO's re-send took place 5 and the OPTIONS' copy taken place 9.
 #[test]
 #[ignore = "slow lane: loadgen"]
 fn the_stores_facts_explain_the_tables_verdicts_in_run() {
@@ -130,8 +131,6 @@ fn the_stores_facts_explain_the_tables_verdicts_in_run() {
     assert_eq!(crossed.explained, Some(Explanation::Explained));
     let refused: Vec<_> =
         bob.loss_refusals().into_iter().map(|(v, _, placed)| (v.method, placed)).collect();
-    // Each place is the store's next as bob's table sighted the request:
-    // the INFO's re-send took place 5, the OPTIONS' copy taken place 9.
     assert_eq!(refused, [("INFO".to_string(), 6), ("OPTIONS".to_string(), 10)]);
     assert!(bob.gated().is_empty(), "no finding");
 }
