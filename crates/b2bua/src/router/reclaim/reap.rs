@@ -24,7 +24,7 @@ use crate::store::Enveloped;
 /// ghost has its legs forced terminal and its CDR appended, the call's only
 /// one (ADR-0055 §5); a deferred terminal is discharged as the departure sweep
 /// discharges one (ADR-0047 D8). A ghost of any other primary is evicted
-/// silently: that primary holds the call. A deferred terminal of any other
+/// silently: that primary may still hold the call. A deferred terminal of any other
 /// primary ([`evict`]) frees its limiter key and its memory, its **CDR lost**.
 /// A release this pass sends for a call another node already released frees
 /// nothing: the release is keyed by the call. Spawned as a paced task by
