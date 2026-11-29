@@ -482,6 +482,28 @@ async fn the_pool_sends_up_to_its_bound_one_per_name_the_oldest_hand_over_first(
     assert_eq!(queue.commands(), 0);
 }
 
+/// The pool has room, but a name's next command waits for the answer to
+/// the one it has in flight: its order holds.
+#[tokio::test(start_paused = true)]
+async fn a_name_sends_one_command_at_a_time_whatever_room_the_pool_has() {
+    let port = Arc::new(Scripted::gated());
+    let queue = idle(&port, RelayBounds::default());
+    let (caller, callee) =
+        (far("a", AnchorSideId::Caller, 49170), far("a", AnchorSideId::Callee, 5004));
+    queue.push(caller.clone());
+    queue.push(callee.clone());
+    start(&queue);
+    settle().await;
+    assert_eq!(port.sent(), [caller.clone()], "the callee side waits for the caller side's answer");
+    port.let_go(1);
+    settle().await;
+    assert_eq!(port.sent(), [caller, callee]);
+    port.let_go(1);
+    settle().await;
+    assert_eq!(queue.commands(), 0);
+    assert!(!port.overlapped.load(Ordering::SeqCst));
+}
+
 /// A call's far address handed over behind one name whose sends hang is
 /// sent at once: the slow name holds one place of the pool only.
 #[tokio::test(start_paused = true)]
@@ -501,6 +523,10 @@ async fn a_hung_send_holds_its_own_name_only() {
     assert_eq!(queue.backlog(), RelayBacklog { in_flight: 1, ..RelayBacklog::default() });
     advance_settled(bounds.send).await;
     assert_eq!(queue.counts().failed_sends, 1, "the hung send fails at its bound");
+    let late = far("late", AnchorSideId::Caller, 5004);
+    queue.push(late.clone());
+    settle().await;
+    assert_eq!(port.times(&late), 1, "the relay answered since the hung send began: no wait");
 }
 
 #[tokio::test(start_paused = true)]
