@@ -1688,8 +1688,9 @@ export interface MediaStream {
    */
   payload_types: StreamPayload[]
   /**
-   * The SSRC of the stream it took over from: the same sender to the
-   * same destination, which stopped as this one started.
+   * The SSRC of the stream it took over from: of the streams from its
+   * source to its destination, all stopped before its first packet,
+   * the one that stopped last.
    */
   replaces_ssrc?: number | null
   /**

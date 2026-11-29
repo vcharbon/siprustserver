@@ -1456,7 +1456,7 @@
           "type": "array"
         },
         "replaces_ssrc": {
-          "description": "The SSRC of the stream it took over from: the same sender to the\nsame destination, which stopped as this one started.",
+          "description": "The SSRC of the stream it took over from: of the streams from its\nsource to its destination, all stopped before its first packet,\nthe one that stopped last.",
           "format": "uint32",
           "minimum": 0,
           "type": [
