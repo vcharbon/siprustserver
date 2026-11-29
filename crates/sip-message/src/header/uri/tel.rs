@@ -11,10 +11,11 @@ use super::{HostPort, Uri, SIP_SCHEME};
 /// The scheme of a telephone number (RFC 3966).
 const TEL_SCHEME: &str = "tel";
 
-/// The parameters RFC 2806 and RFC 3966 define, whose values compare case
-/// aside; any other is an extension parameter, its value compared as
-/// written (RFC 3261 §19.1.6).
-const DEFINED: &[&str] = &[ISUB, POSTD, "phone-context", "tsp", "ext"];
+/// The parameters RFC 2806 and RFC 3966 define whose values may hold a
+/// letter, compared case aside; any other is an extension parameter, its
+/// value compared as written (RFC 3261 §19.1.6). An `ext` value is digits
+/// and visual separators alone.
+const DEFINED: &[&str] = &[ISUB, POSTD, PHONE_CONTEXT, "tsp"];
 
 /// `isdn-subaddress`, written first.
 const ISUB: &str = "isub";
@@ -22,17 +23,26 @@ const ISUB: &str = "isub";
 /// `post-dial`, written after `isdn-subaddress`.
 const POSTD: &str = "postd";
 
+/// `extension`, written after `post-dial`.
+const EXT: &str = "ext";
+
+/// `context`, written after `extension`.
+const PHONE_CONTEXT: &str = "phone-context";
+
 impl Uri {
     /// The `sip:` URI at `authority` that `tel` converts to (RFC 3261
     /// §19.1.6): its whole telephone-subscriber, parameters included, as the
-    /// user part, then `;user=phone`. The subscriber is written as §19.1.6
-    /// asks, so equivalent `tel` URIs give one SIP URI: `isub` first, `postd`
-    /// next, the other parameters by name; the number, every parameter name
-    /// and a defined parameter's value folded to lower case, an extension
-    /// parameter's value as written; each byte a SIP user part does not hold
-    /// raw (`#`, `:`, `@`, `[`, `]`, a `%` that opens no escape) escaped. A
-    /// `?` part is no part of the subscriber and is not carried. `None` when
-    /// `tel` is not a `tel` URI.
+    /// user part, then `;user=phone`. The subscriber is written canonically,
+    /// so equivalent `tel` URIs give one SIP URI. Its parameters go `isub`,
+    /// `postd`, `ext`, `phone-context`, then the others by name: RFC 3966 §3
+    /// writes `isub` or `ext` first, then the context, then the rest
+    /// lexicographically; RFC 3261 §19.1.6 asks for `isub` and `postd` first.
+    /// The number, every parameter name and a defined parameter's value are
+    /// folded to lower case, an extension parameter's value is kept as
+    /// written; each byte a SIP user part does not hold raw (`#`, `:`, `@`,
+    /// `[`, `]`, a `%` that opens no escape) is escaped. A `?` part is no part
+    /// of the subscriber and is not carried. `None` when `tel` is not a `tel`
+    /// URI.
     pub fn sip_from_tel(tel: &Uri, authority: HostPort) -> Option<Self> {
         if !tel.scheme.eq_ignore_ascii_case(TEL_SCHEME) {
             return None;
@@ -65,12 +75,14 @@ fn written_param(name: &str, value: &ParamValue) -> (String, String) {
 }
 
 /// The order of two folded parameter names in the subscriber: `isub`,
-/// `postd`, then the others lexically.
+/// `postd`, `ext`, `phone-context`, then the others lexically.
 fn written_order(a: &str, b: &str) -> Ordering {
     let rank = |name: &str| match name {
         ISUB => 0,
         POSTD => 1,
-        _ => 2,
+        EXT => 2,
+        PHONE_CONTEXT => 3,
+        _ => 4,
     };
     rank(a).cmp(&rank(b)).then_with(|| a.cmp(b))
 }

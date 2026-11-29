@@ -44,6 +44,42 @@ fn isub_then_postd_come_first_in_either_order() {
 }
 
 #[test]
+fn postd_comes_before_a_context_named_ahead_of_it() {
+    assert_eq!(
+        converted("tel:+15550100;phone-context=+1555;postd=pp22").as_deref(),
+        Some("sip:+15550100;postd=pp22;phone-context=+1555@foo.com;user=phone")
+    );
+}
+
+#[test]
+fn isub_comes_before_an_extension_named_ahead_of_it() {
+    assert_eq!(
+        converted("tel:+15550100;EXT=12;isub=1411").as_deref(),
+        Some("sip:+15550100;isub=1411;ext=12@foo.com;user=phone")
+    );
+}
+
+#[test]
+fn an_extension_comes_before_a_parameter_named_ahead_of_it() {
+    assert_eq!(
+        converted("tel:+15550100;cic=+15551234;ext=12").as_deref(),
+        Some("sip:+15550100;ext=12;cic=+15551234@foo.com;user=phone")
+    );
+}
+
+#[test]
+fn the_context_comes_before_the_other_parameters() {
+    assert_eq!(
+        converted("tel:5550100;rn=+15550199;npdi;phone-context=+1555").as_deref(),
+        Some("sip:5550100;phone-context=+1555;npdi;rn=+15550199@foo.com;user=phone")
+    );
+    assert_eq!(
+        converted("tel:5550100;phone-context=+1555;npdi;rn=+15550199").as_deref(),
+        Some("sip:5550100;phone-context=+1555;npdi;rn=+15550199@foo.com;user=phone")
+    );
+}
+
+#[test]
 fn the_other_parameters_are_ordered_by_name() {
     let canonical = Some("sip:+358-555-1234567;phone-context=5;tsp=a.b@foo.com;user=phone");
     assert_eq!(converted("tel:+358-555-1234567;tsp=a.b;phone-context=5").as_deref(), canonical);
@@ -55,10 +91,30 @@ fn the_other_parameters_are_ordered_by_name() {
 }
 
 #[test]
+fn a_defined_parameters_value_is_folded_to_lower_case() {
+    assert_eq!(
+        converted("tel:+15550100;ISUB=AB").as_deref(),
+        Some("sip:+15550100;isub=ab@foo.com;user=phone")
+    );
+    assert_eq!(
+        converted("tel:+15550100;tsp=A.B").as_deref(),
+        Some("sip:+15550100;tsp=a.b@foo.com;user=phone")
+    );
+}
+
+#[test]
 fn a_hash_in_a_local_number_is_escaped() {
     assert_eq!(
-        converted("tel:*31#;phone-context=+33").as_deref(),
-        Some("sip:*31%23;phone-context=+33@foo.com;user=phone")
+        converted("tel:*31#;phone-context=+1555").as_deref(),
+        Some("sip:*31%23;phone-context=+1555@foo.com;user=phone")
+    );
+}
+
+#[test]
+fn an_escaped_hash_rides_as_written() {
+    assert_eq!(
+        converted("tel:*31%23;phone-context=+1555").as_deref(),
+        Some("sip:*31%23;phone-context=+1555@foo.com;user=phone")
     );
 }
 
