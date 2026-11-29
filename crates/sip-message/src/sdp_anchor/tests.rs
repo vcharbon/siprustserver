@@ -73,7 +73,8 @@ fn a_streams_direction_stands_over_the_sessions() {
 /// The anchored stream's `a=rtcp` states its RTCP address (RFC 3605 §2.1):
 /// its port at the stream's IP, or at the address it names. One no datagram
 /// can be sent to, on port 0 or at the unspecified address (an ICE
-/// placeholder), leaves RTCP on the port above.
+/// placeholder), and one naming a domain, an address the description does
+/// not state, leave RTCP on the port above.
 #[test]
 fn an_rtcp_attribute_states_the_rtcp_address() {
     let rtp: SocketAddr = "192.0.2.10:49170".parse().unwrap();
@@ -89,6 +90,7 @@ fn an_rtcp_attribute_states_the_rtcp_address() {
     let above = Some("192.0.2.10:49171".parse().unwrap());
     assert_eq!(rtcp_of(with("a=rtcp:9 IN IP4 0.0.0.0")), above, "the unspecified address");
     assert_eq!(rtcp_of(with("a=rtcp:0")), above, "port 0");
+    assert_eq!(rtcp_of(with("a=rtcp:53020 IN IP4 rtcp.example.com")), above, "a domain");
     let top = "v=0\r\nc=IN IP4 192.0.2.10\r\nm=audio 65535 RTP/AVP 0\r\n";
     let top_rtp = "192.0.2.10:65535".parse().unwrap();
     let no_port_above = Some(StreamAddress::At { rtp: top_rtp, rtcp: None });

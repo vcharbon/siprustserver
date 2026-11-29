@@ -37,12 +37,17 @@ pub(crate) fn attribute<'a>(media: &'a MediaLine, name: &str) -> Option<&'a str>
 }
 
 /// Where `media`'s `a=rtcp` says its author receives RTCP (RFC 3605 §2.1):
-/// the attribute's port, at its address where it states an IP literal, else
-/// at `rtp`'s IP. `None` where `media` has no `a=rtcp` with a port.
+/// the attribute's port, at the address it states, an IP literal of its
+/// address type, or at `rtp`'s IP where it states none. `None` where
+/// `media` has no `a=rtcp` with a port, or its address is no such literal
+/// (a domain): no address the description states.
 pub(crate) fn stated_rtcp(media: &MediaLine, rtp: SocketAddr) -> Option<SocketAddr> {
     let mut fields = crate::whitespace::split(attribute(media, "rtcp")?);
     let port = fields.next()?.parse::<u16>().ok()?;
     let rest: Vec<&str> = fields.collect();
-    let ip = connection_ip(&rest.join(" ")).unwrap_or(rtp.ip());
+    let ip = match rest.is_empty() {
+        true => rtp.ip(),
+        false => connection_ip(&rest.join(" "))?,
+    };
     Some(SocketAddr::new(ip, port))
 }

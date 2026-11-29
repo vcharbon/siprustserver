@@ -27,6 +27,8 @@ fn an_rtcp_attribute_or_rtcp_mux_moves_rtcp() {
     assert_eq!(elsewhere.unwrap().rtcp, at("198.51.100.7:53020"));
     let port_only = first_audio_stream(with("a=rtcp:53020\r\n").as_bytes());
     assert_eq!(port_only.unwrap().rtcp, at("192.0.2.10:53020"));
+    let named = first_audio_stream(with("a=rtcp:53020 IN IP4 rtcp.example.com\r\n").as_bytes());
+    assert_eq!(named.unwrap().rtcp, at("192.0.2.10:49171"), "a domain states no address");
     let muxed = first_audio_stream(with("a=rtcp-mux\r\n").as_bytes()).unwrap();
     assert_eq!((muxed.rtcp, muxed.direction), (at("192.0.2.10:49170"), SdpDirection::SendRecv));
 }
