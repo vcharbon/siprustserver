@@ -14,6 +14,7 @@ use b2bua_sdk::event::CallEvent;
 use super::resolve::resolve;
 use super::txn_event::Arrival;
 use super::RouterCtx;
+use crate::repl::ThawFence;
 
 /// The most events held at once.
 pub(super) const HELD_MAX: usize = 1_024;
@@ -33,13 +34,27 @@ impl ThawHold {
         arrival: Arrival,
     ) -> Option<(CallEvent, Arrival)> {
         let Some(fence) = &ctx.thaw else { return Some((event, arrival)) };
-        if self.held.len() >= HELD_MAX || (self.held.is_empty() && !fence.catching_up()) {
+        if self.held.is_empty() && !fence.catching_up() {
             return Some((event, arrival));
         }
         let Some(call_ref) = resolve(ctx, &event).call_ref else {
             return Some((event, arrival));
         };
-        if !self.held.iter().any(|(held, ..)| *held == call_ref) && !fence.holds(&call_ref) {
+        self.take_of(fence, call_ref, event, arrival)
+    }
+
+    /// `event`, of `call_ref`, back when the loop takes it in now; `None`
+    /// when it is held: while `fence` holds its call or events of its call
+    /// are held, and fewer than [`HELD_MAX`] are.
+    fn take_of(
+        &mut self,
+        fence: &ThawFence,
+        call_ref: String,
+        event: CallEvent,
+        arrival: Arrival,
+    ) -> Option<(CallEvent, Arrival)> {
+        let behind_its_own = self.held.iter().any(|(held, ..)| *held == call_ref);
+        if self.held.len() >= HELD_MAX || (!behind_its_own && !fence.holds(&call_ref)) {
             return Some((event, arrival));
         }
         self.held.push_back((call_ref, event, arrival));
@@ -80,3 +95,6 @@ impl ThawHold {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
