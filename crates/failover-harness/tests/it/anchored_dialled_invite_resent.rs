@@ -99,7 +99,7 @@ fn dialled_copies(fh: &FailoverHarness, workers: &[SocketAddr]) -> Vec<(SocketAd
         .into_iter()
         .filter(|e| workers.contains(&e.from))
         .filter(|e| {
-            matches!(parser.parse(&e.raw), Ok(SipMessage::Request(r)) if r.method() == &Method::Invite)
+            matches!(parser.parse(&e.raw), Ok(SipMessage::Request(r)) if *r.method() == Method::Invite)
         })
         .map(|e| (e.from, e.raw))
         .collect()
