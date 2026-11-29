@@ -1,9 +1,57 @@
 //! Which finals fail a side's in-dialog requests, read off the call's wire facts.
 
-use crate::mux::{Datagram, Dir, Side};
-use crate::outcome::wire::tests::{feed, msg};
-use crate::outcome::wire::{CallWire, WireFacts, WireFailure};
+use rfc_rules::loss::Fate;
 use sip_clock::Clock;
+
+use crate::loss_store::LossStore;
+use crate::mux::{CopyTap, Datagram, Dir, Side};
+use crate::outcome::wire::tests::{feed, lane, msg, side_tap, sut};
+use crate::outcome::wire::{CallWire, WireFacts, WireFailure};
+
+/// One copy of a datagram of a call under loss, as a side's mux endpoint and
+/// the loss model meet it.
+#[derive(Debug, Clone, Copy)]
+enum Hop {
+    /// The side sends it first, and the loss model gives it this fate.
+    Sent(Fate),
+    /// The side's retransmit engine re-sends it.
+    Resent(Fate),
+    /// It reaches the side.
+    Taken,
+    /// The loss model drops it on its way to the side.
+    Lost,
+}
+
+/// Tell `events` to the call's wire tap and its loss-fact store `store` in
+/// the order a mux endpoint tells them: its wire tap before its copy tap,
+/// neither of a copy lost on its way in, only the store of a re-send.
+fn tell(store: &LossStore, wire: &CallWire, events: &[(Side<'_>, Hop, Vec<u8>)]) {
+    let tap = side_tap(wire);
+    for (side, hop, raw) in events {
+        let (lane, d) = (lane(*side), Datagram::sniff(raw));
+        match *hop {
+            Hop::Sent(fate) => {
+                tap(*side, Dir::Out, &d);
+                store.sent(&lane, &d, sut(), fate);
+            }
+            Hop::Resent(fate) => store.sent(&lane, &d, sut(), fate),
+            Hop::Taken => {
+                store.arrived(&lane, &d);
+                tap(*side, Dir::In, &d);
+                store.received(&lane, &d, sut(), Fate::Delivered);
+            }
+            Hop::Lost => store.received(&lane, &d, sut(), Fate::Lost),
+        }
+    }
+}
+
+/// The facts of `wire` once `events` crossed it and a loss-fact store of its
+/// own.
+fn under_loss(wire: &CallWire, events: &[(Side<'_>, Hop, Vec<u8>)]) -> WireFacts {
+    let store = LossStore::new(true, Some(wire.clone()));
+    tell(&store, wire, events);
+    wire.facts()
+}
 
 /// A 481 to an INFO the caller sent before the peer's BYE reached her answers
 /// a request in flight when the dialog ended (RFC 3261 §15.1.2): no failure,
@@ -117,41 +165,69 @@ async fn an_excused_refusal_is_no_failure() {
     assert!(!f.saw_481);
 }
 
+/// When the copies of the UPDATE a 500 refuses leave the caller, around the
+/// INFO she sends next.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum UpdateCopies {
+    /// Its first copy reaches the peer.
+    Delivered,
+    /// Its first copy is lost; the engine's re-send leaves after the INFO.
+    ResentAfterInfo,
+    /// Its first copy is lost; the engine's re-send leaves before the INFO.
+    ResentBeforeInfo,
+}
+
 /// A 500 to a request whose first copy the loss model dropped on its way
-/// out, refused once a higher CSeq of the side had reached the peer, is the
-/// peer's refusal of a CSeq going backwards (RFC 3261 §12.2.2): no failure.
-/// With no drop, the same 500 is one.
+/// out, refused once a higher CSeq the side sent after it reached the peer
+/// ahead of its re-send, is the peer's refusal of a CSeq going backwards
+/// (RFC 3261 §12.2.2): no failure. With no copy dropped, or the re-send
+/// leaving before the higher CSeq, the peer took the request first: the same
+/// 500 is one.
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
-async fn a_500_to_a_request_the_loss_reordered_is_no_failure() {
-    let run = |lost: bool| {
-        let wire = CallWire::new(Clock::test_at(0));
+async fn a_500_to_a_request_a_higher_cseq_overtook_after_a_loss_is_no_failure() {
+    let run = |copies: UpdateCopies| {
         let update = msg("UPDATE sip:b@h SIP/2.0", "c13", "3 UPDATE", "t1", "");
-        let tap = wire.tap();
-        for (dir, raw) in [
-            (Dir::Out, msg("INVITE sip:b@h SIP/2.0", "c13", "1 INVITE", "", "")),
-            (Dir::In, msg("SIP/2.0 200 OK", "c13", "1 INVITE", "t1", "")),
-            (Dir::Out, update.clone()),
-        ] {
-            tap(Side::Caller, dir, &Datagram::sniff(&raw));
+        let first = match copies {
+            UpdateCopies::Delivered => Fate::Delivered,
+            _ => Fate::Lost,
+        };
+        let mut events = vec![
+            (
+                Side::Caller,
+                Hop::Sent(Fate::Delivered),
+                msg("INVITE sip:b@h SIP/2.0", "c13", "1 INVITE", "", ""),
+            ),
+            (Side::Caller, Hop::Taken, msg("SIP/2.0 200 OK", "c13", "1 INVITE", "t1", "")),
+            (Side::Caller, Hop::Sent(first), update.clone()),
+        ];
+        let resent = (Side::Caller, Hop::Resent(Fate::Delivered), update);
+        if copies == UpdateCopies::ResentBeforeInfo {
+            events.push(resent.clone());
         }
-        if lost {
-            wire.lost(Side::Caller, Dir::Out, &Datagram::sniff(&update));
+        events.extend([
+            (
+                Side::Caller,
+                Hop::Sent(Fate::Delivered),
+                msg("INFO sip:b@h SIP/2.0", "c13", "4 INFO", "t1", ""),
+            ),
+            (Side::Caller, Hop::Taken, msg("SIP/2.0 200 OK", "c13", "4 INFO", "t1", "")),
+        ]);
+        if copies == UpdateCopies::ResentAfterInfo {
+            events.push(resent);
         }
-        for (dir, raw) in [
-            (Dir::Out, msg("INFO sip:b@h SIP/2.0", "c13", "4 INFO", "t1", "")),
-            (Dir::In, msg("SIP/2.0 200 OK", "c13", "4 INFO", "t1", "")),
-            (Dir::In, msg("SIP/2.0 500 Out Of Order", "c13", "3 UPDATE", "t1", "")),
-        ] {
-            tap(Side::Caller, dir, &Datagram::sniff(&raw));
-        }
-        wire.facts().failures
+        events.push((
+            Side::Caller,
+            Hop::Taken,
+            msg("SIP/2.0 500 Out Of Order", "c13", "3 UPDATE", "t1", ""),
+        ));
+        under_loss(&CallWire::new(Clock::test_at(0)), &events).failures
     };
-    assert!(run(true).is_empty(), "{:?}", run(true));
-    assert_eq!(
-        run(false),
-        vec![WireFailure { at_ms: 0, method: "UPDATE".into(), code: Some(500) }]
-    );
+    let failed = vec![WireFailure { at_ms: 0, method: "UPDATE".into(), code: Some(500) }];
+    let overtaken = run(UpdateCopies::ResentAfterInfo);
+    assert!(overtaken.is_empty(), "{overtaken:?}");
+    assert_eq!(run(UpdateCopies::Delivered), failed, "no copy dropped");
+    assert_eq!(run(UpdateCopies::ResentBeforeInfo), failed, "the re-send left first");
 }
 
 /// A 487 to an INFO the caller sent, answered just before the BYE that ended
@@ -352,50 +428,83 @@ async fn a_487_as_another_leg_ends_is_excused_only_within_t2() {
     }
 }
 
-/// A 481 to the caller's INFO that arrives before the BYE ending her dialog,
-/// that BYE's first copy dropped on its way to her and its retransmission
-/// arriving within T2 after the 481, refuses a request the peer received
-/// once it had ended the dialog (RFC 3261 §12.2.2): excused, and the dialog
-/// is not read as gone. The same order with no copy of the BYE dropped, or
-/// the retransmission 10 s later, leaves the 481 a failure.
+/// When the loss model drops a copy of the peer's BYE on its way to the
+/// caller, around her INFO and its 481.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ByeLost {
+    /// No copy is dropped.
+    Never,
+    /// Before the INFO leaves.
+    BeforeInfo,
+    /// After the INFO leaves, before its 481 arrives.
+    BeforeTheRefusal,
+    /// Before the INFO leaves, a BYE of another dialog of the call.
+    OnAnotherDialog,
+}
+
+/// A 481 to the caller's INFO behind a copy of the peer's BYE on her dialog
+/// the loss model dropped on its way to her, before the INFO left, refuses a
+/// request the peer received once it had ended the dialog (RFC 3261
+/// §12.2.2, §15.1.1): excused, and the dialog is not read as gone, whenever
+/// the BYE's re-send arrives, and if none does. Dropped after the INFO left
+/// and before the 481, the peer may have taken the INFO first: the call
+/// cannot tell, and the drop still excuses it. With no copy dropped, or a
+/// BYE of another dialog dropped, the 481 stays a failure.
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
-async fn a_481_before_a_bye_whose_first_copy_was_lost_is_excused() {
-    async fn run(lost: bool, later: bool) -> WireFacts {
+async fn a_481_behind_a_lost_bye_of_the_peer_is_excused() {
+    async fn run(lost: ByeLost, resent: Option<u64>) -> WireFacts {
         let wire = CallWire::new(Clock::test_at(0));
-        let bye = msg("BYE sip:a@h SIP/2.0", "c20", "7 BYE", "t1", "");
-        feed(
-            &wire,
-            &[
-                (Side::Caller, Dir::Out, msg("INVITE sip:b@h SIP/2.0", "c20", "1 INVITE", "", "")),
-                (Side::Caller, Dir::In, msg("SIP/2.0 200 OK", "c20", "1 INVITE", "t1", "")),
-                (Side::Caller, Dir::Out, msg("ACK sip:b@h SIP/2.0", "c20", "1 ACK", "t1", "")),
-            ],
-        );
-        if lost {
-            wire.lost(Side::Caller, Dir::In, &Datagram::sniff(&bye));
+        let store = LossStore::new(true, Some(wire.clone()));
+        let tag = if lost == ByeLost::OnAnotherDialog { "t2" } else { "t1" };
+        let bye = msg("BYE sip:a@h SIP/2.0", "c20", "7 BYE", tag, "");
+        let bye_lost = (Side::Caller, Hop::Lost, bye.clone());
+        let mut events = vec![
+            (
+                Side::Caller,
+                Hop::Sent(Fate::Delivered),
+                msg("INVITE sip:b@h SIP/2.0", "c20", "1 INVITE", "", ""),
+            ),
+            (Side::Caller, Hop::Taken, msg("SIP/2.0 200 OK", "c20", "1 INVITE", "t1", "")),
+            (
+                Side::Caller,
+                Hop::Sent(Fate::Delivered),
+                msg("ACK sip:b@h SIP/2.0", "c20", "1 ACK", "t1", ""),
+            ),
+        ];
+        if matches!(lost, ByeLost::BeforeInfo | ByeLost::OnAnotherDialog) {
+            events.push(bye_lost.clone());
         }
-        feed(
-            &wire,
-            &[
-                (Side::Caller, Dir::Out, msg("INFO sip:b@h SIP/2.0", "c20", "2 INFO", "t1", "")),
-                (Side::Caller, Dir::In, msg("SIP/2.0 481 No Dialog", "c20", "2 INFO", "t1", "")),
-            ],
-        );
-        if later {
-            tokio::time::advance(std::time::Duration::from_secs(10)).await;
+        let info = msg("INFO sip:b@h SIP/2.0", "c20", "2 INFO", "t1", "");
+        events.push((Side::Caller, Hop::Sent(Fate::Delivered), info));
+        if lost == ByeLost::BeforeTheRefusal {
+            events.push(bye_lost);
         }
-        feed(&wire, &[(Side::Caller, Dir::In, bye)])
+        let refusal = msg("SIP/2.0 481 No Dialog", "c20", "2 INFO", "t1", "");
+        events.push((Side::Caller, Hop::Taken, refusal));
+        tell(&store, &wire, &events);
+        if let Some(after) = resent {
+            tokio::time::advance(std::time::Duration::from_secs(after)).await;
+            tell(&store, &wire, &[(Side::Caller, Hop::Taken, bye)]);
+        }
+        wire.facts()
     }
-    let f = run(true, false).await;
-    assert!(f.failures.is_empty(), "{:?}", f.failures);
-    assert!(!f.saw_481);
+    for (lost, resent) in [
+        (ByeLost::BeforeInfo, Some(0)),
+        (ByeLost::BeforeInfo, Some(10)),
+        (ByeLost::BeforeInfo, None),
+        (ByeLost::BeforeTheRefusal, Some(0)),
+    ] {
+        let f = run(lost, resent).await;
+        assert!(f.failures.is_empty(), "{lost:?}, re-sent {resent:?}: {:?}", f.failures);
+        assert!(!f.saw_481, "{lost:?}, re-sent {resent:?}");
+    }
     let failed = vec![WireFailure { at_ms: 0, method: "INFO".into(), code: Some(481) }];
-    let f = run(false, false).await;
-    assert_eq!(f.failures, failed, "no copy of the BYE dropped");
-    assert!(f.saw_481);
-    let f = run(true, true).await;
-    assert_eq!(f.failures, failed, "the BYE 10 s after the 481");
+    for lost in [ByeLost::Never, ByeLost::OnAnotherDialog] {
+        let f = run(lost, Some(0)).await;
+        assert_eq!(f.failures, failed, "{lost:?}");
+        assert!(f.saw_481, "{lost:?}");
+    }
 }
 
 /// A 500 to a re-INVITE without a Retry-After asks for no retry (RFC 3261

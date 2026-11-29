@@ -10,7 +10,8 @@
 //! the seal is judged by its client transaction (RFC 3261 §17.1.2): a final
 //! that arrives after the seal still settles it.
 
-use std::sync::{Arc, Mutex};
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, Weak};
 
 use scenario_harness::held::{in_arc, HeldBytes};
 use sip_clock::Clock;
@@ -18,17 +19,19 @@ use sip_message::header::{cause_key, retry_after_seconds};
 use sip_message::sip_str::SipStr;
 use sip_message::sniff::{header_values, session_description, Identity};
 
-use crate::mux::{Datagram, Dir, Side, WireTap};
+use crate::loss_store::LossStore;
+use crate::mux::{Datagram, Dir, Lane, Side, WireTap};
 
 mod excuse;
 mod finals;
 mod held;
+mod losses;
 mod received;
 
 pub use excuse::Refusal;
-pub(crate) use finals::Finals;
-pub(crate) use finals::Pending;
 use finals::{pending_key, settle_pending, unanswered, Request};
+pub(crate) use finals::{Awaiting, Finals, Pending};
+use losses::{Answer, SentRequest, StoreView};
 use received::note_request;
 pub use received::{LegRequest, LEG_REQUESTS_MAX, LEG_REQUEST_BODY_MAX};
 
@@ -126,7 +129,7 @@ impl WireFacts {
     /// Whether an in-dialog request other than a BYE, the caller's or a
     /// callee leg's, still awaits its final.
     pub fn awaits_finals(&self) -> bool {
-        let awaits = |pending: &Pending| pending.values().any(|(method, _)| method != "BYE");
+        let awaits = |pending: &Pending| pending.values().any(|a| a.method != "BYE");
         awaits(&self.pending) || self.legs.iter().any(|l| awaits(&l.pending))
     }
 }
@@ -134,26 +137,37 @@ impl WireFacts {
 /// A call's wire observer: hand [`tap`](Self::tap) to its mux network,
 /// [`seal`](Self::seal) it when the verdict resolves, read
 /// [`facts`](Self::facts) when the call is done.
+///
+/// Lock order: the facts, then the call's loss-fact store, which tells the
+/// facts each lost copy with its own lock released.
 #[derive(Clone)]
 pub struct CallWire {
     clock: Clock,
     facts: Arc<Mutex<WireFacts>>,
+    losses: StoreView,
 }
 
 impl CallWire {
     pub fn new(clock: Clock) -> Self {
-        Self { clock, facts: Arc::default() }
+        Self { clock, facts: Arc::default(), losses: StoreView::default() }
+    }
+
+    /// Judge the finals the call's losses may explain against `store`, the
+    /// call's loss-fact store, from now on.
+    pub(crate) fn read_losses_from(&self, store: Weak<LossStore>) {
+        self.losses.set(store);
     }
 
     /// The tap the call's mux network feeds.
     pub fn tap(&self) -> WireTap {
-        let (clock, facts) = (self.clock.clone(), self.facts.clone());
-        Arc::new(move |side, dir, d| {
+        let (clock, facts, view) = (self.clock.clone(), self.facts.clone(), self.losses.clone());
+        Arc::new(move |lane, peer, dir, d| {
             let now = clock.now_ms();
+            let crossed = Crossed { lane, peer, at: view.place(), view: &view };
             let mut f = facts.lock().unwrap();
-            match side {
-                Side::Caller => f.on_caller(dir, d, now),
-                Side::Leg(role) => f.on_leg(role, dir, d, now),
+            match lane.side() {
+                Side::Caller => f.on_caller(dir, d, now, &crossed),
+                Side::Leg(role) => f.on_leg(role, dir, d, now, &crossed),
             }
         })
     }
@@ -173,32 +187,25 @@ impl CallWire {
         self.facts.lock().unwrap().awaits_finals()
     }
 
-    /// The loss model dropped the copy `d` of `side`, travelling `dir`: the
-    /// facts learn which of a side's requests were dropped on their way out,
-    /// or on their way to it (an in-dialog request the side was still sent, a
-    /// BYE whose copy it missed). The call's loss-fact store tells each lost
-    /// copy as it is lost.
+    /// The loss model dropped the copy `d` on its way to `side`: an in-dialog
+    /// request the side was still sent, which a 487 may answer as relayed
+    /// toward it. The call's loss-fact store tells each lost copy as it is
+    /// lost.
     pub(crate) fn lost(&self, side: Side<'_>, dir: Dir, d: &Datagram<'_>) {
         let id = d.id();
-        let (None, Some(method), Some(cseq)) = (id.status, id.method, id.cseq) else {
+        let (Dir::In, None, Some(method), Some(cseq)) = (dir, id.status, id.method, id.cseq) else {
             return;
         };
+        if !in_dialog(method, id) {
+            return;
+        }
         let mut f = self.facts.lock().unwrap();
         let finals = match side {
             Side::Caller => Some(&mut f.finals),
             Side::Leg(role) => f.legs.iter_mut().find(|l| l.role == role).map(|l| &mut l.finals),
         };
-        let Some(finals) = finals else { return };
-        match dir {
-            Dir::Out => finals.sent.lost(cseq),
-            Dir::In if in_dialog(method, id) => {
-                let now = self.clock.now_ms();
-                finals.took(method, cseq, now);
-                if method == "BYE" {
-                    finals.bye_lost(cseq, now);
-                }
-            }
-            Dir::In => {}
+        if let Some(finals) = finals {
+            finals.took(method, cseq, self.clock.now_ms());
         }
     }
 
@@ -229,8 +236,46 @@ impl CallWire {
     /// The heap bytes of the facts every clone shares, an estimate
     /// ([`scenario_harness::held`]).
     pub fn held_bytes(&self) -> usize {
-        let CallWire { clock: _, facts } = self;
+        let CallWire { clock: _, facts, losses: _ } = self;
         in_arc::<Mutex<WireFacts>>(facts.lock().unwrap().held_bytes())
+    }
+}
+
+/// One datagram as an endpoint of the call crossed it: the endpoint's lane,
+/// the peer at the other end, and the place its copy takes in the call's
+/// loss-fact store.
+struct Crossed<'a> {
+    lane: &'a Lane,
+    peer: SocketAddr,
+    at: u64,
+    view: &'a StoreView,
+}
+
+impl<'a> Crossed<'a> {
+    /// `d`, the final `code` this crossing took.
+    fn answer(&'a self, code: u16, d: &'a Datagram<'a>) -> Answer<'a> {
+        let Crossed { lane, peer, at, view } = *self;
+        Answer { code, d, lane, peer, at, view }
+    }
+
+    /// `id`, an in-dialog request a side sent, as an overtaker of the side's
+    /// requests awaiting a final in `pending`: `None` while none awaits one.
+    fn overtaker(&self, id: &Identity<'_>, pending: &Pending) -> Option<SentRequest> {
+        if pending.is_empty() {
+            return None;
+        }
+        Some(SentRequest {
+            to_tag: id.to_tag?.to_string(),
+            cseq: id.cseq?,
+            method: id.method?.to_string(),
+            branch: id.branch.map(str::to_string),
+            placed: self.at,
+        })
+    }
+
+    /// The request `method` this crossing sent first, awaiting its final.
+    fn awaiting(&self, method: &str, now: i64) -> Awaiting {
+        Awaiting { method: method.to_string(), sent_at: now, placed: self.at }
     }
 }
 
@@ -251,7 +296,7 @@ fn in_dialog(method: &str, id: &Identity<'_>) -> bool {
 }
 
 impl WireFacts {
-    fn on_caller(&mut self, dir: Dir, d: &Datagram<'_>, now: i64) {
+    fn on_caller(&mut self, dir: Dir, d: &Datagram<'_>, now: i64, crossed: &Crossed<'_>) {
         let id = d.id();
         let (Some(method), Some(cseq)) = (id.cseq_method, id.cseq) else {
             return;
@@ -264,13 +309,13 @@ impl WireFacts {
             if let (Dir::In, Some(code)) = (dir, id.status) {
                 let side = (&mut self.pending, &mut self.failures, &mut self.finals);
                 if let Some(key) = pending_key(id) {
-                    settle_pending(side, key, (code, d.raw()), now);
+                    settle_pending(side, key, &crossed.answer(code, d), now);
                 }
             }
             return;
         }
         match (dir, id.status) {
-            (Dir::Out, None) => self.caller_sent(method, cseq, id, now),
+            (Dir::Out, None) => self.caller_sent(method, cseq, id, (now, crossed)),
             (Dir::In, Some(code)) => {
                 let setup = method == "INVITE"
                     && self.invite_cseq == Some(cseq)
@@ -278,7 +323,7 @@ impl WireFacts {
                 if setup {
                     self.setup_response(code, d.raw(), now);
                 } else if code >= 200 {
-                    self.in_dialog_final(id, (code, d.raw()), now);
+                    self.in_dialog_final(id, &crossed.answer(code, d), now);
                 }
             }
             (Dir::In, None) => {
@@ -290,7 +335,6 @@ impl WireFacts {
                     if self.finals.bye(&mut self.failures, false, cseq, now) {
                         self.bye_elsewhere(None, now);
                     }
-                    self.saw_481 &= self.failures.iter().any(|f| f.code == Some(481));
                 }
                 note_request(&mut self.received, d, now);
             }
@@ -301,7 +345,13 @@ impl WireFacts {
         }
     }
 
-    fn caller_sent(&mut self, method: &str, cseq: u32, id: &Identity<'_>, now: i64) {
+    fn caller_sent(
+        &mut self,
+        method: &str,
+        cseq: u32,
+        id: &Identity<'_>,
+        (now, crossed): (i64, &Crossed<'_>),
+    ) {
         let initial = method == "INVITE" && untagged(id);
         match method {
             "INVITE" if self.started_at_ms.is_none() => {
@@ -324,9 +374,10 @@ impl WireFacts {
                         self.bye_elsewhere(None, now);
                     }
                 }
-                self.finals.sent(&mut self.failures, method, cseq);
+                let overtaker = crossed.overtaker(id, &self.pending);
+                self.finals.sent(&mut self.failures, (method, cseq), overtaker);
                 if let Some(key) = pending_key(id).filter(|_| !untagged(id)) {
-                    self.pending.entry(key).or_insert_with(|| (method.to_string(), now));
+                    self.pending.entry(key).or_insert_with(|| crossed.awaiting(method, now));
                 }
             }
         }
@@ -373,20 +424,22 @@ impl WireFacts {
         }
     }
 
-    fn in_dialog_final(&mut self, id: &Identity<'_>, (code, raw): (u16, &[u8]), now: i64) {
+    fn in_dialog_final(&mut self, id: &Identity<'_>, answer: &Answer<'_>, now: i64) {
         let Some(key) = pending_key(id) else { return };
-        let cseq = key.1;
-        let Some((method, sent_at)) = self.pending.remove(&key) else { return };
-        if method == "BYE" {
-            self.bye = Some(Some(code));
+        let Some(awaiting) = self.pending.remove(&key) else { return };
+        if awaiting.method == "BYE" {
+            self.bye = Some(Some(answer.code));
         }
-        let req = Request { method: &method, cseq, sent_at };
-        if self.finals.judge(&mut self.failures, &req, (code, raw), now) {
-            self.saw_481 |= code == 481;
+        let req = Request::awaited(key.1, &awaiting);
+        if self.finals.judge(&mut self.failures, &req, answer, now) {
+            self.saw_481 |= answer.code == 481;
+        }
+        if self.pending.is_empty() {
+            self.finals.settled();
         }
     }
 
-    fn on_leg(&mut self, role: &str, dir: Dir, d: &Datagram<'_>, now: i64) {
+    fn on_leg(&mut self, role: &str, dir: Dir, d: &Datagram<'_>, now: i64, crossed: &Crossed<'_>) {
         let id = d.id();
         let opened = self.legs.iter().position(|l| l.role == role);
         if self.sealed {
@@ -396,7 +449,7 @@ impl WireFacts {
             {
                 let leg = &mut self.legs[i];
                 let side = (&mut leg.pending, &mut leg.failures, &mut leg.finals);
-                settle_pending(side, key, (code, d.raw()), now);
+                settle_pending(side, key, &crossed.answer(code, d), now);
             }
             return;
         }
@@ -428,11 +481,13 @@ impl WireFacts {
                 }
             }
             (Dir::Out, None, Some(i)) => {
-                if self.legs[i].sent_request(id, now) {
+                if self.legs[i].sent_request(id, now, crossed) {
                     self.bye_elsewhere(Some(i), now);
                 }
             }
-            (Dir::In, Some(code), Some(i)) => self.legs[i].own_final(id, (code, d.raw()), now),
+            (Dir::In, Some(code), Some(i)) => {
+                self.legs[i].own_final(id, &crossed.answer(code, d), now)
+            }
             (Dir::Out, Some(code), Some(i)) if id.cseq_method == Some("INVITE") => {
                 let leg = &mut self.legs[i];
                 if leg.final_code.is_some() {
@@ -470,26 +525,28 @@ impl WireFacts {
 impl LegFacts {
     /// An in-dialog request the leg sent (ACK and CANCEL aside), first
     /// sending. Returns whether it is a BYE the leg had not sent before.
-    fn sent_request(&mut self, id: &Identity<'_>, now: i64) -> bool {
+    fn sent_request(&mut self, id: &Identity<'_>, now: i64, crossed: &Crossed<'_>) -> bool {
         let (Some(method), Some(cseq)) = (id.method, id.cseq) else { return false };
         if method == "ACK" || method == "CANCEL" || untagged(id) {
             return false;
         }
         let new_bye = method == "BYE" && self.finals.bye(&mut self.failures, true, cseq, now);
-        self.finals.sent(&mut self.failures, method, cseq);
+        let overtaker = crossed.overtaker(id, &self.pending);
+        self.finals.sent(&mut self.failures, (method, cseq), overtaker);
         if let Some(key) = pending_key(id) {
-            self.pending.entry(key).or_insert_with(|| (method.to_string(), now));
+            self.pending.entry(key).or_insert_with(|| crossed.awaiting(method, now));
         }
         new_bye
     }
 
     /// A final to one of the leg's own in-dialog requests.
-    fn own_final(&mut self, id: &Identity<'_>, (code, raw): (u16, &[u8]), now: i64) {
-        let Some(key) = pending_key(id).filter(|_| code >= 200) else { return };
-        let cseq = key.1;
-        let Some((method, sent_at)) = self.pending.remove(&key) else { return };
-        let req = Request { method: &method, cseq, sent_at };
-        self.finals.judge(&mut self.failures, &req, (code, raw), now);
+    fn own_final(&mut self, id: &Identity<'_>, answer: &Answer<'_>, now: i64) {
+        let Some(key) = pending_key(id).filter(|_| answer.code >= 200) else { return };
+        let Some(awaiting) = self.pending.remove(&key) else { return };
+        self.finals.judge(&mut self.failures, &Request::awaited(key.1, &awaiting), answer, now);
+        if self.pending.is_empty() {
+            self.finals.settled();
+        }
     }
 }
 

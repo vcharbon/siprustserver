@@ -199,7 +199,7 @@ async fn a_late_reanswer_is_reported_on_the_arrow_of_its_request() {
     let bob = crate::mux::Lane::new("127.0.0.1:5070".parse().unwrap(), Some("bob"), Some("bob"));
     let taps = Taps::new(None, Some(Arc::new(tally)), None, None, bob).unwrap();
     let (bye, ok) = (req("BYE", 3, "z9hG4bKbye"), resp(200, "BYE", 3, "z9hG4bKbye"));
-    taps.on_inbound(&Datagram::sniff(&bye), Instant::now());
+    taps.on_inbound(&Datagram::sniff(&bye), "127.0.0.1:5060".parse().unwrap(), Instant::now());
     let answers = SentAnswers::default();
     answers.on_outbound(&Datagram::sniff(&ok), Some(&taps));
     let LateReply::Reanswer(_, Some(repair)) = on_request(&mut answers.take("c1").unwrap(), &bye)

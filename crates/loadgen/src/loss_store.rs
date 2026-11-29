@@ -9,18 +9,22 @@
 //! It states the call's [`LossFacts`], the lost datagrams the actors read
 //! ([`LossNotes`] read from it, [`notes`]) and the departure fact the dialog
 //! judges read ([`AheadOfFinal`]), and tells the outcome record's facts each
-//! lost copy as it is lost. Its size follows the call's dialogs, losses and
-//! holds: a datagram no loss touches leaves nothing once its transaction's
-//! lifetime is over.
+//! lost copy as it is lost. Every copy it is told takes the next place in its
+//! order, kept or not, so a judge names a message no loss touched by the
+//! place it took ([`LossStore::place`]). Its size follows the call's dialogs,
+//! losses and holds: a datagram no loss touches leaves nothing once its
+//! transaction's lifetime is over.
 
 mod copies;
 mod departures;
 mod notes;
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rfc_rules::loss::{Fate, LossFacts, Side as Record};
+use rfc_rules::loss::{Fate, Ident, LossFacts, Side as Record};
+use rfc_rules::Kind;
 use scenario_harness::dialogs::AheadOfFinal;
 use scenario_harness::held::{in_arc, HeldBytes};
 use scenario_harness::realcall::{LossNotes, LossSink, LossSource, LostMessage};
@@ -45,6 +49,9 @@ pub(crate) struct StoreBytes {
 /// `inner`; the dialog judges read `departures` alone, so a judge never
 /// waits behind the sink.
 pub(crate) struct LossStore {
+    /// The place the next copy takes in the store's order, taken under
+    /// `inner`.
+    next: AtomicU64,
     inner: Mutex<Inner>,
     departures: Mutex<Departures>,
     /// The facts the call's outcome record states, told each lost copy.
@@ -52,8 +59,6 @@ pub(crate) struct LossStore {
 }
 
 struct Inner {
-    /// The place the next copy takes in the store's order.
-    next: u64,
     lanes: Vec<LaneState>,
     copies: Copies,
     /// What the call's actors are handed each lost datagram as it is noted.
@@ -62,7 +67,7 @@ struct Inner {
 
 impl Inner {
     fn new(lossy: bool) -> Self {
-        Inner { next: 0, lanes: Vec::new(), copies: Copies::new(lossy), sink: None }
+        Inner { lanes: Vec::new(), copies: Copies::new(lossy), sink: None }
     }
 }
 
@@ -75,10 +80,23 @@ struct LaneState {
 
 impl LossStore {
     /// The store of a call whose loss model loses or holds copies when
-    /// `lossy`, telling `wire` each lost copy.
+    /// `lossy`, telling `wire` each lost copy; `wire` reads its losses from
+    /// it ([`CallWire::read_losses_from`]).
     pub(crate) fn new(lossy: bool, wire: Option<CallWire>) -> Arc<Self> {
         let (inner, departures) = (Mutex::new(Inner::new(lossy)), Mutex::default());
-        Arc::new(LossStore { inner, departures, wire })
+        let store = Arc::new(LossStore { next: AtomicU64::new(0), inner, departures, wire });
+        if let Some(wire) = &store.wire {
+            wire.read_losses_from(Arc::downgrade(&store));
+        }
+        store
+    }
+
+    /// The place the next copy told takes in the store's order. A mux
+    /// endpoint tells its wire tap of a datagram before its copy tap, so the
+    /// wire tap reads here the place that datagram's copy takes; a copy
+    /// another task tells in between takes it first (ADR-0071 §4).
+    pub(crate) fn place(&self) -> u64 {
+        self.next.load(Ordering::Relaxed)
     }
 
     /// The call's loss facts as they stand: every copy kept, its place the
@@ -103,7 +121,7 @@ impl LossStore {
     /// ([`scenario_harness::held`]).
     pub(crate) fn held_bytes(&self) -> StoreBytes {
         let g = self.inner.lock().unwrap();
-        let Inner { next: _, lanes, copies, sink: _ } = &*g;
+        let Inner { lanes, copies, sink: _ } = &*g;
         let facts = in_arc::<LossStore>(lanes.held_bytes() + copies.held_bytes());
         StoreBytes { facts, departures: self.departures.lock().unwrap().held_bytes() }
     }
@@ -111,7 +129,7 @@ impl LossStore {
     /// Drop everything the store keeps: the call's last reader is done.
     pub(crate) fn free(&self) {
         let mut g = self.inner.lock().unwrap();
-        *g = Inner { next: g.next, ..Inner::new(g.copies.lossy()) };
+        *g = Inner::new(g.copies.lossy());
         *self.departures.lock().unwrap() = Departures::default();
     }
 
@@ -124,9 +142,8 @@ impl LossStore {
         (record, peer, fate): (Record, SocketAddr, Fate),
     ) {
         let mut g = self.inner.lock().unwrap();
-        let Inner { next, lanes, copies, sink } = &mut *g;
-        let at = *next;
-        *next += 1;
+        let Inner { lanes, copies, sink } = &mut *g;
+        let at = self.next.fetch_add(1, Ordering::Relaxed);
         let l = lane_of(lanes, lane);
         let arrived = &lanes[l].arrived;
         let told =
@@ -158,6 +175,16 @@ impl LossStore {
 /// model loses or holds copies, telling `wire` each lost copy.
 pub fn loss_fact_store(lossy: bool, wire: Option<CallWire>) -> Arc<dyn CopyTap> {
     LossStore::new(lossy, wire)
+}
+
+/// The identity the store gives the request the response `d` answers, as the
+/// endpoint `lane` sent it to `peer`, who answered it: the response's own
+/// identity, its ends the other way, its kind its CSeq method (RFC 3261
+/// §8.2.6.2: a response copies its request's Call-ID, From, CSeq and Via).
+pub(crate) fn answered_request(lane: &Lane, peer: SocketAddr, d: &Datagram<'_>) -> Option<Ident> {
+    let ident = copies::ident((Record::Sender, &lane.key, peer), d)?;
+    let method = d.id().cseq_method?.to_string();
+    Some(Ident { kind: Kind::Request { method }, ..ident })
 }
 
 /// The index of `lane` among `lanes`, added when new.

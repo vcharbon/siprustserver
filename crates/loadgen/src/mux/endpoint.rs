@@ -405,7 +405,7 @@ impl UdpEndpoint for MuxEndpoint {
             self.answers.on_outbound(&d, self.taps.as_deref());
             // A round trip runs from the first transmission attempt, lost or not.
             if let Some(taps) = &self.taps {
-                taps.on_outbound(&d, Instant::now());
+                taps.on_outbound(&d, dst, Instant::now());
             }
             // Simulated loss: report success (the txn believes it sent) but never
             // put the datagram on the wire — the SUT never sees it, so only

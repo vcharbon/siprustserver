@@ -23,9 +23,28 @@ pub(super) fn early_media(cid: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// The SUT every side's endpoint crosses datagrams with.
+pub(super) fn sut() -> SocketAddr {
+    "192.0.2.9:5060".parse().unwrap()
+}
+
+/// The lane of `side`'s endpoint, as the mux names it.
+pub(super) fn lane(side: Side<'_>) -> Lane {
+    match side {
+        Side::Caller => Lane::new("192.0.2.1:5060".parse().unwrap(), Some("alice"), None),
+        Side::Leg(role) => Lane::new("192.0.2.2:5070".parse().unwrap(), Some(role), Some(role)),
+    }
+}
+
+/// The wire's tap, as each side's endpoint crosses datagrams with the SUT.
+pub(super) fn side_tap(wire: &CallWire) -> impl Fn(Side<'_>, Dir, &Datagram<'_>) {
+    let tap = wire.tap();
+    move |side, dir, d| tap(&lane(side), sut(), dir, d)
+}
+
 /// Hand `events` to the wire's tap in order; the facts after the last.
 pub(super) fn feed(wire: &CallWire, events: &[(Side<'_>, Dir, Vec<u8>)]) -> WireFacts {
-    let tap = wire.tap();
+    let tap = side_tap(wire);
     for (side, dir, raw) in events {
         tap(*side, *dir, &Datagram::sniff(raw));
     }
@@ -42,7 +61,7 @@ pub(super) fn feed(wire: &CallWire, events: &[(Side<'_>, Dir, Vec<u8>)]) -> Wire
 async fn the_setup_facts_are_read_from_the_caller_side() {
     let clock = Clock::test_at(1_000);
     let wire = CallWire::new(clock.clone());
-    let tap = wire.tap();
+    let tap = side_tap(&wire);
     tap(
         Side::Caller,
         Dir::Out,
@@ -175,7 +194,7 @@ async fn each_leg_keeps_its_first_final() {
 #[ignore = "slow lane: loadgen"]
 async fn sealed_setup_facts_ignore_the_teardown() {
     let wire = CallWire::new(Clock::test_at(0));
-    let tap = wire.tap();
+    let tap = side_tap(&wire);
     tap(
         Side::Caller,
         Dir::Out,

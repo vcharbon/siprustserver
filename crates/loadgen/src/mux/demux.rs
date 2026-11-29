@@ -261,7 +261,7 @@ fn handle_inbound(mux: &MuxSocket, d: &Delivery, dg: &Datagram<'_>, pkt: &UdpPac
         return;
     }
     if let Some(taps) = &d.taps {
-        taps.on_inbound(dg, Instant::now());
+        taps.on_inbound(dg, pkt.src, Instant::now());
     }
     if dg.id().method == Some("ACK") {
         d.answers.on_ack(dg.id());

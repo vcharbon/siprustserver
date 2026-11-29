@@ -34,8 +34,9 @@ pub enum Dir {
 
 /// A call's wire tap: every datagram its endpoints send (first transmissions
 /// by the call, not the engine's retransmissions) and every datagram delivered
-/// to them, duplicates included.
-pub type WireTap = Arc<dyn Fn(Side<'_>, Dir, &Datagram<'_>) + Send + Sync>;
+/// to them, duplicates included, with the endpoint's lane and the peer at the
+/// other end. An endpoint tells it of a datagram before its copy tap.
+pub type WireTap = Arc<dyn Fn(&Lane, SocketAddr, Dir, &Datagram<'_>) + Send + Sync>;
 
 /// One endpoint of a call as its copy tap names it: its side and its lane,
 /// the key the call's recording gives it (`ip:port#<label>`, or the bare
@@ -139,15 +140,12 @@ impl Taps {
         }
     }
 
-    fn side(&self) -> Side<'_> {
-        self.lane.side()
-    }
-
     fn leg(&self) -> Option<&str> {
         self.lane.leg.as_deref()
     }
 
-    pub(in crate::mux) fn on_outbound(&self, d: &Datagram<'_>, now: Instant) {
+    /// The endpoint sends `d` to `peer`, before the loss model meets it.
+    pub(in crate::mux) fn on_outbound(&self, d: &Datagram<'_>, peer: SocketAddr, now: Instant) {
         if let Some(rtt) = &self.rtt {
             rtt.on_outbound(d.id(), now);
         }
@@ -155,11 +153,12 @@ impl Taps {
             tally.on_datagram(self.leg(), Dir::Out, d.id(), now);
         }
         if let Some(wire) = &self.wire {
-            wire(self.side(), Dir::Out, d);
+            wire(&self.lane, peer, Dir::Out, d);
         }
     }
 
-    pub(in crate::mux) fn on_inbound(&self, d: &Datagram<'_>, now: Instant) {
+    /// `d` from `peer` reached the endpoint past the loss model.
+    pub(in crate::mux) fn on_inbound(&self, d: &Datagram<'_>, peer: SocketAddr, now: Instant) {
         if let Some(copies) = &self.copies {
             copies.arrived(&self.lane, d);
         }
@@ -170,7 +169,7 @@ impl Taps {
             tally.on_datagram(self.leg(), Dir::In, d.id(), now);
         }
         if let Some(wire) = &self.wire {
-            wire(self.side(), Dir::In, d);
+            wire(&self.lane, peer, Dir::In, d);
         }
     }
 

@@ -103,7 +103,7 @@ impl Copies {
             self.recent.push(Recent { key, at: told.at, when: Instant::now() });
             return None;
         }
-        let ident = ident(told, d)?;
+        let ident = ident((told.record, told.lane_key, told.peer), d)?;
         let mut copies: Vec<Copy> = self
             .recent
             .iter()
@@ -176,18 +176,22 @@ fn key_of(record: Record, lane: usize, peer: SocketAddr, raw: &[u8]) -> u64 {
     h.finish()
 }
 
-/// The identity of `d` as `told` crossed it: its sender's lane and its taker
+/// The identity of `d` as the endpoint of lane key `lane` sent it to `peer`
+/// (`record` its sender's) or took it from `peer` (its taker's), its two ends
 /// named as the recording names them. `None` for a datagram that names
 /// neither a method nor a status.
-fn ident(told: &Told<'_>, d: &Datagram<'_>) -> Option<Ident> {
+pub(super) fn ident(
+    (record, lane, peer): (Record, &str, SocketAddr),
+    d: &Datagram<'_>,
+) -> Option<Ident> {
     let id = d.id();
     let kind = match (id.method, id.status) {
         (Some(method), _) => Kind::Request { method: method.to_string() },
         (None, Some(status)) => Kind::Response { status },
         (None, None) => return None,
     };
-    let (lane, peer) = (told.lane_key.to_string(), told.peer.to_string());
-    let (src, dst) = match told.record {
+    let (lane, peer) = (lane.to_string(), peer.to_string());
+    let (src, dst) = match record {
         Record::Sender => (lane, peer),
         Record::Taker => (peer, lane),
     };
