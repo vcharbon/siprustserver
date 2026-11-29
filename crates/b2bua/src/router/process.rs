@@ -296,10 +296,10 @@ pub(super) async fn process(
         }
         Handled::Missing(call) => {
             super::notes::drain(ctx, &call_ref, &mut turn);
-            let source = res.source_leg_id.as_str();
-            let ending = super::generation_missing::end_missing(
-                ctx, &call_ref, *call, event, source, now_ms,
-            );
+            let source_leg_id = res.source_leg_id.as_str();
+            let held = super::off_wire::Held { event, source_leg_id, direction: res.direction };
+            let ending =
+                super::generation_missing::end_missing(ctx, &call_ref, *call, held, now_ms);
             Box::pin(ending).await;
             return false;
         }

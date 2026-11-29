@@ -31,6 +31,9 @@ pub(super) enum Ending<'a> {
     Forced { before: &'a Call },
     /// Rule actions run on the call end it.
     Actions { before: &'a Call, actions: Actions },
+    /// Rule actions run on the call under the event the turn held end it:
+    /// what they take from that event, a 2xx's dialog, is the turn's.
+    Holding { before: &'a Call, actions: Actions, held: Held<'a> },
     /// The other owner's ended `body`, met here: actions run on the call
     /// answer what this node still holds open, their effects riding `body`.
     Met { before: &'a Call, body: Call, actions: Actions },
@@ -43,6 +46,13 @@ pub(super) struct Actions {
     pub(super) topic: &'static str,
     pub(super) list: Vec<RuleAction>,
     pub(super) owners: Owners,
+}
+
+/// The event a turn held, from `source_leg_id` in `direction`.
+pub(super) struct Held<'a> {
+    pub(super) event: &'a CallEvent,
+    pub(super) source_leg_id: &'a str,
+    pub(super) direction: Direction,
 }
 
 /// Whether the ending answers a caller its INVITE leaves unanswered.
@@ -102,14 +112,20 @@ fn landed(
         }
         Ending::Actions { before, actions } => {
             let mut turn = scope(ctx);
-            let result = execute(ctx, call_ref, before, actions, &mut turn, now_ms);
+            let result = execute(ctx, call_ref, before, actions, None, &mut turn, now_ms);
+            (Cow::Borrowed(before), result, turn)
+        }
+        Ending::Holding { before, actions, held } => {
+            let mut turn = scope(ctx);
+            let result = execute(ctx, call_ref, before, actions, Some(held), &mut turn, now_ms);
             (Cow::Borrowed(before), result, turn)
         }
         Ending::Met { before, body, actions } => {
             let mut turn = scope(ctx);
             let mut result = HandlerResult::new(body);
             if !actions.list.is_empty() {
-                let answered = execute(ctx, call_ref, before, actions, &mut turn, now_ms).effects;
+                let answered =
+                    execute(ctx, call_ref, before, actions, None, &mut turn, now_ms).effects;
                 result.effects.extend(answered);
             }
             (Cow::Borrowed(before), result, turn)
@@ -126,19 +142,20 @@ fn landed(
     result
 }
 
-/// The result of `actions` run on `call` as the turn of an internal event,
-/// under the configuration an ending of the call reads
+/// The result of `actions` run on `call` as the turn of `held`, else of an
+/// internal event, under the configuration an ending of the call reads
 /// ([`RouterCtx::ending_config_of`]).
 fn execute(
     ctx: &RouterCtx,
     call_ref: &str,
     call: &Call,
     actions: Actions,
+    held: Option<Held<'_>>,
     turn: &mut TurnScope,
     now_ms: i64,
 ) -> HandlerResult {
     let Actions { topic, list, owners } = actions;
-    let event = CallEvent::InternalEvent {
+    let internal = CallEvent::InternalEvent {
         call_ref: call_ref.to_string(),
         topic: topic.into(),
         outcome: String::new(),
@@ -146,13 +163,15 @@ fn execute(
         body: Vec::new(),
         incarnation: None,
     };
+    let held =
+        held.unwrap_or(Held { event: &internal, source_leg_id: "", direction: Direction::FromA });
     let config = ctx.ending_config_of(call);
     let rule_ctx = RuleContext {
         call: RuleCall::new(call),
         call_ref,
-        event: &event,
-        source_leg_id: "",
-        direction: Direction::FromA,
+        event: held.event,
+        source_leg_id: held.source_leg_id,
+        direction: held.direction,
         now_ms,
         config: &config,
         discharged: None,

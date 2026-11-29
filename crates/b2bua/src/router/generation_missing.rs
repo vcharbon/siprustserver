@@ -5,12 +5,13 @@
 //! dialog is answered 200 and that dialog ends, any other request but an ACK
 //! takes the bare 500, and what the transaction layer made true of a
 //! response or of the caller's CANCEL is written on the call
-//! ([`super::tripped_event`]). The call then ends as a clean teardown ends
-//! it: a 503 to a caller still unanswered, a BYE to each confirmed leg, a
-//! CANCEL to each ringing one, under the cause
-//! [`TerminationCause::GenerationMissing`] and the node's own values, the only
-//! ones it holds. The call is counted once: its ending turns run as a
-//! terminating call's do.
+//! ([`super::tripped_event`]). A 2xx to an INVITE this stack sent is taken
+//! ([`taking_2xx`]), so the teardown ACKs it before its BYE (RFC 3261
+//! §13.2.2.4, §15). The call then ends as a clean teardown ends it: a 503 to
+//! a caller still unanswered, a BYE to each confirmed leg, a CANCEL to each
+//! ringing one, under the cause [`TerminationCause::GenerationMissing`] and
+//! the node's own values, the only ones it holds. The call is counted once:
+//! its ending turns run as a terminating call's do.
 
 use std::sync::Arc;
 
@@ -26,20 +27,21 @@ use super::RouterCtx;
 const MISSING: &str = "generation-missing";
 
 /// End `call_ref`, resident as `call`, whose pinned generation this node
-/// does not hold, on the turn of `event`, which arrived on `source_leg_id`
-/// at `now_ms`. The caller holds the per-call lock.
+/// does not hold, on the turn of the event `held` at `now_ms`. The caller
+/// holds the per-call lock.
 pub(super) async fn end_missing(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     mut call: Call,
-    event: &CallEvent,
-    source_leg_id: &str,
+    held: off_wire::Held<'_>,
     now_ms: i64,
 ) {
+    let off_wire::Held { event, source_leg_id, direction } = held;
     ctx.metrics.bump_config_generation_missing();
     super::tripped_event::record(&mut call, event, now_ms);
     let peer_bye = peer_bye_on_confirmed_leg(&call, event, source_leg_id);
-    let mut list = Vec::with_capacity(4);
+    let taken = taking_2xx(&call, event, source_leg_id);
+    let mut list = Vec::with_capacity(5);
     if peer_bye {
         let end = LegEnd::PeerByeAnswered;
         list.push(RuleAction::TerminateLeg { leg_id: source_leg_id.to_string(), end });
@@ -58,13 +60,20 @@ pub(super) async fn end_missing(
             contacts: vec![],
         });
     }
+    let holds_2xx = !taken.is_empty();
+    list.extend(taken);
     list.push(RuleAction::BeginTermination {
         reason: Some(MISSING.into()),
         cause: TerminationCause::GenerationMissing,
         by_leg: None,
     });
     let actions = off_wire::Actions { topic: MISSING, list, owners: ctx.owners(call_ref) };
-    let ending = off_wire::Ending::Actions { before: &call, actions };
+    let ending = if holds_2xx {
+        let held = off_wire::Held { event, source_leg_id, direction };
+        off_wire::Ending::Holding { before: &call, actions, held }
+    } else {
+        off_wire::Ending::Actions { before: &call, actions }
+    };
     let label = &"the end of a call whose generation this node does not hold";
     off_wire::end(ctx, call_ref, ending, off_wire::Caller::Answer, now_ms, label).await;
     if peer_bye {
@@ -72,6 +81,48 @@ pub(super) async fn end_missing(
     } else {
         super::tripped::answer_500(ctx, call_ref, event).await;
     }
+}
+
+/// The actions that take the 2xx `event` brings to an INVITE this stack sent
+/// on `source_leg_id`, a leg of `call`, ahead of the teardown, so its ACK
+/// leaves before its dialog's BYE: the 2xx to the INVITE that dialled a leg
+/// still ringing confirms its dialog, arming the ACK the BYE follows; the
+/// first 2xx to the last INVITE a confirmed dialog sent, under that dialog's
+/// tag, is ACKed, answering an offer it makes rejecting every stream (RFC
+/// 3264 §6), and the originator of the re-INVITE it answers, when this stack
+/// relayed it, is answered 487 (RFC 3261 §15.1.2). They run after the
+/// caller's final, so a confirmation answers her nothing. Empty for any
+/// other event.
+fn taking_2xx(call: &Call, event: &CallEvent, source_leg_id: &str) -> Vec<RuleAction> {
+    let CallEvent::Sip { message, .. } = event else { return vec![] };
+    let SipMessage::Response(resp) = message.as_ref() else { return vec![] };
+    if !(200..300).contains(&resp.status()) || resp.cseq().method() != Method::Invite {
+        return vec![];
+    }
+    let Some(leg) = call::helpers::find_leg(call, source_leg_id) else { return vec![] };
+    let outbound_cseq = i64::from(resp.cseq().seq());
+    let leg_id = source_leg_id.to_string();
+    let ringing = matches!(leg.state(), LegState::Trying | LegState::Early);
+    if ringing && leg.dialled_cseq() == Some(outbound_cseq) {
+        return vec![RuleAction::ConfirmDialog { leg_id }];
+    }
+    let Some(dialog) = leg.dialogs.confirmed() else { return vec![] };
+    let Some(last) = dialog.sent_invite.as_ref().filter(|r| r.outbound_cseq == outbound_cseq)
+    else {
+        return vec![];
+    };
+    let on_dialog = resp.to().tag() == Some(dialog.peer_tag.as_str());
+    if !on_dialog || !call::helpers::invite_untaken(dialog) {
+        return vec![];
+    }
+    if !last.is_relay() {
+        return vec![RuleAction::AckLegAnswering { leg_id, answer: None }];
+    }
+    let (status, reason) = (487, "Request Terminated".to_string());
+    vec![
+        RuleAction::RejectPendingReinvite { leg_id: leg_id.clone(), outbound_cseq, status, reason },
+        RuleAction::ResolveCancelledReinvite { leg_id, outbound_cseq },
+    ]
 }
 
 /// Whether `event` is a BYE from the peer of `source_leg_id`, a leg `call`
