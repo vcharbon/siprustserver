@@ -49,7 +49,7 @@ pub(super) fn negotiated(entries: &[RecordedSipEntry]) -> Option<(Signalling, Fo
 /// One Call-ID: its offers and their outcomes, its first BYE, and the
 /// failure final that ended it before any 2xx to an INVITE, until a later
 /// initial INVITE retries it (RFC 3261 §8.1.3.5, §22.2: the retry keeps the
-/// Call-ID).
+/// Call-ID) or a 2xx answers it on another branch (§13.2.1, §16.7).
 #[derive(Default)]
 struct Call {
     rounds: Rounds,
@@ -71,7 +71,10 @@ impl Call {
         }
         let invite = sniff::cseq_method_token(raw).as_deref() == Some("INVITE");
         match sniff::resp_status(raw) {
-            Some(status) if invite && (200..300).contains(&status) => self.answered = true,
+            Some(status) if invite && (200..300).contains(&status) => {
+                self.answered = true;
+                self.failed = None;
+            }
             Some(status) if invite && status >= 300 && !self.answered => {
                 self.failed = Some(ending(sniff::to_tag(raw)));
             }

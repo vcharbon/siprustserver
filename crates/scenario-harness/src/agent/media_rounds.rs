@@ -5,6 +5,8 @@
 //! reliable provisional that answers no offer makes one, answered by the
 //! ACK or the PRACK. An unreliable provisional's description answers the
 //! session's opening offer at once, so early media is in force from it.
+//! Each dialog of a forked INVITE is an exchange of its own (§13.2.1): one
+//! branch's failure refuses the offer for that branch alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,15 +18,26 @@ use super::media_messages::Message;
 /// A request by its sender's From tag, CSeq number and method.
 type Transaction = (String, u32, String);
 
+/// An INVITE's dialog: its sender's From tag, its CSeq number, and the To
+/// tag of the dialog a response to it made.
+type InviteDialog = (String, u32, String);
+
 /// One Call-ID's session and the offers that wait for their outcome.
 #[derive(Debug, Default)]
 pub(super) struct Rounds {
     pub session: Session,
     /// The offer each request carried, by its transaction.
     offered: BTreeMap<Transaction, usize>,
-    /// The offer a 2xx or a reliable provisional made, by the transaction
-    /// of the INVITE it answers: the ACK or the PRACK answers it.
-    made: BTreeMap<(String, u32), usize>,
+    /// The To tag of the dialog whose failure final refused an offer, by
+    /// the offer's index: another dialog's answer still answers it.
+    refused_by: BTreeMap<usize, String>,
+    /// The offer a 2xx or a reliable provisional made, by the INVITE
+    /// dialog it answers in: the ACK or the PRACK answers it.
+    made: BTreeMap<InviteDialog, usize>,
+    /// The INVITE dialogs whose made offer was answered: a description in
+    /// a later response to that INVITE in that dialog offers nothing (RFC
+    /// 3261 §13.3.1.4).
+    completed: BTreeSet<InviteDialog>,
     /// The offers an initial INVITE carried: an unreliable provisional's
     /// description answers one.
     opening: BTreeSet<usize>,
@@ -37,23 +50,26 @@ impl Rounds {
         let Some(cseq) = sniff::cseq_number(raw) else { return };
         let Some(method) = sniff::cseq_method_token(raw) else { return };
         let from_tag = sniff::from_tag(raw);
-        let transaction = (from_tag.clone(), cseq, method.clone());
+        let to_tag = sniff::to_tag(raw);
+        let transaction = (from_tag, cseq, method);
         match sniff::resp_status(raw) {
             None => {
-                let initial = method == "INVITE" && sniff::to_tag(raw).is_empty();
+                let initial = transaction.2 == "INVITE" && to_tag.is_empty();
                 let rack = sniff::rack_cseq(raw);
-                self.request(transaction, initial, rack, description)
+                self.request(transaction, &to_tag, initial, rack, description)
             }
-            Some(status) => self.response(message, transaction, status, description),
+            Some(status) => self.response(message, transaction, &to_tag, status, description),
         }
     }
 
     /// A request's `description`: the answer an ACK or a PRACK (its `rack`
-    /// naming the INVITE's CSeq) gives an offer a response made, else an
-    /// offer, `initial` when an initial INVITE carries it.
+    /// naming the INVITE's CSeq) gives an offer a response made in the
+    /// dialog `to_tag` names, else an offer, `initial` when an initial
+    /// INVITE carries it.
     fn request(
         &mut self,
         transaction: Transaction,
+        to_tag: &str,
         initial: bool,
         rack: Option<u32>,
         description: Option<Description>,
@@ -66,7 +82,9 @@ impl Rounds {
             _ => None,
         };
         if let Some(invite) = answers {
-            if let Some(index) = self.made.remove(&(tag.clone(), invite)) {
+            let dialog = (tag.clone(), invite, to_tag.to_string());
+            if let Some(index) = self.made.remove(&dialog) {
+                self.completed.insert(dialog);
                 self.answer(index, description);
                 return;
             }
@@ -82,10 +100,13 @@ impl Rounds {
         self.session.exchanges.push(Exchange { offer: description, outcome: Outcome::Pending });
     }
 
+    /// A response of `status` to `transaction`, in the dialog `to_tag`
+    /// names, carrying `description` when it carries one.
     fn response(
         &mut self,
         message: &Message<'_>,
         transaction: Transaction,
+        to_tag: &str,
         status: u16,
         description: Option<Description>,
     ) {
@@ -98,6 +119,7 @@ impl Rounds {
                 if let Some(e) = self.session.exchanges.get_mut(index) {
                     if e.outcome == Outcome::Pending {
                         e.outcome = Outcome::Refused(at);
+                        self.refused_by.insert(index, to_tag.to_string());
                     }
                 }
             }
@@ -107,9 +129,9 @@ impl Rounds {
                 self.answer(index, answer);
             }
             (None, Some(offer)) if binding && transaction.2 == "INVITE" => {
-                let invite = (transaction.0, transaction.1);
-                if !self.made.contains_key(&invite) {
-                    self.made.insert(invite, self.session.exchanges.len());
+                let dialog = (transaction.0, transaction.1, to_tag.to_string());
+                if !self.made.contains_key(&dialog) && !self.completed.contains(&dialog) {
+                    self.made.insert(dialog, self.session.exchanges.len());
                     self.session.exchanges.push(Exchange { offer, outcome: Outcome::Pending });
                 }
             }
@@ -117,12 +139,18 @@ impl Rounds {
         }
     }
 
-    /// `answer` to the `index`th offer: its outcome when it has none, a
-    /// later exchange of the same offer when it changes the answer it had.
+    /// `answer` to the `index`th offer: its outcome when it has none or
+    /// another dialog's failure refused it, a later exchange of the same
+    /// offer when it changes the answer it had.
     fn answer(&mut self, index: usize, answer: Description) {
         let Some(exchange) = self.session.exchanges.get_mut(index) else { return };
+        let refused_elsewhere = self.refused_by.get(&index).is_some_and(|by| *by != answer.party);
         match &exchange.outcome {
             Outcome::Pending => exchange.outcome = Outcome::Answered(answer),
+            Outcome::Refused(_) if refused_elsewhere => {
+                exchange.outcome = Outcome::Answered(answer);
+                self.refused_by.remove(&index);
+            }
             Outcome::Answered(earlier) if !same_stream(earlier, &answer) => {
                 let offer = exchange.offer.clone();
                 let outcome = Outcome::Answered(answer);
