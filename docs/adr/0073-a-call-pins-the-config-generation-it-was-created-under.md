@@ -62,12 +62,12 @@ embedder's: the engine needs only to name it in the record and ask for its value
    - *Kept and dropped.* A node keeps a composed configuration by identity. Each time it
      resolves a generation it does not keep, it asks the source of every one it keeps and drops
      those the source no longer holds.
-   - *The decision.* The new-call consult, the first and a re-ask, is handed the call's pin
-     and its INVITE's transport source, both read from the record (`NewCallOrigin`), beside its
-     request (`CallDecisionEngine::new_call_under`, whose default asks `new_call`);
-     every other consult carries it in its snapshot (`CallSnapshot::generation`). The pin goes
-     beside the new-call request, not in it, because embedders build that request whole in
-     their tests, and a defaulted method keeps every engine compiling and deciding as before.
+   - *The decision.* The new-call consult, first or re-ask, is handed the call's pin
+     and its INVITE's source, from the record (`NewCallOrigin`), beside its request
+     (`CallDecisionEngine::new_call_under`, whose default asks `new_call`); every other
+     consult carries the pin in its snapshot (`CallSnapshot::generation`). The origin goes
+     beside the new-call request, not in it: embedders build that request whole in tests,
+     and a defaulted method keeps every engine compiling and deciding as before.
      A decision backend reads its own values of the generation: the engine knows the identity
      only.
 6. **A generation the node does not hold.** A node never serves a call under a configuration

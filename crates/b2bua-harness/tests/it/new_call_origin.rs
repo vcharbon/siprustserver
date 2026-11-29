@@ -19,11 +19,11 @@ const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.
 /// The host alice's Via names in place of her own.
 const ELSEWHERE: &str = "192.0.2.77";
 
-/// A decision engine that routes every call to bob and keeps the origin each
-/// new-call consult was handed.
+/// A decision engine that routes every call to bob and keeps, for each
+/// new-call consult, the origin it was handed and its request's top Via.
 struct Recording {
     inner: ScriptedDecisionEngine,
-    origins: Mutex<Vec<NewCallOrigin>>,
+    consults: Mutex<Vec<(NewCallOrigin, Option<String>)>>,
 }
 
 #[async_trait]
@@ -37,7 +37,7 @@ impl CallDecisionEngine for Recording {
         origin: NewCallOrigin,
         req: NewCallRequest,
     ) -> Result<NewCallResponse, CallDecisionError> {
-        self.origins.lock().unwrap().push(origin);
+        self.consults.lock().unwrap().push((origin, req.via.first().cloned()));
         self.inner.new_call(req).await
     }
 
@@ -75,7 +75,7 @@ async fn the_consult_is_handed_the_packets_source_not_the_vias_host() {
     let kept = engine.clone();
     let s = B2buaScene::with_b2bua("new-call-origin-source", move |bob| {
         let inner = ScriptedDecisionEngine::route_all_to("127.0.0.1", bob);
-        let recording = Arc::new(Recording { inner, origins: Mutex::new(Vec::new()) });
+        let recording = Arc::new(Recording { inner, consults: Mutex::new(Vec::new()) });
         *kept.lock().unwrap() = Some(recording.clone());
         B2buaSut::builder(recording)
     })
@@ -96,8 +96,11 @@ async fn the_consult_is_handed_the_packets_source_not_the_vias_host() {
     s.hangup(&mut dialog).await;
 
     let recording = engine.lock().unwrap().take().expect("the SUT was built");
-    let origins = recording.origins.lock().unwrap().clone();
+    let consults = recording.consults.lock().unwrap().clone();
+    let [(origin, via)] = consults.as_slice() else { panic!("one consult: {consults:?}") };
+    let via = via.as_deref().unwrap_or_default();
+    assert!(via.contains(&format!(" {ELSEWHERE}:")), "the Via names another host: {via}");
     let expected = NewCallOrigin { generation: None, source: Some(s.alice.addr()) };
-    assert_eq!(origins, [expected], "one consult, handed alice's socket");
+    assert_eq!(*origin, expected, "handed alice's socket");
     let _report = s.finish().await;
 }
