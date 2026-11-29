@@ -13,6 +13,7 @@ use crate::capacity::CapacityGate;
 use crate::cdr::CdrWriter;
 use crate::config::B2buaConfig;
 use crate::decision::CallDecisionEngine;
+use crate::generation_source::ConfigGenerationSource;
 use crate::limiter::CallLimiter;
 use crate::metrics::B2buaMetrics;
 use crate::repl::ReplicatingCallStore;
@@ -147,4 +148,8 @@ pub struct B2buaDeps {
     /// installs the gate on its ingress brake passes the same gate; a test
     /// passes one over a simulated [`SystemProbe`](crate::capacity::SystemProbe).
     pub capacity: Option<CapacityGate>,
+    /// The config generations this node holds (ADR-0073): each call created
+    /// here pins the source's current one in its record. `None`: no call is
+    /// pinned, and the records are those of an engine with no pin.
+    pub generations: Option<Arc<dyn ConfigGenerationSource>>,
 }

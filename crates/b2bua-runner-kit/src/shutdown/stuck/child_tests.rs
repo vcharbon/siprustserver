@@ -479,6 +479,7 @@ impl Parts<'_> {
             adaptation_http: None,
             compose: Default::default(),
             capacity: None,
+            generations: None,
         };
         (B2buaCore::spawn_with_services(endpoint, deps, vec![spin_service()]), store)
     }

@@ -26,8 +26,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{atomic::AtomicBool, atomic::Ordering, Arc, Mutex};
 use std::time::Duration;
 
 use b2bua::cdr::{CdrRecord, InMemoryCdrWriter};
@@ -654,6 +653,7 @@ impl ReplicatedB2buaSut {
             // Each incarnation names itself by its ledger key in the failure
             // dump's log lines and per-call trace facts.
             node: Some(self.incarnation_key()),
+            generations: None,
         };
         self.spawn_given(endpoint, params, |config| {
             // EXACT production (kind) timers — `deploy/helm/siprust/values-kind.yaml`.

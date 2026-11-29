@@ -14,9 +14,8 @@
 //! Real runtime, NOT `start_paused`: real socket I/O does not obey the paused
 //! clock. We poll with a bounded real-time timeout instead of `advance`.
 
-use std::net::SocketAddr;
-use std::sync::Arc;
 use std::time::Duration;
+use std::{net::SocketAddr, sync::Arc};
 
 use repl_net::frame::Watermark;
 use repl_net::transport::{
@@ -187,6 +186,7 @@ async fn spawn_reclaimer_core(
         adaptation_http: None,
         compose: crate::rules::ComposeOptions::default(),
         capacity: None,
+        generations: None,
     };
     (B2buaCore::spawn(endpoint, deps), store)
 }

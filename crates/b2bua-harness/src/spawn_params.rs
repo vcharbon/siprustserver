@@ -78,6 +78,10 @@ pub struct B2buaSpawnParams {
     /// The node the worker serves ([`observe::NodeScope`]): what its log lines
     /// and per-call trace facts name in a failure dump. `None` → `ordinal`.
     pub node: Option<String>,
+    /// The config generations the worker holds
+    /// ([`B2buaDeps::generations`](b2bua::B2buaDeps::generations)). `None` →
+    /// no call is pinned.
+    pub generations: Option<Arc<dyn b2bua::generation_source::ConfigGenerationSource>>,
 }
 
 /// The key every harness worker and front proxy shares (ADR-0055 §12,

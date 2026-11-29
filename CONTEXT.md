@@ -173,6 +173,8 @@ Full definitions: [docs/glossary/call-model.md](docs/glossary/call-model.md).
 - **Media leg**: a leg dialled toward a media server to broker SDP and control bodies; unadopted. Avoid: MRF leg.
 - **Adopted leg** / **Unadopted leg**: owned by the generic relay rules, or reached only by the service that made it.
 - **Active peer**: the one pair of legs the call bridges, or none; merge and split re-point it, never a set.
+- **Config generation**: one whole, immutable configuration a node holds beside others, named by an opaque `ConfigGenerationId` its embedder gives (`ConfigGenerationSource`). ADR-0073. Avoid: version, gen (a boot's epoch).
+- **Pin** (of a config generation): the generation current when a call was created, held in the core slot `@generation` of its record to its end, on any node; none without a source. ADR-0073.
 
 ## Dialog model vocabulary
 

@@ -452,6 +452,7 @@ impl RunnerBase {
             // The core builds the memory admission gate over the real process
             // from `config.capacity` (ADR-0037).
             capacity: None,
+            generations: None,
         }
     }
 

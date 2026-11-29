@@ -292,6 +292,7 @@ async fn worker_on(
         adaptation_http: None,
         compose: Default::default(),
         capacity: None,
+        generations: None,
     };
     let parked = Arc::new(AtomicBool::new(false));
     let endpoint = Closable { inner, closed, parked: parked.clone() };

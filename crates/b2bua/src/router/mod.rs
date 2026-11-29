@@ -273,6 +273,9 @@ pub struct RouterCtx {
     /// `None` → the `ServiceHttpRequest` dispatch arm folds an `outcome:"error"`
     /// re-entry instead of hitting a wire.
     pub adaptation_http: Option<Arc<AdaptationHttpPort>>,
+    /// The config generations the host gave the worker
+    /// ([`crate::generation_source`]); `None`: no call is pinned.
+    pub(crate) generations: Option<Arc<dyn crate::generation_source::ConfigGenerationSource>>,
     /// The media relay the host gave the worker ([`crate::anchor`]); `None`:
     /// no call is anchored.
     #[cfg(feature = "media")]

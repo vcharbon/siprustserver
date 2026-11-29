@@ -118,9 +118,20 @@ pub struct B2buaSutBuilder {
     untraced: bool,
     clock: Option<Clock>,
     anchor: spawn::Relay,
+    generations: Option<Arc<dyn b2bua::generation_source::ConfigGenerationSource>>,
 }
 
 impl B2buaSutBuilder {
+    /// Give the SUT `source`'s config generations: every call it creates pins
+    /// the source's current one ([`B2buaDeps::generations`]). Default: none.
+    pub fn generations(
+        mut self,
+        source: Arc<dyn b2bua::generation_source::ConfigGenerationSource>,
+    ) -> Self {
+        self.generations = Some(source);
+        self
+    }
+
     /// Stamp the core's records on `clock` in place of `Clock::test_at(0)`: the
     /// wall anchor of a run whose records leave the process.
     pub fn clock(mut self, clock: Clock) -> Self {
@@ -332,6 +343,7 @@ impl B2buaSutBuilder {
             untraced,
             clock,
             anchor,
+            generations,
         } = self;
         if !untraced {
             failure_view::trace_every_call();
@@ -412,6 +424,7 @@ impl B2buaSutBuilder {
             capacity,
             deferred_ceilings,
             node: None,
+            generations,
         };
         let core = spawn::spawn_core(endpoint, params, anchor, |config| {
             // Production default is 300 s; the paused-clock keepalive tests advance
@@ -494,6 +507,7 @@ impl B2buaSut {
             untraced: false,
             clock: None,
             anchor: None,
+            generations: None,
         }
     }
 
