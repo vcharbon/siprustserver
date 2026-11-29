@@ -2,7 +2,8 @@
  * Why a cell is skipped on a lane, over a fixture pack's refusals, in the
  * order the runner asks: a tag excluding it first (unless the case runs on its
  * own), then the pack's refusal of the lane, then an operation the lane binds
- * none of, then a need the lane lacks (unless forced), then a lane timer the
+ * none of, then a called endpoint the lane fixes no address for, then a need
+ * the lane lacks (unless forced), then a lane timer the
  * lane does not state; the pack's refusal of the target last, and alone where
  * the lane is none of the catalog's.
  */
@@ -73,6 +74,34 @@ describe("why a cell is skipped on a lane", () => {
     expect(reason(asking)).toBe(unbound)
     expect(reason(asking, { force: true })).toBe(unbound)
     expect(reason(cell({ operations: ["block-route"], tags: ["lane-refused"] }))).toBe("not-runnable: the pack refuses sim")
+  })
+
+  it("is more called endpoints than the lane fixes addresses for, after its operations, before a need the lane lacks, forced or not", () => {
+    const FIXED: LaneView.View = {
+      ...LANE,
+      id: "edge",
+      kind: "hosted",
+      file: "/lanes/edge.toml",
+      backendMode: "none",
+      backendListen: undefined,
+      sip: {
+        name: "edge",
+        file: "/lanes/edge.toml",
+        description: "edge",
+        lifecycle: "managed",
+        ingress: "192.0.2.10:5060",
+        caller_host: "192.0.2.1",
+        called: { kind: "fixed", addresses: ["192.0.2.3:5062"] },
+        http_budget: { new_call_ms: 1000, follow_up_ms: 1000, transit_ms: 1 }
+      }
+    }
+    const on = (c: Cell, options: Partial<typeof OPTIONS> = {}) => skipReasonOf(PACK, {}, { ...OPTIONS, ...options }, FIXED, c)
+    const forking = cell({ endpoints: ["alice", "bob", "carol"], called: ["bob", "carol"], needs: ["video"] })
+    const unplaced = "not-runnable: edge binds 1 called endpoint(s) at fixed addresses, and the case cases/c dials 2"
+    expect(on(forking)).toBe(unplaced)
+    expect(on(forking, { force: true })).toBe(unplaced)
+    expect(on(cell({ ...forking, operations: ["block-route"] }))).toBe("not-runnable: edge binds no operation block-route the case cases/c asks for")
+    expect(on(cell({ needs: ["video"] }))).toMatch(/^not-runnable: .*video/)
   })
 
   it("is a need the lane lacks where the pack runs it, and none where the run is forced", () => {
