@@ -27,9 +27,14 @@ A verdict on a call with two branches that state descriptions is not to be trust
 
 ## Copies and the sessions
 
-A hop that is a copy of the one before it (§6) is read into no session. A copy states the same
-addresses at about the same instants as the hop before it, so its own session would change no
-verdict of the scenarios tested (`crates/sip-pcap/src/media/tests/chain.rs`); leaving it out
-keeps one session per dialog end the media sees. What a test holds is that a copy leaves its
-own hop out and nothing more: reading a whole leg out because one of its hops is a copy leaves
-a proxied call with no session at all.
+A hop that is a copy of the one before it (§6) is read into no session: the session holds the
+near hop's messages, at the instants the near hop saw them. A test holds that a copy leaves its
+own hop out and nothing more (`crates/sip-pcap/src/media/tests/chain.rs`): reading a whole leg
+out because one of its hops is a copy leaves a proxied call with no session at all.
+
+The near hop sees the callee's answer last. When the callee's first packets leave between its
+answer at the far hop and the answer's copy at the near hop, the session does not hold the
+answer yet: the callee's stream screens unfit, `media-lifetime/before`, though
+the callee sent after it answered. A proxy that takes 7 ms to forward the answer and a callee
+that sends 2 ms after answering show it. Reading each message at the earliest hop of the copy
+chain that saw it would not.

@@ -106,5 +106,5 @@ has no bind. Its only statement of where media flows is its own signalling.
   guess what kind of element the capture holds.
 - A capture sees no delivery: an answer holds for both ends from its capture instant, and
   no packet in is owed forwarding, so a packet an element kept is a note, never a breach.
-- A fork whose two branches state descriptions is screened wrong; copies and sessions:
-  [appendix](appendix/0074-a-captures-media-plane-is-decided-by-its-signalling.md).
+- Screened wrong: a fork whose two branches state descriptions, and a callee sending before
+  a proxy's copy of its answer ([appendix](appendix/0074-a-captures-media-plane-is-decided-by-its-signalling.md)).

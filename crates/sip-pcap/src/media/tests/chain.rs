@@ -118,8 +118,7 @@ fn a_proxys_hop_is_a_copy_of_the_hop_before_it_and_no_session_of_its_own() {
 /// it offers bob [`SIDE_B`] and carol another port of its own; carol
 /// rings with a 183 that states nothing, bob answers. The step between the
 /// two branches is no relay, so the only pair is the element's toward bob,
-/// and every stream is fit. A fork whose two branches both state
-/// descriptions is not read right (ADR-0074, appendix).
+/// and every stream is fit.
 #[test]
 fn a_fork_whose_one_branch_states_a_description_pairs_the_element_with_that_branch() {
     let carol_sip = "198.51.100.30:5060";

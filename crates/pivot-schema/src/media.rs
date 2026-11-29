@@ -39,8 +39,9 @@ pub struct MediaStream {
     /// The stream in the flows document the case was cut from.
     pub observed: ObservedStream,
     pub ssrc: u32,
-    /// The SSRC of the stream it took over from: the same sender to the
-    /// same destination, which stopped as this one started.
+    /// The SSRC of the stream it took over from: of the streams from its
+    /// source to its destination, all stopped before its first packet,
+    /// the one that stopped last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces_ssrc: Option<u32>,
     /// Its first packet, against the signalling.

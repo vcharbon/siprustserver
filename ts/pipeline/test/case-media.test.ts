@@ -117,6 +117,26 @@ describe("the instants a stream is read at", () => {
     const doc = { ...shifted, groups: [{ ...group, t0_us: group.t0_us + moved, media: { ...group.media!, streams } }] }
     expect(media(doc)).toEqual(media(anchored()))
   })
+
+  it("are the steps' own, whatever epoch instant the steps count from", () => {
+    const epoch = 1_764_000_000_000_000
+    const doc = anchored()
+    const legs = doc.legs.map((l) => ({ ...l, msgs: l.msgs.map((m) => ({ ...m, ts_us: m.ts_us + epoch })) }))
+    const groups = doc.groups.map((g) => ({ ...g, t0_us: g.t0_us + epoch }))
+    const late = { ...doc, legs, groups }
+    const out = caseMedia({ flows: late, groups: [0], vantages: VANTAGES, steps: stepsOf(late, epoch), t0_us: epoch })
+    expect(out).toEqual(media(anchored()))
+  })
+})
+
+describe("a stream that took over its path from another SSRC", () => {
+  it("names the SSRC it replaces", () => {
+    const doc = anchored()
+    const group = doc.groups[0]!
+    const streams = group.media!.streams!.map((s, i) => (i === 3 ? { ...s, ssrc_change: 0x5eed } : s))
+    const out = media({ ...doc, groups: [{ ...group, media: { ...group.media!, streams } }] })
+    expect(out.media!.streams.map((s) => s.replaces_ssrc)).toEqual([undefined, undefined, undefined, 0x5eed])
+  })
 })
 
 describe("a stream the case does not place", () => {
