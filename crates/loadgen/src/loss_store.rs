@@ -53,6 +53,8 @@ pub(crate) struct LossStore {
     /// The place the next copy takes in the store's order, taken under
     /// `inner`.
     next: AtomicU64,
+    /// The call's loss model loses or holds copies.
+    lossy: bool,
     inner: Mutex<Inner>,
     departures: Mutex<Departures>,
     /// The facts the call's outcome record states, told each lost copy.
@@ -85,7 +87,8 @@ impl LossStore {
     /// it ([`CallWire::read_losses_from`]).
     pub(crate) fn new(lossy: bool, wire: Option<CallWire>) -> Arc<Self> {
         let (inner, departures) = (Mutex::new(Inner::new(lossy)), Mutex::default());
-        let store = Arc::new(LossStore { next: AtomicU64::new(0), inner, departures, wire });
+        let next = AtomicU64::new(0);
+        let store = Arc::new(LossStore { next, lossy, inner, departures, wire });
         if let Some(wire) = &store.wire {
             wire.read_losses_from(Arc::downgrade(&store));
         }
@@ -229,16 +232,18 @@ impl CopyTap for LossStore {
     }
 }
 
-/// The store as the provider the call's dialog tables ask while they judge:
-/// they stamp the places they need as they go, since the store keeps no
-/// copy no loss touched to search them in.
+/// The store as the provider the call's dialog tables ask while they judge
+/// (ADR-0071 §4): they stamp the places they need as they go, since the
+/// store keeps no copy no loss touched to search them in.
 impl LaneLosses for LossStore {
     fn facts(&self) -> LossFacts {
         self.loss_facts()
     }
 
+    /// `None` on a call whose loss model loses nothing: no loss explains a
+    /// verdict there, so the tables stamp nothing.
     fn stamp(&self) -> Option<u64> {
-        Some(self.place())
+        self.lossy.then(|| self.place())
     }
 
     fn end_known_at(&self, _: &SipRequest, _: DialogEnd) -> Option<u64> {
@@ -292,3 +297,6 @@ impl HeldBytes for LaneState {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod lane_losses_tests;
