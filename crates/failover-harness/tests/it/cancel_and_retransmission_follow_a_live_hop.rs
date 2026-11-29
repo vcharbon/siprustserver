@@ -240,9 +240,10 @@ async fn a_retransmission_placed_afresh_on_the_backup_draws_the_replicated_2xx()
 /// primary, so it relays both to the primary, where the round's transaction
 /// lives: the primary cancels the round and nothing is taken over. Timing
 /// axis: the round leaves at the verdict, so the backup holds it while its
-/// stream is asked to confirm the verdict, its server transaction sending
-/// nothing, and relays it once the primary's next frame refutes it: the
-/// caller hears one 100, the primary's.
+/// stream is asked to confirm the verdict and relays it once the primary's
+/// next frame refutes it. The backup's server transaction sends its 100
+/// meanwhile, so the caller hears two, the backup's and the primary's, the
+/// audit accepting the second.
 #[tokio::test(start_paused = true)]
 async fn a_cancel_follows_its_reinvite_to_the_backup_which_relays_both_to_the_primary() {
     let name = "cancel-follows-its-reinvite-to-the-backup";

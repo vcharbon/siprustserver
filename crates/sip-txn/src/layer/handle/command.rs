@@ -164,12 +164,6 @@ pub(in crate::layer) enum Command {
     ArmTrying {
         key: ServerTxnKey,
     },
-    /// Hold the 100 of the server INVITE transaction `key` names until the
-    /// consumer arms its bound again. Nothing replies: the commands sent
-    /// after it are taken after it.
-    HoldTrying {
-        key: ServerTxnKey,
-    },
     /// Register `call_ref` for a one-shot
     /// [`TransactionEvent::CallQuiesced`](crate::TransactionEvent::CallQuiesced)
     /// when its last serving transaction clears (ADR-0014 self-release): one

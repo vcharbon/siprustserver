@@ -276,7 +276,6 @@ impl Transaction {
             cancel_copies: None,
             final_copies: FinalCopies::default(),
             unsent_2xx: false,
-            trying_held: false,
         }
     }
 
@@ -493,8 +492,4 @@ pub(super) struct Transaction {
     /// not left this node, so the first copy of the INVITE draws it (RFC
     /// 6026 §7.1 has an Accepted transaction absorb every other copy).
     pub(super) unsent_2xx: bool,
-    /// On a server INVITE: its consumer holds its 100 (`hold_trying`), so the
-    /// §17.2.1 bound armed before sends nothing; the consumer's next arming
-    /// lifts it.
-    pub(super) trying_held: bool,
 }
