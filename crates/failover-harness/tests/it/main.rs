@@ -119,6 +119,7 @@ mod release_all;
 mod release_all_takeover;
 mod released_copy;
 mod reoffer_on_the_backup;
+mod replica_of_a_lost_member;
 mod replication_hold;
 mod retained_2xx_taken_into_the_record;
 mod retransmission_turn_is_quiet;
