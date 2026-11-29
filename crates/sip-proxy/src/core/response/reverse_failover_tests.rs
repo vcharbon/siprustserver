@@ -576,3 +576,26 @@ async fn response_from_a_departed_address_reaches_its_worker_at_its_new_address(
         assert_eq!(ep.sent.lock().unwrap().as_slice(), &at_w3);
     }
 }
+
+/// An INVITE response to the address a worker left, while the proxy has not
+/// yet read the ordinal's new address alive (its first probe unanswered), goes
+/// to the cookie's backup, where a request on the cookie goes: the rebooted
+/// pod holds no transaction yet and the backup serves the call.
+#[tokio::test]
+async fn response_from_a_departed_address_waits_for_the_new_address_to_read_alive() {
+    let at_w2 = [format!("{W2_POD}:5060").parse::<SocketAddr>().unwrap()];
+    for resp in [invite_200(), worker_bound_200_routed("1 INVITE", "", "")] {
+        let reg = SimulatedWorkerRegistry::with_clock(
+            vec![
+                WorkerEntry::alive("w1", ProxyAddr::new(W1_POD, 5060)),
+                WorkerEntry::alive("w2", ProxyAddr::new(W2_POD, 5060)),
+            ],
+            Clock::test_at(0),
+        );
+        reg.set_address("w1", ProxyAddr::new(W3_POD, 5060));
+        reg.set_health("w1", WorkerHealth::Unknown);
+        let (core, ep) = core_over(Arc::new(reg), Arc::new(BackupStrategy), Clock::test_at(0));
+        core.handle_response_from(resp, format!("{W1_POD}:5060").parse().unwrap()).await;
+        assert_eq!(ep.sent.lock().unwrap().as_slice(), &at_w2);
+    }
+}
