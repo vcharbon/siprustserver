@@ -459,7 +459,7 @@ async fn a_reasked_decision_dials_under_the_generation_the_call_pinned() {
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let route = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.1", 5070));
-    let (decision, _consults) = CountedDecision::counting(route, DECISION_DELAY);
+    let (decision, _consults, pins) = CountedDecision::counting_pins(route, DECISION_DELAY);
     let (proxy, mut w_b1, mut w_b2) = bring_up_deciding(&mut fh, decision).await;
 
     let mut call = alice
@@ -478,6 +478,8 @@ async fn a_reasked_decision_dials_under_the_generation_the_call_pinned() {
     let mut uas = bob.receive("INVITE").await;
     let seen: Vec<String> = uas.request().raw(HeaderName::from(PAI)).map(str::to_string).collect();
     assert_eq!(seen, [CALLER_PAI], "the re-ask dials under generation 1");
+    let first = Some(ConfigGenerationId(FIRST.0));
+    assert_eq!(*pins.lock().unwrap(), [first, first], "the consult and its re-ask, each pinned");
     uas.respond(486, "Busy Here").await;
     bob.receive("ACK").await;
     call.expect(486).await;

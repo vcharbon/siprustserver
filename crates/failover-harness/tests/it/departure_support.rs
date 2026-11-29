@@ -4,10 +4,11 @@
 //! back from its backup.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use b2bua::config_generation::ConfigGenerationId;
 use b2bua::decision::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallFailureResponse,
     CallReferRequest, CallReferResponse, NewCallRequest, NewCallResponse,
@@ -23,12 +24,18 @@ pub(crate) const PROXY: &str = "127.0.0.1:5080";
 pub(crate) const B1: &str = "127.0.0.1:5091";
 pub(crate) const B2: &str = "127.0.0.1:5092";
 
-/// A decision engine that answers `new_call` after `delay`, counting the
-/// consults it receives across every worker it serves.
+/// The config generation each new-call consult was handed, in the order the
+/// consults arrived across every worker.
+pub(crate) type HandedPins = Arc<Mutex<Vec<Option<ConfigGenerationId>>>>;
+
+/// A decision engine that answers a new call after `delay`, counting the
+/// consults it receives across every worker it serves and keeping the pin
+/// each was handed; the pin reaches `inner`.
 pub(crate) struct CountedDecision {
     inner: Arc<dyn CallDecisionEngine>,
     delay: Duration,
     consults: Arc<AtomicUsize>,
+    pins: HandedPins,
 }
 
 impl CountedDecision {
@@ -37,18 +44,37 @@ impl CountedDecision {
         inner: Arc<dyn CallDecisionEngine>,
         delay: Duration,
     ) -> (Arc<dyn CallDecisionEngine>, Arc<AtomicUsize>) {
-        let consults = Arc::new(AtomicUsize::new(0));
-        let engine = Arc::new(Self { inner, delay, consults: consults.clone() });
+        let (engine, consults, _pins) = Self::counting_pins(inner, delay);
         (engine, consults)
+    }
+
+    /// [`counting`](Self::counting), and the pins the consults were handed.
+    pub(crate) fn counting_pins(
+        inner: Arc<dyn CallDecisionEngine>,
+        delay: Duration,
+    ) -> (Arc<dyn CallDecisionEngine>, Arc<AtomicUsize>, HandedPins) {
+        let consults = Arc::new(AtomicUsize::new(0));
+        let pins = HandedPins::default();
+        let engine =
+            Arc::new(Self { inner, delay, consults: consults.clone(), pins: pins.clone() });
+        (engine, consults, pins)
     }
 }
 
 #[async_trait]
 impl CallDecisionEngine for CountedDecision {
     async fn new_call(&self, req: NewCallRequest) -> Result<NewCallResponse, CallDecisionError> {
+        self.new_call_under(None, req).await
+    }
+    async fn new_call_under(
+        &self,
+        generation: Option<ConfigGenerationId>,
+        req: NewCallRequest,
+    ) -> Result<NewCallResponse, CallDecisionError> {
         self.consults.fetch_add(1, Ordering::SeqCst);
+        self.pins.lock().unwrap().push(generation);
         tokio::time::sleep(self.delay).await;
-        self.inner.new_call(req).await
+        self.inner.new_call_under(generation, req).await
     }
     async fn call_failure(
         &self,
