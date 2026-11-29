@@ -9,6 +9,10 @@ use crate::router::reclaim::reap_expired_replicas;
 use crate::router::test_support::{node, Node};
 use crate::store::{CallStore, MaterialiseOrigin, PartitionRole, PutOpts};
 
+/// Past a body's 1 s TTL, before the core's first reap tick (30 s).
+const PAST_THE_TTL_BEFORE_THE_FIRST_REAP: std::time::Duration =
+    std::time::Duration::from_millis(2_000);
+
 /// **A read never takes a deferred terminal's release.** A backup holds a
 /// terminal it deferred to its dead primary; the body's TTL runs out and a
 /// request for the call reaches the backup before the periodic reap does.
@@ -47,8 +51,7 @@ async fn an_expired_deferred_terminal_read_before_the_reap_is_still_released_onc
         .await
         .unwrap();
 
-    // Past the body's TTL, before the core's first reap tick (30 s).
-    tokio::time::advance(std::time::Duration::from_millis(2_000)).await;
+    tokio::time::advance(PAST_THE_TTL_BEFORE_THE_FIRST_REAP).await;
     assert!(ctx.state.peek_replica(&call_ref).await.is_err(), "nothing left to serve");
 
     reap_expired_replicas(ctx, n.clock.now_ms()).await;
@@ -103,7 +106,7 @@ async fn a_poisoned_changelog_lock_does_not_cost_an_expired_terminal_its_release
         .unwrap();
     n.store.changelog().poison_for_test();
 
-    tokio::time::advance(std::time::Duration::from_millis(2_000)).await;
+    tokio::time::advance(PAST_THE_TTL_BEFORE_THE_FIRST_REAP).await;
     let pass = tokio::spawn({
         let ctx = ctx.clone();
         async move { reap_expired_replicas(&ctx, ctx.clock.now_ms()).await }
@@ -228,7 +231,7 @@ async fn a_deferred_terminal_of_a_departed_primary_beside_a_live_copy_is_evicted
         .unwrap();
     let live = as_call(answered(1, 3, CallModelState::Active), "live-key");
     assert!(ctx.state.materialize_if_absent(live, MaterialiseOrigin::Reclaim));
-    tokio::time::advance(std::time::Duration::from_millis(2_000)).await;
+    tokio::time::advance(PAST_THE_TTL_BEFORE_THE_FIRST_REAP).await;
 
     reap_expired_replicas(ctx, n.clock.now_ms()).await;
     sip_clock::testkit::settle().await;
