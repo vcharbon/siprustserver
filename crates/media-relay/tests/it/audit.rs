@@ -1,8 +1,9 @@
 //! What the layer audit of the recorded fabric says of media at its close.
-//! A datagram sent to a released relay port, media still playing when the
-//! run ends, and media a bound party never read are findings that fail the
-//! audit: a media test stops its senders, lets the last hop land and reads
-//! what arrived before it releases and finishes. Each test here breaks one of
+//! A datagram sent to a relay port released past the grace, media still
+//! playing when the run ends, and media a bound party never read are
+//! findings that fail the audit: a media test stops its senders, lets the
+//! last hop land and reads what arrived before it releases and finishes.
+//! Each test here breaks one of
 //! those on purpose, its stated target, and asserts the finding it draws.
 
 use std::time::Duration;
@@ -24,8 +25,10 @@ fn failing(report: &RunReport) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Past the grace after a release (one hop and a margin), a datagram toward
+/// the released port is no call's last transit.
 #[tokio::test(start_paused = true)]
-async fn a_datagram_to_a_released_port_is_undeliverable_at_the_layer_close() {
+async fn a_datagram_to_a_port_released_past_the_grace_is_undeliverable_at_the_layer_close() {
     let scene = Scene::new("relay-audit-released-port");
     let alice = scene.player("alice", ALICE).await;
     let bob = scene.player("bob", BOB).await;
@@ -34,6 +37,9 @@ async fn a_datagram_to_a_released_port_is_undeliverable_at_the_layer_close() {
     alice.say(frame.clone(), scene.at(a.rtp)).await.unwrap();
     scene.h.advance(HOP * 2).await;
     scene.relay.release(SESSION).await.unwrap();
+    let hop_ms = u64::try_from(HOP.as_millis()).unwrap();
+    let grace = Duration::from_millis(sip_net_testkit::media::release_grace_ms(hop_ms));
+    scene.h.advance(grace + Duration::from_millis(1)).await;
     alice.say(frame, scene.at(a.rtp)).await.unwrap();
     scene.h.advance(HOP).await;
     alice.stop().await;
