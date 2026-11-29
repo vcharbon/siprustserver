@@ -48,16 +48,23 @@ the addresses it replaces stay heard for the grace. A refused or pending offer c
 
 **Element (of the media rules)**:
 A named set of ports that forwards media without touching RTP, such as a relay. Its **pairs**,
-each from an instant, state which two ports forward to each other. Every copy out of a port must
-equal a packet that reached its pair, within the delay bound; what it did not forward is counted
-per hop in (**Forwarding**: sent, lost, refused, forwarded, not forwarded).
+each from an instant, state which two ports forward to each other; pairing a port again ends its
+former partner's pair. Every copy out of a port must equal a packet that reached the port paired
+with it at that packet's arrival, within the delay bound, and go to none but that pair's party;
+what it did not forward is counted per hop in (**Forwarding**: sent, lost, refused, forwarded,
+not forwarded).
+
+**Party of a port**:
+An address that sent to an element's port, or that the port forwarded a copy to, since the
+port's latest pair was stated. A copy toward a party of another port, and not of its own, is
+crossed.
 
 **Owed packet**:
 A packet in an element that the element must forward: the trace saw it reach the element, it
 passed the rules against the signalling, and at its arrival both of the element's legs (the
 port it reached, the port paired with it) hold, with no exchange under way and not ended past
-the grace, the far leg open toward its peer. Kept, it is not-forwarded and gates a test; any
-other kept packet is dropped, a note.
+the grace, the far leg open toward its peer. Kept, it is not-forwarded, charged to the element,
+and gates a test; any other kept packet is dropped, a note.
 
 **Tolerance**:
 The slack of the rules that compare instants: the send interval against the timestamp step, the

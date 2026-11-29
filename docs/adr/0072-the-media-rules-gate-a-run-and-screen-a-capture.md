@@ -42,34 +42,39 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    each SDP body; every copy of one message (a proxy's forward, a retransmission) folded into
    one, sent at its author's send and delivered at its taker's first receipt, so a proxy states
    nothing. An offer is answered by a 2xx, a reliable 1xx (RFC 3262) or the ACK or PRACK of an
-   offerless INVITE; refused by a failure final. A failure final before any 2xx ends the session
-   until an initial INVITE retries the Call-ID (RFC 3261 §8.1.3.5, §22.2: a challenge's retry).
+   offerless INVITE; refused by a failure final, for its dialog only (§13.2.1: another fork's
+   answer still answers it). A failure final before any 2xx ends the session until an initial
+   INVITE retries the Call-ID (RFC 3261 §8.1.3.5, §22.2) or a 2xx answers it. Once an offerless
+   INVITE's exchange completed, a response's description in that dialog offers nothing (§13.3.1.4).
 6. **The gate is the RFC audit's.** At `finish`, and in the Drop backstop of a run that never
    reaches it, a run that recorded media is checked, exact on the paused clock
    (`Harness::media_tolerance` for another); each gating finding becomes an `RfcFinding` charged
-   to the packet's source and goes through the same waivers. A run with no media plane reads no
-   SIP for it. The report keeps every media finding and the trace.
+   to the address it holds responsible (`Finding::charged`: the packet's source, or the element's
+   port it reached for what the element kept or holds twice) and goes through the same waivers. A
+   run with no media plane reads no SIP for it. The report keeps every media finding and the trace.
 7. **An element that does not touch RTP passes packets through, between stated pairs.** The
    caller names each element's ports and, timed, which two forward to each other: a scene states
-   them as it allocates (`Harness::media_element(name)`, `MediaElement::pair`). A copy out of a
-   port must equal, in every field a record keeps, a packet that reached the port it is paired
-   with at the copy's send, no later and within the delay bound. A copy back out the port its
-   packet reached is echoed, one out of a port not its packet's pair crossed; both gate. One out
-   of a port with no pair stated is unpaired: a note when screening. One equal to none in is
-   invented, one numbered as a packet still waiting but unlike it altered; both gate, as does a
-   late one. A copy does not raise again a kind its packet raised on the hop in: a party's breach
-   is charged once, to the party; what the copy alone shows is charged to the element by name,
-   which `WaiverScope::on_party(name)` covers. An element's copies are judged by their addresses
-   and payload type, not by the direction and lifetime rules, which judged the packet in.
+   them as it allocates (`Harness::media_element(name)`, `MediaElement::pair`); pairing a port
+   again ends its former partner's pair. A copy out of a port must equal, in every field a record
+   keeps, a packet that reached the port paired with it, both ways, at that packet's arrival, no
+   later and within the delay bound. A copy toward its packet's source is echoed, whatever port it
+   leaves by; one out of a port not its packet's pair, or toward a party of another port, crossed;
+   both gate. One out of a port no pair ever named is unpaired: a note when screening. One equal to
+   none in is invented, one numbered as a packet still waiting but unlike it altered; both gate,
+   as does a late one. A copy does not raise again a fact its packet raised on the hop in: a
+   party's breach is charged once, to the party; a fact the copy alone shows is charged to the
+   element by name, which `WaiverScope::on_party(name)` covers. An element's copies are judged by
+   their addresses and payload type, not by the direction and lifetime rules. With the signalling
+   known, a packet reaching a port two live sessions state at once is shared (appendix).
 8. **What an element owes, judged on both legs.** A packet in is owed when the trace saw it reach
    the element, it passed rules 8 to 10 (a stated source, an open direction, inside the session),
    and, at its arrival, the port it reached and the port paired with it are each the element's own
    end of a session that has not ended for it past the grace and has no exchange under way
    (offered, and not yet known answered or refused by both ends, plus the grace), the paired
    port's exchange in force sending to a peer that receives. Kept, an owed packet is
-   not-forwarded, which gates a test. Any other kept packet is dropped, a note: an element may
-   drop by its own rules (a strict source), apply a hold at its offer, or stop at a BYE before it
-   ends the far leg. Early media before the first answer is known is never owed.
+   not-forwarded, the element's, which gates a test. Any other kept packet is dropped, a note: an
+   element may drop by its own rules (a strict source), apply a hold at its offer, or stop at a
+   BYE before it ends the far leg. Early media before the first answer is known is never owed.
 9. **Events as far as a record reads them.** A record keeps no payload, so an event's duration
    and end bit are not read: its packets are those of one timestamp, its first must carry the
    marker (a long event's next segment, at the previous timestamp plus 65535, must not), and its
@@ -89,3 +94,5 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
 - A record keeps neither CSRCs nor header extensions: no rule reads them.
 - Losses are kept per source within a quarter of the sequence space of the latest one; a path's
   earlier sources per path, eight at most (a source past them is new again).
+- What a checker cannot see ahead is bounded by a named pace, and pairs are judged without the
+  calls they belong to: the limits are in the appendix.

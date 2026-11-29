@@ -28,13 +28,43 @@ named `<rule token>` and its name (`media-sequence` / `gap`). "Screen" is a capt
 | `media-pass-through` | invented, altered, late, echoed, crossed | gate | gate | this project's rule |
 | | not-forwarded | note | gate | |
 | | unpaired | note | gate | |
+| | shared | note | gate | |
 | | dropped | note | note | |
+
+Not-forwarded, dropped and shared are charged to the element's port the packet reached
+(`Finding::charged`); the finding stays on the packet's flow. Every other kind is charged to the
+packet's source.
+
+## Limits
+
+- **A source back on a path.** An earlier source sending again is interleaved while the one it
+  displaced still sends: that one's latest packet is no further back than its own pace (the
+  time between its two latest packets on the path), else the returning source's, plus the
+  tolerance and a millisecond; with neither pace known, it still sends. Past that it stopped,
+  and the return is a change, a note. The checker reads no packet ahead: a source that stops
+  within one pace of the other's return reads as interleaved.
+- **A port's parties.** An address is a party of an element's port once it sent to the port, or
+  the port forwarded it a copy, since the port's latest pair was stated. A copy toward a party of
+  another port, and not of its own, is crossed. When no party sends, the first copy toward an
+  address makes it that port's party: of two ports copying toward one silent party, the later is
+  charged.
+- **Pairs and calls.** The signalling states sessions, not calls: which two sessions are one
+  call's legs is the element's own correlation (a B2BUA's), which no caller states. A pair whose
+  two ports two calls' sessions state is not judged against the signalling; its copies are judged
+  by their destination (rule 8: a session's two ends) and by the parties each port shows. A port
+  two live sessions state at once is shared: it gates a test, and is a note when screening, where
+  a capture may miss a session's end.
+- **A copy's facts.** A copy inherits a fact, not a kind, from its packet in; the facts of a
+  payload type and of a silent sender name no hop, so a faithful copy's equal its packet's.
 
 ## Scenarios the levels answer
 
 - **A relay keeps a stated source's packet.** The packet reached the relay, its source is stated,
-  its direction open, both legs settled and open toward the far party: not-forwarded, gating a
-  test. Screening, the capture point may have missed the copy: a note.
+  its direction open, both legs settled and open toward the far party: not-forwarded, charged to
+  the relay, gating a test. Screening, the capture point may have missed the copy: a note.
+- **A relay grants a port again.** Side B, paired with side A, is paired with side A2 of another
+  session: side A's pair ends there. What reaches side B leaves by side A2 only; a copy out of
+  side A is crossed.
 - **An anchor applies a hold at its offer.** Alice's sendonly offer reaches the relay, which stops
   forwarding to her before bob answers: alice's leg has an exchange under way, so what the relay
   keeps is dropped, a note; once the relay's recvonly answer is known, its leg toward alice no
@@ -47,8 +77,10 @@ named `<rule token>` and its name (`media-sequence` / `gap`). "Screen" is a capt
 - **Packets in flight at a BYE through a relay.** The relay's end of the far leg ends first; what
   reaches the relay after is dropped, a note. Its copies of what it forwards are not judged by
   `media-lifetime` or `media-direction`, which judged the packet in.
-- **A party's breach through a relay.** A copy equal to its packet does not raise again a kind the
-  packet raised: the breach is charged once, to the party; a kind only the copy shows is charged
-  to the element by name.
+- **A party's breach through a relay.** A copy equal to its packet does not raise again a fact the
+  packet raised: the breach is charged once, to the party; a fact only the copy shows (a gap the
+  relay made beside the party's own) is charged to the element by name.
+- **A forked call.** One branch fails with a 486 its proxy absorbs, another answers: the failure
+  refuses the offer for its own dialog, and the 2xx answers it and clears the failure.
 - **An event seen from its middle** (a capture started mid-event, or its first packet lost before
   a relay): start-unseen, a note; an event whose first packet the flow saw unmarked: marker-missing.

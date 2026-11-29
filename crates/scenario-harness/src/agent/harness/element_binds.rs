@@ -68,7 +68,7 @@ impl MediaElement {
     }
 
     /// `a` and `b` forward to each other from now on, in place of any pair
-    /// either was in before.
+    /// either was in before, which ends for its other port too.
     pub fn pair(&self, a: SocketAddr, b: SocketAddr) {
         let now = u64::try_from(self.recorder.clock().now_ms()).unwrap_or_default();
         self.lock().pairs.push((a, b, now));
