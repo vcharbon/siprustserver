@@ -56,6 +56,8 @@ sip-clock = { path = "../sip-clock", features = ["testkit"] }
 
 [dev-dependencies]
 tokio = { workspace = true }
+# The allocation count of a load binder's agent (tests/load_agent_alloc.rs).
+alloc-counter = { path = "../alloc-counter" }
 # The RTP packets the media-plane tests send.
 rtp-wire = { path = "../rtp-wire" }
 # The HTTP sample runs on real sockets too.

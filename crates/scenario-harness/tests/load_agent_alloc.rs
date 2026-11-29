@@ -1,0 +1,33 @@
+//! What a load binder's agent costs the allocator: its bind allocates for
+//! its endpoint, its transaction view, its dialog table and its step
+//! counter, and nothing for media, which no load agent binds. One thread on
+//! the paused clock, so the count is the same on every run. The bind's
+//! figure is a ceiling: a change that allocates more for a load agent, a
+//! hold on media among it, fails here.
+
+use std::time::Duration;
+
+use alloc_counter::{measure, CountingAlloc};
+use scenario_harness::AgentBinder;
+
+#[global_allocator]
+static ALLOC: CountingAlloc = CountingAlloc;
+
+/// What the bind of one load agent allocates at most, the run's warm-up
+/// agent bound before.
+const BIND_ALLOCS: usize = 18;
+
+#[test]
+fn a_load_bound_agent_allocates_nothing_for_media() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    let binder = AgentBinder::fake(1, Duration::from_secs(1), false);
+    rt.block_on(binder.agent("warm-up", "127.0.0.1:5060"));
+    let (agent, bind) = measure(|| rt.block_on(binder.agent("caller", "127.0.0.1:5062")));
+    eprintln!("a load agent's bind: {bind:?}");
+    assert!(bind.allocs <= BIND_ALLOCS, "{bind:?}");
+    drop(agent);
+}

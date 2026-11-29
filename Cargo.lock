@@ -4364,6 +4364,7 @@ dependencies = [
 name = "scenario-harness"
 version = "0.1.0"
 dependencies = [
+ "alloc-counter",
  "async-trait",
  "futures",
  "http-net",

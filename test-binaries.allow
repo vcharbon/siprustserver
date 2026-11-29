@@ -18,6 +18,7 @@ crates/loadgen/tests/alloc_per_datagram.rs installs the global allocation counte
 crates/media/tests/rtp_media_live.rs real UDP paced by the wall clock, frame count wants an idle process
 crates/observe/tests/panic_hook.rs installs the process panic hook
 crates/scenario-harness/tests/artifact_on_drop.rs sets and removes a process environment variable
+crates/scenario-harness/tests/load_agent_alloc.rs installs the global allocation counter
 crates/sip-message/tests/alloc_budget.rs installs the global allocation counter
 crates/sip-message/tests/scaling/main.rs installs the global allocation counter
 crates/sip-proxy/tests/trace_alloc_budget.rs installs the global allocation counter

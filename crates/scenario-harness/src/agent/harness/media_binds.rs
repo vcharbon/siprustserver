@@ -64,11 +64,11 @@ impl Harness {
     /// ([`declare_refused`](Self::declare_refused)). A name already a lane or
     /// a player of the run, an agent's `<agent>-media` included, is refused.
     pub async fn media_player(&self, name: &str, addr: &str) -> Player {
-        self.voices.built().refuse_taken(name);
+        self.voices().built().refuse_taken(name);
         let (endpoint, at) = self.bind_media_peer(name, addr).await;
         let player = Player::new(endpoint, PlayerConfig::for_address(at))
             .unwrap_or_else(|e| panic!("{name}'s player: {e}"));
-        self.voices.watch(name, &player);
+        self.voices().watch(name, &player);
         player
     }
 
@@ -81,20 +81,20 @@ impl Harness {
         addr: &str,
         config: PlayerConfig,
     ) -> Player {
-        self.voices.built().refuse_taken(name);
+        self.voices().built().refuse_taken(name);
         let (rtp, at) = self.bind_media_peer(name, addr).await;
         let rtcp_at = SocketAddr::new(at.ip(), at.port().saturating_add(1)).to_string();
         let (rtcp, _) = self.bind_media_peer(format!("{name}-rtcp"), &rtcp_at).await;
         let player =
             Player::with_rtcp(rtp, rtcp, config).unwrap_or_else(|e| panic!("{name}'s player: {e}"));
-        self.voices.watch(name, &player);
+        self.voices().watch(name, &player);
         player
     }
 
     /// The media hold of an agent bound on this harness: unbound until the
     /// agent asks ([`Agent::media`](crate::Agent::media)).
     pub(crate) fn agent_voice(&self) -> AgentVoice {
-        AgentVoice::on(self.voices.clone())
+        AgentVoice::on(self.steps())
     }
 
     /// Fail the run when a player met a refused send it did not declare or
@@ -104,11 +104,11 @@ impl Harness {
         if std::thread::panicking() {
             return;
         }
-        self.voices.check_sends();
-        if let Some(failure) = self.voices.misheard_failure(&self.name, waivers) {
+        self.voices().check_sends();
+        if let Some(failure) = self.voices().misheard_failure(&self.name, waivers) {
             panic!("{failure}");
         }
-        for line in self.voices.passing_lines(&self.name, waivers) {
+        for line in self.voices().passing_lines(&self.name, waivers) {
             eprintln!("{line}");
         }
     }
@@ -117,14 +117,14 @@ impl Harness {
     /// ([`media_player`](Self::media_player)) refuses `count` sends by the
     /// run's end, as a scene that injects a send fault does.
     pub fn declare_refused(&self, name: &str, count: u64) {
-        self.voices.built().declare_refused_as(name, count);
+        self.voices().built().declare_refused_as(name, count);
     }
 
     /// Judge what each listener heard with `quality` instead of
     /// [`ListenerQuality::DEFAULT`]: the one place a test tightens or widens
     /// what the listener judgement accepts.
     pub fn listener_quality(&self, quality: ListenerQuality) {
-        self.voices.set_quality(quality);
+        self.voices().set_quality(quality);
     }
 
     /// Read the run's RTP streams with `options` in its artifacts and its
@@ -161,6 +161,6 @@ impl Harness {
         let rules = self.media_gate(&events, &self.waivers.borrow()).and_then(|gate| {
             (!gate.gating.is_empty()).then(|| render_media_panic(&self.name, &gate.gating))
         });
-        rules.or_else(|| self.voices.misheard_failure(&self.name, &self.waivers.borrow()))
+        rules.or_else(|| self.voices().misheard_failure(&self.name, &self.waivers.borrow()))
     }
 }

@@ -7,7 +7,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use layer_harness::{Channel, NetworkTag, Recorder};
 use sip_net_testkit::{audit_wire_entries, RfcFinding, SignalingNetworkEvent};
@@ -15,8 +14,8 @@ use sip_net_testkit::{audit_wire_entries, RfcFinding, SignalingNetworkEvent};
 use super::dialog_gate::{render_dialog_panic, surviving_verdicts};
 use super::failure_dump::Judges;
 use super::media_gate::{media_gate, render_media_panic, MediaSetup};
+use super::step::StepCounter;
 use super::waiver::{apply_waivers, WaiverState};
-use super::RunVoices;
 use crate::report::wire::facets;
 
 /// The recorder's addr → party-name map (first name per bind) — resolves the
@@ -183,8 +182,9 @@ pub(super) struct CseqGate {
     judges: Judges,
     /// What the media rules check the run with: they gate here too.
     media: MediaSetup,
-    /// The run's voices: what each listener heard gates here too.
-    voices: Arc<RunVoices>,
+    /// What the run shares with its agents: what each listener heard gates
+    /// here too.
+    shared: StepCounter,
 }
 
 impl CseqGate {
@@ -195,9 +195,9 @@ impl CseqGate {
         recorder: Recorder,
         judges: Judges,
         media: MediaSetup,
-        voices: Arc<RunVoices>,
+        shared: StepCounter,
     ) -> Self {
-        Self { name, channel, armed: Cell::new(true), waivers, recorder, judges, media, voices }
+        Self { name, channel, armed: Cell::new(true), waivers, recorder, judges, media, shared }
     }
 
     pub(super) fn disarm(&self) {
@@ -244,7 +244,7 @@ impl Drop for CseqGate {
             panic!("{}", render_media_panic(&self.name, &media));
         }
         let misheard = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.voices.misheard_failure(&self.name, &self.waivers.borrow())
+            self.shared.harness_voices().misheard_failure(&self.name, &self.waivers.borrow())
         }))
         .unwrap_or_default();
         if let Some(failure) = misheard {

@@ -30,7 +30,7 @@ impl Harness {
         self.dump.disarm();
         self.artifact_dump.disarm();
         self.cseq_gate.disarm();
-        self.voices.quiet();
+        self.voices().quiet();
         self.run_finish_settles().await;
         self.settle_network().await;
         self.judge_unread();
@@ -56,10 +56,10 @@ impl Harness {
             gating.extend(m.gating.into_iter().map(|(finding, _)| finding));
             (m.trace, m.findings, m.forwarding)
         });
-        gating.extend(self.voices.refused_findings());
+        gating.extend(self.voices().refused_findings());
         let (collected, listened) = {
             let waivers = self.waivers.borrow();
-            (self.voices.collected_findings(&waivers), self.voices.listener_findings(&waivers))
+            (self.voices().collected_findings(&waivers), self.voices().listener_findings(&waivers))
         };
         gating.extend(collected);
         let audit = self.recording.close().await;

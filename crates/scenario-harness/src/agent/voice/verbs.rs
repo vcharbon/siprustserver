@@ -59,7 +59,7 @@ impl AgentMedia {
     /// The run's voices, built at the first bind.
     #[track_caller]
     fn run(&self) -> &RunVoices {
-        let Some(run) = self.hold.0.as_deref() else {
+        let Some(run) = self.hold.run() else {
             panic!("{} is bound on no harness and has no media view", self.agent);
         };
         run

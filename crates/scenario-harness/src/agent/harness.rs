@@ -30,6 +30,7 @@ use super::rule_coverage::{self, WaivedFindings};
 use super::run_guards::{
     render_rfc_panic, rfc_hard_gate_findings, waived_sut_line, CseqGate, HardGate,
 };
+use super::run_shared::RunShared;
 use super::step::StepCounter;
 use super::waiver::{unused_waivers, WaiverScope, WaiverState};
 use super::weak_agent::WeakAgent;
@@ -120,7 +121,9 @@ pub struct Harness {
     bound: RefCell<Vec<WeakAgent>>,
     /// What the SUTs bound on this harness add to its failure dump.
     views: FailureViews,
-    /// The ordinal source of the run's scripted waits, shared by its agents.
+    /// What the run shares with its agents: the ordinal source of its
+    /// scripted waits, and their media ([`Agent::media`]), judged at
+    /// `finish`.
     steps: StepCounter,
     /// The `dialog-…` waivers, shared with every UA so a scripted receive
     /// honours them.
@@ -130,8 +133,6 @@ pub struct Harness {
     /// Whether the fabric runs a loss model: its datagrams may be lost or
     /// held ([`with_transit_delay_and_send_fate`](Self::with_transit_delay_and_send_fate)).
     lossy: bool,
-    /// The media of its agents ([`Agent::media`]), judged at `finish`.
-    voices: Arc<super::RunVoices>,
 }
 
 impl Harness {
@@ -221,7 +222,7 @@ impl Harness {
         );
         let waivers: Rc<RefCell<Vec<WaiverState>>> = Rc::new(RefCell::new(Vec::new()));
         let media = MediaSetup { streams: stream_options.clone(), ..MediaSetup::default() };
-        let voices = Arc::new(super::RunVoices::new(wrapped.recording.clone(), recorder.clone()));
+        let steps = RunShared::of_run(wrapped.recording.clone(), recorder.clone());
         let cseq_gate = CseqGate::new(
             name.clone(),
             wrapped.recording.channel(),
@@ -229,10 +230,9 @@ impl Harness {
             recorder.clone(),
             judges.clone(),
             media.clone(),
-            voices.clone(),
+            steps.clone(),
         );
         Self {
-            voices,
             network: wrapped.network,
             recording: wrapped.recording,
             recorder,
@@ -251,7 +251,7 @@ impl Harness {
             judges,
             bound: RefCell::new(Vec::new()),
             views,
-            steps: StepCounter::default(),
+            steps,
             dialog_opt_ins: DialogOptIns::default(),
             addrs: AddrAlloc::default(),
             lossy: false,
@@ -267,6 +267,11 @@ impl Harness {
     /// The ordinal source of the run's scripted waits.
     pub(crate) fn steps(&self) -> StepCounter {
         self.steps.clone()
+    }
+
+    /// The media of the run's agents.
+    pub(crate) fn voices(&self) -> &super::RunVoices {
+        self.steps.harness_voices()
     }
 
     /// Re-seed the shared branch/tag/Call-ID counter. The default (1) is
@@ -639,7 +644,7 @@ impl Harness {
         // gate panic unwinds with them live, so a finish-time failure is dumped
         // (ladder included) and leaves its artifacts.
         self.cseq_gate.disarm();
-        self.voices.quiet();
+        self.voices().quiet();
         self.run_finish_settles().await;
         self.settle_network().await;
         self.judge_unread();
@@ -712,7 +717,7 @@ impl Harness {
         }
         self.dump.disarm();
         self.artifact_dump.disarm();
-        let listened = self.voices.listener_findings(&self.waivers.borrow());
+        let listened = self.voices().listener_findings(&self.waivers.borrow());
         let audit = self.recording.close().await;
         let anchors = self.anchors.borrow().clone();
         let description = self.description.borrow().clone();

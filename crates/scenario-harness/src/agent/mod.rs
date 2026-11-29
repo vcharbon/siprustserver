@@ -101,6 +101,7 @@ mod proxy;
 mod rr_fold;
 mod rule_coverage;
 mod run_guards;
+mod run_shared;
 mod server_txn;
 mod step;
 mod stepped_over;

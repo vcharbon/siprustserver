@@ -45,29 +45,36 @@ pub use shared::collected_finding_gates;
 pub(crate) use shared::RunVoices;
 pub use verbs::AgentMedia;
 
+use super::run_shared::RunShared;
+
 use state::{receives, sends, CallSpan, Far, FarStated, Mark, Moment, State, Tags};
 use talk::Talk;
 
-/// The agent's hold on its media: the run's voices when a harness binds the
-/// agent, none for an agent of a load binder. Its voice, once bound, is the
-/// run's voice of its name, so every clone of the agent shares it; an agent
-/// that binds no media holds this pointer and nothing else.
+/// The agent's hold on its media: what its harness shares with it, none for
+/// an agent of a load binder. Its voice, once bound, is the run's voice of
+/// its name, so every clone of the agent shares it; an agent that binds no
+/// media holds this pointer and nothing else.
 #[derive(Clone, Default)]
-pub(crate) struct AgentVoice(Option<Arc<RunVoices>>);
+pub(crate) struct AgentVoice(Option<Arc<RunShared>>);
 
 impl AgentVoice {
     /// The hold of an agent no harness binds: no media, nothing allocated.
     pub(crate) const NONE: AgentVoice = AgentVoice(None);
 
     /// The hold of an agent bound on a harness, which binds its media through
-    /// `run`.
-    pub(crate) fn on(run: Arc<RunVoices>) -> Self {
+    /// what the harness shares, `run`.
+    pub(crate) fn on(run: Arc<RunShared>) -> Self {
         Self(Some(run))
+    }
+
+    /// The run's media, `None` for an agent no harness binds.
+    fn run(&self) -> Option<&RunVoices> {
+        self.0.as_ref()?.voices()
     }
 
     /// The run's voices, once a bind built them.
     fn voices(&self) -> Option<&Voices> {
-        self.0.as_ref()?.get()
+        self.run()?.get()
     }
 
     /// The voice of `agent`, once bound.
@@ -366,17 +373,5 @@ impl Voice {
         }
         state.stated = direction;
         description::write(&self.agent, self.local, state.version, direction)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_agent_that_binds_no_media_holds_one_null_pointer_built_as_a_constant() {
-        const HELD: AgentVoice = AgentVoice::NONE;
-        assert!(HELD.0.is_none());
-        assert_eq!(std::mem::size_of::<AgentVoice>(), std::mem::size_of::<usize>());
     }
 }

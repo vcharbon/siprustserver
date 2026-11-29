@@ -5,9 +5,9 @@
 //! (`receive`/`expect`/`send`) are thin veneers over it.
 
 use std::panic::Location;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use super::run_shared::RunShared;
 use crate::dialogs::DialogVerdict;
 
 /// A fallible step outcome — the error type of the agent's ONE receive/expect/
@@ -85,8 +85,8 @@ impl std::fmt::Display for StepError {
 impl std::error::Error for StepError {}
 
 /// The ordinal source of a run's scripted steps, shared by every agent one
-/// harness binds.
-pub(crate) type StepCounter = std::sync::Arc<AtomicU64>;
+/// harness binds, in what the harness shares with them ([`RunShared`]).
+pub(crate) type StepCounter = std::sync::Arc<RunShared>;
 
 /// Where a scripted wait (a `receive` or an `expect`) was called from: its
 /// ordinal among the run's waits and the test line that called it. Captured
@@ -102,11 +102,7 @@ impl StepSite {
     /// The next step of `steps`, called from the caller's caller.
     #[track_caller]
     pub(crate) fn next(steps: &StepCounter, verb: &'static str) -> Self {
-        StepSite {
-            ordinal: steps.fetch_add(1, Ordering::Relaxed) + 1,
-            verb,
-            at: Location::caller(),
-        }
+        StepSite { ordinal: steps.next_step(), verb, at: Location::caller() }
     }
 }
 
