@@ -2,8 +2,10 @@
 //! its endpoint, its transaction view, its dialog table and its step
 //! counter, and nothing for media, which no load agent binds. One thread on
 //! the paused clock, so the count is the same on every run. The bind's
-//! figure is a ceiling: a change that allocates more for a load agent, a
-//! hold on media among it, fails here.
+//! figures are a ceiling on totals: one more allocation per agent, a hold
+//! on media of its own among them, fails here; a hold the binder allocates
+//! once and shares among its agents is not counted in any agent's bind, and
+//! a change that allocates for media and saves as much elsewhere passes.
 
 use std::time::Duration;
 

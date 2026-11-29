@@ -27,6 +27,12 @@ const LATE_ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 
 /// she confirms that dialog and ends it at once (RFC 3261 §13.2.2.4). The
 /// BYE names the call's Call-ID and another tag: both parties go on
 /// talking until the kept dialog's BYE.
+///
+/// The two gating findings it pins, `media-address` and `media-lifetime`,
+/// are wrong: each dialog is its own session (RFC 3261 §12), but the media
+/// rules key one session per Call-ID, so they judge the kept dialog's media
+/// against the dropped fork's description and its BYE. The assertion on
+/// them is the one to change once the rules key a session by its dialog.
 #[tokio::test(start_paused = true)]
 async fn the_bye_of_a_dropped_fork_leaves_the_kept_dialogs_media_talking() {
     let h = Harness::new("media-end-dropped-fork");

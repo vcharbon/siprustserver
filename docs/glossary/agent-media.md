@@ -40,7 +40,8 @@ speaker in the call it was declared in, in windows of 400 ms by the classifier
 else the milliseconds it lost of what the speaker owed it by its hang-up, less the media path's
 latency, are measured against the run's listener quality. The speaker owes every span the test
 let it speak: it says a clip, the test did not silence it, the listener did not hold the call
-(from its hold until the exchange that resumes is in force for it), an exchange is in force and
+(from its hold, or the first offer of a call begun held, until the exchange that resumes is in
+force for it), an exchange is in force and
 the call is not hung up. What it lost is the audio frames the speaker sent in time and the
 listener never took, each taken frame counted once per SSRC, sequence number and RTP timestamp, both read off
 the media trace; the windows it heard silent or unclear; and the time the descriptions closed the

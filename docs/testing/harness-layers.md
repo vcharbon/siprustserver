@@ -274,7 +274,8 @@ what its speaker owed it by the listener's hang-up, less the media path's
 latency (read off the trace). The speaker owes every span the test let it
 speak (it says a clip, the test did not silence it, the listener did not hold
 the call, an exchange is in force); a hold owes nothing from `hold()` until
-the exchange that resumes is in force for the holder. Lost is the audio
+the exchange that resumes is in force for the holder, and a call begun held
+owes nothing from its first offer. Lost is the audio
 frames the speaker sent and the listener never took, both read off the media
 trace (a telephone event's packets are no audio frame, a frame taken twice
 counts once), the windows heard silent or unclear, and the time the
