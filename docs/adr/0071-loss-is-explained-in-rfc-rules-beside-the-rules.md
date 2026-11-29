@@ -46,7 +46,9 @@ gap was explained by one lost number at one site and by every lost number at ano
    call recorded its loss is one lost copy, a `SendLost` no send claims is a lost re-send, a
    `ReEmit` a delivered re-send, a `RecvItem` its taker's loss model dropped a copy lost on
    arrival. The cross pass carries `ReEmit` and the dropped arrivals as loss facts, never
-   judged. Every load call, sampled or not, takes a compact per-call store fed by the load
+   judged. A send's place, first send or re-send, is where it was called, just before the
+   datagram goes out; two sends from different tasks closer than one scheduling step are not
+   ordered by the record. Every load call, sampled or not, takes a compact per-call store fed by the load
    generator's taps; a sampled call's recording feeds its rules and its report, never its
    outcome record. The store keeps a held copy apart from a lost one.
 5. **Rules stay batch.** A rule judges a call's whole stream once its traffic is over, and an

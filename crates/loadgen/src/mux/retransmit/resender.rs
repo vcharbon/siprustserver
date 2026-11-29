@@ -32,7 +32,9 @@ impl Reports {
         }
     }
 
-    /// The re-send `bytes` reached the wire toward `dst`.
+    /// The re-send `bytes` goes to the wire toward `dst`. Called just before
+    /// its send, as the recording places a first send's `SendCalled`, so the
+    /// record orders first sends and re-sends alike by when each was called.
     pub(super) fn reemitted(&self, bytes: &[u8], dst: SocketAddr, kind: ReEmitKind) {
         if let Some(tap) = self.sendtap.get() {
             tap(bytes, dst, SendNote::ReEmit(kind));
@@ -137,10 +139,8 @@ pub(super) fn spawn_resender(
                 stats.dropped_out.fetch_add(1, Ordering::Relaxed);
                 reports.lost(&bytes, dst);
             } else {
-                let _ = endpoint.as_ref().send_to(&bytes, dst).await;
-                // Record the re-emission (a frame that reached the wire) on the
-                // ladder — a proactive Timer A/E/G retransmit of our own frame.
                 reports.reemitted(&bytes, dst, ReEmitKind::Retransmit);
+                let _ = endpoint.as_ref().send_to(&bytes, dst).await;
             }
             interval = if invite {
                 interval.saturating_mul(2)
