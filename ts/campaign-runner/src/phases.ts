@@ -31,7 +31,7 @@ import * as Effect from "effect/Effect"
 import { type Cell, type CellResult, errored, type Lane, skippedOf } from "./cell.js"
 import { callRecordsUnwiredOf, requestedOn, requiredUnansweredOf } from "./claims.js"
 import * as JobScope from "./job-collectors.js"
-import { catalogLane, resolve } from "./lanes.js"
+import { catalogLane, resolve, unplacedOf } from "./lanes.js"
 import { unfitOf } from "./needs.js"
 import { unboundOperationsOf } from "./operation-needs.js"
 import type { CampaignPack } from "./pack.js"
@@ -126,6 +126,7 @@ export const skipReasonOf = <C extends Cell, L extends LaneView.View>(
     : exclusionOf(options.tagging, found, cell.tags, options.individually) ??
       pack.laneUnrunnable(found, cell) ??
       unboundOperationsOf(found, cell) ??
+      unplacedOf(found, cell) ??
       unfitOf(found, cell, options.force) ??
       timerUnrunnableOf(timerKeys, found, cell)) ??
   pack.targetUnrunnable(cell)

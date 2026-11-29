@@ -1,7 +1,11 @@
 /**
  * The lane file, `lanes/<id>.toml` (`lane.v1`, ADR-0060 appendix §11): what
- * the base reads of one place a system under test runs. Its clock; on a real
- * lane its SIP target (`[sip]`) and backend (`[backend]`); its pacing, its
+ * the base reads of one place a system under test runs. Its clock; its target
+ * (`[target]`), an ordered chain of elements, each with an address per side on
+ * a real lane, whether media crosses it and how a call's legs are joined
+ * across it, and on a real lane where the rig's endpoints bind at the chain's
+ * two ends; on a real lane its SIP lifecycle (`[sip]`) and backend
+ * (`[backend]`); its pacing, its
  * system's timers a case names, the failures it waives, its order, its tags;
  * the parts it names by kind (`[parts]`, `part.ts`); its collectors' wiring
  * (`[collectors]`, `collection.ts`) and the operations bound to the names a
@@ -51,14 +55,52 @@ const TimerName = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/, { ti
 
 const Sip = Schema.Struct({
   lifecycle: Schema.Literals(LIFECYCLES),
-  /** Where the system takes SIP. */
-  ingress: HostPort,
-  /** Where the lane's endpoints bind, each on a port the OS places. */
-  endpoint_host: Text,
   /** Whether one invocation at a time may drive it; default true. */
   exclusive: Schema.optionalKey(Schema.Boolean),
   /** What brings a standing system up when nothing takes SIP on its ingress, said where that refuses. */
   up: Schema.optionalKey(Text)
+})
+
+/**
+ * How the rig joins a call's legs either side of an element: `kept`, both
+ * sides' legs carry one Call-ID; `replaced`, the element gives its called
+ * side's leg a Call-ID of its own.
+ */
+export const CALL_ID_RULES = ["kept", "replaced"] as const
+export type CallIdRule = (typeof CALL_ID_RULES)[number]
+
+/** One element of a lane's target, the chain's caller side first. */
+export const Element = Schema.Struct({
+  /** The element in one word, for a reader of a result. */
+  name: Name,
+  /** Where it takes SIP from the caller's side; stated on a real lane, none on a simulated one. */
+  caller_side: Schema.optionalKey(HostPort),
+  /** Where it takes SIP from the called side; stated on a real lane, none on a simulated one. */
+  called_side: Schema.optionalKey(HostPort),
+  /** Whether a call's media crosses it. */
+  media: Schema.Boolean,
+  call_id: Schema.Literals(CALL_ID_RULES)
+})
+export interface Element extends Schema.Schema.Type<typeof Element> {}
+
+/** Where the rig's endpoints at the chain's caller end bind: each on a port the OS places. */
+const CallerEnd = Schema.Struct({ host: Text })
+
+/**
+ * Where the rig's endpoints at the chain's called end bind: each on a port
+ * the OS places on `host`, or the n-th called endpoint of a case at the n-th
+ * of `addresses`, fixed before the target starts.
+ */
+const CalledEnd = Schema.Struct({
+  host: Schema.optionalKey(Text),
+  addresses: Schema.optionalKey(Schema.NonEmptyArray(HostPort))
+})
+
+/** The lane's target (`[target]`): its ordered chain of elements and, on a real lane, where the rig's endpoints bind at its two ends. */
+const Target = Schema.Struct({
+  chain: Schema.NonEmptyArray(Element),
+  caller: Schema.optionalKey(CallerEnd),
+  called: Schema.optionalKey(CalledEnd)
 })
 
 /** The system's budget for one backend request: one opening a call, one following it, and the one-way transit. */
@@ -128,6 +170,7 @@ const LaneShape = Schema.Struct({
   /** Where the lane sorts among the others, lowest first; then by id. */
   order: Schema.optionalKey(Schema.Int),
   sip: Schema.optionalKey(Sip),
+  target: Schema.optionalKey(Target),
   backend: Schema.optionalKey(Backend),
   pacing: Schema.optionalKey(Pacing),
   /** The system's own timers a case may name, each in ms. */
@@ -149,14 +192,50 @@ export interface LaneFile extends Omit<Schema.Schema.Type<typeof LaneShape>, "co
 
 const decode = decoderOf(LaneShape)
 
+/** The concurrency a lane binding its called endpoints at fixed addresses takes: one cell at a time holds them. */
+export const FIXED_CONCURRENCY = 1
+
+/** The rules of a simulated lane's `[target]`: its element runs in process, its endpoints at their document's addresses. */
+const simulatedTargetOf = (target: NonNullable<LaneFile["target"]>): string | undefined => {
+  if (target.caller !== undefined) return "target.caller: a simulated lane's endpoints bind at their document's addresses"
+  if (target.called !== undefined) return "target.called: a simulated lane's endpoints bind at their document's addresses"
+  const at = target.chain.findIndex((element) => element.caller_side !== undefined || element.called_side !== undefined)
+  return at < 0 ? undefined : `target.chain[${at}]: a simulated lane's element runs in process, at no address`
+}
+
+/** The rules of a real lane's `[target]`: an address per side of each element, both ends stated, fixed called addresses distinct and held one cell at a time. */
+const realTargetOf = (lane: LaneFile): string | undefined => {
+  const target = lane.target
+  if (target === undefined) return "target: a real lane states its target: its chain of elements, an address per side each, and where the rig's endpoints bind at its two ends"
+  const at = target.chain.findIndex((element) => element.caller_side === undefined || element.called_side === undefined)
+  if (at >= 0) return `target.chain[${at}]: a real lane's element states its caller_side and its called_side`
+  if (target.caller === undefined) return "target.caller: a real lane states where its caller endpoints bind"
+  const called = target.called
+  if (called === undefined) return "target.called: a real lane states where its called endpoints bind"
+  if ((called.host === undefined) === (called.addresses === undefined)) return "target.called: states one of host and addresses"
+  const addresses: ReadonlyArray<string> = called.addresses ?? []
+  const twice = addresses.find((address, i) => addresses.indexOf(address) !== i)
+  if (twice !== undefined) return `target.called.addresses: ${twice} stands twice: each called endpoint binds an address of its own`
+  const concurrency = lane.pacing?.campaign?.concurrency
+  const knob = lane.pacing?.concurrency
+  if (addresses.length > 0 && (concurrency !== FIXED_CONCURRENCY || (knob !== undefined && knob !== FIXED_CONCURRENCY))) {
+    return `pacing: a lane binding its called endpoints at fixed addresses runs one cell at a time: state [pacing.campaign] concurrency = ${FIXED_CONCURRENCY}`
+  }
+  return undefined
+}
+
 /** The rules a shape cannot state. */
 const meaningOf = (lane: LaneFile): string | undefined => {
   if (lane.clock === "simulated") {
     if (lane.sip !== undefined) return "sip: a simulated lane's system runs in process, on no SIP target"
     if (lane.backend !== undefined) return "backend: a simulated lane's backend is the registered double"
+    const target = lane.target === undefined ? undefined : simulatedTargetOf(lane.target)
+    if (target !== undefined) return target
   } else {
     if (lane.sip === undefined) return "sip: a real lane states its SIP target"
     if (lane.backend === undefined) return "backend: a real lane states how its system reaches its backend"
+    const target = realTargetOf(lane)
+    if (target !== undefined) return target
   }
   const backend = lane.backend
   if (backend !== undefined && backend.mode !== "none" && backend.listen === undefined) {
@@ -196,9 +275,30 @@ export const statesNoSchema = (text: string): boolean => {
   return Result.isSuccess(raw) && unschemed(raw.success)
 }
 
+/** The keys of `[sip]` a lane file stated before its target was a chain: its addresses, now `[target]`'s. */
+export const OLD_SIP_KEYS = ["ingress", "endpoint_host"] as const
+
+/** Why a file stating {@link OLD_SIP_KEYS} is refused: its addresses moved to `[target]`. */
+export const OLD_SIP =
+  "sip: states ingress or endpoint_host, which a lane file states in [target] now: rewrite them as [[target.chain]] " +
+  "(caller_side and called_side the ingress), [target.caller] and [target.called] (host the endpoint_host) (ADR-0060 appendix §11)"
+
+/** Whether the TOML value `raw` states a key of {@link OLD_SIP_KEYS} in its `[sip]`. */
+const oldSip = (raw: unknown): boolean => {
+  const sip = typeof raw === "object" && raw !== null ? (raw as { readonly sip?: unknown }).sip : undefined
+  return typeof sip === "object" && sip !== null && OLD_SIP_KEYS.some((key) => key in sip)
+}
+
+/** Whether `text` is TOML whose `[sip]` states its addresses, the form {@link parse} refuses with {@link OLD_SIP}. */
+export const statesOldSip = (text: string): boolean => {
+  const raw = tomlOf(text)
+  return Result.isSuccess(raw) && oldSip(raw.success)
+}
+
 /** The lane file `file` holds as `text`, or why it is none. */
 export const parse = (file: string, text: string): Result.Result<LaneFile, Refusal> => {
-  const stated = Result.flatMap(tomlOf(text), (raw) => (unschemed(raw) ? Result.fail(NO_SCHEMA) : Result.succeed(raw)))
+  const stated = Result.flatMap(tomlOf(text), (raw) =>
+    unschemed(raw) ? Result.fail(NO_SCHEMA) : oldSip(raw) ? Result.fail(OLD_SIP) : Result.succeed(raw))
   const read = Result.flatMap(Result.flatMap(stated, decode), withCollectors)
   if (Result.isFailure(read)) return Result.fail(refuse([file], read.failure))
   const why = meaningOf(read.success)

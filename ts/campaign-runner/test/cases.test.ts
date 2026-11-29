@@ -21,7 +21,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import type { CaseFile, Selected } from "../src/case-file.js"
-import { type CaseCompiler, type Compiled, compileCases } from "../src/cases.js"
+import { calledOf, type CaseCompiler, type Compiled, compileCases } from "../src/cases.js"
 import type { Cell, Checked } from "../src/cell.js"
 import { CLEANUP_GATE, RFC_GATE } from "../src/checked.js"
 import { cellOfSource } from "../src/source-cells.js"
@@ -282,5 +282,29 @@ describe("a case source's cell carrying tags", () => {
     expect(await brokenOf([sourceFile("odd", "odd-1", { tags: ["flaky"] })])).toEqual([
       "cases/odd.ts: odd-1: names flaky, no declared tag (declared: disruptive, slow)"
     ])
+  })
+})
+
+describe("the endpoints at a lane's called end", () => {
+  /** A document of the parties `endpoints`, each its own actor and leg (`L<endpoint>`), placing `calls`. */
+  const placing = (endpoints: ReadonlyArray<string>, calls: ReadonlyArray<{ readonly from: string; readonly dials: ReadonlyArray<string> }>) =>
+    ({
+      ...DOCUMENT,
+      endpoints: endpoints.map((id) => ({ id })),
+      actors: endpoints.map((id) => ({ id: `a-${id}`, kind: "ua", endpoint: id })),
+      legs: endpoints.map((id) => ({ id: `L${id}`, dir: "out", actor: `a-${id}` })),
+      calls: calls.map((call, i) => ({ id: `c${i}`, caller_leg: `L${call.from}`, attempts: call.dials.map((to) => ({ leg: `L${to}` })) }))
+    }) as unknown as Pivot.PivotV3
+
+  it("are the endpoints the calls dial, once each in the order dialled, the caller's of no call", () => {
+    expect(calledOf(DOCUMENT)).toEqual(["bob"])
+    expect(calledOf(placing(["alice", "carol", "bob"], [{ from: "alice", dials: ["bob", "carol", "bob"] }]))).toEqual(["bob", "carol"])
+    expect(calledOf(placing(["alice", "bob"], [{ from: "alice", dials: ["bob"] }, { from: "bob", dials: ["alice"] }]))).toEqual([])
+    expect(calledOf(placing(["alice"], [{ from: "alice", dials: [] }]))).toEqual([])
+  })
+
+  it("are a compiled cell's", async () => {
+    const compiled = await compile([sourceFile("called", "called-1")], null, DECLARED)
+    expect(compiled._tag === "Success" ? compiled.success.cells.map((cell) => cell.called) : compiled.failure).toEqual([["bob"]])
   })
 })

@@ -61,6 +61,8 @@ export interface Cell {
   readonly dir: string
   /** The document's endpoint ids. */
   readonly endpoints: ReadonlyArray<string>
+  /** The endpoints its calls dial, at its lane's called end, in the order they are dialled (`cases.ts` `calledOf`). */
+  readonly called: ReadonlyArray<string>
   /** The endpoint the first call's routed b-legs land on (its caller's where it dials nobody). */
   readonly egress: string
   /** The lane timers the cell was compiled with, by name: a lane stating another value does not run it. */

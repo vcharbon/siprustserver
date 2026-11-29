@@ -45,6 +45,7 @@ const cell = (over: Partial<Cell> = {}): Cell => ({
   heal: { healMs: 0, healRealClockOnSimulatedMs: 0 },
   dir: "/cells/c",
   endpoints: ["alice", "bob"],
+  called: ["bob"],
   egress: "bob",
   ...over
 })

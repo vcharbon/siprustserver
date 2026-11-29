@@ -55,7 +55,7 @@ import { type Cell, type CellResult, type Lane, withCollected } from "./cell.js"
 import { leftChangedOf as stepsLeftChangedOf, stepsOf } from "./cell-steps.js"
 import { exec } from "./exec.js"
 import { judge, unjudgedAtEnd } from "./judge.js"
-import { catalogLane, endpointAddresses, pacingOf, refusalOf, timingToleranceOf } from "./lanes.js"
+import { catalogLane, endpointAddresses, pacingOf, refusalOf, timingToleranceOf, unbuiltOf } from "./lanes.js"
 import type { CampaignPack } from "./pack.js"
 import { plannedOf } from "./planned.js"
 import * as Results from "@sip/store/campaign-results"
@@ -141,7 +141,7 @@ export const runSpecOf = <C extends Cell, L extends LaneView.View>(
   cell: C,
   bundle: string
 ) => {
-  const addresses = endpointAddresses(found, cell.endpoints)
+  const addresses = endpointAddresses(found, cell)
   return {
     case: cell.dir,
     out_dir: bundle,
@@ -491,7 +491,7 @@ export const replayLane = <C extends Cell, L extends LaneView.View, R>(
     const found = catalogLane(hosting.prefix, context.catalog, lane)
     if (found === undefined) return yield* Effect.fail(failed(lane, "the lane catalog holds no such lane"))
     if (context.quick && found.kind !== "simulated") return yield* Effect.fail(failed(lane, "--quick runs the simulated lane only"))
-    const unfit = refusalOf(hosting.needs, found)
+    const unfit = refusalOf(hosting.needs, found) ?? unbuiltOf(found)
     if (unfit !== undefined) return yield* Effect.fail(failed(lane, unfit))
     yield* hosting.ready.pipe(Effect.mapError((e) => failed(lane, `the replay tool: ${message(e)}`)))
     const placed = yield* place(hosting, lane, found, cells, context).pipe(Effect.mapError((e) => failed(lane, message(e))))

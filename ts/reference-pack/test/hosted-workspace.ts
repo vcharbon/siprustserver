@@ -155,7 +155,7 @@ export const CALLS_ENDED_DELAY_S = 5
 export const hostedWorkspace = async (pack: string, dir: string, written: Written, failing = false): Promise<string> => {
   const [ingress, metrics, admin] = await freeAddresses(["udp", "tcp", "tcp"])
   const lane = fs.readFileSync(path.join(pack, "lanes", "reference.toml"), "utf8")
-    .replace(`ingress = "127.0.0.1:5160"`, `ingress = "${ingress}"`) +
+    .replaceAll(`"127.0.0.1:5160"`, `"${ingress}"`) +
     `\n[collectors.calls-ended]\ndelay_s = ${CALLS_ENDED_DELAY_S}\n`
   fs.mkdirSync(path.join(dir, "lanes"), { recursive: true })
   fs.writeFileSync(path.join(dir, "lanes", "reference.toml"), lane)

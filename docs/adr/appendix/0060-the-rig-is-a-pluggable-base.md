@@ -471,10 +471,19 @@ clock  = "real"                # real | simulated
 order  = 10
 [sip]                          # a real lane only
 lifecycle = "standing"         # managed | standing
-ingress = "192.0.2.10:5060"
-endpoint_host = "192.0.2.1"
 exclusive = false
 up = "…"                       # how a standing system is brought up, said when its ingress is silent
+[[target.chain]]               # the target's elements in order, the caller's side first
+name = "b2bua"
+caller_side = "192.0.2.10:5060"  # where it takes SIP from each side: a real lane only
+called_side = "192.0.2.10:5060"
+media = false                  # whether a call's media crosses it
+call_id = "replaced"           # kept | replaced: how a call's legs either side are joined
+[target.caller]                # a real lane only: the caller endpoints, each at a port the OS places
+host = "192.0.2.1"
+[target.called]                # a real lane only: one of
+host = "192.0.2.1"             #   each called endpoint at a port the OS places
+# addresses = ["192.0.2.2:5062"] #   the n-th called endpoint of a case at the n-th, fixed
 [backend]                      # a real lane only
 mode = "served"                # served | proxied | none
 listen = "192.0.2.1:8080"      # stated unless mode = "none"
@@ -505,6 +514,19 @@ exclude = ["disruptive"]
 [operations]
 restart-worker = "restart-worker-compose"
 ```
+
+The target is an ordered chain of elements, the rig's endpoints at its two ends. A real lane's
+element states an address per side, a simulated lane's none (its element runs in process; a
+simulated lane stating no `[target]` is one element in process that carries no media). The
+called endpoints of a case are those its calls dial and that place no call, in the order
+dialled; every other endpoint is at the caller end. Fixed called addresses let a target whose
+configuration names its peers be given them before it starts; a lane stating them runs one
+cell at a time (`[pacing.campaign] concurrency = 1`, refused otherwise), and a case dialling
+more endpoints than it fixes addresses is not runnable there. A target carries media where one
+of its elements does. The runner runs a chain of one element: a lane whose chain has several
+is read, and its run refused as not built, since joining a call's legs across several elements
+needs a correlation today's calls do not carry. A file stating `ingress` or `endpoint_host` in
+`[sip]`, the form before the chain, is refused naming where they go.
 
 A part file `targets/<kind>/<name>.toml` is validated against `parts/<kind>.schema.json` of the
 path, a JSON Schema whose root is an object, written in the Draft 2020-12 subset Effect's importer

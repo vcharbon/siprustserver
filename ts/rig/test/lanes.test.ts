@@ -63,8 +63,13 @@ const workspace = (files: Readonly<Record<string, Entry>>) =>
     ...files
   })
 
-const REAL = (mode: string, extra = ""): string =>
-  `schema = "lane.v1"\nclock = "real"\n${extra}\n[sip]\nlifecycle = "standing"\ningress = "192.0.2.10:5060"\nendpoint_host = "192.0.2.1"\n` +
+/** A real lane's target: one element on one socket for both sides, its endpoints bound on one host at both ends, `called` its called end. */
+const TARGET = (called = `host = "192.0.2.1"`): string =>
+  `[[target.chain]]\nname = "b2bua"\ncaller_side = "192.0.2.10:5060"\ncalled_side = "192.0.2.10:5060"\nmedia = false\ncall_id = "replaced"\n` +
+  `[target.caller]\nhost = "192.0.2.1"\n[target.called]\n${called}\n`
+
+const REAL = (mode: string, extra = "", called?: string): string =>
+  `schema = "lane.v1"\nclock = "real"\n${extra}\n[sip]\nlifecycle = "standing"\n${TARGET(called)}` +
   `[backend]\nmode = "${mode}"\n${mode === "none" ? "" : `listen = "192.0.2.1:8080"\n`}` +
   `[backend.http_budget]\nnew_call_ms = 200\nfollow_up_ms = 200\ntransit_ms = 1\n`
 
@@ -219,7 +224,8 @@ describe("the lanes of a root", () => {
   it("refuses a lane file that breaks lane.v1, naming the dotted key", async () => {
     const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
     expect(await reasonOf(REAL("served", `colour = "blue"`))).toBe("colour: not a key of this file")
-    expect(await reasonOf(REAL("served").replace(`ingress = "192.0.2.10:5060"`, `ingress = "192.0.2.10"`))).toMatch(/^sip\.ingress: /)
+    expect(await reasonOf(REAL("served").replace(`caller_side = "192.0.2.10:5060"`, `caller_side = "192.0.2.10"`)))
+      .toMatch(/^target\.chain\[0\]\.caller_side: /)
     expect(await reasonOf(`schema = "lane.v1"\nclock = "real"\n`)).toBe("sip: a real lane states its SIP target")
     expect(await reasonOf(REAL("served").replace(`clock = "real"`, `clock = "simulated"`))).toBe(
       "sip: a simulated lane's system runs in process, on no SIP target"
@@ -236,6 +242,57 @@ describe("the lanes of a root", () => {
     expect(await reasonOf(`kind = "legacy"\n[parts]\nrecords-store = "a"\n`)).toBe(
       "schema: the file states none, so it is no lane.v1 file: rewrite it in lane.v1 (ADR-0060 appendix §11)"
     )
+  })
+
+  it("refuses a real lane's target that leaves an address unstated, and a simulated one stating where its endpoints bind", async () => {
+    const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
+    const noTarget = REAL("none").replace(TARGET(), "")
+    expect(await reasonOf(noTarget)).toMatch(/^target: a real lane states its target/)
+    expect(await reasonOf(REAL("none").replace(`called_side = "192.0.2.10:5060"\n`, ""))).toBe(
+      "target.chain[0]: a real lane's element states its caller_side and its called_side"
+    )
+    expect(await reasonOf(REAL("none").replace(`[target.caller]\nhost = "192.0.2.1"\n`, ""))).toBe(
+      "target.caller: a real lane states where its caller endpoints bind"
+    )
+    expect(await reasonOf(REAL("none", "", `host = "192.0.2.1"\naddresses = ["192.0.2.2:5062"]`))).toBe(
+      "target.called: states one of host and addresses"
+    )
+    expect(await reasonOf(REAL("none", "", `addresses = ["192.0.2.2:5062", "192.0.2.2:5062"]`))).toBe(
+      "target.called.addresses: 192.0.2.2:5062 stands twice: each called endpoint binds an address of its own"
+    )
+    expect(await reasonOf(SIMULATED(`[target.caller]\nhost = "192.0.2.1"\n[[target.chain]]\nname = "b2bua"\nmedia = false\ncall_id = "kept"`)))
+      .toBe("target.caller: a simulated lane's endpoints bind at their document's addresses")
+    expect(await reasonOf(SIMULATED(`[[target.chain]]\nname = "b2bua"\ncaller_side = "192.0.2.10:5060"\nmedia = false\ncall_id = "kept"`)))
+      .toBe("target.chain[0]: a simulated lane's element runs in process, at no address")
+  })
+
+  it("holds fixed called addresses one cell at a time", async () => {
+    const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
+    const fixed = `addresses = ["192.0.2.2:5062", "192.0.2.3:5062"]`
+    const paced = (concurrency: number) => `\n[pacing.campaign]\nconcurrency = ${concurrency}\nstarts_per_second = 1\ntiming_tolerance_ms = 250\n`
+    const ONE_AT_A_TIME =
+      "pacing: a lane binding its called endpoints at fixed addresses runs one cell at a time: state [pacing.campaign] concurrency = 1"
+    expect(await reasonOf(REAL("none", "", fixed))).toBe(ONE_AT_A_TIME)
+    expect(await reasonOf(REAL("none", "", fixed) + paced(2))).toBe(ONE_AT_A_TIME)
+    expect(await reasonOf(REAL("none", "", fixed) + paced(1) + "[pacing]\nconcurrency = 4\n")).toBe(ONE_AT_A_TIME)
+    expect(await reasonOf(REAL("none", "", fixed) + paced(1))).toBeUndefined()
+  })
+
+  it("reads a chain of several elements, whose run the runner refuses", async () => {
+    const second = `[[target.chain]]\nname = "proxy"\ncaller_side = "192.0.2.11:5060"\ncalled_side = "192.0.2.11:5060"\nmedia = true\ncall_id = "kept"\n`
+    const dir = workspace({ "lanes/two.toml": REAL("none").replace("[target.caller]", `${second}[target.caller]`) })
+    const result = await loaded(dir)
+    expect(Result.isSuccess(result) ? result.success.lanes[0]!.lane.target!.chain.map((element) => element.name) : result.failure)
+      .toEqual(["b2bua", "proxy"])
+  })
+
+  it("refuses a lane file stating its addresses in [sip], naming where they go, and tells that form from the others", async () => {
+    const old = REAL("none").replace(TARGET(), "").replace(`lifecycle = "standing"\n`, `lifecycle = "standing"\ningress = "192.0.2.10:5060"\nendpoint_host = "192.0.2.1"\n`)
+    expect((await refusalOf(workspace({ "lanes/one.toml": old })))?.reason).toBe(Lane.OLD_SIP)
+    expect(Lane.statesOldSip(old)).toBe(true)
+    expect(Lane.statesOldSip(REAL("none"))).toBe(false)
+    expect(Lane.statesOldSip(SIMULATED())).toBe(false)
+    expect(Lane.statesOldSip(`kind = "legacy\n`)).toBe(false)
   })
 
   it("tells a TOML file stating no schema from one of another schema and from no TOML", () => {
