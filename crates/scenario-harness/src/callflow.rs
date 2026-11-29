@@ -57,7 +57,8 @@ pub async fn establish(caller: &Agent, callee: &Agent, via: SocketAddr) -> Dialo
 /// heard enough of the other to be judged, one clip; each stops talking at
 /// the BYE, its sender at the send and its taker at the receipt.
 pub async fn hangup(dialog: &mut Dialog, callee: &Agent) {
-    dialog.owner().voice.talk_enough(&callee.voice).await;
+    let owner = dialog.owner();
+    owner.voice.talk_enough(&owner.name, &callee.name).await;
     let mut bye = dialog.bye().await;
     callee.receive("BYE").await.respond(200, "OK").await;
     bye.expect(200).await;
@@ -152,53 +153,47 @@ impl<'a> Call<'a> {
     }
 
     /// Run the handshake and return the caller's confirmed [`Dialog`].
+    /// Run the handshake and return the caller's confirmed [`Dialog`]. With
+    /// media, the same handshake carries each party's own description and
+    /// puts each exchange in force for it as it goes.
     pub async fn establish(self) -> Dialog {
-        if self.media {
-            return self.establish_with_media().await;
+        let media = self.media.then(|| (self.caller.media(), self.callee.media()));
+        if let Some((caller, callee)) = &media {
+            assert!(
+                self.offer.is_none() && self.answer.is_none(),
+                "a call with media states its parties' own descriptions: drop offer() and answer()"
+            );
+            caller.bind().await;
+            callee.bind().await;
         }
-        let offer = self.offer.unwrap_or(OFFER_SDP);
-        let answer = self.answer.unwrap_or(ANSWER_SDP);
+        let offer = media.as_ref().map(|(caller, _)| caller.offer());
+        let offer = offer.as_deref().or(self.offer).unwrap_or(OFFER_SDP);
         let mut call =
             self.caller.invite(self.callee).with_sdp(offer).through(self.via).send().await;
         let mut uas = self.callee.receive("INVITE").await;
+        if let Some((_, callee)) = &media {
+            callee.take_offer(uas.request());
+        }
         if self.ring {
             uas.respond(180, "Ringing").await;
             call.expect(180).await;
         }
+        let answer = media.as_ref().map(|(_, callee)| callee.answer());
+        let answer = answer.as_deref().or(self.answer).unwrap_or(ANSWER_SDP);
         uas.respond(200, "OK").with_sdp(answer).await;
-        call.expect(200).await;
-        let dialog = call.ack().await;
-        self.callee.receive("ACK").await;
-        dialog
-    }
-
-    /// The handshake of the media variant ([`with_media`](Self::with_media)).
-    async fn establish_with_media(self) -> Dialog {
-        assert!(
-            self.offer.is_none() && self.answer.is_none(),
-            "a call with media states its parties' own descriptions: drop offer() and answer()"
-        );
-        let (caller, callee) = (self.caller.media(), self.callee.media());
-        caller.bind().await;
-        callee.bind().await;
-        let offer = caller.offer();
-        let mut call =
-            self.caller.invite(self.callee).with_sdp(&offer).through(self.via).send().await;
-        let mut uas = self.callee.receive("INVITE").await;
-        callee.take_offer(uas.request());
-        if self.ring {
-            uas.respond(180, "Ringing").await;
-            call.expect(180).await;
+        if let Some((_, callee)) = &media {
+            callee.answered();
         }
-        let answer = callee.answer();
-        uas.respond(200, "OK").with_sdp(&answer).await;
-        callee.answered();
         let ok = call.expect(200).await;
-        caller.take_answer(&ok);
+        if let Some((caller, _)) = &media {
+            caller.take_answer(&ok);
+        }
         let dialog = call.ack().await;
         self.callee.receive("ACK").await;
-        caller.hears(self.callee);
-        callee.hears(self.caller);
+        if let Some((caller, callee)) = &media {
+            caller.hears(self.callee);
+            callee.hears(self.caller);
+        }
         dialog
     }
 }

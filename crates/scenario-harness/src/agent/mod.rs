@@ -130,7 +130,7 @@ pub use server_txn::{Respond, ServerTxn};
 pub use step::StepError;
 pub use ua::{Agent, Inbound};
 pub use voice::AgentMedia;
-pub(crate) use voice::{AgentVoice, Voices};
+pub(crate) use voice::{AgentVoice, RunVoices};
 pub use waiver::WaiverScope;
 
 // Crate-internal seams: the Send agent factory (`loadbind`) and the shared-

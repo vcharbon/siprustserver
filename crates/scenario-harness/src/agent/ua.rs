@@ -429,7 +429,7 @@ impl Agent {
     pub(super) fn sight_bye(&self, msg: &SipMessage) {
         if let SipMessage::Request(r) = msg {
             if r.method() == "BYE" {
-                self.voice.hang_up(r.call_id().as_str());
+                self.voice.hang_up(&self.name, r.call_id().as_str());
             }
         }
     }

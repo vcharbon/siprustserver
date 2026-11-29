@@ -16,7 +16,7 @@ use super::dialog_gate::{render_dialog_panic, surviving_verdicts};
 use super::failure_dump::Judges;
 use super::media_gate::{media_gate, render_media_panic, MediaSetup};
 use super::waiver::{apply_waivers, WaiverState};
-use super::Voices;
+use super::RunVoices;
 use crate::report::wire::facets;
 
 /// The recorder's addr → party-name map (first name per bind) — resolves the
@@ -184,7 +184,7 @@ pub(super) struct CseqGate {
     /// What the media rules check the run with: they gate here too.
     media: MediaSetup,
     /// The run's voices: what each listener heard gates here too.
-    voices: Arc<Voices>,
+    voices: Arc<RunVoices>,
 }
 
 impl CseqGate {
@@ -195,7 +195,7 @@ impl CseqGate {
         recorder: Recorder,
         judges: Judges,
         media: MediaSetup,
-        voices: Arc<Voices>,
+        voices: Arc<RunVoices>,
     ) -> Self {
         Self { name, channel, armed: Cell::new(true), waivers, recorder, judges, media, voices }
     }

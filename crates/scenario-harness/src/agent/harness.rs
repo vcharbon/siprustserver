@@ -131,7 +131,7 @@ pub struct Harness {
     /// held ([`with_transit_delay_and_send_fate`](Self::with_transit_delay_and_send_fate)).
     lossy: bool,
     /// The media of its agents ([`Agent::media`]), judged at `finish`.
-    voices: Arc<super::Voices>,
+    voices: Arc<super::RunVoices>,
 }
 
 impl Harness {
@@ -221,7 +221,7 @@ impl Harness {
         );
         let waivers: Rc<RefCell<Vec<WaiverState>>> = Rc::new(RefCell::new(Vec::new()));
         let media = MediaSetup { streams: stream_options.clone(), ..MediaSetup::default() };
-        let voices = Arc::new(super::Voices::new(wrapped.recording.clone(), recorder.clone()));
+        let voices = Arc::new(super::RunVoices::new(wrapped.recording.clone(), recorder.clone()));
         let cseq_gate = CseqGate::new(
             name.clone(),
             wrapped.recording.channel(),

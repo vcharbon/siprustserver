@@ -5,7 +5,7 @@
 //! clips by `media-harness`'s classifier.
 
 use std::net::SocketAddr;
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use media_harness::player::{Heard, Script, ToneEvent, Verb};
@@ -13,7 +13,7 @@ use media_harness::{classify, Classification, ClassifyOptions, ClipName};
 use sip_message::sdp_doc::SdpDirection;
 use sip_message::{SipRequest, SipResponse};
 
-use super::{AgentVoice, Voice};
+use super::{AgentVoice, RunVoices, Voice};
 use crate::agent::Agent;
 
 /// The media of one agent: its verbs and its expectations. Every verb but
@@ -45,21 +45,25 @@ impl AgentMedia {
     /// next even RTP port of the agent's address, its sends watched by the
     /// run's ledger. Returns the address it receives RTP at.
     pub async fn bind(&self) -> SocketAddr {
-        if let Some(voice) = self.hold.voice() {
+        let voices = self.run().built();
+        if let Some(voice) = voices.voice_of(&self.agent) {
             return voice.local;
         }
-        let Some(run) = &self.hold.run else {
+        voices.bind(&self.agent, self.ip).await.local
+    }
+
+    /// The run's voices, built at the first bind.
+    #[track_caller]
+    fn run(&self) -> &RunVoices {
+        let Some(run) = self.hold.0.as_deref() else {
             panic!("{} is bound on no harness and has no media view", self.agent);
         };
-        let voice = run.bind(&self.agent, self.ip).await;
-        let local = voice.local;
-        *self.hold.bound.lock().unwrap_or_else(PoisonError::into_inner) = Some(voice);
-        local
+        run
     }
 
     #[track_caller]
     fn voice(&self) -> Arc<Voice> {
-        self.hold.voice().unwrap_or_else(|| panic!("{} has bound no media", self.agent))
+        self.hold.voice(&self.agent).unwrap_or_else(|| panic!("{} has bound no media", self.agent))
     }
 
     /// The address the agent receives RTP at.
@@ -115,10 +119,7 @@ impl AgentMedia {
     /// call. A `speaker` the test let speak and that sent nothing fails it.
     #[track_caller]
     pub fn hears(&self, speaker: &Agent) {
-        let Some(run) = &self.hold.run else {
-            panic!("{} is bound on no harness", self.agent);
-        };
-        run.hears(self.voice(), speaker.media().voice());
+        self.run().built().hears(self.voice(), speaker.media().voice());
     }
 
     /// Say the agent's own clip from now on, again and again.
@@ -194,10 +195,7 @@ impl AgentMedia {
     /// Declare that the agent's player refuses `count` sends by the run's end.
     #[track_caller]
     pub fn declare_refused(&self, count: u64) {
-        let Some(run) = &self.hold.run else {
-            panic!("{} is bound on no harness", self.agent);
-        };
-        run.declare_refused(&self.agent, count);
+        self.run().built().declare_refused(&self.agent, count);
     }
 
     /// What the agent heard so far.

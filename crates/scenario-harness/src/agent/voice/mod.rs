@@ -6,6 +6,7 @@
 //! receipt (§8.3.2), and never after the BYE of its call (RFC 3261 §15).
 //!
 //! - `description`: the session description a voice states.
+//! - `state`: what a voice states, says and took part in.
 //! - `talk`: the plays that say a clip for as long as the voice talks.
 //! - `run`: the run's voices, the ledger of their sends, who hears whom.
 //! - `judgement`: the end-of-run judgement of what each listener heard.
@@ -14,6 +15,7 @@
 mod description;
 mod judgement;
 mod run;
+mod state;
 mod talk;
 mod verbs;
 
@@ -24,223 +26,55 @@ use std::time::Duration;
 use media_harness::player::{Heard, Player, Script, Verb};
 use media_harness::ClipName;
 use sip_message::sdp_doc::SdpDirection;
-use sip_message::sdp_stream::first_audio_stream;
-use tokio::time::Instant;
 
-pub(crate) use run::Voices;
+pub(crate) use run::{RunVoices, Voices};
 pub use verbs::AgentMedia;
 
+use state::{receives, sends, Far, FarStated, Mark, Said, Spoken, State};
 use talk::Talk;
 
-/// The agent's hold on its media: the run's voices it binds through, and its
-/// own voice once bound, shared by every clone of the agent.
+/// The agent's hold on its media: the run's voices when a harness binds the
+/// agent, none for an agent of a load binder. Its voice, once bound, is the
+/// run's voice of its name, so every clone of the agent shares it; an agent
+/// that binds no media holds this pointer and nothing else.
 #[derive(Clone, Default)]
-pub(crate) struct AgentVoice {
-    run: Option<Arc<Voices>>,
-    bound: Arc<Mutex<Option<Arc<Voice>>>>,
-}
+pub(crate) struct AgentVoice(Option<Arc<RunVoices>>);
 
 impl AgentVoice {
+    /// The hold of an agent no harness binds: no media, nothing allocated.
+    pub(crate) const NONE: AgentVoice = AgentVoice(None);
+
     /// The hold of an agent bound on a harness, which binds its media through
     /// `run`.
-    pub(crate) fn on(run: Arc<Voices>) -> Self {
-        Self { run: Some(run), bound: Arc::default() }
+    pub(crate) fn on(run: Arc<RunVoices>) -> Self {
+        Self(Some(run))
     }
 
-    /// The voice, once bound.
-    fn voice(&self) -> Option<Arc<Voice>> {
-        self.bound.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    /// The run's voices, once a bind built them.
+    fn voices(&self) -> Option<&Voices> {
+        self.0.as_ref()?.get()
     }
 
-    /// The voice stops for good when the BYE of `call_id` is sent or
-    /// received, `call_id` being its call's.
-    pub(crate) fn hang_up(&self, call_id: &str) {
-        if let Some(voice) = self.voice() {
+    /// The voice of `agent`, once bound.
+    fn voice(&self, agent: &str) -> Option<Arc<Voice>> {
+        self.voices()?.voice_of(agent)
+    }
+
+    /// The voice of `agent` stops for good when the BYE of `call_id` is sent
+    /// or received, `call_id` being its call's.
+    pub(crate) fn hang_up(&self, agent: &str, call_id: &str) {
+        if let Some(voice) = self.voice(agent) {
             voice.hang_up(call_id);
         }
     }
 
-    /// Before the BYE of a call between this agent and `far`: let the run's
+    /// Before the BYE of a call between `agent` and `far`: let the run's
     /// media calls go on until each listener heard enough to be judged
     /// ([`Voices::let_talk`]). Nothing when neither bound media.
-    pub(crate) async fn talk_enough(&self, far: &AgentVoice) {
-        let bound = self.voice().is_some() || far.voice().is_some();
-        if let Some(run) = self.run.as_ref().filter(|_| bound) {
-            run.let_talk().await;
-        }
-    }
-}
-
-/// The far party's description of a stream: where it receives RTP and which
-/// way it lets media flow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Far {
-    rtp: Option<SocketAddr>,
-    direction: SdpDirection,
-}
-
-impl Far {
-    /// The first audio stream `body` describes, `None` when it describes none.
-    fn of(body: &[u8]) -> Option<Self> {
-        first_audio_stream(body).map(|s| Self { rtp: s.rtp, direction: s.direction })
-    }
-}
-
-/// What a voice heard up to an instant: the samples, the events and the
-/// datagrams, so what came after is judged on its own.
-#[derive(Debug, Clone, Copy, Default)]
-struct Mark {
-    samples: usize,
-    events: usize,
-    packets: u64,
-}
-
-impl Mark {
-    fn of(heard: &Heard) -> Self {
-        Self { samples: heard.pcm.len(), events: heard.events.len(), packets: heard.packets }
-    }
-}
-
-/// One span a voice said a clip over: from its start to its end, `None`
-/// while it goes on.
-#[derive(Debug, Clone, Copy)]
-struct Said {
-    clip: ClipName,
-    from: Instant,
-    until: Option<Instant>,
-}
-
-impl Said {
-    /// How long the span lasted, up to now while it goes on.
-    fn length(&self) -> Duration {
-        self.until.unwrap_or_else(Instant::now).saturating_duration_since(self.from)
-    }
-}
-
-/// One call a voice took part in: its Call-ID, what the voice had heard when
-/// it began, the spans it said a clip over, the time telephone events took
-/// from them, the far party's description last in force, whether the test
-/// silenced the voice or held the call at some point of it, and whether the
-/// test declared what the voice hears in it unjudged. What it heard in the
-/// call runs to the beginning of its next call.
-#[derive(Debug)]
-struct CallSpan {
-    call_id: String,
-    from: Mark,
-    said: Vec<Said>,
-    events: Duration,
-    far: Option<Far>,
-    silenced: bool,
-    held: bool,
-    unjudged: bool,
-}
-
-/// What a voice did in one of its calls, as the listener judgement reads
-/// it: how long it said each clip, events taken out, the far party's
-/// description last in force, and what the test did to it in the call.
-#[derive(Debug, Clone, Default)]
-pub(super) struct Spoken {
-    pub(super) said: Vec<(ClipName, Duration)>,
-    pub(super) far: Option<FarStated>,
-    pub(super) silenced: bool,
-    pub(super) held: bool,
-    pub(super) unjudged: bool,
-}
-
-/// What the far party's description in force states: its direction, or
-/// that it states no address.
-#[derive(Debug, Clone, Copy)]
-pub(super) enum FarStated {
-    Direction(SdpDirection),
-    NoAddress,
-}
-
-/// A voice's state: what it says, the directions in force and stated, the
-/// far party's description in force and the one it answers next, whether
-/// the answer it wrote and has not sent yet closes its sending, and the
-/// calls it took part in, the last its current one unless it ended.
-#[derive(Debug)]
-struct State {
-    saying: Option<ClipName>,
-    wish: SdpDirection,
-    own: Option<SdpDirection>,
-    offered_with: Option<SdpDirection>,
-    stated: SdpDirection,
-    to_answer: Option<Far>,
-    answering_closed: bool,
-    far: Option<Far>,
-    calls: Vec<CallSpan>,
-    ended: bool,
-    written: Option<String>,
-    version: u64,
-    mark: Mark,
-    sending: Option<(SocketAddr, ClipName)>,
-}
-
-impl State {
-    /// The voice takes part in `call_id`'s call from now: a call other than
-    /// its current one begins with nothing in force.
-    fn join(&mut self, call_id: &str, heard: &Heard) {
-        let current = self.calls.last().is_some_and(|c| c.call_id == call_id);
-        if current && !self.ended {
-            return;
-        }
-        self.calls.push(CallSpan {
-            call_id: call_id.to_string(),
-            from: Mark::of(heard),
-            said: Vec::new(),
-            events: Duration::ZERO,
-            far: None,
-            silenced: false,
-            held: false,
-            unjudged: false,
-        });
-        self.note_intent();
-        self.ended = false;
-        self.answering_closed = false;
-        self.own = None;
-        self.far = None;
-    }
-
-    /// The current call, unless it ended, notes what the test asks of the
-    /// voice now: silent when it says nothing or wishes not to send, holding
-    /// when it wishes not to receive.
-    fn note_intent(&mut self) {
-        let silenced = self.saying.is_none() || !sends(self.wish);
-        let held = !receives(self.wish);
-        if let Some(call) = self.calls.last_mut().filter(|_| !self.ended) {
-            call.silenced |= silenced;
-            call.held |= held;
-        }
-    }
-
-    /// Whether the voice said a clip in its current call.
-    fn spoke(&self) -> bool {
-        self.calls.last().is_some_and(|c| !c.said.is_empty())
-    }
-
-    /// The voice says `clip` from now in its current call, the span it said
-    /// before ended.
-    fn begin_saying(&mut self, clip: ClipName) {
-        self.end_saying();
-        if let Some(call) = self.calls.last_mut() {
-            call.said.push(Said { clip, from: Instant::now(), until: None });
-        }
-    }
-
-    /// The span the voice says a clip over ends now.
-    fn end_saying(&mut self) {
-        let open = self.calls.last_mut().and_then(|c| c.said.last_mut());
-        if let Some(said) = open.filter(|s| s.until.is_none()) {
-            said.until = Some(Instant::now());
-        }
-    }
-
-    /// The far party's description `far` is in force in the current call.
-    fn put_in_force(&mut self, far: Far) {
-        self.far = Some(far);
-        if let Some(call) = self.calls.last_mut() {
-            call.far = Some(far);
+    pub(crate) async fn talk_enough(&self, agent: &str, far: &str) {
+        let Some(voices) = self.voices() else { return };
+        if voices.voice_of(agent).is_some() || voices.voice_of(far).is_some() {
+            voices.let_talk().await;
         }
     }
 }
@@ -260,22 +94,7 @@ impl Voice {
     /// `player` bound at `local`; it says its own clip once a call lets it.
     fn new(agent: String, clip: ClipName, local: SocketAddr, player: Player) -> Self {
         let player = Arc::new(player);
-        let state = State {
-            saying: Some(clip),
-            wish: SdpDirection::SendRecv,
-            own: None,
-            offered_with: None,
-            stated: SdpDirection::SendRecv,
-            to_answer: None,
-            answering_closed: false,
-            far: None,
-            calls: Vec::new(),
-            ended: false,
-            written: None,
-            version: 0,
-            mark: Mark::default(),
-            sending: None,
-        };
+        let state = State::new(clip);
         Self {
             agent,
             clip,
@@ -542,12 +361,14 @@ impl Voice {
     }
 }
 
-/// Whether `direction` lets its author send.
-fn sends(direction: SdpDirection) -> bool {
-    matches!(direction, SdpDirection::SendRecv | SdpDirection::SendOnly)
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Whether `direction` lets its author receive.
-fn receives(direction: SdpDirection) -> bool {
-    matches!(direction, SdpDirection::SendRecv | SdpDirection::RecvOnly)
+    #[test]
+    fn an_agent_that_binds_no_media_holds_one_null_pointer_built_as_a_constant() {
+        const HELD: AgentVoice = AgentVoice::NONE;
+        assert!(HELD.0.is_none());
+        assert_eq!(std::mem::size_of::<AgentVoice>(), std::mem::size_of::<usize>());
+    }
 }

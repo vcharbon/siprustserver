@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use layer_harness::{NetworkTag, Recorder};
 use media_harness::player::{Player, PlayerConfig, FRAME_SAMPLES, PTIME};
@@ -34,6 +34,61 @@ const QUEUE_MAX: usize = 1024;
 /// How long [`Voices::let_talk`] lets a call run at most: three clips.
 const TALK_STEPS: usize = 300;
 
+/// The run's voices as a harness and its agents share them: built at the
+/// run's first media bind or player, never for a run that binds none.
+pub(crate) struct RunVoices {
+    built: OnceLock<Voices>,
+    recording: RecordingSignalingNetwork,
+    recorder: Recorder,
+}
+
+impl RunVoices {
+    /// The voices of the run `recording` records on `recorder`, not built.
+    pub(crate) fn new(recording: RecordingSignalingNetwork, recorder: Recorder) -> Self {
+        Self { built: OnceLock::new(), recording, recorder }
+    }
+
+    /// The run's voices, once built.
+    pub(crate) fn get(&self) -> Option<&Voices> {
+        self.built.get()
+    }
+
+    /// The run's voices, built now if they were not.
+    pub(crate) fn built(&self) -> &Voices {
+        self.built.get_or_init(|| Voices::new(self.recording.clone(), self.recorder.clone()))
+    }
+
+    /// Every voice stops sending; nothing when none was built.
+    pub(crate) fn quiet(&self) {
+        if let Some(voices) = self.get() {
+            voices.quiet();
+        }
+    }
+
+    /// Watch the refused sends of `player`, a simulated party's named
+    /// `name`, on the run's ledger.
+    pub(crate) fn watch(&self, name: &str, player: &Player) {
+        self.built().watch(name, player);
+    }
+
+    /// Assert that no player met a refused send but those declared.
+    pub(crate) fn check_sends(&self) {
+        if let Some(voices) = self.get() {
+            voices.check_sends();
+        }
+    }
+
+    /// [`Voices::misheard_findings`], none when no voice was built.
+    pub(crate) fn misheard_findings(&self) -> Vec<RfcFinding> {
+        self.get().map(Voices::misheard_findings).unwrap_or_default()
+    }
+
+    /// [`Voices::misheard_failure`], `None` when no voice was built.
+    pub(crate) fn misheard_failure(&self, run: &str) -> Option<String> {
+        self.get()?.misheard_failure(run)
+    }
+}
+
 /// The run's voices.
 pub(crate) struct Voices {
     recording: RecordingSignalingNetwork,
@@ -46,7 +101,7 @@ pub(crate) struct Voices {
 
 impl Voices {
     /// The voices of the run `recording` records on `recorder`.
-    pub(crate) fn new(recording: RecordingSignalingNetwork, recorder: Recorder) -> Self {
+    fn new(recording: RecordingSignalingNetwork, recorder: Recorder) -> Self {
         Self {
             recording,
             recorder,
@@ -91,6 +146,11 @@ impl Voices {
         let voice = Arc::new(Voice::new(agent.to_string(), clip, at, player));
         lock(&self.bound).push(voice.clone());
         voice
+    }
+
+    /// The voice `agent` bound, if it did.
+    pub(super) fn voice_of(&self, agent: &str) -> Option<Arc<Voice>> {
+        lock(&self.bound).iter().find(|v| v.agent == agent).cloned()
     }
 
     fn take_port(&self) -> u16 {
