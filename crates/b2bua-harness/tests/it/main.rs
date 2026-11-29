@@ -91,6 +91,7 @@ mod foreign_dialog_tag;
 mod fork_straggler_no_leak;
 mod forked_callee_per_fork_cseq;
 mod forked_callee_rejection_tag;
+mod generation_pin;
 mod going_away_gate;
 mod header_lines;
 mod held_request;
