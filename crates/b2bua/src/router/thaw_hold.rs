@@ -5,7 +5,9 @@
 //! arrival order, once the fence no longer holds their call, ahead of the work
 //! of the turn that finds them free. What a replication command offers a call
 //! (a meeting, a reconcile, a drop) is never held: it reaches the call ahead
-//! of them. Past [`HELD_MAX`] held events a new one is not held.
+//! of them. Past [`HELD_MAX`] held events, one of a call with none held is
+//! not held; one of a call with events held still goes behind them, so a
+//! call's events keep their order.
 
 use std::collections::VecDeque;
 
@@ -44,8 +46,8 @@ impl ThawHold {
     }
 
     /// `event`, of `call_ref`, back when the loop takes it in now; `None`
-    /// when it is held: while `fence` holds its call or events of its call
-    /// are held, and fewer than [`HELD_MAX`] are.
+    /// when it is held: behind the events of its call held, at any count, or
+    /// while `fence` holds its call and fewer than [`HELD_MAX`] are held.
     fn take_of(
         &mut self,
         fence: &ThawFence,
@@ -54,7 +56,7 @@ impl ThawHold {
         arrival: Arrival,
     ) -> Option<(CallEvent, Arrival)> {
         let behind_its_own = self.held.iter().any(|(held, ..)| *held == call_ref);
-        if self.held.len() >= HELD_MAX || (!behind_its_own && !fence.holds(&call_ref)) {
+        if !behind_its_own && (self.held.len() >= HELD_MAX || !fence.holds(&call_ref)) {
             return Some((event, arrival));
         }
         self.held.push_back((call_ref, event, arrival));
