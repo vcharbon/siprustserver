@@ -14,8 +14,8 @@ use crate::obligations::{Obligation, ObligationKind};
 /// Tell the shell, through `effects`, each side of `call`'s anchor whose far
 /// address or direction it was not told yet, the caller side's first, and
 /// note it told: an IP literal as [`AnchorCommand::Far`], a domain as
-/// [`AnchorCommand::Unaddressed`], once per domain stated, whatever its
-/// direction. A call carrying no grant, a side with no far address, and
+/// [`AnchorCommand::Unaddressed`], once while the side names a domain,
+/// whatever its direction. A call carrying no grant, a side with no far address, and
 /// a side told already are left as they are. Idempotent.
 pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     let Some(mut anchor) = anchor_of(call) else { return };

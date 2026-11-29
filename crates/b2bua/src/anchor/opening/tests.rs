@@ -12,11 +12,13 @@ use crate::anchor::{Answer, Probe, SessionReport, Unreachable};
 use crate::limiter::release_queue::ReleaseFlush;
 
 /// A relay port whose openings answer a grant after `delay`, or never while
-/// `hung`, logging every opening asked and every command sent.
+/// `hung`, and whose commands are never answered while `sends_hung`, logging
+/// every opening asked and every command sent.
 #[derive(Default)]
 struct Slow {
     delay: Duration,
     hung: AtomicBool,
+    sends_hung: AtomicBool,
     asked: AtomicUsize,
     granted: Mutex<Vec<String>>,
     sent: Mutex<Vec<AnchorCommand>>,
@@ -41,6 +43,9 @@ impl AnchorPort for Slow {
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
         self.sent.lock().unwrap().push(command.clone());
+        if self.sends_hung.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         Ok(Answer::Released(SessionReport::default()))
     }
 
@@ -161,6 +166,27 @@ async fn an_opening_behind_a_queue_past_its_admission_bound_is_refused_at_once()
     assert_eq!(rig.slow.asked.load(Ordering::SeqCst), 0, "the relay is not asked");
     let counts = rig.queue.counts();
     assert_eq!((counts.refused_behind, counts.refused_full), (1, 0));
+}
+
+/// A relay that stops answering: a command handed over waits behind the one
+/// in flight, and once it waited past the admission wait every opening is
+/// refused from the queue's state, before the breaker counted any miss.
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_stops_answering_is_met_by_the_admission_before_the_breaker() {
+    let slow = Slow { hung: true.into(), sends_hung: true.into(), ..Slow::default() };
+    let rig = Rig::new(slow, RelayBounds { in_flight: 1, ..RelayBounds::default() });
+    for name in ["x", "y"] {
+        rig.queue.push(AnchorCommand::Release(Release::new(name)));
+    }
+    settle().await;
+    assert_eq!(rig.sent(), [AnchorCommand::Release(Release::new("x"))], "y waits");
+    advance_settled(rig.bounds.admit_wait + Duration::from_millis(1)).await;
+    for name in ["a", "b", "c", "d"] {
+        let (answer, waited) = rig.open(name, budget(Duration::from_secs(5))).await;
+        assert_eq!((answer, waited), (refused(QUEUE_BEHIND), Duration::ZERO));
+    }
+    assert_eq!(rig.slow.asked.load(Ordering::SeqCst), 0, "no opening tried, no miss");
+    assert!(!rig.breaker.is_open(Instant::now()));
 }
 
 /// A drained worker's flush waits for an opening missed and still awaited:

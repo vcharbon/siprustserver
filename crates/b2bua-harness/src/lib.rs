@@ -551,6 +551,20 @@ impl B2buaSut {
         &self.metrics
     }
 
+    /// What the command queue of the media relay the worker was given
+    /// counted (`B2buaCore::relay_counts`); `None` for a worker given none.
+    #[cfg(feature = "media")]
+    pub fn relay_counts(&self) -> Option<b2bua::anchor::RelayCounts> {
+        self._core.relay_counts()
+    }
+
+    /// What the command queue of the media relay the worker was given holds
+    /// now (`B2buaCore::relay_backlog`); `None` for a worker given none.
+    #[cfg(feature = "media")]
+    pub fn relay_backlog(&self) -> Option<b2bua::anchor::RelayBacklog> {
+        self._core.relay_backlog()
+    }
+
     /// The clock the core stamps its records with.
     pub fn clock(&self) -> &Clock {
         &self.clock

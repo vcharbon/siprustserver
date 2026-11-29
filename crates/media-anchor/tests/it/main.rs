@@ -2,6 +2,7 @@
 //! the paused clock and the recorded fabric.
 
 mod altered_path;
+mod admission;
 mod basic_call;
 mod capture;
 mod core_slot;
