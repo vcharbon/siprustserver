@@ -69,6 +69,8 @@ mod failure_dump_names_the_node;
 mod fallback_100_behind_a_stalled_outbox;
 mod fault_primitives;
 mod forward_flush_never_regresses_backup_progress;
+mod generation_pin;
+mod generation_pin_off_wire;
 mod ghost_of_a_departed_primary;
 
 mod held_cancel_takeover;

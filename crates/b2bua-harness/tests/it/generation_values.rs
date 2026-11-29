@@ -260,3 +260,49 @@ async fn the_decision_is_handed_the_generation_the_call_pinned() {
     let named = consults_of_a_refused_call("generation-values-decision-unpinned", None).await;
     assert_eq!(named, [("new_call_under", None), ("call_failure", None)]);
 }
+
+/// A re-route reads the generation the call pinned, not the one current when
+/// it dials: a call created under generation 1, inside the trust domain, is
+/// re-routed to bob once he refuses it busy, after generation 2, the privacy
+/// service, became current; both INVITEs relay the caller's asserted identity.
+#[tokio::test(start_paused = true)]
+async fn a_reroute_dials_under_the_generation_the_call_pinned() {
+    let trusted = GenerationValues { privacy_service: false, ..GenerationValues::default() };
+    let source = Arc::new(Held::new(1, vec![(1, trusted), (2, GenerationValues::default())]));
+    let given = source.clone();
+    let s = B2buaScene::with_b2bua("generation-values-reroute", move |bob| {
+        let engine = ScriptedDecisionEngine::builder()
+            .fallback(move |_| {
+                let mut route = route_to("127.0.0.1", bob);
+                route.callback_context = Some("reroute".into());
+                CallTreatment::Route(route)
+            })
+            .on_failure(move |_| CallTreatment::Route(route_to("127.0.0.1", bob)))
+            .build();
+        B2buaSut::builder(Arc::new(engine)).generations(given)
+    })
+    .await;
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_sdp(OFFER)
+        .with_header("Privacy", "id")
+        .with_header(PAI, CALLER_PAI)
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    let mut first = s.bob.receive("INVITE").await;
+    assert_eq!(req_lines(first.request(), PAI), [CALLER_PAI], "the route under generation 1");
+    source.switch_to(2);
+    first.respond(486, "Busy Here").await;
+    s.bob.receive("ACK").await;
+
+    let mut rerouted = s.bob.receive("INVITE").await;
+    assert_eq!(req_lines(rerouted.request(), PAI), [CALLER_PAI], "the re-route under 1");
+    rerouted.respond(200, "OK").with_sdp(OFFER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    s.hangup(&mut dialog).await;
+    let _report = s.finish().await;
+}
