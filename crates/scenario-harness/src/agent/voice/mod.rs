@@ -68,6 +68,11 @@ impl AgentVoice {
         self.voices()?.voice_of(agent)
     }
 
+    /// Whether `agent` bound its media.
+    pub(crate) fn bound(&self, agent: &str) -> bool {
+        self.voice(agent).is_some()
+    }
+
     /// The voice of `agent` stops for good when the BYE of `call_id` is sent
     /// or received, `call_id` being its call's.
     pub(crate) fn hang_up(&self, agent: &str, call_id: &str) {
@@ -187,9 +192,10 @@ impl Voice {
     /// The description the voice offers: its address and its wish; what it
     /// sends changes only once the offer is answered.
     fn offer(&self) -> String {
+        let heard = Mark::of(&self.player.heard());
         let mut state = self.state();
         let direction = state.wish;
-        state.offered_with = Some(direction);
+        state.offered_with = Some((direction, heard));
         self.write(&mut state, direction)
     }
 
@@ -220,7 +226,7 @@ impl Voice {
         };
         let heard = self.player.heard();
         let mut state = self.state();
-        state.join(call_id, &heard);
+        state.join(call_id, Mark::of(&heard));
         state.to_answer = Some(far);
         state.answering_closed = false;
         self.apply(&mut state);
@@ -250,10 +256,10 @@ impl Voice {
         };
         let heard = self.player.heard();
         let mut state = self.state();
-        let Some(offered) = state.offered_with.take() else {
+        let Some((offered, offered_from)) = state.offered_with.take() else {
             panic!("{} took an answer to no offer", self.agent);
         };
-        state.join(call_id, &heard);
+        state.join(call_id, offered_from);
         state.own = Some(offered);
         state.put_in_force(far);
         state.mark = Mark::of(&heard);

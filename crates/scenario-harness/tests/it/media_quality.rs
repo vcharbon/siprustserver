@@ -22,14 +22,15 @@ const BOB_MEDIA: &str = "127.0.0.1:16386";
 /// The transit of the runs' fabric.
 const TRANSIT_MS: u64 = 100;
 
-/// A fabric that loses the media datagrams bob sends alice numbered in
-/// `lost`, from zero, one of 20 ms each.
+/// A fabric that loses the PCMU packets bob sends alice numbered in `lost`,
+/// from zero, one of 20 ms each; his RTCP on the same port is delivered.
 fn losing_bob(lost: Range<usize>) -> SendFate {
     let (bob, alice): (SocketAddr, SocketAddr) =
         (BOB_MEDIA.parse().unwrap(), ALICE_MEDIA.parse().unwrap());
     let sent = Arc::new(AtomicUsize::new(0));
-    Arc::new(move |from, to, _| {
-        let toward_alice = from == bob && to == alice;
+    Arc::new(move |from, to, datagram| {
+        let pcmu = datagram.get(1).is_some_and(|marker_and_type| marker_and_type & 0x7f == 0);
+        let toward_alice = from == bob && to == alice && pcmu;
         let nth = sent.fetch_add(usize::from(toward_alice), Ordering::SeqCst);
         if toward_alice && lost.contains(&nth) {
             Fate::Lose
@@ -162,4 +163,16 @@ async fn a_waiver_of_the_listener_judgement_for_another_listener_leaves_the_fail
     })
     .await;
     assert!(failed.panic.contains("(600 ms never heard"), "{}", failed.panic);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_listener_whose_first_300_ms_are_cut_passes_degraded() {
+    let h = harness("media-quality-cut-at-the-start", 0..15, None);
+    ten_seconds(&h).await;
+    let heard = alice_heard(&h.finish().await);
+    assert!(heard.detail.starts_with("degraded: "), "{heard:?}");
+    assert!(
+        heard.detail.contains("(300 ms never heard, 0 ms heard silent or unclear)"),
+        "{heard:?}"
+    );
 }

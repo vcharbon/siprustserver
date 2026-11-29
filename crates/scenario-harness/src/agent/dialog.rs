@@ -597,9 +597,6 @@ impl<'a> InDialogRequest<'a> {
             &self.remote_emits,
         );
         let wire = emitted_wire(&msg, &headers);
-        if matches!(self.method, InDialogMethod::Bye) {
-            self.agent.voice.hang_up(&self.agent.name, &self.dialog.call_id);
-        }
         self.agent.try_send_emitted(&msg, &wire, dst).await?;
         let txn = InDialogTxn::new(
             self.agent.clone(),

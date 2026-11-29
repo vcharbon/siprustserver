@@ -145,9 +145,10 @@ impl RunReport {
         Self { stream_options: options, ..self }
     }
 
-    /// Seed the memoized RFC finding set with one already evaluated over the
+    /// Seed the memoized finding set with one already evaluated over the
     /// SAME `events` this report carries (the `finish` paths run the suite for
-    /// the hard gate and hand the result here). No-op if already seeded.
+    /// the hard gate and hand the result here, the listener judgement's
+    /// findings after it). No-op if already seeded.
     pub(crate) fn seed_rfc_findings(&self, findings: Vec<sip_net_testkit::RfcFinding>) {
         let _ = self.rfc_findings.set(findings);
     }
@@ -169,7 +170,9 @@ impl RunReport {
 
     /// The full RFC-suite finding set (advisory tags included) over the
     /// recorded events — `sip_net_testkit::evaluate_rfc_findings`, evaluated at most
-    /// once per report and shared by every consumer.
+    /// once per report and shared by every consumer — then, for a report a
+    /// `finish` path made, the listener judgement's findings (rules
+    /// `listener-heard` and `listener-degraded`).
     pub fn rfc_findings(&self) -> &[sip_net_testkit::RfcFinding] {
         self.rfc_findings.get_or_init(|| sip_net_testkit::evaluate_rfc_findings(&self.events))
     }

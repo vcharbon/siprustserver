@@ -266,7 +266,7 @@ impl Agent {
         // answers is retransmitted, the CORE owes the same ACK again. A hop ACK
         // to a non-2xx is cached too and never read — its final is absorbed as a
         // transaction-layer duplicate before the cache is ever consulted.
-        self.dialogs.note_sent(msg);
+        self.note_sent(msg);
         let wire = serialize(msg);
         if let SipMessage::Request(r) = msg {
             self.two_xx_acks.remember(r, &wire, dst);
@@ -282,7 +282,7 @@ impl Agent {
         wire: &[u8],
         dst: SocketAddr,
     ) -> Result<(), StepError> {
-        self.dialogs.note_sent(msg);
+        self.note_sent(msg);
         self.send_bytes(wire, dst).await
     }
 
@@ -308,9 +308,9 @@ impl Agent {
         wire: &[u8],
         dst: SocketAddr,
     ) -> Result<(), StepError> {
-        if self.dialogs.is_on() {
+        if self.dialogs.is_on() || self.voice.bound(&self.name) {
             if let Ok(msg) = self.txn.read(wire) {
-                self.dialogs.note_sent(&msg);
+                self.note_sent(&msg);
             }
         }
         self.send_bytes(wire, dst).await
@@ -418,15 +418,26 @@ impl Agent {
             return None;
         }
         if matches!(sighting.owner, Owner::Tu | Owner::TxnHopAck) && !sighting.repeat {
-            self.dialogs.sight(&msg, pkt.src);
+            self.sight(&msg, pkt.src);
         }
-        self.sight_bye(&msg);
         Some(msg)
     }
 
-    /// A BYE this UA takes, by whatever pull, ends its call's media at the
-    /// sighting (RFC 3261 §15).
-    pub(super) fn sight_bye(&self, msg: &SipMessage) {
+    /// What this UA takes, by whatever pull, meets its dialog table, and a
+    /// BYE ends its call's media at the sighting (RFC 3261 §15).
+    pub(super) fn sight(&self, msg: &SipMessage, src: SocketAddr) {
+        self.dialogs.sight(msg, src);
+        self.hang_up_at_bye(msg);
+    }
+
+    /// What this UA sends meets its dialog table, and a BYE ends its call's
+    /// media before it leaves.
+    fn note_sent(&self, msg: &SipMessage) {
+        self.dialogs.note_sent(msg);
+        self.hang_up_at_bye(msg);
+    }
+
+    fn hang_up_at_bye(&self, msg: &SipMessage) {
         if let SipMessage::Request(r) = msg {
             if r.method() == "BYE" {
                 self.voice.hang_up(&self.name, r.call_id().as_str());
@@ -599,8 +610,7 @@ impl Agent {
         let mut n = 0;
         while let Some(pkt) = self.ep.try_recv() {
             if let Ok(msg) = self.parse(&pkt.raw) {
-                self.dialogs.sight(&msg, pkt.src);
-                self.sight_bye(&msg);
+                self.sight(&msg, pkt.src);
             }
             n += 1;
         }

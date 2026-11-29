@@ -5,7 +5,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use media_harness::player::Heard;
+use media_harness::player::{Heard, PTIME};
 use media_harness::ClipName;
 use sip_message::sdp_doc::SdpDirection;
 use sip_message::sdp_stream::first_audio_stream;
@@ -56,11 +56,23 @@ impl Said {
         self.length_until(None)
     }
 
-    /// How long the span lasted up to `cut`, or wholly without one.
+    /// How much audio the span said up to `cut`, or wholly without one: a
+    /// packet time per frame sent, one at its start and one each packet time
+    /// after, the one at `cut` included and none at its stop.
     pub(super) fn length_until(&self, cut: Option<Instant>) -> Duration {
-        let until = self.until.unwrap_or_else(Instant::now);
-        let until = cut.map_or(until, |cut| until.min(cut));
-        until.saturating_duration_since(self.from)
+        let stopped = self.until.filter(|until| cut.is_none_or(|cut| *until <= cut));
+        let until = stopped.or(cut).unwrap_or_else(Instant::now);
+        let lasted = until.saturating_duration_since(self.from).as_micros();
+        let frame = PTIME.as_micros().max(1);
+        let frames = match stopped {
+            Some(_) => lasted.div_ceil(frame),
+            None => (lasted / frame).saturating_add(1),
+        };
+        let frames = u32::try_from(frames).unwrap_or(u32::MAX);
+        if until < self.from {
+            return Duration::ZERO;
+        }
+        PTIME.saturating_mul(frames)
     }
 }
 
@@ -113,7 +125,7 @@ pub(super) struct State {
     pub(super) saying: Option<ClipName>,
     pub(super) wish: SdpDirection,
     pub(super) own: Option<SdpDirection>,
-    pub(super) offered_with: Option<SdpDirection>,
+    pub(super) offered_with: Option<(SdpDirection, Mark)>,
     pub(super) stated: SdpDirection,
     pub(super) to_answer: Option<Far>,
     pub(super) answering_closed: bool,
@@ -148,16 +160,17 @@ impl State {
         }
     }
 
-    /// The voice takes part in `call_id`'s call from now: a call other than
-    /// its current one begins with nothing in force.
-    pub(super) fn join(&mut self, call_id: &str, heard: &Heard) {
+    /// The voice takes part in `call_id`'s call: a call other than its
+    /// current one begins with nothing in force, what the voice heard from
+    /// `from` on its own.
+    pub(super) fn join(&mut self, call_id: &str, from: Mark) {
         let current = self.calls.last().is_some_and(|c| c.call_id == call_id);
         if current && !self.ended {
             return;
         }
         self.calls.push(CallSpan {
             call_id: call_id.to_string(),
-            from: Mark::of(heard),
+            from,
             said: Vec::new(),
             events: Duration::ZERO,
             far: None,

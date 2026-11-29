@@ -170,7 +170,7 @@ async fn a_speaker_the_network_cuts_300_ms_into_a_10_s_call_fails_its_listener()
         h.finish().await;
     })
     .await;
-    let cut = "alice heard bob's clip in its call 1: 9820 ms lost of the 10100 ms bob said in \
+    let cut = "alice heard bob's clip in its call 1: 9820 ms lost of the 10120 ms bob said in \
                time to be heard (9820 ms never heard, 0 ms heard silent or unclear), past the \
                500 ms the judgement accepts";
     assert!(failed.panic.contains(cut), "{}", failed.panic);
@@ -193,6 +193,24 @@ async fn another_clip_said_for_the_last_2_s_of_10_fails_the_listener() {
     assert!(failed.panic.contains("alice heard charlie's clip in"), "{}", failed.panic);
     assert!(failed.panic.contains("not bob's own clip (bob)"), "{}", failed.panic);
     assert!(!failed.panic.contains("bob heard"), "{}", failed.panic);
+}
+
+/// An element that loops alice's media back to her, as a relay that pairs
+/// a side with itself would: she hears her own clip, not bob's.
+#[tokio::test(start_paused = true)]
+async fn a_listener_that_hears_its_own_clip_fails_at_once() {
+    let failed = expect_failure(async {
+        let h = Harness::new("media-judged-own-clip");
+        let (alice, bob) = parties(&h).await;
+        let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+        bob.media().say_clip(ClipName::Alice);
+        h.advance(Duration::from_secs(4)).await;
+        callflow::hangup(&mut dialog, &bob).await;
+        h.finish().await;
+    })
+    .await;
+    assert!(failed.panic.contains("alice heard its own clip in "), "{}", failed.panic);
+    assert!(failed.panic.contains("not bob's own clip (bob)"), "{}", failed.panic);
 }
 
 #[tokio::test(start_paused = true)]

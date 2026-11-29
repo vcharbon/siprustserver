@@ -17,6 +17,8 @@ use crate::scene::{Anchored, ALICE_VOICE, BOB_VOICE, SIDE_A, SIDE_B};
 /// One clip of the reference set.
 const CLIP: Duration = Duration::from_secs(2);
 
+/// The relay forwards bob's media from his second packet on: alice's
+/// judgement reports the 20 ms she never heard, and passes.
 #[tokio::test(start_paused = true)]
 async fn the_media_variant_through_the_anchored_b2bua_crosses_the_relay_both_ways() {
     let anchored = Anchored::new("anchored-media-variant", 8).await;
@@ -39,8 +41,10 @@ async fn the_media_variant_through_the_anchored_b2bua_crosses_the_relay_both_way
         .filter(|f| f.rule == "listener-heard")
         .map(|f| f.detail.as_str())
         .collect();
-    assert_eq!(heard.len(), 2, "{heard:?}");
-    assert!(heard.iter().all(|d| d.contains(": 0 ms lost of the ")), "{heard:?}");
+    let alice_lost = "alice heard bob's clip in its call 1: 20 ms lost of the 2200 ms bob said";
+    let bob_lost = "bob heard alice's clip in its call 1: 0 ms lost of the 2180 ms alice said";
+    assert!(heard.len() == 2 && heard[0].starts_with(alice_lost), "{heard:?}");
+    assert!(heard[1].starts_with(bob_lost), "{heard:?}");
 }
 
 /// Alice holds the call and resumes it, each a re-INVITE through the B2BUA:

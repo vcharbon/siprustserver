@@ -4,6 +4,7 @@
 //! [`ListenerQuality`], each that fails the run waived by a waiver of its
 //! rule, `listener-heard`, for its listener or for any party.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use layer_harness::Recorder;
@@ -21,6 +22,7 @@ pub(crate) struct RunVoices {
     recording: RecordingSignalingNetwork,
     recorder: Recorder,
     quality: Mutex<ListenerQuality>,
+    quiet: AtomicBool,
     judged: OnceLock<Vec<(Level, RfcFinding)>>,
 }
 
@@ -33,6 +35,7 @@ impl RunVoices {
             recording,
             recorder,
             quality: Mutex::new(ListenerQuality::DEFAULT),
+            quiet: AtomicBool::new(false),
             judged: OnceLock::new(),
         }
     }
@@ -52,8 +55,10 @@ impl RunVoices {
         *lock(&self.quality) = quality;
     }
 
-    /// Every voice stops sending; nothing when none was built.
+    /// Every voice stops sending, for good: the run ends; nothing when none
+    /// was built.
     pub(crate) fn quiet(&self) {
+        self.quiet.store(true, Ordering::SeqCst);
         if let Some(voices) = self.get() {
             voices.quiet();
         }
@@ -80,13 +85,20 @@ impl RunVoices {
 
     /// The listener judgement's findings with `waivers` applied, one per
     /// listener judged: a failure a waiver covers is advisory, its detail
-    /// marked waived, and marks the waiver used. Judged at the first call,
-    /// the run's end.
+    /// marked waived, and marks the waiver used. Judged once the voices are
+    /// quiet, at the run's end, and judged anew at each call before.
     fn findings(&self, waivers: &[WaiverState]) -> Vec<(Level, RfcFinding)> {
-        let judged = self.judged.get_or_init(|| {
+        let judge = || {
             let quality = *lock(&self.quality);
             self.get().map(|voices| voices.judgements(&quality)).unwrap_or_default()
-        });
+        };
+        let fresh;
+        let judged = if self.quiet.load(Ordering::SeqCst) {
+            self.judged.get_or_init(judge)
+        } else {
+            fresh = judge();
+            &fresh
+        };
         judged
             .iter()
             .map(|(level, finding)| match covering(finding, waivers) {
