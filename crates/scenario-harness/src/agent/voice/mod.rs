@@ -121,7 +121,8 @@ impl Said {
 
 /// One call a voice took part in: its Call-ID, what the voice had heard when
 /// it began, the spans it said a clip over, the time telephone events took
-/// from them, the far party's description last in force, and whether the
+/// from them, the far party's description last in force, whether the test
+/// silenced the voice or held the call at some point of it, and whether the
 /// test declared what the voice hears in it unjudged. What it heard in the
 /// call runs to the beginning of its next call.
 #[derive(Debug)]
@@ -131,16 +132,20 @@ struct CallSpan {
     said: Vec<Said>,
     events: Duration,
     far: Option<Far>,
+    silenced: bool,
+    held: bool,
     unjudged: bool,
 }
 
 /// What a voice did in one of its calls, as the listener judgement reads
-/// it: how long it said each clip, events taken out, and the far party's
-/// description last in force.
+/// it: how long it said each clip, events taken out, the far party's
+/// description last in force, and what the test did to it in the call.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Spoken {
     pub(super) said: Vec<(ClipName, Duration)>,
     pub(super) far: Option<FarStated>,
+    pub(super) silenced: bool,
+    pub(super) held: bool,
     pub(super) unjudged: bool,
 }
 
@@ -188,12 +193,27 @@ impl State {
             said: Vec::new(),
             events: Duration::ZERO,
             far: None,
+            silenced: false,
+            held: false,
             unjudged: false,
         });
+        self.note_intent();
         self.ended = false;
         self.answering_closed = false;
         self.own = None;
         self.far = None;
+    }
+
+    /// The current call, unless it ended, notes what the test asks of the
+    /// voice now: silent when it says nothing or wishes not to send, holding
+    /// when it wishes not to receive.
+    fn note_intent(&mut self) {
+        let silenced = self.saying.is_none() || !sends(self.wish);
+        let held = !receives(self.wish);
+        if let Some(call) = self.calls.last_mut().filter(|_| !self.ended) {
+            call.silenced |= silenced;
+            call.held |= held;
+        }
     }
 
     /// Whether the voice said a clip in its current call.
@@ -429,13 +449,16 @@ impl Voice {
     fn say(&self, clip: Option<ClipName>) {
         let mut state = self.state();
         state.saying = clip;
+        state.note_intent();
         self.apply(&mut state);
     }
 
     /// Its wish for the stream's direction: send-only while it holds the call
     /// (RFC 3264 §8.4), in force once an exchange carries it.
     fn wish(&self, direction: SdpDirection) {
-        self.state().wish = direction;
+        let mut state = self.state();
+        state.wish = direction;
+        state.note_intent();
     }
 
     /// Stop sending for good, the call or not.
@@ -469,19 +492,7 @@ impl Voice {
         if let Some((_, own)) = said.iter_mut().find(|(clip, _)| *clip == self.clip) {
             *own = own.saturating_sub(span.events);
         }
-        Spoken { said, far, unjudged: span.unjudged }
-    }
-
-    /// Whether the test let the voice speak: it says a clip and wishes to
-    /// send.
-    fn let_speak(&self) -> bool {
-        let state = self.state();
-        state.saying.is_some() && sends(state.wish)
-    }
-
-    /// Whether the voice wishes to receive: it does not hold the call.
-    fn wishes_to_receive(&self) -> bool {
-        receives(self.state().wish)
+        Spoken { said, far, silenced: span.silenced, held: span.held, unjudged: span.unjudged }
     }
 
     /// What the voice hears in its current call is not judged.

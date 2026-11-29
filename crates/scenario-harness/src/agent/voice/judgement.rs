@@ -88,7 +88,8 @@ impl Hearing {
     /// heard no audio and the test kept it silent.
     fn silent(&self, spoken: &Spoken) -> Option<String> {
         let (listener, speaker) = (&self.listener, &self.speaker);
-        if speaker.let_speak() && listener.wishes_to_receive() {
+        let held = listener.spoken_in(self.listener_call).held;
+        if !spoken.silenced && !held {
             let stated = match spoken.far {
                 Some(FarStated::Direction(direction)) => format!("states a={}", direction.token()),
                 Some(FarStated::NoAddress) => "states no address".to_string(),
