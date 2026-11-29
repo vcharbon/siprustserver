@@ -31,8 +31,9 @@ pub struct AnchoredStream {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StreamAddress {
     /// RTP at this IP literal and port, and RTCP at `rtcp`: the stream's own
-    /// `a=rtcp` (RFC 3605 §2.1), else the port above RTP's (RFC 3550 §11);
-    /// `None` on RTP port 65535 with no `a=rtcp`.
+    /// `a=rtcp` (RFC 3605 §2.1), else the port above RTP's (RFC 3550 §11),
+    /// an `a=rtcp` on port 0 or at the unspecified address standing for
+    /// none; `None` on RTP port 65535 with no `a=rtcp` to use.
     At { rtp: SocketAddr, rtcp: Option<SocketAddr> },
     /// At an address that is no IP literal of its address type (a domain
     /// name, RFC 4566 §5.7), which the stack does not resolve.
@@ -71,8 +72,9 @@ pub fn anchored_stream(sdp: &[u8]) -> Option<AnchoredStream> {
 
 /// The stream `media` receives RTP of at `rtp`, with where it receives RTCP.
 fn received_at(media: &MediaLine, rtp: SocketAddr) -> StreamAddress {
+    let usable = |rtcp: &SocketAddr| !rtcp.ip().is_unspecified() && rtcp.port() != 0;
     let above = || rtp.port().checked_add(1).map(|port| SocketAddr::new(rtp.ip(), port));
-    StreamAddress::At { rtp, rtcp: stated_rtcp(media, rtp).or_else(above) }
+    StreamAddress::At { rtp, rtcp: stated_rtcp(media, rtp).filter(usable).or_else(above) }
 }
 
 /// `sdp` with its anchored stream received at `at`:
