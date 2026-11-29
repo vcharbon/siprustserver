@@ -123,7 +123,7 @@ pub struct B2buaSutBuilder {
 
 impl B2buaSutBuilder {
     /// Give the SUT `source`'s config generations: every call it creates pins
-    /// the source's current one ([`B2buaDeps::generations`]). Default: none.
+    /// the source's current one ([`b2bua::B2buaDeps::generations`]). Default: none.
     pub fn generations(
         mut self,
         source: Arc<dyn b2bua::generation_source::ConfigGenerationSource>,

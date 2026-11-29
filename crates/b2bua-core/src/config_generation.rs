@@ -2,7 +2,7 @@
 //! opaque identity the embedder's source of generations names. It rides the
 //! call record in the core slot [`GENERATION_EXT`], so it is replicated with
 //! the call and every node that serves the call reads the same one; no
-//! service, rule or decision writes it ([`crate::core_slot`], ADR-0016). A
+//! service, rule or decision writes it (the core slots, ADR-0016). A
 //! call created on a node given no source carries no slot, and its record's
 //! bytes are those of a call with no pin (ADR-0073).
 
