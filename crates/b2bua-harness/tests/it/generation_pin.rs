@@ -2,12 +2,16 @@
 //!
 //!   alice ──▶ b2bua (w0) ──▶ bob
 //!
-//! An engine given no source of config generations writes the records it
-//! wrote before the pin existed: the bytes of an answered call's record and of
-//! its ended record are compared with the bytes the same scene wrote then
+//! An engine given no source of config generations writes records that carry
+//! no pin: the bytes of an answered call's record and of its ended record are
+//! compared with the scene's records with no slot
 //! (`generation_pin/unpinned_records.hex`, one record a line, in hex). An
 //! engine given a source writes the same records plus the pin's slot alone,
 //! the generation current when the call was created, to the call's end.
+//!
+//! The scene is untraced, so a record holds no random trace identity, and the
+//! bytes hold for a test run in a process of its own (nextest): an untraced
+//! SUT leaves the process's trace gate as another test may have set it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -18,8 +22,8 @@ use b2bua::generation_source::ConfigGenerationSource;
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut, B2buaSutBuilder};
 use call::{Call, CallBodyCodec, MsgpackCodec};
 
-/// The records of the inert scene as the engine wrote them before the pin:
-/// the answered call's, then the ended call's.
+/// The scene's records with no pin's slot: the answered call's, then the
+/// ended call's.
 const UNPINNED_RECORDS: &str = include_str!("generation_pin/unpinned_records.hex");
 
 /// A source whose current generation the test switches.
@@ -73,18 +77,18 @@ async fn answered_and_ended_records(
     [live, ended]
 }
 
-/// Each record's bytes, against the unpinned engine's, in order.
+/// Each record's bytes, against the scene's unpinned records, in order.
 fn assert_unpinned_bytes(records: [Call; 2]) {
     let written: Vec<String> = records.iter().map(record_hex).collect();
-    let before: Vec<&str> = UNPINNED_RECORDS.lines().collect();
-    assert_eq!(written.len(), before.len(), "one record a line: {written:#?}");
-    for ((at, written), before) in ["answered", "ended"].iter().zip(&written).zip(&before) {
-        assert_eq!(written, before, "the {at} record's bytes differ from the unpinned engine's");
+    let unpinned: Vec<&str> = UNPINNED_RECORDS.lines().collect();
+    assert_eq!(written.len(), unpinned.len(), "one record a line: {written:#?}");
+    for ((at, written), unpinned) in ["answered", "ended"].iter().zip(&written).zip(&unpinned) {
+        assert_eq!(written, unpinned, "the {at} record's bytes differ from the unpinned record's");
     }
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_engine_given_no_generations_writes_the_records_it_wrote_before_the_pin() {
+async fn an_engine_given_no_generations_writes_records_with_no_pin() {
     let records = answered_and_ended_records("generation-pin-inert", |sut| sut, || {}).await;
     assert_unpinned_bytes(records);
 }

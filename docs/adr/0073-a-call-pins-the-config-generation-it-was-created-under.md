@@ -37,7 +37,7 @@ embedder's: the engine needs only to name it in the record and ask for its value
    decision. The slot rides the record, so every node that serves the call reads the same pin,
    and it is a core slot: no service takes it, no rule's merge writes it, no decision is sent it
    or writes it (ADR-0016). `config_generation::pinned` reads it from the record alone. It
-   costs the record 13 bytes, 21 for an identity past 32 bits.
+   costs the record 13 to 21 bytes by the identity's magnitude: 21 for a content hash.
 4. **Inert without a source.** A node given no source writes no slot: its records are byte for
    byte those of an engine with no pin, and every turn reads the node's own configuration. The
    positional record codec makes a typed field on the call a change to every record's bytes;
