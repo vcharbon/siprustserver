@@ -196,8 +196,8 @@ fn unmatched_prack_proxied(f: &rfc_rules::Finding, cid: &str) -> String {
 
 /// A 500 to a PRACK the loss facts explain
 /// ([`rfc_rules::loss::refused_out_of_order`]): the PRACK the lane sent, and
-/// the first request of a higher CSeq on its dialog the lane sent before the
-/// 500 arrived, the one the emitter may have taken first (RFC 3261 §12.2.2).
+/// the requests of a higher CSeq on its dialog the lane sent before the 500
+/// arrived, any of which the emitter may have taken first (RFC 3261 §12.2.2).
 fn prack_held_behind_by_loss(
     facts: &LossFacts,
     view: &view::BindView,
@@ -216,20 +216,21 @@ fn prack_held_behind_by_loss(
         return Explanation::NotExplained;
     };
     let numbered = |m: &Msg| matches!(&m.kind, rfc_rules::Kind::Request { method } if method != "ACK" && method != "CANCEL");
-    let overtaker = view.msgs.iter().position(|m| {
-        numbered(m)
-            && (&m.src, &m.dst) == (&prack.src, &prack.dst)
-            && m.call_id == prack.call_id
-            && m.to_tag == prack.to_tag
-            && m.cseq > prack.cseq
-            && m.at_us < *prack_answer_ts_us
-    });
-    let overtaker = overtaker.and_then(|at| Some((view.ident(at)?, view.order(at)?)));
-    rfc_rules::loss::refused_out_of_order(
-        facts,
-        &rfc_rules::loss::Ident::of(prack),
-        overtaker.as_ref().map(|(ident, at)| (ident, *at)),
-    )
+    let overtakers: Vec<_> = (0..view.msgs.len())
+        .filter(|&at| {
+            view.msgs.get(at).is_some_and(|m| {
+                numbered(m)
+                    && !m.repeat
+                    && (&m.src, &m.dst) == (&prack.src, &prack.dst)
+                    && m.call_id == prack.call_id
+                    && m.to_tag == prack.to_tag
+                    && m.cseq > prack.cseq
+                    && m.at_us < *prack_answer_ts_us
+            })
+        })
+        .filter_map(|at| Some((view.ident(at)?, view.order(at)?)))
+        .collect();
+    rfc_rules::loss::refused_out_of_order(facts, &rfc_rules::loss::Ident::of(prack), &overtakers)
 }
 
 fn prack_2xx_or_481(f: &rfc_rules::Finding, cid: &str) -> String {

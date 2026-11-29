@@ -8,7 +8,7 @@ fn out_of_order(prack: &[(Fate, u64)], info: &[(Fate, u64)]) -> Explanation {
     let overtaker = super::request(A, B, "INFO", 3, "z9hG4bK-n");
     let mut copies: Vec<Datagram> = prack.iter().map(|&(f, at)| sent(&request, f, at)).collect();
     copies.extend(info.iter().map(|&(f, at)| sent(&overtaker, f, at)));
-    refused_out_of_order(&facts(copies), &request, Some((&overtaker, 4)))
+    refused_out_of_order(&facts(copies), &request, &[(overtaker, 4)])
 }
 
 /// §12.2.2: the 500 is owed where the taker took the higher CSeq first, and
@@ -61,7 +61,26 @@ fn a_500_is_explained_where_loss_put_every_copy_behind_the_higher_cseq() {
 fn a_500_with_no_overtaker_is_not_explained() {
     let request = request(A, B, "PRACK", 2, "z9hG4bK-p");
     let lost = facts(vec![sent(&request, Fate::Lost, 1), sent(&request, Fate::Delivered, 5)]);
-    assert_eq!(refused_out_of_order(&lost, &request, None), Explanation::NotExplained);
+    assert_eq!(refused_out_of_order(&lost, &request, &[]), Explanation::NotExplained);
+}
+
+/// Any overtaker the taker took first explains the 500: the PRACK re-sent at
+/// 8 behind an INFO every copy of which was lost and an UPDATE taken at 5.
+#[test]
+fn a_500_is_explained_by_any_overtaker_taken_first() {
+    let prack = request(A, B, "PRACK", 2, "z9hG4bK-p");
+    let info = request(A, B, "INFO", 3, "z9hG4bK-n");
+    let update = request(A, B, "UPDATE", 4, "z9hG4bK-u");
+    let copies = facts(vec![
+        sent(&prack, Fate::Lost, 1),
+        sent(&info, Fate::Lost, 3),
+        sent(&prack, Fate::Delivered, 8),
+        sent(&info, Fate::Lost, 9),
+    ]);
+    let both = [(info.clone(), 3), (update, 5)];
+    assert_eq!(refused_out_of_order(&copies, &prack, &both), Explanation::Explained);
+    let info_alone = [(info, 3)];
+    assert_eq!(refused_out_of_order(&copies, &prack, &info_alone), Explanation::NotExplained);
 }
 
 /// §15.1.1: Alice's INFO (CSeq 3) sent at 10 and answered 481 at 20, and Bob's

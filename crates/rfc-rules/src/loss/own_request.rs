@@ -6,29 +6,32 @@ use super::Explanation;
 
 /// **RFC 3261 §12.2.2, §17.1.2.2: a request its taker takes behind a higher
 /// CSeq of its dialog is refused 500.** `request`, as its sender sent it, was
-/// refused 500; `overtaker` is the request of a higher CSeq on its dialog its
-/// sender sent before the refusal arrived, with the place of its first
-/// departure. Explained where the taker took the overtaker before any copy of
-/// `request`: a copy of `request` was lost, and its first copy taken left
-/// after the overtaker's. Can't tell where a copy of `request` was lost and
-/// the record states no copy of it taken: the refusal answers one the record
-/// misses.
+/// refused 500; `overtakers` are the requests of a higher CSeq on its dialog
+/// its sender sent before the refusal arrived, each with the place of its
+/// first departure. Explained where the taker took one of them before any copy
+/// of `request`: a copy of `request` was lost, and its first copy taken left
+/// after that overtaker's. Can't tell where a copy of `request` was lost, an
+/// overtaker left, and the record states no copy of `request` taken: the
+/// refusal answers one the record misses.
 pub fn refused_out_of_order(
     facts: &LossFacts,
     request: &Ident,
-    overtaker: Option<(&Ident, u64)>,
+    overtakers: &[(Ident, u64)],
 ) -> Explanation {
     let copies = facts.copies_of(request);
-    let Some((overtaker, first_sent)) = overtaker.filter(|_| copies.any_lost()) else {
+    if overtakers.is_empty() || !copies.any_lost() {
         return Explanation::NotExplained;
-    };
+    }
     let Some(request_taken) = copies.first_taken() else {
         return Explanation::CannotTell;
     };
-    let overtaker_copies = facts.copies_of(overtaker);
-    let overtaker_taken =
-        if overtaker_copies.any() { overtaker_copies.first_taken() } else { Some(first_sent) };
-    Explanation::told(overtaker_taken.is_some_and(|taken| taken < request_taken))
+    let taken_first = |(overtaker, first_sent): &(Ident, u64)| {
+        let overtaker_copies = facts.copies_of(overtaker);
+        let taken =
+            if overtaker_copies.any() { overtaker_copies.first_taken() } else { Some(*first_sent) };
+        taken.is_some_and(|taken| taken < request_taken)
+    };
+    Explanation::told(overtakers.iter().any(taken_first))
 }
 
 /// **RFC 3261 §12.2.2, §15.1.1: a request on a dialog its peer ended is
