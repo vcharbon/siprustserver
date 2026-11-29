@@ -48,6 +48,7 @@ pub fn all() -> Vec<Seed> {
             vec![Frame::PullRequest {
                 proto_ver: 3,
                 caller: "w-1".into(),
+                server: "w-0".into(),
                 identity: None,
                 partition: Partition::Pri,
                 since: Watermark::new(2, 9),

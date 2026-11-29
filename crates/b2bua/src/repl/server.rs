@@ -6,8 +6,8 @@
 //! socket = one flow.
 //!
 //! ```text
-//! peer → us:  PullRequest{ proto_ver, identity, partition, since } # ONCE, opens one flow
-//! us → peer:  StreamRefused{ proto_ver }                 # another version: closed
+//! peer → us:  PullRequest{ proto_ver, server, identity, partition, since } # ONCE, opens one flow
+//! us → peer:  StreamRefused{ proto_ver }                 # another version or server: closed
 //! us → peer:  [bootstrap store-scan if since==(0,0)]     # snapshot, stamped at W=head
 //!             Data…(entries > W, batched) ; Noop(head)   # drain, catch-up Noop
 //!             …wait for a write; drain again; Noop only on the catch-up edge + idle interval…
@@ -19,6 +19,11 @@
 //! A `PullRequest` announcing another [`PROTO_VER`] is answered with one
 //! [`Frame::StreamRefused`] and nothing else: no frame of either version could
 //! be read by the other.
+//!
+//! ## One server
+//! A `PullRequest` naming another `server` than this node is refused the same
+//! way: the puller reached an address another node held before, and this
+//! node's changelog is not the one it pulls (ADR-0012 D3).
 //!
 //! ## The peer's back-channel
 //! A separate per-connection task is the only reader past the opening request: it
@@ -205,10 +210,24 @@ impl ReplServer {
             return;
         };
         let (caller, identity, partition, since) = match opening {
-            Some(Frame::PullRequest { proto_ver, caller, identity, partition, since })
-                if proto_ver == PROTO_VER =>
+            Some(Frame::PullRequest { proto_ver, caller, server, identity, partition, since })
+                if proto_ver == PROTO_VER && server == self.self_ordinal =>
             {
                 (caller, identity, partition, since)
+            }
+            Some(Frame::PullRequest { proto_ver, caller, server, .. })
+                if proto_ver == PROTO_VER =>
+            {
+                tracing::warn!(
+                    node = observe::node(),
+                    peer = %caller,
+                    pulled = %server,
+                    "replication stream refused: the peer pulls another node at this address"
+                );
+                let reason = format!("this node is {}, not {server}", self.self_ordinal);
+                let refused = Frame::StreamRefused { proto_ver: PROTO_VER, reason };
+                let _ = self.bounded(conn.send(refused), &caller, "refused").await;
+                return;
             }
             Some(Frame::PullRequest { proto_ver, caller, .. }) => {
                 tracing::error!(

@@ -12,7 +12,8 @@
 //! and passed in at construction.
 //!
 //! ## One stream, scan-then-tail (no second request)
-//! The server treats a `PullRequest{ partition, since }` as the whole contract:
+//! The server treats a `PullRequest{ server, partition, since }` as the whole
+//! contract, refusing it when it is not `server`, the peer pulled:
 //! - `since == (0,0)` (cold) ⇒ it store-scans the flow's keyspace, streaming each
 //!   live body as `Data` **all stamped `at = W = head@scan-start`**, then tails
 //!   from `W` on the SAME socket. The **first catch-up `Noop`** ends the
@@ -438,6 +439,7 @@ impl Puller {
         let req = Frame::PullRequest {
             proto_ver: PROTO_VER,
             caller: self.self_ordinal.clone(),
+            server: self.peer.ordinal.clone(),
             identity: self.identity.clone(),
             partition: self.partition,
             since,
@@ -655,11 +657,13 @@ impl Puller {
                     self.note_state("reset_to_bootstrap", "server dropped our watermark");
                     break self.ended(connected_at);
                 }
-                // The peer speaks another protocol: nothing it would send can be
-                // read, so the stream is left and pulled again after the
-                // backoff (ADR-0045).
+                // The node reached speaks another protocol, or is another node
+                // than the peer: nothing of the peer is read from it, so the
+                // stream is left, the address it was reached at unknown, and
+                // pulled again after the backoff (ADR-0045).
                 Some(Frame::StreamRefused { proto_ver, reason }) => {
                     self.metrics.bump_repl_stream_refused();
+                    self.status_tx.send_modify(|s| s.peer_addr = None);
                     tracing::error!(
                         node = observe::node(),
                         peer = %self.peer.ordinal,
@@ -667,7 +671,7 @@ impl Puller {
                         ours = PROTO_VER,
                         theirs = proto_ver,
                         reason,
-                        "replication stream refused: the peer speaks another protocol"
+                        "replication stream refused: another protocol, or another node at the peer's address"
                     );
                     break self.ended(connected_at);
                 }

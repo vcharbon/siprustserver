@@ -67,8 +67,12 @@ pub struct PullerStatus {
 pub const ROUTER_AGE_BOUND: Duration = Duration::from_millis(2_000);
 
 impl PullerStatus {
-    /// A frame from the peer arrived now.
+    /// A frame from the peer arrived now. A refusal is no frame of the peer:
+    /// the node that sent it may be another, so it stamps nothing.
     pub(super) fn heard(&mut self, frame: &Frame) {
+        if matches!(frame, Frame::StreamRefused { .. }) {
+            return;
+        }
         let now = tokio::time::Instant::now();
         self.last_frame_at = Some(now);
         if let Frame::Data { at, .. } | Frame::Noop { at, .. } = frame {

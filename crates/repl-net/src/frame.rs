@@ -11,14 +11,14 @@
 
 use std::sync::Arc;
 
-/// The protocol version a [`Frame::PullRequest`] announces: **v8**, the seven
+/// The protocol version a [`Frame::PullRequest`] announces: **v10**, the seven
 /// frames `{PullRequest, Data, Noop, ResetToBootstrap, Position,
 /// ReplicaRefused, StreamRefused}`, one socket = one flow, scan-then-tail,
 /// `Op` = `{Put, Delete}`, a `Delete` stating a discharge. Bumped on every
 /// change to a frame's shape, to the frame set or to the shape of the call
 /// record the frames carry; a server refuses a stream announcing another
 /// version ([`Frame::StreamRefused`]), and no upgrade compatibility is kept.
-pub const PROTO_VER: u16 = 9;
+pub const PROTO_VER: u16 = 10;
 
 /// Discriminant outside the accepted range for an enum-coded byte field.
 ///
@@ -143,16 +143,21 @@ impl Ord for Watermark {
 /// whose element 0 is the integer tag in the doc-comment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Frame {
-    /// `[0, proto_ver, caller, identity, partition, since_gen, since_counter]`
+    /// `[0, proto_ver, caller, identity, partition, since_gen, since_counter, server]`
     ///
     /// Client → server: opens **one flow's** stream (`partition` selects Reclaim
     /// vs Backup). The server does a store-scan **bootstrap then tail** when
-    /// `since == (0,0)`, else tails from `since`.
+    /// `since == (0,0)`, else tails from `since`; a server that is not
+    /// `server` refuses it ([`Frame::StreamRefused`]).
     PullRequest {
         /// Protocol version.
         proto_ver: u16,
         /// The pulling node's identifier.
         caller: String,
+        /// The identifier of the node the puller pulls: the server it expects
+        /// to reach at the address it connected to. Empty when an older
+        /// peer's request, which states none, is read to refuse its version.
+        server: String,
         /// The pulling worker's identity (ADR-0055 §6): the server's flow
         /// state toward `caller` follows the latest identity that opened a
         /// flow. `None` when the worker states none.
@@ -269,9 +274,10 @@ pub enum Frame {
     /// `[6, proto_ver, reason]`
     ///
     /// Server → client: the server refuses the stream the opening
-    /// `PullRequest` asked for, stating the protocol version it speaks; it
-    /// sends nothing else and closes. The client does not pull again from this
-    /// peer before its backoff.
+    /// `PullRequest` asked for, announcing another protocol version or naming
+    /// another server, and states the protocol version it speaks; it sends
+    /// nothing else and closes. The client does not pull again from this peer
+    /// before its backoff.
     StreamRefused {
         /// The protocol version the server speaks.
         proto_ver: u16,

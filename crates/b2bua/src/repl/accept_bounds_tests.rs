@@ -40,6 +40,7 @@ fn pull(caller: &str) -> Frame {
     Frame::PullRequest {
         proto_ver: PROTO_VER,
         caller: caller.into(),
+        server: "A".into(),
         identity: None,
         partition: Partition::Bak,
         since: Watermark::new(0, 0),

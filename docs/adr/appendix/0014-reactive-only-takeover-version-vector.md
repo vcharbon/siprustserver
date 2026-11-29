@@ -165,7 +165,7 @@ Tags renumber freely with a proto version bump. Frames:
 
     | Frame | Dir | Fields | Role |
     |---|---|---|---|
-    | **PullRequest** | C→S | `proto_ver, caller, partition, since` | Open one flow. Bootstrap is **implicit** when `since==(0,0)`; else tail. |
+    | **PullRequest** | C→S | `proto_ver, caller, identity, partition, since, server` | Open one flow. Bootstrap is **implicit** when `since==(0,0)`; else tail. `server` names the node pulled: another node reached at its address refuses the stream (`PROTO_VER` 10). |
     | **Data** | S→C | `at, op, partition, call_ref, p, b, body_ttl_ms, origin_now_ms, indexes, body?, answered, incarnation?, discharged` | One mutation. `op∈{Put,Delete}` — **Create and Update are merged into one idempotent `Put`** (carries a body); `Delete` carries none (delete-wins), and states in `answered` whether the deleting node had answered the call (ADR-0031 D3). A `Put` names the call incarnation its body is of, a `Delete` the one it removed (§"Amendment: `(p,b)` orders one call incarnation"). `discharged` is set on a `Delete` only, when the deleting node discharged the call after a stuck poll (ADR-0057 §6): the receiver that applies it refuses a new INVITE on the call's Call-ID and From-tag for 212 s; `false` on a `Put` and on every other `Delete` (`PROTO_VER` 8). |
     | **Noop** | S→C | `at, router_age_ms` | Catch-up edge (first ⇒ ready) + idle keepalive (ADR-0045); `router_age_ms`: how long ago the server's router last turned or ticked (`PROTO_VER` 9). |
     | **ResetToBootstrap** | S→C | `reason` | `since` fell below the compacted tail → re-bootstrap from `(0,0)`. |

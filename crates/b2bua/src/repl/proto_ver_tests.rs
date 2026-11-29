@@ -1,7 +1,7 @@
-//! One replication protocol version per stream: a server refuses a
-//! `PullRequest` announcing another version with one `StreamRefused` and
-//! nothing else, and a puller refused so leaves the stream, counts it and
-//! pulls again after its backoff.
+//! One replication protocol version and one server per stream: a server
+//! refuses a `PullRequest` announcing another version, or naming another
+//! server, with one `StreamRefused` and nothing else, and a puller refused so
+//! leaves the stream, counts it and pulls again after its backoff.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -38,6 +38,7 @@ async fn a_pull_announcing_another_version_is_refused_with_nothing_else() {
     let pull = Frame::PullRequest {
         proto_ver: older,
         caller: "B".into(),
+        server: "A".into(),
         identity: None,
         partition: Partition::Bak,
         since: Watermark::new(0, 0),
@@ -50,6 +51,40 @@ async fn a_pull_announcing_another_version_is_refused_with_nothing_else() {
             assert!(reason.contains(&PROTO_VER.to_string()), "{reason}");
         }
         other => panic!("the server served a peer of another version: {other:?}"),
+    }
+    let next = tokio::time::timeout(Duration::from_secs(10), conn.recv()).await;
+    assert!(matches!(next, Ok(None)), "nothing after the refusal, the stream closed: {next:?}");
+}
+
+/// A pull naming another server than the node it reached is refused the
+/// same way: that node's changelog is not the one pulled.
+#[tokio::test(start_paused = true)]
+async fn a_pull_naming_another_server_is_refused_with_nothing_else() {
+    let clock = Clock::test_at(0);
+    let net = Arc::new(SimulatedReplicationNetwork::with_delay(1));
+    let a = Node::spawn("A", addr(3), 1, &net, &clock).await;
+    let c = cref("A", "1");
+    a.store
+        .put_call(PartitionRole::Primary, "A", &c, b"v".to_vec(), &[], 0, 1, 0, &fwd("B"))
+        .await
+        .unwrap();
+
+    let conn = net.connect(a.addr).await.unwrap();
+    let pull = Frame::PullRequest {
+        proto_ver: PROTO_VER,
+        caller: "B".into(),
+        server: "C".into(),
+        identity: None,
+        partition: Partition::Bak,
+        since: Watermark::new(0, 0),
+    };
+    conn.send(pull).await.unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(1), conn.recv()).await;
+    match first {
+        Ok(Some(Frame::StreamRefused { reason, .. })) => {
+            assert!(reason.contains('C') && reason.contains('A'), "{reason}");
+        }
+        other => panic!("the server served a pull of another node: {other:?}"),
     }
     let next = tokio::time::timeout(Duration::from_secs(10), conn.recv()).await;
     assert!(matches!(next, Ok(None)), "nothing after the refusal, the stream closed: {next:?}");
@@ -93,9 +128,9 @@ async fn a_refused_puller_counts_it_and_pulls_again_after_its_backoff() {
     assert!(!status.borrow().current, "a refused stream never reads as current");
 }
 
-/// v9: a `Noop` states its server's router age, so a v8 peer's frames do
-/// not decode here.
+/// v10: a `PullRequest` names the server it pulls, so a v9 peer's pull is
+/// refused here for its version.
 #[test]
-fn the_version_names_the_noop_stating_the_router_age() {
-    assert_eq!(PROTO_VER, 9);
+fn the_version_names_the_pull_naming_its_server() {
+    assert_eq!(PROTO_VER, 10);
 }

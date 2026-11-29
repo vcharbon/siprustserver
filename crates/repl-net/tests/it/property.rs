@@ -20,15 +20,17 @@ fn partition_strat() -> impl Strategy<Value = Partition> {
 }
 
 fn frame_strat() -> impl Strategy<Value = Frame> {
-    let pull =
-        (any::<u16>(), ".*", proptest::option::of(".*"), partition_strat(), watermark_strat())
-            .prop_map(|(proto_ver, caller, identity, partition, since)| Frame::PullRequest {
-                proto_ver,
-                caller,
-                identity,
-                partition,
-                since,
-            });
+    let pull = (
+        any::<u16>(),
+        ".*",
+        ".*",
+        proptest::option::of(".*"),
+        partition_strat(),
+        watermark_strat(),
+    )
+        .prop_map(|(proto_ver, caller, server, identity, partition, since)| {
+            Frame::PullRequest { proto_ver, caller, server, identity, partition, since }
+        });
 
     let data = (
         watermark_strat(),
