@@ -158,7 +158,7 @@ impl AgentMedia {
         let tone = ToneEvent::new(event, duration, 10)
             .unwrap_or_else(|e| panic!("{}'s event {event}: {e}", self.agent));
         let script = Script::new().then(Verb::Event(tone));
-        self.voice().play_then_talk(script, duration, "send an event");
+        self.voice().play_then_talk(script, "send an event");
     }
 
     /// Restart the agent's stream now, a new SSRC, sequence and timestamp
@@ -166,7 +166,7 @@ impl AgentMedia {
     #[track_caller]
     pub fn restart(&self) {
         let script = Script::new().then(Verb::Restart);
-        self.voice().play_then_talk(script, Duration::ZERO, "restart its stream");
+        self.voice().play_then_talk(script, "restart its stream");
     }
 
     /// Declare that what the agent hears in its current call is not judged

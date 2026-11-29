@@ -154,6 +154,42 @@ async fn a_speaker_the_descriptions_silence_mid_call_costs_its_listener_the_time
     assert!(!failed.panic.contains("bob heard"), "{}", failed.panic);
 }
 
+/// Alice holds the call and resumes it; then her re-offer reaches bob
+/// send-only, rewritten on the path: the hold the test asked for owes
+/// nothing, the close after it is charged.
+#[tokio::test(start_paused = true)]
+async fn a_close_after_a_hold_and_its_resume_is_charged() {
+    let failed = expect_failure(async {
+        let h = Harness::new("media-judged-closed-after-a-hold");
+        let (alice, bob) = parties(&h).await;
+        let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+        h.advance(CLIP).await;
+        callflow::hold(&mut dialog, &bob).await;
+        h.advance(CLIP).await;
+        callflow::resume(&mut dialog, &bob).await;
+        h.advance(CLIP).await;
+        let offer = alice.media().offer().replace("a=sendrecv", "a=sendonly");
+        let rewritten = offer.replace(" 3 IN IP4", " 4 IN IP4");
+        let mut reinvite = dialog.reinvite(Some(&rewritten)).await;
+        let mut uas = bob.receive("INVITE").await;
+        bob.media().take_offer(uas.request());
+        let answer = bob.media().answer();
+        uas.respond(200, "OK").with_sdp(&answer).await;
+        bob.media().answered();
+        let ok = reinvite.expect(200).await;
+        alice.media().take_answer(&ok);
+        dialog.ack(None).await;
+        bob.receive("ACK").await;
+        h.advance(CLIP + CLIP).await;
+        callflow::hangup(&mut dialog, &bob).await;
+        h.finish().await;
+    })
+    .await;
+    let closed = "closed though the test let it speak: \
+                  the description bob took from alice states a=sendonly";
+    assert!(failed.panic.contains(closed), "{}", failed.panic);
+}
+
 /// The offer reaches bob send-only, so he never sends; the test silences
 /// him and lets him speak again inside the call: what it let him say, the
 /// descriptions kept silent.
@@ -190,6 +226,9 @@ async fn a_speaker_silenced_and_let_speak_again_owes_what_the_descriptions_then_
     assert!(failed.panic.contains(closed), "{}", failed.panic);
 }
 
+/// Bob's frames leave at his answer and each 20 ms after; the one due 300
+/// ms in leaves before the test silences him in that instant: 16 frames,
+/// 320 ms said.
 #[tokio::test(start_paused = true)]
 async fn a_speaker_silenced_300_ms_into_a_10_s_call_is_too_short_to_judge() {
     let failed = expect_failure(async {
@@ -203,7 +242,7 @@ async fn a_speaker_silenced_300_ms_into_a_10_s_call_is_too_short_to_judge() {
         h.finish().await;
     })
     .await;
-    let too_short = "alice's call 1 is too short to judge: bob said its clip for 300 ms";
+    let too_short = "alice's call 1 is too short to judge: bob said its clip for 320 ms";
     assert!(failed.panic.contains(too_short), "{}", failed.panic);
     assert!(!failed.panic.contains("bob's call 1"), "{}", failed.panic);
 }

@@ -111,6 +111,31 @@ async fn ten_telephone_events_cost_a_lossless_listener_nothing() {
     );
 }
 
+/// Alice holds the call and resumes it twice over a fabric of 100 ms a
+/// hop: bob owes her nothing while she holds, from her hold until the
+/// exchange that resumes is in force for her, so the re-offers' round trips
+/// cost neither listener anything.
+#[tokio::test(start_paused = true)]
+async fn two_holds_and_resumes_cost_a_lossless_listener_nothing() {
+    let h = harness("media-quality-two-holds", 0..0, None);
+    let (alice, bob) = (h.agent_auto("alice").await, h.agent_auto("bob").await);
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    for _ in 0..2 {
+        h.advance(Duration::from_secs(2)).await;
+        callflow::hold(&mut dialog, &bob).await;
+        h.advance(Duration::from_secs(2)).await;
+        callflow::resume(&mut dialog, &bob).await;
+    }
+    h.advance(Duration::from_secs(2)).await;
+    callflow::hangup(&mut dialog, &bob).await;
+    let report = h.finish().await;
+    for (listener, speaker) in [("alice", "bob"), ("bob", "alice")] {
+        let heard = heard_by(&report, listener);
+        let lossless = format!("{listener} heard {speaker}'s clip in its call 1: 0 ms lost");
+        assert!(heard.detail.starts_with(&lossless), "{heard:?}");
+    }
+}
+
 /// Alice restarts her stream five times, a little over a second apart
 /// (RFC 3550 §8): each restart's first frame leaves at its own pace, and
 /// what she said is what she sent.

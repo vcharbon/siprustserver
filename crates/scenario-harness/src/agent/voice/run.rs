@@ -103,7 +103,8 @@ impl Voices {
         let player = Player::new(endpoint, PlayerConfig::for_address(at))
             .unwrap_or_else(|e| panic!("{agent}'s player: {e}"));
         self.sends.watch(&lane, &player);
-        let voice = Arc::new(Voice::new(agent.to_string(), clip, at, player));
+        let voice =
+            Arc::new(Voice::new(agent.to_string(), clip, at, player, self.recorder.clone()));
         lock(&self.bound).push(voice.clone());
         voice
     }
@@ -222,11 +223,12 @@ impl Voices {
     /// counterpart, advisory unless the judgement fails the run.
     pub(super) fn judgements(&self, quality: &ListenerQuality) -> Vec<(Level, RfcFinding)> {
         let trace = self.recording.media();
+        let now_ms = u64::try_from(self.recorder.clock().now_ms()).unwrap_or(0);
         lock(&self.hears)
             .iter()
             .filter_map(|h| {
                 let latency = path_latency(&trace, h.speaker.local, h.listener.local);
-                let judged = h.judge(quality, latency)?;
+                let judged = h.judge(quality, latency, &trace, now_ms)?;
                 let finding = RfcFinding {
                     rule: match judged.level {
                         Level::Degraded => LISTENER_DEGRADED,

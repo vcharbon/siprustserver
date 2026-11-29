@@ -28,4 +28,10 @@ impl EventSequencer {
     pub fn next(&self) -> u64 {
         self.counter.fetch_add(1, Ordering::Relaxed) + 1
     }
+
+    /// The last number allocated, 0 before the first: every event recorded
+    /// from now on is stamped above it.
+    pub fn issued(&self) -> u64 {
+        self.counter.load(Ordering::Relaxed)
+    }
 }
