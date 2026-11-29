@@ -120,6 +120,76 @@ async fn a_party_the_descriptions_kept_silent_fails_its_call_whatever_the_test_s
     assert!(failed.panic.contains("bob sent nothing in its call 1"), "{}", failed.panic);
 }
 
+/// Both talk 3 s; then alice re-offers her stream send-receive and it
+/// reaches bob send-only, as an element that rewrites directions relays
+/// it; bob answers receive-only as the RFC asks (RFC 3264 §6.1) and is
+/// silent the 7 s left, the test never having silenced him.
+#[tokio::test(start_paused = true)]
+async fn a_speaker_the_descriptions_silence_mid_call_costs_its_listener_the_time_closed() {
+    let failed = expect_failure(async {
+        let h = Harness::new("media-judged-closed-mid-call");
+        let (alice, bob) = parties(&h).await;
+        let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+        h.advance(Duration::from_secs(3)).await;
+        let offer = alice.media().offer();
+        let rewritten = offer.replace("a=sendrecv", "a=sendonly").replace(" 1 IN IP4", " 2 IN IP4");
+        let mut reinvite = dialog.reinvite(Some(&rewritten)).await;
+        let mut uas = bob.receive("INVITE").await;
+        bob.media().take_offer(uas.request());
+        let answer = bob.media().answer();
+        uas.respond(200, "OK").with_sdp(&answer).await;
+        bob.media().answered();
+        let ok = reinvite.expect(200).await;
+        alice.media().take_answer(&ok);
+        dialog.ack(None).await;
+        bob.receive("ACK").await;
+        h.advance(Duration::from_secs(7)).await;
+        callflow::hangup(&mut dialog, &bob).await;
+        h.finish().await;
+    })
+    .await;
+    let closed = "the description bob took from alice states a=sendonly";
+    assert!(failed.panic.contains(closed), "{}", failed.panic);
+    assert!(failed.panic.contains("alice heard bob's clip in its call 1: "), "{}", failed.panic);
+    assert!(!failed.panic.contains("bob heard"), "{}", failed.panic);
+}
+
+/// The offer reaches bob send-only, so he never sends; the test silences
+/// him and lets him speak again inside the call: what it let him say, the
+/// descriptions kept silent.
+#[tokio::test(start_paused = true)]
+async fn a_speaker_silenced_and_let_speak_again_owes_what_the_descriptions_then_closed() {
+    let failed = expect_failure(async {
+        let h = Harness::new("media-judged-silenced-then-closed");
+        let (alice, bob) = parties(&h).await;
+        alice.media().bind().await;
+        bob.media().bind().await;
+        let offer = alice.media().offer().replace("a=sendrecv", "a=sendonly");
+        let mut call = alice.invite(&bob).with_sdp(&offer).through(bob.addr()).send().await;
+        let mut uas = bob.receive("INVITE").await;
+        bob.media().take_offer(uas.request());
+        let answer = bob.media().answer();
+        uas.respond(200, "OK").with_sdp(&answer).await;
+        bob.media().answered();
+        let ok = call.expect(200).await;
+        alice.media().take_answer(&ok);
+        let mut dialog = call.ack().await;
+        bob.receive("ACK").await;
+        alice.media().hears(&bob);
+        bob.media().hears(&alice);
+        bob.media().silence();
+        h.advance(Duration::from_secs(1)).await;
+        bob.media().say();
+        h.advance(CLIP + CLIP).await;
+        callflow::hangup(&mut dialog, &bob).await;
+        h.finish().await;
+    })
+    .await;
+    let closed = "the description it took from alice states a=sendonly";
+    assert!(failed.panic.contains("bob sent nothing in its call 1"), "{}", failed.panic);
+    assert!(failed.panic.contains(closed), "{}", failed.panic);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_speaker_silenced_300_ms_into_a_10_s_call_is_too_short_to_judge() {
     let failed = expect_failure(async {
