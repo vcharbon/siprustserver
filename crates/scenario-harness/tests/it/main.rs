@@ -26,6 +26,7 @@ mod http_exchanges;
 mod load_dialog_judges;
 mod media_call;
 mod media_exchanges;
+mod media_judgement;
 mod media_plane;
 mod media_player;
 mod media_rules;

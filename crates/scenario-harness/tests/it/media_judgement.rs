@@ -1,0 +1,167 @@
+//! The listener judgement of a call with media bites: a party the test let
+//! speak and that the descriptions in force never let send, a speaker cut
+//! short, another clip heard for part of a call, a call too short to judge.
+
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use media_harness::ClipName;
+use scenario_harness::callflow::{self, Call};
+use scenario_harness::{expect_failure, Agent, FailedRun, Harness};
+use sip_net_testkit::{Fate, SendFate};
+
+/// One clip of the reference set.
+const CLIP: Duration = Duration::from_secs(2);
+
+/// Alice's and bob's media binds, in the order the media variant binds them.
+const ALICE_MEDIA: &str = "127.0.0.1:16384";
+const BOB_MEDIA: &str = "127.0.0.1:16386";
+
+async fn parties(h: &Harness) -> (Agent, Agent) {
+    (h.agent_auto("alice").await, h.agent_auto("bob").await)
+}
+
+/// Alice offers her media with `from` replaced by `to` on its way to bob, as
+/// an element that rewrites descriptions relays it; both answer as the
+/// descriptions they took say, talk for a clip and hang up.
+async fn rewritten_offer(name: &str, from: &'static str, to: &'static str) -> FailedRun {
+    expect_failure(async move {
+        let h = Harness::new(name);
+        let (alice, bob) = parties(&h).await;
+        alice.media().bind().await;
+        bob.media().bind().await;
+        let offer = alice.media().offer().replace(from, to);
+        let mut call = alice.invite(&bob).with_sdp(&offer).through(bob.addr()).send().await;
+        let mut uas = bob.receive("INVITE").await;
+        bob.media().take_offer(uas.request());
+        let answer = bob.media().answer();
+        uas.respond(200, "OK").with_sdp(&answer).await;
+        bob.media().answered();
+        let ok = call.expect(200).await;
+        alice.media().take_answer(&ok);
+        let mut dialog = call.ack().await;
+        bob.receive("ACK").await;
+        alice.media().hears(&bob);
+        bob.media().hears(&alice);
+        h.advance(CLIP).await;
+        callflow::hangup(&mut dialog, &bob).await;
+        h.finish().await;
+    })
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_offer_relayed_inactive_fails_each_party_the_descriptions_kept_silent() {
+    let failed = rewritten_offer("media-judged-inactive", "a=sendrecv", "a=inactive").await;
+    let bob = "bob sent nothing in its call 1, though the test let it speak: \
+               the description it took from alice states a=inactive";
+    assert!(failed.panic.contains(bob), "{}", failed.panic);
+    let alice = "alice sent nothing in its call 1, though the test let it speak: \
+                 the description it took from bob states a=inactive";
+    assert!(failed.panic.contains(alice), "{}", failed.panic);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_offer_relayed_send_only_fails_the_party_it_kept_silent() {
+    let failed = rewritten_offer("media-judged-sendonly", "a=sendrecv", "a=sendonly").await;
+    let bob = "bob sent nothing in its call 1, though the test let it speak: \
+               the description it took from alice states a=sendonly";
+    assert!(failed.panic.contains(bob), "{}", failed.panic);
+    assert!(!failed.panic.contains("alice sent nothing"), "{}", failed.panic);
+}
+
+/// The media variant's handshake returns once bob took the ACK, 200 ms
+/// after its answer.
+const ANSWER_TO_ACK: Duration = Duration::from_millis(200);
+
+#[tokio::test(start_paused = true)]
+async fn a_speaker_silenced_300_ms_into_a_10_s_call_is_too_short_to_judge() {
+    let failed = expect_failure(async {
+        let h = Harness::new("media-judged-cut-by-the-test");
+        let (alice, bob) = parties(&h).await;
+        let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+        h.advance(Duration::from_millis(300) - ANSWER_TO_ACK).await;
+        bob.media().silence();
+        h.advance(Duration::from_secs(10)).await;
+        callflow::hangup(&mut dialog, &bob).await;
+        h.finish().await;
+    })
+    .await;
+    let too_short = "alice's call 1 is too short to judge: bob said its clip for 300 ms";
+    assert!(failed.panic.contains(too_short), "{}", failed.panic);
+    assert!(!failed.panic.contains("bob's call 1"), "{}", failed.panic);
+}
+
+/// A fabric that loses every media datagram bob sends alice after the
+/// first `kept`.
+fn cutting_bob_after(kept: usize) -> SendFate {
+    let (bob, alice): (SocketAddr, SocketAddr) =
+        (BOB_MEDIA.parse().unwrap(), ALICE_MEDIA.parse().unwrap());
+    let sent = Arc::new(AtomicUsize::new(0));
+    Arc::new(move |from, to, _| {
+        let toward_alice = from == bob && to == alice;
+        let nth = sent.fetch_add(usize::from(toward_alice), Ordering::SeqCst);
+        if toward_alice && nth >= kept {
+            Fate::Lose
+        } else {
+            Fate::Deliver
+        }
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_speaker_the_network_cuts_300_ms_into_a_10_s_call_fails_its_listener() {
+    let failed = expect_failure(async {
+        let h = Harness::with_transit_delay_and_send_fate(
+            "media-judged-cut-by-the-network",
+            100,
+            cutting_bob_after(15),
+        );
+        let (alice, bob) = parties(&h).await;
+        let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+        h.advance(Duration::from_secs(10)).await;
+        callflow::hangup(&mut dialog, &bob).await;
+        h.finish().await;
+    })
+    .await;
+    let cut = "alice heard bob's clip in 0 windows of 400 ms in its call 1";
+    assert!(failed.panic.contains(cut), "{}", failed.panic);
+    assert!(failed.panic.contains("of the 25 windows bob's sends fill"), "{}", failed.panic);
+    assert!(!failed.panic.contains("bob heard"), "{}", failed.panic);
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_clip_said_for_the_last_2_s_of_10_fails_the_listener() {
+    let failed = expect_failure(async {
+        let h = Harness::new("media-judged-wrong-tail");
+        let (alice, bob) = parties(&h).await;
+        let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+        h.advance(Duration::from_secs(8)).await;
+        bob.media().say_clip(ClipName::Charlie);
+        h.advance(CLIP).await;
+        callflow::hangup(&mut dialog, &bob).await;
+        h.finish().await;
+    })
+    .await;
+    assert!(failed.panic.contains("alice heard charlie's clip in"), "{}", failed.panic);
+    assert!(failed.panic.contains("not bob's own clip (bob)"), "{}", failed.panic);
+    assert!(!failed.panic.contains("bob heard"), "{}", failed.panic);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bye_by_hand_straight_after_the_answer_is_too_short_to_judge() {
+    let failed = expect_failure(async {
+        let h = Harness::new("media-judged-early-bye");
+        let (alice, bob) = parties(&h).await;
+        let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+        let mut bye = dialog.bye().await;
+        bob.receive("BYE").await.respond(200, "OK").await;
+        bye.expect(200).await;
+        h.finish().await;
+    })
+    .await;
+    assert!(failed.panic.contains("alice's call 1 is too short to judge"), "{}", failed.panic);
+    assert!(failed.panic.contains("bob's call 1 is too short to judge"), "{}", failed.panic);
+}
