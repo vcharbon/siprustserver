@@ -541,7 +541,9 @@ made. A run profile joins the two.
    `first_provisional_at_ms`, `trying_at_ms`, `setup_ended_at_ms`,
    `answered_at_ms`, `ended_at_ms`, `phase_reached`, `final_code`, `reason`,
    `retry_after_s`, `ending`, `early_media`, `failures`, `legs`) and never a
-   judgement. The first provisional is the first past 100 Trying, which is
+   judgement, but for one reading of the generator's own: its `failures` are
+   the caller's failures a loss its call recorded does not explain (ADR-0071).
+   The first provisional is the first past 100 Trying, which is
    the next hop's own acknowledgement (RFC 3261 §8.2.6.1), so it measures the
    setup; `trying_at_ms` is that 100, which is what stops the caller's
    retransmissions; `retry_after_s` is

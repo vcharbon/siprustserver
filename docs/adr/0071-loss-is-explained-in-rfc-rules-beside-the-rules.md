@@ -1,0 +1,82 @@
+# Loss is explained in rfc-rules, beside the rules
+
+**Status:** accepted.
+
+**Owner:** `crates/rfc-rules/src/loss.rs` and `loss/` (the loss-fact view and the
+explanations), `crates/sip-net-testkit/src/rfc_audit/loss_facts.rs` (the recording's provider),
+the unless-lost rows of `crates/sip-net-testkit/src/rfc_audit/wire_adapter/`.
+
+Amends ADR-0049 §4.1.
+
+## Context
+
+A lost copy is outside the message view by contract: no rule sees it. Whether a loss explains
+a finding was decided after the fact, in many places. The live adapter called it observation
+policy: any datagram dropped between a lane and the emitter excused a missing ACK, an unacked
+reliable provisional or a re-INVITE overlap, and each other unless-lost row read the drops its
+own way. The load generator's finals, its dialog table, its cross-leg relay and the fuzz lane
+each kept a predicate of their own. They answered overlapping questions differently: a CSeq
+gap was explained by one lost number at one site and by every lost number at another.
+
+## Decision
+
+1. **One module.** Every explanation that reads loss is a function of `rfc_rules::loss`, one
+   per question: a side's own request refused (500 behind a higher CSeq, 481 on an ended
+   dialog); an owed final lost, or answered 481; a peer's message charged at its taker (a CSeq
+   gap, a CSeq gone backwards, a request on an ended dialog, a re-INVITE over an accepted
+   INVITE, a final's To tag); an owed ACK or PRACK missing at the taker; a relayed refusal.
+   Whether a loss explains a finding is not observation policy. The adapter keeps its policy
+   (closed views, vantages, relay skips) and the condition that hands a finding to an
+   explanation: its emitter is no recorded bind, or the row is a taker's.
+2. **The loss-fact view.** Beside the message view, a provider states, per message any copy of
+   which its record shows lost or held, every copy that record shows: the message's identity
+   (its ends, kind, Call-ID, CSeq, branch, tags), the header marks the explanations read
+   (`Allow`, `Unsupported`, `RSeq`, `RAck`, read through `sip-message`), the copy's fate
+   (delivered, lost, held), the record it stands in (its sender's or its taker's) and its
+   place in that record's total order. `Msg` and its repeat mark are unchanged. No rule reads
+   the view. The capture census supplies none, so the census output cannot move.
+3. **Three answers.** Explained, not explained, or can't tell from this vantage. Can't tell is
+   returned only where a recorded loss of the message the finding rests on stands and the
+   vantage lacks the fact the narrow reading needs: an answer proves a copy taken that the
+   record does not hold. It keeps that loss's excuse, the outcome the lane gave before the
+   narrow reading. Wherever a lane has the facts, the narrow reading applies. A hold explains
+   nothing: a late copy is a copy taken.
+4. **One provider per kind of lane.** The recording, on functional and fuzz runs and on a
+   sampled load call's audit, projected from the recorded channel (ADR-0006): a send whose own
+   call recorded its loss is one lost copy, a `SendLost` no send claims is a lost re-send, a
+   `ReEmit` a delivered re-send, a `RecvItem` its taker's loss model dropped a copy lost on
+   arrival. The cross pass carries `ReEmit` and the dropped arrivals as loss facts, never
+   judged. Every load call, sampled or not, takes a compact per-call store fed by the load
+   generator's taps; a sampled call's recording feeds its rules and its report, never its
+   outcome record. The store keeps a held copy apart from a lost one.
+5. **Rules stay batch.** A rule judges a call's whole stream once its traffic is over, and an
+   explanation reads the whole call's facts. A load call the generator does not sample runs no
+   rules.
+6. **ADR-0049 §4.1 amended.** A call-outcome record's `failures` are the caller's failures
+   after loss explanation: the generator's own reading, which drops only a failure a loss its
+   call recorded explains. The classifier still reads no `producer_verdict`.
+
+## Consequences
+
+- At a sampled load audit the unless-lost rows tighten. A drop of another message on the call
+  no longer excuses a missing ACK, an unacked reliable provisional or a re-INVITE overlap: the
+  owed message, or every copy of what owed it, must be lost. A 500 to a PRACK, or a 481 to a
+  request behind a lost copy, is excused only where the copy the peer took left after the
+  higher CSeq or the BYE. A CSeq gap is excused only where every number in it was lost.
+- On functional and fuzz runs one row loosens: a copy is keyed by its two ends, whichever
+  record shows it, so a CSeq gap over requests a recorded emitter's loss model dropped on send
+  is explained, as the same gap read at a load generator's arrival is.
+- The judges outside the live adapter (the load generator's finals, the dialog table, the
+  cross-leg relay of a refusal, the fuzz lane's overtaken reading) call the module once their
+  lane has its provider; until then they keep their own predicates. The module already offers
+  the questions they ask.
+
+## Considered and rejected
+
+- **Loss in the message view.** A lost copy as a `Msg` with a fate mark would make every rule
+  decide whether to skip it, and would change the repeat semantics the census shares.
+- **An explanation per adapter.** Each consumer would keep answering the same question its own
+  way, which is the defect this decision ends.
+- **Streaming rules.** Judging a call while it runs would bound memory at load, but rule
+  correctness and expressiveness come before load-time coverage; a lower sampling rate is
+  acceptable.

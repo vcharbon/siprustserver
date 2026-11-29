@@ -96,3 +96,18 @@ A committed, reusable JSON bundle of **checks** keyed by **Message anchor** (e.g
 Referenced by name from any **Test case** whose shape publishes the needed anchors,
 so "verify the identity headers" is authored once and shared everywhere.
 _Avoid_: re-authoring the same identity checks inline per Test case.
+
+**Explanation** (`rfc_rules::loss`):
+The answer to one question of whether a recorded loss explains a finding: a side's
+own request refused, an owed final lost or answered 481, a peer's message charged at
+its taker, an owed ACK or PRACK missing, a relayed refusal. It answers explained, not
+explained, or can't tell from this vantage; can't tell keeps the excuse the recorded
+loss alone gives. A rule never reads loss; a consumer asks the explanation. ADR-0071.
+_Avoid_: excuse (a judge's own predicate), waiver (a test's declared tolerance).
+
+**Loss-fact view** (`rfc_rules::loss::LossFacts`):
+What a lane's provider records beside the message view: per message any copy of which
+was lost or held, every copy its record shows, with the copy's fate, record and order.
+The recording provides it on functional and fuzz runs and on sampled load audits; the
+capture census provides none. Only the **Explanations** read it.
+_Avoid_: drops, loss notes.

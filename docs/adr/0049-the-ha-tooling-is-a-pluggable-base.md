@@ -1,6 +1,6 @@
 # The HA tooling is a pluggable base
 
-**Status:** accepted (2026-10-15)
+**Status:** accepted (2026-10-15); §4.1 amended by ADR-0071
 
 **Owner:** `tooling/hakit/` (the runner, its schemas and content),
 `deploy/helm/siprust/` and `deploy/helm/siprust-observability/` (the charts),
@@ -8,8 +8,8 @@
 `crates/metric-catalogue` and `crates/metric-contract` (the catalogue a
 product extends).
 
-Tables, field lists and the SIPp engine facts are in the [appendix](appendix/0049-the-ha-tooling-is-a-pluggable-base.md), under the
-same section and item numbers.
+Tables, field lists and SIPp engine facts are in the [appendix](appendix/0049-the-ha-tooling-is-a-pluggable-base.md), numbered
+as here.
 
 ## Context
 

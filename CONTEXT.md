@@ -211,6 +211,8 @@ Definitions: [e2e-test-management.md](docs/glossary/e2e-test-management.md).
 - **Check**: a declared assertion over the recorded trace, run post-call by the RFC audit engine, keyed by a message anchor.
 - **Message anchor**: a project-wide message name (`initialInvite`, `answer`, `bye`, …) a shape publishes and checks bind to.
 - **Check set**: a committed reusable JSON bundle of checks keyed by message anchor, referenced by name.
+- **Explanation** (`rfc_rules::loss`): whether a recorded loss explains a finding: yes, no, or can't tell here. ADR-0071.
+- **Loss-fact view**: every copy of a message any copy of which was lost or held, beside the message view. ADR-0071.
 
 ## Loadgen fusion vocabulary
 
