@@ -29,7 +29,8 @@ use super::reply_to::reply_to;
 use super::responses::{build_405, build_481, build_unborn_503};
 use super::store_fault_gate::refuse_on_store_fault;
 use super::RouterCtx;
-use crate::store::StoreFaultPoint;
+use crate::repl::ReadinessState;
+use crate::store::{partition_of, PartitionRole, StoreFaultPoint};
 use b2bua_sdk::event::CallEvent;
 
 /// How the dialog lookups that found no call ended.
@@ -157,6 +158,28 @@ pub(super) async fn answer_no_call(ctx: &RouterCtx, event: &CallEvent, ids: &mut
         }
         SipMessage::Response(resp) => super::unheld::answer(ctx, resp, *src, ids).await,
     }
+}
+
+/// Whether `event`, a request whose `call_ref` names this node the call's
+/// primary and finds no call here, is left unanswered: the node has not yet
+/// read ready, so its bootstrap may still reclaim the call (ADR-0055 §8). Its
+/// server transaction is relinquished, so the sender's next copy reaches the
+/// reclaimed call; a 481 would end the sender's dialog alone.
+pub(super) async fn left_for_the_reclaim(
+    ctx: &RouterCtx,
+    call_ref: &str,
+    event: &CallEvent,
+) -> bool {
+    let CallEvent::Sip { message, .. } = event else { return false };
+    let SipMessage::Request(req) = message.as_ref() else { return false };
+    let own = partition_of(&ctx.config.self_ordinal, call_ref).0 == PartitionRole::Primary;
+    if !own || ctx.readiness.state() != ReadinessState::NotReady {
+        return false;
+    }
+    if let Some(key) = sip_txn::ServerTxnKey::of(req) {
+        let _ = ctx.txn.relinquish_unanswered_server(key).await;
+    }
+    true
 }
 
 /// Send `answer` to `req`, from `src`, a request naming no call here, as a
