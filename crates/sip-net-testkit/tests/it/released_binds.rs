@@ -59,6 +59,41 @@ async fn a_media_packet_sent_past_the_grace_after_its_takers_release_is_undelive
     assert_eq!(fate, Fate::InFlight);
 }
 
+/// Bob's bind is released at 0 and alice sends to it at 1 s, past the
+/// grace; a later bind at bob's address, made at 2 s and released at once,
+/// does not make that packet the later bind's last.
+#[tokio::test(start_paused = true)]
+async fn a_media_packet_past_the_grace_stays_undeliverable_when_its_address_is_bound_again() {
+    let wrapped = recording();
+    let alice = bind_media(&wrapped, ALICE).await;
+    let bob = bind_media(&wrapped, BOB).await;
+    let to = bob.local_addr();
+    drop(bob);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    alice.send_to(&rtp(0), to).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    drop(bind_media(&wrapped, BOB).await);
+    let verdict = wrapped.recording.close().await.map_err(|v| v.check.to_string());
+    assert_eq!(verdict, Err("A2_undeliverable".to_string()));
+    let fates: Vec<Fate> = wrapped.recording.media().records().iter().map(|r| r.fate).collect();
+    assert_eq!(fates, [Fate::InFlight]);
+}
+
+/// Alice sends toward bob's address before any bind holds it; a bind made
+/// there 1 s later and released 1 s after does not make it its last packet.
+#[tokio::test(start_paused = true)]
+async fn a_media_packet_sent_before_its_takers_bind_is_undeliverable_after_its_release() {
+    let wrapped = recording();
+    let alice = bind_media(&wrapped, ALICE).await;
+    alice.send_to(&rtp(0), BOB.parse().unwrap()).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let bob = bind_media(&wrapped, BOB).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    drop(bob);
+    let verdict = wrapped.recording.close().await.map_err(|v| v.check.to_string());
+    assert_eq!(verdict, Err("A2_undeliverable".to_string()));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_media_packet_toward_an_address_no_bind_ever_held_is_undeliverable() {
     let wrapped = recording();
