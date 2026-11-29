@@ -46,9 +46,11 @@ pub(crate) struct StoreBytes {
 
 /// One call's loss-fact store; see the module.
 ///
-/// Lock order: `inner`, then `departures`. The actors' sink runs under
-/// `inner`; the dialog judges read `departures` alone, so a judge never
-/// waits behind the sink.
+/// Lock order: a dialog judge's own lock, then `inner`, then `departures`.
+/// A judge reads the loss facts under `inner` and the departure fact under
+/// `departures`, each while it judges; the actors' sink runs under `inner`
+/// and touches no judge, and the outcome facts are told a lost copy with
+/// both released.
 pub(crate) struct LossStore {
     /// The place the next copy takes in the store's order, taken under
     /// `inner`.

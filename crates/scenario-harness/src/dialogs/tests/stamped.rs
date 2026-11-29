@@ -18,13 +18,13 @@ fn stamping_uas(lost: &[(u32, &'static str)], now: &Arc<AtomicU64>) -> DialogTab
 /// RFC 3261 §15.1.1, §12.2.2, on a lane the table stamps (a load call's
 /// store): the caller's PRACK numbered 3 on a dialog her BYE numbered 2
 /// ended, its first copy lost at place 0, is explained when the UAS took the
-/// BYE after it; taken in the same place it can't tell, and is still
-/// excused; with no copy lost it is a finding.
+/// BYE after it; lost no earlier than the UAS took the BYE, she sent it after
+/// her own BYE, a finding; with no copy lost it is a finding too.
 #[test]
-fn a_request_on_a_dialog_a_taken_bye_ended_is_read_against_the_stamp() {
+fn a_request_on_a_dialog_the_peers_bye_ended_is_read_against_the_stamp() {
     for (lost, bye_at, explained) in [
         (&[(3, "PRACK")][..], 5, Some(Explanation::Explained)),
-        (&[(3, "PRACK")][..], 0, Some(Explanation::CannotTell)),
+        (&[(3, "PRACK")][..], 0, None),
         (&[][..], 5, None),
     ] {
         let now = Arc::new(AtomicU64::new(bye_at));
@@ -38,6 +38,24 @@ fn a_request_on_a_dialog_a_taken_bye_ended_is_read_against_the_stamp() {
             None => VerdictKind::Ended { by: None },
         };
         assert_eq!((v.kind, v.explained), (kind, explained), "BYE at {bye_at}, lost {lost:?}");
+    }
+}
+
+/// The same on a dialog the UAS's own BYE ended, the caller's PRACK numbered
+/// 2: a first copy lost before the BYE left is explained; one lost after it
+/// can't tell, since the caller may have sent it before the BYE reached her,
+/// and is still excused.
+#[test]
+fn a_request_on_a_dialog_the_uas_own_bye_ended_is_read_against_the_stamp() {
+    for (bye_at, explained) in [(5, Explanation::Explained), (0, Explanation::CannotTell)] {
+        let now = Arc::new(AtomicU64::new(bye_at));
+        let mut t = stamping_uas(&[(2, "PRACK")], &now);
+        t.note_sent_request(&uas_bye());
+        t.note_received_response(&uas_bye_ok(), 0);
+        now.store(9, Ordering::SeqCst);
+        let v = t.judge_received(&request("PRACK", 2, "A1", Some("B1")), 0, PEER).expect("refused");
+        let crossed = VerdictKind::Crossed { by: None, broke: None };
+        assert_eq!((v.kind, v.explained), (crossed, Some(explained)), "BYE at {bye_at}");
     }
 }
 

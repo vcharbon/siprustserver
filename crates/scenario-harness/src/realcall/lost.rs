@@ -121,13 +121,6 @@ impl LossNotes {
         }
     }
 
-    /// Every datagram noted so far with the party it was to or from: its
-    /// callee leg, else `caller`.
-    pub fn by_party(&self, caller: &str) -> Vec<(String, LostMessage)> {
-        let party = |m: &LostMessage| m.leg.clone().unwrap_or_else(|| caller.to_string());
-        self.all().into_iter().map(|m| (party(&m), m)).collect()
-    }
-
     /// Hand `sink` every datagram noted so far, then each one as it is
     /// noted; replaces an earlier sink. The sink must not note.
     pub fn watch(&self, sink: impl Fn(&LostMessage) + Send + Sync + 'static) {

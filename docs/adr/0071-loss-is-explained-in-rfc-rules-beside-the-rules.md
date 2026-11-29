@@ -90,8 +90,9 @@ gap was explained by one lost number at one site and by every lost number at ano
   is explained, as the same gap read at a load generator's arrival is.
 - On a load call a verdict a loss explains is no finding as the table judges it, so a
   scripted receive no longer fails on it. The store keeps no record of the peer: a request on
-  a dialog a final ended is never explained there, and a BYE's end is read at the UA, where a
-  first copy lost after it can't tell.
+  a dialog a final ended is never explained there; a BYE's end is dated where the UA took the
+  peer's (a first copy lost after it is not explained) or sent its own (one lost after it
+  can't tell).
 
 ## Considered and rejected
 

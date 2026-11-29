@@ -106,8 +106,9 @@ impl LossVantage {
     /// dialog `end` ended: explained where its first copy was lost and left
     /// before its sender learned of the end ([`loss::request_on_an_ended_dialog`]):
     /// where the sender's record states when it learned, read there; else,
-    /// for a BYE, at `stamped`, the table's stamp of its own sending or
-    /// taking of the BYE, where a first copy lost after it can't tell. A
+    /// for a BYE, at `stamped`, the table's stamp of the BYE. The peer's own
+    /// BYE was sent before the UA took it, so a first copy lost after that
+    /// is not explained; after the UA's own BYE left, it can't tell. A
     /// final's end is read at the sender only.
     pub fn ended_dialog(
         &self,
@@ -117,6 +118,7 @@ impl LossVantage {
     ) -> Explanation {
         let at = match (self.lane.end_known_at(request, end), stamped, end.ending) {
             (Some(at), _, _) => loss::DialogEnd::AtSender(at),
+            (None, Some(at), Ending::Bye { .. }) if end.by_peer => loss::DialogEnd::AtSender(at),
             (None, Some(at), Ending::Bye { .. }) => loss::DialogEnd::AtTaker(at),
             _ => return Explanation::NotExplained,
         };
