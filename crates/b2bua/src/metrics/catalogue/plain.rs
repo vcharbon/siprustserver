@@ -347,8 +347,8 @@ plain_counters! {
         "b2bua_repl_bootstrap_stalled_total",
         "cold flows, either flow, whose bootstrap hard deadline ran out before their first catch-up Noop, while connecting, backing off or streaming (ADR-0011 X5): the bootstrap completes best-effort, a stream open then keeps streaming, and a peer never reached stops holding readiness. On a flow that reached its peer a warning line names the bodies applied; bodies past them may be missing, and no caught-up read is made until a catch-up Noop (b2bua_repl_bootstrap_dropped_total)",
     ) => repl_bootstrap_stalled, bump_repl_bootstrap_stalled, repl_bootstrap_stalled_total;
-    CONFIG_GENERATION_UNHELD = (
-        "b2bua_config_generation_unheld_total",
-        "calls this node ended because it does not hold the config generation they pinned at their creation (ADR-0073 section 6): an established call BYEd on both legs, a call in setup refused or CANCELled, each with the termination cause generation_unheld. A backstop: every node holds each generation a live call may pin, so any increment is a generation installed late or retired early",
-    ) => config_generation_unheld, bump_config_generation_unheld, config_generation_unheld_total;
+    CONFIG_GENERATION_MISSING = (
+        "b2bua_config_generation_missing_total",
+        "calls this node ended because it does not hold the config generation they pinned at their creation (ADR-0073 section 6): an established call BYEd on both legs, a call in setup refused or CANCELled, each with the termination cause generation_missing. A backstop: every node holds each generation a live call may pin, so any increment is a generation installed late or retired early",
+    ) => config_generation_missing, bump_config_generation_missing, config_generation_missing_total;
 }

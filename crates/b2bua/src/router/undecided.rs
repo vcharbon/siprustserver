@@ -11,7 +11,7 @@
 //! the node cannot tell whether her 100 left, and a caller that heard none
 //! may have been failed over already; one inside it sends her a 100 before it
 //! asks. A re-ask on a node that does not hold the generation the call pinned
-//! asks nothing either: the bare 503, under the cause `GenerationUnheld`,
+//! asks nothing either: the bare 503, under the cause `GenerationMissing`,
 //! counted (ADR-0073 §6). The
 //! route's admit is numbered above every change the call reserved before, the
 //! counter having moved to its next epoch on the restore, so the limiter
@@ -37,7 +37,7 @@ use tokio::time::Instant;
 use super::cancel_in_consult::consult_writing_its_cancel;
 use super::commit::commit_turn;
 use super::off_wire;
-use super::pinned::{TurnConfig, Unheld};
+use super::pinned::{Missing, TurnConfig};
 use super::RouterCtx;
 use crate::caps::{hold, Checked, Gauge};
 use crate::effects::HandlerResult;
@@ -185,18 +185,18 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
     let owners = crate::store::envelope::owners(&ctx.relay_owner, topology.as_ref());
     // The INVITE as it arrived is in no record: a trace backfills its image.
     let wire = caller.image().to_vec();
-    let (config, unheld) = match ctx.config_of(&call) {
+    let (config, missing) = match ctx.config_of(&call) {
         Ok(config) => (config, false),
-        Err(Unheld) => (TurnConfig::Node(&ctx.config), true),
+        Err(Missing) => (TurnConfig::Node(&ctx.config), true),
     };
-    let refused = unheld || budget.started_late() || budget.spent();
+    let refused = missing || budget.started_late() || budget.spent();
     let advertisement = &ctx.config.minted_final_advertisement;
     let on_sight = || {
         crate::initial_invite::refused_on_sight(&call, &caller, advertisement, now_ms).map(Box::new)
     };
-    let (handled, recorded) = if unheld {
-        ctx.metrics.bump_config_generation_unheld();
-        let cause = TerminationCause::GenerationUnheld;
+    let (handled, recorded) = if missing {
+        ctx.metrics.bump_config_generation_missing();
+        let cause = TerminationCause::GenerationMissing;
         let refusal =
             super::initial_turn::refused_unavailable_for(ctx, call.clone(), &caller, now_ms, cause);
         (refusal, false)

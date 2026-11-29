@@ -13,7 +13,7 @@
 //!   handback   the primary is killed, then restarts holding both
 //!              generations and takes both calls back from the backup
 //!   drain      the primary drains and exits: the backup serves both calls
-//!   unheld     the backup holds generation 2 alone: taken over, the first
+//!   missing    the backup holds generation 2 alone: taken over, the first
 //!              call is ended, a BYE on both legs, and counted
 //!   no source  the backup is given no source: both calls are ended
 //!   re-ask     the primary dies during the first call's decision: the
@@ -263,8 +263,8 @@ async fn two_generations(
 
 /// The calls the cluster's nodes ended because they do not hold the
 /// generation pinned.
-fn unheld(cluster: &Cluster) -> u64 {
-    cluster.nodes().iter().map(|n| n.metrics().config_generation_unheld_total()).sum()
+fn missing(cluster: &Cluster) -> u64 {
+    cluster.nodes().iter().map(|n| n.metrics().config_generation_missing_total()).sum()
 }
 
 #[tokio::test(start_paused = true)]
@@ -275,7 +275,7 @@ async fn a_call_on_its_node_reads_its_generation_to_its_end() {
     let (_, [mut first, mut second]) = two_generations(&cluster, &alice, &bob, &[&b1, &b2]).await;
     each_reads_its_own(&mut first, &mut second, &bob, "on its node").await;
     hang_up(&cluster, [first, second], &alice, &bob).await;
-    assert_eq!(unheld(&cluster), 0, "every node held every generation pinned");
+    assert_eq!(missing(&cluster), 0, "every node held every generation pinned");
     cluster.fh.assert_sip_rfc_clean(name);
 }
 
@@ -293,7 +293,7 @@ async fn a_call_taken_over_reads_its_generation_on_the_backup() {
     let backup = cluster.node(&placement.backup);
     assert!(backup.serves(&first.call_ref) && backup.serves(&second.call_ref), "on the backup");
     hang_up(&cluster, [first, second], &alice, &bob).await;
-    assert_eq!(unheld(&cluster), 0);
+    assert_eq!(missing(&cluster), 0);
     cluster.fh.assert_sip_rfc_clean(name);
 }
 
@@ -329,7 +329,7 @@ async fn a_call_handed_back_reads_its_generation_on_the_restarted_primary() {
     let returned = cluster.node(&primary);
     assert!(refs.iter().all(|r| returned.serves(r)), "the restarted primary serves both");
     hang_up(&cluster, [first, second], &alice, &bob).await;
-    assert_eq!(unheld(&cluster), 0);
+    assert_eq!(missing(&cluster), 0);
     cluster.fh.assert_sip_rfc_clean(name);
 }
 
@@ -368,7 +368,7 @@ async fn a_call_of_a_drained_node_reads_its_generation_on_the_backup() {
     let backup = cluster.node(&placement.backup);
     assert!(backup.serves(&first.call_ref) && backup.serves(&second.call_ref), "on the backup");
     hang_up(&cluster, [first, second], &alice, &bob).await;
-    assert_eq!(unheld(&cluster), 0);
+    assert_eq!(missing(&cluster), 0);
     cluster.fh.assert_sip_rfc_clean(name);
 }
 
@@ -386,7 +386,7 @@ async fn ended_by_its_info(live: &mut Live, alice: &Agent, bob: &Agent) {
 /// generation 2, which the backup holds, reads it to its end.
 #[tokio::test(start_paused = true)]
 async fn a_call_taken_over_by_a_node_lacking_its_generation_is_ended_cleanly() {
-    let name = "generation-pin-unheld";
+    let name = "generation-pin-missing";
     let (b1, b2) = (Held::holding(&[FIRST]), Held::holding(&[SECOND]));
     let (mut cluster, alice, bob) = cluster(name, given(b1.clone(), Some(b2))).await;
     let (placement, [mut first, mut second]) =
@@ -398,10 +398,10 @@ async fn a_call_taken_over_by_a_node_lacking_its_generation_is_ended_cleanly() {
 
     ended_by_its_info(&mut first, &alice, &bob).await;
     let backup = cluster.node(&placement.backup);
-    assert_eq!(backup.metrics().config_generation_unheld_total(), 1, "the first call, once");
+    assert_eq!(backup.metrics().config_generation_missing_total(), 1, "the first call, once");
     let stamp = stamp_of_an_info(&mut second, &bob).await;
     assert_eq!(stamp.as_deref(), Some(SECOND.1), "the second call reads its own generation");
-    assert_eq!(backup.metrics().config_generation_unheld_total(), 1, "the second is not counted");
+    assert_eq!(backup.metrics().config_generation_missing_total(), 1, "the second is not counted");
 
     let ended = first.call_ref.clone();
     hang_up_one(&cluster, second, &alice, &bob, ended).await;
@@ -432,7 +432,7 @@ async fn a_node_given_no_source_ends_each_pinned_call_it_takes_over() {
     ended_by_its_info(&mut first, &alice, &bob).await;
     ended_by_its_info(&mut second, &alice, &bob).await;
     let backup = cluster.node(&placement.backup);
-    assert_eq!(backup.metrics().config_generation_unheld_total(), 2, "each call, once");
+    assert_eq!(backup.metrics().config_generation_missing_total(), 2, "each call, once");
     forgotten(&cluster, &[first.call_ref, second.call_ref], &alice, &bob).await;
     cluster.fh.assert_sip_rfc_clean(name);
 }
@@ -494,7 +494,7 @@ async fn a_reasked_decision_dials_under_the_generation_the_call_pinned() {
 /// nothing, refuses the caller the bare 503 and counts the call once.
 #[tokio::test(start_paused = true)]
 async fn a_reask_under_a_generation_the_backup_lacks_refuses_the_caller() {
-    let name = "generation-pin-reask-unheld";
+    let name = "generation-pin-reask-missing";
     let held = Held::holding(&[FIRST]);
     let shared = held.clone();
     let mut fh = FailoverHarness::new(name, &["b1", "b2"]).with_worker_generations(Arc::new(
@@ -513,7 +513,7 @@ async fn a_reask_under_a_generation_the_backup_lacks_refuses_the_caller() {
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     kill_announced(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     call.expect(503).await;
-    assert_eq!(survivor.metrics().config_generation_unheld_total(), 1, "the call, once");
+    assert_eq!(survivor.metrics().config_generation_missing_total(), 1, "the call, once");
     let asked = consults.load(std::sync::atomic::Ordering::SeqCst);
     assert_eq!(asked, 1, "only the dead primary asked the decision");
 

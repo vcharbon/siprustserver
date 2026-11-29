@@ -97,7 +97,7 @@ The generation current when a call was created, written into the core slot
 call, so every node that serves the call reads the same one, and no service,
 rule or decision writes it. A node given no source pins nothing and its
 records carry no slot (ADR-0073). A node that does not hold a call's pinned
-generation ends the call cleanly, under the cause `GenerationUnheld`, and
+generation ends the call cleanly, under the cause `GenerationMissing`, and
 counts it (ADR-0073 §6).
 
 **Generation values** (`b2bua::config::GenerationValues`):

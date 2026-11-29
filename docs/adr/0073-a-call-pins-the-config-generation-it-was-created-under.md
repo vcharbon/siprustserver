@@ -71,11 +71,11 @@ embedder's: the engine needs only to name it in the record and ask for its value
      only.
 6. **A generation the node does not hold.** A node never serves a call under a configuration
    it was not created under. A node asked to serve a call whose generation it does not hold
-   ends the call cleanly, under the cause `GenerationUnheld`, and counts it once
-   (`b2bua_config_generation_unheld_total`). It is a backstop: an embedder installs a
+   ends the call cleanly, under the cause `GenerationMissing`, and counts it once
+   (`b2bua_config_generation_missing_total`). It is a backstop: an embedder installs a
    generation on every node before it becomes current on any, and retires it only after the
    calls that may pin it have ended.
-   - *Unheld.* The node's source does not hold the pinned identity, or the node has no source
+   - *Missing.* The node's source does not hold the pinned identity, or the node has no source
      (a cluster that gives some nodes a source and others none), or the slot names no
      identity: no node can name what such a call was created under. A call with no slot pins
      nothing and reads the node's own values on any node.
@@ -101,6 +101,6 @@ embedder's: the engine needs only to name it in the record and ask for its value
 - A node given no source reads its own configuration in every turn, as an engine with no pin.
 - A record names the generation it was created under; a node that receives it learns the
   generation, not its values.
-- `TerminationCause` gains `GenerationUnheld`, and the new-call refusals `GenerationUnheld`:
+- `TerminationCause` gains `GenerationMissing`, and the new-call refusals `GenerationMissing`:
   an embedder that matches every cause adds an arm.
 - Every `Call.ext` key starting with `@` stays the engine's in both builds.

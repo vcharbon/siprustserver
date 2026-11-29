@@ -10,7 +10,7 @@ use sip_message::SipRequest;
 use super::admit::UnbornCall;
 use super::cancel_in_consult::consult_writing_its_cancel;
 use super::commit::{behind_the_write, Rider};
-use super::pinned::{TurnConfig, Unheld};
+use super::pinned::{Missing, TurnConfig};
 use super::reply_to::reply_to;
 use super::responses::{build_merged_482, build_retry_later_500, build_unborn_500};
 use super::topology_cookie::topology_from_cookie;
@@ -138,9 +138,9 @@ pub(super) async fn initial_invite_turn(
     let mut call = build_initial_call(req, src, &ctx.config, &mut turn.ids, now_ms);
     call.received_at = budget.received_ms(&ctx.clock).map_or(now_ms, |at| at.min(now_ms));
     crate::generation_source::pin_at_creation(ctx.generations.as_ref(), &mut call);
-    let (config, unheld) = match ctx.config_of(&call) {
+    let (config, missing) = match ctx.config_of(&call) {
         Ok(config) => (config, false),
-        Err(Unheld) => (TurnConfig::Node(&ctx.config), true),
+        Err(Missing) => (TurnConfig::Node(&ctx.config), true),
     };
     // A call is born only with a record that rebuilds its caller's INVITE
     // (ADR-0052 §11): an INVITE whose record does not is refused from the
@@ -162,21 +162,21 @@ pub(super) async fn initial_invite_turn(
     // the call is born only to write its record (ADR-0050 §9). So does a turn
     // whose setup budget ran out before it ran (ADR-0022 X1).
     let cancelled = ctx.state.is_setup_cancelled(call_ref, cseq);
-    let unheld = !cancelled && unheld;
-    let cordoned = !cancelled && !unheld && ctx.readiness.state() == ReadinessState::Cordoned;
-    let late = !cancelled && !unheld && !cordoned && budget.started_late();
-    let spent = !cancelled && !unheld && !cordoned && !late && budget.spent();
-    let on_sight = if cancelled || unheld || cordoned || late || spent {
+    let missing = !cancelled && missing;
+    let cordoned = !cancelled && !missing && ctx.readiness.state() == ReadinessState::Cordoned;
+    let late = !cancelled && !missing && !cordoned && budget.started_late();
+    let spent = !cancelled && !missing && !cordoned && !late && budget.spent();
+    let on_sight = if cancelled || missing || cordoned || late || spent {
         None
     } else {
         crate::initial_invite::OnSight::of(&call, &caller)
     };
-    let consults = !(cancelled || unheld || cordoned || late || spent) && on_sight.is_none();
+    let consults = !(cancelled || missing || cordoned || late || spent) && on_sight.is_none();
     if cancelled {
         ctx.metrics.new_calls().cancel(class);
-    } else if unheld {
-        ctx.metrics.new_calls().reject(Refusal::GenerationUnheld, class);
-        ctx.metrics.bump_config_generation_unheld();
+    } else if missing {
+        ctx.metrics.new_calls().reject(Refusal::GenerationMissing, class);
+        ctx.metrics.bump_config_generation_missing();
     } else if cordoned {
         ctx.metrics.new_calls().reject(Refusal::Cordoned, class);
     } else if late {
@@ -225,13 +225,13 @@ pub(super) async fn initial_invite_turn(
     let advertisement = &ctx.config.minted_final_advertisement;
     let mut handled = if cancelled {
         cancelled_setup(call.clone(), &caller, datagram, now_ms)
-    } else if unheld {
+    } else if missing {
         refused_unavailable_for(
             ctx,
             call.clone(),
             &caller,
             now_ms,
-            TerminationCause::GenerationUnheld,
+            TerminationCause::GenerationMissing,
         )
     } else if cordoned || late || spent {
         refused_unavailable(ctx, call.clone(), &caller, now_ms)

@@ -8,7 +8,7 @@
 //! ([`super::tripped_event`]). The call then ends as a clean teardown ends
 //! it: a 503 to a caller still unanswered, a BYE to each confirmed leg, a
 //! CANCEL to each ringing one, under the cause
-//! [`TerminationCause::GenerationUnheld`] and the node's own values, the only
+//! [`TerminationCause::GenerationMissing`] and the node's own values, the only
 //! ones it holds. The call is counted once: its ending turns run as a
 //! terminating call's do.
 
@@ -23,12 +23,12 @@ use super::off_wire;
 use super::RouterCtx;
 
 /// The CDR reason, and the topic of the ending's turn.
-const UNHELD: &str = "generation-unheld";
+const MISSING: &str = "generation-missing";
 
 /// End `call_ref`, resident as `call`, whose pinned generation this node
 /// does not hold, on the turn of `event`, which arrived on `source_leg_id`
 /// at `now_ms`. The caller holds the per-call lock.
-pub(super) async fn end_unheld(
+pub(super) async fn end_missing(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     mut call: Call,
@@ -36,7 +36,7 @@ pub(super) async fn end_unheld(
     source_leg_id: &str,
     now_ms: i64,
 ) {
-    ctx.metrics.bump_config_generation_unheld();
+    ctx.metrics.bump_config_generation_missing();
     super::tripped_event::record(&mut call, event, now_ms);
     let peer_bye = peer_bye_on_confirmed_leg(&call, event, source_leg_id);
     let mut list = Vec::with_capacity(4);
@@ -48,7 +48,7 @@ pub(super) async fn end_unheld(
         event_type: CdrEventType::Bye,
         leg_id: call.a_leg.leg_id.clone(),
         status_code: None,
-        reason: Some(UNHELD.into()),
+        reason: Some(MISSING.into()),
     });
     if call.a_leg.invite_final_sent().is_none() {
         list.push(RuleAction::RespondToALeg {
@@ -59,11 +59,11 @@ pub(super) async fn end_unheld(
         });
     }
     list.push(RuleAction::BeginTermination {
-        reason: Some(UNHELD.into()),
-        cause: TerminationCause::GenerationUnheld,
+        reason: Some(MISSING.into()),
+        cause: TerminationCause::GenerationMissing,
         by_leg: None,
     });
-    let actions = off_wire::Actions { topic: UNHELD, list, owners: ctx.owners(call_ref) };
+    let actions = off_wire::Actions { topic: MISSING, list, owners: ctx.owners(call_ref) };
     let ending = off_wire::Ending::Actions { before: &call, actions };
     let label = &"the end of a call whose generation this node does not hold";
     off_wire::end(ctx, call_ref, ending, off_wire::Caller::Answer, now_ms, label).await;

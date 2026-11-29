@@ -96,7 +96,7 @@ pub enum Refusal {
     /// The node's source does not hold the generation it names current, the
     /// one the call pinned (ADR-0073 §6): answered the bare 503 before any
     /// decision. Its call is born only to write its record.
-    GenerationUnheld,
+    GenerationMissing,
 }
 
 impl Refusal {
@@ -120,7 +120,7 @@ impl Refusal {
         Refusal::StartBound,
         Refusal::OnSight,
         Refusal::Discharged,
-        Refusal::GenerationUnheld,
+        Refusal::GenerationMissing,
     ];
 
     /// Stable `reason` label.
@@ -144,7 +144,7 @@ impl Refusal {
             Refusal::StartBound => "start_bound",
             Refusal::OnSight => "on_sight",
             Refusal::Discharged => "discharged",
-            Refusal::GenerationUnheld => "generation_unheld",
+            Refusal::GenerationMissing => "generation_missing",
         }
     }
 

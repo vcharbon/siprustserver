@@ -1,5 +1,5 @@
 //! A call pinned to a config generation its node does not hold is ended
-//! cleanly by the turn that meets it, under the cause `generation_unheld`,
+//! cleanly by the turn that meets it, under the cause `generation_missing`,
 //! and counted once (ADR-0073 §6).
 //!
 //!   alice ──▶ b2bua (w0) ──▶ bob
@@ -83,52 +83,52 @@ async fn causes(s: &B2buaScene) -> Vec<Option<TerminationCause>> {
 
 /// An established call whose generation the node no longer holds: alice's
 /// INFO draws the bare 500, both legs are BYEd, and the call closes under
-/// `generation_unheld`, counted once. The call created under the current
+/// `generation_missing`, counted once. The call created under the current
 /// generation is served to its end.
 #[tokio::test(start_paused = true)]
 async fn an_established_call_whose_generation_is_gone_is_byed_on_both_legs() {
     let source = Retiring::holding(1);
-    let s = scene("generation-unheld-established", source.clone()).await;
+    let s = scene("generation-missing-established", source.clone()).await;
     let mut created_under_one = s.establish().await;
     let mut created_under_two = retire_the_first_generation(&s, &source).await;
-    assert_eq!(s.b2bua.metrics().config_generation_unheld_total(), 0);
+    assert_eq!(s.b2bua.metrics().config_generation_missing_total(), 0);
 
     let mut info = created_under_one.request(InDialogMethod::Info, None).await;
     s.alice.receive("BYE").await.respond(200, "OK").await;
     s.bob.receive("BYE").await.respond(200, "OK").await;
     info.expect(500).await;
-    assert_eq!(s.b2bua.metrics().config_generation_unheld_total(), 1);
+    assert_eq!(s.b2bua.metrics().config_generation_missing_total(), 1);
 
     s.hangup(&mut created_under_two).await;
     assert_eq!(
         causes(&s).await,
-        [Some(TerminationCause::GenerationUnheld), Some(TerminationCause::RemoteBye)]
+        [Some(TerminationCause::GenerationMissing), Some(TerminationCause::RemoteBye)]
     );
     let records = s.b2bua.cdr_records();
     let ended = records[0].events.last().map(|e| (e.event_type, e.reason.as_deref()));
-    assert_eq!(ended, Some((CdrEventType::Bye, Some("generation-unheld"))));
-    assert_eq!(s.b2bua.metrics().config_generation_unheld_total(), 1, "counted once");
+    assert_eq!(ended, Some((CdrEventType::Bye, Some("generation-missing"))));
+    assert_eq!(s.b2bua.metrics().config_generation_missing_total(), 1, "counted once");
     let _report = s.finish().await;
 }
 
 /// The peer's BYE on such a call is answered 200 and its dialog ends; the
-/// other leg is BYEd, and the call closes under `generation_unheld`.
+/// other leg is BYEd, and the call closes under `generation_missing`.
 #[tokio::test(start_paused = true)]
-async fn a_peers_bye_on_a_call_whose_generation_is_gone_ends_it_as_unheld() {
+async fn a_peers_bye_on_a_call_whose_generation_is_gone_ends_it_for_its_missing_generation() {
     let source = Retiring::holding(1);
-    let s = scene("generation-unheld-peer-bye", source.clone()).await;
+    let s = scene("generation-missing-peer-bye", source.clone()).await;
     let mut created_under_one = s.establish().await;
     let mut created_under_two = retire_the_first_generation(&s, &source).await;
 
     let mut bye = created_under_one.bye().await;
     s.bob.receive("BYE").await.respond(200, "OK").await;
     bye.expect(200).await;
-    assert_eq!(s.b2bua.metrics().config_generation_unheld_total(), 1);
+    assert_eq!(s.b2bua.metrics().config_generation_missing_total(), 1);
 
     s.hangup(&mut created_under_two).await;
     assert_eq!(
         causes(&s).await,
-        [Some(TerminationCause::GenerationUnheld), Some(TerminationCause::RemoteBye)]
+        [Some(TerminationCause::GenerationMissing), Some(TerminationCause::RemoteBye)]
     );
     let _report = s.finish().await;
 }
@@ -138,7 +138,7 @@ async fn a_peers_bye_on_a_call_whose_generation_is_gone_ends_it_as_unheld() {
 #[tokio::test(start_paused = true)]
 async fn a_ringing_call_whose_generation_is_gone_is_cancelled_and_refused() {
     let source = Retiring::holding(1);
-    let s = scene("generation-unheld-ringing", source.clone()).await;
+    let s = scene("generation-missing-ringing", source.clone()).await;
     let mut ringing = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
     let mut uas = s.bob.receive("INVITE").await;
     uas.respond(180, "Ringing").await;
@@ -151,31 +151,31 @@ async fn a_ringing_call_whose_generation_is_gone_is_cancelled_and_refused() {
     assert_eq!(refused.reason(), "Service Unavailable");
     uas.respond(487, "Request Terminated").await;
     s.bob.receive("ACK").await;
-    assert_eq!(s.b2bua.metrics().config_generation_unheld_total(), 1);
+    assert_eq!(s.b2bua.metrics().config_generation_missing_total(), 1);
 
     s.hangup(&mut created_under_two).await;
     assert_eq!(
         causes(&s).await,
-        [Some(TerminationCause::GenerationUnheld), Some(TerminationCause::RemoteBye)]
+        [Some(TerminationCause::GenerationMissing), Some(TerminationCause::RemoteBye)]
     );
     let _report = s.finish().await;
 }
 
 /// A source that does not hold the generation it names current: the INVITE
 /// is refused the bare 503 before any decision, no one is dialled, and the
-/// refusal is counted once among the new calls and once as unheld.
+/// refusal is counted once among the new calls and once as a missing generation.
 #[tokio::test(start_paused = true)]
 async fn a_call_created_under_a_generation_its_source_lacks_is_refused() {
-    let s = scene("generation-unheld-at-creation", Arc::new(Inconsistent)).await;
+    let s = scene("generation-missing-at-creation", Arc::new(Inconsistent)).await;
     let mut call = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
     let refused = call.expect(503).await;
     assert_eq!(refused.reason(), "Service Unavailable");
 
-    assert_eq!(causes(&s).await, [Some(TerminationCause::GenerationUnheld)]);
+    assert_eq!(causes(&s).await, [Some(TerminationCause::GenerationMissing)]);
     let counts = s.b2bua.new_calls();
-    assert_eq!(counts.rejected(Refusal::GenerationUnheld, Class::Normal), 1);
+    assert_eq!(counts.rejected(Refusal::GenerationMissing, Class::Normal), 1);
     assert_eq!(counts.accepted(Class::Normal), 0, "the call was refused, not accepted");
-    assert_eq!(s.b2bua.metrics().config_generation_unheld_total(), 1);
+    assert_eq!(s.b2bua.metrics().config_generation_missing_total(), 1);
     let dialled =
         s.h.wire_entries()
             .into_iter()

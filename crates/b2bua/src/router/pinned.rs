@@ -4,7 +4,7 @@
 //! call that pins none. Its node values are the node's own either way. The
 //! rules read it as `ctx.config` and see nothing of the pin (ADR-0055 §1).
 //!
-//! A call whose pin this node cannot serve it under, [`Unheld`], is ended
+//! A call whose pin this node cannot serve it under, [`Missing`], is ended
 //! by the turn that meets it (ADR-0073 §6): this node holds no source, its
 //! source does not hold the generation, or the slot names none.
 
@@ -39,19 +39,19 @@ impl Deref for TurnConfig<'_> {
 
 /// A call pinned to a generation this node cannot serve it under.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Unheld;
+pub(crate) struct Missing;
 
 impl RouterCtx {
-    /// The configuration a turn of `call` reads on this node; [`Unheld`]
+    /// The configuration a turn of `call` reads on this node; [`Missing`]
     /// when the call pins a generation this node does not hold.
-    pub(crate) fn config_of(&self, call: &Call) -> Result<TurnConfig<'_>, Unheld> {
+    pub(crate) fn config_of(&self, call: &Call) -> Result<TurnConfig<'_>, Missing> {
         match (config_generation::pin_of(call), self.generations.as_ref()) {
             (Pin::Unpinned, _) => Ok(TurnConfig::Node(&self.config)),
             (Pin::Generation(pinned), Some(generations)) => generations
                 .config_of(&self.config, pinned)
                 .map(TurnConfig::Generation)
-                .ok_or(Unheld),
-            (Pin::Generation(_), None) | (Pin::Unreadable, _) => Err(Unheld),
+                .ok_or(Missing),
+            (Pin::Generation(_), None) | (Pin::Unreadable, _) => Err(Missing),
         }
     }
 

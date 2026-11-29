@@ -18,7 +18,7 @@ use super::materialise::{
     materialise, materialise_after, reoffer_trigger, Materialised, Offered, Origin, Reason,
 };
 use super::peer_metrics::{probe_timed_out, record_keepalive_failure_peer};
-use super::pinned::{TurnConfig, Unheld};
+use super::pinned::{Missing, TurnConfig};
 use super::reclaim::discharge_as_own;
 use super::release::{release_call, ReleaseKind};
 use super::resolve::Resolution;
@@ -240,7 +240,9 @@ pub(super) async fn process(
             return false;
         }
         match ctx.config_of(&call) {
-            Err(Unheld) if call.state == CallModelState::Active => Handled::Unheld(Box::new(call)),
+            Err(Missing) if call.state == CallModelState::Active => {
+                Handled::Missing(Box::new(call))
+            }
             // The limiter-refresh timer marks the call due on the worker's refresh
             // batch outside the rule chain; the call never waits on the limiter.
             _ if fired(event, &TimerType::LimiterRefresh) => {
@@ -292,11 +294,12 @@ pub(super) async fn process(
             super::tripped::fail_turn(ctx, &call_ref, in_hand, tripped, safepoint, now_ms).await;
             return false;
         }
-        Handled::Unheld(call) => {
+        Handled::Missing(call) => {
             super::notes::drain(ctx, &call_ref, &mut turn);
             let source = res.source_leg_id.as_str();
-            let ending =
-                super::generation_unheld::end_unheld(ctx, &call_ref, *call, event, source, now_ms);
+            let ending = super::generation_missing::end_missing(
+                ctx, &call_ref, *call, event, source, now_ms,
+            );
             Box::pin(ending).await;
             return false;
         }
@@ -316,8 +319,8 @@ enum Handled {
     /// The handler ran: its result, or the cap it crossed.
     Ran(Result<HandlerResult, Tripped>),
     /// The live call pins a generation this node does not hold: no handler
-    /// runs, the call is ended ([`super::generation_unheld`]).
-    Unheld(Box<Call>),
+    /// runs, the call is ended ([`super::generation_missing`]).
+    Missing(Box<Call>),
 }
 
 /// How a pre-handler gate resolved the event.

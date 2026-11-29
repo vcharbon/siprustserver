@@ -65,7 +65,7 @@ pub enum TerminationCause {
     /// The node serving the call does not hold the config generation the
     /// call pinned at its creation, so it ends the call cleanly rather than
     /// serve it under other values (ADR-0073 §6).
-    GenerationUnheld,
+    GenerationMissing,
 }
 
 /// Who ended the call and why. `at_ms` is the clock of the turn that began
