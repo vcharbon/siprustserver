@@ -1,8 +1,8 @@
 //! media-anchor's integration tests: anchored calls through a real B2BUA on
 //! the paused clock and the recorded fabric.
 
-mod altered_path;
 mod admission;
+mod altered_path;
 mod basic_call;
 mod capture;
 mod core_slot;
