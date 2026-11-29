@@ -1,0 +1,51 @@
+//! The media plane of a failover run: a relay's ports and each party's RTP
+//! endpoint bound on the recording's media view, as a single-node run binds
+//! them ([`Harness::media_element`], [`Harness::bind_media_peer`]), and the
+//! media rules judging what crossed them when the run drops.
+
+use std::net::SocketAddr;
+
+use scenario_harness::{Harness, MediaElement};
+
+use super::{FailoverHarness, HarnessHandle};
+
+impl FailoverHarness {
+    /// An element named `name` (a relay) whose ports bind on the run's media
+    /// view ([`Harness::media_element`]).
+    pub fn media_element(&self, name: &str) -> MediaElement {
+        self.harness.with(|h| h.media_element(name))
+    }
+
+    /// A simulated party's RTP endpoint named `name`, bound at `addr` on the
+    /// run's media view ([`Harness::bind_media_peer`]).
+    pub async fn bind_media_peer(
+        &self,
+        name: &str,
+        addr: &str,
+    ) -> (Box<dyn sip_net::UdpEndpoint>, SocketAddr) {
+        let h = self.harness.take();
+        let bound = h.bind_media_peer(name, addr).await;
+        self.harness.put(h);
+        bound
+    }
+
+    /// The failure the media rules find over the run's media plane; `None`
+    /// for a run that bound none.
+    pub(super) fn media_gate_failure(&self) -> Option<String> {
+        self.harness.inner.lock().ok()?.as_ref()?.media_gate_failure()
+    }
+}
+
+impl HarnessHandle {
+    fn with<R>(&self, read: impl FnOnce(&Harness) -> R) -> R {
+        read(self.inner.lock().unwrap().as_ref().expect("harness taken (already finished?)"))
+    }
+
+    fn take(&self) -> Harness {
+        self.inner.lock().unwrap().take().expect("harness taken (already finished?)")
+    }
+
+    fn put(&self, harness: Harness) {
+        *self.inner.lock().unwrap() = Some(harness);
+    }
+}

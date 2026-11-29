@@ -57,6 +57,7 @@ mod acceptance;
 mod exits;
 mod flows;
 mod live;
+mod media;
 mod membership;
 mod peer_view;
 pub(crate) mod proxy_pair;
@@ -1543,9 +1544,8 @@ impl Drop for FailoverHarness {
                     .join("\n"),
             );
         }
-        // A row of the window table that fired where the run's measured tier
-        // keeps it closed fails the test as any finding does.
-        if let Some(why) = self.tier_gate_failure() {
+        // The media rules, then a window row fired where the measured tier keeps it closed.
+        if let Some(why) = self.media_gate_failure().or_else(|| self.tier_gate_failure()) {
             panic!("{why}");
         }
     }

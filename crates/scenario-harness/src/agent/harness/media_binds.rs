@@ -13,7 +13,7 @@ use rtp_trace::StreamOptions;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::{ParanoidSignalingNetwork, SignalingNetworkEvent};
 
-use super::super::media_gate::{media_gate, MediaGate};
+use super::super::media_gate::{media_gate, render_media_panic, MediaGate};
 use super::super::waiver::WaiverState;
 use super::element_binds::MediaElement;
 use super::{Harness, SUT_QUEUE_MAX};
@@ -77,5 +77,15 @@ impl Harness {
         waivers: &[WaiverState],
     ) -> Option<MediaGate> {
         media_gate(&self.recorder, events, self.media.checked(), waivers)
+    }
+
+    /// The failure the media rules find over the run so far, its waivers
+    /// applied: what a wrapper that disarmed the Drop gate
+    /// ([`disarm_cseq_gate`](Self::disarm_cseq_gate)) raises at its own
+    /// close. `None` when nothing gates or the run has no media plane.
+    pub fn media_gate_failure(&self) -> Option<String> {
+        let events = self.recording.channel().snapshot();
+        let gate = self.media_gate(&events, &self.waivers.borrow())?;
+        (!gate.gating.is_empty()).then(|| render_media_panic(&self.name, &gate.gating))
     }
 }
