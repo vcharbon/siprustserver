@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use rtp_trace::{MediaRecord, Packet, RtpFields};
-use rtp_wire::PayloadType;
+use rtp_wire::{Arrival, PayloadType, SeqLimits, SeqTracker};
 
 use crate::doc::{IntervalsJson, RtcpJson, SequenceJson};
 
@@ -50,29 +50,30 @@ pub(super) fn timestamp_step(rtp: &[&RtpFields], payload_type: PayloadType) -> O
     steps.into_iter().find(|(_, n)| *n == most).map(|(step, _)| step)
 }
 
-/// The numbering of `rtp`, in capture order (RFC 3550 appendix A.3): each
-/// number extended past its wraps by its distance to the highest so far;
-/// expected is the highest less the first plus one; lost what of it was not
-/// seen, never below 0; reordered the packets behind the highest.
+/// The numbering of `rtp`, in capture order, by `rtp-wire`'s tracker: a
+/// jump past RFC 3550 appendix A.1's limits that the next number confirms
+/// is a restart, and each numbering counts its own loss (appendix A.3:
+/// expected less received, never below 0); reordered the packets behind
+/// the highest.
 pub(super) fn sequence(rtp: &[&RtpFields]) -> SequenceJson {
-    let mut numbers = rtp.iter().map(|r| r.seq.get());
+    let mut numbers = rtp.iter().map(|r| r.seq);
     let Some(first) = numbers.next() else { return SequenceJson { lost: 0, reordered: 0 } };
-    let (base, mut highest, mut reordered) = (i64::from(first), i64::from(first), 0u64);
-    let mut last = first;
+    let mut tracker = SeqTracker::start(first, SeqLimits::RFC_3550);
+    let (mut lost, mut reordered) = (0u64, 0u64);
     for seq in numbers {
-        let ahead = i64::from(i16::from_ne_bytes(seq.wrapping_sub(last).to_ne_bytes()));
-        let extended = highest.saturating_add(ahead);
-        if extended > highest {
-            highest = extended;
-            last = seq;
-        } else {
-            reordered = reordered.saturating_add(1);
+        let numbering = tracker;
+        match tracker.observe(seq) {
+            Arrival::Reordered { .. } => reordered = reordered.saturating_add(1),
+            Arrival::Restart { .. } => lost = lost.saturating_add(lost_in(&numbering)),
+            Arrival::InOrder { .. } | Arrival::Duplicate { .. } | Arrival::Jump => {}
         }
     }
-    let expected = highest.saturating_sub(base).saturating_add(1);
-    let seen = i64::try_from(rtp.len()).unwrap_or(i64::MAX);
-    let lost = u64::try_from(expected.saturating_sub(seen)).unwrap_or(0);
-    SequenceJson { lost, reordered }
+    SequenceJson { lost: lost.saturating_add(lost_in(&tracker)), reordered }
+}
+
+/// The packets `numbering` expected and did not receive, never below 0.
+fn lost_in(numbering: &SeqTracker) -> u64 {
+    numbering.expected().saturating_sub(numbering.received())
 }
 
 /// The figures of `compounds`, RTCP records with their capture instants;

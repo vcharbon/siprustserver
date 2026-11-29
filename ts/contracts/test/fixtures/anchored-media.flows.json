@@ -1444,7 +1444,7 @@
             },
             "timestamp_step": 160,
             "sequence": {
-              "lost": 10000,
+              "lost": 0,
               "reordered": 0
             },
             "markers_us": [
@@ -1555,7 +1555,7 @@
             },
             "timestamp_step": 160,
             "sequence": {
-              "lost": 10000,
+              "lost": 0,
               "reordered": 0
             },
             "markers_us": [

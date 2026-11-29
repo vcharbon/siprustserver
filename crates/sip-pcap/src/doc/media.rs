@@ -125,9 +125,10 @@ pub struct IntervalsJson {
     pub max: u64,
 }
 
-/// A stream's numbering (RFC 3550 appendix A.3): the packets the
-/// numbering expected that the capture did not see, and the packets
-/// behind the highest number seen.
+/// A stream's numbering (RFC 3550 appendix A.3): the packets each of its
+/// numberings expected that the capture did not see, a jump the next
+/// number confirms starting a new numbering (appendix A.1), and the
+/// packets behind the highest number seen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SequenceJson {
     pub lost: u64,
