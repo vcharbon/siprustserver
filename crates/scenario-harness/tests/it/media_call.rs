@@ -86,6 +86,103 @@ async fn a_party_that_says_the_wrong_clip_fails_the_run_on_what_its_listener_hea
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_wrapper_closing_on_the_media_gate_meets_the_listener_judgement() {
+    let (h, alice, bob) = parties("media-call-wrong-clip-gate").await;
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    bob.media().say_clip(ClipName::Charlie);
+    h.advance(CLIP).await;
+    callflow::hangup(&mut dialog, &bob).await;
+    let failure = h.media_gate_failure().expect("the judgement fails the run");
+    assert!(failure.contains("alice heard charlie's clip"), "{failure}");
+    expect_failure(async { drop(h.finish().await) }).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_call_between_the_same_parties_is_heard_and_judged_on_its_own() {
+    let (h, alice, bob) = parties("media-call-twice").await;
+    let mut first = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    callflow::hangup(&mut first, &bob).await;
+    let heard = (alice.media().heard().packets, bob.media().heard().packets);
+    let mut second = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    callflow::hangup(&mut second, &bob).await;
+    let clip = 100;
+    assert!(alice.media().heard().packets >= heard.0 + clip, "alice heard bob again");
+    assert!(bob.media().heard().packets >= heard.1 + clip, "bob heard alice again");
+    assert_eq!(bob.media().heard().streams.len(), 2, "alice's second call is a new source");
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_second_of_two_calls_is_judged_on_what_was_heard_in_it() {
+    let failed = expect_failure(async {
+        let (h, alice, bob) = parties("media-call-twice-wrong").await;
+        let mut first = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+        callflow::hangup(&mut first, &bob).await;
+        bob.media().say_clip(ClipName::Charlie);
+        let mut second = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+        callflow::hangup(&mut second, &bob).await;
+        h.finish().await;
+    })
+    .await;
+    assert!(failed.panic.contains("alice heard charlie's clip"), "{}", failed.panic);
+    assert!(failed.panic.contains("in its call 2"), "{}", failed.panic);
+    assert!(!failed.panic.contains("in its call 1"), "{}", failed.panic);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bye_sent_by_hand_stops_its_sender_at_the_send_and_its_taker_at_the_receipt() {
+    let (h, alice, bob) = parties("media-call-bye-by-hand").await;
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    h.advance(CLIP).await;
+    let mut bye = dialog.bye().await;
+    let mut uas = bob.receive("BYE").await;
+    let alice_sent = bob.media().heard().packets;
+    uas.respond(200, "OK").await;
+    bye.expect(200).await;
+    let bob_sent = alice.media().heard().packets;
+    h.advance(CLIP).await;
+    assert!(bob.media().heard().packets <= alice_sent + 1, "alice stopped at her BYE");
+    assert_eq!(alice.media().heard().packets, bob_sent, "bob stopped at its receipt");
+    let report = h.finish().await;
+    assert_eq!(gating(&report), 0, "{:?}", report.media_findings());
+}
+
+/// A fabric that refuses the eleventh datagram alice's media sends bob's.
+fn refusing_one_toward_bob() -> sip_net_testkit::SendFault {
+    let bob: std::net::SocketAddr = "127.0.0.1:16386".parse().unwrap();
+    let sent = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    std::sync::Arc::new(move |_, to| {
+        let nth = sent.fetch_add(usize::from(to == bob), std::sync::atomic::Ordering::SeqCst);
+        (to == bob && nth == 10).then(|| "bob's media unreachable once".into())
+    })
+}
+
+/// A call with media on a fabric that refuses one of alice's packets,
+/// declaring `declared` refused sends on alice.
+async fn refused_once(name: &str, declared: Option<u64>) {
+    let h = Harness::with_transit_delay_and_send_fault(name, 100, Some(refusing_one_toward_bob()));
+    let alice = h.agent_auto("alice").await;
+    let bob = h.agent_auto("bob").await;
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    if let Some(count) = declared {
+        alice.media().declare_refused(count);
+    }
+    callflow::hangup(&mut dialog, &bob).await;
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_send_left_undeclared_fails_the_run() {
+    let failed = expect_failure(refused_once("media-call-refused", None)).await;
+    assert!(failed.panic.contains("alice-media refused 1, declared 0"), "{}", failed.panic);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_send_declared_passes() {
+    refused_once("media-call-refused-declared", Some(1)).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_party_silent_from_the_start_is_heard_as_silence_and_fails_nothing() {
     let (h, alice, bob) = parties("media-call-silent").await;
     bob.media().bind().await;

@@ -25,7 +25,8 @@ use crate::agent::Agent;
 /// descriptions in force let it send until its call's BYE. An expectation
 /// judges what the agent heard since its last expectation or the last
 /// exchange it took part in, whichever is later. A listener declared with
-/// [`hears`](Self::hears) is judged at the run's end over the whole run.
+/// [`hears`](Self::hears) is judged at the run's end over the call it was
+/// declared in.
 pub struct AgentMedia {
     agent: String,
     ip: std::net::IpAddr,
@@ -107,8 +108,9 @@ impl AgentMedia {
         self.voice().take_answer(response.body(), response.call_id().as_str());
     }
 
-    /// The agent's listener judgement at the run's end: it heard `speaker`'s
-    /// own clip, or no audio when `speaker` never spoke.
+    /// The agent's listener judgement at the run's end: in the current call
+    /// of each, it heard `speaker`'s own clip, or no audio when `speaker`
+    /// never spoke in its own.
     #[track_caller]
     pub fn hears(&self, speaker: &Agent) {
         let Some(run) = &self.hold.run else {

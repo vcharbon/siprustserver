@@ -248,9 +248,13 @@ the description it received states: the callee from its answer's send, the
 caller from the answer's receipt (RFC 3264 §8.3.2). `hangup` first lets the
 call go on until each party heard one clip of the other, then both fall
 silent and what they sent is delivered before the BYE. `finish` then asserts,
-unasked: each heard the other's own clip (or no audio from a party that never
-spoke), no player met a refused send it did not declare, and the media rules
-over every hop, a relay being an element with its pairs. `offer()` and
+unasked: each heard, in that call, the other's own clip (or no audio from a
+party that never spoke in it), no player met a refused send it did not
+declare (`AgentMedia::declare_refused` declares one), and the media rules
+over every hop, a relay being an element with its pairs. A later call of the
+same parties restarts each stream and is judged on its own. A wrapper that
+closes through `Harness::media_gate_failure` meets the same judgement;
+`finish_collecting` does not judge what the parties heard. `offer()` and
 `answer()` are refused with `with_media()`. A hand-rolled handshake drives
 the same verbs one by one (`take_offer`, `answer`, `answered`, `take_answer`,
 `hears`), as `Call::establish` does.

@@ -68,9 +68,17 @@ impl Harness {
         if std::thread::panicking() {
             return;
         }
-        if let Err(wrong) = self.voices.judge() {
-            panic!("[{}] red because a listener heard the wrong audio:\n{wrong}", self.name);
+        self.voices.check_sends();
+        if let Some(failure) = self.misheard_failure() {
+            panic!("{failure}");
         }
+    }
+
+    /// The listener judgement's failure ([`AgentMedia::hears`](crate::AgentMedia::hears)),
+    /// `None` when every listener heard right.
+    fn misheard_failure(&self) -> Option<String> {
+        let wrong = self.voices.misheard()?;
+        Some(format!("[{}] red because a listener heard the wrong audio:\n{wrong}", self.name))
     }
 
     /// Read the run's RTP streams with `options` in its artifacts and its
@@ -98,12 +106,15 @@ impl Harness {
     }
 
     /// The failure the media rules find over the run so far, its waivers
-    /// applied: what a wrapper that disarmed the Drop gate
-    /// ([`disarm_cseq_gate`](Self::disarm_cseq_gate)) raises at its own
-    /// close. `None` when nothing gates or the run has no media plane.
+    /// applied, else the listener judgement's: what a wrapper that disarmed
+    /// the Drop gate ([`disarm_cseq_gate`](Self::disarm_cseq_gate)) raises at
+    /// its own close. `None` when nothing gates or the run has no media
+    /// plane. The run's refused sends are checked when its voices drop.
     pub fn media_gate_failure(&self) -> Option<String> {
         let events = self.recording.channel().snapshot();
-        let gate = self.media_gate(&events, &self.waivers.borrow())?;
-        (!gate.gating.is_empty()).then(|| render_media_panic(&self.name, &gate.gating))
+        let rules = self.media_gate(&events, &self.waivers.borrow()).and_then(|gate| {
+            (!gate.gating.is_empty()).then(|| render_media_panic(&self.name, &gate.gating))
+        });
+        rules.or_else(|| self.misheard_failure())
     }
 }

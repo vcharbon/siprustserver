@@ -7,9 +7,11 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use b2bua_harness::B2buaSut;
-use scenario_harness::callflow::Call;
+use media_harness::ClipName;
+use scenario_harness::callflow::{self, Call};
 use scenario_harness::expect_failure;
 
 use crate::kept_packet::keeping_one_toward;
@@ -19,6 +21,8 @@ use crate::scene::{Anchored, SIDE_A, SIDE_B};
 const ALICE_VOICE: &str = "127.0.0.1:16384";
 /// Where bob's media binds: the run's second voice.
 const BOB_VOICE: &str = "127.0.0.1:16386";
+/// One clip of the reference set.
+const CLIP: Duration = Duration::from_secs(2);
 
 #[tokio::test(start_paused = true)]
 async fn the_media_variant_through_the_anchored_b2bua_crosses_the_relay_both_ways() {
@@ -36,6 +40,30 @@ async fn the_media_variant_through_the_anchored_b2bua_crosses_the_relay_both_way
     let hops: Vec<(SocketAddr, SocketAddr)> =
         report.media_forwarding().iter().map(|(hop, _)| *hop).collect();
     assert_eq!(hops, [alice_in, bob_in], "each party's stream enters the relay at its side");
+    assert!(report.media_findings().iter().all(|f| !f.gates()), "{:?}", report.media_findings());
+}
+
+/// Alice holds the call and resumes it, each a re-INVITE through the B2BUA:
+/// bob falls silent at his answer to the hold and talks again at his answer
+/// to the resume; alice talks throughout; the relay forwards what it owes.
+#[tokio::test(start_paused = true)]
+async fn a_hold_through_the_anchored_b2bua_silences_bob_until_the_resume() {
+    let anchored = Anchored::new("anchored-media-variant-hold", 8).await;
+    let scene = &anchored.scene;
+    let mut dialog =
+        Call::new(&scene.alice, &scene.bob, scene.b2bua.addr).with_media().establish().await;
+    scene.h.advance(CLIP).await;
+    scene.alice.media().expect_heard(ClipName::Bob);
+    callflow::hold(&mut dialog, &scene.bob).await;
+    scene.h.advance(CLIP).await;
+    scene.alice.media().expect_silence();
+    scene.bob.media().expect_heard(ClipName::Alice);
+    callflow::resume(&mut dialog, &scene.bob).await;
+    scene.h.advance(CLIP).await;
+    scene.alice.media().expect_heard(ClipName::Bob);
+    scene.bob.media().expect_heard(ClipName::Alice);
+    scene.hangup(&mut dialog).await;
+    let report = anchored.finish().await;
     assert!(report.media_findings().iter().all(|f| !f.gates()), "{:?}", report.media_findings());
 }
 

@@ -10,7 +10,8 @@ refused sends; the session descriptions the agent states, which name that addres
 takes from the far party; what it says and what it heard. It sends only while the descriptions in
 force let it: its own states a sending direction and the far party's a receiving one (RFC 3264
 §6.1), as answerer from its answer's send, as offerer from the answer's receipt (§8.3.2), never
-after its call's BYE. An agent that does not ask binds nothing.
+after its call's BYE. A later call restarts its stream, a new RTP session (RFC 3550 §8). An agent
+that does not ask binds nothing.
 _Avoid_: "talker", the retired paced sender.
 
 **Own clip**:
@@ -29,6 +30,8 @@ B2BUA anchored on a relay uses it by default.
 _Avoid_: "media call", which says nothing of the judgement.
 
 **Listener judgement**:
-The check at a run's `finish` that a listener declared with `AgentMedia::hears` heard, over the
-whole run, its speaker's own clip by the classifier (`media_harness::classify`), or no audio when
-the speaker never spoke. A failure names each listener judged wrong and what it heard.
+The check at a run's `finish` (and in `Harness::media_gate_failure`) that a listener declared with
+`AgentMedia::hears` heard, in the call it was declared in, its speaker's own clip by the
+classifier (`media_harness::classify`), or no audio when the speaker never spoke in its own. What
+a listener heard in a call runs to the start of its next. A failure names each listener judged
+wrong, the call and what it heard.

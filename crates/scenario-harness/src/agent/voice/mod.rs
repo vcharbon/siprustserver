@@ -19,7 +19,7 @@ mod verbs;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use media_harness::player::{Heard, Player, Script};
+use media_harness::player::{Heard, Player, Script, Verb};
 use media_harness::ClipName;
 use sip_message::sdp_doc::SdpDirection;
 use sip_message::sdp_stream::first_audio_stream;
@@ -85,22 +85,34 @@ impl Far {
     }
 }
 
-/// What a voice heard up to an instant: the samples and the events, so an
-/// expectation judges what came after.
+/// What a voice heard up to an instant: the samples, the events and the
+/// datagrams, so what came after is judged on its own.
 #[derive(Debug, Clone, Copy, Default)]
 struct Mark {
     samples: usize,
     events: usize,
+    packets: u64,
 }
 
 impl Mark {
     fn of(heard: &Heard) -> Self {
-        Self { samples: heard.pcm.len(), events: heard.events.len() }
+        Self { samples: heard.pcm.len(), events: heard.events.len(), packets: heard.packets }
     }
 }
 
+/// One call a voice took part in: its Call-ID, what the voice had heard when
+/// it began, and whether the voice sent audio in it. What it heard in the call
+/// runs to the beginning of its next call.
+#[derive(Debug)]
+struct CallSpan {
+    call_id: String,
+    from: Mark,
+    spoke: bool,
+}
+
 /// A voice's state: what it says, the directions in force and stated, the
-/// far party's description in force and the one it answers next.
+/// far party's description in force and the one it answers next, and the
+/// calls it took part in, the last its current one unless it ended.
 #[derive(Debug)]
 struct State {
     saying: Option<ClipName>,
@@ -110,13 +122,38 @@ struct State {
     stated: SdpDirection,
     to_answer: Option<Far>,
     far: Option<Far>,
-    call_id: Option<String>,
+    calls: Vec<CallSpan>,
     ended: bool,
     written: Option<String>,
     version: u64,
-    spoke: bool,
     mark: Mark,
     sending: Option<(SocketAddr, ClipName)>,
+}
+
+impl State {
+    /// The voice takes part in `call_id`'s call from now: a call other than
+    /// its current one begins with nothing in force.
+    fn join(&mut self, call_id: &str, heard: &Heard) {
+        let current = self.calls.last().is_some_and(|c| c.call_id == call_id);
+        if current && !self.ended {
+            return;
+        }
+        self.calls.push(CallSpan {
+            call_id: call_id.to_string(),
+            from: Mark::of(heard),
+            spoke: false,
+        });
+        self.ended = false;
+        self.own = None;
+        self.far = None;
+    }
+
+    /// The voice sent audio in its current call.
+    fn spoke(&mut self) {
+        if let Some(call) = self.calls.last_mut() {
+            call.spoke = true;
+        }
+    }
 }
 
 /// One agent's media.
@@ -142,11 +179,10 @@ impl Voice {
             stated: SdpDirection::SendRecv,
             to_answer: None,
             far: None,
-            call_id: None,
+            calls: Vec::new(),
             ended: false,
             written: None,
             version: 0,
-            spoke: false,
             mark: Mark::default(),
             sending: None,
         };
@@ -180,7 +216,9 @@ impl Voice {
     }
 
     /// Bring the player in line with the state: talking to the target, or
-    /// quiet when there is none.
+    /// quiet when there is none. The first talk of a call after the voice's
+    /// first restarts its stream: a new call is a new RTP session (RFC 3550
+    /// §8).
     fn apply(&self, state: &mut State) {
         let target = Self::target(state);
         if target == state.sending {
@@ -188,8 +226,15 @@ impl Voice {
         }
         match target {
             Some((to, clip)) => {
-                state.spoke = true;
-                self.talk.say(Script::new(), to, Some(clip));
+                let later_call = state.calls.len() > 1;
+                let first_talk = !state.calls.last().is_some_and(|c| c.spoke);
+                state.spoke();
+                let prefix = if later_call && first_talk {
+                    Script::new().then(Verb::Restart)
+                } else {
+                    Script::new()
+                };
+                self.talk.say(prefix, to, Some(clip));
             }
             None => {
                 if let Some((to, _)) = state.sending {
@@ -209,7 +254,9 @@ impl Voice {
             panic!("{} cannot {what}: no description in force lets it send", self.agent);
         };
         let clip = state.saying;
-        state.spoke |= clip.is_some();
+        if clip.is_some() {
+            state.spoke();
+        }
         state.sending = clip.map(|clip| (to, clip));
         self.talk.say(prefix, to, clip);
     }
@@ -248,15 +295,17 @@ impl Voice {
         body
     }
 
-    /// `body`, of `call_id`'s call, is an offer the voice answers next.
+    /// `body`, of `call_id`'s call, is an offer the voice answers next; the
+    /// voice takes part in that call from now.
     #[track_caller]
     fn take_offer(&self, body: &[u8], call_id: &str) {
         let Some(far) = Far::of(body) else {
             panic!("{} took an offer that describes no audio stream", self.agent);
         };
+        let heard = self.player.heard();
         let mut state = self.state();
+        state.join(call_id, &heard);
         state.to_answer = Some(far);
-        state.call_id = Some(call_id.to_string());
     }
 
     /// The voice sent its answer: the exchange is in force for it.
@@ -285,9 +334,9 @@ impl Voice {
         let Some(offered) = state.offered_with.take() else {
             panic!("{} took an answer to no offer", self.agent);
         };
+        state.join(call_id, &heard);
         state.own = Some(offered);
         state.far = Some(far);
-        state.call_id = Some(call_id.to_string());
         state.mark = Mark::of(&heard);
         self.apply(&mut state);
     }
@@ -296,7 +345,7 @@ impl Voice {
     /// its call's.
     fn hang_up(&self, call_id: &str) {
         let mut state = self.state();
-        if state.call_id.as_deref() == Some(call_id) {
+        if state.calls.last().is_some_and(|c| c.call_id == call_id) {
             state.ended = true;
             self.apply(&mut state);
         }
@@ -322,9 +371,23 @@ impl Voice {
         self.apply(&mut state);
     }
 
-    /// Whether the voice sent audio at any time.
-    fn spoke(&self) -> bool {
-        self.state().spoke
+    /// The index of the voice's current call among those it took part in,
+    /// ended or not; `None` before its first.
+    fn current_call(&self) -> Option<usize> {
+        self.state().calls.len().checked_sub(1)
+    }
+
+    /// Whether the voice sent audio in its `call`th call.
+    fn spoke_in(&self, call: usize) -> bool {
+        self.state().calls.get(call).is_some_and(|c| c.spoke)
+    }
+
+    /// What the voice had heard when its `call`th call began, and when its
+    /// next began, `None` for its last.
+    fn span(&self, call: usize) -> (Mark, Option<Mark>) {
+        let state = self.state();
+        let from = state.calls.get(call).map(|c| c.from).unwrap_or_default();
+        (from, state.calls.get(call.saturating_add(1)).map(|c| c.from))
     }
 
     /// Whether the voice is saying a clip now.

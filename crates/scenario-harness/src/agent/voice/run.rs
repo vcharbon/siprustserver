@@ -42,7 +42,7 @@ pub(crate) struct Voices {
     recorder: Recorder,
     next_port: Mutex<u16>,
     bound: Mutex<Vec<Arc<Voice>>>,
-    hears: Mutex<Vec<(Arc<Voice>, Arc<Voice>)>>,
+    hears: Mutex<Vec<Hearing>>,
     sends: SendLedger,
 }
 
@@ -97,25 +97,36 @@ impl Voices {
         port
     }
 
-    /// `listener` hears `speaker`: at the run's end, what it heard is
-    /// `speaker`'s own clip, or no audio when `speaker` never spoke.
+    /// `listener` hears `speaker` in the current call of each: at the run's
+    /// end, what it heard in that call is `speaker`'s own clip, or no audio
+    /// when `speaker` never spoke in its own.
+    #[track_caller]
     pub(super) fn hears(&self, listener: Arc<Voice>, speaker: Arc<Voice>) {
-        lock(&self.hears).push((listener, speaker));
+        let (Some(listener_call), Some(speaker_call)) =
+            (listener.current_call(), speaker.current_call())
+        else {
+            panic!("{} hears {} in no call of theirs", listener.agent, speaker.agent);
+        };
+        lock(&self.hears).push(Hearing { listener, listener_call, speaker, speaker_call });
     }
 
     /// Let the run's calls go on, a packet time at a time, until each
-    /// listener whose speaker talks now has heard one clip of audio, three
-    /// clips at most: a call hung up sooner is too short to judge.
+    /// listener whose speaker talks now has heard one clip's packets in its
+    /// current call, three clips at most: a call hung up sooner is too short
+    /// to judge.
     pub(crate) async fn let_talk(&self) {
-        let pairs: Vec<(Arc<Voice>, Arc<Voice>, u64)> = lock(&self.hears)
+        let owing: Vec<(Arc<Voice>, Arc<Voice>, u64)> = lock(&self.hears)
             .iter()
-            .map(|(listener, speaker)| {
-                (listener.clone(), speaker.clone(), packets_of(speaker.clip))
+            .filter(|h| h.listener.current_call() == Some(h.listener_call))
+            .map(|h| {
+                let from = h.listener.span(h.listener_call).0.packets;
+                let due = from.saturating_add(packets_of(h.speaker.clip));
+                (h.listener.clone(), h.speaker.clone(), due)
             })
             .collect();
         for _ in 0..TALK_STEPS {
-            let owed = pairs.iter().any(|(listener, speaker, clip)| {
-                speaker.talking() && listener.player.packets_heard() < *clip
+            let owed = owing.iter().any(|(listener, speaker, due)| {
+                speaker.talking() && listener.player.packets_heard() < *due
             });
             if !owed {
                 return;
@@ -140,21 +151,18 @@ impl Voices {
         }
     }
 
-    /// What the run's end asserts of its voices: no player met a refused send
-    /// but those declared, and each listener heard its speaker's own clip, or
-    /// no audio from a speaker that never spoke. The failure names each
-    /// listener judged wrong.
-    pub(crate) fn judge(&self) -> Result<(), String> {
+    /// Assert that no player met a refused send but those declared.
+    pub(crate) fn check_sends(&self) {
         self.sends.check();
-        let wrong: Vec<String> = lock(&self.hears)
-            .iter()
-            .filter_map(|(listener, speaker)| misheard(listener, speaker))
-            .collect();
-        if wrong.is_empty() {
-            Ok(())
-        } else {
-            Err(wrong.join("\n"))
-        }
+    }
+
+    /// The listener judgement: each listener heard, in its call, its
+    /// speaker's own clip, or no audio from a speaker that never spoke in
+    /// its own. `None` when every listener heard right, else a line per
+    /// listener judged wrong.
+    pub(crate) fn misheard(&self) -> Option<String> {
+        let wrong: Vec<String> = lock(&self.hears).iter().filter_map(Hearing::misheard).collect();
+        (!wrong.is_empty()).then(|| wrong.join("\n"))
     }
 
     /// Declare that the player of `agent` refuses `count` sends by the run's
@@ -164,28 +172,50 @@ impl Voices {
     }
 }
 
-/// What `listener` heard of `speaker`, when it is not what the run expects.
-fn misheard(listener: &Voice, speaker: &Voice) -> Option<String> {
-    let heard = listener.player.heard();
-    let verdict = classify(&heard.pcm, &ClassifyOptions::default());
-    let seconds = heard.pcm.len() as f64 / f64::from(media_harness::CLIP_SAMPLE_RATE);
-    let what = match verdict.matched {
-        Some(clip) => format!("{clip}'s clip"),
-        None => format!("{:?}", verdict.classification),
-    };
-    if speaker.spoke() {
-        (verdict.matched != Some(speaker.clip)).then(|| {
-            format!(
-                "{} heard {what} over {seconds:.2} s, not {}'s own clip ({})",
-                listener.agent, speaker.agent, speaker.clip
-            )
-        })
-    } else {
-        let audible =
-            matches!(verdict.classification, Classification::Matched | Classification::Ambiguous);
-        audible.then(|| {
-            format!("{} heard {what} where {} said nothing", listener.agent, speaker.agent)
-        })
+/// A listener hearing a speaker, each in one call of its own, by the index of
+/// that call among those it took part in.
+struct Hearing {
+    listener: Arc<Voice>,
+    listener_call: usize,
+    speaker: Arc<Voice>,
+    speaker_call: usize,
+}
+
+impl Hearing {
+    /// What the listener heard of the speaker in its call, when it is not
+    /// what the run expects.
+    fn misheard(&self) -> Option<String> {
+        let (listener, speaker) = (&self.listener, &self.speaker);
+        let heard = listener.player.heard().pcm;
+        let (from, until) = listener.span(self.listener_call);
+        let until = until.map_or(heard.len(), |m| m.samples);
+        let samples = heard.get(from.samples..until).unwrap_or_default();
+        let verdict = classify(samples, &ClassifyOptions::default());
+        let seconds = samples.len() as f64 / f64::from(media_harness::CLIP_SAMPLE_RATE);
+        let what = match verdict.matched {
+            Some(clip) => format!("{clip}'s clip"),
+            None => format!("{:?}", verdict.classification),
+        };
+        let call = self.listener_call.saturating_add(1);
+        if speaker.spoke_in(self.speaker_call) {
+            (verdict.matched != Some(speaker.clip)).then(|| {
+                format!(
+                    "{} heard {what} over {seconds:.2} s in its call {call}, not {}'s own clip ({})",
+                    listener.agent, speaker.agent, speaker.clip
+                )
+            })
+        } else {
+            let audible = matches!(
+                verdict.classification,
+                Classification::Matched | Classification::Ambiguous
+            );
+            audible.then(|| {
+                format!(
+                    "{} heard {what} in its call {call} where {} said nothing",
+                    listener.agent, speaker.agent
+                )
+            })
+        }
     }
 }
 
