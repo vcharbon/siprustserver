@@ -55,6 +55,7 @@ use crate::views::{Belief, Incarnation, ViewLedger};
 mod acceptance;
 mod exits;
 mod flows;
+mod handle;
 mod live;
 mod media;
 mod membership;
@@ -74,10 +75,12 @@ mod signalling;
 mod strike;
 mod worker_options;
 pub use exits::PendingDrain;
+pub use handle::HarnessHandle;
 pub use proxy_sut::ProxySut;
 pub(crate) use repl_wiring::sync_level_from_env;
 use repl_wiring::ReplWiring;
 pub use strike::Fired;
+pub use worker_options::WorkerGenerations;
 
 // ===========================================================================
 // ReplicatedB2buaSut — a replicating B2BUA worker on the failover fabric
@@ -131,6 +134,8 @@ pub struct ReplicatedB2buaSut {
     /// of this node (initial spawn AND each reboot), so a tuned knob survives
     /// crash/reboot cycles. Default no-op.
     tune: Arc<dyn Fn(&mut b2bua::B2buaConfig) + Send + Sync>,
+    /// The source of config generations every incarnation is given, the same.
+    generations: Option<Arc<dyn b2bua::generation_source::ConfigGenerationSource>>,
     /// The callflow services each incarnation registers.
     services: fn() -> Vec<ServiceDef>,
     /// The adaptation HTTP port each incarnation's services send their
@@ -155,54 +160,6 @@ pub struct ReplicatedB2buaSut {
     /// incarnation's gate reads the same control, so a set value survives a
     /// reboot.
     system: b2bua::capacity::SimulatedSystemControl,
-}
-
-/// A shared handle to the `scenario_harness::Harness` so a worker can re-bind its
-/// SIP endpoint on reboot (`Harness::bind_sut` takes `&self`). The `Harness` holds
-/// `Rc`s, so the handle is neither `Send` nor `Sync`: one current-thread test task
-/// runs the whole harness and shares the handle among its SUTs by `Arc`. The
-/// `Mutex` lets `bind_sut` take the harness out and put it back through `&self`;
-/// it is never contended.
-pub struct HarnessHandle {
-    inner: std::sync::Mutex<Option<Harness>>,
-    /// The test rewrote what replication carries, through the harness or a
-    /// worker: the run is never Guaranteed.
-    tampered: AtomicBool,
-}
-
-impl HarnessHandle {
-    fn new(harness: Harness) -> Self {
-        Self { inner: std::sync::Mutex::new(Some(harness)), tampered: AtomicBool::new(false) }
-    }
-
-    /// Bind a SUT endpoint on the shared fabric (under a brief lock). The future
-    /// is awaited *after* the lock is released so the guard never crosses the
-    /// `.await`.
-    async fn bind_sut(
-        &self,
-        name: &str,
-        addr: &str,
-    ) -> (Box<dyn sip_net::UdpEndpoint>, SocketAddr) {
-        let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");
-        let res = h.bind_sut(name, addr).await;
-        *self.inner.lock().unwrap() = Some(h);
-        res
-    }
-
-    /// [`bind_sut`](Self::bind_sut) with explicit RFC-audit roles (the
-    /// dual-face proxy lanes are `{Proxy}`-only so per-UA subject rules do not
-    /// judge a face that carries half a relay's stream).
-    async fn bind_sut_with_roles(
-        &self,
-        name: &str,
-        addr: &str,
-        roles: std::collections::HashSet<sip_net::UaRole>,
-    ) -> (Box<dyn sip_net::UdpEndpoint>, SocketAddr) {
-        let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");
-        let res = h.bind_sut_with_roles(name, addr, roles).await;
-        *self.inner.lock().unwrap() = Some(h);
-        res
-    }
 }
 
 impl ReplicatedB2buaSut {
@@ -653,7 +610,7 @@ impl ReplicatedB2buaSut {
             // Each incarnation names itself by its ledger key in the failure
             // dump's log lines and per-call trace facts.
             node: Some(self.incarnation_key()),
-            generations: None,
+            generations: self.generations.clone(),
         };
         self.spawn_given(endpoint, params, |config| {
             // EXACT production (kind) timers — `deploy/helm/siprust/values-kind.yaml`.
@@ -752,6 +709,9 @@ pub struct FailoverHarness {
     /// (after the parity defaults) — set via
     /// [`with_worker_tune`](Self::with_worker_tune) BEFORE spawning workers.
     worker_tune: Arc<dyn Fn(&mut b2bua::B2buaConfig) + Send + Sync>,
+    /// Each later-spawned worker's source of config generations
+    /// ([`Self::with_worker_generations`]).
+    worker_generations: WorkerGenerations,
     /// What every proxy spawned after [`with_proxy_limits`](Self::with_proxy_limits)
     /// reads the wire under.
     proxy_limits: sip_message::SipParserLimits,
@@ -899,6 +859,7 @@ impl FailoverHarness {
             struck: Vec::new(),
             dialog_rows: Vec::new(),
             worker_tune: Arc::new(|_| {}),
+            worker_generations: Arc::new(|_| None),
             proxy_limits: sip_message::SipParserLimits::DEFAULT,
             worker_replica: b2bua::ReplicaConfig::default(),
             worker_services: Vec::new,
@@ -1187,6 +1148,7 @@ impl FailoverHarness {
             decision: self.callouts.wrap(spec.decision.clone(), ordinal),
             limiter: spec.limiter.clone(),
             tune: self.worker_tune.clone(),
+            generations: (self.worker_generations)(ordinal),
             services: self.worker_services,
             adaptation_http: self.worker_adaptation_http.clone(),
             #[cfg(feature = "media")]
@@ -1548,74 +1510,5 @@ impl Drop for FailoverHarness {
         if let Some(why) = self.media_gate_failure().or_else(|| self.tier_gate_failure()) {
             panic!("{why}");
         }
-    }
-}
-
-impl HarnessHandle {
-    /// Bind a named UA on the shared fabric (alice/bob), under a brief lock.
-    async fn agent(&self, name: &str, addr: &str) -> Agent {
-        let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");
-        let a = h.agent(name, addr).await;
-        *self.inner.lock().unwrap() = Some(h);
-        a
-    }
-
-    /// [`agent`](Self::agent) with explicit RFC-audit roles.
-    async fn agent_with_roles(
-        &self,
-        name: &str,
-        addr: &str,
-        roles: std::collections::HashSet<sip_net::UaRole>,
-    ) -> Agent {
-        let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");
-        let a = h.agent_with_roles(name, addr, roles).await;
-        *self.inner.lock().unwrap() = Some(h);
-        a
-    }
-
-    /// A scripted proxy bound on the shared fabric (under a brief lock).
-    async fn proxy(&self, name: &str, addr: &str) -> scenario_harness::Proxy {
-        let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");
-        let p = h.proxy(name, addr).await;
-        *self.inner.lock().unwrap() = Some(h);
-        p
-    }
-
-    /// A callee group bound on the shared fabric (under a brief lock).
-    async fn callee_group(
-        &self,
-        addr: &str,
-        callees: &[(&str, &str)],
-    ) -> scenario_harness::CalleeGroup {
-        let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");
-        let mut group = h.callee_group(addr);
-        for (name, prefix) in callees {
-            group = group.callee(*name, *prefix);
-        }
-        let built = group.build().await;
-        *self.inner.lock().unwrap() = Some(h);
-        built
-    }
-
-    /// [`agent`](Self::agent) with a pre-ingress hook on the UA's bind.
-    async fn agent_with_pre_ingress(
-        &self,
-        name: &str,
-        addr: &str,
-        hook: sip_net::PreIngressHook,
-    ) -> Agent {
-        let h = self.inner.lock().unwrap().take().expect("harness taken (already finished?)");
-        let a = h.agent_with_pre_ingress(name, addr, hook).await;
-        *self.inner.lock().unwrap() = Some(h);
-        a
-    }
-
-    /// The recording decorator handle — clones it out under a brief lock so a
-    /// caller can read its append-only signaling channel + recorder snapshot
-    /// (for the RFC audit AND the unified report) without taking or consuming
-    /// the harness.
-    fn recording(&self) -> sip_net_testkit::RecordingSignalingNetwork {
-        let g = self.inner.lock().unwrap();
-        g.as_ref().expect("harness taken (already finished?)").recording()
     }
 }

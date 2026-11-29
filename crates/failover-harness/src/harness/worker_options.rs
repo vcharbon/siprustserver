@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use b2bua::generation_source::ConfigGenerationSource;
 use b2bua::rules::ServiceDef;
 use b2bua::B2buaCore;
 use b2bua_harness::B2buaSpawnParams;
@@ -58,7 +59,20 @@ impl FailoverHarness {
         self.worker_compose = compose;
         self
     }
+
+    /// Give every worker spawned from now on the source of config generations
+    /// `generations` names for its ordinal, `None` for none: one source per
+    /// worker, which each of its incarnations is given again (the failover
+    /// twin of `B2buaSutBuilder::generations`).
+    pub fn with_worker_generations(mut self, generations: WorkerGenerations) -> Self {
+        self.worker_generations = generations;
+        self
+    }
 }
+
+/// The source of config generations a worker of an ordinal is given.
+pub type WorkerGenerations =
+    Arc<dyn Fn(&str) -> Option<Arc<dyn ConfigGenerationSource>> + Send + Sync>;
 
 impl ReplicatedB2buaSut {
     /// The core of this worker's incarnation on `endpoint`, spawned from
