@@ -6,10 +6,19 @@
  * per datagram, in capture order, so a confusing generated case can be read
  * against the bytes it came from. It is a TRIAGE view, so the whole capture is
  * drawn by default and the legs a case selected are told apart by colour, never
- * by hiding the rest.
+ * by hiding the rest. The streams the capture's descriptions state stand among
+ * the rows on the same time (`media-layout.ts`).
  */
 import { wireDialogs, type WireDialog, type WireDialogs } from "./dialogs.ts"
 import { callIdFamilies, type CallIdFamilies, shortCallId } from "./families.ts"
+import {
+  captureMediaSet,
+  drawMedia,
+  type FlowsMediaLayout,
+  type FlowsMediaSet,
+  interleave,
+  planMedia
+} from "./media-layout.ts"
 import { flowsMessageLabel, type FlowsDocument, type FlowsMessage } from "./parse.ts"
 import { type CaptureSelection, messageCoordinate } from "./selection.ts"
 
@@ -133,6 +142,8 @@ export interface FlowsLayout {
   readonly hasSelection: boolean
   /** Messages the document carries that this layout does not draw. */
   readonly hiddenMessages: number
+  /** The streams among the rows, on the rows' own time; `rows` holds the messages alone. */
+  readonly media: FlowsMediaLayout
   /** Top of the socket boxes: the leg band sits above them. */
   readonly socketBoxY: number
   readonly lifelineTop: number
@@ -172,7 +183,12 @@ export interface FlowsLayoutInput {
    */
   readonly sut?: readonly string[] | undefined
   readonly title?: string | undefined
+  /** The stream sets drawn among the rows; absent draws the capture's own ({@link captureMediaSet}). */
+  readonly media?: readonly FlowsMediaSet[] | undefined
 }
+
+/** How many streams the layout draws, on a lane or in the unplaced column. */
+const drawnStreams = (media: FlowsMediaLayout): number => new Set(media.rows.map((row) => row.streamId)).size
 
 /** The address of a socket: `ip:port` without its port, an `ip` as it is — as the cut reads one. */
 const addressOf = (socket: string): string => {
@@ -312,11 +328,16 @@ export const buildFlowsLayout = (
     }))
   const xOf = new Map(lifelines.map((lifeline) => [lifeline.id, lifeline.x]))
   const t0 = messages[0]?.tsUs ?? 0
-  const last = lifelines[lifelines.length - 1]
-  const width = (last?.x ?? options.marginX) + options.rightGutter
+  const lastX = lifelines[lifelines.length - 1]?.x ?? options.marginX
+  const shownLegs = new Set(messages.map((message) => message.legIndex))
+  const mediaPlan = planMedia(document, input.media ?? [captureMediaSet(document)], {
+    legs: shownLegs,
+    xOf,
+    unplacedX: lastX + options.laneWidth / 2
+  })
+  const width = lastX + options.rightGutter + (mediaPlan.unplacedX === undefined ? 0 : options.laneWidth / 2)
 
   const bandLegs = [...new Set(drawable.map((message) => message.legIndex))].sort((a, b) => a - b)
-  const shownLegs = new Set(messages.map((message) => message.legIndex))
   const perRow = Math.max(1, Math.floor((width - 16) / (options.legChipWidth + options.legChipGap)))
   const bandRows = Math.ceil(bandLegs.length / perRow)
   const bandHeight = bandLegs.length === 0 ? 0 : bandRows * (options.legChipHeight + options.legChipGap) + 8
@@ -365,6 +386,9 @@ export const buildFlowsLayout = (
   const dialogs = wireDialogs(document, messages)
 
   const top = bandHeight + options.headerHeight
+  const order = interleave(messages.map((message) => message.tsUs), mediaPlan.events.map((event) => event.atUs))
+  const yAt = (ordinal: number): number => top + ordinal * options.rowHeight + options.rowHeight / 2
+  const media = drawMedia(mediaPlan, (index) => yAt(order.events[index] ?? index), t0)
   const rows: FlowsRow[] = messages.map((message, row) => {
     const family = families.byLeg.get(message.legIndex)
     const id = messageCoordinate(message.legIndex, message.msgIndex)
@@ -372,7 +396,7 @@ export const buildFlowsLayout = (
     return {
       id,
       row,
-      y: top + row * options.rowHeight + options.rowHeight / 2,
+      y: yAt(order.messages[row] ?? row),
       x1: xOf.get(message.src) ?? options.marginX,
       x2: xOf.get(message.dst) ?? options.marginX,
       label: flowsMessageLabel(message),
@@ -415,6 +439,7 @@ export const buildFlowsLayout = (
       socketFilter.size === 0 ? undefined : `filtered to ${[...socketFilter].join(", ")}`,
       legFilter.size === 0 ? undefined : `filtered to leg ${[...legFilter].sort((a, b) => a - b).join(", ")}`,
       hidden === 0 ? undefined : `${hidden} messages hidden`,
+      drawnStreams(media) === 0 ? undefined : `${drawnStreams(media)} media streams`,
       `schema ${document.schema}`
     ].filter((part) => part !== undefined).join(" · "),
     lifelines,
@@ -426,10 +451,11 @@ export const buildFlowsLayout = (
     dialogs,
     hasSelection,
     hiddenMessages: hidden,
+    media,
     socketBoxY: bandHeight + 10,
     lifelineTop: bandHeight + 44,
     width,
-    height: top + rows.length * options.rowHeight + options.footerHeight,
+    height: top + (rows.length + media.rows.length) * options.rowHeight + options.footerHeight,
     options,
     warnings
   }

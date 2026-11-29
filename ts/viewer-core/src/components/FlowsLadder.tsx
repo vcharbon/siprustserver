@@ -11,6 +11,7 @@ import type { JSX } from "react"
 import { wireForkClass, type WireDialog } from "../flows/dialogs.ts"
 import { callIdHueClass, callIdShadeClass, shortCallId } from "../flows/families.ts"
 import type { FlowsLayout, FlowsLegHeader, FlowsRow, SocketLifeline } from "../flows/layout.ts"
+import { MediaRows } from "./MediaRows.tsx"
 
 export interface FlowsLadderProps {
   readonly layout: FlowsLayout
@@ -24,6 +25,10 @@ export interface FlowsLadderProps {
   readonly legs?: readonly number[] | undefined
   /** Clicking a leg chip in the band narrows the drawing to that leg. */
   readonly onToggleLeg?: ((legIndex: number) => void) | undefined
+  /** The stream drawn selected, by its placement id. */
+  readonly selectedStream?: string | undefined
+  /** Clicking a stream's bar or one of its rows picks it. */
+  readonly onSelectStream?: ((streamId: string) => void) | undefined
 }
 
 /** Classes every marked element shares: hue, shade, and the case's verdict on the leg. */
@@ -259,7 +264,8 @@ const Datagram = (
 }
 
 export const FlowsLadder = (
-  { layout, selectedId, onSelect, selectedTag, onSelectTag, legs, onToggleLeg }: FlowsLadderProps
+  { layout, selectedId, onSelect, selectedTag, onSelectTag, legs, onToggleLeg, selectedStream, onSelectStream }:
+    FlowsLadderProps
 ): JSX.Element => {
   const picked = new Set(legs ?? [])
   return (
@@ -293,6 +299,13 @@ export const FlowsLadder = (
         height={layout.height}
       />
     ))}
+    <MediaRows
+      media={layout.media}
+      top={layout.lifelineTop}
+      height={layout.height}
+      selected={selectedStream}
+      onSelect={onSelectStream}
+    />
     {layout.rows.map((row) => (
       <Datagram
         key={row.id}

@@ -96,6 +96,15 @@ microseconds after the group's `t0_us`. The
 payload is never in the document, nor its hash. The decisions are in
 [ADR-0074](adr/0074-a-captures-media-plane-is-decided-by-its-signalling.md).
 
+The site's capture ladder draws each stream among the messages, on their time: a row per
+event (start, a later payload type, an RFC 4733 event, a gap, stop) from the sender's SIP
+socket to the receiver's (the hop's dialog ends, read off the description's author), and one
+bar beside the sender's lane in the colour of its fitness. A stream whose hop shows no initial
+INVITE stands in a `no lane` column. Under the ladder, each call lists its streams: the
+fitness chip, who sends to whom, payload types, packets, the start against the answer, the
+packets lost, gaps and events, and each kind of finding on one line with its count. A
+picked stream opens every figure. A call with no `media` reads `none`.
+
 ## A document back into a capture
 
 ```sh
