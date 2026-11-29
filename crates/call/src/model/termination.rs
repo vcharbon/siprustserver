@@ -62,6 +62,10 @@ pub enum TerminationCause {
     /// §10), or a drain's grace for a call no peer holds (ADR-0055 §3). An
     /// answered call ended with nothing sent, a call in setup aborted.
     OperatorRelease,
+    /// The node serving the call does not hold the config generation the
+    /// call pinned at its creation, so it ends the call cleanly rather than
+    /// serve it under other values (ADR-0073 §6).
+    GenerationUnheld,
 }
 
 /// Who ended the call and why. `at_ms` is the clock of the turn that began

@@ -19,11 +19,34 @@ pub const GENERATION_EXT: &str = "@generation";
 #[serde(transparent)]
 pub struct ConfigGenerationId(pub u64);
 
+/// What a call's record states of the generation it pinned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pin {
+    /// No slot: the call was created on a node given no source, and pins
+    /// nothing.
+    Unpinned,
+    /// The generation the slot names.
+    Generation(ConfigGenerationId),
+    /// A slot that names no identity: the call pinned a generation no node
+    /// can name, so no node holds it (ADR-0073 §6).
+    Unreadable,
+}
+
+/// What `call`'s record states of its pin.
+pub fn pin_of(call: &Call) -> Pin {
+    let Some(slot) = call.ext.as_ref().and_then(|ext| ext.get(GENERATION_EXT)) else {
+        return Pin::Unpinned;
+    };
+    slot.as_u64().map_or(Pin::Unreadable, |id| Pin::Generation(ConfigGenerationId(id)))
+}
+
 /// The generation `call` pinned; `None` when it carries no pin, or a slot
-/// that holds no identity.
+/// that holds no identity ([`Pin::Unreadable`]).
 pub fn pinned(call: &Call) -> Option<ConfigGenerationId> {
-    let slot = call.ext.as_ref()?.get(GENERATION_EXT)?;
-    slot.as_u64().map(ConfigGenerationId)
+    match pin_of(call) {
+        Pin::Generation(id) => Some(id),
+        Pin::Unpinned | Pin::Unreadable => None,
+    }
 }
 
 /// `call` pinned to `generation`, the slot replacing any pin it held.

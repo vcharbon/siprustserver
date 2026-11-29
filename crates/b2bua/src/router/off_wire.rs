@@ -127,7 +127,8 @@ fn landed(
 }
 
 /// The result of `actions` run on `call` as the turn of an internal event,
-/// under the configuration the call reads ([`RouterCtx::config_of`]).
+/// under the configuration an ending of the call reads
+/// ([`RouterCtx::ending_config_of`]).
 fn execute(
     ctx: &RouterCtx,
     call_ref: &str,
@@ -145,7 +146,7 @@ fn execute(
         body: Vec::new(),
         incarnation: None,
     };
-    let config = ctx.config_of(call);
+    let config = ctx.ending_config_of(call);
     let rule_ctx = RuleContext {
         call: RuleCall::new(call),
         call_ref,

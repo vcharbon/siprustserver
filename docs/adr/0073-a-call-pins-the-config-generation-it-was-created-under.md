@@ -69,11 +69,25 @@ embedder's: the engine needs only to name it in the record and ask for its value
      their tests, and a defaulted method keeps every engine compiling and deciding as before.
      A decision backend reads its own values of the generation: the engine knows the identity
      only.
-6. **A generation the node does not hold.** A node asked to serve a call whose generation it
-   does not hold ends the call cleanly: a BYE on both legs of an established call, the
-   caller's final on a call being set up, a termination cause of its own, and a counter. It is
-   a backstop: an embedder installs a generation on every node before it becomes current on
-   any, and retires it only after the calls that may pin it have ended.
+6. **A generation the node does not hold.** A node never serves a call under a configuration
+   it was not created under. A node asked to serve a call whose generation it does not hold
+   ends the call cleanly, under the cause `GenerationUnheld`, and counts it once
+   (`b2bua_config_generation_unheld_total`). It is a backstop: an embedder installs a
+   generation on every node before it becomes current on any, and retires it only after the
+   calls that may pin it have ended.
+   - *Unheld.* The node's source does not hold the pinned identity, or the node has no source
+     (a cluster that gives some nodes a source and others none), or the slot names no
+     identity: no node can name what such a call was created under. A call with no slot pins
+     nothing and reads the node's own values on any node.
+   - *What ends it.* The turn that meets the call: a live call's next event, the re-ask of an
+     undecided call, or the initial INVITE when the source does not hold its own current
+     generation. No rule of the call runs. A request in hand is answered (a peer's BYE 200, any
+     other request the bare 500), the caller still unanswered gets a 503, every confirmed leg a
+     BYE and every ringing leg a CANCEL; a re-ask and an initial INVITE dial no one.
+   - *Under which values.* The ending reads the node's own, the only ones it holds, as does
+     each later turn of the ending call and an ending made off the wire, which keeps its own
+     cause. Each turn's kind and site: the
+     [appendix](appendix/0073-a-call-pins-the-config-generation-it-was-created-under.md).
 7. **Services stay HA-blind.** A service reads its configuration and never the pin (ADR-0055
    §1).
 
@@ -87,4 +101,6 @@ embedder's: the engine needs only to name it in the record and ask for its value
 - A node given no source reads its own configuration in every turn, as an engine with no pin.
 - A record names the generation it was created under; a node that receives it learns the
   generation, not its values.
+- `TerminationCause` gains `GenerationUnheld`, and the new-call refusals `GenerationUnheld`:
+  an embedder that matches every cause adds an arm.
 - Every `Call.ext` key starting with `@` stays the engine's in both builds.

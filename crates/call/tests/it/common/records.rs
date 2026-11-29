@@ -156,6 +156,7 @@ fn arb_termination_cause() -> impl Strategy<Value = TerminationCause> {
         Just(TerminationCause::MessageCap),
         Just(TerminationCause::Supervisor),
         Just(TerminationCause::OperatorRelease),
+        Just(TerminationCause::GenerationUnheld),
     ]
 }
 

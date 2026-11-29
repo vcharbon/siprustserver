@@ -69,7 +69,7 @@ pub(super) async fn fail_turn(
 
 /// Answer the request `event` carries with the stack's bare `500`, unless it
 /// is an ACK, which takes no response.
-async fn answer_500(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
+pub(super) async fn answer_500(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
     let CallEvent::Sip { message, .. } = event else { return };
     let SipMessage::Request(req) = message.as_ref() else { return };
     if req.method() == Method::Ack {

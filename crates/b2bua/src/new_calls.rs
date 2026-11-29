@@ -93,11 +93,15 @@ pub enum Refusal {
     /// never having returned (ADR-0057 §6):
     /// answered the bare 503 before any decision, and no call is born.
     Discharged,
+    /// The node's source does not hold the generation it names current, the
+    /// one the call pinned (ADR-0073 §6): answered the bare 503 before any
+    /// decision. Its call is born only to write its record.
+    GenerationUnheld,
 }
 
 impl Refusal {
     /// Every reason, in exposition order.
-    pub const ALL: [Refusal; 18] = [
+    pub const ALL: [Refusal; 19] = [
         Refusal::BucketEmpty,
         Refusal::PanicElu,
         Refusal::CapacityCalls,
@@ -116,6 +120,7 @@ impl Refusal {
         Refusal::StartBound,
         Refusal::OnSight,
         Refusal::Discharged,
+        Refusal::GenerationUnheld,
     ];
 
     /// Stable `reason` label.
@@ -139,6 +144,7 @@ impl Refusal {
             Refusal::StartBound => "start_bound",
             Refusal::OnSight => "on_sight",
             Refusal::Discharged => "discharged",
+            Refusal::GenerationUnheld => "generation_unheld",
         }
     }
 

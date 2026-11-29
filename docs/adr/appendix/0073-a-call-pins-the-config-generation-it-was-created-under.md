@@ -50,3 +50,16 @@ node values alone reads the node's configuration directly.
 Read on the node's own, node values only: the limiter's refresh turns and the invariants'
 synthesized final (`enforced`, the minted-final advertisement), the landing (the parser limits,
 the ring), the per-call caps, the message ring, the restore of a call's timers.
+
+## A generation the node does not hold (§6)
+
+`RouterCtx::config_of` answers `Unheld`; each site states what the turn does. The counter
+counts the call once, at the turn that ends it.
+
+| turn | what it does | site |
+| --- | --- | --- |
+| an in-dialog event, a timer, an internal event of a live call | the event settled as a discarded turn settles it, then a teardown off the wire with the node's own values | `router/process.rs`, `router/generation_unheld.rs` |
+| the same of a terminating call | the rule chain under the node's own values: the ending runs to its end | `router/process.rs` |
+| the re-ask of an undecided call | the bare 503, nothing asked, no one dialled | `router/undecided.rs` |
+| the initial INVITE, the source lacking its current generation | the bare 503 before any decision, counted `generation_unheld` among the new calls | `router/initial_turn.rs` |
+| an ending made off the wire | the ending under the node's own values, its own cause | `router/off_wire.rs` (`ending_config_of`) |

@@ -68,6 +68,7 @@ assert_exposition_order!(
     StartBound,
     OnSight,
     Discharged,
+    GenerationUnheld,
 );
 assert_exposition_order!(Class: Normal, Emergency, InDialog);
 

@@ -1,0 +1,185 @@
+//! A call pinned to a config generation its node does not hold is ended
+//! cleanly by the turn that meets it, under the cause `generation_unheld`,
+//! and counted once (ADR-0073 §6).
+//!
+//!   alice ──▶ b2bua (w0) ──▶ bob
+//!
+//! The source retires generation 1 once generation 2 is current; a call
+//! created under 2 makes the node resolve it, and drop 1. The next turn of a
+//! call created under 1 then meets a generation the node does not hold.
+
+use std::sync::{Arc, Mutex};
+
+use b2bua::admission::Class;
+use b2bua::config::GenerationValues;
+use b2bua::config_generation::ConfigGenerationId;
+use b2bua::generation_source::ConfigGenerationSource;
+use b2bua::new_calls::Refusal;
+use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
+use call::{CdrEventType, TerminationCause};
+use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
+use scenario_harness::Dialog;
+use sip_message::generators::InDialogMethod;
+
+/// A source whose current generation the test changes, retiring the one it
+/// replaces.
+struct Retiring {
+    held: Mutex<(u64, Vec<u64>)>,
+}
+
+impl Retiring {
+    fn holding(current: u64) -> Arc<Self> {
+        Arc::new(Self { held: Mutex::new((current, vec![current])) })
+    }
+
+    /// `next` becomes current, and the generation it replaces is no more.
+    fn replace_with(&self, next: u64) {
+        *self.held.lock().unwrap() = (next, vec![next]);
+    }
+}
+
+impl ConfigGenerationSource for Retiring {
+    fn current(&self) -> ConfigGenerationId {
+        ConfigGenerationId(self.held.lock().unwrap().0)
+    }
+
+    fn values(&self, generation: ConfigGenerationId) -> Option<Arc<GenerationValues>> {
+        let held = self.held.lock().unwrap().1.contains(&generation.0);
+        held.then(|| Arc::new(GenerationValues::default()))
+    }
+}
+
+/// A source that names current a generation it does not hold.
+struct Inconsistent;
+
+impl ConfigGenerationSource for Inconsistent {
+    fn current(&self) -> ConfigGenerationId {
+        ConfigGenerationId(9)
+    }
+
+    fn values(&self, _: ConfigGenerationId) -> Option<Arc<GenerationValues>> {
+        None
+    }
+}
+
+async fn scene(name: &str, source: Arc<dyn ConfigGenerationSource>) -> B2buaScene {
+    B2buaScene::with_b2bua(name, |bob| B2buaSut::route_all_to("127.0.0.1", bob).generations(source))
+        .await
+}
+
+/// Generation 1 is retired for 2, and a call created under 2 makes the node
+/// resolve it, dropping 1; the call is established.
+async fn retire_the_first_generation(s: &B2buaScene, source: &Retiring) -> Dialog {
+    source.replace_with(2);
+    s.establish().await
+}
+
+/// The causes the SUT's records closed under, in the order they closed, once
+/// every call is reaped.
+async fn causes(s: &B2buaScene) -> Vec<Option<TerminationCause>> {
+    settle_until(|| s.b2bua.is_reaped()).await;
+    s.b2bua.cdr_records().iter().map(|r| r.termination.as_ref().map(|t| t.cause)).collect()
+}
+
+/// An established call whose generation the node no longer holds: alice's
+/// INFO draws the bare 500, both legs are BYEd, and the call closes under
+/// `generation_unheld`, counted once. The call created under the current
+/// generation is served to its end.
+#[tokio::test(start_paused = true)]
+async fn an_established_call_whose_generation_is_gone_is_byed_on_both_legs() {
+    let source = Retiring::holding(1);
+    let s = scene("generation-unheld-established", source.clone()).await;
+    let mut created_under_one = s.establish().await;
+    let mut created_under_two = retire_the_first_generation(&s, &source).await;
+    assert_eq!(s.b2bua.metrics().config_generation_unheld_total(), 0);
+
+    let mut info = created_under_one.request(InDialogMethod::Info, None).await;
+    s.alice.receive("BYE").await.respond(200, "OK").await;
+    s.bob.receive("BYE").await.respond(200, "OK").await;
+    info.expect(500).await;
+    assert_eq!(s.b2bua.metrics().config_generation_unheld_total(), 1);
+
+    s.hangup(&mut created_under_two).await;
+    assert_eq!(
+        causes(&s).await,
+        [Some(TerminationCause::GenerationUnheld), Some(TerminationCause::RemoteBye)]
+    );
+    let records = s.b2bua.cdr_records();
+    let ended = records[0].events.last().map(|e| (e.event_type, e.reason.as_deref()));
+    assert_eq!(ended, Some((CdrEventType::Bye, Some("generation-unheld"))));
+    assert_eq!(s.b2bua.metrics().config_generation_unheld_total(), 1, "counted once");
+    let _report = s.finish().await;
+}
+
+/// The peer's BYE on such a call is answered 200 and its dialog ends; the
+/// other leg is BYEd, and the call closes under `generation_unheld`.
+#[tokio::test(start_paused = true)]
+async fn a_peers_bye_on_a_call_whose_generation_is_gone_ends_it_as_unheld() {
+    let source = Retiring::holding(1);
+    let s = scene("generation-unheld-peer-bye", source.clone()).await;
+    let mut created_under_one = s.establish().await;
+    let mut created_under_two = retire_the_first_generation(&s, &source).await;
+
+    let mut bye = created_under_one.bye().await;
+    s.bob.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+    assert_eq!(s.b2bua.metrics().config_generation_unheld_total(), 1);
+
+    s.hangup(&mut created_under_two).await;
+    assert_eq!(
+        causes(&s).await,
+        [Some(TerminationCause::GenerationUnheld), Some(TerminationCause::RemoteBye)]
+    );
+    let _report = s.finish().await;
+}
+
+/// A call being set up whose generation is gone: bob's next provisional
+/// ends it, bob CANCELled and alice answered the bare 503.
+#[tokio::test(start_paused = true)]
+async fn a_ringing_call_whose_generation_is_gone_is_cancelled_and_refused() {
+    let source = Retiring::holding(1);
+    let s = scene("generation-unheld-ringing", source.clone()).await;
+    let mut ringing = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    ringing.expect(180).await;
+    let mut created_under_two = retire_the_first_generation(&s, &source).await;
+
+    uas.respond(183, "Session Progress").with_sdp(ANSWER_SDP).await;
+    s.bob.receive("CANCEL").await.respond(200, "OK").await;
+    let refused = ringing.expect(503).await;
+    assert_eq!(refused.reason(), "Service Unavailable");
+    uas.respond(487, "Request Terminated").await;
+    s.bob.receive("ACK").await;
+    assert_eq!(s.b2bua.metrics().config_generation_unheld_total(), 1);
+
+    s.hangup(&mut created_under_two).await;
+    assert_eq!(
+        causes(&s).await,
+        [Some(TerminationCause::GenerationUnheld), Some(TerminationCause::RemoteBye)]
+    );
+    let _report = s.finish().await;
+}
+
+/// A source that does not hold the generation it names current: the INVITE
+/// is refused the bare 503 before any decision, no one is dialled, and the
+/// refusal is counted once among the new calls and once as unheld.
+#[tokio::test(start_paused = true)]
+async fn a_call_created_under_a_generation_its_source_lacks_is_refused() {
+    let s = scene("generation-unheld-at-creation", Arc::new(Inconsistent)).await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
+    let refused = call.expect(503).await;
+    assert_eq!(refused.reason(), "Service Unavailable");
+
+    assert_eq!(causes(&s).await, [Some(TerminationCause::GenerationUnheld)]);
+    let counts = s.b2bua.new_calls();
+    assert_eq!(counts.rejected(Refusal::GenerationUnheld, Class::Normal), 1);
+    assert_eq!(counts.accepted(Class::Normal), 0, "the call was refused, not accepted");
+    assert_eq!(s.b2bua.metrics().config_generation_unheld_total(), 1);
+    let dialled =
+        s.h.wire_entries()
+            .into_iter()
+            .filter(|e| e.from == s.b2bua.addr && e.raw.starts_with(b"INVITE "));
+    assert_eq!(dialled.count(), 0, "no one is dialled");
+    let _report = s.finish().await;
+}

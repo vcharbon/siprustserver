@@ -1,7 +1,7 @@
 use call::{Call, CallBodyCodec, MsgpackCodec};
 use serde_json::json;
 
-use super::{pin, pinned, ConfigGenerationId, GENERATION_EXT};
+use super::{pin, pin_of, pinned, ConfigGenerationId, Pin, GENERATION_EXT};
 
 fn call() -> Call {
     use crate::test_call::{invite, src};
@@ -53,10 +53,15 @@ fn a_pin_costs_the_record_one_slot() {
     }
 }
 
-/// A slot that holds no identity is no pin.
+/// A slot that holds no identity names no generation, and reads unreadable,
+/// not unpinned.
 #[test]
-fn a_slot_holding_no_identity_is_no_pin() {
+fn a_slot_holding_no_identity_reads_unreadable() {
     let mut call = call();
+    assert_eq!(pin_of(&call), Pin::Unpinned);
     call::helpers::set_call_ext(&mut call, GENERATION_EXT, Some(json!("seven")));
+    assert_eq!(pin_of(&call), Pin::Unreadable);
     assert_eq!(pinned(&call), None);
+    pin(&mut call, ConfigGenerationId(7));
+    assert_eq!(pin_of(&call), Pin::Generation(ConfigGenerationId(7)));
 }

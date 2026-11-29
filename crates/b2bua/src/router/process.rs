@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use call::{Call, TimerType};
+use call::{Call, CallModelState, TimerType};
 use sip_message::{Method, SipMessage};
 
 use super::admit::UnbornCall;
@@ -18,6 +18,7 @@ use super::materialise::{
     materialise, materialise_after, reoffer_trigger, Materialised, Offered, Origin, Reason,
 };
 use super::peer_metrics::{probe_timed_out, record_keepalive_failure_peer};
+use super::pinned::{TurnConfig, Unheld};
 use super::reclaim::discharge_as_own;
 use super::release::{release_call, ReleaseKind};
 use super::resolve::Resolution;
@@ -236,6 +237,17 @@ pub(super) async fn process(
             answer_after_the_write(ctx, &call_ref, event, Some(Box::new(answer))).await;
             return false;
         }
+        let config = match ctx.config_of(&call) {
+            Ok(config) => config,
+            Err(Unheld) if call.state == CallModelState::Active => {
+                super::notes::drain(ctx, &call_ref, &mut turn);
+                let source = res.source_leg_id.as_str();
+                super::generation_unheld::end_unheld(ctx, &call_ref, call, event, source, now_ms)
+                    .await;
+                return false;
+            }
+            Err(Unheld) => TurnConfig::Node(&ctx.config),
+        };
         // The limiter-refresh timer marks the call due on the worker's refresh
         // batch outside the rule chain; the call never waits on the limiter.
         if fired(event, &TimerType::LimiterRefresh) {
@@ -255,7 +267,6 @@ pub(super) async fn process(
                 now_ms,
                 owners: ctx.owners(&call_ref),
             };
-            let config = ctx.config_of(&call);
             rule_chain_turn(&ctx.framework_under(&config), call, input, &mut turn)
         }
     };
