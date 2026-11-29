@@ -47,3 +47,12 @@ b2bua::B2buaMetrics::bump_config_generation_missing
 b2bua::B2buaMetrics::config_generation_missing_total
 b2bua::new_calls::Refusal::GenerationMissing
 b2bua::new_calls::Refusal::ALL
+
+# A tel URI converts to the SIP URI of a host (RFC 3261 §19.1.6), and a SIP
+# URI's user part reads without its password (§19.1.1), in both builds.
+sip_message::header::Uri::sip_from_tel
+sip_message::header::Uri::user_without_password
+
+# The scene's canonical call, the entry of its media variant; without the
+# feature it is the signalling-only call.
+b2bua_harness::B2buaScene::call
