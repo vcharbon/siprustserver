@@ -21,11 +21,11 @@ pub const BACKUP_BOUND: Dim = Dim::new("bound", &BACKUP_BOUND_VALUES);
 
 assert_exposition_order!(BackupBound: Calls, Rss);
 
-const RELEASE_REASON_VALUES: [&str; 5] = label_values!(Released::ALL, Released::label);
+const RELEASE_REASON_VALUES: [&str; 6] = label_values!(Released::ALL, Released::label);
 /// Why an outbox entry left, indexed like [`Released::ALL`].
 pub const RELEASE_REASON: Dim = Dim::new("reason", &RELEASE_REASON_VALUES);
 
-assert_exposition_order!(Released: AtOnce, Applied, Capped, BackupLost, CallReleased);
+assert_exposition_order!(Released: AtOnce, Applied, Capped, BackupLost, CallReleased, Superseded);
 
 const FLOW_STATE_VALUES: [&str; 3] = label_values!(FlowLiveness::ALL, FlowLiveness::label);
 /// A served flow's state, indexed like [`FlowLiveness::ALL`].

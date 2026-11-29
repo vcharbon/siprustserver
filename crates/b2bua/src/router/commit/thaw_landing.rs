@@ -27,9 +27,10 @@ pub(super) fn reads_the_store(ctx: &RouterCtx, call_ref: &str) -> bool {
 }
 
 /// Wait, when the fence holds `call_ref`, until it no longer does; `true`
-/// when the call's stored record then carries a write of its backup past the
-/// live copy the turn read, so the turn lands nothing. `false` at once for a
-/// call that does not [`reads_the_store`].
+/// when the call's backup then wrote it past the live copy the turn read
+/// ([`ThawFence::backup_wrote_since`](crate::repl::ThawFence)), so the turn
+/// lands nothing. `false` at once for a call that does not
+/// [`reads_the_store`].
 pub(super) async fn superseded(ctx: &RouterCtx, call_ref: &str) -> bool {
     let Some(fence) = &ctx.thaw else { return false };
     if !reads_the_store(ctx, call_ref) {
@@ -40,9 +41,7 @@ pub(super) async fn superseded(ctx: &RouterCtx, call_ref: &str) -> bool {
     if held {
         fence.cleared(call_ref).await;
     }
-    let stored = ctx.state.peek_reclaimable_raw(call_ref).await;
-    let wrote =
-        stored.and_then(|(copy, _)| copy.topology).is_some_and(|t| t.bak_gen > read.bak_gen);
+    let wrote = fence.backup_wrote_since(call_ref, read.bak_gen).await;
     if wrote {
         tracing::info!(
             node = observe::node(),

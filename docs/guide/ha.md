@@ -308,7 +308,7 @@ relation and the effect of a higher or lower value.
 
 | Metric | Read it as |
 |---|---|
-| `b2bua_repl_outbox_released_total{reason}` | `applied` is the Guaranteed path. `capped` counts round trips slower than the sync cap. `backup_lost` and `no_live_backup` count effects that had no backup to wait for. `call_released` counts the effects of a call that the worker released. |
+| `b2bua_repl_outbox_released_total{reason}` | `applied` is the Guaranteed path. `capped` counts round trips slower than the sync cap. `backup_lost` and `no_live_backup` count effects that had no backup to wait for. `call_released` counts the effects of a call that the worker released. `superseded` counts the effects of a call its backup served meanwhile (a takeover over a frozen worker, a discharge by the backup): nothing of them left. |
 | `b2bua_repl_calls_unbacked` | Live calls with no backup. Zero in normal operation. |
 | `b2bua_repl_serving_flows{state}` | Replication streams: `live`, `stale`, `down`. Alert on `stale`. |
 | `b2bua_repl_backup_shed_total{bound}` | Copies that a backup refused at its ceiling: `calls` or `rss`. |

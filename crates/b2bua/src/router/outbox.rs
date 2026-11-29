@@ -8,7 +8,9 @@
 //! comes first. An entry of a call with no live, bootstrapped backup waits for
 //! nothing. The cap counts the node's running time (ADR-0045 item 11), and an
 //! entry of a call the thaw fence holds waits for it before it leaves, behind
-//! the entries before it (item 12). Under `applied` every release is counted by its reason
+//! the entries before it, and sends nothing of the call once the call's backup
+//! wrote the call since it was queued (item 12); nor does one a discharge by
+//! the backup releases ([`Released::Superseded`]). Under `applied` every release is counted by its reason
 //! (`b2bua_repl_outbox_released_total`). No turn waits on the outbox: an entry that cannot leave at once is
 //! sent by the call's drainer task, which a fence aborts with the worker's
 //! in-flight turns. The entries of one call are queued under its per-call
@@ -69,6 +71,9 @@ struct CallOutbox {
 struct Entry {
     id: u64,
     wait: Option<HoldTarget>,
+    /// The backup generation of the call's live copy when the entry was
+    /// queued, on a node with a thaw fence that is the call's primary.
+    read: Option<i64>,
     enqueued: Instant,
     effects: Effects,
 }
@@ -160,7 +165,7 @@ impl Outboxes {
     ) -> Result<(), Effects> {
         let calls = self.calls();
         let Some(outbox) = calls.get(call_ref) else { return Err(effects) };
-        outbox.queue(wait, effects);
+        outbox.queue(wait, self.backup_gen(call_ref), effects);
         self.publish_depth(1, 0);
         Ok(())
     }
@@ -179,7 +184,7 @@ impl Outboxes {
                 (outbox, true)
             }
         };
-        outbox.queue(wait, effects);
+        outbox.queue(wait, self.backup_gen(call_ref), effects);
         self.publish_depth(1, 0);
         drop(calls);
         if created {
@@ -190,17 +195,25 @@ impl Outboxes {
         }
     }
 
-    /// Run now, in order, every entry `call_ref` still has queued: the call is
-    /// released here, and its copy's write records them.
-    pub(crate) async fn release(&self, call_ref: &str) {
+    /// Run now, in order, every entry `call_ref` still has queued, told
+    /// `reason`: the call is released here, and its copy's write records them
+    /// ([`Released::CallReleased`]), or its backup discharged it
+    /// ([`Released::Superseded`]).
+    pub(crate) async fn release(&self, call_ref: &str, reason: Released) {
         let Some(outbox) = self.calls().get(call_ref).cloned() else { return };
         let _sending = outbox.sending.lock().await;
         while let Some(entry) = outbox.pop_front() {
-            self.count(Released::CallReleased);
-            (entry.effects)(Released::CallReleased).await;
+            self.count(reason);
+            (entry.effects)(reason).await;
             self.publish_depth(0, 1);
         }
         outbox.kick.notify_one();
+    }
+
+    /// The backup generation of `call_ref`'s live copy, read when an entry is
+    /// queued, on a node with a thaw fence that is the call's primary.
+    fn backup_gen(&self, call_ref: &str) -> Option<i64> {
+        self.thaw.as_ref().and_then(|fence| fence.backup_gen(call_ref))
     }
 
     /// Resolves once `call_ref` has nothing queued: at most the cap after its
@@ -218,8 +231,8 @@ impl Outboxes {
     async fn drain(self: Arc<Self>, call_ref: String, outbox: Arc<CallOutbox>) {
         let _exit = DrainerExit { outboxes: &self, call_ref: &call_ref, outbox: &outbox };
         loop {
-            let head = outbox.entries().front().map(|e| (e.id, e.wait.clone(), e.enqueued));
-            let Some((id, wait, enqueued)) = head else {
+            let head = outbox.entries().front().map(|e| (e.id, e.wait.clone(), e.read, e.enqueued));
+            let Some((id, wait, read, enqueued)) = head else {
                 let calls = self.calls();
                 if outbox.entries().is_empty() {
                     self.forget(calls, &call_ref, &outbox);
@@ -231,9 +244,9 @@ impl Outboxes {
                 None => Some(Released::AtOnce),
                 Some(target) => self.wait(&call_ref, target, enqueued, &outbox.kick).await,
             };
-            let Some(released) = released else { continue };
+            let Some(mut released) = released else { continue };
             if let Some(fence) = &self.thaw {
-                fence.cleared(&call_ref).await;
+                released = past_the_fence(fence, &call_ref, read, released).await;
             }
             let _sending = outbox.sending.lock().await;
             let entry = {
@@ -333,6 +346,28 @@ impl Outboxes {
     }
 }
 
+/// Wait until `fence` clears `call_ref`, then tell the head entry, queued
+/// with the call's live copy at backup generation `read`, why it leaves:
+/// [`Released::Superseded`] when the call's backup wrote the call since
+/// (ADR-0045 item 12), `released` otherwise. The live copy says so once a
+/// meeting took the backup's write; while the fence holds or rechecks the
+/// call, its stored record is read too, as a turn's landing reads it.
+async fn past_the_fence(
+    fence: &crate::repl::ThawFence,
+    call_ref: &str,
+    read: Option<i64>,
+    released: Released,
+) -> Released {
+    let fenced = fence.holds_effects(call_ref) || fence.rechecks(call_ref);
+    fence.cleared(call_ref).await;
+    let Some(read) = read else { return released };
+    let met = fence.backup_gen(call_ref).is_some_and(|now| now > read);
+    if met || (fenced && fence.backup_wrote_since(call_ref, read).await) {
+        return Released::Superseded;
+    }
+    released
+}
+
 /// Takes a drainer's outbox out of the map however the drainer ends.
 struct DrainerExit<'a> {
     outboxes: &'a Outboxes,
@@ -363,11 +398,12 @@ impl CallOutbox {
         locked(&self.entries, OUTBOX)
     }
 
-    /// Queue `effects` behind every entry queued before, waiting for `wait`.
-    fn queue(&self, wait: Option<HoldTarget>, effects: Effects) {
+    /// Queue `effects` behind every entry queued before, waiting for `wait`,
+    /// the call's live copy at backup generation `read`.
+    fn queue(&self, wait: Option<HoldTarget>, read: Option<i64>, effects: Effects) {
         let mut entries = self.entries();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        entries.push_back(Entry { id, wait, enqueued: Instant::now(), effects });
+        entries.push_back(Entry { id, wait, read, enqueued: Instant::now(), effects });
     }
 
     fn pop_front(&self) -> Option<Entry> {

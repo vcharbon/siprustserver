@@ -36,20 +36,26 @@ pub enum Released {
     Capped,
     /// The flow to its backup went down first.
     BackupLost,
-    /// The call was released here (a stand-down, a self-release, a discharge
-    /// by the backup): its copy's write records the effects.
+    /// The call was released here (a stand-down, a self-release): its copy's
+    /// write records the effects.
     CallReleased,
+    /// The call's backup wrote the call since the entry was queued, while the
+    /// thaw fence held it, or discharged it (ADR-0045 item 12, ADR-0047 D8):
+    /// the backup served the call meanwhile, and the entry sends nothing of
+    /// the call off the node.
+    Superseded,
 }
 
 impl Released {
     /// Every reason, in the exposition order of
     /// `b2bua_repl_outbox_released_total`.
-    pub const ALL: [Released; 5] = [
+    pub const ALL: [Released; 6] = [
         Released::AtOnce,
         Released::Applied,
         Released::Capped,
         Released::BackupLost,
         Released::CallReleased,
+        Released::Superseded,
     ];
 
     /// The `reason` label of `b2bua_repl_outbox_released_total`. The counter
@@ -62,6 +68,7 @@ impl Released {
             Released::BackupLost => "backup_lost",
             Released::AtOnce => "no_live_backup",
             Released::CallReleased => "call_released",
+            Released::Superseded => "superseded",
         }
     }
 }

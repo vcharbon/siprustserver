@@ -76,7 +76,14 @@ impl TurnEntry {
     }
 
     /// Send everything, then mark the turn left, `released` as it was.
+    /// [`Released::Superseded`]: the call's backup served the call since, so
+    /// the entry sends nothing of the call off the node; the transactions
+    /// its turn took go as a turn landing nothing leaves them
+    /// ([`super::thaw_landing`]).
     pub async fn run(self, released: Released) {
+        if released == Released::Superseded {
+            return self.run_superseded().await;
+        }
         let ctx = &self.ctx;
         let call_ref = self.call_ref.as_str();
         if let Some(reinvite) = &self.trying {
@@ -88,13 +95,7 @@ impl TurnEntry {
         if let Some(held) = &self.cancel {
             held.release(ctx, &self.call).await;
         }
-        for via in &self.relinquish {
-            if let Some(branch) = via.branch() {
-                let key =
-                    ServerTxnKey::invite(branch.to_string(), sip_message::header::SentBy::of(via));
-                let _ = ctx.txn.relinquish_server(key).await;
-            }
-        }
+        self.relinquish_answered().await;
         for eff in &self.outbound {
             emit(ctx, call_ref, &self.call, eff, self.now_ms).await;
         }
@@ -109,6 +110,40 @@ impl TurnEntry {
         }
         let (version, wrote, kind) = self.mark;
         reach(ctx, call_ref, TurnPoint::Left, version, wrote, kind, Some(released)).await;
+    }
+
+    /// The entry of a turn its call's backup superseded: the re-INVITE whose
+    /// 100 the layer holds is relinquished unanswered, the ACK of the non-2xx
+    /// final and the CANCEL's answers are released as for a turn that took
+    /// nothing ([`super::release_untaken`]), the answered INVITEs' server
+    /// transactions go; no SIP of the turn, limiter release or outside
+    /// request leaves.
+    async fn run_superseded(self) {
+        let ctx = &self.ctx;
+        if let Some(key) = self.trying.as_ref().and_then(ServerTxnKey::of) {
+            let _ = ctx.txn.relinquish_unanswered_server(key).await;
+        }
+        if let Some(branch) = &self.ack {
+            let _ = ctx.txn.release_ack(branch).await;
+        }
+        if let Some(held) = &self.cancel {
+            held.release(ctx, &self.call).await;
+        }
+        self.relinquish_answered().await;
+        let (version, wrote, kind) = self.mark;
+        let released = Some(Released::Superseded);
+        reach(ctx, &self.call_ref, TurnPoint::Left, version, wrote, kind, released).await;
+    }
+
+    /// Let the server transactions of the answered INVITEs the turn names go.
+    async fn relinquish_answered(&self) {
+        for via in &self.relinquish {
+            if let Some(branch) = via.branch() {
+                let key =
+                    ServerTxnKey::invite(branch.to_string(), sip_message::header::SentBy::of(via));
+                let _ = self.ctx.txn.relinquish_server(key).await;
+            }
+        }
     }
 }
 

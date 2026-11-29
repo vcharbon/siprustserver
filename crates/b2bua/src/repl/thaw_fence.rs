@@ -19,7 +19,8 @@
 //! - **Who holds**: the router the events of such a call, the dispatcher its
 //!   turns before their permits, the commit a turn already in flight before
 //!   its write (one the backup wrote the call under lands nothing), the
-//!   outbox its entries before they leave.
+//!   outbox its entries before they leave (one queued before the backup wrote
+//!   the call sends nothing of it).
 //! - **After the answer**, each call the peer backs reads its stored record
 //!   before a turn of it lands, until one finds no write of the backup past
 //!   its live copy ([`rechecks`](ThawFence::rechecks)): a turn its worker took
@@ -319,6 +320,24 @@ impl ThawFence {
     /// the freeze bound, or its heartbeat late or held.
     fn not_running(&self) -> bool {
         self.0.pulse.age() > self.0.bounds.freeze_gap || self.0.awake.not_running()
+    }
+
+    /// The backup generation of this node's live copy of `call_ref`, when
+    /// this node is its primary.
+    pub(crate) fn backup_gen(&self, call_ref: &str) -> Option<i64> {
+        self.backup_of(call_ref)?;
+        self.0.calls.topology(call_ref).map(|t| t.bak_gen)
+    }
+
+    /// Whether the backup of `call_ref` wrote the call since this node's copy
+    /// stood at backup generation `read`: the stored record carries a later
+    /// write of the backup, or the backup's delete removed it while the call
+    /// is still live here (its discharge, ADR-0047 D8).
+    pub(crate) async fn backup_wrote_since(&self, call_ref: &str, read: i64) -> bool {
+        match self.0.calls.peek_reclaimable_raw(call_ref).await {
+            Some((copy, _)) => copy.topology.is_some_and(|t| t.bak_gen > read),
+            None => self.0.calls.topology(call_ref).is_some(),
+        }
     }
 
     /// The backup of `call_ref` when this node is its primary.

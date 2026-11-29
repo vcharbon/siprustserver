@@ -89,7 +89,8 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    Reclaim stream of its backup answers with its first `Noop` a request sent
    after the start, or `B2BUA_THAW_CATCHUP_MS` passes. OPTIONS are answered.
    A turn in flight across the gap lands its write only then, and none when
-   the backup wrote the call meanwhile: the backup's write is the record.
+   the backup wrote the call meanwhile: the backup's write is the record. An
+   outbox entry queued before that write sends nothing of the call.
    After the answer, each call the backup backs keeps that check until a turn
    finds no backup write past its live copy, so a turn taken before the
    answer and run ahead of the meeting lands nothing either. A request whose

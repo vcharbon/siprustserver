@@ -187,7 +187,7 @@ async fn a_released_call_sends_its_outbox_at_once() {
     let wait = b.write("c1");
     b.push("c1", Some(wait.clone()), "ack").await;
     b.push("c1", Some(wait), "bye").await;
-    b.outboxes.release("c1").await;
+    b.outboxes.release("c1", Released::CallReleased).await;
     assert_eq!(b.sent(), vec![("ack", Released::CallReleased), ("bye", Released::CallReleased)]);
     tokio::time::timeout(Duration::from_millis(1), b.outboxes.drained("c1"))
         .await
@@ -306,7 +306,7 @@ async fn a_released_calls_entries_are_counted_call_released() {
     let wait = b.write("c1");
     b.push("c1", Some(wait.clone()), "ack").await;
     b.push("c1", Some(wait), "bye").await;
-    b.outboxes.release("c1").await;
+    b.outboxes.release("c1", Released::CallReleased).await;
     assert_eq!(released(&b.metrics), only(Released::CallReleased, 2));
 }
 

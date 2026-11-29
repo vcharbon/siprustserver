@@ -51,6 +51,20 @@ pub(super) enum ReleaseKind {
     Orphan,
 }
 
+impl ReleaseKind {
+    /// Why what the call's outbox still holds leaves before the teardown
+    /// (ADR-0055 §3): a terminal turn drained it, and on a release the copy's
+    /// write records it; on a discharge by the backup the backup served the
+    /// call, and nothing of it leaves.
+    fn leaves_queued(&self) -> crate::turn_probe::Released {
+        use crate::turn_probe::Released;
+        match self {
+            ReleaseKind::DischargedByBackup => Released::Superseded,
+            _ => Released::CallReleased,
+        }
+    }
+}
+
 /// The single per-call teardown executor (see [`ReleaseKind`]). Owns the full
 /// release checklist — map/index entry, takeover mark, timers (physical
 /// `try_remove`, CLAUDE.md), transactions, and the dispatch queue — so the
@@ -65,10 +79,7 @@ pub(super) async fn release_call(ctx: &Arc<RouterCtx>, call_ref: &str, kind: Rel
     crate::trace::traces().close(call_ref);
     // The reaper's strikes of the call end with it, sweep or no sweep.
     ctx.reaper.forget(call_ref);
-    // What the call's outbox still holds leaves before the call's teardown:
-    // a terminal turn drained it, and on every other release the copy's write
-    // records it (ADR-0055 §3).
-    ctx.outboxes.release(call_ref).await;
+    ctx.outboxes.release(call_ref, kind.leaves_queued()).await;
     match kind {
         ReleaseKind::Terminated => {
             let origins = orphan_origins(ctx, call_ref);
