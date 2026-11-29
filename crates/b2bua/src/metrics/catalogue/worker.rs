@@ -9,7 +9,7 @@ use sip_message::status::STACK_CODES;
 
 use crate::drain::DrainExit;
 use crate::effects::QuietTurn;
-use crate::metrics::{past_bound_label, RemovalClass, PAST_BOUNDS};
+use crate::metrics::{past_bound_label, ReapedReplica, RemovalClass, PAST_BOUNDS};
 use crate::peer_failures::{PeerFailureKind, PeerScope};
 
 /// A request's method: every method modelled natively; an extension method
@@ -74,6 +74,11 @@ const PEER_FAILURE_KIND_VALUES: [&str; 4] =
 /// A per-peer failure's kind, indexed like [`PeerFailureKind::ALL`].
 pub const PEER_FAILURE_KIND: Dim = Dim::new("kind", &PEER_FAILURE_KIND_VALUES);
 
+const REAPED_REPLICA_VALUES: [&str; 2] = label_values!(ReapedReplica::ALL, ReapedReplica::label);
+/// The kind of a replica the reap discharged, indexed like [`ReapedReplica::ALL`].
+pub const REAPED_REPLICA: Dim = Dim::new("kind", &REAPED_REPLICA_VALUES);
+
+assert_exposition_order!(ReapedReplica: Ghost, DeferredTerminal);
 assert_exposition_order!(ObligationKind: AckOf2xx, AwaitPrack);
 assert_exposition_order!(QuietTurn: OwnRung, ReAck, AbsorbedAck, AbsorbedCopy);
 assert_exposition_order!(DrainExit: Quiescent, CaughtUp, Grace, GracePeersBehind);
@@ -373,6 +378,12 @@ pub const REPL_PEERS_PULLED_NOT_READY: Family = Family::gauge(
     "b2bua_repl_peers_pulled_not_ready",
     Labels::None,
     "replication peers pulled while their endpoint is not ready (present in membership only; ADR-0031 D1)",
+);
+
+pub const REPL_REAP_READ_DEAD_DISCHARGED: Family = Family::counter(
+    "b2bua_repl_reap_read_dead_discharged_total",
+    Labels::Product(&[REAPED_REPLICA]),
+    "replicas the TTL reap discharged off the wire with their CDR because their primary, still a member, is read dead here and its endpoint reads not ready: a worker lost with its node whose pod stays (ADR-0055 section 5, ADR-0047 D8). ghost: a call no node ended, ended forced; deferred_terminal: a call a takeover copy here ended, written with the CDR it deferred",
 );
 
 pub const REPL_BOOTSTRAP_LAST_APPLIED: Family = Family::gauge(

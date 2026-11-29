@@ -151,6 +151,7 @@ b2bua-runner b2bua_repl_changelog_entries gauge fixed {}
 b2bua-runner b2bua_repl_changelog_peers gauge fixed {}
 b2bua-runner b2bua_withdrawn_running gauge fixed {}
 b2bua-runner b2bua_repl_peers_pulled_not_ready gauge fixed {}
+b2bua-runner b2bua_repl_reap_read_dead_discharged_total counter fixed {kind}
 b2bua-runner b2bua_repl_bootstrap_last_applied gauge fixed {}
 b2bua-runner b2bua_repl_reclaim_scanned gauge fixed {}
 b2bua-runner b2bua_repl_reclaim_materialized gauge fixed {}

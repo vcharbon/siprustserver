@@ -11,10 +11,11 @@ impl CallState {
     /// ADR-0014), and return the evicted bodies: the **deferred terminals**
     /// (`Terminating`/`Terminated`) — a node served the call's end and deferred
     /// its discharge to a primary that never reconciled it inside the TTL —
-    /// and the **ghosts**, calls no node ended. The router releases each
-    /// deferred terminal's limiter key and counts its CDR lost (the accepted
-    /// double-failure), and ends a ghost whose primary departed with its CDR
-    /// (ADR-0055 §5). A read never evicts, so each expired body is returned by
+    /// and the **ghosts**, calls no node ended. The router ends each body whose
+    /// primary is gone (departed, or read dead and not ready) with its CDR
+    /// (ADR-0055 §5, ADR-0047 D8); of any other primary it evicts a ghost
+    /// silently and releases a deferred terminal's limiter key, its CDR counted
+    /// lost (the accepted double-failure). A read never evicts, so each expired body is returned by
     /// exactly one pass. A deferred terminal another call on its ref replaced
     /// on this backup is returned the same way
     /// ([`take_displaced`](crate::repl::ReplicatingCallStore::take_displaced)).

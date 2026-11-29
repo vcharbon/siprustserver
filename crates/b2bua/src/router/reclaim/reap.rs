@@ -1,71 +1,139 @@
-//! The periodic replica-store reap (ADR-0020 X3, ADR-0055 §5): expired bodies
-//! evicted, the limiter holds of a deferred terminal no primary came back for
-//! released with its CDR counted lost, and a call no node ended whose primary
-//! departed ended here with its CDR ([`ended_body`]).
+//! The periodic replica-store reap (ADR-0020 X3, ADR-0055 §5, ADR-0047 D8):
+//! expired bodies evicted; those of a primary that is gone — departed, or read
+//! dead here and not ready — ended here with their CDR ([`ended_body`]); a
+//! deferred terminal of any other primary released on the limiter with its CDR
+//! counted lost.
 
 use std::sync::Arc;
 
 use super::super::ended_body::{self, Cause};
-use super::super::RouterCtx;
+use super::super::{dead_verdict, departure, RouterCtx};
+use crate::metrics::ReapedReplica;
 use crate::store::Enveloped;
 
-/// Periodic replica-store maintenance. A deferred terminal whose primary never came back to reclaim
-/// it (crashed for good, past the replica TTL = `reboot_budget`) must NOT be left
-/// to pin its limiter slot or leak its replica body. `reap_replica` evicts every
-/// expired body and hands back the deferred terminals among them, whichever
-/// partition holds the body (a replica its primary flushed, or a takeover copy's
-/// own terminal); each one is released on the limiter by its key — the SAME
-/// `release(key)` the discharge funnel emits — and counted as a lost-CDR cleanup:
-/// limiter freed, memory freed, **CDR lost**. An expired body is returned by one
-/// pass only, and no read evicts it before this pass sees it.
+/// Periodic replica-store maintenance: `reap_replica` evicts every expired
+/// body and hands back the **ghosts** (calls no node ended) and the
+/// **deferred terminals** (calls a node ended and deferred to a primary that
+/// never reconciled them inside the TTL = `reboot_budget`), whichever
+/// partition holds the body (a replica its primary flushed, or a takeover
+/// copy's own terminal). An expired body is returned by one pass only, and no
+/// read evicts it before this pass sees it.
 ///
-/// A primary that departs before reconciling a deferred terminal has it
-/// discharged by this node's departure sweep (ADR-0047 D8), not here. A release
-/// this pass sends for a call another node already released frees nothing: the
-/// release is keyed by the call. Spawned as a paced task by `b2bua_core`.
-///
-/// A ghost — a call no node ended, whose replica outlived its TTL — of a
-/// primary that departed has no other node to end it: this node does, off the
-/// wire, its legs forced terminal and its CDR written, the call's only one
-/// (ADR-0055 §5). A ghost of a primary still a member is evicted silently:
-/// that primary holds the call.
+/// The body of a primary that is gone ([`primary_gone`]) has no other node to
+/// end it: this node does, off the wire, nothing sent, its CDR written. A
+/// ghost has its legs forced terminal and its CDR appended, the call's only
+/// one (ADR-0055 §5); a deferred terminal is discharged as the departure sweep
+/// discharges one (ADR-0047 D8). A ghost of any other primary is evicted
+/// silently: that primary holds the call. A deferred terminal of any other
+/// primary ([`evict`]) frees its limiter key and its memory, its **CDR lost**.
+/// A release this pass sends for a call another node already released frees
+/// nothing: the release is keyed by the call. Spawned as a paced task by
+/// `b2bua_core`.
 ///
 /// The pass shares its task with the call reaper's sweep, whose aborts free a
-/// hung turn, so it waits on no call's lock: a ghost whose lock a turn holds
+/// hung turn, so it waits on no call's lock: a body whose lock a turn holds
 /// is ended by a task of its own once that turn let the lock go
 /// ([`end_after_its_holder`]).
 pub(crate) async fn reap_expired_replicas(ctx: &Arc<RouterCtx>, now_ms: i64) {
     let reaped = ctx.state.reap_replica(now_ms).await;
     for ghost in reaped.ghosts {
-        let call_ref = ghost.call.call_ref.clone();
-        if !super::super::departure::primary_departed(ctx, &call_ref) {
-            continue;
-        }
-        let Some(_guard) = ctx.state.try_lock(&call_ref) else {
-            end_after_its_holder(ctx, ghost);
-            continue;
-        };
-        if !ctx.state.contains(&call_ref) {
-            ended_body::pay(ctx, &call_ref, Cause::Ghost, ghost, now_ms).await;
+        if let Some(gone) = primary_gone(ctx, &ghost.call.call_ref) {
+            end(ctx, Reaped { body: ghost, kind: ReapedReplica::Ghost, gone }, now_ms).await;
         }
     }
     for terminal in reaped.deferred_terminals {
-        // No per-call lock: the body is already evicted and this node does not
-        // serve the call live (a takeover copy self-released at its terminal), so
-        // there is no writer to serialize against. The decoded snapshot is all
-        // the limiter release needs.
-        let call_ref = terminal.call.call_ref.clone();
-        ended_body::pay(ctx, &call_ref, Cause::Evicted, terminal, now_ms).await;
-        ctx.metrics.bump_repl_terminal_lost();
+        match primary_gone(ctx, &terminal.call.call_ref) {
+            Some(gone) => {
+                let kind = ReapedReplica::DeferredTerminal;
+                end(ctx, Reaped { body: terminal, kind, gone }, now_ms).await;
+            }
+            None => evict(ctx, terminal, now_ms).await,
+        }
     }
 }
 
-/// End `ghost` on a task of its own, under its call's lock once the turn
-/// holding it let it go, unless a copy of the call is live here by then. The
-/// body was evicted, so this task is all that is left to end it. The
-/// dispatcher tracks it before it starts, so a crash of the node stops it with
-/// the call work it runs, however close the crash.
-fn end_after_its_holder(ctx: &Arc<RouterCtx>, ghost: Enveloped) {
+/// How a call's primary is gone for the reap.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gone {
+    /// It left the membership set.
+    Departed,
+    /// A member read dead here, no frame from it since its verdict, whose
+    /// endpoint reads not ready.
+    ReadDeadNotReady,
+}
+
+/// How `call_ref`'s primary is gone, if it is: departed, or read dead here
+/// ([`dead_verdict::primary_read_dead`]) and reading not ready
+/// ([`departure::primary_not_ready`]). A primary heard since its verdict, or
+/// reading ready, may still serve the call, so a primary cut from this node
+/// alone is never taken for gone.
+fn primary_gone(ctx: &RouterCtx, call_ref: &str) -> Option<Gone> {
+    if departure::primary_departed(ctx, call_ref) {
+        Some(Gone::Departed)
+    } else if departure::primary_not_ready(ctx, call_ref)
+        && dead_verdict::primary_read_dead(ctx, call_ref)
+    {
+        Some(Gone::ReadDeadNotReady)
+    } else {
+        None
+    }
+}
+
+/// An expired body of a primary that is gone.
+struct Reaped {
+    body: Enveloped,
+    kind: ReapedReplica,
+    gone: Gone,
+}
+
+/// End `reaped` under its call's lock: at once when the lock is free, else on
+/// a task of its own once its holder let it go.
+async fn end(ctx: &Arc<RouterCtx>, reaped: Reaped, now_ms: i64) {
+    let call_ref = reaped.body.call.call_ref.clone();
+    let Some(_guard) = ctx.state.try_lock(&call_ref) else {
+        end_after_its_holder(ctx, reaped);
+        return;
+    };
+    end_locked(ctx, &call_ref, reaped, now_ms).await;
+}
+
+/// End `reaped`, its call's lock held, unless a copy of the call is live here:
+/// a ghost is left to that copy; a deferred terminal is evicted
+/// ([`evict`]), its ended call not the one the copy serves. A discharge of a
+/// primary read dead and not ready is counted by kind.
+async fn end_locked(ctx: &Arc<RouterCtx>, call_ref: &str, reaped: Reaped, now_ms: i64) {
+    let Reaped { body, kind, gone } = reaped;
+    if ctx.state.contains(call_ref) {
+        if kind == ReapedReplica::DeferredTerminal {
+            evict(ctx, body, now_ms).await;
+        }
+        return;
+    }
+    let cause = match kind {
+        ReapedReplica::Ghost => Cause::Ghost,
+        ReapedReplica::DeferredTerminal => Cause::Unclaimed,
+    };
+    let paid = ended_body::pay(ctx, call_ref, cause, body, now_ms).await;
+    if paid.discharged && gone == Gone::ReadDeadNotReady {
+        ctx.metrics.count_read_dead_reap(kind);
+    }
+}
+
+/// Release `terminal`'s limiter key and count its CDR lost: its primary, a
+/// member, may still reconcile it. Nothing is discharged, so no lock is
+/// taken: the decoded snapshot is all the release needs.
+async fn evict(ctx: &Arc<RouterCtx>, terminal: Enveloped, now_ms: i64) {
+    let call_ref = terminal.call.call_ref.clone();
+    ended_body::pay(ctx, &call_ref, Cause::Evicted, terminal, now_ms).await;
+    ctx.metrics.bump_repl_terminal_lost();
+}
+
+/// End `reaped` on a task of its own, under its call's lock once the turn
+/// holding it let it go ([`end_locked`]). The body was evicted, so this task
+/// is all that is left to end it. The dispatcher tracks it before it starts,
+/// so a crash of the node stops it with the call work it runs, however close
+/// the crash.
+fn end_after_its_holder(ctx: &Arc<RouterCtx>, reaped: Reaped) {
     let task_ctx = ctx.clone();
     let (tracked, start) = tokio::sync::oneshot::channel::<()>();
     let task = observe::spawn_keeping_node(async move {
@@ -73,11 +141,9 @@ fn end_after_its_holder(ctx: &Arc<RouterCtx>, ghost: Enveloped) {
             return;
         }
         let ctx = &task_ctx;
-        let call_ref = ghost.call.call_ref.clone();
+        let call_ref = reaped.body.call.call_ref.clone();
         let _guard = ctx.state.lock(&call_ref).await;
-        if !ctx.state.contains(&call_ref) {
-            ended_body::pay(ctx, &call_ref, Cause::Ghost, ghost, ctx.clock.now_ms()).await;
-        }
+        end_locked(ctx, &call_ref, reaped, ctx.clock.now_ms()).await;
     });
     ctx.dispatcher.track(task.abort_handle());
     let _ = tracked.send(());

@@ -34,6 +34,8 @@ fn each_cause_is_owed_its_row() {
         (Cause::ReadDead { still: true }, Terminated, owed(true, true, None)),
         (Cause::ReadDead { still: false }, Terminating, owed(true, false, None)),
         (Cause::Ghost, Terminating, owed(false, false, Some(Forced))),
+        (Cause::Unclaimed, Terminated, owed(false, false, Some(AsIs))),
+        (Cause::Unclaimed, Terminating, owed(false, false, Some(Forced))),
         (Cause::Evicted, Terminated, owed(false, true, None)),
     ];
     for (cause, state, expected) in rows {

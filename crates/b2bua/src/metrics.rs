@@ -16,6 +16,7 @@ mod dispatch_labels;
 mod durations;
 mod limiter;
 mod operator;
+mod read_dead_reaps;
 mod record_sizes;
 mod removal_class;
 mod repl_gauges;
@@ -34,6 +35,7 @@ pub use limiter::{
     RefreshGiveUp, ReleaseGiveUp,
 };
 pub use operator::OPERATOR_RELEASE_KINDS;
+pub use read_dead_reaps::ReapedReplica;
 pub use removal_class::RemovalClass;
 use retransmit_row::retransmit_row;
 use rows::Rows;
@@ -157,6 +159,8 @@ struct Inner {
     // at every supervisor reconcile. Non-zero for longer than a drain grace names
     // a member stuck `Terminating` or a readiness probe that will not recover.
     repl_peers_pulled_not_ready: AtomicU64,
+    /// The replicas the reap discharged, their primary read dead and not ready.
+    read_dead_reaps: read_dead_reaps::ReadDeadReaps,
     // Per-call Vec census (sampled, summed across the live call map under the
     // store lock). The count-gauges above bound the MAP sizes; these bound the
     // BYTES held *inside* each call. A per-call Vec that grows per in-dialog
@@ -674,6 +678,7 @@ impl B2buaMetrics {
             .render_value(&mut s, self.inner.withdrawn_running.load(Ordering::Relaxed));
         catalogue::worker::REPL_PEERS_PULLED_NOT_READY
             .render_value(&mut s, self.repl_peers_pulled_not_ready());
+        self.inner.read_dead_reaps.render(&mut s);
         catalogue::worker::REPL_BOOTSTRAP_LAST_APPLIED
             .render_value(&mut s, self.repl_bootstrap_last_applied());
         catalogue::worker::REPL_RECLAIM_SCANNED.render_value(&mut s, self.repl_reclaim_scanned());

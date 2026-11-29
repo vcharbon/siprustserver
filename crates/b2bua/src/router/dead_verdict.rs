@@ -30,7 +30,8 @@
 //! A worker whose verdict acted reads dead here until a frame from it arrives
 //! ([`primary_read_dead`]), which clears the verdict: a call a copy here ends
 //! meanwhile releases its limiter key at its end, and its CDR waits for the
-//! worker's departure or reconcile (ADR-0047 D8).
+//! worker's departure or reconcile, or, while the worker reads not ready, for
+//! the replica's TTL reap (ADR-0047 D8).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
