@@ -343,3 +343,14 @@ fn a_whole_hostport_reads_by_the_uri_host_grammar() {
         assert!(HostPort::parse(refused).is_err(), "{refused:?} reads");
     }
 }
+
+#[test]
+fn the_user_without_password_keeps_its_own_parameters() {
+    let u = uri("sip:+15550100;npdi;rn=+15550199:pw@192.0.2.1;user=phone");
+    assert_eq!(u.user(), Some("+15550100;npdi;rn=+15550199:pw"));
+    assert_eq!(u.user_without_password(), Some("+15550100;npdi;rn=+15550199"));
+    let u = uri("sip:5550100;phone-context=example.com@192.0.2.1");
+    assert_eq!(u.user_without_password(), Some("5550100;phone-context=example.com"));
+    assert_eq!(uri("sip:alice:@192.0.2.1").user_without_password(), Some("alice"));
+    assert_eq!(uri("sip:192.0.2.1").user_without_password(), None);
+}

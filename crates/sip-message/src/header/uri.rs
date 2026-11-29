@@ -18,6 +18,7 @@ mod host_port;
 mod next_hop;
 mod params;
 mod read;
+mod tel;
 pub use host_port::HostPort;
 pub(crate) use read::read_sent_by;
 
@@ -171,8 +172,19 @@ impl Uri {
         self.opaque_part.as_ref().map(SipStr::as_str)
     }
 
+    /// The whole userinfo, a password included; `None` when the URI names no
+    /// user.
     pub fn user(&self) -> Option<&str> {
         self.user.as_ref().map(SipStr::as_str)
+    }
+
+    /// The userinfo without its password (RFC 3261 §19.1.1 `userinfo = ( user
+    /// / telephone-subscriber ) [ ":" password ]`): the user or
+    /// telephone-subscriber, its own `;`-parameters kept, up to the first
+    /// `:`, which neither holds raw. `None` when the URI names no user.
+    pub fn user_without_password(&self) -> Option<&str> {
+        let userinfo = self.user()?;
+        Some(userinfo.split_once(':').map_or(userinfo, |(user, _)| user))
     }
 
     pub fn host(&self) -> &str {

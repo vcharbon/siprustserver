@@ -1,0 +1,121 @@
+//! The SIP URI a `tel` URI converts to (RFC 3261 §19.1.6).
+
+use std::cmp::Ordering;
+
+use crate::char_class::is_user_char;
+use crate::sip_str::SipStr;
+
+use super::super::params::ParamValue;
+use super::{HostPort, Uri, SIP_SCHEME};
+
+/// The scheme of a telephone number (RFC 3966).
+const TEL_SCHEME: &str = "tel";
+
+/// The parameters RFC 2806 and RFC 3966 define, whose values compare case
+/// aside; any other is an extension parameter, its value compared as
+/// written (RFC 3261 §19.1.6).
+const DEFINED: &[&str] = &[ISUB, POSTD, "phone-context", "tsp", "ext"];
+
+/// `isdn-subaddress`, written first.
+const ISUB: &str = "isub";
+
+/// `post-dial`, written after `isdn-subaddress`.
+const POSTD: &str = "postd";
+
+impl Uri {
+    /// The `sip:` URI at `authority` that `tel` converts to (RFC 3261
+    /// §19.1.6): its whole telephone-subscriber, parameters included, as the
+    /// user part, then `;user=phone`. The subscriber is written as §19.1.6
+    /// asks, so equivalent `tel` URIs give one SIP URI: `isub` first, `postd`
+    /// next, the other parameters by name; the number, every parameter name
+    /// and a defined parameter's value folded to lower case, an extension
+    /// parameter's value as written; each byte a SIP user part does not hold
+    /// raw (`#`, `:`, `@`, `[`, `]`, a `%` that opens no escape) escaped. A
+    /// `?` part is no part of the subscriber and is not carried. `None` when
+    /// `tel` is not a `tel` URI.
+    pub fn sip_from_tel(tel: &Uri, authority: HostPort) -> Option<Self> {
+        if !tel.scheme.eq_ignore_ascii_case(TEL_SCHEME) {
+            return None;
+        }
+        let mut params: Vec<(String, String)> =
+            tel.params.iter().map(|(name, value)| written_param(name, value)).collect();
+        params.sort_by(|(a, _), (b, _)| written_order(a, b));
+        let subscriber =
+            params.iter().fold(tel.host().to_ascii_lowercase(), |mut out, (_, written)| {
+                out.push_str(written);
+                out
+            });
+        let user = Some(SipStr::owned(&escaped(&subscriber)));
+        let phone = ParamValue::Token(SipStr::from_static("phone"));
+        Some(Uri::new(SIP_SCHEME, user, authority).with_param("user", phone))
+    }
+}
+
+/// The parameter `name` of value `value` as the subscriber writes it: its
+/// name folded, then `(name, ";name[=value]")`.
+fn written_param(name: &str, value: &ParamValue) -> (String, String) {
+    let name = name.to_ascii_lowercase();
+    let defined = DEFINED.contains(&name.as_str());
+    let written = match value.as_str() {
+        None => format!(";{name}"),
+        Some(value) if defined => format!(";{name}={}", value.to_ascii_lowercase()),
+        Some(value) => format!(";{name}={value}"),
+    };
+    (name, written)
+}
+
+/// The order of two folded parameter names in the subscriber: `isub`,
+/// `postd`, then the others lexically.
+fn written_order(a: &str, b: &str) -> Ordering {
+    let rank = |name: &str| match name {
+        ISUB => 0,
+        POSTD => 1,
+        _ => 2,
+    };
+    rank(a).cmp(&rank(b)).then_with(|| a.cmp(b))
+}
+
+/// `subscriber` as a SIP user part: each `%HH` kept, its digits upper case;
+/// every other byte outside the user class escaped (RFC 3261 §25.1 `user`).
+fn escaped(subscriber: &str) -> String {
+    let mut pieces = subscriber.split('%');
+    let head = pieces.next().map(escaped_run).unwrap_or_default();
+    pieces.fold(head, |mut out, piece| {
+        let hex = piece.get(..2).filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()));
+        match hex {
+            Some(hex) => {
+                out.push('%');
+                out.push_str(&hex.to_ascii_uppercase());
+                out.push_str(&escaped_run(piece.get(2..).unwrap_or_default()));
+            }
+            None => {
+                push_escape(&mut out, b'%');
+                out.push_str(&escaped_run(piece));
+            }
+        }
+        out
+    })
+}
+
+/// `run`, which holds no `%`, each byte outside the user class escaped.
+fn escaped_run(run: &str) -> String {
+    run.bytes().fold(String::with_capacity(run.len()), |mut out, b| {
+        match is_user_char(b) {
+            true => out.push(char::from(b)),
+            false => push_escape(&mut out, b),
+        }
+        out
+    })
+}
+
+/// `byte` written as `%HH`, its digits upper case (RFC 3986 §2.1).
+fn push_escape(out: &mut String, byte: u8) {
+    out.push('%');
+    let digits = [byte >> 4, byte & 0x0f].into_iter();
+    out.extend(
+        digits.filter_map(|d| char::from_digit(u32::from(d), 16)).map(|c| c.to_ascii_uppercase()),
+    );
+}
+
+#[cfg(test)]
+mod tests;

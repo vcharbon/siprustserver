@@ -1,0 +1,136 @@
+use super::super::{HostPort, Uri};
+use crate::sip_str::SipStr;
+
+fn uri(s: &str) -> Uri {
+    Uri::parse(&SipStr::owned(s)).unwrap_or_else(|e| panic!("{s}: {}", e.reason))
+}
+
+/// `tel` converted at `host`, rendered, after checking that the rendering
+/// reads back as a SIP URI whose user part, without a password, is the
+/// whole subscriber.
+fn converted_at(tel: &str, host: HostPort) -> Option<String> {
+    let sip = Uri::sip_from_tel(&uri(tel), host)?.to_string();
+    let read = uri(&sip);
+    assert_eq!(read.scheme(), "sip", "{sip}");
+    assert_eq!(read.user_without_password(), read.user(), "{sip}: the subscriber holds no `:`");
+    Some(sip)
+}
+
+fn converted(tel: &str) -> Option<String> {
+    converted_at(tel, HostPort::new("foo.com", None))
+}
+
+#[test]
+fn the_whole_subscriber_and_its_parameters_become_the_user_part() {
+    assert_eq!(
+        converted("tel:+358-555-1234567;postd=pp22").as_deref(),
+        Some("sip:+358-555-1234567;postd=pp22@foo.com;user=phone")
+    );
+}
+
+#[test]
+fn a_case_insensitive_portion_is_folded_to_lower_case() {
+    assert_eq!(
+        converted("tel:+358-555-1234567;POSTD=PP22").as_deref(),
+        Some("sip:+358-555-1234567;postd=pp22@foo.com;user=phone")
+    );
+}
+
+#[test]
+fn isub_then_postd_come_first_in_either_order() {
+    let canonical = Some("sip:+358-555-1234567;isub=1411;postd=pp22@foo.com;user=phone");
+    assert_eq!(converted("tel:+358-555-1234567;postd=pp22;isub=1411").as_deref(), canonical);
+    assert_eq!(converted("tel:+358-555-1234567;isub=1411;postd=pp22").as_deref(), canonical);
+}
+
+#[test]
+fn the_other_parameters_are_ordered_by_name() {
+    let canonical = Some("sip:+358-555-1234567;phone-context=5;tsp=a.b@foo.com;user=phone");
+    assert_eq!(converted("tel:+358-555-1234567;tsp=a.b;phone-context=5").as_deref(), canonical);
+    assert_eq!(converted("tel:+358-555-1234567;phone-context=5;tsp=a.b").as_deref(), canonical);
+    assert_eq!(
+        converted("tel:+15550100;rn=+15550199;npdi").as_deref(),
+        Some("sip:+15550100;npdi;rn=+15550199@foo.com;user=phone")
+    );
+}
+
+#[test]
+fn a_hash_in_a_local_number_is_escaped() {
+    assert_eq!(
+        converted("tel:*31#;phone-context=+33").as_deref(),
+        Some("sip:*31%23;phone-context=+33@foo.com;user=phone")
+    );
+}
+
+#[test]
+fn a_local_number_keeps_its_context_folded() {
+    assert_eq!(
+        converted("tel:5550100;phone-context=Example.COM").as_deref(),
+        Some("sip:5550100;phone-context=example.com@foo.com;user=phone")
+    );
+    assert_eq!(
+        converted("tel:ABC1;phone-context=example.com").as_deref(),
+        Some("sip:abc1;phone-context=example.com@foo.com;user=phone")
+    );
+}
+
+#[test]
+fn a_global_number_keeps_its_visual_separators() {
+    assert_eq!(
+        converted("tel:+1-555-(0100)").as_deref(),
+        Some("sip:+1-555-(0100)@foo.com;user=phone")
+    );
+}
+
+#[test]
+fn a_byte_no_user_part_holds_raw_is_escaped() {
+    assert_eq!(
+        converted("tel:+15550100;isub=a:b@c[1]").as_deref(),
+        Some("sip:+15550100;isub=a%3Ab%40c%5B1%5D@foo.com;user=phone")
+    );
+}
+
+#[test]
+fn an_escape_is_kept_and_a_lone_percent_is_escaped() {
+    assert_eq!(
+        converted("tel:+15550100;isub=a%2fb").as_deref(),
+        Some("sip:+15550100;isub=a%2Fb@foo.com;user=phone")
+    );
+    assert_eq!(
+        converted("tel:+15550100;isub=50%").as_deref(),
+        Some("sip:+15550100;isub=50%25@foo.com;user=phone")
+    );
+}
+
+#[test]
+fn an_extension_parameter_keeps_the_case_of_its_value() {
+    assert_eq!(
+        converted("tel:+15550100;X-Tag=AbC").as_deref(),
+        Some("sip:+15550100;x-tag=AbC@foo.com;user=phone")
+    );
+}
+
+#[test]
+fn a_question_mark_part_is_not_carried() {
+    assert_eq!(converted("tel:+15550100?x=y").as_deref(), Some("sip:+15550100@foo.com;user=phone"));
+}
+
+#[test]
+fn the_host_and_port_are_the_ones_given() {
+    assert_eq!(
+        converted_at("tel:+15550100", HostPort::new("2001:db8::1", Some(5070))).as_deref(),
+        Some("sip:+15550100@[2001:db8::1]:5070;user=phone")
+    );
+    assert_eq!(
+        converted_at("TEL:+15550100", HostPort::new("192.0.2.1", Some(5060))).as_deref(),
+        Some("sip:+15550100@192.0.2.1:5060;user=phone")
+    );
+}
+
+#[test]
+fn a_uri_of_another_scheme_converts_to_nothing() {
+    let at = HostPort::new("foo.com", None);
+    assert_eq!(Uri::sip_from_tel(&uri("sip:+15550100@192.0.2.1"), at.clone()), None);
+    assert_eq!(Uri::sip_from_tel(&uri("urn:service:sos"), at.clone()), None);
+    assert_eq!(Uri::sip_from_tel(&Uri::opaque("tel:+15550100"), at), None);
+}
