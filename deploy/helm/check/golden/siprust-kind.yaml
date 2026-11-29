@@ -888,6 +888,9 @@ spec:
         cidr: 172.20.255.250/32
     - ipBlock:
         cidr: 172.20.0.0/17
+    - podSelector:
+        matchLabels:
+          app: b2bua-worker
     ports:
     - port: 5060
       protocol: UDP

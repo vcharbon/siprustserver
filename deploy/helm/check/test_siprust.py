@@ -422,8 +422,9 @@ class RenderRelations(unittest.TestCase):
 
 
 class WorkerNetworkPolicy(unittest.TestCase):
-    """templates/worker-network-policy.yaml: SIP from the proxies, replication
-    from the workers, the probe port from the monitoring namespace."""
+    """templates/worker-network-policy.yaml: SIP from the proxies and, with
+    replication, from the workers (a backup's relay), replication from the
+    workers, the probe port from the monitoring namespace."""
 
     @staticmethod
     def rules(*args: str) -> dict[str, Doc]:
@@ -437,7 +438,8 @@ class WorkerNetworkPolicy(unittest.TestCase):
         rules = self.rules(*KIND)
         self.assertEqual(set(rules), {"UDP/5060", "TCP/9092", "TCP/9091"})
         self.assertEqual(rules["UDP/5060"]["from"], [{"ipBlock": {"cidr": "172.20.255.250/32"}},
-                                                     {"ipBlock": {"cidr": "172.20.0.0/17"}}])
+                                                     {"ipBlock": {"cidr": "172.20.0.0/17"}},
+                                                     {"podSelector": {"matchLabels": {"app": "b2bua-worker"}}}])
         self.assertEqual(rules["TCP/9092"]["from"],
                          [{"podSelector": {"matchLabels": {"app": "b2bua-worker"}}}])
         self.assertEqual(rules["TCP/9091"]["from"], [{"namespaceSelector": {"matchLabels": {
@@ -447,6 +449,11 @@ class WorkerNetworkPolicy(unittest.TestCase):
         rules = self.rules("--set", "proxy.enabled=false")
         self.assertEqual(set(rules), {"UDP/5060", "TCP/9091"})
         self.assertNotIn("from", rules["UDP/5060"])
+
+    def test_without_replication_no_worker_sends_sip_to_another(self) -> None:
+        rules = self.rules(*KIND, "--set", "worker.replication.enabled=false")
+        self.assertEqual(rules["UDP/5060"]["from"], [{"ipBlock": {"cidr": "172.20.255.250/32"}},
+                                                     {"ipBlock": {"cidr": "172.20.0.0/17"}}])
 
     def test_the_proxy_nodes_are_required_with_the_proxy(self) -> None:
         err = render_error(SIPRUST, *KIND, "--set", "worker.networkPolicy.proxyNodeCidrs=null")

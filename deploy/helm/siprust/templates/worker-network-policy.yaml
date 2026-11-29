@@ -1,6 +1,8 @@
 {{- /*
-The workers' ingress: SIP from the proxies, replication from the other
-workers, the probe port from the monitoring namespace. Everything else is
+The workers' ingress: SIP from the proxies and, with replication, from the
+other workers (a backup relays a message routed to it to the call's primary,
+ADR-0047 D1), replication from the other workers, the probe port from the
+monitoring namespace. Everything else is
 refused, the operator listener included (it binds loopback). The kubelet's
 probes come from the pod's own node, which a NetworkPolicy never blocks.
 
@@ -36,6 +38,10 @@ spec:
         - ipBlock: { cidr: {{ include "siprust.vipCidr" (dict "root" $ "key" "proxyVip") }} }
         {{- range $np.proxyNodeCidrs }}
         - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+        {{- if $w.replication.enabled }}
+        - podSelector:
+            matchLabels: { app: b2bua-worker }
         {{- end }}
       {{- end }}
     {{- if $w.replication.enabled }}
