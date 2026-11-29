@@ -10,3 +10,27 @@ b2bua_sdk::service::CORE_SLOT_PREFIX
 # `define_service!` refuses a service id that begins with the prefix, at
 # compile time.
 b2bua_sdk::service::service_id_check
+
+# A call pins the config generation it was created under (ADR-0073), in both
+# builds: its identity, its slot and reading, the source a node is given and
+# the seams that carry it.
+b2bua_core::config_generation
+b2bua::config_generation
+b2bua::generation_source
+b2bua::node::deps::B2buaDeps::generations
+b2bua_harness::B2buaSpawnParams::generations
+b2bua_harness::B2buaSutBuilder::generations
+
+# The generation values a pinned call reads, and how a node composes them.
+b2bua_sdk::config::GenerationValues
+b2bua_sdk::B2buaConfig::generation_values
+b2bua_sdk::config::B2buaConfig::with_generation
+
+# The decision is handed the pin: on its snapshot, and beside the new-call
+# request through the deadline wrapper, whose impl names the trait's
+# defaulted `new_call_under`.
+b2bua_core::decision::CallSnapshot::generation
+b2bua::decision::DeadlineDecisionEngine
+
+# The lock of the configurations a node keeps of its generations.
+b2bua::poison::LOCKS

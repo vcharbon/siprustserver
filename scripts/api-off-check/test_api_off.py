@@ -116,6 +116,17 @@ class Allow(unittest.TestCase):
         self.assertFalse(api_off.allowed("demo::service::PREFIXES", self.ALLOW))
         self.assertFalse(api_off.allowed("demo::service", self.ALLOW))
 
+    def test_an_impl_lies_under_the_type_it_is_for(self):
+        allow = ["demo::Slot", "demo::Other::first"]
+        slot = '{"resolved_path":{"args":null,"path":"demo::Slot"}}'
+        other = '{"resolved_path":{"args":null,"path":"demo::Other"}}'
+        trait = '{"args":null,"path":"core::clone::Clone"}'
+        self.assertTrue(api_off.allowed(f"impl[{trait}]for[{slot}]", allow))
+        self.assertTrue(api_off.allowed(f"impl[{trait}]for[{slot}]::clone", allow))
+        self.assertTrue(api_off.allowed(f"impl[inherent]for[{other}]::first", allow))
+        self.assertFalse(api_off.allowed(f"impl[inherent]for[{other}]::second", allow))
+        self.assertFalse(api_off.allowed(f"impl[{trait}]for[{other}]", allow))
+
     def test_the_repository_allow_list_names_items_of_the_engine(self):
         entries = api_off.read_allow(api_off.ALLOW)
         self.assertTrue(entries)

@@ -9,8 +9,9 @@ checkout, and from REF's tree, which `git archive` writes under
 `target/api-off/base-src/`. Each run is `cargo rustdoc -p <crate> --lib`
 alone, so no member that turns the feature on is in its graph, under the
 nightly CHANNEL (by default the one `fuzz/rust-toolchain.toml` pins: rustdoc's
-JSON output is unstable) and the target directory `target/api-off/target/`,
-`#[doc(hidden)]` items included. Each JSON becomes one line per public item
+JSON output is unstable) and a target directory of each tree's own,
+`target/api-off/{base,head}-target/`, so no build reads the other's
+artifacts, `#[doc(hidden)]` items included. Each JSON becomes one line per public item
 and public path (`items`): the path, the item's kind, its visibility and its
 signature with every id, span, doc and child list stripped and every type
 named by its public path, so two builds' lines differ only where their
@@ -19,7 +20,8 @@ public API does, wherever an item is defined. The lines are written to
 
 Every line one build has and the other has not is printed, `-` for the
 base's and `+` for this checkout's. An item that `api-off.allow` names, or
-an item under it, may differ; any other fails.
+an item under it, may differ, an impl lying under the type it is for; any
+other fails.
 
 Exit 0 when every difference is allowed, 1 when one is not, 2 when the
 toolchain is missing or a build fails.
@@ -208,10 +210,33 @@ def read_allow(path):
         return [line.strip() for line in allow if line.strip() and not line.lstrip().startswith("#")]
 
 
+def impl_subject(path):
+    """The path an impl's line lies under: the type the impl is for, followed
+    by the impl's item for an item's line (`impl[T]for[X]::f` lies under
+    `X::f`); None for a line that names no impl, or an impl for no named
+    type."""
+    if not path.startswith("impl["):
+        return None
+    start, end = path.find("]for["), path.rfind("]")
+    if start < 0 or end < start:
+        return None
+    try:
+        target = json.loads(path[start + len("]for["):end])
+    except ValueError:
+        return None
+    resolved = target.get("resolved_path") if isinstance(target, dict) else None
+    if not isinstance(resolved, dict) or "path" not in resolved:
+        return None
+    return resolved["path"] + path[end + 1:]
+
+
 def allowed(path, allow):
     """Whether the item at `path` may differ: the allow list names it or an
-    item it lies under."""
-    return any(path == entry or path.startswith(entry + "::") for entry in allow)
+    item it lies under; an impl lies under the type it is for."""
+    subject = impl_subject(path)
+    candidates = [path] if subject is None else [path, subject]
+    return any(candidate == entry or candidate.startswith(entry + "::")
+               for candidate in candidates for entry in allow)
 
 
 def compare(base, head, allow):
@@ -254,10 +279,10 @@ def base_tree(ref, dest):
 
 
 def document(tree, crate, channel, target_dir, keep):
-    """`crate`'s rustdoc JSON built from `tree` and copied to `keep`, or
-    None when the build fails. Both trees' builds of a crate write one file,
-    so it is removed first: cargo documents a crate whose JSON is missing
-    again, however fresh, and the file read is this build's."""
+    """`crate`'s rustdoc JSON built from `tree` under `target_dir`, `tree`'s
+    own, and copied to `keep`, or None when the build fails. The file is
+    removed first: cargo documents a crate whose JSON is missing again,
+    however fresh, and the file read is this build's."""
     env = dict(os.environ, RUSTUP_TOOLCHAIN=channel)
     built = os.path.join(target_dir, "doc", crate.replace("-", "_") + ".json")
     if os.path.exists(built):
@@ -292,7 +317,6 @@ def main(argv):
               "--profile minimal", file=sys.stderr)
         return 2
     work = os.path.join(ROOT, "target", "api-off")
-    target_dir = os.path.join(work, "target")
     base_src = os.path.join(work, "base-src")
     if not base_tree(args.base, base_src):
         print(f"api-off: git archive of {args.base} failed", file=sys.stderr)
@@ -304,6 +328,7 @@ def main(argv):
         lines = {}
         for side, tree in (("base", base_src), ("head", ROOT)):
             keep = os.path.join(work, side, crate + ".json")
+            target_dir = os.path.join(work, side + "-target")
             doc = document(tree, crate, channel, target_dir, keep)
             if doc is None:
                 print(f"api-off: the rustdoc of {crate} from {side} failed", file=sys.stderr)
