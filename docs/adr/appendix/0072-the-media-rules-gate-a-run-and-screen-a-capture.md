@@ -65,7 +65,8 @@ packet's source.
 - **The answer's millisecond.** A packet in the millisecond of the answer that closes its
   direction is judged by the exchange before it too, a grace of 0 or not: a trace stamps whole
   milliseconds (§10) and cannot order the two, as a packet in the BYE's millisecond is judged
-  inside the session (rule 9, rule 10).
+  inside the session (rule 9, rule 10). The exchange before it must have opened the direction:
+  with none in force before a first answer that closes it, the packet fails rule 9.
 - **A copy's facts.** A copy inherits a fact, not a kind, from its packet in; the facts of a
   payload type and of a silent sender name no hop, so a faithful copy's equal its packet's.
 
