@@ -8,7 +8,7 @@ each runner's startup check.
 
 | relation | why |
 |---|---|
-| worker `terminationGracePeriodSeconds` > B2BUA_DRAIN_GRACE_MS + 2 × B2BUA_DRAIN_RELEASE_FLUSH_MS + B2BUA_DRAIN_CDR_FLUSH_MS + 2 s | a drain whose grace ended calls returns by grace + 2 flushes, then the CDR sink closes (ADR-0031); the kubelet's SIGKILL must not cut it; the grace counts the accept window and a decision asked at its end |
+| worker `terminationGracePeriodSeconds` > B2BUA_DRAIN_GRACE_MS + 2 × B2BUA_DRAIN_RELEASE_FLUSH_MS + B2BUA_DRAIN_CDR_FLUSH_MS + B2BUA_DRAIN_HEAD_READ_MS + 2 s | a drain whose grace ended calls returns by grace + 2 flushes, then the CDR sink closes, then the peers read the changelog head (ADR-0031); the kubelet's SIGKILL must not cut it; the grace counts the accept window and a decision asked at its end |
 | worker B2BUA_DRAIN_MIN_MS ≥ B2BUA_DRAIN_ACCEPT_MS; B2BUA_DRAIN_GRACE_MS ≥ B2BUA_DRAIN_ACCEPT_MS + B2BUA_CALL_CONTROL_TIMEOUT_MS | the worker's startup check, at render: no caught-up exit before the accept window ends, and a call accepted at its end has its decision inside the grace (ADR-0031 D2) |
 | worker B2BUA_DRAIN_ACCEPT_MS ≥ proxy HEALTH_INTERVAL_MS + HEALTH_TIMEOUT_MS | a proxy that has not read a worker's drain places new calls on it until its next probe answer; the draining worker still accepts them (ADR-0031 D2) |
 | proxy `terminationGracePeriodSeconds` > PROXY_DRAIN_GRACE_MS + 2 s | the proxy's drain ends before the SIGKILL |
@@ -68,10 +68,11 @@ refusal aside: a value set there is the operator's to keep consistent.
 {{- $decision := include "siprust.envInt" (list $wenv "B2BUA_CALL_CONTROL_TIMEOUT_MS" 5000) | int64 }}
 {{- $flush := include "siprust.envInt" (list $wenv "B2BUA_DRAIN_RELEASE_FLUSH_MS" 3000) | int64 }}
 {{- $cdrFlush := include "siprust.envInt" (list $wenv "B2BUA_DRAIN_CDR_FLUSH_MS" 3000) | int64 }}
-{{- $drain := add $grace (mul 2 $flush) $cdrFlush $margin }}
+{{- $headRead := include "siprust.envInt" (list $wenv "B2BUA_DRAIN_HEAD_READ_MS" 3000) | int64 }}
+{{- $drain := add $grace (mul 2 $flush) $cdrFlush $headRead $margin }}
 {{- $term := mul (int64 $w.terminationGracePeriodSeconds) 1000 }}
 {{- if le $term $drain }}
-{{- fail (printf "worker.terminationGracePeriodSeconds=%d s must exceed B2BUA_DRAIN_GRACE_MS=%d + 2 × B2BUA_DRAIN_RELEASE_FLUSH_MS=%d + B2BUA_DRAIN_CDR_FLUSH_MS=%d + %d ms: the kubelet would kill a drain still running" (int64 $w.terminationGracePeriodSeconds) $grace $flush $cdrFlush $margin) }}
+{{- fail (printf "worker.terminationGracePeriodSeconds=%d s must exceed B2BUA_DRAIN_GRACE_MS=%d + 2 × B2BUA_DRAIN_RELEASE_FLUSH_MS=%d + B2BUA_DRAIN_CDR_FLUSH_MS=%d + B2BUA_DRAIN_HEAD_READ_MS=%d + %d ms: the kubelet would kill a drain still running" (int64 $w.terminationGracePeriodSeconds) $grace $flush $cdrFlush $headRead $margin) }}
 {{- end }}
 {{- if lt $floor $accept }}
 {{- fail (printf "worker B2BUA_DRAIN_MIN_MS=%d must be at least B2BUA_DRAIN_ACCEPT_MS=%d: a caught-up exit cannot come before the accept window ends" $floor $accept) }}

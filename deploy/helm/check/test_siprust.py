@@ -370,14 +370,16 @@ class RenderRelations(unittest.TestCase):
 
     def test_a_drain_the_termination_grace_cannot_hold_fails_the_render(self) -> None:
         # Each value alone is valid; together the drain's longest run
-        # (8 + 2 x 9 + 3 + 2 s margin = 31 s) passes the 30 s grace.
+        # (8 + 2 x 7 + 3 + 3 + 2 s margin = 30 s) reaches the 30 s grace, the
+        # head read's 3 s included.
         args = ["--set-string", "worker.env.B2BUA_DRAIN_GRACE_MS=8000",
-                "--set-string", "worker.env.B2BUA_DRAIN_RELEASE_FLUSH_MS=9000"]
+                "--set-string", "worker.env.B2BUA_DRAIN_RELEASE_FLUSH_MS=7000"]
         err = render_error(SIPRUST, *KIND, *args)
         for named in ("worker.terminationGracePeriodSeconds=30", "B2BUA_DRAIN_GRACE_MS=8000",
-                      "B2BUA_DRAIN_RELEASE_FLUSH_MS=9000", "B2BUA_DRAIN_CDR_FLUSH_MS=3000"):
+                      "B2BUA_DRAIN_RELEASE_FLUSH_MS=7000", "B2BUA_DRAIN_CDR_FLUSH_MS=3000",
+                      "B2BUA_DRAIN_HEAD_READ_MS=3000"):
             self.assertIn(named, err)
-        render(SIPRUST, *KIND, *args, "--set", "worker.terminationGracePeriodSeconds=32")
+        render(SIPRUST, *KIND, *args, "--set", "worker.terminationGracePeriodSeconds=31")
 
     def test_a_drain_window_its_floor_grace_or_the_proxy_probe_do_not_hold_fails_the_render(
             self) -> None:

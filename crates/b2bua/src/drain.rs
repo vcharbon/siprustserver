@@ -254,6 +254,10 @@ pub struct DrainBounds {
     /// The most the CDR sink's close waits, after the drain, for the records
     /// it holds (`CdrWriter::close`); the drain itself does not read it.
     pub cdr_flush: Duration,
+    /// The most the drained close waits, after the CDR close, for its peers
+    /// to read the changelog head (`B2buaCore::close_drained`); the drain
+    /// itself does not read it.
+    pub head_read: Duration,
 }
 
 /// Latch nothing here — the caller has already moved the node to `Draining` (so

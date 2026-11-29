@@ -61,6 +61,7 @@ const BOUNDS: DrainBounds = DrainBounds {
     floor: FLOOR,
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::ZERO,
+    head_read: Duration::ZERO,
 };
 /// When the limiter may answer the queued release, from the drain's start.
 const ANSWERED_AT: Duration = Duration::from_millis(4_100);

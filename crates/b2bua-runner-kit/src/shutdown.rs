@@ -9,7 +9,8 @@
 //!   `B2BUA_DRAIN_GRACE_MS`; the queued limiter
 //!   releases flushed within `B2BUA_DRAIN_RELEASE_FLUSH_MS` (ADR-0040 decision
 //!   9); once the CDR sink closed, the peers read the changelog head, waited
-//!   for within the grace (`B2buaCore::close_drained`). Exit 0; the
+//!   for within `B2BUA_DRAIN_HEAD_READ_MS` (`B2buaCore::close_drained`). Exit
+//!   0; the
 //!   orchestrator restarts the ordinal.
 //! - **Superseded** — the membership binds the worker's ordinal to another
 //!   worker identity (ADR-0055 §6): the worker has stopped authoring, so no

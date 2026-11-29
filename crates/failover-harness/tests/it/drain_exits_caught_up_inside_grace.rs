@@ -49,6 +49,7 @@ const BOUNDS: DrainBounds = DrainBounds {
     floor: FLOOR,
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::ZERO,
+    head_read: Duration::ZERO,
 };
 
 #[tokio::test(start_paused = true)]

@@ -217,8 +217,10 @@ pub struct RunnerEnv {
     /// The planned exit's bounds, the grammar in `drain_env`:
     /// `B2BUA_DRAIN_GRACE_MS` (the wait for the live calls), `B2BUA_DRAIN_MIN_MS`
     /// (the floor of a withdrawn worker's caught-up exit, ADR-0031 D2),
-    /// `B2BUA_DRAIN_RELEASE_FLUSH_MS` (the wait for the queued limiter releases)
-    /// and `B2BUA_DRAIN_CDR_FLUSH_MS` (the wait for the CDRs the sink holds).
+    /// `B2BUA_DRAIN_RELEASE_FLUSH_MS` (the wait for the queued limiter releases),
+    /// `B2BUA_DRAIN_CDR_FLUSH_MS` (the wait for the CDRs the sink holds) and
+    /// `B2BUA_DRAIN_HEAD_READ_MS` (the wait for the peers to read the changelog
+    /// head).
     pub drain: b2bua::drain::DrainBounds,
     /// The memory ceilings (ADR-0037), every one off unless stated; the
     /// grammar is in `capacity_env`.

@@ -10,7 +10,7 @@ EndpointSlice API (`ready`, `serving`, `terminating`, the last two GA since Kube
 
 | | how the pod goes | what the slice shows | how long the process still runs | who replaces it |
 |---|---|---|---|---|
-| **1. Graceful** (rolling update, node drain, scale-down; the frequent case) | `delete` under the pod's `terminationGracePeriodSeconds` (30 s); SIGTERM at +0 | `ready=false, terminating=true` at +0 and the endpoint **stays in the slice** until the pod is gone; `serving` flips false a few seconds later, because the worker's own `/ready` answers 503 once it latches `Draining` | until it exits on its own (drain, no earlier than `B2BUA_DRAIN_ACCEPT_MS` = 2.6 s and ≤ `B2BUA_DRAIN_GRACE_MS` = 8 s, then the limiter release flush, ≤ 3 s, twice when the grace ended calls, then the CDR sink's close, ≤ `B2BUA_DRAIN_CDR_FLUSH_MS` = 3 s: 17 s at most; the chart refuses a `terminationGracePeriodSeconds` not above that plus 2 s) or SIGKILL at the grace | the same ordinal, **after** the old pod is gone (a StatefulSet never runs two pods of one ordinal) |
+| **1. Graceful** (rolling update, node drain, scale-down; the frequent case) | `delete` under the pod's `terminationGracePeriodSeconds` (30 s); SIGTERM at +0 | `ready=false, terminating=true` at +0 and the endpoint **stays in the slice** until the pod is gone; `serving` flips false a few seconds later, because the worker's own `/ready` answers 503 once it latches `Draining` | until it exits on its own (drain, no earlier than `B2BUA_DRAIN_ACCEPT_MS` = 2.6 s and ≤ `B2BUA_DRAIN_GRACE_MS` = 8 s, then the limiter release flush, ≤ 3 s, twice when the grace ended calls, then the CDR sink's close, ≤ `B2BUA_DRAIN_CDR_FLUSH_MS` = 3 s, then the peers' read of its changelog head, ≤ `B2BUA_DRAIN_HEAD_READ_MS` = 3 s: 20 s at most; the chart refuses a `terminationGracePeriodSeconds` not above that plus 2 s) or SIGKILL at the grace | the same ordinal, **after** the old pod is gone (a StatefulSet never runs two pods of one ordinal) |
 | **2. Abrupt** (`delete --force --grace-period=0`) | the API object is removed at +0; kubelet still sends SIGTERM and SIGKILLs 2 s later | the endpoint **leaves the slice** at +0 (one `terminating=true` event may precede the removal) | 2 s | the same ordinal at a **new address** from +0.4 s, overlapping the old process |
 | **3. Vanished** (node crash, network partition) | 3a, the first ~40 s: nothing, the pod object is untouched. 3b: the node controller marks the node NotReady, its pods `Ready=False`; taint eviction (~5 min) stamps a deletion timestamp; with the kubelet unreachable the pod can stay `Terminating` indefinitely | 3a: **unchanged**, `ready=true`. 3b: `ready=false, serving=false`, then `terminating=true`, still in the slice | unknown: dead, or alive behind a partition and still firing its timers | nobody for minutes; on a heal, the **same process** is back |
 | **4. Restarted in place** (OOM-kill, kubelet restart, a readiness flap under load) | the pod object stays; the container restarts, or only the probe fails | `ready=false, serving=false, terminating=false`, still in the slice, **same address** | 0 (container restart) or the whole time (readiness flap: the process is alive and serving) | the same container, same address, seconds later |
@@ -133,12 +133,15 @@ once the flush is done, since the worker serves its calls meanwhile; the drain n
 outlasts the grace plus the flush, or the grace plus two flushes when its grace ended calls
 (their releases are flushed after they leave).
 Once the drain returned, the CDR sink closes within `B2BUA_DRAIN_CDR_FLUSH_MS`; the worker
-then waits, until its grace from the `Draining` latch, for every peer still in its
-membership that read its flows under this incarnation to report applying their heads. The
+then waits, at most `B2BUA_DRAIN_HEAD_READ_MS` (3 s: the puller's longest reconnect backoff,
+2 s, and a reconnect), for every peer still in its membership that read its flows under this
+incarnation to report applying their heads, a drain that ran to its grace included. The
 endings the drain wrote last, of calls that left the live map and that no live-call
 holder check reads any more, reach the backups before the streams end, so a departure
-finds no stale copy to take over (`drain_exit_waits_for_its_last_write.rs`). A peer still
-behind at the grace is logged, and the exit goes on.
+finds no stale copy to take over (`drain_exit_waits_for_its_last_write.rs`,
+`drain_grace_ending_read_after_the_grace.rs`). A peer still behind past that bound is
+logged, and the exit goes on: a link still down then is a double fault
+([Residuals](#residuals)), its endings lost and the backup serving the calls again.
 Serves case 1. Case 2 runs the same drain for its 2 s: the
 peers have parked, (iii) never holds, SIGKILL ends it. Cases 3 and 4 run no drain.
 

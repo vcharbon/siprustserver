@@ -51,6 +51,7 @@ const BOUNDS: DrainBounds = DrainBounds {
     floor: Duration::from_secs(1),
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::from_secs(3),
+    head_read: Duration::from_secs(3),
 };
 /// The stall a worker exits on, as `B2BUA_LOOP_EXIT_MS` defaults.
 const LOOP_EXIT: Duration = crate::liveness_env::DEFAULT_LOOP_EXIT;
@@ -483,7 +484,7 @@ async fn a_drain_with_its_router_stalled_ends_at_its_own_bound() {
             .await;
     assert_eq!(code, ExitCode::SUCCESS);
     let waited = start.elapsed();
-    let bound = BOUNDS.grace + BOUNDS.release_flush * 2 + BOUNDS.cdr_flush;
+    let bound = BOUNDS.grace + BOUNDS.release_flush * 2 + BOUNDS.cdr_flush + BOUNDS.head_read;
     assert!(waited <= bound, "{waited:?} past {bound:?}");
     assert_eq!(w.core.metrics().drain_exits("grace"), 1, "the grace's exit, its call residual");
 }
@@ -670,7 +671,8 @@ async fn the_cdrs_the_flush_bound_gives_up_are_counted_dropped() {
     let dropped = w.core.metrics().cdr_dropped_total();
     assert!(written < 10, "the bound cut the flush short: {written} written");
     assert_eq!(written + dropped, 10, "{written} written, {dropped} dropped");
-    assert!(start.elapsed() <= BOUNDS.grace + BOUNDS.release_flush + BOUNDS.cdr_flush);
+    let bound = BOUNDS.grace + BOUNDS.release_flush + BOUNDS.cdr_flush + BOUNDS.head_read;
+    assert!(start.elapsed() <= bound);
 }
 
 /// The exits that run no drain close the CDR sink too.

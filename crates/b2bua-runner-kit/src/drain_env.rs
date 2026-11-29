@@ -7,6 +7,7 @@
 //! | `B2BUA_DRAIN_MIN_MS` | the floor a withdrawn worker's caught-up exit waits out | 2600 |
 //! | `B2BUA_DRAIN_RELEASE_FLUSH_MS` | the most one release flush waits | 3000 |
 //! | `B2BUA_DRAIN_CDR_FLUSH_MS` | the most the CDR sink's close waits before the exit | 3000 |
+//! | `B2BUA_DRAIN_HEAD_READ_MS` | the most a drained worker then waits for its peers to read its changelog head | 3000 |
 //!
 //! Unset or blank takes the default; a value that is not a non-negative
 //! integer refuses boot. Zero is a bound like any other: no wait.
@@ -37,6 +38,7 @@ pub(crate) fn drain_from_lookup(
         floor: millis("B2BUA_DRAIN_MIN_MS", 2_600)?,
         release_flush: millis("B2BUA_DRAIN_RELEASE_FLUSH_MS", 3_000)?,
         cdr_flush: millis("B2BUA_DRAIN_CDR_FLUSH_MS", 3_000)?,
+        head_read: millis("B2BUA_DRAIN_HEAD_READ_MS", 3_000)?,
     })
 }
 
@@ -58,6 +60,7 @@ mod tests {
             floor: Duration::from_millis(2_600),
             release_flush: Duration::from_millis(3_000),
             cdr_flush: Duration::from_millis(3_000),
+            head_read: Duration::from_millis(3_000),
         };
         assert_eq!(from(&[]), Ok(defaults));
         assert_eq!(from(&[("B2BUA_DRAIN_RELEASE_FLUSH_MS", "  ")]), Ok(defaults));
@@ -71,6 +74,7 @@ mod tests {
             ("B2BUA_DRAIN_MIN_MS", "0"),
             ("B2BUA_DRAIN_RELEASE_FLUSH_MS", "500"),
             ("B2BUA_DRAIN_CDR_FLUSH_MS", "0"),
+            ("B2BUA_DRAIN_HEAD_READ_MS", "0"),
         ])
         .unwrap();
         assert_eq!(
@@ -81,6 +85,7 @@ mod tests {
                 floor: Duration::ZERO,
                 release_flush: Duration::from_millis(500),
                 cdr_flush: Duration::ZERO,
+                head_read: Duration::ZERO,
             }
         );
     }
@@ -93,6 +98,7 @@ mod tests {
             "B2BUA_DRAIN_MIN_MS",
             "B2BUA_DRAIN_RELEASE_FLUSH_MS",
             "B2BUA_DRAIN_CDR_FLUSH_MS",
+            "B2BUA_DRAIN_HEAD_READ_MS",
         ] {
             for value in ["3s", "-1", "1.5", "abc"] {
                 let e = from(&[(key, value)]).expect_err(value);

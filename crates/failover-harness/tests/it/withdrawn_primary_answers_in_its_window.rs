@@ -97,6 +97,7 @@ pub(crate) const BOUNDS: failover_harness::DrainBounds = failover_harness::Drain
     floor: Duration::from_millis(2_600),
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::ZERO,
+    head_read: Duration::ZERO,
 };
 
 /// The deployed shape: a failover-capable route (callback context) arming the

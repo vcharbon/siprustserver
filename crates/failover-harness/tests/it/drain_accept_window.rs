@@ -72,6 +72,7 @@ const BOUNDS: DrainBounds = DrainBounds {
     floor: W,
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::ZERO,
+    head_read: Duration::ZERO,
 };
 
 /// How long the routing decision takes to answer: inside the 5 s decision

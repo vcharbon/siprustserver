@@ -52,6 +52,7 @@ const DRAIN: DrainBounds = DrainBounds {
     floor: Duration::ZERO,
     release_flush: RELEASE_FLUSH,
     cdr_flush: Duration::ZERO,
+    head_read: Duration::ZERO,
 };
 
 /// Which requests the limiter swallows: they arrive and are logged, and are

@@ -39,6 +39,7 @@ pub(crate) const BOUNDS: DrainBounds = DrainBounds {
     floor: FLOOR,
     release_flush: Duration::from_secs(3),
     cdr_flush: Duration::from_secs(3),
+    head_read: Duration::from_secs(3),
 };
 
 /// The cluster's call limiter on its own HTTP fabric: every call holds one

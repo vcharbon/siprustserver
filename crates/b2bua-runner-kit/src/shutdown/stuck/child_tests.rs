@@ -64,6 +64,7 @@ const CHILD_BOUNDS: DrainBounds = DrainBounds {
     floor: Duration::from_millis(100),
     release_flush: Duration::from_secs(10),
     cdr_flush: Duration::from_millis(100),
+    head_read: Duration::from_millis(100),
 };
 /// The hard exit bound of the case whose turn leaves the CPU: past the
 /// pair's every wait.

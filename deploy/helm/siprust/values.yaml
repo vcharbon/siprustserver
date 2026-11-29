@@ -232,8 +232,9 @@ worker:
   securityContext: {}
   priorityClassName: ""
   # Above the drain's longest run, B2BUA_DRAIN_GRACE_MS + 2 ×
-  # B2BUA_DRAIN_RELEASE_FLUSH_MS + B2BUA_DRAIN_CDR_FLUSH_MS + 2 s (refused at
-  # render otherwise; templates/checks.yaml holds every render-time relation).
+  # B2BUA_DRAIN_RELEASE_FLUSH_MS + B2BUA_DRAIN_CDR_FLUSH_MS +
+  # B2BUA_DRAIN_HEAD_READ_MS + 2 s (refused at render otherwise;
+  # templates/checks.yaml holds every render-time relation).
   terminationGracePeriodSeconds: 30
   # Voluntary disruptions (a node drain, an eviction) take one worker at a
   # time; a returned worker counts until it reads ready, its backups held.
