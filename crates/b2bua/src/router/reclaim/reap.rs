@@ -64,7 +64,7 @@ pub(crate) async fn reap_expired_replicas(ctx: &Arc<RouterCtx>, now_ms: i64) {
 enum Gone {
     /// It left the membership set.
     Departed,
-    /// A member read dead here, no frame from it since its verdict, whose
+    /// A member read dead here ([`dead_verdict::primary_read_dead`]) whose
     /// endpoint reads not ready.
     ReadDeadNotReady,
 }
@@ -73,7 +73,8 @@ enum Gone {
 /// ([`dead_verdict::primary_read_dead`]) and reading not ready
 /// ([`departure::primary_not_ready`]). A primary heard since its verdict, or
 /// reading ready, may still serve the call, so a primary cut from this node
-/// alone is never taken for gone.
+/// alone is never taken for gone; nor is one bound anew, whose replacement
+/// may have reclaimed the call.
 fn primary_gone(ctx: &RouterCtx, call_ref: &str) -> Option<Gone> {
     if departure::primary_departed(ctx, call_ref) {
         Some(Gone::Departed)

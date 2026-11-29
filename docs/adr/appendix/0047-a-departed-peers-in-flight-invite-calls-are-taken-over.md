@@ -406,8 +406,8 @@ member, and the peer left without reconciling it
 at the replica's TTL, below).
 A peer reads dead here from a dead verdict that acted (D1) until a frame from it
 arrives, or until this node's Backup puller from it is another run than the one the
-verdict was confirmed on, or none: the peer departed, or its endpoint was bound anew (a
-pod recreated under a new UID), and the new run has read nothing of the process that
+verdict was confirmed on: the peer left the set and came back, or its endpoint was bound
+anew (a pod recreated under a new UID), and the new run has read nothing of the process that
 holds the ordinal now (`dead_verdict::primary_read_dead`). The verdict's sweep releases the limiter key every ended call of the peer owes
 (an ended Element, a `Terminating` call with nothing left to serve), and a copy that
 ends a call while its primary reads dead releases the key at its end, with the wire.
@@ -441,7 +441,9 @@ drops that live copy local-only: timers cancelled, transactions relinquished, no
 sent, no CDR (`router/dropped_on_delete.rs`). Only a delete naming the live call's
 incarnation drops it, and only a backup's delete rides up as the notice; a primary's
 forward delete keeps its D7 meaning (`discharged_call_dropped_by_its_primary.rs`, both
-cells; `router/dropped_on_delete/tests.rs`; `repl/puller/tests.rs`). A node that
+cells; `router/dropped_on_delete/tests.rs`; `repl/puller/tests.rs`). The reap of a
+peer read dead sends no such delete for a replacement the backup lists, which starts
+another puller run; a primary restarted in its pod is a residual (see Residuals). A node that
 rejoins after the delete finds the call deleted and reclaims nothing of it (the
 transparent matrix's `*__bye_*__kill__reboot*` cells;
 `fault_primitives.rs::crash_stops_every_frame_and_datagram_from_the_node`). Each way
@@ -554,8 +556,8 @@ the call has one CDR.
   reaches its TTL in that window (a reconnect: backoff and connect, a few seconds), is
   discharged by the reap with a CDR, and the delete drops the live copy there
   (`router/dropped_on_delete.rs`); the call's next request gets 481. No cell. A pod
-  recreated under a new UID, or a departure, starts another run, which clears the
-  verdict (`replica_of_a_lost_member.rs`, the cell of a primary replaced before the
+  recreated under a new UID, or a return to the set, starts another run, which clears
+  the verdict (`replica_of_a_lost_member.rs`, the cell of a primary replaced before the
   TTL).
 - **A primary that reconciled a deferred end and departed before its delete landed.**
   The primary wrote the CDR and sent its delete; the departure parks both of the

@@ -8,8 +8,9 @@
 //! a quiet call no node ended is ended there with its CDR (ADR-0055 §5), and a
 //! call a takeover copy ended meanwhile is discharged with the CDR it deferred
 //! (ADR-0047 D8). Nothing is sent on the wire. A primary that still reads
-//! ready, or that was heard from since its verdict, may still hold its call:
-//! its quiet call's replica is evicted silently, as for any member.
+//! ready, that was heard from since its verdict, or whose pod was replaced,
+//! may still hold its call, or its replacement may: its quiet call's replica
+//! is evicted silently, as for any member.
 //!
 //! ```text
 //!   established · P serves · B synchronized
@@ -17,7 +18,8 @@
 //!   t0+probe  the proxy reads P dead and tells B; B's stream confirms it
 //!   t0+40 s   P's endpoint reads not ready; it never leaves the slice
 //!   (t0+200 s alice ──BYE──▶ proxy ──▶ B: the takeover copy ends the call)
-//!   TTL       B's reap writes the call's one CDR
+//!   (t0+540 s P's pod replaced: P' reclaims the call, B lists it not ready)
+//!   TTL       B's reap writes the call's one CDR (none once P' reclaimed it)
 //! ```
 //!
 //! Beyond the failover sweep: the reap of a replica whose primary is read dead

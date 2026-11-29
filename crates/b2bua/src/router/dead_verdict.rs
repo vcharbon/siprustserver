@@ -28,9 +28,9 @@
 //! runs per worker. A node that pulls no stream acts at once.
 //!
 //! A worker whose verdict acted reads dead here until a frame from it arrives
-//! or this node's Backup puller from it is spawned anew, at its departure or
-//! at a new binding of its endpoint ([`primary_read_dead`]); either clears the
-//! verdict. A call a copy here ends meanwhile releases its limiter key at its
+//! or this node's Backup puller from it is spawned anew, at its return to the
+//! set or at a new binding of its endpoint ([`primary_read_dead`]); either
+//! clears the verdict. A call a copy here ends meanwhile releases its limiter key at its
 //! end, and its CDR waits for the worker's departure or reconcile, or, while
 //! the worker reads not ready, for the replica's TTL reap (ADR-0047 D8).
 
@@ -120,9 +120,9 @@ impl VerdictBook {
 /// Whether `call_ref`'s primary is another worker a verdict here acted on,
 /// this node's Backup puller from it still the run the verdict was confirmed
 /// on, and no frame from it read since. A frame after the verdict clears it,
-/// and so does another run of the puller, or none: the worker departed, or
-/// its endpoint is bound anew, and a new run has read nothing of the process
-/// that now holds the ordinal.
+/// and so does another run of the puller: the worker left the set and came
+/// back, or its endpoint is bound anew, and the new run has read nothing of
+/// the process that now holds the ordinal.
 pub(super) fn primary_read_dead(ctx: &RouterCtx, call_ref: &str) -> bool {
     let Some(primary) = call::call_ref_primary(call_ref) else { return false };
     if primary == ctx.config.self_ordinal {
