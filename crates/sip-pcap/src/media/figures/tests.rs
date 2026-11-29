@@ -36,6 +36,18 @@ fn the_numbering_counts_loss_and_reordering_across_a_wrap() {
     assert_eq!((figures.lost, figures.reordered), (1, 1), "65535 late, 1 never seen");
 }
 
+/// A numbering that jumps past RFC 3550 appendix A.1's dropout limit and
+/// goes on from there restarted: no packet of it is lost, and a loss in
+/// each numbering still counts.
+#[test]
+fn a_jump_in_the_numbering_is_a_restart_and_no_loss() {
+    let packets: Vec<RtpFields> =
+        [1, 2, 3, 5, 10_005, 10_006, 10_008].iter().map(|s| rtp(*s, 0, 8)).collect();
+    let refs: Vec<&RtpFields> = packets.iter().collect();
+    let figures = sequence(&refs);
+    assert_eq!((figures.lost, figures.reordered), (2, 0), "4 and 10 007 never seen");
+}
+
 #[test]
 fn the_timestamp_step_is_the_commonest_of_the_first_payload_type() {
     let packets = [rtp(1, 0, 8), rtp(2, 160, 8), rtp(3, 320, 8), rtp(4, 320, 101), rtp(5, 800, 8)];

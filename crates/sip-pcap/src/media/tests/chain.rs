@@ -5,32 +5,8 @@
 //! description, paired with that branch only.
 
 use rtp_rules::{Fitness, Kind};
-use rtp_trace::DEFAULT_GAP_MS;
 
 use super::*;
-use crate::media::StreamScreening;
-
-const ELEMENT_SIP: &str = "203.0.113.1:5060";
-const ELEMENT_OUT: &str = "203.0.113.1:5070";
-const SIDE_A: &str = "203.0.113.1:30000";
-const SIDE_B: &str = "203.0.113.1:30002";
-
-/// `ssrc`'s packet `seq` from `src` to `dst` at `t_us`.
-fn packet(t_us: u64, src: &str, dst: &str, ssrc: u32, seq: u16) -> Datagram {
-    dg(t_us, src, dst, &rtp(ssrc, seq, 8, seq == 1))
-}
-
-/// The one call of `datagrams`, screened: each stream's flow and verdict.
-fn screened(datagrams: &[Datagram]) -> (Flows, Vec<(Flow, StreamScreening)>, bool) {
-    let flows = read(datagrams);
-    let [group] = &flows.groups[..] else { panic!("one call: {:?}", flows.groups) };
-    let call = flows.media.call(group, DEFAULT_GAP_MS);
-    let screening = flows.media.screen(&flows.legs, group, &call);
-    let verdicts =
-        call.streams.iter().map(|s| s.view.flow).zip(screening.streams.iter().cloned()).collect();
-    let signalled = screening.signalled;
-    (flows, verdicts, signalled)
-}
 
 /// An element that keeps the Call-ID and both tags offers bob [`SIDE_B`]
 /// at 1 002 ms; bob answers at 1 005 ms and his first packet reaches

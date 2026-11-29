@@ -1,16 +1,22 @@
 use std::net::SocketAddr;
 
-use rtp_trace::{Fate, Flow, Packet, StreamEventKind};
+use rtp_trace::{Fate, Flow, Packet, StreamEventKind, DEFAULT_GAP_MS};
 use rtp_wire::rtcp::write_receiver_report;
 use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
 use sip_message::ToolReading;
 
-use super::{AnnouncedBy, Attachment, Author};
+use super::{AnnouncedBy, Attachment, Author, StreamScreening};
 use crate::flow::{build_flows, FlowConfig, Flows};
 use crate::Datagram;
 
 mod chain;
+mod exchanges;
+mod unseen_start;
 
+const ELEMENT_SIP: &str = "203.0.113.1:5060";
+const ELEMENT_OUT: &str = "203.0.113.1:5070";
+const SIDE_A: &str = "203.0.113.1:30000";
+const SIDE_B: &str = "203.0.113.1:30002";
 const ALICE_SIP: &str = "192.0.2.10:5060";
 const BOB_SIP: &str = "198.51.100.20:5060";
 const ALICE_RTP: &str = "192.0.2.10:49170";
@@ -200,6 +206,79 @@ fn a_flow_is_attached_to_the_description_in_force_that_states_its_destination() 
 fn rewritten(message: &[u8], swaps: &[(&str, &str)]) -> Vec<u8> {
     let text = String::from_utf8(message.to_vec()).unwrap();
     swaps.iter().fold(text, |text, (from, to)| text.replace(from, to)).into_bytes()
+}
+
+/// `ssrc`'s packet `seq` from `src` to `dst` at `t_us`.
+fn packet(t_us: u64, src: &str, dst: &str, ssrc: u32, seq: u16) -> Datagram {
+    dg(t_us, src, dst, &rtp(ssrc, seq, 8, seq == 1))
+}
+
+/// The one call of `datagrams`, screened: each stream's flow and verdict.
+fn screened(datagrams: &[Datagram]) -> (Flows, Vec<(Flow, StreamScreening)>, bool) {
+    let flows = read(datagrams);
+    let [group] = &flows.groups[..] else { panic!("one call: {:?}", flows.groups) };
+    let call = flows.media.call(group, DEFAULT_GAP_MS);
+    let screening = flows.media.screen(&flows.legs, group, &call);
+    let verdicts =
+        call.streams.iter().map(|s| s.view.flow).zip(screening.streams.iter().cloned()).collect();
+    let signalled = screening.signalled;
+    (flows, verdicts, signalled)
+}
+
+/// The INVITE of `invite`'s dialog in transaction `cseq`, alice's: a
+/// re-INVITE.
+fn reinvite(call_id: &str, cseq: u32, body: &str) -> Vec<u8> {
+    let cseq = format!("CSeq: {cseq} INVITE");
+    let to = "To: <sip:bob@198.51.100.20>;tag=callee\r\n";
+    rewritten(
+        &invite(call_id, body),
+        &[("To: <sip:bob@198.51.100.20>\r\n", to), ("CSeq: 1 INVITE", &cseq)],
+    )
+}
+
+/// The re-INVITE of `invite`'s dialog that bob's end sends in its own
+/// transaction 1.
+fn callee_reinvite(call_id: &str, body: &str) -> Vec<u8> {
+    rewritten(
+        &invite(call_id, body),
+        &[
+            ("From: <sip:alice@192.0.2.10>;tag=caller", "From: <sip:bob@198.51.100.20>;tag=callee"),
+            ("To: <sip:bob@198.51.100.20>\r\n", "To: <sip:alice@192.0.2.10>;tag=caller\r\n"),
+        ],
+    )
+}
+
+/// Alice's 200 to [`callee_reinvite`].
+fn callee_reinvite_ok(call_id: &str, body: &str) -> Vec<u8> {
+    rewritten(
+        &ok(call_id, body),
+        &[
+            ("From: <sip:alice@192.0.2.10>;tag=caller", "From: bob"),
+            ("To: <sip:bob@198.51.100.20>;tag=callee", "To: <sip:alice@192.0.2.10>;tag=caller"),
+            ("From: bob", "From: <sip:bob@198.51.100.20>;tag=callee"),
+        ],
+    )
+}
+
+/// The response `status` to transaction `cseq` of `invite`'s dialog,
+/// bob's, carrying `body`.
+fn response(call_id: &str, cseq: u32, status: &str, body: &str) -> Vec<u8> {
+    let cseq = format!("CSeq: {cseq} INVITE");
+    let typed = if body.is_empty() { "" } else { "Content-Type: application/sdp\r\n" };
+    rewritten(
+        &ok(call_id, body),
+        &[
+            ("CSeq: 1 INVITE", &cseq),
+            ("SIP/2.0 200 OK", status),
+            ("Content-Type: application/sdp\r\n", typed),
+        ],
+    )
+}
+
+/// `ssrc`'s packets 1 to `count`, 20 ms apart from `t_us`, from `src` to
+/// `dst`.
+fn talk(t_us: u64, src: &str, dst: &str, ssrc: u32, count: u16) -> Vec<Datagram> {
+    (1..=count).map(|seq| packet(t_us + 20_000 * u64::from(seq - 1), src, dst, ssrc, seq)).collect()
 }
 
 /// An element at 203.0.113.1 keeps the Call-ID, changes the tags and

@@ -328,6 +328,12 @@ async fn a_capture_whose_caller_jumps_its_numbering_screens_her_stream_unfit() {
         let other = verdict(from, to);
         assert_eq!(other.fitness, Fitness::Fit, "{from} to {to}: {:?}", other.counts);
     }
+    let options = EnrichOptions::under(ToolReading::plain_rfc());
+    let doc = flows_to_doc(&flows, &DecodeStats::default(), &options).unwrap();
+    let media = doc.groups[0].media.as_ref().expect("the call's media");
+    for s in &media.streams {
+        assert_eq!(s.sequence.lost, 0, "a jump restarts the numbering: {} to {}", s.src, s.dst);
+    }
 }
 
 #[tokio::test(start_paused = true)]
