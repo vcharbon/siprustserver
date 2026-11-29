@@ -21,8 +21,9 @@
 //! transaction while the proxy does not read it `Dead`: a departed address
 //! reads `Dead` for its window (`registry::tombstone`). At an address it
 //! moved to, the holder takes the response once its dialogs are routed to it
-//! (`Alive` or `Slow`), as a request's are; a new address not yet probed
-//! (`Unknown`) holds no transaction of the call. Past that, the
+//! (`Alive` or `Slow`), or, not yet probed (`Unknown`), once its endpoint
+//! reads ready, the node having parked what it reclaims (ADR-0055 §8); a new
+//! address not ready holds no transaction of the call. Past that, the
 //! strategy places the response as it places a request on the cookie
 //! (`RoutingStrategy::decode_stickiness`): the cookie's two workers are the
 //! call's two owners, and the one it picks while the holder is not alive is
@@ -87,7 +88,7 @@ impl ProxyCore {
         if named.as_ref().is_some_and(|n| n.id == holder && n.health != WorkerHealth::Dead) {
             return OwnerRoute::Via { owner_named: true };
         }
-        let at_now = self.registry.resolve(holder).filter(WorkerEntry::serves_dialogs);
+        let at_now = self.registry.resolve(holder).filter(|w| self.takes_responses(w));
         if let Some(holder) = at_now {
             return OwnerRoute::To(holder.address);
         }
@@ -108,13 +109,20 @@ impl ProxyCore {
     }
 
     /// The address the worker `dead` names holds now, when it is a member at
-    /// another address whose dialogs the proxy routes to it (`Alive` or
-    /// `Slow`).
+    /// another address that takes its responses.
     fn moved(&self, dead: &WorkerEntry) -> Option<ProxyAddr> {
         self.registry
             .resolve(&dead.id)
-            .filter(|w| w.address != dead.address && w.serves_dialogs())
+            .filter(|w| w.address != dead.address && self.takes_responses(w))
             .map(|w| w.address)
+    }
+
+    /// Whether the owner `w`, at its current address, takes a response for a
+    /// transaction it holds: its dialogs are routed to it (`Alive`, `Slow`), or
+    /// the probe has not judged it yet (`Unknown`) and its endpoint reads ready.
+    fn takes_responses(&self, w: &WorkerEntry) -> bool {
+        w.serves_dialogs()
+            || (w.health == WorkerHealth::Unknown && !self.registry.away_ordinals().contains(&w.id))
     }
 
     /// The cookie of the bottommost of the proxy's own Record-Route entries

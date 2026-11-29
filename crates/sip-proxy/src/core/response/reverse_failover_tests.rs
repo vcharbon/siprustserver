@@ -577,9 +577,10 @@ async fn response_from_a_departed_address_reaches_its_worker_at_its_new_address(
     }
 }
 
-/// The pool after w1 rebooted at w3's pod, before the proxy reads the new
-/// address alive (its first probe unanswered): health `Unknown` there.
-fn registry_with_w1_moved_unprobed() -> Arc<dyn WorkerRegistry> {
+/// The pool after w1 rebooted at w3's pod, before the proxy's first probe of
+/// the new address is answered (health `Unknown` there), its endpoint reading
+/// `ready` or not.
+fn registry_with_w1_moved_unprobed(ready: bool) -> Arc<dyn WorkerRegistry> {
     let reg = SimulatedWorkerRegistry::with_clock(
         vec![
             WorkerEntry::alive("w1", ProxyAddr::new(W1_POD, 5060)),
@@ -588,26 +589,44 @@ fn registry_with_w1_moved_unprobed() -> Arc<dyn WorkerRegistry> {
         Clock::test_at(0),
     );
     reg.set_address("w1", ProxyAddr::new(W3_POD, 5060));
+    reg.set_ready("w1", ready);
     reg.set_health("w1", WorkerHealth::Unknown);
     Arc::new(reg)
 }
 
 /// An INVITE response to the address a worker left, while its new address is
-/// not yet probed, goes where a request on its cookie goes, the backup: the
-/// rebooted pod holds no transaction of the call. With no cookie, no owner is
-/// known and the response is dropped; the sender's retransmission comes again.
+/// neither probed nor ready, goes where a request on its cookie goes, the
+/// backup: the rebooted pod has parked nothing and holds no transaction of the
+/// call. With no cookie, no owner is known and the response is dropped; the
+/// sender's retransmission comes again.
 #[tokio::test]
-async fn response_from_a_departed_address_waits_for_the_new_address_to_read_alive() {
+async fn response_from_a_departed_address_waits_for_the_new_address_to_read_ready() {
     let at_w2 = [format!("{W2_POD}:5060").parse::<SocketAddr>().unwrap()];
     let cases =
         [(invite_200(), &at_w2[..]), (worker_bound_200_routed("1 INVITE", "", ""), &[][..])];
     for (resp, expected) in cases {
         let (core, ep) = core_over(
-            registry_with_w1_moved_unprobed(),
+            registry_with_w1_moved_unprobed(false),
             Arc::new(BackupStrategy),
             Clock::test_at(0),
         );
         core.handle_response_from(resp, format!("{W1_POD}:5060").parse().unwrap()).await;
         assert_eq!(ep.sent.lock().unwrap().as_slice(), expected);
+    }
+}
+
+/// The same once the new address reads ready, still unprobed: the rebooted
+/// pod has parked the call it reclaimed (ADR-0055 §8) and takes the response.
+#[tokio::test]
+async fn response_from_a_departed_address_reaches_its_ready_unprobed_new_address() {
+    let at_w3 = [format!("{W3_POD}:5060").parse::<SocketAddr>().unwrap()];
+    for resp in [invite_200(), worker_bound_200_routed("1 INVITE", "", "")] {
+        let (core, ep) = core_over(
+            registry_with_w1_moved_unprobed(true),
+            Arc::new(BackupStrategy),
+            Clock::test_at(0),
+        );
+        core.handle_response_from(resp, format!("{W1_POD}:5060").parse().unwrap()).await;
+        assert_eq!(ep.sent.lock().unwrap().as_slice(), &at_w3);
     }
 }
