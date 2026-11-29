@@ -47,8 +47,7 @@ const JUMP: u16 = 10_000;
 /// The packet of alice's stream from which her numbering jumps.
 const JUMP_AFTER: u16 = 40;
 /// The most a stream of this call takes in the flows document, in bytes
-/// of JSON: about what a stream of a few seconds with a hold, an event and
-/// RTCP takes on real captures.
+/// of JSON: a stream of a few seconds with a hold, an event and RTCP.
 const STREAM_BYTES: usize = 800;
 
 /// Alice's offer: PCMA and telephone events, received at [`ALICE_MEDIA`].

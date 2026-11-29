@@ -1,6 +1,8 @@
 //! A call's media anonymised with its messages: each stream's addresses
 //! mapped as the descriptions that state them are, its SSRC, its counts and
-//! its instants kept, and no payload hash in the document.
+//! its instants kept, its instants after the group's `t0_us`, no pair
+//! derived for a call with no element, and no payload hash in the
+//! document.
 
 use std::net::SocketAddr;
 
@@ -111,6 +113,10 @@ fn a_streams_addresses_are_mapped_as_its_descriptions_and_its_figures_kept() {
     };
     assert_eq!(figures(kept), figures(stream), "SSRC, counts and instants kept");
     assert_eq!(kept.ssrc, 0x1234_5678);
+    let first_rtp_us = 1_060_000;
+    let t0_us = original.groups[0].t0_us;
+    assert_eq!(t0_us + u64::try_from(stream.first_us).unwrap(), first_rtp_us);
+    assert_eq!(kept.screening.pass_through, sip_pcap::doc::PassThroughJson::NoPair);
     let text = serde_json::to_string(&out).unwrap();
     assert!(!text.contains("hash"), "no payload hash in the document");
 }

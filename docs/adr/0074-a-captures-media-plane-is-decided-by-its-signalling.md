@@ -62,8 +62,8 @@ has no bind. Its only statement of where media flows is its own signalling.
      the hop beyond; anything else otherwise (`media/chain.rs`).
    - *The signalling.* One session per hop of the call that is no copy, every message seen
      there read into it, known at its capture instant (`media/sessions.rs`). An element that
-     relays the media keeps the Call-ID and the tags on the captures measured, so a session
-     per Call-ID would merge its two sides; a session per hop with copies left out keeps one
+     relays the media may keep the Call-ID and the tags, so a session per Call-ID would
+     merge its two sides; a session per hop with copies left out keeps one
      per dialog end the media sees. The reading of offers, answers and endings is the
      harness's own: `media-signalling` holds it for both.
    - *The pairs.* At each relay step, the address the element states as the callee of the
@@ -84,7 +84,8 @@ has no bind. Its only statement of where media flows is its own signalling.
    200 ms, RTCP and verdict; per call its streams by verdict and every kind counted. Every
    instant is in microseconds after the group's `t0_us`. The section is a capture fact, not
    enrichment: a transformed document keeps it. An event's code, duration and end bit are
-   not in it: a record keeps no payload. A stream takes under 800 bytes.
+   not in it: a record keeps no payload. Each stream of the example takes under 800 bytes;
+   the lists of markers, events and gaps grow with a stream.
 8. **Anonymisation.** Every text field of the section is classified: a stream's addresses
    are rewritten by the anonymiser's text rewrite, the one the messages' bytes go through,
    so each still names the address its description states; the kinds are vocabulary. SSRCs,
