@@ -20,12 +20,13 @@
 //! the command is queued again, unless a newer one of its side or its name's
 //! release took its place, and the next send waits a backoff that doubles
 //! with each failure in a row, the queue's, since the relay is one endpoint.
-//! At each failed send every name whose oldest queued command is older than
-//! the retry bound is given up and counted: a dead relay's commands are given
-//! up one retry bound, one backoff and one send bound after they were queued
-//! at most, and the reconciliation and the relay's own timeouts take what is
-//! left. An answer, whatever it says, settles the command: the port counts
-//! what the relay refused.
+//! At each failed send every queued command handed over one retry bound ago
+//! or more is given up and counted, each by its own hand-over (a newer `Far`
+//! of a side, or a release, by the newer one's): a dead relay's commands are
+//! given up one retry bound, one backoff and one send bound after they were
+//! handed over at most, and the reconciliation and the relay's own timeouts
+//! take what is left. An answer, whatever it says, settles the command: the
+//! port counts what the relay refused.
 //!
 //! [`CommandQueue::flush`] is a planned exit's last send, as the limiter's
 //! release queue's: everything queued leaves at once, whatever backoff a
@@ -53,6 +54,18 @@ const BACKOFF_INITIAL: Duration = Duration::from_millis(200);
 /// The longest wait between two sends while the relay keeps failing.
 const BACKOFF_MAX: Duration = Duration::from_secs(5);
 
+/// What a worker's relay command queue counted over its life.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RelayCounts {
+    /// Releases given up, past the retry bound or at a planned exit: left
+    /// to the reconciliation and the relay's timeouts.
+    pub releases_given_up: u64,
+    /// Far addresses and unaddressed sides given up.
+    pub statements_given_up: u64,
+    /// Sends that failed, the command queued again.
+    pub retried: u64,
+}
+
 /// What the queue gave up, by kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct GivenUp {
@@ -62,33 +75,38 @@ pub(crate) struct GivenUp {
     pub(crate) statements: u64,
 }
 
-/// What one side of a name has queued.
+/// What one side of a name has queued, each command with the instant it was
+/// handed over.
 #[derive(Default)]
 struct SideQueue {
-    far: Option<Far>,
-    unaddressed: bool,
+    far: Option<(Far, Instant)>,
+    /// Since when the side was told unaddressed and not sent it.
+    unaddressed: Option<Instant>,
 }
 
 impl SideQueue {
     fn commands(&self) -> usize {
-        usize::from(self.far.is_some()) + usize::from(self.unaddressed)
+        usize::from(self.far.is_some()) + usize::from(self.unaddressed.is_some())
+    }
+
+    /// Drop the commands handed over at or before `cutoff`; how many.
+    fn drop_older_than(&mut self, cutoff: Instant) -> u64 {
+        let far = self.far.take_if(|(_, at)| *at <= cutoff).is_some();
+        let unaddressed = self.unaddressed.take_if(|at| *at <= cutoff).is_some();
+        u64::from(far) + u64::from(unaddressed)
     }
 }
 
-/// What one name has queued.
+/// What one name has queued, each command with the instant it was handed
+/// over.
+#[derive(Default)]
 struct Pending {
     caller: SideQueue,
     callee: SideQueue,
-    release: bool,
-    /// When its oldest queued command was handed over.
-    since: Instant,
+    release: Option<Instant>,
 }
 
 impl Pending {
-    fn new(since: Instant) -> Self {
-        Self { caller: SideQueue::default(), callee: SideQueue::default(), release: false, since }
-    }
-
     fn side(&mut self, side: AnchorSideId) -> &mut SideQueue {
         match side {
             AnchorSideId::Caller => &mut self.caller,
@@ -97,44 +115,77 @@ impl Pending {
     }
 
     fn commands(&self) -> usize {
-        self.caller.commands() + self.callee.commands() + usize::from(self.release)
+        self.caller.commands() + self.callee.commands() + usize::from(self.release.is_some())
     }
 
-    /// Its next command, in the order a call states them, taken out.
-    fn take_next(&mut self, name: &str) -> Option<AnchorCommand> {
-        for side in [AnchorSideId::Caller, AnchorSideId::Callee] {
-            let queued = self.side(side);
-            if let Some(far) = queued.far.take() {
-                return Some(AnchorCommand::Far(far));
-            }
-            if std::mem::take(&mut queued.unaddressed) {
-                return Some(AnchorCommand::Unaddressed(Unaddressed::new(name, side)));
-            }
-        }
-        std::mem::take(&mut self.release).then(|| AnchorCommand::Release(Release::new(name)))
-    }
-
-    /// `command`, whose send failed, queued again where nothing newer took
-    /// its place.
-    fn put_back(&mut self, command: AnchorCommand) {
+    /// `command`, handed over at `at`: a release drops the sides' commands,
+    /// and a side's command is dropped while a release is queued.
+    fn take(&mut self, command: AnchorCommand, at: Instant) {
         match command {
-            AnchorCommand::Release(_) => self.release = true,
-            AnchorCommand::Far(far) if !self.release => {
-                let queued = self.side(far.side);
-                if queued.far.is_none() {
-                    queued.far = Some(far);
-                }
+            AnchorCommand::Release(_) => {
+                self.caller = SideQueue::default();
+                self.callee = SideQueue::default();
+                self.release.get_or_insert(at);
             }
-            AnchorCommand::Unaddressed(unaddressed) if !self.release => {
-                self.side(unaddressed.side).unaddressed = true;
+            AnchorCommand::Far(far) if self.release.is_none() => {
+                let side = far.side;
+                self.side(side).far = Some((far, at));
+            }
+            AnchorCommand::Unaddressed(unaddressed) if self.release.is_none() => {
+                self.side(unaddressed.side).unaddressed.get_or_insert(at);
             }
             AnchorCommand::Far(_) | AnchorCommand::Unaddressed(_) => {}
         }
     }
 
+    /// Its next command, in the order a call states them, taken out with
+    /// the instant it was handed over.
+    fn take_next(&mut self, name: &str) -> Option<(AnchorCommand, Instant)> {
+        for side in [AnchorSideId::Caller, AnchorSideId::Callee] {
+            let queued = self.side(side);
+            if let Some((far, at)) = queued.far.take() {
+                return Some((AnchorCommand::Far(far), at));
+            }
+            if let Some(at) = queued.unaddressed.take() {
+                return Some((AnchorCommand::Unaddressed(Unaddressed::new(name, side)), at));
+            }
+        }
+        let at = self.release.take()?;
+        Some((AnchorCommand::Release(Release::new(name)), at))
+    }
+
+    /// `command`, handed over at `at` and whose send failed, queued again
+    /// where nothing newer took its place.
+    fn put_back(&mut self, command: AnchorCommand, at: Instant) {
+        match command {
+            AnchorCommand::Release(_) => self.release = Some(at),
+            AnchorCommand::Far(far) if self.release.is_none() => {
+                let queued = self.side(far.side);
+                if queued.far.is_none() {
+                    queued.far = Some((far, at));
+                }
+            }
+            AnchorCommand::Unaddressed(unaddressed) if self.release.is_none() => {
+                let queued = self.side(unaddressed.side);
+                queued.unaddressed = Some(queued.unaddressed.map_or(at, |since| since.min(at)));
+            }
+            AnchorCommand::Far(_) | AnchorCommand::Unaddressed(_) => {}
+        }
+    }
+
+    /// Drop the commands handed over at or before `cutoff`, counted on
+    /// `given_up`.
+    fn drop_older_than(&mut self, cutoff: Instant, given_up: &mut GivenUp) {
+        given_up.statements +=
+            self.caller.drop_older_than(cutoff) + self.callee.drop_older_than(cutoff);
+        if self.release.take_if(|at| *at <= cutoff).is_some() {
+            given_up.releases += 1;
+        }
+    }
+
     /// Its commands counted as given up.
     fn give_up(&self, given_up: &mut GivenUp) {
-        given_up.releases += u64::from(self.release);
+        given_up.releases += u64::from(self.release.is_some());
         given_up.statements += (self.caller.commands() + self.callee.commands()) as u64;
     }
 }
@@ -183,28 +234,27 @@ impl State {
         }
     }
 
-    /// Give up every name whose oldest queued command was handed over
-    /// `retry` or more before `now`.
+    /// Give up every queued command handed over `retry` or more before
+    /// `now`, and forget the names left with nothing.
     fn give_up_older_than(&mut self, retry: Duration, now: Instant) {
-        let aged: Vec<Arc<str>> = self
-            .pending
-            .iter()
-            .filter(|(_, p)| sip_clock::deadline::after(p.since, retry) <= now)
-            .map(|(name, _)| name.clone())
-            .collect();
-        for name in &aged {
-            if let Some(pending) = self.pending.remove(name) {
-                pending.give_up(&mut self.given_up);
-            }
+        let Some(cutoff) = now.checked_sub(retry) else { return };
+        let before = self.given_up;
+        for pending in self.pending.values_mut() {
+            pending.drop_older_than(cutoff, &mut self.given_up);
         }
-        if !aged.is_empty() {
-            self.order.retain(|name| self.pending.contains_key(name));
-            tracing::debug!(
-                names = aged.len(),
-                "relay commands given up past the retry bound; the reconciliation and the \
-                 relay's timeouts take them"
-            );
+        if self.given_up == before {
+            return;
         }
+        let sending = self.sending.as_ref().map(|sending| sending.name.clone());
+        self.pending.retain(|name, p| p.commands() > 0 || sending.as_ref() == Some(name));
+        let pending = &self.pending;
+        self.order.retain(|name| pending.contains_key(name));
+        tracing::debug!(
+            given_up = (self.given_up.releases + self.given_up.statements)
+                - (before.releases + before.statements),
+            "relay commands given up past the retry bound; the reconciliation and the relay's \
+             timeouts take them"
+        );
     }
 
     /// Give up everything queued and the command in flight, which may still
@@ -226,9 +276,17 @@ impl State {
     }
 }
 
+/// A command taken out of the queue to be sent: its name, and when it was
+/// handed over.
+struct Taken {
+    name: Arc<str>,
+    command: AnchorCommand,
+    at: Instant,
+}
+
 /// What the drainer does next.
 enum Step {
-    Send(Arc<str>, AnchorCommand),
+    Send(Taken),
     /// Nothing to send before this instant (or before a wake, when `None`).
     Wait(Option<Instant>),
 }
@@ -277,31 +335,11 @@ impl CommandQueue {
         if state.stopped {
             return;
         }
-        let now = Instant::now();
         let name: Arc<str> = Arc::from(command.session());
         if !state.pending.contains_key(&name) {
             state.order.push_back(name.clone());
         }
-        let in_flight = state.in_flight(&name);
-        let pending = state.pending.entry(name).or_insert_with(|| Pending::new(now));
-        if pending.commands() == 0 && !in_flight {
-            pending.since = now;
-        }
-        match command {
-            AnchorCommand::Release(_) => {
-                pending.caller = SideQueue::default();
-                pending.callee = SideQueue::default();
-                pending.release = true;
-            }
-            AnchorCommand::Far(far) if !pending.release => {
-                let side = far.side;
-                pending.side(side).far = Some(far);
-            }
-            AnchorCommand::Unaddressed(unaddressed) if !pending.release => {
-                pending.side(unaddressed.side).unaddressed = true;
-            }
-            AnchorCommand::Far(_) | AnchorCommand::Unaddressed(_) => {}
-        }
+        state.pending.entry(name).or_default().take(command, Instant::now());
         drop(state);
         self.wake.notify_one();
     }
@@ -343,6 +381,16 @@ impl CommandQueue {
             0
         } else {
             state.commands()
+        }
+    }
+
+    /// What the queue counted so far.
+    pub(crate) fn counts(&self) -> RelayCounts {
+        let state = self.lock();
+        RelayCounts {
+            releases_given_up: state.given_up.releases,
+            statements_given_up: state.given_up.statements,
+            retried: state.retried,
         }
     }
 
@@ -425,12 +473,12 @@ impl CommandQueue {
     pub(crate) async fn run(self: Arc<Self>) {
         loop {
             match self.step(Instant::now()) {
-                Step::Send(name, command) => {
-                    let answer = tokio::time::timeout(self.send, self.port.send(&command)).await;
-                    let answer = answer.unwrap_or_else(|_| {
+                Step::Send(taken) => {
+                    let sent = self.port.send(&taken.command);
+                    let answer = tokio::time::timeout(self.send, sent).await.unwrap_or_else(|_| {
                         Err(Unreachable("the relay did not answer within the bound".to_string()))
                     });
-                    self.settle(&name, command, answer, Instant::now());
+                    self.settle(taken, answer, Instant::now());
                 }
                 Step::Wait(Some(at)) => {
                     tokio::select! {
@@ -453,11 +501,11 @@ impl CommandQueue {
             return Step::Wait(Some(at));
         }
         while let Some(name) = state.order.front().cloned() {
-            let command = state.pending.get_mut(&name).and_then(|p| p.take_next(&name));
-            if let Some(command) = command {
+            let next = state.pending.get_mut(&name).and_then(|p| p.take_next(&name));
+            if let Some((command, at)) = next {
                 let release = matches!(command, AnchorCommand::Release(_));
                 state.sending = Some(InFlight { name: name.clone(), release });
-                return Step::Send(name, command);
+                return Step::Send(Taken { name, command, at });
             }
             state.forget_if_empty(&name);
             if state.order.front() == Some(&name) {
@@ -470,13 +518,9 @@ impl CommandQueue {
     /// Apply a send's outcome: an answer settles the command; a failure
     /// queues it again and backs off, giving up what waited past the retry
     /// bound.
-    fn settle(
-        &self,
-        name: &Arc<str>,
-        command: AnchorCommand,
-        answer: Result<Answer, Unreachable>,
-        now: Instant,
-    ) {
+    fn settle(&self, taken: Taken, answer: Result<Answer, Unreachable>, now: Instant) {
+        let Taken { name, command, at } = taken;
+        let name = &name;
         let mut state = self.lock();
         state.sending = None;
         match answer {
@@ -486,7 +530,7 @@ impl CommandQueue {
             }
             Err(_) => {
                 if let Some(pending) = state.pending.get_mut(name) {
-                    pending.put_back(command);
+                    pending.put_back(command, at);
                 }
                 state.retried += 1;
                 state.failures = state.failures.saturating_add(1);

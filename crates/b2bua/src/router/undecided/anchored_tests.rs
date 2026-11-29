@@ -134,11 +134,11 @@ impl AnchorPort for SideAOnly {
 }
 
 /// The call was born on a worker given no relay, so its record carries no
-/// slot; the re-ask's consult allocates, and the setup budget runs out with
-/// side A held: the call ends refused, and its end releases what the relay
-/// holds.
+/// slot; the re-ask's consult allocates, and the opening's bound runs out
+/// with side A held: the call ends refused, and its end releases what the
+/// relay holds.
 #[tokio::test(start_paused = true)]
-async fn a_reask_of_a_call_born_with_no_relay_releases_the_side_its_spent_budget_left_held() {
+async fn a_reask_of_a_call_born_with_no_relay_releases_the_side_its_unanswered_opening_left_held() {
     let decision = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.2", 9));
     let relay = Arc::new(SideAOnly::default());
     let node = node_on(decision, |_| {}, relay.clone()).await;

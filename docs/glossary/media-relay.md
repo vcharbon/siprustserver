@@ -169,9 +169,10 @@ A worker holds its relay under node values (`b2bua::anchor::RelayBounds`):
   callee side, release; names leave in the order first queued. Only
   distinct names fill it: past its cap (10 000) a new opening is refused,
   and no command handed over is ever dropped. A send not answered within
-  its bound (1 s), or unreachable, is retried with a backoff; a name whose
-  oldest command waited past the retry bound (30 s) is given up at the next
-  failed send, counted, and left to the reconciliation.
+  its bound (1 s), or unreachable, is retried with a backoff; each command
+  handed over one retry bound ago (30 s) or more is given up at
+  the next failed send, counted (`B2buaCore::relay_counts`), and left to the
+  reconciliation.
 - **The drain's flush**: a drained worker's exit waits, within the drain's
   release flush bound, for the queue to be sent, as for the limiter's
   release queue; what is left at the bound is given up, counted and logged.
@@ -238,7 +239,8 @@ An anchored call's relay session is left held, with no release, when:
 - the worker's release is given up: the relay stayed unreachable past the
   retry bound, or a drain's flush bound ended with it queued, or the worker
   crashed with it queued;
-- an opening missed at its bound is granted after the retry bound.
+- an opening missed at its bound is granted after the retry bound, or after
+  its worker stopped.
 
 A worker's opening is awaited by the call's turn and its other commands
 leave through its command queue, after the opening: on the in-process

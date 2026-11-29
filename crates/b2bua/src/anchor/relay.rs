@@ -10,7 +10,7 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 
 use super::breaker::OpenBreaker;
-use super::queue::CommandQueue;
+use super::queue::{CommandQueue, RelayCounts};
 use super::{AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, NoticeAddress, Open};
 use crate::limiter::release_queue::ReleaseFlush;
 use crate::setup_budget::SetupBudget;
@@ -132,14 +132,14 @@ impl WorkerRelay {
         self.queue.unsent()
     }
 
+    /// What the worker's command queue counted so far.
+    pub(crate) fn counts(&self) -> RelayCounts {
+        self.queue.counts()
+    }
+
     /// The worker crashed: its queued commands are lost as they stand, and
     /// every opening still awaited for its late answer is dropped.
     pub(crate) fn stop(&self) {
         self.queue.stop();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn queue(&self) -> &CommandQueue {
-        &self.queue
     }
 }

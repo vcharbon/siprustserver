@@ -10,8 +10,8 @@ use async_trait::async_trait;
 use tokio::sync::Semaphore;
 
 use crate::anchor::{
-    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, Probe, Release,
-    SessionReport, Unreachable,
+    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, Probe, RelayCounts,
+    Release, SessionReport, Unreachable,
 };
 use crate::decision::ScriptedDecisionEngine;
 use crate::drain::{DrainBounds, DrainExit};
@@ -70,17 +70,17 @@ async fn a_worker_drained_with_releases_queued_sends_them_before_it_exits() {
     for name in NAMES {
         worker_relay.hand_over(AnchorCommand::Release(Release::new(name)));
     }
-    let drain = tokio::spawn(async move { node.core.drain(BOUNDS).await });
+    let drain = tokio::spawn(async move { (node.core.drain(BOUNDS).await, node) });
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(!drain.is_finished(), "a worker with no call waits for its queued releases");
     assert!(relay.released.lock().unwrap().is_empty());
 
     relay.go.add_permits(NAMES.len());
-    let outcome = drain.await.unwrap();
+    let (outcome, node) = drain.await.unwrap();
     assert_eq!(*relay.released.lock().unwrap(), NAMES, "every queued release was sent");
     assert_eq!(outcome.exit, DrainExit::Quiescent);
-    assert_eq!((outcome.release_flush.queued, outcome.release_flush.given_up), (2, 0));
-    assert!(outcome.elapsed < BOUNDS.release_flush, "the exit followed the last answer");
+    assert_eq!(outcome.elapsed, Duration::from_secs(1), "the exit followed the last answer");
+    assert_eq!(node.core.relay_counts(), Some(RelayCounts::default()), "nothing given up");
 }
 
 #[tokio::test(start_paused = true)]
@@ -92,8 +92,8 @@ async fn a_drain_gives_up_the_releases_the_relay_has_not_answered_at_its_flush_b
     let worker_relay = ctx.anchor.as_ref().expect("the worker is given the relay");
     worker_relay.hand_over(AnchorCommand::Release(Release::new(NAMES[0])));
     let outcome = node.core.drain(BOUNDS).await;
-    assert_eq!((outcome.release_flush.queued, outcome.release_flush.given_up), (1, 1));
     assert_eq!(outcome.elapsed, BOUNDS.release_flush, "the drain's own bound");
     assert!(relay.released.lock().unwrap().is_empty());
-    assert_eq!(worker_relay.queue().given_up().releases, 1, "given up and counted");
+    let counts = node.core.relay_counts().expect("the worker is given the relay");
+    assert_eq!(counts.releases_given_up, 1, "given up and counted");
 }

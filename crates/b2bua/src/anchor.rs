@@ -41,6 +41,7 @@ pub use port::{
     AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, OpenSide, Probe, SessionReport,
     SideReport, Tally, Unreachable,
 };
+pub use queue::RelayCounts;
 pub(crate) use relay::WorkerRelay;
 pub use relay::{MediaRelay, RelayBounds};
 

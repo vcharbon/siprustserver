@@ -177,6 +177,28 @@ async fn a_release_whose_send_fails_is_retried_then_given_up_and_counted() {
     assert_eq!(port.sent().len(), sends, "nothing more is sent");
 }
 
+/// The call ends while its far addresses have been failing for most of the
+/// retry bound: its release is retried for a retry bound of its own.
+#[tokio::test(start_paused = true)]
+async fn a_release_handed_over_after_failing_far_addresses_has_a_retry_bound_of_its_own() {
+    let port = Arc::new(Scripted { down: AtomicBool::new(true), ..Scripted::default() });
+    let retry = Duration::from_secs(2);
+    let queue = idle(&port, RelayBounds { retry, ..RelayBounds::default() });
+    start(&queue);
+    queue.push(far("a", AnchorSideId::Caller, 49170));
+    settle().await;
+    advance_settled(Duration::from_millis(1_500)).await;
+    queue.push(release("a"));
+    advance_settled(Duration::from_millis(2_000)).await;
+    assert!(port.sent().contains(&release("a")), "the release was sent: {:?}", port.sent());
+    assert_eq!(queue.commands(), 1, "and is retried past the far address's bound");
+    assert_eq!(queue.given_up(), GivenUp::default(), "the far address was dropped, not given up");
+
+    advance_settled(Duration::from_secs(4)).await;
+    assert_eq!(queue.commands(), 0);
+    assert_eq!(queue.given_up(), GivenUp { releases: 1, statements: 0 });
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_release_answered_after_failed_sends_is_sent_once_more_and_not_given_up() {
     let port = Arc::new(Scripted { failing: AtomicUsize::new(2), ..Scripted::default() });

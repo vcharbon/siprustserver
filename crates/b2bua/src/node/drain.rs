@@ -83,9 +83,8 @@ impl B2buaCore {
                 move |within| {
                     let (limiter, ctx) = (limiter.clone(), ctx.clone());
                     Box::pin(async move {
-                        let (limiter, relay) =
-                            tokio::join!(limiter.flush(within), crate::anchor::flush(&ctx, within));
-                        limiter.alongside(relay)
+                        let relay = crate::anchor::flush(&ctx, within);
+                        tokio::join!(limiter.flush(within), relay).0
                     })
                 }
             }),

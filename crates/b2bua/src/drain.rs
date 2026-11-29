@@ -125,7 +125,8 @@ pub struct DrainInputs {
     /// (ADR-0031 D6) — the precondition that nothing new can arrive.
     pub withdrawn: Probe<bool>,
     /// Flush the worker's limiter release queue, and the command queue of
-    /// the media relay a worker given one holds, before an exit.
+    /// the media relay a worker given one holds, before an exit; answers
+    /// what the limiter's flush did.
     pub flush_releases: ReleaseFlusher,
     /// Releases the worker's queues still have to send (none once they are
     /// stopped): an exit is taken only with none.
