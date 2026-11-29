@@ -327,3 +327,26 @@ async fn a_restarted_stream_takes_a_new_source_and_is_heard_on() {
     assert_eq!(streams.len(), 2, "two sources from alice: {streams:?}");
     h.finish().await;
 }
+
+#[tokio::test]
+async fn an_agents_media_on_a_clock_that_is_not_paused_is_refused_at_its_bind() {
+    let failed = expect_failure(async {
+        let (_h, alice, _bob) = parties("media-call-real-clock").await;
+        alice.media().bind().await;
+    })
+    .await;
+    let refused = "alice binds media on a clock that is not paused";
+    assert!(failed.panic.contains(refused), "{}", failed.panic);
+}
+
+#[tokio::test]
+async fn the_media_variant_on_a_clock_that_is_not_paused_is_refused_before_its_invite() {
+    let failed = expect_failure(async {
+        let (h, alice, bob) = parties("media-call-variant-real-clock").await;
+        let _ = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+        drop(h);
+    })
+    .await;
+    let refused = "alice binds media on a clock that is not paused";
+    assert!(failed.panic.contains(refused), "{}", failed.panic);
+}
