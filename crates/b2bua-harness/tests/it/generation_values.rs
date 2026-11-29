@@ -5,8 +5,9 @@
 //!
 //! The node's own configuration relays every header. Each generation the
 //! source holds drops one header of its own from a relayed BYE, so the BYE bob
-//! receives tells which generation the call's turn read. The decision engine
-//! is handed the pin on every consult of a pinned call.
+//! receives tells which generation the call's turn read; a generation inside
+//! the trust domain tells it on the INVITE the call's creation dials. The
+//! decision engine is handed the pin on every consult of a pinned call.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -30,6 +31,8 @@ use sip_message::SipRequest;
 
 const ONE: &str = "X-Generation-One";
 const TWO: &str = "X-Generation-Two";
+const PAI: &str = "P-Asserted-Identity";
+const CALLER_PAI: &str = "<sip:+15550001@op.example>";
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 
 /// A source holding a fixed set of generations, whose current one the test
@@ -110,6 +113,53 @@ async fn each_call_reads_the_generation_it_pinned_after_the_current_one_changes(
     assert_eq!(one, ["one"], "generation 2 relays {ONE}");
     assert_eq!(two, Vec::<String>::new(), "generation 2 drops {TWO}");
     let _report = s.finish().await;
+}
+
+/// What bob receives of alice's asserted identity on the INVITE dialled for
+/// hers, which asks for privacy (RFC 3323 §5, RFC 3325 §7), on a SUT given
+/// `source`; bob refuses the call busy.
+async fn identity_on_the_dialled_invite(
+    name: &str,
+    source: Option<Arc<dyn ConfigGenerationSource>>,
+) -> Vec<String> {
+    let s = B2buaScene::with_b2bua(name, |bob| {
+        let sut = B2buaSut::route_all_to("127.0.0.1", bob);
+        match source {
+            Some(source) => sut.generations(source),
+            None => sut,
+        }
+    })
+    .await;
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_sdp(OFFER)
+        .with_header("Privacy", "id")
+        .with_header(PAI, CALLER_PAI)
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    let mut uas = s.bob.receive("INVITE").await;
+    let seen = req_lines(uas.request(), PAI);
+    uas.respond(486, "Busy Here").await;
+    s.bob.receive("ACK").await;
+    call.expect(486).await;
+    let _report = s.finish().await;
+    seen
+}
+
+/// The INVITE a call's creation dials reads the generation the call pinned:
+/// a generation inside the trust domain relays the asserted identity, which
+/// the node's own configuration, the privacy service, leaves behind.
+#[tokio::test(start_paused = true)]
+async fn the_dialled_invite_reads_the_generation_the_call_pinned() {
+    let values = GenerationValues { privacy_service: false, ..GenerationValues::default() };
+    let source: Arc<dyn ConfigGenerationSource> = Arc::new(Held::new(3, vec![(3, values)]));
+
+    let pinned = identity_on_the_dialled_invite("generation-values-dialled", Some(source)).await;
+    assert_eq!(pinned, [CALLER_PAI], "generation 3 relays the asserted identity");
+    let own = identity_on_the_dialled_invite("generation-values-dialled-unpinned", None).await;
+    assert_eq!(own, Vec::<String>::new(), "the node's own configuration leaves it behind");
 }
 
 /// A decision engine that routes every call to bob, asks about his failure
