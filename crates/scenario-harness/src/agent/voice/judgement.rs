@@ -8,8 +8,9 @@
 //! hold the call, the call is in force and not hung up). The judgement
 //! measures what the listener lost of that by its hang-up, in milliseconds,
 //! against the run's [`ListenerQuality`]: the audio frames the speaker sent
-//! in time to be heard and the listener never took, the windows it heard
-//! silent or unclear, and the time the
+//! in time to be heard and the listener never took (each taken frame
+//! counted once per SSRC and sequence number), the windows it heard silent
+//! or unclear, and the time the
 //! descriptions in force closed against the test's wish. A speaker that
 //! owed less than [`JUDGED_FROM`] is too short to judge, which fails the run
 //! unless the test declared the call unjudged. A speaker that never sent is

@@ -1,8 +1,9 @@
 //! What a voice said and what it heard, read off the run's media trace in
 //! audio frames, a packet time each: the frames a speaker's bind sent over
-//! each span it said a clip, and the frames a listener's bind took. A
-//! telephone event's packets are no audio frame.
+//! each span it said a clip, and the frames a listener's bind took, each
+//! counted once. A telephone event's packets are no audio frame.
 
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -46,7 +47,9 @@ pub(super) fn said(
 
 /// The audio frames delivered to the bind at `to` and stamped above
 /// `from_stamp`, not above `until_stamp` when there is one, delivered by
-/// `cut_ms` when there is one: their time.
+/// `cut_ms` when there is one: their time, each frame counted once per SSRC
+/// and sequence number, by which a receiver restores a stream's sequence
+/// (RFC 3550 §5.1).
 pub(super) fn heard(
     trace: &MediaTrace,
     to: SocketAddr,
@@ -54,16 +57,14 @@ pub(super) fn heard(
     until_stamp: Option<u64>,
     cut_ms: Option<u64>,
 ) -> Duration {
-    let mut taken = 0usize;
+    let mut once = HashSet::new();
     for record in trace.records().iter().filter(|r| r.to == to) {
         let Fate::Delivered { stamp, at_ms } = record.fate else { continue };
-        if audio(record).is_none() {
-            continue;
-        }
+        let Some(rtp) = audio(record) else { continue };
         let within = stamp > from_stamp && until_stamp.is_none_or(|until| stamp <= until);
         if within && cut_ms.is_none_or(|cut| at_ms <= cut) {
-            taken = taken.saturating_add(1);
+            once.insert((rtp.ssrc, rtp.seq));
         }
     }
-    frames(taken)
+    frames(once.len())
 }
