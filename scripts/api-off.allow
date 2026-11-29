@@ -34,3 +34,12 @@ b2bua::decision::DeadlineDecisionEngine
 
 # The lock of the configurations a node keeps of its generations.
 b2bua::poison::LOCKS
+
+# A call whose pinned generation its node does not hold is ended and counted:
+# the counter's family and accessors, and the new-call refusal of a call
+# created or re-asked under such a generation.
+b2bua::metrics::catalogue::plain::CONFIG_GENERATION_MISSING
+b2bua::B2buaMetrics::bump_config_generation_missing
+b2bua::B2buaMetrics::config_generation_missing_total
+b2bua::new_calls::Refusal::GenerationMissing
+b2bua::new_calls::Refusal::ALL
