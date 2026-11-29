@@ -259,7 +259,9 @@ impl Negotiated {
     /// its peer, at the send or the grace before it, the grace never under
     /// the millisecond a trace's instants are rounded to: a packet in the
     /// millisecond of the answer that closes its direction may precede it,
-    /// as one in the BYE's millisecond precedes the end; whether it does.
+    /// as one in the BYE's millisecond precedes the end, when an exchange
+    /// that opened the direction is in force the grace before; whether it
+    /// does.
     fn direction(
         &self,
         record: &MediaRecord,
@@ -267,19 +269,25 @@ impl Negotiated {
         end: &End,
         findings: &mut Findings,
     ) -> bool {
-        let closed = |at: u64| -> Option<String> {
+        let closed = |at: u64| -> Option<Option<String>> {
             let (own, peer) = view.in_force(end, at)?;
             if !own.direction.sends() {
-                return Some(format!("its source's description is {}", own.direction.token()));
+                return Some(Some(format!(
+                    "its source's description is {}",
+                    own.direction.token()
+                )));
             }
             if peer.rtp.is_none() {
-                return Some("its taker's description states no address".to_string());
+                return Some(Some("its taker's description states no address".to_string()));
             }
-            (!peer.direction.receives())
-                .then(|| format!("its taker's description is {}", peer.direction.token()))
+            Some(
+                (!peer.direction.receives())
+                    .then(|| format!("its taker's description is {}", peer.direction.token())),
+            )
         };
         let earlier = record.at_ms.saturating_sub(self.grace_ms.max(ROUNDED_MS));
-        let (Some(why), Some(_)) = (closed(record.at_ms), closed(earlier)) else { return true };
+        let opened_before = matches!(closed(earlier), Some(None));
+        let Some(Some(why)) = closed(record.at_ms).filter(|_| !opened_before) else { return true };
         let (from, to) = (record.from, record.to);
         findings.note(Kind::DirectionClosed, record, || format!("{from} to {to}: {why}"));
         false
