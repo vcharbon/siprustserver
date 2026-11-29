@@ -92,6 +92,15 @@ impl ReplicationSupervisor {
             .is_some_and(|rx| rx.borrow().last_frame_at.is_some_and(|at| at > since))
     }
 
+    /// The run of the Backup puller this node runs from `peer`: another once
+    /// the flow is spawned again (a new peer, a moved binding, a respawn), and
+    /// `None` while none runs (parked, or not opened yet).
+    pub fn backup_run(&self, peer: &str) -> Option<u64> {
+        let peers = self.inner.peers();
+        let backup = &peers.get(peer)?.backup;
+        backup.status_rx.as_ref().map(|_| backup.run)
+    }
+
     /// The incarnation generation this node's Backup flow from `peer` last
     /// heard; `None` before its first frame or for a flow not running.
     pub fn heard_generation(&self, peer: &str) -> Option<u64> {

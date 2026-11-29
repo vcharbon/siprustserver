@@ -55,7 +55,7 @@
 //! `all_bootstrapped`.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -147,6 +147,8 @@ struct SupervisorInner {
     /// How many of `peers` are parked, set wherever an entry parks or
     /// resumes.
     departed: super::DepartedCount,
+    /// The last run handed to a spawned puller ([`FlowState::run`]).
+    runs: AtomicU64,
     /// Set by [`shutdown`](ReplicationSupervisor::shutdown) before it parks the
     /// pullers: a reconcile already running when the loop is aborted reads it
     /// under the `peers` lock and spawns nothing.
@@ -241,6 +243,7 @@ impl ReplicationSupervisor {
                 membership: Mutex::new(None),
                 peers: Mutex::new(HashMap::new()),
                 departed: super::DepartedCount::default(),
+                runs: AtomicU64::new(0),
                 stopped: AtomicBool::new(false),
                 reconcile: Mutex::new(None),
                 gate: Mutex::new(None),
@@ -428,6 +431,7 @@ impl ReplicationSupervisor {
         flow.status_rx = Some(status_rx);
         flow.cancel_tx = Some(cancel_tx);
         flow.connect_now = Some(puller.connect_now());
+        flow.run = self.inner.runs.fetch_add(1, Ordering::SeqCst) + 1;
 
         observe::spawn_keeping_node(async move {
             puller.run(cancel_rx).await;

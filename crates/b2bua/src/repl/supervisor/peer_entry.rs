@@ -47,6 +47,9 @@ pub(super) struct FlowState {
     /// puller spawned, so a respawn between two passes still sweeps what the
     /// earlier ones left (ADR-0014 §8).
     pub(super) carried: CarriedCopies,
+    /// The run of the puller last spawned for this flow: unique to that
+    /// puller among every flow this supervisor spawned (`0`: none yet).
+    pub(super) run: u64,
 }
 
 impl FlowState {
@@ -69,6 +72,7 @@ impl FlowState {
             ever_connected: false,
             connect_failed: false,
             carried: CarriedCopies::default(),
+            run: 0,
         }
     }
 

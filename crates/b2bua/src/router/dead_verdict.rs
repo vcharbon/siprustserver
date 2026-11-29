@@ -28,10 +28,11 @@
 //! runs per worker. A node that pulls no stream acts at once.
 //!
 //! A worker whose verdict acted reads dead here until a frame from it arrives
-//! ([`primary_read_dead`]), which clears the verdict: a call a copy here ends
-//! meanwhile releases its limiter key at its end, and its CDR waits for the
-//! worker's departure or reconcile, or, while the worker reads not ready, for
-//! the replica's TTL reap (ADR-0047 D8).
+//! or this node's Backup puller from it is spawned anew, at its departure or
+//! at a new binding of its endpoint ([`primary_read_dead`]); either clears the
+//! verdict. A call a copy here ends meanwhile releases its limiter key at its
+//! end, and its CDR waits for the worker's departure or reconcile, or, while
+//! the worker reads not ready, for the replica's TTL reap (ADR-0047 D8).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -55,8 +56,17 @@ pub(crate) struct VerdictBook {
     /// The workers whose verdict waits on the Backup flow's confirmation: one
     /// wait per worker, however many verdicts on it arrive meanwhile.
     pending: Mutex<HashSet<String>>,
-    /// The workers whose verdict acted, each at the instant of its latest.
-    acted: Mutex<HashMap<String, Instant>>,
+    /// The workers whose verdict acted, each with its latest.
+    acted: Mutex<HashMap<String, Acted>>,
+}
+
+/// A verdict that acted: the instant it did, and the run of this node's Backup
+/// puller from the worker it was confirmed on
+/// ([`ReplicationSupervisor::backup_run`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Acted {
+    at: Instant,
+    run: Option<u64>,
 }
 
 impl VerdictBook {
@@ -86,39 +96,46 @@ impl VerdictBook {
         locked(&self.taken, DEAD_VERDICTS).entry(ordinal.to_string()).or_default().insert(at_ms)
     }
 
-    /// A verdict on `ordinal` acted now.
-    fn acted(&self, ordinal: &str) {
-        locked(&self.acted, DEAD_VERDICTS).insert(ordinal.to_string(), Instant::now());
+    /// A verdict on `ordinal` acted now, confirmed on the Backup puller run
+    /// `run`.
+    fn acted(&self, ordinal: &str, run: Option<u64>) {
+        let verdict = Acted { at: Instant::now(), run };
+        locked(&self.acted, DEAD_VERDICTS).insert(ordinal.to_string(), verdict);
     }
 
-    /// The instant the latest verdict on `ordinal` acted, if one did.
-    fn acted_at(&self, ordinal: &str) -> Option<Instant> {
+    /// The latest verdict on `ordinal` that acted, if one did.
+    fn acted_on(&self, ordinal: &str) -> Option<Acted> {
         locked(&self.acted, DEAD_VERDICTS).get(ordinal).copied()
     }
 
-    /// Forget the verdict on `ordinal` that acted at `at`; a later one stays.
-    fn heard_since(&self, ordinal: &str, at: Instant) {
+    /// Forget `verdict` on `ordinal`; a later one stays.
+    fn forget(&self, ordinal: &str, verdict: Acted) {
         let mut acted = locked(&self.acted, DEAD_VERDICTS);
-        if acted.get(ordinal) == Some(&at) {
+        if acted.get(ordinal) == Some(&verdict) {
             acted.remove(ordinal);
         }
     }
 }
 
-/// Whether `call_ref`'s primary is another worker a verdict here acted on, and
-/// no frame from it arrived since. The first frame read after the verdict
-/// clears it: a puller started afresh reads no frame before it.
+/// Whether `call_ref`'s primary is another worker a verdict here acted on,
+/// this node's Backup puller from it still the run the verdict was confirmed
+/// on, and no frame from it read since. A frame after the verdict clears it,
+/// and so does another run of the puller, or none: the worker departed, or
+/// its endpoint is bound anew, and a new run has read nothing of the process
+/// that now holds the ordinal.
 pub(super) fn primary_read_dead(ctx: &RouterCtx, call_ref: &str) -> bool {
     let Some(primary) = call::call_ref_primary(call_ref) else { return false };
     if primary == ctx.config.self_ordinal {
         return false;
     }
-    let Some(at) = ctx.dead_verdicts.acted_at(primary) else { return false };
-    let heard = ctx.peer_streams.as_ref().is_some_and(|s| s.heard_from_since(primary, at));
-    if heard {
-        ctx.dead_verdicts.heard_since(primary, at);
+    let Some(verdict) = ctx.dead_verdicts.acted_on(primary) else { return false };
+    let cleared = ctx.peer_streams.as_ref().is_some_and(|s| {
+        s.backup_run(primary) != verdict.run || s.heard_from_since(primary, verdict.at)
+    });
+    if cleared {
+        ctx.dead_verdicts.forget(primary, verdict);
     }
-    !heard
+    !cleared
 }
 
 /// Why a notice is not taken.
@@ -172,15 +189,16 @@ fn take(ctx: &Arc<RouterCtx>, received: &ReceivedNotice) {
                 confirm(ctx, streams.clone(), notice.ordinal.clone(), notice.at_ms);
             }
         }
-        None => act(ctx, &notice.ordinal, notice.at_ms, None),
+        None => act(ctx, &notice.ordinal, notice.at_ms, None, None),
     }
 }
 
 /// Read `ordinal` dead and take over the calls this node backs for it with
 /// work in flight. `generation` is the incarnation the verdict named, the one
-/// the Backup flow from it last heard before the verdict.
-fn act(ctx: &Arc<RouterCtx>, ordinal: &str, at_ms: i64, generation: Option<u64>) {
-    ctx.dead_verdicts.acted(ordinal);
+/// the Backup flow from it last heard before the verdict, and `run` the run of
+/// that flow's puller then.
+fn act(ctx: &Arc<RouterCtx>, ordinal: &str, at_ms: i64, generation: Option<u64>, run: Option<u64>) {
+    ctx.dead_verdicts.acted(ordinal, run);
     if !take_over_read_dead(ctx, ordinal, generation) {
         return;
     }
@@ -197,13 +215,14 @@ fn act(ctx: &Arc<RouterCtx>, ordinal: &str, at_ms: i64, generation: Option<u64>)
 fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String, at_ms: i64) {
     let task_ctx = ctx.clone();
     let since = Instant::now();
+    let run = streams.backup_run(&ordinal);
     let confirm: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> = Box::pin(
         async move {
             let generation = streams.heard_generation(&ordinal);
             let confirmed = streams.confirms_dead(&ordinal, since).await;
             task_ctx.dead_verdicts.end_pending(&ordinal);
             if confirmed {
-                act(&task_ctx, &ordinal, at_ms, generation);
+                act(&task_ctx, &ordinal, at_ms, generation, run);
                 return;
             }
             task_ctx.metrics.bump_dead_verdict_unconfirmed();
