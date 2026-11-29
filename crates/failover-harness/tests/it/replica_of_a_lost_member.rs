@@ -186,8 +186,10 @@ async fn a_call_ended_during_a_members_loss_is_discharged_with_its_cdr_at_the_tt
             backup.memory_clean() && !backup.holds_any_trace(&call_ref).await
         })
         .await;
-    fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert!(reaped, "the reap frees the ended call past the replica's TTL");
+    assert!(alice.take_queued().await.is_none(), "nothing reaches the caller");
+    assert!(bob.take_queued().await.is_none(), "nothing reaches the callee");
+    fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(total_cdrs_for(&[backup], &call_ref), 1, "the reap writes the deferred CDR");
     assert_eq!(backup.metrics().repl_terminal_lost_total(), 0, "no ended call is lost");
     assert_eq!(rig.holds(), [0, 0, 0], "and frees nothing more: the witnesses are intact");
