@@ -5,6 +5,8 @@
  */
 import {
   fitnessText,
+  type FlowsDocument,
+  type FlowsLayout,
   type FlowsMediaFinding,
   type FlowsMediaStream,
   type MediaFitness,
@@ -52,6 +54,23 @@ export const gapsText = (stream: FlowsMediaStream): string =>
   stream.gaps.length === 0
     ? "none"
     : `${stream.gaps.length} · longest ${Math.max(...stream.gaps.map((gap) => gap.silentMs))} ms`
+
+/**
+ * The calls whose media a ladder lists: the case's own first, then every other
+ * call with a media section and a leg the ladder draws, so a stream on screen
+ * is always one the list can open.
+ */
+export const mediaGroups = (
+  caseGroups: readonly number[],
+  document: FlowsDocument,
+  layout: FlowsLayout
+): readonly number[] => {
+  const drawn = new Set(layout.legs.filter((leg) => leg.drawn).map((leg) => leg.legIndex))
+  const onScreen = document.groups
+    .filter((group) => group.media !== undefined && group.legs.some((leg) => drawn.has(leg)))
+    .map((group) => group.index)
+  return [...new Set([...caseGroups, ...onScreen])]
+}
 
 /** One finding kind (`<rule>/<kind>`) split at its rule. */
 const splitKind = (kind: string): { readonly rule: string; readonly name: string } => {

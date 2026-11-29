@@ -6,7 +6,7 @@
 import { buildFlowsLayout, parseFlowsDocument } from "@sip/viewer-core"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
-import { startText } from "../src/call-media.ts"
+import { mediaGroups, startText } from "../src/call-media.ts"
 import { CallMedia, StreamFigures } from "../src/components/CallMedia.tsx"
 
 const SIP_A = "192.0.2.10:5060"
@@ -142,6 +142,16 @@ describe("a call's media", () => {
     const figures = renderToStaticMarkup(<StreamFigures stream={read.document.groups[0]!.media!.streams[2]!} />)
     expect(figures).toContain("<dt>pass-through</dt><dd>no pair</dd>")
     expect(figures).toContain("<dt>lost · reordered</dt><dd>7 · 0</dd>")
+  })
+
+  it("lists the case's calls first, then every other call with media on screen, so a drawn stream opens", () => {
+    const groups = mediaGroups([1], read.document, layout)
+    expect(groups).toEqual([1, 0, 2])
+    const listed = renderToStaticMarkup(
+      <CallMedia document={read.document} groups={groups} placements={layout.media.placements} selected="capture:g0:s1" />
+    )
+    expect(listed).toContain("<dt>RFC 4733 event +500.0 ms</dt>")
+    expect(mediaGroups([1], read.document, buildFlowsLayout(read.document, { legs: [1] }))).toEqual([1])
   })
 
   it("lists nothing where the ladder is about no call", () => {

@@ -16,24 +16,17 @@ import {
   captureSelection,
   FlowsLadder,
   parseFlowsDocument,
-  type FlowsDocument,
-  type FlowsLayout,
   type FlowsRow,
   type PivotV3
 } from "@sip/viewer-core"
 import type { JSX } from "react"
 import { useMemo, useState } from "react"
 import { api, useAsync, type CaseSource } from "../api.ts"
+import { mediaGroups } from "../call-media.ts"
 import { useCaseFlows, type CaseFlows } from "../case-flows.ts"
 import { CallMedia } from "./CallMedia.tsx"
 import { useCaptureFilters } from "./capture-filters.ts"
 import { WindowLine } from "./WindowLine.tsx"
-
-/** The call groups holding a leg the layout draws: the calls on screen where the case names none. */
-const drawnGroups = (document: FlowsDocument, layout: FlowsLayout): readonly number[] => {
-  const drawn = new Set(layout.legs.filter((leg) => leg.drawn).map((leg) => leg.legIndex))
-  return document.groups.filter((group) => group.legs.some((leg) => drawn.has(leg))).map((group) => group.index)
-}
 
 export interface SourceLadderProps {
   readonly source: CaseSource
@@ -113,7 +106,7 @@ export const SourceLadder = ({ source, pivot, flows }: SourceLadderProps): JSX.E
           </div>
           <CallMedia
             document={read.document}
-            groups={source.callGroups.length > 0 ? source.callGroups : drawnGroups(read.document, layout)}
+            groups={mediaGroups(source.callGroups, read.document, layout)}
             placements={layout.media.placements}
             selected={stream}
             onSelect={(id) => setStream(id === stream ? undefined : id)}
