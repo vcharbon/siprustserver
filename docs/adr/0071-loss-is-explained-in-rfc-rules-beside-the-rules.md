@@ -5,7 +5,8 @@
 **Owner:** `crates/rfc-rules/src/loss.rs` and `loss/` (the loss-fact view and the
 explanations), `crates/sip-net-testkit/src/rfc_audit/loss_facts.rs` (the recording's provider),
 the unless-lost rows of `crates/sip-net-testkit/src/rfc_audit/wire_adapter/`,
-`crates/loadgen/src/loss_store.rs` and `loss_store/` (a load call's store).
+`crates/loadgen/src/loss_store.rs` and `loss_store/` (a load call's store),
+`crates/scenario-harness/src/dialogs/loss_vantage.rs` (a dialog table's view of them).
 
 Amends ADR-0049 §4.1.
 
@@ -60,11 +61,22 @@ gap was explained by one lost number at one site and by every lost number at ano
    message within 64·T1 of the one before, the two providers state the same copies in the
    same order, so each explanation gives the same answer (`loadgen` `tests/it/loss_views.rs`).
 5. **Rules stay batch.** A rule judges a call's whole stream once its traffic is over, and an
-   explanation reads the whole call's facts. A load call the generator does not sample runs no
+   explanation reads the whole call's facts; an in-run judge (§7) reads them as they stand
+   when it judges. A load call the generator does not sample runs no
    rules.
 6. **ADR-0049 §4.1 amended.** A call-outcome record's `failures` are the caller's failures
    after loss explanation: the generator's own reading, which drops only a failure a loss its
    call recorded explains. The classifier still reads no `producer_verdict`.
+7. **The in-run judges.** The load generator's finals, a UA's dialog table, the cross-leg
+   relay and the fuzz lane's overtaken reading ask the module as they judge, each of its
+   lane's provider. A message no loss touched is named by a place in the provider's order:
+   an event's `seq` on the recording; on the store, `LossStore::place`, the place the next
+   copy takes, read by a mux endpoint's wire tap before its copy tap tells the copy, and
+   stamped by a dialog table on its own arrivals and BYE ends (a copy another task tells in
+   between takes that place first). A table on a call that loses nothing stamps nothing. A
+   relayed refusal carries the place its UA judged the refused request at; another side's
+   failure, the places its request left and its final arrived. The judges' own predicates are
+   gone.
 
 ## Consequences
 
@@ -76,10 +88,10 @@ gap was explained by one lost number at one site and by every lost number at ano
 - On functional and fuzz runs one row loosens: a copy is keyed by its two ends, whichever
   record shows it, so a CSeq gap over requests a recorded emitter's loss model dropped on send
   is explained, as the same gap read at a load generator's arrival is.
-- The judges outside the live adapter (the load generator's finals, the dialog table, the
-  cross-leg relay of a refusal, the fuzz lane's overtaken reading) call the module once their
-  lane has its provider; until then they keep their own predicates. The module already offers
-  the questions they ask.
+- On a load call a verdict a loss explains is no finding as the table judges it, so a
+  scripted receive no longer fails on it. The store keeps no record of the peer: a request on
+  a dialog a final ended is never explained there, and a BYE's end is read at the UA, where a
+  first copy lost after it can't tell.
 
 ## Considered and rejected
 

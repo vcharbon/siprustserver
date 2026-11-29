@@ -215,8 +215,8 @@ impl CallWire {
     /// Forget the in-dialog failures the `refusals` explain, relayed: a UA
     /// of the call refused a request the call's losses explain, and the
     /// system under test may have relayed that refusal to another side
-    /// ([`relayed`]). The dialog stays read as gone while a 481 failure from
-    /// before the seal stays.
+    /// ([`rfc_rules::loss::relayed_refusal`]). The dialog stays read as gone
+    /// while a 481 failure from before the seal stays.
     pub fn excuse(&self, refusals: &[LossRefusal]) {
         let mut f = self.facts.lock().unwrap();
         let kept = relayed(&f.failures, None, refusals);

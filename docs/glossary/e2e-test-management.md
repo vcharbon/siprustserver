@@ -121,3 +121,11 @@ call's dialogs, losses and holds, never its datagrams; the settlement frees it l
 The actors' lost datagrams and the dialog judges' departure fact are read from it; it
 tells the outcome record's loss facts each copy as the copy is lost. ADR-0071 §4.
 _Avoid_: loss notes, departure log.
+
+**Loss vantage** (`scenario_harness::dialogs::LossVantage`):
+One UA's view of its lane's loss facts, which its dialog table asks the **Explanations**
+through as it judges: the recording on a lossy functional or fuzz run, the
+**Loss-fact store** on a load call. A message no loss touched is named by its **place**
+in the provider's order: an event's sequence number in the recording, a stamp the
+table takes from the store (`LossStore::place`) on its own arrivals and ends. ADR-0071 §7.
+_Avoid_: lost-on-the-way, sent-before-end (the predicates it replaced).
