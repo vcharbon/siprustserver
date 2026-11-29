@@ -64,6 +64,8 @@ export interface Cell {
   readonly endpoints: ReadonlyArray<string>
   /** The endpoints its calls dial, at its lane's called end, in the order they are dialled (`cases.ts` `calledOf`). */
   readonly called: ReadonlyArray<string>
+  /** The endpoints its calls dial that also place a call, at its lane's caller end (`cases.ts` `dialledCallersOf`); absent where there is none. */
+  readonly dialledCallers?: ReadonlyArray<string>
   /** What its case injects around its lane's target (`@sip/rig` `Planes`), its signalling alone where it states none. */
   readonly planes: ReadonlyArray<Planes.Plane>
   /** The endpoint the first call's routed b-legs land on (its caller's where it dials nobody). */

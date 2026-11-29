@@ -97,16 +97,28 @@ export const egressOf = (document: Pivot.PivotV3): string | undefined => {
   return document.actors.find((a) => a.id === leg?.actor)?.endpoint
 }
 
+/** The endpoints `document`'s calls dial, once each in the order dialled, and those its calls place from. */
+const dialsOf = (document: Pivot.PivotV3) => {
+  const endpointOf = (legId: string) => document.actors.find((a) => a.id === document.legs.find((l) => l.id === legId)?.actor)?.endpoint
+  const callers = new Set(document.calls.map((call) => endpointOf(call.caller_leg)))
+  const dialled = [...new Set(document.calls.flatMap((call) => call.attempts.map((attempt) => endpointOf(attempt.leg))))]
+  return { dialled: dialled.filter((endpoint): endpoint is string => endpoint !== undefined), callers }
+}
+
 /**
  * The endpoints at a lane's called end: those an attempt of a call lands on
  * and no call places from, in the order the calls dial them; every other
  * endpoint is at its caller end.
  */
 export const calledOf = (document: Pivot.PivotV3): ReadonlyArray<string> => {
-  const endpointOf = (legId: string) => document.actors.find((a) => a.id === document.legs.find((l) => l.id === legId)?.actor)?.endpoint
-  const callers = new Set(document.calls.map((call) => endpointOf(call.caller_leg)))
-  const dialled = document.calls.flatMap((call) => call.attempts.map((attempt) => endpointOf(attempt.leg)))
-  return [...new Set(dialled)].filter((endpoint): endpoint is string => endpoint !== undefined && !callers.has(endpoint))
+  const { dialled, callers } = dialsOf(document)
+  return dialled.filter((endpoint) => !callers.has(endpoint))
+}
+
+/** The endpoints an attempt of a call lands on that a call also places from, in the order dialled: bound at the caller end, at no called address. */
+export const dialledCallersOf = (document: Pivot.PivotV3): ReadonlyArray<string> => {
+  const { dialled, callers } = dialsOf(document)
+  return dialled.filter((endpoint) => callers.has(endpoint))
 }
 
 /**
@@ -136,6 +148,7 @@ const cellOf = <C extends Cell, K extends Compiled>(
   if (egress === undefined) return Effect.fail(failed(`${compiled.id}: no endpoint its b-legs land on`))
   const notRequested = unansweredOf(compiled.document, compiler.claimsOf(compiled))
   const operations = OperationStep.operationsOf(compiled.document)
+  const dialledCallers = dialledCallersOf(compiled.document)
   return Effect.succeed(compiler.cellOf(compiled, {
     id: compiled.id,
     ref: compiled.ref,
@@ -153,6 +166,7 @@ const cellOf = <C extends Cell, K extends Compiled>(
     called: calledOf(compiled.document),
     planes: Planes.askedOf(compiled.planes),
     egress,
+    ...(dialledCallers.length === 0 ? {} : { dialledCallers }),
     ...(compiled.laneTimers === undefined ? {} : { laneTimers: compiled.laneTimers }),
     ...(notRequested.length === 0 ? {} : { notRequested }),
     ...(operations.length === 0 ? {} : { operations })
@@ -263,7 +277,9 @@ const sourceCells = <C extends Cell, R>(
       const egress = egressOf(cell.document)
       if (egress === undefined) return { _tag: "Failed", failed: failed(`${cell.id}: no endpoint its b-legs land on`) } satisfies SourceRefusal
       const dir = yield* compiler.writeSource(cellsDir, cell).pipe(Effect.mapError((e) => failed(`write ${cell.id}: ${e.message}`)))
-      into.push(compiler.cellOfSource(one, { dir, source, ...tagged[i]!, called: calledOf(cell.document), egress, gates: compiler.gates }))
+      const called = calledOf(cell.document)
+      const dialledCallers = dialledCallersOf(cell.document)
+      into.push(compiler.cellOfSource(one, { dir, source, ...tagged[i]!, called, dialledCallers, egress, gates: compiler.gates }))
     }
     return undefined
   })

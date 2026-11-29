@@ -521,15 +521,22 @@ simulated lane stating no `[target]` is one element in process that carries no m
 called endpoints of a case are those its calls dial and that place no call, in the order
 dialled; every other endpoint is at the caller end. Fixed called addresses let a target whose
 configuration names its peers be given them before it starts; a lane stating them runs one
-cell at a time (`[pacing.campaign] concurrency = 1`, refused otherwise), and a case dialling
-more endpoints than it fixes addresses is not runnable there. A target carries media where one
-of its elements does. The runner runs a chain of one element: a lane whose chain has several
-is read, and its run refused as not built, since joining a call's legs across several elements
-needs a correlation today's calls do not carry. A file stating `ingress` or `endpoint_host` in
-`[sip]`, the form before the chain, is refused naming where they go.
+cell at a time (`[pacing.campaign] concurrency = 1`, refused otherwise) of one invocation at a
+time (`[sip] exclusive = false` refused). A fixed address naming port 0, the unspecified host or
+a side of one of the chain's elements is refused at load, as is any socket address of the file
+whose port is over 65535. On such a lane a case dialling more endpoints than it fixes addresses
+is not runnable, and so is a case dialling an endpoint that also places a call, which binds at
+the caller end. A target carries media where one of its elements does. The runner runs a chain
+of one element: a lane whose chain has several is read, and its run refused as not built, since
+joining a call's legs across several elements needs a correlation today's calls do not carry.
+The base's hosted lane stands its B2BUA runner on one address for both sides of its element: an
+element whose `called_side` differs from its `caller_side` is refused there as not built. A file
+stating `ingress` or `endpoint_host` in `[sip]`, the form before the chain, is refused naming
+where they go.
 
 A case states the planes it injects (`planes`, beside its document: `signalling`, `media`, or
-both; `signalling` where it states none). The runner injects a case's signalling and no media
+both; `signalling` where it states none, and `signalling` beside `media` where it states
+`media` alone, since the signalling sets up the call the media rides). The runner injects a case's signalling and no media
 yet. Every judged cell carries one informative line of the rig's, `planes`: `expected` what its
 case asks for, `seen` what the lane exercised; `pass` for a case asking for its signalling
 alone, else `not-checkable` with `media not exercised on this lane` where the target carries no

@@ -91,9 +91,19 @@ export const endpointAddresses = (
   }))
 }
 
-/** Why `cell` is not runnable on `found`, or `undefined`: it dials more endpoints than the lane fixes called addresses for. */
-export const unplacedOf = (found: LaneView.View, cell: Pick<Cell, "ref" | "called">): string | undefined => {
+/**
+ * Why `cell` is not runnable on `found`, or `undefined`, where the lane fixes
+ * its called addresses: the case dials an endpoint that also places a call,
+ * which binds at the caller end and so at no fixed address, or dials more
+ * endpoints than the lane fixes addresses for.
+ */
+export const unplacedOf = (found: LaneView.View, cell: Pick<Cell, "ref" | "called" | "dialledCallers">): string | undefined => {
   if (found.kind === "simulated" || found.sip.called.kind === "host") return undefined
+  const both = cell.dialledCallers ?? []
+  if (both.length > 0) {
+    return `${Results.NOT_RUNNABLE}: ${found.id} binds its called endpoints at fixed addresses, and the case ${cell.ref} dials ` +
+      `${both.join(", ")}, which also place(s) a call and so bind(s) at the caller end`
+  }
   const fixed = found.sip.called.addresses.length
   return cell.called.length <= fixed
     ? undefined

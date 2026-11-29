@@ -9,17 +9,22 @@ import { NodeServices } from "@effect/platform-node"
 import type * as LaneBatch from "@sip/corpus/replay/lane-batch"
 import { LaneView } from "@sip/rig"
 import * as Effect from "effect/Effect"
+import * as Result from "effect/Result"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import type { Cell, CellResult } from "../src/cell.js"
-import { type Ended, judgeAll, type Placed, runSpecOf } from "../src/replay.js"
+import { type Context, type Ended, judgeAll, type LaneHosting, type Placed, replayLane, runSpecOf } from "../src/replay.js"
+import type { PhaseFailed } from "../src/run.js"
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "runner-replay-"))
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
 
 const SIM = LaneView.simulatedBuiltIn("sim", {})
+
+/** A real lane's one element, on one socket for both sides. */
+const B2BUA = { name: "b2bua", caller_side: "192.0.2.10:5060", called_side: "192.0.2.10:5060", media: false, call_id: "replaced" } as const
 
 const cell = (id: string): Cell => ({
   id,
@@ -93,6 +98,51 @@ describe("a cell's run-spec", () => {
       lane: { pack_lane: "sim", backend: "127.0.0.1:9000", for: "a" }
     })
     expect(runSpecOf(HOSTING, SIM, "127.0.0.1:9000", cell("a"), "/bundles/a").run).not.toHaveProperty("endpoint_addresses")
+  })
+
+  it("binds a hosted lane's caller endpoint at a port the OS places and its called one at the lane's fixed address", () => {
+    expect(runSpecOf(HOSTING, hostedOn(), "127.0.0.1:9000", cell("a"), "/bundles/a").run).toEqual({
+      timing_tolerance_ms: 250,
+      endpoint_addresses: { alice: "192.0.2.1:0", bob: "192.0.2.3:5062" }
+    })
+  })
+})
+
+/** A hosted lane `edge` whose target is `elements`, its caller endpoints on 192.0.2.1, its one called endpoint at 192.0.2.3:5062. */
+function hostedOn(elements: LaneView.Chain["elements"] = [B2BUA]): LaneView.Hosted {
+  return {
+    ...SIM,
+    id: "edge",
+    kind: "hosted",
+    file: "/lanes/edge.toml",
+    backendMode: "none",
+    backendListen: undefined,
+    chain: { elements, media: false },
+    sip: {
+      name: "edge",
+      file: "/lanes/edge.toml",
+      description: "a system at its own address",
+      lifecycle: "managed",
+      ingress: "192.0.2.10:5060",
+      caller_host: "192.0.2.1",
+      called: { kind: "fixed", addresses: ["192.0.2.3:5062"] },
+      http_budget: { new_call_ms: 1000, follow_up_ms: 1000, transit_ms: 1 },
+      campaign: { concurrency: 1, starts_per_second: 1, timing_tolerance_ms: 250 }
+    }
+  }
+}
+
+describe("a lane's replay", () => {
+  it("fails before the replay tool is made ready where the lane's target is a chain of several elements", async () => {
+    const proxy = { name: "proxy", caller_side: "192.0.2.11:5060", called_side: "192.0.2.11:5060", media: true, call_id: "kept" } as const
+    const lane = hostedOn([B2BUA, proxy])
+    const hosting = { prefix: "", needs: [], ready: Effect.die("the replay tool is made ready") } as unknown as LaneHosting<Cell, LaneView.View, never>
+    const context = { catalog: { lanes: [lane] }, quick: false } as unknown as Context
+    const result = await Effect.runPromise(Effect.result(replayLane(PACK as never, hosting, "edge", [cell("a")], context)) as Effect.Effect<Result.Result<unknown, PhaseFailed>>)
+    expect(Result.isFailure(result) ? [result.failure.phase, result.failure.reason] : result.success).toEqual([
+      "replay edge",
+      "edge: its target is a chain of 2 elements (b2bua, proxy): the rig runs a chain of one; joining a call's legs across several elements is not built"
+    ])
   })
 })
 

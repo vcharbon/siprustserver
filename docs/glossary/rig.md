@@ -111,7 +111,8 @@ The runner runs a chain of one.
 
 **Planes**:
 What a case injects around a lane's target: its signalling, its media, or both; its signalling
-alone where it states none. A case asking for media on a lane whose target carries none runs its
+alone where it states none, and its signalling beside its media where it states its media alone,
+the signalling setting up the call the media rides. A case asking for media on a lane whose target carries none runs its
 signalling alone, and its cell's informative `planes` line says media was not exercised there.
 
 **Registration seam**:

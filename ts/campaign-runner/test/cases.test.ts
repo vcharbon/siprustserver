@@ -21,7 +21,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import type { CaseFile, Selected } from "../src/case-file.js"
-import { calledOf, type CaseCompiler, type Compiled, compileCases } from "../src/cases.js"
+import { calledOf, type CaseCompiler, type Compiled, compileCases, dialledCallersOf } from "../src/cases.js"
 import type { Cell, Checked } from "../src/cell.js"
 import { CLEANUP_GATE, RFC_GATE } from "../src/checked.js"
 import { cellOfSource } from "../src/source-cells.js"
@@ -82,11 +82,18 @@ const STEPPED_FLOW = [
   { id: "i1", op: "inject", action: "operation:restart-worker", after: ["s1"] }
 ]
 
-/** What a source cell states beside its id: its tags, its planes, and whether its document injects `restart-worker` as a step. */
+/** Alice's call to Bob, then Bob's to Alice: each endpoint dialled and placing a call. */
+const CALLS_BACK = [
+  { id: "c1", caller_leg: "A", attempts: [{ branch: 0, position: 0, leg: "B", callee: { identity: "bob" } }] },
+  { id: "c2", caller_leg: "B", attempts: [{ branch: 0, position: 0, leg: "A", callee: { identity: "alice" } }] }
+]
+
+/** What a source cell states beside its id: its tags, its planes, whether its document injects `restart-worker` as a step, and whether Bob calls Alice back. */
 interface SourceOptions {
   readonly tags?: ReadonlyArray<string>
   readonly planes?: CompiledCell.CompiledCell["planes"]
   readonly stepped?: boolean
+  readonly callsBack?: boolean
 }
 
 /** A case source's file at `name` yielding the one cell `id`, its `call-records` claim beside its document. */
@@ -102,7 +109,9 @@ const sourceFile = (name: string, id: string, options: SourceOptions = {}): Case
         { id: "alice", observed: "192.0.2.10:5060", side: "peer", binding: "dedicated" },
         { id: "bob", observed: "192.0.2.20:5060", side: "peer", binding: "dedicated" }
       ],
-      calls: [{ id: "c1", caller_leg: "A", attempts: [{ branch: 0, position: 0, leg: "B", callee: { identity: "bob" } }] }],
+      calls: options.callsBack === true
+        ? CALLS_BACK
+        : [{ id: "c1", caller_leg: "A", attempts: [{ branch: 0, position: 0, leg: "B", callee: { identity: "bob" } }] }],
       flow: options.stepped === true ? STEPPED_FLOW : [],
       timing: { expect_budget_ms: 1000, settle_budget_ms: 1000 }
     } as unknown as Pivot.PivotV3,
@@ -137,6 +146,8 @@ const COMPILER: CaseCompiler<PackCell, Compiled, Selected, never> = {
       ? Effect.fail({ message: "the pack refuses this case" })
       : one.value === "stepped"
       ? Effect.succeed([{ ...subcase("cases/stepped", "a"), document: { ...DOCUMENT, flow: STEPPED_FLOW } as unknown as Pivot.PivotV3 }])
+      : one.value === "callsBack"
+      ? Effect.succeed([{ ...subcase("cases/callsBack", "a"), document: { ...DOCUMENT, calls: CALLS_BACK } as unknown as Pivot.PivotV3 }])
       : one.value === "clash"
       ? Effect.succeed([subcase("cases/clash", "a", "two-a")])
       : Effect.succeed([subcase(`cases/${String(one.value)}`, "a"), subcase(`cases/${String(one.value)}`, "b")]),
@@ -305,11 +316,28 @@ describe("the endpoints at a lane's called end", () => {
     expect(calledOf(placing(["alice"], [{ from: "alice", dials: [] }]))).toEqual([])
   })
 
+  it("leave out an endpoint the calls dial that also places a call, which the cell names apart", () => {
+    const relayed = placing(["alice", "bob", "carol"], [{ from: "alice", dials: ["bob"] }, { from: "bob", dials: ["carol"] }])
+    expect([calledOf(relayed), dialledCallersOf(relayed)]).toEqual([["carol"], ["bob"]])
+    expect(dialledCallersOf(DOCUMENT)).toEqual([])
+  })
+
+  it("name a compiled cell's endpoints dialled and placing a call, a case file's and a case source's alike, and none where there is none", async () => {
+    const compiled = await compile([file("callsBack"), sourceFile("back", "back-1", { callsBack: true }), sourceFile("plain", "plain-1")], null, DECLARED)
+    expect(compiled._tag === "Success" ? compiled.success.cells.map((cell) => [cell.id, cell.called, cell.dialledCallers]) : compiled.failure)
+      .toEqual([["callsBack-a", [], ["bob", "alice"]], ["back-1", [], ["bob", "alice"]], ["plain-1", ["bob"], undefined]])
+  })
+
   it("are a compiled cell's, beside the planes it injects: its signalling where its case states none", async () => {
     const compiled = await compile([sourceFile("called", "called-1")], null, DECLARED)
     expect(compiled._tag === "Success" ? compiled.success.cells.map((cell) => [cell.called, cell.planes]) : compiled.failure)
       .toEqual([[["bob"], ["signalling"]]])
     const media = await compile([sourceFile("media", "media-1", { planes: ["signalling", "media"] })], null, DECLARED)
     expect(media._tag === "Success" ? media.success.cells.map((cell) => cell.planes) : media.failure).toEqual([["signalling", "media"]])
+  })
+
+  it("ask for a cell's signalling where its case states its media alone, the signalling setting up the call its media rides", async () => {
+    const alone = await compile([sourceFile("alone", "alone-1", { planes: ["media"] })], null, DECLARED)
+    expect(alone._tag === "Success" ? alone.success.cells.map((cell) => cell.planes) : alone.failure).toEqual([["signalling", "media"]])
   })
 })

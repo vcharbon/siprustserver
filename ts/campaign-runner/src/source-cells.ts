@@ -56,13 +56,18 @@ export const answeredOf = (compiled: CompiledCell.CompiledCell): Result.Result<A
   return Result.succeed({ compiled: { ...compiled, document: { ...compiled.document, postconditions } }, notRequested })
 }
 
-/** Where a source cell runs and is filed: its directory, its file in the run, its tags, its called and egress endpoints, and the gates it runs after its steps' checks. */
+/**
+ * Where a source cell runs and is filed: its directory, its file in the run,
+ * its tags, its called endpoints, those its calls dial that also place one,
+ * its egress endpoint, and the gates it runs after its steps' checks.
+ */
 export interface Placing {
   readonly dir: string
   readonly source: Cell["source"]
   readonly tags: ReadonlyArray<string>
   readonly alone: boolean
   readonly called: Cell["called"]
+  readonly dialledCallers: ReadonlyArray<string>
   readonly egress: string
   readonly gates: ReadonlyArray<Checked>
 }
@@ -89,6 +94,7 @@ export const cellOfSource = ({ compiled, notRequested }: Answered, placing: Plac
     dir: placing.dir,
     endpoints: compiled.document.endpoints.map((e) => e.id),
     called: placing.called,
+    ...(placing.dialledCallers.length === 0 ? {} : { dialledCallers: placing.dialledCallers }),
     planes: Planes.askedOf(compiled.planes),
     egress: placing.egress,
     notRequested,

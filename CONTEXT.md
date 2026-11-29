@@ -304,6 +304,9 @@ Full definitions: [docs/glossary/rig.md](docs/glossary/rig.md).
 - **Key**: a named value a cell carries, that a record is joined on.
 - **Cell description**: `cell.v1`, what a collector or a judge reads of each cell.
 - **Part**: a named property of a lane beyond its SIP target, a file several lanes may name, with a schema a pack or a workspace declares.
+- **Target** (lane): what a lane's cells run through, its file's `[target]`: an ordered chain of elements and where the rig's endpoints bind at its two ends.
+- **Element**: one system of a target's chain, with an address per side, whether media crosses it and its Call-ID rule (`kept` or `replaced`).
+- **Planes**: what a case injects around a lane's target: its signalling, its media (which implies its signalling), or both; its signalling where it states none.
 - **Registration seam**: what a product registers into the replay library: backend double, simulated SUT, in-process verifications, exports.
 - **Case source**: a module that yields compiled cells.
 - **Reference pack**: the pack this repository ships to exercise every seam. It has no test value.
