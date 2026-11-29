@@ -10,8 +10,10 @@ refused sends; the session descriptions the agent states, which name that addres
 takes from the far party; what it says and what it heard. It sends only while the descriptions in
 force let it: its own states a sending direction and the far party's a receiving one (RFC 3264
 §6.1), as answerer from its answer's send, as offerer from the answer's receipt (§8.3.2), never
-after its call's BYE. A later call restarts its stream, a new RTP session (RFC 3550 §8). An agent
-that does not ask binds nothing.
+after its call ends: the BYE of its own dialog, named by its Call-ID and both tags, or the
+non-2xx final of its INVITE before a 2xx confirmed the call (RFC 3261 §13.2.2.3, §15). A later
+call restarts its stream, a new RTP session (RFC 3550 §8). An agent that does not ask binds
+nothing.
 _Avoid_: "talker", which names a paced sender, not the agent's media.
 
 **Own clip**:
@@ -35,13 +37,18 @@ The check at a run's end (`finish`, `Harness::media_gate_failure`, the Drop back
 finished, `finish_collecting`) of what a listener declared with `AgentMedia::hears` heard of its
 speaker in the call it was declared in, in windows of 400 ms by the classifier
 (`media_harness::classify`): a window of another clip, the listener's own included, fails at once;
-else the milliseconds it lost of what the speaker said by its hang-up, less the media path's
-latency, are measured against the run's listener quality. A speaker that said under 2 s is too
-short to judge, failing unless the test declared the call unjudged
-(`AgentMedia::expect_no_judgement`); one that never sent is judged to be heard silent only when the
-test silenced it or the listener held the call. Its figure is reported under rule `listener-heard`
-and waived by that rule, on the listener's name. What a listener heard in a call runs to the start
-of its next.
+else the milliseconds it lost of what the speaker owed it by its hang-up, less the media path's
+latency, are measured against the run's listener quality. The speaker owes every span the test
+let it speak: it says a clip, the test did not silence it, the listener did not hold the call
+(from its hold until the exchange that resumes is in force for it), an exchange is in force and
+the call is not hung up. What it lost is the audio frames the speaker sent in time and the
+listener never took, each taken frame counted once per SSRC and sequence number, both read off
+the media trace; the windows it heard silent or unclear; and the time the descriptions closed the
+speaker against the test's wish, the finding naming what closed it. A speaker that owed under 2 s
+is too short to judge, failing unless the test declared the call unjudged
+(`AgentMedia::expect_no_judgement`); one that never sent is judged to be heard silent only when it
+owed nothing. Its figure is reported under rule `listener-heard` and waived by that rule, on the
+listener's name. The windows a listener heard in a call run to the start of its next.
 
 **Listener quality**:
 What the listener judgement accepts, `scenario_harness::ListenerQuality`: up to 200 ms lost the run

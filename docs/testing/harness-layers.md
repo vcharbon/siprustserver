@@ -252,7 +252,10 @@ only: a bind on a clock that is not paused is refused with a message that says
 so. `hangup` first lets the call go on until each listener heard one clip of
 its speaker, then sends the BYE: each party stops talking where the BYE is
 sighted, whatever verb takes it, its sender at the send and its taker at the
-receipt. Datagrams still in flight toward a media bind that a party or an
+receipt. A BYE ends a party's media only when it names the party's own
+dialog (Call-ID and both tags): a dropped fork's leaves it talking. The
+non-2xx final of an INVITE no 2xx confirmed ends it too, so an early dialog
+with media ends at its 487. Datagrams still in flight toward a media bind that a party or an
 element released, sent while that bind lived or within the grace after its
 release (one hop of the fabric plus 20 ms,
 `sip_net_testkit::media::release_grace_ms`), are recorded as released, not as
@@ -267,16 +270,23 @@ media rules over every hop, a relay being an element with its pairs. The
 judgement reads what a listener heard in windows of 400 ms against the
 reference clips: a window of another clip, the listener's own included, fails
 the run at once. It then measures in milliseconds what the listener lost of
-what its speaker said by the listener's hang-up, less the media path's
-latency (read off the trace): the time it never heard and the windows it
-heard silent or unclear. Up to 200 ms the run passes and `finish` prints the
+what its speaker owed it by the listener's hang-up, less the media path's
+latency (read off the trace). The speaker owes every span the test let it
+speak (it says a clip, the test did not silence it, the listener did not hold
+the call, an exchange is in force); a hold owes nothing from `hold()` until
+the exchange that resumes is in force for the holder. Lost is the audio
+frames the speaker sent and the listener never took, both read off the media
+trace (a telephone event's packets are no audio frame, a frame taken twice
+counts once), the windows heard silent or unclear, and the time the
+descriptions closed the speaker against the test's wish, the figure naming
+what closed it. Up to 200 ms the run passes and `finish` prints the
 figure; up to 500 ms it passes and prints the figure marked `degraded`; past
 500 ms it fails with the figure and the threshold. `h.listener_quality(..)`
 sets other thresholds (`ListenerQuality { reported_up_to, fails_past }`). A
-speaker that said under 2 s in its call is too short to judge, which fails
+speaker that owed under 2 s in its call is too short to judge, which fails
 unless the test declared it (`AgentMedia::expect_no_judgement`); one the
-descriptions in force never let send fails with what they state, unless the
-test silenced it or the listener held the call. A test whose subject is a
+descriptions in force never let send fails with what they state, unless it
+owed nothing. A test whose subject is a
 lossy element waives the judgement like a rule:
 `h.waive(WaiverScope::rule("listener-heard", why).on_party("alice"))`. A
 later call of the same parties restarts each stream and is judged on its own.
