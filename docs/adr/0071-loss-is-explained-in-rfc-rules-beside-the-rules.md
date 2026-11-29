@@ -55,7 +55,7 @@ gap was explained by one lost number at one site and by every lost number at ano
    copies as the recording does, by record, ends and bytes; a delivered copy older than a
    transaction's lifetime (64·T1) is not in a later lost copy's chain. It keeps a UA's
    departures only while one of the UA's own early dialogs is open, plus the departure of
-   any request with a lost copy. To the actors, a held unreliable provisional reads as lost.
+   any request with a lost copy sent under a tag that opened an early dialog. To the actors, a held unreliable provisional reads as lost.
    On the same call, run on one thread with no copy held or duplicated and every copy of a
    message within 64·T1 of the one before, the two providers state the same copies in the
    same order, so each explanation gives the same answer (`loadgen` `tests/it/loss_views.rs`).

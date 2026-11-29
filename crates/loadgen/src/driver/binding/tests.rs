@@ -31,7 +31,7 @@ fn addr(p: u16) -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], p))
 }
 
-/// The peer's initial INVITE to bob, offering reliable provisionals.
+/// The peer's initial INVITE to bob.
 fn invite() -> Vec<u8> {
     b"INVITE sip:bob@127.0.0.1:47201 SIP/2.0\r\n\
       Via: SIP/2.0/UDP 127.0.0.1:47209;branch=z9hG4bK-ahead-inv\r\nMax-Forwards: 70\r\n\

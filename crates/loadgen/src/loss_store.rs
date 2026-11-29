@@ -153,9 +153,9 @@ impl LossStore {
     }
 }
 
-/// A call's loss-fact store as its mux network is handed it
-/// ([`crate::mux::MuxNetwork::with_copy_tap`]), as [`LossStore::new`] makes
-/// it.
+/// A call's loss-fact store, as the copy tap its mux network is handed
+/// ([`crate::mux::MuxNetwork::with_copy_tap`]): `lossy` when the call's loss
+/// model loses or holds copies, telling `wire` each lost copy.
 pub fn loss_fact_store(lossy: bool, wire: Option<CallWire>) -> Arc<dyn CopyTap> {
     LossStore::new(lossy, wire)
 }

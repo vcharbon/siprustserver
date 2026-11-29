@@ -23,6 +23,7 @@ use loadgen::{CallTuning, Driver, Reporter, ReporterCfg};
 use rfc_rules::loss::{
     self, Datagram, DialogEnd, Explanation, Fate, Ident, LossFacts, Marks, Owed, Side,
 };
+use rfc_rules::Kind;
 
 use crate::fake_rig::{cfg, mix, setup_fake};
 
@@ -114,6 +115,24 @@ struct Seen {
     racks: usize,
     /// Copies carrying an `Allow` row.
     allows: usize,
+    /// Copies of a CANCEL or its final.
+    cancels: usize,
+    /// Copies of a re-INVITE: an INVITE on a dialog its To-tag names.
+    reinvites: usize,
+}
+
+impl Seen {
+    /// Count what the copy `d` holds.
+    fn count(&mut self, d: &Datagram) {
+        if d.fate == Fate::Lost {
+            self.lost[usize::from(d.side == Side::Taker)] += 1;
+        }
+        self.racks += usize::from(d.marks.rack.is_some());
+        self.allows += usize::from(d.marks.allow);
+        self.cancels += usize::from(d.ident.cseq_method == "CANCEL");
+        let invite = matches!(&d.ident.kind, Kind::Request { method } if method == "INVITE");
+        self.reinvites += usize::from(invite && d.ident.to_tag.is_some());
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -148,19 +167,17 @@ async fn the_store_and_the_recording_state_a_lossy_calls_copies_alike() {
             differ.len(),
             differ.first(),
         );
-        for d in &recording.datagrams {
-            if d.fate == Fate::Lost {
-                seen.lost[usize::from(d.side == Side::Taker)] += 1;
-            }
-            seen.racks += usize::from(d.marks.rack.is_some());
-            seen.allows += usize::from(d.marks.allow);
-        }
+        recording.datagrams.iter().for_each(|d| seen.count(d));
         seen.excused += from_recording.iter().filter(|(_, a)| a.excuses()).count();
     }
-    let Seen { lost, excused, racks, allows } = seen;
+    let Seen { lost, excused, racks, allows, cancels, reinvites } = seen;
     assert!(lost[0] > 0 && lost[1] > 0, "copies lost on send and on arrival: {lost:?}");
     assert!(excused > 0, "some explanation excuses a finding");
     assert!(racks > 0 && allows > 0, "copies with a RAck ({racks}) and an Allow ({allows})");
+    assert!(
+        cancels > 0 && reinvites > 0,
+        "copies of a CANCEL ({cancels}), a re-INVITE ({reinvites})"
+    );
 
     settle_until(|| core.registry_size() == 0).await;
     h.advance(Duration::from_secs(40)).await;

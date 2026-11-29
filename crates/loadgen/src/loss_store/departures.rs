@@ -93,12 +93,14 @@ impl Departures {
                 w.open = false;
                 self.log.push(departed(tag.to_string()));
             }
-            (Some(_), None) if !self.windows.is_empty() => {
+            (Some(_), None) if touched || self.windows.iter().any(|w| w.open) => {
                 let tag = sniff::from_tag(d.raw());
+                let opened = || self.windows.iter().any(|w| w.tag == tag);
+                if !self.open(&tag) && !(touched && opened()) {
+                    return;
+                }
                 let entry = departed(tag);
-                let opened = || self.windows.iter().any(|w| w.tag == entry.sender_tag);
-                let kept = self.open(&entry.sender_tag) || (touched && opened());
-                if kept && !self.log.iter().any(|l| l.same_request(&entry)) {
+                if !self.log.iter().any(|l| l.same_request(&entry)) {
                     self.log.push(entry);
                 }
             }
