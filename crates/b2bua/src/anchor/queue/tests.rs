@@ -448,6 +448,30 @@ async fn a_dead_relay_gives_up_every_command_one_retry_bound_after_its_hand_over
     assert!(port.names().len() < 40, "some were never tried: {}", port.names().len());
 }
 
+/// The relay answers two sends, then dies, with a backlog handed over
+/// before its last answer: every command left is given up one retry bound,
+/// one backoff and one send bound after that last answer at most, whether
+/// it was ever tried or not.
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_dies_after_answering_gives_up_its_backlog_one_retry_bound_later() {
+    let delay = Duration::from_millis(10);
+    let port = Arc::new(Scripted { delay, ..Scripted::default() });
+    let retry = Duration::from_secs(2);
+    let bounds = RelayBounds { retry, in_flight: 2, ..RelayBounds::default() };
+    let queue = idle(&port, bounds);
+    for n in 0..40 {
+        queue.push(release(&format!("r{n}")));
+    }
+    start(&queue);
+    advance_settled(delay).await;
+    port.down.store(true, Ordering::SeqCst);
+    assert_eq!(port.names().len(), 4, "two answered, two more sent");
+    advance_settled(retry + BACKOFF_MAX + bounds.send).await;
+    assert_eq!(queue.commands(), 0, "{} sent", port.sent().len());
+    assert_eq!(given_up(&queue), (38, 0));
+    assert!(port.names().len() < 40, "some were never tried: {}", port.names().len());
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_pool_sends_up_to_its_bound_one_per_name_the_oldest_hand_over_first() {
     let port = Arc::new(Scripted::gated());
