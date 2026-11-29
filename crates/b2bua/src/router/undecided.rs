@@ -11,8 +11,7 @@
 //! the node cannot tell whether her 100 left, and a caller that heard none
 //! may have been failed over already; one inside it sends her a 100 before it
 //! asks. A re-ask on a node that does not hold the generation the call pinned
-//! asks nothing either: the bare 503, under the cause `GenerationMissing`,
-//! counted (ADR-0073 §6). The
+//! asks nothing either: the bare 503, counted (ADR-0073 §6). The
 //! route's admit is numbered above every change the call reserved before, the
 //! counter having moved to its next epoch on the restore, so the limiter
 //! checks it net of what the key holds and counts the call once. A call whose
@@ -30,7 +29,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use call::{Call, CallModelState, TerminationCause};
+use call::{Call, CallModelState};
 use sip_message::SipRequest;
 use tokio::time::Instant;
 
@@ -196,10 +195,7 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
     };
     let (handled, recorded) = if missing {
         ctx.metrics.bump_config_generation_missing();
-        let cause = TerminationCause::GenerationMissing;
-        let refusal =
-            super::initial_turn::refused_unavailable_for(ctx, call.clone(), &caller, now_ms, cause);
-        (refusal, false)
+        (super::generation_missing::refused(ctx, call.clone(), &caller, now_ms), false)
     } else if refused {
         (super::initial_turn::refused_unavailable(ctx, call.clone(), &caller, now_ms), false)
     } else if let Some(refused) = on_sight() {

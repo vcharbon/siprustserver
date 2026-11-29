@@ -5,11 +5,12 @@
 //!
 //!   alice ──▶ b2bua (w0) ──▶ bob
 
-use b2bua_harness::{settle_until, B2buaScene};
+use b2bua_harness::B2buaScene;
+use call::TerminationCause;
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use sip_message::sniff;
 
-use super::{retire_the_first_generation, scene, Retiring};
+use super::{ended_missing_then_hung_up, endings, retire_the_first_generation, scene, Retiring};
 
 /// The methods of the requests the SUT sent bob under `call_id`, in the
 /// order they left, a retransmission counted once.
@@ -49,7 +50,7 @@ async fn a_callees_2xx_meeting_a_missing_generation_is_acked_then_byed() {
     assert_eq!(s.b2bua.metrics().config_generation_missing_total(), 1);
 
     s.hangup(&mut created_under_two).await;
-    settle_until(|| s.b2bua.is_reaped()).await;
+    assert_eq!(endings(&s).await, ended_missing_then_hung_up(TerminationCause::Admission));
     let sent = sent_to_bob_under(&s, &call_id);
     assert_eq!(sent, ["INVITE", "ACK", "BYE"], "no CANCEL of the answered INVITE");
     let _report = s.finish().await;
@@ -79,7 +80,7 @@ async fn a_reinvites_2xx_meeting_a_missing_generation_is_acked_then_byed() {
     assert_eq!(s.b2bua.metrics().config_generation_missing_total(), 1);
 
     s.hangup(&mut created_under_two).await;
-    settle_until(|| s.b2bua.is_reaped()).await;
+    assert_eq!(endings(&s).await, ended_missing_then_hung_up(TerminationCause::Supervisor));
     let sent = sent_to_bob_under(&s, &call_id);
     assert_eq!(sent, ["INVITE", "ACK", "INVITE", "ACK", "BYE"], "the re-INVITE's 200 ACKed");
     let _report = s.finish().await;

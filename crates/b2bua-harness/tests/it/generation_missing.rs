@@ -1,6 +1,7 @@
 //! A call pinned to a config generation its node does not hold is ended
-//! cleanly by the turn that meets it, under the cause `generation_missing`,
-//! and counted once (ADR-0073 §6).
+//! cleanly by the turn that meets it, under the cause `admission` while it
+//! is being set up and `supervisor` once established, a CDR event of it
+//! naming the missing generation, and counted once (ADR-0073 §6).
 //!
 //!   alice ──▶ b2bua (w0) ──▶ bob
 //!
@@ -13,6 +14,7 @@ mod two_xx_in_hand;
 use std::sync::{Arc, Mutex};
 
 use b2bua::admission::Class;
+use b2bua::cdr::CdrRecord;
 use b2bua::config::GenerationValues;
 use b2bua::config_generation::ConfigGenerationId;
 use b2bua::generation_source::ConfigGenerationSource;
@@ -76,16 +78,29 @@ async fn retire_the_first_generation(s: &B2buaScene, source: &Retiring) -> Dialo
     s.establish().await
 }
 
-/// The causes the SUT's records closed under, in the order they closed, once
-/// every call is reaped.
-async fn causes(s: &B2buaScene) -> Vec<Option<TerminationCause>> {
+/// The CDR reason of a call ended for its missing generation.
+const MISSING: &str = "generation-missing";
+
+/// The cause each of the SUT's records closed under, in the order they
+/// closed, once every call is reaped, and whether an event of the record
+/// names the missing generation.
+async fn endings(s: &B2buaScene) -> Vec<(Option<TerminationCause>, bool)> {
     settle_until(|| s.b2bua.is_reaped()).await;
-    s.b2bua.cdr_records().iter().map(|r| r.termination.as_ref().map(|t| t.cause)).collect()
+    let records = s.b2bua.cdr_records();
+    let names_missing =
+        |r: &CdrRecord| r.events.iter().any(|e| e.reason.as_deref() == Some(MISSING));
+    records.iter().map(|r| (r.termination.as_ref().map(|t| t.cause), names_missing(r))).collect()
+}
+
+/// The endings of a call ended for its missing generation under `cause`,
+/// then of a call hung up by alice.
+fn ended_missing_then_hung_up(cause: TerminationCause) -> [(Option<TerminationCause>, bool); 2] {
+    [(Some(cause), true), (Some(TerminationCause::RemoteBye), false)]
 }
 
 /// An established call whose generation the node no longer holds: alice's
 /// INFO draws the bare 500, both legs are BYEd, and the call closes under
-/// `generation_missing`, counted once. The call created under the current
+/// `supervisor`, its last event naming the missing generation, counted once. The call created under the current
 /// generation is served to its end.
 #[tokio::test(start_paused = true)]
 async fn an_established_call_whose_generation_is_gone_is_byed_on_both_legs() {
@@ -102,19 +117,16 @@ async fn an_established_call_whose_generation_is_gone_is_byed_on_both_legs() {
     assert_eq!(s.b2bua.metrics().config_generation_missing_total(), 1);
 
     s.hangup(&mut created_under_two).await;
-    assert_eq!(
-        causes(&s).await,
-        [Some(TerminationCause::GenerationMissing), Some(TerminationCause::RemoteBye)]
-    );
+    assert_eq!(endings(&s).await, ended_missing_then_hung_up(TerminationCause::Supervisor));
     let records = s.b2bua.cdr_records();
     let ended = records[0].events.last().map(|e| (e.event_type, e.reason.as_deref()));
-    assert_eq!(ended, Some((CdrEventType::Bye, Some("generation-missing"))));
+    assert_eq!(ended, Some((CdrEventType::Bye, Some(MISSING))));
     assert_eq!(s.b2bua.metrics().config_generation_missing_total(), 1, "counted once");
     let _report = s.finish().await;
 }
 
 /// The peer's BYE on such a call is answered 200 and its dialog ends; the
-/// other leg is BYEd, and the call closes under `generation_missing`.
+/// other leg is BYEd, and the call closes under `supervisor`.
 #[tokio::test(start_paused = true)]
 async fn a_peers_bye_on_a_call_whose_generation_is_gone_ends_it_for_its_missing_generation() {
     let source = Retiring::holding(1);
@@ -128,15 +140,13 @@ async fn a_peers_bye_on_a_call_whose_generation_is_gone_ends_it_for_its_missing_
     assert_eq!(s.b2bua.metrics().config_generation_missing_total(), 1);
 
     s.hangup(&mut created_under_two).await;
-    assert_eq!(
-        causes(&s).await,
-        [Some(TerminationCause::GenerationMissing), Some(TerminationCause::RemoteBye)]
-    );
+    assert_eq!(endings(&s).await, ended_missing_then_hung_up(TerminationCause::Supervisor));
     let _report = s.finish().await;
 }
 
 /// A call being set up whose generation is gone: bob's next provisional
-/// ends it, bob CANCELled and alice answered the bare 503.
+/// ends it, bob CANCELled and alice answered the bare 503, under
+/// `admission`.
 #[tokio::test(start_paused = true)]
 async fn a_ringing_call_whose_generation_is_gone_is_cancelled_and_refused() {
     let source = Retiring::holding(1);
@@ -156,16 +166,14 @@ async fn a_ringing_call_whose_generation_is_gone_is_cancelled_and_refused() {
     assert_eq!(s.b2bua.metrics().config_generation_missing_total(), 1);
 
     s.hangup(&mut created_under_two).await;
-    assert_eq!(
-        causes(&s).await,
-        [Some(TerminationCause::GenerationMissing), Some(TerminationCause::RemoteBye)]
-    );
+    assert_eq!(endings(&s).await, ended_missing_then_hung_up(TerminationCause::Admission));
     let _report = s.finish().await;
 }
 
 /// A source that does not hold the generation it names current: the INVITE
 /// is refused the bare 503 before any decision, no one is dialled, and the
-/// refusal is counted once among the new calls and once as a missing generation.
+/// refusal is counted once among the new calls and once as a missing
+/// generation, under `admission`, its reject naming the missing generation.
 #[tokio::test(start_paused = true)]
 async fn a_call_created_under_a_generation_its_source_lacks_is_refused() {
     let s = scene("generation-missing-at-creation", Arc::new(Inconsistent)).await;
@@ -173,7 +181,13 @@ async fn a_call_created_under_a_generation_its_source_lacks_is_refused() {
     let refused = call.expect(503).await;
     assert_eq!(refused.reason(), "Service Unavailable");
 
-    assert_eq!(causes(&s).await, [Some(TerminationCause::GenerationMissing)]);
+    assert_eq!(endings(&s).await, [(Some(TerminationCause::Admission), true)]);
+    let records = s.b2bua.cdr_records();
+    let rejected = records[0].events.iter().find(|e| e.event_type == CdrEventType::Reject);
+    assert_eq!(
+        rejected.map(|e| (e.status_code, e.reason.as_deref())),
+        Some((Some(503), Some(MISSING)))
+    );
     let counts = s.b2bua.new_calls();
     assert_eq!(counts.rejected(Refusal::GenerationMissing, Class::Normal), 1);
     assert_eq!(counts.accepted(Class::Normal), 0, "the call was refused, not accepted");

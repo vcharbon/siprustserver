@@ -71,8 +71,9 @@ embedder's: the engine needs only to name it in the record and ask for its value
      only.
 6. **A generation the node does not hold.** A node never serves a call under a configuration
    it was not created under. A node asked to serve a call whose generation it does not hold
-   ends the call cleanly, under the cause `GenerationMissing`, and counts it once
-   (`b2bua_config_generation_missing_total`). It is a backstop: an embedder installs a
+   ends the call cleanly and counts it once (`b2bua_config_generation_missing_total`), under
+   `Admission` while it is set up and `Supervisor` once established, a CDR event naming
+   `generation-missing`: only the counter tells these from the causes' other ends. A backstop: an embedder installs a
    generation on every node before it becomes current on any, and retires it only after the
    calls that may pin it have ended.
    - *Missing.* The node's source does not hold the pinned identity, or the node has no source
@@ -82,8 +83,9 @@ embedder's: the engine needs only to name it in the record and ask for its value
    - *What ends it.* The turn that meets the call: a live call's next event, the re-ask of an
      undecided call, or the initial INVITE when the source does not hold its own current
      generation. No rule of the call runs. A request in hand is answered (a peer's BYE 200, any
-     other request the bare 500), the caller still unanswered gets a 503, every confirmed leg a
-     BYE and every ringing leg a CANCEL; a re-ask and an initial INVITE dial no one.
+     other request the bare 500, a 2xx to an INVITE this stack sent is ACKed before its BYE),
+     the caller still unanswered gets a 503, every confirmed leg a BYE and every ringing leg a
+     CANCEL; a re-ask and an initial INVITE dial no one.
    - *Under which values.* The ending reads the node's own, the only ones it holds, as does
      each later turn of the ending call and an ending made off the wire, which keeps its own
      cause. Each turn's kind and site: the
@@ -101,6 +103,5 @@ embedder's: the engine needs only to name it in the record and ask for its value
 - A node given no source reads its own configuration in every turn, as an engine with no pin.
 - A record names the generation it was created under; a node that receives it learns the
   generation, not its values.
-- `TerminationCause` gains `GenerationMissing`, and the new-call refusals `GenerationMissing`:
-  an embedder that matches every cause adds an arm.
+- The new-call refusals gain `GenerationMissing`; `TerminationCause` is unchanged.
 - Every `Call.ext` key starting with `@` stays the engine's in both builds.

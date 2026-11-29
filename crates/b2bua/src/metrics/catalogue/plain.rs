@@ -349,6 +349,6 @@ plain_counters! {
     ) => repl_bootstrap_stalled, bump_repl_bootstrap_stalled, repl_bootstrap_stalled_total;
     CONFIG_GENERATION_MISSING = (
         "b2bua_config_generation_missing_total",
-        "calls this node ended because it does not hold the config generation they pinned at their creation (ADR-0073 section 6): an established call BYEd on both legs, a call in setup refused or CANCELled, each with the termination cause generation_missing. A backstop: every node holds each generation a live call may pin, so any increment is a generation installed late or retired early",
+        "calls this node ended because it does not hold the config generation they pinned at their creation (ADR-0073 section 6): an established call BYEd on both legs under the termination cause supervisor, a call in setup refused or CANCELled under the cause admission, each with a CDR event of reason generation-missing. This counter alone tells these endings from the other endings of either cause. A backstop: every node holds each generation a live call may pin, so any increment is a generation installed late or retired early",
     ) => config_generation_missing, bump_config_generation_missing, config_generation_missing_total;
 }

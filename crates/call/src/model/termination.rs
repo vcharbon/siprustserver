@@ -50,22 +50,21 @@ pub enum TerminationCause {
     Timeout(TimeoutKind),
     /// The stack refused the call on its own account: a limiter, the destination
     /// allow-list, a spent hop budget, a malformed INVITE, an unreadable or
-    /// unanswered decision.
+    /// unanswered decision, a call being set up whose config generation its
+    /// node does not hold (ADR-0073 §6).
     Admission,
     /// The per-call message cap.
     MessageCap,
     /// The message budget of a Call-ID the call holds (ADR-0063 §4).
     MessageBudget,
-    /// The supervisor ended it: a reaper strike, a forced terminal.
+    /// The supervisor ended it: a reaper strike, a forced terminal, an
+    /// established call whose config generation its node does not hold
+    /// (ADR-0073 §6).
     Supervisor,
     /// The worker released the call: an operator's release-all (ADR-0050
     /// §10), or a drain's grace for a call no peer holds (ADR-0055 §3). An
     /// answered call ended with nothing sent, a call in setup aborted.
     OperatorRelease,
-    /// The node serving the call does not hold the config generation the
-    /// call pinned at its creation, so it ends the call cleanly rather than
-    /// serve it under other values (ADR-0073 §6).
-    GenerationMissing,
 }
 
 /// Who ended the call and why. `at_ms` is the clock of the turn that began

@@ -226,13 +226,7 @@ pub(super) async fn initial_invite_turn(
     let mut handled = if cancelled {
         cancelled_setup(call.clone(), &caller, datagram, now_ms)
     } else if missing {
-        refused_unavailable_for(
-            ctx,
-            call.clone(),
-            &caller,
-            now_ms,
-            TerminationCause::GenerationMissing,
-        )
+        super::generation_missing::refused(ctx, call.clone(), &caller, now_ms)
     } else if cordoned || late || spent {
         refused_unavailable(ctx, call.clone(), &caller, now_ms)
     } else if let Some(why) = on_sight {
@@ -361,17 +355,6 @@ pub(super) fn refused_unavailable(
     caller: &SipRequest,
     now_ms: i64,
 ) -> HandlerResult {
-    refused_unavailable_for(ctx, call, caller, now_ms, TerminationCause::Admission)
-}
-
-/// [`refused_unavailable`], the call ending under `cause`.
-pub(super) fn refused_unavailable_for(
-    ctx: &RouterCtx,
-    call: Call,
-    caller: &SipRequest,
-    now_ms: i64,
-    cause: TerminationCause,
-) -> HandlerResult {
     crate::initial_invite::reject_call(
         call,
         caller,
@@ -381,7 +364,7 @@ pub(super) fn refused_unavailable_for(
         &[],
         &ctx.config.minted_final_advertisement,
         now_ms,
-        cause,
+        TerminationCause::Admission,
     )
 }
 

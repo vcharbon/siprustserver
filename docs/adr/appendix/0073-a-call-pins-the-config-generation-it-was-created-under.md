@@ -58,7 +58,7 @@ counts the call once, at the turn that ends it.
 
 | turn | what it does | site |
 | --- | --- | --- |
-| an in-dialog event, a timer, an internal event of a live call | the event settled as a discarded turn settles it, then a teardown off the wire with the node's own values | `router/process.rs`, `router/generation_missing.rs` |
+| an in-dialog event, a timer, an internal event of a live call | the event settled as a discarded turn settles it, a 2xx to an INVITE this stack sent taken so its ACK precedes the BYE, then a teardown off the wire with the node's own values, under `Admission` in setup and `Supervisor` once established | `router/process.rs`, `router/generation_missing.rs` |
 | the same of a terminating call | the rule chain under the node's own values: the ending runs to its end | `router/process.rs` |
 | the re-ask of an undecided call | the bare 503, nothing asked, no one dialled | `router/undecided.rs` |
 | the initial INVITE, the source lacking its current generation | the bare 503 before any decision, counted `generation_missing` among the new calls | `router/initial_turn.rs` |

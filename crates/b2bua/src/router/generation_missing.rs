@@ -9,22 +9,45 @@
 //! ([`taking_2xx`]), so the teardown ACKs it before its BYE (RFC 3261
 //! §13.2.2.4, §15). The call then ends as a clean teardown ends it: a 503 to
 //! a caller still unanswered, a BYE to each confirmed leg, a CANCEL to each
-//! ringing one, under the cause [`TerminationCause::GenerationMissing`] and
-//! the node's own values, the only ones it holds. The call is counted once:
-//! its ending turns run as a terminating call's do.
+//! ringing one, under the node's own values, the only ones it holds. A call
+//! being set up ends under the cause [`TerminationCause::Admission`], an
+//! established one under [`TerminationCause::Supervisor`]; a CDR event of
+//! the call names the missing generation, [`MISSING`]. The call is counted
+//! once: its ending turns run as a terminating call's do.
 
 use std::sync::Arc;
 
 use b2bua_sdk::event::CallEvent;
 use b2bua_sdk::model::{LegEnd, RuleAction};
 use call::{Call, CdrEventType, LegState, TerminationCause};
-use sip_message::{Method, SipMessage};
+use sip_message::{Method, SipMessage, SipRequest};
 
 use super::off_wire;
 use super::RouterCtx;
+use crate::effects::HandlerResult;
 
-/// The CDR reason, and the topic of the ending's turn.
+/// The CDR reason of a call ended for its missing generation, and the topic
+/// of the ending's turn.
 const MISSING: &str = "generation-missing";
+
+/// `call`, being set up, whose caller's INVITE is `caller`, refused the bare
+/// 503 before any decision because its generation is missing on this node:
+/// the call ends under [`TerminationCause::Admission`], its `Reject` CDR
+/// event naming the missing generation.
+pub(super) fn refused(
+    ctx: &RouterCtx,
+    call: Call,
+    caller: &SipRequest,
+    now_ms: i64,
+) -> HandlerResult {
+    let mut result = super::initial_turn::refused_unavailable(ctx, call, caller, now_ms);
+    let reject =
+        result.call.cdr_events.iter_mut().rev().find(|e| e.event_type == CdrEventType::Reject);
+    if let Some(event) = reject {
+        event.reason = Some(MISSING.into());
+    }
+    result
+}
 
 /// End `call_ref`, resident as `call`, whose pinned generation this node
 /// does not hold, on the turn of the event `held` at `now_ms`. The caller
@@ -52,7 +75,8 @@ pub(super) async fn end_missing(
         status_code: None,
         reason: Some(MISSING.into()),
     });
-    if call.a_leg.invite_final_sent().is_none() {
+    let in_setup = call.a_leg.invite_final_sent().is_none();
+    if in_setup {
         list.push(RuleAction::RespondToALeg {
             status: 503,
             reason: "Service Unavailable".into(),
@@ -64,7 +88,7 @@ pub(super) async fn end_missing(
     list.extend(taken);
     list.push(RuleAction::BeginTermination {
         reason: Some(MISSING.into()),
-        cause: TerminationCause::GenerationMissing,
+        cause: if in_setup { TerminationCause::Admission } else { TerminationCause::Supervisor },
         by_leg: None,
     });
     let actions = off_wire::Actions { topic: MISSING, list, owners: ctx.owners(call_ref) };
