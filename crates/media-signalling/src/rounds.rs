@@ -1,4 +1,4 @@
-//! One Call-ID's offers and their outcomes, as the media rules read them
+//! One session's offers and their outcomes, as the media rules read them
 //! off its SIP (RFC 3261 §13.2.1, §14; RFC 3262 §5; RFC 3311 §5; RFC 3264
 //! §4): a request's description is an offer, answered by a 2xx or a
 //! reliable provisional to it, refused by a failure final; a 2xx or a
@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rtp_rules::{Description, Exchange, Outcome, Session};
 use sip_message::sniff;
 
-use super::media_messages::Message;
+use crate::Message;
 
 /// A request by its sender's From tag, CSeq number and method.
 type Transaction = (String, u32, String);
@@ -22,10 +22,10 @@ type Transaction = (String, u32, String);
 /// tag of the dialog a response to it made.
 type InviteDialog = (String, u32, String);
 
-/// One Call-ID's session and the offers that wait for their outcome.
+/// One session and the offers that wait for their outcome.
 #[derive(Debug, Default)]
-pub(super) struct Rounds {
-    pub session: Session,
+pub(crate) struct Rounds {
+    pub(crate) session: Session,
     /// The offer each request carried, by its transaction.
     offered: BTreeMap<Transaction, usize>,
     /// The To tag of the dialog whose failure final refused an offer, by
@@ -45,7 +45,7 @@ pub(super) struct Rounds {
 
 impl Rounds {
     /// `message`, carrying `description` when it carries one.
-    pub(super) fn feed(&mut self, message: &Message<'_>, description: Option<Description>) {
+    pub(crate) fn feed(&mut self, message: &Message<'_>, description: Option<Description>) {
         let raw = message.raw;
         let Some(cseq) = sniff::cseq_number(raw) else { return };
         let Some(method) = sniff::cseq_method_token(raw) else { return };

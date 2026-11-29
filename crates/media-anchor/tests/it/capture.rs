@@ -5,7 +5,10 @@
 //! stream to the leg whose description stated its destination: alice's
 //! two streams to the leg she called on, bob's to the leg the B2BUA
 //! dialled, a telephone event in alice's, RTCP on each side, and the
-//! silence of the party a hold put to receive only.
+//! silence of the party a hold put to receive only. Screened by the media
+//! rules, every stream is fit; with alice's numbering made to jump on
+//! every hop, her stream is unfit and the relay's faithful copy of it is
+//! not charged.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -13,9 +16,10 @@ use std::time::Duration;
 
 use media_harness::player::{Codec, Player, PlayerConfig, Script, ToneEvent, Verb, FRAME_SAMPLES};
 use media_harness::{reference_clip, ClipName};
-use rtp_trace::{Flow, Packet, Seen, StreamEventKind, DEFAULT_GAP_MS};
+use rtp_rules::{Fitness, Kind};
+use rtp_trace::{Flow, MediaRecord, Packet, Seen, StreamEventKind, DEFAULT_GAP_MS};
 use rtp_wire::PayloadType;
-use scenario_harness::{callflow, Harness, SIMULATED_TRANSIT_DELAY_MS};
+use scenario_harness::{callflow, Harness};
 use sip_message::ToolReading;
 use sip_net_testkit::{Fate, SendFate, SimulatedSignalingNetwork};
 use sip_pcap::flow::{build_flows, FlowConfig, Flows};
@@ -29,6 +33,15 @@ const REPORTS: Duration = Duration::from_secs(1);
 /// How long bob's side stays on hold, from the hold's answer to the
 /// resume's.
 const HELD: Duration = Duration::from_millis(800);
+/// One hop of the probe's fabric, in milliseconds: a capture point beside
+/// the relay sees a packet in and its copy out one hop apart, within the
+/// capture tolerance's delay bound.
+const PROBED_HOP_MS: u64 = 1;
+/// How far alice's numbering jumps in the defective capture: past RFC 3550
+/// appendix A.1's dropout limit.
+const JUMP: u16 = 10_000;
+/// The packet of alice's stream from which her numbering jumps.
+const JUMP_AFTER: u16 = 40;
 
 /// Alice's offer: PCMA and telephone events, received at [`ALICE_MEDIA`].
 const OFFER: &str = "v=0\r\no=alice 2890844526 2890844526 IN IP4 192.0.2.10\r\ns=-\r\n\
@@ -73,22 +86,24 @@ impl Probe {
             written.lock().unwrap().push(datagram);
             Fate::Deliver
         });
-        let net = SimulatedSignalingNetwork::new(SIMULATED_TRANSIT_DELAY_MS).with_send_fate(fate);
+        let net = SimulatedSignalingNetwork::new(PROBED_HOP_MS).with_send_fate(fate);
         Harness::with_simulated_network(name, net)
     }
 
-    /// What the probe wrote, as a pcap file, read back by the capture
-    /// reader.
-    fn read_back(&self, name: &str) -> Flows {
-        let written = self.0.lock().unwrap().clone();
-        let pcap = sip_pcap::pcapout::datagrams_to_pcap(&written).unwrap();
-        let path = std::env::temp_dir().join(format!("{name}-{}.pcap", std::process::id()));
-        std::fs::write(&path, pcap).unwrap();
-        let (datagrams, _) = sip_pcap::read_capture_files(&[&path]).unwrap();
-        std::fs::remove_file(&path).unwrap();
-        assert_eq!(datagrams.len(), written.len(), "every datagram reads back");
-        build_flows(&datagrams, &FlowConfig::standard(ToolReading::plain_rfc()))
+    fn written(&self) -> Vec<Datagram> {
+        self.0.lock().unwrap().clone()
     }
+}
+
+/// `written` as a pcap file, read back by the capture reader.
+fn read_back(name: &str, written: &[Datagram]) -> Flows {
+    let pcap = sip_pcap::pcapout::datagrams_to_pcap(written).unwrap();
+    let path = std::env::temp_dir().join(format!("{name}-{}.pcap", std::process::id()));
+    std::fs::write(&path, pcap).unwrap();
+    let (datagrams, _) = sip_pcap::read_capture_files(&[&path]).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(datagrams.len(), written.len(), "every datagram reads back");
+    build_flows(&datagrams, &FlowConfig::standard(ToolReading::plain_rfc()))
 }
 
 /// A PCMA player at `addr`, reporting every [`REPORTS`] when `reports`.
@@ -107,9 +122,19 @@ fn frames(clip: ClipName, from: usize, frames: usize) -> Vec<i16> {
     reference_clip(clip)[from * FRAME_SAMPLES..(from + frames) * FRAME_SAMPLES].to_vec()
 }
 
-#[tokio::test(start_paused = true)]
-async fn an_anchored_call_read_back_from_its_capture_is_its_streams_on_its_legs() {
-    let name = "anchored-call-captured";
+/// The call as the probe wrote it, the media the run recorded, and the
+/// addresses the assertions name.
+struct Captured {
+    written: Vec<Datagram>,
+    recorded: Vec<MediaRecord>,
+    alice_sip: SocketAddr,
+    side_a: SocketAddr,
+    side_b: SocketAddr,
+}
+
+/// The anchored call with PCMA both ways, one telephone event from alice,
+/// her RTCP, and bob on hold then resumed, ended by alice's BYE.
+async fn captured_call(name: &str) -> Captured {
     let probe = Probe::default();
     let anchored = Anchored::on_harness(probe.harness(name), 8).await;
     let scene = &anchored.scene;
@@ -153,21 +178,31 @@ async fn an_anchored_call_read_back_from_its_capture_is_its_streams_on_its_legs(
     let alice_sip = scene.alice.addr();
     let (side_a, side_b) = (anchored.at(SIDE_A), anchored.at(SIDE_B));
     let report = anchored.finish().await;
+    let recorded = report.media().records().to_vec();
+    Captured { written: probe.written(), recorded, alice_sip, side_a, side_b }
+}
 
-    let flows = probe.read_back(name);
-    let seen = |records: &[rtp_trace::MediaRecord]| -> Vec<(SocketAddr, SocketAddr, Seen)> {
+fn addr(at: &str) -> SocketAddr {
+    at.parse().unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_anchored_call_read_back_from_its_capture_is_its_streams_on_its_legs() {
+    let name = "anchored-call-captured";
+    let Captured { written, recorded, alice_sip, side_a, side_b } = captured_call(name).await;
+    let flows = read_back(name, &written);
+    let seen = |records: &[MediaRecord]| -> Vec<(SocketAddr, SocketAddr, Seen)> {
         records.iter().map(|r| (r.from, r.to, r.seen)).collect()
     };
     let read = flows.media.trace().records();
-    assert_eq!(seen(read), seen(report.media().records()), "one record per packet the run sent");
+    assert_eq!(seen(read), seen(&recorded), "one record per packet the run sent");
 
     let [group] = &flows.groups[..] else { panic!("one call: {:?}", flows.groups) };
     let [a_leg, b_leg] = group.legs[..] else { panic!("two legs: {group:?}") };
     assert_eq!(flows.legs[a_leg].invite_addrs().map(|(from, _)| from), Some(alice_sip));
     let call = flows.media.call(group, DEFAULT_GAP_MS);
 
-    let (alice_at, bob_at): (SocketAddr, SocketAddr) =
-        (ALICE_MEDIA.parse().unwrap(), BOB_MEDIA.parse().unwrap());
+    let (alice_at, bob_at) = (addr(ALICE_MEDIA), addr(BOB_MEDIA));
     let paths: Vec<(SocketAddr, SocketAddr)> =
         call.streams.iter().map(|s| (s.view.flow.from, s.view.flow.to)).collect();
     for path in [(alice_at, side_a), (side_b, bob_at), (bob_at, side_b), (side_a, alice_at)] {
@@ -228,5 +263,62 @@ async fn an_anchored_call_read_back_from_its_capture_is_its_streams_on_its_legs(
         let alice_side = path.0 == above(alice_at) || path.1 == above(alice_at);
         let leg = flows.media.statements()[statement].leg;
         assert_eq!(leg, if alice_side { a_leg } else { b_leg }, "{path:?}");
+    }
+
+    let screening = flows.media.screen(&flows.legs, group, &call);
+    assert!(screening.signalled, "the call's SIP negotiated its media");
+    assert_eq!(screening.streams.len(), call.streams.len());
+    for (stream, verdict) in call.streams.iter().zip(&screening.streams) {
+        let flow = stream.view.flow;
+        assert_eq!(verdict.fitness, Fitness::Fit, "{flow:?}: {:?}", verdict.counts);
+        assert!(verdict.pass_through, "the relay's pair names {flow:?}");
+    }
+    assert!(screening.elsewhere.is_empty(), "{:?}", screening.elsewhere);
+}
+
+/// `written` with alice's numbering jumping by [`JUMP`] from her
+/// [`JUMP_AFTER`]th packet on, on every hop her packets cross: the relay
+/// forwards them unchanged, so the defect is alice's alone.
+fn jumped(written: &[Datagram]) -> Vec<Datagram> {
+    let ssrc_at = |d: &Datagram| match Seen::of(&d.payload).packet {
+        Packet::Rtp(rtp) => Some((rtp.ssrc, rtp.seq.get())),
+        _ => None,
+    };
+    let alice = written.iter().find(|d| d.src == addr(ALICE_MEDIA)).and_then(ssrc_at);
+    let (ssrc, first) = alice.expect("alice sent RTP");
+    written
+        .iter()
+        .cloned()
+        .map(|mut d| {
+            if let Some((s, seq)) = ssrc_at(&d) {
+                if s == ssrc && seq.wrapping_sub(first) >= JUMP_AFTER {
+                    d.payload[2..4].copy_from_slice(&seq.wrapping_add(JUMP).to_be_bytes());
+                }
+            }
+            d
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_capture_whose_caller_jumps_its_numbering_screens_her_stream_unfit() {
+    let name = "anchored-call-captured-jump";
+    let Captured { written, side_a, side_b, .. } = captured_call(name).await;
+    let flows = read_back(name, &jumped(&written));
+    let [group] = &flows.groups[..] else { panic!("one call: {:?}", flows.groups) };
+    let call = flows.media.call(group, DEFAULT_GAP_MS);
+    let screening = flows.media.screen(&flows.legs, group, &call);
+
+    let (alice_at, bob_at) = (addr(ALICE_MEDIA), addr(BOB_MEDIA));
+    let verdict = |from: SocketAddr, to: SocketAddr| {
+        let at = call.streams.iter().position(|s| (s.view.flow.from, s.view.flow.to) == (from, to));
+        &screening.streams[at.unwrap()]
+    };
+    let alices = verdict(alice_at, side_a);
+    assert_eq!(alices.fitness, Fitness::Unfit, "{:?}", alices.counts);
+    assert!(alices.counts.contains_key(&Kind::SequenceJump), "{:?}", alices.counts);
+    for (from, to) in [(side_b, bob_at), (bob_at, side_b), (side_a, alice_at)] {
+        let other = verdict(from, to);
+        assert_eq!(other.fitness, Fitness::Fit, "{from} to {to}: {:?}", other.counts);
     }
 }

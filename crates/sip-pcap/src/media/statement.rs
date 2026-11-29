@@ -5,8 +5,9 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
-use sip_message::sdp_stream::{first_audio_stream, StatedStream};
-use sip_message::{sniff, Method, SipMessage};
+use media_signalling::stated;
+use sip_message::sdp_stream::StatedStream;
+use sip_message::{Method, SipMessage};
 
 use crate::flow::{FlowLeg, FlowMsg, HopId, LegId};
 
@@ -114,15 +115,6 @@ fn author(caller: &str, own: &str) -> Author {
     } else {
         Author::Callee
     }
-}
-
-/// The first audio stream of `raw`'s session description, when it carries
-/// one.
-fn stated(raw: &[u8]) -> Option<StatedStream> {
-    if !sniff::content_type_is(raw, "application/sdp") {
-        return None;
-    }
-    first_audio_stream(sniff::body(raw)?)
 }
 
 /// For each hop of the leg, the From tag of the first INVITE with no To tag

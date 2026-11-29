@@ -2802,6 +2802,7 @@ dependencies = [
  "media-harness",
  "media-relay",
  "media-relay-core",
+ "rtp-rules",
  "rtp-trace",
  "rtp-wire",
  "scenario-harness",
@@ -2848,6 +2849,15 @@ name = "media-relay-core"
 version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "media-signalling"
+version = "0.1.0"
+dependencies = [
+ "rtp-rules",
+ "rtp-wire",
+ "sip-message",
 ]
 
 [[package]]
@@ -4360,6 +4370,7 @@ dependencies = [
  "http-net",
  "http-net-testkit",
  "layer-harness",
+ "media-signalling",
  "observe",
  "observe-testkit",
  "rfc-rules",
@@ -4755,7 +4766,9 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "flate2",
+ "media-signalling",
  "rfc-rules",
+ "rtp-rules",
  "rtp-trace",
  "rtp-wire",
  "schemars",

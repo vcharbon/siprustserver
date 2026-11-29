@@ -40,6 +40,8 @@ sip-net-testkit = { path = "../sip-net-testkit" }
 rtp-trace = { path = "../rtp-trace" }
 # The media rules a run with a media plane is gated by at `finish`.
 rtp-rules = { path = "../rtp-rules" }
+# What the run's SIP negotiated for its media, as those rules read it.
+media-signalling = { path = "../media-signalling" }
 rtp-wire = { path = "../rtp-wire" }
 layer-harness = { path = "../layer-harness" }
 seq-report = { path = "../seq-report" }

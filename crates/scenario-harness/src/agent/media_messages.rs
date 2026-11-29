@@ -1,21 +1,16 @@
 //! A run's SIP messages as their dialog's two ends saw them, whatever hops
 //! carried them: every copy of one message (a proxy's forward, a
 //! retransmission) folded into one, sent when its author first sent it and
-//! known when its taker first received it.
+//! known when its taker first received it, the bytes of its first copy
+//! kept.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
+use media_signalling::Message;
 use rtp_rules::Instants;
 use sip_message::sniff;
 use sip_net_testkit::RecordedSipEntry;
-
-/// One message: the bytes of its first copy, and its instants end to end.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Message<'a> {
-    pub raw: &'a [u8],
-    pub at: Instants,
-}
 
 /// What every copy of one message shares: its Call-ID, CSeq, start line,
 /// tags, RSeq and body.

@@ -4,7 +4,8 @@
 
 **Owner:** the reader of a capture's media in `crates/sip-pcap/src/media.rs` and
 `crates/sip-pcap/src/media/`: the statements in `statement.rs`, the records in `keep.rs`, the
-attachment in `attach.rs`, a call's media in `call.rs`. The example is
+attachment in `attach.rs`, a call's media in `call.rs`, its screening in `screen.rs`,
+`chain.rs` and `sessions.rs`, over `crates/media-signalling`. The example is
 `crates/media-anchor/tests/it/capture.rs`.
 
 Applies ADR-0071 (the media record, the payload hash, the stream view) to a capture, and serves
@@ -51,6 +52,31 @@ has no bind. Its only statement of where media flows is its own signalling.
    holds in force at the record's instant. Each RTP flow is read as a stream with the
    telephone-event payload type its attached description binds.
 
+6. **Screening.** A call's media is screened by the media rules in their screening use
+   (ADR-0072), within a capture's tolerance (`media/screen.rs`):
+   - *The chain.* The hops of the call's legs where an initial INVITE was seen, in the order
+     of its first one there. A step from a hop to the next is a copy when the first
+     statement of each side states the same addresses at both (a proxy, or an element that
+     re-originates the call with its descriptions untouched); a relay when the caller's side
+     of the far hop and the callee's side of the near hop both state other addresses than
+     the hop beyond; anything else otherwise (`media/chain.rs`).
+   - *The signalling.* One session per hop of the call that is no copy, every message seen
+     there read into it, known at its capture instant (`media/sessions.rs`). An element that
+     relays the media keeps the Call-ID and the tags on the captures measured, so a session
+     per Call-ID would merge its two sides; a session per hop with copies left out keeps one
+     per dialog end the media sees. The reading of offers, answers and endings is the
+     harness's own: `media-signalling` holds it for both.
+   - *The pairs.* At each relay step, the address the element states as the callee of the
+     near hop is paired with the one it states as the caller of the far hop, RTP with RTP
+     and RTCP with RTCP when distinct, from the earlier of the first two such statements (a
+     relay grants a session's two ports at once, and relays before the capture shows its
+     second description) and again at each statement that changes either. Where no step is
+     a relay, no pair is derived: the pass-through rule judges no stream of the call, and
+     the stream's verdict says it was not applied.
+   - *The verdict.* A finding counts on the stream whose flow it names, else on the stream
+     whose SSRC it names from the same host (its RTCP), else on no stream; a gating one
+     makes the stream unfit, an advisory one fit with notes.
+
 ## Consequences
 
 - A video stream, a second audio stream and a description in a multipart body are not read: their
@@ -60,3 +86,9 @@ has no bind. Its only statement of where media flows is its own signalling.
   address that derives the b-leg's Call-ID is joined by identity adjacency: the derived-Call-ID
   strategy asks for a shared hop, which only a loopback has.
 - A capture with no description keeps no media and reads as before.
+- An element that rewrites the SSRC, the numbering or the payload, or originates its own
+  RTCP, is no element that does not touch RTP: where its descriptions show it relaying,
+  its copies screen as invented. The verdict states what the rules found; it does not
+  guess what kind of element the capture holds.
+- A capture sees no delivery: an answer holds for both ends from its capture instant, and
+  no packet in is owed forwarding, so a packet an element kept is a note, never a breach.

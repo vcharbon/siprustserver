@@ -1,0 +1,21 @@
+[package]
+name = "media-signalling"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "What SIP negotiated for its media, as the media rules read it, pure: the messages of each session a caller names, read in order into the session's offers with their outcomes (RFC 3264 §4 over RFC 3261 §13, §14, RFC 3262 and RFC 3311), the first audio stream of each description, how the session ended, and the formats the rtpmaps bind. Shared by a harness reading its recorded SIP and a capture reader reading a capture's."
+
+[package.metadata.purity]
+tier = "pure"
+
+[package.metadata.ha]
+side = "blind"
+
+[lints]
+workspace = true
+
+[dependencies]
+rtp-rules = { path = "../rtp-rules" }
+rtp-wire = { path = "../rtp-wire" }
+sip-message = { path = "../sip-message", features = ["sniff"] }

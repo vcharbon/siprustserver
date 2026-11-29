@@ -10,6 +10,7 @@ ext .rs
 scan crates/media-anchor
 scan crates/media-relay
 scan crates/media-relay-core
+scan crates/media-signalling
 scan crates/rtp-player
 scan crates/rtp-player-core
 scan crates/rtp-rules

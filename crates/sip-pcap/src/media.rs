@@ -25,12 +25,19 @@
 //!   first packet that state its destination and its source
 //!   ([`Attachment`]); a call's media is the records attached to its legs
 //!   ([`CaptureMedia::call`]).
+//! - **Screening.** The media rules in their screening use over a call's
+//!   media ([`CaptureMedia::screen`]): against the sessions its hops state,
+//!   through the elements its descriptions show relaying the media, a
+//!   verdict per stream.
 //!
 //! ADR-0074 holds the decisions.
 
 mod attach;
 mod call;
+mod chain;
 mod keep;
+mod screen;
+mod sessions;
 mod statement;
 
 use std::collections::BTreeMap;
@@ -39,6 +46,7 @@ use rtp_trace::{Flow, MediaTrace};
 
 pub use attach::{AnnouncedBy, Attachment};
 pub use call::{AttachedStream, CallMedia};
+pub use screen::{CallScreening, StreamScreening};
 pub use statement::{Author, Statement};
 
 use crate::flow::FlowLeg;

@@ -26,6 +26,7 @@ tokio = { workspace = true }
 b2bua-harness = { path = "../b2bua-harness", features = ["media"] }
 call = { path = "../call" }
 media-harness = { path = "../media-harness" }
+rtp-rules = { path = "../rtp-rules" }
 rtp-trace = { path = "../rtp-trace" }
 rtp-wire = { path = "../rtp-wire" }
 scenario-harness = { path = "../scenario-harness" }
