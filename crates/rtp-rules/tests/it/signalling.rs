@@ -304,6 +304,35 @@ fn a_packet_a_millisecond_after_the_answer_that_closes_its_direction_fails_a_tes
     assert_eq!((closed.kind, closed.at_ms), (Kind::DirectionClosed, 2201));
 }
 
+/// Alice's first offer is send-only at 0 and bob answers it receive-only
+/// at 200: no exchange opened his direction before, so the millisecond his
+/// answer leaves in allows him nothing, whatever the grace.
+fn closed_from_the_first_answer(grace_ms: u64) -> rtp_rules::Report {
+    let first = answered(
+        described(ALICE_END, ALICE, 0, Direction::SendOnly),
+        described(BOB_END, BOB, 200, Direction::RecvOnly),
+    );
+    let signalling = Signalling {
+        sessions: vec![Session { exchanges: vec![first], ended: None, opening_unseen: false }],
+    };
+    let options = Options {
+        formats: formats(),
+        signalling: Some(signalling),
+        tolerance: Tolerance { grace_ms, ..Tolerance::EXACT },
+        ..Options::assert_exact()
+    };
+    check(&MediaTrace::new(records(spurt(BOB, ALICE, 0xb, 0, 1, 200))), options)
+}
+
+#[test]
+fn a_packet_in_the_millisecond_of_a_first_answer_that_closes_its_direction_fails_a_test() {
+    for grace_ms in [0, 80] {
+        let report = closed_from_the_first_answer(grace_ms);
+        let closed = only(&report);
+        assert_eq!((closed.kind, closed.at_ms), (Kind::DirectionClosed, 200), "grace {grace_ms}");
+    }
+}
+
 #[test]
 fn rtp_through_a_hold_fails_a_test() {
     let mut sent = spurt(ALICE, BOB, 0xa, 0, 250, 300);
