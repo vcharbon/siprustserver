@@ -326,6 +326,30 @@ fn a_481_behind_a_lost_copy_is_excused_only_where_its_re_send_left_after_the_bye
     }
 }
 
+/// §12.2.2: a dialog ends where the UAS takes the BYE, not where its first
+/// copy left. The request's re-send reached the UAS ahead of every delivered
+/// copy of a BYE whose first copy was lost on send, so the UAS held the dialog
+/// and the 481 is charged.
+#[test]
+fn a_481_is_charged_where_the_re_send_beat_a_bye_whose_first_copy_was_lost() {
+    let rule = RuleId::UnsupportedMethod405Allow;
+    let request = || in_dialog("FROBNICATE", B, "z9hG4bK-n", 2, A, B, "");
+    let bye = || in_dialog("BYE", B, "z9hG4bK-b", 3, A, B, "");
+    let then = vec![
+        lost_on_send(request(), 1),
+        sent(ALICE, bye(), SUT, 100),
+        lost_send(ALICE, bye(), SUT, 101),
+        re_emit(ALICE, request(), SUT, 150),
+        re_emit(ALICE, bye(), SUT, 200),
+        recv(ALICE, resp_with(200, 3, "BYE", "z9hG4bK-b", ""), SUT, 201),
+        recv(ALICE, resp_with(481, 2, "FROBNICATE", "z9hG4bK-n", ""), SUT, 600),
+    ];
+    let found = owed_rejection(rule, request(), then);
+    assert_eq!(found.len(), 1, "the re-send reached the UAS before any BYE copy: {found:?}");
+    assert_eq!((found[0].lane.as_str(), found[0].charged.as_deref()), (ALICE, Some(SUT)));
+    assert!(found[0].detail.contains("got 481"), "{}", found[0].detail);
+}
+
 /// A request whose copy is lost on send still owes its rejection: the
 /// requester retransmits it (RFC 3261 §17.1.2) and the UAS answers the copy
 /// it takes. The lane's view holds no retransmitted copy, but a view kept
