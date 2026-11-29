@@ -60,11 +60,76 @@ async fn ten_seconds(h: &Harness) {
 
 /// The run's listener judgement of alice hearing bob, as its report lists it.
 fn alice_heard(report: &RunReport) -> RfcFinding {
+    heard_by(report, "alice")
+}
+
+/// The run's listener judgement of `listener`, as its report lists it.
+fn heard_by(report: &RunReport, listener: &str) -> RfcFinding {
     let listened = report.rfc_findings().iter().filter(|f| f.rule.starts_with("listener-"));
-    let found = listened.clone().find(|f| f.lane == "alice-media");
+    let found = listened.clone().find(|f| f.lane == format!("{listener}-media"));
     found
         .cloned()
-        .unwrap_or_else(|| panic!("no judgement of alice: {:?}", listened.collect::<Vec<_>>()))
+        .unwrap_or_else(|| panic!("no judgement of {listener}: {:?}", listened.collect::<Vec<_>>()))
+}
+
+/// A call on a lossless fabric in which alice sends `events` telephone
+/// events of 100 ms, one a second, then talks 2 s more: what bob lost of
+/// her clip, as his judgement reads it, judged with thresholds wide enough
+/// that the run passes whatever the figure.
+async fn bob_hearing_events(name: &str, events: usize) -> RfcFinding {
+    let h = Harness::new(name);
+    h.listener_quality(ListenerQuality {
+        reported_up_to: Duration::from_millis(200),
+        fails_past: Duration::from_secs(60),
+    });
+    let (alice, bob) = (h.agent_auto("alice").await, h.agent_auto("bob").await);
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    for _ in 0..events {
+        h.advance(Duration::from_secs(1)).await;
+        alice.media().event(5, Duration::from_millis(100));
+    }
+    h.advance(Duration::from_secs(2)).await;
+    callflow::hangup(&mut dialog, &bob).await;
+    heard_by(&h.finish().await, "bob")
+}
+
+#[tokio::test(start_paused = true)]
+async fn five_telephone_events_cost_a_lossless_listener_nothing() {
+    let heard = bob_hearing_events("media-quality-five-events", 5).await;
+    assert!(
+        heard.detail.starts_with("bob heard alice's clip in its call 1: 0 ms lost"),
+        "{heard:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn ten_telephone_events_cost_a_lossless_listener_nothing() {
+    let heard = bob_hearing_events("media-quality-ten-events", 10).await;
+    assert!(
+        heard.detail.starts_with("bob heard alice's clip in its call 1: 0 ms lost"),
+        "{heard:?}"
+    );
+}
+
+/// Alice restarts her stream five times, a little over a second apart
+/// (RFC 3550 §8): each restart's first frame leaves at its own pace, and
+/// what she said is what she sent.
+#[tokio::test(start_paused = true)]
+async fn five_stream_restarts_cost_a_lossless_listener_nothing() {
+    let h = Harness::new("media-quality-five-restarts");
+    let (alice, bob) = (h.agent_auto("alice").await, h.agent_auto("bob").await);
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    for _ in 0..5 {
+        h.advance(Duration::from_millis(1010)).await;
+        alice.media().restart();
+    }
+    h.advance(Duration::from_secs(2)).await;
+    callflow::hangup(&mut dialog, &bob).await;
+    let heard = heard_by(&h.finish().await, "bob");
+    assert!(
+        heard.detail.starts_with("bob heard alice's clip in its call 1: 0 ms lost"),
+        "{heard:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
