@@ -187,6 +187,41 @@ fn duplicating(twice: Range<usize>, lost: Range<usize>) -> Alter {
     })
 }
 
+/// The relay replaces the payload of `silenced` of its RTP datagrams toward
+/// alice, counted from zero, with silence.
+fn silencing(silenced: Range<usize>) -> Alter {
+    Arc::new(move |n, datagram| {
+        let mut sent = datagram.to_vec();
+        if is_rtp(datagram) && silenced.contains(&n) {
+            for byte in sent.iter_mut().skip(RTP_HEADER) {
+                *byte = PCMU_SILENCE;
+            }
+        }
+        vec![sent]
+    })
+}
+
+/// The relay silences 40 of bob's packets, its 100th to its 139th toward
+/// alice. Each of alice's windows is the relay's 20 packets from a multiple
+/// of 20, since what she heard begins with its first and it loses none:
+/// the 5th and the 6th windows are silent, 800 ms heard silent or unclear,
+/// and nothing more is never heard than what the relay dropped before
+/// bob's side was stated.
+#[tokio::test(start_paused = true)]
+async fn windows_a_path_silences_are_charged_as_heard_silent() {
+    let (alice, not_stated) =
+        alice_through("anchored-silenced-windows", silencing(100..140), |h| {
+            h.waive(
+                WaiverScope::rule("media-pass-through", "the test relay silences 40 payloads")
+                    .on_party("relay"),
+            );
+        })
+        .await;
+    let never = (PTIME * not_stated).as_millis();
+    let figure = format!("({never} ms never heard, 800 ms heard silent or unclear)");
+    assert!(alice.contains(&figure), "{alice}");
+}
+
 /// The relay sends five of bob's packets twice and loses five others:
 /// alice took each of the first five once, so she never heard the 100 ms
 /// lost, beside what the relay dropped before bob's side was stated.
