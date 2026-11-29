@@ -40,8 +40,13 @@ pub(crate) struct StoreBytes {
 }
 
 /// One call's loss-fact store; see the module.
+///
+/// Lock order: `inner`, then `departures`. The actors' sink runs under
+/// `inner`; the dialog judges read `departures` alone, so a judge never
+/// waits behind the sink.
 pub(crate) struct LossStore {
     inner: Mutex<Inner>,
+    departures: Mutex<Departures>,
     /// The facts the call's outcome record states, told each lost copy.
     wire: Option<CallWire>,
 }
@@ -51,9 +56,14 @@ struct Inner {
     next: u64,
     lanes: Vec<LaneState>,
     copies: Copies,
-    departures: Departures,
     /// What the call's actors are handed each lost datagram as it is noted.
     sink: Option<LossSink>,
+}
+
+impl Inner {
+    fn new(lossy: bool) -> Self {
+        Inner { next: 0, lanes: Vec::new(), copies: Copies::new(lossy), sink: None }
+    }
 }
 
 /// One endpoint of the call, and the responses it took, each distinct
@@ -67,14 +77,8 @@ impl LossStore {
     /// The store of a call whose loss model loses or holds copies when
     /// `lossy`, telling `wire` each lost copy.
     pub(crate) fn new(lossy: bool, wire: Option<CallWire>) -> Arc<Self> {
-        let inner = Inner {
-            next: 0,
-            lanes: Vec::new(),
-            copies: Copies::new(lossy),
-            departures: Departures::default(),
-            sink: None,
-        };
-        Arc::new(LossStore { inner: Mutex::new(inner), wire })
+        let (inner, departures) = (Mutex::new(Inner::new(lossy)), Mutex::default());
+        Arc::new(LossStore { inner, departures, wire })
     }
 
     /// The call's loss facts as they stand: every copy kept, its place the
@@ -92,33 +96,23 @@ impl LossStore {
     /// final, as the departures kept show it.
     pub(crate) fn ahead_of_final(self: &Arc<Self>) -> AheadOfFinal {
         let store = self.clone();
-        AheadOfFinal::new(move |answer, end| {
-            store.inner.lock().unwrap().departures.ahead(answer, end)
-        })
+        AheadOfFinal::new(move |answer, end| store.departures.lock().unwrap().ahead(answer, end))
     }
 
     /// The heap bytes the store holds, an estimate by capacity
     /// ([`scenario_harness::held`]).
     pub(crate) fn held_bytes(&self) -> StoreBytes {
         let g = self.inner.lock().unwrap();
-        let Inner { next: _, lanes, copies, departures, sink: _ } = &*g;
-        StoreBytes {
-            facts: in_arc::<LossStore>(lanes.held_bytes() + copies.held_bytes()),
-            departures: departures.held_bytes(),
-        }
+        let Inner { next: _, lanes, copies, sink: _ } = &*g;
+        let facts = in_arc::<LossStore>(lanes.held_bytes() + copies.held_bytes());
+        StoreBytes { facts, departures: self.departures.lock().unwrap().held_bytes() }
     }
 
     /// Drop everything the store keeps: the call's last reader is done.
     pub(crate) fn free(&self) {
         let mut g = self.inner.lock().unwrap();
-        let lossy = g.copies.lossy();
-        *g = Inner {
-            next: g.next,
-            lanes: Vec::new(),
-            copies: Copies::new(lossy),
-            departures: Departures::default(),
-            sink: None,
-        };
+        *g = Inner { next: g.next, ..Inner::new(g.copies.lossy()) };
+        *self.departures.lock().unwrap() = Departures::default();
     }
 
     /// Keep one copy, and tell the actors and the outcome facts of it when
@@ -130,7 +124,7 @@ impl LossStore {
         (record, peer, fate): (Record, SocketAddr, Fate),
     ) {
         let mut g = self.inner.lock().unwrap();
-        let Inner { next, lanes, copies, departures, sink } = &mut *g;
+        let Inner { next, lanes, copies, sink } = &mut *g;
         let at = *next;
         *next += 1;
         let l = lane_of(lanes, lane);
@@ -145,6 +139,7 @@ impl LossStore {
             }
         }
         if record == Record::Sender {
+            let mut departures = self.departures.lock().unwrap();
             departures.sent(d);
             if fate == Fate::Delivered {
                 departures.departed(d, copies.sent_touched(l, peer, d));
@@ -180,9 +175,10 @@ impl CopyTap for LossStore {
 
     fn departed(&self, lane: &Lane, d: &Datagram<'_>, peer: SocketAddr) {
         let mut g = self.inner.lock().unwrap();
-        let Inner { lanes, copies, departures, .. } = &mut *g;
+        let Inner { lanes, copies, .. } = &mut *g;
         let l = lane_of(lanes, lane);
-        departures.departed(d, copies.sent_touched(l, peer, d));
+        let touched = copies.sent_touched(l, peer, d);
+        self.departures.lock().unwrap().departed(d, touched);
     }
 
     fn arrived(&self, lane: &Lane, d: &Datagram<'_>) {
