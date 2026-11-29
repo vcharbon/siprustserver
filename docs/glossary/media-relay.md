@@ -121,6 +121,62 @@ session silently.
 A worker given no media relay anchors no call (`b2bua::anchor`). Not a
 message anchor (a shape's message name), nor a max-duration anchor.
 
+**Media port**:
+What a worker asks of a media relay and what the relay answers
+(`b2bua::anchor::AnchorPort`), a session known by its name alone, from any
+node and any port on the relay pair:
+
+- `Open` names the session and the relay pair, with an interface per side
+  (none yet: the relay's choice). It is awaited at the call's opening and
+  answers the grant, the relay's address of each side, or a refusal; a
+  repeated `Open` answers the grant again.
+- `Far` states a side's far address: stream 0, the RTP and RTCP addresses,
+  the direction its party states (`sendrecv`, `sendonly`, `recvonly`,
+  `inactive`; a party at `0.0.0.0` receives nothing), and the commanding
+  node's notice address, a value the host gives the worker with its relay.
+- `Unaddressed` tells that a side's party names a domain; `Release` frees
+  the session and answers its report, or that nothing was held.
+- `List` answers the names the relay pair holds. `Probe`, for a test's
+  leak check, answers those names and how many named sessions the relay
+  granted and released over its life: the relay keeps a name only while it
+  holds its session.
+- Stream slots, transport profile, codec policy, keys, ICE and DTLS
+  material are declared and never set.
+
+No command carries a step or an epoch, and no node tests locally whether
+it may command a session. The release rule: any node holding a call's
+record releases the call's session by name. With a healthy link one node
+acts on a call at a time. Under a partition, or with a node removed while
+its process lives, nothing is guaranteed: one side's end can cut the
+session the other side still uses, and a session can be left held. The
+reconciliation and the relay's timeouts clean up afterwards.
+
+A worker holds its relay under node values (`b2bua::anchor::RelayBounds`):
+
+- **The opening's bound**, 200 ms by default, inside what the setup budget
+  has left. An `Open` not answered by then, or refused, gives the caller a
+  503 with the session's release still owed. The opening is still awaited,
+  off the call, for one retry bound: a grant landing then is released by
+  name.
+- **The breaker**: after a run of openings missed at their own bound (3 by
+  default) every opening is refused at once for a stated time (5 s), then
+  one opening is tried; its answer closes the breaker, its miss opens it
+  again. A refusal is an answer; an opening the setup budget cut first is no
+  miss.
+- **The command queue**, keyed by name: it keeps the latest `Far` of each
+  side and whether each side was told unaddressed; a `Release` drops its
+  name's queued commands. A name's commands leave in order, caller side,
+  callee side, release; names leave in the order first queued. Only
+  distinct names fill it: past its cap (10 000) a new opening is refused,
+  and no command handed over is ever dropped. A send not answered within
+  its bound (1 s), or unreachable, is retried with a backoff; a name whose
+  oldest command waited past the retry bound (30 s) is given up at the next
+  failed send, counted, and left to the reconciliation.
+- **The drain's flush**: a drained worker's exit waits, within the drain's
+  release flush bound, for the queue to be sent, as for the limiter's
+  release queue; what is left at the bound is given up, counted and logged.
+  A crash loses the queue.
+
 **Media feature**:
 The cargo feature `media` of `sip-message`, `b2bua-core`, `b2bua` and
 `b2bua-harness`, off by default; `media-anchor` turns it on, and so do the
@@ -179,20 +235,23 @@ An anchored call's relay session is left held, with no release, when:
   from carries no slot;
 - a record carrying the slot ends on a worker given no relay: that worker
   registers no anchor obligation, so nothing is released;
-- a worker given a relay drains and exits with releases still queued for
-  the relay: the drain flushes the limiter's queue only.
+- the worker's release is given up: the relay stayed unreachable past the
+  retry bound, or a drain's flush bound ended with it queued, or the worker
+  crashed with it queued;
+- an opening missed at its bound is granted after the retry bound.
 
-One node's commands, its allocations included, enter the in-process relay's
-one inbox in the order the node sent them, so its own allocation never
-reaches the relay after its own release of that session. Two nodes'
-commands are not so ordered: a node whose endpoint leaves the slice just
-after it sent an allocation may have it reach the relay after the release
-the node that took the call over sent at the call's end; a takeover copy's
-re-ask allocates inside its consult and only then reads that the call's
-primary wrote the call again, so its allocation may follow the release
-that primary sent at an end it reached meanwhile; and a relay reached over
-a network orders not even one node's commands. Such a late allocation
-leaves a session no record owes.
+A worker's opening is awaited by the call's turn and its other commands
+leave through its command queue, after the opening: on the in-process
+relay its allocation reaches the relay before its own release of that
+session, but for an opening missed at its bound, whose late grant is
+released once it lands. Two nodes' commands are not so ordered: a node
+whose endpoint leaves the slice just after it sent an allocation may have
+it reach the relay after the release the node that took the call over sent
+at the call's end; a takeover copy's re-ask allocates inside its consult
+and only then reads that the call's primary wrote the call again, so its
+allocation may follow the release that primary sent at an end it reached
+meanwhile; and a relay reached over a network orders not even one node's
+commands. Such a late allocation leaves a session no record owes.
 
 A node that no longer owns a call, its endpoint removed from the slice
 while its process lives or partitioned from the node that took the call
@@ -203,10 +262,8 @@ them, releases the session as on the node that owns the call. No node can
 tell locally that it still owns a call. The hazard is reached on a forced
 removal of a live process's endpoint or on a partition, not on a graceful
 rolling restart: a terminating endpoint stays in the slice until its
-process is gone (ADR-0031). A relay that ignores a release older than the
-session's latest allocation, and an allocation older than its latest
-release, would close the hazard and the late allocation above; no command
-carries the step it would need, and none is built.
+process is gone (ADR-0031). The release rule above accepts it.
 
-Nothing reclaims a session so left: no one reads the relay's inactivity
-notice.
+Nothing reclaims a session so left yet: no one reads the relay's inactivity
+notice, and the reconciliation that releases a session no node knows is
+still to come.
