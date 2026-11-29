@@ -11,12 +11,11 @@ use std::time::Duration;
 
 use layer_harness::{NetworkTag, Recorder};
 use media_harness::player::{Player, PlayerConfig, FRAME_SAMPLES, PTIME};
-use media_harness::{
-    classify, reference_clip, Classification, ClassifyOptions, ClipName, SendLedger,
-};
+use media_harness::{reference_clip, ClipName, SendLedger};
 use sip_net::{BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::{ParanoidSignalingNetwork, RecordingSignalingNetwork, RfcFinding};
 
+use super::judgement::{Hearing, JUDGED_FROM};
 use super::Voice;
 
 /// The first RTP port a voice binds: the start of the dynamic range RTP
@@ -101,9 +100,8 @@ impl Voices {
         port
     }
 
-    /// `listener` hears `speaker` in the current call of each: at the run's
-    /// end, what it heard in that call is `speaker`'s own clip, or no audio
-    /// when `speaker` never spoke in its own.
+    /// `listener` hears `speaker` in the current call of each, judged at the
+    /// run's end ([`Hearing::misheard`]).
     #[track_caller]
     pub(super) fn hears(&self, listener: Arc<Voice>, speaker: Arc<Voice>) {
         let (Some(listener_call), Some(speaker_call)) =
@@ -116,8 +114,8 @@ impl Voices {
 
     /// Let the run's calls go on, a packet time at a time, until each
     /// listener whose speaker talks now has heard one clip's packets in its
-    /// current call, three clips at most: a call hung up sooner is too short
-    /// to judge.
+    /// current call or its speaker said its clip twice the length the
+    /// judgement asks: a call hung up sooner may be too short to judge.
     pub(crate) async fn let_talk(&self) {
         let owing: Vec<(Arc<Voice>, Arc<Voice>, u64)> = lock(&self.hears)
             .iter()
@@ -128,9 +126,12 @@ impl Voices {
                 (h.listener.clone(), h.speaker.clone(), due)
             })
             .collect();
+        let enough = JUDGED_FROM.saturating_mul(2);
         for _ in 0..TALK_STEPS {
             let owed = owing.iter().any(|(listener, speaker, due)| {
-                speaker.talking() && listener.player.packets_heard() < *due
+                speaker.talking()
+                    && listener.player.packets_heard() < *due
+                    && speaker.said_so_far() < enough
             });
             if !owed {
                 return;
@@ -166,9 +167,8 @@ impl Voices {
         self.sends.check();
     }
 
-    /// The listener judgement: each listener heard, in its call, its
-    /// speaker's own clip, or no audio from a speaker that never spoke in
-    /// its own. A gating finding of rule [`LISTENER_RULE`] per listener
+    /// The listener judgement ([`Hearing::misheard`]) of each listener in
+    /// its call. A gating finding of rule [`LISTENER_RULE`] per listener
     /// judged wrong, on the listener's media lane, its speaker's the
     /// counterpart; none when every listener heard right.
     pub(crate) fn misheard_findings(&self) -> Vec<RfcFinding> {
@@ -193,7 +193,7 @@ impl Voices {
     pub(crate) fn misheard_failure(&self, run: &str) -> Option<String> {
         let wrong: Vec<String> = self.misheard_findings().into_iter().map(|f| f.detail).collect();
         (!wrong.is_empty()).then(|| {
-            format!("[{run}] red because a listener heard the wrong audio:\n{}", wrong.join("\n"))
+            format!("[{run}] red because the listener judgement failed:\n{}", wrong.join("\n"))
         })
     }
 
@@ -207,53 +207,6 @@ impl Voices {
 /// The lane of `agent`'s media bind.
 fn media_lane(agent: &str) -> String {
     format!("{agent}-media")
-}
-
-/// A listener hearing a speaker, each in one call of its own, by the index of
-/// that call among those it took part in.
-struct Hearing {
-    listener: Arc<Voice>,
-    listener_call: usize,
-    speaker: Arc<Voice>,
-    speaker_call: usize,
-}
-
-impl Hearing {
-    /// What the listener heard of the speaker in its call, when it is not
-    /// what the run expects.
-    fn misheard(&self) -> Option<String> {
-        let (listener, speaker) = (&self.listener, &self.speaker);
-        let heard = listener.player.heard().pcm;
-        let (from, until) = listener.span(self.listener_call);
-        let until = until.map_or(heard.len(), |m| m.samples);
-        let samples = heard.get(from.samples..until).unwrap_or_default();
-        let verdict = classify(samples, &ClassifyOptions::default());
-        let seconds = samples.len() as f64 / f64::from(media_harness::CLIP_SAMPLE_RATE);
-        let what = match verdict.matched {
-            Some(clip) => format!("{clip}'s clip"),
-            None => format!("{:?}", verdict.classification),
-        };
-        let call = self.listener_call.saturating_add(1);
-        if speaker.spoke_in(self.speaker_call) {
-            (verdict.matched != Some(speaker.clip)).then(|| {
-                format!(
-                    "{} heard {what} over {seconds:.2} s in its call {call}, not {}'s own clip ({})",
-                    listener.agent, speaker.agent, speaker.clip
-                )
-            })
-        } else {
-            let audible = matches!(
-                verdict.classification,
-                Classification::Matched | Classification::Ambiguous
-            );
-            audible.then(|| {
-                format!(
-                    "{} heard {what} in its call {call} where {} said nothing",
-                    listener.agent, speaker.agent
-                )
-            })
-        }
-    }
 }
 
 /// The packets `clip` is said in, one frame each.

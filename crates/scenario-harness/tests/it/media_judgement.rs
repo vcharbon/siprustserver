@@ -165,3 +165,17 @@ async fn a_bye_by_hand_straight_after_the_answer_is_too_short_to_judge() {
     assert!(failed.panic.contains("alice's call 1 is too short to judge"), "{}", failed.panic);
     assert!(failed.panic.contains("bob's call 1 is too short to judge"), "{}", failed.panic);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_call_too_short_to_judge_passes_once_its_parties_expect_no_judgement() {
+    let h = Harness::new("media-judged-early-bye-unjudged");
+    let (alice, bob) = parties(&h).await;
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    alice.media().expect_no_judgement();
+    bob.media().expect_no_judgement();
+    let mut bye = dialog.bye().await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+    assert!(alice.media().heard().packets > 0, "bob's media reached alice");
+    h.finish().await;
+}

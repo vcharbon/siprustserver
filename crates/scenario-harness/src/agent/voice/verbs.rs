@@ -108,9 +108,11 @@ impl AgentMedia {
         self.voice().take_answer(response.body(), response.call_id().as_str());
     }
 
-    /// The agent's listener judgement at the run's end: in the current call
-    /// of each, it heard `speaker`'s own clip, or no audio when `speaker`
-    /// never spoke in its own.
+    /// The agent's listener judgement at the run's end, over the current
+    /// call of each: what it heard, window by window, is `speaker`'s own
+    /// clip over what `speaker` said, said for one clip's length at least;
+    /// no audio when the test silenced `speaker` or this agent holds the
+    /// call. A `speaker` the test let speak and that sent nothing fails it.
     #[track_caller]
     pub fn hears(&self, speaker: &Agent) {
         let Some(run) = &self.hold.run else {
@@ -136,7 +138,8 @@ impl AgentMedia {
 
     /// Stay silent from now on: the agent sends nothing, its stream stays
     /// open. A party silent from before its call never spoke: its listeners
-    /// are judged to hear no audio.
+    /// are judged to hear no audio. One silenced in its call is judged over
+    /// what it said before.
     #[track_caller]
     pub fn silence(&self) {
         self.voice().say(None);
@@ -149,14 +152,24 @@ impl AgentMedia {
     pub fn event(&self, event: u8, duration: Duration) {
         let tone = ToneEvent::new(event, duration, 10)
             .unwrap_or_else(|e| panic!("{}'s event {event}: {e}", self.agent));
-        self.voice().play_then_talk(Script::new().then(Verb::Event(tone)), "send an event");
+        let script = Script::new().then(Verb::Event(tone));
+        self.voice().play_then_talk(script, duration, "send an event");
     }
 
     /// Restart the agent's stream now, a new SSRC, sequence and timestamp
     /// (RFC 3550 §8), then go on saying what it says.
     #[track_caller]
     pub fn restart(&self) {
-        self.voice().play_then_talk(Script::new().then(Verb::Restart), "restart its stream");
+        let script = Script::new().then(Verb::Restart);
+        self.voice().play_then_talk(script, Duration::ZERO, "restart its stream");
+    }
+
+    /// Declare that what the agent hears in its current call is not judged
+    /// at the run's end: a call whose subject is elsewhere and that may be
+    /// too short to judge.
+    #[track_caller]
+    pub fn expect_no_judgement(&self) {
+        self.voice().unjudged();
     }
 
     /// Hold the call: the agent's next offer states send-only (RFC 3264

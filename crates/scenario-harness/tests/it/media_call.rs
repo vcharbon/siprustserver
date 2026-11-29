@@ -80,7 +80,7 @@ async fn a_party_that_says_the_wrong_clip_fails_the_run_on_what_its_listener_hea
         h.finish().await;
     })
     .await;
-    assert!(failed.digest().contains("heard the wrong audio"), "{}", failed.panic);
+    assert!(failed.digest().contains("the listener judgement failed"), "{}", failed.panic);
     assert!(failed.panic.contains("alice heard charlie's clip"), "{}", failed.panic);
     assert!(!failed.panic.contains("bob heard"), "{}", failed.panic);
 }
@@ -108,7 +108,7 @@ async fn a_run_dropped_without_finish_meets_the_listener_judgement() {
         drop(h);
     })
     .await;
-    assert!(failed.digest().contains("heard the wrong audio"), "{}", failed.panic);
+    assert!(failed.digest().contains("the listener judgement failed"), "{}", failed.panic);
     assert!(failed.panic.contains("alice heard charlie's clip"), "{}", failed.panic);
 }
 
