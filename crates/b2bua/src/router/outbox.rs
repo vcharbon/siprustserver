@@ -350,8 +350,8 @@ impl Outboxes {
 /// Wait until `fence` clears `call_ref`, then tell the head entry, queued
 /// with the call's live copy at backup generation `read`, why it leaves:
 /// [`Released::Superseded`] when the fence held or rechecks the call and its
-/// stored record says the backup wrote the call since, as a turn's landing
-/// reads it (ADR-0045 item 12), `released` otherwise.
+/// backup wrote or deleted the stored record since (ADR-0045 item 12),
+/// `released` otherwise.
 async fn past_the_fence(
     fence: &crate::repl::ThawFence,
     call_ref: &str,
@@ -361,7 +361,7 @@ async fn past_the_fence(
     let fenced = fence.holds_effects(call_ref) || fence.rechecks(call_ref);
     fence.cleared(call_ref).await;
     match read {
-        Some(read) if fenced && fence.backup_wrote_since(call_ref, read).await => {
+        Some(read) if fenced && fence.backup_wrote_or_deleted_since(call_ref, read).await => {
             Released::Superseded
         }
         _ => released,

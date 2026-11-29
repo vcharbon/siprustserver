@@ -339,6 +339,17 @@ impl ThawFence {
         stored.and_then(|(copy, _)| copy.topology).is_some_and(|t| t.bak_gen > read)
     }
 
+    /// [`backup_wrote_since`](Self::backup_wrote_since), the backup's delete
+    /// of the stored record included: read for a call a committed turn
+    /// stored, so a call still live here with no stored record had it deleted
+    /// by its backup (its discharge, ADR-0047 D8).
+    pub(crate) async fn backup_wrote_or_deleted_since(&self, call_ref: &str, read: i64) -> bool {
+        match self.0.calls.peek_reclaimable_raw(call_ref).await {
+            Some((copy, _)) => copy.topology.is_some_and(|t| t.bak_gen > read),
+            None => self.0.calls.topology(call_ref).is_some(),
+        }
+    }
+
     /// The backup of `call_ref` when this node is its primary.
     fn backup_of(&self, call_ref: &str) -> Option<String> {
         let topology = self.0.calls.topology(call_ref)?;
