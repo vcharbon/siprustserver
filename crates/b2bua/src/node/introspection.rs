@@ -25,8 +25,10 @@ impl B2buaCore {
     }
 
     /// What the command queue of the media relay this worker was given
-    /// holds now: the commands waiting and in flight, and how long the
-    /// oldest waiting one has waited; `None` for a worker given none.
+    /// holds now: the commands waiting and in flight, and how long the one
+    /// that could be sent first has waited for a place
+    /// ([`RelayBacklog`](crate::anchor::RelayBacklog)); `None` for a worker
+    /// given none.
     #[cfg(feature = "media")]
     pub fn relay_backlog(&self) -> Option<crate::anchor::RelayBacklog> {
         self.ctx.anchor.as_ref().map(crate::anchor::WorkerRelay::backlog)
