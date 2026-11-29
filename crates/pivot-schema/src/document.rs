@@ -12,17 +12,15 @@
 //! **Emptiness is uniform**: every optional collection is OMITTED when empty.
 //! Never `[]`, never `{}`, never `null`. No field's emptiness carries meaning.
 
-use std::collections::BTreeMap;
-
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::call::Call;
 use crate::case::Case;
 use crate::deviation::Deviation;
 use crate::flow::FlowNode;
 use crate::identity::Identity;
+use crate::media::CaseMedia;
 use crate::must_fail::MustFail;
 use crate::placement::{Actor, Endpoint, Leg};
 use crate::postcondition::Postconditions;
@@ -75,11 +73,10 @@ pub struct PivotV3 {
     /// What must hold once the flow has run and everything has settled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub postconditions: Option<Postconditions>,
-    /// RESERVED (§12): the deployment-extensible media vocabulary. Nothing
-    /// reads it yet; it exists so the vocabulary lands additively rather than
-    /// as a version bump.
+    /// The shape of each RTP stream the capture showed on a leg (§12).
+    /// Omitted where none was seen; nothing reads it yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub media: Option<BTreeMap<String, Value>>,
+    pub media: Option<CaseMedia>,
     /// Budgets stated once.
     pub timing: Timing,
 }

@@ -48,6 +48,7 @@ pub mod flow;
 pub mod identity;
 pub mod known_bug;
 pub mod lint;
+pub mod media;
 pub mod msg;
 pub mod must_fail;
 pub mod placement;

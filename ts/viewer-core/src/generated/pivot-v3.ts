@@ -358,13 +358,10 @@ export interface PivotV3 {
    */
   legs: Leg[]
   /**
-   * RESERVED (§12): the deployment-extensible media vocabulary. Nothing
-   * reads it yet; it exists so the vocabulary lands additively rather than
-   * as a version bump.
+   * The shape of each RTP stream the capture showed on a leg (§12).
+   * Omitted where none was seen; nothing reads it yet.
    */
-  media?: {
-    [k: string]: unknown
-  } | null
+  media?: CaseMedia | null
   /**
    * The failures this run MUST produce. A document that declares any is a
    * NEGATIVE case: it replays a source whose non-compliance this platform
@@ -1646,6 +1643,164 @@ export interface Media {
   rtp: string
 }
 /**
+ * The media of a case: its streams.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "CaseMedia".
+ */
+export interface CaseMedia {
+  /**
+   * One per RTP stream (one sender, one destination, one SSRC) the
+   * capture showed on a leg of the document, ordered by its first
+   * packet.
+   */
+  streams: MediaStream[]
+}
+/**
+ * One RTP stream on one leg.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "MediaStream".
+ */
+export interface MediaStream {
+  /**
+   * The median time between two consecutive packets: its packet time.
+   * Absent for a stream of one packet.
+   */
+  interval_us_p50?: number | null
+  /**
+   * The leg whose dialog's description stated one of its addresses.
+   */
+  leg: string
+  /**
+   * The packets after the first with the marker bit set, telephone
+   * events left out.
+   */
+  markers_us?: number[]
+  observed: ObservedStream
+  /**
+   * Its RTP packets, the capture's copies of one counted once.
+   */
+  packets: number
+  /**
+   * Each payload type it carried, in the order it first carried each;
+   * its first and last packet, not its runs.
+   */
+  payload_types: StreamPayload[]
+  /**
+   * The SSRC of the stream it took over from: the same sender to the
+   * same destination, which stopped as this one started.
+   */
+  replaces_ssrc?: number | null
+  /**
+   * The RTCP its SSRC sent from its sender's host.
+   */
+  rtcp?: StreamRtcp | null
+  /**
+   * Who sends it on that leg: the leg's actor (`peer`), so the replay
+   * plays it, or the system under test (`sut`), so the replay receives
+   * it.
+   */
+  sender: "peer" | "sut"
+  /**
+   * From its first packet to its last.
+   */
+  span_us: number
+  ssrc: number
+  start: StreamStart
+  /**
+   * The spans its sender sent without a silence past the flows
+   * document's gap (200 ms); a gap is the time between two. Each ends
+   * within a millisecond of its last packet.
+   */
+  talkspurts: Talkspurt[]
+  /**
+   * Its RFC 4733 events, by the telephone-event payload type its
+   * description binds.
+   */
+  telephone_events?: StreamEvent[]
+  /**
+   * The commonest RTP timestamp step between two consecutive packets of
+   * its first payload type.
+   */
+  timestamp_step?: number | null
+}
+/**
+ * The stream in the flows document the case was cut from.
+ */
+export interface ObservedStream {
+  /**
+   * The group index in the flows document.
+   */
+  group: number
+  /**
+   * The stream index within that group's media.
+   */
+  stream: number
+}
+/**
+ * One payload type of a stream.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "StreamPayload".
+ */
+export interface StreamPayload {
+  from_us: number
+  packets: number
+  pt: number
+  until_us: number
+}
+/**
+ * A stream's RTCP.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "StreamRtcp".
+ */
+export interface StreamRtcp {
+  /**
+   * The median time between two compounds; absent for one compound.
+   */
+  interval_us_p50?: number | null
+  packets: number
+}
+/**
+ * Its first packet, against the signalling.
+ */
+export interface StreamStart {
+  /**
+   * Its first packet after that step's observed instant; negative only
+   * before the leg's first step.
+   */
+  after_us: number
+  /**
+   * The latest step of its leg observed at or before its first packet,
+   * else the leg's first step.
+   */
+  step: string
+}
+/**
+ * A span a stream's sender sent without a gap.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "Talkspurt".
+ */
+export interface Talkspurt {
+  from_us: number
+  until_us: number
+}
+/**
+ * One RFC 4733 event as a record shows it: when its first packet was
+ * sent and how many it took. Its code, duration and end bit ride the
+ * payload, which a record does not keep.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "StreamEvent".
+ */
+export interface StreamEvent {
+  at_us: number
+  packets: number
+}
+/**
  * One failure this run must produce, at or immediately after one step.
  *
  * This interface was referenced by `PivotV3`'s JSON-Schema
@@ -2261,6 +2416,23 @@ export interface MultipartBody1 {
   multipart: Multipart
 }
 /**
+ * Where a stream sits in the flows document: the per-flow payload cache's
+ * key, with the capture `case.source` names.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "ObservedStream".
+ */
+export interface ObservedStream1 {
+  /**
+   * The group index in the flows document.
+   */
+  group: number
+  /**
+   * The stream index within that group's media.
+   */
+  stream: number
+}
+/**
  * A tier-2 reference the numbering plan resolved.
  *
  * This interface was referenced by `PivotV3`'s JSON-Schema
@@ -2337,6 +2509,24 @@ export interface ShapeBody1 {
    * Which shape the expectation asserts.
    */
   mode: "sdp-present" | "absent" | "multipart-present"
+}
+/**
+ * A stream's first packet against the signalling.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "StreamStart".
+ */
+export interface StreamStart1 {
+  /**
+   * Its first packet after that step's observed instant; negative only
+   * before the leg's first step.
+   */
+  after_us: number
+  /**
+   * The latest step of its leg observed at or before its first packet,
+   * else the leg's first step.
+   */
+  step: string
 }
 /**
  * Budgets stated once for the whole case.
