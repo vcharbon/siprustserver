@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use call::Call;
+use call::{Call, Leg};
 use sip_message::{anchor_description, anchored_stream, Bytes};
 
 use super::{anchor_of, facing, session_owed, set_anchor, PartyAddress};
@@ -40,14 +40,16 @@ pub fn anchor_on_leg(
     (joined, Some(at))
 }
 
-/// The INVITE `effect` dials on `leg_id` of an anchored `call`, its
+/// The INVITE `effect` dials on `leg` of an anchored `call`, its
 /// description, written by `by` (`None`: the caller, her INVITE's
 /// description), moved onto the callee side and a peer author's address
-/// noted. A body that is not one description whole (a multipart body)
-/// leaves as it is.
+/// noted. The leg's record of the INVITE is rebound to the moved bytes, so
+/// every copy a node sends from the record is the INVITE that left
+/// (RFC 3261 §17.1.1.2). A body that is not one description whole (a
+/// multipart body) leaves as it is.
 pub fn anchor_dialled_invite(
     call: &mut Call,
-    leg_id: &str,
+    leg: &mut Leg,
     by: Option<Author<'_>>,
     effect: &mut OutboundSipEffect,
 ) {
@@ -57,10 +59,11 @@ pub fn anchor_dialled_invite(
     }
     let caller = call.a_leg.leg_id.clone();
     let author = by.unwrap_or(Author::Leg(&caller));
-    let Some(moved) = anchored(call, leg_id, author, Carried::Opening, req.body()) else {
+    let Some(moved) = anchored(call, &leg.leg_id, author, Carried::Opening, req.body()) else {
         return;
     };
     if let Ok(dialled) = req.thaw().with_body(Bytes::from(moved)).freeze() {
+        call::helpers::restate_leg_invite(leg, req.image(), dialled.image());
         effect.body = OutboundBody::Request(dialled);
     }
 }

@@ -341,7 +341,7 @@ pub fn admitted(
         BodyUpdate::Keep | BodyUpdate::AttachParts(_) => None,
         BodyUpdate::Drop | BodyUpdate::Replace(_) => Some(relay::Author::Stack),
     };
-    crate::anchor::anchor_dialled_invite(&mut call, leg_id, dialled_by, &mut effect);
+    crate::anchor::anchor_dialled_invite(&mut call, &mut leg, dialled_by, &mut effect);
     // The route's adds yield to the INVITE as minted.
     let adds = route.update_headers.as_ref().map(b2bua_sdk::header_update::header_adds);
     skipped.extend(crate::rules::stated_headers::add_to_minted(

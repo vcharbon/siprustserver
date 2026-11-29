@@ -22,10 +22,10 @@ pub(crate) fn anchor_on_leg(
     (body, description)
 }
 
-/// Leaves the dialled INVITE and the call as they are.
+/// Leaves the dialled INVITE, its leg and the call as they are.
 pub(crate) fn anchor_dialled_invite(
     _call: &mut Call,
-    _leg_id: &str,
+    _leg: &mut call::Leg,
     _by: Option<Author<'_>>,
     _effect: &mut OutboundSipEffect,
 ) {
