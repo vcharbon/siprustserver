@@ -120,15 +120,27 @@ pub struct LegFold {
     offer: Option<Offer>,
 }
 
-/// An offer a request made (RFC 3264 §4): the request's CSeq and the leg's
-/// descriptions from before it, which its refusal restores (RFC 3261
-/// §14.1).
+/// An offer a request made (RFC 3264 §4): the way it crossed, the
+/// request's CSeq and the leg's descriptions from before it, which its
+/// refusal restores (RFC 3261 §14.1); a retransmission of the request
+/// keeps them.
 #[derive(Debug, Clone)]
 struct Offer {
+    dir: Dir,
     cseq: Option<u32>,
     method: Option<String>,
     local: Option<StatedStream>,
     remote: Option<StatedStream>,
+}
+
+impl Offer {
+    /// Whether `wire`, crossing the leg in `dir`, is this offer's request
+    /// again: a retransmission.
+    fn repeated_by(&self, dir: Dir, wire: &[u8]) -> bool {
+        self.dir == dir
+            && self.cseq == sniff::cseq_number(wire)
+            && self.method == sniff::cseq_method_token(wire)
+    }
 }
 
 impl LegFold {
@@ -190,8 +202,10 @@ impl LegFold {
         };
         self.answered(wire, now_ms, &mut acts);
         if let Some(stream) = sniff::body(wire).and_then(first_audio_stream) {
-            if sniff::req_method(wire).is_some() {
+            let repeated = self.offer.as_ref().is_some_and(|offer| offer.repeated_by(dir, wire));
+            if sniff::req_method(wire).is_some() && !repeated {
                 self.offer = Some(Offer {
+                    dir,
                     cseq: sniff::cseq_number(wire),
                     method: sniff::cseq_method_token(wire),
                     local: self.local.clone(),
