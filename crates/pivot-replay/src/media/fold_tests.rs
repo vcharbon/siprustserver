@@ -405,3 +405,43 @@ fn a_refused_offer_leaves_the_session_as_it_was_and_the_direction_open_again() {
         assert_eq!(refused, [Act::Withhold(false)], "RFC 3261 §14.1, ours: {ours}");
     }
 }
+
+#[test]
+fn an_answerer_withholds_what_falls_due_before_it_sends_its_answer() {
+    let mut fold = fold(0);
+    let acts = told(
+        &mut fold,
+        vec![
+            Event::In(0, invite(1, false, &sdp(RELAY_A, "0", ""))),
+            Event::Step(5, "s5"),
+            Event::Out(120, answer(200, "1 INVITE", &sdp(OFFER, "0", ""))),
+        ],
+    );
+    assert_eq!(
+        acts,
+        [
+            Act::Withhold(true),
+            Act::Play { index: 0, to: addr(RELAY_A), restart: false },
+            Act::Withhold(false)
+        ],
+        "RFC 3264 §6: the answerer sends once it sent its answer"
+    );
+}
+
+#[test]
+fn an_offerer_in_its_answer_withholds_nothing_and_waits_for_the_ack_s_address() {
+    let mut fold = fold(0);
+    let acts = told(
+        &mut fold,
+        vec![
+            Event::In(0, invite(1, false, "")),
+            Event::Step(5, "s5"),
+            Event::Out(120, answer(200, "1 INVITE", &sdp(OFFER, "0", ""))),
+            Event::In(
+                200,
+                message("ACK sip:alice@example.com SIP/2.0", "1 ACK", true, &sdp(RELAY_A, "0", "")),
+            ),
+        ],
+    );
+    assert_eq!(acts, [Act::Play { index: 0, to: addr(RELAY_A), restart: false }]);
+}
