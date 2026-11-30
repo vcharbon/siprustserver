@@ -79,30 +79,34 @@ fn an_entry_applying_to_no_message_is_left_out_before_the_bound() {
     assert!(reports[1].starts_with("stated header: 2 entries"), "{reports:?}");
 }
 
-/// A method the stack never sends in a call, another spelling of one it
-/// sends, the responses to a CANCEL (the transaction layer's) and a
-/// provisional to a BYE name no message; a final to a BYE does.
+/// A request of a method the stack never sends in a call or of another
+/// spelling of one it sends, the responses to a CANCEL (the transaction
+/// layer's) or to a method name that is no token, and a provisional to a BYE
+/// name no message; the finals to a BYE, to a SUBSCRIBE and to a method of
+/// any other spelling, which the stack answers itself, do.
 #[test]
-fn a_method_the_stack_never_sends_is_left_out_before_the_bound() {
+fn a_method_the_stack_never_sends_nor_answers_is_left_out_before_the_bound() {
     let method = |m: &str| MessageKind::Request(RequestKind::Method(m.into()));
     let answers =
         |m: &str, statuses| MessageKind::Response { to: RequestKind::Method(m.into()), statuses };
     let mut by_kind = vec![
         statement(method("bye"), None, "X-Lower-Case"),
         statement(method("SUBSCRIBE"), None, "X-Subscribe"),
-        statement(answers("bye", Statuses::Finals), None, "X-Lower-Case-Answer"),
         statement(answers("CANCEL", Statuses::Class(2)), None, "X-Cancel-Answer"),
         statement(answers("BYE", Statuses::Class(1)), None, "X-Bye-Provisional"),
+        statement(answers("NO TOKEN", Statuses::Finals), None, "X-No-Token"),
+        statement(answers("", Statuses::Finals), None, "X-No-Method"),
     ];
-    by_kind.extend(listing(KINDS_MAX - 1));
-    by_kind.push(statement(answers("BYE", Statuses::Finals), None, "X-Bye-Final"));
+    by_kind.extend(listing(KINDS_MAX - 3));
+    let answered = ["BYE", "SUBSCRIBE", "bye"];
+    by_kind.extend(answered.map(|m| statement(answers(m, Statuses::Finals), None, m)));
     let mut set = StatedHeaders { by_kind, ..StatedHeaders::default() };
     let reports = details(&hold_stated(&mut set));
-    let mut expected: Vec<String> = (0..KINDS_MAX - 1).map(|i| format!("X-{i}")).collect();
-    expected.push("X-Bye-Final".into());
+    let mut expected: Vec<String> = (0..KINDS_MAX - 3).map(|i| format!("X-{i}")).collect();
+    expected.extend(answered.map(String::from));
     assert_eq!(names(&set), expected);
     assert_eq!(reports.len(), 1, "{reports:?}");
-    assert!(reports[0].starts_with("stated header: 5 entries"), "{reports:?}");
+    assert!(reports[0].starts_with("stated header: 6 entries"), "{reports:?}");
 }
 
 /// Advertisements for a request other than an INVITE leave the bound to the

@@ -63,11 +63,6 @@ impl RequestKind {
             RequestKind::DialogCreatingInvite | RequestKind::ReInvite => true,
         }
     }
-
-    /// True iff the kind names the method `method` alone.
-    pub fn is_method(&self, method: &str) -> bool {
-        matches!(self, RequestKind::Method(named) if named == method)
-    }
 }
 
 const INVITE: &str = "INVITE";

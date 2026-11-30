@@ -168,22 +168,22 @@ fn of_kind<'s>(
 
 /// True iff `statement` can change a message the stack stamps: it states a
 /// header, and its kind names a message sent on its face: a request of a
-/// method the stack sends inside a call ([`super::sent_methods::names_sent`]),
-/// or a response to one that the stack builds itself, other than a
-/// `100 Trying`. Every response to a CANCEL is the transaction layer's, and a
-/// request other than an INVITE takes no provisional from the stack.
+/// method the stack sends inside a call ([`super::kind_methods::names_sent`]),
+/// or a response, other than a `100 Trying`, to a method the stack receives
+/// inside a call, ACK and CANCEL excepted
+/// ([`super::kind_methods::names_answered`]): the answers it relays and the
+/// ones it builds itself, a refusal of a method it carries in no dialog
+/// included. A request other than an INVITE takes no provisional from the
+/// stack.
 pub fn can_stamp(statement: &KindStatement) -> bool {
-    let builds_a_response = |to: &RequestKind, statuses: Statuses| {
+    let sends_a_response = |to: &RequestKind, statuses: Statuses| {
         let trying_alone = statuses == Statuses::Code(100);
         let provisionals_only = !to.names_invites() && !statuses.names_a_final();
-        super::sent_methods::names_sent(to)
-            && !to.is_method("CANCEL")
-            && !trying_alone
-            && !provisionals_only
+        super::kind_methods::names_answered(to) && !trying_alone && !provisionals_only
     };
     let named = match &statement.kind {
-        MessageKind::Request(request) => super::sent_methods::names_sent(request),
-        MessageKind::Response { to, statuses } => builds_a_response(to, *statuses),
+        MessageKind::Request(request) => super::kind_methods::names_sent(request),
+        MessageKind::Response { to, statuses } => sends_a_response(to, *statuses),
     };
     !statement.headers.is_empty() && named && statement.kind.can_be_sent(statement.toward)
 }

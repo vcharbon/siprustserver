@@ -16,6 +16,7 @@ pub mod ended_dialog_2xx;
 pub mod evidence;
 pub mod executor;
 pub mod invariants;
+pub mod kind_methods;
 pub mod kinds_held;
 pub mod lifecycle_delivery;
 pub mod method_table;
@@ -27,7 +28,6 @@ pub mod refer_transfer;
 pub mod relay;
 pub mod relay_first_18x;
 pub mod release_reroute;
-pub mod sent_methods;
 pub mod service;
 pub mod stated_headers;
 
