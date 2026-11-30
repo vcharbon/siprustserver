@@ -246,6 +246,26 @@ own required node affinity states. Takes the root.
 {{- end }}
 
 {{/*
+The node taints a worker tolerates forever, effect NoExecute: a node whose
+kubelet stops reporting while its worker runs never evicts that worker, which
+keeps serving its calls. A pod on a node lost for good stays until the node
+is deleted, tainted out-of-service or the pod force-deleted, as it would
+after an eviction: a StatefulSet starts no replacement while it exists.
+*/}}
+{{- define "siprust.workerTaintTolerations" -}}
+{{- toJson (list "node.kubernetes.io/unreachable" "node.kubernetes.io/not-ready") }}
+{{- end }}
+
+{{/* The worker's tolerations: the taint tolerations, then worker.tolerations. Takes the root. */}}
+{{- define "siprust.workerTolerations" -}}
+{{- $out := list }}
+{{- range include "siprust.workerTaintTolerations" . | fromJsonArray }}
+{{- $out = append $out (dict "key" . "operator" "Exists" "effect" "NoExecute") }}
+{{- end }}
+{{- toYaml (concat $out (.Values.worker.tolerations | default list)) }}
+{{- end }}
+
+{{/*
 The routers the proxy's route guard drops BFD and BGP to, comma-separated:
 proxy.routeGuard.peers, else every address of proxy.announce.metallb.peers
 when the chart renders MetalLB's objects; a guard with neither fails the

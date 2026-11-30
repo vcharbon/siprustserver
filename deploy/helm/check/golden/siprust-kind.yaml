@@ -1404,6 +1404,13 @@ spec:
         tier: app
       serviceAccountName: b2bua-worker
       terminationGracePeriodSeconds: 30
+      tolerations:
+      - effect: NoExecute
+        key: node.kubernetes.io/unreachable
+        operator: Exists
+      - effect: NoExecute
+        key: node.kubernetes.io/not-ready
+        operator: Exists
       topologySpreadConstraints:
       - labelSelector:
           matchLabels:

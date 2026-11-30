@@ -243,6 +243,8 @@ worker:
     requests: { cpu: "250m", memory: "128Mi" }
     limits: { memory: "2Gi" }
   nodeSelector: {}
+  # Added after the two the chart always renders: node.kubernetes.io/unreachable
+  # and not-ready, NoExecute, tolerated forever (templates/checks.yaml).
   tolerations: []
   affinity: {}
   # A primary and its backup on different nodes when the nodes allow it.

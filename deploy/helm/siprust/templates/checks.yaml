@@ -28,6 +28,7 @@ each runner's startup check.
 | `network.externalNextHops` set | traffic from the external VIP leaves only through the table these next hops fill (ADR-0056 §11): with none, nothing reaches a caller |
 | `proxy.egressRoutes.periodSeconds` × 1000 < `routeGuard.holdMs` (route guard on) | the table's next hops are installed before the guard lets the node out |
 | `network.externalNextHops` = the addresses of `proxy.announce.metallb.peers.external` (MetalLB objects rendered) | the face check reads next hops whose BFD and keepalive traffic keeps them resolved |
+| no `worker.tolerations` entry matching `node.kubernetes.io/unreachable` or `node.kubernetes.io/not-ready` (that key, or an empty key with `operator: Exists`) states an effect other than `NoExecute` or a `tolerationSeconds` | the chart tolerates both forever with `NoExecute` (siprust.workerTaintTolerations); another effect also tolerates their `NoSchedule` taint, so a worker binds to a lost node, and the smallest `tolerationSeconds` of the matching entries evicts a worker that still serves |
 | `worker.replication.enabled` ⇒ `worker.replicas` ≥ 2 | a backup lives on another worker |
 | `worker.replication.enabled` ⇒ worker B2BUA_REPL_MAX_CONNECTIONS ≥ 4 × (`worker.replicas` − 1) | ADR-0045 item 5 |
 | worker B2BUA_CDR_RABBITMQ_MAX_LEN = consumer CDR_QUEUE_MAX_LEN | both declare the one queue; a different argument fails the second declare |
@@ -296,5 +297,16 @@ it is hostNetwork. */ -}}
 {{- $tick := include "siprust.envInt" (list $wenv "LIMITER_REFRESH_BATCH_MS" 1000) | int64 }}
 {{- if le (mul $lease 1000) (add (mul $refresh 2000) $tick) }}
 {{- fail (printf "callLimiter.leaseSeconds=%d must exceed 2 × worker LIMITER_REFRESH_SECONDS=%d + LIMITER_REFRESH_BATCH_MS=%d ms: one missed refresh would let a live call's lease lapse" $lease $refresh $tick) }}
+{{- end }}
+{{- end }}
+{{- if .Values.worker.enabled }}
+{{- $taints := include "siprust.workerTaintTolerations" . | fromJsonArray }}
+{{- range $i, $t := .Values.worker.tolerations | default list }}
+{{- $key := $t.key | default "" }}
+{{- if or (has $key $taints) (and (eq $key "") (eq ($t.operator | default "") "Exists")) }}
+{{- if or (ne ($t.effect | default "") "NoExecute") (hasKey $t "tolerationSeconds") }}
+{{- fail (printf "worker.tolerations[%d]=%s matches %s: only effect NoExecute with no tolerationSeconds is allowed there; another effect lets a worker bind to a lost node, a tolerationSeconds evicts a worker whose node only lost its heartbeats" $i (toJson $t) (join " or " $taints)) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}

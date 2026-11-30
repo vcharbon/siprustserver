@@ -717,7 +717,10 @@ class GenericDefaults(unittest.TestCase):
                 self.assertEqual(spec["nodeSelector"], {"sip-role": "edge"})
             else:
                 self.assertNotIn("nodeSelector", spec, name)
-            self.assertNotIn("tolerations", spec, name)
+            if name == "b2bua-worker":
+                self.assertEqual(spec["tolerations"], WorkerTaintTolerations.FOREVER)
+            else:
+                self.assertNotIn("tolerations", spec, name)
             if name in self.DERIVED:
                 self.assertEqual(set(env(container(w, name))), self.DERIVED[name], name)
 
@@ -741,6 +744,47 @@ class DisruptionBudgets(unittest.TestCase):
         self.assertNotIn(("PodDisruptionBudget", "sip-front-proxy"), names(docs))
         self.assertIn("maxUnavailable': minimum: got 0, want 1",
                       render_error(SIPRUST, *KIND, "--set", "worker.podDisruptionBudget.maxUnavailable=0"))
+
+
+class WorkerTaintTolerations(unittest.TestCase):
+    """A node whose kubelet stops reporting never evicts its worker, and a worker
+    never binds to a node lost for good."""
+
+    FOREVER = [{"key": k, "operator": "Exists", "effect": "NoExecute"}
+               for k in ("node.kubernetes.io/unreachable", "node.kubernetes.io/not-ready")]
+
+    @staticmethod
+    def tolerations(*args: str) -> list[Doc]:
+        w = find(render(SIPRUST, *KIND, *args), "StatefulSet", "b2bua-worker")
+        return list(pod_spec(w)["tolerations"])
+
+    @staticmethod
+    def with_toleration(t: Doc) -> list[str]:
+        return ["--set-json", f"worker.tolerations={json.dumps([t])}"]
+
+    def test_the_worker_tolerates_lost_heartbeats_forever_beside_its_own_tolerations(
+            self) -> None:
+        self.assertEqual(self.tolerations(), self.FOREVER)
+        own = {"key": "dedicated", "operator": "Equal", "value": "sip", "effect": "NoSchedule"}
+        self.assertEqual(self.tolerations(*self.with_toleration(own)), [*self.FOREVER, own])
+        self.assertEqual(self.tolerations(*self.with_toleration(self.FOREVER[0])),
+                         [*self.FOREVER, self.FOREVER[0]])
+        everything = {"operator": "Exists", "effect": "NoExecute"}
+        self.assertEqual(self.tolerations(*self.with_toleration(everything)),
+                         [*self.FOREVER, everything])
+
+    def test_a_toleration_of_those_taints_that_binds_or_evicts_fails_the_render(self) -> None:
+        refused = [
+            {"key": "node.kubernetes.io/not-ready", "operator": "Exists", "effect": "NoSchedule"},
+            {"key": "node.kubernetes.io/unreachable", "operator": "Exists"},
+            {"key": "node.kubernetes.io/unreachable", "operator": "Exists",
+             "effect": "NoExecute", "tolerationSeconds": 600},
+            {"operator": "Exists"},
+        ]
+        for t in refused:
+            named = json.dumps(t, separators=(",", ":"), sort_keys=True)
+            self.assertIn(f"worker.tolerations[0]={named}",
+                          render_error(SIPRUST, *KIND, *self.with_toleration(t)))
 
 
 class Workloads(unittest.TestCase):
