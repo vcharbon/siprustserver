@@ -1,18 +1,20 @@
-//! Which datagrams a test lane's fault model may hold: delay a copy in the
-//! network (a hold) while SIP still recovers and the judges still read the
-//! call right. Every such fault model asks [`holdable`].
+//! Which datagrams a test lane's random fault model may hold: delay a copy
+//! in the network (a hold) while SIP still recovers and the judges still read
+//! the call right. Every random fault model asks [`holdable`]; a scripted
+//! fault that holds what one node sends, a slow node, is outside this rule.
 
 use sip_message::sniff::Identity;
 
-/// Whether a fault model may hold the datagram of identity `id`, sent by the
-/// system under test when `from_sut`: a response other than a reliable
-/// provisional or the SUT's 2xx to an INVITE, and an ACK. Never another
-/// request: a later CSeq overtaking it draws a 500 (RFC 3261 §12.2.2). Never
-/// a reliable provisional (`Require: 100rel`): its PRACK is owed only if it
-/// arrives before the final (RFC 3262 §4). A 2xx to an INVITE crossing a
-/// CANCEL is recovered (RFC 3261 §9.2, §13.3.1.4, §13.2.2.4), so a simulated
-/// UA's is held, but never the SUT's: the caller's ending reads arrival order
-/// as the SUT's send order, and a hold explains nothing (ADR-0071 §3).
+/// Whether a random fault model may hold the datagram of identity `id`, sent
+/// by the system under test when `from_sut`: a response other than a
+/// reliable provisional or the SUT's 2xx to an INVITE, and an ACK. Never
+/// another request: a later CSeq overtaking it draws a 500 (RFC 3261
+/// §12.2.2). Never a reliable provisional (`Require: 100rel`): its PRACK is
+/// owed only if it arrives before the final (RFC 3262 §4). A 2xx to an INVITE
+/// crossing a CANCEL is recovered (RFC 3261 §9.2, §13.3.1.4, §13.2.2.4), so a
+/// simulated UA's may be held, but never the SUT's: the caller's ending reads
+/// arrival order as the SUT's send order, and a hold explains nothing
+/// (ADR-0071 §3).
 pub fn holdable(id: &Identity<'_>, from_sut: bool) -> bool {
     match id.status {
         Some(status) if status < 200 => !id.reliable,

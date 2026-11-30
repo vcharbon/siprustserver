@@ -10,8 +10,8 @@
 //!     [`ParanoidSignalingNetwork`]. ADR-0004 states the wrapper pattern.
 //!   - [`report`] — the wire-trace projection of a recording; [`repeat`] — the
 //!     RFC 3261 §17.2 repeat classification; [`RandomLoss`] — the fabric's
-//!     random-loss model; [`holdable`] — which datagrams a fault model may
-//!     delay in the network; [`Flood`] — an endpoint whose inbound queue an
+//!     random-loss model; [`holdable`] — which datagrams a random fault
+//!     model may delay in the network; [`Flood`] — an endpoint whose inbound queue an
 //!     overload holds non-empty.
 //!
 //! The crate declares no purity tier (ADR-0051 §1): a production binary that

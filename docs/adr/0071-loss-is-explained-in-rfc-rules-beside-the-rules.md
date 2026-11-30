@@ -2,11 +2,9 @@
 
 **Status:** accepted.
 
-**Owner:** in `crates/`, `rfc-rules/src/loss.rs` and `loss/` (the loss-fact view, the
-explanations), `sip-net-testkit/src/rfc_audit/loss_facts.rs` (the recording's provider), the
-unless-lost rows of `sip-net-testkit/src/rfc_audit/wire_adapter/`, `loadgen/src/loss_store.rs`
-and `loss_store/` (a load call's store), `scenario-harness/src/dialogs/loss_vantage.rs` (a
-dialog table's view).
+**Owner:** `crates/rfc-rules/src/loss.rs` and `loss/` (the loss-fact view, the explanations),
+the providers and the unless-lost rows; the full list is in the
+[appendix](appendix/0071-loss-is-explained-in-rfc-rules-beside-the-rules.md#owner).
 
 Amends ADR-0049 §4.1.
 
@@ -15,8 +13,8 @@ Amends ADR-0049 §4.1.
 A lost copy is outside the message view by contract: no rule sees it, and many places decided
 whether a loss explained a finding. The live adapter excused a missing ACK, an unacked reliable
 provisional or a re-INVITE overlap on any drop between a lane and the emitter. The load
-generator's finals, dialog table and cross-leg relay and the fuzz lane disagreed: one lost
-number explained a CSeq gap at one site, every lost number at another.
+generator's finals, dialog table and cross-leg relay and the fuzz lane each kept a predicate
+and disagreed: one lost number explained a CSeq gap at one site, every lost number at another.
 
 ## Decision
 
@@ -29,8 +27,8 @@ number explained a CSeq gap at one site, every lost number at another.
    (closed views, vantages, relay skips) and the condition that hands a finding to an
    explanation: its emitter is no recorded bind, or the row is a taker's. A scenario's accepted
    endings explain no finding: they read `LossNotes`, the actor's projection of its lane's
-   provider, where on load a held unreliable provisional reads as lost to its sender, who
-   rings again.
+   provider, where on load an unreliable provisional's copy delayed in the network, a hold,
+   reads as lost to its sender, who rings again.
 2. **The loss-fact view.** Beside the message view, a provider states, per message any copy of
    which its record shows lost or held, every copy that record shows: the message's identity
    (its ends, kind, Call-ID, CSeq, branch, tags), the header marks the explanations read
@@ -86,11 +84,12 @@ number explained a CSeq gap at one site, every lost number at another.
 - On functional and fuzz runs one row loosens: a copy is keyed by its two ends, whichever
   record shows it, so a CSeq gap over requests a recorded emitter's loss model dropped on send
   is explained, as it is at a load generator's arrival.
-- No fault model holds (delays in the network) a 2xx to an INVITE the SUT sends: the caller's
-  ending reads its arrival as the SUT's send order, which no hold explains (§3). A simulated
-  UA's may be held (`sip_net_testkit::holdable`).
-- On a load call a verdict a loss explains is no finding to the table, and a scripted receive
-  passes it; one it can't tell of fails the receive, a failure the call's end excuses. The store keeps no record of the peer: a request on a dialog a final ended is never
+- No random fault model holds a 2xx to an INVITE the SUT sends, only a simulated UA's
+  (`sip_net_testkit::holdable`): the caller's ending reads its arrival as the SUT's send
+  order, which no hold explains (§3).
+- On a load call a verdict a loss explains is no finding to the table, so a scripted receive
+  does not fail on it; one it can't tell of fails the receive, a failure the call's end
+  excuses. The store keeps no record of the peer: a request on a dialog a final ended is never
   explained there; the peer's BYE ends the dialog at its first copy, lost or not, the UA's own
   at its first copy delivered. A request crossing a BYE is judged on the dialog before it, a
   rule it broke there a finding. A 481 that left before the peer's lost BYE copy is a failure,
@@ -101,11 +100,11 @@ number explained a CSeq gap at one site, every lost number at another.
 ## Considered and rejected
 
 - **Loss in the message view.** A lost copy as a `Msg` with a fate mark would make every rule
-  decide whether to skip it and change the repeat semantics the census shares.
+  decide whether to skip it, and would change the repeat semantics the census shares.
 - **An explanation per adapter.** Each consumer would answer the same question its own way:
   the defect this decision ends.
 - **Endings that ask `rfc_rules::loss`.** No explanation answers lost early media or a 2xx lost
   before a CANCEL's final: both providers would grow an SDP mark and an untouched CANCEL final
   for a judge run after the call's behaviour.
 - **Streaming rules.** They would bound memory at load, but correct, expressive rules come
-  first, at a lower sampling rate.
+  before load coverage: a lower sampling rate is acceptable.
