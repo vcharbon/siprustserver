@@ -350,3 +350,58 @@ fn packets_due_while_the_negotiated_direction_is_closed_are_withheld_until_it_op
     assert_eq!(acts[3], [], "its own offer sends, the system's answer is still inactive");
     assert_eq!(acts[4], [Act::Withhold(false)], "the answer opens it");
 }
+
+#[test]
+fn a_repeat_of_the_refused_invite_lifts_no_refusal() {
+    let mut fold = fold(10);
+    told(
+        &mut fold,
+        vec![
+            Event::Out(0, invite(1, false, &sdp(OFFER, "0", ""))),
+            Event::In(40, answer(486, "1 INVITE", "")),
+            Event::Out(41, ack(1)),
+            Event::Out(500, invite(1, false, &sdp(OFFER, "0", ""))),
+        ],
+    );
+    assert_eq!(fold.finish(5000), 40, "the repeat of INVITE 1 is no new INVITE");
+}
+
+/// A call answered, its stream playing, then an offer to hold it
+/// (`inactive`) that its answerer refuses with 488: from the endpoint
+/// (`ours`) or from the system; what the fold answered at the offer and at
+/// the refusal.
+fn hold_refused(ours: bool) -> (Vec<Act>, Vec<Act>) {
+    let mut fold = fold(0);
+    told(
+        &mut fold,
+        vec![
+            Event::Out(0, invite(1, false, &sdp(OFFER, "0", ""))),
+            Event::In(100, answer(200, "1 INVITE", &sdp(RELAY_A, "0", "a=sendrecv\r\n"))),
+            Event::Step(100, "s5"),
+            Event::Out(101, ack(1)),
+        ],
+    );
+    let held =
+        |tagged| invite(2, tagged, &sdp(if ours { OFFER } else { RELAY_A }, "0", "a=inactive\r\n"));
+    let refused = message("SIP/2.0 488 Not Acceptable Here", "2 INVITE", true, "");
+    if ours {
+        (
+            told(&mut fold, vec![Event::Out(300, held(true))]),
+            told(&mut fold, vec![Event::In(320, refused)]),
+        )
+    } else {
+        (
+            told(&mut fold, vec![Event::In(300, held(true))]),
+            told(&mut fold, vec![Event::Out(320, refused)]),
+        )
+    }
+}
+
+#[test]
+fn a_refused_offer_leaves_the_session_as_it_was_and_the_direction_open_again() {
+    for ours in [true, false] {
+        let (offered, refused) = hold_refused(ours);
+        assert_eq!(offered, [Act::Withhold(true)], "the hold offered, ours: {ours}");
+        assert_eq!(refused, [Act::Withhold(false)], "RFC 3261 §14.1, ours: {ours}");
+    }
+}
