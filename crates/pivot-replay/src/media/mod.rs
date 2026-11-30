@@ -19,6 +19,7 @@
 //! The audio is synthetic (a reference voice of `media-harness`); no
 //! payload of a capture is read.
 
+pub mod dialog;
 pub mod director;
 pub mod figures;
 pub mod fold;
