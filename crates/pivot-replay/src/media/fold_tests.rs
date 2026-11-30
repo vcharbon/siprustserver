@@ -446,3 +446,28 @@ fn an_offerer_in_its_answer_withholds_nothing_and_waits_for_the_ack_s_address() 
     );
     assert_eq!(acts, [Act::Play { index: 0, to: addr(RELAY_A), restart: false }]);
 }
+
+#[test]
+fn a_stream_waiting_through_a_refused_initial_invite_plays_to_the_address_the_next_one_negotiates()
+{
+    let mut fold = fold(600);
+    let early = message("SIP/2.0 183 Session Progress", "1 INVITE", true, &sdp(RELAY_A, "0", ""));
+    let acts = told(
+        &mut fold,
+        vec![
+            Event::Out(0, invite(1, false, &sdp(OFFER, "0", ""))),
+            Event::In(50, early),
+            Event::Step(60, "s5"),
+            Event::In(100, answer(486, "1 INVITE", "")),
+            Event::Out(101, ack(1)),
+            Event::Out(700, invite(2, false, &sdp(OFFER, "0", ""))),
+            Event::In(800, answer(200, "2 INVITE", &sdp(RELAY_A_LATER, "0", ""))),
+        ],
+    );
+    assert_eq!(acts, [Act::Play { index: 0, to: addr(RELAY_A_LATER), restart: false }]);
+    assert_eq!(
+        fold.starts(),
+        [Start::Played { index: 0, waited_ms: 140, replaced: None, ssrc: None, withheld: 0 }],
+        "the refusal took the early address back; the second INVITE's answer states the next"
+    );
+}
