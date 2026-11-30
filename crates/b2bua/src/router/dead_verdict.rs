@@ -211,7 +211,8 @@ pub(super) fn primary_read_dead(ctx: &RouterCtx, call_ref: &str) -> bool {
     }
     let Some(verdict) = ctx.dead_verdicts.acted_on(primary) else { return false };
     let cleared = ctx.peer_streams.as_ref().is_some_and(|s| {
-        s.backup_run(primary) != verdict.run || s.speaks_since(primary, verdict.at, verdict.generation)
+        s.backup_run(primary) != verdict.run
+            || s.speaks_since(primary, verdict.at, verdict.generation)
     });
     if cleared {
         ctx.dead_verdicts.forget(primary, verdict);
