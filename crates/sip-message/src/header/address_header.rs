@@ -1,0 +1,174 @@
+//! The address headers by name: for a caller that holds a header's name and
+//! not its kind (a configuration that names headers), whether the header's
+//! value is a name-addr, what its grammar admits, and the header's own reader.
+
+use crate::error::SipParseError;
+use crate::sip_str::SipStr;
+
+use super::kind::{self, NameAddrKind};
+use super::name::HeaderName;
+use super::name_addr::NameAddr;
+use super::name_addr_header::NameAddrHeader;
+use super::single_valued::Listed;
+use super::uri::UriRole;
+use super::value::HeaderValue;
+
+/// One header of the name-addr family: From, To, Contact, Route,
+/// Record-Route, Reply-To (RFC 3261 §20), P-Asserted-Identity,
+/// P-Preferred-Identity (RFC 3325), Path (RFC 3327), Refer-To (RFC 3515),
+/// Service-Route (RFC 3608), Referred-By (RFC 3892), Diversion (RFC 5806),
+/// History-Info (RFC 7044) and Remote-Party-ID. Each row is its kind's own
+/// constants and reader.
+#[derive(Debug, Clone, Copy)]
+pub struct AddressHeader {
+    header: Listed,
+    header_params: bool,
+    role: UriRole,
+    read: fn(&SipStr) -> Result<NameAddr, SipParseError>,
+}
+
+/// Every header of the name-addr family.
+const ALL: [AddressHeader; 15] = [
+    row::<kind::From>(),
+    row::<kind::To>(),
+    row::<kind::Contact>(),
+    row::<kind::Route>(),
+    row::<kind::RecordRoute>(),
+    row::<kind::Path>(),
+    row::<kind::ServiceRoute>(),
+    row::<kind::ReferTo>(),
+    row::<kind::ReferredBy>(),
+    row::<kind::ReplyTo>(),
+    row::<kind::Diversion>(),
+    row::<kind::HistoryInfo>(),
+    row::<kind::RemotePartyId>(),
+    row::<kind::PAssertedIdentity>(),
+    row::<kind::PPreferredIdentity>(),
+];
+
+/// The row of kind `K`.
+const fn row<K: NameAddrKind>() -> AddressHeader {
+    AddressHeader {
+        header: K::HEADER,
+        header_params: K::HEADER_PARAMS,
+        role: K::ROLE,
+        read: read_as::<K>,
+    }
+}
+
+/// One value of the header of kind `K`, read by its reader.
+fn read_as<K: NameAddrKind>(raw: &SipStr) -> Result<NameAddr, SipParseError> {
+    NameAddrHeader::<K>::parse(raw).map(NameAddrHeader::into_addr)
+}
+
+impl AddressHeader {
+    /// The address header `name` names, a compact form or any casing read as
+    /// its long name; `None` for a header whose value is no name-addr.
+    pub fn of(name: &HeaderName) -> Option<Self> {
+        ALL.iter().find(|row| row.header.name().same_header(name)).copied()
+    }
+
+    /// The header's name.
+    pub fn name(&self) -> HeaderName {
+        self.header.name()
+    }
+
+    /// Whether the grammar has header parameters after the address: every
+    /// address header's but P-Asserted-Identity's and P-Preferred-Identity's
+    /// (RFC 3325 §9.1).
+    pub fn header_params(&self) -> bool {
+        self.header_params
+    }
+
+    /// What the host of the address's URI is for.
+    pub fn role(&self) -> UriRole {
+        self.role
+    }
+
+    /// One value of the header, one address, read whole by the header's own
+    /// reader, the one a received line's value goes through; `Err` names the
+    /// refusal.
+    pub fn read(&self, value: &str) -> Result<NameAddr, SipParseError> {
+        (self.read)(&SipStr::owned(value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_name_addr_header_is_found_by_any_spelling_and_no_other_header_is() {
+        for name in [
+            "From",
+            "f",
+            "to",
+            "Contact",
+            "m",
+            "Route",
+            "Record-Route",
+            "Path",
+            "Service-Route",
+            "Refer-To",
+            "r",
+            "Referred-By",
+            "b",
+            "Reply-To",
+            "Diversion",
+            "History-Info",
+            "Remote-Party-ID",
+            "P-Asserted-Identity",
+            "p-preferred-identity",
+        ] {
+            let header = HeaderName::from(name);
+            let found = AddressHeader::of(&header).map(|row| row.name());
+            assert!(found.is_some_and(|found| found.same_header(&header)), "{name}");
+        }
+        for name in ["Allow", "Privacy", "Reason", "Call-Info", "Via", "X-Custom"] {
+            assert!(AddressHeader::of(&HeaderName::from(name)).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn only_the_rfc_3325_identities_lack_header_parameters() {
+        let without: Vec<String> = ALL
+            .iter()
+            .filter(|row| !row.header_params())
+            .map(|row| row.name().as_wire_str().to_owned())
+            .collect();
+        assert_eq!(without, ["P-Asserted-Identity", "P-Preferred-Identity"]);
+    }
+
+    #[test]
+    fn the_role_is_the_kinds() {
+        let role = |name: &str| AddressHeader::of(&HeaderName::from(name)).map(|row| row.role());
+        assert_eq!(role("P-Asserted-Identity"), Some(UriRole::Identity));
+        assert_eq!(role("Diversion"), Some(UriRole::Identity));
+        assert_eq!(role("Path"), Some(UriRole::Target));
+        assert_eq!(role("Reply-To"), Some(UriRole::Target));
+    }
+
+    #[test]
+    fn a_value_is_read_by_the_headers_own_grammar() {
+        let header = |name: &str| match AddressHeader::of(&HeaderName::from(name)) {
+            Some(row) => row,
+            None => panic!("{name} is no address header"),
+        };
+        let identity = header("P-Asserted-Identity");
+        let read = identity.read("\"Alice\" <sip:alice@example.com>");
+        assert_eq!(
+            read.ok().and_then(|addr| addr.display().map(str::to_owned)).as_deref(),
+            Some("Alice")
+        );
+        assert!(identity.read("<sip:alice@example.com>;foo=bar").is_err());
+        let diversion = header("Diversion");
+        let read = diversion.read("<sip:alice@example.com>;reason=unknown");
+        assert_eq!(
+            read.ok().map(|addr| addr.params().value("reason").map(str::to_owned)),
+            Some(Some("unknown".to_owned()))
+        );
+        assert!(diversion.read("<sip:alice@example.com:99999>").is_err());
+        assert!(header("Path").read("<urn:service:sos>").is_err());
+        assert!(header("Reply-To").read("<sip:a@example.com>, <sip:b@example.com>").is_err());
+    }
+}

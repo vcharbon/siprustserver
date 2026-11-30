@@ -344,6 +344,38 @@ fn a_whole_hostport_reads_by_the_uri_host_grammar() {
     }
 }
 
+/// A whole `host` (RFC 3261 §25.1) in its role: no port and no byte after
+/// it; an identity's top label may lead with a digit, a target's may not.
+#[test]
+fn a_whole_host_reads_by_the_uri_host_grammar_in_its_role() {
+    for (text, host) in [
+        ("192.0.2.7", "192.0.2.7"),
+        ("[2001:db8::7]", "2001:db8::7"),
+        ("proxy.example.com", "proxy.example.com"),
+    ] {
+        let read = HostPort::read_host(text, UriRole::Target);
+        assert_eq!(read.as_ref().map(SipStr::as_str), Ok(host), "{text}");
+    }
+    for refused in
+        ["", "host:5060", "exa?mple.com", "a;b=c", "2001:db8::7", "[2001:db8::7", "-host", "a b"]
+    {
+        assert!(HostPort::read_host(refused, UriRole::Target).is_err(), "{refused:?} reads");
+    }
+    assert!(HostPort::read_host("example.1com", UriRole::Target).is_err());
+    let identity = HostPort::read_host("example.1com", UriRole::Identity);
+    assert_eq!(identity.as_ref().map(SipStr::as_str), Ok("example.1com"));
+}
+
+/// A whole `port`: digits only, 1 to 65535.
+#[test]
+fn a_whole_port_reads_from_1_to_65535() {
+    assert_eq!(HostPort::read_port("5060"), Ok(5060));
+    assert_eq!(HostPort::read_port("65535"), Ok(65535));
+    for refused in ["", "0", "65536", "99999", "abc", "50x", " 5060", "+5060"] {
+        assert!(HostPort::read_port(refused).is_err(), "{refused:?} reads");
+    }
+}
+
 #[test]
 fn the_user_without_password_keeps_its_own_parameters() {
     let u = uri("sip:+15550100;npdi;rn=+15550199:pw@192.0.2.1;user=phone");

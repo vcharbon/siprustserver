@@ -18,6 +18,7 @@
 //! Refer to the value types qualified (`header::From`) — a glob import of this
 //! module would shadow the prelude's `From` trait.
 
+mod address_header;
 mod aliases;
 mod authority;
 mod cardinality;
@@ -53,6 +54,7 @@ mod via;
 mod warning;
 mod wire;
 
+pub use address_header::AddressHeader;
 pub use aliases::{
     AcceptRange, Allow, AllowEvents, Authorization, Contact, ContentDisposition, ContentLength,
     Diversion, Event, Expires, From, HistoryInfo, MaxForwards, MinExpires, MinSe,
