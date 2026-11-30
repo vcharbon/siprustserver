@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="ISO-8859-1" ?>
 <!DOCTYPE scenario SYSTEM "sipp.dtd">
-<!-- Answers, then answers every in-dialog OPTIONS 200 and every re-INVITE 100 then 200 (the 200 not retransmitted: the flood never ACKs it), and the BYE. -->
+<!-- Answers, then answers every in-dialog OPTIONS 200 and every re-INVITE 100 then 200 (the 200 not retransmitted: the flood never ACKs it), absorbs a late copy of the initial INVITE (no To tag, RFC 6026), and answers the BYE. -->
 <scenario name="peer-flood-target">
   <recv request="INVITE" crlf="true" rrs="true">
     <action>
@@ -33,7 +33,12 @@
   <recv request="ACK" crlf="true"/>
   <label id="serve"/>
   <recv request="OPTIONS" optional="true" crlf="true" next="opt"/>
-  <recv request="INVITE" optional="true" crlf="true" next="inv"/>
+  <recv request="INVITE" optional="true" crlf="true" next="inv">
+    <action>
+      <assign assign_to="to_tagged" value="0"/>
+      <ereg regexp=";[[:blank:]]*tag=" search_in="hdr" header="To:" assign_to="to_tagged"/>
+    </action>
+  </recv>
   <recv request="ACK" optional="true" crlf="true" next="serve"/>
   <recv request="BYE" crlf="true" timeout="20000" next="bye"/>
   <label id="opt"/>
@@ -51,6 +56,9 @@
     ]]>
   </send>
   <label id="inv"/>
+  <nop test="to_tagged" next="reinv"/>
+  <nop next="serve"/>
+  <label id="reinv"/>
   <send>
     <![CDATA[
       SIP/2.0 100 Trying
