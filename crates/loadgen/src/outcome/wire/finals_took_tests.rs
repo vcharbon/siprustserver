@@ -1,5 +1,6 @@
-//! What a side's finals keep of the in-dialog requests it was sent: each
-//! method's latest first copy, and the numbers of the last 64·T1.
+//! What a side's finals keep over a call: of the in-dialog requests it was
+//! sent, each method's latest first copy and the numbers of the last 64·T1;
+//! of its 487s, those of the last T2.
 
 use scenario_harness::held::HeldBytes;
 use sip_clock::Clock;
@@ -54,17 +55,27 @@ async fn a_resent_request_to_a_leg_is_no_relay_of_a_later_one() {
 }
 
 /// The OPTIONS the system under test sends the caller every 30 s through a
-/// long call leave the bytes her finals hold flat: each one's number is kept
-/// for 64·T1 only.
+/// long call, and the 487 each INFO of hers draws, leave the bytes her finals
+/// hold flat: each OPTIONS' number is kept for 64·T1 only, each 487 for T2.
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn a_side_s_finals_hold_flat_bytes_over_keepalives() {
     async fn keepalives(wire: &CallWire, cseqs: std::ops::Range<u32>) -> usize {
         for cseq in cseqs {
-            let options =
-                msg("OPTIONS sip:a@h SIP/2.0", "c43", &format!("{cseq} OPTIONS"), "t1", "");
-            let answer = msg("SIP/2.0 200 OK", "c43", &format!("{cseq} OPTIONS"), "t1", "");
-            feed(wire, &[(Side::Caller, Dir::In, options), (Side::Caller, Dir::Out, answer)]);
+            let (options, info) = (format!("{cseq} OPTIONS"), format!("{cseq} INFO"));
+            feed(
+                wire,
+                &[
+                    (
+                        Side::Caller,
+                        Dir::In,
+                        msg("OPTIONS sip:a@h SIP/2.0", "c43", &options, "t1", ""),
+                    ),
+                    (Side::Caller, Dir::Out, msg("SIP/2.0 200 OK", "c43", &options, "t1", "")),
+                    (Side::Caller, Dir::Out, msg("INFO sip:b@h SIP/2.0", "c43", &info, "t1", "")),
+                    (Side::Caller, Dir::In, msg("SIP/2.0 487 Terminated", "c43", &info, "t1", "")),
+                ],
+            );
             tokio::time::advance(std::time::Duration::from_secs(30)).await;
         }
         wire.facts().finals.held_bytes()
