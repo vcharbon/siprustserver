@@ -16,7 +16,8 @@ use crate::wire::{ms, run};
 
 /// What a reporting stream sends: audio, an event, and an SR with a CNAME.
 fn sent() -> Vec<Vec<u8>> {
-    let reports = Some(ReportConfig { interval: ms(100), cname: "carol@192.0.2.30".into() });
+    let reports =
+        Some(ReportConfig { interval: ms(100), cname: "carol@192.0.2.30".into(), limit: None });
     let config = StreamConfig { reports, ..StreamConfig::default() };
     let mut s = Stream::new(config, 9, Duration::ZERO).unwrap();
     let script =

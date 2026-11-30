@@ -8,8 +8,8 @@
 //! retargets and silences the leg's player, and wakes the fold when a
 //! stream falls due.
 //!
-//! The endpoint sends RTCP reports at the interval of the first played
-//! stream that had RTCP. [`Director::finish`] ends every leg's media and
+//! The endpoint sends RTCP reports as the first played stream that had RTCP
+//! did, at most as many, never closer than RFC 3550 §6.2's 5 s. [`Director::finish`] ends every leg's media and
 //! hands back what was played; the players go with it, sending nothing
 //! more, no RTCP BYE among it.
 
@@ -37,8 +37,8 @@ const PAIRS_TRIED: u16 = 64;
 /// The voices the legs say, in the document's leg order, round.
 const VOICES: [ClipName; 3] = [ClipName::Alice, ClipName::Bob, ClipName::Charlie];
 
-/// The report interval of a stream whose RTCP had one compound.
-const REPORT_INTERVAL: Duration = Duration::from_secs(5);
+/// The shortest report interval (RFC 3550 §6.2).
+const MIN_REPORT_INTERVAL: Duration = Duration::from_secs(5);
 
 /// What one leg's endpoint did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -232,16 +232,21 @@ async fn bound(
 }
 
 /// The player of `plan` bound at `local`: the codec and packet time of its
-/// first played stream, reports at the interval of the first that had RTCP.
+/// first played stream; where a played stream had RTCP, the first such
+/// one's reports, as many as its capture shows at most, each its span over
+/// that count apart and never under [`MIN_REPORT_INTERVAL`].
 fn config(plan: &LegPlan, local: SocketAddr) -> PlayerConfig {
     let mut config = PlayerConfig::for_address(local);
     config.stream.codec = plan.codec();
     config.stream.ptime_ms = plan.ptime_ms();
-    let reported = plan.plays.iter().find_map(|played| played.stream.rtcp);
+    let reported =
+        plan.plays.iter().find_map(|played| played.stream.rtcp.map(|rtcp| (played, rtcp)));
     match reported {
-        Some(rtcp) => {
-            let interval = rtcp.interval_us_p50.map_or(REPORT_INTERVAL, Duration::from_micros);
-            config.with_reports(interval, format!("{}@{local}", plan.leg))
+        Some((played, rtcp)) => {
+            let count = rtcp.packets.max(1);
+            let interval =
+                Duration::from_micros(played.stream.span_us / count).max(MIN_REPORT_INTERVAL);
+            config.with_reports(interval, format!("{}@{local}", plan.leg)).with_report_limit(count)
         }
         None => config,
     }

@@ -32,7 +32,18 @@ impl PlayerConfig {
     /// player by `cname`.
     #[must_use]
     pub fn with_reports(mut self, interval: Duration, cname: impl Into<String>) -> Self {
-        self.stream.reports = Some(ReportConfig { interval, cname: cname.into() });
+        self.stream.reports = Some(ReportConfig { interval, cname: cname.into(), limit: None });
+        self
+    }
+
+    /// This configuration sending `limit` reports at most at their
+    /// interval, the one closing the stream with its BYE aside; no effect
+    /// without reports.
+    #[must_use]
+    pub fn with_report_limit(mut self, limit: u64) -> Self {
+        if let Some(reports) = &mut self.stream.reports {
+            reports.limit = Some(limit);
+        }
         self
     }
 }

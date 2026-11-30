@@ -33,14 +33,18 @@ pub(crate) struct Reports {
     next_at: Duration,
     sent_since_last: bool,
     sent_since_previous: bool,
+    /// The reports left to send at their interval, where a limit is set.
+    left: Option<u64>,
 }
 
 impl Reports {
     /// Reports every `interval` from `start`, the first one interval after
-    /// it, each NTP timestamp `ntp_base` plus the time since the origin.
+    /// it, `limit` of them at most, each NTP timestamp `ntp_base` plus the
+    /// time since the origin.
     pub(crate) fn new(
         interval: Duration,
         cname: String,
+        limit: Option<u64>,
         ntp_base: NtpTime,
         start: Duration,
     ) -> Self {
@@ -51,7 +55,13 @@ impl Reports {
             next_at: start.saturating_add(interval),
             sent_since_last: false,
             sent_since_previous: false,
+            left: limit,
         }
+    }
+
+    /// Whether every report the limit allows was sent at its interval.
+    pub(crate) fn exhausted(&self) -> bool {
+        self.left == Some(0)
     }
 
     /// The instant the next report is due.
@@ -81,6 +91,9 @@ impl Reports {
         blocks: &[ReportBlock],
         goodbye: bool,
     ) -> Result<Vec<u8>, WriteError> {
+        if !goodbye {
+            self.left = self.left.map(|left| left.saturating_sub(1));
+        }
         let sender = self.sent_since_last || self.sent_since_previous;
         self.sent_since_previous = self.sent_since_last;
         self.sent_since_last = false;

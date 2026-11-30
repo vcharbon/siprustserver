@@ -110,7 +110,8 @@ fn decoded_pcm_past_its_bound_is_counted_not_kept() {
 
 #[test]
 fn rtcp_is_read_on_either_flow_and_counted_on_its_own() {
-    let reports = Some(ReportConfig { interval: ms(5000), cname: "bob@198.51.100.20".into() });
+    let reports =
+        Some(ReportConfig { interval: ms(5000), cname: "bob@198.51.100.20".into(), limit: None });
     let config = StreamConfig { reports, ..StreamConfig::default() };
     let mut s = Stream::new(config, SEED, Duration::ZERO).unwrap();
     let play = s.play(Script::say(vec![0; 160]), Duration::ZERO);

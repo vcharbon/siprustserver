@@ -36,11 +36,13 @@ pub struct StreamConfig {
 }
 
 /// RTCP reports every `interval`, naming the stream by `cname`, at most 255
-/// octets (RFC 3550 §6.5.1).
+/// octets (RFC 3550 §6.5.1), `limit` of them at most where one is set; the
+/// last report, the one closing the stream with its BYE, aside.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportConfig {
     pub interval: Duration,
     pub cname: String,
+    pub limit: Option<u64>,
 }
 
 /// Why a configuration is refused.

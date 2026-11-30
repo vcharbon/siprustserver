@@ -15,7 +15,7 @@ use crate::wire::{ms, run, Rtp, SEED};
 const CNAME: &str = "player@192.0.2.10";
 
 fn reporting() -> Stream {
-    let reports = Some(ReportConfig { interval: ms(5000), cname: CNAME.to_string() });
+    let reports = Some(ReportConfig { interval: ms(5000), cname: CNAME.to_string(), limit: None });
     Stream::new(StreamConfig { reports, ..StreamConfig::default() }, SEED, Duration::ZERO).unwrap()
 }
 
@@ -134,9 +134,9 @@ fn a_report_configuration_is_refused_without_an_interval_or_with_a_long_cname() 
         )
         .err()
     };
-    let zero = ReportConfig { interval: Duration::ZERO, cname: CNAME.to_string() };
+    let zero = ReportConfig { interval: Duration::ZERO, cname: CNAME.to_string(), limit: None };
     assert_eq!(refused(zero), Some(ConfigError::Interval));
-    let long = ReportConfig { interval: ms(5000), cname: "x".repeat(256) };
+    let long = ReportConfig { interval: ms(5000), cname: "x".repeat(256), limit: None };
     assert_eq!(refused(long), Some(ConfigError::Cname(256)));
     let shared = StreamConfig { event_payload_number: 0, ..StreamConfig::default() };
     assert_eq!(
@@ -153,4 +153,18 @@ fn an_ntp_timestamp_is_its_base_plus_the_elapsed_time_carried_into_the_seconds()
     assert_eq!(ntp_at(base, ms(1500)), NtpTime { seconds: 12, fraction: 0x7000_0000 });
     let zero = NtpTime { seconds: 0, fraction: 0 };
     assert_eq!(ntp_at(zero, ms(250)), NtpTime { seconds: 0, fraction: 0x4000_0000 });
+}
+
+#[test]
+fn a_stream_with_a_report_limit_sends_that_many_at_their_interval_and_still_says_goodbye() {
+    let reports =
+        Some(ReportConfig { interval: ms(5000), cname: CNAME.to_string(), limit: Some(2) });
+    let config = StreamConfig { reports, ..StreamConfig::default() };
+    let mut s = Stream::new(config, SEED, Duration::ZERO).unwrap();
+    assert!(matches!(s.next_rtcp(ms(5000), &[]), RtcpStep::Send(_)));
+    assert!(matches!(s.next_rtcp(ms(10_000), &[]), RtcpStep::Send(_)));
+    assert_eq!(s.report_due(), None, "the limit reached");
+    assert_eq!(s.next_rtcp(ms(15_000), &[]), RtcpStep::Off);
+    let goodbye = parts(s.goodbye(ms(16_000), &[]));
+    assert!(matches!(goodbye.last(), Some(Part::Bye(_))), "{goodbye:?}");
 }

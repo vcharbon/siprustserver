@@ -76,7 +76,11 @@ pub fn drive(
 /// reports, in send order.
 pub fn reporting(script: Script, until: Duration, from: [&str; 2], to: [&str; 2]) -> Vec<Sent> {
     let config = StreamConfig {
-        reports: Some(ReportConfig { interval: ms(1000), cname: "alice@192.0.2.10".into() }),
+        reports: Some(ReportConfig {
+            interval: ms(1000),
+            cname: "alice@192.0.2.10".into(),
+            limit: None,
+        }),
         ..StreamConfig::default()
     };
     let mut stream = Stream::new(config, SEED, Duration::ZERO).unwrap();

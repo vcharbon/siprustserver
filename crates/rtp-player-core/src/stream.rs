@@ -113,7 +113,7 @@ impl Stream {
         let reports = settings
             .reports
             .clone()
-            .map(|r| Reports::new(r.interval, r.cname, settings.ntp_base, start));
+            .map(|r| Reports::new(r.interval, r.cname, r.limit, settings.ntp_base, start));
         Ok(Self {
             settings,
             draws,
@@ -253,7 +253,7 @@ impl Stream {
     /// RTCP. Its owner takes the report blocks, whose interval the taking
     /// ends, only once a report is due.
     pub fn report_due(&self) -> Option<Duration> {
-        self.reports.as_ref().filter(|_| !self.stopped).map(Reports::next_at)
+        self.reports.as_ref().filter(|r| !self.stopped && !r.exhausted()).map(Reports::next_at)
     }
 
     /// What the stream's RTCP does at `now`; a report due carries `blocks`.
@@ -261,7 +261,7 @@ impl Stream {
         if self.stopped {
             return RtcpStep::Off;
         }
-        let Some(reports) = &mut self.reports else {
+        let Some(reports) = self.reports.as_mut().filter(|r| !r.exhausted()) else {
             return RtcpStep::Off;
         };
         if now < reports.next_at() {
