@@ -79,6 +79,61 @@ fn an_entry_applying_to_no_message_is_left_out_before_the_bound() {
     assert!(reports[1].starts_with("stated header: 2 entries"), "{reports:?}");
 }
 
+/// A method the stack never sends in a call, another spelling of one it
+/// sends, the responses to a CANCEL (the transaction layer's) and a
+/// provisional to a BYE name no message; a final to a BYE does.
+#[test]
+fn a_method_the_stack_never_sends_is_left_out_before_the_bound() {
+    let method = |m: &str| MessageKind::Request(RequestKind::Method(m.into()));
+    let answers =
+        |m: &str, statuses| MessageKind::Response { to: RequestKind::Method(m.into()), statuses };
+    let mut by_kind = vec![
+        statement(method("bye"), None, "X-Lower-Case"),
+        statement(method("SUBSCRIBE"), None, "X-Subscribe"),
+        statement(answers("bye", Statuses::Finals), None, "X-Lower-Case-Answer"),
+        statement(answers("CANCEL", Statuses::Class(2)), None, "X-Cancel-Answer"),
+        statement(answers("BYE", Statuses::Class(1)), None, "X-Bye-Provisional"),
+    ];
+    by_kind.extend(listing(KINDS_MAX - 1));
+    by_kind.push(statement(answers("BYE", Statuses::Finals), None, "X-Bye-Final"));
+    let mut set = StatedHeaders { by_kind, ..StatedHeaders::default() };
+    let reports = details(&hold_stated(&mut set));
+    let mut expected: Vec<String> = (0..KINDS_MAX - 1).map(|i| format!("X-{i}")).collect();
+    expected.push("X-Bye-Final".into());
+    assert_eq!(names(&set), expected);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].starts_with("stated header: 5 entries"), "{reports:?}");
+}
+
+/// Advertisements for a method the stack never relays nor originates leave
+/// the bound to the one after them; a 2xx to an OPTIONS is read.
+#[test]
+fn an_advertisement_for_a_method_never_sent_leaves_the_bound_to_the_rest() {
+    let subscribe = MessageKind::Request(RequestKind::Method("SUBSCRIBE".into()));
+    let update = MessageKind::Request(RequestKind::Method("UPDATE".into()));
+    let options_answered = MessageKind::Response {
+        to: RequestKind::Method("OPTIONS".into()),
+        statuses: Statuses::Class(2),
+    };
+    let mut by_kind: Vec<KindAdvertisement> =
+        (0..KINDS_MAX).map(|_| advertising(subscribe.clone(), Face::Originated)).collect();
+    let kept = vec![
+        advertising(update, Face::Originated),
+        advertising(options_answered, Face::Originator),
+    ];
+    by_kind.extend(kept.iter().cloned());
+    let mut features = crate::decision::default_platform_features();
+    features.advertise_capabilities = Some(AdvertiseCapabilitiesFeature {
+        toward_originator: None,
+        toward_originated: None,
+        by_kind,
+    });
+    let reports = details(&hold(&mut features));
+    assert_eq!(features.advertise_capabilities.map(|a| a.by_kind), Some(kept));
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].starts_with(&format!("advertisement: {KINDS_MAX} entries")), "{reports:?}");
+}
+
 #[test]
 fn the_sets_a_set_holds_are_held_too() {
     let leg = StatedHeaders { by_kind: listing(KINDS_MAX + 1), ..StatedHeaders::default() };
@@ -104,8 +159,8 @@ fn advertising(kind: MessageKind, toward: Face) -> KindAdvertisement {
 }
 
 /// An advertisement is read on the requests the stack sends but an ACK and a
-/// CANCEL, and on the 2xx to an INVITE: a provisional, a failure, a response
-/// to another method, an answer to the dialog-creating INVITE toward an
+/// CANCEL, and on the 2xx to an INVITE or an OPTIONS: a provisional, a
+/// failure, a response to another method, an answer to the dialog-creating INVITE toward an
 /// originated leg and a set stating no half name no message it is read on.
 #[test]
 fn an_advertisement_naming_no_message_it_is_read_on_is_left_out() {

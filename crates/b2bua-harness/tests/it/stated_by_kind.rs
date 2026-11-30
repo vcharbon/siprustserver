@@ -6,11 +6,14 @@
 //! declaration is read, the face's own halves beside them, and every other
 //! message keeps the face's set or the relayed one ([`advertised`]); a
 //! declared half rides every relayed in-dialog request whose method admits it
-//! ([`relayed_requests`]).
+//! ([`relayed_requests`]) and every request the stack sends on its own in a
+//! dialog ([`stack_requests`]), but none toward a media leg ([`media_leg`]).
 
 mod advertised;
 mod headers;
+mod media_leg;
 mod relayed_requests;
+mod stack_requests;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
