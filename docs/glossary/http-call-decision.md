@@ -61,7 +61,8 @@ minted (`ts/pipeline/src/chain-reading.ts`).
 The messages a decision names for a statement or an advertisement, on one face
 of the B2BUA or on both: the requests of a method, the dialog-creating INVITE
 (no To tag) apart from a re-INVITE; or the responses to such a request by
-status, one class, one code or every final. A statement by kind applies after
+status, one class, one code or every final. A method is one the stack sends in
+a call, compared case-sensitively. A statement by kind applies after
 the call's wider scopes; an advertisement by kind replaces the face's halves it
 states, only where the stack mints its advertisement (never on a provisional).
 A call holds at most 16 entries in a list (`KINDS_MAX`), each able to apply to
