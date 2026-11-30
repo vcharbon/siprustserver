@@ -726,8 +726,8 @@ for it plays one PCMU stream each way.
   length at most. It and the loss after it are banded at 200 ms (normal) and 500 ms (degraded,
   shown), the report stating both thresholds (`thresholds`); a stream its listener heard none
   of is `unheard`, degraded at least. A played stream states three instants in milliseconds
-  after its due instant (its start step met, plus its offset): its first packet sent, the first
-  its listener heard as it arrived, its last sent. Per leg, what
+  after its due instant (its start step met, plus its offset): its first packet sent, the
+  earliest arrival at its listener of a counted packet, its last sent. Per leg, what
   its endpoint sent and heard, its RTCP port's datagrams apart; the media rules' findings by
   kind and the party they charge, and what the system forwarded per hop. What was missed at a
   start, or lost after it, past 500 ms fails the cell (`media-lost`, on its `media` line), but

@@ -93,9 +93,9 @@ pub struct StreamFigures {
     pub unheard: bool,
     pub lost_ms: u64,
     pub lost: Band,
-    /// Its first packet sent, the first its listener heard (as it arrived)
-    /// and its last sent, each in ms after its due instant: its start step
-    /// met, plus the step's offset. Absent where there is none.
+    /// Its first packet sent, the earliest arrival at its listener of a
+    /// counted packet, and its last sent, each in ms after its due instant:
+    /// its start step met, plus the step's offset. Absent where there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_sent_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -341,8 +341,11 @@ fn judged(
     let got = listener.and_then(|l| heard.get(l.plan.leg.as_str()));
     let was_heard = |n: &Numbered| got.is_some_and(|got| got.contains_key(n));
     let after_due = |at_ms: u64| at_ms.saturating_sub(due_ms);
-    let first_heard_ms =
-        counted.iter().find_map(|n| got.and_then(|got| got.get(*n))).map(|at_ms| after_due(*at_ms));
+    let first_heard_ms = counted
+        .iter()
+        .filter_map(|n| got.and_then(|got| got.get(*n)))
+        .min()
+        .map(|at_ms| after_due(*at_ms));
     let cut_packets = counted.iter().position(|n| was_heard(n)).unwrap_or(counted.len());
     let heard_count = counted.iter().filter(|n| was_heard(n)).count();
     let lost_packets = counted.len().saturating_sub(cut_packets).saturating_sub(heard_count);

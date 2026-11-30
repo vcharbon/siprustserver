@@ -47,7 +47,11 @@ export interface ReplayStream {
   readonly unheard: boolean
   readonly lostMs: number
   readonly lost: ReplayBand
-  /** Milliseconds after its due instant (its start step met, plus its offset); undefined where the report states none. */
+  /**
+   * Its first packet sent, the earliest arrival at its listener of a counted
+   * packet, and its last sent, in ms after its due instant (its start step
+   * met, plus its offset); undefined where the report states none.
+   */
   readonly firstSentMs: number | undefined
   readonly firstHeardMs: number | undefined
   readonly lastSentMs: number | undefined
