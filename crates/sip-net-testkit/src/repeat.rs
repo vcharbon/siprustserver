@@ -6,8 +6,9 @@
 //! decorator stamps every arrival with it at event
 //! production ([`crate::contracts::WireStamp`]), and the harness absorption
 //! seam (`scenario_harness::absorption`) absorbs/surfaces with the same
-//! tables — so the audit's wire view and the TU view can never disagree on
-//! what a repeat is. What to DO with a repeat (absorb it, keep it, re-ACK) is
+//! tables — so the audit's wire view and the TU view agree on every
+//! byte-identical repeat. The seam also absorbs a §17.2.3 copy of a request
+//! its transaction answered, whatever its bytes, which this test leaves fresh. What to DO with a repeat (absorb it, keep it, re-ACK) is
 //! the caller's policy; this module only answers "have I seen exactly these
 //! bytes on this transaction before, and under which token?".
 

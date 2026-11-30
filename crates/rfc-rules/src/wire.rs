@@ -13,7 +13,7 @@
 //! the wire. Each rule states which reading it applies. Each adapter marks at
 //! its own vantage (ADR-0072): the capture's mark is bounded by a 32 s
 //! envelope, so a re-emission past it arrives unmarked and opens its own
-//! obligation; the live mark is the transaction-absorption mark and has no
+//! obligation; the live mark is the absorption seam's byte test and has no
 //! time bound.
 
 use std::collections::BTreeMap;
@@ -53,9 +53,10 @@ pub struct Msg {
     /// A repeat of an earlier sighting, as the adapter marks it at its vantage
     /// (ADR-0072). Capture: `repeat_of`, the same bytes between the same ends
     /// within 32 s of the earliest copy, a 100 Trying and a reliable 1xx
-    /// included. Live: the recording's §17.2 wire stamp, the bytes the bind
-    /// last noted under the transaction key, with no time bound and never on a
-    /// 1xx. A copy left unmarked is a fresh event.
+    /// included. Live: the §17.2 tables (arrivals stamped at recording, sends
+    /// at projection), the bytes the bind last noted under the transaction
+    /// key, an arrival's mark kept only where the view holds its chain's first
+    /// copy; no time bound, never on a 1xx. A copy left unmarked is fresh.
     pub repeat: bool,
     pub kind: Kind,
     /// The call this message belongs to (RFC 3261 §8.1.1.4). A view can carry

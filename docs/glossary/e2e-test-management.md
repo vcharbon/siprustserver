@@ -142,11 +142,13 @@ _Avoid_: forwarded violation (a **Relayed onward** pair).
 A capture hit of a relayable rule paired with the same rule's hit on another leg of the call
 group, inside the copy's transaction: the platform carried a party's violation on. A replay
 document states the pair as a `sut` entry that `relays` the party's, which cancels the system
-under test's copy. Capture only. ADR-0072 §3.
+under test's finding where the run holds the party's finding of the rule, cancelled. Capture
+only. The census line "relayed onward M" counts every relayed hit, a rule's own **Relayed
+finding** included. ADR-0072 §3.
 
 **Repeat mark** (`rfc_rules::Msg::repeat`):
 The adapter's statement that a message repeats an earlier one, which opens no obligation and
-may meet one. Live, it is the transaction-absorption mark: the same bytes the bind last noted
+may meet one. Live, it is the absorption seam's byte test: the same bytes the bind last noted
 under the transaction key, with no time bound and never on a 1xx. In a capture, it is the
 same datagram between the same ends within 32 s of the earliest copy, a 100 Trying and a
 reliable 1xx included. ADR-0072 §4.

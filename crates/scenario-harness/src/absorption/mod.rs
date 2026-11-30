@@ -1,5 +1,6 @@
-//! RFC 3261 §17.2 absorption — THE one classification in this tree — and the
-//! two views of the datagram stream it separates.
+//! RFC 3261 §17.2 absorption — the live classification of inbound datagrams
+//! (a capture marks its own, ADR-0072 §4) — and the two views of the datagram
+//! stream it separates.
 //!
 //! A receiving stack sees one stream of datagrams and owes two answers about
 //! each: "did it arrive?" and "did the logic see it?". They differ, and the
@@ -24,12 +25,13 @@
 //! and the harness's own waits can never disagree.
 //!
 //! **The absorption rule: absorb only a PROVABLE duplicate.** A datagram is a
-//! repeat iff it is byte-identical to one already sighted under the same key,
-//! or a request of the server transaction its top-Via branch, sent-by and
+//! repeat iff it is byte-identical to the latest fresh bytes noted under its
+//! key, or a request of the server transaction its top-Via branch, sent-by and
 //! method name (§17.2.3), whatever a proxy stamped on the copy, once that
 //! transaction answered: an INVITE after any response, a non-INVITE after its
-//! final.
-//! There is no absorb-set, no window and no method-name tolerance list: those
+//! final and until Timer J.
+//! There is no absorb-set, no time window on the byte test and no method-name
+//! tolerance list: those
 //! over-approximate "a repeat of what I already saw" into "any message of this
 //! method", which can swallow a genuine signal.
 
@@ -90,8 +92,9 @@ pub enum Owner {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sighting {
     pub owner: Owner,
-    /// Byte-identical to a datagram already sighted under the same key — the
-    /// retransmission count's unit, whichever view consumes it.
+    /// A repeat: byte-identical to the latest fresh bytes under its key, or a
+    /// §17.2.3 copy of a request whose transaction answered (a merged INVITE
+    /// excluded) — the retransmission count's unit, whichever view consumes it.
     pub repeat: bool,
 }
 

@@ -408,7 +408,8 @@ struct RecordedEndpoint {
     /// legacy fallback, `recv` records arrival + consumption adjacently.
     tapped: bool,
     /// The bind's §17.2 tables — the tap's, so whichever path records the
-    /// arrival classifies against the same first-sightings.
+    /// arrival classifies against the same latest fresh bytes per key
+    /// (ADR-0072 §4).
     repeat_tables: Arc<crate::repeat::RepeatTables>,
 }
 

@@ -86,8 +86,8 @@ to reconstruct. A `Finding` names the charged `emitter`, the `taker`, whether th
   (conservatism windows live), `relayed` findings kept, and `census.rs` folding the
   population statistics. Conformance pins for the merged bodies run through this adapter
   (`rfc/{ack,cancel,prack}.rs`). A `relayed` finding is kept because the census counts what
-  the wire carries, and a replay's statement of it cancels the live finding charged to the
-  scripted party that forwards it (ADR-0072 §1).
+  the wire carries; a replay needs its statement only where a forwarding scripted party's copy
+  differs in content from the originator's (ADR-0072 §1).
 
 ## Each rule needs
 
