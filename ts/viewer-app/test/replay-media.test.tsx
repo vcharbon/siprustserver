@@ -12,6 +12,7 @@ import type { CaseReplay } from "../src/api.ts"
 import { CallMedia } from "../src/components/CallMedia.tsx"
 import { ReplayMedia, ReplayPicker } from "../src/components/ReplayMedia.tsx"
 import { ReplayOfBundle } from "../src/components/ReplaysOfCase.tsx"
+import { SourceLadder } from "../src/components/SourcePane.tsx"
 import { differenceText, pickedReplay, readReplay, replayKey, replayOfBundle } from "../src/replay-media.ts"
 
 const SIP_A = "192.0.2.10:5060"
@@ -46,8 +47,7 @@ const captured = (ssrc: number, fields: Record<string, unknown> = {}) => ({
   ...fields
 })
 
-const flows = (() => {
-  const read = parseFlowsDocument({
+const flowsValue = {
     schema: 5,
     legs: [{
       call_id: "c-1@example.invalid",
@@ -69,7 +69,10 @@ const flows = (() => {
         screening: { signalled: "read", fit: 4, fit_with_notes: 0, unfit: 0 }
       }
     }]
-  })
+}
+
+const flows = (() => {
+  const read = parseFlowsDocument(flowsValue)
   if (!read.ok) throw new Error(read.reason)
   return read.document
 })()
@@ -409,5 +412,53 @@ describe("the replay a page opens on", () => {
     expect(own).not.toContain("run 7")
     expect(renderToStaticMarkup(<ReplayOfBundle replays={[newer, older]} bundle="/nowhere/else" />)).toBe("")
     expect(renderToStaticMarkup(<ReplayOfBundle replays={[]} bundle={older.dir} />)).toBe("")
+  })
+})
+
+describe("a case's source pane", () => {
+  const pane = (replays: readonly CaseReplay[]) =>
+    renderToStaticMarkup(
+      <SourceLadder
+        source={{
+          available: true,
+          capture: "c.pcap",
+          callGroups: [0],
+          path: "/corpus/c.flows.json",
+          document: flowsValue,
+          legs: 1,
+          window: { from: 0, legs: flowsValue.legs },
+          cited: [],
+          detail: ""
+        }}
+        pivot={undefined}
+        flows={{ window: { from: 0, count: 1 }, beyond: 0, document: flowsValue, loading: false, error: undefined, onWindow: () => {} }}
+        replays={replays}
+      />
+    )
+
+  it("reads as the capture's alone where no replay of the case holds media", () => {
+    const page = pane([replay({ media: null, pivotMedia: null }), replay({ run: 4, media: null, pivotMedia: null, problem: "bundle not on disk" })])
+    expect(page).not.toContain("replay-picker")
+    expect(page).not.toContain("replay-media")
+    expect(page).not.toContain("media-replay")
+    expect(page).not.toContain("fv-media-set-replay")
+    expect(page).toBe(pane([]))
+  })
+
+  it("lists apart, with why, a stream cut from a captured stream another is shown under", () => {
+    const twice = replay({
+      pivotMedia: {
+        streams: [
+          { leg: "A", sender: "peer", observed: { group: 0, stream: 1 }, start: { step: "s3", after_us: 0 } },
+          { leg: "B", sender: "peer", observed: { group: 0, stream: 1 }, start: { step: "s3", after_us: 0 } }
+        ]
+      }
+    })
+    const page = pane([twice])
+    expect(page).toContain("replay-picker")
+    const own = page.split("replay-streams")[1]!
+    expect(own).toContain("1 · leg B · peer")
+    expect(own).toContain("cut from stream 1 of call 0, shown there with stream 0")
+    expect(own).not.toContain("0 · leg A · peer")
   })
 })
