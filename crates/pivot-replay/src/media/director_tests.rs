@@ -90,3 +90,9 @@ async fn finish_counts_the_packets_each_play_withheld_through_its_fold_s_acts() 
         .collect();
     assert_eq!(withheld, [10], "200 ms closed at a 20 ms packet time");
 }
+
+#[test]
+fn an_endpoint_whose_stream_s_capture_shows_no_report_sends_none() {
+    let silent = reporting(20_000, 0, 0);
+    assert_eq!((interval_of(&silent), limit_of(&silent)), (None, None));
+}

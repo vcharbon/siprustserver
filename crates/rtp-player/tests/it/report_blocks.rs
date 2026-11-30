@@ -2,7 +2,7 @@
 //! heard since its last report (RFC 3550 §6.4), read here off the far
 //! party's RTCP port.
 
-use rtp_player::{Script, Verb};
+use rtp_player::{Player, PlayerConfig, Script, Verb};
 use rtp_wire::rtcp::{self, RtcpView};
 use sip_net::{BindUdpOpts, SignalingNetwork};
 
@@ -53,4 +53,26 @@ async fn a_player_with_no_far_address_sends_no_report_and_counts_no_error() {
     assert_eq!(errors.count(), 0, "two reports due, none sent");
     alice.stop().await;
     assert_eq!(errors.count(), 0, "nor its goodbye");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_report_due_before_the_player_has_a_far_address_uses_up_none_of_its_limit() {
+    let net = fabric();
+    let config = PlayerConfig::for_address(addr(ALICE))
+        .with_reports(REPORTS, "alice@192.0.2.10")
+        .with_report_limit(2);
+    let alice = Player::bind(&net, addr(ALICE), config).await.unwrap();
+    let bob_rtcp = net.bind_udp(BindUdpOpts::new(addr(BOB_RTCP), 8)).await.unwrap();
+    advance(REPORTS * 2 + HOP).await;
+
+    let playing = alice.play(Script::new().then(Verb::Silence(ms(3500))), addr(BOB));
+    advance(REPORTS * 3 + HOP * 2).await;
+    let mut reports = 0;
+    while bob_rtcp.try_recv().is_some() {
+        reports += 1;
+    }
+    assert_eq!(reports, 2, "the two its limit allows, once it has an address to send them to");
+
+    playing.await.unwrap();
+    alice.stop().await;
 }
