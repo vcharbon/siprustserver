@@ -5,13 +5,14 @@
  * streams alone; the replay a page opens on; and a page with no replay left
  * as it was.
  */
-import { buildFlowsLayout, captureMediaSet, parseFlowsDocument, replayMediaSet } from "@sip/viewer-core"
+import { buildFlowsLayout, captureMediaSet, parseFlowsDocument, replayMediaSet, replayPlacement } from "@sip/viewer-core"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import type { CaseReplay } from "../src/api.ts"
 import { CallMedia } from "../src/components/CallMedia.tsx"
-import { ReplayMedia } from "../src/components/ReplayMedia.tsx"
-import { differenceText, pickedReplay, readReplay, replayKey } from "../src/replay-media.ts"
+import { ReplayMedia, ReplayPicker } from "../src/components/ReplayMedia.tsx"
+import { ReplayOfBundle } from "../src/components/ReplaysOfCase.tsx"
+import { differenceText, pickedReplay, readReplay, replayKey, replayOfBundle } from "../src/replay-media.ts"
 
 const SIP_A = "192.0.2.10:5060"
 const SIP_B = "198.51.100.20:5060"
@@ -161,7 +162,7 @@ const replay = (fields: Partial<CaseReplay> = {}): CaseReplay => ({
       informative: true,
       waived: false
     },
-    { name: "relay", source: "sbc-relay", answer: "pass", message: "leg A: sent 50, taken 50", detail: null, informative: false, waived: false }
+    { name: "relay", source: "relay-collector", answer: "pass", message: "leg A: sent 50, taken 50", detail: null, informative: false, waived: false }
   ],
   media,
   pivotMedia: {
@@ -227,6 +228,105 @@ describe("a captured stream's row followed by the replay's outcome", () => {
   it("names no colour of its own", () => {
     expect(markup).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsl\(|style=/)
   })
+
+  it("selects a captured stream by the key of the set it is drawn in", () => {
+    const picked = (setKey: string | undefined) =>
+      renderToStaticMarkup(
+        <CallMedia document={flows} groups={[0]} placements={layout.media.placements} setKey={setKey} selected="source:g0:s2" />
+      )
+    expect(picked("source")).toContain(`<tbody class="media-stream selected"`)
+    expect(picked(undefined)).not.toContain(`<tbody class="media-stream selected"`)
+  })
+
+  it("says a stream with a listener that heard none of it was heard by none, and one with no listener so", () => {
+    const heardByNone = renderToStaticMarkup(<ReplayMedia read={read} />)
+    expect(heardByNone).toContain("leg B → heard by none")
+    const unlistened = readReplay(replay({ media: { ...media, figures: { ...media.figures, streams: [figures({ stream: 3, from_leg: "B", to_leg: undefined, listened: false, heard: 0 })] } } }))
+    const page = renderToStaticMarkup(<ReplayMedia read={unlistened} />)
+    expect(page).toContain("leg B → no listener")
+    expect(page).not.toContain("heard by none")
+  })
+})
+
+describe("the case cut from the second of two calls", () => {
+  const two = (() => {
+    const call = (index: number) => ({
+      call_id: `c-${index}@example.invalid`,
+      msgs: [
+        msg(index * 2_000_000, SIP_A, SIP_B, { kind: "request", method: "INVITE", uri: "sip:5551234@example.invalid", cseq: { seq: 1, method: "INVITE" } }),
+        msg(index * 2_000_000 + 100_000, SIP_B, SIP_A, { kind: "response", status: 200, reason: "OK", cseq: { seq: 1, method: "INVITE" } })
+      ]
+    })
+    const parsed = parseFlowsDocument({
+      schema: 5,
+      legs: [call(0), call(1)],
+      groups: [0, 1].map((index) => ({
+        legs: [index],
+        t0_us: 1_000_000 + index * 2_000_000,
+        media: { streams: [captured(0x10, { leg: index }), captured(0x20, { leg: index })], screening: { signalled: "read", fit: 2 } }
+      }))
+    })
+    if (!parsed.ok) throw new Error(parsed.reason)
+    return parsed.document
+  })()
+  const second = readReplay(replay({
+    pivotMedia: { streams: [{ leg: "A", sender: "peer", observed: { group: 1, stream: 1 }, start: { step: "s3", after_us: 0 } }] },
+    media: { ...media, figures: { ...media.figures, streams: [figures({ heard: 38 })] } }
+  }))
+  const page = renderToStaticMarkup(
+    <CallMedia document={two} groups={[0, 1]} placements={buildFlowsLayout(two).media.placements} replay={second} />
+  )
+  const [first, cut] = page.split(`media · call group 1`)
+
+  it("follows the second call's streams with the replay, the first call's rows unchanged", () => {
+    expect(first).not.toContain("media-replay")
+    const rows = cut!.split(`<tr class="media-replay`).slice(1)
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toContain("not in the replay")
+    expect(rows[1]).toContain("sent 50 · counted 50 · heard 38")
+  })
+})
+
+describe("the replay's streams the capture's table does not show", () => {
+  const apart = (value: CaseReplay) => {
+    const one = readReplay(value)
+    return { one, markup: renderToStaticMarkup(<ReplayMedia read={one} placement={replayPlacement(flows, [0], one.streams)} />) }
+  }
+
+  it("lists a stream cut from a stream the call lacks, or a second cut from one, with why", () => {
+    const { markup: page } = apart(replay({
+      pivotMedia: {
+        streams: [
+          { leg: "A", sender: "peer", observed: { group: 0, stream: 1 }, start: { step: "s3", after_us: 0 } },
+          { leg: "B", sender: "sut", observed: { group: 0, stream: 7 }, start: { step: "s3", after_us: 0 } },
+          { leg: "B", sender: "peer", observed: { group: 0, stream: 2 }, start: { step: "s3", after_us: 0 } },
+          { leg: "B", sender: "peer", observed: { group: 0, stream: 1 }, start: { step: "s3", after_us: 0 } }
+        ]
+      }
+    }))
+    const own = page.split("replay-streams")[1]!
+    expect(own).toContain("1 · leg B · sut")
+    expect(own).toContain("the capture shows no stream 7 in call 0")
+    expect(own).toContain("3 · leg B · peer")
+    expect(own).toContain("cut from stream 1 of call 0, shown there with stream 0")
+    expect(own).not.toContain("0 · leg A · peer")
+  })
+
+  it("lists every stream of a report whose bundle states no replayed document's media, with a warning", () => {
+    const { one, markup: page } = apart(replay({ pivotMedia: null }))
+    expect(one.warnings).toEqual(["pivot.json: no media streams, so none of the report's 3 streams is joined to the capture"])
+    const own = page.split("replay-streams")[1]!
+    expect(own).toContain("0 · leg A · peer")
+    expect(own).toContain("2 · leg B · peer")
+    expect(own).toContain("3 · leg B · peer")
+    expect(own).toContain("the replayed document states no such stream")
+  })
+
+  it("lists a stream the report states and the replayed document lacks", () => {
+    const { markup: page } = apart(replay({ media: { ...media, figures: { ...media.figures, streams: [...media.figures.streams, figures({ stream: 9 })] } } }))
+    expect(page).toContain("<li>media.json stream 9: the replayed document states no stream 9</li>")
+    expect(page.split("replay-streams")[1]).toContain("9 · leg A · peer")
+  })
 })
 
 const emptyDifference = {
@@ -241,11 +341,12 @@ const emptyDifference = {
 }
 
 describe("a replay with no capture", () => {
-  const alone = renderToStaticMarkup(<ReplayMedia read={read} shownAbove={new Set([0, 1, 2])} />)
+  const alone = renderToStaticMarkup(<ReplayMedia read={read} placement={replayPlacement(flows, [0], read.streams)} />)
 
-  it("lists a stream with no captured counterpart in a row of its own, unheard and failing", () => {
+  it("lists a stream with no captured counterpart in a row of its own, not in the capture, unheard and failing", () => {
     const own = alone.split("replay-streams")[1]!
     expect(own).toContain("3 · leg B · peer")
+    expect(own).toContain(`<span class="replay-apart">not in the capture</span>`)
     expect(own).toContain(`<td><span class="tag media-band missing">failing</span></td>`)
     expect(own).toContain(
       `missed at start 600 ms <span class="tag media-band missing">failing</span> <span class="tag media-band extra">unheard</span> (wait 0 ms · cut 600 ms)`
@@ -254,10 +355,11 @@ describe("a replay with no capture", () => {
     expect(own).not.toContain("0 · leg A · peer")
   })
 
-  it("shows every stream where no capture is beside it", () => {
+  it("shows every stream where no capture is beside it, saying of none that it is apart", () => {
     const all = renderToStaticMarkup(<ReplayMedia read={read} />)
     expect(all).toContain("0 · leg A · peer")
     expect(all).toContain("1 · leg B · sut")
+    expect(all).not.toContain("replay-apart")
   })
 
   it("states the thresholds, the legs, the hops and the media lines in full", () => {
@@ -281,13 +383,31 @@ describe("a replay with no capture", () => {
 
 describe("the replay a page opens on", () => {
   const signalling = replay({ run: 9, lane: "signalling", media: null, pivotMedia: null })
-  const older = replay({ run: 5 })
+  const older = replay({ run: 5, dir: "/nowhere/smoke/run19/alice-calls-bob" })
   const newer = replay({ run: 7 })
 
-  it("is the latest of a lane that replayed media unless one is picked or the page is about a lane", () => {
+  it("is the latest that replayed media unless one is picked, and none where no replay did", () => {
     expect(pickedReplay([signalling, newer, older], undefined)).toBe(newer)
     expect(pickedReplay([signalling, newer, older], replayKey(older))).toBe(older)
-    expect(pickedReplay([signalling, newer, older], undefined, "signalling")).toBe(signalling)
+    expect(pickedReplay([signalling, newer, older], replayKey(signalling))).toBe(signalling)
+    expect(pickedReplay([signalling], undefined)).toBeUndefined()
     expect(pickedReplay([], undefined)).toBeUndefined()
+  })
+
+  it("says in the picker why a replay holds no media", () => {
+    const missing = replay({ run: 4, lane: "relay", media: null, pivotMedia: null, problem: "bundle not on disk" })
+    const picker = renderToStaticMarkup(<ReplayPicker replays={[newer, signalling, missing]} picked={newer} onPick={() => undefined} />)
+    expect(picker).toContain("signalling · run 9 · pass · no media")
+    expect(picker).toContain("relay · run 4 · pass · bundle not on disk")
+  })
+
+  it("is, on a run's page, the replay of that run's own bundle, and nothing where none is", () => {
+    expect(replayOfBundle([newer, older], older.dir)).toBe(older)
+    expect(replayOfBundle([newer, older], "/nowhere/else")).toBeUndefined()
+    const own = renderToStaticMarkup(<ReplayOfBundle replays={[newer, older]} bundle={older.dir} />)
+    expect(own).toContain("replay · media · run 5")
+    expect(own).not.toContain("run 7")
+    expect(renderToStaticMarkup(<ReplayOfBundle replays={[newer, older]} bundle="/nowhere/else" />)).toBe("")
+    expect(renderToStaticMarkup(<ReplayOfBundle replays={[]} bundle={older.dir} />)).toBe("")
   })
 })
