@@ -550,7 +550,7 @@ impl DialogTable {
         }
     }
 
-    /// Feed a request the UA received from `sender` and judge it: `Some` when
+    /// Feed a request the UA received `from` its sender and judge it: `Some` when
     /// it names no dialog the UA holds, a dialog that ended (a PRACK excepted
     /// on a dialog a non-2xx final ended), or a CSeq out of the remote
     /// sequence (RFC 3261 §12.2.2). One on a dialog the UA's own final ended
@@ -559,7 +559,7 @@ impl DialogTable {
     /// broke there (`Dialog::final_unseen`); so is one on a dialog a final or
     /// a BYE ended, whichever side sent it, that the lane's loss facts show a
     /// retransmission whose lost first copy left before the peer knew of that
-    /// end ([`LossVantage::ended_dialog`]), judged as on the dialog before it.
+    /// end (`LossVantage::ended_dialog`), judged as on the dialog before it.
     /// A CSeq out of sequence that a loss on the way to the UA explains is a
     /// [`VerdictKind::LossExplained`]. A verdict a loss explanation excused,
     /// or the rule it broke, carries it ([`DialogVerdict::explained`]). A
