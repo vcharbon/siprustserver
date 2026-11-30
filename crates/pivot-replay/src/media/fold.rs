@@ -116,6 +116,19 @@ pub struct LegFold {
     remote: Option<StatedStream>,
     /// Whether the leg's descriptions let the endpoint send.
     sending: bool,
+    /// The offer a request on the leg made, not answered with a final yet.
+    offer: Option<Offer>,
+}
+
+/// An offer a request made (RFC 3264 §4): the request's CSeq and the leg's
+/// descriptions from before it, which its refusal restores (RFC 3261
+/// §14.1).
+#[derive(Debug, Clone)]
+struct Offer {
+    cseq: Option<u32>,
+    method: Option<String>,
+    local: Option<StatedStream>,
+    remote: Option<StatedStream>,
 }
 
 impl LegFold {
@@ -135,6 +148,7 @@ impl LegFold {
             local: None,
             remote: None,
             sending: true,
+            offer: None,
         }
     }
 
@@ -174,7 +188,16 @@ impl LegFold {
             }
             Change::None => Vec::new(),
         };
+        self.answered(wire, now_ms, &mut acts);
         if let Some(stream) = sniff::body(wire).and_then(first_audio_stream) {
+            if sniff::req_method(wire).is_some() {
+                self.offer = Some(Offer {
+                    cseq: sniff::cseq_number(wire),
+                    method: sniff::cseq_method_token(wire),
+                    local: self.local.clone(),
+                    remote: self.remote.clone(),
+                });
+            }
             match dir {
                 Dir::In => {
                     acts.extend(self.on_stated(&stream, now_ms));
@@ -182,12 +205,8 @@ impl LegFold {
                 }
                 Dir::Out => self.local = Some(stream),
             }
-            let sending = self.direction_open();
-            if sending != self.sending {
-                self.sending = sending;
-                acts.push(Act::Withhold(!sending));
-            }
         }
+        self.redirect(&mut acts);
         if self.refused_ms.is_none() {
             acts.extend(self.start_waiting(now_ms));
         }
@@ -252,6 +271,36 @@ impl LegFold {
     fn silence(&mut self) -> Vec<Act> {
         let silenced = self.playing.take().and(self.stated.last());
         silenced.map(|far| Act::Silence(far.rtp)).into_iter().collect()
+    }
+
+    /// A final response in `wire` to the pending offer's request settles
+    /// it: a refusal puts the leg's descriptions back as they were before
+    /// it, the system's address with them.
+    fn answered(&mut self, wire: &[u8], now_ms: u64, acts: &mut Vec<Act>) {
+        let Some(status) = sniff::resp_status(wire).filter(|status| *status >= 200) else { return };
+        let Some(offer) = self.offer.take_if(|offer| {
+            offer.cseq == sniff::cseq_number(wire) && offer.method == sniff::cseq_method_token(wire)
+        }) else {
+            return;
+        };
+        if status < 300 {
+            return;
+        }
+        self.local = offer.local;
+        self.remote = offer.remote;
+        if let Some(remote) = self.remote.clone() {
+            acts.extend(self.on_stated(&remote, now_ms));
+        }
+    }
+
+    /// The direction the leg's descriptions now state, the player told
+    /// where it changed.
+    fn redirect(&mut self, acts: &mut Vec<Act>) {
+        let sending = self.direction_open();
+        if sending != self.sending {
+            self.sending = sending;
+            acts.push(Act::Withhold(!sending));
+        }
     }
 
     /// Whether the leg's latest descriptions let the endpoint send: its own

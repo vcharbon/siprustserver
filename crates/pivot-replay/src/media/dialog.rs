@@ -5,7 +5,8 @@
 //! dialog a 2xx confirmed, ends nothing (RFC 3261 §14.1); a CANCEL ends
 //! nothing by itself, its INVITE may still be answered (§9.1). A failure
 //! final is the initial INVITE's only where its CSeq is the latest initial
-//! INVITE's: a repeat of an earlier refusal is not. Pure.
+//! INVITE's: a repeat of an earlier refusal is not, and only an initial
+//! INVITE of another CSeq than the refused one is new. Pure.
 
 use sip_message::sniff;
 
@@ -38,7 +39,11 @@ impl Dialog {
             return match method.as_str() {
                 "BYE" => Change::Ended,
                 "INVITE" if !self.confirmed => {
-                    self.initial = sniff::cseq_number(wire);
+                    let cseq = sniff::cseq_number(wire);
+                    if self.refused && cseq == self.initial {
+                        return Change::None;
+                    }
+                    self.initial = cseq;
                     if std::mem::take(&mut self.refused) {
                         Change::Asked
                     } else {
