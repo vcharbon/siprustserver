@@ -171,12 +171,14 @@ mod tests {
         assert_eq!(fates_losing_all(&sent), (lost_once.into(), " net(lost 4, held 0)".into()));
     }
 
-    /// A provisional response sent unreliably, the 100 or another 1xx with
-    /// no RSeq, is never lost, its first copy included.
+    /// A provisional response sent unreliably, the 100 or another 1xx not
+    /// requiring `100rel`, an RSeq without it included, is never lost, its
+    /// first copy included.
     #[test]
     fn an_unreliable_provisional_is_never_lost() {
-        let delivered = vec![Fate::Deliver; 4];
-        let sent = [TRYING, RINGING, TRYING, RINGING];
+        const RSEQ_ALONE: &[u8] = b"SIP/2.0 183 Session Progress\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 INVITE\r\nRSeq: 1\r\n\r\n";
+        let delivered = vec![Fate::Deliver; 5];
+        let sent = [TRYING, RINGING, RSEQ_ALONE, TRYING, RINGING];
         assert_eq!(fates_losing_all(&sent), (delivered, String::new()));
     }
 

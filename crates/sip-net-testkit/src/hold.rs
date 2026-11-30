@@ -1,6 +1,6 @@
-//! Which datagrams a simulated network may hold: delay a copy in the network
-//! (a hold) while SIP still recovers and the judges still read the call right.
-//! Every fault model of the test lanes asks [`holdable`].
+//! Which datagrams a test lane's fault model may hold: delay a copy in the
+//! network (a hold) while SIP still recovers and the judges still read the
+//! call right. Every such fault model asks [`holdable`].
 
 use sip_message::sniff::Identity;
 
