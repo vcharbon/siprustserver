@@ -241,13 +241,19 @@ describe("the base generator", () => {
     const { outDir } = run("through-element-numeric", throughElementFlows(NUMERIC_BOB), ["--stated-sut", statement])
     const cut = path.join(outDir, "cases", "through-element-numeric-1")
     const files = filesUnder(cut)
-    for (const file of files) {
-      await expect(fs.readFileSync(path.join(cut, file), "utf8"), file).toMatchFileSnapshot(path.join(LADDER_CASE, file))
+    const written = new Map(files.map((file) => [file, fs.readFileSync(path.join(cut, file), "utf8")]))
+    for (const [file, text] of written) {
+      await expect(text, file).toMatchFileSnapshot(path.join(LADDER_CASE, file))
     }
     expect(files, "the ladder's case holds the cut's files and no other").toEqual(
       filesUnder(path.resolve(import.meta.dirname, LADDER_CASE))
     )
-    expect(files.filter((file) => file.endsWith(".sdp")), "an offer and an answer on each side").toHaveLength(4)
+    const bodies = [...written].filter(([file]) => file.endsWith(".sdp"))
+    expect(bodies, "an offer and an answer on each side").toHaveLength(4)
+    expect(
+      bodies.filter(([, text]) => !/^([^\r\n]*\r\n)+$/.test(text)).map(([file]) => file),
+      "every body line ends CRLF: a file snapshot folds its CRLF to LF where the text it takes holds none"
+    ).toEqual([])
   })
 
   it("cuts that call with the detected address where the statement names another capture: it dials nobody, refused", () => {
