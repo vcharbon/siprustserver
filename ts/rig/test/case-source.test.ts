@@ -107,6 +107,36 @@ describe("a source module", () => {
   })
 })
 
+describe("a cut's output directory", () => {
+  const STREAM = {
+    leg: "A",
+    sender: "peer",
+    ssrc: 1,
+    start: { step: "s1", after_us: 0 },
+    span_us: 20_000,
+    packets: 2,
+    payload_types: [{ pt: 0, packets: 2, from_us: 0, until_us: 20_000 }],
+    talkspurts: [{ from_us: 0, until_us: 20_000 }]
+  }
+
+  it("reads each case as a cell asking for its media beside its signalling where its document holds a stream, its signalling alone where it holds none", async () => {
+    const quiet = cellNamed("quiet").document
+    const talking = { ...cellNamed("talking").document, media: { streams: [STREAM] } }
+    const silent = { ...cellNamed("silent").document, media: { streams: [] } }
+    const files: Record<string, string> = {}
+    for (const document of [quiet, talking, silent]) {
+      files[`cases/${document.case.id}/${document.case.id}.v3.json`] = JSON.stringify(document)
+      files[`cases/${document.case.id}/resources/offer.sdp`] = "v=0\r\n"
+    }
+    const cells = await run(CaseSource.ofCut(tree(files)))
+    expect(Result.map(cells, (all) => all.map((cell) => [cell.id, cell.planes]))).toEqual(Result.succeed([
+      ["quiet", undefined],
+      ["silent", undefined],
+      ["talking", ["signalling", "media"]]
+    ]))
+  })
+})
+
 describe("a written cell", () => {
   it("is its directory holding the canonical document, its resources and its claims", async () => {
     const cells = CaseSource.cellsOf("cases.ts", [cellNamed("one")])

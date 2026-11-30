@@ -2,13 +2,21 @@
  * The planes a cell exercised on its lane (`@sip/rig` `Planes`), reported on
  * every judged cell as one informative line of the rig's, `planes`: what its
  * case asks for as expected, what the lane exercised as seen. The runner
- * injects a case's signalling; it replays no media, so a case asking for
- * media runs its signalling alone and its line is not checkable, saying why:
- * its lane's target carries no media, or the rig sends none yet. The line
+ * injects a case's signalling. A case asking for media has it replayed on a
+ * lane whose target carries media (`pivot-replay`'s shape mode), which writes
+ * what came out into the cell's bundle as `media.json`: the line says the
+ * mode and how many streams were played. Where the lane's target carries no
+ * media, or the bundle holds no `media.json` that reads, the case ran its
+ * signalling alone and the line is not checkable, saying why. The line
  * decides nothing: the cell neither fails nor goes unverified for it.
  */
 import { Verification } from "@sip/contracts"
 import { type LaneView, Planes } from "@sip/rig"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Result from "effect/Result"
+import * as Schema from "effect/Schema"
+import * as path from "node:path"
 
 /** The name of the line. */
 export const LINE = "planes"
@@ -16,16 +24,58 @@ export const LINE = "planes"
 /** Why a case's media is not exercised on a lane whose target carries none. */
 export const NOT_EXERCISED = "media not exercised on this lane"
 
-/** Why a case's media is not exercised on a lane whose target carries it. */
-export const NOT_INJECTED = "media not injected: the rig replays no media yet"
+/** Why a case's media is not exercised on a lane whose target carries it, where its bundle holds no media report. */
+export const NOT_REPLAYED = "media not replayed: the cell's bundle holds no media.json"
 
-/** The planes of `asked` the runner injects: every one but media. */
-const injectedOf = (asked: ReadonlyArray<Planes.Plane>): ReadonlyArray<Planes.Plane> => asked.filter((plane) => plane !== "media")
+/** The file of a cell's bundle the replay tool writes what its media came to in. */
+export const MEDIA_FILE = "media.json"
 
-/** The line of a cell asking for `asked` on `found`. */
-export const lineOf = (asked: ReadonlyArray<Planes.Plane>, found: Pick<LaneView.View, "chain">): Verification.Verification => {
-  const detail = { expected: Planes.textOf(asked), seen: Planes.textOf(injectedOf(asked)) }
-  const line = { name: LINE, source: Verification.BASE_SOURCES.rig, informative: true, detail }
-  if (!asked.includes("media")) return { ...line, answer: "pass" }
-  return { ...line, answer: "not-checkable", message: found.chain.media ? NOT_INJECTED : NOT_EXERCISED }
+/** What the line reads of `media.json` (`pivot-replay` `MediaReport`): the mode, the audio, the streams played and those not. */
+export const Replayed = Schema.Struct({
+  mode: Schema.String,
+  audio: Schema.String,
+  figures: Schema.Struct({
+    streams: Schema.Array(Schema.Unknown),
+    legs: Schema.Array(Schema.Struct({ unplayed: Schema.Array(Schema.Unknown) }))
+  })
+})
+export interface Replayed extends Schema.Schema.Type<typeof Replayed> {}
+
+/** A bundle's media report: read, or why it does not read; `undefined` where the bundle holds none. */
+export type Bundled = { readonly read: Replayed } | { readonly unread: string } | undefined
+
+const decodeReplayed = Schema.decodeUnknownResult(Schema.fromJsonString(Replayed))
+
+/** The media report of the cell bundle at `bundle`. */
+export const bundledOf = (bundle: string): Effect.Effect<Bundled, never, FileSystem.FileSystem> =>
+  Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const file = path.join(bundle, MEDIA_FILE)
+    if (!(yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false)))) return undefined
+    const text = yield* fs.readFileString(file).pipe(Effect.result)
+    if (Result.isFailure(text)) return { unread: `${MEDIA_FILE} does not read: ${text.failure.message}` }
+    const decoded = decodeReplayed(text.success)
+    return Result.isFailure(decoded) ? { unread: `${MEDIA_FILE} does not read: ${decoded.failure.message.split("\n")[0]}` } : { read: decoded.success }
+  })
+
+/** What `replayed` says was exercised: its mode and audio, the streams played and those not. */
+const saidOf = (replayed: Replayed): string => {
+  const unplayed = replayed.figures.legs.reduce((sum, leg) => sum + leg.unplayed.length, 0)
+  return `media replayed in ${replayed.mode} mode, ${replayed.audio} audio: ${replayed.figures.streams.length} streams played, ${unplayed} not played`
+}
+
+/** The line of a cell asking for `asked` on `found`, its bundle's media report `bundled`. */
+export const lineOf = (
+  asked: ReadonlyArray<Planes.Plane>,
+  found: Pick<LaneView.View, "chain">,
+  bundled: Bundled = undefined
+): Verification.Verification => {
+  const line = { name: LINE, source: Verification.BASE_SOURCES.rig, informative: true }
+  const expected = Planes.textOf(asked)
+  if (!asked.includes("media")) return { ...line, detail: { expected, seen: expected }, answer: "pass" }
+  const alone = { ...line, detail: { expected, seen: Planes.textOf(Planes.SIGNALLING_ONLY) }, answer: "not-checkable" as const }
+  if (!found.chain.media) return { ...alone, message: NOT_EXERCISED }
+  if (bundled === undefined) return { ...alone, message: NOT_REPLAYED }
+  if ("unread" in bundled) return { ...alone, message: bundled.unread }
+  return { ...line, detail: { expected, seen: expected }, answer: "pass", message: saidOf(bundled.read) }
 }

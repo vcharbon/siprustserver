@@ -51,14 +51,27 @@ export const readingOf = (pack: string): LaneCatalog.Reading<LaneView.Simulated,
 })
 
 /**
+ * What a hosted lane's endpoints do with the SDP and the media of `cell` on
+ * `found` (`pivot-replay` `HostedBlock`): on a lane whose target carries
+ * media, every description is rewritten onto the endpoints' own addresses
+ * and ports, so that no captured address reaches the system as a media
+ * destination, and a cell asking for media plays it in shape mode; on a lane
+ * whose target carries none, descriptions ride as stored and no media is
+ * played.
+ */
+export const mediaOf = (found: Pick<LaneView.View, "chain">, cell: Pick<Cell, "planes">) =>
+  !found.chain.media ? {} : cell.planes.includes("media") ? { sdp: "rewrite", media: "shape" } : { sdp: "rewrite" }
+
+/**
  * The lane block of a cell's run-spec on `found`: the plain system dials the
  * b-leg at the cell's egress endpoint, in process on the simulated lane, at
- * the hosted lane's ingress on a hosted one.
+ * the hosted lane's ingress on a hosted one, with its SDP and media plane
+ * ({@link mediaOf}).
  */
-export const laneBlockOf = (found: LaneView.View, cell: Pick<Cell, "egress">) =>
+export const laneBlockOf = (found: LaneView.View, cell: Pick<Cell, "egress" | "planes">) =>
   found.kind === "simulated"
     ? { kind: SIMULATED, egress_endpoint: cell.egress }
-    : { kind: "hosted", name: found.id, ingress: found.sip.ingress, egress_endpoint: cell.egress }
+    : { kind: "hosted", name: found.id, ingress: found.sip.ingress, egress_endpoint: cell.egress, ...mediaOf(found, cell) }
 
 /** Why the base does not drive `found`, or null. */
 export const refusalOf = (found: LaneView.View): string | null => (found.kind === "simulated" ? null : hostedRefusalOf(found))

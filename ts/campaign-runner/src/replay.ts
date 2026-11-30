@@ -312,9 +312,11 @@ export interface Ended {
   readonly startedAt: Date
 }
 
-/** `result` with its cell's planes line on `found` (`planes.ts`), where a call was judged: a pass or a failure. */
-const withPlanes = <C extends Cell>(result: CellResult<C>, found: Pick<LaneView.View, "chain">): CellResult<C> =>
-  result.status === "pass" || result.status === "failure" ? withCollected(result, [PlanesLine.lineOf(result.cell.planes, found)]) : result
+/** `result` with its cell's planes line on `found` (`planes.ts`), off the media report of its bundle at `bundle`, where a call was judged: a pass or a failure. */
+const withPlanes = <C extends Cell>(result: CellResult<C>, found: Pick<LaneView.View, "chain">, bundle: string) =>
+  result.status === "pass" || result.status === "failure"
+    ? Effect.map(PlanesLine.bundledOf(bundle), (bundled) => withCollected(result, [PlanesLine.lineOf(result.cell.planes, found, bundled)]))
+    : Effect.succeed(result)
 
 /**
  * Each cell of `batch` judged once its lane's cells ended, the pack's
@@ -335,13 +337,14 @@ export const judgeAll = <C extends Cell>(
   const unjudged = unjudgedOf(batch)
   return Effect.forEach(placed, (p, i) => {
     const { code, summary, startedAt } = batch.value[i]!
-    const judged = Effect.map(judge(pack.typer, lane, p.cell, code, summary, p.bundle), (result) =>
+    const judged = Effect.flatMap(judge(pack.typer, lane, p.cell, code, summary, p.bundle), (result) =>
       withPlanes(
         withCollected(
           unjudged !== undefined ? unjudgedAtEnd(result, unjudged) : result,
           batch.collected.flatMap((one) => one.cells.get(p.cell.id)?.verifications ?? [])
         ),
-        found
+        found,
+        p.bundle
       ))
     return Effect.tap(Effect.andThen(hosting.bundled(p.cell, p.bundle), judged), (result) => context.landed(result, startedAt))
   })

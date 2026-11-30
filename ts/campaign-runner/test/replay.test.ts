@@ -203,11 +203,45 @@ describe("the planes a judged cell exercised", () => {
     expect(b!.collected?.map((line) => line.answer)).toEqual(["pass"])
   })
 
-  it("report media not injected on a lane whose target carries it, since the rig replays none", async () => {
-    const carrying = { chain: { elements: LaneView.IN_PROCESS.elements, media: true } }
-    const [a] = await asking("media", ["signalling", "media"], carrying)
+  const CARRYING = { chain: { elements: LaneView.IN_PROCESS.elements, media: true } }
+
+  /** `report` written as `media.json` into the bundle of cell `a` placed under `under`. */
+  const reported = (under: string, report: string) => {
+    fs.mkdirSync(path.join(dir, under, "a"), { recursive: true })
+    fs.writeFileSync(path.join(dir, under, "a", "media.json"), report)
+  }
+
+  it("say what a lane whose target carries media replayed of a case asking for it: the mode, the streams played and those not", async () => {
+    reported("replayed", JSON.stringify({
+      mode: "shape",
+      audio: "synthetic",
+      figures: { streams: [{ stream: 0 }, { stream: 1 }], legs: [{ leg: "A", unplayed: [[2, "payload type 9"]] }, { leg: "B", unplayed: [] }] },
+      findings: [],
+      hops: []
+    }))
+    const [a] = await asking("replayed", ["signalling", "media"], CARRYING)
     expect(a!.status).toBe("pass")
-    expect(a!.collected?.map((line) => [line.answer, line.message])).toEqual([["not-checkable", "media not injected: the rig replays no media yet"]])
+    expect(a!.collected).toEqual([{
+      name: "planes",
+      source: "rig",
+      informative: true,
+      detail: { expected: "signalling + media", seen: "signalling + media" },
+      answer: "pass",
+      message: "media replayed in shape mode, synthetic audio: 2 streams played, 1 not played"
+    }])
+  })
+
+  it("report media not replayed on a lane whose target carries it where the bundle holds no media report, or one that does not read", async () => {
+    const [absent] = await asking("unreplayed", ["signalling", "media"], CARRYING)
+    reported("unread", "{\"mode\": \"shape\"}")
+    const [unread] = await asking("unread", ["signalling", "media"], CARRYING)
+    expect([absent!.status, unread!.status]).toEqual(["pass", "pass"])
+    expect(absent!.collected?.map((line) => [line.answer, line.message, line.detail])).toEqual([
+      ["not-checkable", "media not replayed: the cell's bundle holds no media.json", { expected: "signalling + media", seen: "signalling" }]
+    ])
+    expect(unread!.collected?.map((line) => [line.answer, line.message?.startsWith("media.json does not read: ")])).toEqual([
+      ["not-checkable", true]
+    ])
   })
 
   it("are no line of a cell no call was judged in", async () => {

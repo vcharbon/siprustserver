@@ -38,9 +38,12 @@ export interface Call {
   readonly note: string
 }
 
-/** The pivot document `c` plays. */
-export const documentOf = (c: BasicCase): Pivot.PivotV3 =>
-  callDocumentOf({ title: c.title, caller: c.caller, callee: c.callee, note: `basic case of shape ${c.shape}` }, flowOf(c).nodes)
+/** The pivot document `c` plays, with its media where its call carries some. */
+export const documentOf = (c: BasicCase): Pivot.PivotV3 => {
+  const shaped = flowOf(c)
+  const document = callDocumentOf({ title: c.title, caller: c.caller, callee: c.callee, note: `basic case of shape ${c.shape}` }, shaped.flow.nodes)
+  return shaped.media === undefined ? document : { ...document, media: shaped.media }
+}
 
 /**
  * The pivot document playing `steps` between the caller's leg `A` and the
