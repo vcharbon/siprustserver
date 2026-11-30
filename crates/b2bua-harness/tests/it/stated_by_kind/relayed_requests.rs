@@ -131,9 +131,9 @@ async fn a_faces_declaration_rides_the_called_partys_relayed_bye() {
     s.finish().await;
 }
 
-/// Kinds alone: `Supported: replaces` on an UPDATE and `Supported: path` on a
-/// re-INVITE toward the called party, `Accept: application/sdp` on a BYE
-/// toward the caller.
+/// Kinds alone: an `Allow` on the dialled INVITE, `Supported: replaces` on an
+/// UPDATE and `Supported: path` on a re-INVITE toward the called party,
+/// `Accept: application/sdp` on a BYE toward the caller.
 fn declaring_by_kind(route: &mut RouteDecision) {
     let kind = |kind: MessageKind, toward: Face, set: AdvertisedCapabilities| KindAdvertisement {
         kind,
@@ -146,6 +146,15 @@ fn declaring_by_kind(route: &mut RouteDecision) {
         toward_originator: None,
         toward_originated: None,
         by_kind: vec![
+            kind(
+                MessageKind::Request(RequestKind::DialogCreatingInvite),
+                Face::Originated,
+                AdvertisedCapabilities {
+                    allow: split(ORIGINATED_ALLOW),
+                    supported: None,
+                    accept: None,
+                },
+            ),
             kind(
                 MessageKind::Request(RequestKind::Method("UPDATE".into())),
                 Face::Originated,
@@ -165,13 +174,21 @@ fn declaring_by_kind(route: &mut RouteDecision) {
     });
 }
 
-/// Each relayed request takes the halves its kind declares and carries the
-/// sender's lines for the rest.
+/// The dialled INVITE and each relayed request take the halves their kind
+/// declares and carry the sender's lines for the rest.
 #[tokio::test(start_paused = true)]
 async fn a_kinds_declaration_rides_the_relayed_requests_it_names() {
     let s = scene("declared-kind-relayed-requests", declaring_by_kind).await;
-    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_sdp(OFFER)
+        .with_header("Allow", "INVITE, ACK, CANCEL, BYE, UPDATE, INFO, OPTIONS")
+        .through(s.b2bua.addr)
+        .send()
+        .await;
     let mut uas = s.bob.receive("INVITE").await;
+    assert_eq!(lines(&uas, HeaderName::Allow), [ORIGINATED_ALLOW], "the dialled INVITE");
     uas.respond(200, "OK").with_sdp(ANSWER).await;
     call.expect(200).await;
     let mut alice_dialog = call.ack().await;
@@ -189,6 +206,8 @@ async fn a_kinds_declaration_rides_the_relayed_requests_it_names() {
     let mut reinvite = with_peer_lines(reinvite).send().await;
     let mut at_bob = s.bob.receive("INVITE").await;
     assert_eq!(lines(&at_bob, HeaderName::Supported), ["path"]);
+    let peers_allow = "INVITE, ACK, CANCEL, BYE, UPDATE, INFO, OPTIONS";
+    assert_eq!(lines(&at_bob, HeaderName::Allow), [peers_allow], "no dialog-creating INVITE");
     at_bob.respond(200, "OK").with_sdp(BOB_REANSWER).await;
     reinvite.expect(200).await;
     alice_dialog.ack(None).await;
