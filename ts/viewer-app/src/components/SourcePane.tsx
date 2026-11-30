@@ -13,7 +13,8 @@
  * With a replay of the case on a lane that carried media, the replay picked
  * (the latest such, by default) is drawn as a second set of streams on the
  * captured ones' lanes, its outcome follows each captured stream it was cut
- * from, and its own figures, legs, hops and media lines follow the table.
+ * from, and the streams the table does not show (and why), its legs, hops and
+ * media lines follow the table. With none, the pane is the capture's alone.
  */
 import {
   buildFlowsLayout,
@@ -23,6 +24,7 @@ import {
   FlowsLadder,
   parseFlowsDocument,
   replayMediaSet,
+  replayPlacement,
   type FlowsRow,
   type PivotV3
 } from "@sip/viewer-core"
@@ -81,14 +83,9 @@ export const SourceLadder = ({ source, pivot, flows, replays = NO_REPLAYS }: Sou
     () => (layout === undefined || !read.ok ? [] : mediaGroups(source.callGroups, read.document, layout)),
     [layout, read, source.callGroups]
   )
-  const shownAbove = useMemo(
-    () =>
-      new Set(
-        (replay?.streams ?? [])
-          .filter((one) => one.observed !== undefined && groups.includes(one.observed.group))
-          .map((one) => one.index)
-      ),
-    [replay, groups]
+  const placement = useMemo(
+    () => (replay === undefined || !read.ok ? undefined : replayPlacement(read.document, groups, replay.streams)),
+    [replay, read, groups]
   )
   if (!read.ok) return <p className="error">{source.path}: {read.reason}</p>
   return (
@@ -109,7 +106,7 @@ export const SourceLadder = ({ source, pivot, flows, replays = NO_REPLAYS }: Sou
             />
             <span title="off: the whole capture">case groups only</span>
           </label>
-          <ReplayPicker replays={replays} picked={picked} onPick={setReplayKey} />
+          {picked !== undefined && <ReplayPicker replays={replays} picked={picked} onPick={setReplayKey} />}
           <WindowLine window={{ ...flows.window, beyond: flows.beyond, total: source.legs, onWindow: flows.onWindow }} />
           {flows.error !== undefined && <p className="error">{flows.error}</p>}
           <CaptureLegend
@@ -147,7 +144,7 @@ export const SourceLadder = ({ source, pivot, flows, replays = NO_REPLAYS }: Sou
             onSelect={(id) => setStream(id === stream ? undefined : id)}
             replay={replay}
           />
-          {replay !== undefined && <ReplayMedia read={replay} shownAbove={shownAbove} />}
+          {replay !== undefined && <ReplayMedia read={replay} placement={placement} />}
         </>
       )}
       <h3>

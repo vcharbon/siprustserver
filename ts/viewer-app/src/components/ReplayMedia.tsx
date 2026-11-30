@@ -4,10 +4,12 @@
  * band's chip, the thresholds in the head), the legs' endpoints, what the
  * system forwarded per hop, the media rules' findings, and the cell's media
  * lines in full. A stream the capture's table above already shows is not
- * listed again.
+ * listed again; every other one is, with why the table does not show it.
  */
 import {
+  type PlacedApart,
   type ReplayedStream,
+  type ReplayPlacement,
   type ReplayLeg,
   type ReplayMedia as Report,
   replayTone,
@@ -39,6 +41,9 @@ export const BandChip = ({ band }: { readonly band: ReplayBand | "unheard" }): J
 const legOf = (media: Report, leg: string | undefined): ReplayLeg | undefined =>
   leg === undefined ? undefined : media.legs.find((one) => one.leg === leg)
 
+const listenerText = (figures: { readonly toLeg: string | undefined; readonly listened: boolean }): string =>
+  figures.toLeg !== undefined ? `leg ${figures.toLeg}` : figures.listened ? "heard by none" : "no listener"
+
 /** The figures of one stream's replay, a value per span: its outcome first, its bands beside their figures. */
 export const ReplayFigures = (
   { replayed, media, captured }: {
@@ -57,7 +62,7 @@ export const ReplayFigures = (
       {figures !== undefined && (
         <>
           <span>{figures.opaque ? "opaque frames" : "decoded"}</span>
-          <span>leg {figures.fromLeg} → {figures.toLeg === undefined ? "no listener" : `leg ${figures.toLeg}`}</span>
+          <span>leg {figures.fromLeg} → {listenerText(figures)}</span>
           <span>sent {figures.sent} · counted {figures.counted} · heard {figures.heard}</span>
           <span title="missed at the start: the wait for an address, then the cut">
             missed at start {startMs(figures)} ms <BandChip band={figures.cut} />
@@ -81,7 +86,10 @@ export const ReplayChip = ({ replayed }: { readonly replayed: ReplayedStream | u
     ? <BandChip band={replayTone(replayed.outcome.figures)} />
     : <span className="tag media-band muted">{replayed === undefined ? "absent" : "not played"}</span>
 
-/** The replays of a case to pick from, the one on screen selected. */
+const mediaNote = (replay: CaseReplay): string =>
+  replay.problem !== undefined ? ` · ${replay.problem}` : replay.media === null ? " · no media" : ""
+
+/** The replays of a case to pick from, the one on screen selected, each holding no media saying so or why. */
 export const ReplayPicker = (
   { replays, picked, onPick }: {
     readonly replays: readonly CaseReplay[]
@@ -95,7 +103,7 @@ export const ReplayPicker = (
       <select value={picked === undefined ? "" : replayKey(picked)} onChange={(event) => onPick(event.target.value)}>
         {replays.map((replay) => (
           <option key={replayKey(replay)} value={replayKey(replay)}>
-            {replay.lane} · run {replay.run} · {replay.status}{replay.media === null ? " · no media" : ""}
+            {replay.lane} · run {replay.run} · {replay.status}{mediaNote(replay)}
           </option>
         ))}
       </select>
@@ -163,7 +171,9 @@ const HopsTable = ({ media }: { readonly media: Report }): JSX.Element => (
   </table>
 )
 
-const StreamsTable = ({ streams, media }: { readonly streams: readonly ReplayedStream[]; readonly media: Report }): JSX.Element => (
+const StreamsTable = (
+  { streams, media }: { readonly streams: ReadonlyArray<Pick<PlacedApart, "replayed"> & { readonly why?: string }>; readonly media: Report }
+): JSX.Element => (
   <table className="listing media-streams replay-streams">
     <thead>
       <tr>
@@ -173,10 +183,13 @@ const StreamsTable = ({ streams, media }: { readonly streams: readonly ReplayedS
       </tr>
     </thead>
     <tbody>
-      {streams.map((one) => (
+      {streams.map(({ replayed: one, why }) => (
         <tr key={one.index}>
           <td><ReplayChip replayed={one} /></td>
-          <td>{one.index} · leg {one.leg} · {one.sender}</td>
+          <td>
+            {one.index} · leg {one.leg} · {one.sender}
+            {why !== undefined && <> <span className="replay-apart">{why}</span></>}
+          </td>
           <td><ReplayFigures replayed={one} media={media} /></td>
         </tr>
       ))}
@@ -186,14 +199,14 @@ const StreamsTable = ({ streams, media }: { readonly streams: readonly ReplayedS
 
 export interface ReplayMediaProps {
   readonly read: ReadReplay
-  /** The streams of the replayed document a capture's table above already shows, by index. */
-  readonly shownAbove?: ReadonlySet<number> | undefined
+  /** Where the replay's streams sit beside the capture on the page; absent where no capture is beside it. */
+  readonly placement?: ReplayPlacement | undefined
 }
 
-/** The replay on screen: its head, the streams not shown above, its legs, hops, findings and media lines. */
-export const ReplayMedia = ({ read, shownAbove }: ReplayMediaProps): JSX.Element => {
+/** The replay on screen: its head, the streams the capture's table does not show and why, its legs, hops, findings and media lines. */
+export const ReplayMedia = ({ read, placement }: ReplayMediaProps): JSX.Element => {
   const { replay, media, streams, warnings } = read
-  const own = streams.filter((one) => shownAbove?.has(one.index) !== true)
+  const own = placement?.apart ?? streams.map((replayed) => ({ replayed }))
   const lines = mediaLines(replay.lines)
   const thresholds = thresholdsText(media?.thresholds)
   return (

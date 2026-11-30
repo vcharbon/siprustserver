@@ -1,6 +1,7 @@
 /**
- * A replay's media as the page states it: which replay of a case a page
- * opens on, the replay read and joined to its document's streams, a band as
+ * A replay's media as the page states it: which replay a case's page opens
+ * on and which a run's page shows, the replay read and joined to its
+ * document's streams, a band as
  * a chip beside its figure and the thresholds it was cut at, what became of
  * a stream in words, and what differs from the capture as figures. A figure
  * is never a pass or a fail alone: its band says where it stands.
@@ -38,19 +39,16 @@ export const replayKey = (replay: Pick<CaseReplay, "campaign" | "run" | "lane">)
   `${replay.campaign}/run${replay.run}/${replay.lane}`
 
 /**
- * The replay a page opens on: the one `key` names, else the latest on the
- * `lane` the page is about, else the latest whose bundle holds a media report
- * (`replays` is newest first), else the latest.
+ * The replay a case's page opens on: the one `key` names, else the latest
+ * whose bundle holds a media report (`replays` is newest first); none where
+ * no replay holds one, and the page is the capture's alone.
  */
-export const pickedReplay = (
-  replays: readonly CaseReplay[],
-  key: string | undefined,
-  lane?: string | undefined
-): CaseReplay | undefined =>
-  replays.find((replay) => replayKey(replay) === key)
-    ?? replays.find((replay) => lane !== undefined && replay.lane === lane)
-    ?? replays.find((replay) => replay.media !== null)
-    ?? replays[0]
+export const pickedReplay = (replays: readonly CaseReplay[], key: string | undefined): CaseReplay | undefined =>
+  replays.find((replay) => replayKey(replay) === key) ?? replays.find((replay) => replay.media !== null)
+
+/** The replay a run's page shows: the one whose cell is the run's own bundle, `bundle` with its links resolved. */
+export const replayOfBundle = (replays: readonly CaseReplay[], bundle: string): CaseReplay | undefined =>
+  replays.find((replay) => replay.dir === bundle)
 
 /** The lines a replay's media is said by, in the cell's order. */
 export const MEDIA_LINES: ReadonlySet<string> = new Set([

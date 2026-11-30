@@ -1,6 +1,7 @@
 /**
  * One run bundle: what actually crossed the wire, plus the verdict beside it,
- * and under the ladder the media of its case's replays.
+ * and under the ladder the replayed media of this bundle, where the store
+ * holds it as a replay of its case.
  */
 import type { LadderEvent } from "@sip/viewer-core"
 import type { JSX } from "react"
@@ -15,12 +16,6 @@ import { SipMessageView } from "../components/SipMessageView.tsx"
 import { VerdictPane } from "../components/VerdictPane.tsx"
 import { href, navigate } from "../router.ts"
 import { loadSide } from "../side.ts"
-
-/** The lane a bundle's `verdict.json` names; undefined where it names none. */
-const laneOfVerdict = (verdict: unknown): string | undefined => {
-  const lane = typeof verdict === "object" && verdict !== null ? (verdict as Record<string, unknown>)["lane"] : undefined
-  return typeof lane === "string" ? lane : undefined
-}
 
 export const RunPage = ({ id }: { id: string }): JSX.Element => {
   const [selected, setSelected] = useState<LadderEvent | undefined>(undefined)
@@ -84,7 +79,7 @@ export const RunPage = ({ id }: { id: string }): JSX.Element => {
             />
           )}
           {tab === "ladder" && run !== undefined && run.caseKey !== "" && (
-            <ReplaysOfCase caseKey={run.caseKey} lane={laneOfVerdict(run.verdict)} />
+            <ReplaysOfCase caseKey={run.caseKey} bundle={run.bundle} />
           )}
           {tab === "json" && run && (
             <>

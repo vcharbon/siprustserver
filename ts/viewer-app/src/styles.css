@@ -754,6 +754,12 @@ h3 {
   color: var(--mute);
 }
 
+.replay-streams .replay-apart {
+  display: block;
+  color: var(--warn);
+  font-size: 12px;
+}
+
 .tag.media-band {
   font-weight: normal;
 }
