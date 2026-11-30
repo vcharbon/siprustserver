@@ -23,8 +23,10 @@ pub trait LaneLosses: Send + Sync {
 
     /// The place the provider's next event takes, for a provider that keeps
     /// no record of the arrivals and ends a table asks the place of: the
-    /// table stamps them itself. `None` for a provider whose record it
-    /// searches ([`Self::end_known_at`], [`Self::higher_arrival`]).
+    /// table stamps them itself, a copy it took at the place its arrival
+    /// carried ([`Sender::place`](super::Sender::place)). `None` for a
+    /// provider whose record it searches ([`Self::end_known_at`],
+    /// [`Self::higher_arrival`]).
     fn stamp(&self) -> Option<u64>;
 
     /// Where the sender of `request` learned of `end`, the end of its
@@ -59,8 +61,8 @@ impl LossVantage {
         LossVantage { local, lane }
     }
 
-    /// The place the lane's next event takes, where the table stamps its
-    /// own arrivals and ends ([`LaneLosses::stamp`]).
+    /// The place the lane's next event takes, where the table stamps places
+    /// ([`LaneLosses::stamp`]).
     pub fn stamp(&self) -> Option<u64> {
         self.lane.stamp()
     }

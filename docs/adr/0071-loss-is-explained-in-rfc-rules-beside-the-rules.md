@@ -71,12 +71,11 @@ gap was explained by one lost number at one site and by every lost number at ano
    relay and the fuzz lane's overtaken reading ask the module as they judge, each of its
    lane's provider. A message no loss touched is named by a place in the provider's order:
    an event's `seq` on the recording; on the store, `LossStore::place`, the place the next
-   copy takes, read by a mux endpoint's wire tap before its copy tap tells the copy, and
-   stamped by a dialog table on its own arrivals and BYE ends (a copy another task tells in
-   between takes that place first). A table on a call that loses nothing stamps nothing. A
-   relayed refusal carries the place its UA judged the refused request at; another side's
-   failure, the places its request left and its final arrived. The judges' own predicates are
-   gone.
+   copy takes, read by a mux endpoint's wire tap before its copy tap tells the copy (a copy
+   another task tells in between takes that place first). A delivered copy carries the place
+   its arrival took to its UA (`UdpPacket::place`), where a dialog table on a lossy call
+   stamps it. A relayed refusal stands where the UA's refusal left; another side's failure,
+   where its request left and its final arrived. The judges' own predicates are gone.
 
 ## Consequences
 
@@ -89,10 +88,12 @@ gap was explained by one lost number at one site and by every lost number at ano
   record shows it, so a CSeq gap over requests a recorded emitter's loss model dropped on send
   is explained, as the same gap read at a load generator's arrival is.
 - On a load call a verdict a loss explains is no finding as the table judges it, so a
-  scripted receive no longer fails on it. The store keeps no record of the peer: a request on
-  a dialog a final ended is never explained there; a BYE's end is dated where the UA took the
-  peer's (a first copy lost after it is not explained) or sent its own (one lost after it
-  can't tell).
+  scripted receive no longer fails on it; one it can't tell of still fails the receive, and
+  the end of the call excuses it. The store keeps no record of the peer: a request on a
+  dialog a final ended is never explained there; the peer's BYE ends the dialog at its first
+  copy, lost or not, the UA's own at its first copy delivered. A request crossing a BYE is
+  judged on the dialog before it, a rule it broke there a finding. A 481 that left before
+  the peer's lost BYE copy is a failure, as on a lossless call: the order decides.
 
 ## Considered and rejected
 

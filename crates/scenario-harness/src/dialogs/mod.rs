@@ -47,8 +47,9 @@
 //! before that end when they show it a retransmission whose lost first copy
 //! the peer sent before it sent that end itself, or no later than it read
 //! the UA's from its socket (§12.2.2, §15.1.2, §17.1.2.2); on a load call,
-//! whose store keeps no record of the peer, a BYE's end is dated where the
-//! UA took the peer's or sent its own, and a final's end explains nothing.
+//! whose store keeps no record of the peer, the peer's BYE ends the dialog at
+//! its first copy, lost or not, the UA's own at its first copy delivered, and
+//! a final's end explains nothing.
 //! Any other, and any on a run that declares no loss model, is a
 //! `dialog-ended` finding.
 //!
