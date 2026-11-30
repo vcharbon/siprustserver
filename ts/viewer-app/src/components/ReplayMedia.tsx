@@ -70,7 +70,7 @@ export const ReplayFigures = (
           </span>
         </>
       )}
-      {captured !== undefined && <span className="replay-differs">{differenceText(streamDifference(captured, replayed))}</span>}
+      {captured !== undefined && figures !== undefined && <span className="replay-differs">{differenceText(streamDifference(captured, replayed))}</span>}
     </span>
   )
 }

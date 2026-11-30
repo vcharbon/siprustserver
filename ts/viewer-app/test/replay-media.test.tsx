@@ -186,6 +186,7 @@ describe("a captured stream's row followed by the replay's outcome", () => {
     const rows = markup.split(`<tr class="media-replay`).slice(1)
     expect(rows).toHaveLength(4)
     expect(rows[0]).toContain("not played: a reference stream of the system")
+    expect(rows[0]).not.toContain("not in the replay")
     expect(rows[1]).toContain("played")
     expect(rows[1]).toMatch(/^ selected"/)
     expect(rows[2]).toContain("not played: its payload type 18 was not negotiated")
