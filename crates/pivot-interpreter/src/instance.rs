@@ -192,7 +192,9 @@ impl<'p> Instance<'p> {
     /// A leg claimed by arrival in place of its position claim is noted in the
     /// verdict with the user `ruri_user` names against the capture's, and a
     /// user that differs fails the run ([`Failure::DialledUserDiffers`]); the
-    /// leg takes the INVITE either way, so the run completes the call.
+    /// leg takes the INVITE either way, so the run completes the call. The two
+    /// users compare exactly as [`Uri::user_identity`] reads them, which keeps
+    /// an escaped unreserved character as written: `%31` and `1` differ.
     pub fn claim(
         &mut self,
         endpoint: &str,
