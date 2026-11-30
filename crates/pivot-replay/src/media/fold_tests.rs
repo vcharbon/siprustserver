@@ -133,3 +133,133 @@ fn a_new_address_retargets_the_play_and_a_bye_silences_it() {
     );
     assert_eq!(fold.finish(900), 400, "the media ended at the BYE");
 }
+
+const OFFER: &str = "192.0.2.10:40000";
+
+fn ack(cseq: u32) -> Vec<u8> {
+    message("ACK sip:bob@example.com SIP/2.0", &format!("{cseq} ACK"), true, "")
+}
+
+fn cancel() -> Vec<u8> {
+    message("CANCEL sip:bob@example.com SIP/2.0", "1 CANCEL", false, "")
+}
+
+/// Leg A's endpoint offering, refused at once by `status` and asked again
+/// with a new INVITE that the system answers; the stream due at the answer,
+/// the call ended by a BYE at 3000 ms. Where `repeated`, the refusal
+/// arrives once more after the second INVITE left, as a repeat does.
+fn refused_then_answered(status: u16, repeated: bool) -> (LegFold, Vec<Act>) {
+    let mut fold = fold(10);
+    let mut events = vec![
+        Event::Out(0, invite(1, false, &sdp(OFFER, "0", ""))),
+        Event::In(40, answer(status, "1 INVITE", "")),
+        Event::Out(41, ack(1)),
+        Event::Out(50, invite(2, false, &sdp(OFFER, "0", ""))),
+    ];
+    if repeated {
+        events.push(Event::In(60, answer(status, "1 INVITE", "")));
+    }
+    events.extend([
+        Event::In(300, answer(200, "2 INVITE", &sdp(RELAY_A, "0", ""))),
+        Event::Step(300, "s5"),
+        Event::Out(301, ack(2)),
+        Event::In(3000, bye()),
+    ]);
+    let acts = told(&mut fold, events);
+    (fold, acts)
+}
+
+#[test]
+fn a_challenge_then_the_invite_again_answered_ends_nothing_the_bye_ends_the_media() {
+    for repeated in [false, true] {
+        let (mut fold, acts) = refused_then_answered(407, repeated);
+        assert_eq!(
+            acts,
+            [
+                Act::Play { index: 0, to: addr(RELAY_A), restart: false },
+                Act::Silence(addr(RELAY_A))
+            ],
+            "a repeated 407: {repeated}"
+        );
+        assert_eq!(fold.finish(5000), 3000, "a repeated 407: {repeated}");
+    }
+}
+
+#[test]
+fn a_session_interval_too_small_then_the_retry_answered_ends_nothing() {
+    let (mut fold, acts) = refused_then_answered(422, false);
+    assert!(matches!(acts.first(), Some(Act::Play { index: 0, .. })), "{acts:?}");
+    assert_eq!(fold.finish(5000), 3000);
+}
+
+#[test]
+fn a_refused_re_invite_in_a_confirmed_dialog_ends_nothing() {
+    let mut fold = fold(10);
+    let acts = told(
+        &mut fold,
+        vec![
+            Event::Out(0, invite(1, false, &sdp(OFFER, "0", ""))),
+            Event::In(100, answer(200, "1 INVITE", &sdp(RELAY_A, "0", ""))),
+            Event::Step(100, "s5"),
+            Event::Out(101, ack(1)),
+            Event::Out(400, invite(2, true, &sdp(OFFER, "0", ""))),
+            Event::In(420, answer(491, "2 INVITE", "")),
+            Event::Out(421, ack(2)),
+            Event::Out(600, invite(3, true, &sdp(OFFER, "0", ""))),
+            Event::In(620, answer(488, "3 INVITE", "")),
+            Event::Out(621, ack(3)),
+            Event::In(3000, bye()),
+        ],
+    );
+    assert_eq!(
+        acts,
+        [Act::Play { index: 0, to: addr(RELAY_A), restart: false }, Act::Silence(addr(RELAY_A))]
+    );
+    assert_eq!(fold.finish(5000), 3000);
+}
+
+#[test]
+fn a_cancel_ends_the_media_at_its_487_and_not_where_the_answer_crossed_it() {
+    let early = |fold: &mut LegFold, then: Vec<Event>| {
+        let mut events = vec![
+            Event::Out(0, invite(1, false, &sdp(OFFER, "0", ""))),
+            Event::In(100, answer(183, "1 INVITE", &sdp(RELAY_A, "0", ""))),
+            Event::Step(100, "s5"),
+            Event::Out(500, cancel()),
+            Event::In(510, answer(200, "1 CANCEL", "")),
+        ];
+        events.extend(then);
+        told(fold, events)
+    };
+    let mut cancelled = fold(10);
+    early(
+        &mut cancelled,
+        vec![Event::In(520, answer(487, "1 INVITE", "")), Event::Out(521, ack(1))],
+    );
+    assert_eq!(cancelled.finish(5000), 520, "the 487 ends it");
+    let mut raced = fold(10);
+    early(
+        &mut raced,
+        vec![
+            Event::In(505, answer(200, "1 INVITE", &sdp(RELAY_A, "0", ""))),
+            Event::In(3000, bye()),
+        ],
+    );
+    assert_eq!(raced.finish(5000), 3000, "the answer crossed the CANCEL: the BYE ends it");
+}
+
+#[test]
+fn a_failure_final_to_the_initial_invite_no_invite_follows_ends_the_media_at_it() {
+    let mut fold = fold(10);
+    told(
+        &mut fold,
+        vec![
+            Event::Out(0, invite(1, false, &sdp(OFFER, "0", ""))),
+            Event::In(100, answer(183, "1 INVITE", &sdp(RELAY_A, "0", ""))),
+            Event::Step(100, "s5"),
+            Event::In(400, answer(486, "1 INVITE", "")),
+            Event::Out(401, ack(1)),
+        ],
+    );
+    assert_eq!(fold.finish(5000), 400);
+}
