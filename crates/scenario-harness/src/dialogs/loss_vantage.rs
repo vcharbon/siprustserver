@@ -12,8 +12,8 @@ use rfc_rules::loss::{self, Explanation, Ident, LossFacts};
 use rfc_rules::Kind;
 use sip_message::SipRequest;
 
+use super::dialog_end::{DialogEnd, Ending};
 use super::table::StampedBye;
-use super::wire_crossing::{DialogEnd, Ending};
 use crate::agent::top_via_branch;
 
 /// A lane's provider of the loss facts its UAs' dialog tables read.

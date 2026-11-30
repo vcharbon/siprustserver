@@ -29,11 +29,11 @@ use rfc_rules::rules::correlation::EARLY_DIALOG_WINDOW_US;
 use sip_message::header;
 use sip_message::{SipRequest, SipResponse};
 
+use super::dialog_end::{DialogEnd, Ending};
 use super::judge::Sender;
 use super::loss_vantage::LossVantage;
 use super::verdict::{DialogVerdict, VerdictKind};
 use super::wire_ahead::AheadOfFinal;
-use super::wire_crossing::{DialogEnd, Ending};
 use crate::agent::top_via_branch;
 
 mod explained;

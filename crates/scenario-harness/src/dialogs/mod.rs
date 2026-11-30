@@ -10,9 +10,11 @@
 //!   gated by the harness or handed to a driver.
 //! - `loss_vantage` — [`LossVantage`]: what the table asks of its lane's loss
 //!   facts while the call runs, through [`rfc_rules::loss`] (ADR-0071).
-//! - `wire_losses` — the run's recording as that lane's provider.
-//! - `wire_crossing` — [`DialogEnd`]: what ended a dialog, and where the
-//!   run's recording shows a request's sender learned of it.
+//! - `dialog_end` — [`DialogEnd`]: what ended a dialog, and which side sent
+//!   it.
+//! - `wire_losses` — the run's recording as that lane's provider: its loss
+//!   facts, and where it shows a request's sender learned of its dialog's
+//!   end.
 //! - `wire_ahead` — [`AheadOfFinal`]: what the run's recording shows of a
 //!   request the UA sent reaching the peer before the final that ended its
 //!   dialog took effect there, or what a load call's loss-fact store shows
@@ -62,15 +64,16 @@
 //! opts it out (`WaiverScope::rule(DIALOG_UNKNOWN, why).on_party("alice")`);
 //! one naming no UA covers nothing.
 
+mod dialog_end;
 mod judge;
 mod loss_vantage;
 mod reliable;
 mod table;
 mod verdict;
 mod wire_ahead;
-mod wire_crossing;
 mod wire_losses;
 
+pub use dialog_end::{DialogEnd, Ending};
 pub use judge::{
     covers, covers_at, is_partyless_dialog_waiver, DialogJudge, DialogJudging, DialogOptIns,
     RecordedVerdict, Sender,
@@ -82,7 +85,6 @@ pub use verdict::{
     DIALOG_ENDED, DIALOG_ENDED_ANSWERED, DIALOG_UNKNOWN,
 };
 pub use wire_ahead::AheadOfFinal;
-pub use wire_crossing::{DialogEnd, Ending};
 
 #[cfg(test)]
 mod tests;

@@ -10,8 +10,8 @@ use rfc_rules::loss::Explanation;
 use sip_message::SipRequest;
 
 use super::{DialogId, DialogTable, StampedBye};
+use crate::dialogs::dialog_end::DialogEnd;
 use crate::dialogs::verdict::VerdictKind;
-use crate::dialogs::wire_crossing::DialogEnd;
 
 impl DialogTable {
     /// The loss explanation of `request`, taken from `sender`, on a dialog

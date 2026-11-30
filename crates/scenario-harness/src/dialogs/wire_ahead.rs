@@ -16,7 +16,7 @@ use sip_message::SipResponse;
 use sip_net::RecvDisposition;
 use sip_net_testkit::SignalingNetworkEvent;
 
-use super::wire_crossing::{DialogEnd, Ending};
+use super::dialog_end::{DialogEnd, Ending};
 
 /// Whether the request a 2xx answers reached its receiver before the final
 /// that ended its dialog took effect there; `None` when the record shows no
