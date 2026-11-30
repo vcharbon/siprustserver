@@ -119,6 +119,8 @@ export interface RunSummary {
 }
 
 export interface RunDetail extends RunSummary {
+  /** The bundle directory with its links resolved. */
+  readonly bundle: string
   readonly pivot: unknown
   readonly timing: unknown
   readonly runConfig: unknown
@@ -635,6 +637,7 @@ export const layer = Layer.effect(
         runId: location.runId,
         caseKey: asString(caseBlock(pivot)["id"], location.runId),
         path: location.dir,
+        bundle: yield* fs.realPath(location.dir).pipe(Effect.orElseSucceed(() => location.dir)),
         legs: Object.keys(recording),
         verdict: yield* readJson(path.join(location.dir, "verdict.json")),
         pivot,

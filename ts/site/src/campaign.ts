@@ -303,12 +303,16 @@ export const layer = Layer.effect(
 
     const base = (yield* ViewerConfig.Service).linkBase
 
+    /** The environment a read that names none reads: the one the campaign starts runs in, else this one, else the first of `envs`. */
+    const envOf = (envs: ReadonlyArray<string>, starts: string | null): string | undefined =>
+      starts ?? (own !== null && envs.includes(own) ? own : envs[0])
+
     const read = (capture: string, query: Query) =>
       Effect.gen(function*() {
         const envs = yield* results.envs(capture)
         const defined = yield* definitions
         const starts = startsIn(capture, own, runnableOf(defined, capture))
-        const env = query.env ?? starts ?? (own !== null && envs.includes(own) ? own : envs[0])
+        const env = query.env ?? envOf(envs, starts)
         const asked = {
           limit: Math.min(MAX_RUNS, Math.max(1, query.limit ?? DEFAULT_RUNS)),
           ...(env === undefined ? {} : { env }),
@@ -343,10 +347,13 @@ export const layer = Layer.effect(
     const replays = (caseKey: string) =>
       Effect.gen(function*() {
         const found: Array<typeof CaseReplays.Type["replays"][number]> = []
+        const defined = yield* definitions
         for (const capture of yield* stored) {
+          const env = envOf(yield* results.envs(capture), startsIn(capture, own, runnableOf(defined, capture)))
+          const asked = { limit: MAX_RUNS, ...(env === undefined ? {} : { env }) }
           const runs = mergedRuns(
-            yield* results.read(capture, { limit: MAX_RUNS, partial: false }),
-            yield* results.read(capture, { limit: MAX_RUNS, partial: true })
+            yield* results.read(capture, { ...asked, partial: false }),
+            yield* results.read(capture, { ...asked, partial: true })
           )
           found.push(...(yield* replaysIn(capture, runs, path.join(root.dir, capture), caseKey)))
         }

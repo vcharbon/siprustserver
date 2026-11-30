@@ -43,9 +43,19 @@ const mediaOf = (pivot: unknown): unknown => {
   return media === undefined ? null : media
 }
 
-/** The bundle at `dir`'s media: its report, its document's media, and why either did not read. */
+/** What a bundle directory no longer on disk reads as. */
+export const NOT_ON_DISK = "bundle not on disk"
+
+/**
+ * The bundle at `dir`'s media: its report, its document's media, and why
+ * either did not read, or that the directory itself is not there.
+ */
 export const bundleMedia = (dir: string) =>
   Effect.gen(function*() {
+    const fs = yield* FileSystem
+    if (!(yield* fs.exists(dir).pipe(Effect.orElseSucceed(() => false)))) {
+      return { media: null, pivotMedia: null, problem: NOT_ON_DISK }
+    }
     const media = yield* jsonIn(dir, MEDIA_FILE)
     const pivot = yield* jsonIn(dir, PIVOT_FILE)
     const problems = [media.problem, pivot.problem].filter((one) => one !== undefined)
@@ -54,6 +64,13 @@ export const bundleMedia = (dir: string) =>
       pivotMedia: mediaOf(pivot.value),
       ...(problems.length === 0 ? {} : { problem: problems.join("; ") })
     }
+  })
+
+/** `dir` with its links resolved, as a run page names its bundle; `dir` itself where it is not on disk. */
+export const resolved = (dir: string) =>
+  Effect.gen(function*() {
+    const fs = yield* FileSystem
+    return yield* fs.realPath(dir).pipe(Effect.orElseSucceed(() => dir))
   })
 
 /** Newest first: by campaign run, then by lane run. */
@@ -77,7 +94,7 @@ export const replaysIn = (
         for (const result of lane.results) {
           if (result.cell !== caseKey) continue
           const session = path.basename(lane.bundlePath)
-          const dir = path.join(yield* runDirOf(sessionDir, session), result.cell)
+          const dir = yield* resolved(path.join(yield* runDirOf(sessionDir, session), result.cell))
           replays.push({
             campaign,
             run: run.id,

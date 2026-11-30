@@ -130,6 +130,8 @@ export const RunSummary = Schema.Struct({
 
 export const RunDetail = Schema.Struct({
   ...RunSummary.fields,
+  /** The bundle directory with its links resolved: the one a case's replays name as their `dir`. */
+  bundle: Schema.String,
   pivot: Schema.Unknown,
   timing: Schema.Unknown,
   runConfig: Schema.Unknown,
@@ -1763,7 +1765,7 @@ export const CaseReplay = Schema.Struct({
   lane: Schema.String,
   /** The lane run's bundle directory under the campaign's session tree (`run<id>`). */
   session: Schema.String,
-  /** The cell's bundle directory, absolute. */
+  /** The cell's bundle directory, absolute, its links resolved. */
   dir: Schema.String,
   startedAt: Schema.String,
   status: Verification.CellStatus,

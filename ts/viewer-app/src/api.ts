@@ -91,6 +91,8 @@ export interface RunSummary {
 }
 
 export interface RunDetail extends RunSummary {
+  /** The bundle directory with its links resolved: the one a case's replays name as their `dir`. */
+  readonly bundle: string
   readonly pivot: unknown
   readonly timing: unknown
   readonly runConfig: unknown
