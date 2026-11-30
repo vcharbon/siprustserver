@@ -69,8 +69,7 @@ pub struct LossRefusal {
     pub code: u16,
     /// The loss explanation that excused the request it refuses.
     pub explained: Explanation,
-    /// The lane's place in its loss facts' order as the UA judged that
-    /// request: after it arrived, before the refusal left.
+    /// The lane's place in its loss facts' order as the refusal left.
     pub placed: u64,
 }
 

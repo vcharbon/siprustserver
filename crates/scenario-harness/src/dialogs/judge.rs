@@ -70,10 +70,27 @@ pub struct RecordedVerdict {
     /// The address the UA read the judged message from: the party the
     /// verdict charges.
     pub sender: SocketAddr,
-    /// The lane's place in its loss facts' order when it was recorded, where
-    /// the table stamps places ([`LossVantage::stamp`]): after the judged
-    /// message arrived, before the UA's answer to it left.
+    /// The lane's place in its loss facts' order as the UA's refusal of the
+    /// judged request left, where the table stamps places
+    /// ([`LossVantage::stamp`]); `None` until it leaves.
     pub placed: Option<u64>,
+}
+
+impl RecordedVerdict {
+    /// Whether `response`, a response the UA sends, is its first refusal of
+    /// the request this verdict judged ([`VerdictKind::refusal`]).
+    ///
+    /// [`VerdictKind::refusal`]: crate::dialogs::VerdictKind::refusal
+    fn refused_by(&self, response: &SipResponse) -> bool {
+        let v = &self.verdict;
+        self.placed.is_none()
+            && v.kind.refusal().is_some_and(|(code, _)| code == response.status())
+            && v.call_id == response.call_id().as_str()
+            && v.cseq == response.cseq().seq()
+            && v.method == response.cseq().method().as_str()
+            && v.from_tag == response.from().tag().unwrap_or_default()
+            && v.to_tag == response.to().tag().unwrap_or_default()
+    }
 }
 
 struct Inner {
@@ -158,6 +175,10 @@ impl DialogJudge {
             SipMessage::Response(r) => {
                 inner.reliable.note(r);
                 inner.table.note_sent_response(r, now_us);
+                let placed = inner.table.stamp();
+                if let Some(refused) = inner.recorded.iter_mut().find(|v| v.refused_by(r)) {
+                    refused.placed = placed;
+                }
             }
         }
     }
@@ -189,8 +210,9 @@ impl DialogJudge {
         };
         if let Some(verdict) = verdict {
             if !inner.recorded.iter().any(|r| r.verdict == verdict) {
-                let (at, placed) = (Instant::now(), inner.table.stamp());
-                inner.recorded.push(RecordedVerdict { verdict, at, sender: from.addr, placed });
+                let at = Instant::now();
+                let sender = from.addr;
+                inner.recorded.push(RecordedVerdict { verdict, at, sender, placed: None });
             }
         }
     }
@@ -215,13 +237,14 @@ impl DialogJudge {
             .cloned()
     }
 
-    /// The verdict on `request` that fails a scripted receive: a finding
-    /// recorded under harness judging and not opted in.
+    /// The verdict on `request` that fails a scripted receive: one recorded
+    /// under harness judging that fails in run ([`DialogVerdict::fails_in_run`])
+    /// and is not opted in.
     pub fn failure_for(&self, request: &SipRequest) -> Option<DialogVerdict> {
         if self.inner.lock().unwrap().judging != DialogJudging::Harness {
             return None;
         }
-        self.verdict_for(request).filter(|v| v.kind.is_finding() && !self.opted_in(v))
+        self.verdict_for(request).filter(|v| v.fails_in_run() && !self.opted_in(v))
     }
 
     /// The verdict on `response` that fails a scripted expect: one recorded
@@ -283,8 +306,8 @@ impl DialogJudge {
     }
 
     /// The verdicts recorded under harness judging that a loss explanation
-    /// excused ([`DialogVerdict::explained`]) and the UA refuses on the wire,
-    /// each with that explanation and the lane's place as it was recorded:
+    /// excused ([`DialogVerdict::explained`]) and the UA refused on the wire,
+    /// each with that explanation and the lane's place as the refusal left:
     /// refusals the system under test may relay to another side of the call.
     pub fn loss_refusals(&self) -> Vec<(DialogVerdict, Explanation, u64)> {
         let inner = self.inner.lock().unwrap();

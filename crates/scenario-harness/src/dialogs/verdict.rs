@@ -142,6 +142,14 @@ impl DialogVerdict {
     pub fn rule(&self) -> &'static str {
         self.kind.rule()
     }
+
+    /// Whether the verdict fails the in-run receive that meets it: a
+    /// finding, or one a loss excused only for want of the fact that would
+    /// tell ([`Explanation::CannotTell`]). The end of the call, which judges
+    /// findings alone, excuses the latter.
+    pub fn fails_in_run(&self) -> bool {
+        self.kind.is_finding() || self.explained == Some(Explanation::CannotTell)
+    }
 }
 
 /// One line naming the request and the tags the UA holds, e.g.
