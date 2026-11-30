@@ -817,7 +817,10 @@ the re-anchor deadband of each other.
     it. A primary thawed past `B2BUA_THAW_CATCHUP_MS` (ADR-0045 12), its
     held 2xx copies diverging from the takeover its backup wrote meanwhile,
     is such a split, healed: both copies end the call, two BYEs at one CSeq
-    (`thaw_after_a_takeover.rs`, the cell past the catch-up bound);
+    (`thaw_after_a_takeover.rs`, the cell past the catch-up bound). So is a
+    whole-process freeze of a primary holding an answer it wrote but never
+    replicated: the backup answers the caller from its older copy, the two
+    answers diverge, and §7's meeting ends the call at the thaw;
   - `W-split-outcome`: a split, healed or not, is judged on leaks, cleanup
     and the CDR count only, never on the parties' verdict (user ruling);
     `W-cdr-split`: a split that never heals leaves none to two CDRs;
