@@ -46,7 +46,9 @@ fn offering_100rel_toward_bob(bob_port: u16) -> Arc<ScriptedDecisionEngine> {
             toward_originated: Some(AdvertisedCapabilities {
                 allow: None,
                 supported: Some(vec!["100rel".to_string()]),
+                accept: None,
             }),
+            by_kind: Vec::new(),
         });
         NewCallResponse::Route(route)
     });

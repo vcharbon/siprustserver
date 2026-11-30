@@ -186,6 +186,27 @@ fn every_nested_stated_set_counts_its_lines() {
 }
 
 #[test]
+fn a_statement_by_kind_counts_its_lines_read_or_not() {
+    use call::features::{KindStatement, StatedHeaders};
+    use call::header_update::HeaderUpdate;
+    use call::message_kind::{MessageKind, RequestKind, KINDS_MAX};
+
+    let statement = KindStatement {
+        kind: MessageKind::Request(RequestKind::ReInvite),
+        toward: None,
+        headers: [("X-Kind".to_string(), HeaderUpdate::Set(vec!["v".to_string(); 3]))].into(),
+    };
+    let root =
+        StatedHeaders { by_kind: vec![statement; KINDS_MAX + 1], ..StatedHeaders::default() };
+    let mut call = call();
+    let mut features = crate::decision::default_platform_features();
+    features.stated_headers = Some(root);
+    call.features = Some(features);
+    let expected = 3 * (KINDS_MAX as u64 + 1);
+    assert_eq!(Gauge::of(&call).get(Cap::HeaderUpdates), expected);
+}
+
+#[test]
 fn a_stated_tree_past_the_walk_reads_as_past_every_cap() {
     use call::features::StatedHeaders;
 

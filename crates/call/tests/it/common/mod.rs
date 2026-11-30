@@ -17,6 +17,7 @@ use sip_retransmit::Class;
 
 mod dialog;
 mod emission;
+mod kinds;
 mod leg;
 mod provisional;
 mod request_record;
@@ -512,8 +513,9 @@ fn arb_features() -> impl Strategy<Value = FeatureActivations> {
         proptest::option::of(any::<i64>()),
         proptest::option::of(arb_stated_headers()),
         proptest::option::of(proptest::collection::vec("[A-Za-z][A-Za-z-]{0,15}", 0..3)),
+        proptest::option::of(kinds::arb_advertisement()),
     )
-        .prop_map(|(platform, refer_depth, strategy, no_answer, stated, withheld)| {
+        .prop_map(|(platform, refer_depth, strategy, no_answer, stated, withheld, advert)| {
             FeatureActivations {
                 platform,
                 refer: refer_depth
@@ -521,7 +523,7 @@ fn arb_features() -> impl Strategy<Value = FeatureActivations> {
                 relay_first_18x_to_180: strategy
                     .map(|(strategy, messages)| RelayFirst18xTo180Feature { strategy, messages }),
                 no_answer_ms: no_answer,
-                advertise_capabilities: None,
+                advertise_capabilities: advert,
                 charging_vector: None,
                 withhold_option_tags: None,
                 stated_headers: stated,
@@ -539,6 +541,14 @@ pub fn representative_stated_headers() -> call::features::StatedHeaders {
     s.originator_finals.insert("X-Final".into(), HeaderUpdate::Set(vec!["f1".into(), "f2".into()]));
     s.every_message.insert("X-Gone".into(), HeaderUpdate::Remove);
     s.every_message.insert("X-Every".into(), HeaderUpdate::line("e"));
+    s.by_kind.push(call::features::KindStatement {
+        kind: call::message_kind::MessageKind::Response {
+            to: call::message_kind::RequestKind::DialogCreatingInvite,
+            statuses: call::message_kind::Statuses::Class(1),
+        },
+        toward: Some(call::message_kind::Face::Originator),
+        headers: [("X-Ring".into(), HeaderUpdate::line("r"))].into(),
+    });
     let mut leg = call::features::StatedHeaders::default();
     leg.every_message.insert("X-Leg".into(), HeaderUpdate::line("b"));
     s.legs.insert("b-2".into(), leg);
@@ -563,13 +573,17 @@ fn arb_header_updates() -> impl Strategy<Value = call::header_update::SipHeaderU
 }
 
 fn arb_scoped_sets() -> impl Strategy<Value = call::features::StatedHeaders> {
-    (arb_header_updates(), arb_header_updates(), arb_header_updates()).prop_map(
-        |(launched_invite, originator_finals, every_message)| call::features::StatedHeaders {
-            launched_invite,
-            originator_finals,
-            every_message,
-            legs: Default::default(),
-            reverts_to: None,
+    let scopes = (arb_header_updates(), arb_header_updates(), arb_header_updates());
+    (scopes, kinds::arb_kind_statements()).prop_map(
+        |((launched_invite, originator_finals, every_message), by_kind)| {
+            call::features::StatedHeaders {
+                launched_invite,
+                originator_finals,
+                every_message,
+                by_kind,
+                legs: Default::default(),
+                reverts_to: None,
+            }
         },
     )
 }

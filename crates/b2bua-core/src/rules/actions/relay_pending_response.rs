@@ -88,7 +88,9 @@ impl ActionExecutor<'_> {
             ),
         );
         if r.cseq_method == "INVITE" && (200..300).contains(&status) {
-            let caps = capabilities::relaying_for_leg(call, target_leg, &transparent_headers);
+            let answer = capabilities::SentMessage::response(status, "INVITE", false);
+            let caps =
+                capabilities::relaying_for_leg(call, target_leg, answer, &transparent_headers);
             relay::stamp_advertisement(&mut transparent_headers, &r.transform.add_headers, &caps);
         }
         if r.cseq_method == "OPTIONS"

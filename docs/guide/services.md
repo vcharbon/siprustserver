@@ -83,6 +83,35 @@ call record, so a plan continues after a failover.
 it adds. The call engine owns the tags, Via, CSeq, Call-ID and Max-Forwards. An answer cannot
 change them (ADR-0017).
 
+**Headers on the messages of the call.** A route can state headers for the messages that the
+call engine sends during the call (`features.stated_headers`). Each statement sets, adds or
+removes the lines of one header name. A statement has a scope:
+
+| Scope | The messages it reaches |
+|---|---|
+| `every_message` | Every message on every leg, in both directions |
+| `launched_invite` | The initial INVITE of each leg that the call engine dials |
+| `originator_finals` | Every final response to the caller's initial INVITE |
+| `by_kind` | The messages of one message kind, on one face or on both |
+
+A message kind is a request of a method, or the responses to a request of a method by status
+class, by one status code, or every final. The dialog-creating INVITE and a re-INVITE are two
+different kinds. The face is `originator` (toward the caller) or `originated` (toward a leg the
+call engine dialled). Example: one value of a header on the 183 to the caller, another value on
+the 200.
+
+The call engine applies the wider scope first. It applies each `by_kind` statement last, in the
+order of the list. A set reads 16 kinds at most and reports the others as skipped. The call
+engine never changes a header that it, the transaction or a negotiation owns. `100 Trying` and
+the messages that the transaction layer builds take no statement. A media leg takes none.
+
+**Capabilities by message kind.** A route can declare the `Allow`, `Supported` and `Accept`
+lists of each face (`features.advertise_capabilities`). A declaration by kind (`by_kind`)
+replaces the lists of the face for the messages of that kind. A list that the kind does not
+state stays the list of the face. The call engine reads a declaration only on the messages
+whose advertisement it builds: the INVITE it dials, the in-dialog requests it relays or sends,
+and the 2xx to an INVITE. A provisional response keeps the lists of the peer.
+
 **Time.** The engine has 5 s for a call setup, all requests together. After that the caller
 gets 503. See [overload.md](overload.md#the-first-invite-always-gets-a-final-response).
 

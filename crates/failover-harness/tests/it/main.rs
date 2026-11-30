@@ -146,6 +146,7 @@ mod split_dialog_sequence;
 mod split_proxy_views;
 mod stale_no_answer_reclaim;
 mod stalled_worker_exits;
+mod stated_by_kind_takeover;
 mod stood_down_round;
 mod stopped_worker_read_dead;
 mod superseded_incarnation;

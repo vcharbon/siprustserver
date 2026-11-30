@@ -20,7 +20,7 @@ use sip_message::header::HeaderName;
 use sip_message::sdp_media_equivalent;
 use sip_message::{SipHeader, SipResponse};
 
-use super::capabilities::{self, Face};
+use super::capabilities::{self, Face, SentMessage};
 use super::pending_reinvite;
 use b2bua_sdk::model::{
     Body, LegEnd, Match, MessageTransform, RuleAction, RuleContext, RuleDefinition,
@@ -87,7 +87,7 @@ fn resync(
         RuleAction::SendReinvite {
             leg_id: a_leg.leg_id.clone(),
             body: Some(Body::from_leg(body.to_vec(), b).described_by(lines)),
-            add_headers: a_facing_advert(ctx.call.features(), lines),
+            add_headers: a_facing_advert(ctx.call.features(), capabilities::REINVITE, lines),
         },
         RuleAction::AddCdrEvent {
             event_type: CdrEventType::Provisional,
@@ -112,8 +112,12 @@ fn resync(
 /// `timer`, since the synthetic 200 states no interval and the strategy
 /// withholds the timer from Bob (RFC 4028 §7.2). Every mint point of the call
 /// therefore advertises the same set but for that narrowing.
-fn a_facing_advert(features: Option<&FeatureActivations>, received: &[SipHeader]) -> Vec<Entry> {
-    capabilities::relaying_in(features, Face::Originator, received)
+fn a_facing_advert(
+    features: Option<&FeatureActivations>,
+    sent: SentMessage<'_>,
+    received: &[SipHeader],
+) -> Vec<Entry> {
+    capabilities::relaying_in(features, Face::Originator, sent, received)
         .without_option_tag("100rel")
         .without_option_tag("timer")
         .entries()
@@ -165,7 +169,11 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
                         HeaderName::RSeq,
                         HeaderName::PEarlyMedia,
                     ],
-                    add_headers: a_facing_advert(ctx.call.features(), resp.headers()),
+                    add_headers: a_facing_advert(
+                        ctx.call.features(),
+                        SentMessage::response(200, "INVITE", true),
+                        resp.headers(),
+                    ),
                 };
 
                 // The relayed 200 confirms Alice's dialog, so her ACK and

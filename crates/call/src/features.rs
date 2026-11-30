@@ -13,6 +13,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::header_update::SipHeaderUpdates;
+use crate::message_kind::{Face, MessageKind, SentMessage, KINDS_MAX};
 
 /// Platform-mandatory keepalive activation, as the decision states it. The call
 /// carries it and the runtime acts on neither field: the worker's
@@ -126,6 +127,37 @@ pub struct AdvertisedCapabilities {
     pub allow: Option<Vec<String>>,
     /// Understood option tags, e.g. `["timer"]`.
     pub supported: Option<Vec<String>>,
+    /// Acceptable body types (`Accept`, §20.1), each a media range, e.g.
+    /// `["application/sdp"]`; an entry that is not a media range is dropped at
+    /// the SIP boundary.
+    #[serde(default)]
+    pub accept: Option<Vec<String>>,
+}
+
+impl AdvertisedCapabilities {
+    /// This set with every half `over` states put in place of its own.
+    fn overlaid(mut self, over: &AdvertisedCapabilities) -> Self {
+        let halves = [
+            (&mut self.allow, &over.allow),
+            (&mut self.supported, &over.supported),
+            (&mut self.accept, &over.accept),
+        ];
+        for (mine, theirs) in halves {
+            if theirs.is_some() {
+                mine.clone_from(theirs);
+            }
+        }
+        self
+    }
+}
+
+/// A face's advertisement on the messages of one kind sent on it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KindAdvertisement {
+    pub kind: MessageKind,
+    pub toward: Face,
+    /// The halves stated for that kind; a half it leaves out is the face's.
+    pub set: AdvertisedCapabilities,
 }
 
 /// Optional per-face capability-advertisement arm. The two faces of a
@@ -145,6 +177,36 @@ pub struct AdvertiseCapabilitiesFeature {
     pub toward_originator: Option<AdvertisedCapabilities>,
     /// Advertised on messages the stack sends toward an originated leg (b-leg).
     pub toward_originated: Option<AdvertisedCapabilities>,
+    /// Advertised on the messages of a kind sent on a face, in place of the
+    /// face's halves for the halves it states; a later entry naming the same
+    /// message outranks an earlier one. The first [`KINDS_MAX`] are read, and
+    /// only where the face's declaration is: a kind naming a provisional
+    /// states nothing.
+    #[serde(default)]
+    pub by_kind: Vec<KindAdvertisement>,
+}
+
+impl AdvertiseCapabilitiesFeature {
+    /// The set declared for `sent` on `face`: the face's own, each half a
+    /// kind naming `sent` states put in its place; `None` where neither
+    /// declares anything.
+    pub fn declared(&self, face: Face, sent: SentMessage<'_>) -> Option<AdvertisedCapabilities> {
+        let own = match face {
+            Face::Originator => self.toward_originator.as_ref(),
+            Face::Originated => self.toward_originated.as_ref(),
+        };
+        let mut kinds = self
+            .by_kind
+            .iter()
+            .take(KINDS_MAX)
+            .filter(|k| k.toward == face && k.kind.names(&sent))
+            .peekable();
+        if own.is_none() && kinds.peek().is_none() {
+            return None;
+        }
+        let base = own.cloned().unwrap_or_default();
+        Some(kinds.fold(base, |set, kind| set.overlaid(&kind.set)))
+    }
 }
 
 /// Optional RFC 7315 §5.6 charging-correlation arm: the stack stamps a
@@ -230,6 +292,9 @@ pub struct StatedHeaders {
     /// originates, requests and responses, in both directions. A scope above
     /// stating the same name is resolved against what this one left.
     pub every_message: SipHeaderUpdates,
+    /// Statements on the messages of a kind, each resolved against what the
+    /// scopes above left, in order. The first [`KINDS_MAX`] are read.
+    pub by_kind: Vec<KindStatement>,
     /// Legs with a set of their own, by leg id: every message of such a leg
     /// takes that set in place of the call's, for the call's whole life.
     pub legs: std::collections::BTreeMap<String, StatedHeaders>,
@@ -240,12 +305,23 @@ pub struct StatedHeaders {
     pub reverts_to: Option<Box<StatedHeaders>>,
 }
 
+/// A decision's statements on the messages of one kind.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KindStatement {
+    pub kind: MessageKind,
+    /// The face the messages are sent on; `None` — either face.
+    #[serde(default)]
+    pub toward: Option<Face>,
+    pub headers: SipHeaderUpdates,
+}
+
 impl StatedHeaders {
     /// True iff no scope states anything.
     pub fn is_empty(&self) -> bool {
         self.launched_invite.is_empty()
             && self.originator_finals.is_empty()
             && self.every_message.is_empty()
+            && self.by_kind.is_empty()
             && self.legs.is_empty()
             && self.reverts_to.is_none()
     }
@@ -255,10 +331,25 @@ impl StatedHeaders {
         self.legs.get(leg_id).unwrap_or(self)
     }
 
+    /// The statements of the kinds read that name `sent` on `face`, in order.
+    pub fn of_kind<'s>(
+        &'s self,
+        face: Face,
+        sent: SentMessage<'s>,
+    ) -> impl Iterator<Item = &'s SipHeaderUpdates> + 's {
+        self.by_kind
+            .iter()
+            .take(KINDS_MAX)
+            .filter(move |k| k.toward.is_none_or(|t| t == face) && k.kind.names(&sent))
+            .map(|k| &k.headers)
+    }
+
     /// True iff an originated leg's INVITE takes a statement of `name`.
     pub fn states(&self, name: &str) -> bool {
+        let launched = SentMessage::request("INVITE", true);
         [&self.launched_invite, &self.every_message]
-            .iter()
+            .into_iter()
+            .chain(self.of_kind(Face::Originated, launched))
             .any(|set| set.keys().any(|stated| stated.eq_ignore_ascii_case(name)))
     }
 }
@@ -360,5 +451,90 @@ mod tests {
         set.launched_invite.insert("X-Launch".into(), HeaderUpdate::Add(vec!["1".into()]));
         assert!(set.states("p-charging-vector") && set.states("X-LAUNCH"));
         assert!(!set.is_empty());
+    }
+
+    fn kind_statement(kind: MessageKind, toward: Option<Face>, name: &str) -> KindStatement {
+        use crate::header_update::HeaderUpdate;
+        KindStatement { kind, toward, headers: [(name.into(), HeaderUpdate::line("1"))].into() }
+    }
+
+    #[test]
+    fn states_reads_a_kind_naming_the_originated_dialog_creating_invite() {
+        use crate::message_kind::RequestKind;
+        let mut set = StatedHeaders::default();
+        set.by_kind.push(kind_statement(
+            MessageKind::Request(RequestKind::ReInvite),
+            None,
+            "X-Reinvite",
+        ));
+        set.by_kind.push(kind_statement(
+            MessageKind::Request(RequestKind::DialogCreatingInvite),
+            Some(Face::Originator),
+            "X-Toward-Caller",
+        ));
+        assert!(!set.is_empty());
+        assert!(!set.states("x-reinvite") && !set.states("x-toward-caller"));
+        set.by_kind.push(kind_statement(
+            MessageKind::Request(RequestKind::DialogCreatingInvite),
+            Some(Face::Originated),
+            "X-Launch",
+        ));
+        assert!(set.states("x-launch"));
+    }
+
+    #[test]
+    fn a_set_reads_its_first_kinds_alone() {
+        use crate::message_kind::RequestKind;
+        let bye = || MessageKind::Request(RequestKind::Method("BYE".into()));
+        let mut set = StatedHeaders::default();
+        for n in 0..=KINDS_MAX {
+            set.by_kind.push(kind_statement(bye(), None, &format!("X-{n}")));
+        }
+        let read: Vec<_> = set
+            .of_kind(Face::Originated, SentMessage::request("BYE", false))
+            .flat_map(|s| s.keys().cloned())
+            .collect();
+        assert_eq!(read.len(), KINDS_MAX);
+        assert_eq!(read.last().map(String::as_str), Some(format!("X-{}", KINDS_MAX - 1).as_str()));
+    }
+
+    #[test]
+    fn a_kinds_halves_outrank_the_faces_and_the_rest_stay_the_faces() {
+        use crate::message_kind::{RequestKind, Statuses};
+        let tokens = |v: &[&str]| Some(v.iter().map(|t| t.to_string()).collect::<Vec<_>>());
+        let answers = MessageKind::Response {
+            to: RequestKind::DialogCreatingInvite,
+            statuses: Statuses::Class(2),
+        };
+        let arm = AdvertiseCapabilitiesFeature {
+            toward_originator: Some(AdvertisedCapabilities {
+                allow: tokens(&["INVITE", "BYE"]),
+                supported: tokens(&["timer"]),
+                accept: None,
+            }),
+            toward_originated: None,
+            by_kind: vec![KindAdvertisement {
+                kind: answers,
+                toward: Face::Originator,
+                set: AdvertisedCapabilities {
+                    allow: None,
+                    supported: tokens(&["replaces"]),
+                    accept: tokens(&["application/sdp"]),
+                },
+            }],
+        };
+        let ok = SentMessage::response(200, "INVITE", true);
+        let declared = arm.declared(Face::Originator, ok);
+        assert_eq!(
+            declared,
+            Some(AdvertisedCapabilities {
+                allow: tokens(&["INVITE", "BYE"]),
+                supported: tokens(&["replaces"]),
+                accept: tokens(&["application/sdp"]),
+            })
+        );
+        let reinvite_ok = SentMessage::response(200, "INVITE", false);
+        assert_eq!(arm.declared(Face::Originator, reinvite_ok), arm.toward_originator.clone());
+        assert_eq!(arm.declared(Face::Originated, ok), None, "the kind is the originator face's");
     }
 }

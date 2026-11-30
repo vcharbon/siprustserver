@@ -228,7 +228,8 @@ impl ActionExecutor<'_> {
             // Provisionals keep verbatim passthrough so reliable-1xx
             // (Supported:100rel) negotiation survives.
             if (200..300).contains(&status) {
-                let caps = capabilities::relaying(call, Face::Originator, &passthrough);
+                let answer = capabilities::SentMessage::response(status, "INVITE", true);
+                let caps = capabilities::relaying(call, Face::Originator, answer, &passthrough);
                 relay::stamp_advertisement(&mut passthrough, &transform.add_headers, &caps);
             }
             let shown = self.own_relayed_rseq(
@@ -315,7 +316,8 @@ impl ActionExecutor<'_> {
         // the callee's own, carried through, unless the call declares a set
         // (RFC 3261 §13.2.1/§20.37); provisionals keep passthrough.
         if (200..300).contains(&status) {
-            let caps = capabilities::relaying(call, Face::Originator, &passthrough);
+            let answer = capabilities::SentMessage::response(status, "INVITE", true);
+            let caps = capabilities::relaying(call, Face::Originator, answer, &passthrough);
             relay::stamp_advertisement(&mut passthrough, &transform.add_headers, &caps);
         }
         let shown = self.own_relayed_rseq(

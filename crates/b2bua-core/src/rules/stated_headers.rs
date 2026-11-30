@@ -1,8 +1,12 @@
 //! A call's stated headers ([`call::features::StatedHeaders`]) on the messages
 //! the stack sends. Each message takes the scopes that name it — every message
 //! of a leg that is not a media leg, then the originator's finals to its initial
-//! INVITE or the initial INVITE of an originated leg — the wider scope applied
-//! first and the narrower one resolved against its result. A header the stack,
+//! INVITE or the initial INVITE of an originated leg, then each statement whose
+//! message kind names it on its face — the wider scope applied first and the
+//! narrower one resolved against its result. A request without a To tag is the
+//! dialog-creating INVITE, any other INVITE a re-INVITE; a response answers the
+//! dialog-creating INVITE where it is sent on the originator's leg in the
+//! CSeq of her initial INVITE. A header the stack,
 //! the transaction or a negotiation binds is never restated, nor a capability
 //! advertisement past its mint ([`sip_message::header::Restatement`]).
 //! A leg with a set of its own takes it in place of the call's. `100 Trying`
@@ -25,6 +29,7 @@
 
 use call::features::StatedHeaders;
 use call::header_update::{HeaderUpdate, SipHeaderUpdates};
+use call::message_kind::{Face, SentMessage, KINDS_MAX};
 use call::{Call, LegKind};
 use sip_message::draft::StartKind;
 use sip_message::header::{HeaderName, Minted, Restatement};
@@ -150,6 +155,27 @@ fn reaching<'a>(call: &'a Call, leg_id: &str) -> Option<(&'a StatedHeaders, LegK
     (kind != LegKind::Media).then_some((stated.of_leg(leg_id), kind))
 }
 
+/// The statements of `stated`'s kinds that name `sent` on the face of a leg of
+/// `kind`; a set listing more kinds than it reads pushes their refusal onto
+/// `skipped`.
+fn of_kind<'s>(
+    stated: &'s StatedHeaders,
+    kind: LegKind,
+    sent: SentMessage<'s>,
+    skipped: &mut Vec<WriteRefusal>,
+) -> impl Iterator<Item = &'s SipHeaderUpdates> + 's {
+    if stated.by_kind.len() > KINDS_MAX {
+        skipped.push(WriteRefusal {
+            position: write_check::Position::HeaderLines,
+            reason: format!(
+                "a set states more than {KINDS_MAX} message kinds: the rest are unread"
+            ),
+        });
+    }
+    let face = if kind == LegKind::A { Face::Originator } else { Face::Originated };
+    stated.of_kind(face, sent)
+}
+
 fn carried<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
     lines.map(str::to_string).collect()
 }
@@ -162,12 +188,15 @@ fn stamped_request(
     skipped: &mut Vec<WriteRefusal>,
 ) -> Option<SipRequest> {
     let (stated, kind) = reaching(call, leg_id)?;
-    let launched = kind != LegKind::A && req.method() == Method::Invite && req.to().tag().is_none();
+    let creates_dialog = req.to().tag().is_none();
+    let launched = kind != LegKind::A && req.method() == Method::Invite && creates_dialog;
     let mut sets = vec![&stated.every_message];
     if launched {
         sets.push(&stated.launched_invite);
     }
-    let bound = req.to().tag().is_none().then_some(first_ingress);
+    let sent = SentMessage::request(req.method().as_str(), creates_dialog);
+    sets.extend(of_kind(stated, kind, sent, skipped));
+    let bound = creates_dialog.then_some(first_ingress);
     restated(&sets, restatable, |name| carried(req.raw(name)), || req.thaw(), bound, skipped)?
         .freeze()
         .inspect_err(|e| unstamped(call, leg_id, e, skipped))
@@ -186,14 +215,16 @@ fn stamped_response(
         return None;
     }
     let (stated, kind) = reaching(call, leg_id)?;
-    let final_to_initial = kind == LegKind::A
-        && resp.status() >= 200
+    let to_initial = kind == LegKind::A
         && resp.cseq().method() == Method::Invite
         && resp.cseq().seq() == call.a_leg_invite.cseq;
+    let final_to_initial = to_initial && resp.status() >= 200;
     let mut sets = vec![&stated.every_message];
     if final_to_initial {
         sets.push(&stated.originator_finals);
     }
+    let sent = SentMessage::response(resp.status(), resp.cseq().method().as_str(), to_initial);
+    sets.extend(of_kind(stated, kind, sent, skipped));
     let own_reason = authored
         && final_to_initial
         && ((500..600).contains(&resp.status()) || resp.has(&HeaderName::Reason));

@@ -307,7 +307,12 @@ pub fn admitted(
         ids,
         body_override.as_ref(),
         &header_updates,
-        &capabilities::relaying_for_leg(&call, leg_id, a_invite.headers()),
+        &capabilities::relaying_for_leg(
+            &call,
+            leg_id,
+            capabilities::DIALLED_INVITE,
+            a_invite.headers(),
+        ),
         crate::rules::charging::minting_arm(&call, leg_id, None),
         &withheld,
         &capabilities::offered_option_tags(&call, None),

@@ -45,6 +45,7 @@ pub mod header_update;
 pub mod helpers;
 pub mod incarnation;
 pub mod index_key;
+pub mod message_kind;
 pub mod model;
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;

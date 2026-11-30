@@ -23,12 +23,13 @@ fn declaring(caps: AdvertisedCapabilities) -> FeatureActivations {
         advertise_capabilities: Some(AdvertiseCapabilitiesFeature {
             toward_originator: None,
             toward_originated: Some(caps),
+            by_kind: Vec::new(),
         }),
     }
 }
 
 fn originated(features: &FeatureActivations) -> CapabilitySet {
-    declared_in(Some(features), Face::Originated).expect("the face is declared")
+    declared_in(Some(features), Face::Originated, DIALLED_INVITE).expect("the face is declared")
 }
 
 /// The motivating narrowing — "the same methods, minus REFER and INFO" —
@@ -39,35 +40,48 @@ fn declaring_the_method_half_alone_leaves_the_option_tags_unstated() {
     let features = declaring(AdvertisedCapabilities {
         allow: Some(vec!["INVITE".into(), "ACK".into(), "CANCEL".into(), "BYE".into()]),
         supported: None,
+        accept: None,
     });
     let caps = originated(&features);
     assert_eq!(caps.allow_text().as_deref(), Some("INVITE, ACK, CANCEL, BYE"));
     assert_eq!(caps.supported(), None);
-    assert_eq!(declared_advert_headers(Some(&features), Face::Originated), [HeaderName::Allow]);
+    assert_eq!(
+        declared_advert_headers(Some(&features), Face::Originated, DIALLED_INVITE),
+        [HeaderName::Allow]
+    );
 }
 
 /// …and the mirror: option tags alone leave the methods unstated.
 #[test]
 fn declaring_the_option_tag_half_alone_leaves_the_methods_unstated() {
-    let features =
-        declaring(AdvertisedCapabilities { allow: None, supported: Some(vec!["timer".into()]) });
+    let features = declaring(AdvertisedCapabilities {
+        allow: None,
+        supported: Some(vec!["timer".into()]),
+        accept: None,
+    });
     let caps = originated(&features);
     assert_eq!(caps.allow(), None);
     assert_eq!(caps.supported_text().as_deref(), Some("timer"));
-    assert_eq!(declared_advert_headers(Some(&features), Face::Originated), [HeaderName::Supported]);
+    assert_eq!(
+        declared_advert_headers(Some(&features), Face::Originated, DIALLED_INVITE),
+        [HeaderName::Supported]
+    );
 }
 
 /// An EMPTY half states the empty set (a value-less line); an ABSENT half
 /// states no line — two different statements.
 #[test]
 fn an_empty_half_states_the_empty_set_where_an_absent_half_states_no_line() {
-    let empty =
-        declaring(AdvertisedCapabilities { allow: Some(Vec::new()), supported: Some(Vec::new()) });
+    let empty = declaring(AdvertisedCapabilities {
+        allow: Some(Vec::new()),
+        supported: Some(Vec::new()),
+        accept: None,
+    });
     let caps = originated(&empty);
     assert_eq!(caps.allow_text().as_deref(), Some(""));
     assert_eq!(caps.supported_text().as_deref(), Some(""));
 
-    let absent = declaring(AdvertisedCapabilities { allow: None, supported: None });
+    let absent = declaring(AdvertisedCapabilities { allow: None, supported: None, accept: None });
     assert_eq!(originated(&absent), CapabilitySet::silent());
 }
 
@@ -78,6 +92,7 @@ fn a_declared_token_that_is_not_a_token_is_dropped_before_any_mint_point() {
     let features = declaring(AdvertisedCapabilities {
         allow: Some(vec!["INVITE".into(), "ACK\r\nX-Evil: injected".into()]),
         supported: None,
+        accept: None,
     });
     assert_eq!(originated(&features).allow_text().as_deref(), Some("INVITE"));
 }
@@ -87,16 +102,16 @@ fn a_declared_token_that_is_not_a_token_is_dropped_before_any_mint_point() {
 /// on one that carries the peer's advertisement.
 #[test]
 fn an_undeclared_face_states_nothing_of_its_own() {
-    let features = declaring(AdvertisedCapabilities { allow: None, supported: None });
-    assert_eq!(declared_in(Some(&features), Face::Originator), None);
-    assert_eq!(declared_in(None, Face::Originated), None);
-    assert!(declared_advert_headers(None, Face::Originated).is_empty());
-    assert_eq!(relaying_in(None, Face::Originator, &[]), CapabilitySet::silent());
+    let features = declaring(AdvertisedCapabilities { allow: None, supported: None, accept: None });
+    assert_eq!(declared_in(Some(&features), Face::Originator, DIALLED_INVITE), None);
+    assert_eq!(declared_in(None, Face::Originated, DIALLED_INVITE), None);
+    assert!(declared_advert_headers(None, Face::Originated, DIALLED_INVITE).is_empty());
+    assert_eq!(relaying_in(None, Face::Originator, DIALLED_INVITE, &[]), CapabilitySet::silent());
     let peer = vec![
         SipHeader { name: "Allow".into(), value: "INVITE, ACK, BYE".into() },
         SipHeader { name: "Accept".into(), value: "application/sdp, application/isup".into() },
     ];
-    let relayed = relaying_in(None, Face::Originator, &peer);
+    let relayed = relaying_in(None, Face::Originator, DIALLED_INVITE, &peer);
     assert_eq!(relayed.allow_text().as_deref(), Some("INVITE, ACK, BYE"));
     assert_eq!(relayed.supported(), None);
     assert_eq!(relayed.accept_text().as_deref(), Some("application/sdp, application/isup"));
@@ -109,12 +124,13 @@ fn a_declared_half_stands_over_the_relayed_one() {
     let features = declaring(AdvertisedCapabilities {
         allow: Some(vec!["INVITE".into(), "ACK".into(), "BYE".into()]),
         supported: None,
+        accept: None,
     });
     let peer = vec![
         SipHeader { name: "Allow".into(), value: "INVITE, ACK, BYE, REFER".into() },
         SipHeader { name: "Supported".into(), value: "timer".into() },
     ];
-    let caps = relaying_in(Some(&features), Face::Originated, &peer);
+    let caps = relaying_in(Some(&features), Face::Originated, DIALLED_INVITE, &peer);
     assert_eq!(caps.allow_text().as_deref(), Some("INVITE, ACK, BYE"));
     assert_eq!(caps.supported_text().as_deref(), Some("timer"));
     assert_eq!(caps.accept(), None);
@@ -128,7 +144,7 @@ fn arming(strategy: RelayFirst18xStrategy) -> FeatureActivations {
             strategy,
             messages: Relay18xMessages::First,
         }),
-        ..declaring(AdvertisedCapabilities { allow: None, supported: None })
+        ..declaring(AdvertisedCapabilities { allow: None, supported: None, accept: None })
     }
 }
 
@@ -240,4 +256,95 @@ fn the_pem_promotion_withholds_the_session_timer_and_100rel_without_an_offer() {
             withheld_by_strategy_in(Some(&features), Some(LegKind::Media), offers_sdp).is_empty()
         );
     }
+}
+
+fn tokens(v: &[&str]) -> Option<Vec<String>> {
+    Some(v.iter().map(|t| t.to_string()).collect())
+}
+
+/// A declared `Accept` stands over the peer's, drops an entry that is no
+/// media range and states a repeat once; the relay leaves the peer's behind.
+#[test]
+fn a_declared_accept_stands_over_the_relayed_one() {
+    let features = declaring(AdvertisedCapabilities {
+        allow: None,
+        supported: None,
+        accept: tokens(&["application/sdp", "not a range", "APPLICATION/SDP", "text/plain"]),
+    });
+    let peer = vec![SipHeader { name: "Accept".into(), value: "application/isup".into() }];
+    let caps = relaying_in(Some(&features), Face::Originated, DIALLED_INVITE, &peer);
+    assert_eq!(caps.accept_text().as_deref(), Some("application/sdp, text/plain"));
+    assert_eq!(
+        declared_advert_headers(Some(&features), Face::Originated, DIALLED_INVITE),
+        [HeaderName::Accept]
+    );
+}
+
+/// The originator face declaring `Allow` and `Supported`, and for the 2xx to
+/// her initial INVITE a `Supported` and an `Accept` of its own.
+fn declaring_for_the_answer() -> FeatureActivations {
+    use call::features::KindAdvertisement;
+    use call::message_kind::{MessageKind, RequestKind, Statuses};
+    FeatureActivations {
+        advertise_capabilities: Some(AdvertiseCapabilitiesFeature {
+            toward_originator: Some(AdvertisedCapabilities {
+                allow: tokens(&["INVITE", "ACK", "BYE"]),
+                supported: tokens(&["timer"]),
+                accept: None,
+            }),
+            toward_originated: None,
+            by_kind: vec![KindAdvertisement {
+                kind: MessageKind::Response {
+                    to: RequestKind::DialogCreatingInvite,
+                    statuses: Statuses::Class(2),
+                },
+                toward: Face::Originator,
+                set: AdvertisedCapabilities {
+                    allow: None,
+                    supported: tokens(&["replaces"]),
+                    accept: tokens(&["application/sdp"]),
+                },
+            }],
+        }),
+        ..declaring(AdvertisedCapabilities { allow: None, supported: None, accept: None })
+    }
+}
+
+/// The kind's halves stand on the message it names, the face's `Allow` beside
+/// them; a message the kind does not name takes the face's set.
+#[test]
+fn a_kinds_halves_stand_on_the_message_it_names_alone() {
+    let features = declaring_for_the_answer();
+    let peer = vec![SipHeader { name: "Supported".into(), value: "100rel".into() }];
+    let answer = SentMessage::response(200, "INVITE", true);
+    let caps = relaying_in(Some(&features), Face::Originator, answer, &peer);
+    assert_eq!(caps.allow_text().as_deref(), Some("INVITE, ACK, BYE"));
+    assert_eq!(caps.supported_text().as_deref(), Some("replaces"));
+    assert_eq!(caps.accept_text().as_deref(), Some("application/sdp"));
+    let reinvite_answer = SentMessage::response(200, "INVITE", false);
+    let caps = relaying_in(Some(&features), Face::Originator, reinvite_answer, &peer);
+    assert_eq!(caps.supported_text().as_deref(), Some("timer"));
+    assert_eq!(caps.accept(), None);
+    assert_eq!(
+        declared_advert_headers(Some(&features), Face::Originator, REINVITE),
+        [HeaderName::Allow, HeaderName::Supported]
+    );
+}
+
+/// A kind naming the dialled INVITE whose `Supported` lacks `timer` keeps the
+/// session timer from an originator a service's deferred dial would serve.
+#[test]
+fn a_kind_naming_the_dialled_invite_is_read_before_a_service_dials() {
+    use call::features::KindAdvertisement;
+    use call::message_kind::{MessageKind, RequestKind};
+    let mut features =
+        declaring(AdvertisedCapabilities { allow: None, supported: None, accept: None });
+    assert!(!unserved_before_a_service_dials_in(Some(&features)).iter().any(|t| t == "timer"));
+    let arm = features.advertise_capabilities.as_mut().expect("the arm");
+    arm.by_kind.push(KindAdvertisement {
+        kind: MessageKind::Request(RequestKind::DialogCreatingInvite),
+        toward: Face::Originated,
+        set: AdvertisedCapabilities { allow: None, supported: tokens(&["100rel"]), accept: None },
+    });
+    assert!(unserved_before_a_service_dials_in(Some(&features)).iter().any(|t| t == "timer"));
 }

@@ -15,13 +15,16 @@ fn received(lines: &[(&str, &str)]) -> Vec<SipHeader> {
         .collect()
 }
 
+/// The 200 the promotion answers the originator's INVITE with.
+const ANSWER: SentMessage<'static> = SentMessage::response(200, "INVITE", true);
+
 /// The `(Allow, Supported)` values the advert stamps, as they reach Alice;
 /// `None` where the advert carries no such line.
 fn advert_relaying(
     features: Option<&FeatureActivations>,
     from_bob: &[SipHeader],
 ) -> (Option<String>, Option<String>) {
-    let entries = a_facing_advert(features, from_bob);
+    let entries = a_facing_advert(features, ANSWER, from_bob);
     let text = |name: HeaderName| {
         entries.iter().find(|e| e.is(&name)).map(|e| e.text().as_str().to_string())
     };
@@ -47,8 +50,10 @@ fn features_declaring(allow: &[&str], supported: &[&str]) -> FeatureActivations 
             toward_originator: Some(AdvertisedCapabilities {
                 allow: Some(allow.iter().map(|s| s.to_string()).collect()),
                 supported: Some(supported.iter().map(|s| s.to_string()).collect()),
+                accept: None,
             }),
             toward_originated: None,
+            by_kind: Vec::new(),
         }),
     }
 }
@@ -83,7 +88,7 @@ fn bobs_advertisement_reaches_alice_but_never_100rel_or_timer() {
 #[test]
 fn the_service_advertises_what_every_other_mint_point_resolves() {
     let from_bob = received(&[("Allow", "INVITE, ACK, BYE"), ("Supported", "100rel, timer")]);
-    let generic = capabilities::relaying_in(None, Face::Originator, &from_bob);
+    let generic = capabilities::relaying_in(None, Face::Originator, ANSWER, &from_bob);
     let (allow, supported) = advert_relaying(None, &from_bob);
     assert_eq!(allow, generic.allow_text());
     assert_eq!(

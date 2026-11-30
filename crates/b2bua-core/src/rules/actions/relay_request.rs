@@ -389,12 +389,13 @@ fn relayed_request_headers(
     config: &B2buaConfig,
     now_ms: i64,
 ) -> (Vec<SipHeader>, CapabilitySet) {
-    let declared = capabilities::declared_advert_headers(call.features.as_ref(), face);
+    let sent = capabilities::SentMessage::request(req.method().as_str(), false);
+    let declared = capabilities::declared_advert_headers(call.features.as_ref(), face, sent);
     let situation = RelaySituation::request(req.method(), relay::toward_leg(target_leg));
     let stamp = generators::timestamp_value(now_ms);
     let scope = config.relay_scope(RelayScope::request(), situation).stamped(Some(&stamp));
     let mut headers = b2bua_sdk::in_dialog_relay::relayed_request_lines(req, &declared, scope);
-    let mut advertised = capabilities::advertised(call, face);
+    let mut advertised = capabilities::advertised(call, face, sent);
     let leg = find_b_leg(call, target_leg);
     let withheld = match (face, leg) {
         // The offer state decides only `100rel`, which never reaches here.

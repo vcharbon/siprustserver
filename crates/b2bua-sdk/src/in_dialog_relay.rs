@@ -3,42 +3,41 @@
 //! held both apply, so a request relayed later reads as one relayed at once.
 
 use call::features::{AdvertisedCapabilities, FeatureActivations};
+use call::message_kind::{Face, SentMessage};
 use sip_message::generators::{self, RelayScope};
 use sip_message::header::HeaderName;
 use sip_message::{SipHeader, SipRequest};
 
-/// The advertisement `features` declare for the face toward the originator
-/// (`toward_originator`) or toward a leg the B2BUA originated, if any.
+/// The advertisement `features` declare for `sent` on `face`, if any: the
+/// face's own, each half a kind naming `sent` states put in its place
+/// ([`call::features::AdvertiseCapabilitiesFeature::declared`]).
 pub fn declared_face(
     features: Option<&FeatureActivations>,
-    toward_originator: bool,
-) -> Option<&AdvertisedCapabilities> {
-    let arm = features?.advertise_capabilities.as_ref()?;
-    if toward_originator {
-        arm.toward_originator.as_ref()
-    } else {
-        arm.toward_originated.as_ref()
-    }
+    face: Face,
+    sent: SentMessage<'_>,
+) -> Option<AdvertisedCapabilities> {
+    features?.advertise_capabilities.as_ref()?.declared(face, sent)
 }
 
 /// The advertisement headers [`declared_face`] states for itself: the halves a
 /// relayed request leaves the peer's line of behind, so the declared narrowing
-/// is never undone by a copy. Empty where the face declares nothing.
+/// is never undone by a copy. Empty where nothing is declared.
 pub fn declared_halves(
     features: Option<&FeatureActivations>,
-    toward_originator: bool,
+    face: Face,
+    sent: SentMessage<'_>,
 ) -> Vec<HeaderName> {
-    let Some(declared) = declared_face(features, toward_originator) else {
+    let Some(declared) = declared_face(features, face, sent) else {
         return Vec::new();
     };
-    let mut names = Vec::new();
-    if declared.allow.is_some() {
-        names.push(HeaderName::Allow);
-    }
-    if declared.supported.is_some() {
-        names.push(HeaderName::Supported);
-    }
-    names
+    [
+        (HeaderName::Allow, declared.allow.is_some()),
+        (HeaderName::Supported, declared.supported.is_some()),
+        (HeaderName::Accept, declared.accept.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(name, stated)| stated.then_some(name))
+    .collect()
 }
 
 /// The lines of the received in-dialog request `req` that ride its relay: every

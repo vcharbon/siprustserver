@@ -484,6 +484,7 @@ mod withhold_tests {
             &crate::rules::capabilities::relaying_in(
                 None,
                 crate::rules::capabilities::Face::Originated,
+                crate::rules::capabilities::DIALLED_INVITE,
                 a.headers(),
             ),
             None, // no charging vector

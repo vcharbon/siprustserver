@@ -395,3 +395,56 @@ fn a_stated_reason_never_rides_a_5xx_the_stack_authors() {
         assert_eq!(sent.raw(HeaderName::from("X-Final")).collect::<Vec<_>>(), ["stated"], "{case}");
     }
 }
+
+/// A set listing more kinds than it reads applies the first
+/// [`KINDS_MAX`] to the message they name and hands the excess back as a
+/// skip.
+#[test]
+fn a_set_past_its_kinds_applies_the_first_and_reports_the_rest() {
+    use call::features::KindStatement;
+    use call::message_kind::{MessageKind, RequestKind};
+    let config = crate::config::B2buaConfig { self_ordinal: "w0".into(), ..Default::default() };
+    let mut ids = sip_ids::TurnIds::fixed(1);
+    let mut call =
+        crate::initial_invite::build_initial_call(&invite("kinds"), src(), &config, &mut ids, 0);
+    let a_invite = caller_of(&call);
+    let (leg, mut effect) = crate::rules::relay::build_b_leg(
+        crate::rules::relay::CallMarks::of(&call, crate::owners::Owners::none()),
+        "b-1",
+        &a_invite,
+        ("192.0.2.9".into(), 5060),
+        None,
+        None,
+        None,
+        &config,
+        &mut ids,
+        None,
+        &[],
+        &sip_message::generators::CapabilitySet::default(),
+        None,
+        &[],
+        &[],
+        None,
+        true,
+        0,
+        &mut Vec::new(),
+    )
+    .expect("the leg is built");
+    call.b_legs.push(leg);
+    let launched = |n: usize| KindStatement {
+        kind: MessageKind::Request(RequestKind::DialogCreatingInvite),
+        toward: None,
+        headers: map(&[(&format!("X-K{n}"), HeaderUpdate::line("k"))]),
+    };
+    let stated =
+        StatedHeaders { by_kind: (0..=KINDS_MAX).map(launched).collect(), ..Default::default() };
+    let mut features = crate::decision::default_platform_features();
+    features.stated_headers = Some(stated);
+    call.features = Some(features);
+    let skipped = stamp(&call, &mut effect, &FirstIngressBound::DEFAULT);
+    let OutboundBody::Request(sent) = &effect.body else { unreachable!() };
+    let carried = |n: usize| sent.raw(HeaderName::from(format!("X-K{n}").as_str())).count();
+    assert!((0..KINDS_MAX).all(|n| carried(n) == 1), "every kind read applies");
+    assert_eq!(carried(KINDS_MAX), 0, "the kind past the bound is unread");
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
+}

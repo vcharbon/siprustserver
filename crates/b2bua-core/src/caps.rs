@@ -232,10 +232,12 @@ fn header_updates(call: &Call, max_sets: usize) -> u64 {
 /// 597 started hours), each leg holding a set and the one it reverts to.
 const STATED_SETS_MAX: usize = 1 << 20;
 
-/// The lines one stated set states over its three scopes.
+/// The lines one stated set states over its three scopes and its statements
+/// by kind, read or not.
 fn stated_lines(set: &StatedHeaders) -> u64 {
     [&set.launched_invite, &set.originator_finals, &set.every_message]
         .into_iter()
+        .chain(set.by_kind.iter().map(|k| &k.headers))
         .flat_map(|scope| scope.values())
         .map(|update| len(update.lines().len().max(1)))
         .sum()

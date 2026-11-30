@@ -494,7 +494,8 @@ impl ActionExecutor<'_> {
         // neither does — the ordinary relay's rule. A `header_updates` entry
         // naming a half owns it: a set value is kept verbatim, a removal keeps
         // it absent (`relay::set_lines` already dropped it).
-        let advert = capabilities::relaying(call, Face::Originator, &extra_headers);
+        let answer = capabilities::SentMessage::response(status, "INVITE", true);
+        let advert = capabilities::relaying(call, Face::Originator, answer, &extra_headers);
         let undecided: Vec<SipHeader> =
             descriptors.iter().filter(|d| !stated.states(&d.name)).cloned().collect();
         relay::describe_body(&mut extra_headers, body, &undecided);

@@ -74,7 +74,12 @@ impl ActionExecutor<'_> {
             header_updates.push((HeaderName::Accept.as_wire_str().to_string(), None));
         }
         let header_updates = header_updates.as_slice();
-        let advertised = capabilities::relaying_for_leg(call, &leg_id, a_invite.headers());
+        let advertised = capabilities::relaying_for_leg(
+            call,
+            &leg_id,
+            capabilities::DIALLED_INVITE,
+            a_invite.headers(),
+        );
         // Same refusal as the admission reject above, for the other way a
         // decision can name no destination: an address field that does not read.
         // The leg is not created and no INVITE goes out — originating on

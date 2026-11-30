@@ -25,8 +25,10 @@ fn offering_100rel_to_the_caller(r: &mut RouteDecision) {
         toward_originator: Some(call::features::AdvertisedCapabilities {
             allow: None,
             supported: Some(vec!["100rel".to_string()]),
+            accept: None,
         }),
         toward_originated: None,
+        by_kind: Vec::new(),
     });
 }
 

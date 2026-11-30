@@ -83,7 +83,9 @@ impl Routing {
                     toward_originated: Some(AdvertisedCapabilities {
                         allow: None,
                         supported: Some(supported.iter().map(|t| t.to_string()).collect()),
+                        accept: None,
                     }),
+                    by_kind: Vec::new(),
                 });
             }
             if let Some(supported) = self.supported_stated {
@@ -169,7 +171,9 @@ async fn a_deferred_route_declaring_a_face_without_timer_refuses_a_required_time
             toward_originated: Some(AdvertisedCapabilities {
                 allow: None,
                 supported: Some(vec!["100rel".into()]),
+                accept: None,
             }),
+            by_kind: Vec::new(),
         });
     };
     refused_before_the_service_dials("withheld-timer-deferred-face", 5671, declare).await;
