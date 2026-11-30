@@ -2,23 +2,21 @@
 
 **Status:** accepted.
 
-**Owner:** `crates/rfc-rules/src/loss.rs` and `loss/` (the loss-fact view and the
-explanations), `crates/sip-net-testkit/src/rfc_audit/loss_facts.rs` (the recording's provider),
-the unless-lost rows of `crates/sip-net-testkit/src/rfc_audit/wire_adapter/`,
-`crates/loadgen/src/loss_store.rs` and `loss_store/` (a load call's store),
-`crates/scenario-harness/src/dialogs/loss_vantage.rs` (a dialog table's view).
+**Owner:** in `crates/`, `rfc-rules/src/loss.rs` and `loss/` (the loss-fact view, the
+explanations), `sip-net-testkit/src/rfc_audit/loss_facts.rs` (the recording's provider), the
+unless-lost rows of `sip-net-testkit/src/rfc_audit/wire_adapter/`, `loadgen/src/loss_store.rs`
+and `loss_store/` (a load call's store), `scenario-harness/src/dialogs/loss_vantage.rs` (a
+dialog table's view).
 
 Amends ADR-0049 §4.1.
 
 ## Context
 
-A lost copy is outside the message view by contract: no rule sees it, and whether a loss
-explained a finding was decided in many places. The live adapter made it observation policy:
-any drop between a lane and the emitter excused a missing ACK, an unacked reliable provisional
-or a re-INVITE overlap; each other unless-lost row read drops its own way. The load
-generator's finals, its dialog table, its cross-leg relay and the fuzz lane each kept a
-predicate and disagreed: one lost number explained a CSeq gap at one site, every lost number
-at another.
+A lost copy is outside the message view by contract: no rule sees it, and many places decided
+whether a loss explained a finding. The live adapter excused a missing ACK, an unacked reliable
+provisional or a re-INVITE overlap on any drop between a lane and the emitter. The load
+generator's finals, dialog table and cross-leg relay and the fuzz lane disagreed: one lost
+number explained a CSeq gap at one site, every lost number at another.
 
 ## Decision
 
@@ -52,16 +50,16 @@ at another.
    arrival. The cross pass carries `ReEmit` and the dropped arrivals as loss facts, never
    judged. A send's place, first or re-send, is where it was called, just before the datagram
    leaves; the record does not order two sends from different tasks closer than one scheduling
-   step. Every load call, sampled or not, takes a per-call store fed by the load generator's
-   taps; a sampled call's recording feeds its rules and report, never its outcome record. The
-   store keeps a held copy apart from a lost one, and chains a call's copies as the recording
-   does, by record, ends and bytes; a delivered copy older than a transaction's lifetime
-   (64·T1) is not in a later lost copy's chain. It keeps a UA's departures only while one of
-   the UA's own early dialogs is open, plus the departure of any request with a lost copy sent
-   under a tag that opened an early dialog. On the same call,
-   run on one thread with no copy held or duplicated and every copy of a message within 64·T1
-   of the one before, the two providers state the same copies in the same order, so every
-   explanation answers alike (`loadgen` `tests/it/loss_views.rs`).
+   step. Every load call takes a per-call store fed by the load generator's taps; a sampled
+   call's recording feeds its rules and report, never its outcome record. The store keeps a
+   held copy apart from a lost one, and chains a call's copies as the recording does, by
+   record, ends and bytes; a delivered copy older than a transaction's lifetime (64·T1) is not
+   in a later lost copy's chain. It keeps a UA's departures only while one of the UA's own
+   early dialogs is open, plus the departure of any request with a lost copy sent under a tag
+   that opened an early dialog. On the same call, run on one thread with no copy held or
+   duplicated and every copy of a message within 64·T1 of the one before, the two providers
+   state the same copies in the same order, so every explanation answers alike (`loadgen`
+   `tests/it/loss_views.rs`).
 5. **Rules stay batch.** A rule judges a call's whole stream after its traffic, an explanation
    reads the whole call's facts; an in-run judge (§7) reads them as they stand when it judges.
    An unsampled load call runs no rules.
@@ -88,24 +86,26 @@ at another.
 - On functional and fuzz runs one row loosens: a copy is keyed by its two ends, whichever
   record shows it, so a CSeq gap over requests a recorded emitter's loss model dropped on send
   is explained, as it is at a load generator's arrival.
-- On a load call a verdict a loss explains is no finding to the table, so a scripted receive
-  does not fail on it; one it can't tell of fails the receive, a failure the call's end
-  excuses. The store keeps no record of the peer: a request on a dialog a final ended is never
+- No fault model holds (delays in the network) a 2xx to an INVITE the SUT sends: the caller's
+  ending reads its arrival as the SUT's send order, which no hold explains (§3). A simulated
+  UA's may be held (`sip_net_testkit::holdable`).
+- On a load call a verdict a loss explains is no finding to the table, and a scripted receive
+  passes it; one it can't tell of fails the receive, a failure the call's end excuses. The store keeps no record of the peer: a request on a dialog a final ended is never
   explained there; the peer's BYE ends the dialog at its first copy, lost or not, the UA's own
   at its first copy delivered. A request crossing a BYE is judged on the dialog before it, a
   rule it broke there a finding. A 481 that left before the peer's lost BYE copy is a failure,
-  as on a lossless call: the order decides.
+  as on a lossless call.
 - Failover windows, ADR-0055 §11 promises, waivers and `allowViolations` stay rule-id filters
   outside `rfc_rules::loss`.
 
 ## Considered and rejected
 
 - **Loss in the message view.** A lost copy as a `Msg` with a fate mark would make every rule
-  decide whether to skip it, and would change the repeat semantics the census shares.
+  decide whether to skip it and change the repeat semantics the census shares.
 - **An explanation per adapter.** Each consumer would answer the same question its own way:
   the defect this decision ends.
 - **Endings that ask `rfc_rules::loss`.** No explanation answers lost early media or a 2xx lost
-  before a CANCEL's final, and the facts lack an SDP mark and an untouched CANCEL final: both
-  providers would grow for a judge run after the call's behaviour.
+  before a CANCEL's final: both providers would grow an SDP mark and an untouched CANCEL final
+  for a judge run after the call's behaviour.
 - **Streaming rules.** They would bound memory at load, but correct, expressive rules come
-  before load coverage: a lower sampling rate is acceptable.
+  first, at a lower sampling rate.

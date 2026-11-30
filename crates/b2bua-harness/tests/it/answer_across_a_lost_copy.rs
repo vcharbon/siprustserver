@@ -98,8 +98,8 @@ fn assert_no_accepted_ending(verdict: &ScenarioVerdict) {
 
 /// A 2xx held back past the CANCEL's 200 on a run that declares no loss
 /// model: the judge stays strict, and the 2xx reads as arriving after the
-/// CANCEL was settled. The fuzz lane's loss model never holds a 2xx to an
-/// INVITE.
+/// CANCEL was settled. No fault model holds the B2BUA's 2xx to an INVITE
+/// ([`sip_net_testkit::holdable`]).
 #[tokio::test(start_paused = true)]
 async fn a_2xx_held_past_the_cancel_final_with_nothing_lost_is_no_accepted_ending() {
     let h = Harness::with_transit_delay_and_send_delay(

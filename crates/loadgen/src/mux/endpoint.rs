@@ -382,11 +382,9 @@ impl MuxEndpoint {
 impl UdpEndpoint for MuxEndpoint {
     /// One datagram out, through the call's loss model and network faults. A
     /// duplicated or held-back copy leaves from a detached task, the fabric
-    /// recording it when sent. Only responses and ACKs are held back: a request
-    /// would meet the 500 a request behind a later CSeq draws (RFC 3261
-    /// §12.2.2), and a reliable provisional owes a PRACK by its arrival before
-    /// the final (RFC 3262 §4), which its lane, recording the send, cannot
-    /// tell. The copy tap is told each send's fate as it is handed over, and
+    /// recording it when sent. A load UA's datagram is held back only where
+    /// [`sip_net_testkit::holdable`] allows; the mux holds no datagram the SUT
+    /// sends. The copy tap is told each send's fate as it is handed over, and
     /// a held copy's departure, and a duplicate's, when it leaves.
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
         let d = Datagram::sniff(buf);
@@ -434,8 +432,7 @@ impl UdpEndpoint for MuxEndpoint {
             self.mux.stats.note_copy(d.id());
             later(after);
         }
-        let reliable_ring = d.id().reliable && d.id().status.is_some_and(|s| s < 200);
-        let holdable = (d.id().status.is_some() && !reliable_ring) || d.id().method == Some("ACK");
+        let holdable = sip_net_testkit::holdable(d.id(), false);
         if let Some(after) = self.drop.held_for().filter(|_| holdable) {
             self.mux.stats.note_copy(d.id());
             self.taps.iter().for_each(|t| t.on_sent(&d, dst, Fate::Held));
