@@ -502,3 +502,15 @@ fn a_retransmitted_offer_keeps_what_its_refusal_restores() {
     ]);
     assert_eq!(acts, [vec![Act::Withhold(true)], vec![], vec![Act::Withhold(false)]]);
 }
+
+#[test]
+fn a_refused_re_offer_puts_the_system_s_address_back() {
+    let moved = invite(2, true, &sdp(RELAY_A_LATER, "0", ""));
+    let refused = message("SIP/2.0 488 Not Acceptable Here", "2 INVITE", true, "");
+    let acts = playing_then(vec![Event::In(300, moved), Event::Out(320, refused)]);
+    assert_eq!(
+        acts,
+        [vec![Act::Retarget(addr(RELAY_A_LATER))], vec![Act::Retarget(addr(RELAY_A))]],
+        "RFC 3261 §14.1: the session stays as it was"
+    );
+}
