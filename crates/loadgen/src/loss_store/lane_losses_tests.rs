@@ -47,8 +47,13 @@ fn sut_request(method: &str, cseq: u32) -> String {
 
 /// bob's 200 to the SUT's `method` numbered `cseq`.
 fn bob_ok(method: &str, cseq: u32) -> String {
+    bob_answer("200 OK", method, cseq)
+}
+
+/// bob's `status` to the SUT's `method` numbered `cseq`.
+fn bob_answer(status: &str, method: &str, cseq: u32) -> String {
     format!(
-        "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP {SUT};branch=z9hG4bK-{cseq}{method}\r\n\
+        "SIP/2.0 {status}\r\nVia: SIP/2.0/UDP {SUT};branch=z9hG4bK-{cseq}{method}\r\n\
          From: <sip:s@host>;tag=S\r\nTo: <sip:b@host>;tag=B\r\nCall-ID: c1@host\r\n\
          CSeq: {cseq} {method}\r\nContact: <sip:b@{BOB}>\r\nContent-Length: 0\r\n\r\n"
     )
@@ -149,8 +154,8 @@ fn request(raw: &str) -> SipRequest {
 /// it, the INFO's re-send then goes backwards; the OPTIONS numbered 5, lost
 /// before the BYE numbered 4 reached bob, comes again after it. Each is
 /// explained by its own lost copy, the INFO and the OPTIONS refused with
-/// their places: the store's next as bob's table sighted each, after the
-/// INFO's re-send took place 5 and the OPTIONS' copy taken place 9.
+/// their places: where bob's 500 to the INFO left, 6, and his 481 to the
+/// OPTIONS, 11.
 #[test]
 #[ignore = "slow lane: loadgen"]
 fn the_stores_facts_explain_the_tables_verdicts_in_run() {
@@ -161,10 +166,12 @@ fn the_stores_facts_explain_the_tables_verdicts_in_run() {
         Copy::Taken(update.clone()),
         Copy::Sent(bob_ok("UPDATE", 3)),
         Copy::Taken(info.clone()),
+        Copy::Sent(bob_answer("500 Server Internal Error", "INFO", 2)),
         Copy::Lost(options.clone()),
         Copy::Taken(sut_request("BYE", 4)),
         Copy::Sent(bob_ok("BYE", 4)),
         Copy::Taken(options.clone()),
+        Copy::Sent(bob_answer("481 Call/Transaction Does Not Exist", "OPTIONS", 5)),
     ]);
     let verdict = |raw: &str| bob.verdict_for(&request(raw)).expect("a verdict");
     let skip = verdict(&update);
@@ -178,7 +185,7 @@ fn the_stores_facts_explain_the_tables_verdicts_in_run() {
     assert_eq!(crossed.explained, Some(Explanation::Explained));
     let refused: Vec<_> =
         bob.loss_refusals().into_iter().map(|(v, _, placed)| (v.method, placed)).collect();
-    assert_eq!(refused, [("INFO".to_string(), 6), ("OPTIONS".to_string(), 10)]);
+    assert_eq!(refused, [("INFO".to_string(), 6), ("OPTIONS".to_string(), 11)]);
     assert!(bob.gated().is_empty(), "no finding");
 }
 
@@ -286,4 +293,24 @@ fn the_uas_own_bye_dates_its_end_at_its_first_delivered_copy() {
     let crossed = VerdictKind::Crossed { by: None, broke: None };
     assert_eq!(verdict_on(&bob, &info), (crossed, Some(Explanation::Explained)));
     assert!(bob.gated().is_empty(), "no finding");
+}
+
+/// RFC 3261 §15.1.1 at the taker: bob's BYE numbered 1 leaves at place 2;
+/// the SUT's INFO numbered 2, first copy lost toward bob at 3, may have left
+/// before the BYE reached it, and the store can't tell. The INFO's re-send
+/// fails the receive that meets it, and the end of the call excuses it.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn a_crossing_the_store_cannot_tell_of_fails_the_receive_only() {
+    let info = sut_request("INFO", 2);
+    let bob = bob_after(vec![
+        Copy::Sent(bob_request("BYE", 1)),
+        Copy::Lost(info.clone()),
+        Copy::Taken(sut_ok("BYE", 1)),
+        Copy::Taken(info.clone()),
+    ]);
+    let crossed = VerdictKind::Crossed { by: None, broke: None };
+    assert_eq!(verdict_on(&bob, &info), (crossed, Some(Explanation::CannotTell)));
+    assert!(bob.failure_for(&request(&info)).is_some(), "the receive fails");
+    assert!(bob.gated().is_empty(), "no finding at the end of the call");
 }

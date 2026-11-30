@@ -147,3 +147,7 @@ fn overtaker(request: &Ident, s: &SentRequest) -> Ident {
         ..request.clone()
     }
 }
+
+#[cfg(test)]
+#[path = "losses_tests.rs"]
+mod tests;
