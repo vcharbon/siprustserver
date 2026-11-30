@@ -1,6 +1,8 @@
 use super::*;
 
 use crate::media::figures::tests::{document, runs, sent_and_relayed, trace};
+use crate::media::fold::tests::{answer, bye, fold, invite, sdp, told, Event};
+use crate::media::fold::{LegFold, Start};
 
 /// Alice's 600 ms, of which the relay forwarded the packets `heard`.
 fn judged(heard: &[u16], runs: &[LegRun]) -> (MediaReport, Vec<Finding>) {
@@ -45,4 +47,117 @@ fn a_stream_no_leg_of_its_call_has_an_endpoint_to_hear_fails_nothing() {
     assert_eq!(failures, []);
     let s = &media.figures.streams[0];
     assert_eq!((s.listened, s.cut_ms), (false, 600));
+}
+
+/// Alice's run off `fold` at the run's end `now_ms`, her endpoint at
+/// 127.0.0.2:40000, beside Bob's, who listens until 10 s.
+fn folded(mut fold: LegFold, now_ms: u64) -> Vec<LegRun> {
+    let ended_ms = fold.finish(now_ms);
+    let alice = LegRun {
+        plan: fold.plan().clone(),
+        local: "127.0.0.2:40000".parse().unwrap(),
+        stated: fold.stated().to_vec(),
+        starts: fold.starts().to_vec(),
+        ended_ms,
+    };
+    let bob = runs(10_000).remove(1);
+    vec![alice, bob]
+}
+
+/// Alice's offer, answered by the system with `answered`, her stream due
+/// 10 ms after the answer.
+fn answered_with(answered: Vec<u8>) -> LegFold {
+    let mut fold = fold(10);
+    told(
+        &mut fold,
+        vec![
+            Event::Out(0, invite(1, false, &sdp("192.0.2.10:40000", "0", ""))),
+            Event::In(100, answered),
+            Event::Step(100, "s5"),
+        ],
+    );
+    fold
+}
+
+/// The failures of alice's stream judged off a trace of nothing sent.
+fn lost_at_start(runs: &[LegRun]) -> Vec<(bool, u64)> {
+    let (_, failures) = judge(&trace(&[]), runs, None, &document());
+    failures
+        .iter()
+        .filter_map(|f| match f {
+            Finding::MediaLost { stream: 0, at_start, lost_ms, .. } => Some((*at_start, *lost_ms)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_stream_whose_address_never_came_is_cut_of_all_it_owed_from_its_due_instant() {
+    let unusable = [
+        answer(200, "1 INVITE", ""),
+        answer(200, "1 INVITE", &sdp("192.0.2.1:0", "0", "")),
+        answer(200, "1 INVITE", &sdp("0.0.0.0:30000", "0", "")),
+    ];
+    for answered in unusable {
+        let mut fold = answered_with(answered);
+        told(&mut fold, vec![Event::In(3000, bye())]);
+        assert_eq!(
+            lost_at_start(&folded(fold, 3500)),
+            [(true, 620)],
+            "its 600 ms and a packet time"
+        );
+    }
+}
+
+#[test]
+fn a_stream_still_waiting_at_the_run_s_end_is_cut_of_what_it_owed_until_then() {
+    let fold = answered_with(answer(200, "1 INVITE", ""));
+    assert_eq!(
+        lost_at_start(&folded(fold, 410)),
+        [(true, 300)],
+        "due at 110 ms, the run ended at 410"
+    );
+}
+
+#[test]
+fn a_stream_due_after_its_leg_s_bye_is_not_judged() {
+    let mut fold = fold(5000);
+    told(
+        &mut fold,
+        vec![
+            Event::In(100, answer(200, "1 INVITE", &sdp("192.0.2.1:30000", "0", ""))),
+            Event::Step(100, "s5"),
+            Event::In(3000, bye()),
+        ],
+    );
+    let runs = folded(fold, 9000);
+    assert_eq!(lost_at_start(&runs), []);
+    let (media, _) = judge(&trace(&[]), &runs, None, &document());
+    assert_eq!(
+        (media.figures.streams.len(), media.figures.legs[0].ended_before.clone()),
+        (0, vec![0])
+    );
+}
+
+#[test]
+fn the_wait_for_an_address_adds_to_the_cut_and_the_sum_is_banded() {
+    let mut runs = runs(10_000);
+    let waited = |runs: &mut Vec<LegRun>, ms| {
+        runs[0].starts = vec![Start::Played { index: 0, waited_ms: ms, replaced: None }];
+    };
+    waited(&mut runs, 3000);
+    let heard: Vec<u16> = (0..30).collect();
+    let (media, failures) = judge(&trace(&sent_and_relayed(30, &heard)), &runs, None, &document());
+    let s = &media.figures.streams[0];
+    assert_eq!((s.waited_ms, s.cut_ms, s.cut), (3000, 0, Band::Failing));
+    assert!(matches!(
+        failures.as_slice(),
+        [Finding::MediaLost { at_start: true, lost_ms: 3000, .. }]
+    ));
+    waited(&mut runs, 150);
+    let (media, failures) =
+        judge(&trace(&sent_and_relayed(30, &heard[5..])), &runs, None, &document());
+    let s = &media.figures.streams[0];
+    assert_eq!((s.waited_ms, s.cut_ms, s.cut), (150, 100, Band::Degraded), "150 ms and 100 ms");
+    assert_eq!(failures, []);
 }

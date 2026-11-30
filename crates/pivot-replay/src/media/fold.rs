@@ -247,4 +247,4 @@ fn lasts_ms(played: &Played) -> u64 {
 
 #[cfg(test)]
 #[path = "fold_tests.rs"]
-mod tests;
+pub(crate) mod tests;
