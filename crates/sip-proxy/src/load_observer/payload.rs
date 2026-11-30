@@ -7,10 +7,12 @@ use load_shed::clamp01;
 use std::collections::HashMap;
 
 use sip_message::sip_str::SipStr;
+use sip_message::worker_report;
 use sip_message::HeaderName;
 
 /// The extension header workers publish their overload triple on.
-pub const X_OVERLOAD: HeaderName = HeaderName::Other(SipStr::from_static("X-Overload"));
+pub const X_OVERLOAD: HeaderName =
+    HeaderName::Other(SipStr::from_static(worker_report::X_OVERLOAD));
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OverloadPayload {

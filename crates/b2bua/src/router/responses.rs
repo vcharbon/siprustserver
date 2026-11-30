@@ -14,7 +14,7 @@ use sip_message::generators::{
 use sip_message::header::{HeaderName, HeaderValue, Unsupported};
 use sip_message::types::SipHeader;
 use sip_message::worker_report::{
-    incarnation_value, Readiness as WorkerReadiness, X_INCARNATION, X_READINESS,
+    incarnation_value, Readiness as WorkerReadiness, X_INCARNATION, X_OVERLOAD, X_READINESS,
 };
 use sip_message::{SipRequest, SipResponse};
 use sip_txn::StatelessTagger;
@@ -186,7 +186,7 @@ pub(crate) fn build_options_health_response(
                         .into_iter()
                         .map(|(name, value)| hdr(name.as_wire_str(), value))
                         .chain([
-                            hdr("X-Overload", overload.x_overload_header_value()),
+                            hdr(X_OVERLOAD, overload.x_overload_header_value()),
                             hdr(X_READINESS, report.header_value()),
                             incarnation,
                         ])

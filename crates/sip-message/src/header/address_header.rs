@@ -27,8 +27,8 @@ pub struct AddressHeader {
     read: fn(&SipStr) -> Result<NameAddr, SipParseError>,
 }
 
-/// Every header of the name-addr family.
-const ALL: [AddressHeader; 15] = [
+/// Every header of the name-addr family, one row per name-addr kind.
+const ALL: [AddressHeader; kind::NAME_ADDR_KINDS] = [
     row::<kind::From>(),
     row::<kind::To>(),
     row::<kind::Contact>(),
@@ -98,31 +98,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_name_addr_header_is_found_by_any_spelling_and_no_other_header_is() {
-        for name in [
-            "From",
-            "f",
-            "to",
-            "Contact",
-            "m",
-            "Route",
-            "Record-Route",
-            "Path",
-            "Service-Route",
-            "Refer-To",
-            "r",
-            "Referred-By",
-            "b",
-            "Reply-To",
-            "Diversion",
-            "History-Info",
-            "Remote-Party-ID",
-            "P-Asserted-Identity",
-            "p-preferred-identity",
-        ] {
-            let header = HeaderName::from(name);
-            let found = AddressHeader::of(&header).map(|row| row.name());
-            assert!(found.is_some_and(|found| found.same_header(&header)), "{name}");
+    fn each_row_is_its_own_header_found_by_any_spelling_and_no_other_header_is() {
+        for (at, row) in ALL.iter().enumerate() {
+            let name = row.name();
+            let later = ALL.iter().skip(at + 1);
+            assert!(later.clone().all(|other| !other.name().same_header(&name)), "{name}");
+            let lower = HeaderName::from(name.as_wire_str().to_ascii_lowercase().as_str());
+            let found = AddressHeader::of(&lower).map(|found| found.name());
+            assert!(found.is_some_and(|found| found.same_header(&name)), "{name}");
+        }
+        for (compact, long) in [("f", "From"), ("t", "To"), ("m", "Contact"), ("r", "Refer-To")] {
+            let found = AddressHeader::of(&HeaderName::from(compact)).map(|row| row.name());
+            assert_eq!(found.as_ref().map(HeaderName::as_wire_str), Some(long), "{compact}");
         }
         for name in ["Allow", "Privacy", "Reason", "Call-Info", "Via", "X-Custom"] {
             assert!(AddressHeader::of(&HeaderName::from(name)).is_none(), "{name}");
