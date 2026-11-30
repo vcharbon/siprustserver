@@ -471,3 +471,34 @@ fn a_stream_waiting_through_a_refused_initial_invite_plays_to_the_address_the_ne
         "the refusal took the early address back; the second INVITE's answer states the next"
     );
 }
+
+/// A call answered, its stream playing to [`RELAY_A`]; what the fold
+/// answered at each further event in turn.
+fn playing_then(events: Vec<Event>) -> Vec<Vec<Act>> {
+    let mut fold = fold(0);
+    told(
+        &mut fold,
+        vec![
+            Event::Out(0, invite(1, false, &sdp(OFFER, "0", ""))),
+            Event::In(100, answer(200, "1 INVITE", &sdp(RELAY_A, "0", "a=sendrecv\r\n"))),
+            Event::Step(100, "s5"),
+            Event::Out(101, ack(1)),
+        ],
+    );
+    events.into_iter().map(|event| told(&mut fold, vec![event])).collect()
+}
+
+#[test]
+fn a_retransmitted_offer_keeps_what_its_refusal_restores() {
+    let held = || {
+        let body = sdp(RELAY_A, "0", "a=inactive\r\n");
+        message("UPDATE sip:alice@example.com SIP/2.0", "7 UPDATE", true, &body)
+    };
+    let refused = message("SIP/2.0 488 Not Acceptable Here", "7 UPDATE", true, "");
+    let acts = playing_then(vec![
+        Event::In(300, held()),
+        Event::In(310, held()),
+        Event::Out(320, refused),
+    ]);
+    assert_eq!(acts, [vec![Act::Withhold(true)], vec![], vec![Act::Withhold(false)]]);
+}
