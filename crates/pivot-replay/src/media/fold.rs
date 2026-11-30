@@ -243,7 +243,7 @@ impl LegFold {
             self.starts.push(unplayed(index, due_ms, ended_ms));
             return Vec::new();
         }
-        match self.stated.last().map(|s| s.rtp) {
+        match self.target() {
             Some(to) if self.refused_ms.is_none() => {
                 self.start(index, 0, to, now_ms).into_iter().collect()
             }
@@ -254,10 +254,16 @@ impl LegFold {
         }
     }
 
-    /// Each waiting stream started at `now_ms`, where the system stated an
-    /// address on the leg.
+    /// Where the leg's media goes: the RTP address of the system's
+    /// description in force, where it states one.
+    fn target(&self) -> Option<SocketAddr> {
+        self.remote.as_ref().and_then(|remote| remote.rtp)
+    }
+
+    /// Each waiting stream started at `now_ms`, where the system's
+    /// description in force states an address.
     fn start_waiting(&mut self, now_ms: u64) -> Vec<Act> {
-        let Some(to) = self.stated.last().map(|s| s.rtp) else { return Vec::new() };
+        let Some(to) = self.target() else { return Vec::new() };
         let waiting = std::mem::take(&mut self.waiting);
         waiting
             .into_iter()
