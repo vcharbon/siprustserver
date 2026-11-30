@@ -135,8 +135,10 @@ pub enum BufferedObservabilityEffect {
     TerminationUnrecorded,
     /// Text stated from outside the stack — a header line, a reason phrase,
     /// a part line — did not fit its place on the wire and was left out of
-    /// the message, `detail` naming it. The router reports it as the model
-    /// defect [`crate::turn_notes::STATED_TEXT_FITS`].
+    /// the message, or a decision's entries by message kind did not fit the
+    /// call and were left out of its record ([`crate::rules::kinds_held`]),
+    /// `detail` naming it. The router reports it as the model defect
+    /// [`crate::turn_notes::STATED_TEXT_FITS`].
     StatedTextSkipped {
         detail: String,
     },
