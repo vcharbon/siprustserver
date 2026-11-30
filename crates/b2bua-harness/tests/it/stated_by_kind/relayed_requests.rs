@@ -10,7 +10,7 @@ use scenario_harness::{InDialogRequest, ServerTxn};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
 
-use super::{nth, scene, sent, tokens, ALICE_REOFFER, ANSWER, BOB_REANSWER, OFFER};
+use super::{nth, scene, scene_with, sent, tokens, ALICE_REOFFER, ANSWER, BOB_REANSWER, OFFER};
 
 const ORIGINATED_ALLOW: &str = "INVITE, ACK, CANCEL, BYE, UPDATE";
 const ORIGINATOR_ALLOW: &str = "INVITE, ACK, BYE, UPDATE";
@@ -220,6 +220,81 @@ async fn a_kinds_declaration_rides_the_relayed_requests_it_names() {
     assert_eq!(lines(&at_alice, HeaderName::Supported), ["gruu"], "the sender's own");
     at_alice.respond(200, "OK").await;
     bye.expect(200).await;
+    s.finish().await;
+}
+
+/// A service that answers the caller's INFO itself and relays it to the
+/// called party through the sdk's relay of an in-dialog request.
+mod relaying_service {
+    use b2bua::rules::{
+        Match, RuleAction, RuleCall, RuleContext, RuleDefinition, RuleHandleResult, ServiceDef,
+        ServiceSeed, SERVICE_LAYER,
+    };
+    use b2bua_sdk::in_dialog_relay;
+    use call::message_kind::{Face, SentMessage};
+    use call::Direction;
+    use sip_message::generators::RelayScope;
+
+    fn relay(ctx: &RuleContext) -> Option<RuleHandleResult> {
+        let req = ctx.request()?;
+        let callee = ctx.call.b_legs().first()?.leg_id.clone();
+        let sent = SentMessage::request(req.method().as_str(), false);
+        let declared =
+            in_dialog_relay::declared_halves(ctx.call.features(), Face::Originated, sent);
+        let lines = in_dialog_relay::relayed_request_lines(req, &declared, RelayScope::request());
+        Some(RuleHandleResult::new(vec![
+            RuleAction::Respond {
+                status: 200,
+                reason: "OK".into(),
+                body: vec![],
+                content_type: None,
+            },
+            RuleAction::SendRequestToLeg {
+                leg_id: callee,
+                method: req.method().as_str().to_string(),
+                body: None,
+                headers: lines.iter().map(|h| (h.name.to_string(), h.value.to_string())).collect(),
+            },
+        ]))
+    }
+
+    fn rules() -> Vec<RuleDefinition> {
+        vec![RuleDefinition {
+            id: "relaying-service-info",
+            layer: SERVICE_LAYER,
+            overrides: &[],
+            matcher: Match::request().method("INFO").direction(Direction::FromA),
+            handle: relay,
+            machine: None,
+            active_states: &[],
+            transitions: &[],
+            effects: &[],
+            teardown: false,
+        }]
+    }
+
+    fn init(_call: &RuleCall) -> Option<ServiceSeed> {
+        None
+    }
+
+    pub fn def() -> ServiceDef {
+        ServiceDef { id: "relaying-service", init, rules }
+    }
+}
+
+/// A request a service relays through the sdk states the face's declared
+/// halves in place of the sender's lines, as the core's relay does.
+#[tokio::test(start_paused = true)]
+async fn a_faces_declaration_rides_a_request_a_service_relays() {
+    let services = vec![relaying_service::def()];
+    let s = scene_with("declared-face-service-relay", declaring_both_faces, services).await;
+    let mut alice_dialog = s.establish().await;
+    let mut info = with_peer_lines(alice_dialog.send_request(InDialogMethod::Info)).send().await;
+    info.expect(200).await;
+    let mut at_bob = s.bob.receive("INFO").await;
+    assert_originated_face(&at_bob);
+    at_bob.respond(200, "OK").await;
+    s.hangup(&mut alice_dialog).await;
     s.finish().await;
 }
 

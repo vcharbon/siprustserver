@@ -271,6 +271,7 @@ mod served_after_the_call;
 mod service_admission_set;
 mod service_http;
 mod service_timers;
+mod session_timer_declared;
 mod session_timer_transparency;
 mod setup_budget;
 mod setup_deadline_media_leg;
