@@ -41,7 +41,9 @@ fn tell(store: &LossStore, wire: &CallWire, events: &[(Side<'_>, Hop, Vec<u8>)])
                 tap(*side, Dir::In, &d);
                 store.received(&lane, &d, sut(), Fate::Delivered);
             }
-            Hop::Lost => store.received(&lane, &d, sut(), Fate::Lost),
+            Hop::Lost => {
+                store.received(&lane, &d, sut(), Fate::Lost);
+            }
         }
     }
 }

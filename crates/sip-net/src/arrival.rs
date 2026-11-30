@@ -50,7 +50,7 @@ impl Arrival {
     /// The queued packet: the datagram from `src` stamped `arrival_ms`, with
     /// its parse when one was made.
     pub fn into_packet(self, src: SocketAddr, arrival_ms: u64) -> UdpPacket {
-        UdpPacket { raw: self.raw, src, arrival_ms, parsed: self.parsed }
+        UdpPacket { raw: self.raw, src, arrival_ms, parsed: self.parsed, place: None }
     }
 }
 

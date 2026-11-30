@@ -140,13 +140,13 @@ impl LossStore {
     }
 
     /// Keep one copy, and tell the actors and the outcome facts of it when
-    /// the actors read it as lost.
+    /// the actors read it as lost; returns the place it took.
     fn told(
         &self,
         lane: &Lane,
         d: &Datagram<'_>,
         (record, peer, fate): (Record, SocketAddr, Fate),
-    ) {
+    ) -> u64 {
         let mut g = self.inner.lock().unwrap();
         let Inner { lanes, copies, sink } = &mut *g;
         let at = self.next.fetch_add(1, Ordering::Relaxed);
@@ -173,6 +173,7 @@ impl LossStore {
             let dir = if record == Record::Sender { Dir::Out } else { Dir::In };
             self.wire.iter().for_each(|w| w.lost(lane.side(), dir, d));
         }
+        at
     }
 }
 
@@ -209,8 +210,8 @@ impl CopyTap for LossStore {
         self.told(lane, d, (Record::Sender, peer, fate));
     }
 
-    fn received(&self, lane: &Lane, d: &Datagram<'_>, peer: SocketAddr, fate: Fate) {
-        self.told(lane, d, (Record::Taker, peer, fate));
+    fn received(&self, lane: &Lane, d: &Datagram<'_>, peer: SocketAddr, fate: Fate) -> Option<u64> {
+        Some(self.told(lane, d, (Record::Taker, peer, fate)))
     }
 
     fn departed(&self, lane: &Lane, d: &Datagram<'_>, peer: SocketAddr) {

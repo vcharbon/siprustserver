@@ -28,7 +28,7 @@ use super::server_txn::ServerTxn;
 use super::step::{unwrap_step, unwrap_step_at, StepCounter, StepError, StepSite};
 use super::Invite;
 use crate::absorption::{Absorption, Owner, TwoXxAcks, WireEntry};
-use crate::dialogs::{BackwardsCseq, DialogJudge, DialogJudging, DialogVerdict};
+use crate::dialogs::{BackwardsCseq, DialogJudge, DialogJudging, DialogVerdict, Sender};
 
 /// The media type a scenario names as text. A value the reader rejects still
 /// reaches the wire as the test wrote it — a scenario states the bytes it means
@@ -133,7 +133,7 @@ impl Agent {
         }
         for pkt in self.ep.peek_queued() {
             if let Ok(msg) = self.parse(&pkt.raw) {
-                self.dialogs.sight(&msg, pkt.src);
+                self.dialogs.sight(&msg, Sender::of(&pkt));
             }
         }
     }
@@ -415,7 +415,7 @@ impl Agent {
             return None;
         }
         if matches!(sighting.owner, Owner::Tu | Owner::TxnHopAck) && !sighting.repeat {
-            self.dialogs.sight(&msg, pkt.src);
+            self.dialogs.sight(&msg, Sender::of(pkt));
         }
         Some(msg)
     }
@@ -585,7 +585,7 @@ impl Agent {
         let mut n = 0;
         while let Some(pkt) = self.ep.try_recv() {
             if let Ok(msg) = self.parse(&pkt.raw) {
-                self.dialogs.sight(&msg, pkt.src);
+                self.dialogs.sight(&msg, Sender::of(&pkt));
             }
             n += 1;
         }

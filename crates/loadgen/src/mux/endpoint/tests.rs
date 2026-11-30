@@ -152,7 +152,9 @@ fn ok(cseq: u32, method: &str) -> Vec<u8> {
 /// before it, in the network's order: the CANCEL's 200 delivered, then the
 /// INVITE's 200 dropped in the same burst, is noted as lost after that 200
 /// while the caller has yet to read it. The note leads the caller's reading
-/// of the 200, so only the note's own record orders the two.
+/// of the 200, so only the note's own record orders the two; the 200 the
+/// caller reads carries the place its arrival took in the store, 1, after the
+/// INVITE's send at 0.
 #[tokio::test(start_paused = true)]
 async fn a_drop_is_noted_after_the_responses_delivered_before_it() {
     let (caller, peer): (SocketAddr, SocketAddr) = (CALLER.parse().unwrap(), PEER.parse().unwrap());
@@ -186,6 +188,7 @@ async fn a_drop_is_noted_after_the_responses_delivered_before_it() {
     assert_eq!(lost.arrived_before, vec![(200, "CANCEL".to_string())]);
     let read = alice.recv().await.expect("the CANCEL's 200, still unread");
     assert_eq!(read.raw[..], ok(1, "CANCEL")[..]);
+    assert_eq!(read.place, Some(1));
 }
 
 /// The ACK alice sends for her INVITE's final, carrying the call's key.
@@ -224,7 +227,9 @@ impl CopyTap for DepartureLog {
         }
     }
 
-    fn received(&self, _: &Lane, _: &Datagram<'_>, _: SocketAddr, _: Fate) {}
+    fn received(&self, _: &Lane, _: &Datagram<'_>, _: SocketAddr, _: Fate) -> Option<u64> {
+        None
+    }
 
     fn departed(&self, _: &Lane, d: &Datagram<'_>, _: SocketAddr) {
         self.note(d);

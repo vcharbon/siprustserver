@@ -78,8 +78,10 @@ pub trait CopyTap: Send + Sync {
 
     /// A copy of `d` from `peer` to the endpoint `lane`: `Lost` on its way,
     /// or `Delivered` to the endpoint's agent; one its retransmit engine
-    /// absorbs is neither.
-    fn received(&self, lane: &Lane, d: &Datagram<'_>, peer: SocketAddr, fate: Fate);
+    /// absorbs is neither. Returns the place the copy took in the tap's
+    /// order, where it keeps one: a delivered copy carries it to the agent
+    /// ([`sip_net::UdpPacket::place`]).
+    fn received(&self, lane: &Lane, d: &Datagram<'_>, peer: SocketAddr, fate: Fate) -> Option<u64>;
 
     /// `d` left the endpoint `lane` for `peer` later than it was sent: a held
     /// copy as its hold ends, or a network duplicate. A peer's link delivers
@@ -126,11 +128,14 @@ impl Taps {
     }
 
     /// A copy of `d` from `peer` reached the endpoint's agent, or was lost on
-    /// its way ([`CopyTap::received`]).
-    pub(in crate::mux) fn on_received(&self, d: &Datagram<'_>, peer: SocketAddr, fate: Fate) {
-        if let Some(copies) = &self.copies {
-            copies.received(&self.lane, d, peer, fate);
-        }
+    /// its way, at the place returned ([`CopyTap::received`]).
+    pub(in crate::mux) fn on_received(
+        &self,
+        d: &Datagram<'_>,
+        peer: SocketAddr,
+        fate: Fate,
+    ) -> Option<u64> {
+        self.copies.as_ref()?.received(&self.lane, d, peer, fate)
     }
 
     /// The datagram `bytes`, sent earlier, left the endpoint for `peer`.

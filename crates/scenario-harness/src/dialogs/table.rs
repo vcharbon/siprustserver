@@ -31,6 +31,7 @@ use rfc_rules::rules::correlation::EARLY_DIALOG_WINDOW_US;
 use sip_message::header;
 use sip_message::{SipRequest, SipResponse};
 
+use super::judge::Sender;
 use super::loss_vantage::LossVantage;
 use super::verdict::{DialogVerdict, VerdictKind};
 use super::wire_ahead::AheadOfFinal;
@@ -569,8 +570,9 @@ impl DialogTable {
         &mut self,
         request: &SipRequest,
         now_us: u64,
-        sender: SocketAddr,
+        from: impl Into<Sender>,
     ) -> Option<DialogVerdict> {
+        let sender = from.into().addr;
         let call_id = request.call_id().to_string();
         let method = request.method().as_str().to_string();
         let remote = tag_of(request.from().tag()).unwrap_or_default();

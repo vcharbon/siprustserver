@@ -247,7 +247,8 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
 /// retransmit re-delivers it fresh), time it against the call's open exchanges,
 /// then let the retransmit engine dedup / stop-resenders / re-answer; a datagram
 /// the engine ABSORBS (a duplicate the app must not see) is not enqueued. The
-/// app is handed the received bytes themselves, not a copy.
+/// app is handed the received bytes themselves, not a copy, with the place the
+/// call's copy tap gave their arrival.
 fn handle_inbound(mux: &MuxSocket, d: &Delivery, dg: &Datagram<'_>, pkt: &UdpPacket) {
     if d.drop.drops_inbound(dg.id()) {
         mux.stats.dropped_in.fetch_add(1, Ordering::Relaxed);
@@ -278,11 +279,10 @@ fn handle_inbound(mux: &MuxSocket, d: &Delivery, dg: &Datagram<'_>, pkt: &UdpPac
             return;
         }
     }
-    if let Some(taps) = &d.taps {
-        taps.on_received(dg, pkt.src, Fate::Delivered);
-    }
+    let place = d.taps.as_ref().and_then(|taps| taps.on_received(dg, pkt.src, Fate::Delivered));
     let arrival_ms = mux.clock.now_ms().max(0) as u64;
-    deliver(&mux.stats, &d.queue, UdpPacket::unparsed(pkt.raw.clone(), pkt.src, arrival_ms));
+    let packet = UdpPacket { place, ..UdpPacket::unparsed(pkt.raw.clone(), pkt.src, arrival_ms) };
+    deliver(&mux.stats, &d.queue, packet);
 }
 
 /// Report a demuxed-but-discarded datagram to a recorded inbox's delivery tap

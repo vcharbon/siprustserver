@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use rfc_rules::loss::Explanation;
 use sip_message::{SipMessage, SipRequest, SipResponse};
+use sip_net::UdpPacket;
 use tokio::time::Instant;
 
 use super::loss_vantage::LossVantage;
@@ -34,6 +35,30 @@ pub enum DialogJudging {
     /// Nobody: the agent relays requests it is not a party to (a proxy) and
     /// keeps no dialogs.
     Off,
+}
+
+/// The party a message the UA sighted came from, and the place its arrival
+/// took in its lane's order where the network keeps one
+/// ([`UdpPacket::place`]): the place a table that stamps places dates it at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sender {
+    pub addr: SocketAddr,
+    pub place: Option<u64>,
+}
+
+impl Sender {
+    /// The sender of `pkt`, at the place it carries.
+    pub fn of(pkt: &UdpPacket) -> Self {
+        Sender { addr: pkt.src, place: pkt.place }
+    }
+}
+
+/// A sender at no place, for the crate's own table tests.
+#[cfg(test)]
+impl From<SocketAddr> for Sender {
+    fn from(addr: SocketAddr) -> Self {
+        Sender { addr, place: None }
+    }
 }
 
 /// A verdict as the judge recorded it.
@@ -148,10 +173,11 @@ impl DialogJudge {
         self.inner.lock().unwrap().judging != DialogJudging::Off
     }
 
-    /// Feed a message the UA received from `sender` (sighted once, not a
-    /// §17.2 duplicate) and record the verdict on it, if any, charged to
-    /// `sender`.
-    pub fn sight(&self, msg: &SipMessage, sender: SocketAddr) {
+    /// Feed a message the UA received from `from` (sighted once, not a §17.2
+    /// duplicate) and record the verdict on it, if any, charged to its
+    /// sender.
+    pub fn sight(&self, msg: &SipMessage, from: impl Into<Sender>) {
+        let from = from.into();
         let now_us = self.now_us();
         let mut inner = self.inner.lock().unwrap();
         if inner.judging == DialogJudging::Off {
@@ -159,12 +185,12 @@ impl DialogJudge {
         }
         let verdict = match msg {
             SipMessage::Response(r) => inner.table.note_received_response(r, now_us),
-            SipMessage::Request(r) => inner.table.judge_received(r, now_us, sender),
+            SipMessage::Request(r) => inner.table.judge_received(r, now_us, from),
         };
         if let Some(verdict) = verdict {
             if !inner.recorded.iter().any(|r| r.verdict == verdict) {
                 let (at, placed) = (Instant::now(), inner.table.stamp());
-                inner.recorded.push(RecordedVerdict { verdict, at, sender, placed });
+                inner.recorded.push(RecordedVerdict { verdict, at, sender: from.addr, placed });
             }
         }
     }

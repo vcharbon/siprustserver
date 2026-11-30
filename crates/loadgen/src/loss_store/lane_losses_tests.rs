@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use rfc_rules::loss::{Explanation, Fate};
 use scenario_harness::dialogs::{
-    DialogJudge, LossVantage, VerdictKind, DIALOG_CSEQ_BACKWARDS, DIALOG_CSEQ_SKIP, DIALOG_ENDED,
+    DialogJudge, LossVantage, Sender, VerdictKind, DIALOG_CSEQ_BACKWARDS, DIALOG_CSEQ_SKIP,
+    DIALOG_ENDED,
 };
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser, SipRequest};
@@ -75,8 +76,9 @@ fn bob_after(copies: Vec<Copy>) -> DialogJudge {
     for copy in all {
         match copy {
             Copy::Taken(raw) => {
-                store.received(&bob(), &Datagram::sniff(raw.as_bytes()), sut(), Fate::Delivered);
-                judge.sight(&parsed(&raw), sut());
+                let d = Datagram::sniff(raw.as_bytes());
+                let place = store.received(&bob(), &d, sut(), Fate::Delivered);
+                judge.sight(&parsed(&raw), Sender { addr: sut(), place });
             }
             Copy::Lost(raw) => {
                 store.received(&bob(), &Datagram::sniff(raw.as_bytes()), sut(), Fate::Lost);

@@ -72,7 +72,7 @@ mod wire_losses;
 
 pub use judge::{
     covers, covers_at, is_partyless_dialog_waiver, DialogJudge, DialogJudging, DialogOptIns,
-    RecordedVerdict,
+    RecordedVerdict, Sender,
 };
 pub use loss_vantage::{LaneLosses, LossVantage};
 pub use table::{BackwardsCseq, DialogState, DialogTable};
