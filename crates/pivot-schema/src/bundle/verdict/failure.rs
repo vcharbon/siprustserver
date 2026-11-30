@@ -198,6 +198,11 @@ pub enum Failure {
     /// case passes only by failing exactly as declared, so reality that stopped
     /// failing is this case failing — which is the whole point of declaring it.
     DeclaredFailureNotProduced { declared: DeclaredFailure, step: String, detail: String },
+    /// A leg claimed by arrival order in place of its position claim took an
+    /// INVITE whose Request-URI user is not the user the document holds for
+    /// its callee identity: the system dialled another party than the capture
+    /// shows.
+    DialledUserDiffers { leg: String, identity: String, captured: String, dialled: String },
 }
 
 impl Failure {
@@ -345,6 +350,11 @@ impl std::fmt::Display for Failure {
             Failure::DeclaredFailureNotProduced { declared, step, detail } => write!(
                 f,
                 "this document declares {declared} at step {step:?} and the run did not produce it: {detail}"
+            ),
+            Failure::DialledUserDiffers { leg, identity, captured, dialled } => write!(
+                f,
+                "leg {leg}, claimed by arrival order for identity {identity:?}: the system dialled \
+                 user {dialled:?}, the capture shows {captured:?}"
             ),
         }
     }

@@ -102,10 +102,16 @@ fn plan_of_callees(callees: usize, forms: &[&str]) -> Plan {
         let quoted: Vec<String> = forms.iter().map(|form| format!("{form:?}")).collect();
         format!(r#", "forms": [{}]"#, quoted.join(", "))
     };
+    plan_with_callees(callees, |s| format!(r#""kind": "unknown", "observed": "1555010{s}"{forms}"#))
+}
+
+/// [`plan_of_callees`] with the `s`th callee identity's fields beside its
+/// name written by `identity`.
+fn plan_with_callees(callees: usize, identity: impl Fn(usize) -> String) -> Plan {
     let range = 0..callees;
     let identities: Vec<String> = range
         .clone()
-        .map(|s| format!(r#"{{ "name": "called-0-{s}", "kind": "unknown", "observed": "1555010{s}"{forms} }}"#))
+        .map(|s| format!(r#"{{ "name": "called-0-{s}", {} }}"#, identity(s)))
         .collect();
     let attempts: Vec<String> = range
         .clone()
@@ -164,7 +170,7 @@ fn invite_to(user: &str) -> Inbound {
 }
 
 #[test]
-fn a_position_claim_no_lane_can_bind_on_the_only_callee_takes_the_call_that_reaches_it() {
+fn a_position_claim_on_a_lane_binding_nothing_takes_the_only_callee_s_call_and_states_it() {
     let plan = plan_of_callees(1, &[]);
     let mut instance = Instance::new(&plan, config(IdentityBindings::new()));
     assert!(instance.verdict().passed(), "{:?}", instance.verdict().failures);
@@ -176,13 +182,44 @@ fn a_position_claim_no_lane_can_bind_on_the_only_callee_takes_the_call_that_reac
         ),
         "the one leg claims once"
     );
-
-    let mut other_user = Instance::new(&plan, config(IdentityBindings::new()));
+    assert!(instance.verdict().passed(), "{:?}", instance.verdict().failures);
     assert_eq!(
-        other_user.claim("ep1", "15559999", &invite_to("15559999")).unwrap(),
-        "B0",
-        "the R-URI user the system dials is not what tells the leg"
+        instance.verdict().arrival_claims,
+        vec![ArrivalClaim {
+            leg: "B0".into(),
+            identity: "called-0-0".into(),
+            captured: "15550100".into(),
+            dialled: "15550100".into(),
+        }],
+        "the claim by arrival is stated, and agrees"
     );
+}
+
+#[test]
+fn the_capture_s_user_and_the_dialled_one_compare_under_one_reading() {
+    let plan = plan_with_callees(1, |_| r#""kind": "unknown", "observed": "+1-555-0100""#.into());
+    let mut instance = Instance::new(&plan, config(IdentityBindings::new()));
+    assert_eq!(instance.claim("ep1", "+15550100", &invite_to("+15550100")).unwrap(), "B0");
+    assert!(instance.verdict().passed(), "{:?}", instance.verdict().failures);
+    assert_eq!(instance.verdict().arrival_claims[0].captured, "+15550100");
+}
+
+#[test]
+fn a_position_claim_whose_identity_holds_no_wire_user_still_refuses() {
+    for identity in [
+        r#""kind": "unknown""#,
+        r#""kind": "unknown", "observed": """#,
+        r#""kind": "site", "observed": "+15550100""#,
+    ] {
+        let plan = plan_with_callees(1, |_| identity.into());
+        let instance = Instance::new(&plan, config(IdentityBindings::new()));
+        assert!(
+            matches!(instance.verdict().failures.as_slice(),
+                [Failure::IdentityUnbound { identity, .. }] if identity == "called-0-0"),
+            "{identity}: {:?}",
+            instance.verdict().failures
+        );
+    }
 }
 
 #[test]
@@ -238,6 +275,20 @@ fn a_leg_claimed_by_arrival_that_the_system_dials_at_another_user_fails_naming_b
         .filter(|text| text.contains("15559999") && text.contains("15550100"))
         .collect();
     assert_eq!(named.len(), 1, "{:?}", instance.verdict().failures);
+    assert_eq!(
+        instance.verdict().failures,
+        vec![Failure::DialledUserDiffers {
+            leg: "B0".into(),
+            identity: "called-0-0".into(),
+            captured: "15550100".into(),
+            dialled: "15559999".into(),
+        }]
+    );
+    assert!(
+        matches!(instance.verdict().arrival_claims.as_slice(), [note] if !note.agrees()),
+        "{:?}",
+        instance.verdict().arrival_claims
+    );
 }
 
 #[test]

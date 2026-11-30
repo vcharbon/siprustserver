@@ -27,10 +27,15 @@
  * does not read is refused whole, exit 2 naming it.
  *
  * The neutral policy classifies no number, so a called party dialled by
- * number is claimed by R-URI position with no dial form a lane could bind.
- * The interpreter claims such a leg by arrival order where it is the case's
- * only called leg (`pivot-interpreter` `claim.rs`); beside another called leg
- * it stays unbound, and the run fails `identity-unbound` before it dials.
+ * number is claimed by R-URI position with no dial form a lane could bind,
+ * its identity of kind `unknown` observing the Request-URI user its INVITE
+ * carried. The interpreter claims such a leg by arrival order where it is the
+ * case's only called leg and the lane binds no number at all (`pivot-interpreter`
+ * `claim.rs`), and checks the user the system dialled it at against that one:
+ * the verdict states each such claim, and a user that differs fails the run
+ * `dialled-user-differs`. Beside another called leg, or on a lane that binds
+ * other numbers, it stays unbound, and the run fails `identity-unbound` before
+ * it dials.
  *
  * Each capture of the work list (`cut-contract.ts`) is cut by the neutral cut
  * (`neutral-cut.ts`) from the one flows document its source directory holds,

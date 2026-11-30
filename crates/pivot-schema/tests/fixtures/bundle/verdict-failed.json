@@ -29,6 +29,14 @@
     ],
     "step": "s7"
   },
+  "arrival_claims": [
+    {
+      "captured": "15550100",
+      "dialled": "15559999",
+      "identity": "called-0-0",
+      "leg": "B"
+    }
+  ],
   "case": "authored-cancel-race",
   "completed_steps": [
     "s1",
@@ -269,6 +277,13 @@
       "detail": "no ACK arrived on leg B after the 200",
       "failure": "declared-failure-not-produced",
       "step": "s14"
+    },
+    {
+      "captured": "15550100",
+      "dialled": "15559999",
+      "failure": "dialled-user-differs",
+      "identity": "called-0-0",
+      "leg": "B"
     }
   ],
   "lane": "upstream-fake",

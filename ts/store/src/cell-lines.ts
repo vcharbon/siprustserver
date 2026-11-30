@@ -5,7 +5,9 @@
  *   wrote `verifications.json` (ADR-0060 item 13): its call and each gate;
  *   else `call`, the interpreter's: `verdict.json`'s status, its first failure
  *   where it failed, a failure where it wrote none, and each check a lane's
- *   known bug stood down as a waived failure of it;
+ *   known bug stood down as a waived failure of it; then `claim`, the
+ *   interpreter's, for each leg claimed by arrival order in place of its
+ *   position claim;
  * - `rfc-audit`, the audit's, where `rfc.json` audited the cell: a failure
  *   where a charge stands, the source faults kept as informative; not
  *   checkable, for its reason, where `rfc.json` states the cell not audited;
@@ -24,7 +26,7 @@
  * bundle the replay wrote whole, the lines leave the cell short of a pass
  * where the rollup does: failed, or still pending.
  */
-import { type Bundle, Verification } from "@sip/contracts"
+import { Bundle, Verification } from "@sip/contracts"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 
@@ -68,6 +70,7 @@ export interface Restated {
 
 /** The line names and sources this reading writes. */
 export const CALL = "call"
+export const CLAIM = "claim"
 export const RFC_AUDIT = "rfc-audit"
 export const RUN = "run"
 export const RECLASSIFIER = "reclassifier"
@@ -136,6 +139,25 @@ const waivedOf = (verdict: Bundle.RunVerdict | null): ReadonlyArray<Line> =>
   }))
 
 /**
+ * Each leg `verdict` states claimed by arrival order in place of its position
+ * claim, as a `claim` line: an informative pass where the system dialled the
+ * user the capture shows, a failure naming both users where it did not.
+ */
+const claimsOf = (verdict: Bundle.RunVerdict | null): ReadonlyArray<Line> =>
+  (verdict?.arrival_claims ?? []).map((claim): Line => {
+    const agrees = Bundle.arrivalAgrees(claim)
+    const dialled = `leg ${claim.leg} claimed by arrival order, dialled at user ${JSON.stringify(claim.dialled)}`
+    return {
+      name: CLAIM,
+      source: INTERPRETER,
+      answer: agrees ? "pass" : "fail",
+      message: agrees ? `${dialled} as the capture shows` : `${dialled}: the capture shows ${JSON.stringify(claim.captured)}`,
+      detail: { expected: claim.captured, seen: claim.dialled },
+      ...(agrees ? { informative: true } : {})
+    }
+  })
+
+/**
  * Each failure of `lines` that decides the cell and that the reclassifier
  * `saw`, waived by it as restated as passed for `reason`.
  */
@@ -169,7 +191,7 @@ const restatedOf = (
 
 /** The lines of a cell that ran, in the order the lane's (or the call's), audit, run. */
 export const linesOf = (reading: CellReading): ReadonlyArray<Line> => {
-  const own = reading.answered ?? [callOf(reading.verdict), ...waivedOf(reading.verdict)]
+  const own = reading.answered ?? [callOf(reading.verdict), ...waivedOf(reading.verdict), ...claimsOf(reading.verdict)]
   const audit = reading.audit !== null
     ? auditOf(reading.audit, reading.charged)
     : reading.unaudited !== null

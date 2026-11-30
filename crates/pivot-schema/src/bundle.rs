@@ -37,6 +37,7 @@ pub use rfc::{MessageRef, RfcFinding, RunRfcAudit};
 pub use runconfig::{CheckDisposition, ClockMode, MediaMode, RunConfig};
 pub use timing::RunTiming;
 pub use verdict::{
-    Abandoned, Arrived, CloseAct, CloseOwed, DeclaredNote, Failure, GatedOn, Informative,
-    LadderSide, RetransmitNote, RunVerdict, TimingNote, VerdictStatus, ViolationNote, Waived,
+    Abandoned, ArrivalClaim, Arrived, CloseAct, CloseOwed, DeclaredNote, Failure, GatedOn,
+    Informative, LadderSide, RetransmitNote, RunVerdict, TimingNote, VerdictStatus, ViolationNote,
+    Waived,
 };

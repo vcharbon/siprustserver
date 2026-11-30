@@ -10,7 +10,11 @@
 //! - the table's [`Reference`], informative: why a gate compared no reference;
 //! - a lane's known bug ([`RunVerdict::waived`]) is a `waived` failure of the
 //!   line its finding belongs to, an informative check one marked
-//!   `informative`: neither decides the cell.
+//!   `informative`: neither decides the cell;
+//! - `claim`, the interpreter's, one per leg claimed by arrival order in place
+//!   of its position claim ([`RunVerdict::arrival_claims`]): an informative
+//!   pass where the system dialled the user the capture shows, a failure
+//!   naming both users where it did not.
 //!
 //! A failing line's detail names the verdict failures charged to it
 //! (`failures`, their indices in `verdict.json`). The file is rewritten from
@@ -21,7 +25,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use pivot_schema::bundle::{Failure as Finding, RunVerdict, VerdictStatus};
+use pivot_schema::bundle::{ArrivalClaim, Failure as Finding, RunVerdict, VerdictStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::Failure;
@@ -32,7 +36,10 @@ pub const FILE: &str = "verifications.json";
 /// The interpreter's line: the call as the document states it.
 pub const CALL: &str = "call";
 
-/// The source of the `call` line.
+/// The interpreter's line of a leg claimed by arrival in place of its position claim.
+pub const CLAIM: &str = "claim";
+
+/// The source of the `call` and `claim` lines.
 const INTERPRETER: &str = "interpreter";
 
 /// One gate a product registers: its line's name and source, and which
@@ -293,13 +300,54 @@ impl Writer<'_> {
                 format!("{}: {}", informative.class, informative.finding),
             )
         }));
+        lines.extend(verdict.arrival_claims.iter().map(|claim| arrival_line(verdict, claim)));
         lines
+    }
+}
+
+/// The `claim` line of one leg claimed by arrival in place of its position
+/// claim: what the capture shows against what the system dialled, and where
+/// they differ the verdict failure that says so.
+fn arrival_line(verdict: &RunVerdict, claim: &ArrivalClaim) -> Line {
+    let agrees = claim.agrees();
+    let ArrivalClaim { leg, captured, dialled, .. } = claim;
+    let message = if agrees {
+        format!(
+            "leg {leg} claimed by arrival order, dialled at user {dialled:?} as the capture shows"
+        )
+    } else {
+        format!(
+            "leg {leg} claimed by arrival order, dialled at user {dialled:?}: the capture shows {captured:?}"
+        )
+    };
+    let failures = verdict
+        .failures
+        .iter()
+        .position(|failure| {
+            matches!(failure, Finding::DialledUserDiffers { leg: failed, .. } if failed == leg)
+        })
+        .into_iter()
+        .collect();
+    Line {
+        name: CLAIM.into(),
+        source: INTERPRETER.into(),
+        answer: if agrees { Answer::Pass } else { Answer::Fail },
+        message: Some(message),
+        detail: Some(Detail {
+            expected: Some(captured.clone()),
+            seen: Some(dialled.clone()),
+            failures,
+            ..Detail::default()
+        }),
+        informative: agrees,
+        waived: false,
     }
 }
 
 /// The lines of `verdict` under `gates`: `call` first, then each gate of
 /// `standings` or charged in table order, the reference line where it stands
-/// unchecked, then the waived and informative findings.
+/// unchecked, the waived and informative findings, then each leg claimed by
+/// arrival in place of its position claim.
 pub fn lines_of(
     verdict: &RunVerdict,
     standings: &BTreeMap<String, Standing>,

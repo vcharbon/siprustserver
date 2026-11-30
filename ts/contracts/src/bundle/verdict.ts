@@ -261,6 +261,18 @@ export const DeclaredFailureNotProduced = failure("declared-failure-not-produced
   detail: Schema.String
 })
 
+/**
+ * A leg claimed by arrival order in place of its position claim took an INVITE
+ * whose Request-URI user is not the user the document holds for its callee
+ * identity: the system dialled another party than the capture shows.
+ */
+export const DialledUserDiffers = failure("dialled-user-differs", {
+  leg: Schema.String,
+  identity: Schema.String,
+  captured: Schema.String,
+  dialled: Schema.String
+})
+
 /** One thing that went wrong: the site and the evidence, under its own tag. */
 export const Failure = Schema.Union([
   PlanRefused,
@@ -296,7 +308,8 @@ export const Failure = Schema.Union([
   TimingOutOfTolerance,
   CallDirectiveUnplaced,
   RetransmitLadderRefused,
-  DeclaredFailureNotProduced
+  DeclaredFailureNotProduced,
+  DialledUserDiffers
 ])
 export type Failure = typeof Failure.Type
 
@@ -435,6 +448,26 @@ export const TimingNote = Schema.Struct({
 })
 export interface TimingNote extends Schema.Schema.Type<typeof TimingNote> {}
 
+/**
+ * One leg claimed by arrival order in place of a `ruri-pos` claim no number
+ * could bind: the Request-URI user the system dialled it at, against the user
+ * the document holds for its callee identity (what the capture showed that leg
+ * receive). Two users that differ also fail the run (`dialled-user-differs`).
+ */
+export const ArrivalClaim = Schema.Struct({
+  leg: Schema.String,
+  /** The callee identity the leg's attempt dials. */
+  identity: Schema.String,
+  /** The identity's observed user, read as a Request-URI user part reads. */
+  captured: Schema.String,
+  /** The Request-URI user part of the INVITE the leg took. */
+  dialled: Schema.String
+})
+export interface ArrivalClaim extends Schema.Schema.Type<typeof ArrivalClaim> {}
+
+/** Whether the system dialled the user the capture shows. */
+export const arrivalAgrees = (claim: ArrivalClaim): boolean => claim.captured === claim.dialled
+
 /** The run's verdict, as `verdict.json` in the run bundle. */
 export const RunVerdict = Schema.Struct({
   case: Schema.String,
@@ -454,6 +487,8 @@ export const RunVerdict = Schema.Struct({
   waived: Schema.optionalKey(Schema.Array(Waived)),
   retransmits: Schema.optionalKey(Schema.Array(RetransmitNote)),
   timings: Schema.optionalKey(Schema.Array(TimingNote)),
+  /** Every leg claimed by arrival order in place of its position claim, in the order the claims happened. */
+  arrival_claims: Schema.optionalKey(Schema.Array(ArrivalClaim)),
   /** What the lane states about how it ran the case, by name; echoed, never interpreted. */
   lane_facts: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
 })

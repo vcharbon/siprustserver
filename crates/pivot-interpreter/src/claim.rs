@@ -16,9 +16,11 @@
 //! A leg claims once. An INVITE no candidate claims is an UNCLAIMED arrival, and
 //! the run says so rather than delivering it to whoever is next.
 //!
-//! A `ruri-pos` claim whose callee identity declares no dial form, and that the
-//! lane binds no number for, is a candidate by `arrival-order` where its leg is
-//! the document's only receiving one (`Instance`'s claim table).
+//! A `ruri-pos` claim on the document's only receiving leg, on a lane that binds
+//! no number at all, whose callee identity declares no dial form and holds the
+//! user its capture observed, is a candidate by `arrival-order` that carries
+//! that user ([`Captured`]): the run checks the user the INVITE it takes was
+//! dialled at against it (`Instance`'s claim table).
 
 use std::collections::BTreeSet;
 
@@ -38,6 +40,19 @@ pub struct Candidate {
     pub numbers: BTreeSet<String>,
     /// Declaration order, which is what `arrival-order` counts in.
     pub order: usize,
+    /// What a leg claimed by arrival in place of its position claim is
+    /// checked against; `None` on every other candidate.
+    pub captured: Option<Captured>,
+}
+
+/// The party a leg claimed by arrival in place of its position claim was
+/// dialled at in the capture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Captured {
+    /// The callee identity the leg's attempt dials.
+    pub identity: String,
+    /// The identity's observed user, read as a Request-URI user part reads.
+    pub user: String,
 }
 
 /// Why an inbound INVITE was not claimed.
@@ -79,6 +94,12 @@ impl ClaimIndex {
     #[cfg(test)]
     pub fn has_claimed(&self, leg: &str) -> bool {
         self.claimed.contains(leg)
+    }
+
+    /// What `leg` is checked against once it claims by arrival in place of its
+    /// position claim.
+    pub fn captured(&self, leg: &str) -> Option<&Captured> {
+        self.candidates.iter().find(|c| c.leg == leg).and_then(|c| c.captured.as_ref())
     }
 
     /// The leg an inbound initial INVITE on `endpoint` belongs to.
@@ -152,6 +173,7 @@ mod tests {
             by,
             numbers: numbers.iter().map(|n| n.to_string()).collect(),
             order,
+            captured: None,
         }
     }
 

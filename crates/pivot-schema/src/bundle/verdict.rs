@@ -118,6 +118,30 @@ pub struct Waived {
     pub finding: Failure,
 }
 
+/// One leg claimed by arrival order in place of a `ruri-pos` claim no number
+/// could bind: the Request-URI user the system dialled it at, against the user
+/// the document holds for its callee identity (what the capture showed that
+/// leg receive). Two users that differ also fail the run
+/// ([`Failure::DialledUserDiffers`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub struct ArrivalClaim {
+    pub leg: String,
+    /// The callee identity the leg's attempt dials.
+    pub identity: String,
+    /// The identity's observed user, read as a Request-URI user part reads.
+    pub captured: String,
+    /// The Request-URI user part of the INVITE the leg took.
+    pub dialled: String,
+}
+
+impl ArrivalClaim {
+    /// Whether the system dialled the user the capture shows.
+    pub fn agrees(&self) -> bool {
+        self.captured == self.dialled
+    }
+}
+
 /// One step's retransmission ladder, as the run counted it (§6.9).
 ///
 /// One step's retransmission ladder, declared against observed (§6.9): a
@@ -251,6 +275,10 @@ pub struct RunVerdict {
     /// (§9.2). A document that declares none is absent from this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timings: Vec<TimingNote>,
+    /// Every leg claimed by arrival order in place of its position claim, in
+    /// the order the claims happened. A run that claimed none carries none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arrival_claims: Vec<ArrivalClaim>,
     /// What the lane states about how it ran the case, by name (which service
     /// answered it, and why), so a sweep can count it. Echoed, never
     /// interpreted; the status above is computed from `failures` alone.
@@ -279,6 +307,7 @@ impl RunVerdict {
             waived: Vec::new(),
             retransmits: Vec::new(),
             timings: Vec::new(),
+            arrival_claims: Vec::new(),
             lane_facts: std::collections::BTreeMap::new(),
         }
     }

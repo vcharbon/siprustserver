@@ -9,6 +9,7 @@ import * as path from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   absorbsTiming,
+  arrivalAgrees,
   bindingHolds,
   clockCompresses,
   decodeRecordedMessageSync,
@@ -155,6 +156,22 @@ describe("the failure vocabulary", () => {
     })
     expect(failureStep((withNull.failures ?? [])[0])).toBeUndefined()
     expect(emitRunVerdict(withNull)).toContain('"step": null')
+  })
+})
+
+describe("a leg claimed by arrival", () => {
+  it("states the user the system dialled against the capture's, agreeing on a green run and not on a failed one", () => {
+    const ok = decodeRunVerdictSync(JSON.parse(read(BUNDLE, "verdict-ok.json")) as unknown)
+    const failed = decodeRunVerdictSync(JSON.parse(read(BUNDLE, "verdict-failed.json")) as unknown)
+    expect((ok.arrival_claims ?? []).map(arrivalAgrees)).toEqual([true])
+    expect((failed.arrival_claims ?? []).map(arrivalAgrees)).toEqual([false])
+    expect(failed.failures).toContainEqual({
+      failure: "dialled-user-differs",
+      leg: "B",
+      identity: "called-0-0",
+      captured: "15550100",
+      dialled: "15559999"
+    })
   })
 })
 

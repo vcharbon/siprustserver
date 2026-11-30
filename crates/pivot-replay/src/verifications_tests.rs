@@ -108,3 +108,48 @@ fn a_reference_qualifies_its_gate_and_the_end_settles_only_a_pending_one() {
         Some("the reference was not compared: no reference stated")
     );
 }
+
+fn arrival(dialled: &str) -> ArrivalClaim {
+    ArrivalClaim {
+        leg: "B".into(),
+        identity: "called-0-0".into(),
+        captured: "15550100".into(),
+        dialled: dialled.into(),
+    }
+}
+
+/// A leg claimed by arrival at the user the capture shows stands as an
+/// informative pass naming it; the cell's status does not turn on it.
+#[test]
+fn a_claim_by_arrival_that_agrees_is_an_informative_pass() {
+    let mut verdict = RunVerdict::ok("case", "lane");
+    verdict.arrival_claims.push(arrival("15550100"));
+    let lines = lines_of(&verdict, &BTreeMap::new(), &Gates::NONE);
+    assert_eq!(answers(&lines), ["call interpreter Pass", "claim interpreter Pass"]);
+    assert!(lines[1].informative);
+    assert!(lines[1].message.as_deref().is_some_and(|m| m.contains("\"15550100\"")));
+}
+
+/// One that differs fails its own line, naming both users and the verdict
+/// failure that states it, beside the call line that failure fails.
+#[test]
+fn a_claim_by_arrival_that_differs_fails_naming_both_users() {
+    let mut verdict = RunVerdict::ok("case", "lane");
+    let claim = arrival("15559999");
+    verdict.fail(Finding::DialledUserDiffers {
+        leg: claim.leg.clone(),
+        identity: claim.identity.clone(),
+        captured: claim.captured.clone(),
+        dialled: claim.dialled.clone(),
+    });
+    verdict.arrival_claims.push(claim);
+    let lines = lines_of(&verdict, &BTreeMap::new(), &Gates::NONE);
+    assert_eq!(answers(&lines), ["call interpreter Fail", "claim interpreter Fail"]);
+    let line = &lines[1];
+    assert!(!line.informative);
+    let detail = line.detail.as_ref().expect("a failing claim line points at its evidence");
+    assert_eq!(
+        (detail.expected.as_deref(), detail.seen.as_deref(), detail.failures.as_slice()),
+        (Some("15550100"), Some("15559999"), [0].as_slice())
+    );
+}
