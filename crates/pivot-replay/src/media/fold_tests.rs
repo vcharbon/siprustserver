@@ -275,3 +275,78 @@ fn a_stream_whose_step_was_never_met_is_not_played_and_says_why() {
     let [outcome] = fold.starts() else { panic!("one outcome: {:?}", fold.starts()) };
     assert!(format!("{outcome:?}").contains("s5"), "{outcome:?}");
 }
+
+/// [`fold`] playing G.729 (payload type 18) in place of PCMU.
+fn on_g729(after_ms: i64) -> LegFold {
+    let mut fold = fold(after_ms);
+    let mut plan = fold.plan().clone();
+    plan.plays[0].codec = Codec::G729Opaque;
+    fold = LegFold::new(plan);
+    fold
+}
+
+#[test]
+fn a_stream_of_a_payload_type_the_answer_did_not_keep_is_not_played_and_says_why() {
+    let mut fold = on_g729(10);
+    let acts = told(
+        &mut fold,
+        vec![
+            Event::Out(0, invite(1, false, &sdp(OFFER, "18 101", ""))),
+            Event::In(100, answer(200, "1 INVITE", &sdp(RELAY_A, "8 101", ""))),
+            Event::Step(100, "s5"),
+            Event::In(3000, bye()),
+        ],
+    );
+    assert_eq!(acts, [], "RFC 3264 §5.1: the offerer sends a format the answer lists");
+    fold.finish(5000);
+    let said = format!("{:?}", fold.starts());
+    assert!(said.contains("Unplayed") && said.contains("not negotiated"), "{said}");
+}
+
+#[test]
+fn a_stream_of_a_payload_type_both_descriptions_list_plays() {
+    let mut fold = on_g729(10);
+    let acts = told(
+        &mut fold,
+        vec![
+            Event::Out(0, invite(1, false, &sdp(OFFER, "0 18 101", ""))),
+            Event::In(100, answer(200, "1 INVITE", &sdp(RELAY_A, "18 101", ""))),
+            Event::Step(100, "s5"),
+            Event::Out(200, ack(1)),
+        ],
+    );
+    assert_eq!(acts, [Act::Play { index: 0, to: addr(RELAY_A), restart: false }]);
+}
+
+/// A call answered, its stream playing, put on hold by an UPDATE whose
+/// offer and answer are `inactive`, then taken off it by one whose answer
+/// is `sendrecv` (RFC 3264 §8.4, RFC 3311): what the fold answered at each.
+fn held_and_resumed() -> Vec<Vec<Act>> {
+    let mut fold = fold(0);
+    let update = |cseq: u32, body: &str| {
+        message("UPDATE sip:bob@example.com SIP/2.0", &format!("{cseq} UPDATE"), true, body)
+    };
+    let mut at = |events| told(&mut fold, events);
+    vec![
+        at(vec![
+            Event::Out(0, invite(1, false, &sdp(OFFER, "0 101", ""))),
+            Event::In(100, answer(200, "1 INVITE", &sdp(RELAY_A, "0 101", "a=sendrecv\r\n"))),
+            Event::Step(100, "s5"),
+            Event::Out(101, ack(1)),
+        ]),
+        at(vec![Event::Out(300, update(2, &sdp(OFFER, "0 101", "a=inactive\r\n")))]),
+        at(vec![Event::In(320, answer(200, "2 UPDATE", &sdp(RELAY_A, "0 101", "a=inactive\r\n")))]),
+        at(vec![Event::Out(400, update(3, &sdp(OFFER, "0 101", "")))]),
+        at(vec![Event::In(420, answer(200, "3 UPDATE", &sdp(RELAY_A, "0 101", "a=sendrecv\r\n")))]),
+    ]
+}
+
+#[test]
+fn packets_due_while_the_negotiated_direction_is_closed_are_withheld_until_it_opens() {
+    let acts = held_and_resumed();
+    let said: Vec<String> = acts.iter().map(|acts| format!("{acts:?}")).collect();
+    assert!(said[0].contains("Play"), "{said:?}");
+    assert!(said[1].contains("Withhold"), "its own offer closes it: {said:?}");
+    assert!(!said[2].contains("Withhold") && !said[3].contains("Withhold"), "{said:?}");
+    assert!(said[4].contains("Withhold"), "the answer opens it: {said:?}");
+}
