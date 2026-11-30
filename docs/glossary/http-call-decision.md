@@ -64,6 +64,7 @@ of the B2BUA or on both: the requests of a method, the dialog-creating INVITE
 status, one class, one code or every final. A statement by kind applies after
 the call's wider scopes; an advertisement by kind replaces the face's halves it
 states, only where the stack mints its advertisement (never on a provisional).
-A set reads its first 16 kinds (`KINDS_MAX`).
+A call holds at most 16 entries in a list (`KINDS_MAX`), each able to apply to
+a message; the fold of a decision leaves the others out and reports them.
 _Avoid_: message class (the relay policy's static entry in `sip-message`, the
 same vocabulary for a deployment).

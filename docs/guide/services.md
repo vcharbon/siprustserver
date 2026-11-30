@@ -94,6 +94,11 @@ removes the lines of one header name. A statement has a scope:
 | `originator_finals` | Every final response to the caller's initial INVITE |
 | `by_kind` | The messages of one message kind, on one face or on both |
 
+Two more fields hold other sets. `legs` gives a leg, by its id, a set of its own: every message
+of that leg takes that set in place of the set of the call, its `by_kind` included.
+`reverts_to` holds the set that a tentative set replaced: when the termination of the call
+starts, the call takes that set back and keeps the sets of the legs.
+
 A message kind is a request of a method, or the responses to a request of a method by status
 class, by one status code, or every final. The dialog-creating INVITE and a re-INVITE are two
 different kinds. The face is `originator` (toward the caller) or `originated` (toward a leg the
@@ -101,16 +106,41 @@ call engine dialled). Example: one value of a header on the 183 to the caller, a
 the 200.
 
 The call engine applies the wider scope first. It applies each `by_kind` statement last, in the
-order of the list. A set reads 16 kinds at most and reports the others as skipped. The call
-engine never changes a header that it, the transaction or a negotiation owns. `100 Trying` and
-the messages that the transaction layer builds take no statement. A media leg takes none.
+order of the list. The call engine never changes a header that it, the transaction or a
+negotiation owns. `100 Trying` and the messages that the transaction layer builds take no
+statement. A media leg takes none.
+
+**The limit on kinds.** A list by kind holds 16 entries at most, in each set. When the call
+engine takes the features of a decision into the call, it keeps the first 16 entries of each
+list that can apply to a message, in their order. It removes these entries:
+
+- an entry that names no message: a status class other than 1 to 6, a status code outside 100
+  to 699, a response to an ACK;
+- an entry that names no message sent on its face: the dialog-creating INVITE toward the
+  caller, a response to it toward a leg the call engine dialled;
+- a statement that states no header, or that names only `100`;
+- an advertisement that states no list, or that names a message whose advertisement the call
+  engine does not read (see below);
+- each entry after the first 16.
+
+The call engine reports each removal once, as text it did not use. It does not refuse the
+decision: the call continues with the entries that it kept.
 
 **Capabilities by message kind.** A route can declare the `Allow`, `Supported` and `Accept`
 lists of each face (`features.advertise_capabilities`). A declaration by kind (`by_kind`)
 replaces the lists of the face for the messages of that kind. A list that the kind does not
 state stays the list of the face. The call engine reads a declaration only on the messages
-whose advertisement it builds: the INVITE it dials, the in-dialog requests it relays or sends,
-and the 2xx to an INVITE. A provisional response keeps the lists of the peer.
+whose advertisement it builds:
+
+- the INVITE it dials and each re-INVITE it sends;
+- each in-dialog request it relays, the BYE included, where RFC 3261 §20 lets the method carry
+  the header; a declared list replaces the line of the peer there;
+- the 2xx to an INVITE that it relays or sends.
+
+A face's declaration therefore also replaces the lines of the peer on a relayed UPDATE, BYE,
+INFO, OPTIONS, MESSAGE and NOTIFY. An ACK and a CANCEL carry no declared list. A provisional
+response keeps the lists of the peer. The 2xx that the call engine sends on its own to a
+re-INVITE that it holds reads no declaration.
 
 **Time.** The engine has 5 s for a call setup, all requests together. After that the caller
 gets 503. See [overload.md](overload.md#the-first-invite-always-gets-a-final-response).
