@@ -275,3 +275,7 @@ async fn fall_due(inner: Arc<Inner>, leg: Arc<Leg>, index: usize, due_ms: u64) {
     let acts = fold.due(index, due_ms, inner.now_ms());
     leg.act(&mut fold, acts);
 }
+
+#[cfg(test)]
+#[path = "director_tests.rs"]
+mod tests;
