@@ -8,7 +8,7 @@ use call::helpers::{
     TERMINATING_TIMEOUT_MS,
 };
 use call::{Call, Leg, LegKind, LegState, TerminationCause, TimerKey, TimerType};
-use sip_message::generators::{self, InviteClientTransactionHandle};
+use sip_message::generators::{self, InviteClientTransactionHandle, RelaySituation};
 use sip_message::header::HeaderName;
 use sip_message::{Method, SipHeader};
 
@@ -76,7 +76,9 @@ impl ActionExecutor<'_> {
         // RFC 3261 §16.6: a termination the peer ASKED for restates what it
         // said — the Q.850 cause (RFC 3326 §2), the charging correlation, the
         // end-to-end data and body — on the BYE/CANCEL minted for the other leg.
-        let relayed = |method: &Method, leg_id: &str| relayed_teardown(ctx, method, leg_id);
+        let relayed = |method: &Method, leg_id: &str| {
+            relayed_teardown(ctx, RelaySituation::request(method, relay::toward_leg(leg_id)))
+        };
         let hops = relayed_teardown_hops(ctx);
         // RFC 3326: the firing rule's teardown cause rides each BYE only when
         // it is a structured `SIP;cause=…` value (the `promote18xPemTo200`
@@ -215,7 +217,8 @@ impl ActionExecutor<'_> {
         // The cancelled fork's ladders die with it (RFC 3262 §3): no rung
         // re-offers a leg being cancelled.
         self.retire(call, fx, Scope::Leg(leg_id));
-        self.send_cancel(call, fx, leg_id, &relayed_teardown(ctx, &Method::Cancel, leg_id).headers);
+        let situation = RelaySituation::request(&Method::Cancel, relay::toward_leg(leg_id));
+        self.send_cancel(call, fx, leg_id, &relayed_teardown(ctx, situation).headers);
         settle(call, fx, Legs::One(leg_id), Cause::LegEnd, self.now_ms);
     }
 

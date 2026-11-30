@@ -105,21 +105,16 @@ fn a_method_the_stack_never_sends_is_left_out_before_the_bound() {
     assert!(reports[0].starts_with("stated header: 5 entries"), "{reports:?}");
 }
 
-/// Advertisements for a method the stack never relays nor originates leave
-/// the bound to the one after them; a 2xx to an OPTIONS is read.
+/// Advertisements for a request other than an INVITE leave the bound to the
+/// ones after them: no declaration is stated on such a request.
 #[test]
-fn an_advertisement_for_a_method_never_sent_leaves_the_bound_to_the_rest() {
-    let subscribe = MessageKind::Request(RequestKind::Method("SUBSCRIBE".into()));
+fn an_advertisement_for_a_request_other_than_an_invite_leaves_the_bound_to_the_rest() {
     let update = MessageKind::Request(RequestKind::Method("UPDATE".into()));
-    let options_answered = MessageKind::Response {
-        to: RequestKind::Method("OPTIONS".into()),
-        statuses: Statuses::Class(2),
-    };
     let mut by_kind: Vec<KindAdvertisement> =
-        (0..KINDS_MAX).map(|_| advertising(subscribe.clone(), Face::Originated)).collect();
+        (0..KINDS_MAX).map(|_| advertising(update.clone(), Face::Originated)).collect();
     let kept = vec![
-        advertising(update, Face::Originated),
-        advertising(options_answered, Face::Originator),
+        advertising(MessageKind::Request(RequestKind::ReInvite), Face::Originated),
+        advertising(invite_answers(Statuses::Class(2)), Face::Originator),
     ];
     by_kind.extend(kept.iter().cloned());
     let mut features = crate::decision::default_platform_features();
@@ -158,38 +153,45 @@ fn advertising(kind: MessageKind, toward: Face) -> KindAdvertisement {
     KindAdvertisement { kind, toward, set }
 }
 
-/// An advertisement is read on the requests the stack sends but an ACK and a
-/// CANCEL, and on the 2xx to an INVITE or an OPTIONS: a provisional, a
-/// failure, a response to another method, an answer to the dialog-creating INVITE toward an
-/// originated leg and a set stating no half name no message it is read on.
+/// An advertisement is read on the INVITEs the stack mints or relays and on
+/// the 2xx to an INVITE: a provisional, a failure, a request or a response
+/// of another method, a dialog-creating INVITE toward the originator, an
+/// answer to it toward an originated leg and a set stating no half name no
+/// message it is read on.
 #[test]
 fn an_advertisement_naming_no_message_it_is_read_on_is_left_out() {
     let reinvite = MessageKind::Request(RequestKind::ReInvite);
-    let update = MessageKind::Request(RequestKind::Method("UPDATE".into()));
+    let creating = MessageKind::Request(RequestKind::DialogCreatingInvite);
     let reinvite_finals =
         MessageKind::Response { to: RequestKind::ReInvite, statuses: Statuses::Finals };
     let creating_answered = MessageKind::Response {
         to: RequestKind::DialogCreatingInvite,
         statuses: Statuses::Class(2),
     };
-    let bye_answered = MessageKind::Response {
-        to: RequestKind::Method("BYE".into()),
+    let answered = |method: &str| MessageKind::Response {
+        to: RequestKind::Method(method.into()),
         statuses: Statuses::Class(2),
     };
+    let method = |m: &str| MessageKind::Request(RequestKind::Method(m.into()));
     let kept = vec![
         advertising(invite_answers(Statuses::Code(200)), Face::Originator),
         advertising(reinvite, Face::Originator),
-        advertising(update, Face::Originated),
+        advertising(creating.clone(), Face::Originated),
+        advertising(method("INVITE"), Face::Originator),
         advertising(reinvite_finals, Face::Originated),
         advertising(creating_answered.clone(), Face::Originator),
     ];
     let mut by_kind = vec![
         advertising(invite_answers(Statuses::Class(1)), Face::Originator),
         advertising(invite_answers(Statuses::Code(486)), Face::Originator),
-        advertising(bye_answered, Face::Originator),
+        advertising(answered("BYE"), Face::Originator),
+        advertising(answered("OPTIONS"), Face::Originator),
         advertising(creating_answered, Face::Originated),
-        advertising(MessageKind::Request(RequestKind::Method("ACK".into())), Face::Originated),
-        advertising(MessageKind::Request(RequestKind::Method("CANCEL".into())), Face::Originated),
+        advertising(creating, Face::Originator),
+        advertising(method("UPDATE"), Face::Originated),
+        advertising(method("BYE"), Face::Originator),
+        advertising(method("invite"), Face::Originated),
+        advertising(method("ACK"), Face::Originated),
         KindAdvertisement {
             kind: invite_answers(Statuses::Class(2)),
             toward: Face::Originator,
@@ -206,7 +208,7 @@ fn an_advertisement_naming_no_message_it_is_read_on_is_left_out() {
     let reports = details(&hold(&mut features));
     assert_eq!(features.advertise_capabilities.map(|a| a.by_kind), Some(kept));
     assert_eq!(reports.len(), 1, "{reports:?}");
-    assert!(reports[0].starts_with("advertisement: 7 entries"), "{reports:?}");
+    assert!(reports[0].starts_with("advertisement: 11 entries"), "{reports:?}");
 }
 
 #[test]

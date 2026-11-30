@@ -142,22 +142,31 @@ async fn a_header_stated_for_a_reinvite_toward_the_called_party_rides_that_reinv
 }
 
 /// A statement of a class that names no status, then one past the bound of
-/// BYE statements; an advertisement for the 1xx, which no declaration is
-/// read on.
+/// BYE statements; advertisements for the 1xx and for an UPDATE, which no
+/// declaration is read on.
 fn past_the_bound(route: &mut RouteDecision) {
     let bye = || MessageKind::Request(RequestKind::Method("BYE".into()));
     let never = MessageKind::Response { to: RequestKind::ReInvite, statuses: Statuses::Class(18) };
     let mut by_kind = vec![statement(never, None, "X-Never", "never")];
     by_kind.extend((0..=KINDS_MAX).map(|n| statement(bye(), None, &format!("X-{n}"), "bye")));
     route.features.stated_headers = Some(StatedHeaders { by_kind, ..StatedHeaders::default() });
+    let path =
+        || AdvertisedCapabilities { allow: None, supported: tokens(&["path"]), accept: None };
     route.features.advertise_capabilities = Some(AdvertiseCapabilitiesFeature {
         toward_originator: None,
         toward_originated: None,
-        by_kind: vec![KindAdvertisement {
-            kind: answers_to_the_dialog_creating_invite(Statuses::Class(1)),
-            toward: Face::Originator,
-            set: AdvertisedCapabilities { allow: None, supported: tokens(&["path"]), accept: None },
-        }],
+        by_kind: vec![
+            KindAdvertisement {
+                kind: answers_to_the_dialog_creating_invite(Statuses::Class(1)),
+                toward: Face::Originator,
+                set: path(),
+            },
+            KindAdvertisement {
+                kind: MessageKind::Request(RequestKind::Method("UPDATE".into())),
+                toward: Face::Originated,
+                set: path(),
+            },
+        ],
     });
 }
 
@@ -180,7 +189,7 @@ async fn a_decision_past_the_bound_is_held_to_it_and_the_rest_reported() {
     assert!(bye.lines(&format!("X-{KINDS_MAX}")).is_empty(), "past the bound");
     assert_eq!(reports.len(), 3, "{reports:#?}");
     let named = |needle: &str| reports.iter().filter(|r| r.contains(needle)).count();
-    assert_eq!(named("advertisement: 1 entry by message kind naming no message"), 1);
+    assert_eq!(named("advertisement: 2 entries by message kind naming no message"), 1);
     assert_eq!(named("stated header: 1 entry by message kind naming no message"), 1);
     assert_eq!(named("stated header: 1 entry by message kind past the first 16"), 1);
 }

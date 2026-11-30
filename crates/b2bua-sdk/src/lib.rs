@@ -46,7 +46,6 @@ pub mod caller_invite;
 pub mod caller_tags;
 pub mod config;
 pub mod consult_headers;
-pub mod declared_advertisement;
 pub mod effect;
 pub mod event;
 pub mod failure_image;

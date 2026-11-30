@@ -7,7 +7,6 @@ use sip_message::header::{q850_cause_alone, readable_reasons, HeaderName, MediaT
 use sip_message::{hops, Method, SipHeader};
 
 use crate::rules::relay;
-use b2bua_sdk::in_dialog_relay;
 use b2bua_sdk::model::RuleContext;
 use b2bua_sdk::release_reason::CancelReason;
 
@@ -58,13 +57,8 @@ impl Relayed {
 /// deployment's `relayed_cancel_reason` says. A BYE minted from the peer's BYE
 /// carries its body verbatim with every header describing it (§20.11); any
 /// other minted request carries no body, so the source's body metadata is
-/// withheld. A BYE minted from the peer's BYE states the advertisement halves
-/// the stack states on a BYE toward `leg_id` in place of the peer's
-/// ([`in_dialog_relay::stated_toward`]); a CANCEL carries what the caller's
-/// own CANCEL carried of them, and no declared half. `minted` and `leg_id` name the
-/// minted request for the relay policy.
-pub(super) fn relayed_teardown(ctx: &RuleContext, minted: &Method, leg_id: &str) -> Relayed {
-    let situation = RelaySituation::request(minted, relay::toward_leg(leg_id));
+/// withheld. `situation` names the minted request for the relay policy.
+pub(super) fn relayed_teardown(ctx: &RuleContext, situation: RelaySituation<'_>) -> Relayed {
     let bye = ctx.request().filter(|request| request.method() == Method::Bye);
     let (received, method) = match bye {
         Some(request) => (request.headers(), Method::Bye),
@@ -81,9 +75,6 @@ pub(super) fn relayed_teardown(ctx: &RuleContext, minted: &Method, leg_id: &str)
     let mut headers = generators::relayable_headers(received, scope);
     if !same_method {
         headers.retain(|h| HeaderName::Reason.matches(&h.name));
-    } else if method == Method::Bye {
-        let stated = in_dialog_relay::stated_toward(ctx.call, leg_id, minted.as_str());
-        in_dialog_relay::restating(stated.as_ref(), minted, &mut headers);
     }
     if situation.message == RelayedMessage::Request(&Method::Cancel) {
         restate_cancel_reason(&mut headers, ctx.config.relayed_cancel_reason);

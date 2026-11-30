@@ -13,9 +13,7 @@ use crate::effects::{
     HandlerEffects, OutboundBody, OutboundSipEffect, OutboundTxnMode, Provenance,
 };
 use crate::rules::relay;
-use b2bua_sdk::in_dialog_relay;
 use b2bua_sdk::model::RuleContext;
-use b2bua_sdk::rule_call::RuleCall;
 
 use super::dialog_track::{contact_uri, uac_route_set};
 use super::teardown::Relayed;
@@ -122,9 +120,7 @@ impl ActionExecutor<'_> {
         if released.is_some() {
             return;
         }
-        let stated = in_dialog_relay::stated_toward(RuleCall::new(call), leg_id, "BYE");
-        let Some(bye) =
-            self.bye_on_dialog(marks, leg, &straggler, None, Relayed::none(), stated, None)
+        let Some(bye) = self.bye_on_dialog(marks, leg, &straggler, None, Relayed::none(), None)
         else {
             return;
         };

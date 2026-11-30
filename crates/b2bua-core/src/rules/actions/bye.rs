@@ -3,14 +3,12 @@
 //! the peer's it restates, and its order behind the ACK of the dialog's own
 //! 2xx and behind this stack's own NOTIFY there ([`super::subscription`]).
 
-use b2bua_sdk::in_dialog_relay;
-use b2bua_sdk::rule_call::RuleCall;
 use call::helpers::TERMINATING_TIMEOUT_MS;
 use call::TxnKind;
 use call::{
     Behind, Call, Dialog, DialogId, Leg, Obligation, Queued, QueuedRequest, TimerKey, TimerType,
 };
-use sip_message::generators::{self, CapabilitySet, GenerateInDialogRequestOpts, InDialogMethod};
+use sip_message::generators::{self, GenerateInDialogRequestOpts, InDialogMethod};
 use sip_message::header::HeaderName;
 use sip_message::SipHeader;
 
@@ -109,18 +107,12 @@ impl ActionExecutor<'_> {
         let Some(leg) = call::helpers::find_leg(call, leg_id) else { return };
         let Some(d) = leg.dialogs.by_tags(&id.our_tag, &id.peer_tag) else { return };
         let marks = self.marks(call);
-        let stated = in_dialog_relay::stated_toward(RuleCall::new(call), leg_id, "BYE");
-        let Some(bye) = self.bye_on_dialog(marks, leg, d, reason, relayed, stated, hops) else {
-            return;
-        };
+        let Some(bye) = self.bye_on_dialog(marks, leg, d, reason, relayed, hops) else { return };
         call::helpers::bump_our_cseq(call, leg_id, id, 1);
         self.record_own_effect(call, leg_id, id, &bye);
         fx.outbound.push(bye);
     }
 
-    /// The BYE on `leg`'s dialog `d` carrying `reason`, then every line of
-    /// `relayed` of another name, and `advertised` for each advertisement half
-    /// those lines leave unstated ([`in_dialog_relay::stated_toward`]).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn bye_on_dialog(
         &mut self,
@@ -129,7 +121,6 @@ impl ActionExecutor<'_> {
         d: &Dialog,
         reason: Option<&str>,
         relayed: Relayed,
-        advertised: Option<CapabilitySet>,
         hops: Option<u32>,
     ) -> Option<OutboundSipEffect> {
         let leg_id = leg.leg_id.as_str();
@@ -172,7 +163,6 @@ impl ActionExecutor<'_> {
             body: relayed.body,
             content_type: relayed.content_type,
             max_forwards: hops,
-            capabilities: advertised,
             ..Default::default()
         };
         let res = generators::generate_in_dialog_request(InDialogMethod::Bye, &dialog, &opts)

@@ -20,9 +20,11 @@ use super::{
 };
 use crate::common::fork_answer as fork;
 
-/// The originator face's `Supported`, the 2xx kind's and the re-INVITE kind's.
+/// The originator face's `Supported`, the 2xx kind's, the re-INVITE 2xx
+/// kind's and the re-INVITE kind's.
 const FACE: &str = "path";
 const ANSWERED: &str = "replaces";
+const REANSWERED: &str = "histinfo";
 const REOFFERED: &str = "norefersub";
 /// What the callee advertises on its own messages.
 const PEER: &str = "gruu";
@@ -32,20 +34,31 @@ fn supported(supported: &str) -> AdvertisedCapabilities {
 }
 
 /// The originator face declares `Supported: path`; the 2xx to her INVITE
-/// declares `Supported: replaces` and `Accept: application/sdp`.
+/// declares `Supported: replaces` and `Accept: application/sdp`, the 2xx to
+/// her re-INVITE `Supported: histinfo`.
 fn advertising_on_the_answer(route: &mut RouteDecision) {
     route.features.advertise_capabilities = Some(AdvertiseCapabilitiesFeature {
         toward_originator: Some(supported(FACE)),
         toward_originated: None,
-        by_kind: vec![KindAdvertisement {
-            kind: answers_to_the_dialog_creating_invite(Statuses::Class(2)),
-            toward: Face::Originator,
-            set: AdvertisedCapabilities {
-                allow: None,
-                supported: tokens(&[ANSWERED]),
-                accept: tokens(&["application/sdp"]),
+        by_kind: vec![
+            KindAdvertisement {
+                kind: answers_to_the_dialog_creating_invite(Statuses::Class(2)),
+                toward: Face::Originator,
+                set: AdvertisedCapabilities {
+                    allow: None,
+                    supported: tokens(&[ANSWERED]),
+                    accept: tokens(&["application/sdp"]),
+                },
             },
-        }],
+            KindAdvertisement {
+                kind: MessageKind::Response {
+                    to: RequestKind::ReInvite,
+                    statuses: Statuses::Class(2),
+                },
+                toward: Face::Originator,
+                set: supported(REANSWERED),
+            },
+        ],
     });
 }
 
@@ -93,16 +106,17 @@ async fn advertised_call(name: &str) -> Vec<Sent> {
     sent(&report, b2bua, alice)
 }
 
-/// The 200 to the originator's INVITE advertises the kind's `Supported`; the
-/// 180 relays the callee's own, which no declaration reaches; the 200 to her
-/// re-INVITE and the callee's re-INVITE toward her take the face's.
+/// The 200 to the originator's INVITE advertises its kind's `Supported`, the
+/// 200 to her re-INVITE its own kind's; the 180 relays the callee's own,
+/// which no declaration reaches; the callee's re-INVITE toward her takes the
+/// face's.
 #[tokio::test(start_paused = true)]
-async fn a_supported_declared_for_the_2xx_rides_the_200_and_the_180_keeps_the_relayed_one() {
+async fn a_supported_declared_for_each_2xx_rides_its_200_and_the_180_keeps_the_relayed_one() {
     let to_alice = advertised_call("advertised-by-kind-supported").await;
     let supported = |start: &str, n: usize| nth(&to_alice, start, "INVITE", n).lines("Supported");
     assert_eq!(supported("SIP/2.0 200 ", 0), [ANSWERED]);
     assert_eq!(supported("SIP/2.0 180 ", 0), [PEER]);
-    assert_eq!(supported("SIP/2.0 200 ", 1), [FACE], "the 200 to her re-INVITE");
+    assert_eq!(supported("SIP/2.0 200 ", 1), [REANSWERED], "the 200 to her re-INVITE");
     assert_eq!(supported("INVITE ", 0), [FACE]);
 }
 

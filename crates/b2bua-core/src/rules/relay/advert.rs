@@ -200,9 +200,8 @@ Content-Length: 0\r\n\r\n";
     }
 
     /// The `(Allow, Supported)` a RELAYED re-INVITE carries toward the target
-    /// face when the generator meets the peer's lines and a declared set: the
-    /// passthrough set less the `target_declared` halves as `extra_headers`,
-    /// the face's set as `capabilities`.
+    /// face, built exactly as the relay action builds it: the passthrough set
+    /// as `extra_headers`, the face's set as `capabilities`.
     fn relayed_reinvite_advert(
         capabilities: &CapabilitySet,
         target_declared: &[HeaderName],
@@ -226,13 +225,11 @@ Content-Length: 0\r\n\r\n";
                 header::Contact::parse(&SipStr::from_static("<sip:b2bua@10.244.2.7:5080>"))
                     .unwrap(),
             ),
-            extra_headers: generators::relayable_request_headers(
+            extra_headers: b2bua_sdk::in_dialog_relay::relayed_request_lines(
                 &peer_reinvite(),
+                target_declared,
                 generators::RelayScope::request(),
-            )
-            .into_iter()
-            .filter(|h| !target_declared.iter().any(|name| name.matches(&h.name)))
-            .collect(),
+            ),
             capabilities: Some(capabilities.clone()),
             ..Default::default()
         };

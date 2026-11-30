@@ -280,6 +280,29 @@ fn a_declared_accept_stands_over_the_relayed_one() {
     );
 }
 
+/// A relayed request other than an INVITE leaves the peer's `Accept` on: the
+/// declared one is stated on an INVITE alone, while the declared `Allow` and
+/// `Supported` are dropped from every relayed request.
+#[test]
+fn a_declared_accept_drops_the_peers_line_on_an_invite_alone() {
+    let features = declaring(AdvertisedCapabilities {
+        allow: tokens(&["INVITE", "BYE"]),
+        supported: tokens(&["timer"]),
+        accept: tokens(&["application/sdp"]),
+    });
+    let dropped = |method| {
+        declared_advert_headers(
+            Some(&features),
+            Face::Originated,
+            SentMessage::request(method, false),
+        )
+    };
+    assert_eq!(dropped("INVITE"), [HeaderName::Allow, HeaderName::Supported, HeaderName::Accept]);
+    for method in ["UPDATE", "BYE", "INFO", "OPTIONS"] {
+        assert_eq!(dropped(method), [HeaderName::Allow, HeaderName::Supported], "{method}");
+    }
+}
+
 /// The originator face declaring `Allow` and `Supported`, and for the 2xx to
 /// her initial INVITE a `Supported` and an `Accept` of its own.
 fn declaring_for_the_answer() -> FeatureActivations {

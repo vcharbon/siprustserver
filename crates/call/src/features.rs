@@ -130,7 +130,9 @@ pub struct AdvertisedCapabilities {
     pub supported: Option<Vec<String>>,
     /// Acceptable body types (`Accept`, §20.1), each a media range, e.g.
     /// `["application/sdp"]`; an entry that is not a media range is dropped at
-    /// the SIP boundary.
+    /// the SIP boundary. Stated where the declaration's scope reaches
+    /// ([`AdvertiseCapabilitiesFeature`]); every other message carries the
+    /// peer's `Accept` as it came.
     #[serde(default)]
     pub accept: Option<Vec<String>>,
 }
@@ -183,10 +185,11 @@ pub struct AdvertiseCapabilitiesFeature {
     /// Advertised on the messages of a kind sent on a face, in place of the
     /// face's halves for the halves it states; a later entry naming the same
     /// message outranks an earlier one. Read only where the face's
-    /// declaration is. The call holds at most
-    /// [`crate::message_kind::KINDS_MAX`] entries, each naming a message a
-    /// declaration is read on: where a decision's features are folded into
-    /// the call, the others are left out and reported.
+    /// declaration is stated: an INVITE the stack originates or relays and the
+    /// 2xx to an INVITE. The call holds at most
+    /// [`crate::message_kind::KINDS_MAX`] entries, each naming such a message:
+    /// where a decision's features are folded into the call, the others are
+    /// left out and reported.
     #[serde(default)]
     pub by_kind: Vec<KindAdvertisement>,
 }

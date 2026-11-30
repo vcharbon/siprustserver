@@ -4,14 +4,12 @@
 //! scopes and resolved against what they left ([`headers`]); a kind's
 //! advertised halves stand on the message it names where the face's
 //! declaration is read, the face's own halves beside them, and every other
-//! message keeps the face's set or the relayed one ([`advertised`]); a
-//! declared half rides every relayed in-dialog request whose method admits it
-//! ([`relayed_requests`]) and every request the stack sends on its own in a
-//! dialog ([`stack_requests`]), but none toward a media leg ([`media_leg`]).
+//! message keeps the face's set or the relayed one ([`advertised`]), a
+//! relayed re-INVITE ([`relayed_requests`]) and a re-INVITE a service sends
+//! ([`stack_requests`]) included.
 
 mod advertised;
 mod headers;
-mod media_leg;
 mod relayed_requests;
 mod stack_requests;
 
