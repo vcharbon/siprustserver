@@ -98,7 +98,7 @@ pub fn declared_advert_headers(
     let Some(declared) = declared_face(features, face, sent) else {
         return Vec::new();
     };
-    let accept = declared.accept.is_some() && sent.method == DIALLED_INVITE.method;
+    let accept = declared.accept.is_some() && sent.method == "INVITE";
     [
         (HeaderName::Allow, declared.allow.is_some()),
         (HeaderName::Supported, declared.supported.is_some()),
