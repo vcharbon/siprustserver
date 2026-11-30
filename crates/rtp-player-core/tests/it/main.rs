@@ -4,6 +4,7 @@ mod events;
 mod g711;
 mod hostile;
 mod listen;
+mod opaque;
 mod reports;
 mod restart;
 mod say;

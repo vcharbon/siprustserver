@@ -137,6 +137,21 @@ fn a_stream_no_endpoint_heard_is_cut_whole_and_a_foreign_source_is_the_system_s_
 }
 
 #[test]
+fn a_leg_s_rtcp_port_is_counted_apart_from_its_rtp_and_an_opaque_play_is_said_so() {
+    let mut records = sent_and_relayed(3, &[0, 1, 2]);
+    records.push(("127.0.0.2:40001", "127.0.0.1:30001", 0xA, 0, 30));
+    records.push(("127.0.0.1:30003", "127.0.0.3:40003", 0xA, 0, 31));
+    records.push(("127.0.0.1:30003", "127.0.0.3:40003", 0xA, 1, 32));
+    let mut runs = runs(10_000);
+    runs[0].plan.plays[0].codec = Codec::G729Opaque;
+    let figures = figures_of(&trace(&records), &runs);
+    let counts: Vec<(u64, u64, u64, u64)> =
+        figures.legs.iter().map(|l| (l.sent, l.heard, l.rtcp_sent, l.rtcp_heard)).collect();
+    assert_eq!(counts, [(3, 0, 1, 0), (0, 3, 0, 2)]);
+    assert!(figures.streams[0].opaque);
+}
+
+#[test]
 fn a_leg_outside_the_stream_s_call_is_no_listener() {
     let trace = trace(&sent_and_relayed(10, &[2, 3]));
     let figures = figures(&trace, &runs(10_000), &Peers::new(), ListenerQuality::DEFAULT);

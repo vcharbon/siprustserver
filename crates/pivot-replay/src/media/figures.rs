@@ -18,6 +18,8 @@ use rtp_trace::{MediaRecord, MediaTrace};
 use scenario_harness::ListenerQuality;
 use serde::{Deserialize, Serialize};
 
+use media_harness::player::Codec;
+
 use super::director::{LegRun, Start};
 use super::plan::Reference;
 
@@ -59,6 +61,10 @@ pub struct StreamFigures {
     /// case cut with one side of its call has none.
     pub listened: bool,
     pub ptime_ms: u16,
+    /// Whether its packets carried opaque frames (G.729's frame shape):
+    /// its figures hold, its audio is not judged.
+    #[serde(default)]
+    pub opaque: bool,
     /// Its RTP packets sent.
     pub sent: u64,
     /// Those sent up to the listener's dialog end: what the figures count.
@@ -87,6 +93,12 @@ pub struct LegFigures {
     pub heard_streams: u64,
     /// The sources it heard that no endpoint sent: the system's own media.
     pub heard_foreign: u64,
+    /// The datagrams its RTCP port, the one above its RTP port, sent toward
+    /// the system and took from it.
+    #[serde(default)]
+    pub rtcp_sent: u64,
+    #[serde(default)]
+    pub rtcp_heard: u64,
     /// Each address the system stated on the leg.
     pub stated: Vec<SocketAddr>,
     /// What the capture shows the system sending on the leg.
@@ -169,6 +181,7 @@ struct Sent<'r> {
     /// Its index in the document's `media.streams`.
     stream: usize,
     ptime_ms: u16,
+    opaque: bool,
     waited_ms: u64,
     /// Its packets in send order, with the instant each left.
     packets: Vec<(u64, Numbered)>,
@@ -194,14 +207,11 @@ fn sent_streams<'r>(trace: &MediaTrace, run: &'r LegRun) -> Vec<Sent<'r>> {
         .into_iter()
         .zip(plays)
         .map(|(ssrc, (index, waited_ms))| {
-            let ptime_ms = run
-                .plan
-                .plays
-                .iter()
-                .find(|p| p.index == index)
-                .map_or(super::plan::DEFAULT_PTIME_MS, |p| p.ptime_ms);
+            let played = run.plan.plays.iter().find(|p| p.index == index);
+            let ptime_ms = played.map_or(super::plan::DEFAULT_PTIME_MS, |p| p.ptime_ms);
+            let opaque = played.is_some_and(|p| p.codec == Codec::G729Opaque);
             let packets = packets.remove(&ssrc).unwrap_or_default();
-            Sent { run, stream: index, ptime_ms, waited_ms, packets }
+            Sent { run, stream: index, ptime_ms, opaque, waited_ms, packets }
         })
         .collect()
 }
@@ -215,7 +225,7 @@ fn judged(
     heard: &BTreeMap<&str, BTreeSet<Numbered>>,
     quality: ListenerQuality,
 ) -> StreamFigures {
-    let Sent { run, stream, ptime_ms, waited_ms, packets: ref sent } = *sent;
+    let Sent { run, stream, ptime_ms, opaque, waited_ms, packets: ref sent } = *sent;
     let took = |other: &LegRun| {
         let got = heard.get(other.plan.leg.as_str());
         sent.iter().filter(|(_, n)| got.is_some_and(|got| got.contains(n))).count()
@@ -247,6 +257,7 @@ fn judged(
         to_leg: listener.map(|l| l.plan.leg.clone()),
         listened: !candidates.is_empty(),
         ptime_ms,
+        opaque,
         sent: count(sent.len()),
         counted: count(counted.len()),
         heard: count(heard_count),
@@ -269,6 +280,9 @@ fn leg_figures(trace: &MediaTrace, run: &LegRun, sent_ssrcs: &BTreeSet<u32>) -> 
     let taken: Vec<Numbered> =
         trace.records().iter().filter(|r| r.to == run.local).filter_map(numbered).collect();
     let sources: BTreeSet<u32> = taken.iter().map(|n| n.0).collect();
+    let rtcp = SocketAddr::new(run.local.ip(), run.local.port().saturating_add(1));
+    let rtcp_sent = trace.records().iter().filter(|r| r.from == rtcp).count();
+    let rtcp_heard = trace.records().iter().filter(|r| r.to == rtcp).count();
     let Reference { streams, packets } = run.plan.reference;
     LegFigures {
         leg: run.plan.leg.clone(),
@@ -277,6 +291,8 @@ fn leg_figures(trace: &MediaTrace, run: &LegRun, sent_ssrcs: &BTreeSet<u32>) -> 
         heard: count(taken.len()),
         heard_streams: count(sources.len()),
         heard_foreign: count(sources.difference(sent_ssrcs).count()),
+        rtcp_sent: count(rtcp_sent),
+        rtcp_heard: count(rtcp_heard),
         stated: run.stated.iter().map(|s| s.rtp).collect(),
         reference_streams: streams,
         reference_packets: packets,

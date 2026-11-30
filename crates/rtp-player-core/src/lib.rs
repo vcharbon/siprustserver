@@ -2,7 +2,8 @@
 //! and reads what it hears, pure.
 //!
 //! - A [`Stream`] plays a [`Script`] of [`Verb`]s (say PCM, stay silent,
-//!   send an RFC 4733 event, hold, restart) as G.711 RTP packets. Its owner
+//!   send an RFC 4733 event, hold, restart) as RTP packets of its
+//!   [`Codec`]: G.711, or G.729's frame shape with opaque frames. Its owner
 //!   asks [`Stream::next_rtp`] what is due at an instant, and gets a packet
 //!   with its deadline or the instant to ask again; the stream never sleeps.
 //!   [`Stream::next_rtcp`] does the same for its RTCP reports, a compound SR
@@ -55,7 +56,7 @@ mod source;
 mod stream;
 
 pub use clock::CLOCK_RATE;
-pub use codec::Codec;
+pub use codec::{Codec, G729_FRAME_OCTETS, G729_FRAME_SAMPLES};
 pub use config::{
     ConfigError, ReportConfig, StreamConfig, EVENT_PAYLOAD_NUMBER, FRAME_SAMPLES, MAX_PTIME_MS,
     PTIME, REPORT_INTERVAL,

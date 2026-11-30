@@ -48,6 +48,8 @@ pub struct ReportConfig {
 pub enum ConfigError {
     #[error("a packet time of {0} ms, outside 1..={MAX_PTIME_MS}")]
     Ptime(u16),
+    #[error("a packet time of {ptime_ms} ms holds no whole number of the codec's {frame_samples}-sample frames")]
+    FrameTime { ptime_ms: u16, frame_samples: usize },
     #[error("payload type {0}, past the 127 of its 7 bits (RFC 3550 §5.1)")]
     PayloadType(u8),
     #[error("telephone events on payload type {0}, the codec's own")]
@@ -86,6 +88,11 @@ impl StreamConfig {
     pub(crate) fn checked(self) -> Result<Settings, ConfigError> {
         if self.ptime_ms == 0 || self.ptime_ms > MAX_PTIME_MS {
             return Err(ConfigError::Ptime(self.ptime_ms));
+        }
+        let frame_samples = self.codec.frame_samples();
+        let packet_samples = usize::try_from(u32::from(self.ptime_ms).saturating_mul(TICKS_PER_MS));
+        if packet_samples.map_or(true, |samples| !samples.is_multiple_of(frame_samples)) {
+            return Err(ConfigError::FrameTime { ptime_ms: self.ptime_ms, frame_samples });
         }
         let codec_number = self.codec.payload_number();
         let codec_type =

@@ -91,7 +91,7 @@ pub fn legs(document: &PivotV3) -> Vec<LegPlan> {
             },
         }
     }
-    document.legs.iter().filter_map(|leg| by_leg.remove(leg.id.as_str())).collect()
+    document.legs.iter().filter_map(|leg| by_leg.remove(leg.id.as_str())).map(one_format).collect()
 }
 
 fn empty(leg: &str) -> LegPlan {
@@ -104,14 +104,16 @@ fn empty(leg: &str) -> LegPlan {
 }
 
 /// The codec and packet time `stream` plays at, or why the player cannot
-/// play it: it encodes G.711 alone, one payload type per stream.
+/// play it: it encodes G.711 and sends G.729's frame shape, one payload
+/// type per stream, at a packet time holding whole frames.
 fn playable(stream: &MediaStream) -> Result<(Codec, u16), String> {
     let [first, rest @ ..] = stream.payload_types.as_slice() else {
         return Err("it carried no payload type".into());
     };
-    let Some(codec) = Codec::of_payload_number(first.pt) else {
+    let Some(codec) = Codec::playing_payload_number(first.pt) else {
         return Err(format!(
-            "payload type {} is not G.711: the player encodes PCMU and PCMA alone",
+            "payload type {} is neither G.711 nor G.729: the player encodes PCMU and PCMA, and \
+             sends G.729 as opaque frames",
             first.pt
         ));
     };
@@ -121,7 +123,40 @@ fn playable(stream: &MediaStream) -> Result<(Codec, u16), String> {
             first.pt, other.pt
         ));
     }
-    Ok((codec, ptime_ms(stream)))
+    let ptime_ms = ptime_ms(stream);
+    let samples = u64::from(ptime_ms).saturating_mul(u64::from(TICKS_PER_MS));
+    if !samples.is_multiple_of(u64::try_from(codec.frame_samples()).unwrap_or(u64::MAX)) {
+        return Err(format!(
+            "a packet time of {ptime_ms} ms holds no whole frame of payload type {}",
+            first.pt
+        ));
+    }
+    Ok((codec, ptime_ms))
+}
+
+/// `plan` with each play its leg's endpoint cannot play beside its first
+/// one moved to the unplayed: the endpoint plays one payload type at one
+/// packet time.
+fn one_format(mut plan: LegPlan) -> LegPlan {
+    let Some(first) = plan.plays.first().map(|p| (p.codec, p.ptime_ms)) else { return plan };
+    let (kept, apart): (Vec<Played>, Vec<Played>) =
+        plan.plays.into_iter().partition(|p| (p.codec, p.ptime_ms) == first);
+    plan.plays = kept;
+    for played in apart {
+        plan.unplayed.push(Unplayed {
+            index: played.index,
+            why: format!(
+                "the leg's endpoint plays its first stream's payload type {} at {} ms, and this \
+                 one is payload type {} at {} ms",
+                first.0.payload_number(),
+                first.1,
+                played.codec.payload_number(),
+                played.ptime_ms
+            ),
+        });
+    }
+    plan.unplayed.sort_by_key(|u| u.index);
+    plan
 }
 
 /// The packet time of `stream`: its timestamp step on the 8 kHz clock,

@@ -36,6 +36,14 @@ use crate::plain_batch::{answers, fixture, metrics_of, scratch};
 /// The relay's ports: a loopback address of their own, no endpoint's.
 const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 5));
 const RELAY_FIRST_PORT: u16 = 31_000;
+
+/// The pairs each test's relay holds: the relay of the `n`-th run of
+/// [`RUNS`] from `RELAY_FIRST_PORT + 2 * RELAY_PAIRS * n`, so that tests run
+/// at once bind none of another's.
+const RELAY_PAIRS: u16 = 8;
+
+/// The runs of this file's tests.
+const RUNS: [&str; 5] = ["shape", "withheld", "early", "g729", "no-media"];
 const CELL: &str = "alice-calls-bob-with-media";
 
 /// [`RelayAnchor`], keeping what the relay answered each release; where
@@ -89,7 +97,7 @@ struct Anchored {
     _notices: UnboundedReceiver<Notice>,
 }
 
-fn stand_anchored(rt: &tokio::runtime::Runtime, withholds_callee: bool) -> Anchored {
+fn stand_anchored(rt: &tokio::runtime::Runtime, withholds_callee: bool, nth: u16) -> Anchored {
     let net: Arc<dyn SignalingNetwork> = Arc::new(RealSignalingNetwork::new());
     let h = Harness::with_network_and_clock(
         "shape-media",
@@ -98,7 +106,8 @@ fn stand_anchored(rt: &tokio::runtime::Runtime, withholds_callee: bool) -> Ancho
         TransportKind::Live,
         Duration::from_secs(5),
     );
-    let config = RelayConfig::new(RELAY_IP, RELAY_FIRST_PORT, 8, Duration::from_secs(30))
+    let first_port = RELAY_FIRST_PORT + 2 * RELAY_PAIRS * nth;
+    let config = RelayConfig::new(RELAY_IP, first_port, RELAY_PAIRS, Duration::from_secs(30))
         .expect("a relay configuration");
     let (relay, notices) = rt.block_on(async { media_relay::spawn(net, config) });
     let released = Arc::new(Mutex::new(Vec::new()));
@@ -194,7 +203,8 @@ fn anchored_batch(
     cells: &[Cell],
 ) -> (Vec<serde_json::Value>, Vec<PathBuf>, Vec<SessionReport>) {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
-    let anchored = stand_anchored(&rt, withholds_callee);
+    let nth = RUNS.iter().position(|named| *named == run).expect("a run RUNS names");
+    let anchored = stand_anchored(&rt, withholds_callee, u16::try_from(nth).expect("a few runs"));
     let metrics = {
         let metrics = anchored.b2bua.metrics().clone();
         metrics_of(Arc::new(move || metrics.prometheus_text()))
@@ -328,6 +338,56 @@ fn a_stream_due_before_the_system_stated_an_address_waits_for_it_and_is_heard_wh
         (&0.into(), &0.into(), &30.into()),
         "{alice}"
     );
+}
+
+/// The media cell with both parties on G.729 (payload type 18, RFC 3551
+/// §4.5.6) without Annex B (RFC 4856 §2.1.9): its offer, its answer and
+/// each stream; its copy under `run`'s scratch directory.
+fn on_g729(run: &str) -> PathBuf {
+    let case = scratch(&format!("{run}-case"));
+    std::fs::create_dir_all(case.join("resources")).expect("its resources directory");
+    for resource in ["offer.sdp", "answer.sdp"] {
+        let at = |dir: &Path| dir.join("resources").join(resource);
+        let sdp = std::fs::read_to_string(at(&fixture(CELL))).expect("a resource");
+        let sdp = sdp
+            .replace("RTP/AVP 0", "RTP/AVP 18")
+            .replace("a=rtpmap:0 PCMU/8000", "a=rtpmap:18 G729/8000\r\na=fmtp:18 annexb=no");
+        std::fs::write(at(&case), sdp).expect("a G.729 resource");
+    }
+    let text = std::fs::read_to_string(fixture(CELL).join("scenario.json")).expect("the case");
+    let mut document: serde_json::Value = serde_json::from_str(&text).expect("it reads");
+    for stream in document["media"]["streams"].as_array_mut().expect("its streams") {
+        stream["payload_types"][0]["pt"] = 18.into();
+    }
+    let text = serde_json::to_string_pretty(&document).expect("it writes") + "\n";
+    std::fs::write(case.join("scenario.json"), text).expect("the G.729 case");
+    case
+}
+
+#[test]
+fn a_g729_stream_crosses_the_relay_as_opaque_frames_of_its_size_and_timing() {
+    let (cells, bundles, released) =
+        anchored_batch("g729", false, &[(on_g729("g729"), shape_lane())]);
+    assert_eq!(cells[0]["exit"], 0, "{cells:?}");
+    let media = media(&bundles[0]);
+    let streams = media["figures"]["streams"].as_array().expect("its streams");
+    let figures: Vec<(bool, u64, u64, u64)> = streams
+        .iter()
+        .map(|s| {
+            let n = |field: &str| s[field].as_u64().unwrap();
+            (s["opaque"] == true, n("sent"), n("heard"), n("cut_ms"))
+        })
+        .collect();
+    assert_eq!(figures, [(true, 30, 30, 0), (true, 30, 30, 0)], "{media:#}");
+    let [report] = released.as_slice() else { panic!("one session released: {released:?}") };
+    for side in [report.caller.expect("the caller's side"), report.callee.expect("the callee's")] {
+        assert_eq!((side.sent.packets, side.sent.bytes), (30, 30 * (12 + 20)), "{side:?}");
+    }
+    let text = std::fs::read_to_string(bundles[0].join("verifications.json")).expect("its lines");
+    let lines: Vec<serde_json::Value> = serde_json::from_str(&text).expect("a list of lines");
+    let mode = lines.iter().find(|l| l["name"] == "media-mode").expect("a media-mode line");
+    let said = mode["message"].as_str().expect("its message");
+    assert!(said.contains("; 2 stream(s) of G.729 carry opaque frames"), "{said}");
 }
 
 #[test]

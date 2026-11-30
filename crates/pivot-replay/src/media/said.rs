@@ -12,11 +12,19 @@ fn band(band: Band) -> &'static str {
     }
 }
 
-/// The mode line.
+/// The mode line, saying how many streams carried opaque frames.
 pub(super) fn mode(media: &MediaReport) -> String {
+    let opaque = media.figures.streams.iter().filter(|s| s.opaque).count();
+    let frames = match opaque {
+        0 => String::new(),
+        n => format!(
+            "; {n} stream(s) of G.729 carry opaque frames of its size and timing, their audio not \
+             judged"
+        ),
+    };
     format!(
         "{} mode: each endpoint plays its actor's streams in the capture's shape and timing; the \
-         audio is {}",
+         audio is {}{frames}",
         media.mode, media.audio
     )
 }
@@ -32,9 +40,10 @@ pub(super) fn stream(s: &StreamFigures) -> String {
         0 => String::new(),
         ms => format!("; waited {ms} ms past its due instant for the system to state an address"),
     };
+    let payload = if s.opaque { " (opaque G.729 frames)" } else { "" };
     format!(
-        "stream {}, {route}: {} sent, {} counted, {} heard; cut at the start {} ms ({}), lost \
-         after it {} ms ({}){late}",
+        "stream {}{payload}, {route}: {} sent, {} counted, {} heard; cut at the start {} ms ({}), \
+         lost after it {} ms ({}){late}",
         s.stream,
         s.sent,
         s.counted,

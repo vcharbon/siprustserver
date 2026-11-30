@@ -191,10 +191,11 @@ impl Stream {
             Active::Say { samples, at } => {
                 let frame = usize::try_from(self.settings.frame_ticks).unwrap_or(usize::MAX);
                 let end = at.saturating_add(frame).min(samples.len());
-                let payload = self.settings.codec.encode(samples.get(*at..end).unwrap_or_default());
+                let codec = self.settings.codec;
+                let payload = codec.encode(samples.get(*at..end).unwrap_or_default());
                 *at = end;
                 let marker = self.audio_until != Some(due);
-                let advance = u64::try_from(payload.len()).unwrap_or(u64::MAX);
+                let advance = u64::try_from(codec.samples_of(payload.len())).unwrap_or(u64::MAX);
                 self.audio_until = Some(due.saturating_add(advance));
                 (self.settings.codec_type, marker, due, payload, advance)
             }
