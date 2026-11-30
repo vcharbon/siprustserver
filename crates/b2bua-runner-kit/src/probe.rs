@@ -30,7 +30,7 @@ impl RunnerBase {
     /// composed, the loops' stall gauge, the cordon gauge), then
     /// `extra_metrics` (e.g. allocator stats). `/ready` reads NotReady and
     /// `/healthz` 503 while a worker loop is stalled past `loop_stall`, of
-    /// the time the process ran for `/healthz` ([`live_fn`]).
+    /// the time the process ran for `/healthz`.
     /// The operator server on `B2BUA_ADMIN` serves `/admin/cordon`, the
     /// operator's cordon, `/admin/release-all`, its release of every call,
     /// `/admin/calls`, the list of the live ones, `/debug/flamegraph` (`501`
