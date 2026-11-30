@@ -64,6 +64,25 @@ pub struct HopCount {
     pub refused: u64,
 }
 
+/// The listener quality's thresholds a figure's band is cut at: normal up
+/// to `normal_up_to_ms`, failing past `failing_past_ms`, degraded between.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Thresholds {
+    pub normal_up_to_ms: u64,
+    pub failing_past_ms: u64,
+}
+
+impl Thresholds {
+    /// The thresholds of `quality`, in ms.
+    pub fn of(quality: ListenerQuality) -> Self {
+        let ms = |d: std::time::Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+        Self {
+            normal_up_to_ms: ms(quality.reported_up_to),
+            failing_past_ms: ms(quality.fails_past),
+        }
+    }
+}
+
 /// `media.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaReport {
@@ -71,6 +90,10 @@ pub struct MediaReport {
     pub mode: String,
     /// `synthetic`.
     pub audio: String,
+    /// What the figures' bands were cut at; absent from a report that
+    /// states none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thresholds: Option<Thresholds>,
     pub figures: Figures,
     pub findings: Vec<KindCount>,
     pub hops: Vec<HopCount>,
@@ -104,6 +127,7 @@ pub fn judge(
     let media = MediaReport {
         mode: "shape".into(),
         audio: "synthetic".into(),
+        thresholds: Some(Thresholds::of(quality)),
         figures,
         findings: kinds(&report, &locals),
         hops: report

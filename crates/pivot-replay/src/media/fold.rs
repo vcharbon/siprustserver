@@ -48,13 +48,14 @@ pub struct Stated {
 /// What became of one stream an endpoint was to play.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Start {
-    /// It played, after waiting `waited_ms` past its due instant for the
-    /// system to state an address on the leg (0 where one was stated), and
-    /// `replaced` the stream before it while that one still had packets to
-    /// send. `ssrc` is the source its player gave it, `withheld` the
-    /// packets due while its leg's direction was closed.
+    /// It played, after waiting `waited_ms` past its due instant `due_ms`
+    /// for the system to state an address on the leg (0 where one was
+    /// stated), and `replaced` the stream before it while that one still
+    /// had packets to send. `ssrc` is the source its player gave it,
+    /// `withheld` the packets due while its leg's direction was closed.
     Played {
         index: usize,
+        due_ms: u64,
         waited_ms: u64,
         replaced: Option<usize>,
         ssrc: Option<u32>,
@@ -263,7 +264,7 @@ impl LegFold {
         }
         match self.target() {
             Some(to) if self.refused_ms.is_none() => {
-                self.start(index, 0, to, now_ms).into_iter().collect()
+                self.start(Due { index, due_ms, waited_ms: 0 }, to, now_ms).into_iter().collect()
             }
             Some(_) | None => {
                 self.waiting.insert(index, due_ms);
@@ -286,7 +287,8 @@ impl LegFold {
         waiting
             .into_iter()
             .filter_map(|(index, due_ms)| {
-                self.start(index, now_ms.saturating_sub(due_ms), to, now_ms)
+                let waited_ms = now_ms.saturating_sub(due_ms);
+                self.start(Due { index, due_ms, waited_ms }, to, now_ms)
             })
             .collect()
     }
@@ -363,9 +365,9 @@ impl LegFold {
         self.playing.map(|_| Act::Retarget(rtp)).into_iter().collect()
     }
 
-    /// Stream `index` plays to `to` from `now_ms`, after waiting
-    /// `waited_ms` for an address.
-    fn start(&mut self, index: usize, waited_ms: u64, to: SocketAddr, now_ms: u64) -> Option<Act> {
+    /// The stream `due` names plays to `to` from `now_ms`.
+    fn start(&mut self, due: Due, to: SocketAddr, now_ms: u64) -> Option<Act> {
+        let Due { index, due_ms, waited_ms } = due;
         let played = self.plan.plays.iter().find(|p| p.index == index)?;
         let lasts_ms = played.lasts_ms();
         let pt = played.codec.payload_number();
@@ -380,7 +382,14 @@ impl LegFold {
         let first = !self.starts.iter().any(|s| matches!(s, Start::Played { .. }));
         let replaced = self.playing.filter(|(_, until)| *until > now_ms).map(|(index, _)| index);
         self.playing = Some((index, now_ms.saturating_add(lasts_ms)));
-        self.starts.push(Start::Played { index, waited_ms, replaced, ssrc: None, withheld: 0 });
+        self.starts.push(Start::Played {
+            index,
+            due_ms,
+            waited_ms,
+            replaced,
+            ssrc: None,
+            withheld: 0,
+        });
         Some(Act::Play { index, to, restart: !first })
     }
 
@@ -430,6 +439,15 @@ impl LegFold {
         }
         ended_ms
     }
+}
+
+/// A stream falling due: its index, its due instant, and how long it
+/// waited past it for an address.
+#[derive(Debug, Clone, Copy)]
+struct Due {
+    index: usize,
+    due_ms: u64,
+    waited_ms: u64,
 }
 
 /// The outcome of stream `index`, due at `due_ms`, never played before its

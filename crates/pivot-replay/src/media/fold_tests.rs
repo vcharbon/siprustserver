@@ -110,7 +110,14 @@ fn a_stream_due_before_any_address_waits_for_the_answer_and_plays_to_it() {
     assert_eq!(acts, [Act::Play { index: 0, to: addr(RELAY_A), restart: false }]);
     assert_eq!(
         fold.starts(),
-        [Start::Played { index: 0, waited_ms: 295, replaced: None, ssrc: None, withheld: 0 }]
+        [Start::Played {
+            index: 0,
+            due_ms: 5,
+            waited_ms: 295,
+            replaced: None,
+            ssrc: None,
+            withheld: 0
+        }]
     );
 }
 
@@ -467,7 +474,14 @@ fn a_stream_waiting_through_a_refused_initial_invite_plays_to_the_address_the_ne
     assert_eq!(acts, [Act::Play { index: 0, to: addr(RELAY_A_LATER), restart: false }]);
     assert_eq!(
         fold.starts(),
-        [Start::Played { index: 0, waited_ms: 140, replaced: None, ssrc: None, withheld: 0 }],
+        [Start::Played {
+            index: 0,
+            due_ms: 660,
+            waited_ms: 140,
+            replaced: None,
+            ssrc: None,
+            withheld: 0
+        }],
         "the refusal took the early address back; the second INVITE's answer states the next"
     );
 }

@@ -93,6 +93,15 @@ pub struct StreamFigures {
     pub unheard: bool,
     pub lost_ms: u64,
     pub lost: Band,
+    /// Its first packet sent, the first its listener heard (as it arrived)
+    /// and its last sent, each in ms after its due instant: its start step
+    /// met, plus the step's offset. Absent where there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_sent_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_heard_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_sent_ms: Option<u64>,
 }
 
 impl StreamFigures {
@@ -189,10 +198,10 @@ pub fn figures(
     quality: ListenerQuality,
 ) -> Figures {
     let locals: BTreeMap<SocketAddr, &LegRun> = runs.iter().map(|run| (run.local, run)).collect();
-    let mut heard: BTreeMap<&str, BTreeSet<Numbered>> = BTreeMap::new();
+    let mut heard: BTreeMap<&str, Heard> = BTreeMap::new();
     for record in trace.records() {
         if let (Some(run), Some(n)) = (locals.get(&record.to), numbered(record)) {
-            heard.entry(run.plan.leg.as_str()).or_default().insert(n);
+            heard.entry(run.plan.leg.as_str()).or_default().entry(n).or_insert(record.at_ms);
         }
     }
     let streams: Vec<StreamFigures> = runs
@@ -223,12 +232,16 @@ struct Sent<'r> {
     packets: Vec<(u64, Numbered)>,
 }
 
+/// The packets a leg's endpoint took, each with the instant it first
+/// arrived.
+type Heard = BTreeMap<Numbered, u64>;
+
 /// How a stream an endpoint was to send began.
 #[derive(Clone, Copy)]
 enum Began {
-    /// It played after waiting `waited_ms` for an address, withholding
-    /// `withheld` packets.
-    Played { waited_ms: u64, withheld: u64 },
+    /// It fell due at `due_ms` and played after waiting `waited_ms` for an
+    /// address, withholding `withheld` packets.
+    Played { due_ms: u64, waited_ms: u64, withheld: u64 },
     /// It fell due at `due_ms` and never played, owing `lasts_ms`.
     Waited { due_ms: u64, lasts_ms: u64 },
 }
@@ -251,9 +264,9 @@ fn sent_streams<'r>(trace: &MediaTrace, run: &'r LegRun) -> Vec<Sent<'r>> {
     run.starts
         .iter()
         .filter_map(|start| match *start {
-            Start::Played { index, waited_ms, ssrc, withheld, .. } => {
+            Start::Played { index, due_ms, waited_ms, ssrc, withheld, .. } => {
                 let sent_packets = ssrc.and_then(|ssrc| packets.remove(&ssrc)).unwrap_or_default();
-                Some(sent(index, Began::Played { waited_ms, withheld }, sent_packets))
+                Some(sent(index, Began::Played { due_ms, waited_ms, withheld }, sent_packets))
             }
             Start::Waited { index, due_ms } => {
                 let played = run.plan.plays.iter().find(|p| p.index == index);
@@ -296,13 +309,13 @@ fn judged(
     sent: &Sent<'_>,
     runs: &[LegRun],
     peers: &Peers,
-    heard: &BTreeMap<&str, BTreeSet<Numbered>>,
+    heard: &BTreeMap<&str, Heard>,
     quality: ListenerQuality,
 ) -> StreamFigures {
     let Sent { run, stream, ptime_ms, opaque, start, packets: ref sent } = *sent;
     let took = |other: &LegRun| {
         let got = heard.get(other.plan.leg.as_str());
-        sent.iter().filter(|(_, n)| got.is_some_and(|got| got.contains(n))).count()
+        sent.iter().filter(|(_, n)| got.is_some_and(|got| got.contains_key(n))).count()
     };
     let may_hear = peers.get(&run.plan.leg);
     let candidates: Vec<&LegRun> = runs
@@ -316,16 +329,20 @@ fn judged(
         .max_by_key(|(count, _)| *count)
         .map(|(_, other)| other);
     let until_ms = listener.map_or_else(|| unheard_until(run, &candidates), |l| l.ended_ms);
-    let (played, waited_ms, withheld) = match start {
-        Began::Played { waited_ms, withheld } => (true, waited_ms, withheld),
+    let (played, due_ms, waited_ms, withheld) = match start {
+        Began::Played { due_ms, waited_ms, withheld } => (true, due_ms, waited_ms, withheld),
         Began::Waited { due_ms, lasts_ms } => {
-            (false, until_ms.min(due_ms.saturating_add(lasts_ms)).saturating_sub(due_ms), 0)
+            let owed_ms = until_ms.min(due_ms.saturating_add(lasts_ms)).saturating_sub(due_ms);
+            (false, due_ms, owed_ms, 0)
         }
     };
     let counted: Vec<&Numbered> =
         sent.iter().filter(|(at, _)| *at <= until_ms).map(|(_, n)| n).collect();
     let got = listener.and_then(|l| heard.get(l.plan.leg.as_str()));
-    let was_heard = |n: &Numbered| got.is_some_and(|got| got.contains(n));
+    let was_heard = |n: &Numbered| got.is_some_and(|got| got.contains_key(n));
+    let after_due = |at_ms: u64| at_ms.saturating_sub(due_ms);
+    let first_heard_ms =
+        counted.iter().find_map(|n| got.and_then(|got| got.get(*n))).map(|at_ms| after_due(*at_ms));
     let cut_packets = counted.iter().position(|n| was_heard(n)).unwrap_or(counted.len());
     let heard_count = counted.iter().filter(|n| was_heard(n)).count();
     let lost_packets = counted.len().saturating_sub(cut_packets).saturating_sub(heard_count);
@@ -352,6 +369,9 @@ fn judged(
         unheard,
         lost_ms,
         lost: Band::of(lost_ms, quality),
+        first_sent_ms: sent.first().map(|(at_ms, _)| after_due(*at_ms)),
+        first_heard_ms,
+        last_sent_ms: sent.last().map(|(at_ms, _)| after_due(*at_ms)),
     }
 }
 

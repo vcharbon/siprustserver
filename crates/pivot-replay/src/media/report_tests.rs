@@ -41,6 +41,27 @@ fn a_loss_after_the_start_past_500_ms_fails_and_one_past_200_ms_is_shown_degrade
 }
 
 #[test]
+fn the_report_states_the_thresholds_its_bands_are_cut_at_and_a_report_stating_none_reads() {
+    let (media, _) = judged(&[], &runs(10_000));
+    assert_eq!(media.thresholds, Some(Thresholds { normal_up_to_ms: 200, failing_past_ms: 500 }));
+    let text = serde_json::to_value(&media).unwrap();
+    assert_eq!(
+        text["thresholds"],
+        serde_json::json!({"normal_up_to_ms": 200, "failing_past_ms": 500})
+    );
+    let mut older = text;
+    older.as_object_mut().unwrap().remove("thresholds");
+    for stream in older["figures"]["streams"].as_array_mut().unwrap() {
+        for field in ["first_sent_ms", "first_heard_ms", "last_sent_ms"] {
+            stream.as_object_mut().unwrap().remove(field);
+        }
+    }
+    let read: MediaReport = serde_json::from_value(older).unwrap();
+    assert_eq!(read.thresholds, None);
+    assert_eq!(read.figures.streams[0].first_sent_ms, None);
+}
+
+#[test]
 fn a_stream_no_leg_of_its_call_has_an_endpoint_to_hear_fails_nothing() {
     let alone = &runs(10_000)[..1];
     let (media, failures) = judged(&[], alone);
@@ -147,6 +168,7 @@ fn the_wait_for_an_address_adds_to_the_cut_and_the_sum_is_banded() {
     let waited = |runs: &mut Vec<LegRun>, ms| {
         runs[0].starts = vec![Start::Played {
             index: 0,
+            due_ms: 0,
             waited_ms: ms,
             replaced: None,
             ssrc: Some(0xA),

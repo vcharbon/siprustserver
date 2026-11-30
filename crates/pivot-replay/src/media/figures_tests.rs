@@ -78,6 +78,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             stated: stated(RELAY_A),
             starts: vec![Start::Played {
                 index: 0,
+                due_ms: 0,
                 waited_ms: 0,
                 replaced: None,
                 ssrc: Some(0xA),
@@ -211,8 +212,22 @@ fn each_play_is_matched_to_its_own_source_whatever_the_plays_before_sent() {
     second.index = 1;
     runs[0].plan.plays.push(second);
     runs[0].starts = vec![
-        Start::Played { index: 0, waited_ms: 0, replaced: None, ssrc: Some(0xC), withheld: 0 },
-        Start::Played { index: 1, waited_ms: 0, replaced: None, ssrc: Some(0xB), withheld: 0 },
+        Start::Played {
+            index: 0,
+            due_ms: 0,
+            waited_ms: 0,
+            replaced: None,
+            ssrc: Some(0xC),
+            withheld: 0,
+        },
+        Start::Played {
+            index: 1,
+            due_ms: 0,
+            waited_ms: 0,
+            replaced: None,
+            ssrc: Some(0xB),
+            withheld: 0,
+        },
     ];
     let records: Vec<_> = sent_and_relayed(10, &(0..10).collect::<Vec<u16>>())
         .into_iter()
@@ -225,10 +240,45 @@ fn each_play_is_matched_to_its_own_source_whatever_the_plays_before_sent() {
 }
 
 #[test]
+fn a_stream_s_instants_count_from_its_due_instant_the_first_heard_as_it_arrived() {
+    let mut runs = runs(10_000);
+    runs[0].starts = vec![Start::Played {
+        index: 0,
+        due_ms: 1_000,
+        waited_ms: 0,
+        replaced: None,
+        ssrc: Some(0xA),
+        withheld: 0,
+    }];
+    let records: Vec<_> = sent_and_relayed(10, &[2, 3, 4, 6, 7, 8, 9])
+        .into_iter()
+        .map(|(from, to, ssrc, seq, at)| (from, to, ssrc, seq, at + 1_005))
+        .collect();
+    let figures = figures_of(&trace(&records), &runs);
+    let s = &figures.streams[0];
+    assert_eq!(
+        (s.first_sent_ms, s.first_heard_ms, s.last_sent_ms),
+        (Some(5), Some(46), Some(185)),
+        "sent from 1005 ms, packet 2 arriving at 1046 ms, the last sent at 1185 ms"
+    );
+}
+
+#[test]
+fn a_stream_that_never_played_states_no_instant() {
+    let mut runs = runs(10_000);
+    runs[0].starts = vec![Start::Waited { index: 0, due_ms: 500 }];
+    let figures = figures_of(&trace(&[]), &runs);
+    let s = &figures.streams[0];
+    assert!(!s.played);
+    assert_eq!((s.first_sent_ms, s.first_heard_ms, s.last_sent_ms), (None, None, None));
+}
+
+#[test]
 fn packets_withheld_through_a_closed_direction_are_shown_and_are_no_loss() {
     let mut runs = runs(10_000);
     runs[0].starts = vec![Start::Played {
         index: 0,
+        due_ms: 0,
         waited_ms: 0,
         replaced: None,
         ssrc: Some(0xA),
