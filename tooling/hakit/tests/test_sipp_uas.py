@@ -1,7 +1,8 @@
 """The base UAS callee against SIPp peer callers on loopback.
 
 Each pairing puts a request where one can land in the dialog (before the ACK,
-mid-call, a CANCEL during the ring) or has the callee originate, and checks
+mid-call, a CANCEL during the ring, a stale copy of the initial INVITE) or has
+the callee originate, and checks
 both SIPp processes end as the pairing states: `ok` (both exit 0, every call
 successful) or a callee failure on one stat column with the peer exiting 0.
 The ring is 1 s, the callee's gap 500 ms. Needs `sipp` on PATH.
@@ -37,6 +38,7 @@ CASES = [
     Case("peer-uac-requests-mid-call.xml", "ok"),
     Case("peer-uac-cancel-ring.xml", "ok"),
     Case("peer-uac-invite-copy-after-200.xml", "ok"),
+    Case("peer-uac-invite-copy-after-ack.xml", "ok"),
     Case("peer-uac-answers-callee-reinvites.xml", "ok", service="reinvite"),
     Case("peer-uac-no-ack-bye.xml", "FailedTestDoesntMatch"),
     Case("peer-uac-no-ack-options-bye.xml", "FailedTestDoesntMatch"),
