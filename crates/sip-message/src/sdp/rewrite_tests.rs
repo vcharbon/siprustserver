@@ -36,6 +36,33 @@ fn rejected_streams_and_declined_bookings_ride_verbatim() {
     assert_eq!(offers, 1, "only the live stream was offered");
 }
 
+/// A media section's explicit RTCP address (RFC 3605 §2.1) follows its
+/// rebooked RTP port: one above it, at the rewritten address where it names
+/// one; a section whose port was not rebooked keeps its own as stored, and
+/// an RTCP address naming no IPv4 one, as a `c=` line naming none, rides
+/// verbatim.
+#[test]
+fn an_explicit_rtcp_address_follows_its_section_s_rebooked_port_and_address() {
+    let sdp = "c=IN IP4 192.0.2.10\r\n\
+               m=audio 49170 RTP/AVP 0\r\na=rtcp:53020 IN IP4 192.0.2.11\r\n\
+               m=audio 49180 RTP/AVP 0\r\na=rtcp:53022\r\n\
+               m=audio 49190 RTP/AVP 0\r\na=rtcp:53024 IN IP4 192.0.2.12\r\n\
+               m=audio 49200 RTP/AVP 0\r\na=rtcp:53026 IN IP6 2001:db8::1\r\n";
+    let mut booked = 0u16;
+    let out = rewrite_connection_and_ports(sdp, Some("127.0.0.9"), |_| {
+        booked += 1;
+        (booked != 3).then_some(40_000 + 2 * booked)
+    });
+    assert_eq!(
+        out,
+        "c=IN IP4 127.0.0.9\r\n\
+         m=audio 40002 RTP/AVP 0\r\na=rtcp:40003 IN IP4 127.0.0.9\r\n\
+         m=audio 40004 RTP/AVP 0\r\na=rtcp:40005\r\n\
+         m=audio 49190 RTP/AVP 0\r\na=rtcp:53024 IN IP4 192.0.2.12\r\n\
+         m=audio 40008 RTP/AVP 0\r\na=rtcp:53026 IN IP6 2001:db8::1\r\n"
+    );
+}
+
 /// A line the m= grammar does not fit is not guessed at: the port field is
 /// `port ["/" integer]` (RFC 8866 §9), as the document reader reads it.
 #[test]
