@@ -164,8 +164,8 @@ async fn depart_w0(n: &Node) {
 }
 
 /// **A displaced deferred terminal is evicted whatever its primary.** The
-/// primary departed; the terminal a takeover copy here deferred to it was
-/// replaced on its ref by a retry. A discharge of the terminal would end the
+/// primary departed; the terminal a takeover copy here wrote and deferred to
+/// it was replaced on its ref by the primary's retry. A discharge of the terminal would end the
 /// retry its ref now names: the reap releases the replaced call's own key and
 /// counts its CDR lost, once, writes no CDR, and keeps the retry's replica.
 #[tokio::test(start_paused = true)]
@@ -177,8 +177,9 @@ async fn a_displaced_deferred_terminal_of_a_departed_primary_is_evicted() {
     let terminal = as_call(answered(1, 2, CallModelState::Terminated), "first-key");
     let retry = as_call(unanswered(1, 0, CallModelState::Active), "retry-key");
     let call_ref = terminal.call.call_ref.clone();
-    let origin_now_ms = Some(n.clock.now_ms());
-    for (call, (p, b), ttl_ms) in [(&terminal, (1, 2), 30_000), (&retry, (1, 0), 600_000)] {
+    let primary_now_ms = Some(n.clock.now_ms());
+    let written = [(&terminal, (1, 2), 30_000, None), (&retry, (1, 0), 600_000, primary_now_ms)];
+    for (call, (p, b), ttl_ms, origin_now_ms) in written {
         let opts = PutOpts {
             origin_now_ms,
             incarnation: Some(call.call.incarnation().to_string()),
