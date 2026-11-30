@@ -532,8 +532,9 @@ stream confirms the primary dead, and relays what reaches it while it hears the
 primary (ADR-0047 D1); a thawed primary acts on no call until its backup caught
 up (ADR-0045 12). Two copies then act at once only behind a two-plane partition,
 where the stream confirms a live primary dead while the proxy routes to the
-backup, or past `B2BUA_THAW_CATCHUP_MS`, when the thawed primary's held work
-proceeds against a takeover it has not read.
+backup, past `B2BUA_THAW_CATCHUP_MS`, when the thawed primary's held work
+proceeds against a takeover it has not read, or when a primary froze holding
+a write it never sent and its backup took the call over from an older copy.
 
 Each copy carries a state stamp in the store envelope: the vector of its last
 write that changed a compared field, set at the one site that bumps the vector.
