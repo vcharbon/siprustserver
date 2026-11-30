@@ -116,16 +116,22 @@ the signalling setting up the call the media rides. A cut case asks for its medi
 document holds a stream. A case asking for media on a lane whose target carries none runs its
 signalling alone, and its cell's informative `planes` line says media was not exercised there;
 on a lane whose target carries media, it is replayed in **shape mode** and the line says the
-mode and the streams played and not played.
+mode, the streams judged and those of them never played, those not played and those due after
+their leg's media ended.
 
 **Shape mode**:
 How a lane carrying media injects a case's media: each leg's endpoint plays its actor's streams
 in their captured shape and timing (talkspurts, silences, events, packet time) in a synthetic
 voice, a G.729 stream as **opaque frames** of its size and timing, and listens for the system's.
-The base asks it of a hosted lane whose target carries media for each cell asking for media,
-and rewrites every description there. The cell's `media` line fails on a stream cut at its
-start or lost after it past 500 ms; 200 ms to 500 ms is shown as degraded. Its figures sit in
-the bundle's `media.json`, its `planes` line says what was played
+Each endpoint plays only a payload type its leg negotiated and withholds while its leg's
+direction is closed. The base asks it of a hosted lane whose target carries media for each cell
+asking for media, and rewrites every description there. What a stream's listener missed at its
+start is the wait for an address and the cut together, all the stream owed where it never
+played; the cell's `media` line fails where that, or the loss after it, passes 500 ms; 200 ms
+to 500 ms is shown as degraded, and a stream heard not at all is `unheard`, never normal. Every
+stream an endpoint was to play has one outcome: judged, not played for a stated reason, or due
+after its leg's media ended. Its figures sit in the bundle's `media.json`, its `planes` line
+says what was played
 ([PCAP2TEST_PIVOT_V3 §12.1](../PCAP2TEST_PIVOT_V3.md#121-shape-mode-on-the-hosted-lane)).
 _Avoid_: "media replay" alone: **exact mode** sends the captured packets themselves.
 

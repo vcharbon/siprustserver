@@ -695,28 +695,48 @@ for it plays one PCMU stream each way.
   comfort-noise frame): its figures hold, its audio is not judged, and its lines say so. A
   stream of another payload type, of more than one, or of another payload type or packet time
   than its leg's first played stream (one player per leg) is not played and its cell says
-  why. A stream due before the system stated an address waits for
-  one, and the wait is a figure of its own. A `sut` stream is the leg's reference: what the
-  capture shows the system sending. The leg's endpoint stops at its dialog's end.
+  why. A `sut` stream is the leg's reference: what the capture shows the system sending.
+- **The endpoint obeys what its leg negotiated** (RFC 3264 §5.1, §6.1, §8.4): a stream whose
+  payload type the leg's latest descriptions, its own and the system's, do not both list is
+  not played ("not negotiated"); while its own description does not send, or the system's
+  does not receive or states no address, every packet due is withheld (it takes no sequence
+  number and the timestamp follows the time), from its own offer on until an answer opens the
+  direction again. RTCP follows the first played stream that had it: its captured report
+  count at most, its span over that count apart, never closer than 5 s (RFC 3550 §6.2).
+- **A stream's outcome**: each stream an endpoint was to play ends in exactly one. It is
+  judged where it played, or where it fell due and was still waiting for an address (or for a
+  refusal of its leg's initial INVITE to be lifted) when its leg's media ended, or the run did;
+  it is not played for a stated reason (its step never met, its payload type not negotiated, a
+  format its leg's player does not play); or it is "ended before it was due" where its due
+  instant is after its leg's media end. One with no outcome, or several, fails the cell
+  (`media-unaccounted`, on its `media` line). A leg's media ends at a BYE either way, or at a
+  failure final to its initial INVITE (a CANCEL's 487 among them) that no new initial INVITE of
+  the leg follows; a refused re-INVITE ends nothing.
 - **The judgement** runs at the cell's end, off the recording (`media.json` in the bundle):
-  per stream played, the packets sent, those counted (sent up to its listener's dialog end),
-  those its listener (a leg of its call: the caller's for an attempt's, an attempt's for the
-  caller's) heard, matched by SSRC, sequence and timestamp, the cut at the start and
-  the loss after it in milliseconds, banded at 200 ms (normal) and 500 ms (degraded, shown);
-  per leg, what its endpoint sent and heard, its RTCP port's datagrams apart; the media rules'
-  findings by kind and the party
-  they charge, and what the system forwarded per hop. A cut or a loss past 500 ms fails the
-  cell (`media-lost`, on its `media` line), but for a stream no leg of its call has an endpoint
-  to hear; the findings fail nothing.
+  per stream judged, the packets sent (matched by the SSRC its player gave each play), those
+  counted (sent up to its listener's dialog end), those its listener (a leg of its call: the
+  caller's for an attempt's, an attempt's for the caller's) heard, matched by SSRC, sequence
+  and timestamp, and those withheld. What the listener missed at the start is the wait for an
+  address and the cut (the counted packets sent before the first heard) together; for a stream
+  that never played, all it owed from its due instant to the end of what is counted, its own
+  length at most. It and the loss after it are banded at 200 ms (normal) and 500 ms (degraded,
+  shown); a stream its listener heard none of is `unheard`, degraded at least. Per leg, what
+  its endpoint sent and heard, its RTCP port's datagrams apart; the media rules' findings by
+  kind and the party they charge, and what the system forwarded per hop. What was missed at a
+  start, or lost after it, past 500 ms fails the cell (`media-lost`, on its `media` line), but
+  for a stream no leg of its call has an endpoint to hear; the findings fail nothing.
 - **The lines** in `verifications.json`: `media` (the one that decides: failing on each
-  `media-lost`, else passing with the worst cut and loss and each degradation), then
-  informative ones: `media-mode` (shape, synthetic audio, how many streams carried opaque
-  frames), one `media-stream` per stream played (its route, sent, counted, heard, its cut and
-  loss in ms with their bands, its wait), one `media-leg` per leg (sent, heard, the sources it
-  heard and the system's own among them, the addresses stated, the capture's reference, each
-  stream not played and why) and `media-rules` (the findings by kind, the party they charge,
-  whether a test would gate on them). The rig's `planes` line says the mode and the streams
-  played and not played where the bundle holds `media.json`.
+  `media-lost` and `media-unaccounted`, else passing with the most missed at a start, the
+  worst loss and each degradation), then informative ones: `media-mode` (shape, synthetic
+  audio, how many streams carried opaque frames), one `media-stream` per stream judged (its
+  route, sent, counted, heard, what was missed at its start with its band and its two parts,
+  `unheard` where it is, the loss after it with its band, the packets withheld), one
+  `media-leg` per leg (sent, heard, the sources it heard and the system's own among them, the
+  addresses stated, the capture's reference, each stream not played and why, each due after
+  its leg ended) and `media-rules` (the findings by kind, the party they charge, whether a
+  test would gate on them). The rig's `planes` line says the mode, the streams judged and
+  those never played, those not played and those due after their leg's media ended, where the
+  bundle holds `media.json`.
 
 ## 13. Validation
 
