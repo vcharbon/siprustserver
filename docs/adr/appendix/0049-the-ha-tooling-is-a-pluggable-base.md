@@ -255,8 +255,10 @@ made. A run profile joins the two.
    detail's leading words such as an RFC audit finding's rule id
    (`in_dialog`), only for a fault whose stated mechanism outlasts an
    in-dialog transaction's timeout (a total outage) or reorders a dialog's
-   requests, which an RFC-compliant receiver refuses (RFC 3261 §12.2.2),
-   each impact charged to the window holding its instant. One exception for the unexpected ending: a catalog
+   requests, which an RFC-compliant receiver refuses (RFC 3261 §12.2.2), or
+   for a split residual the budget bounds by a call count (a whole-process
+   freeze over an answer not yet replicated, ADR-0055 appendix), each impact
+   charged to the window holding its instant. One exception for the unexpected ending: a catalog
    leg declared `after_consult` opens only after an in-dialog consult of a
    decision service that another leg (`by`) asks for, and the catalog states
    the answers the consult's contract gives `by` when that service fails
