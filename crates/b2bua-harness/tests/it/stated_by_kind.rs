@@ -313,3 +313,106 @@ async fn an_accept_declared_for_the_2xx_rides_the_200() {
     assert_eq!(nth(&to_alice, "SIP/2.0 200 ", "INVITE", 0).lines("Accept"), ["application/sdp"]);
     assert!(nth(&to_alice, "INVITE ", "INVITE", 0).lines("Accept").is_empty());
 }
+
+/// The originated face declares `Accept: application/sdp`.
+fn accepting_toward_the_called_party(route: &mut RouteDecision) {
+    route.features.advertise_capabilities = Some(AdvertiseCapabilitiesFeature {
+        toward_originator: None,
+        toward_originated: Some(AdvertisedCapabilities {
+            allow: None,
+            supported: None,
+            accept: tokens(&["application/sdp"]),
+        }),
+        by_kind: Vec::new(),
+    });
+}
+
+/// A face's declared `Accept` stands over the caller's on the dialled INVITE
+/// and on her relayed re-INVITE; an ACK, which admits none (RFC 3261 §20
+/// Table 2), carries none.
+#[tokio::test(start_paused = true)]
+async fn a_faces_declared_accept_rides_every_request_that_admits_one() {
+    let s = scene("advertised-face-accept", accepting_toward_the_called_party).await;
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_sdp(OFFER)
+        .with_header("Accept", "text/plain")
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    s.bob.receive("INVITE").await.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    let mut reinvite = dialog
+        .send_request(sip_message::generators::InDialogMethod::Invite)
+        .with_sdp(ALICE_REOFFER)
+        .with_header("Accept", "text/plain")
+        .send()
+        .await;
+    s.bob.receive("INVITE").await.respond(200, "OK").with_sdp(BOB_REANSWER).await;
+    reinvite.expect(200).await;
+    dialog.ack(None).await;
+    s.bob.receive("ACK").await;
+    s.hangup(&mut dialog).await;
+
+    let (b2bua, bob) = (s.b2bua.addr, s.bob.addr());
+    let report = s.finish().await;
+    let to_bob = sent(&report, b2bua, bob);
+    assert_eq!(nth(&to_bob, "INVITE ", "INVITE", 0).lines("Accept"), ["application/sdp"]);
+    assert_eq!(nth(&to_bob, "INVITE ", "INVITE", 1).lines("Accept"), ["application/sdp"]);
+    for ack in to_bob.iter().filter(|m| m.start.starts_with("ACK ")) {
+        assert!(ack.lines("Accept").is_empty(), "{}", ack.what());
+    }
+}
+
+/// The numbering-plan scene: each call's `X-Api-Call` plan is its decision.
+async fn plan_scene(name: &str) -> B2buaScene {
+    B2buaScene::with_b2bua(name, |_bob_port| {
+        B2buaSut::builder(Arc::new(ScriptedDecisionEngine::numbering_plan()))
+    })
+    .await
+}
+
+/// A decision's statement by kind as its JSON states it: the kind externally
+/// tagged in kebab-case, the face by name.
+#[tokio::test(start_paused = true)]
+async fn a_plan_states_a_header_by_kind_in_its_json_form() {
+    let s = plan_scene("stated-by-kind-plan").await;
+    let plan = serde_json::json!({
+        "destination": {"host": "127.0.0.1", "port": b2bua_harness::BOB_PORT},
+        "stated_headers": {"by_kind": [{
+            "kind": {"response": {"to": "dialog-creating-invite", "statuses": {"class": 1}}},
+            "toward": "originator",
+            "headers": {"X-Ring": ["ringing"]},
+        }, {
+            "kind": {"request": {"method": "BYE"}},
+            "headers": {"X-Bye": ["bye"]},
+        }]},
+    })
+    .to_string();
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_sdp(OFFER)
+        .with_header("X-Api-Call", &plan)
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    s.hangup(&mut dialog).await;
+
+    let (b2bua, alice, bob) = (s.b2bua.addr, s.alice.addr(), s.bob.addr());
+    let report = s.finish().await;
+    let to_alice = sent(&report, b2bua, alice);
+    assert_eq!(nth(&to_alice, "SIP/2.0 180 ", "INVITE", 0).lines("X-Ring"), ["ringing"]);
+    assert!(nth(&to_alice, "SIP/2.0 200 ", "INVITE", 0).lines("X-Ring").is_empty());
+    assert_eq!(nth(&sent(&report, b2bua, bob), "BYE ", "BYE", 0).lines("X-Bye"), ["bye"]);
+}

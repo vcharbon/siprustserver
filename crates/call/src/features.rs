@@ -109,18 +109,19 @@ pub struct RelayFirst18xTo180Feature {
 }
 
 /// One face's advertised capability set: the accepted methods (`Allow`, RFC
-/// 3261 §20.5) and the understood option tags (`Supported`, §20.37), each as
-/// its token list. This is the **replicated encoding** of the typed capability
-/// value the SIP layer advertises — the data model holds tokens, not headers,
-/// because it takes no `sip-message` dependency (ADR-0008).
+/// 3261 §20.5), the understood option tags (`Supported`, §20.37) and the
+/// acceptable body types (`Accept`, §20.1), each as its list of entries. This
+/// is the **replicated encoding** of the typed capability value the SIP layer
+/// advertises — the data model holds text, not headers, because it takes no
+/// `sip-message` dependency (ADR-0008).
 ///
-/// The two halves are stated INDEPENDENTLY, so narrowing the methods never
+/// The three halves are stated INDEPENDENTLY, so narrowing the methods never
 /// forces a caller to restate (and freeze a copy of) the stack's option tags.
 /// Per half: absent = advertise the stack's value for it; present and empty =
 /// advertise the empty set, a value-less header line (§20.5 reads that as
-/// "accepts no methods" — deliberately different from omitting the header); a
-/// token that is not an RFC 3261 §25.1 `token` is dropped at the SIP boundary
-/// and never reaches the wire.
+/// "accepts no methods" — deliberately different from omitting the header); an
+/// entry that is not an RFC 3261 §25.1 `token` (a media range for `Accept`) is
+/// dropped at the SIP boundary and never reaches the wire.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdvertisedCapabilities {
     /// Accepted methods, e.g. `["INVITE", "ACK", "CANCEL", "BYE"]`.
@@ -235,8 +236,9 @@ pub struct FeatureActivations {
     pub refer: Option<ReferFeature>,
     pub relay_first_18x_to_180: Option<RelayFirst18xTo180Feature>,
     pub no_answer_ms: Option<i64>,
-    /// Per-face `Allow`/`Supported` advertisement. Absent — and absent for one
-    /// face — means "advertise the stack default there".
+    /// Per-face `Allow`/`Supported`/`Accept` advertisement, and by message
+    /// kind. Absent — and absent for one face — means "advertise the stack
+    /// default there".
     pub advertise_capabilities: Option<AdvertiseCapabilitiesFeature>,
     /// RFC 7315 §5.6 charging correlation on originated legs. Absent means the
     /// stack stamps none.
