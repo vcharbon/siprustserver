@@ -1,7 +1,8 @@
 //! A decision's statements and advertisements by message kind
 //! (`StatedHeaders::by_kind`, `AdvertiseCapabilitiesFeature::by_kind`): a
 //! statement rides the messages its kind names on its face, after the wider
-//! scopes and resolved against what they left ([`headers`]); a kind's
+//! scopes and resolved against what they left ([`headers`]), the answers the
+//! stack builds itself included ([`stack_answers`]); a kind's
 //! advertised halves stand on the message it names where the face's
 //! declaration is read, the face's own halves beside them, and every other
 //! message keeps the face's set or the relayed one ([`advertised`]), a
@@ -11,6 +12,7 @@
 mod advertised;
 mod headers;
 mod relayed_requests;
+mod stack_answers;
 mod stack_requests;
 
 use std::net::SocketAddr;
