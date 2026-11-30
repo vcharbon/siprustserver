@@ -113,9 +113,18 @@ fn stand_anchored(rt: &tokio::runtime::Runtime, withholds_callee: bool) -> Ancho
     Anchored { h, b2bua, released, _notices: notices }
 }
 
-/// The run-spec of the media cell on a hosted lane stating `lane` (its
-/// `sdp` and `media`), alice and bob each on a loopback address of their own.
-fn run_spec(lane: serde_json::Value, ingress: SocketAddr, out: &Path) -> serde_json::Value {
+/// A cell: its case directory, and the fields its hosted lane block states
+/// (its `sdp` and `media`).
+type Cell = (PathBuf, serde_json::Value);
+
+/// The run-spec of the case at `case` on a hosted lane stating `lane`,
+/// alice and bob each on a loopback address of their own.
+fn run_spec(
+    case: &Path,
+    lane: &serde_json::Value,
+    ingress: SocketAddr,
+    out: &Path,
+) -> serde_json::Value {
     let mut block = serde_json::json!({
         "kind": "hosted", "name": "hosted", "ingress": ingress.to_string(), "egress_endpoint": "callee"
     });
@@ -123,7 +132,7 @@ fn run_spec(lane: serde_json::Value, ingress: SocketAddr, out: &Path) -> serde_j
         block[key] = value.clone();
     }
     serde_json::json!({
-        "case": fixture(CELL),
+        "case": case,
         "out_dir": out,
         "lane": block,
         "run": {
@@ -133,13 +142,13 @@ fn run_spec(lane: serde_json::Value, ingress: SocketAddr, out: &Path) -> serde_j
     })
 }
 
-/// The cell lines of a batch running one cell per `lanes` entry, in their
-/// order, and each cell's bundle.
+/// The cell lines of a batch running `cells`, in their order, and each
+/// cell's bundle.
 fn batch(
     dir: &Path,
     ingress: SocketAddr,
     metrics: SocketAddr,
-    lanes: &[serde_json::Value],
+    cells: &[Cell],
 ) -> (Vec<serde_json::Value>, Vec<PathBuf>) {
     let spec = dir.join("batch-spec.json");
     let batch =
@@ -152,12 +161,12 @@ fn batch(
         .stdout(Stdio::piped())
         .spawn()
         .expect("the batch process");
-    let bundles: Vec<PathBuf> = (0..lanes.len()).map(|i| dir.join(format!("cell-{i}"))).collect();
+    let bundles: Vec<PathBuf> = (0..cells.len()).map(|i| dir.join(format!("cell-{i}"))).collect();
     {
         let mut stdin = child.stdin.take().expect("its stdin");
-        for (lane, out) in lanes.iter().zip(&bundles) {
+        for ((case, lane), out) in cells.iter().zip(&bundles) {
             let path = out.with_extension("spec.json");
-            std::fs::write(&path, run_spec(lane.clone(), ingress, out).to_string())
+            std::fs::write(&path, run_spec(case, lane, ingress, out).to_string())
                 .expect("a run-spec");
             writeln!(stdin, "{}", path.display()).expect("a cell line");
         }
@@ -176,13 +185,13 @@ fn batch(
     (cells, bundles)
 }
 
-/// What a batch of `lanes` against an anchored B2BUA ([`stand_anchored`])
+/// What a batch of `cells` against an anchored B2BUA ([`stand_anchored`])
 /// left: each cell line and bundle, and what the relay answered each
 /// release.
 fn anchored_batch(
     run: &str,
     withholds_callee: bool,
-    lanes: &[serde_json::Value],
+    cells: &[Cell],
 ) -> (Vec<serde_json::Value>, Vec<PathBuf>, Vec<SessionReport>) {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
     let anchored = stand_anchored(&rt, withholds_callee);
@@ -193,8 +202,8 @@ fn anchored_batch(
     let dir = scratch(run);
     let (cells, bundles) = rt.block_on(async {
         tokio::task::spawn_blocking({
-            let (dir, addr, lanes) = (dir.clone(), anchored.b2bua.addr, lanes.to_vec());
-            move || batch(&dir, addr, metrics, &lanes)
+            let (dir, addr, cells) = (dir.clone(), anchored.b2bua.addr, cells.to_vec());
+            move || batch(&dir, addr, metrics, &cells)
         })
         .await
         .expect("the batch ran")
@@ -211,8 +220,31 @@ fn media(out: &Path) -> serde_json::Value {
     serde_json::from_str(&text).expect("media.json reads")
 }
 
-fn shape() -> serde_json::Value {
+fn shape_lane() -> serde_json::Value {
     serde_json::json!({ "sdp": "rewrite", "media": "shape" })
+}
+
+/// The media cell on a lane in shape mode.
+fn shape() -> Cell {
+    (fixture(CELL), shape_lane())
+}
+
+/// The media cell, alice's stream due 20 ms after her INVITE, long before
+/// the system states her an address in its answer: its copy under `run`'s
+/// scratch directory.
+fn due_at_the_invite(run: &str) -> PathBuf {
+    let case = scratch(&format!("{run}-case"));
+    std::fs::create_dir_all(case.join("resources")).expect("its resources directory");
+    for resource in ["offer.sdp", "answer.sdp"] {
+        let at = |dir: &Path| dir.join("resources").join(resource);
+        std::fs::copy(at(&fixture(CELL)), at(&case)).expect("a resource");
+    }
+    let text = std::fs::read_to_string(fixture(CELL).join("scenario.json")).expect("the case");
+    let mut document: serde_json::Value = serde_json::from_str(&text).expect("it reads");
+    document["media"]["streams"][0]["start"]["step"] = "s1".into();
+    let text = serde_json::to_string_pretty(&document).expect("it writes") + "\n";
+    std::fs::write(case.join("scenario.json"), text).expect("the early case");
+    case
 }
 
 #[test]
@@ -284,8 +316,26 @@ fn a_relay_never_told_the_callee_s_address_cuts_both_streams_and_fails_the_media
 }
 
 #[test]
+fn a_stream_due_before_the_system_stated_an_address_waits_for_it_and_is_heard_whole() {
+    let (cells, bundles, _) =
+        anchored_batch("early", false, &[(due_at_the_invite("early"), shape_lane())]);
+    assert_eq!(cells[0]["exit"], 0, "{cells:?}");
+    let media = media(&bundles[0]);
+    let alice = &media["figures"]["streams"][0];
+    assert!(alice["waited_ms"].as_u64().unwrap() > 0, "{alice}");
+    assert_eq!(
+        (&alice["cut_ms"], &alice["lost_ms"], &alice["heard"]),
+        (&0.into(), &0.into(), &30.into()),
+        "{alice}"
+    );
+}
+
+#[test]
 fn a_lane_that_replays_no_media_leaves_no_media_file_and_one_that_cannot_is_refused() {
-    let lanes = [serde_json::json!({ "sdp": "rewrite" }), serde_json::json!({ "media": "shape" })];
+    let lanes = [
+        (fixture(CELL), serde_json::json!({ "sdp": "rewrite" })),
+        (fixture(CELL), serde_json::json!({ "media": "shape" })),
+    ];
     let (cells, bundles, _) = anchored_batch("no-media", false, &lanes);
     assert_eq!(cells[0]["exit"], 0, "{cells:?}");
     assert!(!bundles[0].join("media.json").exists());

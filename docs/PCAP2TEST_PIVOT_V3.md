@@ -693,11 +693,13 @@ cell is refused, no description naming the endpoints that play).
   capture shows the system sending. The leg's endpoint stops at its dialog's end.
 - **The judgement** runs at the cell's end, off the recording (`media.json` in the bundle):
   per stream played, the packets sent, those counted (sent up to its listener's dialog end),
-  those its listener heard (matched by SSRC, sequence and timestamp), the cut at the start and
+  those its listener (a leg of its call: the caller's for an attempt's, an attempt's for the
+  caller's) heard, matched by SSRC, sequence and timestamp, the cut at the start and
   the loss after it in milliseconds, banded at 200 ms (normal) and 500 ms (degraded, shown);
   per leg, what its endpoint sent and heard; the media rules' findings by kind and the party
   they charge, and what the system forwarded per hop. A cut or a loss past 500 ms fails the
-  cell (`media-lost`, on its `media` line); the findings fail nothing.
+  cell (`media-lost`, on its `media` line), but for a stream no leg of its call has an endpoint
+  to hear; the findings fail nothing.
 
 ## 13. Validation
 

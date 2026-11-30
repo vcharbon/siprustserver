@@ -1,7 +1,6 @@
 use super::*;
 
 use media_harness::player::Codec;
-use pivot_schema::PivotV3;
 use rtp_trace::{Fate, Seen};
 use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
 
@@ -35,7 +34,7 @@ fn rtp(ssrc: u32, seq: u16) -> Seen {
 }
 
 /// A trace of `records`: (from, to, ssrc, seq, at_ms), stamped in order.
-fn trace(records: &[(&str, &str, u32, u16, u64)]) -> MediaTrace {
+pub(crate) fn trace(records: &[(&str, &str, u32, u16, u64)]) -> MediaTrace {
     let records = records
         .iter()
         .zip(1u64..)
@@ -51,15 +50,20 @@ fn trace(records: &[(&str, &str, u32, u16, u64)]) -> MediaTrace {
     MediaTrace::new(records)
 }
 
-/// Alice's leg, playing stream 0 at 20 ms, and Bob's, which only listens
-/// and whose dialog ended at `bob_ended_ms`.
-fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
-    let played = |stream| Played { index: 0, stream, codec: Codec::Pcmu, ptime_ms: 20 };
-    let document = PivotV3::from_json(include_str!(
+/// The alice-calls-bob fixture with a stream each way: one call, legs A
+/// and B.
+pub(crate) fn document() -> PivotV3 {
+    PivotV3::from_json(include_str!(
         "../../tests/fixtures/cells/alice-calls-bob-with-media/scenario.json"
     ))
-    .unwrap();
-    let stream = document.media.unwrap().streams.remove(0);
+    .unwrap()
+}
+
+/// Alice's leg, playing stream 0 at 20 ms, and Bob's, which only listens
+/// and whose dialog ended at `bob_ended_ms`.
+pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
+    let played = |stream| Played { index: 0, stream, codec: Codec::Pcmu, ptime_ms: 20 };
+    let stream = document().media.unwrap().streams.remove(0);
     let plan = |leg: &str, plays| LegPlan {
         leg: leg.into(),
         plays,
@@ -85,17 +89,25 @@ fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
     ]
 }
 
-/// Alice's ten packets, and the relay's copies to Bob of those `heard`.
-fn sent_and_relayed(heard: &[u16]) -> Vec<(&'static str, &'static str, u32, u16, u64)> {
-    let sent = (0..10u16).map(|seq| (ALICE, RELAY_A, 0xA, seq, u64::from(seq) * 20));
+/// Alice's `packets` packets, and the relay's copies to Bob of those
+/// `heard`.
+pub(crate) fn sent_and_relayed(
+    packets: u16,
+    heard: &[u16],
+) -> Vec<(&'static str, &'static str, u32, u16, u64)> {
+    let sent = (0..packets).map(|seq| (ALICE, RELAY_A, 0xA, seq, u64::from(seq) * 20));
     let relayed = heard.iter().map(|&seq| (RELAY_B, BOB, 0xA, seq, u64::from(seq) * 20 + 1));
     sent.chain(relayed).collect()
 }
 
+fn figures_of(trace: &MediaTrace, runs: &[LegRun]) -> Figures {
+    figures(trace, runs, &peers(&document()), ListenerQuality::DEFAULT)
+}
+
 #[test]
 fn the_cut_is_what_was_sent_before_the_first_heard_and_the_loss_what_went_missing_after() {
-    let trace = trace(&sent_and_relayed(&[2, 3, 4, 6, 7, 8, 9]));
-    let figures = figures(&trace, &runs(10_000), ListenerQuality::DEFAULT);
+    let trace = trace(&sent_and_relayed(10, &[2, 3, 4, 6, 7, 8, 9]));
+    let figures = figures_of(&trace, &runs(10_000));
     let [s] = figures.streams.as_slice() else { panic!("one stream: {figures:?}") };
     assert_eq!((s.stream, s.from_leg.as_str(), s.to_leg.as_deref()), (0, "A", Some("B")));
     assert_eq!((s.sent, s.counted, s.heard), (10, 10, 7));
@@ -107,20 +119,29 @@ fn the_cut_is_what_was_sent_before_the_first_heard_and_the_loss_what_went_missin
 
 #[test]
 fn what_was_sent_after_the_listener_s_dialog_ended_is_not_counted() {
-    let trace = trace(&sent_and_relayed(&[2, 3, 4]));
-    let figures = figures(&trace, &runs(100), ListenerQuality::DEFAULT);
+    let trace = trace(&sent_and_relayed(10, &[2, 3, 4]));
+    let figures = figures_of(&trace, &runs(100));
     let s = &figures.streams[0];
     assert_eq!((s.counted, s.heard, s.cut_ms, s.lost_ms), (6, 3, 40, 20), "sent up to 100 ms");
 }
 
 #[test]
 fn a_stream_no_endpoint_heard_is_cut_whole_and_a_foreign_source_is_the_system_s_own() {
-    let mut records = sent_and_relayed(&[]);
+    let mut records = sent_and_relayed(10, &[]);
     records.push((RELAY_B, BOB, 0xF, 0, 50));
-    let figures = figures(&trace(&records), &runs(10_000), ListenerQuality::DEFAULT);
+    let figures = figures_of(&trace(&records), &runs(10_000));
     let s = &figures.streams[0];
     assert_eq!((s.to_leg.as_deref(), s.heard, s.cut_ms, s.cut), (None, 0, 200, Band::Normal));
+    assert!(s.listened, "leg B, of its call, has an endpoint");
     assert_eq!(figures.legs[1].heard_foreign, 1);
+}
+
+#[test]
+fn a_leg_outside_the_stream_s_call_is_no_listener() {
+    let trace = trace(&sent_and_relayed(10, &[2, 3]));
+    let figures = figures(&trace, &runs(10_000), &Peers::new(), ListenerQuality::DEFAULT);
+    let s = &figures.streams[0];
+    assert_eq!((s.to_leg.as_deref(), s.listened, s.heard), (None, false, 0));
 }
 
 #[test]

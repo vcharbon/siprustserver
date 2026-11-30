@@ -10,7 +10,8 @@
 //!   and the party they charge, and decide nothing.
 //! - A cut at the start or a loss after it past the listener quality's
 //!   failing threshold fails the cell (a `media-lost` failure, on the
-//!   `media` line); a degradation is shown and fails nothing.
+//!   `media` line); a degradation is shown and fails nothing, and so is a
+//!   stream no leg of its call has an endpoint to hear.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -24,7 +25,7 @@ use scenario_harness::ListenerQuality;
 use serde::{Deserialize, Serialize};
 
 use super::director::LegRun;
-use super::figures::{figures, Band, Figures, StreamFigures};
+use super::figures::{figures, peers, Band, Figures, StreamFigures};
 use super::said;
 use crate::verifications::{Answer, Line};
 use crate::Failure;
@@ -85,7 +86,7 @@ pub fn judge(
     document: &PivotV3,
 ) -> (MediaReport, Vec<Finding>) {
     let quality = ListenerQuality::DEFAULT;
-    let figures = figures(trace, runs, quality);
+    let figures = figures(trace, runs, &peers(document), quality);
     let report = rules(trace, runs, negotiated, document);
     let locals: Vec<SocketAddr> = runs
         .iter()
@@ -115,11 +116,13 @@ pub fn judge(
     (media, failures)
 }
 
-/// The failures `stream` states: its cut, and its loss, each past `fails_past`.
+/// The failures `stream` states: its cut, and its loss, each past
+/// `fails_past`; none where no leg of its call has an endpoint to hear it.
 fn failures_of(stream: &StreamFigures, quality: ListenerQuality) -> Vec<Finding> {
     let fails_past_ms = u64::try_from(quality.fails_past.as_millis()).unwrap_or(u64::MAX);
     [(true, stream.cut_ms, stream.cut), (false, stream.lost_ms, stream.lost)]
         .into_iter()
+        .filter(|_| stream.listened)
         .filter(|(_, _, band)| *band == Band::Failing)
         .map(|(at_start, lost_ms, _)| Finding::MediaLost {
             stream: stream.stream,
@@ -221,11 +224,20 @@ fn kinds(report: &Report, locals: &[SocketAddr]) -> Vec<KindCount> {
 }
 
 /// Writes `media` into the bundle at `out_dir`.
-pub fn write(out_dir: &Path, media: &MediaReport) -> Result<(), Failure> {
-    let text = serde_json::to_string_pretty(media)
-        .map_err(|e| Failure::Environment(format!("serialize {FILE}: {e}")))?;
-    std::fs::write(out_dir.join(FILE), text + "\n")
-        .map_err(|e| Failure::Environment(format!("write {FILE}: {e}")))
+/// What kept it from being written, where it was not.
+pub fn write(out_dir: &Path, media: &MediaReport) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(media).map_err(|e| format!("serialize {FILE}: {e}"))?;
+    std::fs::write(out_dir.join(FILE), text + "\n").map_err(|e| format!("write {FILE}: {e}"))
+}
+
+/// Removes the media report a previous cell left in the bundle at
+/// `out_dir`, so that only the cell writing one has media lines.
+pub fn clear(out_dir: &Path) -> Result<(), Failure> {
+    match std::fs::remove_file(out_dir.join(FILE)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Failure::Environment(format!("remove a previous {FILE}: {e}"))),
+    }
 }
 
 /// The media report the bundle at `out_dir` holds, `None` where its cell
@@ -291,3 +303,7 @@ fn deciding(media: &MediaReport, verdict: &RunVerdict) -> Line {
     }
     line(MEDIA, Answer::Pass, said::passed(&media.figures.streams))
 }
+
+#[cfg(test)]
+#[path = "report_tests.rs"]
+mod tests;

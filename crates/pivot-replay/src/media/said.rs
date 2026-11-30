@@ -25,7 +25,8 @@ pub(super) fn mode(media: &MediaReport) -> String {
 pub(super) fn stream(s: &StreamFigures) -> String {
     let route = match &s.to_leg {
         Some(to) => format!("leg {} to leg {to}", s.from_leg),
-        None => format!("leg {}, heard by no endpoint", s.from_leg),
+        None if s.listened => format!("leg {}, heard by no endpoint", s.from_leg),
+        None => format!("leg {}, no leg of its call has an endpoint in this case", s.from_leg),
     };
     let late = match s.waited_ms {
         0 => String::new(),

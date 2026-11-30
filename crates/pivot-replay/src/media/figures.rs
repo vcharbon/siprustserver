@@ -1,6 +1,7 @@
 //! What came out of a shape-mode cell, off its media trace: per stream an
 //! endpoint played, the packets it sent, the listener that heard it (the
-//! endpoint of another leg that took the most of its packets, matched by
+//! endpoint of a leg of its call, the caller's leg for an attempt's and an
+//! attempt's for the caller's, that took the most of its packets, matched by
 //! SSRC, sequence number and timestamp: a relay that does not touch RTP
 //! keeps all three), the cut at the start (the packets sent before the
 //! first one heard) and the loss after it, each in milliseconds at the
@@ -12,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 
+use pivot_schema::PivotV3;
 use rtp_trace::{MediaRecord, MediaTrace};
 use scenario_harness::ListenerQuality;
 use serde::{Deserialize, Serialize};
@@ -53,6 +55,9 @@ pub struct StreamFigures {
     pub from_leg: String,
     /// The leg whose endpoint heard it; `None` where none did.
     pub to_leg: Option<String>,
+    /// Whether a leg of its call has an endpoint in the cell to hear it: a
+    /// case cut with one side of its call has none.
+    pub listened: bool,
     pub ptime_ms: u16,
     /// Its RTP packets sent.
     pub sent: u64,
@@ -111,8 +116,31 @@ fn numbered(record: &MediaRecord) -> Option<Numbered> {
     Some((rtp.ssrc.get(), rtp.seq.get(), rtp.timestamp.get()))
 }
 
-/// The figures of `runs` off `trace`, banded under `quality`.
-pub fn figures(trace: &MediaTrace, runs: &[LegRun], quality: ListenerQuality) -> Figures {
+/// Each leg of a call and the legs of that call that may hear it.
+pub type Peers = BTreeMap<String, BTreeSet<String>>;
+
+/// The peers of `document`'s legs: a call's caller leg and each of its
+/// attempts' legs hear each other.
+pub fn peers(document: &PivotV3) -> Peers {
+    let mut peers = Peers::new();
+    for call in &document.calls {
+        for attempt in &call.attempts {
+            let (caller, called) = (call.caller_leg.clone(), attempt.leg.clone());
+            peers.entry(caller.clone()).or_default().insert(called.clone());
+            peers.entry(called).or_default().insert(caller);
+        }
+    }
+    peers
+}
+
+/// The figures of `runs` off `trace`, each stream's listener among its
+/// leg's `peers`, banded under `quality`.
+pub fn figures(
+    trace: &MediaTrace,
+    runs: &[LegRun],
+    peers: &Peers,
+    quality: ListenerQuality,
+) -> Figures {
     let locals: BTreeMap<SocketAddr, &LegRun> = runs.iter().map(|run| (run.local, run)).collect();
     let mut heard: BTreeMap<&str, BTreeSet<Numbered>> = BTreeMap::new();
     for record in trace.records() {
@@ -123,7 +151,7 @@ pub fn figures(trace: &MediaTrace, runs: &[LegRun], quality: ListenerQuality) ->
     let streams: Vec<StreamFigures> = runs
         .iter()
         .flat_map(|run| sent_streams(trace, run))
-        .map(|sent| judged(&sent, runs, &heard, quality))
+        .map(|sent| judged(&sent, runs, peers, &heard, quality))
         .collect();
     let sent_ssrcs: BTreeSet<u32> = trace
         .records()
@@ -178,11 +206,12 @@ fn sent_streams<'r>(trace: &MediaTrace, run: &'r LegRun) -> Vec<Sent<'r>> {
         .collect()
 }
 
-/// The figures of `sent`: its listener the other leg that heard the most
-/// of it.
+/// The figures of `sent`: its listener the peer leg that heard the most of
+/// it.
 fn judged(
     sent: &Sent<'_>,
     runs: &[LegRun],
+    peers: &Peers,
     heard: &BTreeMap<&str, BTreeSet<Numbered>>,
     quality: ListenerQuality,
 ) -> StreamFigures {
@@ -191,10 +220,14 @@ fn judged(
         let got = heard.get(other.plan.leg.as_str());
         sent.iter().filter(|(_, n)| got.is_some_and(|got| got.contains(n))).count()
     };
-    let listener = runs
+    let may_hear = peers.get(&run.plan.leg);
+    let candidates: Vec<&LegRun> = runs
         .iter()
-        .filter(|other| other.plan.leg != run.plan.leg)
-        .map(|other| (took(other), other))
+        .filter(|other| may_hear.is_some_and(|peers| peers.contains(&other.plan.leg)))
+        .collect();
+    let listener = candidates
+        .iter()
+        .map(|other| (took(other), *other))
         .filter(|(count, _)| *count > 0)
         .max_by_key(|(count, _)| *count)
         .map(|(_, other)| other);
@@ -212,6 +245,7 @@ fn judged(
         stream,
         from_leg: run.plan.leg.clone(),
         to_leg: listener.map(|l| l.plan.leg.clone()),
+        listened: !candidates.is_empty(),
         ptime_ms,
         sent: count(sent.len()),
         counted: count(counted.len()),
@@ -268,4 +302,4 @@ fn leg_figures(trace: &MediaTrace, run: &LegRun, sent_ssrcs: &BTreeSet<u32>) -> 
 
 #[cfg(test)]
 #[path = "figures_tests.rs"]
-mod tests;
+pub(crate) mod tests;

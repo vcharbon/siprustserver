@@ -43,7 +43,7 @@ describe("the anchored call's streams on the case's legs", () => {
   const streams = out.media!.streams
 
   it("places each on the leg of its vantage, sent by the actor or by the system under test", () => {
-    expect(streams.map((s) => [s.leg, s.sender, s.observed.stream])).toEqual([
+    expect(streams.map((s) => [s.leg, s.sender, s.observed?.stream])).toEqual([
       ["A", "peer", 0],
       ["B", "peer", 1],
       ["B", "sut", 2],
@@ -149,7 +149,7 @@ describe("a stream the case does not place", () => {
 
   it("is flagged where it sits when its hop is no vantage of the case", () => {
     const out = media(altered((s) => ({ ...s, hop: 1 })))
-    expect(out.media!.streams.map((s) => s.observed.stream)).toEqual([1, 2, 3])
+    expect(out.media!.streams.map((s) => s.observed?.stream)).toEqual([1, 2, 3])
     expect(out.flags).toEqual([
       expect.objectContaining({ kind: MEDIA_OFF_THE_CUT, detail: expect.stringContaining("group 0 stream 0 (leg 0 hop 1)") })
     ])

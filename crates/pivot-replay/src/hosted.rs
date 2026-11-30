@@ -202,6 +202,7 @@ fn body(
     let bound: Bound = rt.block_on(crate::lanes::bind::endpoints(&binder, case));
     let egress = bound.egress_addr(lane.egress_endpoint, case.no_dial())?;
     let agents = actors_on_endpoints(case, &bound.agents)?;
+    crate::media::report::clear(lane.out_dir)?;
     let director = match lane.media_replay {
         MediaReplay::None => None,
         MediaReplay::Shape => {
@@ -259,7 +260,7 @@ fn body(
     if let Some(director) = director {
         let runs = rt.block_on(async { director.finish() });
         if let Ok(Ok(outcome)) = &mut ran {
-            judge_media(lane.out_dir, &binder, &runs, case, &mut outcome.verdict)?;
+            judge_media(lane.out_dir, &binder, &runs, case, &mut outcome.verdict);
         }
     }
     let wire = Wire { binder: &binder, case, addrs: &bound.addrs };
@@ -300,20 +301,21 @@ async fn shape_endpoints(
 
 /// The cell's media judged off `binder`'s recording: `media.json` written
 /// into `out_dir`, each stream cut or lost past the failing threshold a
-/// failure of `verdict`.
+/// failure of `verdict`, and a `media.json` that cannot be written one too.
 fn judge_media(
     out_dir: &Path,
     binder: &AgentBinder,
     runs: &[crate::media::director::LegRun],
     case: &Case,
     verdict: &mut pivot_interpreter::RunVerdict,
-) -> Result<(), Failure> {
+) {
     let trace = binder.media_trace();
     let (report, failures) =
         crate::media::report::judge(&trace, runs, binder.negotiated_media(), &case.document);
-    crate::media::report::write(out_dir, &report)?;
+    if let Err(detail) = crate::media::report::write(out_dir, &report) {
+        verdict.fail(pivot_interpreter::Failure::RecordingFailed { detail });
+    }
     for failure in failures {
         verdict.fail(failure);
     }
-    Ok(())
 }
