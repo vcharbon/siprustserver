@@ -273,6 +273,14 @@ impl Stream {
         }
     }
 
+    /// The report [`Stream::next_rtcp`] gave was sent: it counts toward the
+    /// limit, where one is set. A report its owner could not send does not.
+    pub fn report_sent(&mut self) {
+        if let Some(reports) = self.reports.as_mut() {
+            reports.sent();
+        }
+    }
+
     /// Stop the stream at `now` and, when it sends RTCP, its last report
     /// with `blocks` and a BYE of its SSRC (RFC 3550 §6.6).
     pub fn goodbye(&mut self, now: Duration, blocks: &[ReportBlock]) -> RtcpStep {

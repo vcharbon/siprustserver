@@ -87,7 +87,11 @@ pub(crate) async fn report(shared: Arc<Shared>, rtcp: Arc<dyn UdpEndpoint>) {
         let blocks = shared.listener().report_blocks(now);
         let step = shared.stream().next_rtcp(now, &blocks);
         match step {
-            RtcpStep::Send(bytes) => send_rtcp(&shared, rtcp.as_ref(), &bytes).await,
+            RtcpStep::Send(bytes) => {
+                if send_rtcp(&shared, rtcp.as_ref(), &bytes).await {
+                    shared.stream().report_sent();
+                }
+            }
             RtcpStep::Unwritable(_) => shared.send_failed(),
             RtcpStep::Wait(_) => {}
             RtcpStep::Off => return,
@@ -96,14 +100,16 @@ pub(crate) async fn report(shared: Arc<Shared>, rtcp: Arc<dyn UdpEndpoint>) {
 }
 
 /// Send `bytes` from `rtcp` to the far RTCP address, a refusal counted;
-/// nothing when no far RTCP address is set.
-pub(crate) async fn send_rtcp(shared: &Shared, rtcp: &dyn UdpEndpoint, bytes: &[u8]) {
+/// nothing when no far RTCP address is set. Whether they were sent.
+pub(crate) async fn send_rtcp(shared: &Shared, rtcp: &dyn UdpEndpoint, bytes: &[u8]) -> bool {
     let Some(to) = shared.far().and_then(|far| far.rtcp) else {
-        return;
+        return false;
     };
     if rtcp.send_to(bytes, to).await.is_err() {
         shared.send_failed();
+        return false;
     }
+    true
 }
 
 /// Feed the listener every datagram `endpoint` reads on `flow`, at the

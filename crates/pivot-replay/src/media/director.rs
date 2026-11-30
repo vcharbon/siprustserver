@@ -233,8 +233,9 @@ async fn bound(
 
 /// The player of `plan` bound at `local`: the codec and packet time of its
 /// first played stream; where a played stream had RTCP, the first such
-/// one's reports, as many as its capture shows at most, each its span over
-/// that count apart and never under [`MIN_REPORT_INTERVAL`].
+/// one's reports, as many as its capture shows at most (none where it
+/// shows none), each its span over that count apart and never under
+/// [`MIN_REPORT_INTERVAL`].
 fn config(plan: &LegPlan, local: SocketAddr) -> PlayerConfig {
     let mut config = PlayerConfig::for_address(local);
     config.stream.codec = plan.codec();
@@ -242,13 +243,13 @@ fn config(plan: &LegPlan, local: SocketAddr) -> PlayerConfig {
     let reported =
         plan.plays.iter().find_map(|played| played.stream.rtcp.map(|rtcp| (played, rtcp)));
     match reported {
-        Some((played, rtcp)) => {
-            let count = rtcp.packets.max(1);
+        Some((played, rtcp)) if rtcp.packets > 0 => {
+            let count = rtcp.packets;
             let interval =
                 Duration::from_micros(played.stream.span_us / count).max(MIN_REPORT_INTERVAL);
             config.with_reports(interval, format!("{}@{local}", plan.leg)).with_report_limit(count)
         }
-        None => config,
+        Some(_) | None => config,
     }
 }
 

@@ -156,15 +156,19 @@ fn an_ntp_timestamp_is_its_base_plus_the_elapsed_time_carried_into_the_seconds()
 }
 
 #[test]
-fn a_stream_with_a_report_limit_sends_that_many_at_their_interval_and_still_says_goodbye() {
+fn a_stream_with_a_report_limit_sends_that_many_sent_at_their_interval_and_still_says_goodbye() {
     let reports =
         Some(ReportConfig { interval: ms(5000), cname: CNAME.to_string(), limit: Some(2) });
     let config = StreamConfig { reports, ..StreamConfig::default() };
     let mut s = Stream::new(config, SEED, Duration::ZERO).unwrap();
     assert!(matches!(s.next_rtcp(ms(5000), &[]), RtcpStep::Send(_)));
+    assert_eq!(s.report_due(), Some(ms(10_000)), "a report its owner did not send counts for none");
     assert!(matches!(s.next_rtcp(ms(10_000), &[]), RtcpStep::Send(_)));
+    s.report_sent();
+    assert!(matches!(s.next_rtcp(ms(15_000), &[]), RtcpStep::Send(_)));
+    s.report_sent();
     assert_eq!(s.report_due(), None, "the limit reached");
-    assert_eq!(s.next_rtcp(ms(15_000), &[]), RtcpStep::Off);
-    let goodbye = parts(s.goodbye(ms(16_000), &[]));
+    assert_eq!(s.next_rtcp(ms(20_000), &[]), RtcpStep::Off);
+    let goodbye = parts(s.goodbye(ms(21_000), &[]));
     assert!(matches!(goodbye.last(), Some(Part::Bye(_))), "{goodbye:?}");
 }

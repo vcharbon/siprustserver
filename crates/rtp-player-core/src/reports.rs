@@ -33,7 +33,8 @@ pub(crate) struct Reports {
     next_at: Duration,
     sent_since_last: bool,
     sent_since_previous: bool,
-    /// The reports left to send at their interval, where a limit is set.
+    /// The reports left to send at their interval, where a limit is set:
+    /// those its owner sent count, those it could not send do not.
     left: Option<u64>,
 }
 
@@ -64,6 +65,11 @@ impl Reports {
         self.left == Some(0)
     }
 
+    /// A report due at its interval was sent.
+    pub(crate) fn sent(&mut self) {
+        self.left = self.left.map(|left| left.saturating_sub(1));
+    }
+
     /// The instant the next report is due.
     pub(crate) const fn next_at(&self) -> Duration {
         self.next_at
@@ -91,9 +97,6 @@ impl Reports {
         blocks: &[ReportBlock],
         goodbye: bool,
     ) -> Result<Vec<u8>, WriteError> {
-        if !goodbye {
-            self.left = self.left.map(|left| left.saturating_sub(1));
-        }
         let sender = self.sent_since_last || self.sent_since_previous;
         self.sent_since_previous = self.sent_since_last;
         self.sent_since_last = false;
