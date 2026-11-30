@@ -163,3 +163,13 @@ fn the_wait_for_an_address_adds_to_the_cut_and_the_sum_is_banded() {
     assert_eq!((s.waited_ms, s.cut_ms, s.cut), (150, 100, Band::Degraded), "150 ms and 100 ms");
     assert_eq!(failures, []);
 }
+
+#[test]
+fn a_planned_stream_with_no_outcome_fails_the_media_line_with_its_own_text() {
+    let mut runs = runs(10_000);
+    runs[0].starts.clear();
+    let (_, failures) = judge(&trace(&sent_and_relayed(30, &[])), &runs, None, &document());
+    let said: Vec<String> = failures.iter().map(ToString::to_string).collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("stream 0 of leg A") && said[0].contains("no outcome"), "{said:?}");
+}

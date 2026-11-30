@@ -263,3 +263,12 @@ fn a_failure_final_to_the_initial_invite_no_invite_follows_ends_the_media_at_it(
     );
     assert_eq!(fold.finish(5000), 400);
 }
+
+#[test]
+fn a_stream_whose_step_was_never_met_is_not_played_and_says_why() {
+    let mut fold = fold(10);
+    told(&mut fold, vec![Event::In(100, answer(200, "1 INVITE", &sdp(RELAY_A, "0", "")))]);
+    fold.finish(900);
+    let [outcome] = fold.starts() else { panic!("one outcome: {:?}", fold.starts()) };
+    assert!(format!("{outcome:?}").contains("s5"), "{outcome:?}");
+}

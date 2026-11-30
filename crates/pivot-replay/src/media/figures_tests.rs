@@ -195,3 +195,25 @@ fn a_figure_is_normal_to_200_ms_degraded_to_500_ms_and_failing_past() {
         [Band::Normal, Band::Normal, Band::Degraded, Band::Degraded, Band::Failing]
     );
 }
+
+/// Alice's run playing streams 0 then 1 of her actor, the first of which
+/// sent nothing, and the second 10 packets of source 0xB that Bob heard.
+#[test]
+fn each_play_is_matched_to_its_own_source_whatever_the_plays_before_sent() {
+    let mut runs = runs(10_000);
+    let mut second = runs[0].plan.plays[0].clone();
+    second.index = 1;
+    runs[0].plan.plays.push(second);
+    runs[0].starts = vec![
+        Start::Played { index: 0, waited_ms: 0, replaced: None },
+        Start::Played { index: 1, waited_ms: 0, replaced: None },
+    ];
+    let records: Vec<_> = sent_and_relayed(10, &(0..10).collect::<Vec<u16>>())
+        .into_iter()
+        .map(|(from, to, _, seq, at)| (from, to, 0xB, seq, at))
+        .collect();
+    let figures = figures_of(&trace(&records), &runs);
+    let by_stream: Vec<(usize, u64, u64)> =
+        figures.streams.iter().map(|s| (s.stream, s.sent, s.heard)).collect();
+    assert_eq!(by_stream, [(0, 0, 0), (1, 10, 10)]);
+}
