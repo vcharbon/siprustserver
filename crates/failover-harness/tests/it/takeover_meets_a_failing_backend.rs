@@ -3,9 +3,9 @@
 //! flight. The proxy reads it dead and tells the backup, whose stream confirms
 //! the death (ADR-0047 D1). The backup takes the undecided call over and asks
 //! the decision again inside the start bound (ADR-0070), sending its own 100
-//! first: the caller hears two, the second accepted. The backend is down: the
-//! backup refuses the caller a bare 503 at once, so her SBC can reroute, and
-//! dials no one.
+//! first: the caller hears two, the second explained by ADR-0055 §11. The
+//! backend is down: the backup refuses the caller a bare 503 at once, so her
+//! SBC can reroute, and dials no one.
 //!
 //! A copy of the INVITE that the proxy routes to the backup is not what
 //! triggers this. Without a verdict, the backup drops a copy of an undecided

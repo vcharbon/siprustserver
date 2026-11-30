@@ -1,5 +1,5 @@
 //! **RFC-audit acceptance scoping** for the failover harness: which recorded
-//! deviations gate the run and which are declared-accepted.
+//! deviations gate the run, which are accepted and which are explained.
 //!
 //! Three scopes:
 //! - a **lifetime waiver** — the rule is not judged at all on this run (no
