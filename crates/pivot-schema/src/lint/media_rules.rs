@@ -1,6 +1,6 @@
 //! `media` (§12): every stream names a declared leg, its start a step of
-//! that leg, its `observed` a call group the case was cut from, and its
-//! talkspurts and payload types lie within its span.
+//! that leg, on a captured case its `observed` a call group the case was
+//! cut from, and its talkspurts and payload types lie within its span.
 
 use crate::lint::{Index, Report};
 use crate::media::MediaStream;
@@ -33,18 +33,28 @@ pub(super) fn check(index: &Index<'_>, report: &mut Report) {
             Some(_) => {}
         }
         if let Some(source) = &index.pivot.case.source {
-            let cut = u32::try_from(stream.observed.group)
-                .is_ok_and(|group| source.call_groups.contains(&group));
-            if !cut {
-                report.error(
-                    "media/group-not-cut",
+            match &stream.observed {
+                None => report.error(
+                    "media/observed-missing",
                     &path,
-                    format!(
-                        "`observed.group` {} is no call group of the case",
-                        stream.observed.group
-                    ),
-                    "keep only the streams of `case.source.call_groups`",
-                );
+                    "a stream of a captured case names no stream of its flows document",
+                    "state `observed`: the group and stream the cut took it from",
+                ),
+                Some(observed) => {
+                    let cut = u32::try_from(observed.group)
+                        .is_ok_and(|group| source.call_groups.contains(&group));
+                    if !cut {
+                        report.error(
+                            "media/group-not-cut",
+                            &path,
+                            format!(
+                                "`observed.group` {} is no call group of the case",
+                                observed.group
+                            ),
+                            "keep only the streams of `case.source.call_groups`",
+                        );
+                    }
+                }
             }
         }
         if !within_span(stream) {

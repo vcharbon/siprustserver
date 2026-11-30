@@ -82,6 +82,7 @@ pub fn run(
             composer: &*composer,
             events,
             injector: None,
+            tap: None,
         };
         let http_epoch_ms = rt.block_on(async { clock.now_ms() });
         let ran = catch_unwind(AssertUnwindSafe(|| {

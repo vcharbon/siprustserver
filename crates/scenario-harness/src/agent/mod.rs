@@ -93,7 +93,7 @@ mod log_dump;
 mod media_dump;
 mod media_gate;
 mod media_messages;
-mod media_signalling;
+pub(crate) mod media_signalling;
 mod out_of_dialog;
 mod panic_note;
 mod party;

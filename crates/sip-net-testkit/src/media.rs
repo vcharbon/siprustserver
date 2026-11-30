@@ -302,6 +302,14 @@ impl MediaPlane {
         }
     }
 
+    /// `datagram` from `from` reached the network toward `to`, a taker
+    /// outside the recording: no arrival will settle it, so its send leaves
+    /// the in-flight ledger and its record stays in flight.
+    pub(crate) fn left(&self, from: SocketAddr, to: SocketAddr, datagram: &[u8]) {
+        let seen = Seen::of(datagram);
+        self.in_flight.lock().unwrap().take_newest(&(from, to, seen));
+    }
+
     /// Record what its taker made of `datagram` from `from` to `to`, as
     /// `disposition` says: of the first identical datagram still in flight.
     /// Identical datagrams of one source to one destination are taken to

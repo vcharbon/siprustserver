@@ -129,6 +129,7 @@ async fn run(
         composer: &Composer,
         events,
         injector: None,
+        tap: None,
         reader: std::sync::Arc::new(sip_message::CustomParser::built()),
     };
     let dir = std::env::temp_dir().join("pivot-runs").join(case);

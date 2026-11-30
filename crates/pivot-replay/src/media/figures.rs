@@ -1,0 +1,271 @@
+//! What came out of a shape-mode cell, off its media trace: per stream an
+//! endpoint played, the packets it sent, the listener that heard it (the
+//! endpoint of another leg that took the most of its packets, matched by
+//! SSRC, sequence number and timestamp: a relay that does not touch RTP
+//! keeps all three), the cut at the start (the packets sent before the
+//! first one heard) and the loss after it, each in milliseconds at the
+//! stream's packet time and banded by the listener quality's thresholds;
+//! per leg, what its endpoint heard from the system. Only what was sent up
+//! to the listener's dialog end is counted: what the far side sent while
+//! the BYE crossed is no loss. Pure.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::SocketAddr;
+
+use rtp_trace::{MediaRecord, MediaTrace};
+use scenario_harness::ListenerQuality;
+use serde::{Deserialize, Serialize};
+
+use super::director::{LegRun, Start};
+use super::plan::Reference;
+
+/// Where a figure in milliseconds stands against the listener quality.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Band {
+    /// Up to `reported_up_to`: what a listener does not notice.
+    Normal,
+    /// Past it, up to `fails_past`: shown, and it fails nothing.
+    Degraded,
+    /// Past `fails_past`.
+    Failing,
+}
+
+impl Band {
+    /// The band of `ms` under `quality`.
+    pub fn of(ms: u64, quality: ListenerQuality) -> Band {
+        let ms = u128::from(ms);
+        if ms > quality.fails_past.as_millis() {
+            Band::Failing
+        } else if ms > quality.reported_up_to.as_millis() {
+            Band::Degraded
+        } else {
+            Band::Normal
+        }
+    }
+}
+
+/// One stream an endpoint played, as it came out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamFigures {
+    /// Its index in the document's `media.streams`.
+    pub stream: usize,
+    pub from_leg: String,
+    /// The leg whose endpoint heard it; `None` where none did.
+    pub to_leg: Option<String>,
+    pub ptime_ms: u16,
+    /// Its RTP packets sent.
+    pub sent: u64,
+    /// Those sent up to the listener's dialog end: what the figures count.
+    pub counted: u64,
+    /// Those of the counted the listener heard.
+    pub heard: u64,
+    pub cut_ms: u64,
+    pub cut: Band,
+    pub lost_ms: u64,
+    pub lost: Band,
+    /// How long past its due instant it waited for the system to state an
+    /// address on its leg.
+    pub waited_ms: u64,
+}
+
+/// What one leg's endpoint sent and heard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegFigures {
+    pub leg: String,
+    pub local: SocketAddr,
+    /// The RTP packets it sent toward the system.
+    pub sent: u64,
+    /// The RTP packets it took from the system, and from how many sources
+    /// (SSRCs).
+    pub heard: u64,
+    pub heard_streams: u64,
+    /// The sources it heard that no endpoint sent: the system's own media.
+    pub heard_foreign: u64,
+    /// Each address the system stated on the leg.
+    pub stated: Vec<SocketAddr>,
+    /// What the capture shows the system sending on the leg.
+    pub reference_streams: u64,
+    pub reference_packets: u64,
+    /// The streams of its actor it did not play, and why.
+    pub unplayed: Vec<(usize, String)>,
+    /// The streams whose leg ended before they were due.
+    pub ended_before: Vec<usize>,
+    /// Each stream it played that replaced one still playing: (the later,
+    /// the earlier).
+    pub replaced: Vec<(usize, usize)>,
+}
+
+/// The figures of a cell's media.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Figures {
+    pub legs: Vec<LegFigures>,
+    pub streams: Vec<StreamFigures>,
+}
+
+/// An RTP packet's numbering: what a relay that does not touch RTP keeps.
+type Numbered = (u32, u16, u32);
+
+fn numbered(record: &MediaRecord) -> Option<Numbered> {
+    let rtp = record.seen.rtp()?;
+    Some((rtp.ssrc.get(), rtp.seq.get(), rtp.timestamp.get()))
+}
+
+/// The figures of `runs` off `trace`, banded under `quality`.
+pub fn figures(trace: &MediaTrace, runs: &[LegRun], quality: ListenerQuality) -> Figures {
+    let locals: BTreeMap<SocketAddr, &LegRun> = runs.iter().map(|run| (run.local, run)).collect();
+    let mut heard: BTreeMap<&str, BTreeSet<Numbered>> = BTreeMap::new();
+    for record in trace.records() {
+        if let (Some(run), Some(n)) = (locals.get(&record.to), numbered(record)) {
+            heard.entry(run.plan.leg.as_str()).or_default().insert(n);
+        }
+    }
+    let streams: Vec<StreamFigures> = runs
+        .iter()
+        .flat_map(|run| sent_streams(trace, run))
+        .map(|sent| judged(&sent, runs, &heard, quality))
+        .collect();
+    let sent_ssrcs: BTreeSet<u32> = trace
+        .records()
+        .iter()
+        .filter(|r| locals.contains_key(&r.from))
+        .filter_map(|r| numbered(r).map(|n| n.0))
+        .collect();
+    let legs = runs.iter().map(|run| leg_figures(trace, run, &sent_ssrcs)).collect();
+    Figures { legs, streams }
+}
+
+/// A stream an endpoint sent.
+struct Sent<'r> {
+    run: &'r LegRun,
+    /// Its index in the document's `media.streams`.
+    stream: usize,
+    ptime_ms: u16,
+    waited_ms: u64,
+    /// Its packets in send order, with the instant each left.
+    packets: Vec<(u64, Numbered)>,
+}
+
+/// The streams `run`'s endpoint sent, each SSRC in the order it first
+/// left, matched to the plays in the order they started.
+fn sent_streams<'r>(trace: &MediaTrace, run: &'r LegRun) -> Vec<Sent<'r>> {
+    let mut order: Vec<u32> = Vec::new();
+    let mut packets: BTreeMap<u32, Vec<(u64, Numbered)>> = BTreeMap::new();
+    for record in trace.records().iter().filter(|r| r.from == run.local) {
+        let Some(n) = numbered(record) else { continue };
+        if !packets.contains_key(&n.0) {
+            order.push(n.0);
+        }
+        packets.entry(n.0).or_default().push((record.at_ms, n));
+    }
+    let plays = run.starts.iter().filter_map(|start| match start {
+        Start::Played { index, waited_ms, .. } => Some((*index, *waited_ms)),
+        Start::Ended { .. } => None,
+    });
+    order
+        .into_iter()
+        .zip(plays)
+        .map(|(ssrc, (index, waited_ms))| {
+            let ptime_ms = run
+                .plan
+                .plays
+                .iter()
+                .find(|p| p.index == index)
+                .map_or(super::plan::DEFAULT_PTIME_MS, |p| p.ptime_ms);
+            let packets = packets.remove(&ssrc).unwrap_or_default();
+            Sent { run, stream: index, ptime_ms, waited_ms, packets }
+        })
+        .collect()
+}
+
+/// The figures of `sent`: its listener the other leg that heard the most
+/// of it.
+fn judged(
+    sent: &Sent<'_>,
+    runs: &[LegRun],
+    heard: &BTreeMap<&str, BTreeSet<Numbered>>,
+    quality: ListenerQuality,
+) -> StreamFigures {
+    let Sent { run, stream, ptime_ms, waited_ms, packets: ref sent } = *sent;
+    let took = |other: &LegRun| {
+        let got = heard.get(other.plan.leg.as_str());
+        sent.iter().filter(|(_, n)| got.is_some_and(|got| got.contains(n))).count()
+    };
+    let listener = runs
+        .iter()
+        .filter(|other| other.plan.leg != run.plan.leg)
+        .map(|other| (took(other), other))
+        .filter(|(count, _)| *count > 0)
+        .max_by_key(|(count, _)| *count)
+        .map(|(_, other)| other);
+    let until_ms = listener.map_or(run.ended_ms, |l| l.ended_ms);
+    let counted: Vec<&Numbered> =
+        sent.iter().filter(|(at, _)| *at <= until_ms).map(|(_, n)| n).collect();
+    let got = listener.and_then(|l| heard.get(l.plan.leg.as_str()));
+    let was_heard = |n: &Numbered| got.is_some_and(|got| got.contains(n));
+    let cut_packets = counted.iter().position(|n| was_heard(n)).unwrap_or(counted.len());
+    let heard_count = counted.iter().filter(|n| was_heard(n)).count();
+    let lost_packets = counted.len().saturating_sub(cut_packets).saturating_sub(heard_count);
+    let ms = |packets: usize| count(packets).saturating_mul(u64::from(ptime_ms));
+    let (cut_ms, lost_ms) = (ms(cut_packets), ms(lost_packets));
+    StreamFigures {
+        stream,
+        from_leg: run.plan.leg.clone(),
+        to_leg: listener.map(|l| l.plan.leg.clone()),
+        ptime_ms,
+        sent: count(sent.len()),
+        counted: count(counted.len()),
+        heard: count(heard_count),
+        cut_ms,
+        cut: Band::of(cut_ms, quality),
+        lost_ms,
+        lost: Band::of(lost_ms, quality),
+        waited_ms,
+    }
+}
+
+fn count(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+/// What `run`'s endpoint sent and heard; `sent_ssrcs` the sources every
+/// endpoint sent.
+fn leg_figures(trace: &MediaTrace, run: &LegRun, sent_ssrcs: &BTreeSet<u32>) -> LegFigures {
+    let sent = trace.records().iter().filter(|r| r.from == run.local && r.seen.rtp().is_some());
+    let taken: Vec<Numbered> =
+        trace.records().iter().filter(|r| r.to == run.local).filter_map(numbered).collect();
+    let sources: BTreeSet<u32> = taken.iter().map(|n| n.0).collect();
+    let Reference { streams, packets } = run.plan.reference;
+    LegFigures {
+        leg: run.plan.leg.clone(),
+        local: run.local,
+        sent: count(sent.count()),
+        heard: count(taken.len()),
+        heard_streams: count(sources.len()),
+        heard_foreign: count(sources.difference(sent_ssrcs).count()),
+        stated: run.stated.iter().map(|s| s.rtp).collect(),
+        reference_streams: streams,
+        reference_packets: packets,
+        unplayed: run.plan.unplayed.iter().map(|u| (u.index, u.why.clone())).collect(),
+        ended_before: run
+            .starts
+            .iter()
+            .filter_map(|s| match s {
+                Start::Ended { index } => Some(*index),
+                Start::Played { .. } => None,
+            })
+            .collect(),
+        replaced: run
+            .starts
+            .iter()
+            .filter_map(|s| match s {
+                Start::Played { index, replaced: Some(earlier), .. } => Some((*index, *earlier)),
+                Start::Played { .. } | Start::Ended { .. } => None,
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+#[path = "figures_tests.rs"]
+mod tests;

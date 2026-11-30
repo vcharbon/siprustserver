@@ -28,6 +28,8 @@ same rules screen a capture, so what they read cannot be a harness type.
    `rtp_trace::Seen::of` keeps its RTP or RTCP fields when `rtp-wire` reads it, else its length
    and hash as an unreadable datagram. A datagram with a SIP bind, or an address no bind of the
    recording holds, at either end is SIP, recorded exactly as on a recording with no media view.
+   A bind through the outside view (`media_view_outside`), its far end outside the recording,
+   records every datagram it sends or reads as media.
    An address stays a media bind's after the bind is released, so a datagram still in flight
    from it settles on the media plane, until a SIP bind takes the address. An address that
    changes plane while a datagram to or from it is in flight (a media bind made after the send, a

@@ -61,6 +61,26 @@ impl SdpPlane {
     }
 }
 
+/// What a hosted lane's endpoints do with media: `none` (the default) sends
+/// and receives none; `shape` plays each stream the document's `media`
+/// gives its leg's actor, in its shape and timing, with synthetic audio,
+/// and records what reaches each endpoint (`crate::media`). It needs the
+/// `rewrite` plane: each leg's description names the endpoint that plays it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MediaReplay {
+    #[default]
+    None,
+    Shape,
+}
+
+impl MediaReplay {
+    /// Whether the endpoints replay no media.
+    pub fn is_none(&self) -> bool {
+        matches!(self, MediaReplay::None)
+    }
+}
+
 /// The port book's base a lane rebooks RTP ports from under
 /// [`SdpPlane::Rewrite`], where the lane states none.
 pub const DEFAULT_RTP_BASE: u16 = 40_000;
@@ -130,6 +150,10 @@ pub struct HostedBlock {
     /// What the scripted peers do to the SDP they send.
     #[serde(default, skip_serializing_if = "SdpPlane::is_verbatim")]
     pub sdp: SdpPlane,
+    /// What the endpoints do with media; `shape` is refused under the
+    /// `verbatim` plane.
+    #[serde(default, skip_serializing_if = "MediaReplay::is_none")]
+    pub media: MediaReplay,
 }
 
 /// The simulated lane's knobs.

@@ -1,15 +1,16 @@
 //! `media` (`PCAP2TEST_PIVOT_V3.md` §12): the shape of each RTP stream the
 //! capture showed on a leg of the document, what a replay in shape mode
 //! plays toward the system under test or expects from it. Generated from
-//! the flows document's media of the case's call groups; read by nothing
-//! yet.
+//! the flows document's media of the case's call groups, or written by
+//! hand for an authored case; read by a lane that replays media.
 //!
 //! A stream names no address and no payload: its leg and its sender place
 //! it, its `start` times it against the signalling, and every instant
 //! inside it is in microseconds after its own first packet. What a record
 //! does not keep (a telephone event's code and duration, the audio) a
 //! shape-mode replay chooses; an exact-mode replay reads every packet from
-//! the per-flow payload cache, found by the stream's `observed`.
+//! the per-flow payload cache, found by the stream's `observed`, which a
+//! captured document states on every stream and an authored one on none.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -36,8 +37,10 @@ pub struct MediaStream {
     /// plays it, or the system under test (`sut`), so the replay receives
     /// it.
     pub sender: Side,
-    /// The stream in the flows document the case was cut from.
-    pub observed: ObservedStream,
+    /// The stream in the flows document the case was cut from; absent on
+    /// an authored case, which has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed: Option<ObservedStream>,
     pub ssrc: u32,
     /// The SSRC of the stream it took over from: of the streams from its
     /// source to its destination, all stopped before its first packet,

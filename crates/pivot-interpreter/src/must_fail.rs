@@ -154,7 +154,9 @@ fn class(failure: &Failure) -> Class {
         // An assertion about the system, not about a packet's arrival. A check
         // that gates has already survived §9.1's lane scoping, so what is left
         // is a statement every lane holds the system to.
-        Failure::CheckFailed { .. } | Failure::DialledUserDiffers { .. } => Class::Structural,
+        Failure::CheckFailed { .. }
+        | Failure::DialledUserDiffers { .. }
+        | Failure::MediaLost { .. } => Class::Structural,
 
         // The run could not EMIT what the document states: a send that failed, a
         // deviation this interpreter cannot reproduce, a ladder it cannot pace,

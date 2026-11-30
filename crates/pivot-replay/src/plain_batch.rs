@@ -153,6 +153,7 @@ impl Registered for PlainBatch {
             egress_endpoint: &block.egress_endpoint,
             sdp: block.sdp,
             rtp_base: block.rtp_base,
+            media_replay: block.media,
             domain: DOMAIN,
             trunk: "",
         };

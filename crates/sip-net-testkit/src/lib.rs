@@ -10,7 +10,8 @@
 //!     [`ParanoidSignalingNetwork`]. ADR-0004 states the wrapper pattern.
 //!   - [`media`] — the media plane of the recording: each datagram between
 //!     two media binds, those made through the recording's [`MediaView`],
-//!     one `rtp_trace::MediaRecord`, on a channel of its own beside the SIP
+//!     and each datagram of a bind made through its outside view, one
+//!     `rtp_trace::MediaRecord`, on a channel of its own beside the SIP
 //!     events, never in the SIP projection or the audit.
 //!   - [`report`] — the wire-trace projection of a recording; [`repeat`] — the
 //!     RFC 3261 §17.2 repeat classification; [`RandomLoss`] — the fabric's

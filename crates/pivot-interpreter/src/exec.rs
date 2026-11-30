@@ -92,6 +92,10 @@ pub struct Lane<'a> {
     /// lane's reading of the wire. `CustomParser::built()` reads the RFC; a
     /// lane replaying captured traffic states its tool reading.
     pub reader: std::sync::Arc<dyn sip_message::SipParser + Send + Sync>,
+    /// What the lane runs beside the flow and is told of each leg's
+    /// recording as it is made ([`crate::tap::LegTap`]); `None` on a lane
+    /// that runs nothing beside it.
+    pub tap: Option<std::sync::Arc<dyn crate::tap::LegTap>>,
 }
 
 /// One finished run.

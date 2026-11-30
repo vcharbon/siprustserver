@@ -115,6 +115,15 @@ alone where it states none, and its signalling beside its media where it states 
 the signalling setting up the call the media rides. A case asking for media on a lane whose target carries none runs its
 signalling alone, and its cell's informative `planes` line says media was not exercised there.
 
+**Shape mode**:
+How a lane carrying media injects a case's media: each leg's endpoint plays its actor's streams
+in their captured shape and timing (talkspurts, silences, events, packet time) in a synthetic
+voice, and listens for the system's. The cell's `media` line fails on a stream cut at its start
+or lost after it past 500 ms; 200 ms to 500 ms is shown as degraded. Its figures sit in the
+bundle's `media.json`
+([PCAP2TEST_PIVOT_V3 §12.1](../PCAP2TEST_PIVOT_V3.md#121-shape-mode-on-the-hosted-lane)).
+_Avoid_: "media replay" alone: **exact mode** sends the captured packets themselves.
+
 **Registration seam**:
 What a product registers into the replay library, in process: its backend double, its simulated
 system under test, its in-process verifications, its exports and keys. The product builds its own

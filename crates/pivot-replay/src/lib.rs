@@ -27,6 +27,7 @@ pub mod exports;
 pub mod hosted;
 pub mod http_stub;
 pub mod lanes;
+pub mod media;
 pub mod nofile;
 pub mod numbers;
 pub mod plain;

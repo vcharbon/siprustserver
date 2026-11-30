@@ -203,6 +203,19 @@ pub enum Failure {
     /// its callee identity: the system dialled another party than the capture
     /// shows.
     DialledUserDiffers { leg: String, identity: String, captured: String, dialled: String },
+    /// A stream an endpoint played reached its listener short of more than
+    /// the listener quality's failing threshold: cut at its start
+    /// (`at_start`), or lost after it. `stream` indexes the document's
+    /// `media.streams`; `to_leg` is absent where no endpoint heard it.
+    MediaLost {
+        stream: usize,
+        from_leg: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_leg: Option<String>,
+        at_start: bool,
+        lost_ms: u64,
+        fails_past_ms: u64,
+    },
 }
 
 impl Failure {
@@ -356,6 +369,15 @@ impl std::fmt::Display for Failure {
                 "leg {leg}, claimed by arrival order for identity {identity:?}: the system dialled \
                  user {dialled:?}, the capture shows {captured:?}"
             ),
+            Failure::MediaLost { stream, from_leg, to_leg, at_start, lost_ms, fails_past_ms } => {
+                let lost = if *at_start { "cut at its start" } else { "lost after its start" };
+                let to = to_leg.as_deref().map_or("no endpoint".to_string(), |l| format!("leg {l}"));
+                write!(
+                    f,
+                    "stream {stream} from leg {from_leg} to {to}: {lost_ms} ms {lost}, past the \
+                     {fails_past_ms} ms a listener's loss fails at"
+                )
+            }
         }
     }
 }

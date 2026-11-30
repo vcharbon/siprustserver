@@ -14,7 +14,10 @@
 //! - `claim`, the interpreter's, one per leg claimed by arrival order in place
 //!   of its position claim ([`RunVerdict::arrival_claims`]): an informative
 //!   pass where the system dialled the user the capture shows, a failure
-//!   naming both users where it did not.
+//!   naming both users where it did not;
+//! - a cell that replayed media (`media.json`, [`crate::media::report`]):
+//!   `media`, failing on each stream cut or lost past the failing threshold,
+//!   then its informative figures.
 //!
 //! A failing line's detail names the verdict failures charged to it
 //! (`failures`, their indices in `verdict.json`). The file is rewritten from
@@ -77,8 +80,12 @@ impl Gates {
         self.gates.iter().map(|gate| gate.name)
     }
 
-    /// The line `failure` belongs to: the first gate that charges it, else the call.
+    /// The line `failure` belongs to: `media` for a stream's media lost, the
+    /// first gate that charges it, else the call.
     pub fn line_of(&self, failure: &Finding) -> &'static str {
+        if matches!(failure, Finding::MediaLost { .. }) {
+            return crate::media::report::MEDIA;
+        }
         self.gates.iter().find(|gate| (gate.charges)(failure)).map_or(CALL, |gate| gate.name)
     }
 
@@ -388,7 +395,9 @@ fn write(
     standings: &BTreeMap<String, Standing>,
     gates: &Gates,
 ) -> Result<(), Failure> {
-    let text = serde_json::to_string_pretty(&lines_of(verdict, standings, gates))
+    let mut lines = lines_of(verdict, standings, gates);
+    lines.extend(crate::media::report::lines_in(out_dir, verdict));
+    let text = serde_json::to_string_pretty(&lines)
         .map_err(|e| Failure::Environment(format!("serialize {FILE}: {e}")))?;
     std::fs::write(out_dir.join(FILE), text + "\n")
         .map_err(|e| Failure::Environment(format!("write {FILE}: {e}")))

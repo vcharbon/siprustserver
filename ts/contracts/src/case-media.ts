@@ -2,7 +2,7 @@
  * The pivot's `media` (`PCAP2TEST_PIVOT_V3.md` §12), mirroring
  * `pivot_schema::media`: the shape of each RTP stream the capture showed on a
  * leg of the document, what a replay in shape mode plays toward the system
- * under test or expects from it. Read by nothing yet.
+ * under test or expects from it. Read by a lane that replays media.
  *
  * A stream names no address and no payload. Its leg and its sender place it,
  * its `start` times it against the signalling, and every instant inside it is
@@ -60,7 +60,8 @@ export const MediaStream = Schema.Struct({
   leg: Schema.String,
   /** The leg's actor (`peer`): the replay plays it; the system under test (`sut`): the replay receives it. */
   sender: Side,
-  observed: ObservedStream,
+  /** The flows document's stream it was cut from; absent on an authored case. */
+  observed: Schema.optionalKey(ObservedStream),
   ssrc: Schema.Int,
   replaces_ssrc: Schema.optionalKey(Schema.Int),
   start: StreamStart,

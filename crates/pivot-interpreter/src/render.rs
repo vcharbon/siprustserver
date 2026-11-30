@@ -421,7 +421,7 @@ fn rewrite_sdp(
     leg: &str,
     stream: &mut usize,
 ) -> String {
-    let addr = if rewrite.addr { media.addr() } else { None };
+    let addr = if rewrite.addr { media.addr(leg) } else { None };
     sip_message::rewrite_connection_and_ports(sdp, addr, |pairs| {
         if !rewrite.port {
             return None;

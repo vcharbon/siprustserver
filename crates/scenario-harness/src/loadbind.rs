@@ -48,6 +48,8 @@ use sip_clock::Clock;
 use sip_net::{BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::{with_all_contracts, ScopedAuditOptions, SimulatedSignalingNetwork};
 
+mod media;
+
 use crate::agent::{decide_rr_fold, Agent, Ids};
 use crate::dialogs::{AheadOfFinal, Departures, DialogJudge, DialogJudging, DialogOptIns};
 

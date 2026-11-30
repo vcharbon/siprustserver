@@ -8,6 +8,7 @@
 mod contracts;
 mod cross_rules;
 mod media_binds;
+mod media_outside;
 mod media_plane;
 mod projection_scaling;
 mod released_binds;

@@ -1,0 +1,146 @@
+//! What shape mode makes of a document: per leg, the streams its endpoint
+//! plays (those its actor sent in the capture, `sender: peer`), the streams
+//! it does not play and why, and what the capture shows the system sending
+//! on the leg, the reference of what the endpoint hears. One function
+//! decides which streams an endpoint plays. A stream naming no leg of the
+//! document is the lint's (`media/leg-unknown`) and plays nowhere.
+
+use std::collections::BTreeMap;
+
+use media_harness::player::Codec;
+use pivot_schema::media::MediaStream;
+use pivot_schema::placement::Side;
+use pivot_schema::PivotV3;
+
+/// The packet time a stream plays at where its shape states none that
+/// reads, in milliseconds (RFC 3551 §4.5.14).
+pub const DEFAULT_PTIME_MS: u16 = 20;
+
+/// The media clock ticks of one millisecond of G.711 (RFC 3551 §4.5.14).
+const TICKS_PER_MS: u32 = 8;
+
+/// A stream an endpoint plays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Played {
+    /// Its index in the document's `media.streams`.
+    pub index: usize,
+    pub stream: MediaStream,
+    pub codec: Codec,
+    pub ptime_ms: u16,
+}
+
+/// A stream of the leg's actor the endpoint does not play.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unplayed {
+    /// Its index in the document's `media.streams`.
+    pub index: usize,
+    pub why: String,
+}
+
+/// What the capture shows the system sending on a leg: its streams and
+/// their packets.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Reference {
+    pub streams: u64,
+    pub packets: u64,
+}
+
+/// One leg that carries media, and what its endpoint does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegPlan {
+    pub leg: String,
+    /// What it plays, in the document's order.
+    pub plays: Vec<Played>,
+    pub unplayed: Vec<Unplayed>,
+    pub reference: Reference,
+}
+
+impl LegPlan {
+    /// The codec the leg's endpoint plays: its first played stream's, PCMU
+    /// for an endpoint that only listens.
+    pub fn codec(&self) -> Codec {
+        self.plays.first().map_or(Codec::Pcmu, |played| played.codec)
+    }
+
+    /// The packet time the leg's endpoint plays at: its first played
+    /// stream's.
+    pub fn ptime_ms(&self) -> u16 {
+        self.plays.first().map_or(DEFAULT_PTIME_MS, |played| played.ptime_ms)
+    }
+}
+
+/// Each leg of `document`, in its order, with what its endpoint plays: an
+/// endpoint on every leg, so whatever the system sends a leg is heard,
+/// whether or not the capture shows its actor sending.
+pub fn legs(document: &PivotV3) -> Vec<LegPlan> {
+    let streams = document.media.as_ref().map(|m| m.streams.as_slice()).unwrap_or_default();
+    let mut by_leg: BTreeMap<&str, LegPlan> =
+        document.legs.iter().map(|leg| (leg.id.as_str(), empty(&leg.id))).collect();
+    for (index, stream) in streams.iter().enumerate() {
+        let Some(plan) = by_leg.get_mut(stream.leg.as_str()) else { continue };
+        match stream.sender {
+            Side::Sut => {
+                plan.reference.streams = plan.reference.streams.saturating_add(1);
+                plan.reference.packets = plan.reference.packets.saturating_add(stream.packets);
+            }
+            Side::Peer => match playable(stream) {
+                Ok((codec, ptime_ms)) => {
+                    plan.plays.push(Played { index, stream: stream.clone(), codec, ptime_ms })
+                }
+                Err(why) => plan.unplayed.push(Unplayed { index, why }),
+            },
+        }
+    }
+    document.legs.iter().filter_map(|leg| by_leg.remove(leg.id.as_str())).collect()
+}
+
+fn empty(leg: &str) -> LegPlan {
+    LegPlan {
+        leg: leg.to_string(),
+        plays: Vec::new(),
+        unplayed: Vec::new(),
+        reference: Reference::default(),
+    }
+}
+
+/// The codec and packet time `stream` plays at, or why the player cannot
+/// play it: it encodes G.711 alone, one payload type per stream.
+fn playable(stream: &MediaStream) -> Result<(Codec, u16), String> {
+    let [first, rest @ ..] = stream.payload_types.as_slice() else {
+        return Err("it carried no payload type".into());
+    };
+    let Some(codec) = Codec::of_payload_number(first.pt) else {
+        return Err(format!(
+            "payload type {} is not G.711: the player encodes PCMU and PCMA alone",
+            first.pt
+        ));
+    };
+    if let Some(other) = rest.iter().find(|p| p.pt != first.pt) {
+        return Err(format!(
+            "it changed payload type ({} then {}): the player plays one per stream",
+            first.pt, other.pt
+        ));
+    }
+    Ok((codec, ptime_ms(stream)))
+}
+
+/// The packet time of `stream`: its timestamp step on the 8 kHz clock,
+/// else its median interval, else [`DEFAULT_PTIME_MS`]; within what the
+/// player takes.
+fn ptime_ms(stream: &MediaStream) -> u16 {
+    let by_step = stream
+        .timestamp_step
+        .filter(|step| step % TICKS_PER_MS == 0)
+        .map(|step| step / TICKS_PER_MS);
+    let by_interval =
+        stream.interval_us_p50.and_then(|us| u32::try_from(us.saturating_add(500) / 1000).ok());
+    by_step
+        .or(by_interval)
+        .and_then(|ms| u16::try_from(ms).ok())
+        .filter(|ms| (1..=media_harness::player::MAX_PTIME_MS).contains(ms))
+        .unwrap_or(DEFAULT_PTIME_MS)
+}
+
+#[cfg(test)]
+#[path = "plan_tests.rs"]
+mod tests;

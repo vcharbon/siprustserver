@@ -1,7 +1,9 @@
 //! The media view of a recording: the network a scene binds its media
 //! endpoints through (a relay's ports, a player's), so that a datagram
-//! between two of them is on the recording's media plane. Every other bind
-//! of the recording is a SIP bind. ADR-0071 §1.
+//! between two of them is on the recording's media plane; its outside
+//! form, for endpoints whose far parties are outside the recording (a relay
+//! in another process), puts every datagram of its binds on that plane.
+//! Every other bind of the recording is a SIP bind. ADR-0071 §1.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -16,44 +18,55 @@ use crate::types::{BindError, BindUdpOpts, UndeliveredPacket};
 /// through it is a media bind of the recording; everything else is the
 /// recording's.
 #[derive(Clone)]
-pub struct MediaView(RecordingSignalingNetwork);
+pub struct MediaView {
+    recording: RecordingSignalingNetwork,
+    plane: BindPlane,
+}
 
 impl RecordingSignalingNetwork {
     /// The view a scene binds its media endpoints through.
     pub fn media_view(&self) -> MediaView {
-        MediaView(self.clone())
+        MediaView { recording: self.clone(), plane: BindPlane::Media }
+    }
+
+    /// The view of media endpoints whose far parties no bind of the
+    /// recording holds: every datagram a bind made through it sends or
+    /// takes is media, its send to a far party outside the recording in
+    /// flight for good, its arrival from one a record of its own.
+    pub fn media_view_outside(&self) -> MediaView {
+        MediaView { recording: self.clone(), plane: BindPlane::MediaOutside }
     }
 }
 
 #[async_trait]
 impl SignalingNetwork for MediaView {
-    /// A media bind of the recording: what crosses it to another media bind is on
-    /// the media plane.
+    /// A media bind of the recording: what crosses it to another media bind
+    /// (or, on the outside view, to any address) is on the media plane.
     async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
-        self.0.bind_on(opts, BindPlane::Media).await
+        self.recording.bind_on(opts, self.plane).await
     }
 
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {
-        self.0.drain_undeliverable().await
+        self.recording.drain_undeliverable().await
     }
 
     fn transit_delay_ms(&self) -> Option<u64> {
-        self.0.transit_delay_ms()
+        self.recording.transit_delay_ms()
     }
 
     fn in_flight(&self) -> i64 {
-        self.0.in_flight()
+        self.recording.in_flight()
     }
 
     fn bump_in_flight(&self, delta: i64) {
-        self.0.bump_in_flight(delta)
+        self.recording.bump_in_flight(delta)
     }
 
     fn queue_depths(&self) -> Vec<(SocketAddr, usize)> {
-        self.0.queue_depths()
+        self.recording.queue_depths()
     }
 
     async fn await_in_flight(&self, timeout: Duration) {
-        self.0.await_in_flight(timeout).await
+        self.recording.await_in_flight(timeout).await
     }
 }

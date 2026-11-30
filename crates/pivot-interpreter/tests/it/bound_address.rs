@@ -74,6 +74,7 @@ async fn a_leg_s_local_hostport_is_its_endpoint_s_bound_address() {
         composer: &Composer,
         events: None,
         injector: None,
+        tap: None,
         reader: std::sync::Arc::new(sip_message::CustomParser::built()),
     };
     let dir = std::env::temp_dir().join("pivot-runs").join("bound-address");

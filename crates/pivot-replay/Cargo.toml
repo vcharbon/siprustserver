@@ -34,6 +34,11 @@ http-net-testkit = { path = "../http-net-testkit" }
 b2bua = { path = "../b2bua", features = ["testkit"] }
 b2bua-harness = { path = "../b2bua-harness" }
 layer-harness = { path = "../layer-harness" }
+# Shape mode's endpoints: the RTP player, the synthetic voices they say, the
+# media trace they leave and the media rules it is judged by.
+media-harness = { path = "../media-harness" }
+rtp-trace = { path = "../rtp-trace" }
+rtp-rules = { path = "../rtp-rules" }
 observe = { path = "../observe" }
 call = { path = "../call" }
 sha1 = { workspace = true }
@@ -46,3 +51,12 @@ rustix = { version = "1", features = ["process"] }
 [dev-dependencies]
 # The plain batch test's B2BUA ingress, no other process's socket taking it first.
 loopback-ports = { path = "../loopback-ports" }
+# The shape-mode batch test's system: the B2BUA anchored on the simulated
+# relay over real UDP, as a product gives its node a relay.
+b2bua-harness = { path = "../b2bua-harness", features = ["media"] }
+media-anchor = { path = "../media-anchor" }
+media-relay = { path = "../media-relay" }
+media-relay-core = { path = "../media-relay-core" }
+async-trait = { workspace = true }
+# The RTP packets the media figures' tests make their traces of.
+rtp-wire = { path = "../rtp-wire" }

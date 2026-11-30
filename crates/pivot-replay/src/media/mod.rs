@@ -1,0 +1,25 @@
+//! Shape mode on a hosted lane: each endpoint plays the streams the
+//! document's `media` gives its leg's actor (`PCAP2TEST_PIVOT_V3.md` §12),
+//! in their shape and timing, with synthetic audio, toward the address the
+//! system under test states on that leg, and the run's media trace is
+//! judged at the cell's end.
+//!
+//! - `plan`: which legs carry media and which streams each endpoint plays,
+//!   or why one is not played; pure over the document.
+//! - `script`: a stream's shape as the player's script; pure.
+//! - `director`: the endpoints bound before the run, the tap that starts,
+//!   retargets and ends each leg's media from the recording.
+//! - `figures`: what came out, per leg and direction, off the trace: sent,
+//!   heard, the cut at the start and the loss after it, banded.
+//! - `report`: the media rules over the trace, `media.json` in the bundle,
+//!   and the cell's media lines; `said` puts its figures in words.
+//!
+//! The audio is synthetic (a reference voice of `media-harness`); no
+//! payload of a capture is read.
+
+pub mod director;
+pub mod figures;
+pub mod plan;
+pub mod report;
+mod said;
+pub mod script;

@@ -273,6 +273,21 @@ export const DialledUserDiffers = failure("dialled-user-differs", {
   dialled: Schema.String
 })
 
+/**
+ * A stream an endpoint played reached its listener short of more than the
+ * listener quality's failing threshold: cut at its start (`at_start`), or lost
+ * after it. `stream` indexes the document's `media.streams`; `to_leg` is absent
+ * where no endpoint heard it.
+ */
+export const MediaLost = failure("media-lost", {
+  stream: Schema.Int,
+  from_leg: Schema.String,
+  to_leg: Schema.optionalKey(Schema.String),
+  at_start: Schema.Boolean,
+  lost_ms: Schema.Int,
+  fails_past_ms: Schema.Int
+})
+
 /** One thing that went wrong: the site and the evidence, under its own tag. */
 export const Failure = Schema.Union([
   PlanRefused,
@@ -309,7 +324,8 @@ export const Failure = Schema.Union([
   CallDirectiveUnplaced,
   RetransmitLadderRefused,
   DeclaredFailureNotProduced,
-  DialledUserDiffers
+  DialledUserDiffers,
+  MediaLost
 ])
 export type Failure = typeof Failure.Type
 

@@ -32,8 +32,9 @@ use crate::compose::LaneComposer;
 use crate::lanes::bind::Bound;
 use crate::lanes::preflight::carries_full_datagrams;
 use crate::lanes::{actors_on_endpoints, booking, panic_text, seed, Ran};
+use crate::media::director::Director;
 use crate::numbers::lane_numbers;
-use crate::spec::{RunOverlay, SdpPlane};
+use crate::spec::{MediaReplay, RunOverlay, SdpPlane};
 use crate::sut::HostedSut;
 use crate::{audit, cancellation, run_config, sut_join, Case, Failure, RunSummary};
 
@@ -66,6 +67,8 @@ pub struct HostedLane<'a> {
     pub sdp: SdpPlane,
     /// The port book's base, read only under [`SdpPlane::Rewrite`].
     pub rtp_base: u16,
+    /// What the endpoints do with media (`crate::media`).
+    pub media_replay: MediaReplay,
     /// The domain and trunk a tier-2 position composes into a URI with.
     pub domain: &'a str,
     pub trunk: &'a str,
@@ -192,12 +195,23 @@ fn body(
         .enable_all()
         .build()
         .map_err(|e| Failure::Environment(format!("build runtime: {e}")))?;
-    let binder = AgentBinder::real(Clock::system(), ENDPOINT_TIMEOUT, true);
+    let clock = Clock::system();
+    let binder = AgentBinder::real(clock.clone(), ENDPOINT_TIMEOUT, true);
     binder.seed_ids((batch_seed ^ ordinal).max(1));
     let nonce = seed::cell_nonce(batch_seed, ordinal);
     let bound: Bound = rt.block_on(crate::lanes::bind::endpoints(&binder, case));
     let egress = bound.egress_addr(lane.egress_endpoint, case.no_dial())?;
     let agents = actors_on_endpoints(case, &bound.agents)?;
+    let director = match lane.media_replay {
+        MediaReplay::None => None,
+        MediaReplay::Shape => {
+            Some(rt.block_on(shape_endpoints(lane, case, &binder, &bound, clock))?)
+        }
+    };
+    let media = match &director {
+        Some(director) => director.booking(&egress.ip().to_string()),
+        None => lane.media(egress),
+    };
     let (numbers, identities) = lane_numbers(&case.plan, lane.overlay.identities.clone());
     let composer = LaneComposer {
         ingress: lane.ingress,
@@ -224,15 +238,16 @@ fn body(
         reader: run.reader(&agents)?,
         agents,
         route_target: lane.ingress,
-        media: lane.media(egress),
+        media,
         base_dir: case.base_dir.clone(),
         composer: &composer,
         events,
         injector: run.injector(),
+        tap: director.as_ref().map(Director::tap),
     };
     let sut = HostedSut { metrics: lane.metrics };
     let http_epoch_ms = now_ms();
-    let ran = catch_unwind(AssertUnwindSafe(|| {
+    let mut ran = catch_unwind(AssertUnwindSafe(|| {
         rt.block_on(pivot_interpreter::replay(
             case.document.clone(),
             config,
@@ -241,6 +256,64 @@ fn body(
             lane.out_dir,
         ))
     }));
+    if let Some(director) = director {
+        let runs = rt.block_on(async { director.finish() });
+        if let Ok(Ok(outcome)) = &mut ran {
+            judge_media(lane.out_dir, &binder, &runs, case, &mut outcome.verdict)?;
+        }
+    }
     let wire = Wire { binder: &binder, case, addrs: &bound.addrs };
     run.finish(ran, http_epoch_ms, wire)
+}
+
+/// The shape-mode endpoints of `case`, one per leg, each on the IP of the
+/// endpoint its leg's actor rides, bound through `binder` under `clock`.
+/// Refused under the `verbatim` plane, where no description would name them.
+async fn shape_endpoints(
+    lane: &HostedLane<'_>,
+    case: &Case,
+    binder: &AgentBinder,
+    bound: &Bound,
+    clock: Clock,
+) -> Result<Director, Failure> {
+    if lane.sdp.is_verbatim() {
+        return Err(Failure::Refused(format!(
+            "{}: media `shape` needs the `rewrite` plane: under `verbatim` no description names \
+             the endpoints that play it",
+            lane.name
+        )));
+    }
+    let document = &case.document;
+    let endpoint_of: BTreeMap<&str, &str> =
+        document.actors.iter().map(|a| (a.id.as_str(), a.endpoint.as_str())).collect();
+    let ip_of = document
+        .legs
+        .iter()
+        .filter_map(|leg| {
+            let endpoint = endpoint_of.get(leg.actor.as_str())?;
+            Some((leg.id.clone(), bound.addrs.get(*endpoint)?.ip()))
+        })
+        .collect();
+    let plans = crate::media::plan::legs(document);
+    Director::bind(binder, plans, &ip_of, lane.rtp_base, clock).await
+}
+
+/// The cell's media judged off `binder`'s recording: `media.json` written
+/// into `out_dir`, each stream cut or lost past the failing threshold a
+/// failure of `verdict`.
+fn judge_media(
+    out_dir: &Path,
+    binder: &AgentBinder,
+    runs: &[crate::media::director::LegRun],
+    case: &Case,
+    verdict: &mut pivot_interpreter::RunVerdict,
+) -> Result<(), Failure> {
+    let trace = binder.media_trace();
+    let (report, failures) =
+        crate::media::report::judge(&trace, runs, binder.negotiated_media(), &case.document);
+    crate::media::report::write(out_dir, &report)?;
+    for failure in failures {
+        verdict.fail(failure);
+    }
+    Ok(())
 }

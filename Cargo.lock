@@ -3482,6 +3482,7 @@ dependencies = [
 name = "pivot-replay"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "b2bua",
  "b2bua-harness",
  "call",
@@ -3489,9 +3490,16 @@ dependencies = [
  "http-net-testkit",
  "layer-harness",
  "loopback-ports",
+ "media-anchor",
+ "media-harness",
+ "media-relay",
+ "media-relay-core",
  "observe",
  "pivot-interpreter",
  "pivot-schema",
+ "rtp-rules",
+ "rtp-trace",
+ "rtp-wire",
  "rustix",
  "scenario-harness",
  "schemars",

@@ -12,7 +12,7 @@ use super::media_messages::messages;
 /// The sessions `entries` negotiate, and the formats their `rtpmap`s bind;
 /// `None` when no message carries a session description, so a run with no
 /// signalling of its media runs no rule against it.
-pub(super) fn negotiated(entries: &[RecordedSipEntry]) -> Option<(Signalling, Formats)> {
+pub(crate) fn negotiated(entries: &[RecordedSipEntry]) -> Option<(Signalling, Formats)> {
     let mut reading: Reading<String> = Reading::new();
     for message in messages(entries) {
         let Some(call_id) = sniff::call_id(message.raw) else { continue };

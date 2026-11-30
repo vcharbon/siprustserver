@@ -68,6 +68,22 @@ fn a_captured_stream_is_one_of_the_call_groups_the_case_was_cut_from() {
     });
 }
 
+/// A captured case's stream names the flows document's stream it was cut
+/// from; an authored case's names none.
+#[test]
+fn a_captured_stream_names_its_observed_stream_and_an_authored_one_need_not() {
+    let unobserved = |s: &mut Value| {
+        s.as_object_mut().unwrap().remove("observed");
+    };
+    assert_fires("media/observed-missing", |d| {
+        d["case"]["source"] =
+            json!({ "capture": "c.pcap.gz", "call_groups": [0], "anonymized": true });
+        with(unobserved)(d);
+    });
+    assert_clean("media/observed-missing", with(unobserved));
+    assert_clean("schema/parse", with(unobserved));
+}
+
 #[test]
 fn every_instant_of_a_stream_lies_within_its_span() {
     assert_fires(
