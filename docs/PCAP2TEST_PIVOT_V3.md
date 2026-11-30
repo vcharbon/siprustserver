@@ -729,7 +729,8 @@ for it plays one PCMU stream each way.
   for a stream no leg of its call has an endpoint to hear; the findings fail nothing.
 - **The lines** in `verifications.json`: `media` (the one that decides: failing on each
   `media-lost` and `media-unaccounted`, else passing with the most missed at a start, the
-  worst loss and each degradation), then informative ones: `media-mode` (shape, synthetic
+  worst loss, the streams not played and how many for a payload type not negotiated, the
+  packets withheld and each degradation), then informative ones: `media-mode` (shape, synthetic
   audio, how many streams carried opaque frames), one `media-stream` per stream judged (its
   route, sent, counted, heard, what was missed at its start with its band and its two parts,
   `unheard` where it is, the loss after it with its band, the packets withheld), one

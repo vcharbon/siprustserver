@@ -309,7 +309,7 @@ fn deciding(media: &MediaReport, verdict: &RunVerdict) -> Line {
             ..line(MEDIA, Answer::Fail, format!("{first}{more}"))
         };
     }
-    line(MEDIA, Answer::Pass, said::passed(&media.figures.streams))
+    line(MEDIA, Answer::Pass, said::passed(&media.figures))
 }
 
 #[cfg(test)]

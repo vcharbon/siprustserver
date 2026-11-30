@@ -1,7 +1,8 @@
 //! A cell's media figures in words, for its lines: counts, milliseconds,
 //! bands, stream indices and leg ids, nothing a capture holds.
 
-use super::figures::{Band, LegFigures, StreamFigures};
+use super::figures::{Band, Figures, LegFigures, StreamFigures};
+use super::fold::NOT_NEGOTIATED;
 use super::report::{KindCount, MediaReport};
 
 fn band(band: Band) -> &'static str {
@@ -112,19 +113,41 @@ pub(super) fn rules(findings: &[KindCount]) -> String {
     format!("media rules, informative: {}", kinds.join(", "))
 }
 
-/// The `media` line of a cell no stream failed: the worst cut and loss,
-/// and each degradation.
-pub(super) fn passed(streams: &[StreamFigures]) -> String {
-    if streams.is_empty() {
+/// The `media` line of a cell no stream failed: the most missed at a
+/// start and the worst loss, the streams not played and how many for a
+/// payload type not negotiated, the packets withheld, and each
+/// degradation.
+pub(super) fn passed(figures: &Figures) -> String {
+    let streams = &figures.streams;
+    let unplayed: Vec<&str> =
+        figures.legs.iter().flat_map(|leg| &leg.unplayed).map(|(_, why)| why.as_str()).collect();
+    if streams.is_empty() && unplayed.is_empty() {
         return "no stream was due on a leg while its media went on".into();
     }
-    let worst_start = streams.iter().map(StreamFigures::start_ms).max().unwrap_or(0);
-    let worst_loss = streams.iter().map(|s| s.lost_ms).max().unwrap_or(0);
-    let mut said = format!(
-        "{} stream(s) judged; the most missed at a start {worst_start} ms, the worst loss after \
-         it {worst_loss} ms",
-        streams.len()
-    );
+    let mut said = if streams.is_empty() {
+        "no stream judged".to_string()
+    } else {
+        let worst_start = streams.iter().map(StreamFigures::start_ms).max().unwrap_or(0);
+        let worst_loss = streams.iter().map(|s| s.lost_ms).max().unwrap_or(0);
+        format!(
+            "{} stream(s) judged; the most missed at a start {worst_start} ms, the worst loss \
+             after it {worst_loss} ms",
+            streams.len()
+        )
+    };
+    if !unplayed.is_empty() {
+        let refused = unplayed.iter().filter(|why| why.contains(NOT_NEGOTIATED)).count();
+        said.push_str(&format!(
+            "; {} stream(s) not played ({refused} for a payload type not negotiated)",
+            unplayed.len()
+        ));
+    }
+    let withheld: u64 = streams.iter().map(|s| s.withheld).sum();
+    if withheld > 0 {
+        said.push_str(&format!(
+            "; {withheld} packet(s) withheld while a direction was closed, owed to no one"
+        ));
+    }
     for s in streams {
         if s.cut == Band::Degraded {
             said.push_str(&format!(

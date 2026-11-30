@@ -32,6 +32,10 @@ use sip_message::{sniff, SdpDirection};
 use super::dialog::{Change, Dialog};
 use super::plan::{LegPlan, Played};
 
+/// The words of a stream's reason for not playing where its leg did not
+/// negotiate its payload type.
+pub(crate) const NOT_NEGOTIATED: &str = "was not negotiated";
+
 /// An address the system stated on a leg: where its RTP and RTCP go, from
 /// the recording's instant `at_ms`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -367,7 +371,7 @@ impl LegFold {
         let pt = played.codec.payload_number();
         if !self.negotiates(pt) {
             let why = format!(
-                "its payload type {pt} was not negotiated: the leg's offer and answer do not both \
+                "its payload type {pt} {NOT_NEGOTIATED}: the leg's offer and answer do not both \
                  list it (RFC 3264 §5.1)"
             );
             self.starts.push(Start::Unplayed { index, why });
