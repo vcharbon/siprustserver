@@ -97,6 +97,18 @@ impl CapabilitySet {
         }
     }
 
+    /// This set with option tag `tag` in its `Supported`, for a face where the
+    /// stack exercises that extension itself. A `Supported` that already names
+    /// `tag` (case-insensitive) and one this set does not state are left as
+    /// they are; the other halves are untouched.
+    pub fn with_option_tag(&self, tag: &str) -> Self {
+        Self {
+            allow: self.allow.clone(),
+            supported: self.supported.clone().map(|s| s.with(SipStr::owned(tag))),
+            accept: self.accept.clone(),
+        }
+    }
+
     /// The set a face states when it carries the peer's own advertisement
     /// through (RFC 3261 §16.6): per half, exactly what `received` states —
     /// the received lines read as one set (§7.3.1) — and NO line where the

@@ -322,9 +322,8 @@ Content-Length: 0\r\n\r\n";
     /// stack's to answer per leg and stays.
     #[test]
     fn a_relayed_refresh_carries_the_session_timer_negotiation() {
-        let carried = b2bua_sdk::in_dialog_relay::relayed_request_lines(
+        let carried = generators::relayable_request_headers(
             &refresh_reinvite(),
-            &[],
             RelayScope::request().stamped(Some("60.000")),
         );
         assert_eq!(value_of(&carried, "Session-Expires"), ["1800;refresher=uac"]);

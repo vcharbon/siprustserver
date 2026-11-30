@@ -12,15 +12,15 @@ use sip_message::header::HeaderName;
 
 use super::{nth, scene, scene_with, sent, tokens, ALICE_REOFFER, ANSWER, BOB_REANSWER, OFFER};
 
-const ORIGINATED_ALLOW: &str = "INVITE, ACK, CANCEL, BYE, UPDATE";
-const ORIGINATOR_ALLOW: &str = "INVITE, ACK, BYE, UPDATE";
+pub(super) const ORIGINATED_ALLOW: &str = "INVITE, ACK, CANCEL, BYE, UPDATE";
+pub(super) const ORIGINATOR_ALLOW: &str = "INVITE, ACK, BYE, UPDATE";
 
-fn split(list: &str) -> Option<Vec<String>> {
+pub(super) fn split(list: &str) -> Option<Vec<String>> {
     tokens(&list.split(", ").collect::<Vec<_>>())
 }
 
 /// Each face declares all three halves, each value its own.
-fn declaring_both_faces(route: &mut RouteDecision) {
+pub(super) fn declaring_both_faces(route: &mut RouteDecision) {
     route.features.advertise_capabilities = Some(AdvertiseCapabilitiesFeature {
         toward_originator: Some(AdvertisedCapabilities {
             allow: split(ORIGINATOR_ALLOW),
@@ -37,19 +37,19 @@ fn declaring_both_faces(route: &mut RouteDecision) {
 }
 
 /// The sender's own advertisement on a request it sends in the dialog.
-fn with_peer_lines(request: InDialogRequest<'_>) -> InDialogRequest<'_> {
+pub(super) fn with_peer_lines(request: InDialogRequest<'_>) -> InDialogRequest<'_> {
     request
         .with_header("Allow", "INVITE, ACK, CANCEL, BYE, UPDATE, INFO, OPTIONS")
         .with_header("Supported", "gruu")
         .with_header("Accept", "text/plain")
 }
 
-fn lines(txn: &ServerTxn, name: HeaderName) -> Vec<String> {
+pub(super) fn lines(txn: &ServerTxn, name: HeaderName) -> Vec<String> {
     txn.request().raw(name).map(str::to_string).collect()
 }
 
 #[track_caller]
-fn assert_advertises(txn: &ServerTxn, allow: &str, supported: &str, accept: &str) {
+pub(super) fn assert_advertises(txn: &ServerTxn, allow: &str, supported: &str, accept: &str) {
     let what = txn.request().method().as_str().to_string();
     assert_eq!(lines(txn, HeaderName::Allow), [allow], "{what}: Allow");
     assert_eq!(lines(txn, HeaderName::Supported), [supported], "{what}: Supported");
@@ -57,12 +57,12 @@ fn assert_advertises(txn: &ServerTxn, allow: &str, supported: &str, accept: &str
 }
 
 #[track_caller]
-fn assert_originated_face(txn: &ServerTxn) {
+pub(super) fn assert_originated_face(txn: &ServerTxn) {
     assert_advertises(txn, ORIGINATED_ALLOW, "replaces", "application/sdp");
 }
 
 #[track_caller]
-fn assert_originator_face(txn: &ServerTxn) {
+pub(super) fn assert_originator_face(txn: &ServerTxn) {
     assert_advertises(txn, ORIGINATOR_ALLOW, "path", "multipart/mixed");
 }
 
@@ -231,17 +231,14 @@ mod relaying_service {
         ServiceSeed, SERVICE_LAYER,
     };
     use b2bua_sdk::in_dialog_relay;
-    use call::message_kind::{Face, SentMessage};
     use call::Direction;
     use sip_message::generators::RelayScope;
 
     fn relay(ctx: &RuleContext) -> Option<RuleHandleResult> {
         let req = ctx.request()?;
         let callee = ctx.call.b_legs().first()?.leg_id.clone();
-        let sent = SentMessage::request(req.method().as_str(), false);
-        let declared =
-            in_dialog_relay::declared_halves(ctx.call.features(), Face::Originated, sent);
-        let lines = in_dialog_relay::relayed_request_lines(req, &declared, RelayScope::request());
+        let lines =
+            in_dialog_relay::relayed_request_lines(req, ctx.call, &callee, RelayScope::request());
         Some(RuleHandleResult::new(vec![
             RuleAction::Respond {
                 status: 200,

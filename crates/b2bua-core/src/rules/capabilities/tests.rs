@@ -1,7 +1,7 @@
 use super::*;
 use call::features::{
-    AdvertiseCapabilitiesFeature, KeepaliveActivation, PlatformActivations, Relay18xMessages,
-    RelayFirst18xTo180Feature,
+    AdvertiseCapabilitiesFeature, AdvertisedCapabilities, KeepaliveActivation, PlatformActivations,
+    Relay18xMessages, RelayFirst18xTo180Feature,
 };
 
 /// Feature activations declaring `caps` toward the originated face only.

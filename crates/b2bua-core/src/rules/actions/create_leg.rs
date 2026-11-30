@@ -25,7 +25,10 @@ impl ActionExecutor<'_> {
     /// CANCELled) and `Break` stops the rule's remaining actions, which
     /// presumed the leg. An admitted leg is recorded with its `InviteSent` as
     /// its INVITE leaves, under the decision current at this turn. A leg
-    /// dialled for an attempt opens it and joins it.
+    /// dialled for an attempt opens it and joins it. A media leg answers the
+    /// service that dialled it, so its INVITE carries no half the call declares
+    /// and not the originator's `Accept`, which states what she takes, unless
+    /// an update states one.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn create_leg(
         &mut self,
@@ -64,19 +67,16 @@ impl ActionExecutor<'_> {
         let leg_id = call::helpers::next_b_leg_id(call);
         let Some(a_invite) = self.caller_invite(call) else { return ControlFlow::Break(()) };
         let offers_sdp = relay::mints_offer(&a_invite, body_override);
-        // The originator's `Accept` states what she takes; a media leg answers
-        // the service that dialled it, so that line stays behind unless an
-        // update states one.
+        let media = kind == Some(LegKind::Media);
         let mut header_updates = header_updates.to_vec();
-        if kind == Some(LegKind::Media)
-            && !header_updates.iter().any(|(n, _)| HeaderName::Accept.matches(n))
-        {
+        if media && !header_updates.iter().any(|(n, _)| HeaderName::Accept.matches(n)) {
             header_updates.push((HeaderName::Accept.as_wire_str().to_string(), None));
         }
         let header_updates = header_updates.as_slice();
-        let advertised = capabilities::relaying_for_leg(
-            call,
-            &leg_id,
+        let declaring = call.features.as_ref().filter(|_| !media);
+        let advertised = capabilities::relaying_in(
+            declaring,
+            capabilities::Face::of_leg(&leg_id),
             capabilities::DIALLED_INVITE,
             a_invite.headers(),
         );

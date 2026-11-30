@@ -101,13 +101,11 @@ pub struct GenerateInDialogRequestOpts {
     /// set still decides the Request-URI (§12.2.1.1).
     pub request_uri: Option<Uri>,
     /// The capability set the request advertises (RFC 3261 §13.2.1 / §20.5 /
-    /// §20.37 / §20.1), each half where the method admits its header
-    /// ([`super::capabilities::admitted_on`]). `None` advertises nothing: a
-    /// re-INVITE this stack originates states no set of its own, and a request
-    /// it relays carries the peer's through `extra_headers`. Precedence, most
-    /// specific first: an `extra_headers` line naming a half wins over this
-    /// set — so a caller relaying a peer's advertisement through
-    /// `extra_headers` must drop it first, or the peer's value wins.
+    /// §20.37 / §20.1); every in-dialog method admits each of its headers
+    /// ([`super::capabilities::admitted_on`]). `None` advertises nothing.
+    /// Precedence, most specific first: an `extra_headers` line naming a half
+    /// wins over this set — so a caller relaying a peer's advertisement
+    /// through `extra_headers` must drop it first, or the peer's value wins.
     pub capabilities: Option<CapabilitySet>,
 }
 
@@ -162,9 +160,7 @@ pub fn generate_in_dialog_request(
     }
     if let Some(caps) = &opts.capabilities {
         for entry in caps.entries() {
-            let admitted =
-                super::capabilities::admitted_on(entry.name().as_wire_str(), &method.into());
-            if admitted && !emit::carries(&opts.extra_headers, entry.name()) {
+            if !emit::carries(&opts.extra_headers, entry.name()) {
                 draft = draft.push_entry(entry);
             }
         }

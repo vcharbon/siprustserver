@@ -87,13 +87,8 @@ impl ActionExecutor<'_> {
                     .stamped(pending.source_timestamp.as_deref()),
             ),
         );
-        if r.cseq_method == "INVITE" && (200..300).contains(&status) {
-            let answer = capabilities::SentMessage::response(status, "INVITE", false);
-            let caps =
-                capabilities::relaying_for_leg(call, target_leg, answer, &transparent_headers);
-            relay::stamp_advertisement(&mut transparent_headers, &r.transform.add_headers, &caps);
-        }
-        if r.cseq_method == "OPTIONS"
+        let options = r.cseq_method == "OPTIONS";
+        if options
             && (200..300).contains(&status)
             && self.config.relayed_options_advertisement == RelayedOptionsAdvertisement::NodeSet
         {
@@ -102,6 +97,12 @@ impl ActionExecutor<'_> {
                 &r.transform.add_headers,
                 &self.config.node_capabilities,
             );
+        }
+        if (r.cseq_method == "INVITE" || options) && (200..300).contains(&status) {
+            let answer = capabilities::SentMessage::response(status, &r.cseq_method, false);
+            let caps =
+                capabilities::relaying_for_leg(call, target_leg, answer, &transparent_headers);
+            relay::stamp_advertisement(&mut transparent_headers, &r.transform.add_headers, &caps);
         }
         // A reliable provisional leaves toward the originator under
         // THIS stack's number — it is the UAS of that face, and RFC

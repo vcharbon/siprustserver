@@ -102,6 +102,15 @@ impl Statuses {
         }
     }
 
+    /// True iff some final, 200 to 699, is named.
+    pub fn names_a_final(self) -> bool {
+        match self {
+            Statuses::Class(class) => (2..=6).contains(&class),
+            Statuses::Code(code) => (200..700).contains(&code),
+            Statuses::Finals => true,
+        }
+    }
+
     /// True iff some 2xx is named.
     pub fn names_a_success(self) -> bool {
         match self {

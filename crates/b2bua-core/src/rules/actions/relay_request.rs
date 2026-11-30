@@ -7,7 +7,7 @@ use call::helpers::{add_record, bump_our_cseq, find_b_leg, leg_kind};
 use call::TxnKind;
 use call::{ByeDisposition, Call, DialogId, RequestRecord};
 use sip_message::generators::{
-    self, CapabilitySet, GenerateInDialogRequestOpts, InDialogMethod, RelayScope, RelaySituation,
+    self, GenerateInDialogRequestOpts, InDialogMethod, RelayScope, RelaySituation,
 };
 use sip_message::header::{HeaderName, RAck};
 use sip_message::{hops, Method, SipHeader, SipRequest};
@@ -19,6 +19,7 @@ use crate::effects::{
 use crate::rules::capabilities;
 use crate::rules::relay;
 use b2bua_sdk::model::RuleContext;
+use b2bua_sdk::rule_call::RuleCall;
 
 use super::select::{in_dialog_method, invite_cseq_from_handle, leg_at};
 use super::unrelayed::Unrelayed;
@@ -66,9 +67,8 @@ impl ActionExecutor<'_> {
                 return;
             }
             let content_type = req.raw(HeaderName::ContentType).next().and_then(relay::media_type);
-            let face = capabilities::Face::of_leg(target_leg);
-            let (extra_headers, _) =
-                relayed_request_headers(call, req, target_leg, face, self.config, self.now_ms);
+            let extra_headers =
+                relayed_request_headers(call, req, target_leg, self.config, self.now_ms);
             let caller = relay::Author::Leg(ctx.source_leg_id);
             // The confirmed dialog's offer the 2xx left to this ACK takes the
             // caller's answer in its PRACK; the ACK then carries none.
@@ -146,9 +146,8 @@ impl ActionExecutor<'_> {
             return;
         }
 
-        let target_face = capabilities::Face::of_leg(target_leg);
-        let (extra_headers, advertised) =
-            relayed_request_headers(call, req, target_leg, target_face, self.config, self.now_ms);
+        let extra_headers =
+            relayed_request_headers(call, req, target_leg, self.config, self.now_ms);
         if let Some(unsupported) = sip_message::option_tags::dropped_on_relay(req, &extra_headers) {
             self.refuse_unserved(call, fx, ctx, &unsupported);
             return;
@@ -246,9 +245,6 @@ impl ActionExecutor<'_> {
             max_forwards: Some(hops::forwarded_max_forwards(req).value()),
             extra_headers,
             rack,
-            // The peer's own advertisement rides in `extra_headers`; this is
-            // the DECLARED set for the face, else nothing of the stack's own.
-            capabilities: Some(advertised),
             ..Default::default()
         };
         let res = match generators::generate_in_dialog_request(method, &gen_dialog, &opts) {
@@ -371,54 +367,44 @@ fn bye_ended(call: &Call, leg_id: &str) -> bool {
     })
 }
 
-/// What a request relayed in dialog toward `target_leg` carries, and the
-/// capability set the generator stamps for that face. The source's end-to-end
-/// headers ride bar the halves the face declares and the advertisement headers
-/// the method does not admit. The call's withheld option
-/// tags govern the INVITEs the stack originates; on a relayed request the
-/// peers negotiate end to end (RFC 3262 per transaction), so only their
-/// `timer` half reaches it, toward a leg the call originated; and the session
-/// timer rides only to a leg dialled into it, as far as the leg offers it
-/// (`relay::settle_session_timer`). A `Timestamp` the source stated is
-/// restated with the turn's clock, `now_ms` (RFC 3261 §20.38).
+/// What a request relayed in dialog toward `target_leg` carries: the source's
+/// end-to-end headers, the advertisement headers the method does not admit
+/// left out, each half the stack states toward that leg in place of the
+/// source's line ([`b2bua_sdk::in_dialog_relay::relayed_request_lines`]). The
+/// call's withheld option tags govern the INVITEs the stack originates; on a
+/// relayed request the peers negotiate end to end (RFC 3262 per transaction),
+/// so only their `timer` half reaches it, toward a leg the call originated;
+/// and the session timer rides only to a leg dialled into it, as far as the
+/// `Supported` it carries offers it (`relay::settle_session_timer`). A
+/// `Timestamp` the source stated is restated with the turn's clock, `now_ms`
+/// (RFC 3261 §20.38).
 fn relayed_request_headers(
     call: &Call,
     req: &SipRequest,
     target_leg: &str,
-    face: capabilities::Face,
     config: &B2buaConfig,
     now_ms: i64,
-) -> (Vec<SipHeader>, CapabilitySet) {
-    let sent = capabilities::SentMessage::request(req.method().as_str(), false);
-    let declared = capabilities::declared_advert_headers(call.features.as_ref(), face, sent);
+) -> Vec<SipHeader> {
     let situation = RelaySituation::request(req.method(), relay::toward_leg(target_leg));
     let stamp = generators::timestamp_value(now_ms);
     let scope = config.relay_scope(RelayScope::request(), situation).stamped(Some(&stamp));
-    let mut headers = b2bua_sdk::in_dialog_relay::relayed_request_lines(req, &declared, scope);
-    let mut advertised = capabilities::advertised(call, face, sent);
+    let mut headers = b2bua_sdk::in_dialog_relay::relayed_request_lines(
+        req,
+        RuleCall::new(call),
+        target_leg,
+        scope,
+    );
     let leg = find_b_leg(call, target_leg);
-    let withheld = match (face, leg) {
-        // The offer state decides only `100rel`, which never reaches here.
-        (capabilities::Face::Originated, Some(leg)) => {
-            capabilities::withheld_option_tags(call, Some(leg_kind(leg)), true)
-                .into_iter()
-                .filter(|tag| tag.eq_ignore_ascii_case(relay::TIMER))
-                .collect()
-        }
-        _ => Vec::new(),
+    let withheld = match leg {
+        Some(leg) => capabilities::withheld_option_tags(call, Some(leg_kind(leg)), true)
+            .into_iter()
+            .filter(|tag| tag.eq_ignore_ascii_case(relay::TIMER))
+            .collect(),
+        None => Vec::new(),
     };
     relay::apply_withheld_option_tags(&mut headers, &withheld);
-    for tag in &withheld {
-        advertised = advertised.without_option_tag(tag);
-    }
-    // The leg's part was fixed when it was dialled, the call's `timer` withhold
-    // and the strategy's included.
     let takes_part = leg.and_then(|l| l.in_session_timer) != Some(false);
-    let leg_offers = if declared.contains(&HeaderName::Supported) {
-        advertised.supported().is_some_and(|s| s.contains(relay::TIMER))
-    } else {
-        generators::offers_session_timer(&headers)
-    };
+    let leg_offers = generators::offers_session_timer(&headers);
     relay::settle_session_timer(&mut headers, req.headers(), takes_part, leg_offers);
-    (headers, advertised)
+    headers
 }

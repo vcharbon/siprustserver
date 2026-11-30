@@ -15,6 +15,8 @@ use crate::effects::{
 };
 use crate::rules::capabilities;
 use crate::rules::relay;
+use b2bua_sdk::in_dialog_relay;
+use b2bua_sdk::rule_call::RuleCall;
 
 use super::request_to_leg_method::sent_to_a_leg;
 use super::select::{in_dialog_method, leg_at};
@@ -24,8 +26,10 @@ use super::ActionExecutor;
 impl ActionExecutor<'_> {
     /// Compose and send the NOTIFY on `leg_id`'s dialog `id`, the dialog's next
     /// CSeq, carrying `event`'s subscription state (RFC 6665 §8.1.2) and
-    /// `body`: what this stack asks for there next waits for its final. The
-    /// subscription's gate and order are [`super::subscription`]'s.
+    /// `body` and the advertisement the stack states toward the leg
+    /// ([`in_dialog_relay::stated_toward`]): what this stack asks for there
+    /// next waits for its final. The subscription's gate and order are
+    /// [`super::subscription`]'s.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn notify_now(
         &mut self,
@@ -72,6 +76,7 @@ impl ActionExecutor<'_> {
                 SubscriptionState::parse(&SipStr::owned(subscription_state))
                     .unwrap_or_else(|_| SubscriptionState::new(SipStr::owned(subscription_state))),
             ),
+            capabilities: in_dialog_relay::stated_toward(RuleCall::new(call), leg_id, "NOTIFY"),
             ..Default::default()
         };
         // The dialog's number advances only for a NOTIFY that is built.
@@ -274,7 +279,9 @@ impl ActionExecutor<'_> {
     /// takes the method table's BYE row ([`Self::send_bye`]); an INVITE is the
     /// re-INVITE [`Self::send_reinvite`] sends, recorded and guarded alike. A
     /// method [`sent_to_a_leg`] does not name is not sent
-    /// ([`Self::method_not_sent`]).
+    /// ([`Self::method_not_sent`]). Each advertisement half the service's
+    /// `headers` leave unstated takes the stack's own toward the leg
+    /// ([`in_dialog_relay::stated_toward`]).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn send_request_to_leg(
         &mut self,
@@ -395,6 +402,7 @@ impl ActionExecutor<'_> {
             ),
             content_type,
             extra_headers,
+            capabilities: in_dialog_relay::stated_toward(RuleCall::new(call), leg_id, method),
             ..Default::default()
         };
         let res = match generators::generate_in_dialog_request(m, &gen_dialog, &opts) {

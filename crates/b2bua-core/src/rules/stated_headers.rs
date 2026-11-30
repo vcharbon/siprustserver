@@ -29,7 +29,7 @@
 
 use call::features::{KindStatement, StatedHeaders};
 use call::header_update::{HeaderUpdate, SipHeaderUpdates};
-use call::message_kind::{Face, MessageKind, SentMessage, Statuses};
+use call::message_kind::{Face, MessageKind, RequestKind, SentMessage, Statuses};
 use call::{Call, LegKind};
 use sip_message::draft::StartKind;
 use sip_message::header::{HeaderName, Minted, Restatement};
@@ -167,12 +167,25 @@ fn of_kind<'s>(
 }
 
 /// True iff `statement` can change a message the stack stamps: it states a
-/// header, and its kind names a message sent on its face other than a
-/// `100 Trying`, which takes no statement.
+/// header, and its kind names a message sent on its face: a request of a
+/// method the stack sends inside a call ([`super::sent_methods::names_sent`]),
+/// or a response to one that the stack builds itself, other than a
+/// `100 Trying`. Every response to a CANCEL is the transaction layer's, and a
+/// request other than an INVITE takes no provisional from the stack.
 pub fn can_stamp(statement: &KindStatement) -> bool {
-    let trying_alone =
-        matches!(statement.kind, MessageKind::Response { statuses: Statuses::Code(100), .. });
-    !statement.headers.is_empty() && !trying_alone && statement.kind.can_be_sent(statement.toward)
+    let builds_a_response = |to: &RequestKind, statuses: Statuses| {
+        let trying_alone = statuses == Statuses::Code(100);
+        let provisionals_only = !to.names_invites() && !statuses.names_a_final();
+        super::sent_methods::names_sent(to)
+            && !to.is_method("CANCEL")
+            && !trying_alone
+            && !provisionals_only
+    };
+    let named = match &statement.kind {
+        MessageKind::Request(request) => super::sent_methods::names_sent(request),
+        MessageKind::Response { to, statuses } => builds_a_response(to, *statuses),
+    };
+    !statement.headers.is_empty() && named && statement.kind.can_be_sent(statement.toward)
 }
 
 fn carried<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
