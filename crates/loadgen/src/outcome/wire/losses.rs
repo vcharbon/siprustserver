@@ -37,20 +37,27 @@ impl StoreView {
         self.store().map_or(0, |s| s.place())
     }
 
+    /// Whether the call's loss model loses or holds copies: with none, no
+    /// loss explains a final.
+    pub(super) fn lossy(&self) -> bool {
+        self.store().is_some_and(|s| s.lossy())
+    }
+
     fn facts(&self) -> LossFacts {
         self.store().map(|s| s.loss_facts()).unwrap_or_default()
     }
 }
 
 /// An in-dialog request a side sent while another of its requests awaited a
-/// final: what names it beside the refused request's dialog, and the place
-/// of its first copy.
+/// final: what names it beside the refused request's dialog, when its first
+/// copy was sent, and that copy's place.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SentRequest {
     pub(super) to_tag: String,
     pub(super) cseq: u32,
     pub(super) method: String,
     pub(super) branch: Option<String>,
+    pub(super) sent_at: i64,
     pub(super) placed: u64,
 }
 

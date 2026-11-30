@@ -105,6 +105,11 @@ impl LossStore {
         self.next.load(Ordering::Relaxed)
     }
 
+    /// Whether the call's loss model loses or holds copies.
+    pub(crate) fn lossy(&self) -> bool {
+        self.lossy
+    }
+
     /// The call's loss facts as they stand: every copy kept, its place the
     /// store's order of the copies its endpoints sent and took.
     pub(crate) fn loss_facts(&self) -> LossFacts {
@@ -236,8 +241,9 @@ impl CopyTap for LossStore {
 }
 
 /// The store as the provider the call's dialog tables ask while they judge
-/// (ADR-0071 §4): they stamp the places they need as they go, since the
-/// store keeps no copy no loss touched to search them in.
+/// (ADR-0071 §4): they stamp the places they need as they go, a copy taken at
+/// the place its arrival carried ([`CopyTap::received`]), since the store
+/// keeps no copy no loss touched to search them in.
 impl LaneLosses for LossStore {
     fn facts(&self) -> LossFacts {
         self.loss_facts()

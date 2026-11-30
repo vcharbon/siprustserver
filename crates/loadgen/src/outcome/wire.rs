@@ -261,10 +261,12 @@ impl<'a> Crossed<'a> {
         Answer { code, d, lane, peer, at, view }
     }
 
-    /// `id`, an in-dialog request a side sent, as an overtaker of the side's
-    /// requests awaiting a final in `pending`: `None` while none awaits one.
-    fn overtaker(&self, id: &Identity<'_>, pending: &Pending) -> Option<SentRequest> {
-        if pending.is_empty() {
+    /// `id`, an in-dialog request a side sent at `now`, as an overtaker of
+    /// the side's requests awaiting a final in `pending`: `None` while none
+    /// awaits one, and on a call whose loss model loses nothing, where no
+    /// loss explains a refusal behind it.
+    fn overtaker(&self, id: &Identity<'_>, pending: &Pending, now: i64) -> Option<SentRequest> {
+        if pending.is_empty() || !self.view.lossy() {
             return None;
         }
         Some(SentRequest {
@@ -272,6 +274,7 @@ impl<'a> Crossed<'a> {
             cseq: id.cseq?,
             method: id.method?.to_string(),
             branch: id.branch.map(str::to_string),
+            sent_at: now,
             placed: self.at,
         })
     }
@@ -377,8 +380,8 @@ impl WireFacts {
                         self.bye_elsewhere(None, now);
                     }
                 }
-                let overtaker = crossed.overtaker(id, &self.pending);
-                self.finals.sent(&mut self.failures, (method, cseq), overtaker);
+                let overtaker = crossed.overtaker(id, &self.pending, now);
+                self.finals.sent(&mut self.failures, (method, cseq), overtaker, now);
                 if let Some(key) = pending_key(id).filter(|_| !untagged(id)) {
                     self.pending.entry(key).or_insert_with(|| crossed.awaiting(method, now));
                 }
@@ -534,8 +537,8 @@ impl LegFacts {
             return false;
         }
         let new_bye = method == "BYE" && self.finals.bye(&mut self.failures, true, cseq, now);
-        let overtaker = crossed.overtaker(id, &self.pending);
-        self.finals.sent(&mut self.failures, (method, cseq), overtaker);
+        let overtaker = crossed.overtaker(id, &self.pending, now);
+        self.finals.sent(&mut self.failures, (method, cseq), overtaker, now);
         if let Some(key) = pending_key(id) {
             self.pending.entry(key).or_insert_with(|| crossed.awaiting(method, now));
         }

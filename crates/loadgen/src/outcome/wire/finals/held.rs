@@ -21,7 +21,7 @@ impl HeldBytes for Finals {
 
 impl HeldBytes for SentRequest {
     fn held_bytes(&self) -> usize {
-        let SentRequest { to_tag, cseq: _, method, branch, placed: _ } = self;
+        let SentRequest { to_tag, cseq: _, method, branch, sent_at: _, placed: _ } = self;
         to_tag.held_bytes() + method.held_bytes() + branch.held_bytes()
     }
 }

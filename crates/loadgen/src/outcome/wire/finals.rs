@@ -19,6 +19,10 @@ mod held;
 /// at most when the request was pending as the dialog ended.
 const T2_MS: i64 = 4_000;
 
+/// RFC 3261 64·T1 (Timer F): how long a non-INVITE client transaction waits
+/// for its final at most.
+const TXN_LIFETIME_MS: i64 = 32_000;
+
 /// One BYE that left the side (`sent`) or reached it, first seen at `at_ms`.
 #[derive(Debug, Clone, PartialEq)]
 struct Bye {
@@ -99,8 +103,9 @@ pub(super) struct Took {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Finals {
     /// The in-dialog requests the side sent while another of its requests
-    /// awaited a final, until none does: those a refused request's 500 may
-    /// have arrived behind.
+    /// awaited a final, on a call whose loss model loses copies, until none
+    /// does or 64·T1 passed: those a refused request's 500 may have arrived
+    /// behind.
     overtakers: Vec<SentRequest>,
     byes: Vec<Bye>,
     other_byes: Vec<OtherBye>,
@@ -178,15 +183,21 @@ impl Finals {
         });
     }
 
-    /// The side sent an in-dialog request `method` `cseq`: the refusals of
-    /// `failures` it retries go, the retry's own final judging it. `overtaker`
-    /// is the request when another of the side's requests awaits its final.
+    /// The side sent an in-dialog request `method` `cseq` at `now`: the
+    /// refusals of `failures` it retries go, the retry's own final judging
+    /// it. `overtaker` is the request when another of the side's requests
+    /// awaits its final. An overtaker sent more than 64·T1 ago goes: it was
+    /// sent after the first copy of any request it may overtake (its CSeq is
+    /// higher), and no request awaits its final past 64·T1 (RFC 3261
+    /// §17.1.2.2).
     pub(super) fn sent(
         &mut self,
         failures: &mut Vec<WireFailure>,
         (method, cseq): (&str, u32),
         overtaker: Option<SentRequest>,
+        now: i64,
     ) {
+        self.overtakers.retain(|o| now - o.sent_at <= TXN_LIFETIME_MS);
         self.overtakers.extend(overtaker);
         self.retriable.retain(|(refusal, refused)| {
             let retried = refusal.method == method && cseq > *refused;

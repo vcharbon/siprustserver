@@ -171,12 +171,12 @@ impl Dialog {
         self.state = DialogState::EndedByBye;
     }
 
-    /// The remote CSeq becomes `cseq`, by a request arrived at the lane's
-    /// place `arrived`.
-    fn raise(&mut self, cseq: u32, arrived: Option<u64>) {
+    /// The remote CSeq becomes `cseq` at `now_us`, by a request arrived at
+    /// the lane's place `arrived`.
+    fn raise(&mut self, cseq: u32, (arrived, now_us): (Option<u64>, u64)) {
         if self.remote_cseq.is_none_or(|last| cseq > last) {
             if let Some((stamps, at)) = Stamps::at(&mut self.stamps, arrived) {
-                stamps.raised(cseq, at);
+                stamps.raised(cseq, at, now_us);
             }
         }
         self.remote_cseq = Some(cseq);
@@ -718,11 +718,11 @@ impl DialogTable {
                 BackwardsCseq::Accept => None,
             },
             Some(last) if cseq > last.saturating_add(1) => {
-                dialog.raise(cseq, arrived);
+                dialog.raise(cseq, (arrived, now_us));
                 Some(VerdictKind::CseqSkip { cseq, last })
             }
             _ => {
-                dialog.raise(cseq, arrived);
+                dialog.raise(cseq, (arrived, now_us));
                 None
             }
         }

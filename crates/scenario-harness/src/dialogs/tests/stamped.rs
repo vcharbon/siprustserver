@@ -114,3 +114,31 @@ fn a_crossing_verdict_carries_the_explanation_of_the_rule_it_broke() {
     let kind = VerdictKind::Crossed { by: Some(487), broke };
     assert_eq!((v.kind, v.explained), (kind, Some(Explanation::Explained)));
 }
+
+/// RFC 3261 §17.1.2.2, on a lane the table stamps: the UPDATE numbered 3
+/// raised the remote CSeq at place 5, the one numbered 4 at 20, 40 s later.
+/// The caller's PRACK numbered 2, a copy lost at place 0, comes after: the
+/// first request above it arrived more than 64·T1 ago, so it is no re-send
+/// of a request sent in time, and goes backwards unexplained. The same
+/// PRACK before 64·T1 passed is explained.
+#[test]
+fn a_cseq_gone_backwards_behind_a_raise_older_than_64_t1_is_a_finding() {
+    for (second_raise_us, explained) in [(40_000_000, false), (20_000_000, true)] {
+        let now = Arc::new(AtomicU64::new(5));
+        let mut t = stamping_uas(&[(2, "PRACK")], &now);
+        let skip = t.judge_received(&request("UPDATE", 3, "A1", Some("B1")), 0, PEER);
+        assert!(skip.is_some_and(|v| !v.kind.is_finding()), "the skip over the lost PRACK");
+        now.store(20, Ordering::SeqCst);
+        let update = request("UPDATE", 4, "A1", Some("B1"));
+        assert_eq!(t.judge_received(&update, second_raise_us, PEER), None);
+        now.store(30, Ordering::SeqCst);
+        let prack = request("PRACK", 2, "A1", Some("B1"));
+        let v = t.judge_received(&prack, second_raise_us, PEER).expect("back");
+        let back = VerdictKind::CseqBackwards { cseq: 2, last: 4 };
+        let want = match explained {
+            true => VerdictKind::LossExplained { broke: Box::new(back) },
+            false => back,
+        };
+        assert_eq!(v.kind, want, "second raise at {second_raise_us} µs");
+    }
+}

@@ -228,6 +228,9 @@ enum UpdateCopies {
     ResentAfterInfo,
     /// Its first copy is lost; the engine's re-send leaves before the INFO.
     ResentBeforeInfo,
+    /// Its first copy is lost; the engine's re-send is the very next copy
+    /// after the INFO's.
+    ResentNextAfterInfo,
 }
 
 /// A 500 to a request whose first copy the loss model dropped on its way
@@ -235,7 +238,8 @@ enum UpdateCopies {
 /// ahead of its re-send, is the peer's refusal of a CSeq going backwards
 /// (RFC 3261 §12.2.2): no failure. With no copy dropped, or the re-send
 /// leaving before the higher CSeq, the peer took the request first: the same
-/// 500 is one.
+/// 500 is one. A re-send that is the very next copy after the higher CSeq's
+/// still left after it.
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn a_500_to_a_request_a_higher_cseq_overtook_after_a_loss_is_no_failure() {
@@ -258,14 +262,15 @@ async fn a_500_to_a_request_a_higher_cseq_overtook_after_a_loss_is_no_failure() 
         if copies == UpdateCopies::ResentBeforeInfo {
             events.push(resent.clone());
         }
-        events.extend([
-            (
-                Side::Caller,
-                Hop::Sent(Fate::Delivered),
-                msg("INFO sip:b@h SIP/2.0", "c13", "4 INFO", "t1", ""),
-            ),
-            (Side::Caller, Hop::Taken, msg("SIP/2.0 200 OK", "c13", "4 INFO", "t1", "")),
-        ]);
+        events.push((
+            Side::Caller,
+            Hop::Sent(Fate::Delivered),
+            msg("INFO sip:b@h SIP/2.0", "c13", "4 INFO", "t1", ""),
+        ));
+        if copies == UpdateCopies::ResentNextAfterInfo {
+            events.push(resent.clone());
+        }
+        events.push((Side::Caller, Hop::Taken, msg("SIP/2.0 200 OK", "c13", "4 INFO", "t1", "")));
         if copies == UpdateCopies::ResentAfterInfo {
             events.push(resent);
         }
@@ -277,8 +282,10 @@ async fn a_500_to_a_request_a_higher_cseq_overtook_after_a_loss_is_no_failure() 
         named(&under_loss(&CallWire::new(Clock::test_at(0)), &events).failures)
     };
     let failed = vec![("UPDATE".to_string(), Some(500))];
-    let overtaken = run(UpdateCopies::ResentAfterInfo);
-    assert!(overtaken.is_empty(), "{overtaken:?}");
+    for copies in [UpdateCopies::ResentAfterInfo, UpdateCopies::ResentNextAfterInfo] {
+        let overtaken = run(copies);
+        assert!(overtaken.is_empty(), "{copies:?}: {overtaken:?}");
+    }
     assert_eq!(run(UpdateCopies::Delivered), failed, "no copy dropped");
     assert_eq!(run(UpdateCopies::ResentBeforeInfo), failed, "the re-send left first");
 }
@@ -658,4 +665,35 @@ async fn a_refusal_excuses_one_failure_on_each_other_side() {
     };
     assert_eq!(run(Some("callee")), (1, 1));
     assert_eq!(run(None), (2, 0));
+}
+
+/// The caller's requests a 500 is read against, sent while her INFO awaits
+/// its final, are kept only on a call whose loss model loses copies, and for
+/// 64·T1: a lossless call keeps none; on a lossy one, the OPTIONS sent 40 s
+/// before the next goes as that one is sent.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_side_keeps_its_overtakers_on_a_lossy_call_for_64_t1_only() {
+    let sent = |first: &str, cseq: &str, to_tag: &str| {
+        (Side::Caller, Hop::Sent(Fate::Delivered), msg(first, "c30", cseq, to_tag, ""))
+    };
+    for lossy in [true, false] {
+        let wire = CallWire::new(Clock::test_at(0));
+        let store = LossStore::new(lossy, Some(wire.clone()));
+        let answer = msg("SIP/2.0 200 OK", "c30", "1 INVITE", "t1", "");
+        tell(
+            &store,
+            &wire,
+            &[
+                sent("INVITE sip:b@h SIP/2.0", "1 INVITE", ""),
+                (Side::Caller, Hop::Taken, answer),
+                sent("INFO sip:b@h SIP/2.0", "2 INFO", "t1"),
+                sent("OPTIONS sip:b@h SIP/2.0", "3 OPTIONS", "t1"),
+            ],
+        );
+        tokio::time::advance(std::time::Duration::from_secs(40)).await;
+        tell(&store, &wire, &[sent("OPTIONS sip:b@h SIP/2.0", "4 OPTIONS", "t1")]);
+        let kept: Vec<u32> = wire.facts().finals.overtakers.iter().map(|o| o.cseq).collect();
+        assert_eq!(kept, if lossy { vec![4] } else { vec![] }, "lossy {lossy}");
+    }
 }

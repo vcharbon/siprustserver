@@ -8,6 +8,7 @@
 //!
 //! [`LossVantage::stamp`]: crate::dialogs::LossVantage::stamp
 
+use crate::actor::T1;
 use crate::held::HeldBytes;
 
 /// A BYE the table stamped: its CSeq, its top-Via branch, and its place.
@@ -27,10 +28,17 @@ pub(super) struct Stamps {
     taken_bye: Option<StampedBye>,
     /// The BYE that ended the dialog, the first of them.
     end: Option<StampedBye>,
-    /// Each raise of the remote CSeq, and the place the request that raised
-    /// it arrived at.
-    raised: Vec<(u32, u64)>,
+    /// Each raise of the remote CSeq within the last 64·T1: the CSeq, the
+    /// place the request that raised it arrived at, and when, on the table's
+    /// clock (µs).
+    raised: Vec<(u32, u64, u64)>,
+    /// The highest CSeq of a raise older than 64·T1, gone from `raised`.
+    expired: Option<u32>,
 }
+
+/// RFC 3261 64·T1 (Timer B, Timer F), in µs: how long a client transaction
+/// re-sends its request at most.
+const TXN_LIFETIME_US: u64 = T1.as_micros() as u64 * 64;
 
 impl Stamps {
     /// The stamps `slot` holds, made on the first place stamped, with `stamp`
@@ -65,20 +73,32 @@ impl Stamps {
         self.end.as_ref()
     }
 
-    /// The remote CSeq rose to `cseq`, by a request arrived at `at`.
-    pub(super) fn raised(&mut self, cseq: u32, at: u64) {
-        self.raised.push((cseq, at));
+    /// The remote CSeq rose to `cseq` at `now_us`, by a request arrived at
+    /// `at`; the raises older than 64·T1 go.
+    pub(super) fn raised(&mut self, cseq: u32, at: u64, now_us: u64) {
+        let old = self.raised.iter().take_while(|r| r.2 + TXN_LIFETIME_US < now_us).count();
+        if let Some(&(last, _, _)) = self.raised[..old].last() {
+            self.expired = Some(last);
+        }
+        self.raised.drain(..old);
+        self.raised.push((cseq, at, now_us));
     }
 
-    /// The place the first request numbered above `cseq` arrived at.
+    /// The place the first request numbered above `cseq` arrived at; `None`
+    /// where it arrived more than 64·T1 ago: the request numbered `cseq` was
+    /// first sent before it, so no re-send of it comes now (RFC 3261
+    /// §17.1.2.2).
     pub(super) fn first_above(&self, cseq: u32) -> Option<u64> {
-        self.raised.iter().find(|(n, _)| *n > cseq).map(|(_, at)| *at)
+        if self.expired.is_some_and(|n| n > cseq) {
+            return None;
+        }
+        self.raised.iter().find(|(n, _, _)| *n > cseq).map(|(_, at, _)| *at)
     }
 }
 
 impl HeldBytes for Stamps {
     fn held_bytes(&self) -> usize {
-        let Stamps { sent_bye, taken_bye, end, raised } = self;
+        let Stamps { sent_bye, taken_bye, end, raised, expired: _ } = self;
         let bye = |b: &Option<StampedBye>| {
             b.as_ref().and_then(|b| b.branch.as_ref()).map_or(0, HeldBytes::held_bytes)
         };
