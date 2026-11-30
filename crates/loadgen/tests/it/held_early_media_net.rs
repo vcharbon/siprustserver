@@ -4,6 +4,7 @@
 //! (RFC 3261 §13.3.1). The hold ends before the 603 leaves, so the B2BUA
 //! relays the early media to the caller ahead of the refusal.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,7 +21,8 @@ use scenario_harness::actor::{
     Goal, GoalStep, HeldFinal, LegPhase, MediaState, Provisional, SettleBarrier,
 };
 use scenario_harness::realcall::{CallEnv, ScenarioId};
-use scenario_harness::{StepError, ANSWER_SDP, OFFER_SDP};
+use scenario_harness::{Harness, StepError, ANSWER_SDP, OFFER_SDP};
+use sip_message::sniff::identity;
 
 use crate::fake_rig::{cfg, setup_fake};
 
@@ -93,9 +95,20 @@ impl ActorScenario for HeldEarlyMediaRefusal {
     }
 }
 
+/// The copies of the callee's 183 the B2BUA `b2bua` received.
+fn early_media_copies(h: &Harness, b2bua: SocketAddr) -> usize {
+    let entries = h.wire_entries();
+    let is_183 = |raw: &[u8]| {
+        let id = identity(raw);
+        id.status == Some(183) && id.cseq_method == Some("INVITE")
+    };
+    entries.iter().filter(|e| e.to == b2bua && is_183(&e.raw)).count()
+}
+
 /// Each response and ACK a leg sends is held back up to [`HOLD_MAX`] at even
 /// odds, the run's seed holding the callee's first 183. The held 183 reads as
-/// lost to the callee, who rings again (`actor::re_ring`). The recorded call
+/// lost to the callee, who rings again (`actor::re_ring`), so more than one
+/// copy of it reaches the B2BUA. The recorded call
 /// ends `early_media_rejected`, classed ok, with no RFC finding, and the
 /// B2BUA reaps it.
 #[tokio::test(start_paused = true)]
@@ -118,6 +131,8 @@ async fn a_held_early_media_183_then_a_603_is_the_early_media_refusal() {
             d.fate == Fate::Held && matches!(d.ident.kind, Kind::Response { status: 183 })
         });
     assert!(held_183, "the callee's 183 was held: {:?}", call.losses.store);
+    let rings = early_media_copies(&h, b2bua.addr);
+    assert!(rings > 1, "the callee rang again: {rings} 183 copies reached the B2BUA");
     assert!(
         matches!(call.outcome, CallOutcome::Ok { branch: "early_media_rejected" }),
         "{:?}\n{r}",

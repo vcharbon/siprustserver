@@ -31,7 +31,7 @@ at another.
    (closed views, vantages, relay skips) and the condition that hands a finding to an
    explanation: its emitter is no recorded bind, or the row is a taker's. A scenario's accepted
    endings explain no finding: they read `LossNotes`, the actor's projection of its lane's
-   provider, where a held unreliable provisional reads as lost.
+   provider, where on load a held unreliable provisional reads as lost.
 2. **The loss-fact view.** Beside the message view, a provider states, per message any copy of
    which its record shows lost or held, every copy that record shows: the message's identity
    (its ends, kind, Call-ID, CSeq, branch, tags), the header marks the explanations read
@@ -52,9 +52,9 @@ at another.
    arrival. The cross pass carries `ReEmit` and the dropped arrivals as loss facts, never
    judged. A send's place, first or re-send, is where it was called, just before the datagram
    leaves; the record does not order two sends from different tasks closer than one scheduling
-   step. Every load call, sampled or not, takes a compact per-call store fed
-   by the load generator's taps; a sampled call's recording feeds its rules and its report,
-   never its outcome record. The store keeps a held copy apart from a lost one, and chains a
+   step. Every load call, sampled or not, takes a compact per-call store fed by the load
+   generator's taps; a sampled call's recording feeds its rules and report, never its
+   outcome record. The store keeps a held copy apart from a lost one, and chains a
    call's copies as the recording does, by record, ends and bytes; a delivered copy older than
    a transaction's lifetime (64·T1) is not in a later lost copy's chain. It keeps a UA's
    departures only while one of its own early dialogs is open, plus the departure of any
@@ -66,7 +66,7 @@ at another.
    the whole call's facts; an in-run judge (§7), as they stand when it judges. An unsampled
    load call runs no rules.
 6. **ADR-0049 §4.1 amended.** A call-outcome record's `failures` are the caller's failures
-   after loss explanation: the generator's own reading, which drops only a failure a loss its
+   after loss explanation: the generator's reading, which drops only a failure a loss its
    call recorded explains. The classifier reads no `producer_verdict`.
 7. **The in-run judges.** The load generator's finals, a UA's dialog table, the cross-leg
    relay and the fuzz lane's overtaken reading ask the module as they judge, each of its
