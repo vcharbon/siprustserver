@@ -188,8 +188,8 @@ impl Finals {
     /// it. `overtaker` is the request when another of the side's requests
     /// awaits its final. An overtaker sent more than 64·T1 ago goes: it was
     /// sent after the first copy of any request it may overtake (its CSeq is
-    /// higher), and no request awaits its final past 64·T1 (RFC 3261
-    /// §17.1.2.2).
+    /// higher), and a non-INVITE request awaits its final 64·T1 at most
+    /// (RFC 3261 §17.1.2.2, Timer F).
     pub(super) fn sent(
         &mut self,
         failures: &mut Vec<WireFailure>,
