@@ -146,6 +146,14 @@ fn a_stream_its_listener_heard_none_of_is_never_normal_and_fails_past_500_ms_owe
     assert_eq!(band_of(10), Band::Degraded, "200 ms owed, none heard");
     assert_eq!(band_of(25), Band::Degraded, "500 ms owed, none heard");
     assert_eq!(band_of(26), Band::Failing, "520 ms owed, none heard");
+    let heard_some = figures_of(&trace(&sent_and_relayed(10, &[9])), &runs(10_000));
+    let none_heard = figures_of(&trace(&sent_and_relayed(10, &[])), &runs(10_000));
+    assert_eq!(
+        [heard_some.streams[0].unheard, none_heard.streams[0].unheard],
+        [false, true],
+        "the state is its own, shown on the stream's figures"
+    );
+    assert_eq!(heard_some.streams[0].cut, Band::Normal, "180 ms cut, its last packet heard");
 }
 
 #[test]

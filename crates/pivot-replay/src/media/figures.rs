@@ -25,7 +25,7 @@ use super::fold::Start;
 use super::plan::Reference;
 
 /// Where a figure in milliseconds stands against the listener quality.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Band {
     /// Up to `reported_up_to`: what a listener does not notice.
@@ -83,8 +83,11 @@ pub struct StreamFigures {
     /// The counted packets sent before the first one heard, in ms.
     pub cut_ms: u64,
     /// The band of what its listener missed at its start: the wait and the
-    /// cut together.
+    /// cut together; degraded at least where it is `unheard`.
     pub cut: Band,
+    /// Whether it owed its listener something and its listener heard none
+    /// of it: a stream of its call's legs only.
+    pub unheard: bool,
     pub lost_ms: u64,
     pub lost: Band,
 }
@@ -299,6 +302,9 @@ fn judged(
     let lost_packets = counted.len().saturating_sub(cut_packets).saturating_sub(heard_count);
     let ms = |packets: usize| count(packets).saturating_mul(u64::from(ptime_ms));
     let (cut_ms, lost_ms) = (ms(cut_packets), ms(lost_packets));
+    let start_ms = waited_ms.saturating_add(cut_ms);
+    let unheard = !candidates.is_empty() && heard_count == 0 && start_ms > 0;
+    let cut = Band::of(start_ms, quality);
     StreamFigures {
         stream,
         from_leg: run.plan.leg.clone(),
@@ -312,7 +318,8 @@ fn judged(
         heard: count(heard_count),
         waited_ms,
         cut_ms,
-        cut: Band::of(waited_ms.saturating_add(cut_ms), quality),
+        cut: if unheard { cut.max(Band::Degraded) } else { cut },
+        unheard,
         lost_ms,
         lost: Band::of(lost_ms, quality),
     }

@@ -51,9 +51,10 @@ pub(super) fn stream(s: &StreamFigures) -> String {
             s.waited_ms
         )
     };
+    let unheard = if s.unheard { ", unheard: its listener heard none of it" } else { "" };
     format!(
         "stream {}{payload}, {route}: {} sent, {} counted, {} heard; missed at the start {} ms \
-         ({}): {parts}; lost after it {} ms ({})",
+         ({}{unheard}): {parts}; lost after it {} ms ({})",
         s.stream,
         s.sent,
         s.counted,
