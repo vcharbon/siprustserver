@@ -102,12 +102,14 @@ fn plan_of_callees(callees: usize, forms: &[&str]) -> Plan {
         let quoted: Vec<String> = forms.iter().map(|form| format!("{form:?}")).collect();
         format!(r#", "forms": [{}]"#, quoted.join(", "))
     };
-    plan_with_callees(callees, |s| format!(r#""kind": "unknown", "observed": "1555010{s}"{forms}"#))
+    plan_with_callees(callees, "ruri-pos", |s| {
+        format!(r#""kind": "unknown", "observed": "1555010{s}"{forms}"#)
+    })
 }
 
 /// [`plan_of_callees`] with the `s`th callee identity's fields beside its
-/// name written by `identity`.
-fn plan_with_callees(callees: usize, identity: impl Fn(usize) -> String) -> Plan {
+/// name written by `identity`, each callee claiming by `claim`.
+fn plan_with_callees(callees: usize, claim: &str, identity: impl Fn(usize) -> String) -> Plan {
     let range = 0..callees;
     let identities: Vec<String> = range
         .clone()
@@ -121,7 +123,7 @@ fn plan_with_callees(callees: usize, identity: impl Fn(usize) -> String) -> Plan
         .collect();
     let actors: Vec<String> = range
         .clone()
-        .map(|s| format!(r#"{{ "id": "uas{s}", "kind": "uas", "endpoint": "ep1", "claim": {{ "by": "ruri-pos" }} }}"#))
+        .map(|s| format!(r#"{{ "id": "uas{s}", "kind": "uas", "endpoint": "ep1", "claim": {{ "by": "{claim}" }} }}"#))
         .collect();
     let legs: Vec<String> =
         range.map(|s| format!(r#"{{ "id": "B{s}", "actor": "uas{s}", "dir": "in" }}"#)).collect();
@@ -197,7 +199,9 @@ fn a_position_claim_on_a_lane_binding_nothing_takes_the_only_callee_s_call_and_s
 
 #[test]
 fn the_capture_s_user_and_the_dialled_one_compare_under_one_reading() {
-    let plan = plan_with_callees(1, |_| r#""kind": "unknown", "observed": "+1-555-0100""#.into());
+    let plan = plan_with_callees(1, "ruri-pos", |_| {
+        r#""kind": "unknown", "observed": "+1-555-0100""#.into()
+    });
     let mut instance = Instance::new(&plan, config(IdentityBindings::new()));
     assert_eq!(instance.claim("ep1", "+15550100", &invite_to("+15550100")).unwrap(), "B0");
     assert!(instance.verdict().passed(), "{:?}", instance.verdict().failures);
@@ -205,13 +209,14 @@ fn the_capture_s_user_and_the_dialled_one_compare_under_one_reading() {
 }
 
 #[test]
-fn a_position_claim_whose_identity_holds_no_wire_user_still_refuses() {
+fn a_position_claim_whose_identity_declares_a_form_or_holds_no_wire_user_still_refuses() {
     for identity in [
         r#""kind": "unknown""#,
         r#""kind": "unknown", "observed": """#,
         r#""kind": "site", "observed": "+15550100""#,
+        r#""kind": "unknown", "observed": "15550100", "forms": ["e164"]"#,
     ] {
-        let plan = plan_with_callees(1, |_| identity.into());
+        let plan = plan_with_callees(1, "ruri-pos", |_| identity.into());
         let instance = Instance::new(&plan, config(IdentityBindings::new()));
         assert!(
             matches!(instance.verdict().failures.as_slice(),
@@ -220,6 +225,23 @@ fn a_position_claim_whose_identity_holds_no_wire_user_still_refuses() {
             instance.verdict().failures
         );
     }
+}
+
+/// A claim the document declares by arrival order tells legs apart by no
+/// user, so nothing checks the one its INVITE was dialled at.
+#[test]
+fn a_declared_arrival_order_claim_is_checked_against_no_user() {
+    let plan = plan_with_callees(1, "arrival-order", |_| {
+        r#""kind": "unknown", "observed": "15550100""#.into()
+    });
+    let mut instance = Instance::new(&plan, config(IdentityBindings::new()));
+    assert_eq!(instance.claim("ep1", "15559999", &invite_to("15559999")).unwrap(), "B0");
+    assert!(instance.verdict().passed(), "{:?}", instance.verdict().failures);
+    assert!(
+        instance.verdict().arrival_claims.is_empty(),
+        "{:?}",
+        instance.verdict().arrival_claims
+    );
 }
 
 #[test]
