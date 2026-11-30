@@ -27,9 +27,9 @@
 //! lines of that name it carried, and the skip is handed back for the caller
 //! to report as a model defect.
 
-use call::features::StatedHeaders;
+use call::features::{KindStatement, StatedHeaders};
 use call::header_update::{HeaderUpdate, SipHeaderUpdates};
-use call::message_kind::{Face, SentMessage, KINDS_MAX};
+use call::message_kind::{Face, MessageKind, SentMessage, Statuses};
 use call::{Call, LegKind};
 use sip_message::draft::StartKind;
 use sip_message::header::{HeaderName, Minted, Restatement};
@@ -156,24 +156,23 @@ fn reaching<'a>(call: &'a Call, leg_id: &str) -> Option<(&'a StatedHeaders, LegK
 }
 
 /// The statements of `stated`'s kinds that name `sent` on the face of a leg of
-/// `kind`; a set listing more kinds than it reads pushes their refusal onto
-/// `skipped`.
+/// `kind`.
 fn of_kind<'s>(
     stated: &'s StatedHeaders,
     kind: LegKind,
     sent: SentMessage<'s>,
-    skipped: &mut Vec<WriteRefusal>,
 ) -> impl Iterator<Item = &'s SipHeaderUpdates> + 's {
-    if stated.by_kind.len() > KINDS_MAX {
-        skipped.push(WriteRefusal {
-            position: write_check::Position::HeaderLines,
-            reason: format!(
-                "a set states more than {KINDS_MAX} message kinds: the rest are unread"
-            ),
-        });
-    }
     let face = if kind == LegKind::A { Face::Originator } else { Face::Originated };
     stated.of_kind(face, sent)
+}
+
+/// True iff `statement` can change a message the stack stamps: it states a
+/// header, and its kind names a message sent on its face other than a
+/// `100 Trying`, which takes no statement.
+pub fn can_stamp(statement: &KindStatement) -> bool {
+    let trying_alone =
+        matches!(statement.kind, MessageKind::Response { statuses: Statuses::Code(100), .. });
+    !statement.headers.is_empty() && !trying_alone && statement.kind.can_be_sent(statement.toward)
 }
 
 fn carried<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
@@ -195,7 +194,7 @@ fn stamped_request(
         sets.push(&stated.launched_invite);
     }
     let sent = SentMessage::request(req.method().as_str(), creates_dialog);
-    sets.extend(of_kind(stated, kind, sent, skipped));
+    sets.extend(of_kind(stated, kind, sent));
     let bound = creates_dialog.then_some(first_ingress);
     restated(&sets, restatable, |name| carried(req.raw(name)), || req.thaw(), bound, skipped)?
         .freeze()
@@ -224,7 +223,7 @@ fn stamped_response(
         sets.push(&stated.originator_finals);
     }
     let sent = SentMessage::response(resp.status(), resp.cseq().method().as_str(), to_initial);
-    sets.extend(of_kind(stated, kind, sent, skipped));
+    sets.extend(of_kind(stated, kind, sent));
     let own_reason = authored
         && final_to_initial
         && ((500..600).contains(&resp.status()) || resp.has(&HeaderName::Reason));

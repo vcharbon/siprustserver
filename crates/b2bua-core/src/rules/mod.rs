@@ -16,6 +16,7 @@ pub mod ended_dialog_2xx;
 pub mod evidence;
 pub mod executor;
 pub mod invariants;
+pub mod kinds_held;
 pub mod lifecycle_delivery;
 pub mod method_table;
 pub mod operator_release;

@@ -7,8 +7,9 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The most statements of message kinds one set holds: a set listing more
-/// takes the first `KINDS_MAX`, in order.
+/// The most entries a call's record holds in one list of statements or
+/// advertisements by message kind: a decision listing more is held to its
+/// first `KINDS_MAX` that can apply, in order.
 pub const KINDS_MAX: usize = 16;
 
 /// The face of the back-to-back UA a message is sent on.
@@ -54,6 +55,19 @@ impl RequestKind {
             RequestKind::ReInvite => method == INVITE && !creates_dialog,
         }
     }
+
+    /// True iff the kind names INVITEs, dialog-creating or not.
+    pub fn names_invites(&self) -> bool {
+        match self {
+            RequestKind::Method(named) => named == INVITE,
+            RequestKind::DialogCreatingInvite | RequestKind::ReInvite => true,
+        }
+    }
+
+    /// True iff the kind names the method `method` alone.
+    pub fn is_method(&self, method: &str) -> bool {
+        matches!(self, RequestKind::Method(named) if named == method)
+    }
 }
 
 const INVITE: &str = "INVITE";
@@ -76,6 +90,24 @@ impl Statuses {
             Statuses::Class(class) => status / 100 == class,
             Statuses::Code(code) => status == code,
             Statuses::Finals => (200..700).contains(&status),
+        }
+    }
+
+    /// True iff some status of 100 to 699 (RFC 3261 §21) is named.
+    pub fn names_a_status(self) -> bool {
+        match self {
+            Statuses::Class(class) => (1..=6).contains(&class),
+            Statuses::Code(code) => (100..700).contains(&code),
+            Statuses::Finals => true,
+        }
+    }
+
+    /// True iff some 2xx is named.
+    pub fn names_a_success(self) -> bool {
+        match self {
+            Statuses::Class(class) => class == 2,
+            Statuses::Code(code) => (200..300).contains(&code),
+            Statuses::Finals => true,
         }
     }
 }
@@ -103,7 +135,31 @@ impl MessageKind {
             _ => false,
         }
     }
+
+    /// True iff the back-to-back UA can send a message of this kind on
+    /// `face`, either face for `None`: a request of a method named, a response
+    /// of a status to a request that takes one (an ACK takes none, RFC 3261
+    /// §17.1.1.3); a dialog-creating INVITE goes only toward a leg it
+    /// originated, and a response to one only toward the originator.
+    pub fn can_be_sent(&self, face: Option<Face>) -> bool {
+        let toward = |only: Face| face.is_none_or(|f| f == only);
+        match self {
+            MessageKind::Request(RequestKind::Method(method)) => !method.is_empty(),
+            MessageKind::Request(RequestKind::DialogCreatingInvite) => toward(Face::Originated),
+            MessageKind::Request(RequestKind::ReInvite) => true,
+            MessageKind::Response { to, statuses } => {
+                let answered = match to {
+                    RequestKind::Method(method) => !method.is_empty() && method != ACK,
+                    RequestKind::DialogCreatingInvite => toward(Face::Originator),
+                    RequestKind::ReInvite => true,
+                };
+                answered && statuses.names_a_status()
+            }
+        }
+    }
 }
+
+const ACK: &str = "ACK";
 
 /// A message the stack sends, as a [`MessageKind`] reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,6 +236,40 @@ mod tests {
         assert!(any.names(&initial) && any.names(&inside));
         assert!(!reinvite.names(&SentMessage::request("BYE", false)));
         assert!(!reinvite.names(&SentMessage::response(200, INVITE, false)));
+    }
+
+    #[test]
+    fn a_kind_naming_no_status_or_no_answered_request_can_never_be_sent() {
+        assert!(!invite_responses(Statuses::Class(18)).can_be_sent(None));
+        assert!(!invite_responses(Statuses::Class(0)).can_be_sent(None));
+        assert!(!invite_responses(Statuses::Code(99)).can_be_sent(None));
+        assert!(!invite_responses(Statuses::Code(700)).can_be_sent(None));
+        assert!(invite_responses(Statuses::Class(6)).can_be_sent(None));
+        assert!(invite_responses(Statuses::Code(100)).can_be_sent(None));
+        let to_ack = MessageKind::Response {
+            to: RequestKind::Method("ACK".into()),
+            statuses: Statuses::Finals,
+        };
+        assert!(!to_ack.can_be_sent(None));
+        assert!(!MessageKind::Request(RequestKind::Method(String::new())).can_be_sent(None));
+        assert!(MessageKind::Request(RequestKind::Method("ACK".into())).can_be_sent(None));
+    }
+
+    #[test]
+    fn the_dialog_creating_invite_goes_toward_an_originated_leg_and_its_answer_back() {
+        let creating = MessageKind::Request(RequestKind::DialogCreatingInvite);
+        assert!(creating.can_be_sent(Some(Face::Originated)) && creating.can_be_sent(None));
+        assert!(!creating.can_be_sent(Some(Face::Originator)));
+        let answer = MessageKind::Response {
+            to: RequestKind::DialogCreatingInvite,
+            statuses: Statuses::Finals,
+        };
+        assert!(answer.can_be_sent(Some(Face::Originator)) && answer.can_be_sent(None));
+        assert!(!answer.can_be_sent(Some(Face::Originated)));
+        let reinvite_answer =
+            MessageKind::Response { to: RequestKind::ReInvite, statuses: Statuses::Class(2) };
+        assert!(reinvite_answer.can_be_sent(Some(Face::Originated)));
+        assert!(reinvite_answer.can_be_sent(Some(Face::Originator)));
     }
 
     #[test]

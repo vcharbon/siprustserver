@@ -119,6 +119,7 @@ pub fn up_to_admit(
     // replace the standing ones (SetFeatures parity).
     let mut features = route.features.clone();
     features.latch_call_lifetime(call.features.as_ref());
+    let kinds_left_out = crate::rules::kinds_held::hold(&mut features);
     call.features = Some(features);
     call.callback_context = route.callback_context.clone();
     // Release-event subscription registry: recorded like
@@ -141,7 +142,7 @@ pub fn up_to_admit(
     if classify_admission(&route.destination.host, &config.worker_allowed_target_suffixes)
         == AdmissionVerdict::Reject
     {
-        return Admitting::Final(Box::new(crate::initial_invite::reject_call(
+        let mut refused = crate::initial_invite::reject_call(
             call,
             a_invite,
             503,
@@ -151,9 +152,12 @@ pub fn up_to_admit(
             &config.minted_final_advertisement,
             now_ms,
             TerminationCause::Admission,
-        )));
+        );
+        refused.effects.buffered.extend(kinds_left_out);
+        return Admitting::Final(Box::new(refused));
     }
-    let fx = HandlerEffects::new();
+    let mut fx = HandlerEffects::new();
+    fx.buffered.extend(kinds_left_out);
     Admitting::Admit(Box::new(AdmittingRoute { call, fx, route, answer, cause, ring, depth }))
 }
 

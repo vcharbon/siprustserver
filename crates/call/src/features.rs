@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::header_update::SipHeaderUpdates;
-use crate::message_kind::{Face, MessageKind, SentMessage, KINDS_MAX};
+use crate::message_kind::{Face, MessageKind, SentMessage};
 
 /// Platform-mandatory keepalive activation, as the decision states it. The call
 /// carries it and the runtime acts on neither field: the worker's
@@ -155,7 +155,9 @@ impl AdvertisedCapabilities {
 /// A face's advertisement on the messages of one kind sent on it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KindAdvertisement {
+    /// The messages the advertisement is stated on.
     pub kind: MessageKind,
+    /// The face those messages are sent on.
     pub toward: Face,
     /// The halves stated for that kind; a half it leaves out is the face's.
     pub set: AdvertisedCapabilities,
@@ -180,9 +182,11 @@ pub struct AdvertiseCapabilitiesFeature {
     pub toward_originated: Option<AdvertisedCapabilities>,
     /// Advertised on the messages of a kind sent on a face, in place of the
     /// face's halves for the halves it states; a later entry naming the same
-    /// message outranks an earlier one. The first [`KINDS_MAX`] are read, and
-    /// only where the face's declaration is: a kind naming a provisional
-    /// states nothing.
+    /// message outranks an earlier one. Read only where the face's
+    /// declaration is. The call holds at most
+    /// [`crate::message_kind::KINDS_MAX`] entries, each naming a message a
+    /// declaration is read on: where a decision's features are folded into
+    /// the call, the others are left out and reported.
     #[serde(default)]
     pub by_kind: Vec<KindAdvertisement>,
 }
@@ -196,12 +200,8 @@ impl AdvertiseCapabilitiesFeature {
             Face::Originator => self.toward_originator.as_ref(),
             Face::Originated => self.toward_originated.as_ref(),
         };
-        let mut kinds = self
-            .by_kind
-            .iter()
-            .take(KINDS_MAX)
-            .filter(|k| k.toward == face && k.kind.names(&sent))
-            .peekable();
+        let mut kinds =
+            self.by_kind.iter().filter(|k| k.toward == face && k.kind.names(&sent)).peekable();
         if own.is_none() && kinds.peek().is_none() {
             return None;
         }
@@ -295,7 +295,10 @@ pub struct StatedHeaders {
     /// stating the same name is resolved against what this one left.
     pub every_message: SipHeaderUpdates,
     /// Statements on the messages of a kind, each resolved against what the
-    /// scopes above left, in order. The first [`KINDS_MAX`] are read.
+    /// scopes above left, in order. The call holds at most
+    /// [`crate::message_kind::KINDS_MAX`], each able to change a message the
+    /// stack sends: where a decision's features are folded into the call, the
+    /// others are left out and reported.
     pub by_kind: Vec<KindStatement>,
     /// Legs with a set of their own, by leg id: every message of such a leg
     /// takes that set in place of the call's, for the call's whole life.
@@ -310,10 +313,12 @@ pub struct StatedHeaders {
 /// A decision's statements on the messages of one kind.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KindStatement {
+    /// The messages the statements reach.
     pub kind: MessageKind,
     /// The face the messages are sent on; `None` — either face.
     #[serde(default)]
     pub toward: Option<Face>,
+    /// What is stated on each of those messages, by header name.
     pub headers: SipHeaderUpdates,
 }
 
@@ -333,7 +338,7 @@ impl StatedHeaders {
         self.legs.get(leg_id).unwrap_or(self)
     }
 
-    /// The statements of the kinds read that name `sent` on `face`, in order.
+    /// The statements of the kinds that name `sent` on `face`, in order.
     pub fn of_kind<'s>(
         &'s self,
         face: Face,
@@ -341,7 +346,6 @@ impl StatedHeaders {
     ) -> impl Iterator<Item = &'s SipHeaderUpdates> + 's {
         self.by_kind
             .iter()
-            .take(KINDS_MAX)
             .filter(move |k| k.toward.is_none_or(|t| t == face) && k.kind.names(&sent))
             .map(|k| &k.headers)
     }
@@ -482,22 +486,6 @@ mod tests {
             "X-Launch",
         ));
         assert!(set.states("x-launch"));
-    }
-
-    #[test]
-    fn a_set_reads_its_first_kinds_alone() {
-        use crate::message_kind::RequestKind;
-        let bye = || MessageKind::Request(RequestKind::Method("BYE".into()));
-        let mut set = StatedHeaders::default();
-        for n in 0..=KINDS_MAX {
-            set.by_kind.push(kind_statement(bye(), None, &format!("X-{n}")));
-        }
-        let read: Vec<_> = set
-            .of_kind(Face::Originated, SentMessage::request("BYE", false))
-            .flat_map(|s| s.keys().cloned())
-            .collect();
-        assert_eq!(read.len(), KINDS_MAX);
-        assert_eq!(read.last().map(String::as_str), Some(format!("X-{}", KINDS_MAX - 1).as_str()));
     }
 
     #[test]

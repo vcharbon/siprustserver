@@ -182,11 +182,16 @@ impl ActionExecutor<'_> {
                 let mut features = features.clone();
                 crate::decision::route_fold::hold_max_duration(&mut features.platform);
                 features.latch_call_lifetime(call.features.as_ref());
+                fx.buffered.extend(crate::rules::kinds_held::hold(&mut features));
                 call.features = Some(features);
             }
             RuleAction::SetStatedHeaders { headers } => {
                 if let Some(features) = call.features.as_mut() {
-                    features.stated_headers = headers.clone();
+                    let mut headers = headers.clone();
+                    if let Some(stated) = headers.as_mut() {
+                        fx.buffered.extend(crate::rules::kinds_held::hold_stated(stated));
+                    }
+                    features.stated_headers = headers;
                 }
             }
             RuleAction::MergeCallExt { ext } => {

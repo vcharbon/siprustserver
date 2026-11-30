@@ -38,7 +38,9 @@
 //! a declared `Supported` narrows the option tags, a kind's `Supported` stands
 //! beside the face's `Allow` — and an empty declared half advertises the empty
 //! set rather than nothing. A mint point reads the declaration for the message
-//! it mints; no provisional is one, so a kind naming one declares nothing.
+//! it mints; no provisional is one, and a kind naming no message a mint point
+//! reads ([`can_advertise`]) is left out where the call's features are folded
+//! ([`crate::rules::kinds_held`]).
 //!
 //! A DECLARED set is read through the token and media-range grammars, so
 //! nothing it states can reach the wire as anything but option tags, methods
@@ -46,7 +48,10 @@
 //! line is not: it states its own bytes verbatim, and the decision layer owns
 //! their well-formedness.
 
-use call::features::{AdvertisedCapabilities, FeatureActivations, RelayFirst18xStrategy};
+use call::features::{
+    AdvertisedCapabilities, FeatureActivations, KindAdvertisement, RelayFirst18xStrategy,
+};
+use call::message_kind::MessageKind;
 pub use call::message_kind::{Face, SentMessage};
 use call::{Call, LegKind};
 use sip_message::generators::CapabilitySet;
@@ -112,6 +117,20 @@ pub fn restating_declared(
             });
         }
     }
+}
+
+/// True iff a mint point reads `kind`: it states a half, and its kind names,
+/// on its face, a request other than an ACK (which admits no advertisement)
+/// or a CANCEL (which the stack mints with none), or a 2xx to an INVITE, the
+/// one response whose advertisement is read from a declaration.
+pub fn can_advertise(kind: &KindAdvertisement) -> bool {
+    let set = &kind.set;
+    let states = set.allow.is_some() || set.supported.is_some() || set.accept.is_some();
+    let read = match &kind.kind {
+        MessageKind::Request(request) => !request.is_method("ACK") && !request.is_method("CANCEL"),
+        MessageKind::Response { to, statuses } => to.names_invites() && statuses.names_a_success(),
+    };
+    states && read && kind.kind.can_be_sent(Some(kind.toward))
 }
 
 /// The declaration inside `features` for `sent` on `face`, if any.

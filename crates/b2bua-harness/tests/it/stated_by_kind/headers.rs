@@ -5,11 +5,13 @@ use std::sync::Arc;
 
 use b2bua::decision::{HeaderUpdate, RouteDecision, ScriptedDecisionEngine};
 use b2bua_harness::{B2buaScene, B2buaSut};
-use call::features::StatedHeaders;
-use call::message_kind::{Face, MessageKind, RequestKind, Statuses};
+use call::features::{
+    AdvertiseCapabilitiesFeature, AdvertisedCapabilities, KindAdvertisement, StatedHeaders,
+};
+use call::message_kind::{Face, MessageKind, RequestKind, Statuses, KINDS_MAX};
 
 use super::{
-    answers_to_the_dialog_creating_invite, nth, scene, sent, statement, ALICE_REANSWER,
+    answers_to_the_dialog_creating_invite, nth, scene, sent, statement, tokens, ALICE_REANSWER,
     ALICE_REOFFER, ANSWER, BOB_REANSWER, BOB_REOFFER, OFFER,
 };
 
@@ -137,6 +139,50 @@ async fn a_header_stated_for_a_reinvite_toward_the_called_party_rides_that_reinv
     for m in sent(&report, b2bua, alice) {
         assert!(m.lines("X-Reinvite").is_empty(), "toward the originator: {}", m.what());
     }
+}
+
+/// A statement of a class that names no status, then one past the bound of
+/// BYE statements; an advertisement for the 1xx, which no declaration is
+/// read on.
+fn past_the_bound(route: &mut RouteDecision) {
+    let bye = || MessageKind::Request(RequestKind::Method("BYE".into()));
+    let never = MessageKind::Response { to: RequestKind::ReInvite, statuses: Statuses::Class(18) };
+    let mut by_kind = vec![statement(never, None, "X-Never", "never")];
+    by_kind.extend((0..=KINDS_MAX).map(|n| statement(bye(), None, &format!("X-{n}"), "bye")));
+    route.features.stated_headers = Some(StatedHeaders { by_kind, ..StatedHeaders::default() });
+    route.features.advertise_capabilities = Some(AdvertiseCapabilitiesFeature {
+        toward_originator: None,
+        toward_originated: None,
+        by_kind: vec![KindAdvertisement {
+            kind: answers_to_the_dialog_creating_invite(Statuses::Class(1)),
+            toward: Face::Originator,
+            set: AdvertisedCapabilities { allow: None, supported: tokens(&["path"]), accept: None },
+        }],
+    });
+}
+
+/// The call holds the first statements that can apply up to the bound and
+/// leaves out the rest, each reason reported once; the call itself goes on.
+#[tokio::test(start_paused = true)]
+async fn a_decision_past_the_bound_is_held_to_it_and_the_rest_reported() {
+    let mut s = scene("stated-by-kind-past-the-bound", past_the_bound).await;
+    let mut dialog = s.establish().await;
+    s.hangup(&mut dialog).await;
+    let mut reports = s.b2bua.take_model_violations();
+    reports.sort();
+    let (b2bua, bob) = (s.b2bua.addr, s.bob.addr());
+    let report = s.finish().await;
+    let to_bob = sent(&report, b2bua, bob);
+    let bye = nth(&to_bob, "BYE ", "BYE", 0);
+    for n in 0..KINDS_MAX {
+        assert_eq!(bye.lines(&format!("X-{n}")), ["bye"], "X-{n}");
+    }
+    assert!(bye.lines(&format!("X-{KINDS_MAX}")).is_empty(), "past the bound");
+    assert_eq!(reports.len(), 3, "{reports:#?}");
+    let named = |needle: &str| reports.iter().filter(|r| r.contains(needle)).count();
+    assert_eq!(named("advertisement: 1 entry by message kind naming no message"), 1);
+    assert_eq!(named("stated header: 1 entry by message kind naming no message"), 1);
+    assert_eq!(named("stated header: 1 entry by message kind past the first 16"), 1);
 }
 
 /// The numbering-plan scene: each call's `X-Api-Call` plan is its decision.

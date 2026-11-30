@@ -230,10 +230,10 @@ fn header_updates(call: &Call, max_sets: usize) -> u64 {
 /// The stated sets the header-updates gauge walks at most: past a call at the
 /// default leg cap on the longest grant a decision can state (`i32::MAX` ms,
 /// 597 started hours), each leg holding a set and the one it reverts to.
-const STATED_SETS_MAX: usize = 1 << 20;
+pub(crate) const STATED_SETS_MAX: usize = 1 << 20;
 
 /// The lines one stated set states over its three scopes and its statements
-/// by kind, read or not.
+/// by kind.
 fn stated_lines(set: &StatedHeaders) -> u64 {
     [&set.launched_invite, &set.originator_finals, &set.every_message]
         .into_iter()
