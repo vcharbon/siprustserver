@@ -6,7 +6,7 @@ use crate::outcome::wire::{Awaiting, LegFacts, LegRequest, WireFailure};
 
 /// A `method` request first sent at `sent_at`, awaiting its final.
 fn awaiting(method: &str, sent_at: i64) -> Awaiting {
-    Awaiting { method: method.into(), sent_at, placed: 0 }
+    Awaiting { method: method.into(), sent_at, placed: 0, setup_refused: false }
 }
 
 const META: RecordMeta<'static> =

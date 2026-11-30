@@ -47,6 +47,7 @@ impl HeldBytes for LegFacts {
     fn held_bytes(&self) -> usize {
         let LegFacts {
             role,
+            invite_cseq: _,
             final_code: _,
             early_media: _,
             cancelled: _,

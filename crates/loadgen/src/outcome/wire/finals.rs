@@ -47,12 +47,25 @@ pub(crate) struct Awaiting {
     pub(crate) method: String,
     pub(crate) sent_at: i64,
     pub(crate) placed: u64,
+    /// A non-2xx final to the side's initial INVITE reached the caller or
+    /// left the leg while the request awaited its final: the early dialog it
+    /// was sent on ended (RFC 3261 §12.1.2).
+    pub(crate) setup_refused: bool,
 }
 
 /// The [`PendingKey`] of the request or response of identity `id`.
 pub(crate) fn pending_key(id: &sip_message::sniff::Identity<'_>) -> Option<PendingKey> {
     let tag = id.to_tag.unwrap_or_default().to_string();
     Some((tag, id.cseq?, id.cseq_method?.to_string()))
+}
+
+/// A non-2xx final to the side's initial INVITE reached the caller or left
+/// the leg: each request of `pending` awaits its final on an early dialog
+/// that final ended ([`Awaiting::setup_refused`]).
+pub(super) fn mark_setup_refused(pending: &mut Pending) {
+    for awaiting in pending.values_mut() {
+        awaiting.setup_refused = true;
+    }
 }
 
 /// One of a side's in-dialog requests, as its final judges it.
@@ -62,13 +75,16 @@ pub(super) struct Request<'a> {
     pub(super) sent_at: i64,
     /// Its first copy's place in the call's loss-fact store.
     pub(super) placed: u64,
+    /// The side's setup was refused while it awaited its final
+    /// ([`Awaiting::setup_refused`]).
+    pub(super) setup_refused: bool,
 }
 
 impl<'a> Request<'a> {
     /// The request numbered `cseq` that `awaiting` states.
     pub(super) fn awaited(cseq: u32, awaiting: &'a Awaiting) -> Self {
-        let Awaiting { method, sent_at, placed } = awaiting;
-        Request { method, cseq, sent_at: *sent_at, placed: *placed }
+        let Awaiting { method, sent_at, placed, setup_refused } = awaiting;
+        Request { method, cseq, sent_at: *sent_at, placed: *placed, setup_refused: *setup_refused }
     }
 }
 
@@ -100,8 +116,9 @@ pub(super) struct Took {
 
 /// The in-dialog requests of one method a side was sent: the latest first
 /// copy, and the CSeq number and arrival of each first copy of the last
-/// 64·T1, a later copy of which is a retransmission (RFC 3261 §17.1.2.2: a
-/// client transaction re-sends until Timer B or F fires).
+/// 64·T1, a later copy of which is a retransmission (a client transaction
+/// re-sends until Timer B, RFC 3261 §17.1.1.2, or Timer F, §17.1.2.2,
+/// fires).
 #[derive(Debug, Clone, PartialEq)]
 struct Taken {
     latest: Took,
@@ -110,23 +127,19 @@ struct Taken {
 
 /// What a side's in-dialog finals are judged against: the requests it sent
 /// while another awaited its final, the BYEs that left or reached it or
-/// another side of the call, whether its setup was refused, its refusals a
-/// retry may supersede, and its 487s a BYE arriving soon after may still
-/// excuse.
+/// another side of the call, its refusals a retry may supersede, and its
+/// 487s a BYE arriving soon after may still excuse.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Finals {
-    /// A non-2xx final to the side's initial INVITE reached it (the caller)
-    /// or left it (a leg): every early dialog of that INVITE ended (RFC 3261
-    /// §12.1.2).
-    setup_refused: bool,
     /// The in-dialog requests the side sent while another of its requests
     /// awaited a final, on a call whose loss model loses copies, until none
     /// does or 64·T1 passed: those a refused request's 500 may have arrived
     /// behind.
     overtakers: Vec<SentRequest>,
     byes: Vec<Bye>,
-    /// The BYEs of other sides of the call that came at most T2 ago: those a
-    /// 487 the side takes may still answer a request pending as they ended.
+    /// The BYEs of other sides of the call, each dropped once T2 old as the
+    /// next one comes: those a 487 the side takes may still answer a request
+    /// pending as they ended.
     other_byes: Vec<OtherBye>,
     /// The in-dialog requests the side was sent, by method.
     took: Vec<Taken>,
@@ -134,25 +147,13 @@ pub(crate) struct Finals {
     /// refused CSeq number: the side's next request of that method numbered
     /// above it retries it (RFC 3261 §14.1).
     retriable: Vec<(WireFailure, u32)>,
-    /// The 487 failures that arrived at most T2 ago, with when their request
-    /// was sent: those a BYE coming now may still excuse.
+    /// The 487 failures, with when their request was sent, each dropped once
+    /// T2 old as the next 487 or BYE comes: those a BYE coming now may still
+    /// excuse.
     terminated: Vec<(WireFailure, i64)>,
 }
 
 impl Finals {
-    /// A non-2xx final to the side's initial INVITE reached the caller or
-    /// left the leg: a 481 arriving from now on answers a request on an
-    /// early dialog that final ended.
-    pub(super) fn setup_refused(&mut self) {
-        self.setup_refused = true;
-    }
-
-    /// The caller sent a new initial INVITE: its early dialogs are those of
-    /// that INVITE, which no final ended yet.
-    pub(super) fn setup_restarted(&mut self) {
-        self.setup_refused = false;
-    }
-
     /// A BYE left the side (`sent`) or reached it at `now`: the 487 failures
     /// of `failures` that arrived at most T2 before it answered requests
     /// pending as it ended the dialog (RFC 3261 §15.1.2), and go. Returns
@@ -173,8 +174,8 @@ impl Finals {
     }
 
     /// The side was sent a copy of the in-dialog request `method` `cseq` at
-    /// `now`, delivered or dropped on its way: its first copy unless one of
-    /// that number came within 64·T1.
+    /// `now`, delivered or dropped on its way: its first copy unless that
+    /// number's first copy came within 64·T1.
     pub(super) fn took(&mut self, method: &str, cseq: u32, now: i64) {
         let Some(taken) = self.took.iter_mut().find(|t| t.latest.method == method) else {
             let latest = Took { method: method.to_string(), at_ms: now };
@@ -259,9 +260,10 @@ impl Finals {
     }
 
     /// The final `answer` to the side's request `req` arrived at `now`: a
-    /// failure joins `failures` unless a BYE other than the request, or a
-    /// non-2xx final to the side's initial INVITE, ended its dialog first (a
-    /// 481, RFC 3261 §12.1.2, §12.2.2), a BYE on its dialog, or on
+    /// failure joins `failures` unless a BYE other than the request ended its
+    /// dialog first or a non-2xx final to the side's initial INVITE ended it
+    /// while `req` awaited its final (a 481, RFC 3261 §12.1.2, §12.2.2), a
+    /// BYE on its dialog, or on
     /// another side of the call that was sent a request of its method after
     /// it, came within T2 of it after it was sent (a 487, §15.1.2), or the
     /// call's losses explain it: a 481 behind a lost BYE of the peer
@@ -278,7 +280,7 @@ impl Finals {
         let fails = match code {
             ..300 => false,
             481 => {
-                !self.setup_refused
+                !req.setup_refused
                     && !self.byes.iter().any(|b| req.other_than(b))
                     && !answer.on_an_ended_dialog(req.placed)
             }
@@ -369,6 +371,10 @@ pub(super) fn unanswered(pending: &Pending) -> Vec<WireFailure> {
 #[cfg(test)]
 #[path = "finals_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "finals_setup_tests.rs"]
+mod setup_tests;
 
 #[cfg(test)]
 #[path = "finals_took_tests.rs"]

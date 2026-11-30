@@ -8,7 +8,8 @@
 //! outcome. Of the teardown, the facts keep only whether a BYE released the
 //! dialog. An in-dialog request other than a BYE still awaiting its final at
 //! the seal is judged by its client transaction (RFC 3261 §17.1.2): a final
-//! that arrives after the seal still settles it.
+//! that arrives after the seal still settles it, and a non-2xx final to the
+//! setup's INVITE after the seal still ends the early dialog it awaits on.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, Weak};
@@ -28,7 +29,7 @@ mod held;
 mod losses;
 mod received;
 
-use finals::{pending_key, settle_pending, unanswered, Request};
+use finals::{mark_setup_refused, pending_key, settle_pending, unanswered, Request};
 pub(crate) use finals::{Awaiting, Finals, Pending};
 use losses::{relayed, retain, Answer, SentRequest, StoreView};
 use received::note_request;
@@ -51,6 +52,8 @@ pub struct WireFailure {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LegFacts {
     pub role: String,
+    /// The CSeq number of the INVITE that opened the leg.
+    pub(crate) invite_cseq: Option<u32>,
     /// The final the leg sent to its INVITE.
     pub final_code: Option<u16>,
     /// An 18x with a session description went out before the final.
@@ -281,7 +284,7 @@ impl<'a> Crossed<'a> {
 
     /// The request `method` this crossing sent first, awaiting its final.
     fn awaiting(&self, method: &str, now: i64) -> Awaiting {
-        Awaiting { method: method.to_string(), sent_at: now, placed: self.at }
+        Awaiting { method: method.to_string(), sent_at: now, placed: self.at, setup_refused: false }
     }
 }
 
@@ -308,25 +311,13 @@ impl WireFacts {
             return;
         };
         if self.sealed {
-            // Whether the teardown released the dialog, and the finals of the
-            // requests the seal left pending.
-            let bye_ok = method == "BYE" && id.status.is_some_and(|c| (200..300).contains(&c));
-            self.teardown_released |= bye_ok;
-            if let (Dir::In, Some(code)) = (dir, id.status) {
-                let side = (&mut self.pending, &mut self.failures, &mut self.finals);
-                if let Some(key) = pending_key(id) {
-                    settle_pending(side, key, &crossed.answer(code, d), now);
-                }
-            }
+            self.caller_after_seal(dir, d, now, crossed);
             return;
         }
         match (dir, id.status) {
             (Dir::Out, None) => self.caller_sent(method, cseq, id, (now, crossed)),
             (Dir::In, Some(code)) => {
-                let setup = method == "INVITE"
-                    && self.invite_cseq == Some(cseq)
-                    && id.call_id == self.call_id.as_deref();
-                if setup {
+                if self.answers_setup(id) {
                     self.setup_response(code, d.raw(), now);
                 } else if code >= 200 {
                     self.in_dialog_final(id, &crossed.answer(code, d), now);
@@ -348,6 +339,34 @@ impl WireFacts {
                 self.bye_received = Some(Some(code));
             }
             _ => {}
+        }
+    }
+
+    /// Whether `id` is a response to the INVITE of the caller's current
+    /// setup attempt.
+    fn answers_setup(&self, id: &Identity<'_>) -> bool {
+        id.cseq_method == Some("INVITE")
+            && id.cseq.is_some_and(|cseq| self.invite_cseq == Some(cseq))
+            && id.call_id == self.call_id.as_deref()
+    }
+
+    /// What the caller crosses after the seal, `d` at `now`: whether the
+    /// teardown released the dialog, the finals of the requests the seal
+    /// left pending, and, when no final to the setup's INVITE came before the
+    /// seal, a non-2xx one, which ends the early dialogs those requests await
+    /// on.
+    fn caller_after_seal(&mut self, dir: Dir, d: &Datagram<'_>, now: i64, crossed: &Crossed<'_>) {
+        let id = d.id();
+        let bye_ok =
+            id.cseq_method == Some("BYE") && id.status.is_some_and(|c| (200..300).contains(&c));
+        self.teardown_released |= bye_ok;
+        let (Dir::In, Some(code)) = (dir, id.status) else { return };
+        if code >= 300 && self.setup_ended_at_ms.is_none() && self.answers_setup(id) {
+            mark_setup_refused(&mut self.pending);
+        }
+        let side = (&mut self.pending, &mut self.failures, &mut self.finals);
+        if let Some(key) = pending_key(id) {
+            settle_pending(side, key, &crossed.answer(code, d), now);
         }
     }
 
@@ -392,7 +411,6 @@ impl WireFacts {
     /// Forget the previous attempt's setup facts; the call's start stays.
     fn restart_setup(&mut self, cseq: u32) {
         self.invite_cseq = Some(cseq);
-        self.finals.setup_restarted();
         self.trying_at_ms = None;
         self.first_provisional_at_ms = None;
         self.setup_ended_at_ms = None;
@@ -423,7 +441,7 @@ impl WireFacts {
         if code < 300 {
             self.answered_at_ms = Some(now);
         } else {
-            self.finals.setup_refused();
+            mark_setup_refused(&mut self.pending);
             self.final_cause =
                 cause_key(header_values(raw, "Reason").into_iter().map(SipStr::from));
             self.final_retry_after_s = retry_after_seconds(
@@ -451,20 +469,16 @@ impl WireFacts {
         let id = d.id();
         let opened = self.legs.iter().position(|l| l.role == role);
         if self.sealed {
-            // Only the finals of the leg's requests the seal left pending.
-            if let (Dir::In, Some(code), Some(i), Some(key)) =
-                (dir, id.status, opened, pending_key(id))
-            {
-                let leg = &mut self.legs[i];
-                let side = (&mut leg.pending, &mut leg.failures, &mut leg.finals);
-                settle_pending(side, key, &crossed.answer(code, d), now);
+            if let Some(i) = opened {
+                self.legs[i].after_seal(dir, d, now, crossed);
             }
             return;
         }
         match (dir, id.status, opened) {
             (Dir::In, None, None) => {
                 if id.method == Some("INVITE") && untagged(id) {
-                    self.legs.push(LegFacts { role: role.to_string(), ..LegFacts::default() });
+                    let (role, invite_cseq) = (role.to_string(), id.cseq);
+                    self.legs.push(LegFacts { role, invite_cseq, ..LegFacts::default() });
                 }
             }
             (Dir::In, None, Some(i)) if id.method == Some("CANCEL") => {
@@ -504,7 +518,7 @@ impl WireFacts {
                 if code >= 200 {
                     leg.final_code = Some(code);
                     if code >= 300 {
-                        leg.finals.setup_refused();
+                        mark_setup_refused(&mut leg.pending);
                     }
                 } else {
                     leg.early_media |= code > 100 && has_sdp(d.raw());
@@ -534,6 +548,29 @@ impl WireFacts {
 }
 
 impl LegFacts {
+    /// What the leg crosses after the seal, `d` at `now`: the finals of its
+    /// requests the seal left pending, and, when it sent no final to the
+    /// INVITE that opened it before the seal, a non-2xx one it sends, which
+    /// ends the early dialogs those requests await on.
+    fn after_seal(&mut self, dir: Dir, d: &Datagram<'_>, now: i64, crossed: &Crossed<'_>) {
+        let id = d.id();
+        let Some(code) = id.status else { return };
+        let to_invite = id.cseq_method == Some("INVITE")
+            && id.cseq.is_some_and(|cseq| self.invite_cseq == Some(cseq));
+        match dir {
+            Dir::Out if code >= 300 && to_invite && self.final_code.is_none() => {
+                mark_setup_refused(&mut self.pending);
+            }
+            Dir::Out => {}
+            Dir::In => {
+                let side = (&mut self.pending, &mut self.failures, &mut self.finals);
+                if let Some(key) = pending_key(id) {
+                    settle_pending(side, key, &crossed.answer(code, d), now);
+                }
+            }
+        }
+    }
+
     /// An in-dialog request the leg sent (ACK and CANCEL aside), first
     /// sending. Returns whether it is a BYE the leg had not sent before.
     fn sent_request(&mut self, id: &Identity<'_>, now: i64, crossed: &Crossed<'_>) -> bool {
