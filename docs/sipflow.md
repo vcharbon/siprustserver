@@ -108,28 +108,34 @@ picked stream opens every figure. A call with no `media` reads `none`.
 ### A replay's media beside the capture's
 
 A case's `source` view lists the replays of the case in each stored campaign's latest 60 full
-and 60 partial runs (`/api/campaign-replays?case=<case key>`, a cell found by its bundle
-directory's name) and
+and 60 partial runs of the environment the campaign's page reads
+(`/api/campaign-replays?case=<case key>`, a cell found by its bundle directory's name) and
 opens on the latest whose bundle holds a `media.json`; the `replay` picker names each by
-lane, run and status. The replay's streams are a second set on the ladder, on the lanes of the
-captured stream each was cut from (the pivot stream's `observed`), in long dashes of their
-own colour with a hollow bar outlined in their band's colour: `replay start`, `first heard`
-and `replay stop` at the stream's due instant (its start step's captured instant plus the
-step's offset) plus the instants `media.json` states, `never played` at its due instant. A
-report that states no instant draws no row. Under each captured stream's row, the replay's
-outcome for the stream cut from it: played, never played, or not played and why (the payload
-type not negotiated, its leg's media ended before it was due, a reference stream of the
-system); opaque frames or decoded; sent, counted and heard; missed at the start in ms (the
-wait and the cut apart) and lost after it in ms, each beside its band's chip (`normal`,
-`degraded`, `failing`), `unheard` beside it where the listener heard none; packets withheld; the legs' RTCP; and what differs from the
-capture, as figures (packets, the start, the loss), or `not in the replay`; a call the replay
-was not cut from gains no row. Under the table,
-the replay's head (mode, audio, the thresholds the bands are cut at, the bundle), the streams
-no captured row shows (an authored case's all), each leg's endpoint, the hops the system
-forwarded, the media rules' findings, and the cell's media lines in full (`media`,
-`media-mode`, `media-stream`, `media-leg`, `media-rules`, `relay`, `planes`). A run's page
-shows the same for its case, its own lane first, with no capture beside it. A case with no
-replay reads as before.
+lane, run and status, and one holding no media `no media`, or why (`bundle not on disk`, a
+file that does not read). The replay's streams are a second set on the ladder, on the lanes
+of the captured stream each was cut from (the pivot stream's `observed`), in long dashes of
+their own colour with a hollow bar outlined in their band's colour: `replay start`,
+`first heard` (the earliest arrival of a counted packet) and `replay stop` at the stream's due
+instant (its start step's captured instant plus the step's offset) plus the instants
+`media.json` states, `never played` at its due instant. A report that states no instant draws
+no row. Under each captured stream's row, the replay's outcome for the stream cut from it:
+played, never played, or not played and why (the payload type not negotiated, its leg's media
+ended before it was due, a reference stream of the system); opaque frames or decoded; sent,
+counted and heard, and the listener (`heard by none`, or `no listener` where its call has
+none); missed at the start in ms (the wait and the cut apart) and lost after it in ms, each
+beside its band's chip (`normal`, `degraded`, `failing`), `unheard` beside it where the
+listener heard none; packets withheld; the legs' RTCP; and what differs from the capture, as
+figures (packets, the start, the loss), or `not in the replay`; a call the replay was not cut
+from gains no row. Under the table, the replay's head (mode, audio, the thresholds the bands
+are cut at, the bundle), then every stream no captured row shows, each with why: `not in the
+capture` (an authored stream), cut from a call not on the page, from a stream the call does
+not show, or from a stream another one is shown under; a stream `media.json` states and the
+replayed document lacks, with a warning (and one warning where `pivot.json` states no media).
+Then each leg's endpoint, the hops the system forwarded, the media rules' findings, and the
+cell's media lines in full (`media`, `media-mode`, `media-stream`, `media-leg`, `media-rules`,
+`relay`, `planes`). A run's page shows the replay whose cell is its own bundle, with no capture
+beside it, and nothing where the store holds none. A case no replay of which holds media reads
+as before: no picker, no replay.
 
 ## A document back into a capture
 
