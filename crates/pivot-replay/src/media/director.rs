@@ -9,9 +9,10 @@
 //! stream falls due.
 //!
 //! The endpoint sends RTCP reports as the first played stream that had RTCP
-//! did, at most as many, never closer than RFC 3550 §6.2's 5 s. [`Director::finish`] ends every leg's media and
-//! hands back what was played; the players go with it, sending nothing
-//! more, no RTCP BYE among it.
+//! did, at most as many, never closer than RFC 3550 §6.2's 5 s.
+//! [`Director::finish`] ends every leg's media and hands back what was
+//! played; the players go with it, sending nothing more, no RTCP BYE among
+//! it.
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
@@ -48,8 +49,8 @@ pub struct LegRun {
     pub local: SocketAddr,
     /// Each address the system stated on the leg, in order.
     pub stated: Vec<Stated>,
-    /// Its streams, in the order they started or ended; a stream whose step
-    /// never came is in none.
+    /// Each stream's outcome, in the order they started or ended; a stream
+    /// whose step never came is last, not played for that reason.
     pub starts: Vec<Start>,
     /// The recording's instant the leg's dialog ended at, or the run's end.
     pub ended_ms: u64,

@@ -156,8 +156,7 @@ fn class(failure: &Failure) -> Class {
         // is a statement every lane holds the system to.
         Failure::CheckFailed { .. }
         | Failure::DialledUserDiffers { .. }
-        | Failure::MediaLost { .. }
-        | Failure::MediaUnaccounted { .. } => Class::Structural,
+        | Failure::MediaLost { .. } => Class::Structural,
 
         // The run could not EMIT what the document states: a send that failed, a
         // deviation this interpreter cannot reproduce, a ladder it cannot pace,
@@ -174,7 +173,7 @@ fn class(failure: &Failure) -> Class {
         // not compile, an accessor that does not resolve, a missing injector or lane event, an
         // unbound identity, a misdirected call directive, a dead socket, a lost
         // recording, a stall, an unwound body (which is where the RFC gate's own
-        // refusal lands).
+        // refusal lands), a media stream the replay's endpoints did not account for.
         Failure::PlanRefused { .. }
         | Failure::AccessorUnresolved { .. }
         | Failure::InjectorMissing { .. }
@@ -187,7 +186,8 @@ fn class(failure: &Failure) -> Class {
         | Failure::TransportClosed { .. }
         | Failure::RecordingFailed { .. }
         | Failure::RunStalled { .. }
-        | Failure::RunUnwound { .. } => Class::Structural,
+        | Failure::RunUnwound { .. }
+        | Failure::MediaUnaccounted { .. } => Class::Structural,
 
         // A violation the SYSTEM UNDER TEST emits gates by §11.1, and a document
         // declaring a divergence is no licence to stop verifying the platform.
