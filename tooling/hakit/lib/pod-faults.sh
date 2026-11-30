@@ -12,6 +12,7 @@
 #                                pod's netns; the kubelet's probes still pass
 #   pf_delay / pf_loss / pf_undelay  netem on the pod's eth0 (egress)
 #   pf_node_stop / pf_node_start / pf_node_wait_ready  the kind node, a machine loss
+#   pf_node_flag_ip / pf_node_keep_ip / pf_node_pin_ip  its kubelet address across it
 #   pf_pod_residue               every pod fault still applied, one word each
 #
 # Every function fails (non-zero, the reason on stderr) when it cannot do or
@@ -174,3 +175,37 @@ pf_node_stop() { docker stop -t 0 "$1" >/dev/null; } # node
 pf_node_start() { docker start "$1" >/dev/null; }   # node
 # Wait until the API server sees the node Ready.
 pf_node_wait_ready() { kubectl wait --for=condition=Ready "node/$1" --timeout="${2}s" >&2; } # node timeout_s
+
+# A kind node's kubelet address: the --node-ip of its kubeadm flags.
+PF_KUBELET_FLAGS=/var/lib/kubelet/kubeadm-flags.env
+pf_node_flag_ip() { # node
+  local ip
+  ip="$(docker exec "$1" sed -n 's/.*--node-ip=\([^ "]*\).*/\1/p' "$PF_KUBELET_FLAGS")" || return 1
+  [ -n "$ip" ] || { pf_err "$1: its kubelet flags name no --node-ip"; return 1; }
+  echo "$ip"
+}
+# A kind node's start rewrites its kubelet address from the one it recorded
+# (/kind/old-ipv4) to the first its hostname resolves to, which on a node on
+# two networks can be the other network's; with no record it rewrites nothing.
+pf_node_keep_ip() { docker exec "$1" rm -f /kind/old-ipv4; } # node
+# Set the kubelet address to ip and restart the kubelet.
+pf_node_pin_ip() { # node ip
+  docker exec "$1" sed -i "s/--node-ip=[^ \"]*/--node-ip=$2/" "$PF_KUBELET_FLAGS" || return 1
+  docker exec "$1" systemctl restart kubelet
+}
+# Wait until the node's kubelet runs: its start's rewrites are done by then.
+pf_node_wait_kubelet() { # node timeout_s
+  local deadline=$(($(date +%s) + $2))
+  until docker exec "$1" systemctl is-active --quiet kubelet 2>/dev/null; do
+    [ "$(date +%s)" -lt "$deadline" ] || { pf_err "$1: its kubelet is not active within ${2}s"; return 1; }
+    sleep 1
+  done
+}
+# Wait until the API server reads the node's InternalIP as ip.
+pf_node_wait_ip() { # node ip timeout_s
+  local deadline=$(($(date +%s) + $3)) have
+  until have="$(pf_node_ip "$1" 2>/dev/null)" && [ "$have" = "$2" ]; do
+    [ "$(date +%s)" -lt "$deadline" ] || { pf_err "$1 reads InternalIP '${have:-}', not $2, after ${3}s"; return 1; }
+    sleep 1
+  done
+}

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from hakit.jsonval import as_obj
 
-from exe_kit import Rule, Sandbox, facts, failed, live, pod_rules
+from exe_kit import Rule, Sandbox, facts, failed, keep_ip_rule, kubelet_ip_rule, live, pod_rules
 
 LIMITER = live("app=call-limiter", "l-0 u0 n1 True\n")
 FREEZE_WRITE = "docker exec n1 sh -c echo {} > '/sys/fs/cgroup/kubepods/pod1/cgroup.freeze'"
@@ -159,10 +159,37 @@ def test_node_stop_stops_the_node_of_the_target(tmp_path: Path) -> None:
         RABBIT,
         Rule(r"get node infra1 -o jsonpath=\{\.metadata\.labels\}", '{"tier": "infra"}'),
         Rule(r"get pods --field-selector spec.nodeName=infra1 -o json", '{"items": [{"metadata": {"name": "r-0"}}]}'),
+        kubelet_ip_rule("infra1", "172.20.0.5"), keep_ip_rule("infra1"),
         Rule(r"docker stop -t 0 infra1$"),
     )
     f = facts(sb.run("inject"))
     assert (f["nodes"], f["pods"]) == (["infra1"], ["r-0"])
+
+
+def test_node_stop_records_the_kubelet_address_and_keeps_it_before_the_stop(tmp_path: Path) -> None:
+    sb = Sandbox(tmp_path, "node_stop")
+    sb.rules(
+        RABBIT,
+        Rule(r"get node infra1 -o jsonpath=\{\.metadata\.labels\}", '{"tier": "infra"}'),
+        Rule(r"get pods --field-selector spec.nodeName=infra1 -o json", '{"items": []}'),
+        kubelet_ip_rule("infra1", "172.20.0.5"), keep_ip_rule("infra1"),
+        Rule(r"docker stop -t 0 infra1$"),
+    )
+    facts(sb.run("inject"))
+    assert (sb.event_dir / "node_ips").read_text() == "infra1 172.20.0.5\n"
+    assert sb.index("rm -f /kind/old-ipv4") < sb.index("docker stop")
+
+
+def test_node_stop_stops_nothing_when_the_kubelet_address_cannot_be_read(tmp_path: Path) -> None:
+    sb = Sandbox(tmp_path, "node_stop")
+    sb.rules(
+        RABBIT,
+        Rule(r"get node infra1 -o jsonpath=\{\.metadata\.labels\}", '{"tier": "infra"}'),
+        Rule(r"get pods --field-selector spec.nodeName=infra1 -o json", '{"items": []}'),
+        kubelet_ip_rule("infra1", ""),
+    )
+    failed(sb.run("inject"), "the kubelet address of infra1 cannot be read")
+    assert sb.index("docker stop") == -1
 
 
 def test_node_stop_stops_the_nodes_its_node_selector_names(tmp_path: Path) -> None:
@@ -172,20 +199,33 @@ def test_node_stop_stops_the_nodes_its_node_selector_names(tmp_path: Path) -> No
         Rule(r"get nodes -l tier=app -o jsonpath", "a1\na2\n"),
         Rule(r"get node a[12] -o jsonpath=\{\.metadata\.labels\}", '{"tier": "app"}'),
         Rule(r"get pods --field-selector spec.nodeName=a[12] -o json", '{"items": []}'),
+        kubelet_ip_rule("a1", "172.20.0.5"), kubelet_ip_rule("a2", "172.20.0.6"), keep_ip_rule("a1"), keep_ip_rule("a2"),
         Rule(r"docker stop -t 0 a[12]$"),
     )
     f = facts(sb.run("inject"))
     assert sb.lines("docker stop") == ["docker stop -t 0 a1", "docker stop -t 0 a2"]
     assert f["nodes"] == ["a1", "a2"]
+    assert (sb.event_dir / "node_ips").read_text() == "a1 172.20.0.5\na2 172.20.0.6\n"
 
 
-def node_heal(tmp_path: Path, running: str = "true") -> Sandbox:
+def node_heal(tmp_path: Path, running: str = "true", *, a1_started_on: str = "172.20.0.5",
+              a1_reads: str = "172.20.0.5") -> Sandbox:
+    """Two stopped nodes recorded at 172.20.0.5 and .6; a1's start leaves its
+    kubelet flags at `a1_started_on` and the API reads its InternalIP as
+    `a1_reads` once Ready."""
     sb = Sandbox(tmp_path, "node_stop")
     sb.state("nodes", "a1\na2\n")
+    sb.state("node_ips", "a1 172.20.0.5\na2 172.20.0.6\n")
     sb.rules(
         Rule(r"get node a[12] -o jsonpath=\{\.status\.conditions", "Unknown"),
         Rule(r"docker start a[12]$"),
+        Rule(r"^docker exec a[12] systemctl is-active --quiet kubelet$"),
+        kubelet_ip_rule("a1", a1_started_on, once=True), kubelet_ip_rule("a2", "172.20.0.6"),
+        Rule(r"^docker exec a1 sed -i s/--node-ip=\[\^ \"\]\*/--node-ip=172\.20\.0\.5/ /var/lib/kubelet/kubeadm-flags\.env$"),
+        Rule(r"^docker exec a1 systemctl restart kubelet$"),
         Rule(r"wait --for=condition=Ready node/a[12] --timeout="),
+        Rule(r"get node a1 -o jsonpath=\{\.status\.addresses", a1_reads),
+        Rule(r"get node a2 -o jsonpath=\{\.status\.addresses", "172.20.0.6"),
         Rule(r"docker inspect -f \{\{\.State\.Running\}\} a[12]$", running),
     )
     return sb
@@ -195,8 +235,34 @@ def test_node_stop_heal_starts_every_node_before_waiting_on_any(tmp_path: Path) 
     sb = node_heal(tmp_path)
     f = facts(sb.run("heal"))
     assert sb.index("docker start a1") < sb.index("docker start a2") < sb.index("node/a1")
-    assert f["nodes"] == {"a1": {"not_ready_seen": True, "ready_at_ms": f["nodes"]["a1"]["ready_at_ms"]},  # type: ignore[index]
-                          "a2": {"not_ready_seen": True, "ready_at_ms": f["nodes"]["a2"]["ready_at_ms"]}}  # type: ignore[index]
+    assert sb.index("sed -i") == -1 and sb.index("systemctl restart") == -1
+    nodes = as_obj(f["nodes"])
+    assert nodes == {
+        "a1": {"not_ready_seen": True, "ready_at_ms": as_obj(nodes["a1"])["ready_at_ms"], "address_set_back": False},
+        "a2": {"not_ready_seen": True, "ready_at_ms": as_obj(nodes["a2"])["ready_at_ms"], "address_set_back": False},
+    }
+
+
+def test_node_stop_heal_sets_back_a_kubelet_address_its_start_changed(tmp_path: Path) -> None:
+    sb = node_heal(tmp_path, a1_started_on="192.168.60.11")
+    f = facts(sb.run("heal"))
+    assert sb.index("is-active") < sb.index("sed -i") < sb.index("systemctl restart kubelet") < sb.index("node/a1")
+    assert sb.lines("sed -i")[0].startswith("docker exec a1 ") and len(sb.lines("sed -i")) == 1
+    assert as_obj(as_obj(f["nodes"])["a1"])["address_set_back"] is True
+    assert as_obj(as_obj(f["nodes"])["a2"])["address_set_back"] is False
+
+
+def test_node_stop_heal_fails_when_the_api_never_reads_the_recorded_address(tmp_path: Path) -> None:
+    sb = node_heal(tmp_path, a1_reads="192.168.60.11")
+    sb.env["HAKIT_PARAM_READY_TIMEOUT_S"] = "2"
+    failed(sb.run("heal"), "a1 is not back at 172.20.0.5")
+
+
+def test_node_stop_heal_of_a_node_with_no_recorded_address_only_waits_ready(tmp_path: Path) -> None:
+    sb = node_heal(tmp_path)
+    sb.state("node_ips", "")
+    facts(sb.run("heal"))
+    assert sb.index("docker exec") == -1 and sb.index("status.addresses") == -1
 
 
 def test_node_stop_heal_fails_when_a_node_is_not_running_a_second_later(tmp_path: Path) -> None:

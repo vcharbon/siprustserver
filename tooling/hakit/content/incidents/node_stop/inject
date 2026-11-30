@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Stop kind nodes (their docker containers), a machine loss: the nodes that
 # node_selector names, or else the node hosting a target pod (every node
-# hosting one with pick all). A control-plane node is never stopped. Facts:
+# hosting one with pick all). A control-plane node is never stopped. Each
+# node's kubelet address is recorded (node_ips) and kept across its start. Facts:
 # the nodes, the pods they held in the namespace, the instant; with
 # internal_vip set, per "vip addr" the withdrawal in ms after the stop.
 # shellcheck source=incident.sh
@@ -32,6 +33,12 @@ pairs=""
 if [ -n "$HAKIT_PARAM_INTERNAL_VIP" ]; then
   pairs="$(hk_route_pairs "${nodes[@]}")" || hk_die "the stopped nodes' addresses cannot be read"
 fi
+: >"$HAKIT_EVENT_DIR/node_ips"
+for n in "${nodes[@]}"; do
+  ip="$(pf_node_flag_ip "$n")" || hk_die "the kubelet address of $n cannot be read"
+  pf_node_keep_ip "$n" || hk_die "the kubelet address of $n cannot be kept across its start"
+  echo "$n $ip" >>"$HAKIT_EVENT_DIR/node_ips"
+done
 at="$(hk_now_ms)"
 for n in "${nodes[@]}"; do pf_node_stop "$n"; done
 withdrawn=null
