@@ -43,7 +43,10 @@ pub enum Start {
     /// `replaced` the stream before it while that one still had packets to
     /// send.
     Played { index: usize, waited_ms: u64, replaced: Option<usize> },
-    /// Its leg's dialog ended before it was due, or while it waited.
+    /// It fell due at `due_ms` and was still waiting when its leg's media
+    /// ended, or the run did: it owed all it would have sent from then.
+    Waited { index: usize, due_ms: u64 },
+    /// Its leg's media ended before it was due.
     Ended { index: usize },
 }
 
@@ -69,6 +72,9 @@ pub struct LegFold {
     ended_ms: Option<u64>,
     /// The instant of the refusal standing on the initial INVITE.
     refused_ms: Option<u64>,
+    /// The streams whose step was met and that have not fallen due yet, and
+    /// the instant each falls due.
+    scheduled: BTreeMap<usize, u64>,
     /// The streams waiting for an address, or for a refusal to be lifted,
     /// and the instant each fell due.
     waiting: BTreeMap<usize, u64>,
@@ -87,6 +93,7 @@ impl LegFold {
             dialog: Dialog::default(),
             ended_ms: None,
             refused_ms: None,
+            scheduled: BTreeMap::new(),
             waiting: BTreeMap::new(),
             starts: Vec::new(),
             playing: None,
@@ -144,18 +151,28 @@ impl LegFold {
         if !self.met.insert(step.to_string()) {
             return Vec::new();
         }
-        self.plan
+        let due: Vec<(usize, u64)> = self
+            .plan
             .plays
             .iter()
             .filter(|p| p.stream.start.step == step)
             .map(|p| (p.index, now_ms.saturating_add(after_ms(p))))
-            .collect()
+            .collect();
+        if self.ended_ms.is_some() {
+            self.starts.extend(due.iter().map(|&(index, _)| Start::Ended { index }));
+            return Vec::new();
+        }
+        self.scheduled.extend(due.iter().copied());
+        due
     }
 
     /// Stream `index`, due at `due_ms`, fell due at `now_ms`.
     pub fn due(&mut self, index: usize, due_ms: u64, now_ms: u64) -> Vec<Act> {
-        if self.ended_ms.is_some() {
-            self.starts.push(Start::Ended { index });
+        if self.scheduled.remove(&index).is_none() {
+            return Vec::new();
+        }
+        if let Some(ended_ms) = self.ended_ms {
+            self.starts.push(unplayed(index, due_ms, ended_ms));
             return Vec::new();
         }
         match self.stated.last().map(|s| s.rtp) {
@@ -163,7 +180,7 @@ impl LegFold {
                 self.start(index, 0, to, now_ms).into_iter().collect()
             }
             Some(_) | None => {
-                self.waiting.insert(index, now_ms.max(due_ms));
+                self.waiting.insert(index, due_ms);
                 Vec::new()
             }
         }
@@ -176,8 +193,8 @@ impl LegFold {
         let waiting = std::mem::take(&mut self.waiting);
         waiting
             .into_iter()
-            .filter_map(|(index, since_ms)| {
-                self.start(index, now_ms.saturating_sub(since_ms), to, now_ms)
+            .filter_map(|(index, due_ms)| {
+                self.start(index, now_ms.saturating_sub(due_ms), to, now_ms)
             })
             .collect()
     }
@@ -206,7 +223,7 @@ impl LegFold {
     /// `waited_ms` for an address.
     fn start(&mut self, index: usize, waited_ms: u64, to: SocketAddr, now_ms: u64) -> Option<Act> {
         let played = self.plan.plays.iter().find(|p| p.index == index)?;
-        let lasts_ms = lasts_ms(played);
+        let lasts_ms = played.lasts_ms();
         let first = !self.starts.iter().any(|s| matches!(s, Start::Played { .. }));
         let replaced = self.playing.filter(|(_, until)| *until > now_ms).map(|(index, _)| index);
         self.playing = Some((index, now_ms.saturating_add(lasts_ms)));
@@ -221,16 +238,36 @@ impl LegFold {
             return Vec::new();
         }
         self.ended_ms = Some(now_ms);
-        for index in std::mem::take(&mut self.waiting).into_keys() {
-            self.starts.push(Start::Ended { index });
-        }
+        self.close_waiting(now_ms);
         self.silence()
     }
 
+    /// Each stream waiting at `ended_ms`, when the leg's media ended: owed
+    /// from its due instant, or ended before it was due.
+    fn close_waiting(&mut self, ended_ms: u64) {
+        for (index, due_ms) in std::mem::take(&mut self.waiting) {
+            self.starts.push(unplayed(index, due_ms, ended_ms));
+        }
+    }
+
     /// The leg at the run's end, `now_ms`: the instant its media ended, a
-    /// refusal standing on its initial INVITE its end.
+    /// refusal standing on its initial INVITE its end. Every stream whose
+    /// step was met has its outcome.
     pub fn finish(&mut self, now_ms: u64) -> u64 {
-        *self.ended_ms.get_or_insert(self.refused_ms.unwrap_or(now_ms))
+        let ended_ms = *self.ended_ms.get_or_insert(self.refused_ms.unwrap_or(now_ms));
+        self.waiting.append(&mut self.scheduled);
+        self.close_waiting(ended_ms);
+        ended_ms
+    }
+}
+
+/// The outcome of stream `index`, due at `due_ms`, never played before its
+/// leg's media ended at `ended_ms`.
+fn unplayed(index: usize, due_ms: u64, ended_ms: u64) -> Start {
+    if due_ms > ended_ms {
+        Start::Ended { index }
+    } else {
+        Start::Waited { index, due_ms }
     }
 }
 
@@ -238,11 +275,6 @@ impl LegFold {
 /// before the step falls due at it.
 fn after_ms(played: &Played) -> u64 {
     u64::try_from(played.stream.start.after_us).unwrap_or(0) / 1000
-}
-
-/// How long `played` lasts: its span and one packet time.
-fn lasts_ms(played: &Played) -> u64 {
-    (played.stream.span_us / 1000).saturating_add(u64::from(played.ptime_ms))
 }
 
 #[cfg(test)]

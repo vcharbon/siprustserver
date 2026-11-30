@@ -29,26 +29,36 @@ pub(super) fn mode(media: &MediaReport) -> String {
     )
 }
 
-/// One played stream: where it went, its counts, its cut and its loss.
+/// One judged stream: where it went, its counts, what its listener missed
+/// at its start (the wait for an address and the cut, banded together) and
+/// its loss after it.
 pub(super) fn stream(s: &StreamFigures) -> String {
     let route = match &s.to_leg {
         Some(to) => format!("leg {} to leg {to}", s.from_leg),
         None if s.listened => format!("leg {}, heard by no endpoint", s.from_leg),
         None => format!("leg {}, no leg of its call has an endpoint in this case", s.from_leg),
     };
-    let late = match s.waited_ms {
-        0 => String::new(),
-        ms => format!("; waited {ms} ms past its due instant for the system to state an address"),
-    };
     let payload = if s.opaque { " (opaque G.729 frames)" } else { "" };
+    let parts = if s.played {
+        format!(
+            "waited {} ms past its due instant for an address, then cut {} ms",
+            s.waited_ms, s.cut_ms
+        )
+    } else {
+        format!(
+            "never played: the system stated no address on its leg before its media ended, and it \
+             owed {} ms while it waited",
+            s.waited_ms
+        )
+    };
     format!(
-        "stream {}{payload}, {route}: {} sent, {} counted, {} heard; cut at the start {} ms ({}), \
-         lost after it {} ms ({}){late}",
+        "stream {}{payload}, {route}: {} sent, {} counted, {} heard; missed at the start {} ms \
+         ({}): {parts}; lost after it {} ms ({})",
         s.stream,
         s.sent,
         s.counted,
         s.heard,
-        s.cut_ms,
+        s.start_ms(),
         band(s.cut),
         s.lost_ms,
         band(s.lost)
@@ -101,20 +111,21 @@ pub(super) fn rules(findings: &[KindCount]) -> String {
 /// and each degradation.
 pub(super) fn passed(streams: &[StreamFigures]) -> String {
     if streams.is_empty() {
-        return "no endpoint played a stream".into();
+        return "no stream was due on a leg while its media went on".into();
     }
-    let worst_cut = streams.iter().map(|s| s.cut_ms).max().unwrap_or(0);
+    let worst_start = streams.iter().map(StreamFigures::start_ms).max().unwrap_or(0);
     let worst_loss = streams.iter().map(|s| s.lost_ms).max().unwrap_or(0);
     let mut said = format!(
-        "{} stream(s) played; the worst cut at the start {worst_cut} ms, the worst loss after it \
-         {worst_loss} ms",
+        "{} stream(s) judged; the most missed at a start {worst_start} ms, the worst loss after \
+         it {worst_loss} ms",
         streams.len()
     );
     for s in streams {
         if s.cut == Band::Degraded {
             said.push_str(&format!(
-                "; degraded: stream {} cut {} ms at its start",
-                s.stream, s.cut_ms
+                "; degraded: stream {} missed {} ms at its start",
+                s.stream,
+                s.start_ms()
             ));
         }
         if s.lost == Band::Degraded {

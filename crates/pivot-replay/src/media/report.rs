@@ -120,7 +120,7 @@ pub fn judge(
 /// `fails_past`; none where no leg of its call has an endpoint to hear it.
 fn failures_of(stream: &StreamFigures, quality: ListenerQuality) -> Vec<Finding> {
     let fails_past_ms = u64::try_from(quality.fails_past.as_millis()).unwrap_or(u64::MAX);
-    [(true, stream.cut_ms, stream.cut), (false, stream.lost_ms, stream.lost)]
+    [(true, stream.start_ms(), stream.cut), (false, stream.lost_ms, stream.lost)]
         .into_iter()
         .filter(|_| stream.listened)
         .filter(|(_, _, band)| *band == Band::Failing)

@@ -66,19 +66,34 @@ pub struct StreamFigures {
     /// its figures hold, its audio is not judged.
     #[serde(default)]
     pub opaque: bool,
+    /// Whether it played: not where it waited for an address until its
+    /// leg's media ended, or the run did.
+    pub played: bool,
     /// Its RTP packets sent.
     pub sent: u64,
     /// Those sent up to the listener's dialog end: what the figures count.
     pub counted: u64,
     /// Those of the counted the listener heard.
     pub heard: u64,
+    /// How long past its due instant it waited for the system to state an
+    /// address on its leg; for a stream that never played, what it owed
+    /// from its due instant to the end of what is counted, its own length
+    /// at most.
+    pub waited_ms: u64,
+    /// The counted packets sent before the first one heard, in ms.
     pub cut_ms: u64,
+    /// The band of what its listener missed at its start: the wait and the
+    /// cut together.
     pub cut: Band,
     pub lost_ms: u64,
     pub lost: Band,
-    /// How long past its due instant it waited for the system to state an
-    /// address on its leg.
-    pub waited_ms: u64,
+}
+
+impl StreamFigures {
+    /// What its listener missed at its start, in ms: the wait and the cut.
+    pub fn start_ms(&self) -> u64 {
+        self.waited_ms.saturating_add(self.cut_ms)
+    }
 }
 
 /// What one leg's endpoint sent and heard.
@@ -183,9 +198,18 @@ struct Sent<'r> {
     stream: usize,
     ptime_ms: u16,
     opaque: bool,
-    waited_ms: u64,
+    start: Began,
     /// Its packets in send order, with the instant each left.
     packets: Vec<(u64, Numbered)>,
+}
+
+/// How a stream an endpoint was to send began.
+#[derive(Clone, Copy)]
+enum Began {
+    /// It played after waiting `waited_ms` for an address.
+    Played { waited_ms: u64 },
+    /// It fell due at `due_ms` and never played, owing `lasts_ms`.
+    Waited { due_ms: u64, lasts_ms: u64 },
 }
 
 /// The streams `run`'s endpoint sent, each SSRC in the order it first
@@ -202,19 +226,36 @@ fn sent_streams<'r>(trace: &MediaTrace, run: &'r LegRun) -> Vec<Sent<'r>> {
     }
     let plays = run.starts.iter().filter_map(|start| match start {
         Start::Played { index, waited_ms, .. } => Some((*index, *waited_ms)),
-        Start::Ended { .. } => None,
+        Start::Waited { .. } | Start::Ended { .. } => None,
     });
-    order
+    let sent = |index: usize, start: Began, packets: Vec<(u64, Numbered)>| {
+        let played = run.plan.plays.iter().find(|p| p.index == index);
+        let ptime_ms = played.map_or(super::plan::DEFAULT_PTIME_MS, |p| p.ptime_ms);
+        let opaque = played.is_some_and(|p| p.codec == Codec::G729Opaque);
+        Sent { run, stream: index, ptime_ms, opaque, start, packets }
+    };
+    let mut streams: Vec<Sent<'r>> = order
         .into_iter()
         .zip(plays)
         .map(|(ssrc, (index, waited_ms))| {
-            let played = run.plan.plays.iter().find(|p| p.index == index);
-            let ptime_ms = played.map_or(super::plan::DEFAULT_PTIME_MS, |p| p.ptime_ms);
-            let opaque = played.is_some_and(|p| p.codec == Codec::G729Opaque);
-            let packets = packets.remove(&ssrc).unwrap_or_default();
-            Sent { run, stream: index, ptime_ms, opaque, waited_ms, packets }
+            sent(index, Began::Played { waited_ms }, packets.remove(&ssrc).unwrap_or_default())
         })
-        .collect()
+        .collect();
+    for start in &run.starts {
+        let Start::Waited { index, due_ms } = *start else { continue };
+        let played = run.plan.plays.iter().find(|p| p.index == index);
+        let lasts_ms = played.map_or(0, super::plan::Played::lasts_ms);
+        streams.push(sent(index, Began::Waited { due_ms, lasts_ms }, Vec::new()));
+    }
+    streams
+}
+
+/// The end of what a stream of `run` is counted to where no listener heard
+/// it: the leg's own media end, or the latest of the call's other legs'
+/// where that is earlier.
+fn unheard_until(run: &LegRun, candidates: &[&LegRun]) -> u64 {
+    let others = candidates.iter().map(|other| other.ended_ms).max();
+    others.map_or(run.ended_ms, |others| others.min(run.ended_ms))
 }
 
 /// The figures of `sent`: its listener the peer leg that heard the most of
@@ -226,7 +267,7 @@ fn judged(
     heard: &BTreeMap<&str, BTreeSet<Numbered>>,
     quality: ListenerQuality,
 ) -> StreamFigures {
-    let Sent { run, stream, ptime_ms, opaque, waited_ms, packets: ref sent } = *sent;
+    let Sent { run, stream, ptime_ms, opaque, start, packets: ref sent } = *sent;
     let took = |other: &LegRun| {
         let got = heard.get(other.plan.leg.as_str());
         sent.iter().filter(|(_, n)| got.is_some_and(|got| got.contains(n))).count()
@@ -242,7 +283,13 @@ fn judged(
         .filter(|(count, _)| *count > 0)
         .max_by_key(|(count, _)| *count)
         .map(|(_, other)| other);
-    let until_ms = listener.map_or(run.ended_ms, |l| l.ended_ms);
+    let until_ms = listener.map_or_else(|| unheard_until(run, &candidates), |l| l.ended_ms);
+    let (played, waited_ms) = match start {
+        Began::Played { waited_ms } => (true, waited_ms),
+        Began::Waited { due_ms, lasts_ms } => {
+            (false, until_ms.min(due_ms.saturating_add(lasts_ms)).saturating_sub(due_ms))
+        }
+    };
     let counted: Vec<&Numbered> =
         sent.iter().filter(|(at, _)| *at <= until_ms).map(|(_, n)| n).collect();
     let got = listener.and_then(|l| heard.get(l.plan.leg.as_str()));
@@ -259,14 +306,15 @@ fn judged(
         listened: !candidates.is_empty(),
         ptime_ms,
         opaque,
+        played,
         sent: count(sent.len()),
         counted: count(counted.len()),
         heard: count(heard_count),
+        waited_ms,
         cut_ms,
-        cut: Band::of(cut_ms, quality),
+        cut: Band::of(waited_ms.saturating_add(cut_ms), quality),
         lost_ms,
         lost: Band::of(lost_ms, quality),
-        waited_ms,
     }
 }
 
@@ -303,7 +351,7 @@ fn leg_figures(trace: &MediaTrace, run: &LegRun, sent_ssrcs: &BTreeSet<u32>) -> 
             .iter()
             .filter_map(|s| match s {
                 Start::Ended { index } => Some(*index),
-                Start::Played { .. } => None,
+                Start::Played { .. } | Start::Waited { .. } => None,
             })
             .collect(),
         replaced: run
@@ -311,7 +359,7 @@ fn leg_figures(trace: &MediaTrace, run: &LegRun, sent_ssrcs: &BTreeSet<u32>) -> 
             .iter()
             .filter_map(|s| match s {
                 Start::Played { index, replaced: Some(earlier), .. } => Some((*index, *earlier)),
-                Start::Played { .. } | Start::Ended { .. } => None,
+                Start::Played { .. } | Start::Waited { .. } | Start::Ended { .. } => None,
             })
             .collect(),
     }

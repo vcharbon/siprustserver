@@ -29,6 +29,13 @@ pub struct Played {
     pub ptime_ms: u16,
 }
 
+impl Played {
+    /// How long it lasts, in ms: its span and one packet time.
+    pub fn lasts_ms(&self) -> u64 {
+        (self.stream.span_us / 1000).saturating_add(u64::from(self.ptime_ms))
+    }
+}
+
 /// A stream of the leg's actor the endpoint does not play.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unplayed {

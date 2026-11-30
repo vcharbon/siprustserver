@@ -111,12 +111,14 @@ fn a_stream_whose_address_never_came_is_cut_of_all_it_owed_from_its_due_instant(
 
 #[test]
 fn a_stream_still_waiting_at_the_run_s_end_is_cut_of_what_it_owed_until_then() {
-    let fold = answered_with(answer(200, "1 INVITE", ""));
-    assert_eq!(
-        lost_at_start(&folded(fold, 410)),
-        [(true, 300)],
-        "due at 110 ms, the run ended at 410"
-    );
+    let ended_at = |run_end_ms| {
+        let runs = folded(answered_with(answer(200, "1 INVITE", "")), run_end_ms);
+        let (media, _) = judge(&trace(&[]), &runs, None, &document());
+        let [s] = media.figures.streams.as_slice() else { panic!("one stream: {media:?}") };
+        (s.played, s.start_ms(), s.cut)
+    };
+    assert_eq!(ended_at(410), (false, 300, Band::Degraded), "due at 110 ms, the run ended at 410");
+    assert_eq!(ended_at(900), (false, 620, Band::Failing), "all its 620 ms owed");
 }
 
 #[test]
