@@ -583,8 +583,7 @@
   stroke: var(--fv-matched);
 }
 
-.fv-media-bar.fv-media-set-replay.fv-media-degraded,
-.fv-media-bar.fv-media-set-replay.fv-media-unheard {
+.fv-media-bar.fv-media-set-replay.fv-media-degraded {
   stroke: var(--fv-extra);
 }
 

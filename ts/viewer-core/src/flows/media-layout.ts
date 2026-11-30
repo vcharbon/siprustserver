@@ -19,8 +19,8 @@ import { type FlowsMediaStream, type MediaEnd, type MediaFitness, streamEnds } f
 import type { FlowsDocument } from "./parse.ts"
 import type { ReplayBand } from "./replay-media.ts"
 
-/** What colours a stream's bar: a captured stream's fitness, a replayed one's band or `unheard`. */
-export type MediaTone = MediaFitness | ReplayBand | "unheard"
+/** What colours a stream's bar: a captured stream's fitness, a replayed one's band. */
+export type MediaTone = MediaFitness | ReplayBand
 
 /** One row a set's stream states, at `atUs` after its set stream's `t0Us`. */
 export interface FlowsMediaSetEvent {

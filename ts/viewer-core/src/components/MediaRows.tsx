@@ -14,8 +14,7 @@ const TONE_CLASS: Readonly<Record<MediaTone, string>> = {
   unfit: "fv-media-unfit",
   normal: "fv-media-normal",
   degraded: "fv-media-degraded",
-  failing: "fv-media-failing",
-  unheard: "fv-media-unheard"
+  failing: "fv-media-failing"
 }
 
 /** The classes of a stream's bar and rows: its set, its tone, whether it is the one selected. */
