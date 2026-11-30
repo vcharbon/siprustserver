@@ -211,11 +211,14 @@ describe("the planes a judged cell exercised", () => {
     fs.writeFileSync(path.join(dir, under, "a", "media.json"), report)
   }
 
-  it("say what a lane whose target carries media replayed of a case asking for it: the mode, the streams played and those not", async () => {
+  it("say what a lane whose target carries media replayed of a case asking for it: the mode, the streams judged, those not played and those due after their leg ended", async () => {
     reported("replayed", JSON.stringify({
       mode: "shape",
       audio: "synthetic",
-      figures: { streams: [{ stream: 0 }, { stream: 1 }], legs: [{ leg: "A", unplayed: [[2, "payload type 9"]] }, { leg: "B", unplayed: [] }] },
+      figures: {
+        streams: [{ stream: 0, played: true }, { stream: 1, played: false }],
+        legs: [{ leg: "A", unplayed: [[2, "payload type 9"]], ended_before: [4] }, { leg: "B", unplayed: [], ended_before: [] }]
+      },
       findings: [],
       hops: []
     }))
@@ -227,7 +230,7 @@ describe("the planes a judged cell exercised", () => {
       informative: true,
       detail: { expected: "signalling + media", seen: "signalling + media" },
       answer: "pass",
-      message: "media replayed in shape mode, synthetic audio: 2 streams played, 1 not played"
+      message: "media replayed in shape mode, synthetic audio: 2 stream(s) judged, 1 of them never played; 1 not played, 1 due after its leg's media ended"
     }])
   })
 
