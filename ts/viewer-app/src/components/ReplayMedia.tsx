@@ -60,8 +60,8 @@ export const ReplayFigures = (
           <span>leg {figures.fromLeg} → {figures.toLeg === undefined ? "no listener" : `leg ${figures.toLeg}`}</span>
           <span>sent {figures.sent} · counted {figures.counted} · heard {figures.heard}</span>
           <span title="missed at the start: the wait for an address, then the cut">
-            missed at start {startMs(figures)} ms <BandChip band={figures.unheard ? "unheard" : figures.cut} /> (wait {figures.waitedMs} ms ·
-            cut {figures.cutMs} ms)
+            missed at start {startMs(figures)} ms <BandChip band={figures.cut} />
+            {figures.unheard && <> <BandChip band="unheard" /></>} (wait {figures.waitedMs} ms · cut {figures.cutMs} ms)
           </span>
           <span>lost after {figures.lostMs} ms <BandChip band={figures.lost} /></span>
           <span>withheld {figures.withheld}</span>

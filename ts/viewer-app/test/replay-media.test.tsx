@@ -208,6 +208,14 @@ describe("a captured stream's row followed by the replay's outcome", () => {
     expect(markup).not.toMatch(/>(pass|fail)</)
   })
 
+  it("follows no stream of a call the replay was not cut from", () => {
+    const elsewhere = { ...read, streams: read.streams.map((one) => ({ ...one, observed: undefined })) }
+    const other = renderToStaticMarkup(
+      <CallMedia document={flows} groups={[0]} placements={layout.media.placements} replay={elsewhere} />
+    )
+    expect(other).not.toContain("media-replay")
+  })
+
   it("leaves a page with no replay as it was", () => {
     const alone = renderToStaticMarkup(
       <CallMedia document={flows} groups={[0]} placements={buildFlowsLayout(flows).media.placements} />
@@ -238,8 +246,10 @@ describe("a replay with no capture", () => {
   it("lists a stream with no captured counterpart in a row of its own, unheard and failing", () => {
     const own = alone.split("replay-streams")[1]!
     expect(own).toContain("3 · leg B · peer")
-    expect(own).toContain(`<span class="tag media-band extra">unheard</span>`)
-    expect(own).toContain(`missed at start 600 ms <span class="tag media-band extra">unheard</span> (wait 0 ms · cut 600 ms)`)
+    expect(own).toContain(`<td><span class="tag media-band missing">failing</span></td>`)
+    expect(own).toContain(
+      `missed at start 600 ms <span class="tag media-band missing">failing</span> <span class="tag media-band extra">unheard</span> (wait 0 ms · cut 600 ms)`
+    )
     expect(own).toContain("withheld 3")
     expect(own).not.toContain("0 · leg A · peer")
   })

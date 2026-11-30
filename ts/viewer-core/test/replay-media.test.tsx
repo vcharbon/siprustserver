@@ -56,10 +56,10 @@ describe("a cell's media.json, read", () => {
     expect(report({ mode: "shape", streams: [] })).toEqual({ media: undefined, warnings: ["media.json: no figures"] })
   })
 
-  it("adds the wait to the cut, and names a stream heard by no one unheard", () => {
+  it("adds the wait to the cut, and tones a stream by the worse of its bands", () => {
     expect(startMs({ waitedMs: 300, cutMs: 40 })).toBe(340)
-    expect(replayTone({ cut: "normal", lost: "degraded", unheard: false })).toBe("degraded")
-    expect(replayTone({ cut: "failing", lost: "normal", unheard: true })).toBe("unheard")
+    expect(replayTone({ cut: "normal", lost: "degraded" })).toBe("degraded")
+    expect(replayTone({ cut: "failing", lost: "normal" })).toBe("failing")
   })
 })
 

@@ -187,8 +187,9 @@ const CallSection = (
   const worst = worstFitness(streams.map((stream) => stream.screening.fitness))
   const idOf = (stream: FlowsMediaStream): string => mediaStreamId(setKey, group.index, stream.index)
   const replayIdOf = (stream: FlowsMediaStream): string => mediaStreamId(REPLAY_SET, group.index, stream.index)
+  const cutHere = replay?.streams.some((one) => one.observed?.group === group.index) === true
   const replayRow = (stream: FlowsMediaStream): ReplayRow | undefined =>
-    replay === undefined ? undefined : {
+    replay === undefined || !cutHere ? undefined : {
       read: replay,
       group: group.index,
       selected: replayIdOf(stream) === selected,
@@ -254,7 +255,7 @@ export interface CallMediaProps {
   readonly setKey?: string | undefined
   readonly selected?: string | undefined
   readonly onSelect?: ((streamId: string) => void) | undefined
-  /** The replay on screen, whose outcome follows each stream cut from it; none where no replay is. */
+  /** The replay on screen, whose outcome follows each stream of a call it was cut from; none where no replay is. */
   readonly replay?: ReadReplay | undefined
 }
 

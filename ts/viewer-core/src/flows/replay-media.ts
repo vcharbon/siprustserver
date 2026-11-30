@@ -293,6 +293,5 @@ const BAND_ORDER: Readonly<Record<ReplayBand, number>> = { normal: 0, degraded: 
 export const worseBand = (left: ReplayBand, right: ReplayBand): ReplayBand =>
   BAND_ORDER[left] >= BAND_ORDER[right] ? left : right
 
-/** A stream's standing in one word: `unheard` where it is, else the worse of its two bands. */
-export const replayTone = (stream: Pick<ReplayStream, "cut" | "lost" | "unheard">): ReplayBand | "unheard" =>
-  stream.unheard ? "unheard" : worseBand(stream.cut, stream.lost)
+/** A stream's standing in one band: the worse of its two (an unheard stream's cut is degraded at least). */
+export const replayTone = (stream: Pick<ReplayStream, "cut" | "lost">): ReplayBand => worseBand(stream.cut, stream.lost)
