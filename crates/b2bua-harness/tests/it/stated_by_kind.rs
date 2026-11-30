@@ -6,11 +6,13 @@
 //! advertised halves stand on the message it names where the face's
 //! declaration is read, the face's own halves beside them, and every other
 //! message keeps the face's set or the relayed one ([`advertised`]), a
-//! relayed re-INVITE ([`relayed_requests`]) and a re-INVITE a service sends
-//! ([`stack_requests`]) included.
+//! relayed re-INVITE ([`relayed_requests`]), a re-INVITE a service sends
+//! ([`stack_requests`]) and the legs a service dials ([`media_leg`])
+//! included.
 
 mod advertised;
 mod headers;
+mod media_leg;
 mod relayed_requests;
 mod stack_answers;
 mod stack_requests;
