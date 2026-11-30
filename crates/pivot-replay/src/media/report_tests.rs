@@ -179,3 +179,48 @@ fn a_planned_stream_with_no_outcome_fails_the_media_line_with_its_own_text() {
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("stream 0 of leg A") && said[0].contains("no outcome"), "{said:?}");
 }
+
+/// The `media` line's text of `media`, which failed nothing.
+fn passing(media: &MediaReport) -> String {
+    let line = deciding(media, &RunVerdict::ok("c", "sbc-media"));
+    assert_eq!(line.answer, Answer::Pass);
+    line.message.unwrap_or_default()
+}
+
+#[test]
+fn the_media_line_of_a_cell_whose_only_stream_was_not_negotiated_says_so() {
+    let mut fold = fold(10);
+    told(
+        &mut fold,
+        vec![
+            Event::Out(0, invite(1, false, &sdp("192.0.2.10:40000", "0", ""))),
+            Event::In(100, answer(200, "1 INVITE", &sdp("192.0.2.1:30000", "8", ""))),
+            Event::Step(100, "s5"),
+            Event::Out(200, bye()),
+        ],
+    );
+    let (media, failures) = judge(&trace(&[]), &folded(fold, 1000), None, &document());
+    assert_eq!(failures, []);
+    assert_eq!(
+        passing(&media),
+        "no stream judged; 1 stream(s) not played (1 for a payload type not negotiated)"
+    );
+}
+
+#[test]
+fn the_media_line_names_the_packets_withheld_while_a_direction_was_closed() {
+    let mut runs = runs(10_000);
+    for start in &mut runs[0].starts {
+        if let Start::Played { withheld, .. } = start {
+            *withheld = 5;
+        }
+    }
+    let heard: Vec<u16> = (0..30).collect();
+    let (media, failures) = judged(&heard, &runs);
+    assert_eq!(failures, []);
+    assert_eq!(
+        passing(&media),
+        "1 stream(s) judged; the most missed at a start 0 ms, the worst loss after it 0 ms; 5 \
+         packet(s) withheld while a direction was closed, owed to no one"
+    );
+}
