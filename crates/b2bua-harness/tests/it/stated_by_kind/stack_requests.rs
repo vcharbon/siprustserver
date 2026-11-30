@@ -169,6 +169,73 @@ mod reoffering_service {
     }
 }
 
+/// A service that answers the caller's MESSAGE itself and sends the called
+/// party an INFO with no line of its own.
+mod informing_service {
+    use b2bua::rules::{
+        Match, RuleAction, RuleCall, RuleContext, RuleDefinition, RuleHandleResult, ServiceDef,
+        ServiceSeed, SERVICE_LAYER,
+    };
+    use call::Direction;
+
+    fn send(ctx: &RuleContext) -> Option<RuleHandleResult> {
+        let callee = ctx.call.b_legs().first()?.leg_id.clone();
+        Some(RuleHandleResult::new(vec![
+            RuleAction::Respond {
+                status: 200,
+                reason: "OK".into(),
+                body: vec![],
+                content_type: None,
+            },
+            RuleAction::SendRequestToLeg {
+                leg_id: callee,
+                method: "INFO".into(),
+                body: None,
+                headers: vec![],
+            },
+        ]))
+    }
+
+    fn rules() -> Vec<RuleDefinition> {
+        vec![RuleDefinition {
+            id: "informing-service-send",
+            layer: SERVICE_LAYER,
+            overrides: &[],
+            matcher: Match::request().method("MESSAGE").direction(Direction::FromA),
+            handle: send,
+            machine: None,
+            active_states: &[],
+            transitions: &[],
+            effects: &[],
+            teardown: false,
+        }]
+    }
+
+    fn init(_call: &RuleCall) -> Option<ServiceSeed> {
+        None
+    }
+
+    pub fn def() -> ServiceDef {
+        ServiceDef { id: "informing-service", init, rules }
+    }
+}
+
+/// A request a service sends with no line of its own states the face's
+/// declared halves.
+#[tokio::test(start_paused = true)]
+async fn a_services_own_request_states_the_faces_declaration() {
+    let services = vec![informing_service::def()];
+    let s = scene_with("declared-face-own-info", declaring_both_faces, services).await;
+    let mut alice_dialog = s.establish().await;
+    let mut message = alice_dialog.send_request(InDialogMethod::Message).send().await;
+    message.expect(200).await;
+    let mut at_bob = s.bob.receive("INFO").await;
+    assert_originated_face(&at_bob);
+    at_bob.respond(200, "OK").await;
+    s.hangup(&mut alice_dialog).await;
+    s.finish().await;
+}
+
 /// The originated face declares `Supported: replaces`, the re-INVITE toward
 /// it `Supported: norefersub`.
 fn declaring_for_the_reinvite(route: &mut RouteDecision) {

@@ -42,16 +42,16 @@ pub fn stated_toward(call: RuleCall<'_>, leg_id: &str, method: &str) -> Option<C
 /// Whether `leg` takes part in the originator's session timer (RFC 4028):
 /// the originator's own leg where her INVITE offered the timer (§7.1: a UAC
 /// that supports it lists `timer` in each request it sends); a leg the stack
-/// dialled into that timer ([`Leg::in_session_timer`]) where the INVITE it
-/// dialled the leg with offered it, as its record keeps that INVITE.
+/// dialled where the INVITE it dialled the leg with offered it, as the leg's
+/// record keeps that INVITE: the stack offers the timer only to a leg it
+/// dials into the originator's timer ([`Leg::in_session_timer`]).
 pub fn takes_part_in_session_timer(call: RuleCall<'_>, leg: &Leg) -> bool {
     if leg.leg_id == call.a_leg().leg_id {
         return call.a_leg_invite().headers.iter().any(offers_the_timer);
     }
     let dialled = leg.dialled_sent().map(|sent| read_stored(&sent.image));
-    let offered = matches!(dialled, Some(Ok(SipMessage::Request(invite)))
-        if generators::offers_session_timer(invite.headers()));
-    leg.in_session_timer == Some(true) && offered
+    matches!(dialled, Some(Ok(SipMessage::Request(invite)))
+        if generators::offers_session_timer(invite.headers()))
 }
 
 fn offers_the_timer(line: &call::SipHeader) -> bool {

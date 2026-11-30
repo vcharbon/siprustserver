@@ -143,8 +143,9 @@ whose advertisement it builds:
 - the INVITE it dials and each re-INVITE it sends;
 - each in-dialog request it relays, the BYE included, where RFC 3261 §20 lets the method carry
   the header; a declared list replaces the line of the peer there;
-- each in-dialog request it sends on its own: a BYE, a NOTIFY, and a request that a service
-  sends (`SendRequestToLeg`), for each list that the lines of the service do not state;
+- each in-dialog request it sends on its own: a BYE, a NOTIFY, the keepalive OPTIONS, and a
+  request that a service sends (`SendRequestToLeg`), for each list that the lines of the
+  service do not state;
 - each in-dialog request that a service relays through
   `b2bua_sdk::in_dialog_relay::relayed_request_lines`: one call removes the line of the peer
   and states the declared list;
