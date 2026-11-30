@@ -188,13 +188,15 @@ async fn a_header_stated_for_the_18x_rides_the_180_and_not_the_200() {
 
 /// `X-Reinvite` on a re-INVITE sent toward the called party.
 fn reinvites_toward_the_called_party(route: &mut RouteDecision) {
-    let mut stated = StatedHeaders::default();
-    stated.by_kind = vec![statement(
-        MessageKind::Request(RequestKind::ReInvite),
-        Some(Face::Originated),
-        "X-Reinvite",
-        "stated",
-    )];
+    let stated = StatedHeaders {
+        by_kind: vec![statement(
+            MessageKind::Request(RequestKind::ReInvite),
+            Some(Face::Originated),
+            "X-Reinvite",
+            "stated",
+        )],
+        ..StatedHeaders::default()
+    };
     route.features.stated_headers = Some(stated);
 }
 
