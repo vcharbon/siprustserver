@@ -27,7 +27,7 @@ mod overtaken;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
-use b2bua_harness::model_gate;
+use b2bua_harness::{model_gate, B2BUA_PORT};
 use callfuzz::{FuzzConfig, FuzzWrap, Policy, Rng, CANCEL_ENDINGS};
 use callshapes::generator;
 use callshapes::shapes::default_binder;
@@ -79,6 +79,7 @@ async fn run_call(config: FuzzConfig, token: &str, cell: generator::Cell, net: H
     };
     let since = model_gate::Mark::now();
     let (scene, charlie) = super::call_shape_cells::refer_scene_on(net).await;
+    assert_eq!(scene.b2bua.addr.port(), B2BUA_PORT, "the fault model reads this port as the SUT");
     let env = CallEnv::for_functional(
         &scene.alice,
         &scene.bob,

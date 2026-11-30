@@ -5,8 +5,8 @@
 //! (under 64·T1), only on a datagram [`holdable`] allows, the B2BUA's being
 //! the system under test's. A loss is recoverable: only a message's first
 //! copy may be lost, never a retransmission, so one retransmission recovers
-//! each loss, and never a provisional response sent unreliably, which nothing
-//! retransmits.
+//! each loss, and never a provisional response its sender does not
+//! retransmit.
 //! Each datagram's fate is drawn from the call's seed and the datagram's place
 //! in its sender's flow, never from the order of sends across parties, so a
 //! call replays with its faults.
@@ -60,12 +60,13 @@ impl Tally {
 }
 
 /// Whether a retransmission recovers the loss of the datagram of identity
-/// `id`: any message but a provisional response sent unreliably (a 1xx not
-/// requiring `100rel`, the 100 included): its sender sends it again only on a
-/// retransmission of its request (RFC 3261 §17.2.1), and an INVITE's client
+/// `id`: any message but a provisional response its sender does not
+/// retransmit, which is every 1xx but one requiring `100rel` and numbered by
+/// an RSeq (RFC 3262 §3), the 100 included: its sender sends it again only on
+/// a retransmission of its request (RFC 3261 §17.2.1), and an INVITE's client
 /// sends none past its first provisional (§17.1.1.2).
 fn losable(id: &Identity<'_>) -> bool {
-    id.status.is_none_or(|status| status >= 200 || id.reliable)
+    id.status.is_none_or(|status| status >= 200 || (id.reliable && id.rseq.is_some()))
 }
 
 /// What makes a datagram a copy of one sent before: a request other than an
@@ -171,14 +172,15 @@ mod tests {
         assert_eq!(fates_losing_all(&sent), (lost_once.into(), " net(lost 4, held 0)".into()));
     }
 
-    /// A provisional response sent unreliably, the 100 or another 1xx not
-    /// requiring `100rel`, an RSeq without it included, is never lost, its
+    /// A provisional response its sender does not retransmit, the 100 or
+    /// another 1xx lacking `Require: 100rel` or an RSeq, is never lost, its
     /// first copy included.
     #[test]
-    fn an_unreliable_provisional_is_never_lost() {
+    fn a_provisional_its_sender_does_not_retransmit_is_never_lost() {
         const RSEQ_ALONE: &[u8] = b"SIP/2.0 183 Session Progress\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 INVITE\r\nRSeq: 1\r\n\r\n";
-        let delivered = vec![Fate::Deliver; 5];
-        let sent = [TRYING, RINGING, RSEQ_ALONE, TRYING, RINGING];
+        const REQUIRE_ALONE: &[u8] = b"SIP/2.0 183 Session Progress\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-1\r\nCSeq: 1 INVITE\r\nRequire: 100rel\r\n\r\n";
+        let delivered = vec![Fate::Deliver; 6];
+        let sent = [TRYING, RINGING, RSEQ_ALONE, REQUIRE_ALONE, TRYING, RINGING];
         assert_eq!(fates_losing_all(&sent), (delivered, String::new()));
     }
 
