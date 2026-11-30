@@ -120,6 +120,7 @@ fn a_new_address_retargets_the_play_and_a_bye_silences_it() {
     let acts = told(
         &mut fold,
         vec![
+            Event::Out(0, invite(1, false, &sdp(OFFER, "0", ""))),
             Event::In(100, answer(200, "1 INVITE", &sdp(RELAY_A, "0", ""))),
             Event::Step(110, "s5"),
             Event::In(300, invite(2, true, &sdp(RELAY_A_LATER, "0", ""))),

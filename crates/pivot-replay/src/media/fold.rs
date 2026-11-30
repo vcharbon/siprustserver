@@ -304,8 +304,13 @@ impl LegFold {
     }
 
     /// Whether the leg's latest descriptions let the endpoint send: its own
-    /// sends, and the system's receives at an address.
+    /// sends, and the system's receives at an address. An endpoint that
+    /// received an offer and sent no answer yet does not send (RFC 3264
+    /// §6).
     fn direction_open(&self) -> bool {
+        if self.local.is_none() && self.remote.is_some() {
+            return false;
+        }
         let sends = |s: &StatedStream| {
             matches!(s.direction, SdpDirection::SendRecv | SdpDirection::SendOnly)
         };
