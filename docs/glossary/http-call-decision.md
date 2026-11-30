@@ -61,10 +61,12 @@ minted (`ts/pipeline/src/chain-reading.ts`).
 The messages a decision names for a statement or an advertisement, on one face
 of the B2BUA or on both: the requests of a method, the dialog-creating INVITE
 (no To tag) apart from a re-INVITE; or the responses to such a request by
-status, one class, one code or every final. A method is one the stack sends in
-a call, compared case-sensitively. A statement by kind applies after
-the call's wider scopes; an advertisement by kind replaces the face's halves it
-states, only where the stack mints its advertisement (never on a provisional).
+status, one class, one code or every final. A request kind names a method the
+stack sends in a call, a response kind the answers to any method received in a
+call but ACK and CANCEL; a method compares case-sensitively. A statement by
+kind applies after the call's wider scopes; an advertisement by kind replaces
+the face's halves it states, only on the INVITEs the stack mints or relays and
+the 2xx to an INVITE.
 A call holds at most 16 entries in a list (`KINDS_MAX`), each able to apply to
 a message; the fold of a decision leaves the others out and reports them.
 _Avoid_: message class (the relay policy's static entry in `sip-message`, the
