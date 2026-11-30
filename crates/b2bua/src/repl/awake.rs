@@ -8,7 +8,8 @@
 //! beat later than [`GAP_SLACK`] after the one before closes a gap: the time
 //! past one beat is time the node was not running. A handle with no heartbeat
 //! reads the wall time. A gap still open, the heartbeat not having beaten
-//! since the thaw, is no excuse for a pure read; a bound waits one more beat
+//! since the thaw, is no excuse for a pure read but one on the heartbeat's own
+//! runtime, where the read shows the runtime runs again; a bound waits one more beat
 //! for it to close, and reads the wall time when it does not, so a dead
 //! heartbeat never holds a judgement back.
 
@@ -74,6 +75,17 @@ impl Awake {
             ran = ran.saturating_sub(overlap((start, end), (from, now)));
         }
         ran
+    }
+
+    /// As [`ran_since`](Self::ran_since), read on the runtime the heartbeat
+    /// beats on: there a gap still open is time that runtime did not run, the
+    /// read itself running where the late beat would have.
+    pub fn ran_since_on_its_runtime(&self, from: Instant) -> Duration {
+        let now = Instant::now();
+        let open = if self.gap_open() { self.0.borrow().last_beat } else { None };
+        let open = open.map(|at| (at + BEAT, now));
+        let ran = self.ran_since(from);
+        open.map_or(ran, |gap| ran.saturating_sub(overlap(gap, (from, now))))
     }
 
     /// Resolves once this node ran `bound` since `from`. A gap open when it

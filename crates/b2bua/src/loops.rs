@@ -75,6 +75,17 @@ impl WorkerLoops {
         self.loops.iter().filter(|l| l.pulse.stalled(threshold)).map(|l| l.name).collect()
     }
 
+    /// The loops whose stall clock ([`LoopPulse::stall_clock_since`]) ran past
+    /// `threshold` of the time `ran` counts from its start to now.
+    pub fn stalled_while_running(
+        &self,
+        threshold: Duration,
+        ran: impl Fn(tokio::time::Instant) -> Duration,
+    ) -> Vec<&'static str> {
+        let stalled = |l: &&Loop| l.pulse.stall_clock_since().is_some_and(|t| ran(t) > threshold);
+        self.loops.iter().filter(stalled).map(|l| l.name).collect()
+    }
+
     /// The first loop, then vital task, whose task has ended: returned,
     /// aborted or panicked.
     pub fn ended(&self) -> Option<&'static str> {

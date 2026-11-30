@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua::loops::WorkerLoops;
-use b2bua::repl::ReadinessState;
+use b2bua::repl::{Awake, ReadinessState};
 use b2bua::B2buaCore;
 use probe_http::{AdminRoutes, AdminServer, LiveFn, ProbeRoutes, ProbeServer, ProbeState, ReadyFn};
 
@@ -61,7 +61,7 @@ impl RunnerBase {
             ready: ready_fn(move || core_ready.readiness_state(), core.loops().clone(), stall),
             fit: None,
         };
-        let live = live_fn(core.loops().clone(), stall);
+        let live = live_fn(core.loops().clone(), stall, control_heartbeat());
         let serving = core.clone();
         let operator = admin::admin_routes(
             core.readiness(),
@@ -176,14 +176,30 @@ fn live_call(call: call::Call) -> admin::LiveCall {
     }
 }
 
-/// `/healthz`: live while no loop is stalled past `stall`. The router ticks
-/// while it waits, so its pulse's freshness answers for an idle router too.
-pub(crate) fn live_fn(loops: WorkerLoops, stall: Duration) -> LiveFn {
-    Arc::new(move || loops.stalled(stall).is_empty())
+/// `/healthz`: live while no loop is stalled past `stall` of the time
+/// `control`, the heartbeat of the thread that answers, counts as running, so
+/// a process frozen whole reads live at its thaw and its loops get `stall`
+/// from it. The router ticks while it waits, so its pulse's freshness answers
+/// for an idle router too.
+pub(crate) fn live_fn(loops: WorkerLoops, stall: Duration, control: Awake) -> LiveFn {
+    Arc::new(move || {
+        loops
+            .stalled_while_running(stall, |since| control.ran_since_on_its_runtime(since))
+            .is_empty()
+    })
+}
+
+/// A heartbeat beating on the control thread, the one `/healthz` answers on.
+fn control_heartbeat() -> Awake {
+    let awake = Awake::default();
+    let _on_control = crate::threads::control().enter();
+    awake.start();
+    awake
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
     use sip_txn::LoopPulse;
@@ -213,7 +229,7 @@ mod tests {
         let state = Arc::new(Mutex::new(ReadinessState::Ready));
         let reads = state.clone();
         let ready = ready_fn(move || *reads.lock().unwrap(), loops.clone(), STALL);
-        let live = live_fn(loops, STALL);
+        let live = live_fn(loops, STALL, Awake::default());
         let routes =
             ProbeRoutes { metrics: Arc::new(String::new), ready: ready.clone(), fit: None };
         let server =
@@ -247,7 +263,7 @@ mod tests {
         let loops =
             WorkerLoops::new((Arc::new(LoopPulse::new()), parked()), (router.clone(), parked()));
         let stall = Duration::from_millis(200);
-        let live = live_fn(loops, stall);
+        let live = live_fn(loops, stall, control_heartbeat());
         let routes = ProbeRoutes {
             metrics: Arc::new(String::new),
             ready: Arc::new(|| ProbeState::Ready),
@@ -263,6 +279,85 @@ mod tests {
         tokio::time::sleep(stall * 2).await;
         let r = get(server.addr(), "/healthz").await;
         assert!(r.contains("503") && r.contains("stalled"), "its ticks stopped: {r}");
+    }
+
+    /// The stall threshold of the freeze cells, well above the heartbeat's
+    /// beat and slack.
+    const FROZEN_STALL: Duration = Duration::from_millis(400);
+    /// How often the freeze cells' router ticks while it runs.
+    const TICK: Duration = Duration::from_millis(20);
+    /// The control heartbeat's beat (`b2bua::repl::Awake`): the time from the
+    /// last beat before a freeze to one beat later counts as running.
+    const HEARTBEAT_BEAT: Duration = Duration::from_millis(100);
+
+    /// A worker whose router ticks every [`TICK`] while `ticking` holds, and
+    /// its `/healthz` read with the control heartbeat on the test's runtime,
+    /// once that heartbeat has beaten.
+    async fn ticking_worker(ticking: Arc<AtomicBool>) -> LiveFn {
+        let parked = || tokio::spawn(std::future::pending::<()>()).abort_handle();
+        let router = Arc::new(LoopPulse::ticking());
+        let loops =
+            WorkerLoops::new((Arc::new(LoopPulse::new()), parked()), (router.clone(), parked()));
+        let live = live_fn(loops, FROZEN_STALL, control_heartbeat());
+        tokio::spawn(async move {
+            while ticking.load(Ordering::Relaxed) {
+                tokio::time::sleep(TICK).await;
+                router.ticked();
+            }
+        });
+        tokio::time::sleep(HEARTBEAT_BEAT * 2).await;
+        assert!(live(), "it ticks");
+        live
+    }
+
+    /// The whole process frozen for twice the stall threshold: its router,
+    /// the control heartbeat and the thread that answers stop together.
+    fn freeze_the_process() {
+        std::thread::sleep(FROZEN_STALL * 2);
+    }
+
+    /// **A process frozen whole reads live at its thaw.** The first `/healthz`
+    /// read after the freeze, before the router ticks again, finds a router
+    /// age past the threshold, all of it time the control thread did not run
+    /// either: live, and live on while the router ticks.
+    #[tokio::test]
+    #[ignore = "slow lane: real clock >= 1 s"]
+    async fn a_process_frozen_whole_reads_live_at_its_thaw() {
+        let live = ticking_worker(Arc::new(AtomicBool::new(true))).await;
+        freeze_the_process();
+        assert!(live(), "the first read at the thaw: frozen, not stalled");
+        for _ in 0..4 {
+            tokio::time::sleep(FROZEN_STALL / 2).await;
+            assert!(live(), "its router ticks again");
+        }
+    }
+
+    /// **A router stuck after a freeze still reads stalled.** The router never
+    /// ticks after the thaw: `/healthz` turns 503 once the process ran the
+    /// threshold since its router's last tick, the time before the freeze
+    /// counted (up to a beat and a tick), the freeze not.
+    #[tokio::test]
+    #[ignore = "slow lane: real clock >= 1 s"]
+    async fn a_router_that_never_ticks_after_a_freeze_reads_stalled_within_the_threshold() {
+        let ticking = Arc::new(AtomicBool::new(true));
+        let live = ticking_worker(ticking.clone()).await;
+        ticking.store(false, Ordering::Relaxed);
+        freeze_the_process();
+        let thawed = tokio::time::Instant::now();
+        assert!(live(), "the first read at the thaw: frozen, not stalled");
+        while live() {
+            assert!(
+                thawed.elapsed() < FROZEN_STALL * 2,
+                "stalled within the threshold of the thaw"
+            );
+            tokio::time::sleep(TICK).await;
+        }
+        let at = thawed.elapsed();
+        let counted_before = HEARTBEAT_BEAT + TICK * 2;
+        assert!(
+            at + counted_before >= FROZEN_STALL,
+            "not before the threshold less what ran before: {at:?}"
+        );
     }
 
     async fn request(addr: std::net::SocketAddr, method: &str, path: &str) -> String {
@@ -299,8 +394,12 @@ mod tests {
         let heap: probe_http::HeapDumpFn = Arc::new(|| Ok(b"profile".to_vec()));
         let admin = AdminRoutes { operator: Some(operator), heap: Some(heap) };
         let any = "127.0.0.1:0".parse().unwrap();
-        let servers =
-            ProbeServers::start("w", (any, routes, live_fn(loops, STALL)), (any, admin)).await;
+        let servers = ProbeServers::start(
+            "w",
+            (any, routes, live_fn(loops, STALL, Awake::default())),
+            (any, admin),
+        )
+        .await;
         let probe = servers.probe.as_ref().unwrap().addr();
         let operator = servers.admin.as_ref().unwrap().addr();
 

@@ -96,6 +96,18 @@ impl LoopPulse {
         }
     }
 
+    /// Since when the clock [`Self::stalled`] judges runs: for a ticking loop
+    /// its last stamp, for any other the work it is still on; `None` while a
+    /// loop that does not tick waits.
+    pub fn stall_clock_since(&self) -> Option<Instant> {
+        let since_ms = if self.ticks {
+            self.stamped_at.load(Ordering::Relaxed)
+        } else {
+            self.busy_since.load(Ordering::Relaxed).checked_sub(1)?
+        };
+        Some(self.epoch + Duration::from_millis(since_ms))
+    }
+
     /// Whether the loop has been on one piece of work for longer than
     /// `threshold`; for a ticking loop, whether its age passed `threshold`.
     pub fn stalled(&self, threshold: Duration) -> bool {
