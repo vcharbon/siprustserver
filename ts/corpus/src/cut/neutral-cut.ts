@@ -64,6 +64,13 @@ export class Unreadable extends Schema.TaggedError<Unreadable>()("NeutralCut.Unr
   }
 }
 
+/** The statement names a set `work`'s capture has no call to cut at; `reason` says why. */
+export class StatedSetUnfit extends Schema.TaggedError<StatedSetUnfit>()("NeutralCut.StatedSetUnfit", { reason: Schema.String }) {
+  override get message(): string {
+    return this.reason
+  }
+}
+
 /** The one flows document (`*.flows.json`) `work`'s source directory holds, read. */
 const flowsOf = (work: CaptureWork) =>
   Effect.gen(function*() {
@@ -97,13 +104,19 @@ const indexFailure = (error: unknown): string =>
  * leg rule of a `require` set reads is {@link Unreadable}, naming the
  * deployment's `Tools.emitHeaders`; a rule of a `skip` set is left out of its
  * joins and named in {@link NeutralCut.skipped}. The system under test is the
- * set `stated` names for `work.capture`, detected where it names none.
+ * set `stated` names for `work.capture`, detected where it names none; a stated
+ * set no dialog-creating INVITE enters, or that leaves no peer, is
+ * {@link StatedSetUnfit}, and the capture's previous cut is left as it was.
  */
 export const cutCapture = Effect.fn("NeutralCut.cutCapture")(function*(work: CaptureWork, stated?: Sut.StatedSut) {
   const fs = yield* FileSystem.FileSystem
   const assembler = yield* CaseAssembler.Service
   const flows = yield* flowsOf(work)
   const decision = Sut.decideSut(flows, ANY_ADDRESS, work.capture, stated)
+  const unfit = decision.stated ? Sut.unfitStatedSet(flows, decision.sut) : undefined
+  if (unfit !== undefined) {
+    return yield* new StatedSetUnfit({ reason: `${work.capture}: the SUT statement cuts no call: ${unfit}` })
+  }
   const index = yield* Effect.try({
     try: () => assembler.index(flows, NO_PLAN),
     catch: (error) => new Unreadable({ reason: `${work.capture}: ${indexFailure(error)}` })

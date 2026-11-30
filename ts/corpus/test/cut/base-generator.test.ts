@@ -26,7 +26,15 @@ import { serialHuntFlows } from "../../../pipeline/test/fixtures.js"
 import { calleeLeg, callerLeg, linkedDoc, linkedHuntFlows } from "../../../pipeline/test/linked-legs.js"
 import { BASE } from "../../src/cut/generator.js"
 import { DEFAULT_RULES } from "../../src/cut/leg-rules.js"
-import { ELEMENT_ADDRESSES, NUMERIC_BOB, throughElementFlows } from "./through-element.js"
+import {
+  ALICE,
+  BOB,
+  ELEMENT_ADDRESSES,
+  ELEMENT_CALLED_SIDE,
+  ELEMENT_CALLER_SIDE,
+  NUMERIC_BOB,
+  throughElementFlows
+} from "./through-element.js"
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "base-generator-test-"))
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -208,6 +216,10 @@ describe("the base generator", () => {
     const callee = pivot.calls[0]?.attempts[0]?.callee.identity
     expect(receiving.map((leg) => pivot.actors.find((actor) => actor.id === leg.actor)?.claim)).toEqual([{ by: "ruri-pos" }])
     expect(pivot.identities.find((identity) => identity.name === callee)?.forms ?? []).toEqual([])
+    expect(
+      pivot.identities.find((identity) => identity.name === callee),
+      "the user the called side was dialled at, which the interpreter checks a claim by arrival against"
+    ).toMatchObject({ kind: "unknown", observed: "+15555550101" })
   })
 
   it("cuts that call with the detected address where the statement names another capture: it dials nobody, refused", () => {
@@ -216,6 +228,25 @@ describe("the base generator", () => {
       cases: [],
       refused: ["element-detected-1 source-dial-not-captured"]
     })
+  })
+
+  it("does not cut a capture whose statement names a set no dialog-creating INVITE enters, saying so", () => {
+    const statement = statementFile("absent.sut.json", ["absent.pcap"], ["198.51.100.7"])
+    const { lines, stdout } = run("absent", throughElementFlows(), ["--stated-sut", statement])
+    expect(lines).toEqual([{
+      capture: "absent.pcap",
+      cut: false,
+      error: "absent.pcap: the SUT statement cuts no call: no dialog-creating INVITE of the capture enters the stated set (198.51.100.7)"
+    }])
+    expect(stdout).toContain("[cut] absent.pcap: not cut: absent.pcap: the SUT statement cuts no call")
+  })
+
+  it("does not cut a capture whose statement names every address its calls travel between, no peer left, saying so", () => {
+    const every = [ALICE, ELEMENT_CALLER_SIDE, ELEMENT_CALLED_SIDE, BOB].map((sock) => sock.split(":")[0]!)
+    const statement = statementFile("every.sut.json", ["every.pcap"], every)
+    const { lines } = run("every", throughElementFlows(), ["--stated-sut", statement])
+    expect(lines).toMatchObject([{ capture: "every.pcap", cut: false }])
+    expect((lines[0] as { error: string }).error).toContain("no peer is left")
   })
 
   it("refuses a SUT statement that does not read, exit 2, naming it, and cuts no capture", () => {
