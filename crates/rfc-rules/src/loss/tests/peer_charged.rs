@@ -67,6 +67,18 @@ fn a_cseq_backwards_is_explained_by_a_copy_lost_before_the_higher_one_arrived() 
     );
     let other_branch = request(A, B, "INFO", 2, "z9hG4bK-x");
     assert_eq!(cseq_backwards(&lost(&other_branch, 5), &info, 10), Explanation::NotExplained);
+    let other_call = Ident { call_id: "c2".to_string(), ..info.clone() };
+    assert_eq!(
+        cseq_backwards(&lost(&other_call, 5), &info, 10),
+        Explanation::NotExplained,
+        "another Call-ID"
+    );
+    let toward_alice = Ident { src: B.to_string(), dst: A.to_string(), ..info.clone() };
+    assert_eq!(
+        cseq_backwards(&lost(&toward_alice, 5), &info, 10),
+        Explanation::NotExplained,
+        "the other direction"
+    );
     assert_eq!(cseq_backwards(&LossFacts::default(), &info, 10), Explanation::NotExplained);
 }
 
