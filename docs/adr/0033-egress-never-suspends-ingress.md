@@ -37,7 +37,8 @@ Detail: [appendix, context](appendix/0033-egress-never-suspends-ingress.md#conte
    one packet past `PROXY_SHARD_STALL_MS` (2 000) fails `/readyz` and `/healthz` (ADR-0046 D4)
    and raises `sip_proxy_recv_shards_stalled`. The b2bua's transaction owner and router state
    theirs the same way (`sip_txn::LoopPulse`, `b2bua::loops`): past `B2BUA_LOOP_STALL_MS`
-   `/ready` and `/healthz` answer 503 and `b2bua_loop_stalled{loop}` rises; past
+   `/ready` and `/healthz` answer 503 and `b2bua_loop_stalled{loop}` rises (`/healthz` counts
+   only the time the control thread ran, so a process frozen whole reads live at its thaw); past
    `B2BUA_LOOP_EXIT_MS`, read on two polls in a row, the process exits non-zero. No router turn
    waits on a call's lock.
    Detail: [appendix §4](appendix/0033-egress-never-suspends-ingress.md#4-a-recv-shard-states-its-liveness).

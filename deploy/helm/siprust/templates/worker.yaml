@@ -6,7 +6,8 @@ so callRef ownership, the proxy's cookie and replication membership agree by
 construction. Readiness is /ready: 503 while re-hydrating or draining, so a
 NotReady worker leaves the EndpointSlice the proxy and its peers watch.
 Liveness is /healthz: 503 while a loop has been on one piece of work past
-B2BUA_LOOP_STALL_MS; a loop still on it past B2BUA_LOOP_EXIT_MS exits the
+B2BUA_LOOP_STALL_MS of the time the process ran, so a process frozen whole
+reads live at its thaw; a loop still on it past B2BUA_LOOP_EXIT_MS exits the
 process first, and the probe stays the backstop for a runtime wedged whole.
 The probe server binds every address of the pod by default (B2BUA_METRICS),
 its pod IP and its loopback, so kubectl port-forward reaches it too; the

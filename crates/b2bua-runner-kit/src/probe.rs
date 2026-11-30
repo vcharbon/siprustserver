@@ -1,6 +1,7 @@
 //! The worker's two HTTP listeners, and what they answer from. The probe
 //! server (`B2BUA_METRICS`), served from the control thread: `/ready` from
-//! its readiness and its loops, `/healthz` from its loops alone, both
+//! its readiness and its loops, `/healthz` from its loops judged in the time
+//! the control thread ran, both
 //! answering while the main runtime holds every thread it has; `/metrics`
 //! from every metric source of the worker, rendered on the main runtime. The operator server (`B2BUA_ADMIN`, loopback only): the operator
 //! routes (`probe::admin`) from its readiness and its live calls, which it can
@@ -28,7 +29,8 @@ impl RunnerBase {
     /// capacity gate + every new call's admission outcome, every rung
     /// composed, the loops' stall gauge, the cordon gauge), then
     /// `extra_metrics` (e.g. allocator stats). `/ready` reads NotReady and
-    /// `/healthz` 503 while a worker loop is stalled past `loop_stall`.
+    /// `/healthz` 503 while a worker loop is stalled past `loop_stall`, of
+    /// the time the process ran for `/healthz` ([`live_fn`]).
     /// The operator server on `B2BUA_ADMIN` serves `/admin/cordon`, the
     /// operator's cordon, `/admin/release-all`, its release of every call,
     /// `/admin/calls`, the list of the live ones, `/debug/flamegraph` (`501`
@@ -300,8 +302,11 @@ mod tests {
             WorkerLoops::new((Arc::new(LoopPulse::new()), parked()), (router.clone(), parked()));
         let live = live_fn(loops, FROZEN_STALL, control_heartbeat());
         tokio::spawn(async move {
-            while ticking.load(Ordering::Relaxed) {
+            loop {
                 tokio::time::sleep(TICK).await;
+                if !ticking.load(Ordering::Relaxed) {
+                    return;
+                }
                 router.ticked();
             }
         });
