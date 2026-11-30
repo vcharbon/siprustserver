@@ -6,7 +6,8 @@
 //! sending its own. Each node's server transaction sent one 100 (RFC 3261
 //! §17.2.1) and the front proxy is stateless (§16.11), which §16.7 step 5
 //! does not bind; the caller's `Proceeding` client transaction absorbs it
-//! (§17.1.1.2). The failover audit records it as informative, never gating.
+//! (§17.1.1.2). The failover audit records it as explained by [`PROMISE`],
+//! never gating.
 
 use std::net::SocketAddr;
 
@@ -17,6 +18,9 @@ use super::ServingChanges;
 
 /// The audit rule a caller taking more 100s than the INVITEs she sent meets.
 const RULE_EXTRA_TRYING: &str = "proxy-100-trying-not-forwarded";
+
+/// The promise that explains a caller's extra 100, as the report names it.
+pub(super) const PROMISE: &str = "ADR-0055 §11 (a change of serving node)";
 
 /// Whether the finding of `rule` whose offending message is the 1-based
 /// `offending` index into `capture` is a caller's extra 100 a change of

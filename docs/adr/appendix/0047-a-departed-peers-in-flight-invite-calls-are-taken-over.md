@@ -116,7 +116,8 @@ again, and the server transaction it opened here is relinquished unanswered
 (`crate::relay`). Otherwise it is held, up to `HELD_MAX` per worker, while the flow is
 asked to confirm, and taken in again once confirmed or relayed once refuted. The backup's
 server transaction may have sent a 100 before relaying; the caller's second 100, the
-primary's, is accepted (`cancel_and_retransmission_follow_a_live_hop.rs`). A peer
+primary's, is explained by a promise of ADR-0055 §11
+(`cancel_and_retransmission_follow_a_live_hop.rs`). A peer
 leaving the membership set is heard as a member while its stream speaks, so its routed
 messages are relayed at once (`routed_request_while_the_primary_leaves.rs`). A frame
 reporting a router last-turn age past its bound refutes nothing (`Open::Stuck`), and the

@@ -19,7 +19,8 @@ impl FailoverHarness {
     /// any non-advisory finding, honouring
     /// [`allow_rfc_violation`](Self::allow_rfc_violation) waivers. A finding
     /// informative inside the system under test, on a hop between two of its
-    /// parties ([`sut_addrs`](Self::sut_addrs)), does not gate.
+    /// parties ([`sut_addrs`](Self::sut_addrs)), does not gate, nor does one
+    /// a promise of ADR-0055 §11 explains.
     ///
     /// The Drop-time gate deliberately runs only the endpoint-scoped
     /// cross-message rules (a transparent failover splits one dialog's CSeq
@@ -121,17 +122,19 @@ impl FailoverHarness {
 
     /// The findings this run recorded as informative: a rule informative
     /// inside the system under test, on a hop between two of its parties.
-    /// They never gate; the unified report lists them as advisory anomalies.
+    /// A finding a promise of ADR-0055 §11 explains is not one of them. They
+    /// never gate; the unified report lists them as advisory anomalies.
     pub fn informative_rfc_findings(&self) -> Vec<Finding> {
         self.partition_rfc_findings().informative
     }
 
     /// Fold the run's RFC status into `doc`: a trace that violates a gating
     /// rule never shows PASS, so each gating finding is a gating anomaly and
-    /// `passed` turns false. A window-accepted finding, a finding informative
-    /// inside the system under test, and each rule waived for the whole run
-    /// (with its justification) are listed as advisory: classified, never
-    /// masked, and they do not fail the run.
+    /// `passed` turns false. A window-accepted finding, a finding a promise
+    /// of ADR-0055 §11 explains, a finding informative inside the system
+    /// under test, and each rule waived for the whole run (with its
+    /// justification) are listed as advisory: classified, never masked, and
+    /// they do not fail the run.
     pub(super) fn fold_rfc_findings(&self, doc: &mut seq_report::SeqDoc) {
         let (gates, anomalies) =
             rfc_anomalies(self.partition_rfc_findings(), self.rfc_acceptance.lifetime_waivers());
@@ -179,13 +182,14 @@ impl FailoverHarness {
 
 /// The report's RFC anomalies of one classified run, and whether any gates:
 /// each gating finding a gating anomaly; each window-accepted finding, each
-/// finding informative inside the system under test and each rule waived for
-/// the run (with its justification) an advisory one.
+/// finding a promise explains (labelled with the promise), each finding
+/// informative inside the system under test and each rule waived for the run
+/// (with its justification) an advisory one.
 fn rfc_anomalies(
     partitioned: Partitioned,
     waivers: &BTreeMap<String, String>,
 ) -> (bool, Vec<seq_report::Anomaly>) {
-    let Partitioned { gating, accepted, informative } = partitioned;
+    let Partitioned { gating, accepted, explained, informative } = partitioned;
     let anomaly =
         |check: String, detail: String, lane: Option<String>, advisory: bool| seq_report::Anomaly {
             check,
@@ -203,6 +207,9 @@ fn rfc_anomalies(
     }
     for ((rule, lane, detail), row) in accepted {
         out.push(anomaly(rule, format!("ACCEPTED by {row}: {detail}"), Some(lane), true));
+    }
+    for ((rule, lane, detail), promise) in explained {
+        out.push(anomaly(rule, format!("EXPLAINED by {promise}: {detail}"), Some(lane), true));
     }
     for (rule, lane, detail) in informative {
         let detail = format!("INFORMATIVE inside the system under test: {detail}");

@@ -75,7 +75,7 @@ gap was explained by one lost number at one site and by every lost number at ano
    another task tells in between takes that place first). A delivered copy carries the place
    its arrival took to its UA (`UdpPacket::place`), where a dialog table on a lossy call
    stamps it. A relayed refusal stands where the UA's refusal left; another side's failure,
-   where its request left and its final arrived. The judges' own predicates are gone.
+   where its request left and its final arrived.
 
 ## Consequences
 
@@ -94,6 +94,8 @@ gap was explained by one lost number at one site and by every lost number at ano
   copy, lost or not, the UA's own at its first copy delivered. A request crossing a BYE is
   judged on the dialog before it, a rule it broke there a finding. A 481 that left before
   the peer's lost BYE copy is a failure, as on a lossless call: the order decides.
+- Failover windows, ADR-0055 §11 promises, waivers and `allowViolations` stay rule-id filters
+  outside `rfc_rules::loss`.
 
 ## Considered and rejected
 

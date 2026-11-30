@@ -1,12 +1,15 @@
 //! **RFC-audit acceptance scoping** for the failover harness: which recorded
 //! deviations gate the run and which are declared-accepted.
 //!
-//! Two scopes, coarse to fine:
+//! Three scopes:
 //! - a **lifetime waiver** — the rule is not judged at all on this run (no
 //!   baseline left in the recording);
 //! - an **acceptance window** — the rule is accepted only on messages captured
 //!   inside the window (opened at a strike), and gates everywhere else,
-//!   so establishment and every fault-free scenario still judge it in full.
+//!   so establishment and every fault-free scenario still judge it in full;
+//! - a **promise** of ADR-0055 §11 — a caller's extra 100 Trying a change of
+//!   serving node explains, in every tier, recorded as explained
+//!   (`serving_node_trying`).
 //!
 //! A window is anchored on the recording's **capture order** (`seq`), not on a
 //! timestamp: under a paused clock many messages share one `at_ms`/`sent_ms`, so
@@ -87,6 +90,9 @@ pub type Finding = (String, String, String);
 /// A finding a window accepted, with the window-table row that took it.
 pub type Accepted = (Finding, &'static str);
 
+/// A finding a promise of ADR-0055 §11 explains, with the promise.
+pub type Explained = (Finding, &'static str);
+
 /// The cross-message audit of one run, classified.
 #[derive(Default)]
 pub struct Partitioned {
@@ -94,6 +100,9 @@ pub struct Partitioned {
     pub gating: Vec<Finding>,
     /// The findings a window took, each with its row.
     pub accepted: Vec<Accepted>,
+    /// The findings a promise explains, each with the promise: recorded,
+    /// never gating.
+    pub explained: Vec<Explained>,
     /// The findings of a rule informative inside the system under test, on a
     /// hop whose two ends are both under test: recorded, never gating.
     pub informative: Vec<Finding>,
@@ -225,12 +234,13 @@ impl RfcAcceptance {
     /// endpoint-scoped view, the binds of `scoped_out` taken out of it) and
     /// classify its non-advisory findings: a finding is accepted, by the row
     /// of the first window taking it, when its OFFENDING message was captured
-    /// inside a window for its rule; else informative when its rule is
-    /// informative inside the system under test and `is_sut` holds both ends
-    /// of its hop ([`sip_net_testkit::rfc_finding_inside_sut`]), or when it is
-    /// a caller's 100 a change of serving node explains in a run that did what
-    /// `run` states (ADR-0070, ADR-0047 D1); else it gates. A lifetime-waived
-    /// rule is dropped outright; an unattributable finding gates.
+    /// inside a window for its rule; else explained when it is a caller's 100
+    /// a change of serving node explains in a run that did what `run` states
+    /// (ADR-0070, ADR-0047 D1); else informative when its rule is informative
+    /// inside the system under test and `is_sut` holds both ends of its hop
+    /// ([`sip_net_testkit::rfc_finding_inside_sut`]); else it gates. A
+    /// lifetime-waived rule is dropped outright; an unattributable finding
+    /// gates.
     pub fn partition(
         &self,
         events: &[Stamped<SignalingNetworkEvent>],
@@ -264,7 +274,10 @@ impl RfcAcceptance {
                     serving_node_trying::explained(rule.name(), offending, &capture, run);
                 match self.taker(rule.name(), offending, &capture, &mut per_dialog) {
                     Some(row) => out.accepted.push((finding, row)),
-                    None if inside || explained => out.informative.push(finding),
+                    None if explained => {
+                        out.explained.push((finding, serving_node_trying::PROMISE))
+                    }
+                    None if inside => out.informative.push(finding),
                     None => out.gating.push(finding),
                 }
             }
@@ -336,17 +349,25 @@ mod tests {
     const UNACKED_NON_2XX: &str = "unacked-invite-non-2xx-final";
 
     fn sent(raw: String, to: &str, seq: u64) -> Stamped<SignalingNetworkEvent> {
+        sent_at(PROXY, raw, to, seq)
+    }
+
+    fn taken(raw: String, src: &str, seq: u64) -> Stamped<SignalingNetworkEvent> {
+        taken_at(PROXY, raw, src, seq)
+    }
+
+    fn sent_at(bind: &str, raw: String, to: &str, seq: u64) -> Stamped<SignalingNetworkEvent> {
         let event = SignalingNetworkEvent::SendCalled {
-            bind_key: PROXY.to_string(),
+            bind_key: bind.to_string(),
             to: to.parse().unwrap(),
             msg: raw.into_bytes(),
         };
         Stamped { event, seq, at_ms: seq }
     }
 
-    fn taken(raw: String, src: &str, seq: u64) -> Stamped<SignalingNetworkEvent> {
+    fn taken_at(bind: &str, raw: String, src: &str, seq: u64) -> Stamped<SignalingNetworkEvent> {
         let event = SignalingNetworkEvent::RecvItem {
-            bind_key: PROXY.to_string(),
+            bind_key: bind.to_string(),
             disposition: sip_net::types::RecvDisposition::Delivered,
             wire: sip_net_testkit::WireStamp::of_bytes(raw.as_bytes()),
             packet: sip_net::types::UdpPacket::unparsed(
@@ -392,6 +413,73 @@ mod tests {
         let border = acceptance.partition(&events, &scoped_out, |bind| bind == PROXY, run);
         assert_eq!(rules(&border.gating), [UNACKED_NON_2XX]);
         assert!(border.informative.is_empty(), "a hop to a simulated party gates");
+    }
+
+    const CALLER: &str = "127.0.0.1:5060";
+    const EXTRA_TRYING: &str = "proxy-100-trying-not-forwarded";
+
+    /// A caller sends an initial INVITE to the proxy, which forwards it to a
+    /// worker and relays that worker's 100, then relays a 100 of the same
+    /// INVITE from another worker: the caller takes two 100s for her one
+    /// INVITE. Both binds record each message they sent or took; the workers'
+    /// are scoped out, as the endpoint-scoped view takes them.
+    fn a_100_from_each_of_two_workers() -> Vec<Stamped<SignalingNetworkEvent>> {
+        let caller_via = format!("Via: SIP/2.0/UDP {CALLER};branch=z9hG4bK-c1\r\n");
+        let proxy_via = format!("Via: SIP/2.0/UDP {PROXY};branch=z9hG4bK-p1\r\n");
+        let dialog = "From: <sip:a@x>;tag=a\r\nTo: <sip:b@x>\r\nCall-ID: c1\r\nCSeq: 1 INVITE\r\n";
+        let invite = |vias: &str| {
+            format!(
+                "INVITE sip:b@x SIP/2.0\r\n{vias}Max-Forwards: 70\r\n{dialog}\
+                 Contact: <sip:a@{CALLER}>\r\nContent-Length: 0\r\n\r\n"
+            )
+        };
+        let trying =
+            |vias: &str| format!("SIP/2.0 100 Trying\r\n{vias}{dialog}Content-Length: 0\r\n\r\n");
+        let both = format!("{proxy_via}{caller_via}");
+        vec![
+            sent_at(CALLER, invite(&caller_via), PROXY, 1),
+            taken(invite(&caller_via), CALLER, 2),
+            sent(invite(&both), WORKER, 3),
+            taken(trying(&both), WORKER, 4),
+            sent(trying(&caller_via), CALLER, 5),
+            taken_at(CALLER, trying(&caller_via), PROXY, 6),
+            taken(trying(&both), OTHER_WORKER, 7),
+            sent(trying(&caller_via), CALLER, 8),
+            taken_at(CALLER, trying(&caller_via), PROXY, 9),
+        ]
+    }
+
+    fn of_rule<'a, T>(findings: &'a [T], finding: impl Fn(&'a T) -> &'a Finding) -> Vec<&'a T> {
+        findings.iter().filter(|f| finding(f).0 == EXTRA_TRYING).collect()
+    }
+
+    #[test]
+    fn a_callers_100_a_change_of_serving_node_explains_is_explained() {
+        let acceptance = RfcAcceptance::default();
+        let events = a_100_from_each_of_two_workers();
+        let scoped_out = HashSet::from([WORKER.to_string(), OTHER_WORKER.to_string()]);
+        let at_the_proxy = |bind: &str| bind == PROXY;
+
+        let unexplained =
+            acceptance.partition(&events, &scoped_out, at_the_proxy, ServingChanges::default());
+        assert_eq!(of_rule(&unexplained.gating, |f| f).len(), 1, "a run that changed no node");
+        assert!(of_rule(&unexplained.explained, |(f, _)| f).is_empty());
+
+        for run in [
+            ServingChanges { reasked: true, relayed: false },
+            ServingChanges { reasked: false, relayed: true },
+        ] {
+            let out = acceptance.partition(&events, &scoped_out, at_the_proxy, run);
+            let explained = of_rule(&out.explained, |(f, _)| f);
+            assert_eq!(explained.len(), 1, "{run:?}");
+            let ((_, lane, _), promise) = explained[0];
+            assert_eq!(
+                (lane.as_str(), *promise),
+                (CALLER, "ADR-0055 §11 (a change of serving node)")
+            );
+            assert!(of_rule(&out.gating, |f| f).is_empty(), "{run:?}");
+            assert!(of_rule(&out.informative, |f| f).is_empty(), "{run:?}");
+        }
     }
 
     #[test]
