@@ -403,7 +403,7 @@ proxy:
     # How long one refresh lets the node out, ms (ROUTE_GUARD_DEAD_MS): a
     # proxy or guard that stops refreshing withdraws the node this long after
     # its last fit answer. At least 4 × pollMs.
-    deadMs: 1000
+    deadMs: 2000
     # How long the proxy reads fit before a withdrawn node is let out, ms
     # (ROUTE_GUARD_HOLD_MS). The guard container, and so the pod, is Ready
     # only while the node is let out.

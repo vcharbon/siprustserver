@@ -22,7 +22,7 @@ class GuardContainer(unittest.TestCase):
             "ROUTE_GUARD_FITNESS": "$(HOST_IP):9090",
             "ROUTE_GUARD_PEERS": "172.20.0.1,192.168.60.1",
             "ROUTE_GUARD_POLL_MS": "100",
-            "ROUTE_GUARD_DEAD_MS": "1000",
+            "ROUTE_GUARD_DEAD_MS": "2000",
             "ROUTE_GUARD_HOLD_MS": "3000",
             "ROUTE_GUARD_METRICS": "$(HOST_IP):9095",
         })

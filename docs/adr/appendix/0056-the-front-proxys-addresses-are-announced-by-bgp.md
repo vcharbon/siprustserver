@@ -154,7 +154,7 @@ none), reads the proxy's `/fitz` at the node's address (`ROUTE_GUARD_FITNESS`, w
 `PROXY_METRICS` binds) every `ROUTE_GUARD_POLL_MS` (100 ms) and owns one nftables table. Its
 output chain drops the node's BFD control (UDP 3784) and BGP (TCP 179, either end) toward the
 routers (`proxy.routeGuard.peers`, by default MetalLB's peers) unless the router is in a set
-whose entries time out `ROUTE_GUARD_DEAD_MS` (1 s) after each refresh. While the proxy reads
+whose entries time out `ROUTE_GUARD_DEAD_MS` (2 s) after each refresh. While the proxy reads
 fit the guard refreshes the set every quarter of that bound; the second unfit answer since the
 last fit one empties it, so one reading of a passing blip does not; a proxy or a guard that
 stops refreshing (hung, crashed, killed with its pod) lets it run out in the kernel, with no
