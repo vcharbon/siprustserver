@@ -76,11 +76,12 @@ fn tell(
 #[ignore = "slow lane: loadgen"]
 async fn a_refusal_that_left_after_the_failure_arrived_excuses_nothing() {
     let (caller, callee) = (Side::Caller, Side::Leg("callee"));
-    let to_callee = |first: &str, cseq: &str| msg(first, "b12", cseq, "q1", "");
+    const HEADERS: &str = "Max-Forwards: 70\r\nContact: <sip:q@192.0.2.2:5070>\r\n";
+    let to_callee = |first: &str, cseq: &str| msg(first, "b12", cseq, "q1", HEADERS);
     let events = [
         (caller, Hop::Sent, msg("INVITE sip:b@h SIP/2.0", "c12", "1 INVITE", "", "")),
         (caller, Hop::Taken, msg("SIP/2.0 200 OK", "c12", "1 INVITE", "t1", "")),
-        (callee, Hop::Taken, msg("INVITE sip:q@h SIP/2.0", "b12", "1 INVITE", "", "")),
+        (callee, Hop::Taken, msg("INVITE sip:q@h SIP/2.0", "b12", "1 INVITE", "", HEADERS)),
         (callee, Hop::Sent, to_callee("SIP/2.0 200 OK", "1 INVITE")),
         (caller, Hop::Sent, msg("INFO sip:b@h SIP/2.0", "c12", "2 INFO", "t1", "")),
         (callee, Hop::Lost, to_callee("INFO sip:q@h SIP/2.0", "2 INFO")),
