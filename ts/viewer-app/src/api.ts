@@ -1111,6 +1111,31 @@ export type CellStatus =
   | "not runnable"
   | "not ported"
 
+/** One replay of a case the campaign store holds: where it ran, what its lines said, and its bundle's media as written. */
+export interface CaseReplay {
+  readonly campaign: string
+  /** The campaign run's id. */
+  readonly run: number
+  readonly lane: string
+  /** The lane run's bundle directory (`run<id>`). */
+  readonly session: string
+  readonly dir: string
+  readonly startedAt: string
+  readonly status: CellStatus
+  readonly lines: readonly VerificationLine[]
+  /** The bundle's `media.json`; null where it holds none. */
+  readonly media: unknown
+  /** The bundle's `pivot.json` `media`; null where it states none. */
+  readonly pivotMedia: unknown
+  readonly problem?: string | undefined
+}
+
+/** Every replay of one case, newest first. */
+export interface CaseReplays {
+  readonly caseKey: string
+  readonly replays: readonly CaseReplay[]
+}
+
 /** One replay of a cell replayed more than once on its lane: its bundle directory, outcome, failed checks, whether it is the result. */
 export interface CampaignAttempt {
   readonly cell: string | null
@@ -1513,6 +1538,8 @@ export const api = {
   /** One environment's latest runs of a campaign (the server's choice where none is named), `run` among them. */
   campaign: (capture: string, query: { readonly env?: string | undefined; readonly run?: number | undefined } = {}) =>
     request<Campaign>(`/api/campaign/${encodeURIComponent(capture)}${search({ env: query.env, run: query.run })}`),
+  /** Every replay of the case `caseKey` the campaign store holds, newest first. */
+  caseReplays: (caseKey: string) => request<CaseReplays>(`/api/campaign-replays${search({ case: caseKey })}`),
   /** What `holder` holds attached, in its order. */
   attachments: (holder: AttachmentHolder) => request<readonly AttachmentListed[]>(`/api/attachments${search(holder)}`),
   /** The attachment `id` read for its kind. */

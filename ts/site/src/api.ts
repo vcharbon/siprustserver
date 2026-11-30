@@ -1755,6 +1755,33 @@ export const CampaignView = Schema.Struct({
   own: Schema.NullOr(Schema.String)
 })
 
+/** One replay of a case the campaign store holds: where it ran, what its lines said, and its bundle's media as written. */
+export const CaseReplay = Schema.Struct({
+  campaign: Schema.String,
+  /** The campaign run's id. */
+  run: Schema.Number,
+  lane: Schema.String,
+  /** The lane run's bundle directory under the campaign's session tree (`run<id>`). */
+  session: Schema.String,
+  /** The cell's bundle directory, absolute. */
+  dir: Schema.String,
+  startedAt: Schema.String,
+  status: Verification.CellStatus,
+  lines: Schema.Array(VerificationLineView),
+  /** The bundle's `media.json`; null where it holds none. */
+  media: Schema.NullOr(Schema.Unknown),
+  /** The bundle's `pivot.json` `media`, the document the replay indexes its streams by; null where it states none. */
+  pivotMedia: Schema.NullOr(Schema.Unknown),
+  /** Why a file of the two did not read; absent where both read or are absent. */
+  problem: Schema.optionalKey(Schema.String)
+})
+
+/** Every replay of one case the campaign store holds, newest first. */
+export const CaseReplays = Schema.Struct({
+  caseKey: Schema.String,
+  replays: Schema.Array(CaseReplay)
+})
+
 /** An on-demand collector to run on one cell, addressed as the study lists it, and the case result it lands under. */
 export const CollectRequest = Schema.Struct({
   collector: Schema.String,
@@ -1827,6 +1854,12 @@ export class CampaignGroup extends HttpApiGroup.make("campaign")
     success: CampaignView
   })
     .annotate(OpenApi.Description, "One campaign's latest runs in an environment: each lane's results and failed checks."))
+  .add(HttpApiEndpoint.get("caseReplays", "/campaign-replays", {
+    /** The case's key: the name of the bundle directory each of its cells is written under. */
+    query: { case: Schema.String },
+    success: CaseReplays
+  })
+    .annotate(OpenApi.Description, "Every replay of one case (`case`: its key) the campaign store holds, newest first: its campaign, run, lane, lines, and its bundle's media report and document's media."))
   .add(HttpApiEndpoint.get("campaignCaseSource", "/campaign-cases/source", {
     /** The campaign case id, `<ref> [<sub-case>]`. */
     query: { case: Schema.String },

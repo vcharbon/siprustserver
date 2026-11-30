@@ -9,39 +9,56 @@
  *
  * The capture is read a WINDOW of legs at a time, opening on the legs the case
  * cites: a capture of thousands of calls has a document no response carries.
+ *
+ * With a replay of the case on a lane that carried media, the replay picked
+ * (the latest such, by default) is drawn as a second set of streams on the
+ * captured ones' lanes, its outcome follows each captured stream it was cut
+ * from, and its own figures, legs, hops and media lines follow the table.
  */
 import {
   buildFlowsLayout,
   CaptureLegend,
+  captureMediaSet,
   captureSelection,
   FlowsLadder,
   parseFlowsDocument,
+  replayMediaSet,
   type FlowsRow,
   type PivotV3
 } from "@sip/viewer-core"
 import type { JSX } from "react"
 import { useMemo, useState } from "react"
-import { api, useAsync, type CaseSource } from "../api.ts"
+import { api, type CaseReplay, useAsync, type CaseSource } from "../api.ts"
 import { mediaGroups } from "../call-media.ts"
 import { useCaseFlows, type CaseFlows } from "../case-flows.ts"
+import { pickedReplay, readReplay } from "../replay-media.ts"
 import { CallMedia } from "./CallMedia.tsx"
 import { useCaptureFilters } from "./capture-filters.ts"
+import { ReplayMedia, ReplayPicker } from "./ReplayMedia.tsx"
 import { WindowLine } from "./WindowLine.tsx"
+
+/** No replay of the case: the page is the capture's alone. */
+const NO_REPLAYS: readonly CaseReplay[] = []
 
 export interface SourceLadderProps {
   readonly source: CaseSource
   readonly pivot: PivotV3 | undefined
   /** The window of the capture on screen, and how to move it. */
   readonly flows: CaseFlows
+  /** The case's replays the store holds, newest first. */
+  readonly replays?: readonly CaseReplay[] | undefined
 }
 
-export const SourceLadder = ({ source, pivot, flows }: SourceLadderProps): JSX.Element => {
+export const SourceLadder = ({ source, pivot, flows, replays = NO_REPLAYS }: SourceLadderProps): JSX.Element => {
   const [selected, setSelected] = useState<FlowsRow | undefined>(undefined)
   const [stream, setStream] = useState<string | undefined>(undefined)
   const [groupsOnly, setGroupsOnly] = useState(false)
+  const [replayKey, setReplayKey] = useState<string | undefined>(undefined)
   const filters = useCaptureFilters()
   const read = useMemo(() => parseFlowsDocument(flows.document), [flows.document])
   const selection = useMemo(() => (pivot ? captureSelection(pivot) : undefined), [pivot])
+  const picked = pickedReplay(replays, replayKey)
+  const replay = useMemo(() => (picked === undefined ? undefined : readReplay(picked)), [picked])
   const layout = useMemo(
     () =>
       read.ok
@@ -51,10 +68,27 @@ export const SourceLadder = ({ source, pivot, flows }: SourceLadderProps): JSX.E
           selection,
           legs: filters.legs.value,
           sockets: filters.sockets.value,
-          title: source.capture ?? "capture source"
+          title: source.capture ?? "capture source",
+          media: [
+            captureMediaSet(read.document),
+            ...(replay === undefined ? [] : [replayMediaSet(read.document, replay.streams)])
+          ]
         })
         : undefined,
-    [read, source, selection, groupsOnly, filters.legs.value, filters.sockets.value]
+    [read, source, selection, groupsOnly, filters.legs.value, filters.sockets.value, replay]
+  )
+  const groups = useMemo(
+    () => (layout === undefined || !read.ok ? [] : mediaGroups(source.callGroups, read.document, layout)),
+    [layout, read, source.callGroups]
+  )
+  const shownAbove = useMemo(
+    () =>
+      new Set(
+        (replay?.streams ?? [])
+          .filter((one) => one.observed !== undefined && groups.includes(one.observed.group))
+          .map((one) => one.index)
+      ),
+    [replay, groups]
   )
   if (!read.ok) return <p className="error">{source.path}: {read.reason}</p>
   return (
@@ -75,6 +109,7 @@ export const SourceLadder = ({ source, pivot, flows }: SourceLadderProps): JSX.E
             />
             <span title="off: the whole capture">case groups only</span>
           </label>
+          <ReplayPicker replays={replays} picked={picked} onPick={setReplayKey} />
           <WindowLine window={{ ...flows.window, beyond: flows.beyond, total: source.legs, onWindow: flows.onWindow }} />
           {flows.error !== undefined && <p className="error">{flows.error}</p>}
           <CaptureLegend
@@ -106,11 +141,13 @@ export const SourceLadder = ({ source, pivot, flows }: SourceLadderProps): JSX.E
           </div>
           <CallMedia
             document={read.document}
-            groups={mediaGroups(source.callGroups, read.document, layout)}
+            groups={groups}
             placements={layout.media.placements}
             selected={stream}
             onSelect={(id) => setStream(id === stream ? undefined : id)}
+            replay={replay}
           />
+          {replay !== undefined && <ReplayMedia read={replay} shownAbove={shownAbove} />}
         </>
       )}
       <h3>
@@ -133,21 +170,33 @@ export const SourceLadder = ({ source, pivot, flows }: SourceLadderProps): JSX.E
 
 /** The ladder over the window this case opens on: one read of the source, then windows. */
 const Windowed = (
-  { id, variant, source, pivot }: {
+  { id, variant, source, pivot, replays }: {
     id: string
     variant: string
     source: CaseSource
     pivot: PivotV3 | undefined
+    replays: readonly CaseReplay[]
   }
 ): JSX.Element => {
   const flows = useCaseFlows(id, variant, source)
-  return <SourceLadder source={source} pivot={pivot} flows={flows} />
+  return <SourceLadder source={source} pivot={pivot} flows={flows} replays={replays} />
 }
 
 export const SourcePane = (
-  { id, variant, pivot }: { id: string; variant: string; pivot: PivotV3 | undefined }
+  { id, variant, pivot, caseKey }: {
+    id: string
+    variant: string
+    pivot: PivotV3 | undefined
+    /** The case's key, its replays are found by; none lists no replay. */
+    caseKey?: string | undefined
+  }
 ): JSX.Element => {
   const source = useAsync(() => api.caseSource(id, variant), `${id}#${variant}#source`)
+  const found = useAsync(
+    () => (caseKey === undefined ? Promise.resolve({ caseKey: "", replays: NO_REPLAYS }) : api.caseReplays(caseKey)),
+    `${caseKey ?? ""}#replays`
+  )
+  const replays = found.state === "ok" ? found.value.replays : NO_REPLAYS
   if (source.state === "loading") return <p className="muted">loading…</p>
   if (source.state === "error") return <p className="error">{source.message}</p>
   if (!source.value.available) {
@@ -157,5 +206,10 @@ export const SourcePane = (
       </p>
     )
   }
-  return <Windowed id={id} variant={variant} source={source.value} pivot={pivot} />
+  return (
+    <>
+      {found.state === "error" && <p className="error">replays: {found.message}</p>}
+      <Windowed id={id} variant={variant} source={source.value} pivot={pivot} replays={replays} />
+    </>
+  )
 }

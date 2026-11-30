@@ -21,6 +21,7 @@
   --fv-inject: var(--warn);
   --fv-inject-bg: var(--warn-bg);
   --fv-media: var(--cat-4);
+  --fv-media-replay: var(--cat-5);
   /* Call-ID family shades: lightness per leg, the label's shift, a chip's fill. */
   --fv-l-0: 40%;
   --fv-l-1: 56%;
@@ -557,6 +558,42 @@
   opacity: 1;
   stroke: var(--fv-select);
   stroke-width: 1.5;
+}
+
+/* A replay's streams: long dashes in a colour of their own, a hollow bar
+   outlined in its band's colour, so they read apart from the capture's. */
+.fv-media-set-replay.fv-media-row:not(.fv-media-selected) line {
+  stroke: var(--fv-media-replay);
+  stroke-width: 1.8;
+  stroke-dasharray: 7 3;
+}
+
+.fv-media-set-replay.fv-media-row:not(.fv-media-selected) .fv-arrow-label {
+  fill: var(--fv-media-replay);
+  font-style: italic;
+}
+
+.fv-media-bar.fv-media-set-replay {
+  fill: var(--fv-bg);
+  stroke-width: 2;
+  opacity: 0.9;
+}
+
+.fv-media-bar.fv-media-set-replay.fv-media-normal {
+  stroke: var(--fv-matched);
+}
+
+.fv-media-bar.fv-media-set-replay.fv-media-degraded,
+.fv-media-bar.fv-media-set-replay.fv-media-unheard {
+  stroke: var(--fv-extra);
+}
+
+.fv-media-bar.fv-media-set-replay.fv-media-failing {
+  stroke: var(--fv-missing);
+}
+
+.fv-media-bar.fv-media-set-replay.fv-media-selected {
+  stroke: var(--fv-select);
 }
 
 .fv-media-unplaced .fv-lifeline-label {

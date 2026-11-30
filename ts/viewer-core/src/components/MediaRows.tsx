@@ -1,28 +1,32 @@
 /**
  * The streams on the source ladder: one bar per stream beside its sender's
- * lane, coloured by its screening's fitness, and one arrow per event of it,
- * sender to taker. Each set takes a class of its own (`fv-media-set-<key>`),
- * so a second set reads apart from the capture's.
+ * lane, coloured by its tone (a captured stream's fitness, a replayed one's
+ * band), and one arrow per event of it, sender to taker. Each set takes a
+ * class of its own (`fv-media-set-<key>`), so a second set reads apart from
+ * the capture's.
  */
 import type { JSX } from "react"
-import { type FlowsMediaLayout, type FlowsMediaRow, MEDIA_BAR } from "../flows/media-layout.ts"
-import type { MediaFitness } from "../flows/media.ts"
+import { type FlowsMediaLayout, type FlowsMediaRow, MEDIA_BAR, type MediaTone } from "../flows/media-layout.ts"
 
-const FITNESS_CLASS: Readonly<Record<MediaFitness, string>> = {
+const TONE_CLASS: Readonly<Record<MediaTone, string>> = {
   fit: "fv-media-fit",
   fit_with_notes: "fv-media-notes",
-  unfit: "fv-media-unfit"
+  unfit: "fv-media-unfit",
+  normal: "fv-media-normal",
+  degraded: "fv-media-degraded",
+  failing: "fv-media-failing",
+  unheard: "fv-media-unheard"
 }
 
-/** The classes of a stream's bar and rows: its set, its fitness, whether it is the one selected. */
+/** The classes of a stream's bar and rows: its set, its tone, whether it is the one selected. */
 export const mediaClasses = (
-  part: { readonly setKey: string; readonly fitness: MediaFitness; readonly streamId: string },
+  part: { readonly setKey: string; readonly tone: MediaTone; readonly streamId: string },
   selected: string | undefined
 ): string =>
   [
     "fv-media",
     `fv-media-set-${part.setKey}`,
-    FITNESS_CLASS[part.fitness],
+    TONE_CLASS[part.tone],
     part.streamId === selected ? "fv-media-selected" : ""
   ].filter(Boolean).join(" ")
 

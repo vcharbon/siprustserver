@@ -281,6 +281,104 @@ describe("the campaign list", () => {
   })
 })
 
+/** A result of the case `alice-calls-bob` written as the cell `cell`, its lines `lines`. */
+const resultOf = (cell: string | null, lines: ReadonlyArray<{ name: string; message: string }>) => ({
+  caseId: "alice calls bob []",
+  cell,
+  log: null,
+  passed: true,
+  skipped: null,
+  verdict: "ok",
+  errorKind: null,
+  errorRule: null,
+  errorDetail: null,
+  checks: [],
+  verifications: lines.map((line) => ({ ...line, source: "replay", answer: "pass" as const, informative: true }))
+})
+
+/** Campaign run `id` of `smoke`, its lane runs `lanes`, each its own and its case results. */
+const campaignRun = (
+  id: number,
+  startedAt: string,
+  lanes: ReadonlyArray<{ lane: string; runId: number; results: ReadonlyArray<ReturnType<typeof resultOf>> }>
+) => ({
+  id,
+  capture: "smoke",
+  env: null,
+  branch: null,
+  seed: null,
+  dir: `/nowhere/smoke/${id}`,
+  scope: null,
+  selection: null,
+  startedAt,
+  finishedAt: null,
+  labels: [],
+  about: {},
+  lanes: lanes.map((lane) => ({
+    ...lane,
+    status: "done",
+    detail: null,
+    bundlePath: `/nowhere/sessions/smoke/run${lane.runId}`,
+    components: []
+  }))
+})
+
+describe("a case's replays", () => {
+  it("lists each cell of the case the campaign runs hold, newest first, with its lines and its bundle's media as written", async () => {
+    const sessions = scratch()
+    const media = { mode: "shape", audio: "synthetic", figures: { legs: [], streams: [] } }
+    fs.mkdirSync(path.join(sessions, "smoke", "aside", "run12", "alice-calls-bob"), { recursive: true })
+    fs.writeFileSync(path.join(sessions, "smoke", "aside", "run12", "alice-calls-bob", "media.json"), JSON.stringify(media))
+    fs.writeFileSync(
+      path.join(sessions, "smoke", "aside", "run12", "alice-calls-bob", "pivot.json"),
+      JSON.stringify({ case: { id: "alice-calls-bob" }, media: { streams: [{ leg: "A", sender: "peer" }] } })
+    )
+    fs.mkdirSync(path.join(sessions, "smoke", "run11", "alice-calls-bob"), { recursive: true })
+    fs.writeFileSync(path.join(sessions, "smoke", "run11", "alice-calls-bob", "media.json"), "{ not json")
+    const runs = [
+      campaignRun(4, "2026-11-30T08:00:00.000Z", [
+        { lane: "sim", runId: 11, results: [resultOf("alice-calls-bob", [{ name: "planes", message: "signalling" }])] },
+        { lane: "hosted", runId: 12, results: [resultOf("alice-calls-bob", [{ name: "media", message: "1 stream(s) judged" }])] }
+      ]),
+      campaignRun(3, "2026-11-29T08:00:00.000Z", [
+        { lane: "sim", runId: 9, results: [resultOf("alice-calls-bob-who-is-busy", []), resultOf(null, [])] }
+      ])
+    ]
+    const answer = await get(
+      values({ sessions }),
+      {
+        campaignRuns: {
+          captures: Effect.succeed(["smoke", "elsewhere"]),
+          read: (_capture, options) => Effect.succeed(options.partial === true ? [] : runs)
+        }
+      },
+      "/api/campaign-replays?case=alice-calls-bob",
+      sessions
+    )
+    expect(answer.status).toBe(200)
+    const { replays } = answer.json as {
+      replays: ReadonlyArray<{ run: number; lane: string; session: string; dir: string; media: unknown; pivotMedia: unknown; problem?: string; lines: ReadonlyArray<{ name: string }> }>
+    }
+    expect(replays.map((one) => [one.run, one.lane, one.session])).toEqual([[4, "hosted", "run12"], [4, "sim", "run11"]])
+    expect(replays[0]?.dir).toBe(path.join(sessions, "smoke", "aside", "run12", "alice-calls-bob"))
+    expect(replays[0]?.media).toEqual(media)
+    expect(replays[0]?.pivotMedia).toEqual({ streams: [{ leg: "A", sender: "peer" }] })
+    expect(replays[0]?.lines.map((line) => line.name)).toEqual(["media"])
+    expect(replays[1]).toMatchObject({ media: null, pivotMedia: null })
+    expect(replays[1]?.problem).toMatch(/^media\.json: /)
+  })
+
+  it("answers none for a case no run replayed", async () => {
+    const answer = await get(
+      values(),
+      { campaignRuns: { captures: Effect.succeed([]) } },
+      "/api/campaign-replays?case=nobody"
+    )
+    expect(answer.status).toBe(200)
+    expect(answer.json).toEqual({ caseKey: "nobody", replays: [] })
+  })
+})
+
 /** The standing run of `cap.pcap` on `hosted`: two calls, one failed. */
 const STANDING: Model.Standing = {
   capture: "cap.pcap",

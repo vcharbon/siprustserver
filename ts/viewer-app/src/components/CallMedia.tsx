@@ -3,7 +3,9 @@
  * stream its verdict chip, its figures and its findings one line each. A row
  * picks its stream on the ladder above; the picked stream's figures open
  * under the table. A call with no media section, and a stream with no
- * packet, read `none`.
+ * packet, read `none`. With a replay on screen, each stream's row is
+ * followed by the replay's outcome for the stream cut from it, which picks
+ * that replay's stream on the ladder.
  */
 import {
   type FlowsCallMedia,
@@ -12,6 +14,8 @@ import {
   type FlowsMediaPlacement,
   type FlowsMediaStream,
   mediaStreamId,
+  REPLAY_SET,
+  replayedOf,
   spanText,
   ssrcText,
   worstFitness
@@ -27,7 +31,9 @@ import {
   startText,
   streamFindings
 } from "../call-media.ts"
+import type { ReadReplay } from "../replay-media.ts"
 import { FindingList } from "./FindingList.tsx"
+import { ReplayChip, ReplayFigures } from "./ReplayMedia.tsx"
 
 const Chip = ({ fitness }: { fitness: FlowsMediaStream["screening"]["fitness"] }): JSX.Element => {
   const chip = fitnessChip(fitness)
@@ -37,12 +43,35 @@ const Chip = ({ fitness }: { fitness: FlowsMediaStream["screening"]["fitness"] }
 const placeText = (placement: FlowsMediaPlacement | undefined): string | undefined =>
   placement === undefined || placement.place.kind === "lane" ? undefined : placement.place.reason
 
+/** The replay on screen's outcome for one captured stream, and how picking it selects the replay's stream. */
+interface ReplayRow {
+  readonly read: ReadReplay
+  readonly group: number
+  readonly selected: boolean
+  readonly onSelect: (() => void) | undefined
+}
+
+const ReplayRowOf = ({ row, stream }: { row: ReplayRow; stream: FlowsMediaStream }): JSX.Element | null => {
+  const media = row.read.media
+  if (media === undefined) return null
+  const replayed = replayedOf(row.read.streams, row.group, stream.index)
+  return (
+    <tr className={`media-replay${row.selected ? " selected" : ""}`} onClick={row.onSelect}>
+      <td><ReplayChip replayed={replayed} /></td>
+      <td colSpan={9}>
+        <ReplayFigures replayed={replayed} media={media} captured={stream} />
+      </td>
+    </tr>
+  )
+}
+
 const StreamRow = (
-  { stream, placement, selected, onSelect }: {
+  { stream, placement, selected, onSelect, replay }: {
     stream: FlowsMediaStream
     placement: FlowsMediaPlacement | undefined
     selected: boolean
     onSelect: (() => void) | undefined
+    replay: ReplayRow | undefined
   }
 ): JSX.Element => {
   const findings = streamFindings(stream)
@@ -66,6 +95,7 @@ const StreamRow = (
           <td colSpan={10}><FindingList findings={findings} /></td>
         </tr>
       )}
+      {replay !== undefined && <ReplayRowOf row={replay} stream={stream} />}
     </tbody>
   )
 }
@@ -143,17 +173,27 @@ const CallScreening = ({ media }: { media: FlowsCallMedia }): JSX.Element => (
 )
 
 const CallSection = (
-  { group, placements, selected, onSelect }: {
+  { group, setKey, placements, selected, onSelect, replay }: {
     group: FlowsGroup
+    setKey: string
     placements: ReadonlyMap<string, FlowsMediaPlacement>
     selected: string | undefined
     onSelect: ((streamId: string) => void) | undefined
+    replay: ReadReplay | undefined
   }
 ): JSX.Element => {
   const media = group.media
   const streams = media?.streams ?? []
   const worst = worstFitness(streams.map((stream) => stream.screening.fitness))
-  const idOf = (stream: FlowsMediaStream): string => mediaStreamId("capture", group.index, stream.index)
+  const idOf = (stream: FlowsMediaStream): string => mediaStreamId(setKey, group.index, stream.index)
+  const replayIdOf = (stream: FlowsMediaStream): string => mediaStreamId(REPLAY_SET, group.index, stream.index)
+  const replayRow = (stream: FlowsMediaStream): ReplayRow | undefined =>
+    replay === undefined ? undefined : {
+      read: replay,
+      group: group.index,
+      selected: replayIdOf(stream) === selected,
+      onSelect: onSelect === undefined ? undefined : () => onSelect(replayIdOf(stream))
+    }
   const picked = streams.find((stream) => idOf(stream) === selected)
   return (
     <section className="media-call-section">
@@ -192,6 +232,7 @@ const CallSection = (
                       placement={placements.get(idOf(stream))}
                       selected={idOf(stream) === selected}
                       onSelect={onSelect === undefined ? undefined : () => onSelect(idOf(stream))}
+                      replay={replayRow(stream)}
                     />
                   ))}
                 </table>
@@ -209,11 +250,17 @@ export interface CallMediaProps {
   readonly groups: readonly number[]
   /** Where the ladder placed each stream, by placement id. */
   readonly placements: readonly FlowsMediaPlacement[]
+  /** The key of the set the document's streams are drawn in on the ladder; `capture` where none is given. */
+  readonly setKey?: string | undefined
   readonly selected?: string | undefined
   readonly onSelect?: ((streamId: string) => void) | undefined
+  /** The replay on screen, whose outcome follows each stream cut from it; none where no replay is. */
+  readonly replay?: ReadReplay | undefined
 }
 
-export const CallMedia = ({ document, groups, placements, selected, onSelect }: CallMediaProps): JSX.Element => {
+export const CallMedia = (
+  { document, groups, placements, setKey = "capture", selected, onSelect, replay }: CallMediaProps
+): JSX.Element => {
   const byId = new Map(placements.map((placement) => [placement.id, placement]))
   const listed = groups.flatMap((index) => {
     const group = document.groups[index]
@@ -224,7 +271,15 @@ export const CallMedia = ({ document, groups, placements, selected, onSelect }: 
       {listed.length === 0
         ? <p className="muted">media none</p>
         : listed.map((group) => (
-          <CallSection key={group.index} group={group} placements={byId} selected={selected} onSelect={onSelect} />
+          <CallSection
+            key={group.index}
+            group={group}
+            setKey={setKey}
+            placements={byId}
+            selected={selected}
+            onSelect={onSelect}
+            replay={replay}
+          />
         ))}
     </div>
   )

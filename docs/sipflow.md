@@ -105,6 +105,30 @@ fitness chip, who sends to whom, payload types, packets, the start against the a
 packets lost, gaps and events, and each kind of finding on one line with its count. A
 picked stream opens every figure. A call with no `media` reads `none`.
 
+### A replay's media beside the capture's
+
+A case's `source` view lists the replays of the case the campaign store holds
+(`/api/campaign-replays?case=<case key>`, a cell found by its bundle directory's name) and
+opens on the latest whose bundle holds a `media.json`; the `replay` picker names each by
+lane, run and status. The replay's streams are a second set on the ladder, on the lanes of the
+captured stream each was cut from (the pivot stream's `observed`), in long dashes of their
+own colour with a hollow bar outlined in their band's colour: `replay start`, `first heard`
+and `replay stop` at the stream's due instant (its start step's captured instant plus the
+step's offset) plus the instants `media.json` states, `never played` at its due instant. A
+report that states no instant draws no row. Under each captured stream's row, the replay's
+outcome for the stream cut from it: played, never played, or not played and why (the payload
+type not negotiated, its leg's media ended before it was due, a reference stream of the
+system); opaque frames or decoded; sent, counted and heard; missed at the start in ms (the
+wait and the cut apart) and lost after it in ms, each beside its band's chip (`normal`,
+`degraded`, `failing`, `unheard`); packets withheld; the legs' RTCP; and what differs from the
+capture, as figures (packets, the start, the loss), or `not in the replay`. Under the table,
+the replay's head (mode, audio, the thresholds the bands are cut at, the bundle), the streams
+no captured row shows (an authored case's all), each leg's endpoint, the hops the system
+forwarded, the media rules' findings, and the cell's media lines in full (`media`,
+`media-mode`, `media-stream`, `media-leg`, `media-rules`, `relay`, `planes`). A run's page
+shows the same for its case, its own lane first, with no capture beside it. A case with no
+replay reads as before.
+
 ## A document back into a capture
 
 ```sh

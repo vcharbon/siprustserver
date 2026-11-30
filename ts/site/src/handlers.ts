@@ -366,6 +366,7 @@ export const CampaignHandlers = HttpApiBuilder.group(
     return handlers.handleAll({
       campaignList: () => campaign.listed,
       campaignView: ({ params, query }) => campaign.read(params.capture, query),
+      caseReplays: ({ query }) => campaign.replays(query.case),
       campaignCaseSource: ({ query }) =>
         cases.read(query.case).pipe(Effect.map((one) => one.text), Effect.mapError(notFound)),
       campaignCasePivot: ({ query }) =>

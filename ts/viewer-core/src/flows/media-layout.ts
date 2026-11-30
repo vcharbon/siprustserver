@@ -11,16 +11,40 @@
  * and is drawn in a column of its own, never on a guessed lane.
  *
  * The streams come in sets, each with its own instant zero on the ladder's
- * clock, so another set (a replay's) stands beside the capture's.
+ * clock, so another set (a replay's) stands beside the capture's. A set's
+ * stream either is drawn by its own figures (the capture's) or states the
+ * rows it is drawn by and its tone (a replay's, on a captured stream's lanes).
  */
 import { type FlowsMediaStream, type MediaEnd, type MediaFitness, streamEnds } from "./media.ts"
 import type { FlowsDocument } from "./parse.ts"
+import type { ReplayBand } from "./replay-media.ts"
 
-/** One stream of a set and the absolute instant, in microseconds, its `firstUs`/`lastUs` count from. */
+/** What colours a stream's bar: a captured stream's fitness, a replayed one's band or `unheard`. */
+export type MediaTone = MediaFitness | ReplayBand | "unheard"
+
+/** One row a set's stream states, at `atUs` after its set stream's `t0Us`. */
+export interface FlowsMediaSetEvent {
+  readonly kind: FlowsMediaRowKind
+  readonly atUs: number
+  readonly label: string
+  readonly sublabel: string
+}
+
+/** The rows a stream is drawn by and its tone, where its set states them. */
+export interface FlowsMediaDrawn {
+  readonly tone: MediaTone
+  readonly events: readonly FlowsMediaSetEvent[]
+}
+
+/**
+ * One stream of a set and the absolute instant, in microseconds, its
+ * `firstUs`/`lastUs` (or its drawn events) count from; `stream` places it.
+ */
 export interface FlowsMediaSetStream {
   readonly group: number
   readonly t0Us: number
   readonly stream: FlowsMediaStream
+  readonly drawn?: FlowsMediaDrawn | undefined
 }
 
 /** Streams drawn together: `key` names them on screen and in their classes. */
@@ -62,9 +86,10 @@ export interface FlowsMediaPlacement {
   readonly group: number
   readonly stream: FlowsMediaStream
   readonly place: FlowsMediaPlace
+  readonly tone: MediaTone
 }
 
-export type FlowsMediaRowKind = "start" | "payload-type" | "event" | "gap" | "stop"
+export type FlowsMediaRowKind = "start" | "payload-type" | "event" | "gap" | "first-heard" | "unplayed" | "stop"
 
 export interface FlowsMediaRow {
   readonly id: string
@@ -78,7 +103,7 @@ export interface FlowsMediaRow {
   readonly atMs: number
   readonly label: string
   readonly sublabel: string
-  readonly fitness: MediaFitness
+  readonly tone: MediaTone
 }
 
 export interface FlowsMediaBar {
@@ -87,7 +112,7 @@ export interface FlowsMediaBar {
   readonly x: number
   readonly y1: number
   readonly y2: number
-  readonly fitness: MediaFitness
+  readonly tone: MediaTone
 }
 
 export interface FlowsMediaLayout {
@@ -163,10 +188,12 @@ const placeOf = (
 
 const KIND_ORDER: Readonly<Record<FlowsMediaRowKind, number>> = {
   start: 0,
-  "payload-type": 1,
-  event: 2,
-  gap: 3,
-  stop: 4
+  unplayed: 1,
+  "payload-type": 2,
+  event: 3,
+  gap: 4,
+  "first-heard": 5,
+  stop: 6
 }
 
 const startSublabel = (setKey: string, stream: FlowsMediaStream): string =>
@@ -187,6 +214,7 @@ const eventsOf = (
 ): Omit<FlowsMediaPlanEvent, "ordinal">[] => {
   const { stream, t0Us } = entry
   const at = (us: number) => ({ atUs: t0Us + us, x1, x2, placement })
+  if (entry.drawn !== undefined) return entry.drawn.events.map((event) => ({ ...event, ...at(event.atUs) }))
   const firstPt = stream.payloadTypes[0]
   return [
     {
@@ -224,10 +252,15 @@ const eventsOf = (
   ]
 }
 
+/** Whether a set's stream has rows: those it states, else a packet of its own. */
+const hasRows = (entry: FlowsMediaSetStream): boolean =>
+  entry.drawn === undefined ? entry.stream.packets > 0 : entry.drawn.events.length > 0
+
 /**
  * Places every stream of `sets` and lists its events in capture-time order.
- * Only a stream with a packet has events; one whose leg or sockets this
- * ladder does not draw is placed `hidden` and has none.
+ * Only a stream with rows has events (a captured one with a packet, a drawn
+ * one stating some); one whose leg or sockets this ladder does not draw is
+ * placed `hidden` and has none.
  */
 export const planMedia = (
   document: FlowsDocument,
@@ -248,14 +281,15 @@ export const planMedia = (
         setKey: set.key,
         group: entry.group,
         stream: entry.stream,
-        place: placeOf(document, entry.stream, drawn.legs, sockets)
+        place: placeOf(document, entry.stream, drawn.legs, sockets),
+        tone: entry.drawn?.tone ?? entry.stream.screening.fitness
       } satisfies FlowsMediaPlacement
     }))
   )
   const events = placements
     .flatMap(({ entry, placement }) => {
       const place = placement.place
-      if (place.kind === "hidden" || entry.stream.packets === 0) return []
+      if (place.kind === "hidden" || !hasRows(entry)) return []
       const x1 = place.kind === "lane" ? drawn.xOf.get(place.senderSocket) ?? drawn.unplacedX : drawn.unplacedX
       const x2 = place.kind === "lane" ? drawn.xOf.get(place.receiverSocket) ?? drawn.unplacedX : drawn.unplacedX
       return eventsOf(entry, placement, x1, x2)
@@ -264,9 +298,7 @@ export const planMedia = (
     .sort((left, right) =>
       left.atUs - right.atUs || KIND_ORDER[left.kind] - KIND_ORDER[right.kind] || left.ordinal - right.ordinal
     )
-  const unplaced = placements.some(({ entry, placement }) =>
-    placement.place.kind === "unplaced" && entry.stream.packets > 0
-  )
+  const unplaced = placements.some(({ entry, placement }) => placement.place.kind === "unplaced" && hasRows(entry))
   return {
     placements: placements.map(({ placement }) => placement),
     events,
@@ -316,7 +348,7 @@ export const drawMedia = (
     atMs: (event.atUs - t0Us) / 1000,
     label: event.label,
     sublabel: event.sublabel,
-    fitness: event.placement.stream.screening.fitness
+    tone: event.placement.tone
   }))
   const spans = new Map<string, { x: number; y1: number; y2: number; row: FlowsMediaRow }>()
   for (const row of rows) {
@@ -334,7 +366,7 @@ export const drawMedia = (
       x: span.x + 4 + before * (MEDIA_BAR.width + MEDIA_BAR.spacing),
       y1: span.y1 - MEDIA_BAR.overhang,
       y2: span.y2 + MEDIA_BAR.overhang,
-      fitness: span.row.fitness
+      tone: span.row.tone
     }
   })
   return { rows, bars, placements: plan.placements, unplacedX: plan.unplacedX }

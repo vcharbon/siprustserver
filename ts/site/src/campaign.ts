@@ -36,6 +36,9 @@
  * A cell's files are its attachments (`attachments.ts`), read by the run and
  * case the lane stores it under; the view names the one a check's `said` was
  * read from. Where the cell holds no such log, the store's mark says why.
+ *
+ * One case's replays are read across every stored campaign's latest runs,
+ * each with its bundle's media (`case-replays.ts`).
  */
 import { commitLabel } from "@sip/contracts/commit-label"
 import { CampaignResults as Results } from "@sip/store"
@@ -50,9 +53,11 @@ import type { CampaignTags } from "@sip/workspace"
 import { Effect, Layer } from "effect"
 import * as Context from "effect/Context"
 import { FileSystem } from "effect/FileSystem"
+import { Path } from "effect/Path"
 import * as path from "node:path"
-import { type CampaignListed, type CampaignView, lineViewOf } from "./api.ts"
+import { type CampaignListed, type CampaignView, type CaseReplays, lineViewOf } from "./api.ts"
 import { CampaignRuns } from "./campaign-runs.ts"
+import { replaysIn } from "./case-replays.ts"
 import { ViewerConfig } from "./config.ts"
 import { SitePack } from "./site-pack.ts"
 
@@ -98,6 +103,8 @@ export interface Interface {
   /** The same campaigns, each with its title. */
   readonly listed: Effect.Effect<ReadonlyArray<Listed>>
   readonly read: (capture: string, query: Query) => Effect.Effect<View>
+  /** Every replay of the case `caseKey` in the latest runs of each stored campaign (`case-replays.ts`), newest first. */
+  readonly replays: (caseKey: string) => Effect.Effect<typeof CaseReplays.Type>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@sip/site/Campaign") {}
@@ -332,10 +339,26 @@ export const layer = Layer.effect(
         return viewOf(facts, capture, runs, env ?? null, envs, launch, starts, base, mine?.title ?? null)
       }).pipe(Effect.orDie)
 
+    const paths = yield* Path
+    const replays = (caseKey: string) =>
+      Effect.gen(function*() {
+        const found: Array<typeof CaseReplays.Type["replays"][number]> = []
+        for (const capture of yield* stored) {
+          const runs = mergedRuns(
+            yield* results.read(capture, { limit: MAX_RUNS, partial: false }),
+            yield* results.read(capture, { limit: MAX_RUNS, partial: true })
+          )
+          found.push(...(yield* replaysIn(capture, runs, path.join(root.dir, capture), caseKey)))
+        }
+        const newest = [...found].sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0))
+        return { caseKey, replays: newest }
+      }).pipe(Effect.provideService(FileSystem, fs), Effect.provideService(Path, paths), Effect.orDie)
+
     return Service.of({
       list: Effect.map(listed, (rows) => rows.map((row) => row.capture)),
       listed,
-      read
+      read,
+      replays
     })
   })
 )

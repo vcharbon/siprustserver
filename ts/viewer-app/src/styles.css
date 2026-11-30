@@ -728,6 +728,73 @@ h3 {
   border-color: var(--nok);
 }
 
+/* A replay's media: its outcome under each captured stream's row, in the
+   replay's colour; a band chip beside each figure; its media lines whole. */
+.media-streams tr.media-replay td {
+  border-top: none;
+  padding-top: 0;
+  cursor: pointer;
+}
+
+.media-streams tr.media-replay td:first-child {
+  border-left: 3px solid var(--cat-5);
+}
+
+.media-streams tr.media-replay.selected td {
+  background: var(--acc-bg);
+}
+
+.replay-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+
+.replay-figures .replay-differs {
+  color: var(--mute);
+}
+
+.tag.media-band {
+  font-weight: normal;
+}
+
+.tag.media-band.matched {
+  border-color: var(--ok);
+}
+
+.tag.media-band.extra {
+  border-color: var(--warn);
+}
+
+.tag.media-band.missing {
+  border-color: var(--nok);
+}
+
+.replay-media h4 {
+  border-left: 3px solid var(--cat-5);
+  padding-left: 6px;
+}
+
+.replay-picker {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0 12px 6px 0;
+  font-size: 12px;
+}
+
+.media-lines {
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.media-lines li {
+  margin: 2px 0;
+  word-break: break-word;
+}
+
 .source-pane .raw {
   margin: 0;
   padding: 10px;

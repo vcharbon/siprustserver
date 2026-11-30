@@ -114,7 +114,7 @@ describe("the streams on the source ladder", () => {
   it("draws no row for a stream with no packet, and still lists it", () => {
     expect(rowsOf(layout.media.rows, 0x6000)).toEqual([])
     expect(layout.media.placements.find((placement) => placement.stream.ssrc === 0x6000)?.place.kind).toBe("lane")
-    expect(layout.media.bars.map((bar) => bar.fitness)).toEqual(["fit_with_notes", "unfit", "fit", "fit"])
+    expect(layout.media.bars.map((bar) => bar.tone)).toEqual(["fit_with_notes", "unfit", "fit", "fit"])
   })
 
   it("draws no stream of a leg the reader put away", () => {
