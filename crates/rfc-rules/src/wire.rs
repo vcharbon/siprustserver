@@ -10,9 +10,11 @@
 //! **Repeats are marked, not removed.** A message flagged [`Msg::repeat`] does
 //! not open an obligation (retransmitting until answered is required
 //! behaviour), but it can MEET one: an ACK that is a repeat is still an ACK on
-//! the wire. Each rule states which reading it applies. The mark is bounded by
-//! the transaction envelope the adapter applies (64·T1), so a re-emission past
-//! it arrives unmarked and opens its own obligation.
+//! the wire. Each rule states which reading it applies. Each adapter marks at
+//! its own vantage (ADR-0072): the capture's mark is bounded by a 32 s
+//! envelope, so a re-emission past it arrives unmarked and opens its own
+//! obligation; the live mark is the transaction-absorption mark and has no
+//! time bound.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -48,11 +50,12 @@ pub struct Msg {
     pub dst: Endpoint,
     /// The capture hop the message crossed (0 where the vantage has one wire).
     pub hop: usize,
-    /// A repeat of an earlier sighting under its transaction key, WITHIN that
-    /// transaction's envelope — the canonical mark, filled by the adapter
-    /// (capture: `repeat_of`; live: the recording decorator's §17.2 wire
-    /// stamp). Matching bytes emitted after the envelope are a fresh event and
-    /// arrive here unmarked.
+    /// A repeat of an earlier sighting, as the adapter marks it at its vantage
+    /// (ADR-0072). Capture: `repeat_of`, the same bytes between the same ends
+    /// within 32 s of the earliest copy, a 100 Trying and a reliable 1xx
+    /// included. Live: the recording's §17.2 wire stamp, the bytes the bind
+    /// last noted under the transaction key, with no time bound and never on a
+    /// 1xx. A copy left unmarked is a fresh event.
     pub repeat: bool,
     pub kind: Kind,
     /// The call this message belongs to (RFC 3261 §8.1.1.4). A view can carry

@@ -79,11 +79,15 @@ to reconstruct. A `Finding` names the charged `emitter`, the `taker`, whether th
   the taker. An emitter-unless-lost row (a message it never sent) falls back to the taker
   except where its explanation in `src/loss.rs` excuses the finding over the recording's loss
   facts; a taker-unless-lost row reads its explanation the same way. Lane classification comes
-  from `rfc_audit::relay_lanes`, per-message reads from `rfc_audit::msg_reads`.
+  from `rfc_audit::relay_lanes`, per-message reads from `rfc_audit::msg_reads`. A `relayed`
+  finding is dropped because the live audit gates the system under test, and a replay cancels
+  the SUT's finding only through a `relays` statement (ADR-0072 §1).
 - **Capture** (`sip-pcap/src/rfc/`): one view per leg, the recording span as the observation
   (conservatism windows live), `relayed` findings kept, and `census.rs` folding the
   population statistics. Conformance pins for the merged bodies run through this adapter
-  (`rfc/{ack,cancel,prack}.rs`).
+  (`rfc/{ack,cancel,prack}.rs`). A `relayed` finding is kept because the census counts what
+  the wire carries, and a replay's statement of it cancels the live finding charged to the
+  scripted party that forwards it (ADR-0072 §1).
 
 ## Each rule needs
 

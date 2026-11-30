@@ -130,3 +130,24 @@ in the provider's order: an event's sequence number in the recording; on the sto
 place a copy's arrival took, which the delivered copy carries (`UdpPacket::place`), or
 the place the UA's own send takes (`LossStore::place`). ADR-0071 §7.
 _Avoid_: lost-on-the-way, sent-before-end.
+
+**Relayed finding** (`rfc_rules::Finding::relayed`):
+A finding whose emitter forwarded the behaviour rather than originating it, which a rule
+states where its view carries the same message from an emitter nearer the origin. The live
+audit drops it; the capture census keeps it, flagged, and counts it apart from the
+originated hits. ADR-0072 §1.
+_Avoid_: forwarded violation (a **Relayed onward** pair).
+
+**Relayed onward** (`sip_pcap::rfc::relay`):
+A capture hit of a relayable rule paired with the same rule's hit on another leg of the call
+group, inside the copy's transaction: the platform carried a party's violation on. A replay
+document states the pair as a `sut` entry that `relays` the party's, which cancels the system
+under test's copy. Capture only. ADR-0072 §3.
+
+**Repeat mark** (`rfc_rules::Msg::repeat`):
+The adapter's statement that a message repeats an earlier one, which opens no obligation and
+may meet one. Live, it is the transaction-absorption mark: the same bytes the bind last noted
+under the transaction key, with no time bound and never on a 1xx. In a capture, it is the
+same datagram between the same ends within 32 s of the earliest copy, a 100 Trying and a
+reliable 1xx included. ADR-0072 §4.
+_Avoid_: retransmission (a rung of a ladder), duplicate (a capture-stack copy).
