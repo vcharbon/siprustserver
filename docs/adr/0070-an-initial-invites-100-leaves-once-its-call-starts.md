@@ -76,7 +76,7 @@ that the hop's own timer (Timer B, or an SBC's reroute timer) sends the call els
 - The audit's `proxy-100-within-grace` rule is advisory and charged to the front proxy; no
   rule of the SUT's own output fires on the withheld 100.
 - §17.1.1.2: a caller whose owner's 100 left takes a second one from the node asking again,
-  which her `Proceeding` transaction absorbs; the failover audit reads it as informative
+  which her `Proceeding` transaction absorbs; the failover audit records it as explained
   (ADR-0055 §11).
 
 ## Consequences

@@ -421,8 +421,9 @@ mod tests {
     /// A caller sends an initial INVITE to the proxy, which forwards it to a
     /// worker and relays that worker's 100, then relays a 100 of the same
     /// INVITE from another worker: the caller takes two 100s for her one
-    /// INVITE. Both binds record each message they sent or took; the workers'
-    /// are scoped out, as the endpoint-scoped view takes them.
+    /// INVITE. Both binds record each message they sent or took, so the
+    /// proxy, taking and sending the one establishing INVITE, is a relay lane
+    /// the rule does not judge as the 100s' taker.
     fn a_100_from_each_of_two_workers() -> Vec<Stamped<SignalingNetworkEvent>> {
         let caller_via = format!("Via: SIP/2.0/UDP {CALLER};branch=z9hG4bK-c1\r\n");
         let proxy_via = format!("Via: SIP/2.0/UDP {PROXY};branch=z9hG4bK-p1\r\n");
@@ -457,7 +458,7 @@ mod tests {
     fn a_callers_100_a_change_of_serving_node_explains_is_explained() {
         let acceptance = RfcAcceptance::default();
         let events = a_100_from_each_of_two_workers();
-        let scoped_out = HashSet::from([WORKER.to_string(), OTHER_WORKER.to_string()]);
+        let scoped_out = HashSet::new();
         let at_the_proxy = |bind: &str| bind == PROXY;
 
         let unexplained =
