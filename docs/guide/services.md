@@ -105,6 +105,13 @@ different kinds. The face is `originator` (toward the caller) or `originated` (t
 call engine dialled). Example: one value of a header on the 183 to the caller, another value on
 the 200.
 
+A kind can name these methods: INVITE, ACK, BYE, CANCEL, PRACK, UPDATE, INFO, OPTIONS, MESSAGE,
+NOTIFY and REFER, the methods that the call engine sends in a call. The names are
+case-sensitive (RFC 3261 §7.1): `bye` names no message. A response kind can name every status
+of a response to an INVITE. For the other methods it can name only finals, because the call
+engine sends no provisional response to them. It cannot name a response to an ACK or to a
+CANCEL: the transaction layer answers a CANCEL.
+
 The call engine applies the wider scope first. It applies each `by_kind` statement last, in the
 order of the list. The call engine never changes a header that it, the transaction or a
 negotiation owns. `100 Trying` and the messages that the transaction layer builds take no
@@ -114,8 +121,9 @@ statement. A media leg takes none.
 engine takes the features of a decision into the call, it keeps the first 16 entries of each
 list that can apply to a message, in their order. It removes these entries:
 
-- an entry that names no message: a status class other than 1 to 6, a status code outside 100
-  to 699, a response to an ACK;
+- an entry that names no message: a method not in the list above or spelled in a different
+  case, a status class other than 1 to 6, a status code outside 100 to 699, a response to an
+  ACK or to a CANCEL, a provisional response to a method other than INVITE;
 - an entry that names no message sent on its face: the dialog-creating INVITE toward the
   caller, a response to it toward a leg the call engine dialled;
 - a statement that states no header, or that names only `100`;
@@ -135,12 +143,33 @@ whose advertisement it builds:
 - the INVITE it dials and each re-INVITE it sends;
 - each in-dialog request it relays, the BYE included, where RFC 3261 §20 lets the method carry
   the header; a declared list replaces the line of the peer there;
-- the 2xx to an INVITE that it relays or sends.
+- each in-dialog request it sends on its own: a BYE, a NOTIFY, and a request that a service
+  sends (`SendRequestToLeg`), for each list that the lines of the service do not state;
+- each in-dialog request that a service relays through
+  `b2bua_sdk::in_dialog_relay::relayed_request_lines`: one call removes the line of the peer
+  and states the declared list;
+- the 2xx to an INVITE that it relays or sends;
+- the 2xx to an OPTIONS that it relays in a dialog. A declared list replaces the line of the
+  responder, and also the set of the node when `relayed_options_advertisement` states it.
 
 A face's declaration therefore also replaces the lines of the peer on a relayed UPDATE, BYE,
-INFO, OPTIONS, MESSAGE and NOTIFY. An ACK and a CANCEL carry no declared list. A provisional
+INFO, OPTIONS, MESSAGE, NOTIFY, PRACK and REFER. An ACK carries no declared list. A CANCEL
+carries no declared list: it carries the lines of the CANCEL of the caller. A provisional
 response keeps the lists of the peer. The 2xx that the call engine sends on its own to a
 re-INVITE that it holds reads no declaration.
+
+A media leg answers the service that dialled it. No request toward a media leg takes a declared
+list, its INVITE included: that INVITE carries the `Allow` and `Supported` of the caller and no
+`Accept`.
+
+**The session timer and a declared `Supported`.** The call engine relays the session timer of
+the caller (RFC 4028). A leg takes part in that timer when the INVITE of the caller offered it
+(the caller's leg), or when the INVITE that the call engine dialled the leg with offered it.
+Toward such a leg, a declared `Supported` on an in-dialog request always includes `timer`, as
+the call engine exercises that extension on the dialog. A declared list without `timer`
+therefore never removes the session timer from a refresh UPDATE or re-INVITE of a running
+dialog. A face's `Supported` without `timer` on the dialled INVITE still keeps the timer off
+that leg.
 
 **Time.** The engine has 5 s for a call setup, all requests together. After that the caller
 gets 503. See [overload.md](overload.md#the-first-invite-always-gets-a-final-response).
