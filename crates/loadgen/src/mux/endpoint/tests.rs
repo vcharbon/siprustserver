@@ -303,3 +303,35 @@ async fn a_held_send_departs_when_its_hold_ends() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(log.left(), ["INVITE", "ACK"], "the ACK left when its hold ended");
 }
+
+/// A simulated UA's 2xx to an INVITE may be held: on a mux that holds every
+/// datagram it may, it departs when its hold ends, never as it is sent.
+#[tokio::test(start_paused = true)]
+async fn a_uas_2xx_to_an_invite_is_held() {
+    let (caller, peer): (SocketAddr, SocketAddr) = (CALLER.parse().unwrap(), PEER.parse().unwrap());
+    let sim = SimulatedSignalingNetwork::new(1);
+    let core = MuxCore::bind_on(
+        &sim,
+        vec![EndpointSpec { addr: caller, role: Role::Caller }],
+        Correlation::header("X-Loadgen-Id"),
+        64,
+        4,
+        Duration::from_secs(5),
+        Clock::test_at(0),
+    )
+    .await
+    .unwrap();
+    let held = crate::mux::NetFaults {
+        dup_rate: 0.0,
+        late_rate: 1.0,
+        late_max: Duration::from_millis(300),
+        echo_rate: 0.0,
+    };
+    let tuned = core.network_tuned(CallRouting::new("lgLOSS"), 0.0, false, 7, None);
+    let (lossy, log) = departures(tuned.with_faults(held));
+    let ua = lossy.bind_udp(BindUdpOpts::new(caller, 64)).await.unwrap();
+    ua.send_to(&ok(1, "INVITE"), peer).await.unwrap();
+    assert!(log.left().is_empty(), "the held 2xx has not left yet");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(log.left(), ["200"], "the 2xx left when its hold ended");
+}

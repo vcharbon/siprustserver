@@ -7,7 +7,8 @@
 //! call is answered despite the CANCEL. On a run that declares no loss model
 //! the judge stays strict: the same 2xx held back past the CANCEL's 200 with
 //! nothing lost, or lost with no loss noted, arrives after the CANCEL was
-//! settled: no accepted ending.
+//! settled: no accepted ending. The callee's 2xx held past her CANCEL ends
+//! the call abandoned.
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +19,7 @@ use b2bua_harness::{B2buaScene, B2buaSut};
 use scenario_harness::actor::scenarios::AbandonRinging;
 use scenario_harness::actor::{run_actor_scenario, ScenarioVerdict};
 use scenario_harness::realcall::{CallCtx, CallEnv};
-use scenario_harness::{Harness, StepError, SIMULATED_TRANSIT_DELAY_MS};
+use scenario_harness::{Harness, RunReport, StepError, SIMULATED_TRANSIT_DELAY_MS};
 use sip_message::sniff;
 use sip_net_testkit::{Fate, SendDelay, SendFate, SimulatedSignalingNetwork};
 
@@ -58,9 +59,24 @@ fn hold_first_relayed_answer() -> SendDelay {
     })
 }
 
+/// The fabric holds the callee's first 2xx to the B2BUA back 250 ms: it
+/// reaches the B2BUA after the caller's CANCEL does.
+fn hold_first_callee_answer() -> SendDelay {
+    let first = AtomicBool::new(false);
+    Arc::new(move |src: SocketAddr, _dst, raw: &[u8]| {
+        let id = sniff::identity(raw);
+        (src.port() == b2bua_harness::BOB_PORT
+            && id.status.is_some_and(|s| (200..300).contains(&s))
+            && id.cseq_method == Some("INVITE")
+            && !first.swap(true, Ordering::SeqCst))
+        .then_some(Duration::from_millis(250))
+    })
+}
+
 /// The caller CANCELs once she rang; the callee answers one hop after he
-/// rang, so his 2xx reaches the B2BUA before her CANCEL does.
-async fn answer_crossing_the_callers_cancel(h: Harness) -> ScenarioVerdict {
+/// rang, so his 2xx reaches the B2BUA before her CANCEL does unless the
+/// fabric holds it. The verdict, and the report of the run's RFC audit.
+async fn answer_crossing_the_callers_cancel(h: Harness) -> (ScenarioVerdict, RunReport) {
     let s =
         B2buaScene::on_harness(h, |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port)).await;
     let mut env =
@@ -69,8 +85,7 @@ async fn answer_crossing_the_callers_cancel(h: Harness) -> ScenarioVerdict {
     let ctx = CallCtx::new();
     s.h.note_losses(ctx.loss_notes(), &s.alice, &[&s.bob]);
     let verdict = run_actor_scenario(&AbandonRinging, &env, &ctx).await;
-    s.finish().await;
-    verdict
+    (verdict, s.finish().await)
 }
 
 #[tokio::test(start_paused = true)]
@@ -80,7 +95,7 @@ async fn a_2xx_sent_before_the_cancel_final_and_lost_first_is_answered_despite_c
         SIMULATED_TRANSIT_DELAY_MS,
         lose_first_relayed_answer(),
     );
-    let verdict = answer_crossing_the_callers_cancel(h).await;
+    let (verdict, _) = answer_crossing_the_callers_cancel(h).await;
     assert!(
         matches!(verdict, ScenarioVerdict::Success { branch: "answered_despite_cancel" }),
         "got {verdict:?}"
@@ -98,8 +113,8 @@ fn assert_no_accepted_ending(verdict: &ScenarioVerdict) {
 
 /// A 2xx held back past the CANCEL's 200 on a run that declares no loss
 /// model: the judge stays strict, and the 2xx reads as arriving after the
-/// CANCEL was settled. No fault model holds the B2BUA's 2xx to an INVITE
-/// ([`sip_net_testkit::holdable`]).
+/// CANCEL was settled. No random fault model holds the B2BUA's 2xx to an
+/// INVITE ([`sip_net_testkit::holdable`]).
 #[tokio::test(start_paused = true)]
 async fn a_2xx_held_past_the_cancel_final_with_nothing_lost_is_no_accepted_ending() {
     let h = Harness::with_transit_delay_and_send_delay(
@@ -107,7 +122,24 @@ async fn a_2xx_held_past_the_cancel_final_with_nothing_lost_is_no_accepted_endin
         SIMULATED_TRANSIT_DELAY_MS,
         hold_first_relayed_answer(),
     );
-    assert_no_accepted_ending(&answer_crossing_the_callers_cancel(h).await);
+    assert_no_accepted_ending(&answer_crossing_the_callers_cancel(h).await.0);
+}
+
+/// The callee's 2xx held past the caller's CANCEL, as a random fault model
+/// may hold a simulated UA's: the B2BUA answers the CANCEL 200 and the
+/// INVITE 487 and CANCELs the callee; his 2xx arrives, and the B2BUA ACKs it
+/// and sends him a BYE (RFC 3261 §9.2, §13.2.2.4). The call is abandoned and
+/// its RFC audit passes.
+#[tokio::test(start_paused = true)]
+async fn a_callees_2xx_held_past_the_callers_cancel_is_abandoned() {
+    let h = Harness::with_transit_delay_and_send_delay(
+        "callee-answer-held",
+        SIMULATED_TRANSIT_DELAY_MS,
+        hold_first_callee_answer(),
+    );
+    let (verdict, report) = answer_crossing_the_callers_cancel(h).await;
+    assert!(matches!(verdict, ScenarioVerdict::Success { branch: "abandoned" }), "got {verdict:?}");
+    assert!(report.passed(), "the RFC audit failed");
 }
 
 /// A run that declares no loss model notes no loss, though its fabric loses
@@ -118,5 +150,5 @@ async fn a_lost_2xx_on_a_run_declaring_no_loss_model_is_no_accepted_ending() {
     let net = SimulatedSignalingNetwork::new(SIMULATED_TRANSIT_DELAY_MS)
         .with_send_fate(lose_first_relayed_answer());
     let h = Harness::with_simulated_network("answer-lost-undeclared", net);
-    assert_no_accepted_ending(&answer_crossing_the_callers_cancel(h).await);
+    assert_no_accepted_ending(&answer_crossing_the_callers_cancel(h).await.0);
 }
