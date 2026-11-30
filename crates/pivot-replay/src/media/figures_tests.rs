@@ -264,6 +264,22 @@ fn a_stream_s_instants_count_from_its_due_instant_the_first_heard_as_it_arrived(
 }
 
 #[test]
+fn the_first_heard_is_the_earliest_arrival_of_a_counted_packet_whatever_its_place_in_send_order() {
+    let mut records = sent_and_relayed(6, &[4, 5]);
+    records.push((RELAY_B, BOB, 0xA, 3, 61));
+    records.push((RELAY_B, BOB, 0xA, 2, 90));
+    records.sort_by_key(|&(_, _, _, _, at_ms)| at_ms);
+    let figures = figures_of(&trace(&records), &runs(10_000));
+    let s = &figures.streams[0];
+    assert_eq!(s.heard, 4);
+    assert_eq!(
+        s.first_heard_ms,
+        Some(61),
+        "packet 3 arrived at 61 ms, before packet 2, sent ahead of it, at 90 ms"
+    );
+}
+
+#[test]
 fn a_stream_that_never_played_states_no_instant() {
     let mut runs = runs(10_000);
     runs[0].starts = vec![Start::Waited { index: 0, due_ms: 500 }];
