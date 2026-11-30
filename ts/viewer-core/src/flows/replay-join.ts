@@ -8,8 +8,13 @@
  * Instants stay what the report states: milliseconds after the stream's due
  * instant, its start step met plus its offset (a start before the step falls
  * due at it).
+ *
+ * Nothing the report states is dropped: a stream it names that the replayed
+ * document lacks is kept, marked so, with a warning; on a page, a stream no
+ * captured row shows is placed apart with why.
  */
 import type { FlowsMediaStream } from "./media.ts"
+import type { FlowsDocument } from "./parse.ts"
 import { type ReplayMedia, type ReplayStream, startMs } from "./replay-media.ts"
 
 /** Where a stream of the replayed document sits in the flows document. */
@@ -33,6 +38,8 @@ export interface ReplayedStream {
   readonly index: number
   readonly leg: string
   readonly sender: "peer" | "sut"
+  /** False for a stream the report states and the replayed document lacks: it is joined to no captured stream. */
+  readonly inDocument: boolean
   readonly observed: ObservedAt | undefined
   /** Its start's offset from its start step, in microseconds. */
   readonly afterUs: number
@@ -65,14 +72,41 @@ const outcomeOf = (index: number, sender: "peer" | "sut", media: ReplayMedia): R
   return { kind: "none" }
 }
 
+/** Each stream index `media` states an outcome for, with the leg that played it. */
+const reportedLegs = (media: ReplayMedia): ReadonlyMap<number, string> => {
+  const legs = new Map<number, string>()
+  const note = (stream: number, leg: string) => {
+    if (!legs.has(stream)) legs.set(stream, leg)
+  }
+  for (const one of media.unaccounted) note(one.stream, one.leg)
+  for (const one of media.streams) note(one.stream, one.fromLeg)
+  for (const leg of media.legs) {
+    for (const one of leg.unplayed) note(one.stream, leg.leg)
+    for (const one of leg.endedBefore) note(one, leg.leg)
+  }
+  return legs
+}
+
+const documented = (index: number, leg: string, sender: "peer" | "sut", entry: Record<string, unknown> | undefined, media: ReplayMedia): ReplayedStream => ({
+  index,
+  leg,
+  sender,
+  inDocument: true,
+  observed: observedOf(entry?.["observed"]),
+  afterUs: int(record(entry?.["start"])?.["after_us"]) ?? 0,
+  outcome: outcomeOf(index, sender, media)
+})
+
 /**
  * Each stream of `pivot`'s media (the replayed document) with its outcome in
- * `media`; a stream lacking its leg or sender is left out with a warning.
+ * `media`, then each stream `media` states that the document lacks, in index
+ * order; a document stream lacking its leg or sender is left out with a
+ * warning, and a stream the document lacks is kept with one.
  */
 export const replayedStreams = (pivot: unknown, media: ReplayMedia, warnings: string[]): readonly ReplayedStream[] => {
   const streams = record(record(pivot)?.["media"])?.["streams"]
-  if (!Array.isArray(streams)) return []
-  return streams.flatMap((value, index) => {
+  const listed = Array.isArray(streams) ? streams : []
+  const kept = listed.flatMap((value, index): ReplayedStream[] => {
     const entry = record(value)
     const leg = entry?.["leg"]
     const sender = entry?.["sender"]
@@ -80,24 +114,88 @@ export const replayedStreams = (pivot: unknown, media: ReplayMedia, warnings: st
       warnings.push(`pivot media stream ${index}: no leg or sender`)
       return []
     }
-    return [{
-      index,
-      leg,
-      sender,
-      observed: observedOf(entry?.["observed"]),
-      afterUs: int(record(entry?.["start"])?.["after_us"]) ?? 0,
-      outcome: outcomeOf(index, sender, media)
-    }]
+    return [documented(index, leg, sender, entry, media)]
   })
+  const known = new Set(kept.map((one) => one.index))
+  const lacking = [...reportedLegs(media)]
+    .filter(([index]) => !known.has(index))
+    .sort(([a], [b]) => a - b)
+  if (!Array.isArray(streams) && lacking.length > 0) {
+    warnings.push(`pivot.json: no media streams, so none of the report's ${lacking.length} streams is joined to the capture`)
+  } else {
+    for (const [index] of lacking) warnings.push(`media.json stream ${index}: the replayed document states no stream ${index}`)
+  }
+  const orphans = lacking.map(([index, leg]): ReplayedStream => ({
+    index,
+    leg,
+    sender: "peer",
+    inDocument: false,
+    observed: undefined,
+    afterUs: 0,
+    outcome: outcomeOf(index, "peer", media)
+  }))
+  return [...kept, ...orphans].sort((a, b) => a.index - b.index)
 }
 
-/** The replayed stream cut from the flows document's stream `stream` of group `group`. */
+/** The replayed stream cut from the flows document's stream `stream` of group `group`: of several, the first. */
 export const replayedOf = (
   replayed: readonly ReplayedStream[],
   group: number,
   stream: number
 ): ReplayedStream | undefined =>
   replayed.find((one) => one.observed?.group === group && one.observed.stream === stream)
+
+/** A replayed stream no captured row on the page shows, and why. */
+export interface PlacedApart {
+  readonly replayed: ReplayedStream
+  readonly why: string
+}
+
+/** Where a replay's streams sit on a page that shows the calls `shown` of a capture. */
+export interface ReplayPlacement {
+  /** The streams a captured stream's row shows, by index: each the {@link replayedOf} of the stream it was cut from. */
+  readonly above: ReadonlySet<number>
+  /** Every other stream, in index order. */
+  readonly apart: readonly PlacedApart[]
+}
+
+const apartWhy = (
+  document: Pick<FlowsDocument, "groups">,
+  shown: ReadonlySet<number>,
+  replayed: readonly ReplayedStream[],
+  one: ReplayedStream
+): string | undefined => {
+  if (!one.inDocument) return "the replayed document states no such stream"
+  const observed = one.observed
+  if (observed === undefined) return "not in the capture"
+  if (!shown.has(observed.group)) return `cut from call ${observed.group}, not on the page`
+  const captured = document.groups[observed.group]?.media?.streams.some((stream) => stream.index === observed.stream)
+  if (captured !== true) return `the capture shows no stream ${observed.stream} in call ${observed.group}`
+  const first = replayedOf(replayed, observed.group, observed.stream)
+  return first === undefined || first.index === one.index
+    ? undefined
+    : `cut from stream ${observed.stream} of call ${observed.group}, shown there with stream ${first.index}`
+}
+
+/**
+ * Each stream of `replayed` placed on a page showing the calls `shown` of
+ * `document`: under the captured stream it was cut from, or apart with why.
+ */
+export const replayPlacement = (
+  document: Pick<FlowsDocument, "groups">,
+  shown: readonly number[],
+  replayed: readonly ReplayedStream[]
+): ReplayPlacement => {
+  const calls = new Set(shown)
+  const above = new Set<number>()
+  const apart: PlacedApart[] = []
+  for (const one of replayed) {
+    const why = apartWhy(document, calls, replayed, one)
+    if (why === undefined) above.add(one.index)
+    else apart.push({ replayed: one, why })
+  }
+  return { above, apart }
+}
 
 /**
  * A stream's due instant on the capture's clock, in microseconds after its

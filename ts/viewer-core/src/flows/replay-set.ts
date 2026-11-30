@@ -9,7 +9,7 @@
 import type { FlowsMediaDrawn, FlowsMediaSet, FlowsMediaSetEvent, FlowsMediaSetStream } from "./media-layout.ts"
 import type { FlowsMediaStream } from "./media.ts"
 import type { FlowsDocument } from "./parse.ts"
-import { dueUs, type ReplayedStream } from "./replay-join.ts"
+import { dueUs, type ReplayedStream, replayedOf } from "./replay-join.ts"
 import { replayTone, type ReplayStream, startMs } from "./replay-media.ts"
 
 /** The key a replay's set is drawn and picked by. */
@@ -61,7 +61,8 @@ const drawnOf = (captured: FlowsMediaStream, replayed: ReplayedStream): FlowsMed
 /**
  * The judged streams of `replayed` cut from a stream of `document`, as a set
  * keyed {@link REPLAY_SET}: each placed by the captured stream it was cut
- * from, under that stream's group and index.
+ * from, under that stream's group and index; of several cut from one, the
+ * first ({@link replayedOf}), as the page's table shows it.
  */
 export const replayMediaSet = (document: FlowsDocument, replayed: readonly ReplayedStream[]): FlowsMediaSet => ({
   key: REPLAY_SET,
@@ -69,7 +70,8 @@ export const replayMediaSet = (document: FlowsDocument, replayed: readonly Repla
     const observed = one.observed
     const group = observed === undefined ? undefined : document.groups[observed.group]
     const captured = group?.media?.streams.find((stream) => stream.index === observed?.stream)
-    const drawn = captured === undefined ? undefined : drawnOf(captured, one)
+    const first = captured === undefined || group === undefined ? undefined : replayedOf(replayed, group.index, captured.index)
+    const drawn = captured === undefined || first?.index !== one.index ? undefined : drawnOf(captured, one)
     if (group?.t0Us === undefined || captured === undefined || drawn === undefined) return []
     return [{ group: group.index, t0Us: group.t0Us, stream: captured, drawn }]
   })
