@@ -24,9 +24,7 @@
 //! is empty until the peer's first request (§12.1.1, §12.1.2).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::net::SocketAddr;
 
-use rfc_rules::loss::Explanation;
 use rfc_rules::rules::correlation::EARLY_DIALOG_WINDOW_US;
 use sip_message::header;
 use sip_message::{SipRequest, SipResponse};
@@ -38,9 +36,11 @@ use super::wire_ahead::AheadOfFinal;
 use super::wire_crossing::{DialogEnd, Ending};
 use crate::agent::top_via_branch;
 
+mod explained;
 mod held;
 mod stamps;
 
+pub(super) use stamps::StampedBye;
 use stamps::Stamps;
 
 /// What a CSeq below the last remote CSeq draws.
@@ -171,18 +171,19 @@ impl Dialog {
         self.state = DialogState::EndedByBye;
     }
 
-    /// The remote CSeq becomes `cseq`, taken at the lane's place `stamp`.
-    fn raise(&mut self, cseq: u32, stamp: Option<u64>) {
+    /// The remote CSeq becomes `cseq`, by a request arrived at the lane's
+    /// place `arrived`.
+    fn raise(&mut self, cseq: u32, arrived: Option<u64>) {
         if self.remote_cseq.is_none_or(|last| cseq > last) {
-            if let Some((stamps, at)) = Stamps::at(&mut self.stamps, stamp) {
+            if let Some((stamps, at)) = Stamps::at(&mut self.stamps, arrived) {
                 stamps.raised(cseq, at);
             }
         }
         self.remote_cseq = Some(cseq);
     }
 
-    /// The lane's place as the first request numbered above `cseq` was
-    /// taken, as the table stamped it.
+    /// The lane's place where the first request numbered above `cseq`
+    /// arrived, as the table stamped it.
     fn first_above(&self, cseq: u32) -> Option<u64> {
         self.stamps.as_ref()?.first_above(cseq)
     }
@@ -252,7 +253,9 @@ impl DialogTable {
         self.losses = Some(losses);
     }
 
-    /// The lane's place now, where the table stamps places.
+    /// The lane's place now, where the table stamps places: a request the UA
+    /// sends takes it, a message the UA took is stamped at the place its
+    /// arrival carried ([`Sender::place`]), this one where it carried none.
     pub(super) fn stamp(&self) -> Option<u64> {
         self.losses.as_ref().and_then(LossVantage::stamp)
     }
@@ -331,7 +334,7 @@ impl DialogTable {
             "BYE" => {
                 d.pending_bye = Some(cseq);
                 if let Some((stamps, at)) = Stamps::at(&mut d.stamps, stamp) {
-                    stamps.bye_sent(cseq, at);
+                    stamps.bye_sent(cseq, top_via_branch(request), at);
                 }
             }
             "REFER" | "SUBSCRIBE" if opens_subscription(request) => d.subscriptions += 1,
@@ -572,7 +575,7 @@ impl DialogTable {
         now_us: u64,
         from: impl Into<Sender>,
     ) -> Option<DialogVerdict> {
-        let sender = from.into().addr;
+        let Sender { addr: sender, place } = from.into();
         let call_id = request.call_id().to_string();
         let method = request.method().as_str().to_string();
         let remote = tag_of(request.from().tag()).unwrap_or_default();
@@ -629,13 +632,14 @@ impl DialogTable {
         let state = dialog.state;
         let final_unseen = dialog.final_unseen;
         let subscribed = method == "NOTIFY" && dialog.subscriptions > 0;
-        let end = dialog.end.map(|end| (end, dialog.stamps.as_ref().and_then(|s| s.end())));
-        let stamp = self.stamp();
+        let end =
+            dialog.end.map(|end| (end, dialog.stamps.as_ref().and_then(|s| s.end()).cloned()));
+        let arrived = self.stamp().map(|now| place.unwrap_or(now));
         let dialog = self.dialogs.get_mut(&id).expect("looked up above");
         dialog.received.insert(txn);
         if method == "BYE" {
-            if let Some((stamps, at)) = Stamps::at(&mut dialog.stamps, stamp) {
-                stamps.bye_taken(cseq, at);
+            if let Some((stamps, at)) = Stamps::at(&mut dialog.stamps, arrived) {
+                stamps.bye_taken(cseq, top_via_branch(request), at);
             }
         }
         if subscribed && notify_terminates(request) {
@@ -667,7 +671,7 @@ impl DialogTable {
         };
         let early = state == DialogState::Early || matches!(crossed_by, Some(Some(_)));
         let broke = self
-            .judge_in_sequence(&id, (&method, cseq), early, now_us)
+            .judge_in_sequence(&id, (&method, cseq), early, (now_us, arrived))
             .map(|kind| self.explained_by_loss(&id, (request, sender), kind));
         match (crossed_by, broke) {
             (Some(by), broke) => {
@@ -679,31 +683,19 @@ impl DialogTable {
         }
     }
 
-    /// The loss explanation of `request`, taken from `sender`, on a dialog
-    /// `end` ended, with the lane's place as it did where the table stamped
-    /// it ([`LossVantage::ended_dialog`]); `None` with no vantage.
-    fn crossing(
-        &self,
-        request: &SipRequest,
-        sender: SocketAddr,
-        end: Option<(DialogEnd, Option<u64>)>,
-    ) -> Option<Explanation> {
-        let (losses, end) = (self.losses.as_ref()?, end?);
-        Some(losses.ended_dialog(request, sender, end))
-    }
-
     /// The rule a `method` request numbered `cseq` on the dialog `id` breaks,
     /// judged as on an early dialog when `early`: an early dialog another
     /// branch's 2xx abandoned (§13.2.2.4), a re-INVITE on an early dialog
     /// (§14.1: its INVITE is in progress), a callee's BYE on one (§15), a
     /// CSeq out of the remote sequence (§12.2.2). A CSeq not going backwards
-    /// becomes the last remote CSeq.
+    /// becomes the last remote CSeq, raised at `arrived`, the request's
+    /// stamped arrival.
     fn judge_in_sequence(
         &mut self,
         id: &DialogId,
         (method, cseq): (&str, u32),
         early: bool,
-        now_us: u64,
+        (now_us, arrived): (u64, Option<u64>),
     ) -> Option<VerdictKind> {
         let dialog = self.dialogs.get(id)?;
         let abandoned = early
@@ -718,7 +710,7 @@ impl DialogTable {
         if early && (method == "INVITE" || (method == "BYE" && role == Role::Uac)) {
             return Some(VerdictKind::OnEarlyDialog { reinvite: method == "INVITE" });
         }
-        let (backwards, stamp) = (self.backwards, self.stamp());
+        let backwards = self.backwards;
         let dialog = self.dialogs.get_mut(id)?;
         match dialog.remote_cseq {
             Some(last) if cseq < last => match backwards {
@@ -726,40 +718,13 @@ impl DialogTable {
                 BackwardsCseq::Accept => None,
             },
             Some(last) if cseq > last.saturating_add(1) => {
-                dialog.raise(cseq, stamp);
+                dialog.raise(cseq, arrived);
                 Some(VerdictKind::CseqSkip { cseq, last })
             }
             _ => {
-                dialog.raise(cseq, stamp);
+                dialog.raise(cseq, arrived);
                 None
             }
-        }
-    }
-
-    /// `kind`, the rule `request`, taken from `sender` on the dialog `id`,
-    /// broke, as a [`VerdictKind::LossExplained`] with its explanation where
-    /// the lane's loss facts explain it: a CSeq gone backwards behind a lost
-    /// copy of its transaction ([`LossVantage::cseq_backwards`]), a CSeq
-    /// skipping over requests all lost ([`LossVantage::cseq_gap`]) (RFC 3261
-    /// §12.2.2, §17.1.2.2). Any other kind, or one no loss explains, stays.
-    fn explained_by_loss(
-        &self,
-        id: &DialogId,
-        (request, sender): (&SipRequest, SocketAddr),
-        kind: VerdictKind,
-    ) -> (VerdictKind, Option<Explanation>) {
-        let Some(losses) = &self.losses else { return (kind, None) };
-        let explanation = match kind {
-            VerdictKind::CseqBackwards { cseq, .. } => {
-                let higher = self.dialogs.get(id).and_then(|d| d.first_above(cseq));
-                losses.cseq_backwards(request, sender, higher)
-            }
-            VerdictKind::CseqSkip { last, .. } => losses.cseq_gap(request, sender, last),
-            _ => return (kind, None),
-        };
-        match explanation.excuses() {
-            true => (VerdictKind::LossExplained { broke: Box::new(kind) }, Some(explanation)),
-            false => (kind, None),
         }
     }
 

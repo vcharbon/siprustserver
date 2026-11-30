@@ -97,6 +97,25 @@ fn a_request_on_an_ended_dialog_is_explained_by_a_first_copy_lost_in_time() {
     assert_eq!(on_ended_dialog(&[], DialogEnd::AtTaker(20)), Explanation::NotExplained);
 }
 
+/// A BYE's end, as Bob reads it: Alice's BYE stands at its first copy, lost
+/// or not, the copy Bob met at 9 where his record states none; Bob's own at
+/// the first copy that reached Alice, at 9 where none did or none is stated.
+#[test]
+fn a_byes_end_stands_at_its_first_copy_or_at_its_first_delivered_one() {
+    use Fate::{Delivered, Lost};
+    let alices = request(A, B, "BYE", 2, "z9hG4bK-a");
+    let first_lost = facts(vec![taken(&alices, Lost, 3), taken(&alices, Delivered, 6)]);
+    assert_eq!(DialogEnd::of_bye(&first_lost, &alices, true, 9), DialogEnd::AtSender(3));
+    let none = LossFacts::default();
+    assert_eq!(DialogEnd::of_bye(&none, &alices, true, 9), DialogEnd::AtSender(9));
+    let bobs = request(B, A, "BYE", 1, "z9hG4bK-b");
+    let first_lost = facts(vec![sent(&bobs, Lost, 3), sent(&bobs, Delivered, 6)]);
+    assert_eq!(DialogEnd::of_bye(&first_lost, &bobs, false, 3), DialogEnd::AtTaker(6));
+    let all_lost = facts(vec![sent(&bobs, Lost, 3)]);
+    assert_eq!(DialogEnd::of_bye(&all_lost, &bobs, false, 9), DialogEnd::AtTaker(9));
+    assert_eq!(DialogEnd::of_bye(&none, &bobs, false, 9), DialogEnd::AtTaker(9));
+}
+
 /// RFC 6026: Alice's re-INVITE taken at 3 over her INVITE (CSeq 1) accepted
 /// in Bob's record is explained only by her ACK to it lost before 3.
 #[test]

@@ -12,6 +12,7 @@ use rfc_rules::loss::{self, Explanation, Ident, LossFacts};
 use rfc_rules::Kind;
 use sip_message::SipRequest;
 
+use super::table::StampedBye;
 use super::wire_crossing::{DialogEnd, Ending};
 use crate::agent::top_via_branch;
 
@@ -106,23 +107,28 @@ impl LossVantage {
     /// dialog `end` ended: explained where its first copy was lost and left
     /// before its sender learned of the end ([`loss::request_on_an_ended_dialog`]):
     /// where the sender's record states when it learned, read there; else,
-    /// for a BYE, at `stamped`, the table's stamp of the BYE. The peer's own
-    /// BYE was sent before the UA took it, so a first copy lost after that
-    /// is not explained; after the UA's own BYE left, it can't tell. A
+    /// for a BYE, from `stamped`, the table's stamp of the BYE
+    /// ([`loss::DialogEnd::of_bye`]): the peer's own BYE from its first copy,
+    /// lost or not, so a first copy lost after it is not explained; the UA's
+    /// own from its first copy delivered, after which it can't tell. A
     /// final's end is read at the sender only.
-    pub fn ended_dialog(
+    pub(super) fn ended_dialog(
         &self,
         request: &SipRequest,
         sender: SocketAddr,
-        (end, stamped): (DialogEnd, Option<u64>),
+        (end, stamped): (DialogEnd, Option<StampedBye>),
     ) -> Explanation {
+        let facts = self.lane.facts();
+        let ident = self.ident(request, sender);
         let at = match (self.lane.end_known_at(request, end), stamped, end.ending) {
             (Some(at), _, _) => loss::DialogEnd::AtSender(at),
-            (None, Some(at), Ending::Bye { .. }) if end.by_peer => loss::DialogEnd::AtSender(at),
-            (None, Some(at), Ending::Bye { .. }) => loss::DialogEnd::AtTaker(at),
+            (None, Some(bye), Ending::Bye { .. }) => {
+                let bye_ident = bye_of(&ident, &bye, end.by_peer);
+                loss::DialogEnd::of_bye(&facts, &bye_ident, end.by_peer, bye.at)
+            }
             _ => return Explanation::NotExplained,
         };
-        loss::request_on_an_ended_dialog(&self.lane.facts(), &self.ident(request, sender), at)
+        loss::request_on_an_ended_dialog(&facts, &ident, at)
     }
 
     /// The identity of `request` as the UA took it from `sender`.
@@ -139,5 +145,28 @@ impl LossVantage {
             from_tag: tag(request.from().tag()),
             to_tag: tag(request.to().tag()),
         }
+    }
+}
+
+/// The identity of `bye`, the BYE on the dialog of `request` (as the UA took
+/// it): sent by the request's sender when `by_peer`, its ends and tags then
+/// the request's, else by the UA, its ends and tags the other way.
+fn bye_of(request: &Ident, bye: &StampedBye, by_peer: bool) -> Ident {
+    let ident = Ident {
+        kind: Kind::Request { method: "BYE".to_string() },
+        cseq: bye.cseq,
+        cseq_method: "BYE".to_string(),
+        branch: bye.branch.clone(),
+        ..request.clone()
+    };
+    match by_peer {
+        true => ident,
+        false => Ident {
+            src: ident.dst,
+            dst: ident.src,
+            from_tag: ident.to_tag,
+            to_tag: ident.from_tag,
+            ..ident
+        },
     }
 }

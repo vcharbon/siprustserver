@@ -65,6 +65,24 @@ pub enum DialogEnd {
     AtTaker(u64),
 }
 
+impl DialogEnd {
+    /// Where the end the BYE `bye` states stands, read at the taker of a
+    /// request on its dialog, `seen_at` the place of the copy of `bye` the
+    /// taker met first where the record states none. The request's sender
+    /// sent `bye` (`by_sender`): it knew of the end from the first copy it
+    /// sent, lost or not. The taker sent it: the sender learned of the end
+    /// at the first copy that reached it, at `seen_at` where the record
+    /// states none that did.
+    pub fn of_bye(facts: &LossFacts, bye: &Ident, by_sender: bool, seen_at: u64) -> DialogEnd {
+        if by_sender {
+            let first = facts.copies_of(bye).first().map_or(seen_at, |d| d.at.min(seen_at));
+            DialogEnd::AtSender(first)
+        } else {
+            DialogEnd::AtTaker(facts.first_taken_or(bye, seen_at).unwrap_or(seen_at))
+        }
+    }
+}
+
 /// **RFC 3261 §15.1.1, §12.2.2: once a BYE ends a dialog, no request is sent
 /// on it.** The taker took `request` on a dialog a BYE had ended at `end`.
 /// Explained where the first copy of `request` was lost and left before its
