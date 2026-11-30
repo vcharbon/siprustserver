@@ -12,6 +12,7 @@ mod bodies;
 mod body_types;
 mod budgets;
 mod cancel;
+mod claimed_by_arrival;
 mod close;
 mod deviations;
 mod drafts;
