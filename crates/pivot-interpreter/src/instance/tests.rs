@@ -221,6 +221,44 @@ fn a_position_claim_on_the_only_callee_with_a_number_bound_matches_that_number_a
 }
 
 #[test]
+fn a_leg_claimed_by_arrival_that_the_system_dials_at_another_user_fails_naming_both_users() {
+    let plan = plan_of_callees(1, &[]);
+    let mut instance = Instance::new(&plan, config(IdentityBindings::new()));
+    assert_eq!(
+        instance.claim("ep1", "15559999", &invite_to("15559999")).unwrap(),
+        "B0",
+        "the leg still takes the call, so the run completes it"
+    );
+    assert!(!instance.verdict().passed(), "a wrong dialled user passed the run");
+    let named: Vec<String> = instance
+        .verdict()
+        .failures
+        .iter()
+        .map(ToString::to_string)
+        .filter(|text| text.contains("15559999") && text.contains("15550100"))
+        .collect();
+    assert_eq!(named.len(), 1, "{:?}", instance.verdict().failures);
+}
+
+#[test]
+fn a_position_claim_with_no_dial_form_on_a_lane_binding_other_numbers_still_refuses() {
+    let plan = plan_of_callees(1, &[]);
+    let caller_bound = config(IdentityBindings::new().bind("caller", "private", "15550001"));
+    let claim_bound = config(IdentityBindings::new()).with_claim_number("caller", "15550001");
+    for lane in [caller_bound, claim_bound] {
+        let instance = Instance::new(&plan, lane);
+        assert!(
+            instance.verdict().failures.iter().any(|failure| matches!(
+                failure,
+                Failure::IdentityUnbound { identity, .. } if identity == "called-0-0"
+            )),
+            "{:?}",
+            instance.verdict().failures
+        );
+    }
+}
+
+#[test]
 fn a_per_call_directive_that_reaches_no_dial_refuses_before_the_run_dials() {
     let plan = plan("arrival-order");
     let bound = || config(IdentityBindings::new().bind("called-0-0", "e164", "0900004"));
