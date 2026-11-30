@@ -13,8 +13,9 @@
  * addresses for its capture, and as a call dialling nobody where the address
  * is detected; dialled by number, its called leg is claimed by R-URI position
  * and its callee states no dial form, the claim the interpreter takes by
- * arrival order on a case's only called leg; a statement that does not read
- * is refused whole, exit 2 naming it.
+ * arrival order on a case's only called leg, and its cut is, file for file,
+ * the case the interpreter's run ladder replays ({@link LADDER_CASE}); a
+ * statement that does not read is refused whole, exit 2 naming it.
  */
 import { Pivot } from "@sip/contracts"
 import { spawnSync } from "node:child_process"
@@ -38,6 +39,19 @@ import {
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "base-generator-test-"))
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+/**
+ * The case directory the interpreter's run ladder replays, relative to this
+ * file: the cut of the numeric call through the element, as the generator
+ * writes it (`vitest run -u` rewrites it from the cut).
+ */
+const LADDER_CASE = "../../../../crates/pivot-interpreter/tests/fixtures/through-element-numeric-1"
+
+/** Every file under `root` but its links (a case's `scenario.json`), named relative to it, in path order. */
+const filesUnder = (root: string): ReadonlyArray<string> =>
+  fs.readdirSync(root, { recursive: true, encoding: "utf8" })
+    .filter((name) => fs.lstatSync(path.join(root, name)).isFile())
+    .sort()
 
 /** The generator run over the work list at `list`: its exit status, its stdout and stderr, and whether it wrote a manifest. */
 const generate = (list: string, extra: ReadonlyArray<string> = []) => {
@@ -220,6 +234,20 @@ describe("the base generator", () => {
       pivot.identities.find((identity) => identity.name === callee),
       "the user the called side was dialled at, which the interpreter checks a claim by arrival against"
     ).toMatchObject({ kind: "unknown", observed: "+15555550101" })
+  })
+
+  it("cuts that call into the case the run ladder replays, its document and each offer and answer byte for byte", async () => {
+    const statement = statementFile("through-element-numeric.sut.json", ["through-element-numeric.pcap"], ELEMENT_ADDRESSES)
+    const { outDir } = run("through-element-numeric", throughElementFlows(NUMERIC_BOB), ["--stated-sut", statement])
+    const cut = path.join(outDir, "cases", "through-element-numeric-1")
+    const files = filesUnder(cut)
+    for (const file of files) {
+      await expect(fs.readFileSync(path.join(cut, file), "utf8"), file).toMatchFileSnapshot(path.join(LADDER_CASE, file))
+    }
+    expect(files, "the ladder's case holds the cut's files and no other").toEqual(
+      filesUnder(path.resolve(import.meta.dirname, LADDER_CASE))
+    )
+    expect(files.filter((file) => file.endsWith(".sdp")), "an offer and an answer on each side").toHaveLength(4)
   })
 
   it("cuts that call with the detected address where the statement names another capture: it dials nobody, refused", () => {

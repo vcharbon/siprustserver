@@ -1,13 +1,24 @@
 //! A cut case whose one called leg is claimed by arrival order in place of a
 //! position claim no number binds: the base generator's cut of a call from
-//! Alice to a numeric Bob through an element stated on its two addresses
-//! (`through-element-numeric.v3.json`, the generator's output over
-//! `ts/corpus/test/cut/through-element.ts`), replayed on a lane that binds no
-//! number at all.
+//! Alice to a numeric Bob through an element stated on its two addresses, an
+//! SDP offer in each INVITE and the answer in each 200, replayed on a lane that
+//! binds no number at all. The case directory is the generator's output over
+//! `ts/corpus/test/cut/through-element.ts`, and `base-generator.test.ts` holds
+//! it equal to that output.
 
 use super::*;
 
 use pivot_schema::bundle::ArrivalClaim;
+
+/// The generator's case directory of the call: its document, and its offers
+/// and answers under `resources/`.
+const CASE_DIR: &str = "tests/fixtures/through-element-numeric-1";
+
+/// The cut call's document, its resources read from [`CASE_DIR`].
+fn through_element_case() -> Case {
+    let base_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(CASE_DIR);
+    read_case(&base_dir.join("through-element-numeric-1.v3.json"), base_dir)
+}
 
 /// The user the fixture's capture shows its called side dialled at.
 const CAPTURED: &str = "+15555550101";
@@ -22,7 +33,7 @@ async fn scene(name: &str) -> B2buaScene {
 /// `user` (the egress directive's destination user: the demo decision names no
 /// user of its own).
 async fn replay_binding_nothing(scene: &B2buaScene, user: &str) -> (Outcome, PathBuf) {
-    let Case { document, base_dir } = fixture("through-element-numeric.v3.json");
+    let Case { document, base_dir } = through_element_case();
     let ingress = scene.b2bua.addr;
     let composer = DemoComposer {
         ingress,
@@ -57,13 +68,31 @@ async fn replay_binding_nothing(scene: &B2buaScene, user: &str) -> (Outcome, Pat
     (outcome, dir)
 }
 
-/// The system dials the user the capture shows: the call passes, and the
-/// verdict states the claim, agreeing.
+/// The media type of the body on the first datagram `leg` took in from the
+/// system whose start line begins `start`; `None` where it carried no body.
+fn body_type_taken(outcome: &Outcome, leg: &str, start: &str) -> Option<String> {
+    let taken = &outcome.recording.legs()[leg];
+    taken
+        .iter()
+        .find(|m| m.dir == Dir::In && text(m).starts_with(start))
+        .unwrap_or_else(|| panic!("leg {leg} took a {start:?}: {taken:#?}"))
+        .body
+        .as_ref()
+        .map(|body| body.content_type.clone())
+}
+
+/// The system dials the user the capture shows: the offer reaches Bob and the
+/// answer Alice, the call passes, and the verdict states the claim, agreeing.
 #[tokio::test(start_paused = true)]
 async fn a_cut_call_claimed_by_arrival_at_the_captured_user_passes_and_says_so() {
     let scene = scene("pivot-claimed-by-arrival").await;
     let (outcome, dir) = replay_binding_nothing(&scene, CAPTURED).await;
     assert_bundle_is_complete(&outcome, &dir);
+    assert_eq!(
+        [body_type_taken(&outcome, "B", "INVITE "), body_type_taken(&outcome, "A", "SIP/2.0 200 ")],
+        [Some("application/sdp".to_string()), Some("application/sdp".to_string())],
+        "Bob took the INVITE's offer, Alice the 200's answer"
+    );
     assert_eq!(
         outcome.verdict.arrival_claims,
         vec![ArrivalClaim {

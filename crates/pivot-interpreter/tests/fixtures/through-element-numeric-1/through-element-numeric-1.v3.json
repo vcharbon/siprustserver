@@ -47,13 +47,13 @@
           "kind": "number-bearing-frozen-ref"
         },
         {
-          "detail": "stated for numeric.pcap: 192.0.2.10, 192.0.2.20 — the element's two sides",
+          "detail": "stated for through-element-numeric.pcap: 192.0.2.10, 192.0.2.20 — the element's two sides",
           "kind": "cut-sut-addresses"
         }
       ]
     },
     "family": "unclassified",
-    "id": "numeric-1",
+    "id": "through-element-numeric-1",
     "lanes": {
       "*": "ok"
     },
@@ -64,9 +64,9 @@
       "call_groups": [
         0
       ],
-      "capture": "numeric.pcap"
+      "capture": "through-element-numeric.pcap"
     },
-    "title": "numeric.pcap basic call (groups 0)",
+    "title": "through-element-numeric.pcap basic call (groups 0)",
     "variant": "repro"
   },
   "endpoints": [
@@ -94,6 +94,13 @@
       "id": "s1",
       "leg": "A",
       "msg": {
+        "body": {
+          "ref": "resources/uac1_0_0.sdp",
+          "rewrite": [
+            "c=addr",
+            "m=port"
+          ]
+        },
         "from": {
           "addr": "<sip:alice@atlanta.example.com>",
           "frozen": "alice"
@@ -153,7 +160,12 @@
       "leg": "B",
       "msg": {
         "body": {
-          "mode": "absent"
+          "compare": "sdp",
+          "ref": "resources/uas1_r0_0.sdp",
+          "rewrite": [
+            "c=addr",
+            "m=port"
+          ]
         },
         "from": {
           "addr": "<sip:alice@atlanta.example.com>",
@@ -251,6 +263,13 @@
       "id": "s7",
       "leg": "B",
       "msg": {
+        "body": {
+          "ref": "resources/uas1_2_0.sdp",
+          "rewrite": [
+            "c=addr",
+            "m=port"
+          ]
+        },
         "cseq-method": "INVITE",
         "reason": "OK",
         "status": 200
@@ -274,7 +293,12 @@
       "leg": "A",
       "msg": {
         "body": {
-          "mode": "absent"
+          "compare": "sdp",
+          "ref": "resources/uac1_r2_0.sdp",
+          "rewrite": [
+            "c=addr",
+            "m=port"
+          ]
         },
         "cseq-method": "INVITE",
         "reason": "OK",
@@ -446,12 +470,18 @@
     {
       "actor": "uac1",
       "dir": "out",
-      "id": "A"
+      "id": "A",
+      "media": {
+        "rtp": "book"
+      }
     },
     {
       "actor": "uas1",
       "dir": "in",
-      "id": "B"
+      "id": "B",
+      "media": {
+        "rtp": "book"
+      }
     }
   ],
   "pivot_version": 3,
