@@ -5,7 +5,9 @@
  * injects a case's signalling. A case asking for media has it replayed on a
  * lane whose target carries media (`pivot-replay`'s shape mode), which writes
  * what came out into the cell's bundle as `media.json`: the line says the
- * mode and how many streams were played. Where the lane's target carries no
+ * mode, how many streams were judged and how many of them never played, how
+ * many were not played for a stated reason and how many fell due after their
+ * leg's media ended. Where the lane's target carries no
  * media, or the bundle holds no `media.json` that reads, the case ran its
  * signalling alone and the line is not checkable, saying why. The line
  * decides nothing: the cell neither fails nor goes unverified for it.
@@ -30,13 +32,16 @@ export const NOT_REPLAYED = "media not replayed: the cell's bundle holds no medi
 /** The file of a cell's bundle the replay tool writes what its media came to in. */
 export const MEDIA_FILE = "media.json"
 
-/** What the line reads of `media.json` (`pivot-replay` `MediaReport`): the mode, the audio, the streams played and those not. */
+/** What the line reads of `media.json` (`pivot-replay` `MediaReport`): the mode, the audio, the streams judged and whether each played, those not played and those due after their leg's media ended. */
 export const Replayed = Schema.Struct({
   mode: Schema.String,
   audio: Schema.String,
   figures: Schema.Struct({
-    streams: Schema.Array(Schema.Unknown),
-    legs: Schema.Array(Schema.Struct({ unplayed: Schema.Array(Schema.Unknown) }))
+    streams: Schema.Array(Schema.Struct({ played: Schema.optionalKey(Schema.Boolean) })),
+    legs: Schema.Array(Schema.Struct({
+      unplayed: Schema.Array(Schema.Unknown),
+      ended_before: Schema.optionalKey(Schema.Array(Schema.Unknown))
+    }))
   })
 })
 export interface Replayed extends Schema.Schema.Type<typeof Replayed> {}
@@ -58,10 +63,13 @@ export const bundledOf = (bundle: string): Effect.Effect<Bundled, never, FileSys
     return Result.isFailure(decoded) ? { unread: `${MEDIA_FILE} does not read: ${decoded.failure.message.split("\n")[0]}` } : { read: decoded.success }
   })
 
-/** What `replayed` says was exercised: its mode and audio, the streams played and those not. */
+/** What `replayed` says was exercised: its mode and audio, the streams judged and those of them never played, those not played and those due after their leg's media ended. */
 const saidOf = (replayed: Replayed): string => {
-  const unplayed = replayed.figures.legs.reduce((sum, leg) => sum + leg.unplayed.length, 0)
-  return `media replayed in ${replayed.mode} mode, ${replayed.audio} audio: ${replayed.figures.streams.length} streams played, ${unplayed} not played`
+  const { streams, legs } = replayed.figures
+  const never = streams.filter((stream) => stream.played === false).length
+  const unplayed = legs.reduce((sum, leg) => sum + leg.unplayed.length, 0)
+  const late = legs.reduce((sum, leg) => sum + (leg.ended_before?.length ?? 0), 0)
+  return `media replayed in ${replayed.mode} mode, ${replayed.audio} audio: ${streams.length} stream(s) judged, ${never} of them never played; ${unplayed} not played, ${late} due after its leg's media ended`
 }
 
 /** The line of a cell asking for `asked` on `found`, its bundle's media report `bundled`. */
