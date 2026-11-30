@@ -71,8 +71,9 @@ impl Leg {
         self.player.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What the fold answered, done on the leg's player.
-    fn act(&self, fold: &LegFold, acts: Vec<Act>) {
+    /// What the fold answered, done on the leg's player; each play's source
+    /// told back to the fold.
+    fn act(&self, fold: &mut LegFold, acts: Vec<Act>) {
         let player = self.player();
         let Some(player) = player.as_ref() else { return };
         for act in acts {
@@ -92,6 +93,7 @@ impl Leg {
                         shape
                     };
                     drop(player.play(shape, to));
+                    fold.played(index, player.ssrc());
                 }
                 Act::Retarget(to) => player.retarget(to),
                 Act::Silence(to) => drop(player.play(Script::new(), to)),
@@ -234,7 +236,7 @@ impl LegTap for Tap {
         let Some(leg) = self.0.legs.get(leg) else { return };
         let mut fold = leg.fold();
         let acts = fold.datagram(dir, wire, self.0.now_ms());
-        leg.act(&fold, acts);
+        leg.act(&mut fold, acts);
     }
 
     fn step(&self, leg: &str, step: &str) {
@@ -252,5 +254,5 @@ async fn fall_due(inner: Arc<Inner>, leg: Arc<Leg>, index: usize, due_ms: u64) {
     tokio::time::sleep(Duration::from_millis(wait)).await;
     let mut fold = leg.fold();
     let acts = fold.due(index, due_ms, inner.now_ms());
-    leg.act(&fold, acts);
+    leg.act(&mut fold, acts);
 }

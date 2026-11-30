@@ -292,6 +292,12 @@
       "from_leg": "A",
       "lost_ms": 600,
       "stream": 0
+    },
+    {
+      "failure": "media-unaccounted",
+      "from_leg": "B",
+      "outcomes": 0,
+      "stream": 1
     }
   ],
   "lane": "upstream-fake",

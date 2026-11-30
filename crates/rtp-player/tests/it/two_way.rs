@@ -60,3 +60,23 @@ async fn a_player_on_one_endpoint_refuses_to_report() {
     let config = PlayerConfig::for_address(addr(ALICE)).with_reports(ms(1000), "alice");
     assert!(matches!(Player::new(endpoint, config), Err(PlayerError::NoRtcpEndpoint)));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_player_states_the_ssrc_of_its_last_play_a_restart_drawing_the_next() {
+    let net = fabric();
+    let alice = paired(&net, ALICE, "alice@192.0.2.10").await;
+    let bob = paired(&net, BOB, "bob@198.51.100.20").await;
+    drop(alice.say(vec![0; 160], addr(BOB)));
+    let first = alice.ssrc();
+    advance(ms(40)).await;
+    let restarted = Script::new().then(Verb::Restart).then(Verb::Say(vec![0; 160]));
+    drop(alice.play(restarted, addr(BOB)));
+    let second = alice.ssrc();
+    advance(ms(40) + HOP).await;
+    let mut heard: Vec<u32> = bob.heard().streams.iter().map(|s| s.ssrc.get()).collect();
+    heard.sort_unstable();
+    let mut stated = [first, second];
+    stated.sort_unstable();
+    assert_ne!(first, second);
+    assert_eq!(heard, stated, "the two sources bob heard are the two the player stated");
+}

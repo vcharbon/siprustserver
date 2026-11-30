@@ -108,7 +108,10 @@ fn a_stream_due_before_any_address_waits_for_the_answer_and_plays_to_it() {
         ],
     );
     assert_eq!(acts, [Act::Play { index: 0, to: addr(RELAY_A), restart: false }]);
-    assert_eq!(fold.starts(), [Start::Played { index: 0, waited_ms: 295, replaced: None }]);
+    assert_eq!(
+        fold.starts(),
+        [Start::Played { index: 0, waited_ms: 295, replaced: None, ssrc: None }]
+    );
 }
 
 #[test]

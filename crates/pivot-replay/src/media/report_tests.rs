@@ -145,7 +145,8 @@ fn a_stream_due_after_its_leg_s_bye_is_not_judged() {
 fn the_wait_for_an_address_adds_to_the_cut_and_the_sum_is_banded() {
     let mut runs = runs(10_000);
     let waited = |runs: &mut Vec<LegRun>, ms| {
-        runs[0].starts = vec![Start::Played { index: 0, waited_ms: ms, replaced: None }];
+        runs[0].starts =
+            vec![Start::Played { index: 0, waited_ms: ms, replaced: None, ssrc: Some(0xA) }];
     };
     waited(&mut runs, 3000);
     let heard: Vec<u16> = (0..30).collect();

@@ -103,6 +103,12 @@ impl Player {
         tokio::spawn(pace::play(self.shared.clone(), self.rtp.clone(), play))
     }
 
+    /// The SSRC its packets carry now: that of the play started last, once
+    /// the restarts its script opens with are taken.
+    pub fn ssrc(&self) -> u32 {
+        self.shared.stream().ssrc().get()
+    }
+
     /// [`play`](Self::play) of a script that says `samples`.
     pub fn say(&self, samples: Vec<i16>, to: SocketAddr) -> JoinHandle<Sent> {
         self.play(Script::say(samples), to)

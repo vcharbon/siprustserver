@@ -288,6 +288,17 @@ export const MediaLost = failure("media-lost", {
   fails_past_ms: Schema.Int
 })
 
+/**
+ * A stream an endpoint was to play came out of the run with `outcomes`
+ * outcomes, where it has one: judged, not played for a stated reason, or ended
+ * before it was due. `stream` indexes the document's `media.streams`.
+ */
+export const MediaUnaccounted = failure("media-unaccounted", {
+  stream: Schema.Int,
+  from_leg: Schema.String,
+  outcomes: Schema.Int
+})
+
 /** One thing that went wrong: the site and the evidence, under its own tag. */
 export const Failure = Schema.Union([
   PlanRefused,
@@ -325,7 +336,8 @@ export const Failure = Schema.Union([
   RetransmitLadderRefused,
   DeclaredFailureNotProduced,
   DialledUserDiffers,
-  MediaLost
+  MediaLost,
+  MediaUnaccounted
 ])
 export type Failure = typeof Failure.Type
 

@@ -137,6 +137,19 @@ pub struct LegFigures {
 pub struct Figures {
     pub legs: Vec<LegFigures>,
     pub streams: Vec<StreamFigures>,
+    /// Each stream an endpoint was to play that has not exactly one
+    /// outcome: judged, not played for a stated reason, or ended before it
+    /// was due.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unaccounted: Vec<Unaccounted>,
+}
+
+/// A stream an endpoint was to play, and how many outcomes it has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unaccounted {
+    pub leg: String,
+    pub stream: usize,
+    pub outcomes: u64,
 }
 
 /// An RTP packet's numbering: what a relay that does not touch RTP keeps.
@@ -191,7 +204,8 @@ pub fn figures(
         .filter_map(|r| numbered(r).map(|n| n.0))
         .collect();
     let legs = runs.iter().map(|run| leg_figures(trace, run, &sent_ssrcs)).collect();
-    Figures { legs, streams }
+    let unaccounted = runs.iter().flat_map(unaccounted).collect();
+    Figures { legs, streams, unaccounted }
 }
 
 /// A stream an endpoint sent.
@@ -215,42 +229,53 @@ enum Began {
     Waited { due_ms: u64, lasts_ms: u64 },
 }
 
-/// The streams `run`'s endpoint sent, each SSRC in the order it first
-/// left, matched to the plays in the order they started.
+/// The streams `run`'s endpoint was to send and fell due: each play with
+/// the packets of the source its player gave it, each stream that waited
+/// with none.
 fn sent_streams<'r>(trace: &MediaTrace, run: &'r LegRun) -> Vec<Sent<'r>> {
-    let mut order: Vec<u32> = Vec::new();
     let mut packets: BTreeMap<u32, Vec<(u64, Numbered)>> = BTreeMap::new();
     for record in trace.records().iter().filter(|r| r.from == run.local) {
         let Some(n) = numbered(record) else { continue };
-        if !packets.contains_key(&n.0) {
-            order.push(n.0);
-        }
         packets.entry(n.0).or_default().push((record.at_ms, n));
     }
-    let plays = run.starts.iter().filter_map(|start| match start {
-        Start::Played { index, waited_ms, .. } => Some((*index, *waited_ms)),
-        Start::Waited { .. } | Start::Ended { .. } => None,
-    });
     let sent = |index: usize, start: Began, packets: Vec<(u64, Numbered)>| {
         let played = run.plan.plays.iter().find(|p| p.index == index);
         let ptime_ms = played.map_or(super::plan::DEFAULT_PTIME_MS, |p| p.ptime_ms);
         let opaque = played.is_some_and(|p| p.codec == Codec::G729Opaque);
         Sent { run, stream: index, ptime_ms, opaque, start, packets }
     };
-    let mut streams: Vec<Sent<'r>> = order
-        .into_iter()
-        .zip(plays)
-        .map(|(ssrc, (index, waited_ms))| {
-            sent(index, Began::Played { waited_ms }, packets.remove(&ssrc).unwrap_or_default())
+    run.starts
+        .iter()
+        .filter_map(|start| match *start {
+            Start::Played { index, waited_ms, ssrc, .. } => {
+                let sent_packets = ssrc.and_then(|ssrc| packets.remove(&ssrc)).unwrap_or_default();
+                Some(sent(index, Began::Played { waited_ms }, sent_packets))
+            }
+            Start::Waited { index, due_ms } => {
+                let played = run.plan.plays.iter().find(|p| p.index == index);
+                let lasts_ms = played.map_or(0, super::plan::Played::lasts_ms);
+                Some(sent(index, Began::Waited { due_ms, lasts_ms }, Vec::new()))
+            }
+            Start::Unplayed { .. } | Start::Ended { .. } => None,
         })
-        .collect();
-    for start in &run.starts {
-        let Start::Waited { index, due_ms } = *start else { continue };
-        let played = run.plan.plays.iter().find(|p| p.index == index);
-        let lasts_ms = played.map_or(0, super::plan::Played::lasts_ms);
-        streams.push(sent(index, Began::Waited { due_ms, lasts_ms }, Vec::new()));
-    }
-    streams
+        .collect()
+}
+
+/// The streams `run`'s endpoint was to play that have no outcome, or more
+/// than one.
+fn unaccounted(run: &LegRun) -> Vec<Unaccounted> {
+    run.plan
+        .plays
+        .iter()
+        .filter_map(|played| {
+            let outcomes = run.starts.iter().filter(|s| s.index() == played.index).count();
+            (outcomes != 1).then(|| Unaccounted {
+                leg: run.plan.leg.clone(),
+                stream: played.index,
+                outcomes: count(outcomes),
+            })
+        })
+        .collect()
 }
 
 /// The end of what a stream of `run` is counted to where no listener heard
@@ -325,6 +350,19 @@ fn judged(
     }
 }
 
+/// The streams of `run`'s actor its endpoint did not play, and why: those
+/// its plan set aside, and those the run did, in index order.
+fn unplayed(run: &LegRun) -> Vec<(usize, String)> {
+    let planned = run.plan.unplayed.iter().map(|u| (u.index, u.why.clone()));
+    let ran = run.starts.iter().filter_map(|start| match start {
+        Start::Unplayed { index, why } => Some((*index, why.clone())),
+        Start::Played { .. } | Start::Waited { .. } | Start::Ended { .. } => None,
+    });
+    let mut unplayed: Vec<(usize, String)> = planned.chain(ran).collect();
+    unplayed.sort_by_key(|(index, _)| *index);
+    unplayed
+}
+
 fn count(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
@@ -352,13 +390,13 @@ fn leg_figures(trace: &MediaTrace, run: &LegRun, sent_ssrcs: &BTreeSet<u32>) -> 
         stated: run.stated.iter().map(|s| s.rtp).collect(),
         reference_streams: streams,
         reference_packets: packets,
-        unplayed: run.plan.unplayed.iter().map(|u| (u.index, u.why.clone())).collect(),
+        unplayed: unplayed(run),
         ended_before: run
             .starts
             .iter()
             .filter_map(|s| match s {
                 Start::Ended { index } => Some(*index),
-                Start::Played { .. } | Start::Waited { .. } => None,
+                Start::Played { .. } | Start::Unplayed { .. } | Start::Waited { .. } => None,
             })
             .collect(),
         replaced: run
@@ -366,7 +404,10 @@ fn leg_figures(trace: &MediaTrace, run: &LegRun, sent_ssrcs: &BTreeSet<u32>) -> 
             .iter()
             .filter_map(|s| match s {
                 Start::Played { index, replaced: Some(earlier), .. } => Some((*index, *earlier)),
-                Start::Played { .. } | Start::Waited { .. } | Start::Ended { .. } => None,
+                Start::Played { .. }
+                | Start::Unplayed { .. }
+                | Start::Waited { .. }
+                | Start::Ended { .. } => None,
             })
             .collect(),
     }

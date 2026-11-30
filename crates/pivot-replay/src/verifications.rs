@@ -80,10 +80,10 @@ impl Gates {
         self.gates.iter().map(|gate| gate.name)
     }
 
-    /// The line `failure` belongs to: `media` for a stream's media lost, the
-    /// first gate that charges it, else the call.
+    /// The line `failure` belongs to: `media` for a stream's media lost or
+    /// unaccounted, the first gate that charges it, else the call.
     pub fn line_of(&self, failure: &Finding) -> &'static str {
-        if matches!(failure, Finding::MediaLost { .. }) {
+        if crate::media::report::is_media(failure) {
             return crate::media::report::MEDIA;
         }
         self.gates.iter().find(|gate| (gate.charges)(failure)).map_or(CALL, |gate| gate.name)

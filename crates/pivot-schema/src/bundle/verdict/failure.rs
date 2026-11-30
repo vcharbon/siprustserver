@@ -216,6 +216,11 @@ pub enum Failure {
         lost_ms: u64,
         fails_past_ms: u64,
     },
+    /// A stream an endpoint was to play came out of the run with `outcomes`
+    /// outcomes, where it has one: judged, not played for a stated reason,
+    /// or ended before it was due. `stream` indexes the document's
+    /// `media.streams`.
+    MediaUnaccounted { stream: usize, from_leg: String, outcomes: u64 },
 }
 
 impl Failure {
@@ -370,7 +375,7 @@ impl std::fmt::Display for Failure {
                  user {dialled:?}, the capture shows {captured:?}"
             ),
             Failure::MediaLost { stream, from_leg, to_leg, at_start, lost_ms, fails_past_ms } => {
-                let lost = if *at_start { "cut at its start" } else { "lost after its start" };
+                let lost = if *at_start { "missed at its start" } else { "lost after its start" };
                 let to = to_leg.as_deref().map_or("no endpoint".to_string(), |l| format!("leg {l}"));
                 write!(
                     f,
@@ -378,6 +383,16 @@ impl std::fmt::Display for Failure {
                      {fails_past_ms} ms a listener's loss fails at"
                 )
             }
+            Failure::MediaUnaccounted { stream, from_leg, outcomes } => write!(
+                f,
+                "stream {stream} of leg {from_leg} came out of the run with {} where a stream an \
+                 endpoint was to play has one: judged, not played for a stated reason, or ended \
+                 before it was due",
+                match outcomes {
+                    0 => "no outcome".to_string(),
+                    n => format!("{n} outcomes"),
+                }
+            ),
         }
     }
 }

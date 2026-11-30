@@ -41,13 +41,27 @@ pub enum Start {
     /// It played, after waiting `waited_ms` past its due instant for the
     /// system to state an address on the leg (0 where one was stated), and
     /// `replaced` the stream before it while that one still had packets to
-    /// send.
-    Played { index: usize, waited_ms: u64, replaced: Option<usize> },
+    /// send. `ssrc` is the source its player gave it.
+    Played { index: usize, waited_ms: u64, replaced: Option<usize>, ssrc: Option<u32> },
+    /// It never played, for the reason `why`.
+    Unplayed { index: usize, why: String },
     /// It fell due at `due_ms` and was still waiting when its leg's media
     /// ended, or the run did: it owed all it would have sent from then.
     Waited { index: usize, due_ms: u64 },
     /// Its leg's media ended before it was due.
     Ended { index: usize },
+}
+
+impl Start {
+    /// The stream's index in the document's `media.streams`.
+    pub fn index(&self) -> usize {
+        match self {
+            Start::Played { index, .. }
+            | Start::Unplayed { index, .. }
+            | Start::Waited { index, .. }
+            | Start::Ended { index } => *index,
+        }
+    }
 }
 
 /// What the director does for the fold.
@@ -227,7 +241,7 @@ impl LegFold {
         let first = !self.starts.iter().any(|s| matches!(s, Start::Played { .. }));
         let replaced = self.playing.filter(|(_, until)| *until > now_ms).map(|(index, _)| index);
         self.playing = Some((index, now_ms.saturating_add(lasts_ms)));
-        self.starts.push(Start::Played { index, waited_ms, replaced });
+        self.starts.push(Start::Played { index, waited_ms, replaced, ssrc: None });
         Some(Act::Play { index, to, restart: !first })
     }
 
@@ -250,13 +264,31 @@ impl LegFold {
         }
     }
 
+    /// Stream `index`'s play, the latest, carries the source `ssrc`.
+    pub fn played(&mut self, index: usize, ssrc: u32) {
+        let latest = self.starts.iter_mut().rev().find_map(|start| match start {
+            Start::Played { index: played, ssrc, .. } if *played == index => Some(ssrc),
+            _ => None,
+        });
+        if let Some(latest) = latest {
+            *latest = Some(ssrc);
+        }
+    }
+
     /// The leg at the run's end, `now_ms`: the instant its media ended, a
-    /// refusal standing on its initial INVITE its end. Every stream whose
-    /// step was met has its outcome.
+    /// refusal standing on its initial INVITE its end. Every stream it was
+    /// to play has its outcome: one whose step was never met is unplayed.
     pub fn finish(&mut self, now_ms: u64) -> u64 {
         let ended_ms = *self.ended_ms.get_or_insert(self.refused_ms.unwrap_or(now_ms));
         self.waiting.append(&mut self.scheduled);
         self.close_waiting(ended_ms);
+        for played in &self.plan.plays {
+            let decided = self.starts.iter().any(|start| start.index() == played.index);
+            if !decided && !self.met.contains(&played.stream.start.step) {
+                let why = format!("its start step `{}` was never met", played.stream.start.step);
+                self.starts.push(Start::Unplayed { index: played.index, why });
+            }
+        }
         ended_ms
     }
 }

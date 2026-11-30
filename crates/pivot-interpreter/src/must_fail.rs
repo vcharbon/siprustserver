@@ -156,7 +156,8 @@ fn class(failure: &Failure) -> Class {
         // is a statement every lane holds the system to.
         Failure::CheckFailed { .. }
         | Failure::DialledUserDiffers { .. }
-        | Failure::MediaLost { .. } => Class::Structural,
+        | Failure::MediaLost { .. }
+        | Failure::MediaUnaccounted { .. } => Class::Structural,
 
         // The run could not EMIT what the document states: a send that failed, a
         // deviation this interpreter cannot reproduce, a ladder it cannot pace,

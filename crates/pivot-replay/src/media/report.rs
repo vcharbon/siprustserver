@@ -94,7 +94,13 @@ pub fn judge(
             [run.local, SocketAddr::new(run.local.ip(), run.local.port().saturating_add(1))]
         })
         .collect();
-    let failures = figures.streams.iter().flat_map(|stream| failures_of(stream, quality)).collect();
+    let lost = figures.streams.iter().flat_map(|stream| failures_of(stream, quality));
+    let unaccounted = figures.unaccounted.iter().map(|u| Finding::MediaUnaccounted {
+        stream: u.stream,
+        from_leg: u.leg.clone(),
+        outcomes: u.outcomes,
+    });
+    let failures = lost.chain(unaccounted).collect();
     let media = MediaReport {
         mode: "shape".into(),
         audio: "synthetic".into(),
@@ -277,16 +283,18 @@ fn informative(name: &str, message: String) -> Line {
     Line { informative: true, ..line(name, Answer::Pass, message) }
 }
 
-/// The `media` line: failing where the verdict holds a `media-lost`
-/// failure, naming the first and how many more; else a pass saying the
-/// worst figures and each degradation.
+/// Whether `failure` is the cell's media's: a stream lost, or a stream
+/// with no outcome or several.
+pub fn is_media(failure: &Finding) -> bool {
+    matches!(failure, Finding::MediaLost { .. } | Finding::MediaUnaccounted { .. })
+}
+
+/// The `media` line: failing where the verdict holds a media failure
+/// ([`is_media`]), naming the first and how many more; else a pass saying
+/// the worst figures and each degradation.
 fn deciding(media: &MediaReport, verdict: &RunVerdict) -> Line {
-    let lost: Vec<(usize, &Finding)> = verdict
-        .failures
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| matches!(f, Finding::MediaLost { .. }))
-        .collect();
+    let lost: Vec<(usize, &Finding)> =
+        verdict.failures.iter().enumerate().filter(|(_, f)| is_media(f)).collect();
     if let Some((_, first)) = lost.first() {
         let more = match lost.len() {
             1 => String::new(),

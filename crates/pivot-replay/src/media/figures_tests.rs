@@ -76,7 +76,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             plan: plan("A", vec![played(stream)]),
             local: addr(ALICE),
             stated: stated(RELAY_A),
-            starts: vec![Start::Played { index: 0, waited_ms: 0, replaced: None }],
+            starts: vec![Start::Played { index: 0, waited_ms: 0, replaced: None, ssrc: Some(0xA) }],
             ended_ms: 10_000,
         },
         LegRun {
@@ -205,8 +205,8 @@ fn each_play_is_matched_to_its_own_source_whatever_the_plays_before_sent() {
     second.index = 1;
     runs[0].plan.plays.push(second);
     runs[0].starts = vec![
-        Start::Played { index: 0, waited_ms: 0, replaced: None },
-        Start::Played { index: 1, waited_ms: 0, replaced: None },
+        Start::Played { index: 0, waited_ms: 0, replaced: None, ssrc: Some(0xC) },
+        Start::Played { index: 1, waited_ms: 0, replaced: None, ssrc: Some(0xB) },
     ];
     let records: Vec<_> = sent_and_relayed(10, &(0..10).collect::<Vec<u16>>())
         .into_iter()
