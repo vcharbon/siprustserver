@@ -175,7 +175,7 @@ tolerated (§3).
     | `net_loss` | fault | netem loss on one pod for `duration_s` |
     | `tcp_reset` | fault | reset new TCP connections to one pod's port for `duration_s` |
     | `cpu_starve` | fault | cap the CPU of one pod (pick `one`) or all (pick `all`) for `duration_s` |
-    | `node_stop` | fault | stop the nodes `node_selector` names, or the node that hosts a pod of the selector; start them at heal; with `internal_vip`, time the withdrawal of the VIPs' routes |
+    | `node_stop` | fault | stop the nodes `node_selector` names, or the node that hosts a pod of the selector; start them at heal, each at the kubelet address inject recorded; with `internal_vip`, time the withdrawal of the VIPs' routes |
     | `partition` | fault | cut the network between the targets and their peers for `duration_s` (Chaos Mesh); by default one worker from the others, the replication link |
     | `sip_loss` | fault | netem loss, duplication and delay on one pod's SIP datagrams only, for `duration_s` |
     | `io_stall` | fault | delay the file operations of one pod's volume for `duration_s` (Chaos Mesh) |
@@ -251,8 +251,9 @@ made. A run profile joins the two.
    `protocol_anomaly`) and an `unexpected_ending` after answer take no budget
    by default: an established call is what HA protects, and a call answered
    where the treatment should have refused it is a treatment that stopped
-   working. A budget may allow in-dialog impacts by class and detail
-   (`in_dialog`) only for a fault whose stated mechanism outlasts an
+   working. A budget may allow in-dialog impacts by class and detail, or the
+   detail's leading words such as an RFC audit finding's rule id
+   (`in_dialog`), only for a fault whose stated mechanism outlasts an
    in-dialog transaction's timeout (a total outage) or reorders a dialog's
    requests, which an RFC-compliant receiver refuses (RFC 3261 §12.2.2),
    each impact charged to the window holding its instant. One exception for the unexpected ending: a catalog

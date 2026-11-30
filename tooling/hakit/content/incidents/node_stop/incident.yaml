@@ -4,7 +4,9 @@ description: >-
   Stop the kind nodes node_selector names, or else the node hosting one
   target pod (pick one) or every target pod (pick all), for duration_s, then
   start them: the loss of a machine and of every
-  pod on it. Its pods come back on the same node. The probe waits until every
+  pod on it. Its pods come back on the same node. A node keeps its kubelet
+  address across the restart: inject records each node's, and heal sets it
+  back if the start changed it and waits for the node Ready at it. The probe waits until every
   pod bound to it is Ready again. With internal_vip set (the targets are front
   proxies), inject also measures, from the stop, when the stopped nodes left
   each VIP's next hops in the host's table (a router reads a node dead by

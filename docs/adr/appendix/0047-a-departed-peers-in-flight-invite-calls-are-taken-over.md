@@ -503,9 +503,10 @@ the call has one CDR.
   `verdict_meets_a_down_stream.rs`, the unanswering-host cell). The connect resolves the
   peer's address first, within the lookup bound (`B2BUA_REPL_LOOKUP_TIMEOUT_MS`, 2 s),
   and a process frozen behind a kernel that still takes the connect sends no frame, its
-  stream left at the idle bound again (`repl/verdict_confirmation_tests.rs`). So a node
-  lost whole is taken over at most idle + lookup + connect after the verdict, plus idle
-  once more for a frozen process: 6 to 8 s by default. A live peer whose stream stalls
+  stream left at the idle bound again (`repl/verdict_confirmation_tests.rs`). The idle
+  bound is below the shortest verdict (checked at render), so a node lost whole has its
+  stream left before the verdict and is taken over at most lookup + connect after it,
+  plus idle once more for a frozen process: 4 to 6 s by default. A live peer whose stream stalls
   longer than the idle bound is pulled again from its watermark.
 - **A refuted verdict is spent until the worker answers.** The proxy tells one notice per
   health change; a primary read dead that sends one frame on the backup's reconnect

@@ -362,7 +362,10 @@ calls' limiter releases get a flush bound of their own once the endings left,
 so such a drain returns by its grace plus twice its flush bound. A party's
 later request for an ended call reaches a worker that holds no copy, which
 answers `481`, or, when neither owner the cookie names is alive, is dropped
-by the proxy (§8). A
+by the proxy (§8). A returned primary that has not yet read ready leaves such
+a request unanswered instead, its server transaction relinquished, so the
+sender's next copy finds the call its reclaim brings
+(`liveness_on_the_probe.rs`, the in-place restart cell). A
 kill is not transparent: under `applied` the backup holds every write whose
 effects left before the cap, and an ACK the kill takes after the backup applied
 its write is re-sent by the copy to the callee's 2xx repeat (RFC 3261

@@ -132,7 +132,9 @@ taken only with the queue empty, and a quiescent or caught-up one only if it sti
 once the flush is done, since the worker serves its calls meanwhile; the drain never
 outlasts the grace plus the flush, or the grace plus two flushes when its grace ended calls
 (their releases are flushed after they leave).
-Once the drain returned, the CDR sink closes within `B2BUA_DRAIN_CDR_FLUSH_MS`; the worker
+Once the drain returned, the worker's turns stop, so no turn ends a call once the sink takes
+no more records and the calls still live stay their backups', then the CDR sink closes
+within `B2BUA_DRAIN_CDR_FLUSH_MS` (`drain_exit_meets_a_relayed_bye.rs`); the worker
 then waits, at most `B2BUA_DRAIN_HEAD_READ_MS` (3 s: the puller's longest reconnect backoff,
 2 s, and a reconnect), for every peer still in its membership that read its flows under this
 incarnation to report applying their heads, a drain that ran to its grace included. The

@@ -72,3 +72,9 @@ interval after.
   `replication::link_env::tests`, `replication::repl_resolver::tests` (the
   lookup bound); `failover-harness` `silent_replication_stream` (calls across a
   silent stream, fully released).
+- Accepted residual, no cell: a confirmation whose one connect reopens the
+  stream of a frozen peer (its kernel accepts) waits on that stream for the
+  silence bound and one tick, which races the stream's own idle end of the
+  same length. On a loaded host the idle end can fire after the bound, and the
+  open stream, silent since the verdict, refutes it. The backup confirms one
+  silence period later; the calls it takes over are answered late, none lost.

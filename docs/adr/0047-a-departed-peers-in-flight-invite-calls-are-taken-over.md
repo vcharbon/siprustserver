@@ -26,17 +26,16 @@ silent callee (W2b), and a re-INVITE round not yet in the replica (W2).
 ### D1. A peer that leaves the membership set is announced once
 
 A peer whose ordinal left the membership is parked once its death is confirmed, and the
-router is sent `PeerDeparted(ordinal)`, once per real stop. A front proxy's dead verdict is
-the second trigger (ADR-0050 §3): the signed `X-Worker-Dead` notice on an out-of-dialog
-OPTIONS, told when its `HEALTH_THRESHOLD`-th probe goes unanswered (2.6 to 3.6 s after the
-death by default). A notice naming this node is ignored. A message a proxy routes here is
-the third: while this node hears the call's primary, it is relayed there unchanged.
+router told `PeerDeparted(ordinal)` once per real stop. A front proxy's dead verdict is the
+second trigger (ADR-0050 §3): the signed `X-Worker-Dead` notice on an out-of-dialog OPTIONS,
+told at its `HEALTH_THRESHOLD`-th unanswered probe. A notice naming this node is ignored. A
+message a proxy routes here is the third, relayed unchanged to a primary this node hears.
 
-The backup confirms each on its own Backup flow from that peer: the stream ends with no
-frame, or one immediate connect is refused or runs out its bound (ADR-0045 6, 11). A frame
+The backup confirms each on its Backup flow from that peer: the stream ends with no
+frame, or one immediate connect is refused or runs out its bound (ADR-0045). A frame
 from the peer refutes it, unless it carries another incarnation generation, which confirms
 it. A write of a later generation stops the verdict's sweep. Two independent signals must
-agree, so a notice is advisory.
+agree: a notice is advisory.
 [Detail](appendix/0047-a-departed-peers-in-flight-invite-calls-are-taken-over.md#d1-a-peer-that-leaves-the-membership-set-is-announced-once).
 
 ### D2. The departure sweep takes over the calls with an INVITE in flight
@@ -93,7 +92,7 @@ handed to the router, which queues the copy's stand-down on the call's own queue
 stands down when the primary's body covers every write the copy made and every request whose
 final only the copy sees, or when the primary deleted the call. Standing down releases the
 copy local-only: timers cancelled, transactions relinquished (ADR-0034), nothing written, no
-CDR. Past the applied reclaim write, the backup serves a routed message only as D1 lets it.
+CDR. Once the reclaim write is applied, the backup treats a routed message as D1 says.
 One owner acts on an outside service's answer. An unanswered teardown never ends an
 answered call: both replication gates order bodies by `call::helpers::lifecycle_behind`.
 [Detail](appendix/0047-a-departed-peers-in-flight-invite-calls-are-taken-over.md#d7-a-returning-primary-takes-its-swept-calls-back).
@@ -111,8 +110,8 @@ replica's TTL reap while the peer reads dead and not ready.
 ## Residuals
 
 A death no proxy reads dead stays reactive. A primary read dead while it lives behind a
-two-plane partition may see its calls dialled twice. A node lost whole is taken over 6 to 8 s
-after the verdict by default. A primary that neither returns nor leaves the set loses the CDRs
+two-plane partition may see its calls dialled twice. A node lost whole is taken over within
+4 s of the verdict by default, a frozen one 6 s. A primary that neither returns nor leaves the set loses the CDRs
 its backup deferred to it unless the reap reads it dead and not ready, and one that
 reconciled a deferred end then departed draws two.
 Every residual with its cell:

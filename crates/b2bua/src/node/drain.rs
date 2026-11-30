@@ -119,12 +119,12 @@ impl B2buaCore {
     /// stop first, so no turn ends a call once the sink takes no more records,
     /// the calls still live left to their backups as the caught-up exit
     /// leaves them; the CDR sink closes within `bounds.cdr_flush`, then the
-    /// worker waits, at most
-    /// `bounds.head_read`, for every peer still in its membership that read
-    /// its flows under this incarnation to report applying their heads. The
-    /// writes it made last, the endings its grace made included, are then
-    /// read before its streams end, so its departure leaves no stale copy to
-    /// take over. Returns the peers still behind when it stopped waiting.
+    /// worker waits, at most `bounds.head_read`, for every peer still in its
+    /// membership that read its flows under this incarnation to report
+    /// applying their heads. The writes it made last, the endings its grace
+    /// made included, are then read before its streams end, so its departure
+    /// leaves no stale copy to take over. Returns the peers still behind when
+    /// it stopped waiting.
     pub async fn close_drained(&self, bounds: DrainBounds) -> Vec<String> {
         self.ctx.dispatcher.halt();
         self.cdr().close(Instant::now() + bounds.cdr_flush).await;
