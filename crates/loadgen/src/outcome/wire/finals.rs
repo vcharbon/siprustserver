@@ -1,8 +1,9 @@
 //! Which finals fail a side's in-dialog requests: a non-2xx unless the
 //! request was in flight as a BYE ended its dialog (or, for a 487, the leg
-//! it was relayed toward), a retry the final asked for superseded it, or the
-//! call's losses explain it (a 481 or a 500, ADR-0071); and what is left
-//! unanswered.
+//! it was relayed toward; for a 481, as the non-2xx final to the side's
+//! initial INVITE ended its early dialogs), a retry the final asked for
+//! superseded it, or the call's losses explain it (a 481 or a 500,
+//! ADR-0071); and what is left unanswered.
 
 use std::collections::HashMap;
 
@@ -98,10 +99,15 @@ pub(super) struct Took {
 
 /// What a side's in-dialog finals are judged against: the requests it sent
 /// while another awaited its final, the BYEs that left or reached it or
-/// another side of the call, its refusals a retry may supersede, and its
-/// 487s a BYE arriving soon after may still excuse.
+/// another side of the call, whether its setup was refused, its refusals a
+/// retry may supersede, and its 487s a BYE arriving soon after may still
+/// excuse.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Finals {
+    /// A non-2xx final to the side's initial INVITE reached it (the caller)
+    /// or left it (a leg): every early dialog of that INVITE ended (RFC 3261
+    /// §12.1.2).
+    setup_refused: bool,
     /// The in-dialog requests the side sent while another of its requests
     /// awaited a final, on a call whose loss model loses copies, until none
     /// does or 64·T1 passed: those a refused request's 500 may have arrived
@@ -120,6 +126,19 @@ pub(crate) struct Finals {
 }
 
 impl Finals {
+    /// A non-2xx final to the side's initial INVITE reached the caller or
+    /// left the leg: a 481 arriving from now on answers a request on an
+    /// early dialog that final ended.
+    pub(super) fn setup_refused(&mut self) {
+        self.setup_refused = true;
+    }
+
+    /// The caller sent a new initial INVITE: its early dialogs are those of
+    /// that INVITE, which no final ended yet.
+    pub(super) fn setup_restarted(&mut self) {
+        self.setup_refused = false;
+    }
+
     /// A BYE left the side (`sent`) or reached it at `now`: the 487 failures
     /// of `failures` that arrived at most T2 before it answered requests
     /// pending as it ended the dialog (RFC 3261 §15.1.2), and go. Returns
@@ -215,8 +234,9 @@ impl Finals {
     }
 
     /// The final `answer` to the side's request `req` arrived at `now`: a
-    /// failure joins `failures` unless a BYE other than the request ended its
-    /// dialog first (a 481, RFC 3261 §12.2.2), a BYE on its dialog, or on
+    /// failure joins `failures` unless a BYE other than the request, or a
+    /// non-2xx final to the side's initial INVITE, ended its dialog first (a
+    /// 481, RFC 3261 §12.1.2, §12.2.2), a BYE on its dialog, or on
     /// another side of the call that was sent a request of its method after
     /// it, came within T2 of it after it was sent (a 487, §15.1.2), or the
     /// call's losses explain it: a 481 behind a lost BYE of the peer
@@ -233,7 +253,8 @@ impl Finals {
         let fails = match code {
             ..300 => false,
             481 => {
-                !self.byes.iter().any(|b| req.other_than(b))
+                !self.setup_refused
+                    && !self.byes.iter().any(|b| req.other_than(b))
                     && !answer.on_an_ended_dialog(req.placed)
             }
             487 => {

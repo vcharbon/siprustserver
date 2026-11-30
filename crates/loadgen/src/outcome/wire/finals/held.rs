@@ -9,7 +9,8 @@ use super::{Awaiting, Bye, Finals, OtherBye, SentRequest, Took};
 
 impl HeldBytes for Finals {
     fn held_bytes(&self) -> usize {
-        let Finals { overtakers, byes, other_byes, took, retriable, terminated } = self;
+        let Finals { setup_refused: _, overtakers, byes, other_byes, took, retriable, terminated } =
+            self;
         overtakers.held_bytes()
             + byes.held_bytes()
             + other_byes.held_bytes()

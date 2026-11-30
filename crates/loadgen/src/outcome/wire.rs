@@ -392,6 +392,7 @@ impl WireFacts {
     /// Forget the previous attempt's setup facts; the call's start stays.
     fn restart_setup(&mut self, cseq: u32) {
         self.invite_cseq = Some(cseq);
+        self.finals.setup_restarted();
         self.trying_at_ms = None;
         self.first_provisional_at_ms = None;
         self.setup_ended_at_ms = None;
@@ -422,6 +423,7 @@ impl WireFacts {
         if code < 300 {
             self.answered_at_ms = Some(now);
         } else {
+            self.finals.setup_refused();
             self.final_cause =
                 cause_key(header_values(raw, "Reason").into_iter().map(SipStr::from));
             self.final_retry_after_s = retry_after_seconds(
@@ -501,6 +503,9 @@ impl WireFacts {
                 }
                 if code >= 200 {
                     leg.final_code = Some(code);
+                    if code >= 300 {
+                        leg.finals.setup_refused();
+                    }
                 } else {
                     leg.early_media |= code > 100 && has_sdp(d.raw());
                 }
