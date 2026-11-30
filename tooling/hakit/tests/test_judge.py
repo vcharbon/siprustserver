@@ -244,6 +244,16 @@ def test_an_in_dialog_impact_the_window_holds_is_charged_to_its_in_dialog_allowa
     assert in_dialog == [] and unatt == []
 
 
+def test_an_in_dialog_entry_names_an_rfc_audit_finding_by_its_rule_id() -> None:
+    entry = InDialogAllowance("*", "protocol_anomaly", "dialog-cseq-skip", None, 32.0)
+    finding = ("dialog-cseq-skip charged=192.0.2.250:5060 lane=callee :: NOTIFY CSeq 3 skips on From-tag t1 "
+               "(last remote CSeq 1)")
+    assert entry.matches("ct", "protocol_anomaly", finding)
+    assert entry.matches("ct", "protocol_anomaly", "dialog-cseq-skip")
+    assert not entry.matches("ct", "protocol_anomaly", "dialog-cseq-skipped charged=192.0.2.250:5060")
+    assert not entry.matches("ct", "protocol_anomaly", "dialog-cseq-backwards charged=192.0.2.250:5060 :: x")
+
+
 def test_in_dialog_impacts_past_their_allowance_are_a_finding_of_the_window() -> None:
     w = window("001-outage", T0 + 10_000, T0 + 60_000, budget="outage")
     per, in_dialog, _ = run([stranded(f"s{i}", T0, T0 + 45_000) for i in range(3)], [w])
