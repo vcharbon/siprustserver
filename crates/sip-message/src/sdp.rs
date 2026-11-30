@@ -396,8 +396,10 @@ pub fn sdp_session_id(now_ms: i64) -> i64 {
 // ===========================================================================
 
 /// Rewrite an SDP body's replay-owned fields — connection addresses to `addr`
-/// where one is given, media ports to what `port_of` books — keeping every
-/// other byte of the body, line endings included, exactly as stored.
+/// where one is given, written in `addr`'s own family (`IP6` for an IPv6
+/// literal, else `IP4`, RFC 8866 §5.7) whatever the stored one was, media
+/// ports to what `port_of` books — keeping every other byte of the body, line
+/// endings included, exactly as stored.
 ///
 /// `port_of` is asked once per ACTIVE `m=` line, in body order, with the line's
 /// port-pair count (RFC 4566 §5.14); it returns the replacement port, or `None`
@@ -405,9 +407,10 @@ pub fn sdp_session_id(now_ms: i64) -> i64 {
 /// or disabled (RFC 3264 §5.1): it stays zero and is never offered for booking,
 /// so a caller indexing streams by booking skips it. A section whose port
 /// was rebooked has its explicit RTCP address (`a=rtcp:`, RFC 3605 §2.1) at
-/// the booked port plus one, and at `addr` where it names an IPv4 address,
-/// so that no stored address reaches the far side as a destination. A line
-/// the grammar does not fit rides verbatim rather than being guessed at.
+/// the booked port plus one, and at `addr`, in its family, where it names an
+/// address of either family, so that no stored address reaches the far side
+/// as a destination. A line the grammar does not fit rides verbatim rather
+/// than being guessed at.
 pub fn rewrite_connection_and_ports(
     sdp: &str,
     addr: Option<&str>,
@@ -417,8 +420,11 @@ pub fn rewrite_connection_and_ports(
     let mut section_booked: Option<u16> = None;
     for line in sdp.split_inclusive('\n') {
         let trimmed = line.trim_end_matches(['\r', '\n']);
-        if let (Some(addr), true) = (addr, trimmed.starts_with("c=IN IP4 ")) {
-            out.push_str("c=IN IP4 ");
+        let connection = trimmed.starts_with("c=IN IP4 ") || trimmed.starts_with("c=IN IP6 ");
+        if let (Some(addr), true) = (addr, connection) {
+            out.push_str("c=IN ");
+            out.push_str(family(addr));
+            out.push(' ');
             out.push_str(addr);
         } else if trimmed.starts_with("m=") {
             let (rewritten, booked) = rewrite_media_line(trimmed, &mut port_of);
@@ -479,11 +485,12 @@ fn rewrite_media_line(
     (out, Some(booked))
 }
 
-/// The `a=rtcp:<port>[ IN IP4 <address>]` line (RFC 3605 §2.1) of a section
-/// whose RTP port was booked `booked`: at `booked + 1`, and at `addr` where
-/// the line names an IPv4 address and one is given; `None` where `line` is
-/// no such attribute (another attribute, an RTCP address naming no IPv4
-/// one, a port the grammar does not fit), which then rides as stored.
+/// The `a=rtcp:<port>[ IN IP4|IP6 <address>]` line (RFC 3605 §2.1) of a
+/// section whose RTP port was booked `booked`: at `booked + 1`, and at `addr`
+/// in its own family where the line names an address and one is given;
+/// `None` where `line` is no such attribute (another attribute, an address
+/// of another network type, a port the grammar does not fit), which then
+/// rides as stored.
 fn rewrite_rtcp(line: &str, booked: u16, addr: Option<&str>) -> Option<String> {
     let value = line.strip_prefix("a=rtcp:")?;
     let (port, address) = match value.split_once(' ') {
@@ -497,9 +504,25 @@ fn rewrite_rtcp(line: &str, booked: u16, addr: Option<&str>) -> Option<String> {
     match address {
         None => Some(format!("a=rtcp:{rtcp}")),
         Some(address) => {
-            let stored = address.strip_prefix("IN IP4 ")?;
-            Some(format!("a=rtcp:{rtcp} IN IP4 {}", addr.unwrap_or(stored)))
+            let stored = ["IP4", "IP6"].into_iter().find_map(|fam| {
+                address.strip_prefix("IN ")?.strip_prefix(fam)?.strip_prefix(' ').map(|a| (fam, a))
+            });
+            let (fam, at) = match (addr, stored?) {
+                (Some(addr), _) => (family(addr), addr),
+                (None, stored) => stored,
+            };
+            Some(format!("a=rtcp:{rtcp} IN {fam} {at}"))
         }
+    }
+}
+
+/// The address type `addr` is written with on an SDP line: `IP6` for an IPv6
+/// literal, else `IP4` (RFC 8866 §5.7).
+fn family(addr: &str) -> &'static str {
+    if addr.parse::<std::net::Ipv6Addr>().is_ok() {
+        "IP6"
+    } else {
+        "IP4"
     }
 }
 
