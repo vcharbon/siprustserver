@@ -84,17 +84,28 @@ impl Request<'_> {
 #[derive(Debug, Clone, PartialEq)]
 struct OtherBye {
     at_ms: i64,
-    /// The in-dialog requests that side had been sent when the BYE came.
+    /// The latest of each method's in-dialog requests that side had been
+    /// sent when the BYE came.
     took: Vec<Took>,
 }
 
-/// One in-dialog request a side was sent (ACK and CANCEL aside): delivered,
-/// or dropped by the loss model on its way to it; its first copy.
+/// The latest first copy of the in-dialog requests of `method` a side was
+/// sent (ACK and CANCEL aside), delivered or dropped by the loss model on its
+/// way to it.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Took {
     method: String,
-    cseq: u32,
     at_ms: i64,
+}
+
+/// The in-dialog requests of one method a side was sent: the latest first
+/// copy, and the CSeq number and arrival of each first copy of the last
+/// 64·T1, a later copy of which is a retransmission (RFC 3261 §17.1.2.2: a
+/// client transaction re-sends until Timer B or F fires).
+#[derive(Debug, Clone, PartialEq)]
+struct Taken {
+    latest: Took,
+    recent: Vec<(u32, i64)>,
 }
 
 /// What a side's in-dialog finals are judged against: the requests it sent
@@ -114,14 +125,17 @@ pub(crate) struct Finals {
     /// behind.
     overtakers: Vec<SentRequest>,
     byes: Vec<Bye>,
+    /// The BYEs of other sides of the call that came at most T2 ago: those a
+    /// 487 the side takes may still answer a request pending as they ended.
     other_byes: Vec<OtherBye>,
-    /// The in-dialog requests the side was sent.
-    took: Vec<Took>,
+    /// The in-dialog requests the side was sent, by method.
+    took: Vec<Taken>,
     /// A 491, or a 500 with a Retry-After, to a re-INVITE or UPDATE, with the
     /// refused CSeq number: the side's next request of that method numbered
     /// above it retries it (RFC 3261 §14.1).
     retriable: Vec<(WireFailure, u32)>,
-    /// Each 487 failure, with when its request was sent.
+    /// The 487 failures that arrived at most T2 ago, with when their request
+    /// was sent: those a BYE coming now may still excuse.
     terminated: Vec<(WireFailure, i64)>,
 }
 
@@ -158,17 +172,26 @@ impl Finals {
         new
     }
 
-    /// The side was sent the in-dialog request `method` `cseq` at `now`,
-    /// delivered or dropped on its way.
+    /// The side was sent a copy of the in-dialog request `method` `cseq` at
+    /// `now`, delivered or dropped on its way: its first copy unless one of
+    /// that number came within 64·T1.
     pub(super) fn took(&mut self, method: &str, cseq: u32, now: i64) {
-        if !self.took.iter().any(|t| t.method == method && t.cseq == cseq) {
-            self.took.push(Took { method: method.to_string(), cseq, at_ms: now });
+        let Some(taken) = self.took.iter_mut().find(|t| t.latest.method == method) else {
+            let latest = Took { method: method.to_string(), at_ms: now };
+            self.took.push(Taken { latest, recent: vec![(cseq, now)] });
+            return;
+        };
+        taken.recent.retain(|(_, at)| now - at <= TXN_LIFETIME_MS);
+        if !taken.recent.iter().any(|(number, _)| *number == cseq) {
+            taken.recent.push((cseq, now));
+            taken.latest.at_ms = now;
         }
     }
 
-    /// The in-dialog requests the side was sent so far.
+    /// The latest first copy of each method's in-dialog requests the side
+    /// was sent so far.
     pub(super) fn requests_taken(&self) -> Vec<Took> {
-        self.took.clone()
+        self.took.iter().map(|t| t.latest.clone()).collect()
     }
 
     /// A BYE first left or reached another side of the call at `now`, that
@@ -180,12 +203,14 @@ impl Finals {
             took.iter().any(|t| t.method == failure.method && t.at_ms >= sent_at)
         };
         Self::forget_ended(&mut self.terminated, failures, now, relayed);
+        self.other_byes.retain(|b| now - b.at_ms <= T2_MS);
         self.other_byes.push(OtherBye { at_ms: now, took });
     }
 
     /// Forget the 487 failures of `terminated` and `failures` a BYE at `now`
     /// excuses: sent before it, arrived at most T2 before it, and `relayed`
-    /// toward the dialog it ended.
+    /// toward the dialog it ended. One that arrived more than T2 before it
+    /// leaves `terminated`: no later BYE excuses it.
     fn forget_ended(
         terminated: &mut Vec<(WireFailure, i64)>,
         failures: &mut Vec<WireFailure>,
@@ -193,12 +218,12 @@ impl Finals {
         relayed: impl Fn(&WireFailure, i64) -> bool,
     ) {
         terminated.retain(|(failure, sent_at)| {
-            let ended =
-                now >= *sent_at && now - failure.at_ms <= T2_MS && relayed(failure, *sent_at);
+            let near = now - failure.at_ms <= T2_MS;
+            let ended = near && now >= *sent_at && relayed(failure, *sent_at);
             if ended {
                 forget(failures, failure);
             }
-            !ended
+            near && !ended
         });
     }
 
@@ -274,6 +299,7 @@ impl Finals {
         let (method, placed) = (req.method.to_string(), answer.failed(req.placed));
         let failure = WireFailure { at_ms: now, method, code: Some(code), placed };
         if code == 487 {
+            self.terminated.retain(|(earlier, _)| now - earlier.at_ms <= T2_MS);
             self.terminated.push((failure.clone(), req.sent_at));
         }
         if retriable(req.method, code, answer.d.raw()) {
@@ -343,3 +369,7 @@ pub(super) fn unanswered(pending: &Pending) -> Vec<WireFailure> {
 #[cfg(test)]
 #[path = "finals_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "finals_took_tests.rs"]
+mod took_tests;

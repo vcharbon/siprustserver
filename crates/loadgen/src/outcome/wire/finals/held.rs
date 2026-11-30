@@ -5,7 +5,7 @@
 
 use scenario_harness::held::HeldBytes;
 
-use super::{Awaiting, Bye, Finals, OtherBye, SentRequest, Took};
+use super::{Awaiting, Bye, Finals, OtherBye, SentRequest, Taken, Took};
 
 impl HeldBytes for Finals {
     fn held_bytes(&self) -> usize {
@@ -50,7 +50,14 @@ impl HeldBytes for OtherBye {
 
 impl HeldBytes for Took {
     fn held_bytes(&self) -> usize {
-        let Took { method, cseq: _, at_ms: _ } = self;
+        let Took { method, at_ms: _ } = self;
         method.held_bytes()
+    }
+}
+
+impl HeldBytes for Taken {
+    fn held_bytes(&self) -> usize {
+        let Taken { latest, recent } = self;
+        latest.held_bytes() + recent.held_bytes()
     }
 }
