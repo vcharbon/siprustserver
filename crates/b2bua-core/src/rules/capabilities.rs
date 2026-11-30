@@ -29,8 +29,10 @@
 //! 200 carries the answerer's lines as they came; and on nothing else it
 //! relays. A
 //! relayed value is not an explicit update and never outranks a declaration:
-//! the messages that carry one, the relayed requests, drop it (see
-//! [`declared_advert_headers`]).
+//! a relayed in-dialog request, a BYE minted from the peer's included, drops
+//! the peer's line of each declared half ([`declared_advert_headers`]) and
+//! states the declared one wherever the method admits the header
+//! ([`restating_declared`]).
 //!
 //! The halves resolve independently — an undeclared `Allow` is relayed while
 //! a declared `Supported` narrows the option tags, a kind's `Supported` stands
@@ -86,6 +88,30 @@ pub fn declared_advert_headers(
     sent: SentMessage<'_>,
 ) -> Vec<HeaderName> {
     b2bua_sdk::in_dialog_relay::declared_halves(features, face, sent)
+}
+
+/// `carried`, the peer's lines a request of `sent` minted on `face` carries,
+/// with each half `features` declare for it in place of the peer's line: the
+/// declared line where the method admits its header
+/// ([`sip_message::generators::admitted_on`]), and none where it does not.
+pub fn restating_declared(
+    features: Option<&FeatureActivations>,
+    face: Face,
+    sent: SentMessage<'_>,
+    carried: &mut Vec<SipHeader>,
+) {
+    let Some(set) = declared_in(features, face, sent) else { return };
+    let halves = declared_advert_headers(features, face, sent);
+    carried.retain(|h| !halves.iter().any(|name| name.matches(&h.name)));
+    let method = sip_message::Method::from_wire(sent.method);
+    for (name, value) in set.lines() {
+        if sip_message::generators::admitted_on(name.as_wire_str(), &method) {
+            carried.push(SipHeader {
+                name: SipStr::owned(name.as_wire_str()),
+                value: SipStr::owned(&value),
+            });
+        }
+    }
 }
 
 /// The declaration inside `features` for `sent` on `face`, if any.

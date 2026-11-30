@@ -100,14 +100,14 @@ pub struct GenerateInDialogRequestOpts {
     /// Remote-target override; defaults to `dialog.remote_target`. The route
     /// set still decides the Request-URI (§12.2.1.1).
     pub request_uri: Option<Uri>,
-    /// The capability set an in-dialog INVITE advertises (RFC 3261
-    /// §13.2.1 / §20.5 / §20.37 / §20.1); ignored for every other method.
-    /// `None` advertises nothing: a re-INVITE this stack originates states no
-    /// set of its own, and one it relays carries the peer's through
-    /// `extra_headers`. Precedence, most specific first: an `extra_headers`
-    /// line naming a half wins over this set — so a caller relaying a peer's
-    /// advertisement through `extra_headers` must drop it first, or the peer's
-    /// value wins.
+    /// The capability set the request advertises (RFC 3261 §13.2.1 / §20.5 /
+    /// §20.37 / §20.1), each half where the method admits its header
+    /// ([`super::capabilities::admitted_on`]). `None` advertises nothing: a
+    /// re-INVITE this stack originates states no set of its own, and a request
+    /// it relays carries the peer's through `extra_headers`. Precedence, most
+    /// specific first: an `extra_headers` line naming a half wins over this
+    /// set — so a caller relaying a peer's advertisement through
+    /// `extra_headers` must drop it first, or the peer's value wins.
     pub capabilities: Option<CapabilitySet>,
 }
 
@@ -160,16 +160,12 @@ pub fn generate_in_dialog_request(
             draft = draft.set(state.clone());
         }
     }
-    if method == InDialogMethod::Invite {
-        // Advertise the stated capability set, half by half — but never
-        // duplicate a header the caller already carries through `extra_headers`
-        // (duplicated values merge per RFC 3261 §7.3.1), which is how an
-        // explicit line stays the most specific statement.
-        if let Some(caps) = &opts.capabilities {
-            for entry in caps.entries() {
-                if !emit::carries(&opts.extra_headers, entry.name()) {
-                    draft = draft.push_entry(entry);
-                }
+    if let Some(caps) = &opts.capabilities {
+        for entry in caps.entries() {
+            let admitted =
+                super::capabilities::admitted_on(entry.name().as_wire_str(), &method.into());
+            if admitted && !emit::carries(&opts.extra_headers, entry.name()) {
+                draft = draft.push_entry(entry);
             }
         }
     }

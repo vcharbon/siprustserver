@@ -808,9 +808,9 @@ fn an_explicit_header_line_beats_the_declared_capability_set() {
     assert_eq!(supported.as_deref(), Some("timer"));
 }
 
-/// The declaration rides INVITE only — a BYE/NOTIFY carries no advertisement.
+/// The declaration rides every method that admits the header: a BYE too.
 #[test]
-fn a_declared_capability_set_is_ignored_off_the_invite_path() {
+fn a_declared_capability_set_rides_a_bye() {
     let result = generate_in_dialog_request(
         InDialogMethod::Bye,
         &dialog(),
@@ -823,8 +823,8 @@ fn a_declared_capability_set_is_ignored_off_the_invite_path() {
             ..Default::default()
         },
     );
-    assert_eq!(first_value(result.request.headers(), "Allow"), None);
-    assert_eq!(first_value(result.request.headers(), "Supported"), None);
+    assert_eq!(first_value(result.request.headers(), "Allow"), Some("INVITE"));
+    assert_eq!(first_value(result.request.headers(), "Supported"), Some("timer"));
 }
 
 #[test]
