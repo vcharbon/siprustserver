@@ -131,9 +131,29 @@ fn a_stream_no_endpoint_heard_is_cut_whole_and_a_foreign_source_is_the_system_s_
     records.push((RELAY_B, BOB, 0xF, 0, 50));
     let figures = figures_of(&trace(&records), &runs(10_000));
     let s = &figures.streams[0];
-    assert_eq!((s.to_leg.as_deref(), s.heard, s.cut_ms, s.cut), (None, 0, 200, Band::Normal));
+    assert_eq!((s.to_leg.as_deref(), s.heard, s.cut_ms), (None, 0, 200));
     assert!(s.listened, "leg B, of its call, has an endpoint");
     assert_eq!(figures.legs[1].heard_foreign, 1);
+}
+
+#[test]
+fn a_stream_its_listener_heard_none_of_is_never_normal_and_fails_past_500_ms_owed() {
+    let band_of = |packets| {
+        let figures = figures_of(&trace(&sent_and_relayed(packets, &[])), &runs(10_000));
+        figures.streams[0].cut
+    };
+    assert_eq!(band_of(1), Band::Degraded, "20 ms owed, none heard");
+    assert_eq!(band_of(10), Band::Degraded, "200 ms owed, none heard");
+    assert_eq!(band_of(25), Band::Degraded, "500 ms owed, none heard");
+    assert_eq!(band_of(26), Band::Failing, "520 ms owed, none heard");
+}
+
+#[test]
+fn a_stream_no_leg_of_its_call_can_hear_is_judged_on_its_figures_alone() {
+    let trace = trace(&sent_and_relayed(10, &[]));
+    let figures = figures(&trace, &runs(10_000), &Peers::new(), ListenerQuality::DEFAULT);
+    let s = &figures.streams[0];
+    assert_eq!((s.listened, s.cut_ms, s.cut), (false, 200, Band::Normal));
 }
 
 #[test]
