@@ -110,3 +110,45 @@ fn note<K: std::hash::Hash + Eq>(table: &Table<K>, key: K, raw: &[u8], token: u6
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use sip_message::SipParser;
+
+    use super::*;
+
+    /// A 200 to INVITE CSeq 1 under one branch, answered from the fork `tag`.
+    fn forked_2xx(tag: &str) -> Vec<u8> {
+        format!(
+            "SIP/2.0 200 OK\r\n\
+             Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-fork\r\n\
+             From: <sip:alice@127.0.0.1>;tag=at\r\n\
+             To: <sip:bob@127.0.0.1>;tag={tag}\r\n\
+             Call-ID: cid-1@127.0.0.1\r\n\
+             CSeq: 1 INVITE\r\n\
+             Content-Length: 0\r\n\r\n"
+        )
+        .into_bytes()
+    }
+
+    fn noted(tables: &RepeatTables, raw: &[u8], token: u64) -> Option<u64> {
+        let msg = crate::rfc_audit::lenient_parser().parse(raw).unwrap();
+        tables.note(raw, &msg, token)
+    }
+
+    /// A final key remembers the latest bytes noted under it (ADR-0072 §4):
+    /// the first fork's 2xx again after the second fork's is not a repeat,
+    /// and a copy right after it is a repeat of that latest sighting.
+    #[test]
+    fn a_final_key_remembers_only_its_latest_bytes() {
+        let tables = RepeatTables::default();
+        let (first, second) = (forked_2xx("b1"), forked_2xx("b2"));
+        let marks = [
+            noted(&tables, &first, 0),
+            noted(&tables, &second, 1),
+            noted(&tables, &first, 2),
+            noted(&tables, &first, 3),
+        ];
+        assert_eq!(marks, [None, None, None, Some(2)]);
+    }
+}

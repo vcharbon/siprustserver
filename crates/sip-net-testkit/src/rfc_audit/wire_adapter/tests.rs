@@ -460,3 +460,17 @@ fn a_retransmission_of_a_lost_arrival_is_the_first_copy_the_view_holds() {
         "{findings:?}",
     );
 }
+
+/// The live repeat mark has no time bound (ADR-0072 §4): a final a bind sends
+/// again byte for byte 40 s later, past the capture's 32 s envelope, is still
+/// a repeat in the audit view.
+#[test]
+fn a_final_sent_again_past_the_capture_envelope_is_still_a_repeat() {
+    let answer = resp(200, 1, "INVITE", "bt", "z9hG4bK-i1");
+    let evs = vec![sent(BOB, answer.clone(), ALICE, 0), sent(BOB, answer, ALICE, 40_000)];
+    let pass = AuditPass::new(&evs);
+    let msgs = &pass.views()[0].0.msgs;
+    assert_eq!(msgs[1].at_us - msgs[0].at_us, 40_000_000);
+    let repeats: Vec<bool> = msgs.iter().map(|m| m.repeat).collect();
+    assert_eq!(repeats, vec![false, true]);
+}
