@@ -296,14 +296,15 @@ const resultOf = (cell: string | null, lines: ReadonlyArray<{ name: string; mess
   verifications: lines.map((line) => ({ ...line, source: "replay", answer: "pass" as const, informative: true }))
 })
 
-/** Campaign run `id` of `smoke`, its lane runs `lanes`, each its own and its case results. */
+/** Campaign run `id` of `capture`, its lane runs `lanes`, each its own and its case results. */
 const campaignRun = (
   id: number,
   startedAt: string,
-  lanes: ReadonlyArray<{ lane: string; runId: number; results: ReadonlyArray<ReturnType<typeof resultOf>> }>
+  lanes: ReadonlyArray<{ lane: string; runId: number; results: ReadonlyArray<ReturnType<typeof resultOf>> }>,
+  capture = "smoke"
 ) => ({
   id,
-  capture: "smoke",
+  capture,
   env: null,
   branch: null,
   seed: null,
@@ -318,7 +319,7 @@ const campaignRun = (
     ...lane,
     status: "done",
     detail: null,
-    bundlePath: `/nowhere/sessions/smoke/run${lane.runId}`,
+    bundlePath: `/nowhere/sessions/${capture}/run${lane.runId}`,
     components: []
   }))
 })
@@ -349,6 +350,7 @@ describe("a case's replays", () => {
       {
         campaignRuns: {
           captures: Effect.succeed(["smoke", "elsewhere"]),
+          envs: () => Effect.succeed([]),
           read: (_capture, options) => Effect.succeed(options.partial === true ? [] : runs)
         }
       },
@@ -366,6 +368,88 @@ describe("a case's replays", () => {
     expect(replays[0]?.lines.map((line) => line.name)).toEqual(["media"])
     expect(replays[1]).toMatchObject({ media: null, pivotMedia: null })
     expect(replays[1]?.problem).toMatch(/^media\.json: /)
+  })
+
+  it("reads the runs of the environment the campaign page reads, and says where a bundle is not on disk", async () => {
+    const sessions = scratch()
+    fs.mkdirSync(path.join(sessions, "smoke", "run21", "alice-calls-bob"), { recursive: true })
+    const here = [
+      campaignRun(6, "2026-11-30T09:00:00.000Z", [
+        { lane: "hosted", runId: 21, results: [resultOf("alice-calls-bob", [])] },
+        { lane: "sim", runId: 20, results: [resultOf("alice-calls-bob", [])] }
+      ])
+    ]
+    const there = [
+      campaignRun(7, "2026-11-30T10:00:00.000Z", [{ lane: "hosted", runId: 30, results: [resultOf("alice-calls-bob", [])] }])
+    ]
+    const asked: Array<string | undefined> = []
+    const answer = await get(
+      values({ sessions }),
+      {
+        campaignRuns: {
+          captures: Effect.succeed(["smoke"]),
+          envs: () => Effect.succeed(["here", "there"]),
+          read: (_capture, options) => {
+            asked.push(options.env)
+            return Effect.succeed(options.partial === true ? [] : options.env === "here" ? here : there)
+          }
+        }
+      },
+      "/api/campaign-replays?case=alice-calls-bob",
+      sessions
+    )
+    const { replays } = answer.json as { replays: ReadonlyArray<{ run: number; lane: string; problem?: string }> }
+    expect(new Set(asked)).toEqual(new Set(["here"]))
+    expect(replays.map((one) => [one.run, one.lane, one.problem])).toEqual([
+      [6, "hosted", undefined],
+      [6, "sim", "bundle not on disk"]
+    ])
+  })
+
+  it("orders the replays of every campaign newest first", async () => {
+    const sessions = scratch()
+    for (const capture of ["smoke", "kept"]) fs.mkdirSync(path.join(sessions, capture), { recursive: true })
+    const byCampaign: Record<string, ReadonlyArray<ReturnType<typeof campaignRun>>> = {
+      smoke: [campaignRun(2, "2026-11-29T08:00:00.000Z", [{ lane: "sim", runId: 3, results: [resultOf("alice-calls-bob", [])] }])],
+      kept: [campaignRun(1, "2026-11-30T08:00:00.000Z", [{ lane: "sim", runId: 4, results: [resultOf("alice-calls-bob", [])] }], "kept")]
+    }
+    const answer = await get(
+      values({ sessions }),
+      {
+        campaignRuns: {
+          captures: Effect.succeed(["smoke", "kept"]),
+          envs: () => Effect.succeed([]),
+          read: (capture, options) => Effect.succeed(options.partial === true ? [] : byCampaign[capture] ?? [])
+        }
+      },
+      "/api/campaign-replays?case=alice-calls-bob",
+      sessions
+    )
+    const { replays } = answer.json as { replays: ReadonlyArray<{ campaign: string }> }
+    expect(replays.map((one) => one.campaign)).toEqual(["kept", "smoke"])
+  })
+
+  it("names a run bundle's directory with its links resolved, as the replays name the cell", async () => {
+    const sessions = scratch()
+    const cell = path.join(sessions, "smoke", "aside", "run12", "alice-calls-bob")
+    fs.mkdirSync(cell, { recursive: true })
+    fs.writeFileSync(path.join(cell, "pivot.json"), JSON.stringify({ case: { id: "alice-calls-bob" } }))
+    const linked = scratch()
+    fs.symlinkSync(cell, path.join(linked, "alice-calls-bob-hosted"))
+    const config = { ...values({ sessions }), runRoots: [{ id: "replays", label: "Replays", path: linked }] }
+    const runs = [campaignRun(4, "2026-11-30T08:00:00.000Z", [{ lane: "hosted", runId: 12, results: [resultOf("alice-calls-bob", [])] }])]
+    const members = {
+      campaignRuns: {
+        captures: Effect.succeed(["smoke"]),
+        envs: () => Effect.succeed([]),
+        read: (_capture: string, options: { readonly partial?: boolean }) => Effect.succeed(options.partial === true ? [] : runs)
+      }
+    }
+    const run = await get(config, members, "/api/runs/replays~alice-calls-bob-hosted", sessions)
+    const replays = await get(config, members, "/api/campaign-replays?case=alice-calls-bob", sessions)
+    const bundle = (run.json as { bundle: string }).bundle
+    expect(bundle).toBe(fs.realpathSync(cell))
+    expect((replays.json as { replays: ReadonlyArray<{ dir: string }> }).replays[0]?.dir).toBe(bundle)
   })
 
   it("answers none for a case no run replayed", async () => {
