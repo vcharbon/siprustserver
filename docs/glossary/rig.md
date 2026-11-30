@@ -112,17 +112,29 @@ The runner runs a chain of one.
 **Planes**:
 What a case injects around a lane's target: its signalling, its media, or both; its signalling
 alone where it states none, and its signalling beside its media where it states its media alone,
-the signalling setting up the call the media rides. A case asking for media on a lane whose target carries none runs its
-signalling alone, and its cell's informative `planes` line says media was not exercised there.
+the signalling setting up the call the media rides. A cut case asks for its media where its
+document holds a stream. A case asking for media on a lane whose target carries none runs its
+signalling alone, and its cell's informative `planes` line says media was not exercised there;
+on a lane whose target carries media, it is replayed in **shape mode** and the line says the
+mode and the streams played and not played.
 
 **Shape mode**:
 How a lane carrying media injects a case's media: each leg's endpoint plays its actor's streams
 in their captured shape and timing (talkspurts, silences, events, packet time) in a synthetic
-voice, and listens for the system's. The cell's `media` line fails on a stream cut at its start
-or lost after it past 500 ms; 200 ms to 500 ms is shown as degraded. Its figures sit in the
-bundle's `media.json`
+voice, a G.729 stream as **opaque frames** of its size and timing, and listens for the system's.
+The base asks it of a hosted lane whose target carries media for each cell asking for media,
+and rewrites every description there. The cell's `media` line fails on a stream cut at its
+start or lost after it past 500 ms; 200 ms to 500 ms is shown as degraded. Its figures sit in
+the bundle's `media.json`, its `planes` line says what was played
 ([PCAP2TEST_PIVOT_V3 §12.1](../PCAP2TEST_PIVOT_V3.md#121-shape-mode-on-the-hosted-lane)).
 _Avoid_: "media replay" alone: **exact mode** sends the captured packets themselves.
+
+**Opaque frames**:
+What shape mode sends for a payload type it does not encode but whose frame shape an RFC
+fixes, G.729 (RFC 3551 §4.5.6): frames of the right size at the right timing whose octets
+encode no speech. A system that does not transcode forwards them as it would speech, so the
+figures by SSRC, sequence and timestamp hold; the audio is not judged.
+_Avoid_: "G.729 encoding": no speech is encoded.
 
 **Registration seam**:
 What a product registers into the replay library, in process: its backend double, its simulated

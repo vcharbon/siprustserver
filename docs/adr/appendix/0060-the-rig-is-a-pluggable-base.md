@@ -536,13 +536,19 @@ where they go.
 
 A case states the planes it injects (`planes`, beside its document: `signalling`, `media`, or
 both; `signalling` where it states none, and `signalling` beside `media` where it states
-`media` alone, since the signalling sets up the call the media rides). The runner injects a case's signalling and no media
-yet. Every judged cell carries one informative line of the rig's, `planes`: `expected` what its
-case asks for, `seen` what the lane exercised; `pass` for a case asking for its signalling
-alone, else `not-checkable` with `media not exercised on this lane` where the target carries no
-media, `media not injected: the rig replays no media yet` where it does. The line decides
-nothing: such a cell runs its signalling, sends no media around the target, and does not fail
-for it.
+`media` alone, since the signalling sets up the call the media rides; a cut case states
+`media` where its document holds a stream). The runner injects a case's signalling; on a hosted
+lane whose target carries media it rewrites every description onto the endpoints' own
+addresses and ports, and replays a case asking for media in shape mode (`PCAP2TEST_PIVOT_V3.md`
+§12.1), which writes `media.json` into the cell's bundle. Every judged cell carries one
+informative line of the rig's, `planes`: `expected` what its case asks for, `seen` what the
+lane exercised; `pass` for a case asking for its signalling alone, and for one asking for media
+whose bundle holds a `media.json` that reads (saying the mode and the streams played and not
+played); else `not-checkable` with `media not exercised on this lane` where the target carries
+no media, `media not replayed: the cell's bundle holds no media.json` (or why it does not read)
+where it does. The line decides nothing: a cell whose media was not exercised runs its
+signalling, sends no media around the target, and does not fail for it; what decides of the
+media is the replay's own `media` line.
 
 A part file `targets/<kind>/<name>.toml` is validated against `parts/<kind>.schema.json` of the
 path, a JSON Schema whose root is an object, written in the Draft 2020-12 subset Effect's importer

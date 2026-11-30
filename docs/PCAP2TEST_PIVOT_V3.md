@@ -679,7 +679,10 @@ losses and the order as captured. Only the IP and port are adapted.
 ### 12.1 Shape mode on the hosted lane
 
 A hosted lane block states `"media": "shape"` (with `"sdp": "rewrite"`; under `verbatim` the
-cell is refused, no description naming the endpoints that play).
+cell is refused, no description naming the endpoints that play). The rig's base states both on
+a lane whose target carries media, `"media": "shape"` only for a cell asking for media (its
+`planes`); a cut case asks for it where its document holds a stream, and a basic call asking
+for it plays one PCMU stream each way.
 
 - **One endpoint per leg**, an RTP and RTCP port pair bound on the IP of the endpoint its
   leg's actor rides, from the lane's `rtp_base`. The leg's rewritten descriptions name it
@@ -687,8 +690,12 @@ cell is refused, no description naming the endpoints that play).
 - **A `peer` stream is played** in its shape: from its `start` step's instant plus its
   offset, each talkspurt said in a synthetic reference voice, each gap silent, each RFC 4733
   event sent at its instant, G.711 at the stream's packet time, to the last address the
-  system stated on the leg. A stream of another payload type, or of more than one, is not
-  played and its cell says why. A stream due before the system stated an address waits for
+  system stated on the leg. A G.729 stream (payload type 18) is sent as opaque frames of its
+  size and timing (RFC 3551 §4.5.6: 10 octets per 10 ms, nothing in a silence, no
+  comfort-noise frame): its figures hold, its audio is not judged, and its lines say so. A
+  stream of another payload type, of more than one, or of another payload type or packet time
+  than its leg's first played stream (one player per leg) is not played and its cell says
+  why. A stream due before the system stated an address waits for
   one, and the wait is a figure of its own. A `sut` stream is the leg's reference: what the
   capture shows the system sending. The leg's endpoint stops at its dialog's end.
 - **The judgement** runs at the cell's end, off the recording (`media.json` in the bundle):
@@ -696,10 +703,20 @@ cell is refused, no description naming the endpoints that play).
   those its listener (a leg of its call: the caller's for an attempt's, an attempt's for the
   caller's) heard, matched by SSRC, sequence and timestamp, the cut at the start and
   the loss after it in milliseconds, banded at 200 ms (normal) and 500 ms (degraded, shown);
-  per leg, what its endpoint sent and heard; the media rules' findings by kind and the party
+  per leg, what its endpoint sent and heard, its RTCP port's datagrams apart; the media rules'
+  findings by kind and the party
   they charge, and what the system forwarded per hop. A cut or a loss past 500 ms fails the
   cell (`media-lost`, on its `media` line), but for a stream no leg of its call has an endpoint
   to hear; the findings fail nothing.
+- **The lines** in `verifications.json`: `media` (the one that decides: failing on each
+  `media-lost`, else passing with the worst cut and loss and each degradation), then
+  informative ones: `media-mode` (shape, synthetic audio, how many streams carried opaque
+  frames), one `media-stream` per stream played (its route, sent, counted, heard, its cut and
+  loss in ms with their bands, its wait), one `media-leg` per leg (sent, heard, the sources it
+  heard and the system's own among them, the addresses stated, the capture's reference, each
+  stream not played and why) and `media-rules` (the findings by kind, the party they charge,
+  whether a test would gate on them). The rig's `planes` line says the mode and the streams
+  played and not played where the bundle holds `media.json`.
 
 ## 13. Validation
 
