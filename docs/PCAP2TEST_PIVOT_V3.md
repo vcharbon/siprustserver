@@ -701,7 +701,8 @@ for it plays one PCMU stream each way.
   not played ("not negotiated"); while its own description does not send, or the system's
   does not receive or states no address, every packet due is withheld (it takes no sequence
   number and the timestamp follows the time), from its own offer on until an answer opens the
-  direction again. RTCP follows the first played stream that had it: its captured report
+  direction again. An offer its answerer refuses leaves the leg's descriptions as they were
+  before it (RFC 3261 §14.1). RTCP follows the first played stream that had it: its captured report
   count at most, its span over that count apart, never closer than 5 s (RFC 3550 §6.2).
 - **A stream's outcome**: each stream an endpoint was to play ends in exactly one. It is
   judged where it played, or where it fell due and was still waiting for an address (or for a
