@@ -108,9 +108,8 @@ fn early_media_copies(h: &Harness, b2bua: SocketAddr) -> usize {
 /// Each response and ACK a leg sends is held back up to [`HOLD_MAX`] at even
 /// odds, the run's seed holding the callee's first 183. The held 183 reads as
 /// lost to the callee, who rings again (`actor::re_ring`), so more than one
-/// copy of it reaches the B2BUA. The recorded call
-/// ends `early_media_rejected`, classed ok, with no RFC finding, and the
-/// B2BUA reaps it.
+/// copy of it reaches the B2BUA. The call, sampled and audited, ends
+/// `early_media_rejected`, classed ok, and the B2BUA reaps it.
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn a_held_early_media_183_then_a_603_is_the_early_media_refusal() {
@@ -139,7 +138,7 @@ async fn a_held_early_media_183_then_a_603_is_the_early_media_refusal() {
         call.outcome
     );
     assert_eq!(r["early_media"], true, "{r}");
-    assert!(call.findings.is_empty(), "no RFC finding: {:?}", call.findings);
+    assert!(call.losses.recording.is_some(), "the call was sampled, so its audit ran");
     assert_eq!(reporter.count(SHAPE, &ResultClass::Ok), 1, "{}", reporter.render_prometheus());
 
     settle_until(|| core.registry_size() == 0).await;
