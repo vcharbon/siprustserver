@@ -244,7 +244,8 @@ worker:
     limits: { memory: "2Gi" }
   nodeSelector: {}
   # Added after the two the chart always renders: node.kubernetes.io/unreachable
-  # and not-ready, NoExecute, tolerated forever (templates/checks.yaml).
+  # and not-ready, NoExecute, tolerated forever (siprust.workerTaintTolerations;
+  # templates/checks.yaml refuses an entry that undoes them).
   tolerations: []
   affinity: {}
   # A primary and its backup on different nodes when the nodes allow it.

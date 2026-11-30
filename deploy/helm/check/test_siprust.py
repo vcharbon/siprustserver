@@ -769,17 +769,17 @@ class WorkerTaintTolerations(unittest.TestCase):
         self.assertEqual(self.tolerations(*self.with_toleration(own)), [*self.FOREVER, own])
         self.assertEqual(self.tolerations(*self.with_toleration(self.FOREVER[0])),
                          [*self.FOREVER, self.FOREVER[0]])
-        everything = {"operator": "Exists", "effect": "NoExecute"}
-        self.assertEqual(self.tolerations(*self.with_toleration(everything)),
-                         [*self.FOREVER, everything])
 
-    def test_a_toleration_of_those_taints_that_binds_or_evicts_fails_the_render(self) -> None:
+    def test_a_toleration_that_binds_evicts_or_keeps_a_lost_pod_fails_the_render(self) -> None:
         refused = [
             {"key": "node.kubernetes.io/not-ready", "operator": "Exists", "effect": "NoSchedule"},
             {"key": "node.kubernetes.io/unreachable", "operator": "Exists"},
             {"key": "node.kubernetes.io/unreachable", "operator": "Exists",
              "effect": "NoExecute", "tolerationSeconds": 600},
             {"operator": "Exists"},
+            {"operator": "Exists", "effect": "NoExecute"},
+            {"key": "node.kubernetes.io/out-of-service", "operator": "Exists",
+             "effect": "NoExecute"},
         ]
         for t in refused:
             named = json.dumps(t, separators=(",", ":"), sort_keys=True)

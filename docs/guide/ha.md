@@ -257,7 +257,8 @@ The chart makes the worker pods tolerate the taints `node.kubernetes.io/unreacha
 `node.kubernetes.io/not-ready` with no time limit. A node whose kubelet stops reporting while
 its worker runs (a kubelet stopped, its certificate expired, the control plane cut off from the
 node) never evicts that worker: the worker keeps serving its calls. The chart refuses a worker
-toleration of those taints with another effect or a time limit.
+toleration of those taints with another effect or a time limit, and a worker toleration with no
+key or of `node.kubernetes.io/out-of-service`, which would keep the pod of a lost node forever.
 
 Kubernetes keeps the pod of a worker on a lost node until the node is deleted, the node gets
 the taint `node.kubernetes.io/out-of-service`, or the pod is force-deleted. Until then the
