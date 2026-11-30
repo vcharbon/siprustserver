@@ -4,6 +4,7 @@
  * authored case would state, and the `media.json` its cell wrote. Legs A
  * (alice, the caller) and B (bob).
  */
+import { EARLY, FROM_CALLER, mediaDocument } from "./media-fixture.ts"
 
 /** The replayed document: its media streams, in the order the report indexes them. */
 export const replayPivot = () => ({
@@ -99,3 +100,29 @@ export const replayReport = (streams: readonly unknown[] = [ALICE, AUTHORED]) =>
   findings: [{ rule: "media-marker", kind: "missing", gates: false, charged: "system", count: 2 }],
   hops: [{ from: "127.0.0.2:40000", to: "127.0.0.1:30000", sent: 100, forwarded: 96, not_forwarded: 4, refused: 0 }]
 })
+
+/** Early media on the fixture's second call, before its 486: a stream of each index the first call's two first streams bear, later in the call. */
+const SECOND_CALL_STREAMS = [
+  { ...FROM_CALLER, leg: 1, ssrc: 0x7000, packets: 1, first_us: 2_000, last_us: 2_000, payload_types: [{ pt: 0, packets: 1, first_us: 2_000, last_us: 2_000 }] },
+  { ...EARLY, leg: 1, ssrc: 0x8000, packets: 1, first_us: 4_000, last_us: 4_000, after_answer_us: undefined, payload_types: [{ pt: 0, packets: 1, first_us: 4_000, last_us: 4_000 }], telephone_events: [], gaps: [] }
+]
+
+/** The media fixture's document with media on its second call too. */
+export const twoCallDocument = () => {
+  const document = mediaDocument()
+  const [first, second] = document.groups
+  return { ...document, groups: [first, { ...second, media: { streams: SECOND_CALL_STREAMS } }] }
+}
+
+/** A replayed document cut from the second call alone: its stream 1 played, its stream 0 the system's reference. */
+export const secondCallPivot = () => ({
+  media: {
+    streams: [
+      { leg: "A", sender: "sut", observed: { group: 1, stream: 0 }, start: { step: "s1", after_us: 0 } },
+      { leg: "A", sender: "peer", observed: { group: 1, stream: 1 }, start: { step: "s1", after_us: 1_000 } }
+    ]
+  }
+})
+
+/** The second call's replay: its stream 1 heard in full. */
+export const secondCallReport = () => replayReport([{ ...ALICE, stream: 1, heard: 100, lost_ms: 0, lost: "normal", first_sent_ms: 0, first_heard_ms: 1, last_sent_ms: 0 }])

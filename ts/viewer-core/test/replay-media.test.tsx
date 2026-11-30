@@ -4,14 +4,22 @@ import { FlowsLadder } from "../src/components/FlowsLadder.tsx"
 import { buildFlowsLayout } from "../src/flows/layout.ts"
 import { captureMediaSet } from "../src/flows/media-layout.ts"
 import { parseFlowsDocument } from "../src/flows/parse.ts"
-import { dueUs, replayedOf, replayedStreams, streamDifference } from "../src/flows/replay-join.ts"
+import { dueUs, replayedOf, replayedStreams, replayPlacement, streamDifference } from "../src/flows/replay-join.ts"
 import { readReplayMedia, replayTone, startMs } from "../src/flows/replay-media.ts"
 import { REPLAY_SET, replayMediaSet } from "../src/flows/replay-set.ts"
 import { mediaDocument } from "./media-fixture.ts"
-import { ALICE, AUTHORED, replayPivot, replayReport } from "./replay-fixture.ts"
+import {
+  ALICE,
+  AUTHORED,
+  replayPivot,
+  replayReport,
+  secondCallPivot,
+  secondCallReport,
+  twoCallDocument
+} from "./replay-fixture.ts"
 
-const flows = () => {
-  const parsed = parseFlowsDocument(mediaDocument())
+const flows = (value: unknown = mediaDocument()) => {
+  const parsed = parseFlowsDocument(value)
   if (!parsed.ok) throw new Error(parsed.reason)
   return parsed.document
 }
@@ -22,12 +30,17 @@ const report = (value: unknown = replayReport()) => {
   return { media, warnings }
 }
 
-const joined = (value: unknown = replayReport()) => {
+const joined = (value: unknown = replayReport(), pivot: unknown = replayPivot()) => {
   const { media } = report(value)
   if (media === undefined) throw new Error("no report")
   const warnings: string[] = []
-  return { streams: replayedStreams(replayPivot(), media, warnings), warnings }
+  return { streams: replayedStreams(pivot, media, warnings), warnings }
 }
+
+/** The fixture's replayed document with its streams changed by `edit`. */
+const pivotWith = (edit: (streams: Array<Record<string, unknown>>) => Array<Record<string, unknown>>) => ({
+  media: { streams: edit(replayPivot().media.streams.map((one) => ({ ...one }))) }
+})
 
 describe("a cell's media.json, read", () => {
   it("reads each stream's figures, bands and instants, the thresholds, the legs and the hops", () => {
@@ -101,6 +114,103 @@ describe("the replay joined to the capture", () => {
     expect(streamDifference(undefined, streams[3]).missing).toBe("capture")
     expect(streamDifference(capture[3], undefined)).toMatchObject({ missing: "replay", capturedPackets: 100 })
   })
+
+  it("keeps each stream a report states that the replayed document lacks, with a warning", () => {
+    const { streams, warnings } = joined(replayReport([ALICE, { ...AUTHORED, stream: 9 }]))
+    expect(streams.map((one) => [one.index, one.leg, one.inDocument, one.outcome.kind])).toEqual([
+      [0, "A", true, "judged"],
+      [1, "A", true, "reference"],
+      [2, "B", true, "not-played"],
+      [3, "B", true, "none"],
+      [4, "B", true, "ended-before-due"],
+      [9, "B", false, "judged"]
+    ])
+    expect(warnings).toEqual(["media.json stream 9: the replayed document states no stream 9"])
+  })
+
+  it("keeps a not-played or ended-before stream the replayed document lacks", () => {
+    const { streams, warnings } = joined(replayReport(), pivotWith((all) => all.slice(0, 2)))
+    expect(streams.map((one) => [one.index, one.leg, one.inDocument, one.outcome.kind])).toEqual([
+      [0, "A", true, "judged"],
+      [1, "A", true, "reference"],
+      [2, "B", false, "not-played"],
+      [3, "B", false, "judged"],
+      [4, "B", false, "ended-before-due"]
+    ])
+    expect(warnings).toEqual([
+      "media.json stream 2: the replayed document states no stream 2",
+      "media.json stream 3: the replayed document states no stream 3",
+      "media.json stream 4: the replayed document states no stream 4"
+    ])
+  })
+
+  it("keeps every stream of a report whose replayed document states no media, saying so once", () => {
+    const { streams, warnings } = joined(replayReport(), { case: { id: "authored" } })
+    expect(streams.map((one) => [one.index, one.inDocument, one.outcome.kind])).toEqual([
+      [0, false, "judged"],
+      [2, false, "not-played"],
+      [3, false, "judged"],
+      [4, false, "ended-before-due"]
+    ])
+    expect(warnings).toEqual(["pivot.json: no media streams, so none of the report's 4 streams is joined to the capture"])
+  })
+})
+
+describe("the replay's streams placed on the page", () => {
+  const document = flows()
+
+  it("places each stream cut from a call on the page under its captured stream, the rest apart and why", () => {
+    const { streams } = joined()
+    const placed = replayPlacement(document, [0, 1], streams)
+    expect([...placed.above]).toEqual([0, 1, 2, 4])
+    expect(placed.apart.map((one) => [one.replayed.index, one.why])).toEqual([[3, "not in the capture"]])
+  })
+
+  it("says why a stream cut from a stream the call lacks, from a call off the page, or twice from one is apart", () => {
+    const { streams } = joined(
+      replayReport(),
+      pivotWith((all) => [
+        all[0]!,
+        { ...all[1]!, observed: { group: 0, stream: 7 } },
+        { ...all[2]!, observed: { group: 1, stream: 0 } },
+        all[3]!,
+        { ...all[4]!, observed: { group: 0, stream: 1 } }
+      ])
+    )
+    const placed = replayPlacement(document, [0, 1], streams)
+    expect([...placed.above]).toEqual([0])
+    expect(placed.apart.map((one) => [one.replayed.index, one.why])).toEqual([
+      [1, "the capture shows no stream 7 in call 0"],
+      [2, "the capture shows no stream 0 in call 1"],
+      [3, "not in the capture"],
+      [4, "cut from stream 1 of call 0, shown there with stream 0"]
+    ])
+    const off = replayPlacement(document, [1], joined().streams)
+    expect(off.apart.map((one) => [one.replayed.index, one.why])).toEqual([
+      [0, "cut from call 0, not on the page"],
+      [1, "cut from call 0, not on the page"],
+      [2, "cut from call 0, not on the page"],
+      [3, "not in the capture"],
+      [4, "cut from call 0, not on the page"]
+    ])
+  })
+
+  it("places a stream the replayed document lacks apart", () => {
+    const { streams } = joined(replayReport([ALICE, { ...AUTHORED, stream: 9 }]))
+    const placed = replayPlacement(document, [0], streams)
+    expect(placed.apart.map((one) => [one.replayed.index, one.why])).toEqual([
+      [3, "not in the capture"],
+      [9, "the replayed document states no such stream"]
+    ])
+  })
+
+  it("joins a stream cut from the second call to that call's stream, not to the first's of its index", () => {
+    const two = flows(twoCallDocument())
+    const { streams } = joined(secondCallReport(), secondCallPivot())
+    expect(replayedOf(streams, 1, 1)?.index).toBe(1)
+    expect(replayedOf(streams, 0, 1)).toBeUndefined()
+    expect([...replayPlacement(two, [0, 1], streams).above]).toEqual([0, 1])
+  })
 })
 
 describe("the replay's streams on the source ladder", () => {
@@ -147,5 +257,28 @@ describe("the replay's streams on the source ladder", () => {
     expect(markup).toContain("fv-media-row fv-media-start fv-media fv-media-set-replay fv-media-degraded")
     expect(markup).toContain("fv-media-bar fv-media fv-media-set-replay fv-media-degraded")
     expect(markup).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsl\(/)
+  })
+})
+
+describe("the replay of the second call on the source ladder", () => {
+  const document = flows(twoCallDocument())
+  const { streams } = joined(secondCallReport(), secondCallPivot())
+  const layout = buildFlowsLayout(document, { media: [captureMediaSet(document), replayMediaSet(document, streams)] })
+
+  it("draws it on the second call's stream, at that call's due instant", () => {
+    const rows = layout.media.rows.filter((row) => row.setKey === REPLAY_SET)
+    expect(new Set(rows.map((row) => row.streamId))).toEqual(new Set(["replay:g1:s1"]))
+    const captured = layout.media.rows.find((row) => row.streamId === "capture:g1:s1" && row.kind === "start")
+    expect(rows.find((row) => row.kind === "start")?.atMs).toBe(captured?.atMs)
+    expect(rows.find((row) => row.kind === "first-heard")?.atMs).toBe((captured?.atMs ?? 0) + 1)
+  })
+
+  it("draws one stream where two of the replayed document were cut from one captured stream", () => {
+    const twice = joined(
+      replayReport([ALICE, { ...ALICE, stream: 4, from_leg: "B" }]),
+      pivotWith((all) => all.map((one, index) => (index === 4 ? { ...one, observed: { group: 0, stream: 1 } } : one)))
+    ).streams
+    const drawn = replayMediaSet(flows(), twice).streams
+    expect(drawn.map((one) => [one.group, one.stream.index])).toEqual([[0, 1]])
   })
 })
