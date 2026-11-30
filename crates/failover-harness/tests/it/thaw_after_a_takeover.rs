@@ -314,11 +314,19 @@ fn to_tag(raw: &[u8]) -> Option<String> {
     Some(tag.split([';', ' ', '\r']).next().unwrap_or(tag).to_string())
 }
 
-/// How long after the callee's answer the primary freezes: its write reached
-/// the backup, the backup's acknowledgement did not reach the primary, and the
-/// write cap has not run out, so the caller's 200 and the callee's ACK are
-/// still queued on the call's outbox.
+/// How long after the callee's answer the primary freezes: no acknowledgement
+/// of its write reached the primary and the write cap has not run out, so the
+/// caller's 200 and the callee's ACK are still queued on the call's outbox.
 const QUEUED_FOR: Duration = Duration::from_millis(20);
+
+/// Where the primary's write of the callee's answer stands at the freeze.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AnswerWrite {
+    /// The write reached the backup; the backup's acknowledgement is held.
+    Reached,
+    /// The write never left the primary: its stream to the backup is held.
+    Unsent,
+}
 
 /// **An answer queued on the outbox at the freeze.** The callee answers and
 /// the primary writes the answer; the write reaches the backup, but the
@@ -337,7 +345,32 @@ const QUEUED_FOR: Duration = Duration::from_millis(20);
 /// backup's takeover write meet at the thaw in either order.
 #[tokio::test(start_paused = true)]
 async fn an_answer_queued_on_the_outbox_at_the_freeze_answers_the_caller_once() {
-    let name = "thaw-answer-on-the-outbox";
+    answer_on_the_outbox_at_the_freeze("thaw-answer-on-the-outbox", AnswerWrite::Reached).await;
+}
+
+/// **An answer written but unsent at the freeze.** As above, but the
+/// primary's stream to the backup is held from before the answer, so the
+/// primary's write of the answer never reached the backup: the backup takes
+/// the ringing call over on the callee's next 2xx copy and writes the answer
+/// itself, and the primary's write and the backup's each record an answer
+/// the other never read. Nothing of the primary's write left it: the caller
+/// holds one dialog, answered under one tag, neither party gets a BYE, and
+/// the call lives to the caller's BYE with one CDR.
+///
+/// Timing axes, from the freeze F: the answer and its write at F−20 ms, both
+/// stream directions held from before the answer to the heal; the freeze
+/// lasts 8 s; the heal comes with the thaw.
+#[tokio::test(start_paused = true)]
+#[ignore = "open: the copies diverge, and the meeting ends the call (ADR-0055 §7); the \
+            primary's write whose effects never left would have to yield to the backup's on \
+            both nodes, a rule the meeting does not have"]
+async fn an_answer_written_but_unsent_at_the_freeze_answers_the_caller_once() {
+    answer_on_the_outbox_at_the_freeze("thaw-answer-unsent", AnswerWrite::Unsent).await;
+}
+
+/// The cells above, the primary's write of the answer standing as `write`
+/// at the freeze.
+async fn answer_on_the_outbox_at_the_freeze(name: &str, write: AnswerWrite) {
     let mut fh = FailoverHarness::new(name, &[PRIMARY, BACKUP]);
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
@@ -361,6 +394,9 @@ async fn an_answer_queued_on_the_outbox_at_the_freeze_answers_the_caller_once() 
     let hydrated = w_b2.metrics().repl_takeover_hydrated_total();
 
     fh.stall(BACKUP, PRIMARY);
+    if write == AnswerWrite::Unsent {
+        fh.stall(PRIMARY, BACKUP);
+    }
     uas.respond(200, "OK").with_sdp(ANSWER).await;
     sip_clock::testkit::advance_settled(QUEUED_FOR).await;
     assert_eq!(answers_to(&fh, ALICE.parse().unwrap()), 0, "the caller's 200 waits on the outbox");
@@ -368,7 +404,9 @@ async fn an_answer_queued_on_the_outbox_at_the_freeze_answers_the_caller_once() 
     fh.mark(PRIMARY, None, "freeze", "the primary stops with the caller's 200 queued");
     pace.set(PRIMARY, Pace::Frozen);
     w_b1.awake().expect("the primary replicates").hold();
-    fh.stall(PRIMARY, BACKUP);
+    if write == AnswerWrite::Reached {
+        fh.stall(PRIMARY, BACKUP);
+    }
 
     for copy in [1, 3] {
         advance_to(&fh, frozen, copy * T1).await;
@@ -393,6 +431,10 @@ async fn an_answer_queued_on_the_outbox_at_the_freeze_answers_the_caller_once() 
     fh.advance(LATE_HEAL).await;
 
     assert_eq!(answer_tags(&fh, ALICE.parse().unwrap()).len(), 1, "one dialog answers the caller");
+    if write == AnswerWrite::Unsent {
+        assert_eq!(answers_to(&fh, ALICE.parse().unwrap()), 1, "the caller is answered once");
+    }
+    assert_eq!(requests_to(&fh, alice.addr(), "BYE"), 0, "the caller's call lives on");
     assert_eq!(requests_to(&fh, bob.addr(), "BYE"), 0, "the call lives on");
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
