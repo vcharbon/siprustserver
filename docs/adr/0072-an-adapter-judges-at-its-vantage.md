@@ -23,8 +23,10 @@ stated one 64·T1 envelope for both repeat marks; the live mark applies none.
 
 ### 1. A relayed finding: dropped live, kept in the capture
 
-A rule marks a finding `relayed` where the view carries the same message from an emitter nearer
-its origin: the emitter forwarded the behaviour.
+A rule marks a finding `relayed` where the view shows the emitter forwarded the behaviour rather
+than originating it: the same request from an emitter nearer its origin (`cseq`), a bare 2xx
+relayed from a bare far 2xx (`capability`), a 2xx forwarded that the emitter had been sent (`cancel`), a
+provisional or PRACK passed on (`prack`).
 
 - **Live drops it**, hit and occasion alike (`at_vantage`). The live audit gates the system
   under test, and a peer's violation the SUT forwarded is not the SUT's own. A replay cancels a

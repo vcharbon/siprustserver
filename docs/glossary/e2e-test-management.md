@@ -133,7 +133,7 @@ _Avoid_: lost-on-the-way, sent-before-end.
 
 **Relayed finding** (`rfc_rules::Finding::relayed`):
 A finding whose emitter forwarded the behaviour rather than originating it, which a rule
-states where its view carries the same message from an emitter nearer the origin. The live
+states only on the wire evidence its view carries. The live
 audit drops it; the capture census keeps it, flagged, and counts it apart from the
 originated hits. ADR-0072 §1.
 _Avoid_: forwarded violation (a **Relayed onward** pair).

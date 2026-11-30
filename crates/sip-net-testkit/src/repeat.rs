@@ -1,8 +1,9 @@
 //! The RFC 3261 §17.2 repeat test: transaction keys plus byte identity.
 //!
-//! A datagram is a repeat iff it is byte-identical to one already noted under
-//! the same transaction key. This is THE one repeat classification in this
-//! tree: the recording decorator stamps every arrival with it at event
+//! A datagram is a repeat iff it is byte-identical to the bytes its
+//! transaction key last noted fresh. This is the one live repeat
+//! classification (the capture marks its own, ADR-0072 §4): the recording
+//! decorator stamps every arrival with it at event
 //! production ([`crate::contracts::WireStamp`]), and the harness absorption
 //! seam (`scenario_harness::absorption`) absorbs/surfaces with the same
 //! tables — so the audit's wire view and the TU view can never disagree on
@@ -15,8 +16,9 @@ use std::sync::Mutex;
 
 use sip_message::{SipMessage, SipRequest, SipResponse};
 
-/// First-seen bytes per transaction key, remembered under the caller's token
-/// for that datagram (the recording seq, an arrival ordinal — any stable id).
+/// The latest fresh bytes per transaction key, remembered under the caller's
+/// token for that datagram (the recording seq, an arrival ordinal — any
+/// stable id).
 #[derive(Default)]
 pub struct RepeatTables {
     /// Server-transaction key: Call-ID, top-Via branch, request method.
@@ -30,13 +32,13 @@ pub struct RepeatTables {
     finals: Table<(String, String, u32, String, u16)>,
 }
 
-/// Per transaction key, the token of its first sighting and that sighting's bytes.
+/// Per transaction key, its latest fresh sighting's token and bytes.
 type Table<K> = Mutex<HashMap<K, (u64, Vec<u8>)>>;
 
 impl RepeatTables {
     /// Whether `raw` repeats what its key already holds: `Some(first)` names
-    /// the token the first sighting was noted under; `None` remembers `raw`
-    /// under `token` as that first sighting. A datagram that keys nothing (no
+    /// the token those bytes were noted under; `None` remembers `raw` under
+    /// `token` in place of what the key held. A datagram that keys nothing (no
     /// RFC 3261 magic cookie in the branch) is never a repeat — graceful
     /// degradation to the raw wire behaviour, never a silent drop.
     pub fn note(&self, raw: &[u8], msg: &SipMessage, token: u64) -> Option<u64> {
