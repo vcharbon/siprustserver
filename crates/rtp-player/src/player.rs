@@ -120,6 +120,14 @@ impl Player {
         self.shared.set_far(Far::of(to));
     }
 
+    /// Withhold every RTP packet due from now on, or send them again: the
+    /// play's timeline goes on, a withheld packet takes no sequence number,
+    /// and its play counts it ([`Sent::withheld`]). RTCP goes on either way
+    /// (RFC 3264 §5.1).
+    pub fn withhold(&self, withheld: bool) {
+        self.shared.stream().withhold(withheld);
+    }
+
     /// Resume a held play from now; false when no play is held.
     pub fn resume(&self) -> bool {
         let now = self.shared.now();

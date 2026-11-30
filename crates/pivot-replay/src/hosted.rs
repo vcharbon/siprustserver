@@ -258,7 +258,7 @@ fn body(
         ))
     }));
     if let Some(director) = director {
-        let runs = rt.block_on(async { director.finish() });
+        let runs = rt.block_on(director.finish());
         if let Ok(Ok(outcome)) = &mut ran {
             judge_media(lane.out_dir, &binder, &runs, case, &mut outcome.verdict);
         }

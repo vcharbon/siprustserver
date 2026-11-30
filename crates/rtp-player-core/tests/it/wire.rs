@@ -31,6 +31,7 @@ pub fn run(stream: &mut Stream, play: PlayId, from: Duration) -> Vec<Packet> {
             }
             RtpStep::Held | RtpStep::Done => return sent,
             RtpStep::Unwritable(e) => panic!("unwritable: {e}"),
+            RtpStep::Withheld => {}
         }
     }
     panic!("the play never ended");

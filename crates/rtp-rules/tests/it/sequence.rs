@@ -3,11 +3,13 @@
 //! refused on a hop before; loss, reordering and copies are notes on a
 //! capture; a jump gates both.
 
-use rtp_player_core::Script;
+use std::time::Duration;
+
+use rtp_player_core::{RtpStep, Script, Stream, StreamConfig};
 use rtp_rules::{Fitness, Kind, Level};
 use rtp_trace::Fate;
 
-use crate::records::{asserted, hand, kinds, only, played, screened, talk, Rtp, ALICE, BOB};
+use crate::records::{asserted, hand, kinds, only, played, screened, talk, Rtp, Sent, ALICE, BOB};
 
 const RELAY: &str = "203.0.113.1:30002";
 const RELAY_IN: &str = "203.0.113.1:30000";
@@ -140,4 +142,26 @@ fn a_capture_with_a_gating_finding_is_unfit() {
     assert_eq!(screen.len(), 1);
     assert_eq!((screen[0].fitness, screen[0].packets), (Fitness::Unfit, 6));
     assert_eq!(screen[0].counts.get(&Kind::SequenceJump), Some(&1));
+}
+
+/// A PCMU stream of 20 packets due 20 ms apart, the 7 due from 100 ms to
+/// 220 ms withheld (a sending direction its session closed, RFC 3264 §5.1):
+/// the sequence goes on from the last packet sent, the timestamp follows
+/// the time, the first packet after carries the marker, and no rule finds
+/// anything.
+#[test]
+fn a_stream_that_withheld_through_a_closed_direction_breaks_no_rule() {
+    let config = StreamConfig::default();
+    let mut stream = Stream::new(config, crate::records::SEED, Duration::ZERO).unwrap();
+    let play = stream.play(Script::say(vec![0; 160 * 20]), Duration::ZERO);
+    let mut sent = Vec::new();
+    for at_ms in (0..20u64).map(|n| n * 20) {
+        stream.withhold((100..240).contains(&at_ms));
+        if let RtpStep::Send(packet) = stream.next_rtp(Duration::from_millis(at_ms), play) {
+            let (from, to) = (crate::records::addr(ALICE), crate::records::addr(BOB));
+            sent.push(Sent { at_ms, from, to, bytes: packet.bytes, fate: Fate::InFlight });
+        }
+    }
+    assert_eq!(sent.len(), 13, "7 of the 20 withheld");
+    assert_eq!(kinds(&asserted(sent)), []);
 }

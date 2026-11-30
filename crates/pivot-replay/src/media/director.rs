@@ -18,11 +18,12 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use media_harness::player::{Player, PlayerConfig, Script, Verb};
+use media_harness::player::{Player, PlayerConfig, Script, Sent, Verb};
 use media_harness::{reference_clip, ClipName};
 use pivot_interpreter::{Booking, Dir, LegTap};
 use scenario_harness::AgentBinder;
 use sip_clock::Clock;
+use tokio::task::JoinHandle;
 
 use super::fold::{Act, LegFold, Start, Stated};
 use super::plan::LegPlan;
@@ -60,6 +61,8 @@ struct Leg {
     player: Mutex<Option<Player>>,
     voice: Vec<i16>,
     fold: Mutex<LegFold>,
+    /// Each play started, by stream: what it sent once it is over.
+    plays: Mutex<Vec<(usize, JoinHandle<Sent>)>>,
 }
 
 impl Leg {
@@ -92,11 +95,13 @@ impl Leg {
                     } else {
                         shape
                     };
-                    drop(player.play(shape, to));
+                    let play = player.play(shape, to);
                     fold.played(index, player.ssrc());
+                    self.plays.lock().unwrap_or_else(PoisonError::into_inner).push((index, play));
                 }
                 Act::Retarget(to) => player.retarget(to),
                 Act::Silence(to) => drop(player.play(Script::new(), to)),
+                Act::Withhold(withheld) => player.withhold(withheld),
             }
         }
     }
@@ -146,6 +151,7 @@ impl Director {
                 local,
                 player: Mutex::new(Some(player)),
                 fold: Mutex::new(LegFold::new(plan)),
+                plays: Mutex::default(),
             };
             legs.insert(name, Arc::new(leg));
         }
@@ -166,25 +172,38 @@ impl Director {
         Arc::new(Tap(self.inner.clone()))
     }
 
-    /// Every leg's media ended now, its endpoint gone, and what each did.
-    pub fn finish(self) -> Vec<LegRun> {
+    /// Every leg's media ended now, its endpoint gone, and what each did,
+    /// each play's withheld packets counted once it is over.
+    pub async fn finish(self) -> Vec<LegRun> {
         let now = self.inner.now_ms();
-        self.inner
-            .legs
-            .values()
-            .map(|leg| {
-                drop(leg.player().take());
-                let mut fold = leg.fold();
-                let ended_ms = fold.finish(now);
-                LegRun {
-                    plan: fold.plan().clone(),
-                    local: leg.local,
-                    stated: fold.stated().to_vec(),
-                    starts: fold.starts().to_vec(),
-                    ended_ms,
+        let mut runs = Vec::new();
+        for leg in self.inner.legs.values() {
+            drop(leg.player().take());
+            let plays =
+                std::mem::take(&mut *leg.plays.lock().unwrap_or_else(PoisonError::into_inner));
+            let mut withheld: BTreeMap<usize, u64> = BTreeMap::new();
+            for (index, play) in plays {
+                let sent = play.await.unwrap_or_default();
+                let counted = withheld.entry(index).or_default();
+                *counted = counted.saturating_add(sent.withheld);
+            }
+            let mut fold = leg.fold();
+            let ended_ms = fold.finish(now);
+            let mut starts = fold.starts().to_vec();
+            for start in &mut starts {
+                if let Start::Played { index, withheld: counted, .. } = start {
+                    *counted = withheld.get(index).copied().unwrap_or(0);
                 }
-            })
-            .collect()
+            }
+            runs.push(LegRun {
+                plan: fold.plan().clone(),
+                local: leg.local,
+                stated: fold.stated().to_vec(),
+                starts,
+                ended_ms,
+            });
+        }
+        runs
     }
 }
 

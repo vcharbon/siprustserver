@@ -65,6 +65,7 @@ pub fn drive(
             RtpStep::Wait(at) => now = at,
             RtpStep::Held | RtpStep::Done => return sent,
             RtpStep::Unwritable(e) => panic!("unwritable: {e}"),
+            RtpStep::Withheld => {}
         }
     }
     panic!("the play never ended");

@@ -110,7 +110,7 @@ fn a_stream_due_before_any_address_waits_for_the_answer_and_plays_to_it() {
     assert_eq!(acts, [Act::Play { index: 0, to: addr(RELAY_A), restart: false }]);
     assert_eq!(
         fold.starts(),
-        [Start::Played { index: 0, waited_ms: 295, replaced: None, ssrc: None }]
+        [Start::Played { index: 0, waited_ms: 295, replaced: None, ssrc: None, withheld: 0 }]
     );
 }
 
@@ -344,9 +344,9 @@ fn held_and_resumed() -> Vec<Vec<Act>> {
 #[test]
 fn packets_due_while_the_negotiated_direction_is_closed_are_withheld_until_it_opens() {
     let acts = held_and_resumed();
-    let said: Vec<String> = acts.iter().map(|acts| format!("{acts:?}")).collect();
-    assert!(said[0].contains("Play"), "{said:?}");
-    assert!(said[1].contains("Withhold"), "its own offer closes it: {said:?}");
-    assert!(!said[2].contains("Withhold") && !said[3].contains("Withhold"), "{said:?}");
-    assert!(said[4].contains("Withhold"), "the answer opens it: {said:?}");
+    assert!(matches!(acts[0].as_slice(), [Act::Play { .. }]), "{acts:?}");
+    assert_eq!(acts[1], [Act::Withhold(true)], "its own offer closes it");
+    assert_eq!(acts[2], [], "the answer keeps it closed");
+    assert_eq!(acts[3], [], "its own offer sends, the system's answer is still inactive");
+    assert_eq!(acts[4], [Act::Withhold(false)], "the answer opens it");
 }

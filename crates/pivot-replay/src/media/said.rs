@@ -52,9 +52,13 @@ pub(super) fn stream(s: &StreamFigures) -> String {
         )
     };
     let unheard = if s.unheard { ", unheard: its listener heard none of it" } else { "" };
+    let withheld = match s.withheld {
+        0 => String::new(),
+        n => format!("; {n} packet(s) withheld while its leg's direction was closed, owed to none"),
+    };
     format!(
         "stream {}{payload}, {route}: {} sent, {} counted, {} heard; missed at the start {} ms \
-         ({}{unheard}): {parts}; lost after it {} ms ({})",
+         ({}{unheard}): {parts}; lost after it {} ms ({}){withheld}",
         s.stream,
         s.sent,
         s.counted,

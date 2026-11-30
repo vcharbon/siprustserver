@@ -11,6 +11,12 @@
 //!   stated no address on the leg yet waits for one, and the wait is noted.
 //! - A later stream replaces what is left of the one before, under a new
 //!   SSRC (RFC 3550 §8).
+//! - The endpoint obeys what the leg negotiated (RFC 3264 §5.1, §6.1): a
+//!   stream whose payload type the leg's latest descriptions, its own and
+//!   the system's, do not both list is not played; while either
+//!   description closes the endpoint's sending direction (its own not
+//!   sending, the system's not receiving or at no address, §8.4), every
+//!   packet due is withheld, from its own offer on until an answer opens it.
 //! - The leg's media ends at its dialog's end ([`Dialog`]): a BYE either
 //!   way, or a failure final to its initial INVITE that no new initial
 //!   INVITE follows. While such a refusal stands, the leg plays nothing and
@@ -20,8 +26,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 
 use pivot_interpreter::Dir;
-use sip_message::sdp_stream::first_audio_stream;
-use sip_message::sniff;
+use sip_message::sdp_stream::{first_audio_stream, StatedStream};
+use sip_message::{sniff, SdpDirection};
 
 use super::dialog::{Change, Dialog};
 use super::plan::{LegPlan, Played};
@@ -41,8 +47,15 @@ pub enum Start {
     /// It played, after waiting `waited_ms` past its due instant for the
     /// system to state an address on the leg (0 where one was stated), and
     /// `replaced` the stream before it while that one still had packets to
-    /// send. `ssrc` is the source its player gave it.
-    Played { index: usize, waited_ms: u64, replaced: Option<usize>, ssrc: Option<u32> },
+    /// send. `ssrc` is the source its player gave it, `withheld` the
+    /// packets due while its leg's direction was closed.
+    Played {
+        index: usize,
+        waited_ms: u64,
+        replaced: Option<usize>,
+        ssrc: Option<u32>,
+        withheld: u64,
+    },
     /// It never played, for the reason `why`.
     Unplayed { index: usize, why: String },
     /// It fell due at `due_ms` and was still waiting when its leg's media
@@ -74,6 +87,8 @@ pub enum Act {
     Retarget(SocketAddr),
     /// End the play going on, its far party at `to`.
     Silence(SocketAddr),
+    /// Withhold every packet due from now on, or send them again.
+    Withhold(bool),
 }
 
 /// One leg's endpoint as its recording drives it.
@@ -95,6 +110,12 @@ pub struct LegFold {
     starts: Vec<Start>,
     /// The stream playing, and the instant its last packet is due.
     playing: Option<(usize, u64)>,
+    /// The latest description the endpoint sent on the leg, and the latest
+    /// the system did.
+    local: Option<StatedStream>,
+    remote: Option<StatedStream>,
+    /// Whether the leg's descriptions let the endpoint send.
+    sending: bool,
 }
 
 impl LegFold {
@@ -111,6 +132,9 @@ impl LegFold {
             waiting: BTreeMap::new(),
             starts: Vec::new(),
             playing: None,
+            local: None,
+            remote: None,
+            sending: true,
         }
     }
 
@@ -150,8 +174,19 @@ impl LegFold {
             }
             Change::None => Vec::new(),
         };
-        if dir == Dir::In {
-            acts.extend(self.on_stated(wire, now_ms));
+        if let Some(stream) = sniff::body(wire).and_then(first_audio_stream) {
+            match dir {
+                Dir::In => {
+                    acts.extend(self.on_stated(&stream, now_ms));
+                    self.remote = Some(stream);
+                }
+                Dir::Out => self.local = Some(stream),
+            }
+            let sending = self.direction_open();
+            if sending != self.sending {
+                self.sending = sending;
+                acts.push(Act::Withhold(!sending));
+            }
         }
         if self.refused_ms.is_none() {
             acts.extend(self.start_waiting(now_ms));
@@ -219,12 +254,29 @@ impl LegFold {
         silenced.map(|far| Act::Silence(far.rtp)).into_iter().collect()
     }
 
-    /// The system's description in `wire`, where it states an RTP address:
-    /// the leg's media goes there from now.
-    fn on_stated(&mut self, wire: &[u8], now_ms: u64) -> Vec<Act> {
-        let Some(stream) = sniff::body(wire).and_then(first_audio_stream) else {
-            return Vec::new();
+    /// Whether the leg's latest descriptions let the endpoint send: its own
+    /// sends, and the system's receives at an address.
+    fn direction_open(&self) -> bool {
+        let sends = |s: &StatedStream| {
+            matches!(s.direction, SdpDirection::SendRecv | SdpDirection::SendOnly)
         };
+        let receives = |s: &StatedStream| {
+            s.rtp.is_some()
+                && matches!(s.direction, SdpDirection::SendRecv | SdpDirection::RecvOnly)
+        };
+        self.local.as_ref().is_none_or(sends) && self.remote.as_ref().is_none_or(receives)
+    }
+
+    /// Whether the leg's latest descriptions, the system's and, where it
+    /// sent one, the endpoint's, both list payload type `pt`.
+    fn negotiates(&self, pt: u8) -> bool {
+        let lists = |s: &StatedStream| s.payload_types.contains(&pt);
+        self.remote.as_ref().is_some_and(lists) && self.local.as_ref().is_none_or(lists)
+    }
+
+    /// The system's description `stream`, where it states an RTP address:
+    /// the leg's media goes there from now.
+    fn on_stated(&mut self, stream: &StatedStream, now_ms: u64) -> Vec<Act> {
         let Some(rtp) = stream.rtp else { return Vec::new() };
         if self.stated.last().is_some_and(|s| s.rtp == rtp && s.rtcp == stream.rtcp) {
             return Vec::new();
@@ -238,10 +290,19 @@ impl LegFold {
     fn start(&mut self, index: usize, waited_ms: u64, to: SocketAddr, now_ms: u64) -> Option<Act> {
         let played = self.plan.plays.iter().find(|p| p.index == index)?;
         let lasts_ms = played.lasts_ms();
+        let pt = played.codec.payload_number();
+        if !self.negotiates(pt) {
+            let why = format!(
+                "its payload type {pt} was not negotiated: the leg's offer and answer do not both \
+                 list it (RFC 3264 §5.1)"
+            );
+            self.starts.push(Start::Unplayed { index, why });
+            return None;
+        }
         let first = !self.starts.iter().any(|s| matches!(s, Start::Played { .. }));
         let replaced = self.playing.filter(|(_, until)| *until > now_ms).map(|(index, _)| index);
         self.playing = Some((index, now_ms.saturating_add(lasts_ms)));
-        self.starts.push(Start::Played { index, waited_ms, replaced, ssrc: None });
+        self.starts.push(Start::Played { index, waited_ms, replaced, ssrc: None, withheld: 0 });
         Some(Act::Play { index, to, restart: !first })
     }
 

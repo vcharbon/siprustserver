@@ -11,7 +11,10 @@
 //! number steps by one per packet, events and their repeated finals
 //! included (RFC 4733 §2.5.1.6). The SSRC, the first sequence number and the
 //! first timestamp of a numbering are drawn from the stream's seed; a
-//! restart draws the next numbering, with another SSRC.
+//! restart draws the next numbering, with another SSRC. A packet due while
+//! the stream withholds (a sending direction its session closed, RFC 3264
+//! §5.1) is not written: its time passes, no sequence number is taken, and
+//! the next audio packet sent starts a talkspurt.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -52,6 +55,9 @@ pub enum RtpStep {
     Done,
     /// The packet due could not be written; the play moved past it.
     Unwritable(WriteError),
+    /// A packet was due while the stream withholds: the play moved past it
+    /// and sent nothing.
+    Withheld,
 }
 
 /// What the stream's RTCP does next.
@@ -93,6 +99,7 @@ pub struct Stream {
     play: PlayId,
     reports: Option<Reports>,
     stopped: bool,
+    withheld: bool,
 }
 
 impl Stream {
@@ -120,7 +127,14 @@ impl Stream {
             play: PlayId(0),
             reports,
             stopped: false,
+            withheld: false,
         })
+    }
+
+    /// Withhold every packet due from now on, or send them again: the
+    /// timeline goes on either way.
+    pub fn withhold(&mut self, withheld: bool) {
+        self.withheld = withheld;
     }
 
     /// The SSRC of the current numbering.
@@ -187,6 +201,7 @@ impl Stream {
         if due > now_tick {
             return RtpStep::Wait(instant_of(due));
         }
+        let audio_until = self.audio_until;
         let (payload_type, marker, timestamp_tick, payload, advance) = match &mut self.active {
             Active::Say { samples, at } => {
                 let frame = usize::try_from(self.settings.frame_ticks).unwrap_or(usize::MAX);
@@ -213,6 +228,15 @@ impl Stream {
             }
             Active::Idle | Active::Held => return RtpStep::Done,
         };
+        if self.withheld {
+            self.audio_until = audio_until;
+            self.frame_sent(due, advance);
+            self.ends_at = due;
+            if self.verb_finished() {
+                self.load_next();
+            }
+            return RtpStep::Withheld;
+        }
         let written = self.packet(payload_type, marker, timestamp_tick, &payload);
         self.frame_sent(due, advance);
         self.ends_at = due;

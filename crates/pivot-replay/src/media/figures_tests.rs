@@ -76,7 +76,13 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             plan: plan("A", vec![played(stream)]),
             local: addr(ALICE),
             stated: stated(RELAY_A),
-            starts: vec![Start::Played { index: 0, waited_ms: 0, replaced: None, ssrc: Some(0xA) }],
+            starts: vec![Start::Played {
+                index: 0,
+                waited_ms: 0,
+                replaced: None,
+                ssrc: Some(0xA),
+                withheld: 0,
+            }],
             ended_ms: 10_000,
         },
         LegRun {
@@ -205,8 +211,8 @@ fn each_play_is_matched_to_its_own_source_whatever_the_plays_before_sent() {
     second.index = 1;
     runs[0].plan.plays.push(second);
     runs[0].starts = vec![
-        Start::Played { index: 0, waited_ms: 0, replaced: None, ssrc: Some(0xC) },
-        Start::Played { index: 1, waited_ms: 0, replaced: None, ssrc: Some(0xB) },
+        Start::Played { index: 0, waited_ms: 0, replaced: None, ssrc: Some(0xC), withheld: 0 },
+        Start::Played { index: 1, waited_ms: 0, replaced: None, ssrc: Some(0xB), withheld: 0 },
     ];
     let records: Vec<_> = sent_and_relayed(10, &(0..10).collect::<Vec<u16>>())
         .into_iter()
@@ -216,4 +222,19 @@ fn each_play_is_matched_to_its_own_source_whatever_the_plays_before_sent() {
     let by_stream: Vec<(usize, u64, u64)> =
         figures.streams.iter().map(|s| (s.stream, s.sent, s.heard)).collect();
     assert_eq!(by_stream, [(0, 0, 0), (1, 10, 10)]);
+}
+
+#[test]
+fn packets_withheld_through_a_closed_direction_are_shown_and_are_no_loss() {
+    let mut runs = runs(10_000);
+    runs[0].starts = vec![Start::Played {
+        index: 0,
+        waited_ms: 0,
+        replaced: None,
+        ssrc: Some(0xA),
+        withheld: 3,
+    }];
+    let figures = figures_of(&trace(&sent_and_relayed(7, &[0, 1, 2, 3, 4, 5, 6])), &runs);
+    let s = &figures.streams[0];
+    assert_eq!((s.sent, s.heard, s.withheld, s.lost_ms, s.lost), (7, 7, 3, 0, Band::Normal));
 }

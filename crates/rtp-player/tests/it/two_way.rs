@@ -80,3 +80,20 @@ async fn a_player_states_the_ssrc_of_its_last_play_a_restart_drawing_the_next() 
     assert_ne!(first, second);
     assert_eq!(heard, stated, "the two sources bob heard are the two the player stated");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_withholding_player_sends_nothing_due_meanwhile_and_its_play_counts_it() {
+    let net = fabric();
+    let alice = paired(&net, ALICE, "alice@192.0.2.10").await;
+    let bob = paired(&net, BOB, "bob@198.51.100.20").await;
+    let play = alice.say(vec![0; 160 * 10], addr(BOB));
+    advance(ms(50)).await;
+    alice.withhold(true);
+    advance(ms(60)).await;
+    alice.withhold(false);
+    advance(ms(200)).await;
+    let sent = play.await.unwrap();
+    advance(HOP).await;
+    assert_eq!((sent.packets, sent.withheld), (7, 3), "those due at 60, 80 and 100 ms");
+    assert_eq!(bob.heard().packets, 7);
+}

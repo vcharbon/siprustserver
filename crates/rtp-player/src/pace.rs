@@ -9,13 +9,16 @@ use sip_net::UdpEndpoint;
 use crate::shared::Shared;
 
 /// What one play sent: the RTP datagrams the endpoint took and their bytes,
-/// and the packets it did not send (refused by the endpoint, or not
-/// written).
+/// the packets it did not send (refused by the endpoint, or not written),
+/// and those due while the player withheld ([`Player::withhold`]).
+///
+/// [`Player::withhold`]: crate::Player::withhold
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Sent {
     pub packets: u64,
     pub bytes: u64,
     pub refused: u64,
+    pub withheld: u64,
 }
 
 /// Send the packets of `play` from `rtp` to the far RTP address, each at its
@@ -63,6 +66,7 @@ pub(crate) async fn play(shared: Arc<Shared>, rtp: Arc<dyn UdpEndpoint>, play: P
                 sent.refused = sent.refused.saturating_add(1);
                 shared.send_failed();
             }
+            RtpStep::Withheld => sent.withheld = sent.withheld.saturating_add(1),
         }
     }
 }

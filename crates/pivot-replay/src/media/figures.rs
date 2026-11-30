@@ -75,6 +75,9 @@ pub struct StreamFigures {
     pub counted: u64,
     /// Those of the counted the listener heard.
     pub heard: u64,
+    /// The packets due while its leg's direction was closed, withheld: no
+    /// loss, and owed to no listener.
+    pub withheld: u64,
     /// How long past its due instant it waited for the system to state an
     /// address on its leg; for a stream that never played, what it owed
     /// from its due instant to the end of what is counted, its own length
@@ -223,8 +226,9 @@ struct Sent<'r> {
 /// How a stream an endpoint was to send began.
 #[derive(Clone, Copy)]
 enum Began {
-    /// It played after waiting `waited_ms` for an address.
-    Played { waited_ms: u64 },
+    /// It played after waiting `waited_ms` for an address, withholding
+    /// `withheld` packets.
+    Played { waited_ms: u64, withheld: u64 },
     /// It fell due at `due_ms` and never played, owing `lasts_ms`.
     Waited { due_ms: u64, lasts_ms: u64 },
 }
@@ -247,9 +251,9 @@ fn sent_streams<'r>(trace: &MediaTrace, run: &'r LegRun) -> Vec<Sent<'r>> {
     run.starts
         .iter()
         .filter_map(|start| match *start {
-            Start::Played { index, waited_ms, ssrc, .. } => {
+            Start::Played { index, waited_ms, ssrc, withheld, .. } => {
                 let sent_packets = ssrc.and_then(|ssrc| packets.remove(&ssrc)).unwrap_or_default();
-                Some(sent(index, Began::Played { waited_ms }, sent_packets))
+                Some(sent(index, Began::Played { waited_ms, withheld }, sent_packets))
             }
             Start::Waited { index, due_ms } => {
                 let played = run.plan.plays.iter().find(|p| p.index == index);
@@ -312,10 +316,10 @@ fn judged(
         .max_by_key(|(count, _)| *count)
         .map(|(_, other)| other);
     let until_ms = listener.map_or_else(|| unheard_until(run, &candidates), |l| l.ended_ms);
-    let (played, waited_ms) = match start {
-        Began::Played { waited_ms } => (true, waited_ms),
+    let (played, waited_ms, withheld) = match start {
+        Began::Played { waited_ms, withheld } => (true, waited_ms, withheld),
         Began::Waited { due_ms, lasts_ms } => {
-            (false, until_ms.min(due_ms.saturating_add(lasts_ms)).saturating_sub(due_ms))
+            (false, until_ms.min(due_ms.saturating_add(lasts_ms)).saturating_sub(due_ms), 0)
         }
     };
     let counted: Vec<&Numbered> =
@@ -341,6 +345,7 @@ fn judged(
         sent: count(sent.len()),
         counted: count(counted.len()),
         heard: count(heard_count),
+        withheld,
         waited_ms,
         cut_ms,
         cut: if unheard { cut.max(Band::Degraded) } else { cut },
