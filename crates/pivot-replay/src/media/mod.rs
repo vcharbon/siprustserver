@@ -7,8 +7,10 @@
 //! - `plan`: which legs carry media and which streams each endpoint plays,
 //!   or why one is not played; pure over the document.
 //! - `script`: a stream's shape as the player's script; pure.
-//! - `director`: the endpoints bound before the run, the tap that starts,
-//!   retargets and ends each leg's media from the recording.
+//! - `fold`: what a leg's endpoint does, folded over what its recording
+//!   tells: what to play, where to, and when it ends; pure.
+//! - `director`: the endpoints bound before the run, and the tap that feeds
+//!   each leg's fold and does what it answers.
 //! - `figures`: what came out, per leg and direction, off the trace: sent,
 //!   heard, the cut at the start and the loss after it, banded.
 //! - `report`: the media rules over the trace, `media.json` in the bundle,
@@ -19,6 +21,7 @@
 
 pub mod director;
 pub mod figures;
+pub mod fold;
 pub mod plan;
 pub mod report;
 mod said;

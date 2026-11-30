@@ -1,0 +1,234 @@
+//! What one leg's endpoint does, folded over what its recording tells:
+//! each datagram that crosses the leg, each step it meets, each stream
+//! falling due, each at its instant in milliseconds of the recording's
+//! clock. The fold decides and the director acts: it answers what to play,
+//! where to, and what to silence. Pure.
+//!
+//! - The system's description on the leg (the first audio stream of a body
+//!   it sent there) is where the leg's media goes from then on.
+//! - A stream is due `start.after_us` after its `start.step` met its
+//!   datagram, the first time it did; a stream due while the system has
+//!   stated no address on the leg yet waits for one, and the wait is noted.
+//! - A later stream replaces what is left of the one before, under a new
+//!   SSRC (RFC 3550 §8).
+//! - The leg's media ends at its dialog's end: a BYE either way, a CANCEL,
+//!   or a failure final to its INVITE before any 2xx.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::SocketAddr;
+
+use pivot_interpreter::Dir;
+use sip_message::sdp_stream::first_audio_stream;
+use sip_message::sniff;
+
+use super::plan::{LegPlan, Played};
+
+/// An address the system stated on a leg: where its RTP and RTCP go, from
+/// the recording's instant `at_ms`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stated {
+    pub rtp: SocketAddr,
+    pub rtcp: Option<SocketAddr>,
+    pub at_ms: u64,
+}
+
+/// What became of one stream an endpoint was to play.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Start {
+    /// It played, after waiting `waited_ms` past its due instant for the
+    /// system to state an address on the leg (0 where one was stated), and
+    /// `replaced` the stream before it while that one still had packets to
+    /// send.
+    Played { index: usize, waited_ms: u64, replaced: Option<usize> },
+    /// Its leg's dialog ended before it was due, or while it waited.
+    Ended { index: usize },
+}
+
+/// What the director does for the fold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Act {
+    /// Play stream `index` to `to`, in place of what is left of the play
+    /// before, under a new numbering where `restart`.
+    Play { index: usize, to: SocketAddr, restart: bool },
+    /// Send what is due from now on to `to`.
+    Retarget(SocketAddr),
+    /// End the play going on, its far party at `to`.
+    Silence(SocketAddr),
+}
+
+/// One leg's endpoint as its recording drives it.
+#[derive(Debug, Clone)]
+pub struct LegFold {
+    plan: LegPlan,
+    stated: Vec<Stated>,
+    met: BTreeSet<String>,
+    answered: bool,
+    ended_ms: Option<u64>,
+    /// The streams waiting for an address, and the instant each fell due.
+    waiting: BTreeMap<usize, u64>,
+    starts: Vec<Start>,
+    /// The stream playing, and the instant its last packet is due.
+    playing: Option<(usize, u64)>,
+}
+
+impl LegFold {
+    /// The fold of `plan`'s leg before its first datagram.
+    pub fn new(plan: LegPlan) -> Self {
+        Self {
+            plan,
+            stated: Vec::new(),
+            met: BTreeSet::new(),
+            answered: false,
+            ended_ms: None,
+            waiting: BTreeMap::new(),
+            starts: Vec::new(),
+            playing: None,
+        }
+    }
+
+    pub fn plan(&self) -> &LegPlan {
+        &self.plan
+    }
+
+    /// Each address the system stated on the leg, in order.
+    pub fn stated(&self) -> &[Stated] {
+        &self.stated
+    }
+
+    /// Its streams, in the order they started or ended.
+    pub fn starts(&self) -> &[Start] {
+        &self.starts
+    }
+
+    /// The instant the leg's dialog ended at, `None` while it goes on.
+    pub fn ended_ms(&self) -> Option<u64> {
+        self.ended_ms
+    }
+
+    /// `wire` crossed the leg in `dir` at `now_ms`.
+    pub fn datagram(&mut self, dir: Dir, wire: &[u8], now_ms: u64) -> Vec<Act> {
+        if ends_dialog(wire, self.answered) {
+            return self.end(now_ms);
+        }
+        if answers_invite(wire) {
+            self.answered = true;
+        }
+        if dir == Dir::In {
+            return self.on_stated(wire, now_ms);
+        }
+        Vec::new()
+    }
+
+    /// The step `step` met its datagram at `now_ms`: the streams it starts,
+    /// each with the instant it falls due, the first time it is met.
+    pub fn step(&mut self, step: &str, now_ms: u64) -> Vec<(usize, u64)> {
+        if !self.met.insert(step.to_string()) {
+            return Vec::new();
+        }
+        self.plan
+            .plays
+            .iter()
+            .filter(|p| p.stream.start.step == step)
+            .map(|p| (p.index, now_ms.saturating_add(after_ms(p))))
+            .collect()
+    }
+
+    /// Stream `index`, due at `due_ms`, fell due at `now_ms`.
+    pub fn due(&mut self, index: usize, due_ms: u64, now_ms: u64) -> Vec<Act> {
+        if self.ended_ms.is_some() {
+            self.starts.push(Start::Ended { index });
+            return Vec::new();
+        }
+        let Some(to) = self.stated.last().map(|s| s.rtp) else {
+            self.waiting.insert(index, now_ms.max(due_ms));
+            return Vec::new();
+        };
+        self.start(index, 0, to, now_ms).into_iter().collect()
+    }
+
+    /// The system's description in `wire`, where it states an RTP address:
+    /// the leg's media goes there from now, and each stream waiting for it
+    /// starts.
+    fn on_stated(&mut self, wire: &[u8], now_ms: u64) -> Vec<Act> {
+        let Some(stream) = sniff::body(wire).and_then(first_audio_stream) else {
+            return Vec::new();
+        };
+        let Some(rtp) = stream.rtp else { return Vec::new() };
+        if self.stated.last().is_some_and(|s| s.rtp == rtp && s.rtcp == stream.rtcp) {
+            return Vec::new();
+        }
+        self.stated.push(Stated { rtp, rtcp: stream.rtcp, at_ms: now_ms });
+        let mut acts = Vec::new();
+        if self.playing.is_some() && self.ended_ms.is_none() {
+            acts.push(Act::Retarget(rtp));
+        }
+        let waiting = std::mem::take(&mut self.waiting);
+        for (index, since_ms) in waiting {
+            let waited_ms = now_ms.saturating_sub(since_ms);
+            acts.extend(self.start(index, waited_ms, rtp, now_ms));
+        }
+        acts
+    }
+
+    /// Stream `index` plays to `to` from `now_ms`, after waiting
+    /// `waited_ms` for an address.
+    fn start(&mut self, index: usize, waited_ms: u64, to: SocketAddr, now_ms: u64) -> Option<Act> {
+        let played = self.plan.plays.iter().find(|p| p.index == index)?;
+        let lasts_ms = lasts_ms(played);
+        let first = !self.starts.iter().any(|s| matches!(s, Start::Played { .. }));
+        let replaced = self.playing.filter(|(_, until)| *until > now_ms).map(|(index, _)| index);
+        self.playing = Some((index, now_ms.saturating_add(lasts_ms)));
+        self.starts.push(Start::Played { index, waited_ms, replaced });
+        Some(Act::Play { index, to, restart: !first })
+    }
+
+    /// The leg's dialog ended at `now_ms`: its media stops, and no stream
+    /// starts.
+    fn end(&mut self, now_ms: u64) -> Vec<Act> {
+        if self.ended_ms.is_some() {
+            return Vec::new();
+        }
+        self.ended_ms = Some(now_ms);
+        for index in std::mem::take(&mut self.waiting).into_keys() {
+            self.starts.push(Start::Ended { index });
+        }
+        let silenced = self.playing.take().and(self.stated.last());
+        silenced.map(|far| Act::Silence(far.rtp)).into_iter().collect()
+    }
+
+    /// The leg at the run's end, `now_ms`: the instant its media ended.
+    pub fn finish(&mut self, now_ms: u64) -> u64 {
+        *self.ended_ms.get_or_insert(now_ms)
+    }
+}
+
+/// How long after its step `played` falls due, in milliseconds; a start
+/// before the step falls due at it.
+fn after_ms(played: &Played) -> u64 {
+    u64::try_from(played.stream.start.after_us).unwrap_or(0) / 1000
+}
+
+/// How long `played` lasts: its span and one packet time.
+fn lasts_ms(played: &Played) -> u64 {
+    (played.stream.span_us / 1000).saturating_add(u64::from(played.ptime_ms))
+}
+
+/// Whether `wire` is a 2xx to an INVITE.
+fn answers_invite(wire: &[u8]) -> bool {
+    sniff::resp_status(wire).is_some_and(|status| (200..300).contains(&status))
+        && sniff::cseq_method_token(wire).as_deref() == Some("INVITE")
+}
+
+/// Whether `wire` ends its dialog's media: a BYE, a CANCEL, or a failure
+/// final to an INVITE when no 2xx `answered` it.
+fn ends_dialog(wire: &[u8], answered: bool) -> bool {
+    if let Some(method) = sniff::req_method(wire) {
+        return method == "BYE" || method == "CANCEL";
+    }
+    let failed = sniff::resp_status(wire).is_some_and(|status| status >= 300);
+    failed && !answered && sniff::cseq_method_token(wire).as_deref() == Some("INVITE")
+}
+
+#[cfg(test)]
+#[path = "fold_tests.rs"]
+mod tests;

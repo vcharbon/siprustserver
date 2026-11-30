@@ -4,7 +4,7 @@ use media_harness::player::Codec;
 use rtp_trace::{Fate, Seen};
 use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
 
-use crate::media::director::Stated;
+use crate::media::fold::Stated;
 use crate::media::plan::{LegPlan, Played};
 
 const ALICE: &str = "127.0.0.2:40000";
