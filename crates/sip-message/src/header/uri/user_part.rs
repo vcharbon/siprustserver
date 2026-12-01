@@ -63,14 +63,14 @@ fn param(item: &str) -> (&str, Option<&str>) {
 /// The bytes a user alone holds unescaped: RFC 3261 §25.1 `unreserved` and
 /// `user-unreserved` but `;`, which starts a parameter, and `?`, which a
 /// reader looking for the URI's headers stops at.
-fn is_user_alone_char(b: u8) -> bool {
+pub(super) fn is_user_alone_char(b: u8) -> bool {
     is_unreserved(b) || matches!(b, b'&' | b'=' | b'+' | b'$' | b',' | b'/')
 }
 
 /// The bytes a user parameter's value holds unescaped: RFC 3966 §3
 /// `paramchar` that RFC 3261 §25.1 also admits in a `user`, so neither `:`,
 /// which starts the password, nor a bracket.
-fn is_user_param_char(b: u8) -> bool {
+pub(super) fn is_user_param_char(b: u8) -> bool {
     is_unreserved(b) || matches!(b, b'&' | b'+' | b'$' | b'/')
 }
 

@@ -201,16 +201,23 @@ fn uri(u: &Uri, d: &mut Digest) {
     user_part(u, d);
 }
 
-/// What the user part of a URI answers (RFC 3261 §25.1, RFC 3966 §3), and
-/// the URI its writers give with each part written again from its own read.
+/// What the user part of a URI answers (RFC 3261 §25.1, RFC 3966 §3), each
+/// part normalized (RFC 3986 §6.2.2.2) and whether normalizing again keeps
+/// it, and the URI its writers give with each part written again from its
+/// own read.
 fn user_part(u: &Uri, d: &mut Digest) {
     let params: Vec<_> = u.user_params().collect();
     d.note("uri-user-part", &(u.user_alone(), &params, u.password()));
     if let Some(user) = u.user_alone() {
         let rewritten = u.clone().with_user_alone(user).map(|w| w.text().into_owned());
         d.note("uri-user-rewritten", &rewritten);
+        let normal = Uri::normalized_user_alone(user);
+        let again = Uri::normalized_user_alone(&normal) == normal;
+        d.note("uri-user-normalized", &(&normal, again));
     }
     for (name, value) in &params {
+        let normal = value.map(Uri::normalized_user_param);
+        d.note("uri-user-param-normalized", &normal);
         let rewritten = u.clone().with_user_param(name, value.unwrap_or("1"));
         d.note("uri-user-param-rewritten", &rewritten.map(|w| w.text().into_owned()));
         d.note("uri-user-param-removed", &u.clone().without_user_param(name).text());
