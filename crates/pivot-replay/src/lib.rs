@@ -335,7 +335,7 @@ pub fn run_config(
         lane: lane_name.to_string(),
         clock,
         injected_headers: overlay.injected_headers.clone(),
-        call_headers: BTreeMap::new(),
+        call_headers: overlay.call_headers.clone(),
         timing_tolerance_ms: overlay.timing_tolerance_ms,
         route_target,
         identities,

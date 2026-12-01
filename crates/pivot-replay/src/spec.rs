@@ -23,6 +23,11 @@ pub struct RunOverlay {
     pub timing_tolerance_ms: u64,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub injected_headers: BTreeMap<String, String>,
+    /// Call id → the headers stamped on that call's dial alone
+    /// (`RunConfig::call_headers`). The system's own direction of the cell
+    /// (`directed`) is applied over them: a header it states for a call wins.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub call_headers: BTreeMap<String, BTreeMap<String, String>>,
     /// Explicit identity bindings; anything left unstated is allocated back
     /// from the document's `observed` values.
     #[serde(default, skip_serializing_if = "IdentityBindings::is_empty")]
