@@ -283,6 +283,7 @@ mod spiral_through_a_third_party_proxy;
 mod spiral_through_the_front_proxy;
 mod stated_by_kind;
 mod stated_headers;
+mod stated_leg_sets;
 mod stated_line_safety;
 mod stated_refusal;
 mod stated_single_valued_twice;
