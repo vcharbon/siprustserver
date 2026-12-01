@@ -298,6 +298,60 @@ fn a_parameter_written_twice_in_two_spellings_is_one_parameter() {
     assert!(Uri::parse(&SipStr::owned("sip:a@h;user=phone;%75SER=ip")).is_err());
 }
 
+/// An escape of a bracket is the bracket (§19.1.4: outside `reserved`), and
+/// an escape of a `reserved` byte is another name: a repeat is told by
+/// `same_uri_param`, in a short list and in one long enough to be indexed by
+/// hashing, collapsed where the values agree and refused where they differ.
+#[test]
+fn a_repeat_is_told_by_the_one_name_comparison_in_a_short_and_a_long_list() {
+    let padding: String = (0..20).map(|at| format!(";p{at}=0")).collect();
+    for pad in ["", padding.as_str()] {
+        let collapsed = uri(&format!("sip:a@h{pad};x[a=1;X%5ba=1;y=%5B1%5d;y=[1]"));
+        assert_eq!(collapsed.params().iter().count(), 2 + pad.matches(';').count(), "{pad}");
+        assert_eq!(collapsed.repeated_params().collect::<Vec<_>>(), ["X%5ba", "y"], "{pad}");
+        let refused = format!("sip:a@h{pad};x[a=1;x%5Ba=2");
+        assert!(Uri::parse(&SipStr::owned(&refused)).is_err(), "{refused}");
+        let apart = uri(&format!("sip:a@h{pad};x/a=1;x%2Fa=2;a+b=1;a%2bb=2"));
+        assert_eq!(apart.params().iter().count(), 4 + pad.matches(';').count(), "{pad}");
+    }
+}
+
+/// The parameter accessors and writers find a parameter by its name as
+/// `same_uri_param` tells it, written in any of its spellings.
+#[test]
+fn a_parameter_is_found_written_and_removed_in_any_spelling_of_its_name() {
+    let read = uri("sip:a@h;%75SER=phone;%6Cr;x%5Ba=1;x%2Fa=2");
+    assert_eq!(read.param("user").and_then(ParamValue::as_str), Some("phone"));
+    assert_eq!(read.param("x[a").and_then(ParamValue::as_str), Some("1"));
+    assert_eq!(read.param("x/a"), None);
+    assert!(read.is_loose_route());
+    let written = read.clone().with_param_value("user", "ip").expect("a value");
+    assert_eq!(written.to_string(), "sip:a@h;%75SER=ip;%6Cr;x%5Ba=1;x%2Fa=2");
+    let removed = read.without_param("X[A").without_param("lr");
+    assert_eq!(removed.to_string(), "sip:a@h;%75SER=phone;x%2Fa=2");
+    for (held, name, same) in [
+        ("x%5Ba%5D", "x[a]", true),
+        ("%74RANSPORT", "transport", true),
+        ("x%2fa", "x%2Fa", true),
+        ("x%2Fa", "x/a", false),
+        ("a%2Bb", "a+b", false),
+        ("a%3Ab", "a:b", false),
+    ] {
+        assert_eq!(Uri::same_uri_param(held, name), same, "{held} {name}");
+        assert_eq!(Uri::uri_param_name(held) == Uri::uri_param_name(name), same, "{held}");
+    }
+}
+
+/// A `maddr` named in another spelling is the `maddr`: held to a host, and
+/// where the request goes.
+#[test]
+fn a_maddr_spelled_with_escapes_is_the_maddr() {
+    assert!(Uri::parse(&SipStr::owned("sip:bob@h.example;%6Daddr=a%20b")).is_err());
+    let read = uri("sip:bob@h.example;%6DADDR=192.0.2.9;Transport=TCP");
+    assert_eq!(read.next_hop(), ("192.0.2.9", 5060));
+    assert_eq!(read.without_own_maddr().to_string(), "sip:bob@h.example");
+}
+
 /// §25.1 gives `transport`, `user` and `method` a token form, so a token value
 /// reads there; any other parameter's value is `paramchar`.
 #[test]

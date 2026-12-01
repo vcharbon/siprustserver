@@ -135,7 +135,31 @@ impl Params {
 
     /// The first parameter named `name`, case-insensitively.
     pub fn get(&self, name: &str) -> Option<&ParamValue> {
-        self.0.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v)
+        self.get_by(name, str::eq_ignore_ascii_case)
+    }
+
+    /// The first parameter whose name `same` tells is `name`.
+    pub(crate) fn get_by(&self, name: &str, same: fn(&str, &str) -> bool) -> Option<&ParamValue> {
+        self.0.iter().find(|(k, _)| same(k, name)).map(|(_, v)| v)
+    }
+
+    /// [`set`](Self::set), the parameter replaced found by `same`.
+    pub(crate) fn set_by(
+        &mut self,
+        name: impl Into<SipStr>,
+        value: ParamValue,
+        same: fn(&str, &str) -> bool,
+    ) {
+        let name: SipStr = name.into();
+        match self.0.iter_mut().find(|(k, _)| same(k, &name)) {
+            Some(slot) => slot.1 = value,
+            None => self.0.push((name, value)),
+        }
+    }
+
+    /// [`remove`](Self::remove), the parameters dropped found by `same`.
+    pub(crate) fn remove_by(&mut self, name: &str, same: fn(&str, &str) -> bool) {
+        self.0.retain(|(k, _)| !same(k, name));
     }
 
     /// The text of `name`, or `None` when absent or a bare flag.
@@ -159,16 +183,12 @@ impl Params {
     /// Set `name`, replacing the first occurrence in place (so its wire
     /// position survives) or appending when absent.
     pub fn set(&mut self, name: impl Into<SipStr>, value: ParamValue) {
-        let name: SipStr = name.into();
-        match self.0.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(&name)) {
-            Some(slot) => slot.1 = value,
-            None => self.0.push((name, value)),
-        }
+        self.set_by(name, value, str::eq_ignore_ascii_case);
     }
 
     /// Drop every parameter named `name`.
     pub fn remove(&mut self, name: &str) {
-        self.0.retain(|(k, _)| !k.eq_ignore_ascii_case(name));
+        self.remove_by(name, str::eq_ignore_ascii_case);
     }
 
     /// [`set`](Self::set) as a functional update.

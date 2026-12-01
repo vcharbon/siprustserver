@@ -58,30 +58,68 @@ impl Uri {
     /// every letter outside an escape in lower case: RFC 3261 §19.1.4
     /// compares a parameter's value without letter case.
     pub fn normalized_uri_param_value(value: &str) -> String {
-        let normalized = Self::normalized_uri_param(value);
-        let mut out = String::with_capacity(normalized.len());
-        let mut digits_left = 0usize;
-        for (at, written) in normalized.char_indices() {
-            if digits_left > 0 {
-                digits_left -= 1;
-                out.push(written);
-            } else if escape_at(normalized.as_bytes(), at).is_some() {
-                digits_left = 2;
-                out.push(written);
-            } else {
-                out.push(written.to_ascii_lowercase());
-            }
-        }
-        out
+        lowered_outside_escapes(&Self::normalized_uri_param(value))
     }
 
-    /// Whether the user parameter written `held` is the one named `name`:
-    /// the two names normalized as
+    /// `name`, the name of a URI parameter as [`params`](Self::params)
+    /// reads it, in the one spelling RFC 3261 §19.1.4 compares names in:
+    /// normalized as [`normalized_uri_param`](Self::normalized_uri_param)
+    /// normalizes it, each letter outside an escape in lower case. Over the
+    /// text `paramchar` admits, an escape of a byte outside `reserved` is
+    /// that byte (`x%5Ba` is `x[a`, `%74ag` is `tag`), and an escape of a
+    /// `reserved` byte makes another name than the byte written plain (`x/a`
+    /// and `x%2Fa` are two names).
+    pub fn uri_param_name(name: &str) -> String {
+        lowered_outside_escapes(&Self::normalized_uri_param(name))
+    }
+
+    /// Whether the URI parameter written `held` is the one named `name`:
+    /// their [`uri_param_name`](Self::uri_param_name)s are equal. The one
+    /// answer the stack gives: the reader's rule that a name appears once
+    /// (§19.1.1), [`equivalent`](Self::equivalent), [`param`](Self::param),
+    /// [`with_param`](Self::with_param) and
+    /// [`without_param`](Self::without_param) ask it.
+    pub fn same_uri_param(held: &str, name: &str) -> bool {
+        if held.eq_ignore_ascii_case(name) {
+            return true;
+        }
+        (held.contains('%') || name.contains('%'))
+            && Self::uri_param_name(held) == Self::uri_param_name(name)
+    }
+
+    /// Whether the user parameter written `held` is the one named `name`,
+    /// of a sip or sips URI's user part (RFC 4904) or of a `tel` URI (RFC
+    /// 3966 §3): the two names normalized as
     /// [`normalized_user_param`](Self::normalized_user_param) normalizes a
-    /// value, letter case ignored.
+    /// value, letter case ignored, so two names that stand for the same
+    /// bytes, each escape read as its byte, are one parameter. RFC 3261
+    /// §19.1.4 reads an escape of a byte outside `reserved` as that byte;
+    /// in the user part every `reserved` byte, which a user holds plain or
+    /// its writer escapes, reads the same either way. The one answer the
+    /// stack gives: [`with_user_param`](Self::with_user_param) and
+    /// [`without_user_param`](Self::without_user_param) ask it.
     pub fn same_user_param(held: &str, name: &str) -> bool {
         Self::normalized_user_param(held).eq_ignore_ascii_case(&Self::normalized_user_param(name))
     }
+}
+
+/// `normalized`, a normalized text, each letter outside an escape in lower
+/// case and the digits of each escape as written.
+fn lowered_outside_escapes(normalized: &str) -> String {
+    let mut out = String::with_capacity(normalized.len());
+    let mut digits_left = 0usize;
+    for (at, written) in normalized.char_indices() {
+        if digits_left > 0 {
+            digits_left -= 1;
+            out.push(written);
+        } else if escape_at(normalized.as_bytes(), at).is_some() {
+            digits_left = 2;
+            out.push(written);
+        } else {
+            out.push(written.to_ascii_lowercase());
+        }
+    }
+    out
 }
 
 /// Whether a URI parameter holds `byte` unescaped and RFC 3261 §19.1.4

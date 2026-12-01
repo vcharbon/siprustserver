@@ -213,13 +213,15 @@ impl Uri {
         &self.params
     }
 
+    /// The URI parameter named `name`, as [`same_uri_param`](Self::same_uri_param)
+    /// tells names.
     pub fn param(&self, name: &str) -> Option<&ParamValue> {
-        self.params.get(name)
+        self.params.get_by(name, Self::same_uri_param)
     }
 
     /// Whether this URI carries `;lr` — a loose router (RFC 3261 §19.1.1).
     pub fn is_loose_route(&self) -> bool {
-        self.params.has("lr")
+        self.param("lr").is_some()
     }
 
     /// The escaped-header pairs in wire order, undecoded. A pair the peer wrote
@@ -341,8 +343,11 @@ impl Uri {
         self.normalized()
     }
 
+    /// This URI with the URI parameter `name` holding `value`: in place of
+    /// the one [`same_uri_param`](Self::same_uri_param) tells is `name`'s,
+    /// its name kept as written, or after the others.
     pub fn with_param(mut self, name: impl Into<SipStr>, value: ParamValue) -> Self {
-        self.params.set(name, value);
+        self.params.set_by(name, value, Self::same_uri_param);
         self.normalized()
     }
 
@@ -350,8 +355,10 @@ impl Uri {
         self.with_param(name, ParamValue::Flag)
     }
 
+    /// This URI without the URI parameters
+    /// [`same_uri_param`](Self::same_uri_param) tells are `name`'s.
     pub fn without_param(mut self, name: &str) -> Self {
-        self.params.remove(name);
+        self.params.remove_by(name, Self::same_uri_param);
         self.normalized()
     }
 

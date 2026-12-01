@@ -14,8 +14,9 @@ use super::Uri;
 
 impl Uri {
     /// This URI with the URI parameter `name` holding `value`: in place of
-    /// the parameter of that name, letter case ignored, or after the
-    /// others, `value` written escaped where `paramchar` does not admit a
+    /// the parameter of that name as [`same_uri_param`](Self::same_uri_param)
+    /// tells it, its name kept as written, or after the others, `value`
+    /// written escaped where `paramchar` does not admit a
     /// byte of it, `;`, `?`, `=`, `@`, `,` and `>` included, an escape it
     /// holds kept. Refused on a URI other than sip or sips, for a `name`
     /// that is no `pname` as written, and for a `value` empty, holding CR,
