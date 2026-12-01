@@ -530,4 +530,58 @@ mod tests {
         assert_eq!(arm.declared(Face::Originator, reinvite_ok), arm.toward_originator.clone());
         assert_eq!(arm.declared(Face::Originated, ok), None, "the kind is the originator face's");
     }
+
+    /// A face's set as it encodes without `accept`.
+    #[derive(Serialize)]
+    struct TwoHalves {
+        allow: Option<Vec<String>>,
+        supported: Option<Vec<String>>,
+    }
+
+    /// The arm as it encodes without `by_kind`.
+    #[derive(Serialize)]
+    struct FacesOnly {
+        toward_originator: Option<TwoHalves>,
+        toward_originated: Option<TwoHalves>,
+    }
+
+    /// An arm that states no `accept` and no kind encodes to the bytes of the
+    /// same faces without those fields, and those bytes decode back to it; an
+    /// empty `accept` is a value and keeps its place.
+    #[test]
+    fn an_arm_stating_no_accept_and_no_kind_encodes_as_its_faces_alone() {
+        let tokens = |v: &[&str]| Some(v.iter().map(|t| t.to_string()).collect::<Vec<_>>());
+        let arm = AdvertiseCapabilitiesFeature {
+            toward_originator: Some(AdvertisedCapabilities {
+                allow: tokens(&["INVITE", "BYE"]),
+                supported: None,
+                accept: None,
+            }),
+            toward_originated: Some(AdvertisedCapabilities {
+                allow: None,
+                supported: tokens(&["timer"]),
+                accept: None,
+            }),
+            by_kind: Vec::new(),
+        };
+        let faces_only = FacesOnly {
+            toward_originator: Some(TwoHalves {
+                allow: tokens(&["INVITE", "BYE"]),
+                supported: None,
+            }),
+            toward_originated: Some(TwoHalves { allow: None, supported: tokens(&["timer"]) }),
+        };
+        let bytes = rmp_serde::to_vec(&faces_only).expect("encodes");
+        assert_eq!(rmp_serde::to_vec(&arm).expect("encodes"), bytes);
+        let decoded: AdvertiseCapabilitiesFeature = rmp_serde::from_slice(&bytes).expect("decodes");
+        assert_eq!(decoded, arm);
+
+        let mut accepting_nothing = arm;
+        if let Some(set) = accepting_nothing.toward_originated.as_mut() {
+            set.accept = Some(Vec::new());
+        }
+        let bytes = rmp_serde::to_vec(&accepting_nothing).expect("encodes");
+        let decoded: AdvertiseCapabilitiesFeature = rmp_serde::from_slice(&bytes).expect("decodes");
+        assert_eq!(decoded, accepting_nothing);
+    }
 }

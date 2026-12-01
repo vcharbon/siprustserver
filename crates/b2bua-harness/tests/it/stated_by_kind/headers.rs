@@ -2,9 +2,10 @@
 //! names on its face, after the wider scopes.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use b2bua::decision::{HeaderUpdate, RouteDecision, ScriptedDecisionEngine};
-use b2bua_harness::{B2buaScene, B2buaSut};
+use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use call::features::{
     AdvertiseCapabilitiesFeature, AdvertisedCapabilities, KindAdvertisement, StatedHeaders,
 };
@@ -14,6 +15,10 @@ use super::{
     answers_to_the_dialog_creating_invite, nth, scene, sent, statement, tokens, ALICE_REANSWER,
     ALICE_REOFFER, ANSWER, BOB_REANSWER, BOB_REOFFER, OFFER,
 };
+
+/// Past a request's two hops through the stack to the peer and short of its
+/// first retransmission (RFC 3261 §17.1.2.2, T1).
+const RELAY_WINDOW: Duration = Duration::from_millis(300);
 
 /// `X-Stage` on every message of the call, `every` on the 1xx and on the 200
 /// to the originator's INVITE restated by kind; the narrower kind, Code 200,
@@ -192,6 +197,49 @@ async fn a_decision_past_the_bound_is_held_to_it_and_the_rest_reported() {
     assert_eq!(named("advertisement: 2 entries by message kind naming no message"), 1);
     assert_eq!(named("stated header: 1 entry by message kind naming no message"), 1);
     assert_eq!(named("stated header: 1 entry by message kind past the first 16"), 1);
+}
+
+/// A route withholding `timer` from the called party, with a statement of a
+/// class that names no status.
+fn withholding_timer_with_a_kind_naming_nothing(route: &mut RouteDecision) {
+    let never = MessageKind::Response { to: RequestKind::ReInvite, statuses: Statuses::Class(18) };
+    let by_kind = vec![statement(never, None, "X-Never", "never")];
+    route.features.stated_headers = Some(StatedHeaders { by_kind, ..StatedHeaders::default() });
+    route.features.withhold_option_tags = Some(vec!["timer".into()]);
+}
+
+/// The caller requires the session timer the route withholds: the dialled
+/// INVITE is refused before it leaves and she is answered 420, and the entry
+/// the fold left out of that route is still reported.
+#[tokio::test(start_paused = true)]
+async fn a_route_refused_after_the_fold_still_reports_what_it_left_out() {
+    let mut s = scene(
+        "stated-by-kind-refused-after-the-fold",
+        withholding_timer_with_a_kind_naming_nothing,
+    )
+    .await;
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_header("Require", "timer")
+        .with_header("Supported", "timer")
+        .with_header("Session-Expires", "1800;refresher=uac")
+        .with_sdp(OFFER)
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    s.h.advance(RELAY_WINDOW).await;
+    let dialled = s.bob.take_queued().await;
+    assert!(dialled.is_none(), "nobody is dialled, bob got {dialled:?}");
+    call.expect(420).await;
+    settle_until(|| s.b2bua.cdr_records().len() == 1).await;
+    let reports = s.b2bua.take_model_violations();
+    let _report = s.finish().await;
+    assert_eq!(reports.len(), 1, "{reports:#?}");
+    assert!(
+        reports[0].contains("stated header: 1 entry by message kind naming no message"),
+        "{reports:#?}"
+    );
 }
 
 /// The numbering-plan scene: each call's `X-Api-Call` plan is its decision.

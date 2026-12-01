@@ -109,6 +109,27 @@ fn a_method_the_stack_never_sends_nor_answers_is_left_out_before_the_bound() {
     assert!(reports[0].starts_with("stated header: 6 entries"), "{reports:?}");
 }
 
+/// Statements of headers no stamp restates (a capability advertisement, a
+/// header the stack binds) are left out before the bound, so a free header
+/// stated after them stands; a statement naming one free header beside them is
+/// kept whole.
+#[test]
+fn a_statement_of_no_header_the_stamp_restates_is_left_out_before_the_bound() {
+    let mut by_kind: Vec<KindStatement> = (0..KINDS_MAX)
+        .map(|n| statement(bye(), None, if n % 2 == 0 { "Supported" } else { "Call-ID" }))
+        .collect();
+    let mut mixed = statement(bye(), None, "X-Mixed");
+    mixed.headers.insert("Accept".into(), HeaderUpdate::line("text/plain"));
+    by_kind.push(mixed.clone());
+    by_kind.push(statement(bye(), None, "X-Free"));
+    let mut set = StatedHeaders { by_kind, ..StatedHeaders::default() };
+    let reports = details(&hold_stated(&mut set));
+    assert_eq!(set.by_kind, [mixed, statement(bye(), None, "X-Free")]);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].starts_with(&format!("stated header: {KINDS_MAX} entries")), "{reports:?}");
+    assert!(reports[0].contains("naming no message"), "{reports:?}");
+}
+
 /// Advertisements for a request other than an INVITE leave the bound to the
 /// ones after them: no declaration is stated on such a request.
 #[test]
