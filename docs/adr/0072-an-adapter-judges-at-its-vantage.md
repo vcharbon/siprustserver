@@ -51,8 +51,11 @@ For a rule that judges what a lane authored, the live adapter skips the lanes `r
 names: a bind declared `{Proxy}`-only, or one that both took and sent one dialog's establishing
 INVITE. The capture runs every rule on every leg, only the one-message rules on a leg whose
 opening request is set aside, and skips no lane; it only labels each endpoint platform or peer.
-What a capture leg across a forwarding hop yields under those rules is not measured. Open:
-measure the census hits a live row would skip before any change.
+It gets no relay skip. The live skip filters the lane that reports a finding; a capture holds
+every lane, so a skip there drops an origin's hit where a forwarding hop takes it, and the
+findings of a B2BUA that keeps Call-ID and tags, which builds what it sends. Live keeps its
+skip: no live system under test keeps a Call-ID across legs. The census measurement is in the
+appendix, §3.
 
 ### 3. Relayed onward: capture only
 
@@ -99,10 +102,11 @@ So one call reads differently where:
 - The census and the replay are unchanged; the `wire.rs` contract names each adapter's mark.
 - A rule that skips repeats can read one call differently across adapters only in the cases of
   §4. No real call is shown to flip.
-- Two questions stay open: the capture's relay-lane skip (§2) and the live A, B, A (§4).
+- One question stays open: the live A, B, A (§4).
 
 ## Considered and rejected
 
+- **A capture relay skip mirroring live** (§2). Most hits it drops are real findings.
 - **A 64·T1 envelope on the live mark.** The tables are shared, so a copy past it would reach
   the TU through the absorption seam, and the envelope would have to come from the run's T1. No
   live case shows the difference.

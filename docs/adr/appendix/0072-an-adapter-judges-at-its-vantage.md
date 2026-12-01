@@ -94,3 +94,20 @@ and never counts an unreliable 1xx, the 100 Trying included.
 - D3b marks interleaved forked-2xx retransmissions fresh live; the audit's rules and the
   absorption seam both read that mark.
 - No flip is shown on a real call.
+
+## 3. What a capture relay skip would drop
+
+Measured on a 10,743-document census, matching live's relay test per leg: an endpoint that both
+took and sent one dialog's establishing INVITE, at the lane each live row reports from (the
+emitter's, the taker's, or both ends for an either-end row).
+
+- The 36 rules with a live relay skip carry 131,775 hits. A mirrored skip would drop 515.
+- 308 are at a B2BUA that keeps Call-ID and tags (its INVITE carries only its own Via):
+  `sdp-origin-continuity`, `mid-dialog-uri`, `allow-supported-on-invite`. They are its own.
+- 207 are at a proxy (its INVITE keeps the received top Via, RFC 3261 §16.6 step 8). 198 are
+  `allow-supported-on-invite`, a taker row: the skip would drop the far UAS's bare 2xx where
+  the proxy takes it and keep the copy the proxy forwards. 8 are `reliable-needs-client-opt-in`
+  hits a rule misread explains (a `Supported` split over two rows). One is a forwarded
+  behaviour charged to the hop.
+- A proxy with two addresses escapes the address match, so the figures are lower bounds.
+
