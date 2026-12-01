@@ -1,0 +1,47 @@
+//! rtpengine-ng — the NG control protocol of the rtpengine media relay, as a
+//! media port speaks it, pure.
+//!
+//! - [`bencode`]: the reader, borrowing and bounded (input, depth, values);
+//! - [`frame`]: a cookie, a space, one dictionary;
+//! - [`request`]: the requests (`offer`, `answer`, `delete`, `list`,
+//!   `query`), written as bencode;
+//! - [`reply`]: the outcome of a reply, the relay port it describes, the
+//!   names a `list` gives, a session's statistics;
+//! - [`description`]: the session description the port writes;
+//! - [`cookie`]: the cookie mint and the retry table.
+//!
+//! A session is one relay call: its `call-id` is the session's name, its
+//! two sides two fixed tags. An opening is an `offer` then an `answer`, both
+//! of a placeholder; each side's party is stated by an `answer`, the caller
+//! side's with the tags swapped, which the relay refuses for a call it does
+//! not hold and so never creates a session; a release is a `delete` by the
+//! caller tag, at once.
+
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::iter_over_hash_type,
+        clippy::panic,
+        clippy::string_slice,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::unreachable,
+        clippy::unwrap_used
+    )
+)]
+
+pub mod bencode;
+pub mod cookie;
+pub mod description;
+pub mod frame;
+pub mod reply;
+pub mod request;
+
+pub use cookie::{Cookie, CookieMint, RetryTable, Slot};
+pub use description::{Direction, Stream};
+pub use request::{Request, Side};

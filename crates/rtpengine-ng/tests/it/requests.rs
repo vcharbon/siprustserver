@@ -1,0 +1,54 @@
+//! Each request, byte for byte: its keys sorted, the flags on every `offer`
+//! and `answer`.
+
+use rtpengine_ng::{Request, Side};
+
+fn text(request: &Request) -> String {
+    String::from_utf8(request.body()).unwrap()
+}
+
+#[test]
+fn an_opening_offer_carries_the_flags_the_placeholder_replace_and_the_interfaces() {
+    let offer = Request::offer("example-1", "SDP", Some(["a", "b"]), true);
+    assert_eq!(
+        text(&offer),
+        "d7:call-id9:example-17:command5:offer9:directionl1:a1:be17:endpoint-learning3:off\
+         5:flagsl13:port latching13:strict sourcee8:from-tag6:caller7:replacel12:zero addresse\
+         3:sdp3:SDPe"
+    );
+}
+
+#[test]
+fn an_offer_naming_no_interface_carries_no_direction() {
+    let offer = text(&Request::offer("example-1", "SDP", None, false));
+    assert!(!offer.contains("direction"), "{offer}");
+    assert!(!offer.contains("replace"), "{offer}");
+    assert!(offer.contains("5:flagsl13:port latching13:strict sourcee"), "{offer}");
+}
+
+#[test]
+fn the_callee_side_is_stated_from_the_caller_tag_and_the_caller_side_with_the_tags_swapped() {
+    let callee = text(&Request::answer("example-1", Side::Callee, "SDP", false));
+    assert_eq!(
+        callee,
+        "d7:call-id9:example-17:command6:answer17:endpoint-learning3:off\
+         5:flagsl13:port latching13:strict sourcee8:from-tag6:caller3:sdp3:SDP6:to-tag6:calleee"
+    );
+    let caller = text(&Request::answer("example-1", Side::Caller, "SDP", false));
+    assert!(caller.contains("8:from-tag6:callee"), "{caller}");
+    assert!(caller.contains("6:to-tag6:caller"), "{caller}");
+}
+
+#[test]
+fn a_delete_is_by_the_caller_tag_at_once() {
+    assert_eq!(
+        text(&Request::delete("example-1")),
+        "d7:call-id9:example-17:command6:delete12:delete delayi0e8:from-tag6:callere"
+    );
+}
+
+#[test]
+fn a_list_states_its_limit_and_a_query_its_call() {
+    assert_eq!(text(&Request::list(1000)), "d7:command4:list5:limiti1000ee");
+    assert_eq!(text(&Request::query("example-1")), "d7:call-id9:example-17:command5:querye");
+}

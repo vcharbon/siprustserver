@@ -1,0 +1,42 @@
+//! media-relay-rtpengine — an rtpengine relay as the B2BUA's media port
+//! ([`b2bua::anchor::AnchorPort`]), over the relay's NG control protocol on
+//! UDP ([`rtpengine_ng`]), through `sip-net`'s network seam.
+//!
+//! [`RtpenginePort`] maps each command to the relay's requests and each
+//! reply to the port's answer; [`Settings`] states the relay and the bounds.
+//! Each request is sent under one cookie, again after each wait of the
+//! settings' schedule while no reply came; a command is answered
+//! unreachable past its bound, and an opening waits as long as it is
+//! awaited, so the relay's silence is never answered as a refusal. A retry
+//! of a command equal to one not yet settled is sent under its cookie
+//! again, so the relay answers it from its cache; any other command gets a
+//! new cookie. A reply is read only from the control address and under the
+//! cookie of a request awaiting one; every other datagram is dropped and
+//! counted ([`PortCounters`]).
+
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::string_slice,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::unreachable,
+        clippy::unwrap_used
+    )
+)]
+
+mod channel;
+mod counters;
+mod port;
+mod settings;
+
+pub use counters::PortCounters;
+pub use port::{Queried, RtpenginePort, StartError};
+pub use rtpengine_ng::reply::{Count, Statistics, TagStatistics};
+pub use settings::Settings;

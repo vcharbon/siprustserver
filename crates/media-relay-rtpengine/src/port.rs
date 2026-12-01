@@ -1,0 +1,363 @@
+//! The port: each command of the media port as the relay's requests, each
+//! reply as the port's answer.
+
+use std::collections::BTreeSet;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use b2bua::anchor::{
+    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, AnchorSideId, Answer, Direction, Far,
+    Open, Probe, SessionReport, SideReport, Tally, Unreachable,
+};
+use rtpengine_ng::reply::{self, Outcome, Statistics, TagStatistics, NOT_FOUND, UNKNOWN_CALL};
+use rtpengine_ng::{description, frame, Cookie, CookieMint, Request, RetryTable, Side, Slot};
+use sip_net::SignalingNetwork;
+use tokio::task::JoinHandle;
+
+use crate::channel::{Channel, Patience, LOCKS};
+use crate::counters::{Counters, PortCounters};
+use crate::settings::Settings;
+
+/// Why a port did not start.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error("rtpengine settings refused: {0}")]
+    Settings(String),
+    #[error("rtpengine control socket: {0}")]
+    Bind(String),
+}
+
+/// What a session's query found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Queried {
+    /// The relay holds the session; what it carried so far.
+    Held(Statistics),
+    /// The relay holds no session of that name.
+    Gone,
+    /// The relay refused the query; the reason.
+    Refused(String),
+}
+
+/// The cookies of one port: its mint and its retry table.
+struct Cookies {
+    mint: CookieMint,
+    retries: RetryTable,
+}
+
+/// An rtpengine relay driven as a media port.
+///
+/// A session is one relay call named by the session's name. An opening is
+/// an `offer` of a placeholder, whose reply's port is where the relay
+/// receives the callee side, then an `answer` of a placeholder, whose
+/// reply's port is where it receives the caller side; each address is the
+/// media address of the side's interface, from the settings. An opening of
+/// a session the relay holds answers the same ports, and also sets both
+/// sides back to the placeholder: the engine states both sides after every
+/// opening, and a statement after an opening is always sent anew.
+///
+/// A side's far address is an `answer` toward that side's tag, so the relay
+/// refuses it for a session it does not hold (`Unknown call-id`, answered
+/// [`Answer::NotHeld`]) and never creates one. A release is a `delete` by
+/// the caller tag at once; a `delete` warned that the call is not found is
+/// answered [`Answer::NotHeld`]. The relay's notices are not asked for: a
+/// session the relay ends on its own timeout is learned from [`Self::list`].
+pub struct RtpenginePort {
+    settings: Settings,
+    channel: Arc<Channel>,
+    cookies: Mutex<Cookies>,
+    counters: Arc<Counters>,
+}
+
+impl RtpenginePort {
+    /// The port `settings` state, its control socket bound on `net`, its
+    /// cookies of the boot nonce `nonce`, and the task reading the relay's
+    /// replies, spawned on the runtime this is called on.
+    pub async fn start(
+        settings: Settings,
+        net: &dyn SignalingNetwork,
+        nonce: u64,
+    ) -> Result<(Arc<RtpenginePort>, JoinHandle<()>), StartError> {
+        if let Some(refusal) = settings.refusal() {
+            return Err(StartError::Settings(refusal));
+        }
+        let counters = Arc::new(Counters::default());
+        let (channel, reader) = Channel::start(net, &settings, counters.clone())
+            .await
+            .map_err(|e| StartError::Bind(format!("{}: {e}", settings.bind)))?;
+        let cookies = Cookies {
+            mint: CookieMint::new(&settings.instance, nonce),
+            retries: RetryTable::new(settings.retry_max),
+        };
+        let port = RtpenginePort { settings, channel, cookies: Mutex::new(cookies), counters };
+        Ok((Arc::new(port), reader))
+    }
+
+    /// What the port counted.
+    pub fn counters(&self) -> PortCounters {
+        self.counters.snapshot()
+    }
+
+    /// The address the control socket is bound on.
+    pub fn local_addr(&self) -> SocketAddr {
+        self.channel.local_addr()
+    }
+
+    /// The requests awaiting a reply now.
+    pub fn pending(&self) -> usize {
+        self.channel.pending()
+    }
+
+    /// What the relay holds of session `session`.
+    pub async fn query(&self, session: &str) -> Result<Queried, Unreachable> {
+        let raw = self.exchange_fresh(&Request::query(session), Patience::Bounded).await?;
+        let frame = frame::read(&raw).map_err(|e| self.unreadable(e.to_string()))?;
+        match reply::outcome(&frame.body).map_err(|e| self.unreadable(e.to_string()))? {
+            Outcome::Ok { .. } => reply::statistics(&frame.body)
+                .map(Queried::Held)
+                .map_err(|e| self.unreadable(e.to_string())),
+            Outcome::Error(UNKNOWN_CALL) => Ok(Queried::Gone),
+            Outcome::Error(reason) | Outcome::LoadLimit(reason) => {
+                Ok(Queried::Refused(reason.to_owned()))
+            }
+            Outcome::Pong => Err(self.unreadable("a pong".to_owned())),
+        }
+    }
+
+    fn unreadable(&self, why: String) -> Unreachable {
+        Counters::bump(&self.counters.unreadable);
+        Unreachable(format!("rtpengine reply unreadable: {why}"))
+    }
+
+    fn mint(&self) -> Cookie {
+        LOCKS.mutex(&self.cookies, "rtpengine_cookies").mint.mint()
+    }
+
+    async fn exchange_fresh(
+        &self,
+        request: &Request,
+        patience: Patience,
+    ) -> Result<Vec<u8>, Unreachable> {
+        let cookie = self.mint();
+        let reply = self.channel.exchange(&cookie, &request.body(), patience).await;
+        reply.ok_or_else(|| Unreachable("rtpengine did not answer".to_owned()))
+    }
+
+    /// The media address of `interface`, the default one for `None`, and
+    /// the interface's name.
+    fn interface(&self, interface: Option<&str>) -> Result<(&str, IpAddr), AnchorRefused> {
+        let name = interface.unwrap_or(&self.settings.default_interface);
+        match self.settings.media.get_key_value(name) {
+            Some((name, ip)) => Ok((name.as_str(), *ip)),
+            None => Err(AnchorRefused(format!("interface {name:?} has no media address"))),
+        }
+    }
+
+    /// The relay port the reply `raw` describes, or why it describes none.
+    fn granted(&self, raw: &[u8]) -> Result<u16, AnchorRefused> {
+        let frame = frame::read(raw).map_err(|e| AnchorRefused(e.to_string()))?;
+        match reply::outcome(&frame.body) {
+            Ok(Outcome::Ok { .. }) => {
+                reply::granted_port(&frame.body).map_err(|e| AnchorRefused(e.to_string()))
+            }
+            Ok(Outcome::Error(reason) | Outcome::LoadLimit(reason)) => {
+                Err(AnchorRefused(reason.to_owned()))
+            }
+            Ok(Outcome::Pong) => Err(AnchorRefused("a pong".to_owned())),
+            Err(e) => Err(AnchorRefused(e.to_string())),
+        }
+    }
+
+    /// One request of an opening, sent under a fresh cookie and awaited as
+    /// long as the opening is: the relay port its reply describes.
+    async fn opening(&self, request: Request) -> Result<u16, AnchorRefused> {
+        let cookie = self.mint();
+        let raw = self.channel.exchange(&cookie, &request.body(), Patience::Awaited).await;
+        match raw {
+            Some(raw) => self.granted(&raw),
+            None => std::future::pending().await,
+        }
+    }
+
+    /// `request` on `session`'s `slot`, under its retry cookie: the reply's
+    /// datagram, the slot settled once one came.
+    async fn command(
+        &self,
+        session: &str,
+        slot: Slot,
+        request: &Request,
+    ) -> Result<Vec<u8>, Unreachable> {
+        let body = request.body();
+        let cookie = {
+            let mut cookies = LOCKS.mutex(&self.cookies, "rtpengine_cookies");
+            let Cookies { mint, retries } = &mut *cookies;
+            retries.cookie(session, slot, &body, mint)
+        };
+        let raw = self.channel.exchange(&cookie, &body, Patience::Bounded).await;
+        let raw = raw.ok_or_else(|| Unreachable("rtpengine did not answer".to_owned()))?;
+        LOCKS.mutex(&self.cookies, "rtpengine_cookies").retries.settle(session, slot, &cookie);
+        Ok(raw)
+    }
+
+    fn forget(&self, session: &str) {
+        LOCKS.mutex(&self.cookies, "rtpengine_cookies").retries.forget(session);
+    }
+
+    async fn far(&self, far: &Far) -> Result<Answer, Unreachable> {
+        let side = side_of(far.side);
+        let stream = rtpengine_ng::Stream {
+            rtp: far.rtp,
+            rtcp: far.rtcp,
+            direction: direction_of(far.direction),
+        };
+        let request = Request::answer(&far.session, side, &description::of_stream(&stream), false);
+        let raw = self.command(&far.session, Slot::Far(side), &request).await?;
+        let frame = frame::read(&raw).map_err(|e| self.unreadable(e.to_string()))?;
+        let answer =
+            match reply::outcome(&frame.body).map_err(|e| self.unreadable(e.to_string()))? {
+                Outcome::Ok { warning } => {
+                    if warning.is_some() {
+                        Counters::bump(&self.counters.warnings);
+                    }
+                    Answer::Taken
+                }
+                Outcome::Error(UNKNOWN_CALL) => Answer::NotHeld,
+                Outcome::Error(reason) | Outcome::LoadLimit(reason) => {
+                    Answer::Refused(reason.to_owned())
+                }
+                Outcome::Pong => return Err(self.unreadable("a pong".to_owned())),
+            };
+        if answer != Answer::Taken {
+            Counters::bump(&self.counters.refused);
+        }
+        Ok(answer)
+    }
+
+    async fn release(&self, session: &str) -> Result<Answer, Unreachable> {
+        let raw = self.command(session, Slot::Release, &Request::delete(session)).await?;
+        let frame = frame::read(&raw).map_err(|e| self.unreadable(e.to_string()))?;
+        let outcome = reply::outcome(&frame.body).map_err(|e| self.unreadable(e.to_string()))?;
+        let answer = match outcome {
+            Outcome::Ok { warning: Some(NOT_FOUND) } if !reply::has_statistics(&frame.body) => {
+                Answer::NotHeld
+            }
+            Outcome::Ok { .. } if !reply::has_statistics(&frame.body) => {
+                Answer::Released(SessionReport::default())
+            }
+            Outcome::Ok { .. } => {
+                let statistics =
+                    reply::statistics(&frame.body).map_err(|e| self.unreadable(e.to_string()))?;
+                Answer::Released(report_of(&statistics))
+            }
+            Outcome::Error(reason) | Outcome::LoadLimit(reason) => {
+                Answer::Refused(reason.to_owned())
+            }
+            Outcome::Pong => return Err(self.unreadable("a pong".to_owned())),
+        };
+        match answer {
+            Answer::Released(_) => {
+                Counters::bump(&self.counters.released);
+                self.forget(session);
+            }
+            Answer::NotHeld => {
+                Counters::bump(&self.counters.refused);
+                self.forget(session);
+            }
+            Answer::Refused(_) | Answer::Taken => Counters::bump(&self.counters.refused),
+        }
+        Ok(answer)
+    }
+}
+
+#[async_trait]
+impl AnchorPort for RtpenginePort {
+    fn pair(&self) -> &str {
+        &self.settings.pair
+    }
+
+    async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
+        let (caller_interface, caller_ip) = self.interface(open.caller.interface.as_deref())?;
+        let (callee_interface, callee_ip) = self.interface(open.callee.interface.as_deref())?;
+        let named = open.caller.interface.is_some() || open.callee.interface.is_some();
+        let interfaces = named.then_some([caller_interface, callee_interface]);
+        let placeholder = description::placeholder();
+        let offer = Request::offer(&open.session, &placeholder, interfaces, true);
+        let callee_port = self.opening(offer).await?;
+        let answer = Request::answer(&open.session, Side::Callee, &placeholder, true);
+        let caller_port = self.opening(answer).await?;
+        self.forget(&open.session);
+        Counters::bump(&self.counters.granted);
+        Ok(AnchorGrant {
+            caller: SocketAddr::new(caller_ip, caller_port),
+            callee: SocketAddr::new(callee_ip, callee_port),
+        })
+    }
+
+    async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
+        match command {
+            AnchorCommand::Far(far) => self.far(far).await,
+            AnchorCommand::Unaddressed(_) => {
+                Counters::bump(&self.counters.unaddressed);
+                Ok(Answer::Taken)
+            }
+            AnchorCommand::Release(release) => self.release(&release.session).await,
+        }
+    }
+
+    async fn list(&self) -> Result<BTreeSet<String>, Unreachable> {
+        let limit = self.settings.list_limit;
+        let raw = self.exchange_fresh(&Request::list(limit), Patience::Bounded).await?;
+        let frame = frame::read(&raw).map_err(|e| self.unreadable(e.to_string()))?;
+        match reply::outcome(&frame.body).map_err(|e| self.unreadable(e.to_string()))? {
+            Outcome::Ok { .. } => {}
+            Outcome::Error(reason) | Outcome::LoadLimit(reason) => {
+                return Err(Unreachable(format!("rtpengine refused the list: {reason}")));
+            }
+            Outcome::Pong => return Err(self.unreadable("a pong".to_owned())),
+        }
+        let names = reply::names(&frame.body).map_err(|e| self.unreadable(e.to_string()))?;
+        if u32::try_from(names.len()).map_or(true, |held| held >= limit) {
+            Counters::bump(&self.counters.lists_cut);
+            return Err(Unreachable(format!(
+                "rtpengine listed {} names, its limit: the list may be cut",
+                names.len()
+            )));
+        }
+        Ok(names.into_iter().collect())
+    }
+
+    async fn probe(&self) -> Result<Probe, Unreachable> {
+        let held = self.list().await?;
+        let counters = self.counters.snapshot();
+        Ok(Probe { held, granted: counters.granted, released: counters.released })
+    }
+}
+
+fn side_of(side: AnchorSideId) -> Side {
+    match side {
+        AnchorSideId::Caller => Side::Caller,
+        AnchorSideId::Callee => Side::Callee,
+    }
+}
+
+fn direction_of(direction: Direction) -> rtpengine_ng::Direction {
+    match direction {
+        Direction::SendRecv => rtpengine_ng::Direction::SendRecv,
+        Direction::SendOnly => rtpengine_ng::Direction::SendOnly,
+        Direction::RecvOnly => rtpengine_ng::Direction::RecvOnly,
+        Direction::Inactive => rtpengine_ng::Direction::Inactive,
+    }
+}
+
+/// The port's report of `statistics`: a side's `received` what the relay
+/// received from its party, its `sent` what the relay sent to it.
+fn report_of(statistics: &Statistics) -> SessionReport {
+    let side = |tag: &TagStatistics| SideReport {
+        received: Tally { packets: tag.received.packets, bytes: tag.received.bytes },
+        sent: Tally { packets: tag.sent.packets, bytes: tag.sent.bytes },
+    };
+    SessionReport {
+        caller: statistics.caller.as_ref().map(side),
+        callee: statistics.callee.as_ref().map(side),
+    }
+}

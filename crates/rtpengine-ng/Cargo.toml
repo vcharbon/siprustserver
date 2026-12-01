@@ -1,0 +1,21 @@
+[package]
+name = "rtpengine-ng"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The NG control protocol of the rtpengine media relay, pure: a bounded, borrowing bencode reader (input, depth and item count bounded, every length checked before a slice) and a flat writer; the frame (a cookie, a space, one dictionary); the requests a media port sends (`offer`, `answer`, `delete`, `list`, `query`) and the replies it reads; the session description the port writes; the cookie mint (an instance tag, a boot nonce, a counter) and the retry table that hands an equal retry its cookie again."
+
+[package.metadata.purity]
+tier = "pure"
+
+[package.metadata.ha]
+side = "blind"
+
+[lints]
+workspace = true
+
+[dependencies]
+bounds = { path = "../bounds" }
+sip-message = { path = "../sip-message" }
+thiserror = { workspace = true }

@@ -1,0 +1,121 @@
+//! What a host states of the relay it drives: where the relay listens, where
+//! the port binds, the media address of each relay interface, and the
+//! bounds of every exchange.
+
+use std::collections::BTreeMap;
+use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
+
+/// The relay and the bounds of the port that drives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    /// The name of the relay pair the port drives.
+    pub pair: String,
+    /// The relay's NG control address: requests go to it, and a reply is
+    /// read only from it.
+    pub control: SocketAddr,
+    /// The address the port's control socket binds.
+    pub bind: SocketAddr,
+    /// The tag of this instance in every cookie it mints: one per node.
+    pub instance: String,
+    /// The relay interface a side is opened on when its `Open` names none:
+    /// the relay's default interface.
+    pub default_interface: String,
+    /// The media address of each relay interface, the default one included:
+    /// the address a grant names, since a placeholder's reply names none.
+    pub media: BTreeMap<String, IpAddr>,
+    /// The waits between the sends of one request: a request is sent once,
+    /// then again after each wait while no reply came.
+    pub retransmits: Vec<Duration>,
+    /// The longest a command waits for its reply, retransmissions included,
+    /// before it is answered unreachable. An opening waits for its reply as
+    /// long as it is awaited.
+    pub send_bound: Duration,
+    /// The most names a `list` asks for. A reply of that many names may be
+    /// cut, and is refused.
+    pub list_limit: u32,
+    /// The most requests awaiting a reply at once.
+    pub pending_max: usize,
+    /// The most commands the retry table holds a cookie for.
+    pub retry_max: usize,
+}
+
+impl Settings {
+    /// The relay pair `pair` at `control`, the port bound at `bind`,
+    /// cookies tagged `instance`, its default interface `interface` at
+    /// `media`; 100, 200 and 400 ms between sends, a command answered
+    /// unreachable after 900 ms, lists of up to 1,000 names, 1,024 requests
+    /// pending, 4,096 commands in the retry table.
+    pub fn new(
+        pair: impl Into<String>,
+        control: SocketAddr,
+        bind: SocketAddr,
+        instance: impl Into<String>,
+        interface: impl Into<String>,
+        media: IpAddr,
+    ) -> Self {
+        let interface = interface.into();
+        Self {
+            pair: pair.into(),
+            control,
+            bind,
+            instance: instance.into(),
+            default_interface: interface.clone(),
+            media: BTreeMap::from([(interface, media)]),
+            retransmits: vec![
+                Duration::from_millis(100),
+                Duration::from_millis(200),
+                Duration::from_millis(400),
+            ],
+            send_bound: Duration::from_millis(900),
+            list_limit: 1_000,
+            pending_max: 1_024,
+            retry_max: 4_096,
+        }
+    }
+
+    /// These settings with interface `interface` at `media` too.
+    pub fn with_interface(mut self, interface: impl Into<String>, media: IpAddr) -> Self {
+        self.media.insert(interface.into(), media);
+        self
+    }
+
+    /// Why these settings cannot drive a relay, if they cannot.
+    pub fn refusal(&self) -> Option<String> {
+        let mut refusals = Vec::new();
+        if self.pair.is_empty() {
+            refusals.push("the pair name is empty".to_owned());
+        }
+        if self.instance.is_empty() {
+            refusals.push("the instance tag is empty".to_owned());
+        }
+        if !self.media.contains_key(&self.default_interface) {
+            refusals.push(format!(
+                "the default interface {:?} has no media address",
+                self.default_interface
+            ));
+        }
+        if self.media.values().any(IpAddr::is_unspecified) {
+            refusals.push("a media address is unspecified".to_owned());
+        }
+        if self.control.port() == 0 || self.control.ip().is_unspecified() {
+            refusals.push(format!("the control address {} is no destination", self.control));
+        }
+        if self.retransmits.iter().any(Duration::is_zero) {
+            refusals.push("a wait between sends is zero".to_owned());
+        }
+        if self.send_bound.is_zero() {
+            refusals.push("the send bound is zero".to_owned());
+        }
+        if self.list_limit == 0 {
+            refusals.push("the list limit is zero".to_owned());
+        }
+        if self.pending_max == 0 {
+            refusals.push("the pending bound is zero".to_owned());
+        }
+        if self.retry_max == 0 {
+            refusals.push("the retry table bound is zero".to_owned());
+        }
+        (!refusals.is_empty()).then(|| refusals.join("; "))
+    }
+}

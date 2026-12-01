@@ -48,6 +48,8 @@ members = [
     "crates/rtp-rules",
     "crates/media-signalling",
     "crates/media-anchor",
+    "crates/rtpengine-ng",
+    "crates/media-relay-rtpengine",
     "crates/b2bua-sdk",
     "crates/announcement",
     "crates/b2bua-core",
