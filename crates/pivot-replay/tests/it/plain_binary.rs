@@ -2,7 +2,8 @@
 //! on the simulated lane against the plain system and passes, its bundle
 //! holding the verdict, the call the worker terminated and the RFC audit; a
 //! cell whose egress names the caller's own endpoint fails, since the plain
-//! system dials the b-leg where the lane's egress points.
+//! system dials the b-leg where the lane's egress points; a header the run
+//! overlay states for one call rides on that call's dial alone.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,11 +25,17 @@ fn out_dir(run: &str) -> PathBuf {
 /// Runs the binary on `cell` with its egress at `egress`, the bundle under
 /// `out`; the exit code.
 fn replay(cell: &str, egress: &str, out: &Path) -> i32 {
+    replay_with(cell, egress, serde_json::json!({ "timing_tolerance_ms": 20 }), out)
+}
+
+/// Runs the binary on `cell` with its egress at `egress` and the run overlay
+/// `run`, the bundle under `out`; the exit code.
+fn replay_with(cell: &str, egress: &str, run: serde_json::Value, out: &Path) -> i32 {
     let spec = serde_json::json!({
         "case": fixture(cell),
         "out_dir": out,
         "lane": { "kind": "simulated", "egress_endpoint": egress },
-        "run": { "timing_tolerance_ms": 20 }
+        "run": run
     });
     let spec_path = out.with_extension("spec.json");
     std::fs::write(&spec_path, spec.to_string()).expect("the run-spec");
@@ -102,6 +109,52 @@ fn a_call_the_callee_refuses_passes_on_the_plain_system() {
         verdict(&out).status
     );
     assert_eq!(terminated(&out).len(), 1);
+}
+
+/// Each message the endpoints sent on `leg`, as its step and the wire's text.
+fn sent(out: &Path, leg: &str) -> Vec<(String, String)> {
+    let text = std::fs::read_to_string(out.join(format!("recording/{leg}.jsonl")))
+        .unwrap_or_else(|e| panic!("the leg {leg}: {e}"));
+    text.lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("a JSON line"))
+        .filter(|message| message["dir"] == "out")
+        .map(|message| {
+            let step = message["step"].as_str().unwrap_or_default().to_string();
+            (step, message["raw"].as_str().expect("the message's text").to_string())
+        })
+        .collect()
+}
+
+/// Whether the message `raw` carries the header `name` at the value `value`.
+fn carries(raw: &str, name: &str, value: &str) -> bool {
+    raw.lines().any(|line| line.trim_end() == format!("{name}: {value}"))
+}
+
+/// The overlay's call headers name one call of two: the INVITE opening that
+/// call's caller leg carries them, no later message of that leg does, and no
+/// message of the other call does.
+#[test]
+fn a_call_header_of_the_overlay_rides_on_its_calls_dial_alone() {
+    let out = out_dir("call-headers");
+    let run = serde_json::json!({
+        "timing_tolerance_ms": 20,
+        "call_headers": { "c1": { "X-Example": "first-call" } }
+    });
+    let code = replay_with("two-calls", "ep-callee", run, &out);
+    assert_eq!(code, 0, "{:?}", std::fs::read_to_string(out.join("verdict.json")));
+    let first = sent(&out, "A");
+    let (dial, later) = first.split_first().expect("the first call's caller leg sent its INVITE");
+    assert!(dial.1.starts_with("INVITE "), "{}", dial.1);
+    assert!(carries(&dial.1, "X-Example", "first-call"), "the dial carries it: {}", dial.1);
+    assert!(!later.is_empty(), "the caller leg sent more than its dial");
+    for (step, raw) in later {
+        assert!(!raw.contains("X-Example"), "{step} carries it: {raw}");
+    }
+    let second = sent(&out, "C");
+    assert!(second.first().is_some_and(|(_, raw)| raw.starts_with("INVITE ")), "{second:?}");
+    for (step, raw) in &second {
+        assert!(!raw.contains("X-Example"), "the other call's {step} carries it: {raw}");
+    }
 }
 
 #[test]
