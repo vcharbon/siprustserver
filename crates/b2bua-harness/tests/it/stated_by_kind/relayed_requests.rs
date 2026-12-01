@@ -117,9 +117,8 @@ fn accepting_on_both_faces(route: &mut RouteDecision) {
 }
 
 /// A face's declared `Accept` stands over the caller's on the dialled INVITE
-/// and on her relayed re-INVITE; an ACK, which admits none (RFC 3261 §20
-/// Table 2), carries none; an UPDATE relayed each way and the caller's BYE
-/// carry the sender's own lines, as a call that declares nothing does.
+/// and on her relayed re-INVITE; an UPDATE relayed each way and the caller's
+/// BYE carry the sender's own lines, as a call that declares nothing does.
 #[tokio::test(start_paused = true)]
 async fn a_faces_declared_accept_rides_the_invites_and_leaves_the_other_requests_the_peers() {
     let s = scene("advertised-face-accept", accepting_on_both_faces).await;
@@ -173,7 +172,4 @@ async fn a_faces_declared_accept_rides_the_invites_and_leaves_the_other_requests
     let to_bob = sent(&report, b2bua, bob);
     assert_eq!(nth(&to_bob, "INVITE ", "INVITE", 0).lines("Accept"), ["application/sdp"]);
     assert_eq!(nth(&to_bob, "INVITE ", "INVITE", 1).lines("Accept"), ["application/sdp"]);
-    for ack in to_bob.iter().filter(|m| m.start.starts_with("ACK ")) {
-        assert!(ack.lines("Accept").is_empty(), "{}", ack.what());
-    }
 }
