@@ -55,24 +55,27 @@ impl Stray {
 fn normalized(text: &str, raw: fn(u8) -> bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut stray = Stray::Closed;
-    let mut rest = text;
-    while let Some(first) = rest.chars().next() {
-        if let Some(byte) = escape(rest) {
-            let decoded = char::from(byte);
-            let forms_an_escape = stray != Stray::Closed && decoded.is_ascii_hexdigit();
-            if raw(byte) && !forms_an_escape {
-                out.push(decoded);
-                stray = stray.after(decoded);
-            } else {
-                out.push_str(&format!("%{byte:02X}"));
-                stray = Stray::Closed;
-            }
-            rest = rest.get(3..).unwrap_or_default();
+    let mut digits_left = 0usize;
+    for (at, written) in text.char_indices() {
+        if digits_left > 0 {
+            digits_left -= 1;
             continue;
         }
-        out.push(first);
-        stray = stray.after(first);
-        rest = rest.get(first.len_utf8()..).unwrap_or_default();
+        let Some(byte) = escape(text.get(at..).unwrap_or_default()) else {
+            out.push(written);
+            stray = stray.after(written);
+            continue;
+        };
+        let decoded = char::from(byte);
+        let forms_an_escape = stray != Stray::Closed && decoded.is_ascii_hexdigit();
+        if raw(byte) && !forms_an_escape {
+            out.push(decoded);
+            stray = stray.after(decoded);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+            stray = Stray::Closed;
+        }
+        digits_left = 2;
     }
     out
 }
