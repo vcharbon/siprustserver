@@ -1,7 +1,8 @@
 /**
  * A cell's replay over a fixture pack's lane hosting: its run-spec names the
  * cell's document, its bundle and the pack's lane block toward the routing
- * backend; its batch's cells are judged once the pack wrote its additions into
+ * backend, the run's partial overlay of the cell merged into its run overlay,
+ * a partial overlay that is none failing the lane's replay; its batch's cells are judged once the pack wrote its additions into
  * each bundle, each handed to the run as it lands, in order, and every one an
  * error where the batch's end did not run.
  */
@@ -9,6 +10,8 @@ import { NodeServices } from "@effect/platform-node"
 import type * as LaneBatch from "@sip/corpus/replay/lane-batch"
 import { LaneView } from "@sip/rig"
 import * as Effect from "effect/Effect"
+import type * as Exit from "effect/Exit"
+import type * as FileSystem from "effect/FileSystem"
 import * as Result from "effect/Result"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -152,6 +155,54 @@ describe("a lane's replay", () => {
       "replay edge",
       "edge: its target is a chain of 2 elements (b2bua, proxy): the rig runs a chain of one; joining a call's legs across several elements is not built"
     ])
+  })
+})
+
+describe("a lane's replay over the run's partial overlays", () => {
+  /** A simulated lane's hosting whose replay tool is ready and whose cells' box is never sized: the run ends once its cells are placed. */
+  const PLACING = {
+    ...HOSTING,
+    prefix: "",
+    needs: [],
+    ready: Effect.void,
+    box: () => Effect.die("the cells are placed")
+  } as unknown as LaneHosting<Cell, LaneView.View, never>
+
+  /** The run under `under` of the cell `a` on the simulated lane, its partial overlays those under `overlays`: its failure's phase and reason, if it failed. */
+  const ranUnder = async (under: string, overlays: string) => {
+    const root = path.join(dir, under)
+    const context = { catalog: { lanes: [SIM] }, quick: false, root, bundles: path.join(root, "bundles"), routing: "", attempt: 1, overlays } as unknown as Context
+    const replayed = Effect.exit(replayLane(PACK as never, PLACING, "sim", [cell("a")], context)) as unknown as Effect.Effect<
+      Exit.Exit<unknown, PhaseFailed>,
+      never,
+      FileSystem.FileSystem
+    >
+    const exit = await Effect.runPromise(replayed.pipe(Effect.provide(NodeServices.layer)))
+    const failure = exit._tag === "Failure" ? exit.cause.reasons.find((reason) => reason._tag === "Fail") : undefined
+    return { root, failed: failure === undefined ? undefined : [(failure.error as PhaseFailed).phase, (failure.error as PhaseFailed).reason] }
+  }
+
+  /** `overlay` written as the partial overlay of the cell `a` on the lane `sim` under a fresh directory named `under`. */
+  const overlaysWith = (under: string, overlay: string) => {
+    const overlays = path.join(dir, under, "sim")
+    fs.mkdirSync(overlays, { recursive: true })
+    fs.writeFileSync(path.join(overlays, "a.json"), overlay)
+    return path.dirname(overlays)
+  }
+
+  it("writes the cell's run-spec with the partial overlay the run holds for it on the lane merged over the compiled one", async () => {
+    const { root, failed } = await ranUnder("merged", overlaysWith("merged-overlays", JSON.stringify({ call_headers: { c1: { "X-Example": "first" } } })))
+    expect(failed).toBeUndefined()
+    const spec = JSON.parse(fs.readFileSync(path.join(root, "sim", "specs", "a.json"), "utf8"))
+    expect(spec.run).toEqual({ timing_tolerance_ms: 20, call_headers: { c1: { "X-Example": "first" } } })
+  })
+
+  it("fails the lane's replay, naming the file, where the partial overlay of a cell is none, before any cell runs", async () => {
+    const overlays = overlaysWith("refused-overlays", JSON.stringify({ call_header: {} }))
+    const { root, failed } = await ranUnder("refused", overlays)
+    expect(failed?.[0]).toBe("replay sim")
+    expect(failed?.[1]).toContain(`the partial overlay ${path.join(overlays, "sim", "a.json")}: `)
+    expect(fs.existsSync(path.join(root, "sim", "specs", "a.json"))).toBe(false)
   })
 })
 

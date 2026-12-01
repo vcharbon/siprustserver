@@ -24,13 +24,13 @@ const isMembers = (value: unknown): value is Members =>
  * name, the two are merged member by member, at every depth; any other value
  * `partial` states replaces the compiled one; what it leaves out is kept.
  */
-export const mergedOf = (compiled: Members, partial: Members): Members => {
+export const mergedOf = <T extends Members>(compiled: T, partial: Members): T & Members => {
   const merged: Record<string, unknown> = { ...compiled }
   for (const [name, value] of Object.entries(partial)) {
     const under = merged[name]
     merged[name] = isMembers(under) && isMembers(value) ? mergedOf(under, value) : value
   }
-  return merged
+  return merged as T & Members
 }
 
 /** Where the partial overlay of `cell` on `lane` is under `dir`. */
