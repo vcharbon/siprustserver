@@ -1,6 +1,8 @@
 /**
  * The replay phase of one batch of a lane: every cell's run-spec written under
- * the batch's directory's `specs/`, its bundle at `<cell id>/` under the lane's
+ * the batch's directory's `specs/`, the run's partial overlay of the cell on
+ * the lane merged over the overlay it compiles (`overlays.ts`), its bundle at
+ * `<cell id>/` under the lane's
  * run row's bundle (`record.ts`), the cells run under the lane's pacing and
  * their locks (`schedule.ts`), each judged once its lane ended (`judge.ts`),
  * with the planes it exercised there (`planes.ts`), and handed to `landed`.
@@ -60,6 +62,7 @@ import { exec } from "./exec.js"
 import { judge, unjudgedAtEnd } from "./judge.js"
 import { catalogLane, endpointAddresses, pacingOf, refusalOf, timingToleranceOf, unbuiltOf } from "./lanes.js"
 import type { CampaignPack } from "./pack.js"
+import { type Members, mergedOf, partialOf } from "./overlays.js"
 import { plannedOf } from "./planned.js"
 import * as Results from "@sip/store/campaign-results"
 import { type LaneOutcome, PhaseFailed } from "./run.js"
@@ -121,6 +124,8 @@ export interface Context<C extends Cell = Cell, L extends LaneView.View = LaneVi
   readonly attempt: number
   /** The campaign job the run is, the owner of its batches' rows; none for a quick run. */
   readonly job: number | undefined
+  /** The directory of the run's partial overlays of its cells, by lane (`overlays.ts`); none where undefined. */
+  readonly overlays?: string | undefined
 }
 
 /** A cell placed for its batch: its run-spec, its bundle, its locks. */
@@ -136,23 +141,29 @@ const failed = (lane: Lane, reason: string) => new PhaseFailed({ phase: `replay 
 
 const message = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause))
 
-/** The run-spec of `cell` on `found`, its bundle written to `bundle`, its lane block the pack's toward `routing`. */
+/**
+ * The run-spec of `cell` on `found`, its bundle written to `bundle`, its lane
+ * block the pack's toward `routing`, its run overlay the one compiled from the
+ * lane with `partial` merged over it (`overlays.ts`).
+ */
 export const runSpecOf = <C extends Cell, L extends LaneView.View>(
   hosting: Pick<LaneHosting<C, L, unknown>, "laneBlock">,
   found: L,
   routing: string,
   cell: C,
-  bundle: string
+  bundle: string,
+  partial: Members = {}
 ) => {
   const addresses = endpointAddresses(found, cell)
+  const compiled = {
+    timing_tolerance_ms: timingToleranceOf(found),
+    ...(Object.keys(addresses).length === 0 ? {} : { endpoint_addresses: addresses })
+  }
   return {
     case: cell.dir,
     out_dir: bundle,
     lane: hosting.laneBlock(found, routing, cell),
-    run: {
-      timing_tolerance_ms: timingToleranceOf(found),
-      ...(Object.keys(addresses).length === 0 ? {} : { endpoint_addresses: addresses })
-    }
+    run: mergedOf(compiled, partial)
   }
 }
 
@@ -172,7 +183,8 @@ const place = <C extends Cell, L extends LaneView.View>(
     for (const cell of cells) {
       const spec = path.join(specs, `${cell.id}.json`)
       const bundle = path.join(context.bundles, bundleNameOf(cell, context.attempt))
-      const runSpec = runSpecOf(hosting, found, context.routing, cell, bundle)
+      const partial = yield* partialOf(context.overlays, lane, cell)
+      const runSpec = runSpecOf(hosting, found, context.routing, cell, bundle, partial)
       yield* fs.writeFileString(spec, `${JSON.stringify(runSpec, null, 2)}\n`)
       const alone = aloneOn(found, cell)
       placed.push({ cell, spec, bundle, locks: cell.locks, ...(alone === undefined ? {} : { alone }) })

@@ -106,6 +106,15 @@ describe("a cell's run-spec", () => {
       endpoint_addresses: { alice: "192.0.2.1:0", bob: "192.0.2.3:5062" }
     })
   })
+
+  it("states the run's partial overlay of the cell merged over what it compiles of the lane", () => {
+    const partial = { call_headers: { c1: { "X-Example": "first" } }, endpoint_addresses: { bob: "192.0.2.4:5062" } }
+    expect(runSpecOf(HOSTING, hostedOn(), "127.0.0.1:9000", cell("a"), "/bundles/a", partial).run).toEqual({
+      timing_tolerance_ms: 250,
+      endpoint_addresses: { alice: "192.0.2.1:0", bob: "192.0.2.4:5062" },
+      call_headers: { c1: { "X-Example": "first" } }
+    })
+  })
 })
 
 /** A hosted lane `edge` whose target is `elements`, its caller endpoints on 192.0.2.1, its one called endpoint at 192.0.2.3:5062. */

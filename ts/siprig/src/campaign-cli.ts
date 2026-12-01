@@ -11,7 +11,7 @@
  * `base-campaign-cells.ts` find them.
  *
  *   siprig-campaign run [--lanes <a,b>] [--out <dir>] [--junit <file>] [--job <id>] [--collection <level>] [--setup <op,op>]
- *     [--sources <module,module>]
+ *     [--sources <module,module>] [--overlays <dir>]
  *   siprig-campaign validate [--out <dir> [--expand]] [--sources <module,module>]
  *
  * `validate` compiles and checks the cases a run would read, with no lane, no
@@ -21,6 +21,10 @@
  * manifest names: a relative path is in the pack, refused where it leads out
  * of it once its links are followed; an absolute one, a cut's output say, is
  * taken as named.
+ * `--overlays` names a directory of partial run overlays a pack writes before
+ * the run, `<lane>/<cell id>.json`, each merged over the overlay the run
+ * compiles for that cell on that lane (`@sip/campaign-runner` `overlays`):
+ * the headers a pack stamps on one call's dial, say.
  * `--setup` names the operations of the rig path the run injects before its
  * cells and heals at its end (ADR-0060 appendix §7): a pack's campaign is
  * the base's one campaign, so its setup is the run's to name.
@@ -73,6 +77,10 @@ const run = Command.make("run", {
   sources: Flag.string("sources").pipe(
     Flag.withDescription("The case source modules to read, paths in the pack, comma-separated (the manifest's where none is named)"),
     Flag.optional
+  ),
+  overlays: Flag.string("overlays").pipe(
+    Flag.withDescription("The directory of partial run overlays, <lane>/<cell id>.json, each merged over its cell's on that lane (none where none is named)"),
+    Flag.optional
   )
 }, (input) =>
   Effect.gen(function*() {
@@ -103,7 +111,8 @@ const run = Command.make("run", {
       pivotSchema: pivotSchemaOf(process.env, CHECKOUT),
       collection: Option.getOrUndefined(input.collection),
       setup: namesOf(Option.getOrUndefined(input.setup)),
-      sources: Option.getOrUndefined(Option.map(input.sources, namesOf))
+      sources: Option.getOrUndefined(Option.map(input.sources, namesOf)),
+      overlays: Option.getOrUndefined(input.overlays)
     }).pipe(
       Effect.provide(layerOf(client, sessions, { env, checkout: CHECKOUT, pack: { dir: path.resolve(pack), manifest: manifest.success } })),
       Effect.catchCause((cause) => Effect.as(Console.error(`${VERB}: the store: ${String(cause)}`), 2 as const))

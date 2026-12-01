@@ -15,7 +15,10 @@
  * operations the run names as its setup are planned over its lanes
  * (`@sip/rig` `Setup.planOf`), a plan the rig refuses refusing the run
  * before its job opens, injected before its cells and healed at its end,
- * each phase an event of its job. The exit code is the runner's: 0 every
+ * each phase an event of its job. A run naming a directory of partial
+ * overlays runs each cell on a lane with the one it holds for them merged
+ * over its compiled overlay (`@sip/campaign-runner` `overlays`); a name that
+ * is no directory refuses the run. The exit code is the runner's: 0 every
  * cell passed, 1 one failed, 2 one errored or a phase did not run.
  */
 import { asJob, progressOf } from "@sip/campaign-runner/job"
@@ -73,6 +76,8 @@ export interface Options {
   readonly setup: ReadonlyArray<string>
   /** The case source modules the run reads, paths in the pack; every one its manifest names where undefined. */
   readonly sources?: ReadonlyArray<string> | undefined
+  /** The directory of the partial overlays of its cells, by lane (`@sip/campaign-runner` `overlays`); none where undefined. */
+  readonly overlays?: string | undefined
 }
 
 /** What a refusal of the run's setup names as where the setup was stated. */
@@ -87,6 +92,14 @@ export const manifestOf = (pack: string) =>
     )
     return yield* Effect.fromResult(Result.mapError(Pack.parse(file, text), (refusal) => refusal.message))
   })
+
+/** Whether `dir` is a directory. */
+const isDirectory = (dir: string) =>
+  Effect.flatMap(FileSystem.FileSystem, (fs) =>
+    fs.stat(dir).pipe(
+      Effect.map((info) => info.type === "Directory"),
+      Effect.orElseSucceed(() => false)
+    ))
 
 /** The root the pack's lane and part files are under: the parent of its `[modules] lanes`, else its own directory. */
 export const lanesRootOf = (pack: string, manifest: Pack.Pack): string =>
@@ -114,6 +127,9 @@ export const run = (options: Options) =>
     const lanes = named
     const selection = yield* selectionOf(options.pack, options.sources).pipe(Effect.result)
     if (Result.isFailure(selection)) return yield* refuse(selection.failure.message)
+    if (options.overlays !== undefined && !(yield* isDirectory(options.overlays))) {
+      return yield* refuse(`${options.overlays}: the run's partial overlays are no directory`)
+    }
     const capture = manifest.success.name
     const root = path.resolve(options.out ?? path.join(options.runs, `${stamp()}-${options.env}`))
     const picked = lanes.map((lane) => LaneCatalog.find(catalog.success, resolve("", catalog.success, lane))!)
@@ -160,6 +176,7 @@ export const run = (options: Options) =>
           site: options.site,
           record,
           setup: { instances: setup.success, sink: sinkOf(job === undefined ? undefined : { id: job, events }) },
+          overlays: options.overlays === undefined ? undefined : path.resolve(options.overlays),
           ...(job === undefined ? {} : { progress: progressOf(jobs, job) })
         }, {
           provision: Effect.void,

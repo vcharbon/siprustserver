@@ -73,6 +73,8 @@ export interface Options<L extends LaneView.View = LaneView.View> {
   readonly record: Record.Record
   /** Its campaign's setup operations, planned over its lanes, and where their events go (`setup-phase.ts`). */
   readonly setup: { readonly instances: ReadonlyArray<OperationRun.Instance>; readonly sink: OperationRun.Sink }
+  /** The directory of its partial overlays of its cells, by lane (`overlays.ts`); none where undefined. */
+  readonly overlays?: string | undefined
 }
 
 /** A campaign job's counts: its planned cells, the judged ones so far. */
@@ -195,6 +197,7 @@ export const phases = <C extends Cell, L extends LaneView.View, X extends Result
           quick: options.quick,
           attempt,
           job: options.record.jobId,
+          overlays: options.overlays,
           landed: () => options.progress === undefined ? Effect.void : Effect.suspend(() => options.progress!.judged(++judged))
         })
       const counted = Effect.suspend(() =>
