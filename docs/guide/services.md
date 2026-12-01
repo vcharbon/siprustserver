@@ -129,13 +129,19 @@ list that can apply to a message, in their order. It removes these entries:
   response to a method other than INVITE;
 - an entry that names no message sent on its face: the dialog-creating INVITE toward the
   caller, a response to it toward a leg the call engine dialled;
-- a statement that states no header, or that names only `100`;
+- a statement that names only `100`;
+- a statement that states no header that the call engine can change on a message it already
+  built: no header at all, or only `Allow`, `Supported`, `Accept` and the headers that the call
+  engine, the transaction or a negotiation owns;
 - an advertisement that states no list, or that names a message whose advertisement the call
   engine does not read (see below);
 - each entry after the first 16.
 
-The call engine reports each removal once, as text it did not use. It does not refuse the
-decision: the call continues with the entries that it kept.
+Each time the call engine takes the features of a decision into the call, it sends one report
+for each reason of removal, with the number of entries that it removed for that reason. The
+statements of all the sets give one report for each reason, and the advertisements give
+another. The call engine does not refuse the decision: the call continues with the entries that
+it kept.
 
 **Capabilities by message kind.** A route can declare the `Allow`, `Supported` and `Accept`
 lists of each face (`features.advertise_capabilities`). A declaration by kind (`by_kind`)
@@ -147,9 +153,19 @@ state stays the list of the face. The call engine reads a declaration by kind, a
 - the 2xx to an INVITE that it relays or sends. The 2xx to the dialog-creating INVITE and the
   2xx to a re-INVITE are two different kinds.
 
+The INVITE of a media leg takes the declaration by kind for the dialog-creating INVITE, but
+never a declared `Accept`: it carries no `Accept`.
+
 An advertisement kind that names another message (a request of another method, a response to
 it, a provisional response) is removed (see the limit on kinds). Every other message carries
 the `Accept` of the peer, as when no `Accept` is declared.
+
+A declared `Supported` without `timer`, of a face or of a kind, removes the session timer
+(RFC 4028) from the requests that it is read on: the INVITE that the call engine dials, a
+re-INVITE that it relays, and, for the declaration of a face, an UPDATE that it relays. These
+requests carry no `Session-Expires` and no `Min-SE`, and their `Require` does not name
+`timer`. When the caller requires `timer` on her initial INVITE, the call engine sends her 420
+and does not dial the destination.
 
 **Time.** The engine has 5 s for a call setup, all requests together. After that the caller
 gets 503. See [overload.md](overload.md#the-first-invite-always-gets-a-final-response).
@@ -310,7 +326,7 @@ bound, see [engineering-rules.md](engineering-rules.md).
 | Crossed requests | Yes: 491 on a re-INVITE that crosses a re-INVITE |
 | Multipart bodies (RFC 5621) | Yes: keep, replace, attach parts |
 | Privacy (RFC 3323), Reason (RFC 3326), P-Charging-Vector (RFC 7315) | Yes |
-| Session timers (RFC 4028) | Relayed end to end. The worker runs no session timer of its own. |
+| Session timers (RFC 4028) | Relayed end to end, except where a declared `Supported` does not name `timer`. The worker runs no session timer of its own. |
 | Redirection | The worker can send a 3xx. It does not follow a 3xx from a callee. |
 | Transport | UDP |
 
