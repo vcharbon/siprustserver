@@ -140,19 +140,20 @@ mod tests {
         tables.note(raw, &msg, token)
     }
 
-    /// A final key remembers every image noted under it (ADR-0072 §4): the
-    /// first fork's 2xx again after the second fork's repeats the first
-    /// fork's first sighting, and so does every later copy.
+    /// A final key remembers every image noted under it (ADR-0072 §4): a
+    /// fork's 2xx again after its siblings' repeats that fork's first
+    /// sighting, however many forks answered in between.
     #[test]
     fn a_forked_2xx_retransmitted_after_its_sibling_is_a_repeat_of_its_fork() {
         let tables = RepeatTables::default();
-        let (first, second) = (forked_2xx("b1"), forked_2xx("b2"));
+        let (first, second, third) = (forked_2xx("b1"), forked_2xx("b2"), forked_2xx("b3"));
         let marks = [
             noted(&tables, &first, 0),
             noted(&tables, &second, 1),
-            noted(&tables, &first, 2),
+            noted(&tables, &third, 2),
             noted(&tables, &first, 3),
+            noted(&tables, &second, 4),
         ];
-        assert_eq!(marks, [None, None, Some(0), Some(0)]);
+        assert_eq!(marks, [None, None, None, Some(0), Some(1)]);
     }
 }
