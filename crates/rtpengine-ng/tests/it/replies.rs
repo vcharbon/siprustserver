@@ -23,19 +23,19 @@ fn s(text: &str) -> String {
 /// A description as the relay answers a placeholder: an origin of empty
 /// fields, an empty session name, the unspecified address.
 const PLACEHOLDER_REPLY: &str =
-    "v=0\r\no=- 1234567 0 IN  \r\ns=\r\nt=0 0\r\nm=audio 30916 RTP/AVP 0\r\n\
-c=IN IP4 0.0.0.0\r\na=rtpmap:0 PCMU/8000\r\na=sendonly\r\na=rtcp:30917\r\n";
+    "v=0\r\no=- 1234567 0 IN  \r\ns=\r\nt=0 0\r\nm=audio 41234 RTP/AVP 0\r\n\
+c=IN IP4 0.0.0.0\r\na=rtpmap:0 PCMU/8000\r\na=sendonly\r\na=rtcp:41235\r\n";
 
 #[test]
 fn an_opening_reply_states_its_relay_port_though_its_address_is_unspecified() {
     let reply = read(&format!("d{}{}{}{}e", s("sdp"), s(PLACEHOLDER_REPLY), s("result"), s("ok")));
     assert_eq!(reply::outcome(&reply.body), Ok(Outcome::Ok { warning: None }));
-    assert_eq!(reply::granted_port(&reply.body), Ok(30916));
+    assert_eq!(reply::granted_port(&reply.body), Ok(41234));
 }
 
 #[test]
 fn a_reply_whose_description_states_no_audio_stream_grants_no_port() {
-    let sdp = "v=0\r\no=- 1 0 IN IP4 192.0.2.10\r\ns=\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\n";
+    let sdp = "v=0\r\no=- 1 0 IN IP4 198.51.100.7\r\ns=\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\n";
     let reply = read(&format!("d{}{}{}{}e", s("sdp"), s(sdp), s("result"), s("ok")));
     assert_eq!(reply::granted_port(&reply.body), Err(ReplyError::NoStream));
     let none = read("d6:result2:oke");
@@ -89,7 +89,7 @@ fn stream(kind: &str, last: i64, stats: (i64, i64, i64), out: (i64, i64)) -> Str
         "d{}d{}{}{}{}{}i9ee{}i{last}e{}l{}{}e{}d{}i{}e{}i{}e{}i{}ee{}d{}i{}e{}i{}e{}i0eee",
         s("endpoint"),
         s("address"),
-        s("192.0.2.21"),
+        s("192.0.2.31"),
         s("family"),
         s("IPv4"),
         s("port"),
@@ -133,13 +133,13 @@ fn tag(name: &str, rtp: &str, rtcp: &str) -> String {
 fn statistics_sum_each_tags_streams_its_received_from_stats_and_its_sent_from_stats_out() {
     let caller = tag(
         "caller",
-        &stream("RTP", 1_700_000_010, (10, 1720, 4), (7, 700)),
-        &stream("RTCP", 1_700_000_011, (3, 84, 0), (2, 72)),
+        &stream("RTP", 1_700_000_010, (12, 2064, 5), (9, 900)),
+        &stream("RTCP", 1_700_000_011, (4, 112, 0), (3, 108)),
     );
     let callee = tag(
         "callee",
-        &stream("RTP", 1_700_000_012, (7, 700, 0), (10, 1720)),
-        &stream("RTCP", 0, (2, 72, 0), (3, 84)),
+        &stream("RTP", 1_700_000_012, (9, 900, 0), (12, 2064)),
+        &stream("RTCP", 0, (3, 108, 0), (4, 112)),
     );
     let stranger = tag("stranger", &stream("RTP", 1, (99, 99, 0), (99, 99)), "");
     let body = format!(
@@ -155,14 +155,14 @@ fn statistics_sum_each_tags_streams_its_received_from_stats_and_its_sent_from_st
         reply::statistics(&reply.body),
         Ok(Statistics {
             caller: Some(TagStatistics {
-                received: Count { packets: 13, bytes: 1804 },
-                sent: Count { packets: 9, bytes: 772 },
-                errors: 4,
+                received: Count { packets: 16, bytes: 2176 },
+                sent: Count { packets: 12, bytes: 1008 },
+                errors: 5,
                 last_packet: Some(1_700_000_011),
             }),
             callee: Some(TagStatistics {
-                received: Count { packets: 9, bytes: 772 },
-                sent: Count { packets: 13, bytes: 1804 },
+                received: Count { packets: 12, bytes: 1008 },
+                sent: Count { packets: 16, bytes: 2176 },
                 errors: 0,
                 last_packet: Some(1_700_000_012),
             }),

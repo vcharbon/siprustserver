@@ -51,7 +51,10 @@ struct Cookies {
 /// an `offer` of a placeholder, whose reply's port is where the relay
 /// receives the callee side, then an `answer` of a placeholder, whose
 /// reply's port is where it receives the caller side; each address is the
-/// media address of the side's interface, from the settings. An opening of
+/// media address of the side's interface, from the settings: the relay
+/// serves an interface name it does not know on its default interface and
+/// says nothing, so a name the settings give must be one the relay has. An
+/// opening of
 /// a session the relay holds answers the same ports, and also sets both
 /// sides back to the placeholder: the engine states both sides after every
 /// opening, and a statement after an opening is always sent anew.

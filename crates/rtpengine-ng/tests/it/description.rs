@@ -24,38 +24,38 @@ fn the_placeholder_is_the_unspecified_address_on_port_9() {
 
 #[test]
 fn a_stream_without_its_rtcp_address_states_no_rtcp_line() {
-    let stream = Stream { rtp: at("192.0.2.21:4000"), rtcp: None, direction: Direction::SendRecv };
+    let stream = Stream { rtp: at("192.0.2.31:18000"), rtcp: None, direction: Direction::SendRecv };
     let sdp = description::of_stream(&stream);
     assert_eq!(
         sdp,
-        "v=0\r\no=- 1 1 IN IP4 192.0.2.21\r\ns=-\r\nc=IN IP4 192.0.2.21\r\nt=0 0\r\n\
-         m=audio 4000 RTP/AVP 0\r\na=sendrecv\r\n"
+        "v=0\r\no=- 1 1 IN IP4 192.0.2.31\r\ns=-\r\nc=IN IP4 192.0.2.31\r\nt=0 0\r\n\
+         m=audio 18000 RTP/AVP 0\r\na=sendrecv\r\n"
     );
     let read = anchored_stream(sdp.as_bytes()).unwrap();
     assert_eq!(
         read.address,
-        Some(StreamAddress::At { rtp: at("192.0.2.21:4000"), rtcp: Some(at("192.0.2.21:4001")) })
+        Some(StreamAddress::At { rtp: at("192.0.2.31:18000"), rtcp: Some(at("192.0.2.31:18001")) })
     );
 }
 
 #[test]
 fn an_rtcp_address_states_its_port_and_its_ip_when_it_differs() {
     let same = Stream {
-        rtp: at("192.0.2.21:4000"),
-        rtcp: Some(at("192.0.2.21:4007")),
+        rtp: at("192.0.2.31:18000"),
+        rtcp: Some(at("192.0.2.31:18005")),
         direction: Direction::SendOnly,
     };
     let sdp = description::of_stream(&same);
-    assert!(sdp.ends_with("m=audio 4000 RTP/AVP 0\r\na=rtcp:4007\r\na=sendonly\r\n"), "{sdp}");
-    let other = Stream { rtcp: Some(at("198.51.100.26:5011")), ..same };
+    assert!(sdp.ends_with("m=audio 18000 RTP/AVP 0\r\na=rtcp:18005\r\na=sendonly\r\n"), "{sdp}");
+    let other = Stream { rtcp: Some(at("198.51.100.36:19011")), ..same };
     let sdp = description::of_stream(&other);
-    assert!(sdp.contains("a=rtcp:5011 IN IP4 198.51.100.26\r\n"), "{sdp}");
+    assert!(sdp.contains("a=rtcp:19011 IN IP4 198.51.100.36\r\n"), "{sdp}");
     let read = anchored_stream(sdp.as_bytes()).unwrap();
     assert_eq!(
         read.address,
         Some(StreamAddress::At {
-            rtp: at("192.0.2.21:4000"),
-            rtcp: Some(at("198.51.100.26:5011"))
+            rtp: at("192.0.2.31:18000"),
+            rtcp: Some(at("198.51.100.36:19011"))
         })
     );
 }
@@ -63,7 +63,7 @@ fn an_rtcp_address_states_its_port_and_its_ip_when_it_differs() {
 #[test]
 fn an_ipv6_stream_states_ip6_and_each_direction_its_attribute() {
     let stream =
-        Stream { rtp: at("[2001:db8::21]:4000"), rtcp: None, direction: Direction::Inactive };
+        Stream { rtp: at("[2001:db8::21]:18000"), rtcp: None, direction: Direction::Inactive };
     let sdp = description::of_stream(&stream);
     assert!(sdp.contains("c=IN IP6 2001:db8::21\r\n"), "{sdp}");
     assert!(sdp.ends_with("a=inactive\r\n"), "{sdp}");

@@ -21,15 +21,15 @@ fn far(side: AnchorSideId, rtp: &str) -> AnchorCommand {
     AnchorCommand::Far(Far::new(SESSION, side, at(rtp), None, Direction::SendRecv))
 }
 
-/// The opening of [`SESSION`], answered ports 30916 facing the callee and
-/// 29004 facing the caller; the two requests read.
+/// The opening of [`SESSION`], answered ports 41234 facing the callee and
+/// 43210 facing the caller; the two requests read.
 async fn opened(bench: &Bench) -> (AnchorGrant, Received, Received) {
     let port = bench.port.clone();
     let open = tokio::spawn(async move { port.open(&Open::new(SESSION, "pair-1")).await });
     let offer = bench.next().await;
-    bench.reply(&offer, &described(30916)).await;
+    bench.reply(&offer, &described(41234)).await;
     let answer = bench.next().await;
-    bench.reply(&answer, &described(29004)).await;
+    bench.reply(&answer, &described(43210)).await;
     (open.await.unwrap().unwrap(), offer, answer)
 }
 
@@ -61,8 +61,8 @@ async fn an_opening_is_a_placeholder_offer_then_answer_its_grant_their_ports_at_
     assert_eq!(
         grant,
         AnchorGrant {
-            caller: SocketAddr::new(MEDIA, 29004),
-            callee: SocketAddr::new(MEDIA, 30916)
+            caller: SocketAddr::new(MEDIA, 43210),
+            callee: SocketAddr::new(MEDIA, 41234)
         }
     );
     assert_eq!(offer.command(), "offer");
@@ -94,7 +94,7 @@ async fn an_opening_is_a_placeholder_offer_then_answer_its_grant_their_ports_at_
 #[tokio::test(start_paused = true)]
 async fn an_opening_naming_interfaces_states_both_and_grants_each_sides_address() {
     let settings = Settings::new("pair-1", at(CONTROL), at(BIND), "node-a", "main", MEDIA)
-        .with_interface("outer", "198.51.100.10".parse().unwrap());
+        .with_interface("outer", "192.0.2.77".parse().unwrap());
     let bench = Bench::with(settings).await;
     let port = bench.port.clone();
     let open = tokio::spawn(async move {
@@ -104,12 +104,12 @@ async fn an_opening_naming_interfaces_states_both_and_grants_each_sides_address(
     });
     let offer = bench.next().await;
     assert_eq!(offer.texts("direction"), Some(vec!["main".into(), "outer".into()]));
-    bench.reply(&offer, &described(30916)).await;
+    bench.reply(&offer, &described(41234)).await;
     let answer = bench.next().await;
-    bench.reply(&answer, &described(29004)).await;
+    bench.reply(&answer, &described(43210)).await;
     let grant = open.await.unwrap().unwrap();
-    assert_eq!(grant.callee, at("198.51.100.10:30916"));
-    assert_eq!(grant.caller, at("192.0.2.10:29004"));
+    assert_eq!(grant.callee, at("192.0.2.77:41234"));
+    assert_eq!(grant.caller, at("198.51.100.7:43210"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -146,11 +146,11 @@ async fn a_silent_relay_leaves_an_opening_pending_after_its_retransmissions_and_
     let sends = bench.drained();
     assert_eq!(sends.len(), 3, "the retransmissions after 100, 200 and 400 ms");
     assert!(sends.iter().all(|sent| sent.raw == first.raw));
-    bench.reply(&first, &described(30916)).await;
+    bench.reply(&first, &described(41234)).await;
     let answer = bench.next().await;
-    bench.reply(&answer, &described(29004)).await;
+    bench.reply(&answer, &described(43210)).await;
     let grant = open.await.unwrap().unwrap();
-    assert_eq!(grant.callee.port(), 30916);
+    assert_eq!(grant.callee.port(), 41234);
     assert_eq!(bench.port.pending(), 0);
 }
 
@@ -160,7 +160,7 @@ async fn a_far_address_of_the_callee_is_an_answer_from_the_caller_tag_and_the_ca
     let bench = Bench::new().await;
     opened(&bench).await;
     let (taken, callee) =
-        answered(&bench, far(AnchorSideId::Callee, "203.0.113.22:5000"), OK).await;
+        answered(&bench, far(AnchorSideId::Callee, "203.0.113.62:17000"), OK).await;
     assert_eq!(taken, Answer::Taken);
     assert_eq!(callee.command(), "answer");
     assert_eq!(
@@ -169,19 +169,19 @@ async fn a_far_address_of_the_callee_is_an_answer_from_the_caller_tag_and_the_ca
     );
     let sdp = callee.text("sdp").unwrap();
     assert!(
-        sdp.contains("c=IN IP4 203.0.113.22\r\nt=0 0\r\nm=audio 5000 RTP/AVP 0\r\na=sendrecv"),
+        sdp.contains("c=IN IP4 203.0.113.62\r\nt=0 0\r\nm=audio 17000 RTP/AVP 0\r\na=sendrecv"),
         "{sdp}"
     );
     assert!(!sdp.contains("a=rtcp"), "{sdp}");
     assert_eq!(callee.texts("replace"), None);
     let (taken, caller) =
-        answered(&bench, far(AnchorSideId::Caller, "203.0.113.21:4000"), OK).await;
+        answered(&bench, far(AnchorSideId::Caller, "203.0.113.61:16000"), OK).await;
     assert_eq!(taken, Answer::Taken);
     assert_eq!(
         (caller.text("from-tag"), caller.text("to-tag")),
         (Some("callee".into()), Some("caller".into()))
     );
-    assert!(caller.text("sdp").unwrap().contains("m=audio 4000 RTP/AVP 0"));
+    assert!(caller.text("sdp").unwrap().contains("m=audio 16000 RTP/AVP 0"));
     for request in [&callee, &caller] {
         assert_eq!(
             request.texts("flags"),
@@ -195,10 +195,11 @@ async fn a_far_address_of_the_callee_is_an_answer_from_the_caller_tag_and_the_ca
 async fn a_far_address_of_a_session_the_relay_does_not_hold_is_not_held() {
     let bench = Bench::new().await;
     let (answer, _) =
-        answered(&bench, far(AnchorSideId::Caller, "203.0.113.21:4000"), UNKNOWN).await;
+        answered(&bench, far(AnchorSideId::Caller, "203.0.113.61:16000"), UNKNOWN).await;
     assert_eq!(answer, Answer::NotHeld);
     let other = "d6:result5:error12:error-reason28:Invalid dialogue associatione";
-    let (answer, _) = answered(&bench, far(AnchorSideId::Callee, "203.0.113.22:5000"), other).await;
+    let (answer, _) =
+        answered(&bench, far(AnchorSideId::Callee, "203.0.113.62:17000"), other).await;
     assert_eq!(answer, Answer::Refused("Invalid dialogue association".to_owned()));
 }
 
@@ -226,8 +227,8 @@ async fn a_release_is_a_delete_at_once_answered_with_each_sides_report() {
     let reply = format!(
         "d{}d{}{}e{}{}e",
         s("tags"),
-        tag("caller", stream(10, 1720, 7, 700)),
-        tag("callee", stream(7, 700, 10, 1720)),
+        tag("caller", stream(12, 2064, 9, 900)),
+        tag("callee", stream(9, 900, 12, 2064)),
         s("result"),
         s("ok")
     );
@@ -243,8 +244,8 @@ async fn a_release_is_a_delete_at_once_answered_with_each_sides_report() {
     assert_eq!(
         answer,
         Answer::Released(SessionReport {
-            caller: Some(side((10, 1720), (7, 700))),
-            callee: Some(side((7, 700), (10, 1720))),
+            caller: Some(side((12, 2064), (9, 900))),
+            callee: Some(side((9, 900), (12, 2064))),
         })
     );
     assert_eq!(bench.port.counters().released, 1);
@@ -262,7 +263,7 @@ async fn a_release_of_a_session_not_held_is_not_held() {
 async fn a_silent_relay_makes_a_command_unreachable_after_its_retransmissions_under_one_cookie() {
     let bench = Bench::new().await;
     let started = tokio::time::Instant::now();
-    let (answer, sends) = unanswered(&bench, far(AnchorSideId::Callee, "203.0.113.22:5000")).await;
+    let (answer, sends) = unanswered(&bench, far(AnchorSideId::Callee, "203.0.113.62:17000")).await;
     assert!(answer.is_err(), "{answer:?}");
     assert_eq!(started.elapsed().as_millis(), 910);
     assert_eq!(sends.len(), 4);
@@ -273,8 +274,8 @@ async fn a_silent_relay_makes_a_command_unreachable_after_its_retransmissions_un
 #[tokio::test(start_paused = true)]
 async fn a_retry_of_an_equal_command_reuses_its_cookie_and_a_b_a_mints_three() {
     let bench = Bench::new().await;
-    let a = || far(AnchorSideId::Caller, "203.0.113.21:4000");
-    let b = || far(AnchorSideId::Caller, "203.0.113.24:4100");
+    let a = || far(AnchorSideId::Caller, "203.0.113.61:16000");
+    let b = || far(AnchorSideId::Caller, "203.0.113.64:16100");
     let (_, first) = unanswered(&bench, a()).await;
     let (taken, retry) = answered(&bench, a(), OK).await;
     assert_eq!(taken, Answer::Taken);
@@ -291,9 +292,9 @@ async fn a_retry_of_an_equal_command_reuses_its_cookie_and_a_b_a_mints_three() {
 #[tokio::test(start_paused = true)]
 async fn after_an_opening_a_far_address_equal_to_one_unsettled_is_sent_under_a_new_cookie() {
     let bench = Bench::new().await;
-    let (_, before) = unanswered(&bench, far(AnchorSideId::Callee, "203.0.113.22:5000")).await;
+    let (_, before) = unanswered(&bench, far(AnchorSideId::Callee, "203.0.113.62:17000")).await;
     opened(&bench).await;
-    let (_, after) = answered(&bench, far(AnchorSideId::Callee, "203.0.113.22:5000"), OK).await;
+    let (_, after) = answered(&bench, far(AnchorSideId::Callee, "203.0.113.62:17000"), OK).await;
     assert_ne!(after.cookie(), before[0].cookie());
 }
 
@@ -301,11 +302,11 @@ async fn after_an_opening_a_far_address_equal_to_one_unsettled_is_sent_under_a_n
 async fn a_reply_from_another_source_is_dropped_and_counted() {
     let bench = Bench::new().await;
     let stranger =
-        bench.net.bind_udp(sip_net::BindUdpOpts::new(at("192.0.2.66:2223"), 8)).await.unwrap();
+        bench.net.bind_udp(sip_net::BindUdpOpts::new(at("198.51.100.66:12000"), 8)).await.unwrap();
     let port = bench.port.clone();
     let sent =
         tokio::spawn(
-            async move { port.send(&far(AnchorSideId::Callee, "203.0.113.22:5000")).await },
+            async move { port.send(&far(AnchorSideId::Callee, "203.0.113.62:17000")).await },
         );
     let request = bench.next().await;
     let forged = rtpengine_ng::frame::write(&request.cookie(), OK.as_bytes());

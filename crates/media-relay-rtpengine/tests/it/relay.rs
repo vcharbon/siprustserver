@@ -12,11 +12,11 @@ use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 
 /// The relay's control address.
-pub const CONTROL: &str = "192.0.2.10:2223";
+pub const CONTROL: &str = "198.51.100.7:12000";
 /// Where the port binds.
-pub const BIND: &str = "192.0.2.1:40000";
+pub const BIND: &str = "198.51.100.1:41000";
 /// The media address of the relay's default interface.
-pub const MEDIA: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 10));
+pub const MEDIA: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(198, 51, 100, 7));
 
 pub fn at(text: &str) -> SocketAddr {
     text.parse().unwrap()
