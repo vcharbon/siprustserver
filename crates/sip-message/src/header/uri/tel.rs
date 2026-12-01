@@ -59,6 +59,18 @@ impl Uri {
         let phone = ParamValue::Token(SipStr::from_static("phone"));
         Some(Uri::new(SIP_SCHEME, user, authority).with_param("user", phone))
     }
+
+    /// The number of a `tel` URI, its telephone-subscriber before the
+    /// parameters, without its visual separators `-`, `.`, `(` and `)`,
+    /// which carry no meaning (RFC 3966 §5.1.1, §5.1.5); every other byte as
+    /// written. `None` when this is not a `tel` URI.
+    pub fn tel_number(&self) -> Option<String> {
+        if !self.scheme.eq_ignore_ascii_case(TEL_SCHEME) {
+            return None;
+        }
+        let visual = |written: &char| matches!(written, '-' | '.' | '(' | ')');
+        Some(self.host().chars().filter(|written| !visual(written)).collect())
+    }
 }
 
 /// The parameter `name` of value `value` as the subscriber writes it: its

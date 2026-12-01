@@ -1,11 +1,16 @@
-//! Percent-encoding normalization of the user part of a sip or sips URI,
-//! after RFC 3986 §6.2.2.2 over the bytes RFC 3261 §25.1 lets the place
-//! hold unescaped: an escape of such a byte is that byte, every other
-//! escape takes capital hexadecimal digits, and a `%` that starts no escape
-//! and every other byte stay as written. Two users holding no `%` that
-//! starts no escape, that differ only in which of those bytes are escaped
-//! and in the letter case of their escapes, normalize to one text.
+//! Percent-encoding normalization of the user part and the parameters of a
+//! sip or sips URI, after RFC 3986 §6.2.2.2 over the bytes RFC 3261 §25.1
+//! lets each place hold unescaped: an escape of such a byte is that byte,
+//! every other escape takes capital hexadecimal digits, and a `%` that
+//! starts no escape stays as written. In the user part, a byte the place's
+//! writer writes as an escape is that escape too; in a URI parameter every
+//! other byte stays as written. Two texts holding no `%` that starts no
+//! escape, that differ only in which of those bytes are escaped and in the
+//! letter case of their escapes, normalize to one text.
 
+use crate::char_class::is_unreserved;
+
+use super::escape::escape_at;
 use super::user_part::{is_user_alone_char, is_user_param_char};
 use super::Uri;
 
@@ -13,23 +18,48 @@ impl Uri {
     /// `user`, a user alone as [`user_alone`](Self::user_alone) reads it,
     /// normalized: each escape of a byte that
     /// [`with_user_alone`](Self::with_user_alone) writes unescaped is that
-    /// byte, each other escape is in capitals, every other byte as written.
-    /// An escape of a hexadecimal digit after a `%` that starts no escape,
-    /// or after such a `%` and one digit, stays an escape, so normalizing
-    /// never forms an escape. Total and idempotent; the normalized user of a
-    /// URI the writer wrote is written back unchanged.
+    /// byte, each other escape is in capitals, each other byte that writer
+    /// escapes (a `?`, a byte that is not ASCII) is its escape, a `%` that
+    /// starts no escape as written. An escape of a hexadecimal digit after
+    /// a `%` that starts no escape, or after such a `%` and one digit, stays
+    /// an escape, so normalizing never forms an escape. Total and
+    /// idempotent; it keeps the bytes the user stands for, and a normalized
+    /// user holding no `%` that starts no escape is written back unchanged
+    /// by the writer.
     pub fn normalized_user_alone(user: &str) -> String {
-        normalized(user, is_user_alone_char)
+        normalized(user, is_user_alone_char, Unadmitted::Escaped)
     }
 
     /// `value`, the value of a user parameter as
     /// [`user_params`](Self::user_params) reads it, normalized as
     /// [`normalized_user_alone`](Self::normalized_user_alone) normalizes a
     /// user, over the bytes [`with_user_param`](Self::with_user_param)
-    /// writes unescaped.
+    /// writes unescaped: a `=`, a `,` and a `?` the reader takes in a value
+    /// are their escapes.
     pub fn normalized_user_param(value: &str) -> String {
-        normalized(value, is_user_param_char)
+        normalized(value, is_user_param_char, Unadmitted::Escaped)
     }
+
+    /// `text`, the name or the value of a URI parameter as
+    /// [`params`](Self::params) reads it, normalized (RFC 3261 §19.1.4, RFC
+    /// 3986 §6.2.2.2): each escape of an `unreserved` byte is that byte,
+    /// each other escape is in capitals, every other byte as written, an
+    /// escape of a hexadecimal digit after a `%` that starts no escape kept
+    /// as [`normalized_user_alone`](Self::normalized_user_alone) keeps it.
+    /// Letter case is the caller's: a name compares without it.
+    pub fn normalized_uri_param(text: &str) -> String {
+        normalized(text, is_unreserved, Unadmitted::AsWritten)
+    }
+}
+
+/// What normalizing does with a byte written unescaped that its place's
+/// writer would escape.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unadmitted {
+    /// Writes it as its escape.
+    Escaped,
+    /// Keeps it as written.
+    AsWritten,
 }
 
 /// The hexadecimal digits written after the last `%` that starts no
@@ -51,9 +81,10 @@ impl Stray {
     }
 }
 
-/// `text` with each escape of a byte `raw` admits written as that byte and
-/// every other escape in capitals.
-fn normalized(text: &str, raw: fn(u8) -> bool) -> String {
+/// `text` with each escape of a byte `raw` admits written as that byte,
+/// every other escape in capitals, and each other byte `raw` does not admit
+/// but a `%` written as `unadmitted` says.
+fn normalized(text: &str, raw: fn(u8) -> bool, unadmitted: Unadmitted) -> String {
     let mut out = String::with_capacity(text.len());
     let mut stray = Stray::Closed;
     let mut digits_left = 0usize;
@@ -62,9 +93,15 @@ fn normalized(text: &str, raw: fn(u8) -> bool) -> String {
             digits_left -= 1;
             continue;
         }
-        let Some(byte) = escape(text.get(at..).unwrap_or_default()) else {
-            out.push(written);
-            stray = stray.after(written);
+        let Some(byte) = escape_at(text.as_bytes(), at) else {
+            let admitted = u8::try_from(written).is_ok_and(raw);
+            if written == '%' || admitted || unadmitted == Unadmitted::AsWritten {
+                out.push(written);
+                stray = stray.after(written);
+            } else {
+                push_escapes(&mut out, written);
+                stray = Stray::Closed;
+            }
             continue;
         };
         let decoded = char::from(byte);
@@ -81,15 +118,11 @@ fn normalized(text: &str, raw: fn(u8) -> bool) -> String {
     out
 }
 
-/// The byte the escape at the start of `text` stands for.
-fn escape(text: &str) -> Option<u8> {
-    match text.as_bytes() {
-        [b'%', high, low, ..] => {
-            let digit = |byte: &u8| char::from(*byte).to_digit(16);
-            let value = digit(high)?.checked_mul(16)?.checked_add(digit(low)?)?;
-            u8::try_from(value).ok()
-        }
-        _ => None,
+/// Each byte of `written` as an escape in capitals.
+fn push_escapes(out: &mut String, written: char) {
+    let mut bytes = [0u8; 4];
+    for byte in written.encode_utf8(&mut bytes).bytes() {
+        out.push_str(&format!("%{byte:02X}"));
     }
 }
 
@@ -123,6 +156,15 @@ mod tests {
     }
 
     #[test]
+    fn a_byte_the_writer_escapes_reads_as_its_escape() {
+        for (written, normal) in [("a?b", "a%3Fb"), ("é", "%C3%A9"), ("1?%3f", "1%3F%3F")] {
+            assert_eq!(user(written), normal, "{written}");
+        }
+        assert_eq!(Uri::normalized_user_param("a=b,c?d"), "a%3Db%2Cc%3Fd");
+        assert_eq!(Uri::normalized_user_param("a%3db%2cc%3fd"), "a%3Db%2Cc%3Fd");
+    }
+
+    #[test]
     fn a_percent_that_starts_no_escape_stays_and_forms_none() {
         for (written, normal) in [
             ("100%", "100%"),
@@ -134,6 +176,7 @@ mod tests {
             ("%4%2b", "%4+"),
             ("%%3b", "%%3B"),
             ("%4x%31", "%4x1"),
+            ("%4?", "%4%3F"),
         ] {
             assert_eq!(user(written), normal, "{written}");
         }
@@ -143,6 +186,22 @@ mod tests {
     fn a_user_parameter_keeps_the_bytes_a_user_alone_admits_escaped() {
         assert_eq!(Uri::normalized_user_param("%61%3d%2c%2b"), "a%3D%2C+");
         assert_eq!(Uri::normalized_user_alone("%61%3d%2c%2b"), "a=,+");
+    }
+
+    #[test]
+    fn a_uri_parameter_reads_an_unreserved_escape_as_its_byte_and_keeps_the_rest() {
+        for (written, normal) in [
+            ("%70hone", "phone"),
+            ("%75ser", "user"),
+            ("PHONE", "PHONE"),
+            ("a%3bb", "a%3Bb"),
+            ("%2b1555", "%2B1555"),
+            ("a:b", "a:b"),
+            ("a?b", "a?b"),
+            ("%4%31", "%4%31"),
+        ] {
+            assert_eq!(Uri::normalized_uri_param(written), normal, "{written}");
+        }
     }
 
     fn written_user(text: &str) -> Option<String> {
@@ -158,28 +217,55 @@ mod tests {
         value.map(str::to_owned)
     }
 
+    /// The bytes `text` stands for, each `%` and two hexadecimal digits
+    /// read as the byte it escapes and a `%` that starts no escape as
+    /// itself, decoded here and not by the code under test.
+    fn stands_for(text: &str) -> Vec<u8> {
+        let bytes = text.as_bytes();
+        let hex = |at: usize| bytes.get(at).and_then(|b| char::from(*b).to_digit(16));
+        let mut out = Vec::new();
+        let mut at = 0;
+        while let Some(&byte) = bytes.get(at) {
+            match (byte, hex(at + 1), hex(at + 2)) {
+                (b'%', Some(high), Some(low)) => {
+                    out.extend(u8::try_from(high * 16 + low));
+                    at += 3;
+                }
+                _ => {
+                    out.push(byte);
+                    at += 1;
+                }
+            }
+        }
+        out
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig { cases: 2048, failure_persistence: None, ..ProptestConfig::default() })]
 
         #[test]
-        fn normalizing_twice_is_normalizing_once(text in "[%0-9A-Fa-f;x+]{0,12}|\\PC{0,16}") {
+        fn normalizing_twice_is_normalizing_once(text in "[%0-9A-Fa-f;x+?=,é]{0,12}|\\PC{0,16}") {
             let once = user(&text);
             prop_assert_eq!(user(&once), once.clone());
             let param = Uri::normalized_user_param(&text);
             prop_assert_eq!(Uri::normalized_user_param(&param), param);
+            let uri_param = Uri::normalized_uri_param(&text);
+            prop_assert_eq!(Uri::normalized_uri_param(&uri_param), uri_param);
         }
 
+        /// Normalizing keeps the bytes a text stands for, a `%` that starts
+        /// no escape read as itself: an escape formed, even while another
+        /// is decoded, reads another byte and fails it.
         #[test]
-        fn normalizing_forms_no_escape(text in "[%0-9A-Fa-f;x+]{0,12}") {
-            let escapes = |text: &str| text.as_bytes().windows(3).filter(|w| {
-                w.first() == Some(&b'%') && w.iter().skip(1).all(u8::is_ascii_hexdigit)
-            }).count();
-            prop_assert!(escapes(&user(&text)) <= escapes(&text));
+        fn normalizing_keeps_the_bytes_a_text_stands_for(text in "[%0-9A-Fa-f;x+?=,é]{0,12}") {
+            prop_assert_eq!(stands_for(&user(&text)), stands_for(&text));
+            prop_assert_eq!(stands_for(&Uri::normalized_user_param(&text)), stands_for(&text));
+            prop_assert_eq!(stands_for(&Uri::normalized_uri_param(&text)), stands_for(&text));
         }
 
         #[test]
         fn the_normalized_user_the_writer_wrote_is_written_back_unchanged(
-            text in "[%0-9A-Fa-f;x+@:\"é=,]{1,12}|\\PC{1,16}",
+            text in "[%0-9A-Fa-f;x+@:\"é=,?]{1,12}|\\PC{1,16}",
         ) {
             if let Some(read) = written_user(&text) {
                 let normal = user(&read);

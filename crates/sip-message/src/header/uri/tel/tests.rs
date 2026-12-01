@@ -190,3 +190,13 @@ fn a_uri_of_another_scheme_converts_to_nothing() {
     assert_eq!(Uri::sip_from_tel(&uri("urn:service:sos"), at.clone()), None);
     assert_eq!(Uri::sip_from_tel(&Uri::opaque("tel:+15550100"), at), None);
 }
+
+#[test]
+fn the_number_reads_without_its_visual_separators() {
+    let number = |text: &str| uri(text).tel_number();
+    assert_eq!(number("tel:+1-555-(0100)").as_deref(), Some("+15550100"));
+    assert_eq!(number("tel:+1.555.0100;phone-context=example.com").as_deref(), Some("+15550100"));
+    assert_eq!(number("tel:5550100;phone-context=+1").as_deref(), Some("5550100"));
+    assert_eq!(number("TEL:+15550100").as_deref(), Some("+15550100"));
+    assert_eq!(number("sip:+1-555-0100@192.0.2.1"), None);
+}

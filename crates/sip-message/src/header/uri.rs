@@ -14,8 +14,10 @@ use super::params::{ParamValue, Params};
 use super::wire::Wire;
 
 mod equivalent;
+mod escape;
 mod host_port;
 mod next_hop;
+mod param_value;
 mod params;
 mod read;
 mod tel;

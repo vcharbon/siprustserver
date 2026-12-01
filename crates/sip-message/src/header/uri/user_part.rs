@@ -74,38 +74,9 @@ pub(super) fn is_user_param_char(b: u8) -> bool {
     is_unreserved(b) || matches!(b, b'&' | b'+' | b'$' | b'/')
 }
 
-/// `text` with each byte outside `raw` written as an escape, an escape it
-/// already holds kept; refused when empty, holding CR, LF or NUL, or a `%`
-/// that starts no escape.
+/// `text` written escaped in the user part, refused there.
 fn escaped(text: &str, raw: fn(u8) -> bool) -> Result<String, WriteRefusal> {
-    let bytes = text.as_bytes();
-    if bytes.is_empty() {
-        return Err(refusal("empty".to_owned()));
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut escape_left = 0usize;
-    for (at, &byte) in bytes.iter().enumerate() {
-        if escape_left > 0 {
-            out.push(char::from(byte));
-            escape_left -= 1;
-            continue;
-        }
-        match bytes.get(at..) {
-            Some(&[b'%', high, low, ..]) if high.is_ascii_hexdigit() && low.is_ascii_hexdigit() => {
-                out.push('%');
-                escape_left = 2;
-            }
-            Some(&[b'%', ..]) => {
-                return Err(refusal(format!("a `%` that starts no escape at {at}")));
-            }
-            _ if matches!(byte, b'\r' | b'\n' | 0) => {
-                return Err(refusal(format!("byte 0x{byte:02x} at {at}")));
-            }
-            _ if raw(byte) => out.push(char::from(byte)),
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    Ok(out)
+    super::escape::escaped(text, raw, Position::UriUser)
 }
 
 fn refusal(reason: String) -> WriteRefusal {

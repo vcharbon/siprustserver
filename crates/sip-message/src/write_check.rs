@@ -38,6 +38,10 @@ pub enum Position {
     /// 3261 §25.1, RFC 3966 §3): a byte the place does not admit is written
     /// as an escape; CR, LF, NUL and a `%` that starts no escape are refused.
     UriUser,
+    /// A parameter of a sip or sips URI (RFC 3261 §25.1 `uri-parameter`): a
+    /// byte `paramchar` does not admit is written as an escape; CR, LF, NUL
+    /// and a `%` that starts no escape are refused.
+    UriParam,
     /// A request or status line as rendered.
     StartLine,
     /// The lines of one header: one, for a single-valued header.
@@ -53,6 +57,7 @@ impl fmt::Display for Position {
             Position::ReasonPhrase => "reason phrase",
             Position::QuotedText => "quoted text",
             Position::UriUser => "URI user",
+            Position::UriParam => "URI parameter",
             Position::StartLine => "start line",
             Position::HeaderLines => "header lines",
         })
