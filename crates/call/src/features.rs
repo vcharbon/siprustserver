@@ -132,8 +132,9 @@ pub struct AdvertisedCapabilities {
     /// `["application/sdp"]`; an entry that is not a media range is dropped at
     /// the SIP boundary. Stated where the declaration's scope reaches
     /// ([`AdvertiseCapabilitiesFeature`]); every other message carries the
-    /// peer's `Accept` as it came.
-    #[serde(default)]
+    /// peer's `Accept` as it came. The last field, left off the record when
+    /// absent: a set that states no `Accept` encodes as its other halves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept: Option<Vec<String>>,
 }
 
@@ -189,8 +190,9 @@ pub struct AdvertiseCapabilitiesFeature {
     /// 2xx to an INVITE. The call holds at most
     /// [`crate::message_kind::KINDS_MAX`] entries, each naming such a message:
     /// where a decision's features are folded into the call, the others are
-    /// left out and reported.
-    #[serde(default)]
+    /// left out and reported. The last field, left off the record when empty:
+    /// an arm that names no kind encodes as its faces.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub by_kind: Vec<KindAdvertisement>,
 }
 
@@ -301,7 +303,8 @@ pub struct StatedHeaders {
     /// scopes above left, in order. The call holds at most
     /// [`crate::message_kind::KINDS_MAX`], each able to change a message the
     /// stack sends: where a decision's features are folded into the call, the
-    /// others are left out and reported.
+    /// others are left out and reported. The record reads its fields by
+    /// position, so an empty list keeps its place: one byte in each set.
     pub by_kind: Vec<KindStatement>,
     /// Legs with a set of their own, by leg id: every message of such a leg
     /// takes that set in place of the call's, for the call's whole life.
