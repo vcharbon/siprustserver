@@ -25,6 +25,7 @@ pub struct AddressHeader {
     header_params: bool,
     role: UriRole,
     read: fn(&SipStr) -> Result<NameAddr, SipParseError>,
+    read_line: fn(&SipStr) -> Result<Vec<NameAddr>, SipParseError>,
 }
 
 /// Every header of the name-addr family, one row per name-addr kind.
@@ -53,12 +54,19 @@ const fn row<K: NameAddrKind>() -> AddressHeader {
         header_params: K::HEADER_PARAMS,
         role: K::ROLE,
         read: read_as::<K>,
+        read_line: read_line_as::<K>,
     }
 }
 
 /// One value of the header of kind `K`, read by its reader.
 fn read_as<K: NameAddrKind>(raw: &SipStr) -> Result<NameAddr, SipParseError> {
     NameAddrHeader::<K>::parse(raw).map(NameAddrHeader::into_addr)
+}
+
+/// Every value of one line of the header of kind `K`, read by its reader.
+fn read_line_as<K: NameAddrKind>(raw: &SipStr) -> Result<Vec<NameAddr>, SipParseError> {
+    NameAddrHeader::<K>::parse_line(raw)
+        .map(|values| values.into_iter().map(NameAddrHeader::into_addr).collect())
 }
 
 impl AddressHeader {
@@ -90,6 +98,14 @@ impl AddressHeader {
     /// refusal.
     pub fn read(&self, value: &str) -> Result<NameAddr, SipParseError> {
         (self.read)(&SipStr::owned(value))
+    }
+
+    /// Every address of one line of the header, in written order, read by
+    /// the header's own reader of a received line: one for a single-valued
+    /// header, each comma-separated value of a list header's line (RFC 3261
+    /// §7.3.1); `Err` names the refusal.
+    pub fn read_line(&self, line: &str) -> Result<Vec<NameAddr>, SipParseError> {
+        (self.read_line)(&SipStr::owned(line))
     }
 }
 
@@ -157,5 +173,26 @@ mod tests {
         assert!(diversion.read("<sip:alice@example.com:99999>").is_err());
         assert!(header("Path").read("<urn:service:sos>").is_err());
         assert!(header("Reply-To").read("<sip:a@example.com>, <sip:b@example.com>").is_err());
+    }
+
+    #[test]
+    fn a_line_reads_as_every_address_it_holds() {
+        let header = |name: &str| match AddressHeader::of(&HeaderName::from(name)) {
+            Some(row) => row,
+            None => panic!("{name} is no address header"),
+        };
+        let users = |name: &str, line: &str| -> Option<Vec<String>> {
+            let read = header(name).read_line(line).ok()?;
+            Some(read.iter().map(|addr| addr.uri().user().unwrap_or_default().to_owned()).collect())
+        };
+        let two = "<sip:a@example.com>;reason=busy, \"B, C\" <sip:b@example.com>";
+        assert_eq!(users("Diversion", two), Some(vec!["a".to_owned(), "b".to_owned()]));
+        assert_eq!(
+            users("P-Asserted-Identity", "<sip:a@example.com>, <tel:+15550100>"),
+            Some(vec!["a".to_owned(), String::new()])
+        );
+        assert_eq!(users("From", "\"a, b\" <sip:a@example.com>;tag=1"), Some(vec!["a".to_owned()]));
+        assert_eq!(users("Diversion", "<sip:a@example.com>, <sip:b@example.com:99999>"), None);
+        assert_eq!(users("P-Asserted-Identity", "<sip:a@example.com>;foo=bar"), None);
     }
 }

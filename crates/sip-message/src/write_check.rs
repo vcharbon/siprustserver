@@ -34,6 +34,10 @@ pub enum Position {
     /// parameter value that is no token): no CR, LF or NUL; the writer
     /// escapes every other control byte as a quoted-pair.
     QuotedText,
+    /// The user part of a sip or sips URI, or a parameter inside it (RFC
+    /// 3261 §25.1, RFC 3966 §3): a byte the place does not admit is written
+    /// as an escape; CR, LF, NUL and a `%` that starts no escape are refused.
+    UriUser,
     /// A request or status line as rendered.
     StartLine,
     /// The lines of one header: one, for a single-valued header.
@@ -48,6 +52,7 @@ impl fmt::Display for Position {
             Position::HeaderValue => "header value",
             Position::ReasonPhrase => "reason phrase",
             Position::QuotedText => "quoted text",
+            Position::UriUser => "URI user",
             Position::StartLine => "start line",
             Position::HeaderLines => "header lines",
         })
