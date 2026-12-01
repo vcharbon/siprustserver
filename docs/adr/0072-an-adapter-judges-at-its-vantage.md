@@ -73,13 +73,15 @@ document: `ts/pipeline` states the pair as a `sut` entry that `relays` the party
 
 - **Live** (`sip_net_testkit::repeat`): the byte test the harness absorption seam shares, so the
   audit's wire view and the TU view agree on a byte-identical repeat. A datagram is a repeat
-  where it is byte-identical to the bytes its bind last noted under its transaction key:
-  Call-ID, top-Via branch and method, plus CSeq and status for a final. The key holds no source
-  address and the send tables no destination: §17.1.3 and §17.2.3 match a transaction by
-  branch. `RepeatTables` holds no time, so the mark has no time bound. The seam's §17.2.3 path
-  also absorbs a copy whatever its bytes (a non-INVITE one until Timer J); the audit leaves such
-  a copy fresh. A 1xx is never marked: a second 180 is ring again, and a reliable provisional's
-  retransmission is the UAC's to discard (RFC 3262 §4).
+  where it is byte-identical to any bytes its bind noted under its transaction key (Call-ID,
+  top-Via branch and method, plus CSeq and status for a final), and it repeats the first
+  sighting of those bytes. So two forks' 2xx interleaved under one key (A, B, A) mark the third
+  copy, as a capture does. The key holds no source address and the send tables no destination:
+  §17.1.3 and §17.2.3 match a transaction by branch. `RepeatTables` holds no time, so the mark
+  has no time bound. The seam's §17.2.3 path also absorbs a copy whatever its bytes (a
+  non-INVITE one until Timer J); the audit leaves such a copy fresh. A 1xx is never marked: a
+  second 180 is ring again, and a reliable provisional's retransmission is the UAC's to discard
+  (RFC 3262 §4).
 - **Capture** (`sip_pcap::callfacts::mark_repeats`): the same datagram on a timer. A message
   repeats an earlier one of the leg with the same source and destination, byte for byte, within
   32 s (64·T1 at the default T1) of the earliest such copy. A leg spans several hops, so the
@@ -93,18 +95,16 @@ So one call reads differently where:
 - the same bytes come back under one key more than 32 s later: marked live, fresh in a capture;
 - a 100 Trying or a reliable 1xx is re-sent: fresh live, marked in a capture;
 - a copy comes from another address, as a backup re-sending a retained emission (ADR-0032):
-  marked live in the taker's view, fresh in a capture;
-- two byte-different finals interleave under one key (A, B, A, a fork's retransmissions): live
-  remembers only the latest bytes, so the third copy is fresh; the capture marks it. Open:
-  whether the live tables should remember each copy's bytes, which changes the absorption seam
-  too.
+  marked live in the taker's view, fresh in a capture.
 
 ## Consequences
 
 - The census and the replay are unchanged; the `wire.rs` contract names each adapter's mark.
 - A rule that skips repeats can read one call differently across adapters only in the cases of
   §4. No real call is shown to flip.
-- One question stays open: the live A, B, A (§4).
+- A key's table grows with each distinct image it carries, full bytes and no cap: it lives only
+  on a recorded bind, in the audit pass and in the functional absorption seam, which hold those
+  bytes already.
 
 ## Considered and rejected
 

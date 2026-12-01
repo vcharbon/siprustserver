@@ -1,7 +1,7 @@
 //! The RFC 3261 §17.2 repeat test: transaction keys plus byte identity.
 //!
-//! A datagram is a repeat iff it is byte-identical to the bytes its
-//! transaction key last noted fresh. This is the one live repeat
+//! A datagram is a repeat iff it is byte-identical to any bytes its
+//! transaction key noted fresh. This is the one live repeat
 //! classification (the capture marks its own, ADR-0072 §4): the recording
 //! decorator stamps every arrival with it at event
 //! production ([`crate::contracts::WireStamp`]), and the harness absorption
@@ -17,9 +17,9 @@ use std::sync::Mutex;
 
 use sip_message::{SipMessage, SipRequest, SipResponse};
 
-/// The latest fresh bytes per transaction key, remembered under the caller's
-/// token for that datagram (the recording seq, an arrival ordinal — any
-/// stable id).
+/// Every distinct byte image per transaction key, each remembered under the
+/// caller's token for its first sighting (the recording seq, an arrival
+/// ordinal — any stable id).
 #[derive(Default)]
 pub struct RepeatTables {
     /// Server-transaction key: Call-ID, top-Via branch, request method.
@@ -33,13 +33,14 @@ pub struct RepeatTables {
     finals: Table<(String, String, u32, String, u16)>,
 }
 
-/// Per transaction key, its latest fresh sighting's token and bytes.
-type Table<K> = Mutex<HashMap<K, (u64, Vec<u8>)>>;
+/// Per transaction key, each distinct image's first-sighting token and bytes,
+/// in the order first seen.
+type Table<K> = Mutex<HashMap<K, Vec<(u64, Vec<u8>)>>>;
 
 impl RepeatTables {
-    /// Whether `raw` repeats what its key already holds: `Some(first)` names
-    /// the token those bytes were noted under; `None` remembers `raw` under
-    /// `token` in place of what the key held. A datagram that keys nothing (no
+    /// Whether `raw` repeats an image its key already holds: `Some(first)`
+    /// names the token those bytes were first noted under; `None` adds `raw`
+    /// under `token` to the key's images. A datagram that keys nothing (no
     /// RFC 3261 magic cookie in the branch) is never a repeat — graceful
     /// degradation to the raw wire behaviour, never a silent drop.
     pub fn note(&self, raw: &[u8], msg: &SipMessage, token: u64) -> Option<u64> {
@@ -101,17 +102,17 @@ fn keyable(branch: Option<String>) -> Option<String> {
     branch.filter(|b| sip_message::header::has_magic_cookie(b)).map(|b| b.to_ascii_lowercase())
 }
 
+/// The first-sighting token of the image under `key` byte-identical to `raw`;
+/// with none, `raw` joins the key's images under `token`, so its own repeats
+/// are caught while the key's earlier images still are.
 fn note<K: std::hash::Hash + Eq>(table: &Table<K>, key: K, raw: &[u8], token: u64) -> Option<u64> {
     let mut seen = table.lock().unwrap();
-    match seen.get(&key) {
-        Some((first, bytes)) if bytes.as_slice() == raw => Some(*first),
-        // A new key, or the same key with DIFFERENT bytes: not a repeat, and
-        // remembered so its OWN repeats are caught.
-        _ => {
-            seen.insert(key, (token, raw.to_vec()));
-            None
-        }
+    let images = seen.entry(key).or_default();
+    if let Some((first, _)) = images.iter().find(|(_, bytes)| bytes.as_slice() == raw) {
+        return Some(*first);
     }
+    images.push((token, raw.to_vec()));
+    None
 }
 
 #[cfg(test)]
@@ -139,11 +140,11 @@ mod tests {
         tables.note(raw, &msg, token)
     }
 
-    /// A final key remembers the latest bytes noted under it (ADR-0072 §4):
-    /// the first fork's 2xx again after the second fork's is not a repeat,
-    /// and a copy right after it is a repeat of that latest sighting.
+    /// A final key remembers every image noted under it (ADR-0072 §4): the
+    /// first fork's 2xx again after the second fork's repeats the first
+    /// fork's first sighting, and so does every later copy.
     #[test]
-    fn a_final_key_remembers_only_its_latest_bytes() {
+    fn a_forked_2xx_retransmitted_after_its_sibling_is_a_repeat_of_its_fork() {
         let tables = RepeatTables::default();
         let (first, second) = (forked_2xx("b1"), forked_2xx("b2"));
         let marks = [
@@ -152,6 +153,6 @@ mod tests {
             noted(&tables, &first, 2),
             noted(&tables, &first, 3),
         ];
-        assert_eq!(marks, [None, None, None, Some(2)]);
+        assert_eq!(marks, [None, None, Some(0), Some(0)]);
     }
 }

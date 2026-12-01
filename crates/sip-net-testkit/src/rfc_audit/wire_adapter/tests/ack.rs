@@ -284,11 +284,10 @@ fn recorded(
 }
 
 /// A UAC that takes the 2xx of fork `f1`, then fork `f2`'s, then `f1`'s
-/// again, and ACKs neither (RFC 3261 §13.2.2.4): the bind's tables keep only
-/// the latest bytes per key, so the third copy reads as a fresh `f1` 2xx the
-/// UAC passed on, and only `f2`'s missing ACK is charged.
+/// again, and ACKs neither owes an ACK to each fork (RFC 3261 §13.2.2.4):
+/// the third copy repeats `f1`'s first, so both missing ACKs are charged.
 #[test]
-fn a_forked_2xx_taken_again_after_its_sibling_hides_its_missing_ack() {
+fn a_forked_2xx_taken_again_after_its_sibling_still_owes_its_ack() {
     let tables = crate::repeat::RepeatTables::default();
     let fork = |tag: &str| resp(200, 1, "INVITE", tag, "z9hG4bK-u");
     let evs = vec![
@@ -302,7 +301,7 @@ fn a_forked_2xx_taken_again_after_its_sibling_hides_its_missing_ack() {
         .into_iter()
         .map(|f| f.2)
         .collect();
-    assert_eq!(charged, [Some(3)], "only the f2 2xx is charged");
+    assert_eq!(charged, [Some(2), Some(3)], "each fork's first 2xx is charged");
 }
 
 /// RFC 3261 §13.3.1.4: every copy of the 2xx lost on send, its first and

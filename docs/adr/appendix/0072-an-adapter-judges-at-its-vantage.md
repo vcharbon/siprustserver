@@ -62,7 +62,7 @@ What each policy carries in that chain:
 | D1 | Time bound | none: `RepeatTables` holds no time | 32 s (`REPEAT_ENVELOPE_US`) from the earliest identical copy, a constant rather than the run's 64·T1 | live answers what the absorption seam's byte test absorbs; the seam's §17.2.3 path for a non-INVITE copy runs on Timer J (`scenario-harness/src/absorption/answered.rs`) and absorbs by branch, sent-by and method whatever the bytes (`absorption/mod.rs`), which the audit mark does not follow; capture asks whether a timer re-sent it |
 | D2 | Which 1xx | none ("a second 180 is ring again") | 100 Trying and a reliable 1xx (`RSeq`); never an unreliable 1xx (`retransmits_on_a_timer`) | a 1xx retransmission is the TU's to discard (RFC 3262 §4); capture asks for the same datagram on a timer |
 | D3 | Key | per bind: Call-ID, branch, method; plus CSeq number and status for a final; no source address, and the send tables no destination | same source and destination on one leg; request: method and CSeq number; response: status, CSeq, branch, `RSeq` | §17.1.3 and §17.2.3 match by branch; a capture leg spans hops, where the same bytes are the forwarded copy |
-| D3b | A, B, A under one key | the table keeps the latest bytes, so the third copy is fresh | any earlier identical copy, so the third is marked | not chosen; open (ADR-0072 §4) |
+| D3b | A, B, A under one key | the table keeps every distinct image, so the third copy repeats the first | any earlier identical copy, so the third is marked | equivalent within 32 s; past it, D1 |
 | D4 | No magic-cookie branch | never a repeat, except an unreadable request, which repeats a byte-identical one on the bind whatever its branch (`view.rs` `unread`) | no branch requirement | follows the §17 transaction key; RFC 2543 peers are not modelled live |
 | D5 | First copy lost | an arrival's mark stands only where the view holds its chain's first copy; the first copy the view holds is new (`view.rs` `held_chains`) | the same: an uncaptured copy is absent | equivalent |
 
@@ -91,8 +91,10 @@ and never counts an unreliable 1xx, the 100 Trying included.
   `rules/final_response.rs`.
 - D3 can flip on failover: a backup re-sending a replicated retained emission from another
   address is a repeat in the taker's live view and fresh in a capture.
-- D3b marks interleaved forked-2xx retransmissions fresh live; the audit's rules and the
-  absorption seam both read that mark.
+- D3b flips nothing: both marks read the third copy of interleaved forked-2xx retransmissions
+  as a repeat of the first. Live, `rules/ack/reading.rs` then charges the missing ACK of each
+  fork, and the absorption seam re-sends the cached ACK for a third copy of a 2xx its core
+  ACKed (RFC 3261 §13.2.2.4) and absorbs a third non-2xx or request copy.
 - No flip is shown on a real call.
 
 ## 3. What a capture relay skip would drop

@@ -54,8 +54,8 @@ pub struct Msg {
     /// (ADR-0072). Capture: `repeat_of`, the same bytes between the same ends
     /// within 32 s of the earliest copy, a 100 Trying and a reliable 1xx
     /// included. Live: the §17.2 tables (arrivals stamped at recording, sends
-    /// at projection), the bytes the bind last noted under the transaction
-    /// key, an arrival's mark kept only where the view holds its chain's first
+    /// at projection), any bytes the bind noted under the transaction key,
+    /// an arrival's mark kept only where the view holds its chain's first
     /// copy; no time bound, never on a 1xx. A copy left unmarked is fresh.
     pub repeat: bool,
     pub kind: Kind,

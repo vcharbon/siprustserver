@@ -148,7 +148,7 @@ finding** included. ADR-0072 §3.
 
 **Repeat mark** (`rfc_rules::Msg::repeat`):
 The adapter's statement that a message repeats an earlier one, which opens no obligation and
-may meet one. Live, it is the absorption seam's byte test: the same bytes the bind last noted
+may meet one. Live, it is the absorption seam's byte test: the same bytes as any the bind noted
 under the transaction key, with no time bound and never on a 1xx. In a capture, it is the
 same datagram between the same ends within 32 s of the earliest copy, a 100 Trying and a
 reliable 1xx included. ADR-0072 §4.

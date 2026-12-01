@@ -25,8 +25,8 @@
 //! and the harness's own waits can never disagree.
 //!
 //! **The absorption rule: absorb only a PROVABLE duplicate.** A datagram is a
-//! repeat iff it is byte-identical to the latest fresh bytes noted under its
-//! key, or a request of the server transaction its top-Via branch, sent-by and
+//! repeat iff it is byte-identical to any fresh bytes noted under its key,
+//! or a request of the server transaction its top-Via branch, sent-by and
 //! method name (§17.2.3), whatever a proxy stamped on the copy, once that
 //! transaction answered: an INVITE after any response, a non-INVITE after its
 //! final and until Timer J.
@@ -92,7 +92,7 @@ pub enum Owner {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sighting {
     pub owner: Owner,
-    /// A repeat: byte-identical to the latest fresh bytes under its key, or a
+    /// A repeat: byte-identical to any fresh bytes under its key, or a
     /// §17.2.3 copy of a request whose transaction answered (a merged INVITE
     /// excluded) — the retransmission count's unit, whichever view consumes it.
     pub repeat: bool,

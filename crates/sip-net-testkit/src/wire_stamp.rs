@@ -16,8 +16,8 @@ pub struct WireStamp {
     /// flagging that is a rule's job, not the parser's); `None` when the bytes
     /// do not parse at all.
     pub parsed: Option<Arc<sip_message::SipMessage>>,
-    /// The `seq` of the `RecvItem` this datagram byte-identically repeats
-    /// under its §17.2 transaction key, on the same bind.
+    /// The `seq` of the first `RecvItem` this datagram byte-identically
+    /// repeats under its §17.2 transaction key, on the same bind.
     pub repeat_of: Option<u64>,
 }
 
