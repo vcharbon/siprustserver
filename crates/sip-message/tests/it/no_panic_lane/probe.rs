@@ -230,13 +230,18 @@ fn user_part(u: &Uri, d: &mut Digest) {
     d.note("uri-tel-number", &u.tel_number());
 }
 
-/// What each parameter of a URI answers normalized and unescaped, and the
-/// URI its value writer gives with the value written again from its read.
+/// What each parameter of a URI answers normalized and unescaped, its name
+/// in the one spelling names compare in and the value the URI's lookup by
+/// that name finds, the URI without it, and the URI its value writer gives
+/// with the value written again from its read.
 fn uri_params(u: &Uri, d: &mut Digest) {
     for (name, value) in u.params().iter() {
         let value = value.as_str();
         let normal = (Uri::normalized_uri_param(name), value.map(Uri::normalized_uri_param));
         d.note("uri-param-normalized", &normal);
+        let named = (Uri::uri_param_name(name), value.map(Uri::normalized_uri_param_value));
+        d.note("uri-param-named", &(named, u.param(name).map(|found| found.as_str())));
+        d.note("uri-param-removed", &u.clone().without_param(name).text());
         d.note("uri-param-unescaped", &value.map(Uri::unescaped));
         let rewritten = u.clone().with_param_value(name, value.unwrap_or("1"));
         d.note("uri-param-rewritten", &rewritten.map(|w| w.text().into_owned()));
