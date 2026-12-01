@@ -146,6 +146,7 @@ fn parsed_message(msg: &SipMessage, strict: bool, d: &mut Digest) {
     uri(msg.from().uri(), d);
     d.note("to", msg.to());
     uri(msg.to().uri(), d);
+    address_lines(msg, d);
     d.note("call-id", &(msg.call_id(), msg.call_id().host()));
     d.note("cseq", msg.cseq());
     for via in msg.via().iter() {
@@ -197,6 +198,42 @@ fn uri(u: &Uri, d: &mut Digest) {
     d.note("uri-text", &u.text());
     d.note("uri-normalized", &u.clone().normalized());
     d.note("uri-same", &u.same_user_identity(u));
+    user_part(u, d);
+}
+
+/// What the user part of a URI answers (RFC 3261 §25.1, RFC 3966 §3), and
+/// the URI its writers give with each part written again from its own read.
+fn user_part(u: &Uri, d: &mut Digest) {
+    let params: Vec<_> = u.user_params().collect();
+    d.note("uri-user-part", &(u.user_alone(), &params, u.password()));
+    if let Some(user) = u.user_alone() {
+        let rewritten = u.clone().with_user_alone(user).map(|w| w.text().into_owned());
+        d.note("uri-user-rewritten", &rewritten);
+    }
+    for (name, value) in &params {
+        let rewritten = u.clone().with_user_param(name, value.unwrap_or("1"));
+        d.note("uri-user-param-rewritten", &rewritten.map(|w| w.text().into_owned()));
+        d.note("uri-user-param-removed", &u.clone().without_user_param(name).text());
+    }
+}
+
+/// Every address of each line of the address headers `msg` carries, read
+/// by the header's own reader of a received line.
+fn address_lines(msg: &SipMessage, d: &mut Digest) {
+    for h in msg.headers() {
+        let Some(address) = header::AddressHeader::of(&HeaderName::from(h.name.as_str())) else {
+            continue;
+        };
+        match address.read_line(h.value.as_str()) {
+            Ok(read) => {
+                d.note("address-line", &read.len());
+                for a in &read {
+                    uri(a.uri(), d);
+                }
+            }
+            Err(e) => d.note("address-line", &e),
+        }
+    }
 }
 
 fn read<H: HeaderValue>(msg: &SipMessage, d: &mut Digest)
