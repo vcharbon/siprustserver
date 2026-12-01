@@ -83,6 +83,7 @@ mod extreme_route_timers;
 mod failover_reject_guard;
 mod failure;
 mod failure_consult_bounds;
+mod failure_consult_invite;
 mod failure_dump;
 mod failure_header_relay;
 mod fake_prack;

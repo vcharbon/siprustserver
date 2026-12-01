@@ -34,6 +34,21 @@ pub trait CallDecisionEngine: Send + Sync {
         &self,
         req: CallFailureRequest,
     ) -> Result<CallFailureResponse, CallDecisionError>;
+    /// Decide a failure of the call from `origin` whose caller sent
+    /// `invite`: the call's INVITE as received, rebuilt from the call's
+    /// record and read as the new-call consult reads it, so an engine can
+    /// decide the next attempt on what the caller sent. The router asks
+    /// every failure consult here, each of a chain alike. By default
+    /// [`call_failure`](Self::call_failure), for an engine that reads the
+    /// request alone.
+    async fn call_failure_under(
+        &self,
+        _origin: NewCallOrigin,
+        _invite: NewCallRequest,
+        req: CallFailureRequest,
+    ) -> Result<CallFailureResponse, CallDecisionError> {
+        self.call_failure(req).await
+    }
     /// Authorize/deny a REFER transfer: the transfer service's consult.
     async fn call_refer(
         &self,
