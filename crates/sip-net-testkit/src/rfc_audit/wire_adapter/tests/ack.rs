@@ -262,6 +262,49 @@ fn another_drop_on_the_call_explains_no_missing_ack() {
     );
 }
 
+/// The arrival of `raw` at `bind`, stamped against the bind's `tables` as the
+/// recording stamps it at delivery.
+fn recorded(
+    tables: &crate::repeat::RepeatTables,
+    bind: &str,
+    raw: Vec<u8>,
+    src: &str,
+    seq: u64,
+) -> Stamped<SignalingNetworkEvent> {
+    Stamped {
+        event: SignalingNetworkEvent::RecvItem {
+            bind_key: bind.to_string(),
+            disposition: crate::types::RecvDisposition::Delivered,
+            wire: crate::contracts::WireStamp::classify(tables, &raw, seq),
+            packet: UdpPacket::unparsed(raw, src.parse().unwrap(), seq),
+        },
+        seq,
+        at_ms: seq,
+    }
+}
+
+/// A UAC that takes the 2xx of fork `f1`, then fork `f2`'s, then `f1`'s
+/// again, and ACKs neither (RFC 3261 §13.2.2.4): the bind's tables keep only
+/// the latest bytes per key, so the third copy reads as a fresh `f1` 2xx the
+/// UAC passed on, and only `f2`'s missing ACK is charged.
+#[test]
+fn a_forked_2xx_taken_again_after_its_sibling_hides_its_missing_ack() {
+    let tables = crate::repeat::RepeatTables::default();
+    let fork = |tag: &str| resp(200, 1, "INVITE", tag, "z9hG4bK-u");
+    let evs = vec![
+        sent(ALICE, req("INVITE", "z9hG4bK-u", 1, None), BOB, 0),
+        recorded(&tables, ALICE, fork("f1"), BOB, 1),
+        recorded(&tables, ALICE, fork("f2"), BOB, 2),
+        recorded(&tables, ALICE, fork("f1"), BOB, 3),
+    ];
+    let charged: Vec<Option<usize>> = live(RuleId::NoAckToDialogCreating2xx)
+        .check_positioned(&evs)
+        .into_iter()
+        .map(|f| f.2)
+        .collect();
+    assert_eq!(charged, [Some(3)], "only the f2 2xx is charged");
+}
+
 /// RFC 3261 §13.3.1.4: every copy of the 2xx lost on send, its first and
 /// its re-sends below the recording, so the caller took none and owed no
 /// ACK. One re-send delivered owes it.

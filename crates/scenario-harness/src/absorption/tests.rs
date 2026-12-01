@@ -146,6 +146,30 @@ fn a_forked_2xx_is_a_real_signal_not_a_repeat() {
     assert_eq!(fork.seen_by(), SeenBy::Both);
 }
 
+/// A key remembers only its latest bytes: the 2xx of fork `b1` again after
+/// its sibling `b2`'s is fresh, and surfaces to the TU as a new one.
+#[test]
+fn a_forked_2xx_again_after_its_sibling_is_fresh() {
+    let a = Absorption::transaction_view();
+    sight(&a, OK);
+    sight(&a, &OK.replace(";tag=b1", ";tag=b2"));
+    let again = sight(&a, OK);
+    assert!(!again.repeat);
+    assert_eq!(again.seen_by(), SeenBy::Both);
+}
+
+/// A key remembers only its latest bytes: an INVITE sighted again after a
+/// byte-different copy of its transaction is fresh, and surfaces to the TU.
+#[test]
+fn an_invite_again_after_a_byte_different_copy_surfaces() {
+    let a = Absorption::transaction_view();
+    sight(&a, INVITE);
+    sight(&a, &INVITE.replace("Call-ID: c1", "Call-ID: c1\r\nX-Mutant: yes"));
+    let again = sight(&a, INVITE);
+    assert!(!again.repeat);
+    assert_eq!(again.owner, Owner::Tu);
+}
+
 #[test]
 fn a_provisional_is_never_deduped_because_ring_again_is_observable() {
     let a = Absorption::transaction_view();

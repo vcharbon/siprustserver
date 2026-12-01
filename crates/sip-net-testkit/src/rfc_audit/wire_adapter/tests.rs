@@ -474,3 +474,20 @@ fn a_final_sent_again_past_the_capture_envelope_is_still_a_repeat() {
     let repeats: Vec<bool> = msgs.iter().map(|m| m.repeat).collect();
     assert_eq!(repeats, vec![false, true]);
 }
+
+/// A bind's send table remembers only the latest bytes under a final key: the
+/// 2xx of fork `f1` sent again after its sibling `f2`'s, on one transaction,
+/// is fresh in the audit view, and only the copy right after it repeats.
+#[test]
+fn a_forked_2xx_sent_again_after_its_sibling_is_fresh() {
+    let fork = |tag: &str| resp(200, 1, "INVITE", tag, "z9hG4bK-i1");
+    let evs = vec![
+        sent(BOB, fork("f1"), ALICE, 0),
+        sent(BOB, fork("f2"), ALICE, 1),
+        sent(BOB, fork("f1"), ALICE, 2),
+        sent(BOB, fork("f1"), ALICE, 3),
+    ];
+    let pass = AuditPass::new(&evs);
+    let repeats: Vec<bool> = pass.views()[0].0.msgs.iter().map(|m| m.repeat).collect();
+    assert_eq!(repeats, vec![false, false, false, true]);
+}
