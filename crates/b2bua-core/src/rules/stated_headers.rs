@@ -167,14 +167,15 @@ fn of_kind<'s>(
 }
 
 /// True iff `statement` can change a message the stack stamps: it states a
-/// header, and its kind names a message sent on its face: a request of a
-/// method the stack sends inside a call ([`super::kind_methods::names_sent`]),
-/// or a response, other than a `100 Trying`, to a method the stack receives
-/// inside a call, ACK and CANCEL excepted
-/// ([`super::kind_methods::names_answered`]): the answers it relays and the
-/// ones it builds itself, a refusal of a method it carries in no dialog
-/// included. A request other than an INVITE takes no provisional from the
-/// stack.
+/// header the stamp restates ([`Restatement::Free`]; the others are stated
+/// where the message is minted or never), and its kind names a message sent
+/// on its face: a request of a method the stack sends inside a call
+/// ([`super::kind_methods::names_sent`]), or a response, other than a
+/// `100 Trying`, to a method the stack receives inside a call, ACK and CANCEL
+/// excepted ([`super::kind_methods::names_answered`]): the answers it relays
+/// and the ones it builds itself, a refusal of a method it carries in no
+/// dialog included. A request other than an INVITE takes no provisional from
+/// the stack.
 pub fn can_stamp(statement: &KindStatement) -> bool {
     let sends_a_response = |to: &RequestKind, statuses: Statuses| {
         let trying_alone = statuses == Statuses::Code(100);
@@ -185,7 +186,8 @@ pub fn can_stamp(statement: &KindStatement) -> bool {
         MessageKind::Request(request) => super::kind_methods::names_sent(request),
         MessageKind::Response { to, statuses } => sends_a_response(to, *statuses),
     };
-    !statement.headers.is_empty() && named && statement.kind.can_be_sent(statement.toward)
+    let restates = statement.headers.keys().any(|name| restatable(name));
+    restates && named && statement.kind.can_be_sent(statement.toward)
 }
 
 fn carried<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {

@@ -4,8 +4,10 @@
 //! to a message: in the call's stated set and in every set it holds (a leg's
 //! own, the one a set reverts to), and in the advertisement arm. An entry that
 //! applies to no message ([`stated_headers::can_stamp`],
-//! [`capabilities::can_advertise`]) and an entry past the bound are left out
-//! and reported once per fold and reason
+//! [`capabilities::can_advertise`]: a statement of no header the stamp
+//! restates among them) and an entry past the bound are left out and reported
+//! with their count, once per fold and reason for the statements of every set
+//! together and once for the advertisements
 //! ([`BufferedObservabilityEffect::StatedTextSkipped`]); the decision stands.
 //! A tree of sets past the header-updates gauge's walk is held as far as the
 //! walk reaches: the gauge reads it past every cap.
@@ -50,7 +52,8 @@ pub fn hold_stated(root: &mut StatedHeaders) -> Vec<BufferedObservabilityEffect>
     });
     left.reported(
         "stated header",
-        "naming no message sent on its face that takes a statement, or stating nothing",
+        "naming no message sent on its face that takes a statement, or stating no header free \
+         to restate",
     )
 }
 

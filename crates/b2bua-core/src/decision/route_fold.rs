@@ -244,7 +244,7 @@ pub fn admitted(
     if defers_routing(&answer) {
         if let Some(unsupported) = unserved_before_a_service_dials(&call, a_invite) {
             let refused = refuse_extension(call, a_invite, &unsupported, advertisement, now_ms);
-            return Routed::final_only(refused);
+            return answered_after_the_fold(fx, refused);
         }
         if route.features.platform.arms_cap_at_creation(config.setup_timeout_ms) {
             arm_global_duration(
@@ -332,7 +332,7 @@ pub fn admitted(
                 detail = %err.detail(),
                 "routing decision refused"
             );
-            return Routed::final_only(crate::initial_invite::reject_call(
+            let refused = crate::initial_invite::reject_call(
                 call,
                 a_invite,
                 500,
@@ -342,7 +342,8 @@ pub fn admitted(
                 advertisement,
                 now_ms,
                 TerminationCause::Admission,
-            ));
+            );
+            return answered_after_the_fold(fx, refused);
         }
     };
 
@@ -361,7 +362,7 @@ pub fn admitted(
     ));
     if let Some(unsupported) = unserved_by_dialling(&call, a_invite, &effect) {
         let refused = refuse_extension(call, a_invite, &unsupported, advertisement, now_ms);
-        return Routed::final_only(refused);
+        return answered_after_the_fold(fx, refused);
     }
     fx.buffered.extend(BufferedObservabilityEffect::skipped("routed INVITE", skipped));
 
@@ -414,6 +415,15 @@ pub fn admitted(
     arm_setup_timeout(&mut call, &mut fx, config.setup_timeout_ms, now_ms);
 
     Routed { result: HandlerResult { call, effects: fx }, route: Some(answer) }
+}
+
+/// `refused`, the final the call is answered once its route is folded, with
+/// `fold`, the effects the fold produced (the entries it left out of the
+/// call), in front of its own.
+fn answered_after_the_fold(mut fold: HandlerEffects, mut refused: HandlerResult) -> Routed {
+    fold.extend(std::mem::take(&mut refused.effects));
+    refused.effects = fold;
+    Routed::final_only(refused)
 }
 
 /// Hold the call's maximum duration in `platform` to [`MAX_DELAY_MS`], on
