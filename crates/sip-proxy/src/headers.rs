@@ -124,7 +124,7 @@ pub fn via_with_cookie(via: Via, cookie: Option<&RouteParams>) -> Via {
 /// run of `paramchar`, else quoted, a form no URI reader takes, so the entry
 /// is refused where it is read and never read as other parameters.
 fn uri_value(value: &str) -> ParamValue {
-    if is_run_of(value, is_paramchar, false) {
+    if is_run_of(value, is_paramchar, true) {
         ParamValue::Token(SipStr::owned(value))
     } else {
         ParamValue::Quoted(SipStr::owned(value))
@@ -225,6 +225,31 @@ mod tests {
         assert!(wire.contains(";target=[2001:db8::1]:5070;"), "{wire}");
         let uri = Uri::parse(&SipStr::owned(&wire[1..wire.len() - 1])).expect("the URI reads");
         assert_eq!(cookie_params(&uri).get("kid").map(String::as_str), Some("k-1_2.v[3]:$"));
+    }
+
+    /// An escaped byte is a `paramchar`: a cookie value holding one rides bare
+    /// and reads back as written.
+    #[test]
+    fn an_escaped_cookie_value_rides_bare_on_the_record_route() {
+        let adv = ProxyAddr::new("10.0.0.1", 5060);
+        let mut cookie = cookie();
+        cookie.insert("w_pri".to_string(), "b2b%2D1".to_string());
+        let wire = record_route(&adv, cookie.iter()).to_wire();
+        assert!(wire.contains(";w_pri=b2b%2D1;"), "{wire}");
+        let uri = Uri::parse(&SipStr::owned(&wire[1..wire.len() - 1])).expect("the URI reads");
+        assert_eq!(cookie_params(&uri).get("w_pri").map(String::as_str), Some("b2b%2D1"));
+    }
+
+    /// A cookie value outside `paramchar` is quoted: the entry is refused where
+    /// it is read, never read as other parameters.
+    #[test]
+    fn a_cookie_value_outside_paramchar_makes_an_entry_no_reader_takes() {
+        let adv = ProxyAddr::new("10.0.0.1", 5060);
+        let mut cookie = cookie();
+        cookie.insert("w_pri".to_string(), "a;b=c".to_string());
+        let wire = record_route(&adv, cookie.iter()).to_wire();
+        assert!(wire.contains(";w_pri=\"a;b=c\";"), "{wire}");
+        assert!(Uri::parse(&SipStr::owned(&wire[1..wire.len() - 1])).is_err(), "{wire}");
     }
 
     #[test]

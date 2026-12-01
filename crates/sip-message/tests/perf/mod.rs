@@ -147,7 +147,7 @@ pub fn hop_rewrite_set(req: &SipRequest) -> Bytes {
     draft = draft.push_front(RecordRouteEntry::from_uri(
         Uri::sip(PROXY_HOST)
             .with_port(PROXY_PORT)
-            .with_param("w_pri", ParamValue::text("b2b-1"))
+            .with_param("w_pri", ParamValue::Token("b2b-1".into()))
             .with_flag("lr"),
     ));
     draft
@@ -200,7 +200,7 @@ impl BlankInvite {
             contact: Contact::from_uri(
                 Uri::sip_user("b2bua", "10.0.0.1")
                     .with_port(5060)
-                    .with_param("callRef", ParamValue::text("cref1")),
+                    .with_param("callRef", ParamValue::Token("cref1".into())),
             ),
             content_type: MediaType::new("application/sdp"),
             body: Bytes::copy_from_slice(sdp),
