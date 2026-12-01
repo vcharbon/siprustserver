@@ -1,9 +1,10 @@
-//! Percent-encoding normalization of the user part of a sip or sips URI
-//! (RFC 3986 §6.2.2.2, RFC 3261 §25.1 and §19.1.4): an escape of a byte the
-//! place holds unescaped is that byte, every other escape takes capital
-//! hexadecimal digits, and a `%` that starts no escape and every other byte
-//! stay as written. Two users that differ only in which admitted bytes are
-//! escaped and in the letter case of their escapes normalize to one text.
+//! Percent-encoding normalization of the user part of a sip or sips URI,
+//! after RFC 3986 §6.2.2.2 over the bytes RFC 3261 §25.1 lets the place
+//! hold unescaped: an escape of such a byte is that byte, every other
+//! escape takes capital hexadecimal digits, and a `%` that starts no escape
+//! and every other byte stay as written. Two users holding no `%` that
+//! starts no escape, that differ only in which of those bytes are escaped
+//! and in the letter case of their escapes, normalize to one text.
 
 use super::user_part::{is_user_alone_char, is_user_param_char};
 use super::Uri;
