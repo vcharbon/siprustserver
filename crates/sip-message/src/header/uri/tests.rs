@@ -287,6 +287,17 @@ fn a_parameter_written_twice_renders_once() {
     assert_eq!(uri("sip:a@h;lr").repeated_params().count(), 0);
 }
 
+/// RFC 3261 §19.1.4 compares a parameter's name with an escape of an
+/// unreserved character read as that character: a name written twice in
+/// two such spellings is one parameter written twice.
+#[test]
+fn a_parameter_written_twice_in_two_spellings_is_one_parameter() {
+    let read = uri("sip:a@h;lr;L%72;%75ser=phone");
+    assert_eq!(read.to_string(), "sip:a@h;lr;%75ser=phone");
+    assert_eq!(read.params().iter().count(), 2);
+    assert!(Uri::parse(&SipStr::owned("sip:a@h;user=phone;%75SER=ip")).is_err());
+}
+
 /// §25.1 gives `transport`, `user` and `method` a token form, so a token value
 /// reads there; any other parameter's value is `paramchar`.
 #[test]

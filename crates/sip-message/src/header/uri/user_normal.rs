@@ -42,14 +42,52 @@ impl Uri {
 
     /// `text`, the name or the value of a URI parameter as
     /// [`params`](Self::params) reads it, normalized (RFC 3261 §19.1.4, RFC
-    /// 3986 §6.2.2.2): each escape of an `unreserved` byte is that byte,
+    /// 3986 §6.2.2.2): each escape of an `unreserved` byte, or of a `[` or a
+    /// `]`, the `param-unreserved` bytes outside `reserved`, is that byte,
     /// each other escape is in capitals, every other byte as written, an
     /// escape of a hexadecimal digit after a `%` that starts no escape kept
     /// as [`normalized_user_alone`](Self::normalized_user_alone) keeps it.
     /// Letter case is the caller's: a name compares without it.
     pub fn normalized_uri_param(text: &str) -> String {
-        normalized(text, is_unreserved, Unadmitted::AsWritten)
+        normalized(text, is_unreserved_in_param, Unadmitted::AsWritten)
     }
+
+    /// `value`, the value of a URI parameter as [`params`](Self::params)
+    /// reads it, normalized as
+    /// [`normalized_uri_param`](Self::normalized_uri_param) normalizes it,
+    /// every letter outside an escape in lower case: RFC 3261 §19.1.4
+    /// compares a parameter's value without letter case.
+    pub fn normalized_uri_param_value(value: &str) -> String {
+        let normalized = Self::normalized_uri_param(value);
+        let mut out = String::with_capacity(normalized.len());
+        let mut digits_left = 0usize;
+        for (at, written) in normalized.char_indices() {
+            if digits_left > 0 {
+                digits_left -= 1;
+                out.push(written);
+            } else if escape_at(normalized.as_bytes(), at).is_some() {
+                digits_left = 2;
+                out.push(written);
+            } else {
+                out.push(written.to_ascii_lowercase());
+            }
+        }
+        out
+    }
+
+    /// Whether the user parameter written `held` is the one named `name`:
+    /// the two names normalized as
+    /// [`normalized_user_param`](Self::normalized_user_param) normalizes a
+    /// value, letter case ignored.
+    pub fn same_user_param(held: &str, name: &str) -> bool {
+        Self::normalized_user_param(held).eq_ignore_ascii_case(&Self::normalized_user_param(name))
+    }
+}
+
+/// Whether a URI parameter holds `byte` unescaped and RFC 3261 §19.1.4
+/// reads its escape as the byte: `unreserved`, `[` and `]`.
+fn is_unreserved_in_param(byte: u8) -> bool {
+    is_unreserved(byte) || matches!(byte, b'[' | b']')
 }
 
 /// What normalizing does with a byte written unescaped that its place's
@@ -188,6 +226,22 @@ mod tests {
         assert_eq!(Uri::normalized_user_alone("%61%3d%2c%2b"), "a=,+");
     }
 
+    /// A value compares without letter case: its letters read in lower case,
+    /// the digits of an escape left as normalizing writes them.
+    #[test]
+    fn a_uri_parameter_value_reads_in_lower_case_but_for_its_escapes() {
+        for (written, normal) in [
+            ("PHONE", "phone"),
+            ("%70hONE", "phone"),
+            ("A%3bB", "a%3Bb"),
+            ("%4A", "j"),
+            ("%4%31Z", "%4%31z"),
+            ("É", "É"),
+        ] {
+            assert_eq!(Uri::normalized_uri_param_value(written), normal, "{written}");
+        }
+    }
+
     #[test]
     fn a_uri_parameter_reads_an_unreserved_escape_as_its_byte_and_keeps_the_rest() {
         for (written, normal) in [
@@ -197,6 +251,7 @@ mod tests {
             ("a%3bb", "a%3Bb"),
             ("%2b1555", "%2B1555"),
             ("a:b", "a:b"),
+            ("%5b1%5D", "[1]"),
             ("a?b", "a?b"),
             ("%4%31", "%4%31"),
         ] {

@@ -115,30 +115,37 @@ pub(super) struct Collapsed {
 /// The names a parameter list holds, found by a scan of the list while it is
 /// short and by hashing past that, so a URI of thousands stays linear.
 #[derive(Default)]
-struct NameIndex(Option<lookup_map::LookupMap<String, usize>>);
+struct NameIndex(Option<lookup_map::LookupMap<Vec<u8>, usize>>);
 
 /// A list this long is indexed by hashing, not scanned.
 const SHORT_LIST: usize = 16;
 
 impl NameIndex {
-    /// The position in `params` of the parameter named `name`, case aside.
+    /// The position in `params` of the parameter named `name`, as RFC 3261
+    /// §19.1.4 compares names ([`folded`]).
     fn find(&self, params: &Params, name: &str) -> Option<usize> {
         match &self.0 {
-            Some(index) => index.get(&name.to_ascii_lowercase()).copied(),
-            None => params.iter().position(|(n, _)| n.eq_ignore_ascii_case(name)),
+            Some(index) => index.get(&folded(name)).copied(),
+            None => params.iter().position(|(n, _)| unescaped(n).eq(unescaped(name))),
         }
     }
 
     /// Record that `name` is about to be pushed onto `params`.
     fn add(&mut self, params: &Params, name: &str) {
         if self.0.is_none() && params.len() >= SHORT_LIST {
-            let index = params.iter().enumerate().map(|(i, (n, _))| (n.to_ascii_lowercase(), i));
+            let index = params.iter().enumerate().map(|(i, (n, _))| (folded(n), i));
             self.0 = Some(index.collect());
         }
         if let Some(index) = &mut self.0 {
-            index.insert(name.to_ascii_lowercase(), params.len());
+            index.insert(folded(name), params.len());
         }
     }
+}
+
+/// A parameter's name as RFC 3261 §19.1.4 compares it: an escape of an
+/// unreserved character is that character, letter case aside.
+fn folded(name: &str) -> Vec<u8> {
+    unescaped(name).collect()
 }
 
 /// The URI parameters whose value §25.1 gives a `token` form.

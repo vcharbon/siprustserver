@@ -127,7 +127,8 @@ impl Uri {
     }
 
     /// This URI with the user parameter `name` holding `value`: in place of
-    /// the parameter of that name, letter case ignored, or after the others,
+    /// the parameter of that name as [`same_user_param`](Self::same_user_param)
+    /// tells it, its name kept as written, or after the others,
     /// `value` written escaped where RFC 3966 §3 `paramchar` or RFC 3261
     /// §25.1 `user` does not admit a byte of it. Refused on a URI other than
     /// sip or sips or one that names no user, for a `name` that is no
@@ -143,7 +144,7 @@ impl Uri {
             return Err(refusal("no user to hold a parameter".to_owned()));
         };
         let mut parts = Userinfo::of(userinfo.as_str());
-        match parts.params.iter_mut().find(|(held, _)| held.eq_ignore_ascii_case(name)) {
+        match parts.params.iter_mut().find(|(held, _)| Uri::same_user_param(held, name)) {
             Some(held) => held.1 = Some(&written),
             None => parts.params.push((name, Some(&written))),
         }
@@ -152,15 +153,16 @@ impl Uri {
         Ok(self.normalized())
     }
 
-    /// This URI without the user parameters named `name`, letter case
-    /// ignored; unchanged when it holds none.
+    /// This URI without the user parameters named `name`, as
+    /// [`same_user_param`](Self::same_user_param) tells them; unchanged when
+    /// it holds none.
     pub fn without_user_param(mut self, name: &str) -> Self {
         let Some(userinfo) = self.user.clone() else {
             return self;
         };
         let mut parts = Userinfo::of(userinfo.as_str());
         let before = parts.params.len();
-        parts.params.retain(|(held, _)| !held.eq_ignore_ascii_case(name));
+        parts.params.retain(|(held, _)| !Uri::same_user_param(held, name));
         if parts.params.len() == before {
             return self;
         }
@@ -281,5 +283,21 @@ mod tests {
         assert_eq!(removed.user_params().collect::<Vec<_>>(), [("isub", Some("2"))]);
         assert_eq!(removed.user_alone(), Some("5550100"));
         assert_eq!(base.clone().without_user_param("other").to_string(), base.to_string());
+    }
+
+    /// A name spelled with escapes of the bytes it stands for is the same
+    /// parameter: written in place, removed, never held twice.
+    #[test]
+    fn a_user_parameter_name_spelled_with_escapes_is_the_same_parameter() {
+        let base = uri("sip:5550100;%74grp=a1;isub=2@example.com");
+        let replaced = reread(&base.clone().with_user_param("tgrp", "b2").expect("a value"));
+        assert_eq!(
+            replaced.user_params().collect::<Vec<_>>(),
+            [("%74grp", Some("b2")), ("isub", Some("2"))]
+        );
+        let removed = reread(&base.without_user_param("tgrp"));
+        assert_eq!(removed.user_params().collect::<Vec<_>>(), [("isub", Some("2"))]);
+        assert!(Uri::same_user_param("T%47RP", "tgrp"));
+        assert!(!Uri::same_user_param("tgrp%3B", "tgrp"));
     }
 }
