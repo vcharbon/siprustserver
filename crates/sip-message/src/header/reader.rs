@@ -97,7 +97,7 @@ const READERS: [HeaderReader; kind::KINDS] = [
     row::<TokenParamsHeader<kind::ContentDisposition>>(),
     row::<TokenParamsHeader<kind::SessionExpires>>(),
     row::<TokenParamsHeader<kind::RetryAfter>>(),
-    HeaderReader { read: read_reason, ..row::<TokenParamsHeader<kind::Reason>>() },
+    row::<TokenParamsHeader<kind::Reason>>(),
     row::<TokenParamsHeader<kind::Replaces>>(),
     row::<TokenParamsHeader<kind::ReferSub>>(),
     row::<NumericHeader<kind::MaxForwards>>(),
@@ -139,23 +139,6 @@ const fn row<H: HeaderValue>() -> HeaderReader {
 /// Every value of one line of `H`, read by its reader.
 fn read_line<H: HeaderValue>(line: &SipStr) -> Result<(), SipParseError> {
     H::parse_line(line).map(drop)
-}
-
-/// Every value of one `Reason` line, each `cause` it states `1*DIGIT` (RFC
-/// 3326 §2), which the reader of a received value leaves to the users of the
-/// cause.
-fn read_reason(line: &SipStr) -> Result<(), SipParseError> {
-    let reasons = super::aliases::Reason::parse_line(line)?;
-    match reasons
-        .iter()
-        .find(|reason| reason.param("cause").is_some() && reason.cause_digits().is_none())
-    {
-        Some(reason) => Err(SipParseError::new(format!(
-            "Reason {:?} states a cause that is no 1*DIGIT (RFC 3326 §2)",
-            reason.to_wire()
-        ))),
-        None => Ok(()),
-    }
 }
 
 impl HeaderReader {
@@ -235,11 +218,22 @@ mod tests {
     }
 
     #[test]
-    fn a_reason_states_a_decimal_cause() {
-        assert!(reader("Reason").read("Q.850;cause=16;text=\"x\"").is_ok());
-        assert!(reader("Reason").read("SIP;text=\"x\"").is_ok());
-        let refused = reader("Reason").read("Q.850;cause=abc").unwrap_err();
-        assert!(refused.reason.contains("RFC 3326"), "{}", refused.reason);
+    fn a_reason_by_name_is_read_as_a_received_line_is() {
+        let lines = [
+            ("Q.850;cause=16;text=\"x\"", true),
+            ("SIP;text=\"x\"", true),
+            ("Q.850;cause=abc", true),
+            ("Q.850;cause=\"16\"", true),
+            ("Q.850;cause=", true),
+            ("Q.850;cause=99999999999999999999", true),
+            (";cause=16", false),
+            ("<Q.850>;cause=16", false),
+        ];
+        for (line, read) in lines {
+            let received = super::super::aliases::Reason::parse_line(&SipStr::owned(line));
+            assert_eq!(received.is_ok(), read, "{line}");
+            assert_eq!(reader("Reason").read(line).is_ok(), read, "{line}");
+        }
     }
 
     #[test]
@@ -253,14 +247,71 @@ mod tests {
     }
 
     #[test]
-    fn the_stack_reads_every_known_header_and_the_extension_headers_it_names() {
+    fn the_stack_reads_every_known_header_and_no_other_extension() {
         assert!(HeaderName::KNOWN.iter().all(HeaderName::read_by_stack));
-        for name in NAMED_EXTENSIONS.iter().chain(&["p-charging-vector"]) {
-            let spelled = HeaderName::from(name.to_ascii_lowercase().as_str());
-            assert!(spelled.read_by_stack(), "{name}");
-        }
+        assert!(HeaderName::from("p-charging-vector").read_by_stack());
+        assert!(HeaderName::from("x-overload").read_by_stack());
         for name in ["X-Custom", "Session-ID", "X-Icid"] {
             assert!(!HeaderName::from(name).read_by_stack(), "{name}");
         }
+    }
+
+    /// The text of every source file of the crate outside its tests: a
+    /// `tests` directory, a `tests.rs` and a `*_tests.rs` file left out, a
+    /// file read up to its first `#[cfg(test)]`.
+    fn sources() -> Vec<String> {
+        let mut dirs = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        let mut texts = Vec::new();
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).expect("the source tree reads") {
+                let path = entry.expect("an entry").path();
+                let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+                if path.is_dir() {
+                    if name != "tests" {
+                        dirs.push(path);
+                    }
+                } else if name.ends_with(".rs")
+                    && name != "tests.rs"
+                    && !name.ends_with("_tests.rs")
+                {
+                    let text = std::fs::read_to_string(&path).expect("a source reads");
+                    texts.push(text.split("#[cfg(test)]").next().unwrap_or_default().to_owned());
+                }
+            }
+        }
+        texts
+    }
+
+    /// The value of each `&str` constant of `text` spelled as a header name:
+    /// an upper-case letter first, then letters, digits and at least one `-`.
+    fn header_constants(text: &str) -> Vec<String> {
+        text.lines()
+            .filter_map(|line| {
+                line.split_once("const ")?.1.split_once(": &str = \"")?.1.split_once('"')
+            })
+            .map(|(value, _)| value)
+            .filter(|value| {
+                value.bytes().next().is_some_and(|first| first.is_ascii_uppercase())
+                    && value.contains('-')
+                    && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            })
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn every_header_name_the_crate_holds_as_a_constant_is_read_by_the_stack() {
+        let names: Vec<String> = sources().iter().flat_map(|text| header_constants(text)).collect();
+        assert!(names.iter().any(|name| name == "X-Worker-Dead"), "{names:?}");
+        for name in &names {
+            assert!(HeaderName::from(name.as_str()).read_by_stack(), "{name}");
+        }
+    }
+
+    #[test]
+    fn every_value_type_that_is_no_kinds_has_a_row() {
+        let types: usize =
+            sources().iter().map(|text| text.matches("impl HeaderValue for ").count()).sum();
+        assert_eq!(types, OTHER_READERS.len());
     }
 }
