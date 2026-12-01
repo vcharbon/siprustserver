@@ -116,12 +116,14 @@ fn route(port: u16, context: Option<&str>, closed: bool) -> RouteDecision {
 }
 
 /// The scene whose engine routes the new call by `first` and each failure
-/// by `next`, behind a limiter that refuses [`CLOSED`] and admits every
-/// other entry; the engine kept for the test to read.
+/// by `next`; behind a limiter that refuses [`CLOSED`] and admits every
+/// other entry when `closing`, else behind the harness's own limiter, whose
+/// engine wraps this one. The engine is kept for the test to read.
 async fn scene(
     name: &str,
     first: impl Fn(u16) -> RouteDecision + Send + Sync + 'static,
     next: impl Fn(&CallFailureRequest) -> CallTreatment + Send + Sync + 'static,
+    closing: bool,
 ) -> (B2buaScene, Arc<Recording>) {
     let kept = Arc::new(Mutex::new(None));
     let slot = kept.clone();
@@ -132,7 +134,11 @@ async fn scene(
             .build();
         let recording = Arc::new(Recording { inner, consults: Mutex::new(Vec::new()) });
         *slot.lock().unwrap() = Some(recording.clone());
-        B2buaSut::builder(recording).limiter(refuse_on(CLOSED, admit_all()))
+        let builder = B2buaSut::builder(recording);
+        match closing {
+            true => builder.limiter(refuse_on(CLOSED, admit_all())),
+            false => builder,
+        }
     })
     .await;
     let recording = kept.lock().unwrap().take().expect("the SUT was built");
@@ -211,7 +217,8 @@ fn assert_each_failure_handed_the_callers_invite(
 }
 
 /// bob refuses 503 and carol 486; dave answers. Both failure consults are
-/// handed alice's INVITE.
+/// handed alice's INVITE, through the engine the harness's own limiter
+/// wraps.
 #[tokio::test(start_paused = true)]
 async fn each_consult_of_a_chain_of_peer_failures_is_handed_the_callers_invite() {
     let (s, recording) = scene(
@@ -221,6 +228,7 @@ async fn each_consult_of_a_chain_of_peer_failures_is_handed_the_callers_invite()
             Some("first") => CallTreatment::Route(route(CAROL_PORT, Some("second"), false)),
             _ => CallTreatment::Route(route(DAVE_PORT, None, false)),
         },
+        false,
     )
     .await;
     let carol = s.h.agent("carol", &format!("127.0.0.1:{CAROL_PORT}")).await;
@@ -244,6 +252,7 @@ async fn the_consult_of_a_limiter_refused_initial_route_is_handed_the_callers_in
         "failure-consult-invite-limiter-initial",
         |bob| route(bob, Some("first"), true),
         |_| CallTreatment::Route(route(CAROL_PORT, None, false)),
+        true,
     )
     .await;
     let carol = s.h.agent("carol", &format!("127.0.0.1:{CAROL_PORT}")).await;
@@ -268,6 +277,7 @@ async fn the_re_consult_of_a_limiter_refused_failover_route_is_handed_the_caller
             "call_limiter" => CallTreatment::Route(route(DAVE_PORT, None, false)),
             _ => CallTreatment::Route(route(CAROL_PORT, Some("second"), true)),
         },
+        true,
     )
     .await;
     let dave = s.h.agent("dave", &format!("127.0.0.1:{DAVE_PORT}")).await;

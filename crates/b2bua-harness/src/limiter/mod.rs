@@ -467,6 +467,16 @@ impl CallDecisionEngine for DefaultLimiterDecision {
         self.inner.call_failure(req).await.map(treatment_with_default_entry)
     }
 
+    async fn call_failure_under(
+        &self,
+        origin: NewCallOrigin,
+        invite: NewCallRequest,
+        req: CallFailureRequest,
+    ) -> Result<CallFailureResponse, CallDecisionError> {
+        let ask = self.inner.call_failure_under(origin, invite, req);
+        ask.await.map(treatment_with_default_entry)
+    }
+
     async fn call_refer(
         &self,
         req: CallReferRequest,

@@ -73,13 +73,43 @@ impl DeadlineDecisionEngine {
         self.bounded("/call/new", self.within(budget), ask).await
     }
 
-    /// The limiter-refusal failure consult under what is left of `budget`.
+    /// The limiter-refusal failure consult of the call whose caller is
+    /// `caller`, under what is left of `budget` ([`Self::failure_of`]).
     pub async fn call_failure_within(
         &self,
+        caller: Option<FailureCaller>,
         req: CallFailureRequest,
         budget: SetupBudget,
     ) -> Result<CallFailureResponse, CallDecisionError> {
-        self.bounded("/call/failure", self.within(budget), self.inner.call_failure(req)).await
+        let ask = self.failure_of(caller, req);
+        self.bounded("/call/failure", self.within(budget), ask).await
+    }
+
+    /// The failure consult of the call whose caller is `caller`, off the
+    /// call's turn, under the whole deadline ([`Self::failure_of`]).
+    pub async fn call_failure_of(
+        &self,
+        caller: Option<FailureCaller>,
+        req: CallFailureRequest,
+    ) -> Result<CallFailureResponse, CallDecisionError> {
+        self.bounded("/call/failure", self.deadline, self.failure_of(caller, req)).await
+    }
+
+    /// The engine's failure consult handed the call's `caller`
+    /// ([`CallDecisionEngine::call_failure_under`]); with none, a record
+    /// whose caller's INVITE does not rebuild, the consult of the request
+    /// alone ([`CallDecisionEngine::call_failure`]).
+    async fn failure_of(
+        &self,
+        caller: Option<FailureCaller>,
+        req: CallFailureRequest,
+    ) -> Result<CallFailureResponse, CallDecisionError> {
+        match caller {
+            Some(FailureCaller { origin, invite }) => {
+                self.inner.call_failure_under(origin, invite, req).await
+            }
+            None => self.inner.call_failure(req).await,
+        }
     }
 
     /// What is left of `budget`; the whole deadline for a turn that is no
@@ -158,6 +188,15 @@ impl CallDecisionEngine for DeadlineDecisionEngine {
         req: CallFailureRequest,
     ) -> Result<CallFailureResponse, CallDecisionError> {
         self.bounded("/call/failure", self.deadline, self.inner.call_failure(req)).await
+    }
+    async fn call_failure_under(
+        &self,
+        origin: NewCallOrigin,
+        invite: NewCallRequest,
+        req: CallFailureRequest,
+    ) -> Result<CallFailureResponse, CallDecisionError> {
+        let ask = self.inner.call_failure_under(origin, invite, req);
+        self.bounded("/call/failure", self.deadline, ask).await
     }
     /// Passes straight through: see the type doc.
     async fn call_refer(

@@ -169,6 +169,17 @@ impl CallDecisionEngine for Recorded {
         self.log.around(&self.node, "failure", detail, self.inner.call_failure(req)).await
     }
 
+    async fn call_failure_under(
+        &self,
+        origin: NewCallOrigin,
+        invite: NewCallRequest,
+        req: CallFailureRequest,
+    ) -> Result<CallFailureResponse, CallDecisionError> {
+        let detail = format!("{req:#?}");
+        let ask = self.inner.call_failure_under(origin, invite, req);
+        self.log.around(&self.node, "failure", detail, ask).await
+    }
+
     async fn call_refer(
         &self,
         req: CallReferRequest,
