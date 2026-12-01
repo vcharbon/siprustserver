@@ -11,6 +11,7 @@ use std::ops::ControlFlow::{Break, Continue};
 
 use smallvec::SmallVec;
 
+use crate::char_class::is_token_char;
 use crate::cursor::walk;
 use crate::error::SipParseError;
 use crate::sip_str::SipStr;
@@ -70,16 +71,15 @@ impl ParamValue {
         Some(out.as_str().to_string())
     }
 
-    /// A token value, quoting it only if the text could not survive bare.
+    /// A header parameter's `gen-value` for `value` (RFC 3261 §25.1): a token
+    /// when it is a non-empty run of `token` characters, else a quoted string.
+    /// A URI parameter's `pvalue` has no quoted form and is never built here.
     pub fn text(value: impl Into<SipStr>) -> Self {
         let v: SipStr = value.into();
-        if v.is_empty()
-            || v.bytes()
-                .any(|b| matches!(b, b';' | b',' | b'"' | b'>' | b' ' | b'\t' | b'=' | b'?'))
-        {
-            ParamValue::Quoted(v)
-        } else {
+        if !v.is_empty() && v.bytes().all(is_token_char) {
             ParamValue::Token(v)
+        } else {
+            ParamValue::Quoted(v)
         }
     }
 

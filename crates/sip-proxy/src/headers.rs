@@ -5,7 +5,7 @@
 //! received/rport — are sip-message draft vocabulary (ADR-0025). What rides the
 //! proxy's OWN Record-Route is policy, and policy is what lives here.
 
-use sip_message::char_class::{is_run_of, is_token_char};
+use sip_message::char_class::{is_paramchar, is_run_of};
 use sip_message::header::{ParamValue, RecordRouteEntry, Uri, Via};
 use sip_message::sip_str::SipStr;
 
@@ -41,8 +41,7 @@ fn entry<'a>(
 ) -> RecordRouteEntry {
     let mut uri = Uri::sip(advertised.host.clone()).with_port(advertised.port);
     for (name, value) in params {
-        let value =
-            if value.is_empty() { ParamValue::Flag } else { ParamValue::text(value.as_str()) };
+        let value = if value.is_empty() { ParamValue::Flag } else { uri_value(value) };
         uri = uri.with_param(name.as_str(), value);
     }
     if let Some(flag) = flag {
@@ -117,12 +116,15 @@ pub fn via_marks_same_face(via: &Via) -> bool {
 pub fn via_with_cookie(via: Via, cookie: Option<&RouteParams>) -> Via {
     cookie.into_iter().flatten().fold(via, |via, (name, value)| match via.param(name) {
         Some(_) => via,
-        None => via.with_param(name.as_str(), via_value(value)),
+        None => via.with_param(name.as_str(), ParamValue::text(value.as_str())),
     })
 }
 
-fn via_value(value: &str) -> ParamValue {
-    if is_run_of(value, is_token_char, false) {
+/// A cookie value as a URI parameter's `pvalue` (RFC 3261 §25.1): bare when a
+/// run of `paramchar`, else quoted, a form no URI reader takes, so the entry
+/// is refused where it is read and never read as other parameters.
+fn uri_value(value: &str) -> ParamValue {
+    if is_run_of(value, is_paramchar, false) {
         ParamValue::Token(SipStr::owned(value))
     } else {
         ParamValue::Quoted(SipStr::owned(value))
@@ -207,6 +209,22 @@ mod tests {
         assert!(wire.contains(";w_pri=b2b-1"), "a token stays as written: {wire}");
         let read = <Via as HeaderValue>::parse(&SipStr::owned(&wire)).expect("the Via reads");
         assert_eq!(via_cookie_params(&read).get("kid").map(String::as_str), Some("k-1_2.v[3]:$"));
+    }
+
+    /// On the Record-Route URI a cookie value of URI-parameter characters rides
+    /// bare (a `pvalue` has no quoted form) and reads back as written.
+    #[test]
+    fn a_paramchar_cookie_value_rides_bare_on_the_record_route() {
+        let adv = ProxyAddr::new("10.0.0.1", 5060);
+        let mut cookie = cookie();
+        cookie.insert("kid".to_string(), "k-1_2.v[3]:$".to_string());
+        cookie.insert("target".to_string(), ProxyAddr::new("2001:db8::1", 5070).to_string());
+        let written = record_route(&adv, cookie.iter());
+        let wire = written.to_wire();
+        assert!(wire.contains(";kid=k-1_2.v[3]:$;"), "{wire}");
+        assert!(wire.contains(";target=[2001:db8::1]:5070;"), "{wire}");
+        let uri = Uri::parse(&SipStr::owned(&wire[1..wire.len() - 1])).expect("the URI reads");
+        assert_eq!(cookie_params(&uri).get("kid").map(String::as_str), Some("k-1_2.v[3]:$"));
     }
 
     #[test]
