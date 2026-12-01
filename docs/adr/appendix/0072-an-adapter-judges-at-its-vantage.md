@@ -1,7 +1,7 @@
 # ADR-0072 appendix: where the two adapters differ, and what reads each difference
 
-This is the evidence behind [ADR-0072](../0072-an-adapter-judges-at-its-vantage.md), read from
-the code. Nothing here was measured on a corpus.
+This is the evidence behind [ADR-0072](../0072-an-adapter-judges-at-its-vantage.md), §1 and §2
+read from the code, §3 measured on a census.
 
 ## 1. Relayed findings
 
@@ -97,17 +97,19 @@ and never counts an unreliable 1xx, the 100 Trying included.
 
 ## 3. What a capture relay skip would drop
 
-Measured on a 10,743-document census, matching live's relay test per leg: an endpoint that both
-took and sent one dialog's establishing INVITE, at the lane each live row reports from (the
-emitter's, the taker's, or both ends for an either-end row).
+Measured on a 10,743-document census. A relay is an endpoint that both took and sent one
+dialog's establishing INVITE on one leg; a hit counts where the lane each live row reports from
+is one (the emitter's, the taker's, or both ends for an either-end row).
 
-- The 36 rules with a live relay skip carry 131,775 hits. A mirrored skip would drop 515.
-- 308 are at a B2BUA that keeps Call-ID and tags (its INVITE carries only its own Via):
-  `sdp-origin-continuity`, `mid-dialog-uri`, `allow-supported-on-invite`. They are its own.
+- The 36 rules with a live relay skip carry 131,775 hits. A skip per leg would drop 515.
+- 308 are at a B2BUA that keeps Call-ID and tags (its INVITE carries only its own Via). 183 are
+  its own: `sdp-origin-continuity` 120, `mid-dialog-uri` 62, `direction-pair-valid` 1. 125 are
+  `allow-supported-on-invite` hits it takes, charged to their sender.
 - 207 are at a proxy (its INVITE keeps the received top Via, RFC 3261 §16.6 step 8). 198 are
   `allow-supported-on-invite`, a taker row: the skip would drop the far UAS's bare 2xx where
   the proxy takes it and keep the copy the proxy forwards. 8 are `reliable-needs-client-opt-in`
-  hits a rule misread explains (a `Supported` split over two rows). One is a forwarded
-  behaviour charged to the hop.
-- A proxy with two addresses escapes the address match, so the figures are lower bounds.
-
+  hits on a `Supported` header split over two header lines, of which `offers_100rel`
+  (`rules/prack/reading.rs`) reads the first. One is a forwarded behaviour charged to the hop.
+- The counts are lower bounds. Live classifies a whole lane, relay in any dialog: per call group
+  the same rows drop 656, per capture document 38,868. A proxy with two addresses escapes the
+  address match.

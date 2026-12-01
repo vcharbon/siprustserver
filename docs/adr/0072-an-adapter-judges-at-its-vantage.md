@@ -51,11 +51,13 @@ For a rule that judges what a lane authored, the live adapter skips the lanes `r
 names: a bind declared `{Proxy}`-only, or one that both took and sent one dialog's establishing
 INVITE. The capture runs every rule on every leg, only the one-message rules on a leg whose
 opening request is set aside, and skips no lane; it only labels each endpoint platform or peer.
-It gets no relay skip. The live skip filters the lane that reports a finding; a capture holds
-every lane, so a skip there drops an origin's hit where a forwarding hop takes it, and the
-findings of a B2BUA that keeps Call-ID and tags, which builds what it sends. Live keeps its
-skip: no live system under test keeps a Call-ID across legs. The census measurement is in the
-appendix, §3.
+It gets no relay skip. A relay skip drops a finding by the lane that reports it: on a taker row
+it drops the origin's hit where a forwarding hop takes it and keeps the forwarded copy, live and
+in a capture alike. In a capture it would also drop the findings of a B2BUA that keeps Call-ID
+and tags, which builds what it sends. Live keeps its skip: a live relay lane is a proxy, a
+harness party or the proxy under test, never a B2BUA under test, which gives each leg its own
+Call-ID. The cost is that those rows never judge the proxy under test's own sends. The census
+measurement is in the appendix, §3.
 
 ### 3. Relayed onward: capture only
 
