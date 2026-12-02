@@ -83,7 +83,7 @@ and frees it as a release does and counts it released.
 
 **Relay session gone**:
 What the engine learns when the relay no longer holds a call's session: a
-far address or an unaddressed side answered not held (`GoneSource`). The
+far address answered not held (`GoneSource`). The
 worker's command queue posts one internal event naming the session, the
 call's incarnation (`b2bua::anchor::session_gone`). A gate ahead of every
 lookup passes it only to the live call of that incarnation resident on the

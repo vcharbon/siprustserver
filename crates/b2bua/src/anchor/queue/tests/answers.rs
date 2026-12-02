@@ -1,6 +1,7 @@
-//! What the queue reads of an answer: a statement answered not held posts
-//! its name's session-gone event, once; a statement refused is counted; a
-//! release answered not held, and a send that fails, post nothing.
+//! What the queue reads of an answer: a far address answered not held posts
+//! its name's session-gone event, once; a statement refused is counted; an
+//! unaddressed side or a release answered not held, and a send that fails,
+//! post nothing.
 
 use std::sync::Mutex as StdMutex;
 
@@ -70,15 +71,14 @@ fn named(posted: &StdMutex<Vec<CallEvent>>) -> Vec<(GoneSource, String)> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_far_address_or_an_unaddressed_side_answered_not_held_posts_its_session_gone() {
+async fn a_far_address_answered_not_held_posts_its_session_gone_once() {
     let port = Answering::with(&[(ONE, Answer::NotHeld), (TWO, Answer::NotHeld)]);
     let (queue, posted) = posting(port);
     queue.push(far(ONE, AnchorSideId::Callee, 5004));
     queue.push(unaddressed(TWO, AnchorSideId::Caller));
     settle().await;
-    let expected = [(GoneSource::NotHeld, ONE.to_string()), (GoneSource::NotHeld, TWO.to_string())];
-    assert_eq!(named(&posted), expected);
-    assert_eq!(queue.counts(), RelayCounts::default(), "the gate counts each, not the queue");
+    assert_eq!(named(&posted), [(GoneSource::NotHeld, ONE.to_string())], "a far address only");
+    assert_eq!(queue.counts(), RelayCounts::default(), "the gate counts it, not the queue");
 }
 
 #[tokio::test(start_paused = true)]

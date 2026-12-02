@@ -12,8 +12,8 @@ use b2bua_sdk::event::CallEvent;
 /// Where the engine learnt that the relay no longer holds a session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GoneSource {
-    /// The relay answered a far address, or an unaddressed side, that it
-    /// holds no session of that name.
+    /// The relay answered a far address that it holds no session of that
+    /// name.
     NotHeld,
 }
 

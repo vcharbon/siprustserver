@@ -122,19 +122,17 @@ impl CommandQueue {
 }
 
 /// What `answer` says of `command`, read into `state`: a statement refused
-/// is counted; whether it is a statement whose session the relay does not
+/// is counted; whether it is a far address whose session the relay does not
 /// hold. A release is not read.
 fn read(state: &mut State, command: &AnchorCommand, answer: &Answer) -> bool {
-    if matches!(command, AnchorCommand::Release(_)) {
-        return false;
-    }
-    match answer {
-        Answer::NotHeld => true,
-        Answer::Refused(_) => {
+    match (command, answer) {
+        (AnchorCommand::Release(_), _) => false,
+        (AnchorCommand::Far(_), Answer::NotHeld) => true,
+        (_, Answer::Refused(_)) => {
             state.counts.statements_refused += 1;
             false
         }
-        Answer::Taken | Answer::Released(_) => false,
+        _ => false,
     }
 }
 

@@ -30,11 +30,11 @@
 //! given up one retry bound after its failures began, and a dead relay's
 //! commands are all given up one retry bound, one backoff and one send
 //! bound after the later of their hand-over and its last answer at most,
-//! tried or not. An answer, whatever it says, settles the command. A
-//! statement (a far address or an unaddressed side) the relay answers it
-//! holds no session for posts its name's session-gone event to the worker's
-//! calls (`gone`), and one it refuses is counted; a release answered so is
-//! not read, its session gone as the release wanted.
+//! tried or not. An answer, whatever it says, settles the command. A far
+//! address the relay answers it holds no session for posts its name's
+//! session-gone event to the worker's calls (`gone`); a statement (a far
+//! address or an unaddressed side) it refuses is counted; a release is not
+//! read, a release answered not held having its session gone as it wanted.
 //!
 //! Admission: a new opening is refused once the queue holds `queue_cap`
 //! names, an opening missed and still awaited counted as one (its memory
@@ -68,7 +68,7 @@ use super::{AnchorCommand, AnchorPort, Unreachable};
 use crate::limiter::release_queue::ReleaseFlush;
 use b2bua_sdk::event::CallEvent;
 
-/// Where the queue posts the session-gone event of a statement answered
+/// Where the queue posts the session-gone event of a far address answered
 /// not held: the worker's re-entry into its calls.
 pub(crate) type GonePost = Box<dyn Fn(CallEvent) + Send + Sync>;
 use line::State;
