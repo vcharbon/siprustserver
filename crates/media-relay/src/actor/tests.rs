@@ -4,7 +4,7 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
-use media_relay_core::FarAddress;
+use media_relay_core::{FarAddress, Notice};
 use sip_clock::testkit::{advance_settled, settle};
 use sip_net::{BindUdpOpts, UdpPacket};
 use sip_net_testkit::SimulatedSignalingNetwork;
@@ -25,7 +25,7 @@ struct Bench {
     commands: mpsc::Receiver<Command>,
     arrivals_tx: mpsc::Sender<Arrival>,
     arrivals: mpsc::Receiver<Arrival>,
-    notices: mpsc::UnboundedReceiver<Notice>,
+    notices: mpsc::UnboundedReceiver<RelayNotice>,
 }
 
 /// An actor of 2 pairs on a simulated fabric, not yet running, with the
@@ -64,7 +64,8 @@ async fn call_on(actor: &mut Actor, session: SessionId) -> PortPair {
     for (side, party) in [(Side::A, ALICE), (Side::B, BOB)] {
         let far = FarAddress::new(party.parse().unwrap());
         let (reply, answer) = oneshot::channel();
-        let _ = actor.command(Command::ExpectFar { session, side, far, reply }).await;
+        let notices = None;
+        let _ = actor.command(Command::ExpectFar { session, side, far, notices, reply }).await;
         answer.await.unwrap().unwrap();
     }
     a
@@ -96,7 +97,7 @@ async fn a_stale_arrival_queued_beside_release_and_allocate_reaches_no_session()
     let far = FarAddress::new(ALICE.parse().unwrap());
     let (reply, stated) = oneshot::channel();
     commands_tx
-        .send(Command::ExpectFar { session: next, side: Side::A, far, reply })
+        .send(Command::ExpectFar { session: next, side: Side::A, far, notices: None, reply })
         .await
         .unwrap();
     arrivals_tx.send(stale).await.unwrap();
@@ -122,7 +123,7 @@ async fn a_stale_arrival_queued_beside_release_and_allocate_reaches_no_session()
 async fn read_then_run(
     read: Duration,
     run: Duration,
-) -> (RelayHandle, mpsc::UnboundedReceiver<Notice>) {
+) -> (RelayHandle, mpsc::UnboundedReceiver<RelayNotice>) {
     let Bench { mut actor, commands_tx, commands, arrivals_tx, arrivals, notices, .. } = bench();
     let a = call(&mut actor).await;
     tokio::time::advance(read).await;
@@ -142,7 +143,8 @@ async fn a_datagram_read_before_the_deadline_is_taken_before_the_notice_is_due()
     assert!(notices.try_recv().is_err(), "none before 59.999 s");
     advance_settled(Duration::from_millis(1)).await;
     let idle_since = Duration::from_millis(29_999);
-    assert_eq!(notices.try_recv(), Ok(Notice::Inactive { session: SessionId(1), idle_since }));
+    let notice = notices.try_recv().map(|n| n.notice);
+    assert_eq!(notice, Ok(Notice::Inactive { session: SessionId(1), idle_since }));
     handle.close().await.unwrap();
 }
 
@@ -155,7 +157,8 @@ async fn an_arrival_already_queued_at_the_deadline_is_taken_before_the_notice_is
     assert!(notices.try_recv().is_err(), "none before 60 s");
     advance_settled(Duration::from_millis(1)).await;
     let idle_since = INACTIVITY;
-    assert_eq!(notices.try_recv(), Ok(Notice::Inactive { session: SessionId(1), idle_since }));
+    let notice = notices.try_recv().map(|n| n.notice);
+    assert_eq!(notice, Ok(Notice::Inactive { session: SessionId(1), idle_since }));
     handle.close().await.unwrap();
 }
 

@@ -30,7 +30,8 @@ async fn a_frame_reaching_its_port_at_the_deadline_is_forwarded_after_the_notice
     alice.send(&FRAME, scene.at(a.rtp)).await;
     scene.h.advance(HOP).await;
     let idle_since = Duration::ZERO;
-    assert_eq!(scene.notices.try_recv(), Ok(Notice::Inactive { session: SESSION, idle_since }));
+    let notice = scene.notices.try_recv().map(|n| n.notice);
+    assert_eq!(notice, Ok(Notice::Inactive { session: SESSION, idle_since }));
     scene.h.advance(HOP).await;
     assert_eq!(bob.heard().packets, 1, "the frame is still forwarded");
     let report = scene.relay.query(SESSION).await.unwrap().unwrap();
@@ -65,7 +66,7 @@ async fn the_notice_is_raised_at_the_deadline_exactly_and_once() {
     assert!(scene.notices.try_recv().is_err(), "no notice before the deadline");
     scene.h.advance(Duration::from_millis(1)).await;
     assert_eq!(
-        scene.notices.try_recv(),
+        scene.notices.try_recv().map(|n| n.notice),
         Ok(Notice::Inactive { session: SESSION, idle_since: last_arrival })
     );
     scene.h.advance(INACTIVITY * 2).await;

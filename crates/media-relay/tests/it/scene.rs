@@ -6,8 +6,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use media_relay::RelayHandle;
-use media_relay_core::{FarAddress, Notice, PortPair, RelayConfig, SessionId, Side};
+use media_relay::{RelayHandle, RelayNotice};
+use media_relay_core::{FarAddress, PortPair, RelayConfig, SessionId, Side};
 use scenario_harness::{Harness, MediaElement};
 use sip_net::SignalingNetwork;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -35,7 +35,7 @@ pub struct Scene {
     pub h: Harness,
     pub element: MediaElement,
     pub relay: RelayHandle,
-    pub notices: UnboundedReceiver<Notice>,
+    pub notices: UnboundedReceiver<RelayNotice>,
 }
 
 /// The relay as an element of the harness's media plane.

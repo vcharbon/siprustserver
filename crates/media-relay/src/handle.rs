@@ -24,11 +24,16 @@ pub(crate) enum Command {
         session: SessionId,
         side: Side,
         far: FarAddress,
+        notices: Option<Arc<str>>,
         reply: oneshot::Sender<Result<FarChange, ExpectFarError>>,
     },
     Release {
         session: SessionId,
         reply: oneshot::Sender<Release>,
+    },
+    Expire {
+        session: SessionId,
+        reply: oneshot::Sender<bool>,
     },
     Query {
         session: SessionId,
@@ -134,12 +139,40 @@ impl RelayHandle {
         side: Side,
         far: FarAddress,
     ) -> Result<FarChange, ExpectFarFailure> {
-        Ok(self.ask(|reply| Command::ExpectFar { session, side, far, reply }).await??)
+        Ok(self
+            .ask(|reply| Command::ExpectFar { session, side, far, notices: None, reply })
+            .await??)
+    }
+
+    /// [`expect_far`](Self::expect_far), the session's notices going to
+    /// `notices` from then on, the address of the node that states it; with
+    /// `None`, the address the session had stays. A refused statement
+    /// changes neither.
+    pub async fn expect_far_notifying(
+        &self,
+        session: SessionId,
+        side: Side,
+        far: FarAddress,
+        notices: Option<&str>,
+    ) -> Result<FarChange, ExpectFarFailure> {
+        let notices = notices.map(Arc::from);
+        Ok(self.ask(|reply| Command::ExpectFar { session, side, far, notices, reply }).await??)
     }
 
     /// Release `session`: its ports are unbound when this answers.
     pub async fn release(&self, session: SessionId) -> Result<Release, RelayClosed> {
         self.ask(|reply| Command::Release { session, reply }).await
+    }
+
+    /// A test control: let `session` go as a relay lets go a session on its
+    /// own, with no release from its controller. Its ports are unbound and
+    /// its pairs freed as at a release, a named session is counted released
+    /// in [`names`](Self::names), and a [`Notice::Gone`](media_relay_core::Notice::Gone)
+    /// goes out on the notice channel with the session's name and its last
+    /// notice address. `false`, nothing changed, when the relay holds no
+    /// such session.
+    pub async fn expire(&self, session: SessionId) -> Result<bool, RelayClosed> {
+        self.ask(|reply| Command::Expire { session, reply }).await
     }
 
     /// What `session` is now, when the relay holds it.

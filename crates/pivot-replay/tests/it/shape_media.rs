@@ -25,7 +25,8 @@ use b2bua_harness::B2buaSut;
 use layer_harness::TransportKind;
 use loopback_ports::Kind;
 use media_anchor::RelayAnchor;
-use media_relay_core::{Notice, RelayConfig};
+use media_relay::RelayNotice;
+use media_relay_core::RelayConfig;
 use scenario_harness::Harness;
 use sip_clock::Clock;
 use sip_net::{RealSignalingNetwork, SignalingNetwork};
@@ -94,7 +95,7 @@ struct Anchored {
     h: Harness,
     b2bua: B2buaSut,
     released: Arc<Mutex<Vec<SessionReport>>>,
-    _notices: UnboundedReceiver<Notice>,
+    _notices: UnboundedReceiver<RelayNotice>,
 }
 
 fn stand_anchored(rt: &tokio::runtime::Runtime, withholds_callee: bool, nth: u16) -> Anchored {

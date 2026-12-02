@@ -19,7 +19,8 @@ use media_anchor::RelayAnchor;
 use media_harness::player::{Player, PlayerConfig};
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName, SendLedger};
 use media_relay::RelayHandle;
-use media_relay_core::{Notice, RelayConfig, SessionId, Side};
+use media_relay::RelayNotice;
+use media_relay_core::{RelayConfig, SessionId, Side};
 use scenario_harness::MediaElement;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -56,7 +57,7 @@ pub(crate) struct ForwardingRelay {
     anchor: RelayAnchor,
     sends: SendLedger,
     named: Arc<Named>,
-    _notices: UnboundedReceiver<Notice>,
+    _notices: UnboundedReceiver<RelayNotice>,
 }
 
 /// A harness named `name` over workers `b1` and `b2`, every worker it spawns

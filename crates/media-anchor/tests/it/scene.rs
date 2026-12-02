@@ -18,7 +18,8 @@ use media_anchor::RelayAnchor;
 use media_harness::player::{Player, PlayerConfig};
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay::RelayHandle;
-use media_relay_core::{Notice, RelayConfig, SessionId, Side};
+use media_relay::RelayNotice;
+use media_relay_core::{RelayConfig, SessionId, Side};
 use scenario_harness::run::RunReport;
 use scenario_harness::{Harness, MediaElement};
 use sip_net::SignalingNetwork;
@@ -56,7 +57,7 @@ pub struct Anchored {
     pub relay: RelayHandle,
     pub anchor: RelayAnchor,
     named: Arc<Named>,
-    _notices: UnboundedReceiver<Notice>,
+    _notices: UnboundedReceiver<RelayNotice>,
 }
 
 /// The port the scene's B2BUA drives, keeping the name of each session it

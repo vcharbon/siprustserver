@@ -7,7 +7,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
 
-use media_relay_core::{Notice, PortPair, Relay, RelayConfig, SessionId, Side, Verdict};
+use media_relay_core::{PortPair, Relay, RelayConfig, Release, SessionId, Side, Verdict};
 use sip_net::{BindError, SignalingNetwork};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -15,6 +15,7 @@ use tokio::time::Instant;
 use crate::bound::{Arrival, BoundPort};
 use crate::handle::{AllocateFailure, Command, RelayHandle, RelayStatus};
 use crate::ledger::Ledger;
+use crate::notice::RelayNotice;
 
 #[cfg(test)]
 mod tests;
@@ -34,7 +35,7 @@ const COMMANDS_MAX: usize = 64;
 pub fn spawn(
     net: Arc<dyn SignalingNetwork>,
     config: RelayConfig,
-) -> (RelayHandle, mpsc::UnboundedReceiver<Notice>) {
+) -> (RelayHandle, mpsc::UnboundedReceiver<RelayNotice>) {
     #[expect(clippy::disallowed_methods, reason = "COMMANDS_MAX is not zero")]
     let (commands_tx, commands) = mpsc::channel(COMMANDS_MAX);
     #[expect(clippy::disallowed_methods, reason = "ARRIVALS_MAX is not zero")]
@@ -54,7 +55,7 @@ struct Actor {
     origin: Instant,
     ports: BTreeMap<u16, BoundPort>,
     arrivals_tx: mpsc::Sender<Arrival>,
-    notices: mpsc::UnboundedSender<Notice>,
+    notices: mpsc::UnboundedSender<RelayNotice>,
     ledger: Ledger,
     generations: u64,
     send_errors: u64,
@@ -66,7 +67,7 @@ impl Actor {
         net: Arc<dyn SignalingNetwork>,
         config: RelayConfig,
         arrivals_tx: mpsc::Sender<Arrival>,
-        notices: mpsc::UnboundedSender<Notice>,
+        notices: mpsc::UnboundedSender<RelayNotice>,
     ) -> Self {
         Self {
             core: Relay::new(config),
@@ -121,7 +122,7 @@ impl Actor {
                     armed = None;
                     self.take_queued(&mut arrivals).await;
                     for notice in self.core.poll_inactivity(self.now()) {
-                        let _ = self.notices.send(notice);
+                        let _ = self.notices.send(RelayNotice { notice, name: None, to: None });
                     }
                 }
                 Some(arrival) = arrivals.recv() => self.arrival(arrival).await,
@@ -144,18 +145,16 @@ impl Actor {
                 }
                 let _ = reply.send(allocated);
             }
-            Command::ExpectFar { session, side, far, reply } => {
+            Command::ExpectFar { session, side, far, notices: _, reply } => {
                 let _ = reply.send(self.core.expect_far(session, side, far));
             }
             Command::Release { session, reply } => {
-                let release = self.core.release(session);
-                if let media_relay_core::Release::Released(report) = &release {
-                    self.ledger.released(session);
-                    for side in [report.a, report.b].into_iter().flatten() {
-                        self.unbind(side.ports).await;
-                    }
-                }
+                let release = self.release(session).await;
                 let _ = reply.send(release);
+            }
+            Command::Expire { session, reply } => {
+                let release = self.release(session).await;
+                let _ = reply.send(matches!(release, Release::Released(_)));
             }
             Command::Query { session, reply } => {
                 let _ = reply.send(self.core.query(session));
@@ -177,6 +176,19 @@ impl Actor {
             }
         }
         ControlFlow::Continue(())
+    }
+
+    /// Release `session` in the core, then unbind its ports, the ledger
+    /// counting a named session released.
+    async fn release(&mut self, session: SessionId) -> Release {
+        let release = self.core.release(session);
+        if let Release::Released(report) = &release {
+            self.ledger.released(session);
+            for side in [report.a, report.b].into_iter().flatten() {
+                self.unbind(side.ports).await;
+            }
+        }
+        release
     }
 
     /// Bind the pair the core hands out next and allocate it to the side; a

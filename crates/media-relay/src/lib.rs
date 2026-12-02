@@ -38,7 +38,9 @@ mod actor;
 mod bound;
 mod handle;
 mod ledger;
+mod notice;
 
 pub use actor::spawn;
 pub use handle::{AllocateFailure, ExpectFarFailure, RelayClosed, RelayHandle, RelayStatus};
 pub use ledger::Names;
+pub use notice::RelayNotice;

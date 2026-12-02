@@ -9,6 +9,7 @@
 mod allocate;
 mod audio;
 mod audit;
+mod expire;
 mod inactivity;
 mod recorded_media;
 mod recorded_reports;

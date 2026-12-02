@@ -34,7 +34,7 @@ async fn sides_stated_as_each_others_relay_ports_are_refused_and_one_frame_is_fo
     assert!(scene.notices.try_recv().is_err(), "no notice before the deadline");
     scene.h.advance(Duration::from_millis(1)).await;
     assert_eq!(
-        scene.notices.try_recv(),
+        scene.notices.try_recv().map(|n| n.notice),
         Ok(Notice::Inactive { session: SESSION, idle_since: forwarded_at })
     );
 

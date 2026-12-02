@@ -90,4 +90,17 @@ pub enum Notice {
     /// inactivity time since `idle_since`. Raised once per session; the
     /// session stays until it is released.
     Inactive { session: SessionId, idle_since: Duration },
+    /// The relay let `session` go with no release from its controller: its
+    /// pairs are free as a release frees them. Raised by the relay's owner,
+    /// which removes the session.
+    Gone { session: SessionId },
+}
+
+impl Notice {
+    /// The session the notice is of.
+    pub fn session(&self) -> SessionId {
+        match self {
+            Notice::Inactive { session, .. } | Notice::Gone { session } => *session,
+        }
+    }
 }
