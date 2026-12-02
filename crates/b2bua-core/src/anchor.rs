@@ -34,7 +34,7 @@ pub use crossing::{anchor_dialled_invite, anchor_on_leg};
 pub use early::{EarlyDialog, EarlyKey, EARLY_DIALOGS_TRACKED};
 pub use exchange::{exchange_opened, offer_refused, previewing};
 pub use gone::{session_gone_rules, GONE_REASON, GONE_TOPIC};
-pub use heard::callee_responded;
+pub use heard::{callee_requested, callee_responded, callee_responded_inside};
 pub use port::{AnchorCommand, Direction, Far, NoticeAddress, Release, Unaddressed, Unbuilt};
 pub use reach::offer_out_of_reach;
 

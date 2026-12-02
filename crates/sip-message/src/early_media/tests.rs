@@ -32,16 +32,34 @@ fn each_direction_is_read_case_insensitively() {
     ];
     for (param, direction) in cases {
         let line = format!("P-Early-Media: {param}");
-        assert_eq!(early_media(&progress(&[&line])), Some(direction), "{param}");
+        assert_eq!(early_media(&progress(&[&line]), 0), Some(direction), "{param}");
     }
 }
 
 #[test]
-fn the_first_direction_of_the_list_is_the_first_media_lines() {
+fn each_direction_of_the_list_is_one_media_lines() {
     let resp = progress(&["P-Early-Media: gated, recvonly , sendrecv"]);
-    assert_eq!(early_media(&resp), Some(SdpDirection::RecvOnly));
-    let lines = progress(&["P-Early-Media: supported", "P-Early-Media: sendonly"]);
-    assert_eq!(early_media(&lines), Some(SdpDirection::SendOnly), "every line is one list");
+    assert_eq!(early_media(&resp, 0), Some(SdpDirection::RecvOnly), "gated is no line's");
+    assert_eq!(early_media(&resp, 1), Some(SdpDirection::SendRecv));
+    assert_eq!(early_media(&resp, 2), None, "no direction for a third line");
+    let lines = progress(&["P-Early-Media: supported, inactive", "P-Early-Media: sendonly"]);
+    assert_eq!(early_media(&lines, 1), Some(SdpDirection::SendOnly), "every line is one list");
+}
+
+#[test]
+fn an_update_states_it_as_a_response_does() {
+    let raw = "UPDATE sip:bob@example.com SIP/2.0\r\n\
+               Via: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK-update\r\n\
+               From: <sip:bob@example.com>;tag=fork-a\r\n\
+               To: <sip:alice@example.com>;tag=caller\r\n\
+               Call-ID: early-media@192.0.2.1\r\nCSeq: 1 UPDATE\r\n\
+               Contact: <sip:bob@192.0.2.2>\r\nMax-Forwards: 70\r\n\
+               P-Early-Media: inactive\r\nContent-Length: 0\r\n\r\n";
+    let req = match CustomParser::new().parse(raw.as_bytes()).expect("the fixture parses") {
+        SipMessage::Request(req) => req,
+        SipMessage::Response(_) => panic!("a request was written"),
+    };
+    assert_eq!(super::early_media_of_request(&req, 0), Some(SdpDirection::Inactive));
 }
 
 #[test]
@@ -54,7 +72,7 @@ fn the_raw_reader_reads_as_the_parsed_one() {
 
 #[test]
 fn no_header_or_no_direction_states_none() {
-    assert_eq!(early_media(&progress(&[])), None);
-    assert_eq!(early_media(&progress(&["P-Early-Media: supported"])), None);
-    assert_eq!(early_media(&progress(&["P-Early-Media: sendonlyx, gated"])), None);
+    assert_eq!(early_media(&progress(&[]), 0), None);
+    assert_eq!(early_media(&progress(&["P-Early-Media: supported"]), 0), None);
+    assert_eq!(early_media(&progress(&["P-Early-Media: sendonlyx, gated"]), 0), None);
 }

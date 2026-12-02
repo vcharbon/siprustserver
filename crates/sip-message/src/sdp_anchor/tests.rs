@@ -1,6 +1,18 @@
 use std::net::SocketAddr;
 
-use super::{anchor_description, anchored_stream, AnchoredStream, StreamAddress};
+use super::{
+    anchor_description, anchored_media_line, anchored_stream, AnchoredStream, StreamAddress,
+};
+
+/// The anchored stream's place among the media lines: the first active
+/// audio line's.
+#[test]
+fn the_anchored_streams_media_line_is_the_first_active_audio_ones() {
+    let sdp = b"v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\n\
+                m=audio 0 RTP/AVP 0\r\nm=video 5008 RTP/AVP 31\r\nm=audio 5004 RTP/AVP 0\r\n";
+    assert_eq!(anchored_media_line(sdp), Some(2));
+    assert_eq!(anchored_media_line(b"v=0\r\n"), None);
+}
 use crate::sdp_doc::SdpDirection;
 
 const RELAY: &str = "203.0.113.1:30000";

@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use call::{Call, DialogId};
-use sip_message::SipResponse;
+use sip_message::{SipRequest, SipResponse};
 
 use crate::effects::{HandlerEffects, OutboundSipEffect};
 use crate::rules::relay::{Author, Carried};
@@ -57,6 +57,12 @@ pub(crate) fn callee_responded(
     _resp: &SipResponse,
 ) {
 }
+
+/// Leaves the call as it is.
+pub(crate) fn callee_responded_inside(_call: &mut Call, _leg_id: &str, _resp: &SipResponse) {}
+
+/// Leaves the call as it is.
+pub(crate) fn callee_requested(_call: &mut Call, _leg_id: &str, _req: &SipRequest) {}
 
 /// No rule: no call holds a relay session without the feature.
 pub(crate) fn session_gone_rules() -> Vec<b2bua_sdk::model::RuleDefinition> {

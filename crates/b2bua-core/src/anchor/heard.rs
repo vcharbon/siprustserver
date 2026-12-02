@@ -1,9 +1,15 @@
 //! What a response to the INVITE that dialled a leg tells the anchor's early
 //! dialogs as it arrives, before any rule reads it ([`early`]): whether or
-//! not a rule relays it, the callee side's party spoke in that dialog.
+//! not a rule relays it, the callee side's party spoke in that dialog. So
+//! does the `P-Early-Media` of the callee's UPDATE and of its 2xx to a PRACK
+//! or an UPDATE inside an early dialog (RFC 5009 §8).
 
 use call::Call;
-use sip_message::{anchored_stream, early_media, Method, SipResponse};
+use sip_message::early_media::early_media_of_request;
+use sip_message::sdp_doc::SdpDirection;
+use sip_message::{
+    anchored_media_line, anchored_stream, early_media, Method, SipRequest, SipResponse,
+};
 
 use super::early::{self, EarlyKey, Provisional};
 use super::{anchor_of, set_anchor, Direction, Statement};
@@ -34,7 +40,8 @@ pub fn callee_responded(
     match resp.status() {
         199 => early::ended(&mut anchor, &dialog),
         101..=198 => {
-            let early_media = early_media(resp).map(Direction::from);
+            let line = media_line(call, resp.sdp());
+            let early_media = early_media(resp, line).map(Direction::from);
             let heard =
                 early::provisional(&mut anchor, &dialog, Provisional { stated, early_media });
             if heard.dropped {
@@ -50,6 +57,55 @@ pub fn callee_responded(
         _ => return,
     }
     set_anchor(call, &anchor);
+}
+
+/// `call`'s anchor once `resp`, from `leg_id`, a 2xx to a PRACK or an UPDATE
+/// in an early dialog the table tracks, states `P-Early-Media` (RFC 5009
+/// §8): that dialog's early media is what it states. Any other response is
+/// left as it is.
+pub fn callee_responded_inside(call: &mut Call, leg_id: &str, resp: &SipResponse) {
+    let inside = matches!(resp.cseq().method(), Method::Prack | Method::Update);
+    if !inside || !(200..300).contains(&resp.status()) {
+        return;
+    }
+    let tag = resp.to().tag().unwrap_or_default();
+    let line = media_line(call, resp.sdp());
+    stated_inside(call, &EarlyKey::new(leg_id, tag), early_media(resp, line));
+}
+
+/// `call`'s anchor once `req`, an UPDATE from `leg_id`'s party in an early
+/// dialog the table tracks, states `P-Early-Media` (RFC 5009 §8): that
+/// dialog's early media is what it states. Any other request is left as it
+/// is.
+pub fn callee_requested(call: &mut Call, leg_id: &str, req: &SipRequest) {
+    if req.method() != Method::Update {
+        return;
+    }
+    let tag = req.from().tag().unwrap_or_default();
+    let line = media_line(call, req.sdp());
+    stated_inside(call, &EarlyKey::new(leg_id, tag), early_media_of_request(req, line));
+}
+
+/// `call`'s anchor once `dialog`, an early dialog of a leg the stack dials
+/// that the table tracks, stated `stated` as its early media.
+fn stated_inside(call: &mut Call, dialog: &EarlyKey, stated: Option<SdpDirection>) {
+    let Some(stated) = stated else { return };
+    let Some(mut anchor) = anchor_of(call) else { return };
+    if anchor.answered || !anchor.early.iter().any(|d| d.dialog == *dialog) {
+        return;
+    }
+    let heard = Provisional { stated: None, early_media: Some(Direction::from(stated)) };
+    early::provisional(&mut anchor, dialog, heard);
+    set_anchor(call, &anchor);
+}
+
+/// The place of the anchored stream among the media lines (RFC 3264 §6:
+/// an answer's lines are its offer's): by `sdp` where the message carries
+/// one, else by the caller's offer, else the first.
+fn media_line(call: &Call, sdp: Option<&[u8]>) -> usize {
+    sdp.and_then(anchored_media_line)
+        .or_else(|| anchored_media_line(&call.a_leg_invite.body))
+        .unwrap_or(0)
 }
 
 /// Whether `resp`, from `leg_id`, answers the INVITE that dialled that leg,

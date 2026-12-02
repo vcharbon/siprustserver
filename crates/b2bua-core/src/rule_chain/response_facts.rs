@@ -28,7 +28,11 @@ pub(super) fn record(
     resp: &SipResponse,
     screened: bool,
 ) {
-    if resp.cseq().method() != Method::Invite || screened {
+    if screened {
+        return;
+    }
+    if resp.cseq().method() != Method::Invite {
+        crate::anchor::callee_responded_inside(call, leg, resp);
         return;
     }
     crate::anchor::callee_responded(call, fx, leg, resp);

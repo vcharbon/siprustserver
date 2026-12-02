@@ -75,6 +75,13 @@ pub fn anchored_stream(sdp: &[u8]) -> Option<AnchoredStream> {
     Some(AnchoredStream { address, direction, rtcp_mux: multiplexes(media) })
 }
 
+/// The place of `sdp`'s anchored stream among its media lines, from 0: the
+/// place a `P-Early-Media` direction of that stream takes (RFC 5009 §8).
+/// `None` where it has no anchored stream.
+pub fn anchored_media_line(sdp: &[u8]) -> Option<usize> {
+    parse_sdp_body(sdp)?.media.iter().position(is_anchored_stream)
+}
+
 /// The stream `media` receives RTP of at `rtp`, with where it receives RTCP
 /// when it does not multiplex ([`rtcp_received_at`]).
 fn received_at(media: &MediaLine, rtp: SocketAddr) -> StreamAddress {

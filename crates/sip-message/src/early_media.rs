@@ -11,27 +11,35 @@
 
 use crate::header::HeaderName;
 use crate::sdp_doc::SdpDirection;
-use crate::types::SipResponse;
+use crate::types::{SipRequest, SipResponse};
 
-/// The direction `resp`'s `P-Early-Media` states for its first media line:
-/// the first direction among its `em-param`s, compared case-insensitively
-/// (RFC 3261 §7.3.1). `None` where `resp` carries no such header, or one that
-/// lists no direction.
-pub fn early_media(resp: &SipResponse) -> Option<SdpDirection> {
-    resp.raw(HeaderName::PEarlyMedia).find_map(first_direction)
+/// The direction `resp`'s `P-Early-Media` states for the description's
+/// media line `media_line` (from 0): the directions of its `em-param`s in
+/// order, one a media line, compared case-insensitively (RFC 3261 §7.3.1),
+/// another token (`gated`, `supported`) no media line's. `None` where `resp`
+/// carries no such header, or states no direction for that line.
+pub fn early_media(resp: &SipResponse, media_line: usize) -> Option<SdpDirection> {
+    nth_direction(resp.raw(HeaderName::PEarlyMedia), media_line)
 }
 
-/// [`early_media`] read from the raw datagram `raw`, for the tooling that
-/// reads a capture.
+/// [`early_media`] of a request: an UPDATE in an early dialog may state it
+/// (RFC 5009 §8).
+pub fn early_media_of_request(req: &SipRequest, media_line: usize) -> Option<SdpDirection> {
+    nth_direction(req.raw(HeaderName::PEarlyMedia), media_line)
+}
+
+/// [`early_media`] of the first media line, read from the raw datagram
+/// `raw`, for the tooling that reads a capture.
 #[cfg(feature = "sniff")]
 pub fn early_media_in(raw: &[u8]) -> Option<SdpDirection> {
     let lines = crate::sniff::header_values(raw, HeaderName::PEarlyMedia.as_wire_str());
-    lines.iter().find_map(|line| first_direction(line))
+    nth_direction(lines.iter().map(String::as_str), 0)
 }
 
-/// The first direction the `em-param` list `value` states.
-fn first_direction(value: &str) -> Option<SdpDirection> {
-    value.split(',').map(crate::whitespace::trim).find_map(direction)
+/// The `n`th direction the `em-param` lists `lines` state, every line one
+/// list (RFC 3261 §7.3.1).
+fn nth_direction<'a>(lines: impl Iterator<Item = &'a str>, n: usize) -> Option<SdpDirection> {
+    lines.flat_map(|line| line.split(',')).map(crate::whitespace::trim).filter_map(direction).nth(n)
 }
 
 /// The direction `param` names, as RFC 5009 §8 spells it.
