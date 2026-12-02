@@ -86,6 +86,11 @@ impl Forked {
     /// Alice's INVITE offering [`OFFER`] and the reliable provisionals and
     /// early dialog ends she supports (RFC 3262, RFC 6228), at bob.
     pub async fn ringing(name: &str) -> Self {
+        Self::ringing_offering(name, OFFER).await
+    }
+
+    /// [`ringing`](Self::ringing), alice's INVITE offering `offer`.
+    pub async fn ringing_offering(name: &str, offer: &str) -> Self {
         let told = Arc::new(Mutex::new(Vec::new()));
         let kept = told.clone();
         let port = move |anchor| Arc::new(Recording { anchor, told: kept }) as Arc<dyn AnchorPort>;
@@ -95,7 +100,7 @@ impl Forked {
         let call = scene
             .alice
             .invite(&scene.bob)
-            .with_sdp(OFFER)
+            .with_sdp(offer)
             .with_header("Supported", "100rel, 199")
             .through(scene.b2bua.addr)
             .send()
