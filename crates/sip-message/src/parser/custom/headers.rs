@@ -261,8 +261,7 @@ fn parse_line(
     let header = known.clone().unwrap_or_else(|| HeaderName::Other(name.clone()));
     let shown = crate::error::reason_text::header(&header);
 
-    // Bound per-header memory: name + ": " + value, post-unfold/trim.
-    let header_len = name.len() + 2 + trimmed_value.len();
+    let header_len = crate::parser::header_line_length(&name, &trimmed_value);
     if header_len > limits.max_header_length {
         return Err(SipParseError::new(format!(
             "Header {shown} length {header_len} exceeds limit {}",
