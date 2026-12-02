@@ -18,6 +18,7 @@ use b2bua::decision::{
     SipHeaderUpdates,
 };
 use b2bua_harness::{B2buaScene, B2buaSut};
+use call::features::StatedHeaders;
 use scenario_harness::{ClientInvite, RunReport};
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
@@ -82,12 +83,33 @@ fn counted_once(s: &B2buaScene) -> bool {
     s.b2bua.metrics().prometheus_text().contains(line)
 }
 
+/// A route to `port` on 127.0.0.1 whose features state [`STATED`] headers,
+/// each of one line, on the INVITE of every leg the call originates.
+fn stamping(port: u16) -> RouteDecision {
+    let mut route = route_to("127.0.0.1", port);
+    let mut stated = StatedHeaders::default();
+    for n in 0..STATED {
+        stated.launched_invite.insert(format!("X-Stamped-{n}"), set(n.to_string()));
+    }
+    route.features.stated_headers = Some(stated);
+    route
+}
+
 /// The first route, stating its lines by `statement`, takes the head past
 /// the bound: bob is dialled no INVITE and alice is answered 500.
 async fn first_route_past_the_bound(name: &str, statement: fn(String) -> HeaderUpdate) {
+    first_route_of(name, move |bob| route(bob, None, Some(statement))).await;
+}
+
+/// The first route `route` gives toward bob's port takes the head past the
+/// bound: bob is dialled no INVITE and alice is answered 500.
+async fn first_route_of(
+    name: &str,
+    route: impl Fn(u16) -> RouteDecision + Clone + Send + Sync + 'static,
+) {
     let s = B2buaScene::with_b2bua(name, move |bob| {
         let engine = ScriptedDecisionEngine::builder()
-            .fallback(move |_| NewCallResponse::Route(route(bob, None, Some(statement))))
+            .fallback(move |_| NewCallResponse::Route(route(bob)))
             .build();
         B2buaSut::builder(Arc::new(engine))
     })
@@ -111,6 +133,15 @@ async fn a_first_route_whose_head_passes_the_bound_dials_no_leg_and_answers_500(
 #[tokio::test(start_paused = true)]
 async fn a_first_route_whose_adds_take_the_head_past_the_bound_dials_no_leg_and_answers_500() {
     first_route_past_the_bound("dialled-head-bound-adds", add).await;
+}
+
+/// The first route's features state lines on the INVITE of every leg the
+/// call originates, which the stack stamps after it builds the INVITE: the
+/// head is counted as stamped, so the leg is refused, never dialled past
+/// the bound.
+#[tokio::test(start_paused = true)]
+async fn a_first_route_whose_stated_features_take_the_head_past_the_bound_dials_no_leg() {
+    first_route_of("dialled-head-bound-stamped", stamping).await;
 }
 
 /// bob refuses 503; the failover route's head passes the bound: carol is
