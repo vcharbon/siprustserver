@@ -250,7 +250,11 @@ rtpengine 26.3.1.5.
   that is no reply of it never end it, so the breaker sees a relay that does
   not answer; the relay's refusal is a refusal.
 - **Far address**: an `answer` toward the side's tag, the caller side's with
-  the tags swapped. The relay refuses it for a session it does not hold
+  the tags swapped; with no RTCP address, the daemon sends the side's RTCP
+  to the port above its RTP's. A side stated unaddressed after an opening
+  keeps no far address, as a side whose party is named by a domain has none.
+  An interface the settings do not map is refused before the relay is
+  asked. The relay refuses it for a session it does not hold
   (`Unknown call-id`, answered not held) and so never creates one. Every
   `offer` and `answer` carries `port latching`, `strict source` and
   `endpoint-learning: off`: the relay keeps a flag only for the message that

@@ -60,19 +60,24 @@ struct Cookies {
 /// media address of the side's interface, from the settings: the relay
 /// serves an interface name it does not know on its default interface and
 /// says nothing, so a name the settings give must be one the relay has. An
-/// opening of
-/// a session the relay holds answers the same ports, and also sets both
-/// sides back to the placeholder: the engine states both sides after every
-/// opening, and a statement after an opening is always sent anew.
+/// interface the settings do not map is refused before the relay is asked:
+/// the wiring checks its names at start. An opening of a session the relay
+/// holds answers the same ports, and also sets both sides back to the
+/// placeholder: the engine states both sides after every opening, and a
+/// statement after an opening is always sent anew. A side the engine then
+/// states [`AnchorCommand::Unaddressed`] keeps no far address, as a side
+/// whose party is named by a domain has none.
 ///
-/// A side's far address is an `answer` toward that side's tag, so the relay
-/// refuses it for a session it does not hold (`Unknown call-id`, answered
-/// [`Answer::NotHeld`]) and never creates one. A release is a `delete` by
-/// the caller tag at once; a `delete` warned that the call is not found is
-/// answered [`Answer::NotHeld`]. A `delete` reply's SSRC table is passed
-/// over, and its statistics too when they hold more values than the reader
-/// reads: such a release is answered with no report, counted. The relay's notices are not asked for: a
-/// session the relay ends on its own timeout is learned from [`Self::list`].
+/// A side's far address is an `answer` toward that side's tag; with no RTCP
+/// address, the relay sends the side's RTCP to the port above its RTP's.
+/// The relay refuses it for a session it does not hold (`Unknown call-id`,
+/// answered [`Answer::NotHeld`]) and never creates one. A release is a
+/// `delete` by the caller tag at once; a `delete` warned that the call is
+/// not found is answered [`Answer::NotHeld`]. A `delete` reply's SSRC table
+/// is passed over, and its statistics too when they hold more values than
+/// the reader reads: such a release is answered with no report, counted.
+/// The relay's notices are not asked for: a session the relay ends on its
+/// own timeout is learned from [`Self::list`].
 ///
 /// A session's retry cookies go when an opening of it starts and when it is
 /// granted, and when a release of it is answered: the relay set its sides
