@@ -46,7 +46,8 @@ notes, `&'static str` counted by the embedder.
 The landing pass runs it on each outbound effect after `stamp_outbound`, so it sees the stated
 headers and can edit over them. Every answer the router gives outside a turn with the call's
 record in hand runs it through `rewrite_answer`, `Authored`, no source leg, under the pinned
-configuration, toward where the answer is sent: the dialog gate's `481`, a stray CANCEL's `481`,
+configuration (the node's where it does not hold that generation), toward where its
+server transaction sends it: the dialog gate's `481`, a stray CANCEL's `481`,
 a store fault's `500`, the `200` and `500` of a call whose generation the node no longer holds,
 a tripped turn's `500`, the answer owed to a request its queue discarded, and the `482` and
 `500` to an INVITE on its identity, the call resident. An answer with no record to read is not
@@ -58,17 +59,21 @@ CANCEL's `200`, the `487` ending a cancelled INVITE, the ACK of a non-2xx final)
 ### 3. All or nothing, the stack the one judge
 
 The edits are applied to a copy of the message and judged there by the checks every message the
-stack writes is held to, no second copy of them. Before any is applied, the set holds no more
-edits, and no more lines, than a head holds under the node's parser limits
-(`SipParserLimits::max_header_lines`); each name is a token (`write_check::header_name`, a
-removal's too) and `Restatement::Free`, `Reason` only where `Restating::reason_taken`, each line
-through `write_check::header_lines` (held to the first-ingress bound on a new request) and within
-`max_header_length`. An edit stating a header's current lines is no edit. The copy is built in
-one pass over the head, then held whole at `freeze`, its head to the lines a receiving stack
-reads (`max_header_lines`), a new request's to `head_bound`, the copy within `max_udp_payload`
-toward an IP literal wherever the message as built was. One refusal discards the copy: the
-message leaves as built and `DISCARDED` is noted on its face. A rewrite never refuses a message
-and never ends a call.
+stack writes is held to, no second copy of them. The copy is held to the parser's bounds, its
+head lines (`max_header_lines`) and its longest line as the parser measures one (`name: value`,
+`max_header_length`), a new request's to the first-ingress bound too (`head_bound`,
+`header_length`), or to what the message as built measures where that is more: an edit set that
+leaves a message no worse is applied though the stack built it past a bound. Before any edit is
+applied, cheap refusals that never accept alone: no more edits, or lines, than the copy may
+hold; each name a token (`write_check::header_name`, a removal's too) and `Restatement::Free`,
+`Reason` only where `Restating::reason_taken`; each line through `write_check::header_lines`
+and no longer, as the edit names it, than a line may be; the edits' own bytes within
+`max_udp_payload` toward an IP literal where the message as built was. An edit stating a
+header's current lines is no edit. The copy is built in one pass over the head, held whole at
+`freeze`, then measured as written, every line by its written name, and held within
+`max_udp_payload` where the message as built was. One refusal discards the copy: the message
+leaves as built and `DISCARDED` is noted on its face. A rewrite never refuses a message and
+never ends a call.
 
 ### 4. The source leg
 
@@ -83,11 +88,11 @@ from the effect afterwards was rejected: a site knows it, the pass would guess.
 
 Every image the call retains of a message the point changed is rebound to the message as it
 left (`call::helpers::restate_retained`): a ladder's repeat, the launched INVITE's handle, a
-dialog's request records, and a dialled INVITE's CANCEL (`OutboundInvite::cancel_image`), each
-image seeding the client transaction a takeover rebuilds. A retransmission is the request as it
-left (RFC 3261 §9.1, §17.1.1.2, §17.1.2.2) on every node, but for the CANCEL of a relayed
-re-INVITE, which a takeover rebuilds from the re-INVITE alone: a survivor's copy of it carries
-none of the point's edits.
+dialog's request records, and the CANCEL of a dialled INVITE (`OutboundInvite::cancel_image`)
+or of a relayed re-INVITE (`RequestRecord::cancel_image`), each image seeding the client
+transaction a takeover rebuilds. A retransmission is the request as it left (RFC 3261 §9.1,
+§17.1.1.2, §17.1.2.2) on every node. The appendix lists every CANCEL a takeover can hold and the
+image it is sent again from.
 
 ### 6. Notes
 
@@ -115,8 +120,8 @@ once per site per interval.
 - A no-op point leaves the wire byte for byte as `None` does (the harness proves it).
 - A discarded edit, and a panic, is a note, not a model defect: the embedder counts its own.
 - The applier's work is bounded by the head and the edit set, each read once.
-- A relayed re-INVITE's CANCEL repeated by a survivor after a takeover leaves as the stack
-  builds it (§5).
+- A message the stack built past a parser bound still leaves, as it does with no point: the
+  point does not make that worse, and does not cure it.
 - A router answer takes the point but not the call's stated headers.
 - The embedder owns what it edits; the decision layer's statements and the core's headers keep
   the owners of ADR-0017 X2, since every edit outside `Restatement::Free` is discarded.
