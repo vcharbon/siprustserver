@@ -299,3 +299,6 @@ fn taken(edit: &Edit, held: Held<'_>) -> Result<(), Discarded> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
