@@ -2,7 +2,7 @@
 //! parties stated since the shell was last told, once, and the release of its
 //! session when it ends ([`AnchorObligation`], ADR-0020 X7).
 
-use call::Call;
+use call::{Call, CallModelState, LegState};
 
 use super::{
     anchor_of, directions, early, session_name, session_owed, set_anchor, AnchorCommand,
@@ -18,8 +18,13 @@ use crate::obligations::{Obligation, ObligationKind};
 /// while the side names a domain, whatever its direction. The early dialogs
 /// `call` no longer holds alive leave the table first. A call carrying no
 /// grant, a side with no far address, and a side told already are left as
-/// they are: a side is told only what changed. Idempotent.
+/// they are: a side is told only what changed. A call that is ending, or
+/// whose caller's leg ended, tells nothing: its session's release follows.
+/// Idempotent.
 pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
+    if call.state != CallModelState::Active || call.a_leg.state() == LegState::Terminated {
+        return;
+    }
     let Some(mut anchor) = anchor_of(call) else { return };
     let mut changed = !anchor.answered && early::prune(&mut anchor, call);
     let session = session_name(call);
