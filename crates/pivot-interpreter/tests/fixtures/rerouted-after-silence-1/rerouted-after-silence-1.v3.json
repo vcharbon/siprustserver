@@ -31,6 +31,10 @@
           "callee": {
             "identity": "called-0-0"
           },
+          "cause": "transaction-timeout",
+          "cause_evidence": [
+            "no response to the attempt INVITE reached the vantage, and the next attempt was dialled"
+          ],
           "leg": "B",
           "position": 0
         },

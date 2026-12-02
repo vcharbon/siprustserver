@@ -23,13 +23,19 @@
  * no-answer dwell runs from the attempt's first 180–189 to the CANCEL, the
  * no-provisional one from its INVITE, each to the millisecond and refused
  * outside the armable band.
+ *
+ * A handover from an attempt whose INVITE drew no response at all is refused by
+ * the deployment's reading ({@link sequentialChain}): which timer the platform
+ * gave up on is not on the wire. The reading of a cut no deployment configures
+ * ({@link observedChain}) states it `transaction-timeout`, the silence being
+ * on the wire.
  */
-import { Tokens, type Case } from "@sip/contracts"
+import { Tokens, type Case, type Flows } from "@sip/contracts"
 import * as CallFacts from "./call-facts.js"
 import * as MsgSpec from "./msgspec.js"
-import type { CasePolicy, CauseReading } from "./policy.js"
+import type { CasePolicy, CauseReading, ChainReading } from "./policy.js"
 import { RELAY_SKEW_US } from "./relay-placement.js"
-import type { ActorObs } from "./topology.js"
+import type { ActorObs, Layout } from "./topology.js"
 
 /**
  * The floor a captured no-answer dwell must clear to be a usable fact: the
@@ -50,11 +56,33 @@ const MAX_ARMABLE_DWELL_MS = Tokens.NO_ANSWER_MS_BAND.max
 export const FAILOVER_CAUSE_UNREADABLE = "failover-cause-unreadable"
 
 /**
+ * What a reading makes of a handover from an attempt that drew no response at
+ * all, its INVITE on the wire and the next attempt dialled: `unreadable`, the
+ * give-up timer the platform ran not being on the wire, or
+ * `transaction-timeout`, the attempt's INVITE transaction ending with no
+ * response (RFC 3261 §17.1.1.2), which is what the wire shows.
+ */
+type Silence = "unreadable" | "transaction-timeout"
+
+/**
  * Why each attempt of the case's sequential chains handed over, a caller give-up
  * stamped within {@link RELAY_SKEW_US} after a platform CANCEL being what that
- * CANCEL relayed.
+ * CANCEL relayed. A handover from an attempt that drew no response is
+ * unreadable: a lane cannot arm a timer it is not told.
  */
-export const sequentialChain: CasePolicy["chain"] = (flows, layout) => {
+export const sequentialChain: CasePolicy["chain"] = (flows, layout) => chainRead(flows, layout, "unreadable")
+
+/**
+ * The reading of a cut no deployment configures (the base's case generator):
+ * {@link sequentialChain}'s, and a handover from an attempt that drew no
+ * response at all is `transaction-timeout`. Its document then states why the
+ * call moved on wherever the attempt's own final, the platform's own CANCEL or
+ * the silence before the next attempt shows it.
+ */
+export const observedChain: CasePolicy["chain"] = (flows, layout) => chainRead(flows, layout, "transaction-timeout")
+
+/** The chain reading of `flows` at `layout`, a handover from an attempt that drew no response read as `silence` says. */
+const chainRead = (flows: Flows.FlowsDoc, layout: Layout, silence: Silence): ChainReading => {
   const positions = new Map<string, ActorObs>()
   for (const a of layout.actorsObs) {
     const bs = MsgSpec.parseCalledPos(a.pos)
@@ -70,7 +98,8 @@ export const sequentialChain: CasePolicy["chain"] = (flows, layout) => {
   for (const [key, attempt] of [...positions].sort()) {
     const [b, s] = key.split("|").map(Number) as [number, number]
     const next = positions.get(`${b}|${s + 1}`)
-    const read = causeOf(call, CallFacts.atActor(flows, attempt))
+    const facts = CallFacts.atActor(flows, attempt)
+    const read = next !== undefined && silence === "transaction-timeout" && drewNoResponse(facts) ? TIMED_OUT : causeOf(call, facts)
     if (read.kind === "cause") {
       const evidence = [...read.evidence]
       if (next?.chainEvidence) evidence.push(next.chainEvidence)
@@ -104,6 +133,17 @@ type Read =
     }
   | { readonly kind: "unreadable"; readonly detail: string }
   | { readonly kind: "answered" }
+
+/** Whether the attempt's INVITE is on the wire and drew no response and no CANCEL. */
+const drewNoResponse = (attempt: CallFacts.LegFacts): boolean =>
+  attempt.outcome?.request !== undefined && attempt.outcome.responses.length === 0 && attempt.outcome.cancel === undefined
+
+/** The cause of a handover from an attempt that drew no response. */
+const TIMED_OUT: Read = {
+  kind: "cause",
+  cause: Tokens.causeToken({ _tag: "transaction-timeout" }),
+  evidence: ["no response to the attempt INVITE reached the vantage, and the next attempt was dialled"]
+}
 
 const causeOf = (call: CallFacts.OfCall, attempt: CallFacts.LegFacts): Read => {
   if (attempt.outcome === undefined) {

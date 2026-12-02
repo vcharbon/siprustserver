@@ -273,7 +273,7 @@ describe("the base generator", () => {
 
   it.each([
     ["503", 503, "external:503", "callee final 503 rejected the attempt INVITE"],
-    ["nothing", undefined, "transaction-timeout", "no response to the attempt INVITE reached the vantage before the next attempt was dialled"]
+    ["nothing", undefined, "transaction-timeout", "no response to the attempt INVITE reached the vantage, and the next attempt was dialled"]
   ] as const)(
     "cuts a call the element re-routes once Bob answered %s as one branch of two attempts, Bob's stating why the call moved on, into the case the interpreter compiles",
     async (answers, final, cause, evidence) => {

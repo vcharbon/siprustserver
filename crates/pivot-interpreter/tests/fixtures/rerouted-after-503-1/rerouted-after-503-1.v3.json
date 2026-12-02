@@ -31,6 +31,10 @@
           "callee": {
             "identity": "called-0-0"
           },
+          "cause": "external:503",
+          "cause_evidence": [
+            "callee final 503 rejected the attempt INVITE"
+          ],
           "final": {
             "at_ms": 100,
             "status": 503

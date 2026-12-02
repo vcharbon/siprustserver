@@ -37,6 +37,14 @@
  * other numbers, it stays unbound, and the run fails `identity-unbound` before
  * it dials.
  *
+ * A call the system moves on from one attempt to the next (a re-route after a
+ * failure) states each attempt's cause as the capture shows it
+ * (`ChainReading.observedChain`): the final that ended it, the timer the
+ * system's own CANCEL gave up on, or `transaction-timeout` where its INVITE
+ * drew no response at all and the next attempt was dialled. A handover the
+ * capture explains none of these ways states no cause, and its document is
+ * refused by the lint (`attempt/cause-missing`).
+ *
  * Each capture of the work list (`cut-contract.ts`) is cut by the neutral cut
  * (`neutral-cut.ts`) from the one flows document its source directory holds,
  * and its line (`CaptureCut`) appended to the manifest once it is done: cut,
@@ -49,7 +57,7 @@
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Tokens } from "@sip/contracts"
 import { ANY_LANE } from "@sip/driver/lanes"
-import { CaseAssembler, type HeaderPairJoin, LogicExtractor, Policy, Sut } from "@sip/pipeline"
+import { CaseAssembler, ChainReading, type HeaderPairJoin, LogicExtractor, Policy, Sut } from "@sip/pipeline"
 import { type CallIdDerivation, counterPrefixed, neverDerives } from "@sip/pipeline/derivation"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
@@ -120,13 +128,19 @@ const DERIVATIONS: Readonly<Record<"none" | "counter-prefix", CallIdDerivation>>
  * The neutral policy under `derives` and `legRules`, every case it assembles
  * replayable on every lane: the base states no lane a case cannot run on. The
  * joins are the policy's, so the cut and the assembly of a capture join its
- * legs alike.
+ * legs alike. Each attempt the call moved on from states why, as the capture
+ * shows it (`ChainReading.observedChain`).
  */
 const assemblerUnder = (derives: CallIdDerivation, legRules: HeaderPairJoin.LegRules) =>
   CaseAssembler.layer.pipe(
     Layer.provide(
       LogicExtractor.layerWith(
-        Policy.policyWith({ derives, legRules, lanes: () => ({ [ANY_LANE]: Tokens.laneVerdictToken({ _tag: "ok" }) }) })
+        Policy.policyWith({
+          derives,
+          legRules,
+          chain: ChainReading.observedChain,
+          lanes: () => ({ [ANY_LANE]: Tokens.laneVerdictToken({ _tag: "ok" }) })
+        })
       )
     )
   )
