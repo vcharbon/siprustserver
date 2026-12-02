@@ -18,7 +18,7 @@ use http_net::{
 };
 use http_net_testkit::SimulatedHttpNetwork;
 
-const SERVER: &str = "198.51.100.1:8000";
+const SERVER: &str = "198.51.100.1:8090";
 const LISTED: &str = "198.51.100.7:40000";
 const FOREIGN: &str = "203.0.113.9:40000";
 

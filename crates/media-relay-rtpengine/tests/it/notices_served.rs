@@ -16,7 +16,7 @@ use rtpengine_ng::callback;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use crate::notices::{teardown, PATH};
+use crate::notices::{longest_session, teardown, PATH};
 use crate::relay::{Bench, UNKNOWN};
 
 const SESSION: &str = "w1|5d2e@host.example.org|71aa#m3n4b5v6";
@@ -182,6 +182,24 @@ async fn a_callback_is_answered_within_50_ms_while_the_confirmation_waits_on_an_
     assert_empty_200(&answer);
     assert!(started.elapsed() < Duration::from_millis(50));
     assert_eq!(listener.counters().queued, 2, "both queued while the first is asked");
+}
+
+#[tokio::test]
+async fn the_relays_callback_naming_the_longest_session_is_answered_over_the_transport_and_confirmed(
+) {
+    let bench = Bench::new().await;
+    let (listener, _inbox) = served(&bench, LOOPBACK).await;
+    let at = listener.local_addr();
+    let session = longest_session();
+    let written = request(at, &session);
+    assert!(written.len() - teardown(&session).len() < 200, "a head under 200 bytes");
+    assert_empty_200(&exchange(at, &written).await);
+    let query = bench.next().await;
+    assert_eq!(query.text("call-id").as_deref(), Some(session.as_str()));
+    bench.reply(&query, UNKNOWN).await;
+    let counters = counted(&listener, |c| c.confirmed == 1).await;
+    let expected = NoticeCounters { queued: 1, confirmed: 1, ..NoticeCounters::default() };
+    assert_eq!(counters, expected);
 }
 
 fn at_loopback() -> SocketAddr {

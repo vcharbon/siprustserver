@@ -123,7 +123,7 @@ async fn a_callback_whose_session_the_relay_holds_no_more_is_confirmed_and_deliv
 /// The longest session name the port states: an ordinal of the cookie's
 /// longest tag, a Call-ID and a From-tag each as long as a header line of
 /// the first-ingress bound (8,192 bytes) leaves it, and a mark.
-fn longest_session() -> String {
+pub fn longest_session() -> String {
     let ordinal = "o".repeat(rtpengine_ng::cookie::MAX_TAG);
     let call_id = "c".repeat(8_192 - "i: ".len());
     let from_tag = "t".repeat(8_192 - "f: ;tag=".len());

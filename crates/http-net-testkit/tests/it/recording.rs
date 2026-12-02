@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use http_net::failures::FailureCause;
-use http_net::{HttpAnswer, HttpRequest, HttpResponse, HttpService, HttpTransport};
+use http_net::{
+    HttpAnswer, HttpRequest, HttpResponse, HttpService, HttpTransport, Refusal, ServerLimits,
+};
 use http_net_testkit::{
     to_http_entries, ExchangeOutcome, Fault, HttpNetworkEvent, HttpOutcome, RecordingHttpNetwork,
     SimulatedHttpNetwork, HTTP_TAG,
@@ -375,4 +377,45 @@ async fn a_caller_that_gives_up_during_the_reply_transit_is_drawn_without_the_re
     let entries = to_http_entries(&events);
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].outcome, Some(HttpOutcome::Abandoned), "the client's view wins");
+}
+
+/// Admits `10.0.0.5` alone and takes a body of 4 bytes at most, counting
+/// what the transport refused it.
+struct Bounded(std::sync::Mutex<Vec<Refusal>>);
+
+#[async_trait]
+impl HttpService for Bounded {
+    async fn handle(&self, _req: HttpRequest) -> HttpResponse {
+        HttpResponse::status(200)
+    }
+
+    fn limits(&self) -> ServerLimits {
+        ServerLimits { max_body_bytes: 4, ..ServerLimits::default() }
+    }
+
+    fn admits(&self, peer: std::net::SocketAddr) -> bool {
+        peer.ip() == addr(CLIENT).ip()
+    }
+
+    fn refused(&self, refusal: Refusal) {
+        self.0.lock().unwrap().push(refusal);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recorded_service_is_held_to_its_inner_services_limits_and_admission() {
+    let recorder = recorder();
+    let sim = Arc::new(SimulatedHttpNetwork::new());
+    let dst = addr("10.0.0.1:8080");
+    let rec = RecordingHttpNetwork::new(sim.clone(), &recorder, CLIENT);
+    let inner = Arc::new(Bounded(std::sync::Mutex::new(Vec::new())));
+    let _server = rec.serve(dst, inner.clone()).await.unwrap();
+
+    let foreign = sim.from_source(addr("10.0.0.9:5060"));
+    let refused = foreign.request(dst, HttpRequest::post("/x", Vec::new())).await;
+    assert_eq!(refused.map_err(|e| e.cause), Err(FailureCause::Eof));
+    let listed = sim.from_source(addr(CLIENT));
+    let large = listed.request(dst, HttpRequest::post("/x", b"abcde".to_vec())).await.unwrap();
+    assert_eq!(large.status, 413);
+    assert_eq!(*inner.0.lock().unwrap(), [Refusal::Unadmitted, Refusal::TooLarge]);
 }
