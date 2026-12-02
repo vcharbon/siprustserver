@@ -147,15 +147,15 @@ impl CallTally {
 
     /// The report of a late re-send of `answer`, the final the endpoint `leg`
     /// sent: the arrow of the request it answers (as that endpoint received
-    /// it). `None` without a sink, or when the request has no arrow of its own.
+    /// it), an in-dialog request's under the answer's To-tag, else a request's
+    /// out of any dialog, untagged. `None` without a sink, or when the
+    /// request has no arrow of its own.
     pub(in crate::mux) fn late_repair(
         &self,
         leg: Option<&str>,
         answer: &Identity<'_>,
     ) -> Option<LateRepair> {
         let sink = self.late.clone()?;
-        // An in-dialog request carries its answer's To-tag; a request out of
-        // any dialog none.
         let request = |to_tag| Identity {
             call_id: answer.call_id,
             cseq: answer.cseq,

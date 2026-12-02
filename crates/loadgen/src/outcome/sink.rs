@@ -326,8 +326,8 @@ impl Lines {
     /// Gather `record`'s line; write the batch past [`LINES_MAX`] bytes or
     /// [`FLUSH_EVERY`] after the last write.
     fn push(&mut self, record: &Value) {
-        // Writing into a Vec cannot fail.
-        let _ = writeln!(self.gathered, "{record}");
+        self.gathered.extend_from_slice(record.to_string().as_bytes());
+        self.gathered.push(b'\n');
         if self.gathered.len() >= LINES_MAX || self.written_at.elapsed() >= FLUSH_EVERY {
             self.write();
         }

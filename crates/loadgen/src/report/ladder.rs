@@ -75,7 +75,8 @@ impl LadderAgg {
     /// Fold one call of `outcome`: its arrows, and its failure charged to the
     /// last arrow the failing agent's lane received before the outcome (the
     /// caller's when no agent failed); a verdict judged after the call
-    /// (`rfc_audit_fail`, `check_fail`) has no arrow.
+    /// (`rfc_audit_fail`, `check_fail`, and `degraded`, read from the call's
+    /// exchanges once it is over) has no arrow.
     pub(super) fn fold(&mut self, call: CallMessages, outcome: &CallOutcome) {
         self.calls += 1;
         if call.other.count > 0 {
@@ -100,8 +101,6 @@ impl LadderAgg {
         let label = class.label();
         match class {
             ResultClass::Ok | ResultClass::Rejected => {}
-            // A failed exchange of an accepted call, read after the call:
-            // charged to no arrow.
             ResultClass::Degraded | ResultClass::RfcAuditFail | ResultClass::CheckFail => {
                 *self.after_call.entry(label).or_default() += 1
             }
