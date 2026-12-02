@@ -42,7 +42,10 @@ impl GoneSource {
 /// What the router's gate made of a session gone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GoneOutcome {
-    /// The live call of that incarnation, resident here, took it and ends.
+    /// The gate passed it to the rule chain on the live call of that
+    /// incarnation, resident here: counted before the turn runs. The call
+    /// ends in every path: by the rule, or, when the turn trips a per-call
+    /// cap, by the reaper's verdict, under that verdict's reason.
     Ended,
     /// No call of that `call_ref` is resident here: dropped.
     NoCall,
@@ -103,6 +106,17 @@ impl SessionsGone {
                 .into_iter()
                 .map(move |outcome| (source, outcome, self.get(source, outcome)))
         })
+    }
+
+    /// These counts, the one of `source` and `outcome` set to `n`: counts
+    /// stated by a reader that did not take them, as a host's exposition
+    /// test states them.
+    pub fn with(mut self, source: GoneSource, outcome: GoneOutcome, n: u64) -> Self {
+        let row = self.counts.get_mut(source.index());
+        if let Some(count) = row.and_then(|row| row.get_mut(outcome.index())) {
+            *count = n;
+        }
+        self
     }
 
     /// One more session gone from `source` to `outcome`.
@@ -178,6 +192,17 @@ mod tests {
         let rows: Vec<_> = counts.rows().map(|(_, o, n)| (o.label(), n)).collect();
         let expected =
             [("ended", 1), ("no_call", 0), ("parked", 2), ("other_incarnation", 0), ("ending", 0)];
+        assert_eq!(rows, expected);
+    }
+
+    #[test]
+    fn counts_stated_with_a_value_read_back_as_stated() {
+        let stated = SessionsGone::default()
+            .with(GoneSource::NotHeld, GoneOutcome::Ending, 7)
+            .with(GoneSource::NotHeld, GoneOutcome::NoCall, 3);
+        let rows: Vec<_> = stated.rows().map(|(_, o, n)| (o.label(), n)).collect();
+        let expected =
+            [("ended", 0), ("no_call", 3), ("parked", 0), ("other_incarnation", 0), ("ending", 7)];
         assert_eq!(rows, expected);
     }
 }

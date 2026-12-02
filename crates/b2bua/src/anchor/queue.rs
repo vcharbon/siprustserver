@@ -67,15 +67,15 @@ use super::relay::RelayBounds;
 use super::{AnchorCommand, AnchorPort, Unreachable};
 use crate::limiter::release_queue::ReleaseFlush;
 use b2bua_sdk::event::CallEvent;
-
-/// Where the queue posts the session-gone event of a far address answered
-/// not held: the worker's re-entry into its calls.
-pub(crate) type GonePost = Box<dyn Fn(CallEvent) + Send + Sync>;
 use line::State;
 pub(crate) use line::{Refusal, BACKOFF_MAX};
 
 mod line;
 mod pool;
+
+/// Where the queue posts the session-gone event of a far address answered
+/// not held: the worker's re-entry into its calls.
+pub(crate) type GonePost = Box<dyn Fn(CallEvent) + Send + Sync>;
 
 /// What a worker's relay command queue counted over its life: its
 /// commands, every new call's opening refused, once, by its reason, and
@@ -115,7 +115,8 @@ pub struct RelayCounts {
     /// Far addresses and unaddressed sides the relay refused: the call goes
     /// on, the relay keeping what that side stated before.
     pub statements_refused: u64,
-    /// Sessions the relay no longer holds ([`SessionsGone`]).
+    /// Sessions the relay no longer holds, each counted once at the router's
+    /// gate ([`SessionsGone`]).
     pub sessions_gone: SessionsGone,
 }
 
