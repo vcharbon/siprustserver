@@ -91,7 +91,10 @@ pub struct RtpenginePort {
 impl RtpenginePort {
     /// The port `settings` state, its control socket bound on `net`, its
     /// cookies of the boot nonce `nonce`, and the task reading the relay's
-    /// replies, spawned on the runtime this is called on.
+    /// replies, spawned on the runtime this is called on. `nonce` is 64 bits
+    /// of the operating system's random source, drawn at each start: no host
+    /// on the network can predict it, so none can answer a request under a
+    /// cookie before it saw the cookie sent.
     pub async fn start(
         settings: Settings,
         net: &dyn SignalingNetwork,

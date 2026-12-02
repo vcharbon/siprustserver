@@ -14,7 +14,12 @@ pub struct Settings {
     /// The relay's NG control address: requests go to it, and a reply is
     /// read only from it.
     pub control: SocketAddr,
-    /// The address the port's control socket binds.
+    /// The address the port's control socket binds: one on the control
+    /// network only. A reply is taken from the control address under the
+    /// cookie of a request awaiting one, and the protocol authenticates
+    /// nothing more: a host that can send from the control address and
+    /// learns a cookie in flight can answer that request as it likes (a
+    /// grant at a port of its choice, a release, a list).
     pub bind: SocketAddr,
     /// The tag of this instance in every cookie it mints, one per node: 1 to
     /// 16 ASCII letters, digits, `-` and `_`, so the cookie carries it whole.
