@@ -86,14 +86,14 @@ export const lineOf = (own: Own, check: Check, answered: ReadonlyArray<Line> = [
 /** The rig's informative line counting a cell's stated differences. */
 export const DIFFERENCES = "differences"
 
-/** The header a check names, canonical, or its field where it names none. */
-const headerOf = (check: Check): string => {
+/** The header a check names, canonical; none for a check of another field. */
+const headerOf = (check: Check): ReadonlyArray<string> => {
   const match = /^header\(([^()]+)\)/.exec(check.field)
-  return match === null ? check.field : LaneDifferences.canonicalHeader(match[1]!)
+  return match === null ? [] : [LaneDifferences.canonicalHeader(match[1]!)]
 }
 
-/** `n` differences on `headers` headers, as a line counts them. */
-const countOf = (n: number, headers: number): string => `${n} on ${headers} header(s)`
+/** `n` differences on `headers` headers, as a line counts them; the headers left out where none of them is a header's. */
+const countOf = (n: number, headers: number): string => (headers === 0 ? `${n}` : `${n} on ${headers} header(s)`)
 
 /**
  * The informative line counting `checks`' stated differences: how many, on how
@@ -109,14 +109,15 @@ export const differencesLineOf = (checks: ReadonlyArray<Check>): Line | undefine
     named.checks.push(check)
     byName.set(check.stated!.difference, named)
   }
-  const headers = (some: ReadonlyArray<Check>): number => new Set(some.map(headerOf)).size
+  const headers = (some: ReadonlyArray<Check>): number => new Set(some.flatMap(headerOf)).size
   const each = [...byName].map(([name, named]) => `${name} ${countOf(named.checks.length, headers(named.checks))}: ${named.reason}`)
+  const all = headers(stated)
   return {
     name: DIFFERENCES,
     source: Verification.BASE_SOURCES.rig,
     answer: "pass",
-    message: `${stated.length} stated difference(s) on ${headers(stated)} header(s): ${each.join("; ")}`,
-    detail: { differences: stated.length, headers: headers(stated) },
+    message: `${stated.length} stated difference(s)${all === 0 ? "" : ` on ${all} header(s)`}: ${each.join("; ")}`,
+    detail: { differences: stated.length, headers: all },
     informative: true
   }
 }

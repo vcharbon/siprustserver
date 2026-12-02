@@ -4,7 +4,8 @@
  * panicked: exit 2–4), `failure` when the verdict failed (a check, or a
  * gate it charges, the cleanup among them) or the RFC audit gated, else
  * `pass`. A verdict failure the lane states as a difference of its system
- * fails nothing: it is a stated check (`stated.ts`). The message names each
+ * fails nothing: it is a stated check (`stated.ts`), and so is one a delta
+ * rule the lane's list accepts names (`deltas.ts`). The message names each
  * failed check on a line of its own, read off `verdict.json` and `rfc.json`,
  * a pass with stated checks counts them; an error's is the tool's own summary. A
  * failure's checks are typed by the pack's {@link Typer} off the bundle and
@@ -28,6 +29,7 @@ import * as path from "node:path"
 import { type Cell, type CellResult, errored, type Lane, skippedOf } from "./cell.js"
 import * as CheckLines from "./check-lines.js"
 import { notRequestedOf } from "./claims.js"
+import { classifiedOf, type Deltas, deltaStatedOf, unacceptedLinesOf } from "./deltas.js"
 import { type Stated, statedOf } from "./stated.js"
 import type { Check } from "@sip/store/campaign-results"
 
@@ -113,11 +115,14 @@ const markedOf = (checks: ReadonlyArray<Check>, stated: ReadonlyMap<number, Stat
  * The cell's result on `lane` from the tool's `exit` code, its `summary` line
  * and its `bundle`, its checks typed by `typer`, each verdict failure the
  * lane's `differences` state marked as a difference, never a failure
- * (`stated.ts`). A cell whose every verdict failure is stated passes, its
- * stated checks kept, where nothing else fails it: its `rfc.json` read with
- * no gating finding, a `call` line among the lines its lane answered
- * (`verifications.json`), and every failing one of them charged with stated
- * failures alone.
+ * (`stated.ts`). Where the lane classifies (`deltas`) and a failure is left,
+ * the cell's shape probes are classified, and each failure a probe the lane
+ * accepts answers is stated as that rule (`deltas.ts`); each probe it does not
+ * accept fails the cell, on a line of its own. A cell whose every verdict
+ * failure is stated passes, its stated checks kept, where nothing else fails
+ * it: its `rfc.json` read with no gating finding, a `call` line among the
+ * lines its lane answered (`verifications.json`), and every failing one of
+ * them charged with stated failures alone.
  */
 export const judge = <C extends Cell>(
   typer: Typer,
@@ -126,7 +131,8 @@ export const judge = <C extends Cell>(
   exit: number,
   summary: string,
   bundle: string,
-  differences: LaneDifferences.Differences = LaneDifferences.NONE
+  differences: LaneDifferences.Differences = LaneDifferences.NONE,
+  deltas?: Deltas
 ) =>
   Effect.gen(function*() {
     const base = { ...errored(lane, cell, ""), bundle }
@@ -142,10 +148,15 @@ export const judge = <C extends Cell>(
     }
     const failures = verdict.value.failures ?? []
     const findings = rfc._tag === "Some" ? rfc.value.findings ?? [] : []
-    const stated = statedOf(differences, failures)
+    const tabled = statedOf(differences, failures)
+    const classified = deltas === undefined || tabled.size === failures.length ? undefined : yield* classifiedOf(deltas, bundle)
+    const stated: ReadonlyMap<number, Stated> = deltas === undefined || classified === undefined
+      ? tabled
+      : new Map([...tabled, ...deltaStatedOf(deltas, failures, classified, new Set(tabled.keys()))])
     const answered = answeredOf(yield* readAny(path.join(bundle, VERIFICATIONS_FILE), null))
     const lines = failures.flatMap((failure, at) => (stated.has(at) ? [] : [failureLine(failure)]))
     for (const f of findings) if (f.gating) lines.push(`rfc ${f.rule}: ${f.detail}`)
+    lines.push(...unacceptedLinesOf(classified ?? []))
     const explained = stated.size > 0 && stated.size === failures.length && rfc._tag === "Some" &&
       (answered ?? []).some((line) => line.name === CheckLines.CALL)
     const failed = lines.length > 0 ||

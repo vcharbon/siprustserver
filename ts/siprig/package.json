@@ -18,6 +18,7 @@
     "@sip/contracts": "workspace:*",
     "@sip/corpus": "workspace:*",
     "@sip/lab-host": "workspace:*",
+    "@sip/rfc-delta-rules": "workspace:*",
     "@sip/rig": "workspace:*",
     "@sip/site": "workspace:*",
     "@sip/store": "workspace:*",

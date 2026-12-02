@@ -89,6 +89,28 @@ describe("a run's console report under its pack", () => {
     ])
   })
 
+  it("counts each stated difference by the cells showing it, passing or not, after the lane's counts", () => {
+    const stated = (difference: string) =>
+      ({ name: "call", source: "interpreter", answer: "fail", stated: true, message: `x (stated: ${difference})`, detail: { anchor: "x", field: "*", difference, reason: "r" } }) as const
+    const lane = {
+      ...RUN.lanes[0]!,
+      status: "ok" as const,
+      results: [
+        result("family/one [a]", {
+          cell: "c1",
+          passed: true,
+          verdict: "failed",
+          verifications: [{ name: "call", source: "interpreter", answer: "pass" }, stated("teardown-cross"), stated("teardown-cross")]
+        }),
+        result("family/two [a]", { cell: "c2", verdict: "failed", verifications: [failed, stated("unjudged-header"), stated("teardown-cross")] })
+      ]
+    }
+    expect(lines(PACK, { ...RUN, lanes: [lane] }, false, undefined, false).slice(-2)).toEqual([
+      "sim: 1 passed (1 with stated differences), 1 failed, 0 errored",
+      "sim: stated differences, by the cells showing each: teardown-cross 2, unjudged-header 1"
+    ])
+  })
+
   it("counts the refs of a universe no case file ports, sorted", () => {
     expect(notPorted(["b", "a", "c"], ["c"])).toEqual(["a", "b"])
   })

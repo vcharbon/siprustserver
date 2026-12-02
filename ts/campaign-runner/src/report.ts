@@ -9,7 +9,8 @@
  * and stated ones; the status of a cell its lines leave unverified; a cell replayed more
  * than once, each attempt with its bundle and the kept one marked; what a
  * quick run did not judge), the counts per lane (the passes with stated
- * differences among the passes), `results.json` and
+ * differences among the passes, then each stated difference by the cells
+ * showing it), `results.json` and
  * `junit.xml` in the run's directory, and the JUnit file where the run asked
  * for one elsewhere (`junit.ts`); a quick run writes no JUnit file.
  *
@@ -109,8 +110,22 @@ export const lines = (
       ...(!coverage ? [] : [absent === undefined ? `${unported} not ported` : `not ported unknown: ${pack.universe.absent(absent)}`])
     ]
     out.push(`${lane.lane}: ${counts.join(", ")}`)
+    const named = statedCellsOf(lane.results)
+    if (named.length > 0) {
+      out.push(`${lane.lane}: stated differences, by the cells showing each: ${named.map(([name, cells]) => `${name} ${cells}`).join(", ")}`)
+    }
   }
   return out
+}
+
+/** Each stated difference of `results` (a class, a named difference or a delta rule), by name, with how many cells show it, passing or not. */
+const statedCellsOf = (results: ReadonlyArray<Results.Result>): ReadonlyArray<readonly [string, number]> => {
+  const cells = new Map<string, number>()
+  for (const r of results) {
+    const names = new Set(r.verifications.filter(Verification.isStated).map((line) => String(line.detail?.["difference"] ?? "")))
+    for (const name of names) cells.set(name, (cells.get(name) ?? 0) + 1)
+  }
+  return [...cells].sort(([a], [b]) => a.localeCompare(b))
 }
 
 /** Each of `bundles`' log file (the `collector`'s, as its attachments list it); a bundle whose list does not read names none. */

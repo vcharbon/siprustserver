@@ -424,6 +424,12 @@ failures alone; else it fails, its stated lines beside its failures, a missing o
 audit failing it as it does where the lane states nothing. A deciding line charged with stated
 failures alone stays on the pass, passing, its stated lines beside it.
 
+Where the pack names the lists of the ready delta classifier and the lane one of them
+(`delta_list`, §11), a failure its table leaves is classified (ADR-0062 item 9, appendix §9):
+one the lane's list accepts is stated as the rule that names it, the rule's `why` its reason,
+and a probe the list does not accept fails the cell on a line of its own. The report counts
+each stated difference, a class or a rule, by the cells showing it.
+
 A cell that did not run keeps the outcome it has today, with its reason: `excluded` (a tag, or
 a shape of case its lane leaves out),
 `not runnable` (a need or an operation the lane lacks), `not ported`, each a JUnit skip, and
@@ -535,6 +541,7 @@ reason = "…"
 [[differences.leaves_out]]     # a shape of case the lane does not replay
 shape = "invite-resent-after-challenge"
 reason = "…"
+# delta_list = "lab-a"          # in [differences]: the lane list (ADR-0062) its cells' failures are classified by
 [parts]
 records-store = "lab-a"        # targets/records-store/lab-a.toml
 [tags]
@@ -581,6 +588,9 @@ sequence of the messages, a body, a dialled user and a timer are always judged.
   base reads: `invite-resent-after-challenge`, a leg sending a dialog-creating INVITE after it
   took a 401 or a 407 to its dialog-creating INVITE (RFC 3261 §22.2), on one path of the
   document, each branch of an alternative read apart.
+- `delta_list`: the name of the lane list of the pack's ready delta classifier (§16 `[deltas]`)
+  a cell's failures the table leaves are classified by (§8); a lane naming one where the pack
+  names no lists, and a list that does not load, refuse the run.
 
 Header names compare as RFC 3261 §7.3.1 reads them, letter case aside and a compact form as its
 full name. The loader refuses a header stated twice so read, `judged_headers` empty or without
@@ -700,6 +710,8 @@ sources = ["./cases.ts"]       # modules that yield compiled cells
 [modules]
 deployment = "./deployment.ts" # the pipeline and corpus seams the pack fills
 lanes = "./lanes"              # default lane and part files
+[deltas]
+lists = "./deltas"             # the lane lists of the ready classifier over the generic delta rows (ADR-0062)
 [decides]
 extraction = ["./anonymiser"]  # the pack's paths whose content decides an extraction
 cut = ["./rules"]              # and a cut: a change under one re-runs the step

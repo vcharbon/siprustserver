@@ -19,7 +19,8 @@ place of a 100 to a BYE or CANCEL (RFC 3261 §17.2.2); a CANCEL past the 2xx, or
 early dialog a CANCEL ends, not relayed (§9.1); a 2xx reaching the caller ahead of her crossing
 CANCEL (§9.2); a 481 to a round past the leg's release (§12.2.2, §15.1); the answer to a
 transaction open at its leg's release (§15.1.2); a REFER's outcome reported after a progress
-NOTIFY (RFC 3515 §2.4.5).
+NOTIFY (RFC 3515 §2.4.5); the answers of a teardown whose two BYEs cross on a leg, each BYE
+answered 2xx by the system itself, and its BYE onto a leg its party released (§15, §15.1.2).
 
 The rows' fixtures use 555 numbers and RFC 5737 addresses.
 
@@ -30,3 +31,22 @@ probes with each, and must lose to G1 and win over G2 on them. Only G1, D, G2 gi
 rulings. Placing the section whole puts D ahead of both or after both, and either flips one
 of the two rulings. The order rule admits every order that keeps G1 ahead of G2 and refuses G2
 ahead of G1; the deployment's own golden file pins where D sits.
+
+## 9. A campaign cell
+
+A pack that places no row of its own names the directory of its lane lists in `pack.toml`
+(`[deltas] lists`), and a lane its list (`[differences] delta_list`, ADR-0060 appendix §11). The
+lists name generic ids only; a list `<name>.deltas.json` beside the lane's own file stands in.
+A list that does not load refuses the run before its job opens.
+
+- A campaign cell names no flows document: its bundle is confronted for its shape and
+  retransmission probes alone (`@sip/pipeline` `confrontShapes`). No header probe arises, so
+  no header row answers a campaign cell; the lane's `[differences]` table states its header
+  differences by class. Its bodies stay the interpreter's to judge.
+- A verdict failure is stated as the rule that names it where the probes at its place (its
+  step, or the leg and CSeq of a datagram no step claimed) are one or more, each `accepted`.
+  A `known_bug` entry answers nothing there: the cell fails.
+- A probe its lane does not accept fails the cell on a line of its own: its signature, its
+  class and its rule.
+- The bless's RFC inheritance and body gate do not run: every gating RFC charge keeps the
+  cell red, and a passing cell is never read.

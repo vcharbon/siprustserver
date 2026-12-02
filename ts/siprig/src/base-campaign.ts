@@ -18,7 +18,10 @@
  * each phase an event of its job. A run naming a directory of partial
  * overlays runs each cell on a lane with the one it holds for them merged
  * over its compiled overlay (`@sip/campaign-runner` `overlays`); a name that
- * is no directory refuses the run. The exit code is the runner's: 0 every
+ * is no directory refuses the run. A lane naming a lane list of the pack's
+ * ready delta classifier classifies its cells' differences by it
+ * (`base-deltas.ts`); a list that does not load refuses the run. The exit
+ * code is the runner's: 0 every
  * cell passed, 1 one failed, 2 one errored or a phase did not run.
  */
 import { asJob, progressOf } from "@sip/campaign-runner/job"
@@ -42,6 +45,7 @@ import * as Result from "effect/Result"
 import * as path from "node:path"
 import { compile, selectionOf } from "./base-campaign-cells.ts"
 import { CAMPAIGN, REPORT } from "./base-campaign-pack.ts"
+import { deltasOf } from "./base-deltas.ts"
 import { deploymentOf, hostingOf, readingOf } from "./base-lane-hosting.ts"
 import { declaredOf } from "./base-workspace.ts"
 
@@ -133,6 +137,13 @@ export const run = (options: Options) =>
     const capture = manifest.success.name
     const root = path.resolve(options.out ?? path.join(options.runs, `${stamp()}-${options.env}`))
     const picked = lanes.map((lane) => LaneCatalog.find(catalog.success, resolve("", catalog.success, lane))!)
+    const lists = manifest.success.deltas === undefined ? undefined : path.resolve(options.pack, manifest.success.deltas.lists)
+    const deltas = yield* deltasOf(
+      lists,
+      picked.map((view, at) => ({ lane: lanes[at]!, file: view.loaded.file, list: view.differences?.deltaList }))
+    ).pipe(Effect.result)
+    if (Result.isFailure(deltas)) return yield* refuse(deltas.failure)
+    const campaign = { ...CAMPAIGN, deltasOf: (lane: string) => deltas.success.get(lane) }
     const setup = Setup.planOf(
       catalog.success.rig,
       SETUP_STATED_BY,
@@ -162,7 +173,7 @@ export const run = (options: Options) =>
           identity: (lane) => ReplayIdentity.current(lane, loadOf(LaneCatalog.find(catalog.success, lane)!)),
           idOf: (lane) => resolve("", catalog.success, lane)
         }).pipe(Effect.mapError((e) => new Error(`the store refused the run: ${String(e)}`)))
-        const ran = phases({ campaign: CAMPAIGN, hosting: hostingOf(options.replay), report: REPORT, store: Effect.succeed(store) }, {
+        const ran = phases({ campaign, hosting: hostingOf(options.replay), report: REPORT, store: Effect.succeed(store) }, {
           catalog: catalog.success,
           routing: "",
           quick: false,

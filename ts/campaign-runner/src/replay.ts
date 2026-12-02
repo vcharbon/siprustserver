@@ -229,14 +229,14 @@ const describedOf = <C extends Cell>(
  * (`judge.ts`).
  */
 const failedOwn = <C extends Cell>(
-  pack: Pick<CampaignPack<C>, "typer">,
+  pack: Pick<CampaignPack<C>, "typer" | "deltasOf">,
   lane: Lane,
   found: Pick<LaneView.View, "differences">,
   p: Placed<C>,
   exited: Exited
 ) =>
   Effect.map(
-    judge(pack.typer, lane, p.cell, exited.code, exited.summary, p.bundle, found.differences),
+    judge(pack.typer, lane, p.cell, exited.code, exited.summary, p.bundle, found.differences, pack.deltasOf?.(lane)),
     (result) => result.status === "failure" || result.status === "error"
   )
 
@@ -252,7 +252,7 @@ const failedOwn = <C extends Cell>(
  * once the batch ended placed no call and wrote no bundle: none reads it.
  */
 export const rigCollectorsOf = <A, C extends Cell>(
-  pack: Pick<CampaignPack<C>, "typer" | "claimsOf">,
+  pack: Pick<CampaignPack<C>, "typer" | "deltasOf" | "claimsOf">,
   lane: Lane,
   found: LaneView.View,
   placed: ReadonlyArray<Placed<C>>,
@@ -293,7 +293,7 @@ export const rigCollectorsOf = <A, C extends Cell>(
 
 /** `p`'s cell, its replay ended `exited`, as its cell-scope collectors read it once its call ended. */
 const describedAlone = <C extends Cell>(
-  pack: Pick<CampaignPack<C>, "typer" | "claimsOf">,
+  pack: Pick<CampaignPack<C>, "typer" | "deltasOf" | "claimsOf">,
   lane: Lane,
   found: LaneView.View,
   p: Placed<C>,
@@ -339,14 +339,15 @@ const withPlanes = <C extends Cell>(result: CellResult<C>, found: Pick<LaneView.
 
 /**
  * Each cell of `batch` judged once its lane's cells ended, under the
- * differences `found` states, the pack's
+ * differences `found` states and the classification the pack states of the
+ * lane (`judge.ts`), the pack's
  * additions to its bundle written first (`LaneHosting.bundled`), what the
  * rig's collectors answered of it joined (`cell.ts` `withCollected`), then the
  * planes it exercised on `found`, and handed to `landed`; every one an error
  * where the batch's end did not run to its end (`batch.ts` `unjudgedOf`).
  */
 export const judgeAll = <C extends Cell>(
-  pack: Pick<CampaignPack<C>, "typer">,
+  pack: Pick<CampaignPack<C>, "typer" | "deltasOf">,
   hosting: Pick<LaneHosting<C, never, unknown>, "bundled">,
   lane: Lane,
   found: Pick<LaneView.View, "chain" | "differences">,
@@ -357,7 +358,7 @@ export const judgeAll = <C extends Cell>(
   const unjudged = unjudgedOf(batch)
   return Effect.forEach(placed, (p, i) => {
     const { code, summary, startedAt } = batch.value[i]!
-    const judged = Effect.flatMap(judge(pack.typer, lane, p.cell, code, summary, p.bundle, found.differences), (result) =>
+    const judged = Effect.flatMap(judge(pack.typer, lane, p.cell, code, summary, p.bundle, found.differences, pack.deltasOf?.(lane)), (result) =>
       withPlanes(
         withCollected(
           unjudged !== undefined ? unjudgedAtEnd(result, unjudged) : result,
@@ -384,7 +385,7 @@ const dirtyOf = (batch: LaneBatch.Ended<unknown>, steps?: string): { readonly di
 }
 
 const simulated = <C extends Cell, L extends LaneView.View, R>(
-  pack: Pick<CampaignPack<C>, "typer" | "claimsOf">,
+  pack: Pick<CampaignPack<C>, "typer" | "deltasOf" | "claimsOf">,
   hosting: LaneHosting<C, L, R>,
   lane: Lane,
   found: L,
@@ -420,7 +421,7 @@ const simulated = <C extends Cell, L extends LaneView.View, R>(
  * `left`.
  */
 const replayed = <C extends Cell, L extends LaneView.View, R>(
-  pack: Pick<CampaignPack<C>, "typer" | "claimsOf" | "verb">,
+  pack: Pick<CampaignPack<C>, "typer" | "deltasOf" | "claimsOf" | "verb">,
   hosting: LaneHosting<C, L, R>,
   lane: Lane,
   found: HostedOf<L>,
@@ -497,7 +498,7 @@ const replayed = <C extends Cell, L extends LaneView.View, R>(
 
 /** The lane's batch replayed in a scope of its own, so its lane, the box and its processes are given back before its cells are judged. */
 const hosted = <C extends Cell, L extends LaneView.View, R>(
-  pack: Pick<CampaignPack<C>, "typer" | "claimsOf" | "verb">,
+  pack: Pick<CampaignPack<C>, "typer" | "deltasOf" | "claimsOf" | "verb">,
   hosting: LaneHosting<C, L, R>,
   lane: Lane,
   found: HostedOf<L>,
@@ -515,7 +516,7 @@ const hosted = <C extends Cell, L extends LaneView.View, R>(
 
 /** Replay `cells` on `lane` under the pack's lane hosting. */
 export const replayLane = <C extends Cell, L extends LaneView.View, R>(
-  pack: Pick<CampaignPack<C>, "typer" | "claimsOf" | "verb">,
+  pack: Pick<CampaignPack<C>, "typer" | "deltasOf" | "claimsOf" | "verb">,
   hosting: LaneHosting<C, L, R>,
   lane: Lane,
   cells: ReadonlyArray<C>,

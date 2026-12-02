@@ -56,7 +56,8 @@ with a workspace, through one contract. Every seam is cut for a product the base
    the backend double, the in-process seam and every collector or judge answer their own. A
    collector or judge that fails or times out answers `not checkable`. The final status is
    derived from the lines. A `stated` line, a difference the lane states, decides nothing: a
-   cell passing beside one passes with stated differences.
+   cell passing beside one passes with stated differences. A failure a delta rule its lane's
+   list accepts names is stated too.
 9. **Attachments are typed.** A file attached to a job, a batch or a cell has a kind: `log`,
    `records`, `diff`, `table`, `json`, `file` or `link`. The site renders each kind with one
    component. A pack ships no frontend code.
@@ -97,8 +98,9 @@ with a workspace, through one contract. Every seam is cut for a product the base
 - **A lane scope.** A job-scope collector runs once per part instance of the job's lanes.
 - **Splitting a product's shape ladder to share it.** Two shapes written here cost less.
 - **Waiting for records inside the call.** One slow source then delays every cell.
-- **The delta rules (ADR-0062) as a lane's differences.** They name a confrontation's
-  probes; a campaign cell fails on the interpreter's checks.
+- **The delta rules (ADR-0062) as a lane's header differences.** They name a confrontation's
+  probes, and a campaign cell names no flows document, so no header probe arises. Its shape
+  failures are classified by them where the pack and the lane name a list (ADR-0062 item 9).
 
 ## Consequences
 

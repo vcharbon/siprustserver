@@ -2,7 +2,8 @@
  * The pack manifest, `pack.toml` at a pack's root (`pack.v1`, ADR-0060
  * appendix §16): one product's name and wrapper, what its image adds, its
  * provisioning, its case sources, its deployment module and default lanes,
- * the component name its code is recorded under, and the paths of its tree
+ * the lane lists of the ready delta classifier, the component name its code
+ * is recorded under, and the paths of its tree
  * that decide what an extraction and a cut produce.
  */
 import * as Schema from "effect/Schema"
@@ -40,6 +41,15 @@ const Modules = Schema.Struct({
   lanes: Schema.optionalKey(RelativePath)
 })
 
+const Deltas = Schema.Struct({
+  /**
+   * The directory of the lane lists (`<name>.json`, ADR-0062 item 4) of the
+   * base's ready classifier over the generic delta rows, which a lane's
+   * `[differences] delta_list` names.
+   */
+  lists: RelativePath
+})
+
 /** The paths of the pack's tree whose content decides a step's output: a change under one re-runs the step. */
 const Decides = Schema.Struct({
   extraction: Schema.optionalKey(Schema.Array(RelativePath)),
@@ -59,6 +69,7 @@ export const Pack = Schema.Struct({
   provision: Schema.optionalKey(Provision),
   cases: Schema.optionalKey(Cases),
   modules: Schema.optionalKey(Modules),
+  deltas: Schema.optionalKey(Deltas),
   decides: Schema.optionalKey(Decides)
 })
 export interface Pack extends Schema.Schema.Type<typeof Pack> {}
@@ -78,6 +89,7 @@ export const pathsOf = (pack: Pack): ReadonlyArray<NamedPath> => [
   ...(pack.cases?.sources ?? []).map((path): NamedPath => ({ key: "cases.sources", path, is: "file" })),
   ...(pack.modules?.deployment === undefined ? [] : [{ key: "modules.deployment", path: pack.modules.deployment, is: "file" } as const]),
   ...(pack.modules?.lanes === undefined ? [] : [{ key: "modules.lanes", path: pack.modules.lanes, is: "directory" } as const]),
+  ...(pack.deltas === undefined ? [] : [{ key: "deltas.lists", path: pack.deltas.lists, is: "directory" } as const]),
   ...(pack.decides?.extraction ?? []).map((path): NamedPath => ({ key: "decides.extraction", path, is: "either" })),
   ...(pack.decides?.cut ?? []).map((path): NamedPath => ({ key: "decides.cut", path, is: "either" }))
 ]

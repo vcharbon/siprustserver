@@ -238,6 +238,13 @@ lanes = "./lanes"
     ])
   })
 
+  it("states the directory of the ready classifier's lane lists among the paths it names", () => {
+    const placed = Pack.parse("pack.toml", `${PACK}[deltas]\nlists = "./deltas"\n`)
+    expect(Result.isSuccess(placed) && Pack.pathsOf(placed.success).filter((named) => named.key === "deltas.lists")).toEqual([
+      { key: "deltas.lists", path: "./deltas", is: "directory" }
+    ])
+  })
+
   it("refuses a field it does not name", () => {
     expect(refusalOf(Pack.parse("pack.toml", PACK.replace("[modules]", "[modules]\nsite = \"./site.ts\""))))
       .toBe("pack.toml: modules.site: not a key of this file")

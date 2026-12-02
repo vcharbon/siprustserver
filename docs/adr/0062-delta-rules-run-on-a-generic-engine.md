@@ -1,6 +1,6 @@
 # Delta rules run on a generic engine
 
-**Status:** accepted (2026-11-16), amended (2026-11-18).
+**Status:** accepted (2026-11-16), amended (2026-11-18, 2026-12-03).
 
 **Owner:** `ts/delta-rules/` (the rule type, the engine, the readings, the lane lists, the
 overlap graph, the rules page), `ts/rfc-delta-rules/` (the generic rows, their order and the
@@ -84,6 +84,10 @@ ingress gate; a delta rule names a difference between a replay and its reference
    - A body row no rule accepts fails the cell.
    - It audits a passing cell and files each finding against its rule, never the cell.
    - A cell file that will not read is logged and read as absent: the verdict stands.
+9. **A campaign cell is classified by the ready classifier** (`@sip/rfc-delta-rules`
+   `classifier.ts`), where its pack names the lists and its lane one of them. Its shapes alone
+   are confronted, and a failure accepted probes answer is stated as their rule; the bless's RFC
+   inheritance and body gate do not run there (appendix §9).
 
 ## Considered and rejected
 
@@ -115,4 +119,4 @@ ingress gate; a delta rule names a difference between a replay and its reference
   fixtures (`@sip/rfc-delta-rules/test-fixtures`) through the placed rules. Its case facts take
   the rows' facts whole from `rfcFactsOf`.
 - A new generic row has no effect until a deployment places it; until then its probes keep
-  their rulings.
+  their rulings. A pack on the ready classifier takes it at once, unlisted until a list names it.

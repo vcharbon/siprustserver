@@ -18,6 +18,9 @@
  *   the reference carries.
  * - `[[differences.leaves_out]]`: a shape of case (one of {@link SHAPES}) the
  *   lane does not replay, with its reason: such a cell is left out, never run.
+ * - `delta_list`: the name of the lane list (ADR-0062) a campaign cell's
+ *   differences are classified by, where the pack names a classifier: a
+ *   failure a rule the list accepts names is a difference of that rule.
  *
  * Header names are read as RFC 3261 §7.3.1 reads them, letter case aside and
  * a compact form as its full name ({@link canonicalHeader}).
@@ -98,7 +101,8 @@ export const Table = Schema.Struct({
   unjudged: Schema.optionalKey(Reason),
   classes: Schema.optionalKey(Schema.Array(ClassShape)),
   named: Schema.optionalKey(Schema.Array(NamedShape)),
-  leaves_out: Schema.optionalKey(Schema.Array(LeftOutShape))
+  leaves_out: Schema.optionalKey(Schema.Array(LeftOutShape)),
+  delta_list: Schema.optionalKey(Name)
 })
 export type Table = typeof Table.Type
 
@@ -135,9 +139,11 @@ export interface Differences {
   readonly classes: ReadonlyArray<Class>
   readonly named: ReadonlyArray<Named>
   readonly leavesOut: ReadonlyArray<LeftOut>
+  /** The name of the lane list its cells' differences are classified by (ADR-0062); undefined where it names none. */
+  readonly deltaList?: string
 }
 
-/** A lane stating no difference: every header judged, nothing named, nothing left out. */
+/** A lane stating no difference: every header judged, nothing named, nothing left out, no list. */
 export const NONE: Differences = { judged: undefined, unjudged: undefined, classes: [], named: [], leavesOut: [] }
 
 /** The difference a header the lane does not judge stands as: the class holding it, else {@link UNJUDGED}. */
@@ -204,5 +210,6 @@ export const differencesOf = (table: Table | undefined): Differences =>
     unjudged: table.unjudged,
     classes: (table.classes ?? []).map((one) => ({ ...one, headers: new Set(one.headers.map(canonicalHeader)) })),
     named: (table.named ?? []).map((one) => ({ ...one, header: canonicalHeader(one.header) })),
-    leavesOut: table.leaves_out ?? []
+    leavesOut: table.leaves_out ?? [],
+    ...(table.delta_list === undefined ? {} : { deltaList: table.delta_list })
   }

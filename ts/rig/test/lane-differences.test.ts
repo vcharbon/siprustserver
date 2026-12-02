@@ -44,6 +44,12 @@ describe("a lane's stated differences", () => {
     expect(differencesOf(SIMULATED(""))).toEqual(LaneDifferences.NONE)
   })
 
+  it("read the lane list its cells are classified by, a name of lower-case letters, digits and dashes, none where it names none", () => {
+    expect(differencesOf(SIMULATED(`[differences]\ndelta_list = "sbc-lane"\n`)).deltaList).toBe("sbc-lane")
+    expect(differencesOf(SIMULATED(JUDGED)).deltaList).toBeUndefined()
+    expect(reasonOf(SIMULATED(`[differences]\ndelta_list = "../sbc"\n`))).toMatch(/^differences\.delta_list: /)
+  })
+
   it("read a shape of case the lane leaves out, with its reason", () => {
     const read = differencesOf(SIMULATED(`[[differences.leaves_out]]\nshape = "invite-resent-after-challenge"\nreason = "not a goal of the lane"\n`))
     expect(read.leavesOut).toEqual([{ shape: "invite-resent-after-challenge", reason: "not a goal of the lane" }])

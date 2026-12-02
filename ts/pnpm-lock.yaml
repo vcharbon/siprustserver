@@ -76,6 +76,9 @@ importers:
       '@sip/corpus':
         specifier: workspace:*
         version: link:../corpus
+      '@sip/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@sip/rig':
         specifier: workspace:*
         version: link:../rig
@@ -439,6 +442,9 @@ importers:
       '@sip/lab-host':
         specifier: workspace:*
         version: link:../lab-host
+      '@sip/rfc-delta-rules':
+        specifier: workspace:*
+        version: link:../rfc-delta-rules
       '@sip/rig':
         specifier: workspace:*
         version: link:../rig
