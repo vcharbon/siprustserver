@@ -56,11 +56,19 @@ attempt from `Outbound::call`.
 - `crates/b2bua-core/src/rewrite/tests.rs`: a header no built message takes (`Via`,
   `Call-ID`, `Supported`) discards every edit; `Reason` on a final that keeps its own cause; a
   removal; a line the wire cannot carry whole, a single-valued header twice; a retained 2xx
-  rebound; a new request's head lines left, and one past; the messages not handed.
-- `crates/b2bua-harness/tests/it/rewrite_point/`: every class above on full calls each way,
-  the RFC audit on (`classes.rs`); the router's own answers (`side_paths.rs`); a no-op point
-  leaves the wire byte for byte, the pinned configuration across a generation switch, the
-  notes and a discard reaching the sink (`seam.rs`).
+  rebound, a request record rebound; a new request's head lines left, and one past; a final past
+  the largest UDP payload toward an IP literal; no point; the messages not handed.
+- `crates/b2bua-harness/tests/it/rewrite_point/`: on full calls each way, the RFC audit on
+  (`classes.rs`), the dialled INVITE, relayed 18x, 2xx and 486, a 2xx and an ACK repeated, the
+  relayed ACKs, re-INVITEs and INFOs and their answers, the probes, the BYE carrying a
+  hang-up and its 200, a decided reject, the CANCEL of a call and of a re-INVITE, a PRACK the
+  stack owes, and the transaction layer's answers unmarked. Not reached there: an ACK for a
+  lost non-2xx, a straggler ACK, a queued BYE, a BYE on the stack's own account, a
+  restated failure, a synthesized 503, a session refresh, a NOTIFY, the evidence and unheld
+  answers; each passes the same pass over its effect.
+  The router's own answers (`side_paths.rs`). A no-op point leaving the wire byte for byte, the
+  pinned configuration across a generation switch, the notes and a discard reaching the sink
+  (`seam.rs`).
 - `crates/failover-harness/tests/it/stated_bye_repeated_by_the_survivor.rs`: a BYE the point
   wrote on, held unanswered as the primary dies, is sent again by the survivor carrying the
   line, from the request record's rebound image.

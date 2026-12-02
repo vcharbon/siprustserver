@@ -81,6 +81,17 @@ impl RouterCtx {
         self.config_of(call).unwrap_or(TurnConfig::Node(&self.config))
     }
 
+    /// The configuration a turn's landing pass reads: where the node has a
+    /// rewrite point, the one a turn that ends `call` reads, which the point
+    /// is handed (ADR-0075); else the node's, since the pass reads no
+    /// generation value besides.
+    pub(crate) fn landing_config_of(&self, call: &Call) -> TurnConfig<'_> {
+        if self.config.outbound_rewrite.is_none() {
+            return TurnConfig::Node(&self.config);
+        }
+        self.ending_config_of(call)
+    }
+
     /// The per-process values a turn reads (ADR-0052 §2), `config` the
     /// turn's call reads ([`config_of`](Self::config_of)).
     pub(crate) fn framework_under<'a>(

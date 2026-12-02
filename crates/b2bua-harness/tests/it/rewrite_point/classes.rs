@@ -43,6 +43,16 @@ async fn every_message_of_an_answered_call_carries_what_the_point_was_handed() {
     let mut alice_dialog = call.ack_delayed().await;
     s.bob.receive("ACK").await;
     s.alice.drain().await;
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    let mut re_acks = 0;
+    for _ in 0..10 {
+        s.h.advance(Duration::from_millis(100)).await;
+        re_acks += s.bob.drain().await;
+        if re_acks >= 1 {
+            break;
+        }
+    }
+    assert_eq!(re_acks, 1, "the callee's repeated 2xx is re-ACKed");
     let mut bob_dialog = uas.dialog();
 
     let mut reinvite = alice_dialog.reinvite(Some(ALICE_REOFFER)).await;
@@ -110,6 +120,7 @@ async fn every_message_of_an_answered_call_carries_what_the_point_was_handed() {
     assert_marked(&to_alice, "BYE ", " BYE", &from_b("BYE", "authored"));
 
     assert_marked(&to_bob, "INVITE ", "1 INVITE", &from_a("INVITE creating", "relayed"));
+    assert!(copies(&to_bob, "ACK ", "1 ACK").len() >= 2, "the repeated 2xx drew the ACK again");
     assert_marked(&to_bob, "ACK ", "1 ACK", &from_a("ACK", "relayed"));
     assert_marked(&to_bob, "INVITE ", "2 INVITE", &from_a("INVITE", "relayed"));
     assert_marked(&to_bob, "ACK ", "2 ACK", &from_a("ACK", "relayed"));
@@ -212,4 +223,64 @@ async fn a_decided_reject_is_the_stacks_own() {
     let to_alice = sent(&report, b2bua, alice);
     let rejected = "403 INVITE creating; authored; from=none; originator";
     assert_marked(&to_alice, "SIP/2.0 403 ", " INVITE", rejected);
+}
+
+/// The caller CANCELs a re-INVITE whose callee rang reliably: the reliable
+/// `180` reaches her relayed, the stack PRACKs the callee's on its own
+/// account, and the CANCEL of the re-INVITE carries her leg (RFC 3262, RFC
+/// 3261 §9.1).
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_reinvite_and_the_prack_it_owes_carry_what_the_point_was_handed() {
+    let s = scene("rewrite-point-cancelled-reinvite", marking).await;
+    s.h.waive(
+        scenario_harness::WaiverScope::rule(
+            "unacked-reliable-provisional",
+            "alice CANCELs the re-INVITE instead of PRACKing its reliable provisional \
+             (RFC 3261 §9.1)",
+        )
+        .on_party("alice"),
+    );
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_sdp(OFFER)
+        .with_header("Supported", "100rel")
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+
+    let mut reinvite = dialog
+        .send_request(InDialogMethod::Invite)
+        .with_sdp(ALICE_REOFFER)
+        .with_header("Allow", "INVITE, ACK, CANCEL, BYE, OPTIONS, UPDATE, INFO, PRACK")
+        .with_header("Supported", "100rel")
+        .send_cancellable()
+        .await;
+    let mut re_uas = s.bob.receive("INVITE").await;
+    re_uas.respond(180, "Ringing").reliable(4711).await;
+    reinvite.expect(180).await;
+    let mut cancel = reinvite.cancel().await;
+    cancel.expect(200).await;
+    s.bob.receive("CANCEL").await.respond(200, "OK").await;
+    re_uas.respond(487, "Request Terminated").await;
+    s.bob.receive("PRACK").await.respond(200, "OK").await;
+    reinvite.expect(487).await;
+    s.hangup(&mut dialog).await;
+
+    let (b2bua, alice, bob) = (s.b2bua.addr, s.alice.addr(), s.bob.addr());
+    let report = s.finish().await;
+    let to_alice = sent(&report, b2bua, alice);
+    let to_bob = sent(&report, b2bua, bob);
+    let ringing = format!("180 INVITE; relayed; from={B_LEG}; originator");
+    assert_marked(&to_alice, "SIP/2.0 180 ", " INVITE", &ringing);
+    assert_marked(&to_bob, "PRACK ", " PRACK", "PRACK; authored; from=none; originated");
+    let cancelled = format!("CANCEL; authored; from={A_LEG}; originated");
+    assert_marked(&to_bob, "CANCEL ", " CANCEL", &cancelled);
+    let refused = format!("487 INVITE; relayed; from={B_LEG}; originator");
+    assert_marked(&to_alice, "SIP/2.0 487 ", " INVITE", &refused);
 }

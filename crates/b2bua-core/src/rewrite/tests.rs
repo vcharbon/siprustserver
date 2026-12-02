@@ -321,3 +321,71 @@ fn a_trying_a_repeat_and_a_message_to_no_leg_of_the_call_are_not_handed() {
     assert!(lines_of(sent, "X-Mark").is_empty());
     assert!(noted(&result).is_empty(), "nothing handed, nothing noted");
 }
+
+/// Seventy lines of a kilobyte each: a final past the largest UDP payload.
+fn swelling(_: &Outbound<'_>) -> Rewrite {
+    let lines = (0..70).map(|n| format!("{n}{}", "x".repeat(1000))).collect();
+    Rewrite { edits: vec![Edit::set("X-Swell", lines)], notes: Vec::new() }
+}
+
+/// A final the edits take past the largest UDP payload toward an IP literal
+/// leaves as built; toward a host name it is judged where it is sent.
+#[test]
+fn an_edit_past_the_largest_udp_payload_toward_an_ip_literal_is_discarded() {
+    let config = config_with(swelling);
+    for (host, applied) in [("192.0.2.1", false), ("proxy.example.com", true)] {
+        let call = call_of(&config, "swell");
+        let built = final_of(&call, 486, &[]);
+        let mut toward = effect(OutboundBody::Response(built.clone()), Provenance::Relayed);
+        toward.destination = (host.into(), 5060);
+        let result = rewritten(call, vec![toward], &config);
+        let sent = response_of(&result);
+        assert_eq!(sent.image() != built.image(), applied, "{host}");
+        let discarded = noted(&result).iter().any(|n| n.note == DISCARDED);
+        assert_eq!(discarded, !applied, "{host}");
+    }
+}
+
+/// With no point, the turn's result is the one the pass was given.
+#[test]
+fn no_point_leaves_the_result_as_it_is() {
+    let config = B2buaConfig { self_ordinal: "w0".into(), ..Default::default() };
+    let call = call_of(&config, "none");
+    let built = final_of(&call, 486, &[]);
+    let result = rewritten(
+        call,
+        vec![effect(OutboundBody::Response(built.clone()), Provenance::Relayed)],
+        &config,
+    );
+    assert_eq!(response_of(&result).image(), built.image());
+    assert!(result.effects.buffered.is_empty(), "nothing noted");
+}
+
+fn marking_every_request(_: &Outbound<'_>) -> Rewrite {
+    Rewrite { edits: vec![Edit::set("X-Mark", vec!["m".into()])], notes: Vec::new() }
+}
+
+/// A request a dialog's record holds as sent, changed by the point, is held
+/// as it leaves: a client transaction rebuilt from the record repeats the
+/// request that left (RFC 3261 §17.1.2.2).
+#[test]
+fn a_request_record_of_a_request_the_point_changes_is_rebound() {
+    let config = config_with(marking_every_request);
+    let mut call = call_of(&config, "record");
+    let req = caller_of(&call);
+    call::testkit::stage_leg(&mut call.a_leg, call::LegState::Confirmed);
+    let sent = call::SentRequest {
+        branch: "z9hG4bK-record".into(),
+        image: req.image().to_vec(),
+        destination: call::HostPort { host: "192.0.2.1".into(), port: 5060 },
+    };
+    let dialog = call.a_leg.dialogs.iter_mut().next().expect("the staged dialog");
+    dialog.requests.push(call::testkit::own_invite(2, Some(sent)));
+    let result =
+        rewritten(call, vec![effect(OutboundBody::Request(req), Provenance::Authored)], &config);
+    let left = request_of(&result);
+    assert_eq!(left.raw(HeaderName::from("X-Mark")).collect::<Vec<_>>(), ["m"]);
+    let dialog = result.call.a_leg.dialogs.iter().next().expect("the staged dialog");
+    let held = dialog.requests[0].sent.as_ref().map(|s| s.image.as_slice());
+    assert_eq!(held, Some(left.image().as_ref()), "the record holds what left");
+}
