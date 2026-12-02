@@ -66,6 +66,14 @@ pub fn rewrite_answer(
     }
 }
 
+/// What `point` answers for `outbound`; `None` where it panics. The catch
+/// is sound as ADR-0051 §5's backstops are: the point reads only its input,
+/// borrowed and unchanged, so its unwinding leaves no partial state, and the
+/// message it was handed leaves as built (ADR-0075).
+fn answered(point: OutboundRewrite, outbound: &Outbound<'_>) -> Option<Rewrite> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| point(outbound))).ok()
+}
+
 /// What handing one message to the point came to.
 struct Rewritten<M> {
     /// The message as the point left it, where it changed.
@@ -150,6 +158,11 @@ impl<'a> Toward<'a> {
         notes.into_iter().chain(discard).map(|note| Noted { face: self.face, note }).collect()
     }
 
+    /// The message left as built, the point having panicked on it.
+    fn panicked<M>(&self) -> Rewritten<M> {
+        Rewritten { message: None, notes: vec![Noted { face: self.face, note: PANICKED }] }
+    }
+
     fn request(
         &self,
         point: OutboundRewrite,
@@ -171,7 +184,7 @@ impl<'a> Toward<'a> {
             lines: req.headers(),
             restating,
         };
-        let answer = point(&outbound);
+        let Some(answer) = answered(point, &outbound) else { return self.panicked() };
         let applied = apply::request(req, &answer.edits, self.config, handed.destination);
         let notes = self.noted(answer.notes, applied.is_err());
         Rewritten { notes, message: applied.ok().flatten() }
@@ -205,8 +218,9 @@ impl<'a> Toward<'a> {
             lines: resp.headers(),
             restating,
         };
-        let answer = point(&outbound);
-        let applied = apply::response(resp, &answer.edits, restating, handed.destination);
+        let Some(answer) = answered(point, &outbound) else { return Some(self.panicked()) };
+        let applied =
+            apply::response(resp, &answer.edits, restating, self.config, handed.destination);
         let notes = self.noted(answer.notes, applied.is_err());
         Some(Rewritten { notes, message: applied.ok().flatten() })
     }

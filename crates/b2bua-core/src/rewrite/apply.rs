@@ -1,22 +1,26 @@
 //! The edits the rewrite point answers for one message, applied to a copy of
 //! it and judged there by the checks the stack holds every message it writes
-//! to: each edited header one a built message takes
-//! ([`Restatement::Free`]), `Reason` only where the message takes it, each
-//! line one the wire carries whole and the next hop reads at first ingress
-//! where the message is a new request ([`write_check::header_lines`]), the
-//! copy whole ([`freeze`](sip_message::draft::Draft::freeze)), a new
-//! request's head within the bound its next hop reads it under, and the copy
-//! within the largest UDP payload toward an IP literal where the message as
-//! built was. The copy is committed whole or discarded whole: a discarded
-//! one leaves the message as it was built.
+//! to. Before any is applied, the set is held to what a head may hold under
+//! the node's parser limits, its edits and their lines counted, and each edit
+//! to a header a built message takes ([`Restatement::Free`]), named by a
+//! token, `Reason` only where the message takes it, each line one the wire
+//! carries whole within the parser limits and the first-ingress bound where
+//! the message is a new request ([`write_check::header_lines`]). An edit
+//! stating a header's current lines is no edit. The copy is built in one pass
+//! over the head, then held whole ([`freeze`](sip_message::draft::Draft::freeze)),
+//! its head to the lines a receiving stack reads, a new request's to the bound
+//! its next hop reads it under, and the copy within the largest UDP payload
+//! toward an IP literal where the message as built was. The copy is committed
+//! whole or discarded whole: a discarded one leaves the message as it was
+//! built.
 
 use sip_message::datagram::max_udp_payload;
 use sip_message::draft::{Draft, StartKind};
-use sip_message::header::{HeaderName, Restatement};
+use sip_message::header::{HeaderId, HeaderKey, HeaderName, Restatement};
 use sip_message::ip_literal::ip_socket_addr;
 use sip_message::parser::custom::scanner::header_block;
 use sip_message::write_check;
-use sip_message::{SipRequest, SipResponse};
+use sip_message::{FirstIngressBound, SipHeader, SipParserLimits, SipRequest, SipResponse};
 
 use super::{Edit, Restating};
 use crate::config::B2buaConfig;
@@ -34,18 +38,18 @@ pub(super) fn request(
     config: &B2buaConfig,
     destination: &(String, u16),
 ) -> Result<Option<SipRequest>, Discarded> {
-    if edits.is_empty() {
-        return Ok(None);
-    }
+    let limits = &config.parser_limits;
     let new_request = req.to().tag().is_none();
-    let first_ingress = new_request.then_some(&config.parser_limits.first_ingress);
-    taken(edits, true, first_ingress)?;
-    let copy = edited(req.thaw(), edits).freeze().map_err(|_| Discarded)?;
+    let first_ingress = new_request.then_some(&limits.first_ingress);
+    let held = Held { reason_taken: true, first_ingress, limits };
+    let Some(set) = EditSet::of(edits, req.headers(), held)? else { return Ok(None) };
+    let copy = set.applied(req.thaw()).freeze().map_err(|_| Discarded)?;
+    within_the_head(copy.image(), limits)?;
     if new_request {
         relay::held_to_first_ingress(&copy, relay::head_bound(config)).map_err(|_| Discarded)?;
     }
     within_the_datagram(req.image(), copy.image(), destination)?;
-    Ok((copy.image() != req.image()).then_some(copy))
+    Ok(Some(copy))
 }
 
 /// `resp` with `edits` applied, sent toward `destination`, under what it
@@ -54,15 +58,16 @@ pub(super) fn response(
     resp: &SipResponse,
     edits: &[Edit],
     restating: Restating,
+    config: &B2buaConfig,
     destination: &(String, u16),
 ) -> Result<Option<SipResponse>, Discarded> {
-    if edits.is_empty() {
-        return Ok(None);
-    }
-    taken(edits, restating.reason_taken, None)?;
-    let copy = edited(resp.thaw(), edits).freeze().map_err(|_| Discarded)?;
+    let limits = &config.parser_limits;
+    let held = Held { reason_taken: restating.reason_taken, first_ingress: None, limits };
+    let Some(set) = EditSet::of(edits, resp.headers(), held)? else { return Ok(None) };
+    let copy = set.applied(resp.thaw()).freeze().map_err(|_| Discarded)?;
+    within_the_head(copy.image(), limits)?;
     within_the_datagram(resp.image(), copy.image(), destination)?;
-    Ok((copy.image() != resp.image()).then_some(copy))
+    Ok(Some(copy))
 }
 
 /// The head lines `req` may still gain under the bound its next hop reads it
@@ -74,33 +79,156 @@ pub(super) fn lines_left(req: &SipRequest, config: &B2buaConfig) -> Option<usize
     Some(bound.header_lines.saturating_sub(lines))
 }
 
-/// Every edit names a header a built message takes, `Reason` only where
-/// `reason_taken`, and states lines the wire carries whole, held to
-/// `first_ingress` on a new request.
-fn taken(
-    edits: &[Edit],
+/// What a message's edits are held to.
+#[derive(Clone, Copy)]
+struct Held<'a> {
     reason_taken: bool,
-    first_ingress: Option<&sip_message::FirstIngressBound>,
-) -> Result<(), Discarded> {
+    first_ingress: Option<&'a FirstIngressBound>,
+    limits: &'a SipParserLimits,
+}
+
+/// A header an edit names, compared as a lookup compares it: a known
+/// header by its id, its compact form and casing alike, an extension header
+/// by its name, casing alike.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Named {
+    Known(HeaderId),
+    Extension(String),
+}
+
+impl Named {
+    fn of(name: &HeaderName) -> Self {
+        match name.key() {
+            HeaderKey::Known(id) => Named::Known(id),
+            HeaderKey::Extension(text) => Named::Extension(text.to_ascii_lowercase()),
+        }
+    }
+}
+
+/// The edits that change a message, one a header, the last stated for a
+/// header standing, each with what it names and where it was stated; sorted
+/// by what they name.
+struct EditSet<'e> {
+    edits: Vec<(Named, usize, &'e Edit)>,
+}
+
+impl<'e> EditSet<'e> {
+    /// The edits of `edits` that change a message carrying `lines`, held to
+    /// `held`; `Ok(None)` where none does.
+    fn of(
+        edits: &'e [Edit],
+        lines: &[SipHeader],
+        held: Held<'_>,
+    ) -> Result<Option<Self>, Discarded> {
+        if edits.is_empty() {
+            return Ok(None);
+        }
+        within_a_head(edits, held.limits)?;
+        let mut named = Vec::with_capacity(edits.len());
+        for (at, edit) in edits.iter().enumerate() {
+            taken(edit, held)?;
+            named.push((Named::of(&HeaderName::from(edit.name.as_str())), at));
+        }
+        named.sort();
+        let mut last: Vec<(Named, usize)> = Vec::with_capacity(named.len());
+        for (name, at) in named {
+            match last.last_mut() {
+                Some((previous, kept)) if *previous == name => *kept = at,
+                _ => last.push((name, at)),
+            }
+        }
+        let current = current_lines(&last, lines);
+        let changing: Vec<(Named, usize, &'e Edit)> = last
+            .into_iter()
+            .zip(current)
+            .filter_map(|((name, at), now)| {
+                let edit = edits.get(at)?;
+                (edit.lines != now).then_some((name, at, edit))
+            })
+            .collect();
+        Ok((!changing.is_empty()).then_some(EditSet { edits: changing }))
+    }
+
+    fn names(&self, name: &HeaderName) -> bool {
+        let named = Named::of(name);
+        self.edits.binary_search_by(|(n, _, _)| n.cmp(&named)).is_ok()
+    }
+
+    /// `draft` with every line of each edited header removed, in one pass
+    /// over its head, then each edit's lines appended in the order the
+    /// edits were stated.
+    fn applied<S: StartKind>(&self, draft: Draft<S>) -> Draft<S> {
+        let mut in_order: Vec<(usize, &Edit)> =
+            self.edits.iter().map(|(_, at, edit)| (*at, *edit)).collect();
+        in_order.sort_by_key(|(at, _)| *at);
+        let draft = draft.retain(|name| !self.names(name));
+        in_order.into_iter().fold(draft, |draft, (_, edit)| {
+            let name = HeaderName::from(edit.name.as_str());
+            edit.lines.iter().fold(draft, |d, line| d.push_raw(name.clone(), line.clone()))
+        })
+    }
+}
+
+/// The lines `lines` carries of each header `named` names, in one pass.
+fn current_lines(named: &[(Named, usize)], lines: &[SipHeader]) -> Vec<Vec<String>> {
+    let mut current = vec![Vec::new(); named.len()];
+    for line in lines {
+        let name = Named::of(&HeaderName::from(line.name.as_str()));
+        if let Ok(at) = named.binary_search_by(|(n, _)| n.cmp(&name)) {
+            if let Some(slot) = current.get_mut(at) {
+                slot.push(line.value.to_string());
+            }
+        }
+    }
+    current
+}
+
+/// The edit set states no more edits, and no more lines, than a head the
+/// node's parser reads may hold.
+fn within_a_head(edits: &[Edit], limits: &SipParserLimits) -> Result<(), Discarded> {
+    let bound = limits.max_header_lines;
+    if edits.len() > bound {
+        return Err(Discarded);
+    }
+    let mut lines = 0usize;
     for edit in edits {
-        let free = HeaderName::restatement_of(&edit.name) == Restatement::Free;
-        let reason = HeaderName::Reason.matches(&edit.name);
-        if !free || (reason && !reason_taken) {
+        lines = lines.saturating_add(edit.lines.len());
+        if lines > bound {
             return Err(Discarded);
         }
-        write_check::header_lines(&edit.name, &edit.lines, first_ingress).map_err(|_| Discarded)?;
     }
     Ok(())
 }
 
-/// `draft` with each edit applied in order: the header's every line removed,
-/// then the edit's lines appended.
-fn edited<S: StartKind>(draft: Draft<S>, edits: &[Edit]) -> Draft<S> {
-    edits.iter().fold(draft, |draft, edit| {
-        let name = HeaderName::from(edit.name.as_str());
-        let draft = draft.remove(&name);
-        edit.lines.iter().fold(draft, |d, line| d.push_raw(name.clone(), line.clone()))
-    })
+/// `edit` names by a token a header a built message takes, `Reason` only
+/// where the message takes it, and states lines the wire carries whole,
+/// each within the node's parser limits and held to the first-ingress bound
+/// on a new request.
+fn taken(edit: &Edit, held: Held<'_>) -> Result<(), Discarded> {
+    write_check::header_name(&edit.name).map_err(|_| Discarded)?;
+    let free = HeaderName::restatement_of(&edit.name) == Restatement::Free;
+    let reason = HeaderName::Reason.matches(&edit.name);
+    if !free || (reason && !held.reason_taken) {
+        return Err(Discarded);
+    }
+    write_check::header_lines(&edit.name, &edit.lines, held.first_ingress)
+        .map_err(|_| Discarded)?;
+    let longest = edit.lines.iter().map(String::len).max().unwrap_or(0);
+    let line = edit.name.len().saturating_add(2).saturating_add(longest);
+    if line > held.limits.max_header_length {
+        return Err(Discarded);
+    }
+    Ok(())
+}
+
+/// The copy's head holds no more lines than a receiving stack's parser,
+/// under the node's limits, reads.
+fn within_the_head(image: &[u8], limits: &SipParserLimits) -> Result<(), Discarded> {
+    let lines = header_block(image).map_err(|_| Discarded)?.lines;
+    if lines > limits.max_header_lines {
+        return Err(Discarded);
+    }
+    Ok(())
 }
 
 /// The copy `now` stays within the largest UDP payload toward `destination`
