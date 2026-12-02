@@ -268,6 +268,7 @@ fn byte_reason(text: &str, at: usize) -> String {
 mod tests {
     use super::*;
     use crate::sip_str::SipStr;
+    use crate::{CustomParser, SipParser};
 
     #[test]
     fn a_header_name_is_a_token() {
@@ -331,6 +332,69 @@ mod tests {
         let tight = FirstIngressBound { header_length: 64, ..bound };
         assert!(new_request_line("X-Long", &"x".repeat(60), &tight).is_err(), "the bound stated");
         assert!(header_line("X-Long", &"x".repeat(65_535)).is_err(), "past the datagram");
+    }
+
+    /// Whether the parser reads an OPTIONS carrying the line `name: value`
+    /// under a line bound of `bound`.
+    fn the_parser_reads(name: &str, value: &str, bound: usize) -> bool {
+        let raw = format!(
+            "OPTIONS sip:b@192.0.2.1 SIP/2.0\r\n\
+             Via: SIP/2.0/UDP 192.0.2.2:5060;branch=z9hG4bK-1\r\n\
+             Max-Forwards: 70\r\n\
+             From: <sip:a@192.0.2.2>;tag=a\r\n\
+             To: <sip:b@192.0.2.1>\r\n\
+             Call-ID: c@192.0.2.2\r\n\
+             CSeq: 1 OPTIONS\r\n\
+             {name}: {value}\r\n\
+             Content-Length: 0\r\n\r\n"
+        );
+        let limits = SipParserLimits { max_header_length: bound, ..SipParserLimits::DEFAULT };
+        CustomParser::ingress(limits).parse(raw.as_bytes()).is_ok()
+    }
+
+    /// A line the writer's check passes under a line bound is a line the
+    /// parser reads under it, and the other way round, at the line's length
+    /// and one byte under: a compact name counted in its long form, the SP
+    /// and HTAB at a value's edges not counted, other white space counted.
+    /// Each line is longer than every other line of the message.
+    #[test]
+    fn the_writer_passes_a_line_where_the_parser_reads_it() {
+        let core = "v".repeat(200);
+        let cases = [
+            ("s", core.clone(), 209),
+            ("Subject", format!(" \t{core}\t "), 209),
+            ("X-A", format!("{core}\u{a0}"), 207),
+            ("X-A", format!("\u{3000}{core}"), 208),
+        ];
+        for (name, value, length) in &cases {
+            assert!(the_parser_reads(name, value, *length), "{name}: the parser reads at {length}");
+            assert!(
+                !the_parser_reads(name, value, length - 1),
+                "{name}: refused at {}",
+                length - 1
+            );
+            for bound in [length - 1, *length] {
+                let first_ingress =
+                    FirstIngressBound { header_length: bound, ..FirstIngressBound::DEFAULT };
+                let writes = new_request_line(name, value, &first_ingress).is_ok();
+                let reads = the_parser_reads(name, value, bound);
+                assert_eq!(writes, reads, "{name}: {value:?} under {bound}");
+            }
+        }
+    }
+
+    /// A value gate judges the value the parser reads, its SP and HTAB edges
+    /// trimmed: a value of blanks is an empty one, a number edged with blanks
+    /// is that number.
+    #[test]
+    fn a_value_gate_judges_the_value_the_parser_reads() {
+        let bound = SipParserLimits::DEFAULT.max_header_length;
+        for (name, value) in [("Content-Disposition", " \t "), ("Expires", " 60\t")] {
+            let writes = header_line(name, value).is_ok();
+            assert_eq!(writes, the_parser_reads(name, value, bound), "{name}: {value:?}");
+        }
+        assert!(header_line("Expires", " 60\t").is_ok(), "the number is read");
+        assert!(header_line("Content-Disposition", " \t ").is_err(), "an empty value is refused");
     }
 
     #[test]
