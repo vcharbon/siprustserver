@@ -119,6 +119,20 @@ impl Forked {
         sdp: Option<&str>,
         lines: &[(&str, &str)],
     ) {
+        self.says_pracked(code, tag, rseq, sdp, lines, &[]).await;
+    }
+
+    /// [`says`](Self::says), bob's 200 to alice's PRACK carrying each of
+    /// `pracked`: the tag of the dialog as alice holds it.
+    pub async fn says_pracked(
+        &mut self,
+        code: u16,
+        tag: &str,
+        rseq: u32,
+        sdp: Option<&str>,
+        lines: &[(&str, &str)],
+        pracked: &[(&str, &str)],
+    ) -> String {
         let mut said = self
             .uas
             .respond(code, "Session Progress")
@@ -143,8 +157,29 @@ impl Forked {
             .with_rack(&rack)
             .send()
             .await;
-        self.anchored.scene.bob.receive("PRACK").await.respond(200, "OK").await;
+        let mut bobs_prack = self.anchored.scene.bob.receive("PRACK").await;
+        let mut pracked_ok = bobs_prack.respond(200, "OK");
+        for (name, value) in pracked {
+            pracked_ok = pracked_ok.with_header(name, value);
+        }
+        pracked_ok.await;
         prack.expect(200).await;
+        self.anchored.scene.h.advance(HOP).await;
+        a_tag
+    }
+
+    /// Alice's UPDATE with no description in the early dialog she holds as
+    /// `a_tag` (RFC 3311), bob's 200 carrying each of `lines`.
+    pub async fn updates(&mut self, a_tag: &str, lines: &[(&str, &str)]) {
+        let mut update =
+            self.call.send_request(InDialogMethod::Update).with_to_tag(a_tag).send().await;
+        let mut bobs_update = self.anchored.scene.bob.receive("UPDATE").await;
+        let mut answered = bobs_update.respond(200, "OK");
+        for (name, value) in lines {
+            answered = answered.with_header(name, value);
+        }
+        answered.await;
+        update.expect(200).await;
         self.anchored.scene.h.advance(HOP).await;
     }
 
