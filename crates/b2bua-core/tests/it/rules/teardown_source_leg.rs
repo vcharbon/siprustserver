@@ -78,3 +78,26 @@ fn a_restated_failure_carries_the_failed_leg() {
     assert_eq!(finals.len(), 1, "one 486 to the caller");
     assert_eq!(finals[0].from_leg.as_deref(), Some("b-1"));
 }
+
+/// The caller's ACK of a re-INVITE round the record holds open, its final
+/// sent by another owner (ADR-0055 §4): the ACK goes on to the callee, who
+/// answered the relayed round, carrying her leg (RFC 3261 §13.2.2.4).
+#[test]
+fn the_evidence_ack_relayed_to_the_callee_carries_the_callers_leg() {
+    let mut call = call_answered_and_acked();
+    let b = call.b_legs.iter_mut().find(|l| l.leg_id == "b-1").expect("bob's leg");
+    call::testkit::stage_reinvite_round(b, "z9hG4bK-round", call::testkit::RoundStage::Open);
+    call::helpers::merge_leg(&mut call, "a", "b-1");
+    let round = u32::try_from(call::testkit::STAGED_ROUND_CSEQ).expect("a CSeq");
+    let invite = in_dialog_request(Method::Ack);
+    let cseq = sip_message::header::CSeq::new(round, Method::Ack);
+    let ack = invite.thaw().set(cseq).freeze().expect("the caller's ACK of the round");
+    let event = CallEvent::sip(SipMessage::Request(ack), "127.0.0.1:5060".parse().unwrap());
+    let config = B2buaConfig::default();
+    let mut id_gen = scope(1);
+    let action = RuleAction::EndOnEvidence { leg_id: "a".into() };
+    let result = exec_on(&call, &event, "a", &config, &mut id_gen, &[action]);
+    let ack = request_of(&result.effects.outbound, &Method::Ack);
+    assert_eq!(ack.leg_id.as_deref(), Some("b-1"));
+    assert_eq!(ack.from_leg.as_deref(), Some("a"), "the ACK carries the caller's");
+}

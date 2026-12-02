@@ -214,6 +214,46 @@ async fn a_cancel_back_to_the_callee_that_hung_up_early_carries_no_source_leg() 
     assert_marked(&to_alice, "SIP/2.0 503 ", " INVITE", refused);
 }
 
+/// The callee refuses the call: the decision fails it over to carol, whose
+/// INVITE carries the caller's leg as the first attempt's did, and the
+/// call she answers is ended by the caller.
+#[tokio::test(start_paused = true)]
+async fn a_redialled_attempt_carries_the_callers_leg() {
+    let s = B2buaScene::with_b2bua("rewrite-point-redialled", |bob| {
+        let engine = ScriptedDecisionEngine::builder()
+            .fallback(move |_| {
+                let mut r = b2bua::decision::test_adapter::route_to("127.0.0.1", bob);
+                r.callback_context = Some("failover".into());
+                NewCallResponse::Route(r)
+            })
+            .on_failure(|_| {
+                let r = b2bua::decision::test_adapter::route_to("127.0.0.1", 5071);
+                b2bua::decision::CallTreatment::Route(r)
+            })
+            .build();
+        B2buaSut::builder(Arc::new(engine)).tune(|c| c.outbound_rewrite = Some(marking))
+    })
+    .await;
+    let carol = s.h.agent("carol", "127.0.0.1:5071").await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
+    s.bob.receive("INVITE").await.respond(503, "Service Unavailable").await;
+    s.bob.receive("ACK").await;
+    let mut at_carol = carol.receive("INVITE").await;
+    at_carol.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    carol.receive("ACK").await;
+    let mut bye = dialog.bye().await;
+    carol.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+
+    let (b2bua, bob, carol) = (s.b2bua.addr, s.bob.addr(), carol.addr());
+    let report = s.finish().await;
+    let first = format!("INVITE creating; relayed; from={A_LEG}; originated");
+    assert_marked(&sent(&report, b2bua, bob), "INVITE ", " INVITE", &first);
+    assert_marked(&sent(&report, b2bua, carol), "INVITE ", " INVITE", &first);
+}
+
 /// The callee refuses the call busy: its `486` reaches the caller relayed.
 #[tokio::test(start_paused = true)]
 async fn a_refusal_relayed_to_the_caller_carries_the_callees_leg() {

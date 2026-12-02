@@ -326,6 +326,22 @@ fn a_trying_a_repeat_and_a_message_to_no_leg_of_the_call_are_not_handed() {
     assert!(noted(&result).is_empty(), "nothing handed, nothing noted");
 }
 
+/// A request to a media leg, the dialling service's resource and no party,
+/// is handed nothing and noted nothing.
+#[test]
+fn a_message_to_a_media_leg_is_not_handed() {
+    let config = config_with(marking);
+    let mut call = call_of(&config, "media");
+    let mut media = call::testkit::dialled_leg("m-1", "mtag");
+    media.kind = Some(LegKind::Media);
+    call::helpers::add_b_leg(&mut call, media);
+    let mut toward = effect(OutboundBody::Request(caller_of(&call)), Provenance::Authored);
+    toward.leg_id = Some("m-1".into());
+    let result = rewritten(call, vec![toward], &config);
+    assert!(request_of(&result).raw(HeaderName::from("X-Mark")).next().is_none());
+    assert!(noted(&result).is_empty(), "nothing handed, nothing noted");
+}
+
 /// Seventy lines of a kilobyte each: a final past the largest UDP payload.
 fn swelling(_: &Outbound<'_>) -> Rewrite {
     let lines = (0..70).map(|n| format!("{n}{}", "x".repeat(1000))).collect();
