@@ -155,10 +155,10 @@ const CALL_ID: &str = "rewrite-identity@127.0.0.1";
 const FROM_TAG: &str = "rewrite-identity-from-tag";
 
 /// Waive, on the caller, the rules her reuse of a live call's identity
-/// breaks: the request under test.
-fn waive_reused_identity(s: &B2buaScene, why: &'static str) {
-    for rule in ["in-dialog-to-tag", "cseq-in-dialog-order"] {
-        s.h.waive(WaiverScope::rule(rule, why).on_party("alice"));
+/// breaks, `rules`: the request under test.
+fn waive_reused_identity(s: &B2buaScene, rules: &[&'static str], why: &'static str) {
+    for rule in rules {
+        s.h.waive(WaiverScope::rule(*rule, why).on_party("alice"));
     }
 }
 
@@ -169,7 +169,8 @@ fn waive_reused_identity(s: &B2buaScene, why: &'static str) {
 #[tokio::test(start_paused = true)]
 async fn the_answers_to_an_invite_on_a_resident_calls_identity_pass_the_point() {
     let s = scene("rewrite-point-identity-in-use", marking).await;
-    waive_reused_identity(&s, "alice reuses her live call's identity, the request under test");
+    let why = "alice reuses her live call's identity, the request under test";
+    waive_reused_identity(&s, &["in-dialog-to-tag", "cseq-in-dialog-order"], why);
     let mut call = s
         .alice
         .invite(&s.bob)
@@ -224,7 +225,8 @@ async fn the_store_faults_500_to_a_copy_on_a_resident_calls_identity_passes_the_
             .tune(|c| c.outbound_rewrite = Some(marking))
     })
     .await;
-    waive_reused_identity(&s, "alice's INVITE resent on a new branch, the request under test");
+    let why = "alice's INVITE resent on a new branch, the request under test";
+    waive_reused_identity(&s, &["cseq-in-dialog-order"], why);
     let mut call = s
         .alice
         .invite(&s.bob)

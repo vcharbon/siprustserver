@@ -89,7 +89,8 @@ pub(super) async fn initial_invite_turn(
     }
     if ctx.store_faults.check(StoreFaultPoint::LiveInitialInvite).is_err() {
         let resp = build_unborn_500(&mut turn.ids, req, &ctx.config.minted_final_advertisement);
-        if let Ok(resp) = resp {
+        if let Ok(mut resp) = resp {
+            ctx.rewrite_resident_answer(call_ref, req, src, &mut resp);
             let _ = ctx.txn.send_response(resp, reply_to(req, src)).await;
         }
         ctx.metrics.bump_store_fault_rejected();
