@@ -21,15 +21,22 @@ pub struct ServerLimits {
     /// own buffer (hyper's, about 400 KB). A head past it is answered `431`
     /// and its connection closed.
     pub max_head_bytes: Option<usize>,
-    /// The longest a head takes, from its first byte to its last; past it,
-    /// the connection is closed with no answer.
+    /// The longest a head takes, from the first byte read of it to its
+    /// last, however slowly its bytes come; past it, the connection is
+    /// closed with no answer. A head whose first bytes came in the same
+    /// read as the previous request's are counted from the answer under
+    /// [`ServerLimits::idle`], so it may take the idle and the head
+    /// deadline both.
     pub head: Option<Duration>,
     /// The longest a body takes, from its head read to its last byte; past
     /// it, the connection is closed with no answer.
     pub body: Option<Duration>,
     /// The longest a connection holds no request: from its accept, or from
-    /// the answer to its last request, to the first byte of its next head;
-    /// past it, the connection is closed.
+    /// the service producing the answer to its last request, to the first
+    /// byte read of its next head; past it, the connection is closed. The
+    /// time the answer takes to be written counts against it: a service
+    /// that answers a large body states an idle deadline its reader can
+    /// read that body in, or the answer is cut.
     pub idle: Option<Duration>,
     /// The most connections held at once; one accepted past it is closed
     /// before a byte is read.
@@ -70,7 +77,8 @@ pub enum Refusal {
     /// Its body was past [`ServerLimits::max_body_bytes`]: answered `413`.
     TooLarge,
     /// Its head did not parse, or was past
-    /// [`ServerLimits::max_head_bytes`]: answered `400` or `431`.
+    /// [`ServerLimits::max_head_bytes`]: answered `400` or `431`; or its
+    /// body did not read (a malformed chunk): closed with no answer.
     Malformed,
     /// Its head took longer than [`ServerLimits::head`].
     HeadDeadline,

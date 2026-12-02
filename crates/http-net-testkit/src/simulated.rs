@@ -58,7 +58,8 @@
 //! fabric holds a service to what it states ([`HttpService::limits`]), as
 //! the real server does: a new connection from a source the service does
 //! not admit, or past its connection cap, is closed before the service
-//! sees its request (`Eof`), and a body past its bound is answered `413`;
+//! sees its request (`Eof`), and a body past its bound is answered `413`
+//! and its connection closed;
 //! each is reported ([`HttpService::refused`]). A fabric with no source
 //! asks no admission and sets no peer. A request arrives whole: no head,
 //! body or idle deadline applies.
@@ -138,6 +139,8 @@ pub(super) struct Connection {
     epoch: u64,
     service: Option<Arc<dyn HttpService>>,
     pub(super) record: ConnectionRecord,
+    /// Closed by the server after its answer.
+    closed: bool,
 }
 
 impl Connection {
@@ -350,12 +353,14 @@ impl SimulatedHttpNetwork {
             epoch: backend.map_or(0, |b| self.shared.epoch(b)),
             service: None,
             record: ConnectionRecord::default(),
+            closed: false,
         }
     }
 
-    /// Whether `conn` is still open: its backend has not closed it.
+    /// Whether `conn` is still open: its backend has not closed it, nor its
+    /// server after an answer.
     pub(super) fn is_open(&self, conn: &Connection) -> bool {
-        conn.backend.is_some_and(|b| self.shared.epoch(b) == conn.epoch)
+        !conn.closed && conn.backend.is_some_and(|b| self.shared.epoch(b) == conn.epoch)
     }
 
     /// What `dst` does with the next request: the script's next step, else
@@ -509,6 +514,7 @@ impl SimulatedHttpNetwork {
         conn.establish(dst, &service);
         if req.body.len() > limits.max_body_bytes {
             service.refused(Refusal::TooLarge);
+            conn.closed = true;
             tokio::time::sleep(delay).await;
             return Ok(HttpResponse::status(413));
         }

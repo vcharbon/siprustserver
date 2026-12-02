@@ -234,7 +234,10 @@ async fn serve_connection(
                     svc.refused(Refusal::TooLarge);
                     return Ok(content_too_large());
                 }
-                Err(e) => return Err(std::io::Error::other(e)),
+                Err(e) => {
+                    svc.refused(Refusal::Malformed);
+                    return Err(std::io::Error::other(e));
+                }
             };
             let req = HttpRequest { method, path, headers, body };
             let answer = receipt::scope(received, peer::scope(peer, svc.answer(req)));

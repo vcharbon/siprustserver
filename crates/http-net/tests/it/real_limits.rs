@@ -244,6 +244,44 @@ async fn a_head_begun_and_not_ended_by_its_deadline_is_closed() {
 }
 
 #[tokio::test]
+async fn a_head_trickled_a_byte_at_a_time_is_closed_at_its_deadline_from_its_first_byte() {
+    let service = Counting::new(ServerLimits { head: Some(DEADLINE), ..limits() });
+    let (_handle, at) = serving(service.clone()).await;
+    let stream = TcpStream::connect(at).await.unwrap();
+    let (mut reading, mut writing) = stream.into_split();
+    let first = std::time::Instant::now();
+    let trickle = tokio::spawn(async move {
+        for byte in b"POST /x HTTP/1.1\r\nHost: a\r\nX-Slow: ".iter().cycle().take(25) {
+            if writing.write_all(&[*byte]).await.is_err() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    });
+    let mut buf = [0u8; 64];
+    let closed = tokio::time::timeout(Duration::from_millis(900), reading.read(&mut buf)).await;
+    assert!(matches!(closed, Ok(Ok(0) | Err(_))), "closed with no answer: {closed:?}");
+    let after = first.elapsed();
+    assert!(after < Duration::from_millis(250), "closed {after:?} after its first byte");
+    assert_eq!(service.refused_once(1).await, [Refusal::HeadDeadline]);
+    trickle.abort();
+}
+
+#[tokio::test]
+async fn a_body_that_does_not_read_is_closed_and_reported_malformed() {
+    let service = Counting::new(limits());
+    let (_handle, at) = serving(service.clone()).await;
+    let mut stream = TcpStream::connect(at).await.unwrap();
+    let chunked =
+        b"POST /x HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nab\r\n0\r\n\r\n";
+    stream.write_all(chunked).await.unwrap();
+    let read = read_to_close(&mut stream, Duration::from_millis(500)).await;
+    assert!(read.is_some(), "closed");
+    assert_eq!(service.refused_once(1).await, [Refusal::Malformed]);
+    assert_eq!(service.handled(), 0);
+}
+
+#[tokio::test]
 async fn a_body_not_ended_by_its_deadline_is_closed() {
     let service = Counting::new(ServerLimits { body: Some(DEADLINE), ..limits() });
     let (_handle, at) = serving(service.clone()).await;

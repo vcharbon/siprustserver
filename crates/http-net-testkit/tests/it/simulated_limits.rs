@@ -98,6 +98,20 @@ async fn a_body_past_the_bound_is_answered_413_and_reported() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_connection_answered_413_is_closed_as_the_real_server_closes_it() {
+    let net = SimulatedHttpNetwork::new();
+    let service = Admitting::new(ServerLimits { max_body_bytes: 4, ..ServerLimits::default() });
+    let _bound = net.serve(addr(SERVER), service.clone()).await.unwrap();
+    let from = Arc::new(net.from_source(addr(LISTED)));
+    let target = Arc::new(ResolvedTarget::addr(addr(SERVER)));
+    let pooled = from.clone().client(target, &ClientSettings::default());
+    assert_eq!(pooled.request(post(b"abcd")).await.unwrap().status, 200);
+    assert_eq!(pooled.request(post(b"abcde")).await.unwrap().status, 413);
+    assert_eq!(pooled.request(post(b"abcd")).await.unwrap().status, 200);
+    assert_eq!(net.connections_opened(addr(SERVER)), 2, "the 413's connection is not reused");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_connection_past_the_cap_is_closed_and_reported() {
     let net = SimulatedHttpNetwork::new();
     let one = ServerLimits { max_connections: NonZeroUsize::new(1), ..ServerLimits::default() };
