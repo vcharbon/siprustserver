@@ -123,13 +123,76 @@ fn the_answer_takes_its_own_description_else_the_winners_else_the_attached() {
     let mut own = anchor.clone();
     answered(&mut own, &key("a"), Some(at("198.51.100.30")));
     assert_eq!(own.callee.far, at("198.51.100.30").far, "its own");
-    let mut never_stated = anchor.clone();
-    answered(&mut never_stated, &key("z"), None);
-    assert_eq!(never_stated.callee.far, at("198.51.100.21").far, "what the relay holds");
     let mut closed = no_description.clone();
     said(&mut closed, "b", Some(at("198.51.100.21")), Some(Direction::SendRecv));
     answered(&mut closed, &key("b"), None);
     assert_eq!(closed, no_description, "a closed table takes nothing");
+}
+
+/// The callee side closed: an address no party holds, nothing flowing.
+fn is_closed(anchor: &CallAnchor) -> bool {
+    let nowhere = SocketAddr::new("0.0.0.0".parse().unwrap(), 9);
+    anchor.callee.far == Some(PartyAddress::At { rtp: nowhere, rtcp: None })
+        && anchor.callee.direction == Direction::Inactive
+}
+
+/// A 2xx of a dialog whose description the table does not hold (never seen,
+/// or dropped past the cap) closes the callee side, never leaving it on an
+/// earlier fork's address.
+#[test]
+fn an_answer_whose_description_is_not_held_closes_the_callee_side() {
+    let mut anchor = anchor();
+    said(&mut anchor, "a", Some(at("198.51.100.20")), None);
+    said(&mut anchor, "b", Some(at("198.51.100.21")), Some(Direction::SendRecv));
+    answered(&mut anchor, &key("z"), None);
+    assert!(is_closed(&anchor), "{:?}", anchor.callee);
+    let mut stated = super::tests::anchor();
+    said(&mut stated, "a", Some(at("198.51.100.20")), None);
+    answered(&mut stated, &key("a"), None);
+    assert!(!is_closed(&stated), "its own description is held");
+}
+
+/// A 2xx stating a hold (RFC 3264 §8.4) keeps the address its dialog last
+/// stated, the direction the 2xx's.
+#[test]
+fn an_answer_stating_a_hold_keeps_the_dialogs_address() {
+    let mut anchor = anchor();
+    said(&mut anchor, "a", Some(at("198.51.100.20")), None);
+    let held = Statement { far: None, direction: Direction::Inactive, rtcp_mux: false };
+    answered(&mut anchor, &key("a"), Some(held));
+    assert_eq!(anchor.callee.far, at("198.51.100.20").far);
+    assert_eq!(anchor.callee.direction, Direction::Inactive);
+}
+
+/// A provisional repeating a dialog's description and early media is not a
+/// new statement: the dialog keeps its rank.
+#[test]
+fn an_identical_repeat_does_not_raise_the_rank() {
+    let mut anchor = anchor();
+    said(&mut anchor, "a", Some(at("198.51.100.20")), None);
+    said(&mut anchor, "b", Some(at("198.51.100.21")), None);
+    said(&mut anchor, "a", Some(at("198.51.100.20")), None);
+    assert_eq!(attached_tag(&anchor).as_deref(), Some("b"), "a repeated itself");
+    said(&mut anchor, "a", Some(at("198.51.100.22")), None);
+    assert_eq!(attached_tag(&anchor).as_deref(), Some("a"), "a changed its description");
+    said(&mut anchor, "b", None, Some(Direction::RecvOnly));
+    assert_eq!(attached_tag(&anchor).as_deref(), Some("b"), "b changed its early media");
+}
+
+/// Past the cap, a dialog that stated no description goes before the
+/// oldest that did.
+#[test]
+fn the_cap_drops_a_dialog_with_no_description_first() {
+    let mut anchor = anchor();
+    said(&mut anchor, "t0", Some(at("198.51.100.20")), None);
+    said(&mut anchor, "t1", None, Some(Direction::SendRecv));
+    for n in 2..EARLY_DIALOGS_TRACKED {
+        said(&mut anchor, &format!("t{n}"), Some(at("198.51.100.21")), None);
+    }
+    let heard = provisional(&mut anchor, &key("past"), Provisional::default());
+    assert!(heard.dropped);
+    let tags: Vec<&str> = anchor.early.iter().map(|d| d.dialog.tag.as_str()).collect();
+    assert!(tags.contains(&"t0") && !tags.contains(&"t1"), "{tags:?}");
 }
 
 /// One early dialog past the cap drops the leg's oldest that is not
