@@ -50,7 +50,7 @@ fn stream(kind: &str, local: Option<u16>, stats: (u64, u64, u64), out: (u64, u64
         format!("{}i{port}e{}{}", s("local port"), s("local address"), s("198.51.100.7"))
     });
     format!(
-        "d{local}{}d{}{}{}{}{}i4000ee{}i1700000010e{}l{}{}e{}d{}i{}e{}i{}e{}i{}ee{}d{}i{}e{}i0e{}i{}eee",
+        "d{local}{}d{}{}{}{}{}i17002ee{}i1700000010e{}l{}{}e{}d{}i{}e{}i{}e{}i{}ee{}d{}i{}e{}i0e{}i{}eee",
         s("endpoint"),
         s("family"),
         s("IPv4"),
@@ -98,16 +98,16 @@ fn statistics(local: bool) -> String {
         "caller",
         &format!(
             "{}{}",
-            stream("RTP", port(41234), (7, 700, 3), (5, 500)),
-            stream("RTCP", port(41235), (2, 80, 0), (1, 40))
+            stream("RTP", port(41234), (19, 1919, 3), (29, 2929)),
+            stream("RTCP", port(41235), (37, 3737, 0), (47, 4747))
         ),
     );
-    let callee = tag("callee", &stream("RTP", port(43210), (3, 300, 0), (11, 1100)));
+    let callee = tag("callee", &stream("RTP", port(43210), (53, 5353, 0), (83, 8383)));
     format!(
-        "d{}i1700000000e{}d{}d{}i7e{}i700eee{}d{caller}{callee}e{}d{}d{}i10e{}i1000e{}i3eee{}e",
+        "d{}i1700000000e{}d{}d{}i19e{}i1919eee{}d{caller}{callee}e{}d{}d{}i89e{}i8989e{}i3eee{}e",
         s("created"),
         s("SSRC"),
-        s("43690"),
+        s("7000001"),
         s("packets"),
         s("bytes"),
         s("tags"),
@@ -123,14 +123,14 @@ fn statistics(local: bool) -> String {
 fn carried() -> Statistics {
     Statistics {
         caller: Some(TagStatistics {
-            received: Count { packets: 9, bytes: 780 },
-            sent: Count { packets: 6, bytes: 540 },
+            received: Count { packets: 56, bytes: 5656 },
+            sent: Count { packets: 76, bytes: 7676 },
             errors: 3,
             last_packet: Some(1_700_000_010),
         }),
         callee: Some(TagStatistics {
-            received: Count { packets: 3, bytes: 300 },
-            sent: Count { packets: 11, bytes: 1100 },
+            received: Count { packets: 53, bytes: 5353 },
+            sent: Count { packets: 83, bytes: 8383 },
             errors: 0,
             last_packet: Some(1_700_000_010),
         }),

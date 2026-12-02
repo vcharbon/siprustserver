@@ -211,11 +211,11 @@ async fn a_far_address_of_a_session_the_relay_does_not_hold_is_not_held() {
 async fn a_release_is_a_delete_at_once_answered_with_each_sides_report_from_its_own_tag() {
     let bench = Bench::new().await;
     let tags = [
-        tag("caller", &[stream((7, 700), (5, 500)), stream((2, 80), (1, 40))]),
-        tag("callee", &[stream((3, 300), (11, 1100))]),
+        tag("caller", &[stream((19, 1919), (29, 2929)), stream((37, 3737), (47, 4747))]),
+        tag("callee", &[stream((53, 5353), (83, 8383))]),
     ];
     let release = AnchorCommand::Release(Release::new(SESSION));
-    let (answer, delete) = answered(&bench, release, &reply(&tags, "")).await;
+    let (answer, delete) = answered(&bench, release, &reply(&tags, &[])).await;
     assert_eq!(delete.command(), "delete");
     assert_eq!(delete.text("from-tag").as_deref(), Some("caller"));
     assert_eq!(delete.int("delete delay"), Some(0));
@@ -226,8 +226,8 @@ async fn a_release_is_a_delete_at_once_answered_with_each_sides_report_from_its_
     assert_eq!(
         answer,
         Answer::Released(SessionReport {
-            caller: Some(side((9, 780), (6, 540))),
-            callee: Some(side((3, 300), (11, 1100))),
+            caller: Some(side((56, 5656), (76, 7676))),
+            callee: Some(side((53, 5353), (83, 8383))),
         })
     );
     assert_eq!(bench.port.counters().released, 1);
@@ -342,13 +342,13 @@ async fn a_query_finds_a_session_held_or_gone() {
     let port = bench.port.clone();
     let queried = tokio::spawn(async move { port.query(SESSION).await });
     let query = bench.next().await;
-    let tags = [tag("caller", &[stream((7, 700), (5, 500))])];
-    bench.reply(&query, &reply(&tags, "")).await;
+    let tags = [tag("caller", &[stream((19, 1919), (29, 2929))])];
+    bench.reply(&query, &reply(&tags, &[])).await;
     let caller = TagStatistics {
-        received: Count { packets: 7, bytes: 700 },
-        sent: Count { packets: 5, bytes: 500 },
+        received: Count { packets: 19, bytes: 1919 },
+        sent: Count { packets: 29, bytes: 2929 },
         errors: 0,
-        last_packet: None,
+        last_packet: Some(1_600_000_123),
     };
     let held = Statistics { caller: Some(caller), callee: None };
     assert_eq!(queried.await.unwrap(), Ok(Queried::Held(held)));

@@ -133,13 +133,13 @@ fn tag(name: &str, rtp: &str, rtcp: &str) -> String {
 fn statistics_sum_each_tags_streams_its_received_from_stats_and_its_sent_from_stats_out() {
     let caller = tag(
         "caller",
-        &stream("RTP", 1_700_000_010, (7, 700, 5), (5, 500)),
-        &stream("RTCP", 1_700_000_011, (2, 80, 0), (1, 40)),
+        &stream("RTP", 1_700_000_010, (19, 1919, 5), (29, 2929)),
+        &stream("RTCP", 1_700_000_011, (37, 3737, 0), (47, 4747)),
     );
     let callee = tag(
         "callee",
-        &stream("RTP", 1_700_000_012, (3, 300, 0), (11, 1100)),
-        &stream("RTCP", 0, (1, 40, 0), (2, 80)),
+        &stream("RTP", 1_700_000_012, (53, 5353, 0), (83, 8383)),
+        &stream("RTCP", 0, (79, 7979, 0), (71, 7171)),
     );
     let stranger = tag("stranger", &stream("RTP", 1, (99, 99, 0), (99, 99)), "");
     let body = format!(
@@ -155,14 +155,14 @@ fn statistics_sum_each_tags_streams_its_received_from_stats_and_its_sent_from_st
         reply::statistics(&reply.body),
         Ok(Statistics {
             caller: Some(TagStatistics {
-                received: Count { packets: 9, bytes: 780 },
-                sent: Count { packets: 6, bytes: 540 },
+                received: Count { packets: 56, bytes: 5656 },
+                sent: Count { packets: 76, bytes: 7676 },
                 errors: 5,
                 last_packet: Some(1_700_000_011),
             }),
             callee: Some(TagStatistics {
-                received: Count { packets: 4, bytes: 340 },
-                sent: Count { packets: 13, bytes: 1180 },
+                received: Count { packets: 132, bytes: 13332 },
+                sent: Count { packets: 154, bytes: 15554 },
                 errors: 0,
                 last_packet: Some(1_700_000_012),
             }),

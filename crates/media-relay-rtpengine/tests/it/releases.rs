@@ -1,18 +1,35 @@
-//! A release whose reply holds more values than the reader reads: the
-//! relay's SSRC table, which grows with every source a party sends from, is
-//! passed over and the sides' report read; a reply whose statistics
-//! themselves pass the bound is a release with no report, counted. Any
-//! other command's reply past the bound is unreadable.
+//! A release whose reply grows with every source a party sends from: the
+//! relay's SSRC table, passed over unread, and in the tags an SSRC the
+//! caller's media took in and one the callee's sent out, which the reader
+//! keeps. Up to [`SOURCES_KEPT`] sources the release carries its report;
+//! past them the statistics pass the reader's bound and the release is
+//! still a release, with no report, counted. Any other command's reply past
+//! the bound is unreadable.
 
 use b2bua::anchor::{
     AnchorCommand, AnchorPort, AnchorSideId, Answer, Direction, Far, Release, SessionReport,
-    SideReport, Tally,
+    SideReport, Tally, Unreachable,
 };
 
 use crate::relay::{at, Bench};
-use crate::statistics::{reply, ssrc_table, stream, tag};
+use crate::statistics::{reply, stream, tag_of_sources};
 
 const SESSION: &str = "example-1";
+
+/// The most sources a release reply of this layout holds with its report
+/// read: each source is 22 values in the tags, its entry of the media that
+/// took it in and of the one that sent it out.
+const SOURCES_KEPT: u64 = 181;
+
+/// The reply of a release whose caller sent from `sources` SSRCs.
+fn of_sources(sources: u64) -> String {
+    let ssrcs: Vec<u64> = (0..sources).map(|n| 7_000_002 + n).collect();
+    let tags = [
+        tag_of_sources("caller", &[stream((19, 1919), (29, 2929))], &ssrcs, &[]),
+        tag_of_sources("callee", &[stream((37, 3737), (47, 4747))], &[], &ssrcs),
+    ];
+    reply(&tags, &ssrcs)
+}
 
 async fn released(bench: &Bench, reply: &str) -> Answer {
     let port = bench.port.clone();
@@ -25,13 +42,9 @@ async fn released(bench: &Bench, reply: &str) -> Answer {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_release_reply_with_a_table_of_hundreds_of_ssrcs_is_released_with_its_report() {
+async fn a_release_reply_of_as_many_sources_as_the_reader_keeps_is_released_with_its_report() {
     let bench = Bench::new().await;
-    let tags = [
-        tag("caller", &[stream((7, 700), (5, 500))]),
-        tag("callee", &[stream((3, 300), (11, 1100))]),
-    ];
-    let answer = released(&bench, &reply(&tags, &ssrc_table(300))).await;
+    let answer = released(&bench, &of_sources(SOURCES_KEPT)).await;
     let side = |received: (u64, u64), sent: (u64, u64)| SideReport {
         received: Tally { packets: received.0, bytes: received.1 },
         sent: Tally { packets: sent.0, bytes: sent.1 },
@@ -39,8 +52,8 @@ async fn a_release_reply_with_a_table_of_hundreds_of_ssrcs_is_released_with_its_
     assert_eq!(
         answer,
         Answer::Released(SessionReport {
-            caller: Some(side((7, 700), (5, 500))),
-            callee: Some(side((3, 300), (11, 1100))),
+            caller: Some(side((19, 1919), (29, 2929))),
+            callee: Some(side((37, 3737), (47, 4747))),
         })
     );
     let counters = bench.port.counters();
@@ -48,11 +61,9 @@ async fn a_release_reply_with_a_table_of_hundreds_of_ssrcs_is_released_with_its_
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_release_reply_whose_statistics_pass_the_readers_bound_is_released_with_no_report() {
+async fn a_release_reply_of_one_source_more_is_released_with_no_report_counted() {
     let bench = Bench::new().await;
-    let streams: Vec<String> = (0..400).map(|_| stream((1, 100), (1, 100))).collect();
-    let tags = [tag("caller", &streams)];
-    let answer = released(&bench, &reply(&tags, "")).await;
+    let answer = released(&bench, &of_sources(SOURCES_KEPT + 1)).await;
     assert_eq!(answer, Answer::Released(SessionReport::default()));
     let counters = bench.port.counters();
     assert_eq!((counters.released, counters.reports_unread, counters.unreadable), (1, 1, 0));
@@ -71,7 +82,9 @@ async fn a_far_address_reply_of_more_values_than_the_reader_reads_is_unreadable(
     );
     let sent = tokio::spawn(async move { port.send(&AnchorCommand::Far(far)).await });
     let request = bench.next().await;
-    bench.reply(&request, &reply(&[], &ssrc_table(300))).await;
-    assert!(sent.await.unwrap().is_err());
+    bench.reply(&request, &of_sources(SOURCES_KEPT + 1)).await;
+    let unreadable =
+        "rtpengine reply unreadable: the body is no bencode value: more than 4096 values";
+    assert_eq!(sent.await.unwrap(), Err(Unreachable(unreadable.into())));
     assert_eq!(bench.port.counters().unreadable, 1);
 }
