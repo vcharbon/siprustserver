@@ -617,6 +617,18 @@ fn a_cancelled_b_leg_seeds_its_held_cancel_as_it_left() {
     assert_eq!(client_cancel(&seeds_for(&call, 0)), (false, Some(Vec::new())));
 }
 
+/// A held CANCEL whose image does not read is rebuilt from the INVITE,
+/// stating nothing more: the INVITE's seed stands, and the record serves a
+/// copy of the call.
+#[test]
+fn an_unreadable_held_cancel_is_rebuilt() {
+    let handle = b_handle(B_BRANCH, 1);
+    let mut call = call_with(LegState::Trying, b_leg(LegState::Trying, Some(handle)));
+    call::helpers::record_cancel_sent(&mut call, "b-1", Some(b"not a CANCEL".to_vec()));
+    assert_eq!(client_cancel(&seeds_for(&call, 0)), (false, Some(Vec::new())));
+    assert_eq!(super::super::seed_images::unreadable_seed_image(&call, 0), None);
+}
+
 /// This stack's own INFO on the b-leg's confirmed dialog, sent with the
 /// image of the b-leg's INVITE handle under `branch`, its Timer F ending at
 /// `deadline_ms`.
