@@ -553,8 +553,8 @@ impl B2buaSut {
     }
 
     /// The worker, for an embedder's own reading of it, as its production
-    /// node reads it (an exposition over the worker's relay counts).
-    #[cfg(feature = "media")]
+    /// node reads it (an exposition over the worker's relay counts), or a
+    /// host's call on it (a stuck poll's discharge).
     pub fn core(&self) -> &B2buaCore {
         &self._core
     }
