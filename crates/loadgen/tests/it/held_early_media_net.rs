@@ -31,8 +31,9 @@ const SHAPE: &str = "held_early_media_refusal";
 /// The longest the network holds a response or an ACK back.
 const HOLD_MAX: Duration = Duration::from_millis(200);
 
-/// How long after its 183 the callee sends its 603: past [`HOLD_MAX`].
-const REFUSAL_AFTER: Duration = Duration::from_secs(1);
+/// How long after its 183 the callee sends its 603: past [`HOLD_MAX`], and
+/// off every multiple of T1, where a re-ring of the held 183 may go.
+const REFUSAL_AFTER: Duration = Duration::from_millis(1200);
 
 /// The caller invites; the held callee sends an unreliable 183 with its
 /// session description, then refuses with a 603 [`REFUSAL_AFTER`] later.
