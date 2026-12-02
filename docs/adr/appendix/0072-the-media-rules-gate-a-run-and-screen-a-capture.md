@@ -81,7 +81,8 @@ packet's source.
 - **An anchor applies a hold at its offer.** Alice's sendonly offer reaches the relay, which stops
   forwarding to her before bob answers: alice's leg has an exchange under way, so what the relay
   keeps is dropped, a note; once the relay's recvonly answer is known, its leg toward alice no
-  longer sends.
+  longer sends. What it kept before its answer explains no gap: when a later copy to alice on
+  the same flow shows one, the gap gates (next scenario).
 - **An anchor stops at a BYE before ending the far leg.** Alice's BYE reaches the relay, which
   stops forwarding to her before its own BYE to bob leaves: the relay's end of alice's leg has
   ended, so bob's packets meanwhile are dropped, a note.
@@ -91,9 +92,13 @@ packet's source.
   exchange in force for the relay's end toward its taker, at its arrival or the millisecond
   before, does not send to a taker that receives (a hold, at the instant the relay is told of
   it or of the resume): the relay keeps it, and the gap its later copies show is a loss, a
-  note. The tolerance's grace does not widen it: a relay that applies a hold at its offer, or
-  resumes after the answer that opens the direction again, lost packets it owed, and the gap
-  gates.
+  note. The tolerance's grace does not widen that window. A packet the relay keeps while an
+  exchange is under way, or within the grace after it, is not owed: no `not-forwarded`; kept
+  outside the window it explains no gap, and the gap gates where a later copy on the same flow
+  shows it (a hold applied at the offer, a resume after the answer that opens the direction).
+  A known limit of a real-clock run: its 200 ms grace keeps a late resume unowed, so one that
+  no later copy on the flow shows (a new SSRC at the resume, a spurt ending inside the grace)
+  ends with notes only.
 - **Packets in flight at a BYE through a relay.** The relay's end of the far leg ends first; what
   reaches the relay after is dropped, a note. Its copies of what it forwards are not judged by
   `media-lifetime` or `media-direction`, which judged the packet in.
