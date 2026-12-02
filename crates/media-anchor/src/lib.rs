@@ -19,8 +19,9 @@
 //! answers its report; a repeated release, or one of a name the relay holds
 //! no session for, answers that nothing was held. The relay does not act on
 //! a command's notice address. What the relay refuses or cannot
-//! take is counted ([`RelayAnchor::refused`]), and so is a side whose party
-//! names no address ([`RelayAnchor::unaddressed`]).
+//! take is counted ([`RelayAnchor::refused`]), a far address of a session
+//! it does not hold apart ([`RelayAnchor::not_held`]), and so is a side
+//! whose party names no address ([`RelayAnchor::unaddressed`]).
 
 #![cfg_attr(
     not(test),
@@ -72,10 +73,16 @@ impl RelayAnchor {
     }
 
     /// The commands the relay refused or could not take: a far address on
-    /// its own IPs or on port 0, a side of a session it does not hold, a
-    /// relay closed.
+    /// its own IPs or on port 0, a relay closed.
     pub fn refused(&self) -> u64 {
         self.counters.refused.load(Ordering::Relaxed)
+    }
+
+    /// The far addresses stated for a session the relay does not hold,
+    /// answered not held: one released by another hand, or never opened.
+    /// A release of a session not held is in no count.
+    pub fn not_held(&self) -> u64 {
+        self.counters.not_held.load(Ordering::Relaxed)
     }
 
     /// The times a side's party named a domain (RFC 4566 §5.7) rather than

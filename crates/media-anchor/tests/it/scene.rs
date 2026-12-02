@@ -219,12 +219,21 @@ impl Anchored {
         self.relay.status().await.unwrap().counters.sessions
     }
 
-    /// Assert that the anchor met no refusal, close the relay, then finish
-    /// the scene: every call reaped, the RFC audit and the media rules
-    /// gated, no player's refused send undeclared, and the layer audit's
-    /// verdict asserted.
+    /// Assert that the anchor met no refusal and stated no far address of a
+    /// session the relay does not hold, close the relay, then finish the
+    /// scene: every call reaped, the RFC audit and the media rules gated, no
+    /// player's refused send undeclared, and the layer audit's verdict
+    /// asserted.
     pub async fn finish(self) -> RunReport {
+        self.finish_with_not_held(0).await
+    }
+
+    /// [`finish`](Self::finish), the anchor having stated `not_held` far
+    /// addresses of a session the relay does not hold: one that went while
+    /// its call lived.
+    pub async fn finish_with_not_held(self, not_held: u64) -> RunReport {
         assert_eq!(self.anchor.refused(), 0, "the relay took every command");
+        assert_eq!(self.anchor.not_held(), not_held, "far addresses of a session not held");
         self.relay.close().await.unwrap();
         let report = self.scene.finish().await;
         assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);

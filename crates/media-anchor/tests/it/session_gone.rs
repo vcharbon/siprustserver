@@ -32,8 +32,9 @@ async fn a_far_address_stated_after_the_session_went_is_not_held_and_no_refusal(
     scene.bob.receive("ACK").await;
     scene.h.advance(HOP).await;
     assert_eq!(anchored.sessions().await, 0, "a far address creates no session");
+    assert_eq!(anchored.anchor.not_held(), 1, "alice's new address, answered not held");
 
     scene.hangup(&mut dialog).await;
     scene.h.advance(HOP).await;
-    anchored.finish().await;
+    anchored.finish_with_not_held(1).await;
 }

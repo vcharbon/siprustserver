@@ -15,14 +15,16 @@ use crate::session_id;
 pub(crate) struct Counters {
     /// The commands the relay refused or could not take.
     pub(crate) refused: AtomicU64,
+    /// The far addresses stated for a session the relay does not hold.
+    pub(crate) not_held: AtomicU64,
     /// The sides told to have a party naming no address the relay can send
     /// to.
     pub(crate) unaddressed: AtomicU64,
 }
 
 /// What `relay` made of `command`, its session known by its name alone,
-/// counted on `counters`: each command refused or not taken, and each side
-/// unaddressed.
+/// counted on `counters`: each command refused or not taken, each far
+/// address of a session not held, and each side unaddressed.
 pub(crate) async fn perform(
     relay: &RelayHandle,
     command: &AnchorCommand,
@@ -38,7 +40,10 @@ pub(crate) async fn perform(
             };
             match relay.expect_far(session, relay_side(far.side), stated).await {
                 Ok(_) => Ok(Answer::Taken),
-                Err(ExpectFarFailure::Refused(ExpectFarError::NotHeld(_))) => Ok(Answer::NotHeld),
+                Err(ExpectFarFailure::Refused(ExpectFarError::NotHeld(_))) => {
+                    counters.not_held.fetch_add(1, Ordering::Relaxed);
+                    return Ok(Answer::NotHeld);
+                }
                 Err(ExpectFarFailure::Refused(refused)) => Ok(Answer::Refused(refused.to_string())),
                 Err(ExpectFarFailure::Closed(closed)) => Err(Unreachable(closed.to_string())),
             }

@@ -121,10 +121,12 @@ impl ForwardingRelay {
         self.relay.status().await.unwrap().counters.sessions
     }
 
-    /// Assert that the relay took every command and no player met a refused
-    /// send, then close the relay.
+    /// Assert that the relay took every command, no far address was stated
+    /// of a session it does not hold and no player met a refused send, then
+    /// close the relay.
     pub(crate) async fn close(self) {
         assert_eq!(self.anchor.refused(), 0, "the relay took every command");
+        assert_eq!(self.anchor.not_held(), 0, "far addresses of a session not held");
         self.sends.check();
         self.relay.close().await.unwrap();
     }
