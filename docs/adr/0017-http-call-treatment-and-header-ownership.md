@@ -79,8 +79,8 @@ failure, a refused redirect) carries none of it, so a superseded attempt's `Warn
 
 No allow-list filters the image, so a decision-authored final restates the failing peer's
 `Server` and its `Allow`, though the a-face responder is this stack, which states no `Server` of
-its own. Transparency about who refused is the rule: withholding those would change every
-failure final.
+its own. This reads transparency about who refused as the rule. Withholding the
+responder-describing headers would change every failure final this stack mints.
 
 ### X3. The reroute plan rides the opaque callback context (callback-per-failure)
 
@@ -91,8 +91,8 @@ failure `call_failure` pops the head, returns a `Route` to it and re-stashes the
 (`apply_route` persists the returned route's `callback_context` onto the call). On an empty list
 it returns the plan's `on_exhausted` treatment (`Reject` / `Relay` / `Redirect`).
 
-In tests, Alice injects the plan through `X-Api-Call`; the scripted adapter reads it back out
-of the context.
+In tests, Alice injects the entire plan through the `X-Api-Call` header, and the stateless
+scripted adapter walks the plan it reads back out of the context.
 
 ### X4. HA: zero new replicated fields
 
@@ -109,13 +109,13 @@ deserialize the full body, context included.
   exists.
 - **Multiple `Reason` headers** (RFC 3326 allows SIP + Q.850 rows): the flat `update_headers` map
   (`BTreeMap<String, Option<String>>`) carries one value per name, so a single `Reason` is
-  expressible. The response generator's `extra_headers: Vec` permits duplicates, so a typed
-  `reason: Vec<...>` field can lift this without a wire change.
+  expressible.
 - **302 Contact ordering**: `contacts` is an ordered `Vec<{uri, q, params}>`, rendered in list
-  order as `<uri>;q=…;params…` (RFC 3261 §20.10: the URI inside the brackets, `expires` and every
-  other contact-param after them), with no platform reordering (the q-value is advisory for the
+  order as `<uri>;q=…;params…`, with no platform reordering (the q-value is advisory for the
   caller).
 - **Redirect mid-reroute**: a `call_failure` hop may return `Redirect`, abandoning the hunt.
+
+Detail: [appendix, Edge-case defaults](appendix/0017-http-call-treatment-and-header-ownership.md#edge-case-defaults).
 
 ## Considered alternatives
 
@@ -125,7 +125,8 @@ deserialize the full body, context included.
   additive headers.
 - The decision owns the full header set. It breaks the generator's Via/CSeq/Call-ID/branch/tag
   invariants.
-- Separate new-call and failover enums: `on_exhausted` is a treatment, so the sets are identical.
+- Separate new-call and failover enums. The plan's `on_exhausted` is a treatment, so the sets are
+  identical.
 
 Detail: [appendix, Considered alternatives](appendix/0017-http-call-treatment-and-header-ownership.md#considered-alternatives).
 

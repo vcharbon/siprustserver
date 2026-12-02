@@ -37,6 +37,8 @@ mod readiness;
 mod release_all;
 mod samplers;
 pub mod stuck;
+#[cfg(test)]
+pub(crate) mod test_deps;
 pub(crate) mod txn_config;
 use txn_config::txn_config;
 #[cfg(test)]

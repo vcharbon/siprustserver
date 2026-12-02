@@ -9,6 +9,14 @@ Max-Forwards) from typed opts, and the flat header-update map only appends non-s
 headers. A flat `update_headers["From"]` appends a second From header rather than rewriting it,
 so a From or To number rewrite is not expressible as a map entry.
 
+## Edge-case defaults
+
+- **Several `Reason` headers**: the response generator's `extra_headers: Vec` permits
+  duplicates, so a typed `reason: Vec<...>` field can lift the one-`Reason` default without a
+  wire change.
+- **A 302 Contact**: rendered under RFC 3261 §20.10, the URI inside the brackets, `expires` and
+  every other contact-param after them.
+
 ## Considered alternatives
 
 - **Embed the route list as a structured top-level field on the decision and

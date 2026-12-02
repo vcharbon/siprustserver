@@ -38,14 +38,12 @@ use b2bua::repl::ReplicatingCallStore;
 use b2bua::rules::ServiceDef;
 use b2bua::store::{CallStore, PartitionRole, PutOpts};
 use b2bua::{config::Front, B2buaCore, ReplicationSetup};
-use b2bua_harness::B2buaSpawnParams;
 use call::{MsgpackCodec, TimerKey, TimerType};
 use ha_harness::{Marker, ReplReport};
 use repl_net::transport::ReplicationNetwork;
 use repl_net_testkit::{RecordingReplicationNetwork, SimulatedReplicationNetwork};
 use scenario_harness::{Agent, Harness};
 use sip_clock::Clock;
-use sip_txn::IdGen;
 use topology::{Peer, SimulatedMembership};
 
 use crate::rfc_acceptance::RfcAcceptance;
@@ -571,47 +569,7 @@ impl ReplicatedB2buaSut {
     /// given replication setup.
     async fn spawn_core(&self, replication: Option<ReplicationSetup>) -> B2buaCore {
         let (endpoint, _sa) = self.harness.bind_sut(&self.sip_name, &self.sip_bind).await;
-        let params = B2buaSpawnParams {
-            ordinal: self.ordinal.clone(),
-            identity: self.incarnation_key(),
-            sip_addr: self.sip_addr,
-            decision: self.decision.clone(),
-            limiter: self.limiter.clone(),
-            services: (self.services)(),
-            front: self.front.clone(),
-            replication,
-            clock: self.clock.clone(),
-            id_gen: Arc::new(IdGen::seeded(self.id_seed())),
-            cdr: Arc::new(self.cdr.clone()),
-            // DETERMINISTIC overload signal (ELU pinned to 0). The default `None`
-            // rides `OverloadSignal::live`, whose `LiveLoadSampler` reads the REAL
-            // tokio `worker_total_busy_duration` over REAL wall-clock — a signal
-            // that has no meaning under a `start_paused` deterministic harness and
-            // runs HOT during busy cold-start (spawning both workers + proxy +
-            // limiter + health-probe, replication bootstrap). It nondeterministically
-            // crossed the 0.75 panic-ELU threshold and shed the establish INVITE with
-            // a panic-ELU rung `panic_elu` 503 (the ~1/5 "cold-start-503" flake; worse under
-            // parallel/CI load). Inject a `simulated()` sampler left at ELU 0 so the
-            // panic-ELU backstop never trips on runtime busyness; a test that WANTS to
-            // exercise it drives a known ELU through the control instead.
-            overload: Some(b2bua::overload::OverloadSignal::new(Arc::new(
-                load_shed::simulated().0,
-            ))),
-            adaptation_http: self.adaptation_http.clone(),
-            compose: self.compose.clone(),
-            // Default store, no injected store faults (ADR-0023).
-            store: None,
-            store_faults: None,
-            wire_faults: None,
-            turn_probe: Some(self.turn_probe.clone()),
-            capacity: Some(b2bua::capacity::CapacityGate::new(Arc::new(self.system.probe()))),
-            deferred_ceilings: None,
-            // Each incarnation names itself by its ledger key in the failure
-            // dump's log lines and per-call trace facts.
-            node: Some(self.incarnation_key()),
-            generations: self.generations.clone(),
-            rewrite_notes: None,
-        };
+        let params = self.spawn_params(replication);
         self.spawn_given(endpoint, params, |config| {
             // EXACT production (kind) timers — `deploy/helm/siprust/values-kind.yaml`.
             // A long quiescent call is flushed (its backup TTL refreshed) only by its

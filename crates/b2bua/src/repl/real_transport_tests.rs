@@ -43,15 +43,10 @@ use call::{TimerKey, TimerType};
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser, SipRequest};
 use sip_net::{BindUdpOpts, RealSignalingNetwork, SignalingNetwork};
-use sip_txn::IdGen;
 use topology::Membership;
 
-use crate::cdr::InMemoryCdrWriter;
 use crate::config::B2buaConfig;
-use crate::decision::ScriptedDecisionEngine;
 use crate::initial_invite::build_initial_call;
-use crate::limiter::NoopLimiter;
-use crate::store::InMemoryCallStore;
 use crate::{B2buaCore, B2buaDeps, ReplicationSetup};
 
 const BAK: PartitionRole = PartitionRole::Backup;
@@ -136,6 +131,7 @@ async fn spawn_reclaimer_core(
     let sip_net = RealSignalingNetwork::new();
     let endpoint = sip_net.bind_udp(BindUdpOpts::new(loopback(), 256)).await.expect("bind sip udp");
     let sip_port = endpoint.local_addr().port();
+
     // Fresh empty store at a higher incarnation gen (the rebooted node).
     let changelog = Changelog::new(2, clock.clone());
     let store = Arc::new(ReplicatingCallStore::with_changelog(changelog, clock.clone()));
@@ -160,33 +156,16 @@ async fn spawn_reclaimer_core(
         write_path: Default::default(),
         verdict: Default::default(),
     };
+    let config = B2buaConfig {
+        self_ordinal: self_ordinal.into(),
+        sip_local_ip: "127.0.0.1".into(),
+        sip_local_port: sip_port,
+        keepalive_interval_sec: 300,
+        ..Default::default()
+    };
     let deps = B2buaDeps {
-        config: B2buaConfig {
-            self_ordinal: self_ordinal.into(),
-            sip_local_ip: "127.0.0.1".into(),
-            sip_local_port: sip_port,
-            keepalive_interval_sec: 300,
-            ..Default::default()
-        },
-        identity: String::new(),
-        decision: Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.1", 9)),
-        limiter: Arc::new(NoopLimiter),
-        cdr: Arc::new(InMemoryCdrWriter::new()),
-        store: Arc::new(InMemoryCallStore::new()), // throwaway legacy slot
-        store_faults: Default::default(),          // no injected faults
-        wire_faults: Default::default(),
-        turn_probe: Default::default(),
-        clock: clock.clone(),
-        id_gen: Arc::new(IdGen::seeded(0xB2B1)),
-        refusals: None,
-        deferred_ceilings: None,
         replication: Some(setup),
-        metrics: crate::metrics::B2buaMetrics::new(),
-        adaptation_http: None,
-        compose: crate::rules::ComposeOptions::default(),
-        capacity: None,
-        generations: None,
-        rewrite_notes: None,
+        ..crate::node::test_deps::test_deps(config, clock.clone(), 0xB2B1)
     };
     (B2buaCore::spawn(endpoint, deps), store)
 }
