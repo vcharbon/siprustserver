@@ -330,7 +330,13 @@ fn conceals_identity(headers: &[SipHeader], scope: RelayScope<'_>) -> bool {
     scope.identity == IdentityPrivacy::Conceal && privacy_conceals_identity(headers)
 }
 
-fn asserts_identity(name: &str) -> bool {
+/// True iff a header of this name (any casing) is the network's assertion
+/// of who the sender is: `P-Asserted-Identity`, `P-Preferred-Identity` (RFC
+/// 3325 §9) and `Remote-Party-ID`. A relayed message leaves it behind where
+/// the source asks for privacy over it and the minting element is the
+/// privacy service ([`relayable_from`]), so what the message minted carries
+/// of it is not always what the source carried.
+pub fn asserts_identity(name: &str) -> bool {
     ASSERTED_IDENTITY.iter().any(|n| n.matches(name))
 }
 

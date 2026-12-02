@@ -8,6 +8,7 @@
 mod abnf_fuzz;
 mod ack_2xx_from_invite;
 mod ack_non_2xx_in_dialog;
+mod asserted_identity;
 mod compliance_matrix;
 mod conformance;
 mod contact_set;
