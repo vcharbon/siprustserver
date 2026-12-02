@@ -2,5 +2,6 @@
 //! each request the port sends, read off the wire, and each answer it makes
 //! of the reply the script gives.
 
+mod hostile;
 mod relay;
 mod scenarios;
