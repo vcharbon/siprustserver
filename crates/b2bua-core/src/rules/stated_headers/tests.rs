@@ -395,3 +395,22 @@ fn a_stated_reason_never_rides_a_5xx_the_stack_authors() {
         assert_eq!(sent.raw(HeaderName::from("X-Final")).collect::<Vec<_>>(), ["stated"], "{case}");
     }
 }
+
+/// An add that would take a new request's head past the bound on the
+/// lines of a head its next hop reads it under (ADR-0001) is skipped and
+/// handed back, the request left as it was; one line short of the bound it
+/// rides.
+#[test]
+fn an_add_past_the_head_bound_of_a_new_request_is_skipped() {
+    let req = invite("head-bound");
+    let image = String::from_utf8_lossy(req.image()).into_owned();
+    let head = image.split("\r\n\r\n").next().map_or(0, |head| head.split("\r\n").count());
+    let adds = vec![("X-Added".to_string(), lines(&["1"]))];
+    let bound = |header_lines| FirstIngressBound { header_lines, ..FirstIngressBound::DEFAULT };
+    let mut skipped = Vec::new();
+    let added = with_adds(req.clone(), &adds, &bound(head + 1), &mut skipped);
+    let added: Vec<&str> = added.raw(HeaderName::from("X-Added")).collect();
+    assert_eq!((added, skipped.len()), (vec!["1"], 0));
+    let kept = with_adds(req.clone(), &adds, &bound(head), &mut skipped);
+    assert_eq!((kept.image(), skipped.len()), (req.image(), 1), "{skipped:?}");
+}

@@ -376,3 +376,74 @@ fn a_relayed_identity_whose_line_passes_the_next_hops_bound_dials_no_leg() {
     let refused = refused.map(|refusal| (refusal.field, refusal.value));
     assert_eq!(refused, Some(("to", String::new())));
 }
+
+/// The lines of the head of `invite`, its start line included, up to the
+/// blank line that ends it.
+fn head_lines(invite: &SipRequest) -> usize {
+    let image = String::from_utf8_lossy(invite.image()).into_owned();
+    image.split("\r\n\r\n").next().map_or(0, |head| head.split("\r\n").count())
+}
+
+/// [`B2buaConfig::default`] with the next hop's first-ingress bound on the
+/// lines of a head at `lines`.
+fn head_bound(lines: usize) -> B2buaConfig {
+    let mut config = B2buaConfig::default();
+    config.parser_limits.first_ingress.header_lines = lines;
+    config
+}
+
+/// The originator's INVITE carrying lines of its own, which ride, and a
+/// decision setting three more: the leg whose head, as the B2BUA builds
+/// it, passes the bound on the lines of a head its next hop reads the new
+/// request under (RFC 3261 §7.3, ADR-0001) dials no leg, the refusal naming
+/// the INVITE alone and none of its text. At the bound it is dialled.
+#[test]
+fn a_leg_whose_head_passes_the_next_hops_line_bound_dials_no_leg() {
+    let own: Vec<(String, String)> =
+        (0..20).map(|n| (format!("X-Own-{n}"), n.to_string())).collect();
+    let own: Vec<(&str, &str)> = own.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    let a = a_leg_invite_carrying(&own);
+    let sets: Vec<(String, Option<String>)> =
+        (0..3).map(|n| (format!("X-Set-{n}"), Some(n.to_string()))).collect();
+    let dialled = |config: &B2buaConfig| {
+        let mut skipped = Vec::new();
+        build_b_leg(
+            CallMarks {
+                call_ref: "w0|call-ref|xyz",
+                incarnation_mark: "k",
+                is_emergency: false,
+                owners: crate::owners::Owners::none(),
+            },
+            "b-1",
+            &a,
+            ("192.0.2.7".to_string(), 5060),
+            None,
+            None,
+            None,
+            config,
+            &mut TurnIds::fixed(0x643),
+            None,
+            &sets,
+            &CapabilitySet::default(),
+            None,
+            &[],
+            &[],
+            None,
+            true,
+            0,
+            &mut skipped,
+        )
+        .map(|(_leg, effect)| match effect.body {
+            OutboundBody::Request(r) => r,
+            OutboundBody::Response(_) | OutboundBody::Datagram(_) => panic!("an INVITE"),
+        })
+    };
+    let at_default = dialled(&B2buaConfig::default()).expect("the leg is built");
+    let head = head_lines(&at_default);
+    assert!(head > own.len() + sets.len(), "the B2BUA's own lines are counted: {head}");
+    let at_bound = dialled(&head_bound(head)).expect("at the bound");
+    assert_eq!(lines(&at_bound, "X-Set-2"), ["2"]);
+    let refused =
+        dialled(&head_bound(head - 1)).err().map(|refusal| (refusal.field, refusal.value));
+    assert_eq!(refused, Some(("invite", String::new())));
+}
