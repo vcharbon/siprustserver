@@ -1,7 +1,7 @@
 //! The dependencies of a node a unit test spawns: the configuration the test
 //! gives, the store and the CDR writer in memory, no limiter, a decision
 //! routing every call to the discard port, every injected seam at its
-//! default and nothing wired beyond.
+//! default, so no store or wire fault injected, and nothing wired beyond.
 
 use std::sync::Arc;
 

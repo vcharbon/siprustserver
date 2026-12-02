@@ -139,7 +139,7 @@ impl ActionExecutor<'_> {
         // RFC 3261 §7.3.1) is one set, and keeping only its first line would
         // relay a one-token set the peer never stated.
         let stated = extra_headers.clone();
-        let from_leg = relayed.from.filter(|from| from != leg_id);
+        let from_leg = relayed.from;
         for header in relayed.headers {
             let name = HeaderName::from(header.name.as_str());
             if !stated.iter().any(|h| name.matches(&h.name)) {
