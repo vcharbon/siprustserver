@@ -258,7 +258,7 @@ async fn a_far_address_the_relay_refuses_is_counted_and_the_call_goes_on() {
 
 /// The scene's call, answered, alice at [`OFFER`]'s address and bob at
 /// [`ANSWER`]'s.
-async fn established(anchored: &Anchored) -> Dialog {
+pub(crate) async fn established(anchored: &Anchored) -> Dialog {
     let scene = &anchored.scene;
     let call = callflow::Call::new(&scene.alice, &scene.bob, scene.b2bua.addr);
     call.offer(OFFER).answer(ANSWER).establish().await
@@ -291,7 +291,7 @@ fn assert_counted(anchored: &Anchored, outcome: GoneOutcome) {
 
 /// The one record of the scene's call closes on `cause`, one of its events
 /// the BYE whose reason names the session gone.
-fn assert_ended(anchored: &Anchored, cause: TerminationCause) {
+pub(crate) fn assert_ended(anchored: &Anchored, cause: TerminationCause) {
     let records = anchored.scene.b2bua.cdr_records();
     let [record] = records.as_slice() else { panic!("one record: {records:#?}") };
     assert_eq!(record.termination.as_ref().map(|t| t.cause), Some(cause));

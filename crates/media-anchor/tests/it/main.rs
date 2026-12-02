@@ -21,4 +21,5 @@ mod reoffer;
 mod scene;
 mod session_gone;
 mod session_names;
+mod session_notice;
 mod unasked;
