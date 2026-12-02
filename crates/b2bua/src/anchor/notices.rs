@@ -9,7 +9,15 @@
 //! A notice is trusted as much as the host that delivers it: the host
 //! delivers only a notice it has confirmed, one the relay it drives raised,
 //! by its source and, where its transport does not prove that, by asking the
-//! relay. A full inbox drops the notice and counts it
+//! relay.
+//!
+//! The inbox's bound limits the hop from the host to the drain only. The
+//! drain never waits: it posts each session on the worker's own re-entry
+//! channel, as the command queue posts a command's answer, so the inbox
+//! fills only while the drain does not run. A relay sends at most one notice
+//! of a session gone for each session it held, and the host confirms each
+//! before it delivers it, so the notices do not outnumber the sessions. A
+//! full inbox drops the notice and counts it
 //! ([`RelayCounts::notices_dropped`]): the call goes on until its next far
 //! address is answered not held, or it ends by other means.
 //!
@@ -61,8 +69,11 @@ impl NoticeSender {
 /// Why a notice delivered did not enter the worker's inbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NoticeDropped {
+    /// The inbox holds its bound of notices: dropped, and counted in
+    /// [`RelayCounts::notices_dropped`](super::RelayCounts::notices_dropped).
     #[error("the worker's notice inbox is full")]
     Full,
+    /// The worker that read the inbox is gone: dropped, not counted.
     #[error("the worker that read the notice inbox is gone")]
     Closed,
 }
@@ -88,8 +99,9 @@ impl NoticeInbox {
     }
 
     /// Drain the inbox until every sender is gone, each session posted to
-    /// `queue`'s calls; a drain that panics is counted and started again,
-    /// the notices still in the inbox kept.
+    /// `queue`'s calls; a drain that panics is counted and started again:
+    /// the notice it was posting is lost, the notices still in the inbox
+    /// kept.
     pub(crate) async fn drain_into(self, queue: Arc<CommandQueue>) {
         let rx = self.rx;
         let posting = queue.clone();
@@ -131,5 +143,48 @@ mod tests {
         drop(inbox);
         assert_eq!(sender.gone("w0|c@h|t#k1"), Err(NoticeDropped::Closed));
         assert_eq!(dropped.load(Ordering::Relaxed), 0);
+    }
+
+    /// Let every task the drain runs on go as far as it can: the paused
+    /// current-thread runtime runs one task at a time, each to its next wait.
+    async fn yields() {
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// The first post panics: the drain is counted restarted, the notice it
+    /// was posting lost, the next one and one delivered after posted, and
+    /// the drain ends once every sender is gone. The verdict depends on the
+    /// paused current-thread runtime of the test, where [`yields`] lets the
+    /// drain take every notice delivered before.
+    #[tokio::test(start_paused = true)]
+    async fn a_drain_that_panics_is_restarted_and_drains_the_rest() {
+        let posted = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = posted.clone();
+        let first = std::sync::atomic::AtomicBool::new(true);
+        let post: super::super::queue::GonePost = Box::new(move |event| {
+            assert!(!first.swap(false, Ordering::SeqCst), "the first post panics");
+            kept.lock().unwrap().push(event);
+        });
+        let port = Arc::new(crate::router::test_relay::Relay::default());
+        let queue = CommandQueue::new(port, &super::super::RelayBounds::default(), post);
+        let (sender, inbox) = notice_channel(bound(4));
+        sender.gone("w0|a@h|t#k1").unwrap();
+        sender.gone("w0|b@h|t#k2").unwrap();
+        let drain = tokio::spawn(inbox.drain_into(queue.clone()));
+        yields().await;
+        assert_eq!(queue.counts().restarts, 1, "the panic counted");
+        sender.gone("w0|c@h|t#k3").unwrap();
+        yields().await;
+        let posted = posted.lock().unwrap().clone();
+        let names: Vec<String> = posted
+            .iter()
+            .filter_map(|event| super::super::gone::of(event).map(|g| g.session.to_string()))
+            .collect();
+        assert_eq!(names, ["w0|b@h|t#k2", "w0|c@h|t#k3"], "the panicked notice lost, the rest");
+        drop(sender);
+        yields().await;
+        assert!(drain.is_finished(), "the drain ends once every sender is gone");
     }
 }

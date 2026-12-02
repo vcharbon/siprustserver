@@ -107,8 +107,12 @@ delivers each session gone notice through its sender (`NoticeSender::gone`)
 and never waits; the worker drains the inbox on a supervised task and posts a
 relay session gone for each. The host delivers only a notice it has confirmed
 is the relay's own: its source, and, where the transport does not prove that,
-a query to the relay. A full inbox drops the notice and counts it
-(`RelayCounts::notices_dropped`). A worker given no inbox hears no notice.
+a query to the relay. The bound limits the hop from the host to the drain:
+the drain posts on the worker's own re-entry channel and never waits, so the
+inbox fills only while the drain does not run. A full inbox drops the notice
+and counts it (`RelayCounts::notices_dropped`). A drain that panics starts
+again: the notice it was posting is lost, the rest kept. A worker given no
+inbox hears no notice.
 In a test, and in a process that runs the simulated relay, the relay's
 notices go to the worker their notice address names
 (`media_anchor::NoticeForwarder`); an inactivity notice goes to no worker.

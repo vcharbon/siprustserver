@@ -95,8 +95,9 @@ pub struct RelayCounts {
     /// Sends that failed: unanswered within the send bound, answered
     /// unreachable, or panicked.
     pub failed_sends: u64,
-    /// Sends, dispatchers and notice drains that panicked: what they held
-    /// queued again, the dispatcher and the drain going on.
+    /// Sends, dispatchers and notice drains that panicked, each going on: a
+    /// send's or a dispatcher's commands queued again; a drain's notice in
+    /// hand lost, the rest of its inbox kept.
     pub restarts: u64,
     /// Openings refused because the queue held its cap of names.
     pub refused_full: u64,
