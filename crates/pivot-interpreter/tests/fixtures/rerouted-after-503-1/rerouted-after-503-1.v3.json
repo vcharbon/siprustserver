@@ -1,0 +1,642 @@
+{
+  "actors": [
+    {
+      "endpoint": "ep0",
+      "id": "uac1",
+      "identity": "caller",
+      "kind": "uac"
+    },
+    {
+      "claim": {
+        "by": "ruri-pos"
+      },
+      "endpoint": "ep1",
+      "id": "uas1",
+      "kind": "uas"
+    },
+    {
+      "claim": {
+        "by": "ruri-pos"
+      },
+      "endpoint": "ep2",
+      "id": "uas2",
+      "kind": "uas"
+    }
+  ],
+  "calls": [
+    {
+      "attempts": [
+        {
+          "branch": 0,
+          "callee": {
+            "identity": "called-0-0"
+          },
+          "final": {
+            "at_ms": 100,
+            "status": 503
+          },
+          "leg": "B",
+          "position": 0
+        },
+        {
+          "branch": 0,
+          "callee": {
+            "identity": "called-0-1"
+          },
+          "final": {
+            "at_ms": 1010,
+            "status": 200
+          },
+          "leg": "C",
+          "position": 1
+        }
+      ],
+      "caller_leg": "A",
+      "id": "c1"
+    }
+  ],
+  "case": {
+    "annotations": {
+      "flags": [
+        {
+          "detail": "R-URI \"+15555550101\" embeds a number the plan does not recognize post-anonymization; frozen (not role-mapped) — declare its composed form in the network plan before a real lane replays it, or the ruri-pos claim will not match",
+          "kind": "number-bearing-frozen-ref"
+        },
+        {
+          "detail": "To \"+15555550101\" embeds a number the plan does not recognize post-anonymization; frozen (not role-mapped) — declare its composed form in the network plan before a real lane replays it, or the ruri-pos claim will not match",
+          "kind": "number-bearing-frozen-ref"
+        },
+        {
+          "detail": "stated for rerouted-after-503.pcap: 192.0.2.10, 192.0.2.20 — the element's two sides",
+          "kind": "cut-sut-addresses"
+        }
+      ]
+    },
+    "family": "unclassified",
+    "id": "rerouted-after-503-1",
+    "lanes": {
+      "*": "ok"
+    },
+    "origin": "capture",
+    "origin_lane": "captured-platform",
+    "source": {
+      "anonymized": true,
+      "call_groups": [
+        0
+      ],
+      "capture": "rerouted-after-503.pcap"
+    },
+    "title": "rerouted-after-503.pcap basic call (groups 0)",
+    "variant": "repro"
+  },
+  "endpoints": [
+    {
+      "binding": "dedicated",
+      "id": "ep0",
+      "observed": "192.0.2.1:5060",
+      "side": "peer"
+    },
+    {
+      "binding": "dedicated",
+      "id": "ep1",
+      "observed": "192.0.2.2:5060",
+      "side": "peer"
+    },
+    {
+      "binding": "dedicated",
+      "id": "ep2",
+      "observed": "192.0.2.3:5060",
+      "side": "peer"
+    }
+  ],
+  "flow": [
+    {
+      "delay": {
+        "compressible": true,
+        "from": "trigger",
+        "ms": 0,
+        "timer_linked": false
+      },
+      "id": "s1",
+      "leg": "A",
+      "msg": {
+        "body": {
+          "ref": "resources/uac1_0_0.sdp",
+          "rewrite": [
+            "c=addr",
+            "m=port"
+          ]
+        },
+        "from": {
+          "addr": "<sip:alice@atlanta.example.com>",
+          "frozen": "alice"
+        },
+        "method": "INVITE",
+        "ruri": {
+          "frozen": "+15555550101"
+        },
+        "to": {
+          "addr": "<sip:+15555550101@biloxi.example.com>",
+          "frozen": "+15555550101"
+        }
+      },
+      "observed": {
+        "at_us": 0,
+        "leg": 0,
+        "msg": 0
+      },
+      "op": "send"
+    },
+    {
+      "auto": true,
+      "check": "record",
+      "delay": {
+        "compressible": true,
+        "from": "step:s1",
+        "ms": 1,
+        "timer_linked": false
+      },
+      "id": "s2",
+      "leg": "A",
+      "msg": {
+        "body": {
+          "mode": "absent"
+        },
+        "cseq": 1,
+        "cseq-method": "INVITE",
+        "reason": "Trying",
+        "status": 100
+      },
+      "observed": {
+        "at_us": 1000,
+        "leg": 0,
+        "msg": 1
+      },
+      "op": "expect"
+    },
+    {
+      "check": "record",
+      "delay": {
+        "compressible": true,
+        "from": "step:s1",
+        "ms": 0,
+        "timer_linked": false
+      },
+      "id": "s3",
+      "leg": "B",
+      "msg": {
+        "body": {
+          "compare": "sdp",
+          "ref": "resources/uas1_r0_0.sdp",
+          "rewrite": [
+            "c=addr",
+            "m=port"
+          ]
+        },
+        "from": {
+          "addr": "<sip:alice@atlanta.example.com>",
+          "frozen": "alice"
+        },
+        "method": "INVITE",
+        "to": {
+          "addr": "<sip:+15555550101@biloxi.example.com>",
+          "frozen": "+15555550101"
+        }
+      },
+      "observed": {
+        "at_us": 3000,
+        "leg": 0,
+        "msg": 2
+      },
+      "op": "expect"
+    },
+    {
+      "auto": true,
+      "delay": {
+        "compressible": true,
+        "from": "step:s3",
+        "ms": 1,
+        "timer_linked": false
+      },
+      "id": "s4",
+      "leg": "B",
+      "msg": {
+        "cseq": 1,
+        "cseq-method": "INVITE",
+        "reason": "Trying",
+        "status": 100
+      },
+      "observed": {
+        "at_us": 4000,
+        "leg": 0,
+        "msg": 3
+      },
+      "op": "send"
+    },
+    {
+      "delay": {
+        "compressible": true,
+        "from": "step:s4",
+        "ms": 96,
+        "timer_linked": false
+      },
+      "id": "s5",
+      "leg": "B",
+      "msg": {
+        "cseq-method": "INVITE",
+        "reason": "Service Unavailable",
+        "status": 503
+      },
+      "observed": {
+        "at_us": 100000,
+        "leg": 0,
+        "msg": 4
+      },
+      "op": "send"
+    },
+    {
+      "auto": true,
+      "check": "record",
+      "delay": {
+        "compressible": true,
+        "from": "step:s5",
+        "ms": 3,
+        "timer_linked": false
+      },
+      "id": "s6",
+      "leg": "B",
+      "msg": {
+        "body": {
+          "mode": "absent"
+        },
+        "cseq": 1,
+        "method": "ACK"
+      },
+      "observed": {
+        "at_us": 103000,
+        "leg": 0,
+        "msg": 5
+      },
+      "op": "expect"
+    },
+    {
+      "check": "record",
+      "delay": {
+        "compressible": true,
+        "from": "step:s1",
+        "ms": 0,
+        "timer_linked": false
+      },
+      "id": "s7",
+      "leg": "C",
+      "msg": {
+        "body": {
+          "compare": "sdp",
+          "ref": "resources/uas2_r0_0.sdp",
+          "rewrite": [
+            "c=addr",
+            "m=port"
+          ]
+        },
+        "from": {
+          "addr": "<sip:alice@atlanta.example.com>",
+          "frozen": "alice"
+        },
+        "method": "INVITE",
+        "to": {
+          "addr": "<sip:+15555550102@chicago.example.com>",
+          "frozen": "+15555550102"
+        }
+      },
+      "observed": {
+        "at_us": 110000,
+        "leg": 0,
+        "msg": 6
+      },
+      "op": "expect"
+    },
+    {
+      "auto": true,
+      "delay": {
+        "compressible": true,
+        "from": "step:s7",
+        "ms": 1,
+        "timer_linked": false
+      },
+      "id": "s8",
+      "leg": "C",
+      "msg": {
+        "cseq": 1,
+        "cseq-method": "INVITE",
+        "reason": "Trying",
+        "status": 100
+      },
+      "observed": {
+        "at_us": 111000,
+        "leg": 0,
+        "msg": 7
+      },
+      "op": "send"
+    },
+    {
+      "delay": {
+        "compressible": true,
+        "from": "step:s8",
+        "ms": 189,
+        "timer_linked": false
+      },
+      "id": "s9",
+      "leg": "C",
+      "msg": {
+        "cseq-method": "INVITE",
+        "reason": "Ringing",
+        "status": 180
+      },
+      "observed": {
+        "at_us": 300000,
+        "leg": 0,
+        "msg": 8
+      },
+      "op": "send"
+    },
+    {
+      "check": "assert",
+      "delay": {
+        "compressible": true,
+        "from": "step:s9",
+        "ms": 0,
+        "timer_linked": false
+      },
+      "id": "s10",
+      "leg": "A",
+      "msg": {
+        "body": {
+          "mode": "absent"
+        },
+        "cseq-method": "INVITE",
+        "reason": "Ringing",
+        "status": 180
+      },
+      "observed": {
+        "at_us": 303000,
+        "leg": 0,
+        "msg": 9
+      },
+      "op": "expect"
+    },
+    {
+      "delay": {
+        "compressible": true,
+        "from": "step:s9",
+        "ms": 710,
+        "timer_linked": false
+      },
+      "id": "s11",
+      "leg": "C",
+      "msg": {
+        "body": {
+          "ref": "resources/uas2_2_0.sdp",
+          "rewrite": [
+            "c=addr",
+            "m=port"
+          ]
+        },
+        "cseq-method": "INVITE",
+        "reason": "OK",
+        "status": 200
+      },
+      "observed": {
+        "at_us": 1010000,
+        "leg": 0,
+        "msg": 10
+      },
+      "op": "send"
+    },
+    {
+      "check": "assert",
+      "delay": {
+        "compressible": true,
+        "from": "step:s11",
+        "ms": 0,
+        "timer_linked": false
+      },
+      "id": "s12",
+      "leg": "A",
+      "msg": {
+        "body": {
+          "compare": "sdp",
+          "ref": "resources/uac1_r2_0.sdp",
+          "rewrite": [
+            "c=addr",
+            "m=port"
+          ]
+        },
+        "cseq-method": "INVITE",
+        "reason": "OK",
+        "status": 200
+      },
+      "observed": {
+        "at_us": 1013000,
+        "leg": 0,
+        "msg": 11
+      },
+      "op": "expect"
+    },
+    {
+      "auto": true,
+      "confirms_dialog": true,
+      "delay": {
+        "compressible": true,
+        "from": "step:s12",
+        "ms": 7,
+        "timer_linked": false
+      },
+      "id": "s13",
+      "in_dialog": true,
+      "leg": "A",
+      "msg": {
+        "cseq": 1,
+        "method": "ACK"
+      },
+      "observed": {
+        "at_us": 1020000,
+        "leg": 0,
+        "msg": 12
+      },
+      "op": "send"
+    },
+    {
+      "auto": true,
+      "check": "record",
+      "confirms_dialog": true,
+      "delay": {
+        "compressible": true,
+        "from": "step:s13",
+        "ms": 0,
+        "timer_linked": false
+      },
+      "id": "s14",
+      "in_dialog": true,
+      "leg": "C",
+      "msg": {
+        "body": {
+          "mode": "absent"
+        },
+        "cseq": 1,
+        "method": "ACK"
+      },
+      "observed": {
+        "at_us": 1023000,
+        "leg": 0,
+        "msg": 13
+      },
+      "op": "expect"
+    },
+    {
+      "delay": {
+        "compressible": true,
+        "from": "step:s13",
+        "ms": 4090,
+        "timer_linked": false
+      },
+      "id": "s15",
+      "in_dialog": true,
+      "leg": "A",
+      "msg": {
+        "method": "BYE"
+      },
+      "observed": {
+        "at_us": 5110000,
+        "leg": 0,
+        "msg": 14
+      },
+      "op": "send"
+    },
+    {
+      "check": "record",
+      "delay": {
+        "compressible": true,
+        "from": "step:s15",
+        "ms": 0,
+        "timer_linked": false
+      },
+      "id": "s16",
+      "in_dialog": true,
+      "leg": "C",
+      "msg": {
+        "body": {
+          "mode": "absent"
+        },
+        "method": "BYE"
+      },
+      "observed": {
+        "at_us": 5113000,
+        "leg": 0,
+        "msg": 15
+      },
+      "op": "expect"
+    },
+    {
+      "delay": {
+        "compressible": true,
+        "from": "step:s16",
+        "ms": 7,
+        "timer_linked": false
+      },
+      "id": "s17",
+      "in_dialog": true,
+      "leg": "C",
+      "msg": {
+        "cseq-method": "BYE",
+        "reason": "OK",
+        "status": 200
+      },
+      "observed": {
+        "at_us": 5120000,
+        "leg": 0,
+        "msg": 16
+      },
+      "op": "send"
+    },
+    {
+      "check": "assert",
+      "delay": {
+        "compressible": true,
+        "from": "step:s17",
+        "ms": 0,
+        "timer_linked": false
+      },
+      "id": "s18",
+      "in_dialog": true,
+      "leg": "A",
+      "msg": {
+        "body": {
+          "mode": "absent"
+        },
+        "cseq-method": "BYE",
+        "reason": "OK",
+        "status": 200
+      },
+      "observed": {
+        "at_us": 5123000,
+        "leg": 0,
+        "msg": 17
+      },
+      "op": "expect"
+    }
+  ],
+  "identities": [
+    {
+      "kind": "unknown",
+      "name": "caller",
+      "observed": "alice"
+    },
+    {
+      "kind": "unknown",
+      "name": "called-0-0",
+      "observed": "+15555550101"
+    },
+    {
+      "kind": "unknown",
+      "name": "called-0-1",
+      "observed": "+15555550102"
+    }
+  ],
+  "legs": [
+    {
+      "actor": "uac1",
+      "dir": "out",
+      "id": "A",
+      "media": {
+        "rtp": "book"
+      }
+    },
+    {
+      "actor": "uas1",
+      "dir": "in",
+      "id": "B",
+      "media": {
+        "rtp": "book"
+      }
+    },
+    {
+      "actor": "uas2",
+      "dir": "in",
+      "id": "C",
+      "media": {
+        "rtp": "book"
+      }
+    }
+  ],
+  "pivot_version": 3,
+  "postconditions": {
+    "cdr": {
+      "absent": "capture-carries-no-cdr"
+    }
+  },
+  "timing": {
+    "capture_span_ms": 5123,
+    "expect_budget_ms": 37000,
+    "settle_budget_ms": 37000
+  }
+}

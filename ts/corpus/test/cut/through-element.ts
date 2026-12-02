@@ -33,7 +33,7 @@ export const NUMERIC_BOB = "sip:+15555550101@biloxi.example.com"
 const TRANSIT_MS = 3
 
 /** A PCMU audio session description of `origin`'s, its media at `socket`'s address on `port`. */
-const sdp = (origin: string, socket: string, port: number): string => {
+export const sdp = (origin: string, socket: string, port: number): string => {
   const address = socket.split(":")[0]!
   return [
     "v=0",

@@ -15,7 +15,11 @@
  * and its callee states no dial form, the claim the interpreter takes by
  * arrival order on a case's only called leg, and its cut is, file for file,
  * the case the interpreter's run ladder replays ({@link LADDER_CASE}); a
- * statement that does not read is refused whole, exit 2 naming it.
+ * statement that does not read is refused whole, exit 2 naming it. A call the
+ * element re-routes once Bob failed is cut as one called branch of two
+ * attempts, Bob's stating why the call moved on: the 503 he answered, or the
+ * transaction timeout of an INVITE he answered nothing to; each cut is, file
+ * for file, a case the interpreter lints and compiles ({@link REROUTED_CASES}).
  */
 import { Pivot } from "@sip/contracts"
 import { spawnSync } from "node:child_process"
@@ -27,6 +31,7 @@ import { serialHuntFlows } from "../../../pipeline/test/fixtures.js"
 import { calleeLeg, callerLeg, linkedDoc, linkedHuntFlows } from "../../../pipeline/test/linked-legs.js"
 import { BASE } from "../../src/cut/generator.js"
 import { DEFAULT_RULES } from "../../src/cut/leg-rules.js"
+import { type BobAnswers, reroutedThroughElementFlows } from "./rerouted-through-element.js"
 import {
   ALICE,
   BOB,
@@ -46,6 +51,16 @@ afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
  * writes it (`vitest run -u` rewrites it from the cut).
  */
 const LADDER_CASE = "../../../../crates/pivot-interpreter/tests/fixtures/through-element-numeric-1"
+
+/**
+ * The case directories of the re-routed call the interpreter's plan
+ * compilation lints and compiles, relative to this file, by what Bob answered:
+ * their cuts as the generator writes them (`vitest run -u` rewrites them).
+ */
+const REROUTED_CASES: Readonly<Record<BobAnswers, string>> = {
+  "503": "../../../../crates/pivot-interpreter/tests/fixtures/rerouted-after-503-1",
+  nothing: "../../../../crates/pivot-interpreter/tests/fixtures/rerouted-after-silence-1"
+}
 
 /** Every file under `root` but its links (a case's `scenario.json`), named relative to it, in path order. */
 const filesUnder = (root: string): ReadonlyArray<string> =>
@@ -255,6 +270,33 @@ describe("the base generator", () => {
       "every body line ends CRLF: a file snapshot folds its CRLF to LF where the text it takes holds none"
     ).toEqual([])
   })
+
+  it.each([
+    ["503", 503, "external:503", "callee final 503 rejected the attempt INVITE"],
+    ["nothing", undefined, "transaction-timeout", "no response to the attempt INVITE reached the vantage before the next attempt was dialled"]
+  ] as const)(
+    "cuts a call the element re-routes once Bob answered %s as one branch of two attempts, Bob's stating why the call moved on, into the case the interpreter compiles",
+    async (answers, final, cause, evidence) => {
+      const name = path.basename(REROUTED_CASES[answers]).replace(/-1$/, "")
+      const statement = statementFile(`${name}.sut.json`, [`${name}.pcap`], ELEMENT_ADDRESSES)
+      const { outDir } = run(name, reroutedThroughElementFlows(answers), ["--stated-sut", statement])
+      expect(fs.existsSync(path.join(outDir, "excluded.json")), "nothing refused").toBe(false)
+      const cut = path.join(outDir, "cases", `${name}-1`)
+      const files = filesUnder(cut)
+      for (const file of files) {
+        await expect(fs.readFileSync(path.join(cut, file), "utf8"), file).toMatchFileSnapshot(path.join(REROUTED_CASES[answers], file))
+      }
+      expect(files, "the interpreter's case holds the cut's files and no other").toEqual(
+        filesUnder(path.resolve(import.meta.dirname, REROUTED_CASES[answers]))
+      )
+      const attempts = pivotOf(outDir, `${name}-1`).calls.flatMap((call) => call.attempts)
+      expect(attempts.map((a) => [a.branch, a.position, a.final?.status, a.cause])).toEqual([
+        [0, 0, final, cause],
+        [0, 1, 200, undefined]
+      ])
+      expect(attempts[0]!.cause_evidence, "the document says why the call moved on").toContain(evidence)
+    }
+  )
 
   it("cuts that call with the detected address where the statement names another capture: it dials nobody, refused", () => {
     const statement = statementFile("other.sut.json", ["other.pcap"], ELEMENT_ADDRESSES)
