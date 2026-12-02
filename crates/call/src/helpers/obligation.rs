@@ -204,8 +204,10 @@ fn unacked_2xx_slot_mut<'a>(
 
 /// Rebind every retained copy of a message in `call` whose bytes are `was`
 /// to `now` — the retained emissions ([`RetainedEmission::restate`]), the
-/// caller's non-2xx final and latest provisional included, and the
-/// images of the INVITEs this side sent: the message they copy left restated.
+/// caller's non-2xx final and latest provisional included, the images of the
+/// INVITEs this side sent, and the image of every other request a request
+/// record holds as sent, a retired dialog's included: the message they copy
+/// left restated.
 pub fn restate_retained(call: &mut Call, was: &[u8], now: &[u8]) {
     for leg in std::iter::once(&mut call.a_leg).chain(call.b_legs.iter_mut()) {
         restate_leg_invite(leg, was, now);
@@ -215,6 +217,11 @@ pub fn restate_retained(call: &mut Call, was: &[u8], now: &[u8]) {
             }
         }
         for dialog in &mut leg.dialogs {
+            for sent in dialog.requests.iter_mut().filter_map(|r| r.sent.as_mut()) {
+                if sent.image == was {
+                    sent.image = now.to_vec();
+                }
+            }
             if let Some(unacked) = crate::helpers::answered_2xx_mut(dialog) {
                 unacked.emission.restate(was, now);
             }
