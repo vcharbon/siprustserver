@@ -148,8 +148,12 @@ plain_counters! {
     // longer be told its far address before the answer.
     EARLY_DIALOGS_UNTRACKED = (
         "b2bua_early_dialogs_untracked_total",
-        "early dialogs of a dialled leg an anchored call stopped tracking, the oldest one not attached, for a new one past the cap of early dialogs a leg; a callee forking past the cap",
+        "early dialogs of a dialled leg an anchored call stopped tracking past the cap of early dialogs a leg: one that stated no description first, else the oldest one not attached; a callee forking past the cap",
     ) => early_dialogs_untracked, bump_early_dialogs_untracked, early_dialogs_untracked_total;
+    EARLY_ANSWERS_CLOSED = (
+        "b2bua_early_answers_closed_total",
+        "anchored calls answered by an early dialog whose description the stack does not hold (dropped past the cap, or never seen) with a 2xx stating none: the relay's callee side is closed, no media forwarded either way, until the party offers again",
+    ) => early_answers_closed, bump_early_answers_closed, early_answers_closed_total;
     LATE_PRACK_ANSWERED = (
         "b2bua_late_prack_answered_total",
         "PRACKs that reached this node after their call's release and named a reliable provisional it showed, answered 200 (RFC 3262 §3); the caller's PRACK crossing the final",

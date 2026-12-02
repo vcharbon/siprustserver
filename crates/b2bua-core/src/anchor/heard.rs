@@ -14,7 +14,9 @@ use crate::effects::{BufferedObservabilityEffect, HandlerEffects};
 /// tag names (its description and its `P-Early-Media`), a 199 ends that
 /// dialog (RFC 6228), a 2xx answers and closes the table, a final of 300 or
 /// more ends every early dialog of the leg. An early dialog dropped for room
-/// is noted in `effects` ([`BufferedObservabilityEffect::EarlyDialogUntracked`]).
+/// is noted in `effects` ([`BufferedObservabilityEffect::EarlyDialogUntracked`]),
+/// and so is a 2xx that closed the callee side
+/// ([`BufferedObservabilityEffect::EarlyAnswerClosed`]).
 /// A call carrying no grant, a table the answer closed, and any other
 /// response are left as they are.
 pub fn callee_responded(
@@ -39,7 +41,11 @@ pub fn callee_responded(
                 effects.buffered.push(BufferedObservabilityEffect::EarlyDialogUntracked);
             }
         }
-        200..=299 => early::answered(&mut anchor, &dialog, stated),
+        200..=299 => {
+            if early::answered(&mut anchor, &dialog, stated) {
+                effects.buffered.push(BufferedObservabilityEffect::EarlyAnswerClosed);
+            }
+        }
         300.. => early::leg_failed(&mut anchor, leg_id),
         _ => return,
     }

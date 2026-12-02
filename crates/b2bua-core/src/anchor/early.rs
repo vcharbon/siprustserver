@@ -8,11 +8,13 @@
 //! The attached dialog is the one stated most recently that is still alive,
 //! but that a dialog that claims early media toward the caller (its latest
 //! `P-Early-Media` states `sendrecv` or `sendonly`) is displaced only by a
-//! later claiming one. A dialog's rank moves up when one of its provisionals
-//! states a description, and when it starts to claim; the attached dialog is
-//! the claiming dialog of highest rank, else the dialog of highest rank. The
-//! same rule picks the next one when the attached dialog ends. The 2xx closes
-//! the table: the winner's statement becomes the callee side's.
+//! later claiming one. A dialog's rank moves up when what it states changes,
+//! its description or its `P-Early-Media`: a repeat is not a new statement.
+//! The attached dialog is the claiming dialog of highest rank, else the
+//! dialog of highest rank. The same rule picks the next one when the
+//! attached dialog ends. The 2xx closes the table: the winner's statement
+//! becomes the callee side's, and a winner whose description the table does
+//! not hold closes the side.
 
 use call::{Call, DialogState, LegState};
 use serde::{Deserialize, Serialize};
@@ -109,15 +111,14 @@ pub(super) fn provisional(anchor: &mut CallAnchor, dialog: &EarlyKey, heard: Pro
     let Some(entry) = anchor.early.iter_mut().find(|d| d.dialog == *dialog) else {
         return outcome;
     };
-    let claimed = entry.claims();
+    let before = (entry.stated, entry.early_media);
     if let Some(early_media) = heard.early_media {
         entry.early_media = Some(early_media);
     }
-    let moved = heard.stated.is_some() || (!claimed && entry.claims());
     if let Some(stated) = heard.stated {
         entry.stated = Some(restated(entry.stated, stated));
     }
-    if moved {
+    if (entry.stated, entry.early_media) != before {
         entry.rank = rank;
         anchor.ranked = rank;
     }
@@ -143,25 +144,60 @@ pub(super) fn leg_failed(anchor: &mut CallAnchor, leg: &str) {
 }
 
 /// `anchor` once `dialog` answered with a 2xx stating `stated`: the callee
-/// side takes what it states, else what the dialog last stated, else what
-/// the attached dialog states, which the relay holds; the table closes. A
-/// table already closed is left as it is.
-pub(super) fn answered(anchor: &mut CallAnchor, dialog: &EarlyKey, stated: Option<Statement>) {
+/// side takes what it states, a hold keeping the address the dialog last
+/// stated, else what the dialog last stated; the table closes. Where the
+/// side holds no address of the dialog's, it is closed ([`closed`]), never
+/// left on an earlier fork's address, in the direction the 2xx states, else
+/// `inactive`. Whether it was closed for want of any description of the
+/// dialog. A table already closed is left as it is.
+pub(super) fn answered(
+    anchor: &mut CallAnchor,
+    dialog: &EarlyKey,
+    stated: Option<Statement>,
+) -> bool {
     if anchor.answered {
-        return;
+        return false;
     }
     let own = anchor.early.iter().find(|d| d.dialog == *dialog).and_then(|d| d.stated);
-    let taken = stated.or(own).or_else(|| attached(anchor).and_then(|d| d.stated));
-    if let Some(taken) = taken {
-        let side = &mut anchor.callee;
-        side.direction = taken.direction;
-        side.rtcp_mux = taken.rtcp_mux;
-        if let Some(far) = taken.far {
+    let taken = match stated {
+        Some(stated) => Some(restated(own, stated)),
+        None => own,
+    };
+    let side = &mut anchor.callee;
+    let shut = match taken {
+        Some(Statement { far: Some(far), direction, rtcp_mux }) => {
             side.far = Some(far);
+            side.direction = direction;
+            side.rtcp_mux = rtcp_mux;
+            false
         }
-    }
+        Some(Statement { far: None, direction, rtcp_mux }) if side.far.is_some() => {
+            side.direction = direction;
+            side.rtcp_mux = rtcp_mux;
+            false
+        }
+        None if side.far.is_some() => false,
+        _ => {
+            side.far = Some(closed(side.local));
+            side.direction = taken.map_or(Direction::Inactive, |t| t.direction);
+            side.rtcp_mux = false;
+            taken.is_none()
+        }
+    };
     anchor.early.clear();
     anchor.answered = true;
+    shut
+}
+
+/// The far address of a side closed: the unspecified address of `local`'s
+/// family at the discard port, which no party holds. Under strict source
+/// the relay hears no one there, and `inactive` sends it nothing.
+fn closed(local: std::net::SocketAddr) -> super::PartyAddress {
+    let nowhere = match local.ip() {
+        std::net::IpAddr::V4(_) => std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+        std::net::IpAddr::V6(_) => std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
+    };
+    super::PartyAddress::At { rtp: std::net::SocketAddr::new(nowhere, 9), rtcp: None }
 }
 
 /// `anchor` with each early dialog `call` no longer holds alive dropped: its
@@ -196,8 +232,9 @@ fn tracked(anchor: &CallAnchor, dialog: &EarlyKey) -> bool {
 }
 
 /// `anchor` with room for one more early dialog of `leg`: where the leg holds
-/// [`EARLY_DIALOGS_TRACKED`], its dialog of lowest rank that is not attached
-/// goes. Whether one went.
+/// [`EARLY_DIALOGS_TRACKED`], its dialog that stated no description goes
+/// first, else its dialog of lowest rank that is not attached. Whether one
+/// went.
 fn make_room(anchor: &mut CallAnchor, leg: &str) -> bool {
     let held = anchor.early.iter().filter(|d| d.dialog.leg == leg).count();
     if held < EARLY_DIALOGS_TRACKED {
@@ -208,7 +245,7 @@ fn make_room(anchor: &mut CallAnchor, leg: &str) -> bool {
         .early
         .iter()
         .filter(|d| d.dialog.leg == leg && Some(&d.dialog) != keep.as_ref())
-        .min_by_key(|d| d.rank)
+        .min_by_key(|d| (d.stated.is_some(), d.rank))
         .map(|d| d.dialog.clone());
     match oldest {
         Some(oldest) => {

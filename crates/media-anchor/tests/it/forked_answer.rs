@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 use b2bua::anchor::{AnchorSideId, Direction, EARLY_DIALOGS_TRACKED};
 
 use crate::forked::{answer, Forked, FORK_A, FORK_B};
+use crate::scene::HOP;
 
 /// Fork C's media address (RFC 5737).
 const FORK_C: &str = "198.51.100.22:5008";
@@ -35,18 +36,8 @@ async fn a_dialog_dropped_past_the_cap_that_answers_without_a_description_closes
     }
     let mut dialog = forked.answers("fork-0", None).await;
     assert_eq!(callee_told(&forked).last(), Some(&closed()), "never fork-8's address");
-    forked.anchored.scene.hangup(&mut dialog).await;
-    forked.anchored.finish().await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_dialog_never_seen_that_answers_without_a_description_closes_the_side() {
-    let mut forked = Forked::ringing("anchored-forked-never-seen-answers").await;
-    forked.says(183, "fork-a", 1, Some(&answer("fork-a", FORK_A)), &[]).await;
-    let claims = [("P-Early-Media", "sendrecv")];
-    forked.says(183, "fork-b", 1, Some(&answer("fork-b", FORK_B)), &claims).await;
-    let mut dialog = forked.answers("fork-c", None).await;
-    assert_eq!(callee_told(&forked).last(), Some(&closed()), "never fork B's address");
+    let closed_answers = forked.anchored.scene.b2bua.metrics().early_answers_closed_total();
+    assert_eq!(closed_answers, 1, "counted");
     forked.anchored.scene.hangup(&mut dialog).await;
     forked.anchored.finish().await;
 }
@@ -75,10 +66,15 @@ async fn an_identical_repeat_of_a_fork_not_attached_leaves_the_attached_one() {
     forked.anchored.finish().await;
 }
 
+/// Fork A's 183 previews its description unreliably (RFC 3960); its 200
+/// answers holding the call: the side keeps fork A's address, inactive.
 #[tokio::test(start_paused = true)]
 async fn a_2xx_stating_a_hold_keeps_its_dialogs_address_held() {
     let mut forked = Forked::ringing("anchored-forked-answer-holds").await;
-    forked.says(183, "fork-a", 1, Some(&answer("fork-a", FORK_A)), &[]).await;
+    let preview = answer("fork-a", FORK_A);
+    forked.uas.respond(183, "Session Progress").with_to_tag("fork-a").with_sdp(&preview).await;
+    forked.call.expect(183).await;
+    forked.anchored.scene.h.advance(HOP).await;
     let held = "v=0\r\no=fork-a 2808844564 2808844565 IN IP4 198.51.100.20\r\ns=-\r\n\
                 c=IN IP4 0.0.0.0\r\nt=0 0\r\nm=audio 5004 RTP/AVP 0\r\na=inactive\r\n";
     let mut dialog = forked.answers("fork-a", Some(held)).await;

@@ -36,7 +36,7 @@ fn the_dialog_stated_last_is_attached() {
     said(&mut anchor, "a", None, None);
     assert_eq!(attached_tag(&anchor).as_deref(), Some("b"), "a provisional with nothing new");
     said(&mut anchor, "a", Some(at("198.51.100.20")), None);
-    assert_eq!(attached_tag(&anchor).as_deref(), Some("a"), "a description again");
+    assert_eq!(attached_tag(&anchor).as_deref(), Some("b"), "the same description again");
 }
 
 #[test]
