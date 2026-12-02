@@ -109,6 +109,28 @@ fn spurt_of(payload_type: u8, from: &str, to: &str, ssrc: u32, span: (u64, u64))
         .collect()
 }
 
+/// `from`'s PCMU packets to `to`, of `ssrc`, every 20 ms inside each of
+/// `spans`, one numbering from sequence 1000 across them, the first packet
+/// of each span marked as a talkspurt's start.
+fn talkspurts(from: &str, to: &str, ssrc: u32, spans: &[(u64, u64)]) -> Vec<Sent> {
+    let instants = spans.iter().flat_map(|&(start, until)| {
+        (start..until).step_by(20).map(move |at_ms| (at_ms, at_ms == start))
+    });
+    instants
+        .enumerate()
+        .map(|(i, (at_ms, marker))| {
+            let fields = Rtp {
+                ssrc,
+                seq: 1000 + u16::try_from(i).unwrap(),
+                timestamp: 8000 + 8 * u32::try_from(at_ms).unwrap(),
+                payload_type: 0,
+                marker,
+            };
+            hand(at_ms, from, to, fields, 0xd5)
+        })
+        .collect()
+}
+
 /// The relay's copy of each of `sent` that `forwards` keeps, out of `from`
 /// toward `to`, as it reaches the relay a millisecond after its send.
 fn relayed(sent: &[Sent], from: &str, to: &str, forwards: impl Fn(&Sent) -> bool) -> Vec<Sent> {
@@ -235,6 +257,87 @@ fn a_relay_that_stops_at_the_bye_before_ending_the_far_leg_trips_no_gating_rule(
     let to_alice = relayed(&bob, SIDE_A, ALICE, |s| s.at_ms < 2100);
     let report = checked([alice, to_bob, bob, to_alice].concat(), signalling);
     assert_eq!(failing(&report), []);
+}
+
+/// A description sent at `sent_ms` and delivered a millisecond later, as the
+/// relay's fabric carries media.
+fn at_once(party: &str, rtp: &str, sent_ms: u64, direction: Direction) -> Description {
+    Description { delivered_ms: Some(sent_ms + 1), ..described(party, rtp, sent_ms, direction) }
+}
+
+/// As [`anchored`], the relay answering each of alice's offers as bob's
+/// answer reaches it, as it is told each side then: alice holds at 1000,
+/// bob answers recvonly at 1100 and the relay answers her at 1101; alice
+/// resumes at 1600, bob answers at 1700 and the relay answers her at 1701.
+fn held_and_resumed() -> Signalling {
+    let alice_leg = vec![
+        answered(
+            at_once("alice", ALICE, 0, Direction::SendRecv),
+            at_once("relay-a", SIDE_A, 101, Direction::SendRecv),
+        ),
+        answered(
+            at_once("alice", ALICE, 1000, Direction::SendOnly),
+            at_once("relay-a", SIDE_A, 1101, Direction::RecvOnly),
+        ),
+        answered(
+            at_once("alice", ALICE, 1600, Direction::SendRecv),
+            at_once("relay-a", SIDE_A, 1701, Direction::SendRecv),
+        ),
+    ];
+    let bob_leg = vec![
+        answered(
+            at_once("relay-b", SIDE_B, 1, Direction::SendRecv),
+            at_once("bob", BOB, 100, Direction::SendRecv),
+        ),
+        answered(
+            at_once("relay-b", SIDE_B, 1001, Direction::SendOnly),
+            at_once("bob", BOB, 1100, Direction::RecvOnly),
+        ),
+        answered(
+            at_once("relay-b", SIDE_B, 1601, Direction::SendRecv),
+            at_once("bob", BOB, 1700, Direction::SendRecv),
+        ),
+    ];
+    let leg = |exchanges| Session { exchanges, ended: None, opening_unseen: false };
+    Signalling { sessions: vec![leg(alice_leg), leg(bob_leg)] }
+}
+
+/// Bob stops at his answer to the hold and sends again from his answer to
+/// the resume, his numbering going on. The relay withholds his packet of
+/// each answer's millisecond, which reaches it as the relay's end facing
+/// alice is closed, at its answer to the hold or the millisecond before its
+/// answer to the resume: the gap its copies to alice show is a note.
+#[test]
+fn a_gap_a_relay_leaves_withholding_toward_a_closed_direction_is_a_note() {
+    let bob = talkspurts(BOB, SIDE_B, 0xb, &[(500, 1101), (1700, 2000)]);
+    let edges = [1100, 1700];
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |s| !edges.contains(&s.at_ms));
+    let report = checked([bob, to_alice].concat(), held_and_resumed());
+    assert_eq!(failing(&report), []);
+    let losses: Vec<(SocketAddr, SocketAddr, u64)> = report
+        .findings()
+        .iter()
+        .filter(|f| f.kind == Kind::SequenceLoss)
+        .map(|f| (f.from, f.to, f.count))
+        .collect();
+    assert_eq!(losses, [(addr(SIDE_A), addr(ALICE), 1)]);
+}
+
+/// The relay keeps bob's packets from 600 to 640 of a call both ways open,
+/// then forwards again: the gap in its copies to alice gates beside what it
+/// kept.
+#[test]
+fn a_gap_a_relay_leaves_keeping_what_it_owes_fails_a_test() {
+    let bob = spurt(BOB, SIDE_B, 0xb, 500, 800);
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |s| !(600..660).contains(&s.at_ms));
+    let report = checked([bob, to_alice].concat(), anchored(false, false));
+    let kinds: Vec<Kind> = report.failing().map(|f| f.kind).collect();
+    assert_eq!(
+        kinds,
+        [Kind::PassThroughNotForwarded, Kind::SequenceGap],
+        "{:?}",
+        report.findings()
+    );
 }
 
 /// Each finding of rule 11 on what the relay kept: kind, source and count.
