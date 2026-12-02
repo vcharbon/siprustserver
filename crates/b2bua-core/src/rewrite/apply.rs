@@ -126,7 +126,7 @@ impl<'m> Held<'m> {
             .map(|h| (Named::of(&HeaderName::from(h.name.as_str())), h.value.as_str()))
             .collect();
         let datagram = ip_socket_addr(&destination.0, destination.1)
-            .map(|at| max_udp_payload(at).max(image.len()));
+            .map(|at| max_udp_payload(at).max(rewritten_size(image, headers)));
         Ok(Held { reason_taken, bounds, lines: bounds.lines.max(built_lines), carried, datagram })
     }
 
@@ -150,6 +150,15 @@ impl<'m> Held<'m> {
         }
         Ok(())
     }
+}
+
+/// The bytes of the message whose bytes are `image` and lines `headers` as a
+/// copy writes it unedited: each name in its long form.
+fn rewritten_size(image: &[u8], headers: &[SipHeader]) -> usize {
+    headers.iter().fold(image.len(), |size, h| {
+        let long = header_line_length(&h.name, "").saturating_sub(": ".len());
+        size.saturating_add(long.saturating_sub(h.name.len()))
+    })
 }
 
 /// The lines of the message as built a copy may carry past the line bound,
