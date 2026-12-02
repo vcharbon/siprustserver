@@ -4,7 +4,7 @@
 
 use b2bua::anchor::{AnchorSideId, Direction};
 
-use crate::forked::{Forked, FORK_A};
+use crate::forked::Forked;
 use crate::scene::OFFER;
 
 /// The direction the side `side` was last told.
@@ -12,7 +12,7 @@ fn last_told(forked: &Forked, side: AnchorSideId) -> Option<Direction> {
     forked.told().into_iter().rev().find(|t| t.0 == side).map(|t| t.2)
 }
 
-/// Fork A's description at [`FORK_A`], its media lines `lines`.
+/// Fork A's description at [`FORK_A`](crate::forked::FORK_A), its media lines `lines`.
 fn fork_a(lines: &str) -> String {
     format!(
         "v=0\r\no=fork-a 2808844564 2808844564 IN IP4 198.51.100.20\r\ns=-\r\n\
