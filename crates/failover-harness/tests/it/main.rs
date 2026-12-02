@@ -150,6 +150,7 @@ mod split_proxy_views;
 mod stale_no_answer_reclaim;
 mod stalled_worker_exits;
 mod stated_by_kind_takeover;
+mod stated_bye_repeated_by_the_survivor;
 mod stood_down_round;
 mod stopped_worker_read_dead;
 mod superseded_incarnation;
