@@ -17,7 +17,7 @@ use rtpengine_ng::{description, Cookie, CookieMint, Request, RetryTable, Side, S
 use sip_net::SignalingNetwork;
 use tokio::task::JoinHandle;
 
-use crate::channel::{Channel, Patience, LOCKS};
+use crate::channel::{Channel, NoReply, Patience, CLOSED, LOCKS};
 use crate::counters::{Counters, PortCounters};
 use crate::grants::Grants;
 use crate::settings::Settings;
@@ -96,7 +96,10 @@ pub struct RtpenginePort {
 impl RtpenginePort {
     /// The port `settings` state, its control socket bound on `net`, its
     /// cookies of the boot nonce `nonce`, and the task reading the relay's
-    /// replies, spawned on the runtime this is called on. `nonce` is 64 bits
+    /// replies, spawned on the runtime this is called on. The task's handle
+    /// resolves when the socket closes: the port has then failed closed,
+    /// every command unreachable and every opening refused at once, and the
+    /// host that holds the handle ends the process (ADR-0051 §5). `nonce` is 64 bits
     /// of the operating system's random source, drawn at each start: no host
     /// on the network can predict it, so none can answer a request under a
     /// cookie before it saw the cookie sent.
@@ -176,7 +179,7 @@ impl RtpenginePort {
     ) -> Result<Vec<u8>, Unreachable> {
         let cookie = self.mint();
         let reply = self.channel.exchange(&cookie, &request.body(), patience).await;
-        reply.ok_or_else(|| Unreachable("rtpengine did not answer".to_owned()))
+        reply.map_err(unreachable)
     }
 
     /// The media address of `interface`, the default one for `None`, and
@@ -220,13 +223,16 @@ impl RtpenginePort {
     /// relay's refusal. A reply that is no reply of it is counted and
     /// answered as silence is, by no end: a refusal counts as an answer, and
     /// a relay that answers what it was not asked is no relay that answers.
+    /// Once the channel is closed it is refused, at once: a port that cannot
+    /// hear its relay is no relay to wait for.
     async fn opening(&self, request: Request) -> Result<u16, AnchorRefused> {
         let cookie = self.mint();
         let raw = self.channel.exchange(&cookie, &request.body(), Patience::Awaited).await;
-        match raw.and_then(|raw| self.granted(&raw)) {
-            Some(granted) => granted,
-            None => std::future::pending().await,
+        if let Some(granted) = raw.ok().and_then(|raw| self.granted(&raw)) {
+            return granted;
         }
+        self.channel.until_closed().await;
+        Err(AnchorRefused(CLOSED.to_owned()))
     }
 
     /// `request` on `session`'s `slot`, under its retry cookie: the reply's
@@ -244,7 +250,7 @@ impl RtpenginePort {
             retries.cookie(session, slot, &body, started.elapsed(), mint)
         };
         let raw = self.channel.exchange(&cookie, &body, Patience::Bounded).await;
-        let raw = raw.ok_or_else(|| Unreachable("rtpengine did not answer".to_owned()))?;
+        let raw = raw.map_err(unreachable)?;
         LOCKS.mutex(&self.cookies, "rtpengine_cookies").retries.settle(session, slot, &cookie);
         Ok(raw)
     }
@@ -404,6 +410,14 @@ fn released_frame(raw: &[u8]) -> Result<Frame<'_>, FrameError> {
             frame::read_passing(raw, reply::STATISTICS_PASSED)
         }
         read => read,
+    }
+}
+
+/// The port's answer to an exchange that gave no reply.
+fn unreachable(no_reply: NoReply) -> Unreachable {
+    match no_reply {
+        NoReply::Silent => Unreachable("rtpengine did not answer".to_owned()),
+        NoReply::Closed => Unreachable(CLOSED.to_owned()),
     }
 }
 

@@ -133,6 +133,7 @@ async fn an_opening_is_answered_by_the_reader_made_again_after_its_run_panicked(
 
 #[tokio::test(start_paused = true)]
 async fn a_port_whose_endpoint_closes_fails_closed_every_request_answered_at_once() {
+    let (_log_guard, log) = observe_testkit::test_buffer();
     let net: Arc<dyn SignalingNetwork> = Arc::new(SimulatedSignalingNetwork::new(1));
     let faulty = Faulty { inner: net.clone(), closed: true };
     let settings = Settings::new("pair-1", at(CONTROL), at(BIND), "node-a", "main", MEDIA);
@@ -153,4 +154,7 @@ async fn a_port_whose_endpoint_closes_fails_closed_every_request_answered_at_onc
     assert_eq!(port.list().await, Err(Unreachable("rtpengine control channel closed".into())));
     assert_eq!(started.elapsed(), Duration::ZERO);
     assert_eq!(port.pending(), 0);
+    assert_eq!(port.counters().channel_closed, 1);
+    assert_eq!(media_relay_rtpengine::RESTARTS.count(media_relay_rtpengine::READER), 0);
+    assert_eq!(log.matching("control endpoint closed").len(), 1);
 }

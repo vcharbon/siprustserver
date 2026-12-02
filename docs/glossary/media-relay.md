@@ -277,6 +277,9 @@ rtpengine 26.3.1.5.
   datagram's dispatch drops it, counted; a run that panics is made again
   after the restart delay, counted under `rtpengine_reader`, the requests
   awaiting a reply keeping their place and the replies queuing meanwhile.
+  When the control socket closes the port fails closed: every command is
+  unreachable and every opening refused at once, logged once and counted,
+  and the reader's handle resolves for the host to end the process.
 - **List**: a `list` of at most its limit of names. A reply that holds its
   limit may be cut, and is unreachable; a list too long for a datagram gets
   no reply, and is unreachable at the send bound.

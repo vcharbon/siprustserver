@@ -2,7 +2,9 @@
 //! awaiting a reply by cookie, and the task that hands each reply to its
 //! request by its cookie alone, the request's own reader reading the rest.
 //! A datagram from any source but the control address, one with no cookie,
-//! and one whose cookie no request awaits are dropped and counted.
+//! and one whose cookie no request awaits are dropped and counted. When the
+//! endpoint closes, the channel fails closed: every request awaiting a reply
+//! and every later one is answered [`NoReply::Closed`] at once.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -14,7 +16,7 @@ use std::time::Duration;
 use lock_poison::Recoveries;
 use rtpengine_ng::{frame, Cookie};
 use sip_net::{BindError, BindUdpOpts, SignalingNetwork, UdpEndpoint};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::counters::Counters;
@@ -27,6 +29,25 @@ pub(crate) static LOCKS: Recoveries<3> =
 
 /// The replies queued on the endpoint and not yet read, at most.
 const QUEUE_MAX: usize = 1_024;
+
+/// The reason every request is refused once the channel is closed.
+pub(crate) const CLOSED: &str = "rtpengine control channel closed";
+
+/// Why an exchange gave no reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoReply {
+    /// No reply came within the bound, or the pending bound was reached.
+    Silent,
+    /// The channel's endpoint closed: no reply can come.
+    Closed,
+}
+
+/// A request's registration.
+enum Registered {
+    Waiting(Waiter),
+    Full,
+    Closed,
+}
 
 /// How long a request waits for its reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,12 +71,14 @@ pub(crate) struct Channel {
     pending: Mutex<Pending>,
     generation: AtomicU64,
     counters: Arc<Counters>,
+    closed: watch::Sender<bool>,
 }
 
 impl Channel {
     /// The channel `settings` state, bound on `net`, and the task reading
     /// its replies, spawned on the runtime this is called on and made again
-    /// after a run that panics ([`task_restart::spawn_restarting`]).
+    /// after a run that panics ([`task_restart::spawn_restarting`]). The task
+    /// ends when the endpoint closes, the channel closed with it.
     pub(crate) async fn start(
         net: &dyn SignalingNetwork,
         settings: &Settings,
@@ -72,6 +95,7 @@ impl Channel {
             pending: Mutex::new(BTreeMap::new()),
             generation: AtomicU64::new(0),
             counters,
+            closed: watch::Sender::new(false),
         });
         let run = channel.clone();
         let reader = task_restart::spawn_restarting(&RESTARTS, READER, move || run.clone().read());
@@ -87,6 +111,31 @@ impl Channel {
         while let Some(packet) = self.endpoint.recv().await {
             self.contained(|| self.deliver(packet.src, &packet.raw));
         }
+        self.close();
+    }
+
+    /// The channel closed: every request awaiting a reply is let go, every
+    /// later one refused; counted and logged the first time.
+    fn close(&self) {
+        let mut pending = LOCKS.mutex(&self.pending, "rtpengine_pending");
+        let was_closed = self.closed.send_replace(true);
+        pending.clear();
+        drop(pending);
+        if !was_closed {
+            self.counters.channel_closed.fetch_add(1, Ordering::Relaxed);
+            tracing::error!("rtpengine: the control endpoint closed, every request refused");
+        }
+    }
+
+    /// Whether the channel is closed.
+    pub(crate) fn is_closed(&self) -> bool {
+        *self.closed.borrow()
+    }
+
+    /// Resolves once the channel is closed.
+    pub(crate) async fn until_closed(&self) {
+        let mut closed = self.closed.subscribe();
+        let _ = closed.wait_for(|closed| *closed).await;
     }
 
     /// `dispatch` of one datagram, a panic of it contained to that datagram,
@@ -121,22 +170,24 @@ impl Channel {
 
     /// `body` sent under `cookie`, again after each wait of the settings'
     /// schedule while no reply came: the reply's datagram, one of that cookie
-    /// from the control address, its body not yet read. `None` when no reply came within
-    /// the send bound, or when the pending bound is reached; with
-    /// [`Patience::Awaited`], it waits past the schedule for as long as it
-    /// is awaited, and a request past the pending bound never completes.
+    /// from the control address, its body not yet read.
+    /// [`NoReply::Silent`] when no reply came within the send bound, or when
+    /// the pending bound is reached; with [`Patience::Awaited`], it waits
+    /// past the schedule for as long as it is awaited, past the pending
+    /// bound too. [`NoReply::Closed`], at once, once the channel is closed.
     pub(crate) async fn exchange(
         self: &Arc<Self>,
         cookie: &Cookie,
         body: &[u8],
         patience: Patience,
-    ) -> Option<Vec<u8>> {
-        let Some(mut waiter) = self.register(cookie) else {
-            self.counters.pending_full.fetch_add(1, Ordering::Relaxed);
-            return match patience {
-                Patience::Bounded => None,
-                Patience::Awaited => std::future::pending().await,
-            };
+    ) -> Result<Vec<u8>, NoReply> {
+        let mut waiter = match self.register(cookie) {
+            Registered::Waiting(waiter) => waiter,
+            Registered::Closed => return Err(NoReply::Closed),
+            Registered::Full => {
+                self.counters.pending_full.fetch_add(1, Ordering::Relaxed);
+                return self.no_reply(patience).await;
+            }
         };
         let datagram = frame::write(cookie.as_str(), body);
         self.send(&datagram).await;
@@ -150,9 +201,8 @@ impl Channel {
                 break;
             }
             match tokio::time::timeout(wait, &mut waiter.reply).await {
-                Ok(Ok(reply)) => return Some(reply),
-                Ok(Err(_)) if patience == Patience::Awaited => return std::future::pending().await,
-                Ok(Err(_)) => return None,
+                Ok(Ok(reply)) => return Ok(reply),
+                Ok(Err(_)) => return self.no_reply(patience).await,
                 Err(_) => {
                     waited = waited.saturating_add(wait);
                     self.counters.retransmits.fetch_add(1, Ordering::Relaxed);
@@ -160,15 +210,34 @@ impl Channel {
                 }
             }
         }
-        match patience {
+        let reply = match patience {
             Patience::Bounded => {
                 let left = self.send_bound.saturating_sub(waited);
-                tokio::time::timeout(left, &mut waiter.reply).await.ok()?.ok()
+                match tokio::time::timeout(left, &mut waiter.reply).await {
+                    Ok(reply) => reply,
+                    Err(_) => return Err(NoReply::Silent),
+                }
             }
-            Patience::Awaited => match (&mut waiter.reply).await {
-                Ok(reply) => Some(reply),
-                Err(_) => std::future::pending().await,
-            },
+            Patience::Awaited => (&mut waiter.reply).await,
+        };
+        match reply {
+            Ok(reply) => Ok(reply),
+            Err(_) => self.no_reply(patience).await,
+        }
+    }
+
+    /// The end of a request that has no waiter: refused once the channel is
+    /// closed; else silent, or, awaited, until the channel closes.
+    async fn no_reply(&self, patience: Patience) -> Result<Vec<u8>, NoReply> {
+        if self.is_closed() {
+            return Err(NoReply::Closed);
+        }
+        match patience {
+            Patience::Bounded => Err(NoReply::Silent),
+            Patience::Awaited => {
+                self.until_closed().await;
+                Err(NoReply::Closed)
+            }
         }
     }
 
@@ -179,17 +248,21 @@ impl Channel {
     }
 
     /// A waiter for the reply of `cookie`, which replaces one registered
-    /// before under it; `None` past the pending bound.
-    fn register(self: &Arc<Self>, cookie: &Cookie) -> Option<Waiter> {
+    /// before under it; none past the pending bound, nor once the channel
+    /// is closed.
+    fn register(self: &Arc<Self>, cookie: &Cookie) -> Registered {
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
         let (sender, reply) = oneshot::channel();
         let mut pending = LOCKS.mutex(&self.pending, "rtpengine_pending");
+        if self.is_closed() {
+            return Registered::Closed;
+        }
         if pending.len() >= self.pending_max && !pending.contains_key(cookie.as_str()) {
-            return None;
+            return Registered::Full;
         }
         pending.insert(cookie.as_str().to_owned(), (generation, sender));
         drop(pending);
-        Some(Waiter {
+        Registered::Waiting(Waiter {
             channel: self.clone(),
             cookie: cookie.as_str().to_owned(),
             generation,

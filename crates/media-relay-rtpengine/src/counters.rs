@@ -20,6 +20,7 @@ pub(crate) struct Counters {
     pub(crate) lists_cut: AtomicU64,
     pub(crate) reports_unread: AtomicU64,
     pub(crate) dispatch_panics: AtomicU64,
+    pub(crate) channel_closed: AtomicU64,
 }
 
 /// What the port counted since it started.
@@ -61,6 +62,8 @@ pub struct PortCounters {
     pub lists_cut: u64,
     /// The datagrams whose dispatch panicked, each dropped: a defect.
     pub dispatch_panics: u64,
+    /// 1 once the control endpoint closed: the port then fails closed.
+    pub channel_closed: u64,
 }
 
 impl Counters {
@@ -86,6 +89,7 @@ impl Counters {
             lists_cut: read(&self.lists_cut),
             reports_unread: read(&self.reports_unread),
             dispatch_panics: read(&self.dispatch_panics),
+            channel_closed: read(&self.channel_closed),
         }
     }
 }

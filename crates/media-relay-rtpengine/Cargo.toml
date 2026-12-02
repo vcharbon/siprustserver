@@ -29,6 +29,7 @@ tracing = { workspace = true }
 [dev-dependencies]
 # The anchored call through a real B2BUA, this port its media port.
 b2bua-harness = { path = "../b2bua-harness", features = ["media"] }
+observe-testkit = { path = "../observe-testkit" }
 scenario-harness = { path = "../scenario-harness" }
 sip-net-testkit = { path = "../sip-net-testkit" }
 tokio = { workspace = true, features = ["test-util"] }

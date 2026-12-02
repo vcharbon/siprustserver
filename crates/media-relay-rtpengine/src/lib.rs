@@ -17,7 +17,9 @@
 //! (ADR-0051 §5): a panic of one datagram's dispatch drops that datagram,
 //! counted, and a run that panics is made again, counted in [`RESTARTS`];
 //! the requests it left waiting keep their place, and replies queue on the
-//! endpoint meanwhile.
+//! endpoint meanwhile. When the endpoint closes, the reader ends and the
+//! port fails closed: every command is unreachable and every opening
+//! refused at once, logged once and counted.
 
 #![cfg_attr(
     not(test),
