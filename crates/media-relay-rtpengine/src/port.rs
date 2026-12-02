@@ -111,6 +111,11 @@ impl RtpenginePort {
         self.channel.pending()
     }
 
+    /// The commands the retry table holds a cookie for now.
+    pub fn retries(&self) -> usize {
+        LOCKS.mutex(&self.cookies, "rtpengine_cookies").retries.len()
+    }
+
     /// What the relay holds of session `session`.
     pub async fn query(&self, session: &str) -> Result<Queried, Unreachable> {
         let raw = self.exchange_fresh(&Request::query(session), Patience::Bounded).await?;
