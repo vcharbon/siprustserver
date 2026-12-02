@@ -113,10 +113,16 @@ impl Checker {
         let raised = self.findings.end();
         let negotiated = &self.negotiated;
         if let Some(pass_through) = &mut self.pass_through {
+            let mut withheld = false;
             pass_through.judged(record, raised, |ready_ms, pair| {
-                let owes = |n: &Negotiated| n.owes(record.to, pair, ready_ms);
-                entitled && negotiated.as_ref().is_some_and(owes)
+                let Some(negotiated) = negotiated.as_ref() else { return false };
+                let owed = entitled && negotiated.owes(record.to, pair, ready_ms);
+                withheld = !owed && negotiated.withholds(record.to, pair, ready_ms);
+                owed
             });
+            if let (true, Packet::Rtp(rtp)) = (withheld, &record.seen.packet) {
+                self.losses.record(rtp.ssrc, rtp.seq);
+            }
         }
     }
 

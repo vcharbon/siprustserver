@@ -135,6 +135,26 @@ impl Negotiated {
         holds(port, false) && holds(pair, true)
     }
 
+    /// Whether an element that keeps a packet that reached its `port` at
+    /// `at_ms`, out of `pair`, withholds it toward a closed direction: both
+    /// are its own ends of sessions live for them then, and `pair`'s
+    /// exchange in force at `at_ms`, or the grace before it, does not send
+    /// to a peer that receives. The grace is never under the millisecond a
+    /// trace's instants are rounded to: an element told of an answer as it
+    /// crosses acts on it at that millisecond or the next.
+    pub(crate) fn withholds(&self, port: SocketAddr, pair: Option<SocketAddr>, at_ms: u64) -> bool {
+        let Some(pair) = pair else { return false };
+        let earlier = at_ms.saturating_sub(self.grace_ms.max(ROUNDED_MS));
+        let closed = |view: &SessionView, end: &End, at: u64| {
+            view.in_force(end, at)
+                .is_some_and(|(own, peer)| !(own.direction.sends() && peer.direction.receives()))
+        };
+        let live = self.ends_of(port).any(|(view, end)| self.live(view, end, at_ms));
+        live && self.ends_of(pair).any(|(view, end)| {
+            self.live(view, end, at_ms) && (closed(view, end, at_ms) || closed(view, end, earlier))
+        })
+    }
+
     /// Whether two sessions state `port` as an end's own at `at_ms`, each
     /// live for that end then: an element granted it twice.
     pub(crate) fn shared(&self, port: SocketAddr, at_ms: u64) -> bool {

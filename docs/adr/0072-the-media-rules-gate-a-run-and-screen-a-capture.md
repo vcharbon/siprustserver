@@ -24,7 +24,8 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
 3. **Levels follow the reference.** An RFC MUST gates, a SHOULD is a note. A kind the network
    before a capture point causes (a gap, a reordering, a copy, jitter, an interleaved source) is
    a note when screening and gates a test, where every hop is recorded; a gap the trace explains
-   (the numbers recorded lost or refused earlier) is a note in both. The rules no RFC states are
+   (the numbers recorded lost or refused earlier, or that reached an element toward a direction
+   the signalling closed) is a note in both. The rules no RFC states are
    this project's and say so: one source per path at a time, media only between the addresses
    one session's two ends hold in force, none on a closed direction (RFC 3264 §8.4 states no MUST
    NOT; RTCP is exempt, §5.1), none before an exchange holds for its sender or after the session

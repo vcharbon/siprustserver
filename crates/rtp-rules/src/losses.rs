@@ -1,5 +1,6 @@
-//! The RTP packets a trace recorded lost or refused: what explains a gap a
-//! later hop shows.
+//! The RTP packets a trace recorded lost or refused, and those that reached
+//! an element toward a closed direction: what explains a gap a later hop
+//! shows.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,8 +11,9 @@ use rtp_wire::{Seq, Ssrc};
 /// explains the same number a wrap later.
 const KEPT: u16 = 0x4000;
 
-/// Per source, the sequence numbers recorded lost or refused within
-/// [`KEPT`] of the latest one.
+/// Per source, the sequence numbers recorded lost or refused, or withheld
+/// by an element toward a closed direction, within [`KEPT`] of the latest
+/// one.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Losses {
     by_source: BTreeMap<Ssrc, BTreeSet<u16>>,

@@ -87,6 +87,11 @@ packet's source.
   ended, so bob's packets meanwhile are dropped, a note.
 - **A strict relay keeps an unstated source's packet.** The packet is not entitled: dropped, a
   note; the unstated source itself is `media-address` / unstated, charged to its sender.
+- **A relay withholds toward a closed direction.** A packet reaches the relay while the
+  exchange in force for the relay's end toward its taker, at its arrival or the grace before
+  it (a millisecond at least), does not send to a taker that receives (a hold, at the instant the relay is told of
+  it or of the resume): the relay keeps it, and the gap its later copies show is a loss, a
+  note. A gap of packets the relay owed still gates.
 - **Packets in flight at a BYE through a relay.** The relay's end of the far leg ends first; what
   reaches the relay after is dropped, a note. Its copies of what it forwards are not judged by
   `media-lifetime` or `media-direction`, which judged the packet in.
