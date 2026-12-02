@@ -227,6 +227,7 @@ pub(super) async fn apply_disposition(
     // from a previous initial (a reroute-retry to this actor) must not leak
     // into the policy snapshot. A retransmit re-inserts the same tags.
     st.early_provisionals.clear();
+    st.rerung = 0;
     st.unpracked.clear();
     st.offers.reset();
     st.ctx.anchor(&st.agent, "initialInvite", uas.request());

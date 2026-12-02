@@ -103,7 +103,8 @@ pub struct ActorState<'c> {
     /// A [`Disposition::Held`] callee's initial INVITE server transaction,
     /// rung, used for early-dialog requests and answered by its goals.
     pub(super) held: Option<Box<ServerTxn>>,
-    /// The lost rings this callee sent again ([`super::re_ring`]).
+    /// The lost rings of its held INVITE this callee sent again
+    /// ([`super::re_ring`]).
     pub(super) rerung: usize,
     /// The To-tags of reliable provisionals no PRACK has acknowledged yet,
     /// each with when it was first sent (RFC 3262 §3, [`super::give_up`]).
@@ -418,7 +419,7 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
         let prack_200_at = super::prack_hold::due(st);
         let deferred_at =
             [super::answers::due(st), super::held_pracks::due(st)].into_iter().flatten().min();
-        let re_ring_at = super::re_ring::due(st);
+        let re_ring = super::re_ring::next(st);
         tokio::select! {
             inbound = inbox.recv_boxed() => {
                 match inbound {
@@ -504,7 +505,7 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
                 Box::pin(super::answers::fire(st, deferred_at)).await?;
                 Box::pin(super::held_pracks::fire(st, deferred_at)).await?;
             }
-            _ = super::re_ring::wait(&obs, role, st.rerung, re_ring_at), if super::re_ring::armed(st) => {
+            _ = super::re_ring::wait(&obs, role, re_ring.as_ref()), if re_ring.is_some() => {
                 Box::pin(super::re_ring::fire(st)).await?;
             }
         }

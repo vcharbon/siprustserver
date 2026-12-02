@@ -41,25 +41,26 @@ async fn a_silent_callee_whose_ring_was_lost_rings_again() {
         Expect::one(Branch::ABANDONED),
     );
     let ctx = CallCtx::new();
-    let notes = ctx.loss_notes();
-    tokio::spawn(async move {
+    let note_the_ring_lost = async {
         tokio::time::sleep(Duration::from_millis(500)).await;
-        notes.note(LostMessage {
+        let ring = rings_sent(&h, &bob).remove(0);
+        let id = sniff::identity(&ring.raw);
+        ctx.loss_notes().note(LostMessage {
             leg: Some("bob".to_string()),
             inbound: false,
             method: None,
             status: Some(180),
             cseq_method: "INVITE".to_string(),
             sdp: false,
-            call_id: String::new(),
-            from_tag: String::new(),
-            cseq: 1,
+            call_id: id.call_id.unwrap_or_default().to_string(),
+            from_tag: sniff::from_tag(&ring.raw),
+            cseq: id.cseq.unwrap_or_default(),
             reliable: false,
-            to_tag: String::new(),
+            to_tag: id.to_tag.unwrap_or_default().to_string(),
             arrived_before: vec![],
         });
-    });
-    let verdict = run_built_actor_call(call, &env, &ctx).await;
+    };
+    let (verdict, ()) = tokio::join!(run_built_actor_call(call, &env, &ctx), note_the_ring_lost);
     assert_eq!(verdict.branch(), Some("abandoned"), "{verdict:?}");
     h.finish().await;
 }
