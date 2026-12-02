@@ -74,9 +74,10 @@ structural. The decision layer never needs to echo the `sip_headers` it was show
 
 The image is scoped to the consult in flight, and that scope is the invariant. Every consult
 restates it, empty when the failure drew no peer final (a ring deadline, a transaction timeout).
-A final that answers something else (a setup deadline, a capacity refusal, a media-service
-failure, a refused redirect) carries none of it, so a superseded attempt's `Warning` and
-`Retry-After` never diagnose a peer that was not contacted.
+A final the stack mints with a status of its own (a setup deadline, a capacity refusal, a
+media-service failure, a refused redirect, the message cap, a missing generation) carries none of
+it, so a superseded attempt's `Warning` never diagnoses a peer that was not contacted. An
+embedder that registers the announcement service, or answers the consult `Refused`, restates it.
 
 No allow-list filters the image, so a decision-authored final restates the failing peer's
 `Server` and its `Allow`, though the a-face responder is this stack, which states no `Server` of
