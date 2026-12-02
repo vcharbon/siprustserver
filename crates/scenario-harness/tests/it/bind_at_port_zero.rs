@@ -36,10 +36,11 @@ async fn a_sut_bound_at_port_zero_is_recorded_at_the_port_the_os_gave() {
     );
     let alice = h.agent("alice", "127.0.0.1:0").await;
     let bob = h.agent("bob", "127.0.0.1:0").await;
-    let (_peer, peer_addr) = h.bind_peer("carol", "127.0.0.1:0").await;
+    let (peer, peer_addr) = h.bind_peer("carol", "127.0.0.1:0").await;
     let (sut, sut_addr) = h.bind_sut("sut", "127.0.0.1:0").await;
     assert_ne!(sut_addr.port(), 0, "the SUT's address is the port the OS gave");
     assert_eq!(sut_addr, sut.local_addr());
+    assert_eq!(peer_addr, peer.local_addr(), "the peer's address is the port the OS gave");
 
     let mut options =
         alice.request(OutOfDialogMethod::Options, &bob).through(sut_addr).send().await;
