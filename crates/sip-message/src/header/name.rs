@@ -3,6 +3,7 @@
 //! stores per line.
 
 use super::id::HeaderKey;
+use crate::parser::custom::compact_forms::{compact_form_canonical, expanded_name};
 use crate::sip_str::SipStr;
 
 /// Declares the known-name variants and their canonical wire spellings in one
@@ -159,20 +160,25 @@ impl HeaderName {
     }
 
     /// The identity of a parsed header name. An extension header shares the
-    /// message image with its `SipStr` rather than copying its bytes.
+    /// message image with its `SipStr` rather than copying its bytes; one
+    /// named by its compact form is named by its long name.
     pub fn of(name: &SipStr) -> HeaderName {
-        Self::known(name.as_str()).unwrap_or_else(|| HeaderName::Other(name.clone()))
+        Self::known(name.as_str()).unwrap_or_else(|| match compact_form_canonical(name.as_str()) {
+            Some(long) => HeaderName::Other(SipStr::from_static(long)),
+            None => HeaderName::Other(name.clone()),
+        })
     }
 
     /// The header this name identifies: a unit variant by its id, and an
     /// [`Other`](Self::Other) that spells a known name — a compact form, an
-    /// odd casing — by that known name's id.
+    /// odd casing — by that known name's id; an extension header by its long
+    /// name, whichever form spells it.
     pub fn key(&self) -> HeaderKey<'_> {
         match (self.id(), self) {
             (Some(id), _) => HeaderKey::Known(id),
             (None, HeaderName::Other(text)) => match HeaderId::of(text.as_str()) {
                 Some(id) => HeaderKey::Known(id),
-                None => HeaderKey::Extension(text.as_str()),
+                None => HeaderKey::Extension(expanded_name(text.as_str())),
             },
             (None, _) => HeaderKey::Extension(self.as_wire_str()),
         }
@@ -200,8 +206,10 @@ impl std::fmt::Display for HeaderName {
 }
 
 impl From<&str> for HeaderName {
+    /// The header `name` names, an extension header named by its compact
+    /// form named by its long name.
     fn from(name: &str) -> Self {
-        Self::known(name).unwrap_or_else(|| HeaderName::Other(SipStr::owned(name)))
+        Self::known(name).unwrap_or_else(|| HeaderName::Other(SipStr::owned(expanded_name(name))))
     }
 }
 

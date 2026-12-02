@@ -270,8 +270,12 @@ mod tests {
     #[test]
     fn the_compact_form_map_is_every_registered_compact_form_the_stack_knows() {
         let forms = compact_forms();
-        assert_eq!(forms.len(), 15, "{forms:?}");
+        assert_eq!(forms.len(), 19, "{forms:?}");
         for (compact, canonical) in [
+            ("a", "Accept-Contact"),
+            ("d", "Request-Disposition"),
+            ("j", "Reject-Contact"),
+            ("y", "Identity"),
             ("b", "Referred-By"),
             ("o", "Event"),
             ("r", "Refer-To"),

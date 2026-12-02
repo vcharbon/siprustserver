@@ -1,7 +1,10 @@
-//! Compact header form expansion: the forms of RFC 3261 §7.3.3, Event's `o`
-//! and Allow-Events' `u` (RFC 6665 §8.2.1), Refer-To's `r` (RFC 3515 §2.1),
-//! Referred-By's `b` (RFC 3892 §3) and Session-Expires's `x` (RFC 4028 §4).
-//! This table is the one every reader of a header name consults.
+//! Compact header form expansion: every compact form the IANA registry of
+//! SIP header fields lists, and no other. The forms of RFC 3261 §7.3.3,
+//! Event's `o` and Allow-Events' `u` (RFC 6665 §8.2.1), Refer-To's `r` (RFC
+//! 3515 §2.1), Referred-By's `b` (RFC 3892 §3), Session-Expires's `x` (RFC
+//! 4028 §4), Accept-Contact's `a`, Reject-Contact's `j` and
+//! Request-Disposition's `d` (RFC 3841), and Identity's `y` (RFC 8224). This
+//! table is the one every reader of a header name consults.
 
 use super::scanner::Span;
 use crate::sip_str::{SharedText, SipStr};
@@ -37,11 +40,14 @@ fn canonical_of(name: &str) -> Option<&'static str> {
         return None;
     };
     match letter.to_ascii_lowercase() {
+        b'a' => Some("Accept-Contact"),
         b'b' => Some("Referred-By"),
         b'c' => Some("Content-Type"),
+        b'd' => Some("Request-Disposition"),
         b'e' => Some("Content-Encoding"),
         b'f' => Some("From"),
         b'i' => Some("Call-ID"),
+        b'j' => Some("Reject-Contact"),
         b'k' => Some("Supported"),
         b'l' => Some("Content-Length"),
         b'm' => Some("Contact"),
@@ -52,6 +58,7 @@ fn canonical_of(name: &str) -> Option<&'static str> {
         b'u' => Some("Allow-Events"),
         b'v' => Some("Via"),
         b'x' => Some("Session-Expires"),
+        b'y' => Some("Identity"),
         _ => None,
     }
 }
