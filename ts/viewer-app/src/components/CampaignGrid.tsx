@@ -5,7 +5,7 @@ import type { Campaign } from "../api.ts"
 import type { Grid, GridCell } from "../campaign-history.ts"
 
 const tip = (label: string, cell: GridCell): string =>
-  `${label} · ${cell.lane} · #${cell.run}: ${cell.worst === "none" ? "—" : `${cell.failing}/${cell.ran} ✗`}`
+  `${label} · ${cell.lane} · #${cell.run}: ${cell.worst === "none" ? "—" : `${cell.failing}/${cell.ran} ✗${cell.stated > 0 ? ` · ${cell.stated} ≈` : ""}`}`
 
 export const CampaignGrid = ({ view, grid, lanes, run, onCase }: {
   readonly view: Campaign

@@ -81,9 +81,9 @@ describe("the run grid", () => {
     const lanes = [{ ...run.lanes[0]!, results: [result("fam-a/one", "pass"), result("fam-a/two", "error"), stated] }]
     const view: Campaign = { ...VIEW, runs: [{ ...run, lanes }] }
     const g = grid(view, ["lane-x"])
-    expect(g.rows.map((row) => [row.name, row.cells.map((c) => `${c.worst}:${c.failing}/${c.ran}`)])).toEqual([
-      ["fam-a", ["error:1/2"]],
-      ["fam-b", ["stated:0/1"]]
+    expect(g.rows.map((row) => [row.name, row.cells.map((c) => `${c.worst}:${c.failing}/${c.ran}:${c.stated}≈`)])).toEqual([
+      ["fam-a", ["error:1/2:0≈"]],
+      ["fam-b", ["stated:0/1:1≈"]]
     ])
     expect(verdictOf(stated)).toBe("stated")
     expect([verdictOf(result("x", "pass")), verdictOf(undefined)]).toEqual(["pass", "none"])

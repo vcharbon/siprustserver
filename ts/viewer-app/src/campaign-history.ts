@@ -26,6 +26,8 @@ export interface GridCell {
   readonly lane: string
   readonly worst: Verdict
   readonly failing: number
+  /** Of the cases that ran, those passing with stated differences. */
+  readonly stated: number
   readonly ran: number
 }
 
@@ -56,14 +58,16 @@ export const grid = (view: Campaign, lanes: readonly string[]): Grid => {
     const run = runs.find((r) => r.id === runId)
     let worst: Verdict = "none"
     let failing = 0
+    let stated = 0
     let ran = 0
     for (const caseId of caseIds) {
       const verdict = verdictOf(resultOf(run, lane, caseId))
       worst = worse(worst, verdict)
       if (verdict !== "none") ran += 1
       if (verdict === "failure" || verdict === "error") failing += 1
+      if (verdict === "stated") stated += 1
     }
-    return { run: runId, lane, worst, failing, ran }
+    return { run: runId, lane, worst, failing, stated, ran }
   }
   const cellsOf = (caseIds: readonly string[]) =>
     lanes.flatMap((lane) => runs.map((run) => cellOf(caseIds, run.id, lane)))
