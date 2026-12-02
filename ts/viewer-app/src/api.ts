@@ -1084,8 +1084,9 @@ export type VerificationAnswer = "pass" | "fail" | "not-checkable" | "pending"
 /**
  * One verification line of a cell, a batch or a job: a named question, who
  * answered it and how; its detail's `step`, `expected`, `seen` and `side`
- * where stated. A `waived` failure is a known bug of the lane; an
- * `informative` line never decides the cell.
+ * where stated. A `waived` failure is a known bug of the lane; a `stated`
+ * one a difference the lane states its system has; an `informative` line
+ * never decides the cell.
  */
 export interface VerificationLine {
   readonly name: string
@@ -1095,15 +1096,19 @@ export interface VerificationLine {
   readonly detail: Readonly<Record<string, unknown>> | null
   readonly informative: boolean
   readonly waived: boolean
+  /** Absent where the server states none. */
+  readonly stated?: boolean
 }
 
 /**
  * A cell's status: the final status its lines give a cell that ran (`pass`,
- * `fail`, `fail, still verifying`, `ok so far`, `unverified`), or why it did
- * not run (`excluded`, `not runnable`, `not ported`, `error`).
+ * `pass, with stated differences`, `fail`, `fail, still verifying`,
+ * `ok so far`, `unverified`), or why it did not run (`excluded`,
+ * `not runnable`, `not ported`, `error`).
  */
 export type CellStatus =
   | "pass"
+  | "pass, with stated differences"
   | "fail"
   | "fail, still verifying"
   | "ok so far"

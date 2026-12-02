@@ -258,7 +258,7 @@ export const layer = Layer.effect(
     const linesOf = (runIds: ReadonlyArray<string>) =>
       Effect.map(
         sql<LineRow>`
-          SELECT run_id, case_id, batch_id, job_id, name, source, answer, message, detail, informative, waived
+          SELECT run_id, case_id, batch_id, job_id, name, source, answer, message, detail, informative, waived, stated
           FROM verifications WHERE scope = 'cell' AND run_id = ANY(${runIds}::bigint[])
           ORDER BY run_id, case_id, ordinal
         `,

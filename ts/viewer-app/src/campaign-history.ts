@@ -1,7 +1,7 @@
 /**
  * A campaign over its runs, oldest first: the run grid (one row per group, a
  * case under each of its groups, under its family where it has none, one cell per run × lane holding the row's worst verdict,
- * failure over error over pass), and one case's history (its verdict per run
+ * failure over error over a pass with stated differences over pass), and one case's history (its verdict per run
  * and lane, the run labels that changed from the run before, and one flip row
  * per lane × check it ever failed, the runs where the verdict changed marked),
  * over the latest runs the case ran in on one of the lanes at least.
@@ -9,9 +9,14 @@
 import type { Campaign, CampaignCase, CampaignResult } from "./api.ts"
 import { checkKey, failedChecks, resultOf } from "./campaign-facets.ts"
 
-export type Verdict = CampaignResult["outcome"] | "none"
+/** A cell's verdict: its outcome, a pass with stated differences apart (`stated`), `none` where it did not run. */
+export type Verdict = CampaignResult["outcome"] | "stated" | "none"
 
-const RANK: Readonly<Record<Verdict, number>> = { failure: 3, error: 2, pass: 1, none: 0 }
+const RANK: Readonly<Record<Verdict, number>> = { failure: 4, error: 3, stated: 2, pass: 1, none: 0 }
+
+/** `result`'s verdict, `none` where there is no result. */
+export const verdictOf = (result: CampaignResult | undefined): Verdict =>
+  result === undefined ? "none" : result.status === "pass, with stated differences" ? "stated" : result.outcome
 
 /** The worse of two verdicts. */
 export const worse = (a: Verdict, b: Verdict): Verdict => (RANK[b] > RANK[a] ? b : a)
@@ -53,7 +58,7 @@ export const grid = (view: Campaign, lanes: readonly string[]): Grid => {
     let failing = 0
     let ran = 0
     for (const caseId of caseIds) {
-      const verdict: Verdict = resultOf(run, lane, caseId)?.outcome ?? "none"
+      const verdict = verdictOf(resultOf(run, lane, caseId))
       worst = worse(worst, verdict)
       if (verdict !== "none") ran += 1
       if (verdict === "failure" || verdict === "error") failing += 1
@@ -108,7 +113,7 @@ export const history = (
   const verdicts: Record<string, Array<Verdict>> = {}
   const keys: Array<{ lane: string; key: string }> = []
   for (const lane of lanes) {
-    verdicts[lane] = runs.map((run) => resultOf(run, lane, caseId)?.outcome ?? "none")
+    verdicts[lane] = runs.map((run) => verdictOf(resultOf(run, lane, caseId)))
     for (const run of runs) {
       const result = resultOf(run, lane, caseId)
       if (result === undefined || result.outcome !== "failure") continue

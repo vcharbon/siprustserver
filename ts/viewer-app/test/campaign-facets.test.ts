@@ -239,6 +239,27 @@ describe("the status and line facets of a run", () => {
     ])
   })
 
+  it("count a pass with stated differences apart from a pass, and its stated lines by their mark", () => {
+    const stated: Campaign = {
+      ...view,
+      runs: [run(1, {
+        "lane-x": [
+          ...view.runs[0]!.lanes[0]!.results.filter((one) => one.caseId !== "fam-b/four"),
+          { ...ok("fam-b/four"), status: "pass, with stated differences", lines: [line("call", "fail", { stated: true }), line("cleanup", "pass")] }
+        ]
+      })]
+    }
+    const f = facets(stated, 1, undefined, ALL_FILTERS, NO_SELECTION)
+    expect(f.statuses).toEqual([
+      { status: "pass", calls: 1 },
+      { status: "pass, with stated differences", calls: 1 },
+      { status: "fail", calls: 1 },
+      { status: "unverified", calls: 1 }
+    ])
+    expect(f.lines.find((one) => one.key === "call fail stated")).toEqual({ key: "call fail stated", calls: 1 })
+    expect(f.matching.map((m) => m.caseId)).not.toContain("fam-b/four")
+  })
+
   it("state an unverified call as the lines it could not check, never as one no call was judged in", () => {
     const f = facets(view, 1, undefined, ALL_FILTERS, NO_SELECTION)
     expect(f.checks.map((c) => c.key)).toContain("unverified cdr")

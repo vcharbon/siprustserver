@@ -3,8 +3,10 @@
  * bundle it wrote: `error` when no call was judged (refused, environment,
  * panicked: exit 2–4), `failure` when the verdict failed (a check, or a
  * gate it charges, the cleanup among them) or the RFC audit gated, else
- * `pass`. The message names each failed check on a line of its own, read off
- * `verdict.json` and `rfc.json`; an error's is the tool's own summary. A
+ * `pass`. A verdict failure the lane states as a difference of its system
+ * fails nothing: it is a stated check (`stated.ts`). The message names each
+ * failed check on a line of its own, read off `verdict.json` and `rfc.json`,
+ * a pass with stated checks counts them; an error's is the tool's own summary. A
  * failure's checks are typed by the pack's {@link Typer} off the bundle and
  * the compiled case; the lines the lane answered in process off
  * `verifications.json` where the cell wrote it, and the audit's line off
@@ -16,6 +18,8 @@
  * of a collector no part of the lane answers is skipped where it would pass,
  * naming the claims not requested (`claims.ts`).
  */
+import { Verification } from "@sip/contracts"
+import * as LaneDifferences from "@sip/rig/lane-differences"
 import { answeredOf, VERIFICATIONS_FILE } from "@sip/store/cell-lines"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -24,6 +28,7 @@ import * as path from "node:path"
 import { type Cell, type CellResult, errored, type Lane, skippedOf } from "./cell.js"
 import * as CheckLines from "./check-lines.js"
 import { notRequestedOf } from "./claims.js"
+import { type Stated, statedOf } from "./stated.js"
 import type { Check } from "@sip/store/campaign-results"
 
 const Verdict = Schema.Struct({
@@ -80,8 +85,48 @@ export const readJson = <S extends Schema.Top>(file: string, schema: S) =>
 export const readAny = (file: string, fallback: unknown) =>
   readJson(file, Schema.Unknown).pipe(Effect.map((read) => (read._tag === "Some" ? read.value : fallback)))
 
-/** The cell's result on `lane` from the tool's `exit` code, its `summary` line and its `bundle`, a failure's checks typed by `typer`. */
-export const judge = <C extends Cell>(typer: Typer, lane: Lane, cell: C, exit: number, summary: string, bundle: string) =>
+/** The verdict failures a lane line states it was charged with (`detail.failures`). */
+const chargedOf = (line: Verification.Verification): ReadonlyArray<number> => {
+  const failures = line.detail?.["failures"]
+  return Array.isArray(failures) ? failures.filter((at): at is number => typeof at === "number") : []
+}
+
+/**
+ * Whether a line the lane answered fails the cell beyond the failures its
+ * lane states: a deciding failure charged with none, or with one `stated`
+ * does not hold.
+ */
+const failsBeyond = (line: Verification.Verification, stated: ReadonlyMap<number, Stated>): boolean => {
+  if (line.answer !== "fail" || !Verification.decides(line)) return false
+  const charged = chargedOf(line)
+  return charged.length === 0 || charged.some((at) => !stated.has(at))
+}
+
+/** `checks` with each one a verdict failure `stated` holds marked as that difference. */
+const markedOf = (checks: ReadonlyArray<Check>, stated: ReadonlyMap<number, Stated>): ReadonlyArray<Check> =>
+  checks.map((check) => {
+    const difference = check.failure === undefined ? undefined : stated.get(check.failure)
+    return difference === undefined ? check : { ...check, stated: difference }
+  })
+
+/**
+ * The cell's result on `lane` from the tool's `exit` code, its `summary` line
+ * and its `bundle`, its checks typed by `typer`, each verdict failure the
+ * lane's `differences` state marked as a difference, never a failure
+ * (`stated.ts`). A cell whose every verdict failure is stated passes, its
+ * stated checks kept, where nothing else fails it: no gating RFC finding,
+ * and every failing line its lane answered (`verifications.json`, which it
+ * must have written) charged with stated failures alone.
+ */
+export const judge = <C extends Cell>(
+  typer: Typer,
+  lane: Lane,
+  cell: C,
+  exit: number,
+  summary: string,
+  bundle: string,
+  differences: LaneDifferences.Differences = LaneDifferences.NONE
+) =>
   Effect.gen(function*() {
     const base = { ...errored(lane, cell, ""), bundle }
     if (exit >= 2) {
@@ -96,12 +141,18 @@ export const judge = <C extends Cell>(typer: Typer, lane: Lane, cell: C, exit: n
     }
     const failures = verdict.value.failures ?? []
     const findings = rfc._tag === "Some" ? rfc.value.findings ?? [] : []
-    const lines = failures.map(failureLine)
-    for (const f of findings) if (f.gating) lines.push(`rfc ${f.rule}: ${f.detail}`)
-    const failed = verdict.value.status === "failed" || lines.length > 0 || exit === 1
-    if (failed && lines.length === 0) lines.push(summary.trim())
-    const checks = failed ? [...yield* typer({ failures, rfc: findings, bundle, cell })] : []
+    const stated = statedOf(differences, failures)
     const answered = answeredOf(yield* readAny(path.join(bundle, VERIFICATIONS_FILE), null))
+    const lines = failures.flatMap((failure, at) => (stated.has(at) ? [] : [failureLine(failure)]))
+    for (const f of findings) if (f.gating) lines.push(`rfc ${f.rule}: ${f.detail}`)
+    const explained = stated.size > 0 && stated.size === failures.length && answered !== null
+    const failed = lines.length > 0 ||
+      (answered ?? []).some((line) => failsBeyond(line, stated)) ||
+      (!explained && (verdict.value.status === "failed" || exit === 1))
+    if (failed && lines.length === 0) lines.push(summary.trim())
+    const typed = failed || stated.size > 0 ? markedOf(yield* typer({ failures, rfc: findings, bundle, cell }), stated) : []
+    const checks = failed ? typed : typed.filter((check) => check.stated !== undefined)
+    const counted = CheckLines.differencesLineOf(checks)
     const audit = CheckLines.auditLineOf(
       rfc._tag === "Some"
         ? { status: rfc.value.status, reason: rfc.value.reason, gating: findings.filter((f) => f.gating).length }
@@ -116,7 +167,7 @@ export const judge = <C extends Cell>(typer: Typer, lane: Lane, cell: C, exit: n
       rfcGating: rfc._tag === "Some" ? findings.filter((f) => f.gating).length : null,
       checks,
       status: failed ? "failure" : "pass",
-      message: lines.join("\n")
+      message: failed ? lines.join("\n") : counted?.message ?? ""
     } satisfies CellResult<C>
     const notRequested = failed ? undefined : notRequestedOf(lane, cell)
     return notRequested === undefined ? result : skippedOf(result, notRequested)

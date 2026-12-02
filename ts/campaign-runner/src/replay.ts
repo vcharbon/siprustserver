@@ -224,12 +224,19 @@ const describedOf = <C extends Cell>(
 
 /**
  * Whether `p`'s cell, its replay ended `exited`, failed or errored as its
- * batch's collectors see it: its judgement as it stands, the rig's
- * collectors still to come (`judge.ts`).
+ * batch's collectors see it: its judgement as it stands, the differences
+ * `found` states held as the result's are, the rig's collectors still to come
+ * (`judge.ts`).
  */
-const failedOwn = <C extends Cell>(pack: Pick<CampaignPack<C>, "typer">, lane: Lane, p: Placed<C>, exited: Exited) =>
+const failedOwn = <C extends Cell>(
+  pack: Pick<CampaignPack<C>, "typer">,
+  lane: Lane,
+  found: Pick<LaneView.View, "differences">,
+  p: Placed<C>,
+  exited: Exited
+) =>
   Effect.map(
-    judge(pack.typer, lane, p.cell, exited.code, exited.summary, p.bundle),
+    judge(pack.typer, lane, p.cell, exited.code, exited.summary, p.bundle, found.differences),
     (result) => result.status === "failure" || result.status === "error"
   )
 
@@ -272,7 +279,7 @@ export const rigCollectorsOf = <A, C extends Cell>(
       },
       cells: (value, end) =>
         Effect.flatMap(
-          Effect.forEach(placed, (p, at) => (end.judged ? failedOwn(pack, lane, p, exitedOf(value)[at]!) : Effect.succeed(true))),
+          Effect.forEach(placed, (p, at) => (end.judged ? failedOwn(pack, lane, found, p, exitedOf(value)[at]!) : Effect.succeed(true))),
           (failed) =>
             CollectedCells.describe(
               placed.flatMap((p, at) => unrun.has(p.cell.id) ? [] : [describedOf(pack, found, p, context.attempt, failed[at]!)]),
@@ -294,7 +301,7 @@ const describedAlone = <C extends Cell>(
   exited: Exited
 ) =>
   Effect.flatMap(
-    failedOwn(pack, lane, p, exited),
+    failedOwn(pack, lane, found, p, exited),
     (failed) => CollectedCells.describe([describedOf(pack, found, p, attempt, failed)], batchNameOf(lane, attempt))
   )
 
@@ -331,7 +338,8 @@ const withPlanes = <C extends Cell>(result: CellResult<C>, found: Pick<LaneView.
     : Effect.succeed(result)
 
 /**
- * Each cell of `batch` judged once its lane's cells ended, the pack's
+ * Each cell of `batch` judged once its lane's cells ended, under the
+ * differences `found` states, the pack's
  * additions to its bundle written first (`LaneHosting.bundled`), what the
  * rig's collectors answered of it joined (`cell.ts` `withCollected`), then the
  * planes it exercised on `found`, and handed to `landed`; every one an error
@@ -341,7 +349,7 @@ export const judgeAll = <C extends Cell>(
   pack: Pick<CampaignPack<C>, "typer">,
   hosting: Pick<LaneHosting<C, never, unknown>, "bundled">,
   lane: Lane,
-  found: Pick<LaneView.View, "chain">,
+  found: Pick<LaneView.View, "chain" | "differences">,
   placed: ReadonlyArray<Placed<C>>,
   batch: LaneBatch.Ended<ReadonlyArray<Ended>>,
   context: Pick<Context<C>, "landed">
@@ -349,7 +357,7 @@ export const judgeAll = <C extends Cell>(
   const unjudged = unjudgedOf(batch)
   return Effect.forEach(placed, (p, i) => {
     const { code, summary, startedAt } = batch.value[i]!
-    const judged = Effect.flatMap(judge(pack.typer, lane, p.cell, code, summary, p.bundle), (result) =>
+    const judged = Effect.flatMap(judge(pack.typer, lane, p.cell, code, summary, p.bundle, found.differences), (result) =>
       withPlanes(
         withCollected(
           unjudged !== undefined ? unjudgedAtEnd(result, unjudged) : result,

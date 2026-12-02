@@ -181,6 +181,47 @@ describe.skipIf(!Server.served)("verification lines", () => {
       expect(yield* statusesOf(runId)).toEqual([])
     })))
 
+  it("read a stated failure back with its mark, a cell passing beside one passing with stated differences", () =>
+    withStore(Effect.gen(function*() {
+      const runs = yield* Runs.Service
+      const lines = yield* Verifications.Service
+      const runId = yield* openRun
+      const stated: ReadonlyArray<Verifications.Line> = [
+        { name: "call", source: "interpreter", answer: "fail", stated: true, detail: { anchor: "B1 INVITE", field: "header(X-Example)" } },
+        { name: "cleanup", source: "lane gate", answer: "pass" }
+      ]
+      yield* runs.finish({
+        id: runId,
+        status: "done",
+        cases: [
+          cell("a", stated),
+          cell("b", [...stated, { name: "cdr", source: "judge", answer: "fail" }]),
+          cell("c", [{ name: "call", source: "interpreter", answer: "fail", stated: true }])
+        ]
+      })
+      expect(yield* lines.of({ scope: "cell", runId, caseId: "a" })).toEqual(stated)
+      expect(yield* statusesOf(runId)).toEqual([
+        { case_id: "a", status: "pass, with stated differences" },
+        { case_id: "b", status: "fail" },
+        { case_id: "c", status: "unverified" }
+      ])
+    })))
+
+  it("refuses a stated line that is no failure", async () => {
+    const exit = await withStore(Effect.gen(function*() {
+      const runs = yield* Runs.Service
+      const runId = yield* openRun
+      const refused = yield* Effect.exit(runs.finish({
+        id: runId,
+        status: "done",
+        cases: [cell("a", [{ name: "call", source: "interpreter", answer: "pass", stated: true }])]
+      }))
+      yield* runs.finish({ id: runId, status: "done", cases: [] })
+      return refused
+    }))
+    expect(Exit.isFailure(exit)).toBe(true)
+  })
+
   it("refuses a waived line that is no failure", async () => {
     const exit = await withStore(Effect.gen(function*() {
       const runs = yield* Runs.Service

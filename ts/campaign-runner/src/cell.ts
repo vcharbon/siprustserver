@@ -9,6 +9,7 @@
  */
 import { Verification } from "@sip/contracts"
 import type { Planes } from "@sip/rig"
+import type * as LaneDifferences from "@sip/rig/lane-differences"
 import type { Check } from "@sip/store/campaign-results"
 
 /** A lane a campaign run drives, in its short form (its catalog id less the pack's lane prefix). */
@@ -72,6 +73,8 @@ export interface Cell {
   readonly egress: string
   /** The lane timers the cell was compiled with, by name: a lane stating another value does not run it. */
   readonly laneTimers?: Readonly<Partial<Record<string, number>>>
+  /** The shapes its document has that a lane may leave out (`shapes.ts`); absent where it has none. */
+  readonly shapes?: ReadonlyArray<LaneDifferences.Shape>
   /**
    * The collectors its case claims of that no part of a lane answers
    * (upstream ADR-0060 appendix §4): a run that passes it skips it, naming
@@ -93,7 +96,7 @@ export interface CellResult<C extends Cell = Cell> {
   readonly lane: Lane
   readonly cell: C
   readonly status: Status
-  /** What failed, one line per failed check; empty on a pass. */
+  /** What failed, one line per failed check; on a pass, what its stated checks count, else empty. */
   readonly message: string
   /** The cell's bundle, where it wrote one. */
   readonly bundle?: string
@@ -103,7 +106,10 @@ export interface CellResult<C extends Cell = Cell> {
   readonly failedStep: string | null
   /** The gating findings of the RFC audit; null where the cell was not audited. */
   readonly rfcGating: number | null
-  /** Every failed check, typed; empty on a pass and on an error. */
+  /**
+   * Every failed check, typed, each one its lane states as a difference
+   * marked (`stated`); on a pass, the stated ones alone; empty on an error.
+   */
   readonly checks: ReadonlyArray<Check>
   /** The lines the lane answered in process (`verifications.json`), where the cell's bundle holds them. */
   readonly answered?: ReadonlyArray<Verification.Verification>
@@ -126,6 +132,10 @@ export interface Attempt {
   readonly failed: number
   readonly kept: boolean
 }
+
+/** The checks that fail `result`: its checks less the stated ones. */
+export const failedChecksOf = (result: Pick<CellResult, "checks">): ReadonlyArray<Check> =>
+  result.checks.filter((check) => check.stated === undefined)
 
 /** `result` skipped for `reason`: a cell that is neither a pass nor an error. */
 export const skippedOf = <C extends Cell>(

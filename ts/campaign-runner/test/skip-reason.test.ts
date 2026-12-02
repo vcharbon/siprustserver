@@ -1,13 +1,14 @@
 /**
  * Why a cell is skipped on a lane, over a fixture pack's refusals, in the
  * order the runner asks: a tag excluding it first (unless the case runs on its
- * own), then the pack's refusal of the lane, then an operation the lane binds
+ * own), then a shape of its case the lane leaves out, then the pack's refusal
+ * of the lane, then an operation the lane binds
  * none of, then a called endpoint the lane fixes no address for, then a need
  * the lane lacks (unless forced), then a lane timer the
  * lane does not state; the pack's refusal of the target last, and alone where
  * the lane is none of the catalog's.
  */
-import { LaneView } from "@sip/rig"
+import { LaneDifferences, LaneView } from "@sip/rig"
 import { describe, expect, it } from "vitest"
 import type { Cell } from "../src/cell.js"
 import { skipReasonOf } from "../src/phases.js"
@@ -61,6 +62,22 @@ describe("why a cell is skipped on a lane", () => {
 
   it("is the tag excluding it first, before the pack's lane refusal and a missing need", () => {
     expect(reason(cell({ tags: ["slow", "lane-refused"], needs: ["video"] }))).toMatch(/^excluded: slow on sim /)
+  })
+
+  it("is a shape its lane leaves out where no tag excludes it, before the pack's lane refusal, a case run on its own too", () => {
+    const leaving: LaneView.View = {
+      ...LANE,
+      differences: {
+        ...LaneDifferences.NONE,
+        leavesOut: [{ shape: "invite-resent-after-challenge", reason: "not a goal of the lane" }]
+      }
+    }
+    const shaped = cell({ tags: ["lane-refused"], shapes: ["invite-resent-after-challenge"] })
+    const left = "excluded: invite-resent-after-challenge on sim: not a goal of the lane"
+    expect(skipReasonOf(PACK, {}, OPTIONS, leaving, shaped)).toBe(left)
+    expect(skipReasonOf(PACK, {}, { ...OPTIONS, individually: true }, leaving, shaped)).toBe(left)
+    expect(skipReasonOf(PACK, {}, OPTIONS, leaving, cell())).toBeUndefined()
+    expect(reason(shaped)).toBe("not-runnable: the pack refuses sim")
   })
 
   it("is the pack's lane refusal where no tag excludes it, before a need the lane lacks", () => {

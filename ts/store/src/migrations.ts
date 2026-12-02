@@ -1087,6 +1087,39 @@ const ingestFailureKind = Effect.gen(function*() {
 export const INGEST_FAILURE_KIND = "23_ingest_failure_kind"
 
 /**
+ * A verification line's third mark, `stated` (`@sip/contracts`
+ * `Verification`): a failure the lane states as a difference of its system,
+ * which decides nothing; `cell_statuses` reads a cell whose deciding lines
+ * all pass beside one as `pass, with stated differences`.
+ */
+const statedLines = Effect.gen(function*() {
+  const sql = yield* SqlClient
+  yield* sql`
+    ALTER TABLE verifications ADD COLUMN stated boolean NOT NULL DEFAULT false
+      CHECK (NOT stated OR answer = 'fail')
+  `
+  yield* sql`
+    CREATE OR REPLACE VIEW cell_statuses AS
+    SELECT run_id, case_id,
+           CASE
+             WHEN bool_or(answer = 'fail') FILTER (WHERE deciding) THEN
+               CASE WHEN bool_or(answer = 'pending') FILTER (WHERE deciding) THEN 'fail, still verifying' ELSE 'fail' END
+             WHEN bool_or(answer = 'pending') FILTER (WHERE deciding) THEN 'ok so far'
+             WHEN bool_or(answer = 'not-checkable') FILTER (WHERE deciding) THEN 'unverified'
+             WHEN bool_and(NOT deciding) THEN 'unverified'
+             WHEN bool_or(stated) THEN 'pass, with stated differences'
+             ELSE 'pass'
+           END AS status
+    FROM (SELECT run_id, case_id, answer, stated, NOT informative AND NOT waived AND NOT stated AS deciding
+          FROM verifications WHERE scope = 'cell') lines
+    GROUP BY run_id, case_id
+  `
+})
+
+/** The key of the migration that marks a line a stated difference. */
+export const STATED_LINES = "24_stated_lines"
+
+/**
  * The migration record, static so `tsx` and a bundler both resolve it: the
  * filesystem loader would make the package's own layout a runtime dependency.
  */
@@ -1113,7 +1146,8 @@ export const record: Record<string, Effect.Effect<void, unknown, SqlClient>> = {
   [EVERY_BRANCH]: everyBranch,
   [DIRTY_RUNS_CURRENT]: dirtyRunsCurrent,
   [FOREIGN_KEY_INDEXES]: foreignKeyIndexes,
-  [INGEST_FAILURE_KIND]: ingestFailureKind
+  [INGEST_FAILURE_KIND]: ingestFailureKind,
+  [STATED_LINES]: statedLines
 }
 
 export const loader: Migrator.Loader = Migrator.fromRecord(record)

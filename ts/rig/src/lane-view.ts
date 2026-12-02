@@ -11,6 +11,7 @@ import type * as Arr from "effect/Array"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Lane from "./lane.js"
+import * as LaneDifferences from "./lane-differences.js"
 import * as Lanes from "./lanes.js"
 import { decoderOf, type Refusal, refuse } from "./manifest-file.js"
 
@@ -93,6 +94,8 @@ interface Common {
   /** Its SUT's timers. */
   readonly timers: Timers
   readonly tags: TagLists
+  /** The differences its system is stated to have from the reference; absent where it states none. */
+  readonly differences?: LaneDifferences.Differences
 }
 
 /** The built-in simulated lane. */
@@ -133,6 +136,10 @@ export const simulatedBuiltIn = (id: string, timers: Timers): Simulated => {
 
 const tagListsOf = (lane: Lane.LaneFile): TagLists => ({ run: lane.tags?.run ?? [], exclude: lane.tags?.exclude ?? [] })
 
+/** The view's `differences` key where `lane` states a `[differences]` table, else none. */
+const differencesOf = (lane: Lane.LaneFile): { readonly differences?: LaneDifferences.Differences } =>
+  lane.differences === undefined ? {} : { differences: LaneDifferences.differencesOf(lane.differences) }
+
 /** The keys of a lane file the built-in lane's own file may not state: its SUT is the in-process worker. */
 const SIMULATED_FIXED = ["timers", "pacing", "known_bugs", "order"] as const
 
@@ -155,7 +162,8 @@ export const simulatedOf = (loaded: Lanes.Loaded, timers: Timers): Result.Result
     capabilities: loaded.capabilities,
     chain: loaded.lane.target === undefined ? IN_PROCESS : chainOf(loaded.lane.target.chain),
     timers,
-    tags: tagListsOf(loaded.lane)
+    tags: tagListsOf(loaded.lane),
+    ...differencesOf(loaded.lane)
   })
 }
 
@@ -197,6 +205,7 @@ export const hostedOf = (loaded: Lanes.Loaded, simulatedId: string): Result.Resu
     capabilities: loaded.capabilities,
     chain: chainOf(target.chain),
     timers: lane.timers ?? {},
-    tags: tagListsOf(lane)
+    tags: tagListsOf(lane),
+    ...differencesOf(lane)
   })
 }

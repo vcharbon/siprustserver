@@ -48,6 +48,20 @@ describe("a cell's verification lines", () => {
     expect(html).toContain(`<span class="cp-dot vl-status failure" title="status">fail</span>`)
   })
 
+  it("mark a stated failure apart, its difference and reason in the tooltip, and a pass with stated differences in the head", () => {
+    const stated = line("call", "fail", {
+      message: "s3 header(X-Example) (stated: unjudged-header)",
+      stated: true,
+      detail: { difference: "unjudged-header", reason: "a header the system does not process" }
+    })
+    const passed = renderToStaticMarkup(
+      <VerificationLines lines={[line("cleanup", "pass"), stated]} status="pass, with stated differences" />
+    )
+    expect(passed).toContain(`<tr class="vl-aside"><td><span class="cp-dot stated" title="fail">✗</span>`)
+    expect(passed).toContain(`<span class="cp-tag vl-stated" title="unjudged-header: a header the system does not process">stated</span>`)
+    expect(passed).toContain(`<span class="cp-dot vl-status stated" title="status">pass, with stated differences</span>`)
+  })
+
   it("say none where the holder holds no line", () => {
     expect(renderToStaticMarkup(<VerificationLines lines={[]} />)).toContain(`<p class="muted">none</p>`)
   })
@@ -63,5 +77,11 @@ describe("a line's and a status's tone and key", () => {
   it("key a line by its name, answer and mark", () => {
     expect([lineKey(CDR), lineKey(WAIVED), lineKey(line("rfc-audit", "fail", { informative: true }))])
       .toEqual(["cdr fail", "call fail waived", "rfc-audit fail informative"])
+    expect(lineKey(line("call", "fail", { stated: true }))).toBe("call fail stated")
+  })
+
+  it("tone a pass with stated differences and a stated failure apart from a pass and a failure", () => {
+    expect(statusTone("pass, with stated differences")).toBe("stated")
+    expect([answerTone(line("x", "fail", { stated: true })), answerTone(line("x", "fail"))]).toEqual(["stated", "failure"])
   })
 })

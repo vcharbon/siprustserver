@@ -12,7 +12,8 @@
  *
  * A cell is skipped on a lane, never replayed and never an error, where a tag
  * leaves it out of a campaign on its lane (`excluded: …`, `selection.ts`),
- * forced or not, a case run on its own never; where the pack's lane says it
+ * forced or not, a case run on its own never; where its lane leaves out a
+ * case of its shape (`excluded: …`, `shapes.ts`), always; where the pack's lane says it
  * does not run it; where it asks for an operation its lane binds none of
  * (`operation-needs.ts`), forced or not; where its case needs a capability
  * its lane lacks, unless the run is forced (`needs.ts`); where it was compiled
@@ -42,6 +43,7 @@ import { report, type ReportPack, type ReportStore } from "./report.js"
 import type * as Results from "@sip/store/campaign-results"
 import { type CompiledCells, type LaneOutcome, PhaseFailed, type Phases } from "./run.js"
 import { exclusionOf, logLines, type Tagging } from "./selection.js"
+import { leftOutOf } from "./shapes.js"
 import { leftChangedOf, setupOf } from "./setup-phase.js"
 import { type TimerKeys, unrunnableOf as timerUnrunnableOf } from "./timers.js"
 
@@ -126,6 +128,7 @@ export const skipReasonOf = <C extends Cell, L extends LaneView.View>(
   (found === undefined
     ? undefined
     : exclusionOf(options.tagging, found, cell.tags, options.individually) ??
+      leftOutOf(found, cell.shapes ?? []) ??
       pack.laneUnrunnable(found, cell) ??
       unboundOperationsOf(found, cell) ??
       unplacedOf(found, cell) ??

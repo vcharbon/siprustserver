@@ -295,7 +295,8 @@ Full definitions: [docs/glossary/rig.md](docs/glossary/rig.md).
 - **Verification**: one named line of a cell, a batch or a job, with a source and an answer. Avoid: check (the RFC audit's), finding.
 - **Answer**: `pass`, `fail`, `not checkable` or `pending`.
 - **Not requested**: a verification the collection level or the lane did not ask for. It is no line.
-- **Final status**: what a cell's verifications come to: `pass`, `fail`, `fail, still verifying`, `ok so far`, `unverified`.
+- **Final status**: what a cell's verifications come to: `pass`, `pass, with stated differences`, `fail`, `fail, still verifying`, `ok so far`, `unverified`.
+- **Stated difference**: a failed header check the lane's `[differences]` states as its system's difference from the reference; a `stated` line, deciding nothing. Avoid: accepted delta, waiver.
 - **Attachment**: a kinded file on a job, a batch or a cell, in its holder's `attachments.jsonl`; an `attachments` row. Avoid: evidence (ADR-0055's).
 - **Collection level**: a named set of collector defaults a job is launched with.
 - **Required collector**: one no collection level and no lane switches off.

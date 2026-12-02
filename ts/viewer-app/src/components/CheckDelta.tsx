@@ -24,6 +24,7 @@ import { arrivedMessages } from "../campaign-arrived-message.ts"
 import { caseLink } from "../campaign-case-link.ts"
 import { checkMessages } from "../campaign-check-message.ts"
 import { statusOf } from "../campaign-facets.ts"
+import { verdictOf } from "../campaign-history.ts"
 import { exchangesAfter } from "../exchange-after.ts"
 import { cellDocument } from "../opening.ts"
 import { useLinkOrigin } from "../server-config.ts"
@@ -112,7 +113,9 @@ const CallDetails = ({ view, laneRun, result, caseId, run, lane }: {
       {result.lines !== undefined && (
         <VerificationLines lines={result.lines} status={statusOf(result)} sides={view.sides} />
       )}
-      {result.outcome === "pass" && <p className="cp-ok">✓ every check</p>}
+      {result.outcome === "pass" && (verdictOf(result) === "stated"
+        ? <p className="cp-stated">≈ every judged check · {(result.lines ?? []).filter((line) => line.stated === true).length} stated</p>
+        : <p className="cp-ok">✓ every check</p>)}
       {result.outcome === "error" && <pre className="cp-pre">{result.detail}</pre>}
       {result.checks.map((check, at) => {
         const target = targets[at]

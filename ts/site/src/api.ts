@@ -328,7 +328,8 @@ export const VerificationLineView = Schema.Struct({
   /** `step`, `expected`, `seen`, `side` where stated, and the pack's own keys beside them. */
   detail: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
   informative: Schema.Boolean,
-  waived: Schema.Boolean
+  waived: Schema.Boolean,
+  stated: Schema.Boolean
 })
 
 export type VerificationLineView = typeof VerificationLineView.Type
@@ -341,7 +342,8 @@ export const lineViewOf = (line: Verification.Verification): VerificationLineVie
   message: line.message ?? null,
   detail: line.detail ?? null,
   informative: line.informative === true,
-  waived: line.waived === true
+  waived: line.waived === true,
+  stated: line.stated === true
 })
 
 const TriageHttpHeader = Schema.Struct({ name: Schema.String, value: Schema.String })

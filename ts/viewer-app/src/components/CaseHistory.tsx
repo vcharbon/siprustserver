@@ -5,7 +5,7 @@
  * the file it was compiled from, folded), every check it makes marked per
  * lane (folded),
  * its verdict per run and lane, what changed between runs, the flip table, the
- * runs with their status, waived lines and deltas and, for a cell replayed more than once, its attempts,
+ * runs with their status, waived and stated lines and deltas and, for a cell replayed more than once, its attempts,
  * over the latest runs the case ran in unless every one is asked for.
  */
 import { type JSX, useState } from "react"
@@ -15,13 +15,13 @@ import { attemptLines } from "../campaign-attempts.ts"
 import { checkList } from "../campaign-checks.ts"
 import { exclusionsOf } from "../campaign-tags.ts"
 import { CaseReplay } from "./CampaignLaunch.tsx"
-import { history } from "../campaign-history.ts"
+import { history, type Verdict, verdictOf } from "../campaign-history.ts"
 import { sourceLines } from "../source-lines.ts"
 
 /** How many of the runs the case ran in the drawer shows before "show all". */
 const LATEST = 12
 
-const MARK: Readonly<Record<string, string>> = { pass: "✓", failure: "✗", error: "!", none: "—" }
+const MARK: Readonly<Record<Verdict, string>> = { pass: "✓", stated: "≈", failure: "✗", error: "!", none: "—" }
 
 /** A run's column head: its id, a partial run's marked with `°` and its scope as the tooltip. */
 const RunHead = ({ id, scope }: { readonly id: number; readonly scope: string | null }): JSX.Element => (
@@ -211,13 +211,16 @@ export const CaseHistory = ({ view, caseId, lanes, onClose, onDelta }: {
                     <td className="mono">#{run.id}</td>
                     <td className="mono">{lane}</td>
                     <td>
-                      <span className={`cp-dot ${result.outcome}`}>{MARK[result.outcome]}</span>
+                      <span className={`cp-dot ${verdictOf(result)}`}>{MARK[verdictOf(result)]}</span>
                       <div className="muted cp-small">{statusOf(result)}</div>
                     </td>
                     <td className="mono cp-small">
                       {result.checks.map((c) => <div key={`${c.anchor}${c.field}`}>✗ {c.anchor} · {c.field}</div>)}
                       {(result.lines ?? []).filter((line) => line.waived).map((line, at) => (
                         <div key={`waived${at}`} className="muted">waived {line.name}{line.message === null ? "" : ` · ${line.message}`}</div>
+                      ))}
+                      {(result.lines ?? []).filter((line) => line.stated === true).map((line, at) => (
+                        <div key={`stated${at}`} className="muted">≈ {line.message ?? line.name}</div>
                       ))}
                       {result.outcome === "error" && <div>{(result.detail ?? "").split("\n")[0]}</div>}
                       {result.unchecked !== undefined && <div className="muted">{result.unchecked}</div>}

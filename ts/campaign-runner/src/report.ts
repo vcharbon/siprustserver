@@ -6,9 +6,10 @@
  * campaign reports them, then reads the run back from the store and writes
  * from it: one line per cell on the console (its outcome, lane, case, bundle;
  * the lines failing it indented under it, each with its side, and its waived
- * ones; the status of a cell its lines leave unverified; a cell replayed more
+ * and stated ones; the status of a cell its lines leave unverified; a cell replayed more
  * than once, each attempt with its bundle and the kept one marked; what a
- * quick run did not judge), the counts per lane, `results.json` and
+ * quick run did not judge), the counts per lane (the passes with stated
+ * differences among the passes), `results.json` and
  * `junit.xml` in the run's directory, and the JUnit file where the run asked
  * for one elsewhere (`junit.ts`); a quick run writes no JUnit file.
  *
@@ -82,6 +83,7 @@ export const lines = (
         out.push(`        [${sideOf(line) ?? "untyped"}] ${labelOf(line)}: expected ${expected ?? "(no value)"}, seen ${seen ?? "(absent)"}`)
       }
       for (const line of r.verifications.filter((one) => one.waived === true)) out.push(`        waived: ${labelOf(line)}`)
+      for (const line of r.verifications.filter(Verification.isStated)) out.push(`        stated: ${labelOf(line)}`)
       if (status === "error") out.push(`        ${(r.errorDetail ?? "").split("\n")[0]}`)
       else if (outcome === "error") out.push(`        ${status}`)
       if (outcome === "skipped" || (r.skipped !== null && Results.ranUnchecked(r.skipped))) {
@@ -97,8 +99,9 @@ export const lines = (
     const unported = lane.results.filter((r) => r.skipped === Results.NOT_PORTED).length
     const excluded = lane.results.filter(Results.isExcluded).length
     const skipped = count("skipped") - unported - excluded
+    const stated = lane.results.filter((r) => Results.statusOf(r) === "pass, with stated differences").length
     const counts = [
-      `${count("pass")} passed`,
+      `${count("pass")} passed${stated === 0 ? "" : ` (${stated} with stated differences)`}`,
       `${count("failure")} failed`,
       `${count("error")} errored`,
       ...(skipped === 0 ? [] : [`${skipped} skipped`]),

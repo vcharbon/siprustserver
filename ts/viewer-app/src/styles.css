@@ -9,6 +9,8 @@
   --line-strong: #c8ccd4;
   --ok: #2e9e5b;
   --ok-bg: #e3f4ea;
+  --stated: #0f8282;
+  --stated-bg: #def2f2;
   --nok: #d23c3c;
   --nok-bg: #fbe6e6;
   --warn: #b9770e;
@@ -45,6 +47,8 @@
     --line-strong: #414957;
     --ok: #4cc27f;
     --ok-bg: #17321f;
+    --stated: #3cc4c4;
+    --stated-bg: #123131;
     --nok: #ff6b6b;
     --nok-bg: #3a1d1d;
     --warn: #e3a53a;
@@ -78,6 +82,8 @@
   --line-strong: #414957;
   --ok: #4cc27f;
   --ok-bg: #17321f;
+  --stated: #3cc4c4;
+  --stated-bg: #123131;
   --nok: #ff6b6b;
   --nok-bg: #3a1d1d;
   --warn: #e3a53a;
@@ -2344,6 +2350,7 @@ tr.rule-unrostered td {
 .campaign button.on { background: var(--acc-bg); border-color: var(--acc); color: var(--acc); }
 .campaign button:disabled { cursor: default; opacity: 0.5; }
 .cp-ok { color: var(--ok); }
+.cp-stated { color: var(--stated); }
 .cp-nok { color: var(--nok); }
 .cp-err { color: var(--warn); }
 
@@ -2404,6 +2411,7 @@ tr.rule-unrostered td {
 .cp-row:hover { background: var(--none-bg); }
 .cp-dot { display: inline-block; min-width: 1.6em; text-align: center; border-radius: 4px; padding: 0 3px !important; border: none !important; font-weight: 700; }
 .cp-dot.pass { color: var(--ok); background: var(--ok-bg) !important; }
+.cp-dot.stated { color: var(--stated); background: var(--stated-bg) !important; }
 .cp-dot.failure { color: var(--nok); background: var(--nok-bg) !important; }
 .cp-dot.error { color: var(--warn); background: var(--warn-bg) !important; }
 .cp-dot.none { color: var(--mute); background: var(--none-bg) !important; }
@@ -2430,6 +2438,7 @@ tr.rule-unrostered td {
 .cp-case { padding-left: 20px !important; }
 .cp-cell { display: block; width: 12px; height: 12px; border-radius: 2px; cursor: pointer; }
 .cp-cell.pass { background: var(--ok); }
+.cp-cell.stated { background: var(--stated); }
 .cp-cell.failure { background: var(--nok); }
 .cp-cell.error { background: var(--warn); }
 .cp-cell.none { background: var(--none); }
@@ -2871,6 +2880,8 @@ tr.rule-unrostered td {
 .vl-aside td { color: var(--mute); }
 .vl-status { font-weight: 600; font-size: 12px; padding: 1px 6px !important; }
 .cp-tag.vl-waived { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+.cp-tag.vl-stated { background: var(--stated-bg); color: var(--stated); border-color: transparent; }
 .cp-chip.vl-chip.pass { color: var(--ok); }
+.cp-chip.vl-chip.stated { color: var(--stated); }
 .cp-chip.vl-chip.failure { color: var(--nok); }
 .cp-chip.vl-chip.error { color: var(--warn); }

@@ -2,13 +2,21 @@
  * The verification lines of a cell, a batch or a job as a table: each line's
  * answer, name, source, message, and the step, expected, seen and side its
  * detail states, each text on one line with its whole in the tooltip, a
- * waived or informative line marked; the cell's status in the head where
+ * waived, stated or informative line marked; the cell's status in the head where
  * there is one.
  */
 import type { JSX } from "react"
 import type { CellStatus, VerificationLine } from "../api.ts"
 import { ANSWER_MARK, answerTone, detailOf, statusTone } from "../verification-lines.ts"
 import { SideTag } from "./CheckCard.tsx"
+
+/** A stated line's tooltip: its difference and the lane's reason, where its detail names them. */
+const statedTip = (line: VerificationLine): string => {
+  const difference = line.detail?.["difference"]
+  const reason = line.detail?.["reason"]
+  return [difference, reason].filter((part): part is string => typeof part === "string" && part !== "").join(": ") ||
+    "difference stated by the lane"
+}
 
 /** A cell's status as a chip toned like its dot. */
 export const StatusChip = ({ status }: { readonly status: CellStatus }): JSX.Element => (
@@ -47,13 +55,14 @@ export const VerificationLines = ({ lines, status, sides = [], title = "Lines", 
           {lines.map((line, at) => {
             const detail = detailOf(line)
             return (
-              <tr key={at} className={line.waived || line.informative ? "vl-aside" : undefined}>
+              <tr key={at} className={line.waived || line.informative || line.stated === true ? "vl-aside" : undefined}>
                 <td>
                   <span className={`cp-dot ${answerTone(line)}`} title={line.answer}>{ANSWER_MARK[line.answer]}</span>
                 </td>
                 <td className="mono">
                   {line.name}
                   {line.waived && <> <span className="cp-tag vl-waived" title="known bug of the lane">waived</span></>}
+                  {line.stated === true && <> <span className="cp-tag vl-stated" title={statedTip(line)}>stated</span></>}
                   {line.informative && <> <span className="cp-tag" title="decides nothing">informative</span></>}
                 </td>
                 <td className="muted">{line.source}</td>

@@ -120,7 +120,13 @@ const lineOf = (line: Verification.Verification): string => {
   const anchor = line.detail?.["anchor"]
   const field = line.detail?.["field"]
   const check = typeof anchor === "string" && typeof field === "string" ? ` [${anchor} ${field}]` : ""
-  const mark = line.waived === true ? " (waived)" : line.informative === true ? " (informative)" : ""
+  const mark = line.waived === true
+    ? " (waived)"
+    : line.stated === true
+    ? " (stated)"
+    : line.informative === true
+    ? " (informative)"
+    : ""
   return `${line.name}/${line.source}=${line.answer}${check}${mark}`
 }
 

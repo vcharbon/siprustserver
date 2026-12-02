@@ -57,9 +57,13 @@ const resultWord = (result: Result | undefined): string =>
     ? "pass"
     : `${result.status}${result.checks.length === 0 ? "" : `, ${plural(result.checks.length, "failed check")}`}`
 
+/** A line's mark, where it has one: what keeps it from deciding the cell. */
+const markOf = (line: Result["lines"][number]): string =>
+  line.waived ? " (waived)" : line.stated ? " (stated)" : line.informative ? " (informative)" : ""
+
 /** One verification line in a line: its name and source, its answer and marks, its message. */
 const verificationLine = (line: Result["lines"][number]): string =>
-  `- ${line.name} [${line.source}]: ${line.answer}${line.waived ? " (waived)" : line.informative ? " (informative)" : ""}${
+  `- ${line.name} [${line.source}]: ${line.answer}${markOf(line)}${
     line.message === null ? "" : `: ${line.message}`
   }`
 

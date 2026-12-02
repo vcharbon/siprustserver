@@ -12,7 +12,7 @@ import { Verification } from "@sip/contracts"
 import { Attachments, type Model } from "@sip/store"
 import * as Effect from "effect/Effect"
 import * as path from "node:path"
-import type { CellResult } from "./cell.js"
+import { type CellResult, failedChecksOf } from "./cell.js"
 import * as CheckLines from "./check-lines.js"
 import * as Results from "@sip/store/campaign-results"
 
@@ -38,7 +38,7 @@ export const failedLines = (
 /**
  * A cell's case result as the store holds it, its failed checks typed over
  * `own`: the lines of a cell that ran end with what the rig's collectors
- * answered of it.
+ * answered of it; a pass's lines hold its stated checks, which decide nothing.
  */
 export const caseResultOf = (own: CheckLines.Own, result: CellResult): Model.CaseResult => {
   const caseId = Results.caseIdOf(result.cell.ref, result.cell.subcase)
@@ -58,13 +58,13 @@ export const caseResultOf = (own: CheckLines.Own, result: CellResult): Model.Cas
         ...base,
         passed: true,
         mainError: null,
-        verifications: [...CheckLines.linesOf(own, [], result.answered, result.audit), ...collected]
+        verifications: [...CheckLines.linesOf(own, result.checks, result.answered, result.audit), ...collected]
       }
     case "skipped": {
       const skipped = result.skipped ?? result.message
       const lines = Results.ranUnchecked(skipped)
         ? [
-          ...CheckLines.linesOf(own, [], result.answered, result.audit),
+          ...CheckLines.linesOf(own, result.checks, result.answered, result.audit),
           ...(result.unchecked === undefined ? [] : [result.unchecked]),
           ...collected
         ]
@@ -78,7 +78,7 @@ export const caseResultOf = (own: CheckLines.Own, result: CellResult): Model.Cas
         mainError: { kind: "refused", rule: Results.ERROR_RULE, rfc: null, step: null, expected: null, detail: result.message }
       }
     case "failure": {
-      const first = result.checks[0]
+      const first = failedChecksOf(result)[0]
       return {
         ...base,
         passed: false,

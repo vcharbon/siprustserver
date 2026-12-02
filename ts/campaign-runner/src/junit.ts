@@ -15,7 +15,7 @@
  *   testcase, of the pack's run class).
  * - `<skipped>` for a cell that did not run, with its reason (`not ported`).
  *
- * `<system-out>` names the bundle, its waived lines, and attaches its verdict
+ * `<system-out>` names the bundle, its waived and stated lines, and attaches its verdict
  * and log (`[[ATTACHMENT|…]]`), or says why the log is missing.
  */
 import { Verification } from "@sip/contracts"
@@ -127,9 +127,10 @@ const systemOut = (
   options: Options
 ): string | undefined => {
   const waived = result.verifications.filter((line) => line.waived === true).map((line) => `waived: ${labelOf(line)}`)
+  const stated = result.verifications.filter(Verification.isStated).map((line) => `stated: ${labelOf(line)}`)
   const unchecked = result.skipped !== null && Results.ranUnchecked(result.skipped) ? [result.skipped] : []
-  if (bundle === undefined && waived.length === 0 && unchecked.length === 0) return undefined
-  const lines = [...(bundle === undefined ? [] : [`bundle: ${bundle}`]), ...unchecked, ...waived]
+  if (bundle === undefined && waived.length === 0 && stated.length === 0 && unchecked.length === 0) return undefined
+  const lines = [...(bundle === undefined ? [] : [`bundle: ${bundle}`]), ...unchecked, ...waived, ...stated]
   if (bundle !== undefined) lines.push(`[[ATTACHMENT|${path.join(bundle, "verdict.json")}]]`)
   const log = result.log
   const logFile = bundle === undefined ? undefined : options.logs?.get(bundle)

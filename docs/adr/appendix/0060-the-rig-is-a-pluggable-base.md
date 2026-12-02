@@ -397,21 +397,33 @@ probe  = "./probe"             # optional
 
 A line: `name`, `source` (the interpreter, the RFC audit, the backend double, the in-process
 seam, a collector or a judge), `answer`, `message`, and an optional `detail` the site renders
-when present: `step`, `expected`, `seen`, `side`. Two marks: `informative` (it never decides the
-cell) and `waived` (a failure the lane file lists as a known bug). An expected failure a case
-declares is a `pass` of the line that expected it.
+when present: `step`, `expected`, `seen`, `side`. Three marks: `informative` (it never decides
+the cell), `waived` (a failure the lane file lists as a known bug) and `stated` (a failure that
+is a difference the lane's `[differences]` states its system has, §11; its detail names the
+difference and its reason). An expected failure a case declares is a `pass` of the line that
+expected it.
 
 A cell that ran:
 
-| Its lines, informative and waived ones aside | Final status | JUnit |
+| Its lines, informative, waived and stated ones aside | Final status | JUnit |
 |---|---|---|
+| all `pass`, a `stated` failure beside them | `pass, with stated differences` | passed |
 | all `pass` | `pass` | passed |
 | one `fail`, none pending | `fail` | failure, typed by `side` |
 | one `fail`, some pending | `fail, still verifying` | (job still open) |
 | no `fail`, some pending | `ok so far` | (job still open) |
 | no `fail`, none pending, one `not checkable` | `unverified` | error |
 
-A cell that did not run keeps the outcome it has today, with its reason: `excluded` (a tag),
+The campaign's judge marks a verdict failure `stated` where the lane's `[differences]` states
+it; the stated ones are lines of the cell whatever its status, and an informative `differences`
+line counts them (how many, on how many headers, per difference with its reason). A cell
+passes with stated differences only where each of its verdict failures is stated, no RFC
+finding gates, and each failing line its lane answered (`verifications.json`, which it must
+have written) is charged with stated failures alone; else it fails, its stated lines beside
+its failures.
+
+A cell that did not run keeps the outcome it has today, with its reason: `excluded` (a tag, or
+a shape of case its lane leaves out),
 `not runnable` (a need or an operation the lane lacks), `not ported`, each a JUnit skip, and
 `error` (the cell could not be driven), a JUnit error. A verification the job's collection
 level or the lane did not ask for is *not requested*: no line, and no effect on the status.
@@ -506,6 +518,17 @@ timing_tolerance_ms = 20
 [timers]                       # the system's own timers a case may name, in ms
 keepalive_ms = 30000
 known_bugs = ["…"]             # failures this lane waives
+[differences]                  # what its system is stated to do otherwise than the reference
+judged_headers = ["From", "To", "Supported"]   # a header check on any other one is stated
+unjudged = "a header the system does not process"
+[[differences.named]]          # a design difference on a judged header
+name = "own-option-tag"
+header = "Supported"
+adds = ["replaces"]            # the tokens the system adds to the list the reference carries
+reason = "…"
+[[differences.leaves_out]]     # a shape of case the lane does not replay
+shape = "invite-resent-after-challenge"
+reason = "…"
 [parts]
 records-store = "lab-a"        # targets/records-store/lab-a.toml
 [tags]
@@ -533,6 +556,26 @@ The base's hosted lane stands its B2BUA runner on one address for both sides of 
 element whose `called_side` differs from its `caller_side` is refused there as not built. A file
 stating `ingress` or `endpoint_host` in `[sip]`, the form before the chain, is refused naming
 where they go.
+
+`[differences]` states what a lane's system does otherwise than the reference a case was cut
+from, so that a cell shows it apart from a failure (§8). Only a header check that did not hold
+(`check-failed` on `header(<Name>)`, its op `eq` or `exists`) can be stated: the start line, the
+sequence of the messages, a body, a dialled user and a timer are always judged.
+
+- `judged_headers`: where it is stated, a header check on any other header is a difference of
+  the class `unjudged-header`, for the reason `unjudged` states; the two are stated together.
+- `[[differences.named]]`: a known design difference on a judged header, `adds` the tokens the
+  system's list carries beside every token the step's failing rows of the header state; a list
+  lacking a token, or holding one neither the rows nor `adds` name, still fails.
+- `[[differences.leaves_out]]`: a shape of case the lane does not replay; such a cell is
+  skipped `excluded: <shape> on <lane>: <reason>`, a case run on its own too. The shapes the
+  base reads: `invite-resent-after-challenge`, a leg sending a dialog-creating INVITE after it
+  took a 401 or a 407 to an INVITE (RFC 3261 §22.2).
+
+Header names compare as RFC 3261 §7.3.1 reads them, letter case aside and a compact form as its
+full name. The loader refuses a header stated twice so read, a named difference on a header
+`judged_headers` leaves out, a name or a shape stated twice, a shape the base does not read, and
+a reason over 300 characters. A lane stating no `[differences]` judges every failure as before.
 
 A case states the planes it injects (`planes`, beside its document: `signalling`, `media`, or
 both; `signalling` where it states none, and `signalling` beside `media` where it states

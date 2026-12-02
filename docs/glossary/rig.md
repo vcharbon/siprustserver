@@ -182,9 +182,15 @@ legs, timeline, claims, records, verifications so far, directory, tags and needs
 **Verification**:
 One named line of a cell, a batch or a job, with a source (the interpreter, the RFC audit, the
 backend double, the in-process seam, a collector or a judge), an answer, a message and an optional
-detail. It may be marked `informative` (it never decides the cell) or `waived` (a known bug the
-lane file lists).
+detail. It may be marked `informative` (it never decides the cell), `waived` (a known bug the
+lane file lists) or `stated` (a **stated difference**).
 _Avoid_: **Check** (a declared assertion of the RFC audit), "finding".
+
+**Stated difference**:
+A failed header check that the lane file's `[differences]` states as a difference of its system
+from the reference: a header the lane does not judge, or a named design difference on one it
+judges. It is a `stated` line of the cell, and decides nothing.
+_Avoid_: "accepted delta" (a delta rule's class, ADR-0062), "waiver".
 
 **Answer**:
 `pass`, `fail`, `not checkable` or `pending`. A collector or a judge that fails or times out
@@ -197,8 +203,9 @@ A verification the job's collection level or the lane did not ask for. It is no 
 affect the final status; the job says why.
 
 **Final status**:
-What the verifications of a cell that ran come to, informative and waived ones aside: `pass`
-(all pass), `fail` (one fails, none pending), `fail, still verifying`, `ok so far` (none fails,
+What the verifications of a cell that ran come to, informative, waived and stated ones aside:
+`pass` (all pass), `pass, with stated differences` (all pass, a stated difference beside them),
+`fail` (one fails, none pending), `fail, still verifying`, `ok so far` (none fails,
 some pending) or `unverified` (none fails or is pending, one is not checkable, or no line decides
 the cell).
 

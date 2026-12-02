@@ -18,6 +18,7 @@ import * as Result from "effect/Result"
 import type { Cell, Checked } from "./cell.js"
 import { checkedOf } from "./checked.js"
 import { unansweredOf } from "./claims.js"
+import { shapesOf } from "./shapes.js"
 
 const { CALL_RECORDS } = Postcondition
 
@@ -74,11 +75,13 @@ export interface Placing {
 
 /**
  * The runner's cell for the source cell `answered`, placed as `placing` says,
- * asking for the operations its document's steps inject; a pack's cell adds
+ * asking for the operations its document's steps inject, with the shapes its
+ * document has (`shapes.ts`); a pack's cell adds
  * its own fields beside it.
  */
 export const cellOfSource = ({ compiled, notRequested }: Answered, placing: Placing): Cell => {
   const operations = OperationStep.operationsOf(compiled.document)
+  const shapes = shapesOf(compiled.document)
   return {
     id: compiled.id,
     ref: compiled.case,
@@ -98,6 +101,7 @@ export const cellOfSource = ({ compiled, notRequested }: Answered, placing: Plac
     planes: Planes.askedOf(compiled.planes),
     egress: placing.egress,
     notRequested,
-    ...(operations.length === 0 ? {} : { operations })
+    ...(operations.length === 0 ? {} : { operations }),
+    ...(shapes.length === 0 ? {} : { shapes })
   }
 }

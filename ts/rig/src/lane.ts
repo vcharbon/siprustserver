@@ -6,7 +6,9 @@
  * across it, and on a real lane where the rig's endpoints bind at the chain's
  * two ends; on a real lane its SIP lifecycle (`[sip]`) and backend
  * (`[backend]`); its pacing, its
- * system's timers a case names, the failures it waives, its order, its tags;
+ * system's timers a case names, the failures it waives, the differences its
+ * system is stated to have (`[differences]`, `lane-differences.ts`), its
+ * order, its tags;
  * the parts it names by kind (`[parts]`, `part.ts`); its collectors' wiring
  * (`[collectors]`, `collection.ts`) and the operations bound to the names a
  * case asks for (`[operations]`). Every other property is a part.
@@ -19,6 +21,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import { isIPv4, isIPv6 } from "node:net"
 import * as Collection from "./collection.js"
+import * as LaneDifferences from "./lane-differences.js"
 import { decoderOf, Name, Params, type Refusal, refuse, Text, tomlOf } from "./manifest-file.js"
 
 /** The schema version a lane file states. */
@@ -194,6 +197,8 @@ const LaneShape = Schema.Struct({
   timers: Schema.optionalKey(Schema.Record(TimerName, Millis)),
   /** Failures this lane waives. */
   known_bugs: Schema.optionalKey(Schema.Array(Text)),
+  /** The differences its system is stated to have from the reference (`lane-differences.ts`). */
+  differences: Schema.optionalKey(LaneDifferences.Table),
   /** Per part kind, the name of the part file (`targets/<kind>/<name>.toml`). */
   parts: Schema.optionalKey(Schema.Record(Name, Name)),
   tags: Schema.optionalKey(Tags),
@@ -290,7 +295,7 @@ const meaningOf = (lane: LaneFile): string | undefined => {
   }
   const both = (lane.tags?.run ?? []).filter((tag) => (lane.tags?.exclude ?? []).includes(tag))
   if (both.length > 0) return `tags: ${both.join(", ")} stands in both run and exclude`
-  return undefined
+  return lane.differences === undefined ? undefined : LaneDifferences.meaningOf(lane.differences)
 }
 
 /** `raw` with its `[collectors]` table read, or why the table does not hold (`collectors.<key>: …`). */

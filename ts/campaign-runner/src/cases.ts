@@ -39,6 +39,7 @@ import { type CompiledCells, PhaseFailed } from "./run.js"
 import type { Only } from "./scope.js"
 import { type Answered, answeredOf, type Placing } from "./source-cells.js"
 import { caseRefusal, isAlone, tagsOfFile } from "./selection.js"
+import { shapesOf } from "./shapes.js"
 
 /** A source cell's heal time: none, the form stating no wait. */
 const NO_HEAL: Heal = { healMs: 0, healRealClockOnSimulatedMs: 0 }
@@ -149,6 +150,7 @@ const cellOf = <C extends Cell, K extends Compiled>(
   const notRequested = unansweredOf(compiled.document, compiler.claimsOf(compiled))
   const operations = OperationStep.operationsOf(compiled.document)
   const dialledCallers = dialledCallersOf(compiled.document)
+  const shapes = shapesOf(compiled.document)
   return Effect.succeed(compiler.cellOf(compiled, {
     id: compiled.id,
     ref: compiled.ref,
@@ -169,7 +171,8 @@ const cellOf = <C extends Cell, K extends Compiled>(
     ...(dialledCallers.length === 0 ? {} : { dialledCallers }),
     ...(compiled.laneTimers === undefined ? {} : { laneTimers: compiled.laneTimers }),
     ...(notRequested.length === 0 ? {} : { notRequested }),
-    ...(operations.length === 0 ? {} : { operations })
+    ...(operations.length === 0 ? {} : { operations }),
+    ...(shapes.length === 0 ? {} : { shapes })
   }))
 }
 
