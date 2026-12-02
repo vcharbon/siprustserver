@@ -262,20 +262,28 @@ fn dialled_under(
     }
 }
 
-/// An identity replace the wire cannot carry keeps the relayed identity and
-/// is handed back; the other replace applies. One that does not read still
-/// refuses the leg.
+/// The field and the text a refusal to dial names.
+fn refusal_of(
+    dialled: Result<(SipRequest, Vec<WriteRefusal>), super::UnreadableAddress>,
+) -> Option<(&'static str, String)> {
+    dialled.err().map(|refusal| (refusal.field, refusal.value))
+}
+
+/// An identity replace the wire cannot carry dials no leg, the refusal
+/// naming the field alone, none of the stated text: the B2BUA never sends
+/// the relayed identity in its place. One that does not read refuses the
+/// leg too; the other replace alone dials it.
 #[test]
-fn an_identity_with_a_line_break_keeps_the_relayed_one() {
-    let a = a_leg_invite_carrying(&[]);
+fn an_identity_with_a_line_break_dials_no_leg() {
     let split = format!("\"x{SPLITTING}\" <sip:mallory@example.com>");
-    let (invite, skipped) = rewritten(&split, "<sip:bob@example.com>").expect("the leg is built");
-    assert_eq!(skipped.len(), 1, "{skipped:?}");
-    assert_eq!(invite.from().uri(), a.from().uri(), "the relayed identity stands");
-    assert_eq!(invite.from().display(), None);
-    assert_eq!(invite.to().uri().user(), Some("bob"));
-    assert_eq!(invite.via().len(), 1);
+    let refused = refusal_of(rewritten(&split, "<sip:bob@example.com>"));
+    assert_eq!(refused, Some(("new_from", String::new())));
+    let refused = refusal_of(rewritten("<sip:alice@example.com>", &split));
+    assert_eq!(refused, Some(("new_to", String::new())));
     assert!(rewritten("<sip:mallory@example.com", "<sip:bob@example.com>").is_err());
+    let (invite, skipped) =
+        rewritten("<sip:alice@example.com>", "<sip:bob@example.com>").expect("the leg is built");
+    assert_eq!((invite.to().uri().user(), skipped.len()), (Some("bob"), 0));
 }
 
 /// The bytes of the line `name` of `invite`, its name and `: ` included.
@@ -314,10 +322,11 @@ Content-Length: 0\r\n\r\n"
 
 /// A stated From whose line, under the tag the B2BUA draws, passes the
 /// first-ingress bound its next hop reads the new request under (RFC 3261
-/// §8.1.1.3: the tag is the B2BUA's) keeps the relayed identity and is handed
-/// back; at the bound it is dialled. A stated To likewise.
+/// §8.1.1.3: the tag is the B2BUA's) dials no leg, the refusal naming the
+/// field alone: the relayed identity, shorter, never stands in its place.
+/// At the bound it is dialled. A stated To likewise.
 #[test]
-fn a_stated_identity_whose_line_passes_the_next_hops_bound_keeps_the_relayed_one() {
+fn a_stated_identity_whose_line_passes_the_next_hops_bound_dials_no_leg() {
     let a = a_leg_invite_carrying(&[]);
     let from = "\"Example Caller\" <sip:5550100@192.0.2.9>";
     let to = format!("\"Example Callee {}\" <sip:5550199@192.0.2.9>", "x".repeat(64));
@@ -326,20 +335,18 @@ fn a_stated_identity_whose_line_passes_the_next_hops_bound_keeps_the_relayed_one
     };
     let (at_default, _) = stated(&B2buaConfig::default(), Some(from), None);
     let from_line = line_bytes(&at_default, "From");
+    assert!(from_line > line_bytes(&a, "From"), "the relayed From is shorter");
     let (invite, skipped) = stated(&line_bound(from_line), Some(from), None);
     assert_eq!((invite.from().display(), skipped.len()), (Some("Example Caller"), 0));
-    let (invite, skipped) = stated(&line_bound(from_line - 1), Some(from), None);
-    assert_eq!(invite.from().uri(), a.from().uri(), "the relayed identity stands");
-    assert_eq!((invite.from().display(), skipped.len()), (None, 1), "{skipped:?}");
-    assert!(line_bytes(&invite, "From") < from_line, "within the bound");
+    let refused = refusal_of(dialled_under(&a, Some(from), None, &line_bound(from_line - 1)));
+    assert_eq!(refused, Some(("new_from", String::new())));
 
     let (at_default, _) = stated(&B2buaConfig::default(), None, Some(&to));
     let to_line = line_bytes(&at_default, "To");
     let (invite, skipped) = stated(&line_bound(to_line), None, Some(&to));
     assert_eq!((invite.to().uri().user(), skipped.len()), (Some("5550199"), 0));
-    let (invite, skipped) = stated(&line_bound(to_line - 1), None, Some(&to));
-    assert_eq!(invite.to().uri(), a.to().uri(), "the relayed identity stands");
-    assert_eq!(skipped.len(), 1, "{skipped:?}");
+    let refused = refusal_of(dialled_under(&a, None, Some(&to), &line_bound(to_line - 1)));
+    assert_eq!(refused, Some(("new_to", String::new())));
 }
 
 /// The originator's From relayed whose line, under the tag the B2BUA draws
