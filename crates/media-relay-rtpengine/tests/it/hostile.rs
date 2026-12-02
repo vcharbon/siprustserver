@@ -5,7 +5,7 @@
 //! the relay never answers (one too large for a datagram). Each is answered
 //! as a refusal or unreachable, counted, and leaves no waiter behind. Two
 //! instances never send a cookie alike, and a tag a cookie cannot carry
-//! whole is refused.
+//! whole, and a list limit past what a whole list holds, are refused.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -222,5 +222,17 @@ async fn an_instance_tag_a_cookie_cannot_carry_whole_is_refused_at_start() {
         let settings = Settings::new("pair-1", at(CONTROL), at(BIND), instance, "main", MEDIA);
         let started = RtpenginePort::start(settings, &*net, 7).await;
         assert!(matches!(started, Err(StartError::Settings(_))), "{instance:?} was taken");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_limit_past_what_a_whole_list_holds_under_the_readers_bound_is_refused_at_start() {
+    let net: Arc<dyn SignalingNetwork> = Arc::new(SimulatedSignalingNetwork::new(1));
+    for (limit, taken) in [(u32::MAX, false), (4_090, false), (4_089, true)] {
+        let mut settings = Settings::new("pair-1", at(CONTROL), at(BIND), "node-a", "main", MEDIA);
+        settings.list_limit = limit;
+        let started = RtpenginePort::start(settings, &*net, 7).await;
+        let refused = matches!(started, Err(StartError::Settings(_)));
+        assert_eq!(refused, !taken, "list limit {limit}");
     }
 }
