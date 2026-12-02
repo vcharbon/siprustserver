@@ -75,9 +75,9 @@ export const sequentialChain: CasePolicy["chain"] = (flows, layout) => chainRead
 /**
  * The reading of a cut no deployment configures (the base's case generator):
  * {@link sequentialChain}'s, and a handover from an attempt that drew no
- * response at all is `transaction-timeout`. Its document then states why the
- * call moved on wherever the attempt's own final, the platform's own CANCEL or
- * the silence before the next attempt shows it.
+ * response at all is `transaction-timeout`. Its document then states why each
+ * attempt ended wherever the attempt's own final, the platform's own CANCEL or,
+ * on a handover, the silence before the next attempt shows it.
  */
 export const observedChain: CasePolicy["chain"] = (flows, layout) => chainRead(flows, layout, "transaction-timeout")
 

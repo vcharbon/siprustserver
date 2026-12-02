@@ -37,13 +37,13 @@
  * other numbers, it stays unbound, and the run fails `identity-unbound` before
  * it dials.
  *
- * A call the system moves on from one attempt to the next (a re-route after a
- * failure) states each attempt's cause as the capture shows it
- * (`ChainReading.observedChain`): the final that ended it, the timer the
- * system's own CANCEL gave up on, or `transaction-timeout` where its INVITE
- * drew no response at all and the next attempt was dialled. A handover the
- * capture explains none of these ways states no cause, and its document is
- * refused by the lint (`attempt/cause-missing`).
+ * Each attempt that did not answer states why it ended as the capture shows it
+ * (`ChainReading.observedChain`): the final that ended it, or the timer the
+ * system's own CANCEL gave up on; an attempt the call moved on from (a
+ * re-route after a failure) whose INVITE drew no response at all states
+ * `transaction-timeout`. An attempt the capture explains none of these ways
+ * states no cause, and where the call moved on from it, the lint refuses its
+ * document (`attempt/cause-missing`).
  *
  * Each capture of the work list (`cut-contract.ts`) is cut by the neutral cut
  * (`neutral-cut.ts`) from the one flows document its source directory holds,
@@ -128,8 +128,8 @@ const DERIVATIONS: Readonly<Record<"none" | "counter-prefix", CallIdDerivation>>
  * The neutral policy under `derives` and `legRules`, every case it assembles
  * replayable on every lane: the base states no lane a case cannot run on. The
  * joins are the policy's, so the cut and the assembly of a capture join its
- * legs alike. Each attempt the call moved on from states why, as the capture
- * shows it (`ChainReading.observedChain`).
+ * legs alike. Each attempt states why it ended as the capture shows it
+ * (`ChainReading.observedChain`).
  */
 const assemblerUnder = (derives: CallIdDerivation, legRules: HeaderPairJoin.LegRules) =>
   CaseAssembler.layer.pipe(

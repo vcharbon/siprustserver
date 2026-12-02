@@ -10,9 +10,10 @@
  * side the capture shows; its legs are joined into calls by
  * the Call-ID derivation (`derivation.ts`) and the leg rules of the policy the
  * `CaseAssembler` is bound to (the base generator binds the neutral policy with
- * the derivation and the rules its caller names), and each call at its boundary
- * is cut and assembled under that policy, which states nothing it did not
- * observe; each call is named `<capture stem>-<n>` in cut order, so a document
+ * the derivation and the rules its caller names, and the reading of why each
+ * attempt ended, `ChainReading.observedChain`), and each call at its boundary
+ * is cut and assembled under that policy, which states nothing the capture does
+ * not show; each call is named `<capture stem>-<n>` in cut order, so a document
  * cut again names its calls as before. Each case is written as
  * `cases/<id>/<id>.v3.json` with its `resources/`, and every refusal as an
  * `excluded.json` record beside them (`cut-contract.ts`).

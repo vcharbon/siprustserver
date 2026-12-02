@@ -340,3 +340,23 @@ describe("a handover from an attempt whose INVITE drew no response", () => {
     expect(read(s, caller, [attemptLeg(s, "b0", 1_000)], observedChain)).toEqual({ causes: [], flags: [] })
   })
 })
+
+describe("the reading of a cut no deployment configures, on an attempt that drew a response", () => {
+  it("reads a callee's final and the platform's own CANCEL of a ringing attempt as the deployment's reading does", () => {
+    const s = scenario()
+    const caller = callerLeg(s, 0)
+    const busy = attemptLeg(s, "b0", 1_000).response(486, { at: 1_100 })
+    const rang = attemptLeg(s, "b1", 2_000).response(180, { at: 5_000 }).cancel({ at: 22_000, by: "system" })
+    const attempts = [busy, rang, attemptLeg(s, "b2", 23_000).response(200, { at: 24_000 })]
+    const causes = (reading: Policy.CasePolicy["chain"]) => read(s, caller, attempts, reading).causes.map((c) => [c.from, c.cause, c.after_ms])
+    expect(causes(observedChain)).toEqual([["called[0][0]", "busy", undefined], ["called[0][1]", "no-answer", 17_000]])
+    expect(causes(observedChain)).toEqual(causes(chain))
+  })
+
+  it("states the final of a last attempt that failed", () => {
+    const s = scenario()
+    const caller = callerLeg(s, 0)
+    const reading = read(s, caller, [attemptLeg(s, "b0", 1_000).response(503, { at: 1_100 })], observedChain)
+    expect(reading.causes.map((c) => [c.from, c.cause])).toEqual([["called[0][0]", "external:503"]])
+  })
+})
