@@ -729,7 +729,7 @@ pub struct FailoverHarness {
     /// [`with_worker_anchor`](Self::with_worker_anchor) is given, on each of
     /// its incarnations, bounds and all. None by default: no call is anchored.
     #[cfg(feature = "media")]
-    worker_anchor: Option<b2bua_harness::RelayGiven>,
+    worker_anchor: worker_options::WorkerAnchor,
     /// The rule composition every worker spawned after
     /// [`with_worker_compose`](Self::with_worker_compose) runs; every built-in
     /// CORE machine by default.
@@ -865,7 +865,7 @@ impl FailoverHarness {
             worker_services: Vec::new,
             worker_adaptation_http: None,
             #[cfg(feature = "media")]
-            worker_anchor: None,
+            worker_anchor: Default::default(),
             worker_compose: b2bua::rules::ComposeOptions::default(),
             views: ViewLedger::new(clock.clone(), event_seq_for_views),
             worker_specs: HashMap::new(),
@@ -1152,7 +1152,7 @@ impl FailoverHarness {
             services: self.worker_services,
             adaptation_http: self.worker_adaptation_http.clone(),
             #[cfg(feature = "media")]
-            anchor: self.worker_anchor.clone(),
+            anchor: self.worker_anchor.given(),
             compose: self.worker_compose.clone(),
             views: self.views.clone(),
             alive: Arc::new(AtomicBool::new(true)),

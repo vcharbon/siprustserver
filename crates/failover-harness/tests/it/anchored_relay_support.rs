@@ -5,15 +5,15 @@
 //! rules, and each party's player at its own address (RFC 5737), apart from
 //! the relay's.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use b2bua::anchor::{
-    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, NoticeAddress, NoticeInbox,
-    Open, Probe, Unreachable,
+    notice_channel, AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, NoticeAddress,
+    NoticeInbox, NoticeSender, Open, Probe, Unreachable,
 };
 use b2bua_harness::NoticeSource;
 use failover_harness::FailoverHarness;
@@ -58,26 +58,33 @@ pub(crate) struct ForwardingRelay {
     sends: SendLedger,
     named: Arc<Named>,
     forwarder: NoticeForwarder,
+    inboxes: Arc<Mutex<BTreeMap<String, NoticeSender>>>,
 }
 
 /// A harness named `name` over workers `b1` and `b2`, every worker it spawns
 /// given one forwarding relay of eight pairs, whose notices reach the worker
-/// each names by its notice address, and that relay.
+/// each names by its notice address, and that relay. The notices' source is
+/// given the harness before the relay: the harness keeps it either way.
 pub(crate) fn forwarding(name: &str) -> (FailoverHarness, ForwardingRelay) {
     let fh = FailoverHarness::new(name, &["b1", "b2"]);
     let element = fh.media_element("relay");
     let config = RelayConfig::new(RELAY_IP, FIRST_PORT, 8, Duration::from_secs(30)).unwrap();
     let (relay, notices) = media_relay::spawn(element.network(), config);
     let forwarder = NoticeForwarder::spawn(notices);
-    let routed = forwarder.clone();
+    let inboxes = Arc::new(Mutex::new(BTreeMap::new()));
+    let (routed, kept) = (forwarder.clone(), inboxes.clone());
     let source: NoticeSource = Arc::new(move |address: &NoticeAddress| {
-        routed.inbox_for(address.as_str(), NoticeInbox::DEFAULT_BOUND)
+        let (sender, inbox) = notice_channel(NoticeInbox::DEFAULT_BOUND);
+        routed.route(address.as_str(), sender.clone());
+        kept.lock().unwrap().insert(address.as_str().to_owned(), sender);
+        inbox
     });
     let anchor = RelayAnchor::new(relay.clone(), RELAY_IP, PAIR);
     let named = Arc::new(Named { port: Arc::new(anchor.clone()), names: Mutex::default() });
     let port: Arc<dyn AnchorPort> = Arc::new(Pairing { inner: named.clone(), element });
-    let relay = ForwardingRelay { relay, anchor, sends: SendLedger::default(), named, forwarder };
-    (fh.with_worker_anchor(port).with_worker_notices(source), relay)
+    let sends = SendLedger::default();
+    let relay = ForwardingRelay { relay, anchor, sends, named, forwarder, inboxes };
+    (fh.with_worker_notices(source).with_worker_anchor(port), relay)
 }
 
 impl ForwardingRelay {
@@ -125,6 +132,13 @@ impl ForwardingRelay {
     /// The sessions the relay holds now.
     pub(crate) async fn sessions(&self) -> usize {
         self.relay.status().await.unwrap().counters.sessions
+    }
+
+    /// The sender of the notice inbox of the worker whose notice address is
+    /// `worker`'s SIP address: what a host delivers to it by hand.
+    pub(crate) fn notices_to(&self, worker: SocketAddr) -> NoticeSender {
+        let inboxes = self.inboxes.lock().unwrap();
+        inboxes.get(&worker.to_string()).cloned().expect("the worker was given its inbox")
     }
 
     /// Let the call's session go as the relay lets one go on its own: its

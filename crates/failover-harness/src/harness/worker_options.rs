@@ -60,20 +60,18 @@ impl FailoverHarness {
         anchor: Arc<dyn b2bua::anchor::AnchorPort>,
         bounds: b2bua::anchor::RelayBounds,
     ) -> Self {
-        let notices = self.worker_anchor.take().and_then(|given| given.notices);
-        self.worker_anchor = Some(b2bua_harness::RelayGiven { port: anchor, bounds, notices });
+        self.worker_anchor.relay = Some((anchor, bounds));
         self
     }
 
-    /// Deliver the relay's notices to every worker anchored from now on
-    /// ([`with_worker_anchor`](Self::with_worker_anchor), given before):
-    /// each incarnation reads the inbox `source` makes for its own notice
-    /// address (the failover twin of `B2buaSutBuilder::relay_notices`).
+    /// Deliver the relay's notices to every worker spawned from now on and
+    /// anchored ([`with_worker_anchor`](Self::with_worker_anchor), given
+    /// before or after): each incarnation reads the inbox `source` makes for
+    /// its own notice address (the failover twin of
+    /// `B2buaSutBuilder::relay_notices`).
     #[cfg(feature = "media")]
     pub fn with_worker_notices(mut self, source: b2bua_harness::NoticeSource) -> Self {
-        if let Some(given) = &mut self.worker_anchor {
-            given.notices = Some(source);
-        }
+        self.worker_anchor.notices = Some(source);
         self
     }
 
@@ -92,6 +90,24 @@ impl FailoverHarness {
     pub fn with_worker_generations(mut self, generations: WorkerGenerations) -> Self {
         self.worker_generations = generations;
         self
+    }
+}
+
+/// The media relay every worker spawned is given, its bounds, and where its
+/// notices come from, each set on its own.
+#[cfg(feature = "media")]
+#[derive(Clone, Default)]
+pub(super) struct WorkerAnchor {
+    relay: Option<(Arc<dyn b2bua::anchor::AnchorPort>, b2bua::anchor::RelayBounds)>,
+    notices: Option<b2bua_harness::NoticeSource>,
+}
+
+#[cfg(feature = "media")]
+impl WorkerAnchor {
+    /// The relay a worker spawned now is given; `None` before a relay is.
+    pub(super) fn given(&self) -> Option<b2bua_harness::RelayGiven> {
+        let (port, bounds) = self.relay.clone()?;
+        Some(b2bua_harness::RelayGiven { port, bounds, notices: self.notices.clone() })
     }
 }
 
