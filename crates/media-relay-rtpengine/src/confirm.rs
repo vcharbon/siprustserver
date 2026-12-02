@@ -9,6 +9,7 @@
 //! so a run that panics is counted under [`CONFIRMER`] and made again, the
 //! name it was confirming lost, the names still queued kept.
 
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use b2bua::anchor::NoticeSender;
@@ -33,7 +34,9 @@ pub(crate) fn start(
     notices: NoticeSender,
     counts: Arc<NoticeCounts>,
 ) -> (Queue, JoinHandle<()>) {
-    let (queue, names) = mpsc::channel(max.max(1));
+    let bound = NonZeroUsize::new(max).unwrap_or(NonZeroUsize::MIN);
+    #[expect(clippy::disallowed_methods, reason = "a NonZeroUsize bound is not zero")]
+    let (queue, names) = mpsc::channel(bound.get());
     let names = Arc::new(Mutex::new(names));
     let task = task_restart::spawn_restarting(&RESTARTS, CONFIRMER, move || {
         confirm(names.clone(), port.clone(), notices.clone(), counts.clone())
