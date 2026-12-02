@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 9cbb59138c42cb87051f681f36d42010d4945c7a43c265b37a378c162e639f80 # shrinks to kind = Final(486), limits = SipParserLimits { max_header_length: 100, max_uri_length: 65535, max_header_lines: 24, allowed_transports: ["UDP", "TCP", "TLS", "SCTP", "WS", "WSS"], wire_grammar: true, value_gates: true, framing: Datagram, exemptions: Exemptions([]), first_ingress: FirstIngressBound { header_length: 200, uri_length: 8192, header_lines: 24 }, at_first_ingress: false }, drawn_lines = [], pads = 12, drawn_edits = [(true, "Reason", [(0, false, Some(('\u{85}', 1, false)))])]
