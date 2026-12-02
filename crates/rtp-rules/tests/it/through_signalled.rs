@@ -358,6 +358,39 @@ fn a_gap_a_relay_leaves_resuming_late_gates_on_the_real_clock() {
     assert!(gates_on_the_gap_to_alice(&paused), "{:#?}", paused.findings());
 }
 
+/// The relay resumes one packet late: it keeps bob's packet that reaches it
+/// at 1701, its answer to the resume's millisecond, and the next one at
+/// 1721, twenty milliseconds into the open direction. The second explains
+/// nothing, and the gap gates on both clocks.
+#[test]
+fn a_relay_that_resumes_one_packet_late_gates() {
+    let bob = talkspurts(BOB, SIDE_B, 0xb, &[(500, 1000), (1700, 2400)]);
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |s| s.at_ms < 1000 || s.at_ms >= 1740);
+    let sent = [bob, to_alice].concat();
+    let paused = checked(sent.clone(), held_and_resumed());
+    assert!(gates_on_the_gap_to_alice(&paused), "{:#?}", paused.findings());
+    let real = checked_on_the_real_clock(sent, held_and_resumed());
+    assert!(gates_on_the_gap_to_alice(&real), "{:#?}", real.findings());
+}
+
+/// Bob's packets run a millisecond past the grid, so the first after the
+/// resume reaches the relay at 1702, the millisecond after its answer at
+/// 1701. The relay keeps it: the direction was open at its arrival and the
+/// millisecond before, and the gap gates on both clocks.
+#[test]
+fn a_packet_kept_the_millisecond_after_the_resume_answer_gates() {
+    let mut bob = talkspurts(BOB, SIDE_B, 0xb, &[(500, 1000), (1700, 2400)]);
+    for sent in &mut bob {
+        sent.at_ms += 1;
+    }
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |s| s.at_ms < 1000 || s.at_ms > 1701);
+    let sent = [bob, to_alice].concat();
+    let paused = checked(sent.clone(), held_and_resumed());
+    assert!(gates_on_the_gap_to_alice(&paused), "{:#?}", paused.findings());
+    let real = checked_on_the_real_clock(sent, held_and_resumed());
+    assert!(gates_on_the_gap_to_alice(&real), "{:#?}", real.findings());
+}
+
 /// Bob sends throughout, against his `recvonly` answer through the hold; the
 /// relay withholds what reaches it from its answer to the hold to the
 /// millisecond before its answer to the resume. On the real clock's
