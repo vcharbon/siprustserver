@@ -2,8 +2,9 @@
 //! a command sent before an opening, or before a release, is sent after it
 //! under a new cookie, so the relay applies it rather than answer it from
 //! its cache; a repeated opening is followed by both far addresses sent
-//! anew; an unsettled command past the retry table's lifetime is a new one,
-//! and the table holds no more than its bound.
+//! anew, as is a far address sent while an opening awaited its answer; an
+//! unsettled command past the retry table's lifetime is a new one, and the
+//! table holds no more than its bound.
 
 use std::time::Duration;
 
@@ -129,4 +130,32 @@ async fn the_retry_table_holds_no_more_than_its_bound_and_lets_expired_entries_g
     tokio::time::sleep(Duration::from_secs(45)).await;
     unanswered(&bench, callee()).await;
     assert_eq!(bench.port.retries(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_far_sent_while_an_opening_awaits_its_answer_is_sent_after_the_grant_under_a_new_cookie()
+{
+    let bench = Bench::new().await;
+    let port = bench.port.clone();
+    let open = tokio::spawn(async move { port.open(&Open::new(SESSION, "pair-1")).await });
+    let offer = bench.next().await;
+    bench.reply(&offer, &described(41234)).await;
+    let answer = bench.next().await;
+    assert_eq!(answer.command(), "answer");
+    let port = bench.port.clone();
+    let during = tokio::spawn(async move { port.send(&callee()).await });
+    let mut far = bench.next().await;
+    for _ in 0..8 {
+        if far.command() == "answer" && far.raw != answer.raw {
+            break;
+        }
+        far = bench.next().await;
+    }
+    assert!(during.await.unwrap().is_err());
+    bench.reply(&answer, &described(43210)).await;
+    open.await.unwrap().unwrap();
+    bench.drained();
+    let (taken, after) = answered(&bench, callee(), OK).await;
+    assert_eq!(taken, Answer::Taken);
+    assert_ne!(after.cookie(), far.cookie(), "the grant set the sides back: a new cookie");
 }

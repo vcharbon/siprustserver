@@ -8,12 +8,13 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use b2bua::anchor::{
-    AnchorCommand, AnchorGrant, AnchorPort, AnchorSideId, Answer, Direction, Far, Open, Release,
-    SessionReport, SideReport, Tally, Unreachable,
+    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, AnchorSideId, Answer, Direction, Far,
+    Open, Release, SessionReport, SideReport, Tally, Unreachable,
 };
-use media_relay_rtpengine::{Queried, Settings};
+use media_relay_rtpengine::{Count, Queried, Settings, Statistics, TagStatistics};
 
-use crate::relay::{at, described, s, Bench, Received, BIND, CONTROL, MEDIA, OK, UNKNOWN};
+use crate::relay::{at, described, Bench, Received, BIND, CONTROL, MEDIA, OK, UNKNOWN};
+use crate::statistics::{reply, stream, tag};
 
 const SESSION: &str = "example-1";
 
@@ -118,7 +119,7 @@ async fn an_opening_naming_an_interface_with_no_media_address_is_refused_unsent(
     let mut open = Open::new(SESSION, "pair-1");
     open.caller.interface = Some("nowhere".into());
     let refused = bench.port.open(&open).await;
-    assert!(refused.is_err());
+    assert_eq!(refused, Err(AnchorRefused("interface \"nowhere\" has no media address".into())));
     tokio::time::sleep(Duration::from_millis(10)).await;
     assert!(bench.drained().is_empty());
 }
@@ -207,36 +208,14 @@ async fn a_far_address_of_a_session_the_relay_does_not_hold_is_not_held() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_release_is_a_delete_at_once_answered_with_each_sides_report() {
+async fn a_release_is_a_delete_at_once_answered_with_each_sides_report_from_its_own_tag() {
     let bench = Bench::new().await;
-    let stream = |packets: i64, bytes: i64, out_packets: i64, out_bytes: i64| {
-        format!(
-            "d{}l{}e{}d{}i{bytes}e{}i0e{}i{packets}ee{}d{}i{out_bytes}e{}i0e{}i{out_packets}eee",
-            s("flags"),
-            s("RTP"),
-            s("stats"),
-            s("bytes"),
-            s("errors"),
-            s("packets"),
-            s("stats_out"),
-            s("bytes"),
-            s("errors"),
-            s("packets"),
-        )
-    };
-    let tag = |name: &str, stream: String| {
-        format!("{}d{}ld{}l{stream}eeee", s(name), s("medias"), s("streams"))
-    };
-    let reply = format!(
-        "d{}d{}{}e{}{}e",
-        s("tags"),
-        tag("caller", stream(12, 2064, 9, 900)),
-        tag("callee", stream(9, 900, 12, 2064)),
-        s("result"),
-        s("ok")
-    );
+    let tags = [
+        tag("caller", &[stream((7, 700), (5, 500)), stream((2, 80), (1, 40))]),
+        tag("callee", &[stream((3, 300), (11, 1100))]),
+    ];
     let release = AnchorCommand::Release(Release::new(SESSION));
-    let (answer, delete) = answered(&bench, release, &reply).await;
+    let (answer, delete) = answered(&bench, release, &reply(&tags, "")).await;
     assert_eq!(delete.command(), "delete");
     assert_eq!(delete.text("from-tag").as_deref(), Some("caller"));
     assert_eq!(delete.int("delete delay"), Some(0));
@@ -247,11 +226,20 @@ async fn a_release_is_a_delete_at_once_answered_with_each_sides_report() {
     assert_eq!(
         answer,
         Answer::Released(SessionReport {
-            caller: Some(side((12, 2064), (9, 900))),
-            callee: Some(side((9, 900), (12, 2064))),
+            caller: Some(side((9, 780), (6, 540))),
+            callee: Some(side((3, 300), (11, 1100))),
         })
     );
     assert_eq!(bench.port.counters().released, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_release_answered_ok_with_no_statistics_and_no_warning_is_released_with_no_report() {
+    let bench = Bench::new().await;
+    let (answer, _) = answered(&bench, AnchorCommand::Release(Release::new(SESSION)), OK).await;
+    assert_eq!(answer, Answer::Released(SessionReport::default()));
+    let counters = bench.port.counters();
+    assert_eq!((counters.released, counters.refused, counters.reports_unread), (1, 0, 0));
 }
 
 #[tokio::test(start_paused = true)]
@@ -302,10 +290,9 @@ async fn after_an_opening_a_far_address_equal_to_one_unsettled_is_sent_under_a_n
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_reply_from_another_source_is_dropped_and_counted() {
+async fn a_reply_from_another_address_or_another_port_of_the_relays_address_is_dropped_and_counted()
+{
     let bench = Bench::new().await;
-    let stranger =
-        bench.net.bind_udp(sip_net::BindUdpOpts::new(at("198.51.100.66:12000"), 8)).await.unwrap();
     let port = bench.port.clone();
     let sent =
         tokio::spawn(
@@ -313,9 +300,12 @@ async fn a_reply_from_another_source_is_dropped_and_counted() {
         );
     let request = bench.next().await;
     let forged = rtpengine_ng::frame::write(&request.cookie(), OK.as_bytes());
-    stranger.send_to(&forged, request.src).await.unwrap();
+    for source in ["198.51.100.66:12000", "198.51.100.7:12001"] {
+        let stranger = bench.net.bind_udp(sip_net::BindUdpOpts::new(at(source), 8)).await.unwrap();
+        stranger.send_to(&forged, request.src).await.unwrap();
+    }
     tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(bench.port.counters().foreign, 1);
+    assert_eq!(bench.port.counters().foreign, 2);
     bench.reply(&request, UNKNOWN).await;
     assert_eq!(sent.await.unwrap(), Ok(Answer::NotHeld));
 }
@@ -352,6 +342,14 @@ async fn a_query_finds_a_session_held_or_gone() {
     let port = bench.port.clone();
     let queried = tokio::spawn(async move { port.query(SESSION).await });
     let query = bench.next().await;
-    bench.reply(&query, &format!("d{}de{}{}e", s("tags"), s("result"), s("ok"))).await;
-    assert!(matches!(queried.await.unwrap(), Ok(Queried::Held(_))));
+    let tags = [tag("caller", &[stream((7, 700), (5, 500))])];
+    bench.reply(&query, &reply(&tags, "")).await;
+    let caller = TagStatistics {
+        received: Count { packets: 7, bytes: 700 },
+        sent: Count { packets: 5, bytes: 500 },
+        errors: 0,
+        last_packet: None,
+    };
+    let held = Statistics { caller: Some(caller), callee: None };
+    assert_eq!(queried.await.unwrap(), Ok(Queried::Held(held)));
 }
