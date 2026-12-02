@@ -2,11 +2,12 @@ use sip_message::datagram::MAX_UDP_PAYLOAD;
 
 use super::*;
 
-/// What a message of `was` bytes, measuring `allowed`, sent toward
-/// `destination`, holds its edits to.
-fn held(was: usize, destination: &(String, u16)) -> Held<'_> {
-    let allowed = Measure { lines: 132, longest: 8192 };
-    Held { reason_taken: true, allowed, was, destination }
+/// What a message of `was` bytes, sent toward an IP literal or not, holds
+/// its edits to.
+fn held(was: usize, literal: bool) -> Held<'static> {
+    let bounds = Bounds { lines: 132, line: 8192 };
+    let datagram = literal.then_some(MAX_UDP_PAYLOAD.max(was));
+    Held { reason_taken: true, bounds, lines: 132, carried: Vec::new(), datagram }
 }
 
 /// Seventy lines of a kilobyte each, within the lines and the line length
@@ -16,16 +17,15 @@ fn swelling() -> Vec<Edit> {
     vec![Edit::set("X-Swell", lines)]
 }
 
-/// An edit set whose own bytes pass the largest UDP payload toward an IP
-/// literal, where the message as built fits it, is refused before any copy
-/// is built; toward a host name, or where the message as built did not fit,
-/// it is not.
+/// An edit set whose own bytes pass what the copy may hold toward an IP
+/// literal, the largest UDP payload or the message as built where it is
+/// larger, is refused before a copy is built; toward a host name, or where
+/// the message as built is larger still, it is not.
 #[test]
 fn an_edit_set_past_the_datagram_is_refused_before_a_copy_is_built() {
-    let literal = ("192.0.2.1".to_string(), 5060);
-    let name = ("proxy.example.com".to_string(), 5060);
     let edits = swelling();
-    assert_eq!(within_a_head(&edits, held(500, &literal)), Err(Discarded));
-    assert_eq!(within_a_head(&edits, held(500, &name)), Ok(()));
-    assert_eq!(within_a_head(&edits, held(MAX_UDP_PAYLOAD + 1, &literal)), Ok(()));
+    assert_eq!(within_a_head(edits.iter(), &held(500, true)), Err(Discarded));
+    assert_eq!(within_a_head(edits.iter(), &held(MAX_UDP_PAYLOAD + 1, true)), Err(Discarded));
+    assert_eq!(within_a_head(edits.iter(), &held(500, false)), Ok(()));
+    assert_eq!(within_a_head(edits.iter(), &held(200_000, true)), Ok(()));
 }

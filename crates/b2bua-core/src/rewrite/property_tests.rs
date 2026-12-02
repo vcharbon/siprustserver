@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 
 use proptest::prelude::*;
+use proptest::strategy::ValueTree;
 use sip_message::parser::custom::scanner::header_block;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{FirstIngressBound, SipHeader, SipMessage, SipParser, SipParserLimits};
@@ -62,7 +63,7 @@ fn sized(name: &str, bound: usize, delta: i64, short: bool) -> usize {
     at.clamp(1, 8_000) as usize
 }
 
-fn value(len: usize, edge: Option<(char, usize, bool)>) -> String {
+fn value(len: usize, edge: Edge) -> String {
     let core = "v".repeat(len);
     match edge {
         None => core,
@@ -80,7 +81,7 @@ fn kind() -> impl Strategy<Value = Kind> {
     ]
 }
 
-fn edge() -> impl Strategy<Value = Option<(char, usize, bool)>> {
+fn edge() -> impl Strategy<Value = Edge> {
     prop_oneof![
         2 => Just(None),
         3 => (prop::sample::select(EDGES), 1usize..=40, any::<bool>()).prop_map(Some),
@@ -108,16 +109,24 @@ fn limits() -> impl Strategy<Value = SipParserLimits> {
         })
 }
 
-/// A drawn line: a name, the delta from the bound its value is sized at (or
-/// a short value), and its edge.
-type Drawn = (&'static str, i64, bool, Option<(char, usize, bool)>);
+/// What edges a value: a character, how many of it, and whether it leads.
+type Edge = Option<(char, usize, bool)>;
+
+/// A drawn value: the delta from the bound it is sized at, whether it is a
+/// short value instead, and its edge.
+type DrawnValue = (i64, bool, Edge);
+
+/// A drawn line: a name and its value.
+type Drawn = (&'static str, i64, bool, Edge);
+
+/// A drawn edit: a set (or a removal), the name, the values it sets.
+type DrawnEdit = (bool, &'static str, Vec<DrawnValue>);
 
 fn line() -> impl Strategy<Value = Drawn> {
-    (prop::sample::select(LINE_NAMES), -2i64..=2, any::<bool>(), Just(None))
+    (prop::sample::select(LINE_NAMES), -2i64..=2, any::<bool>(), edge())
 }
 
-fn edit(
-) -> impl Strategy<Value = (bool, &'static str, Vec<(i64, bool, Option<(char, usize, bool)>)>)> {
+fn edit() -> impl Strategy<Value = DrawnEdit> {
     (
         any::<bool>(),
         prop::sample::select(NAMES),
@@ -223,17 +232,39 @@ fn widened(built: &[u8], limits: &SipParserLimits, new_request: bool) -> SipPars
     wide
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+/// One drawn case: the message's kind, the node's limits, the message's own
+/// lines, how far short of the head-line bound its pads stop (none at 0),
+/// and the edit set.
+type Case = (Kind, SipParserLimits, Vec<Drawn>, usize, Vec<DrawnEdit>);
 
-    #[test]
-    fn what_leaves_reads_under_the_parsers_limits(
-        kind in kind(),
-        limits in limits(),
-        drawn_lines in prop::collection::vec(line(), 0..=4),
-        pads in prop::sample::select(vec![0usize, 10, 12, 14]),
-        drawn_edits in prop::collection::vec(edit(), 0..=4),
-    ) {
+fn case() -> impl Strategy<Value = Case> {
+    (
+        kind(),
+        limits(),
+        prop::collection::vec(line(), 0..=4),
+        prop::sample::select(vec![0usize, 10, 12, 14]),
+        prop::collection::vec(edit(), 0..=4),
+    )
+}
+
+/// What became of a drawn case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Outcome {
+    /// The stack does not build the drawn message.
+    Unbuilt,
+    Discarded,
+    Unchanged,
+    /// The copy reads under the node's limits.
+    Reads,
+    /// The copy and the message as built fail the node's limits; the copy
+    /// reads under them widened to the message's own measure.
+    NoWorse,
+}
+
+/// The case judged by the parser, and what became of it.
+fn judged(case: Case) -> Result<Outcome, TestCaseError> {
+    let (kind, limits, drawn_lines, pads, drawn_edits) = case;
+    {
         let mut config = super::tests::config_with(drawn);
         config.parser_limits = limits.clone();
         let call = call_of(&config, "drawn");
@@ -260,7 +291,7 @@ proptest! {
                 }
             })
             .collect();
-        let Some(body) = built(kind, &call, &lines) else { return Ok(()) };
+        let Some(body) = built(kind, &call, &lines) else { return Ok(Outcome::Unbuilt) };
         let as_built = image(&body).to_vec();
         DRAWN.with(|d| *d.borrow_mut() = edits);
         let result = rewritten(call, vec![effect(body, Provenance::Relayed)], &config);
@@ -268,15 +299,15 @@ proptest! {
         let discarded = noted(&result).iter().any(|n| n.note == DISCARDED);
         if discarded {
             prop_assert_eq!(&sent, &as_built, "a discard leaves the message as built");
-            return Ok(());
+            return Ok(Outcome::Discarded);
         }
         if sent == as_built {
-            return Ok(());
+            return Ok(Outcome::Unchanged);
         }
         let new_request = matches!(kind, Kind::NewRequest);
         let head_lines = crate::rules::relay::head_bound(&config).is_some();
         if reads(&sent, &limits, new_request, head_lines) {
-            return Ok(());
+            return Ok(Outcome::Reads);
         }
         prop_assert!(
             !reads(&as_built, &limits, new_request, head_lines),
@@ -289,5 +320,37 @@ proptest! {
             "the copy fails the limits by more than the message as built: {}",
             String::from_utf8_lossy(&sent)
         );
+        Ok(Outcome::NoWorse)
     }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    #[test]
+    fn what_leaves_reads_under_the_parsers_limits(case in case()) {
+        judged(case)?;
+    }
+}
+
+/// The property reaches every outcome: a run of drawn cases holds messages
+/// the stack does not build, discards, edit sets that change nothing, copies
+/// that read, and copies of messages built past a bound that fail it by no
+/// more.
+#[test]
+fn the_property_reaches_every_outcome() {
+    let mut runner = proptest::test_runner::TestRunner::deterministic();
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..1024 {
+        let drawn = case().new_tree(&mut runner).expect("a case").current();
+        seen.insert(judged(drawn).expect("the property holds"));
+    }
+    let every = [
+        Outcome::Unbuilt,
+        Outcome::Discarded,
+        Outcome::Unchanged,
+        Outcome::Reads,
+        Outcome::NoWorse,
+    ];
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), every);
 }
