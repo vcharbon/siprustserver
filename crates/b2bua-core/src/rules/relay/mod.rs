@@ -43,6 +43,7 @@ mod option_tags;
 mod originate;
 mod owed_answer;
 mod passthrough;
+mod past_bound;
 mod provisional_withhold;
 mod repeat;
 mod sdp_dialogs;
@@ -72,7 +73,7 @@ pub use a_leg_response::{provisional_after_final, response_to_a_leg};
 pub use ack::{ack_b_leg, ack_lost_non_2xx};
 pub(crate) use ack::{acked_invite, acked_invite_carries_offer, acked_invite_cseq};
 pub use cancelled_final::cancelled_final;
-pub(crate) use dialled_head::head_bound;
+pub(crate) use dialled_head::{head_bound, held_to_first_ingress};
 pub(crate) use option_tags::{apply_withheld_option_tags, offers_100rel};
 pub use originate::build_b_leg;
 pub(crate) use originate::{decided_sets, dialling_invite};
@@ -117,6 +118,7 @@ pub use body::{
 };
 pub use dialog::{received_on, target_dest, to_gen_dialog, uas_addresses, wire_cseq};
 pub use identity_line::{dialled_from_line, dialled_to_line};
+pub use past_bound::PastBound;
 
 // The relayed-failure-headers Call.ext slot.
 pub use failure_ext::{

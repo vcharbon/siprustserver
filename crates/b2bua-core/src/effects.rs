@@ -133,6 +133,13 @@ pub enum BufferedObservabilityEffect {
     /// terminal states no cause. The router counts it as
     /// `termination_unrecorded`.
     TerminationUnrecorded,
+    /// A leg was not dialled because its INVITE would pass the bound `past`
+    /// of its next hop's first ingress, which a caller's own text can
+    /// reach. The router counts it under `past`'s label in
+    /// `b2bua_legs_not_dialled_total`; nothing is logged per call.
+    LegNotDialled {
+        past: crate::rules::relay::PastBound,
+    },
     /// Text stated from outside the stack — a header line, a reason phrase,
     /// a part line — did not fit its place on the wire and was left out of
     /// the message, or a decision's entries by message kind did not fit the

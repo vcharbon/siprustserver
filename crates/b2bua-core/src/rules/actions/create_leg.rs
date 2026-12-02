@@ -108,26 +108,7 @@ impl ActionExecutor<'_> {
             &mut skipped,
         ) {
             Ok(built) => built,
-            Err(err) => {
-                tracing::warn!(
-                    call_ref = %call.call_ref,
-                    %leg_id,
-                    detail = %err.detail(),
-                    "leg not created"
-                );
-                add_cdr_event(
-                    call,
-                    CdrEvent {
-                        event_type: call::CdrEventType::Reject,
-                        timestamp: self.now_ms,
-                        leg_id: ctx.source_leg_id.to_string(),
-                        status_code: Some(500),
-                        reason: Some(format!("unreadable_address field={}", err.field)),
-                        decision_ordinal: 0,
-                    },
-                );
-                return self.refuse_leg(call, fx, ctx);
-            }
+            Err(err) => return self.undialled(call, fx, ctx, &leg_id, &err),
         };
         crate::rules::charging::uncharge_media_leg(
             call,
@@ -136,12 +117,16 @@ impl ActionExecutor<'_> {
             &mut leg,
             &mut effect,
         );
-        skipped.extend(crate::rules::stated_headers::add_to_minted(
+        let added = crate::rules::stated_headers::add_to_minted(
             &mut leg,
             &mut effect,
             header_adds,
             self.config,
-        ));
+        );
+        match added {
+            Ok(refused) => skipped.extend(refused),
+            Err(err) => return self.undialled(call, fx, ctx, &leg_id, &err),
+        }
         fx.buffered.extend(BufferedObservabilityEffect::skipped("originated INVITE", skipped));
         let dialled_by = body_override.map(|body| relay::Author::from(&body.author));
         crate::anchor::anchor_dialled_invite(call, &mut leg, dialled_by, &mut effect);
@@ -162,6 +147,42 @@ impl ActionExecutor<'_> {
             call::helpers::join_attempt(call, id, &leg_id);
         }
         ControlFlow::Continue(())
+    }
+
+    /// End the call whose rule asked for the leg `leg_id`, not created for
+    /// `err`, its CDR naming the field. A refusal for a first-ingress bound
+    /// the INVITE would pass is counted
+    /// ([`BufferedObservabilityEffect::LegNotDialled`]), as a caller's own
+    /// text can reach it; any other is logged.
+    fn undialled(
+        &mut self,
+        call: &mut Call,
+        fx: &mut HandlerEffects,
+        ctx: &RuleContext,
+        leg_id: &str,
+        err: &relay::UnreadableAddress,
+    ) -> ControlFlow<()> {
+        match err.past {
+            Some(past) => fx.buffered.push(BufferedObservabilityEffect::LegNotDialled { past }),
+            None => tracing::warn!(
+                call_ref = %call.call_ref,
+                %leg_id,
+                detail = %err.detail(),
+                "leg not created"
+            ),
+        }
+        add_cdr_event(
+            call,
+            CdrEvent {
+                event_type: call::CdrEventType::Reject,
+                timestamp: self.now_ms,
+                leg_id: ctx.source_leg_id.to_string(),
+                status_code: Some(500),
+                reason: Some(format!("unreadable_address field={}", err.field)),
+                decision_ordinal: 0,
+            },
+        );
+        self.refuse_leg(call, fx, ctx)
     }
 
     /// End the call whose rule asked for a leg that is not created.

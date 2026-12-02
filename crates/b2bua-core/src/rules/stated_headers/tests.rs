@@ -396,24 +396,61 @@ fn a_stated_reason_never_rides_a_5xx_the_stack_authors() {
     }
 }
 
-/// An add that would take a new request's head past the bound on the
-/// lines of a head its next hop reads it under (ADR-0001) is skipped and
-/// handed back, the request left as it was; one line short of the bound it
-/// rides.
-#[test]
-fn an_add_past_the_head_bound_of_a_new_request_is_skipped() {
-    let req = invite("head-bound");
-    let image = String::from_utf8_lossy(req.image()).into_owned();
-    let head = image.split("\r\n\r\n").next().map_or(0, |head| head.split("\r\n").count());
+/// The leg minted under `config` with the add `X-Added: 1`, or the refusal
+/// of the leg.
+fn minted_with_an_add(
+    config: &crate::config::B2buaConfig,
+) -> Result<SipRequest, crate::rules::relay::UnreadableAddress> {
+    let mut ids = sip_ids::TurnIds::fixed(1);
+    let call = crate::initial_invite::build_initial_call(
+        &invite("head-bound"),
+        src(),
+        config,
+        &mut ids,
+        0,
+    );
+    let a_invite = caller_of(&call);
+    let (mut leg, mut effect) = crate::rules::relay::build_b_leg(
+        crate::rules::relay::CallMarks::of(&call, crate::owners::Owners::none()),
+        "b-1",
+        &a_invite,
+        ("192.0.2.9".into(), 5060),
+        None,
+        None,
+        None,
+        config,
+        &mut ids,
+        None,
+        &[],
+        &sip_message::generators::CapabilitySet::default(),
+        None,
+        &[],
+        &[],
+        None,
+        true,
+        0,
+        &mut Vec::new(),
+    )
+    .expect("the leg is built");
     let adds = vec![("X-Added".to_string(), lines(&["1"]))];
-    let bound = |header_lines| FirstIngressBound { header_lines, ..FirstIngressBound::DEFAULT };
-    let mut skipped = Vec::new();
-    let lines = FirstIngressBound::DEFAULT;
-    let added = with_adds(req.clone(), &adds, (&lines, Some(&bound(head + 1))), &mut skipped);
-    let added: Vec<&str> = added.raw(HeaderName::from("X-Added")).collect();
-    assert_eq!((added, skipped.len()), (vec!["1"], 0));
-    let kept = with_adds(req.clone(), &adds, (&lines, Some(&bound(head))), &mut skipped);
-    assert_eq!((kept.image(), skipped.len()), (req.image(), 1), "{skipped:?}");
-    let unbounded = with_adds(req.clone(), &adds, (&lines, None), &mut skipped);
-    assert_eq!(unbounded.raw(HeaderName::from("X-Added")).count(), 1, "behind the front proxy");
+    add_to_minted(&mut leg, &mut effect, &adds, config)?;
+    let OutboundBody::Request(sent) = effect.body else { unreachable!() };
+    Ok(sent)
+}
+
+/// An add rides an INVITE whose head it keeps at the bound on the lines
+/// of a head its next hop reads it under (ADR-0001); one that would take
+/// the head past refuses the leg, never dialled with the add left out.
+#[test]
+fn an_add_past_the_head_bound_refuses_the_leg() {
+    let mut config = crate::config::B2buaConfig { self_ordinal: "w0".into(), ..Default::default() };
+    let unbound = minted_with_an_add(&config).expect("within the default bound");
+    let image = String::from_utf8_lossy(unbound.image()).into_owned();
+    let head = image.split("\r\n\r\n").next().map_or(0, |head| head.split("\r\n").count());
+    config.parser_limits.first_ingress.header_lines = head;
+    let at_bound = minted_with_an_add(&config).expect("at the bound");
+    assert_eq!(at_bound.raw(HeaderName::from("X-Added")).collect::<Vec<_>>(), ["1"]);
+    config.parser_limits.first_ingress.header_lines = head - 1;
+    let refused = minted_with_an_add(&config).err().map(|refusal| (refusal.field, refusal.past));
+    assert_eq!(refused, Some(("invite", Some(crate::rules::relay::PastBound::HeadLines))));
 }

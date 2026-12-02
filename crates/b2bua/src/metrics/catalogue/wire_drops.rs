@@ -23,6 +23,15 @@ pub const OUTBOUND_UNSENT: Family = Family::counter(
     "outbound SIP messages this worker did not hand to its socket, by reason and kind: unaddressable, the next hop is not an IP literal (the worker resolves no name); too_long, a request opening a client transaction is past the largest UDP payload. Such a request fails its call's attempt at once, as a dead hop's",
 );
 
+/// Why a leg was not dialled: the labels of `b2bua_core`'s `PastBound`.
+pub const NOT_DIALLED_REASON: Dim = Dim::new("reason", &["head_lines", "identity_line"]);
+
+pub const LEGS_NOT_DIALLED: Family = Family::counter(
+    "b2bua_legs_not_dialled_total",
+    Labels::Product(&[NOT_DIALLED_REASON]),
+    "legs not dialled because their INVITE would pass a bound its next hop reads a new request under at first ingress (ADR-0001), by reason: head_lines, the head past its line bound (100, the start line included); identity_line, a From or To line, as the worker writes it, past the line bound. The call's caller is answered its final (500 on a first route); a caller's own text can reach either, so no line is logged per call",
+);
+
 pub const UNROUTABLE_DROPPED: Family = Family::counter(
     "b2bua_unroutable_dropped_total",
     Labels::Product(&[UNROUTABLE_KIND]),

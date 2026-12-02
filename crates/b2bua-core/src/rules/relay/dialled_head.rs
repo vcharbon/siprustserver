@@ -7,7 +7,7 @@
 use sip_message::write_check;
 use sip_message::{FirstIngressBound, SipRequest};
 
-use super::UnreadableAddress;
+use super::{PastBound, UnreadableAddress};
 use crate::config::B2buaConfig;
 
 /// The bound on the lines of the head of a new request the B2BUA sends
@@ -22,15 +22,14 @@ pub(crate) fn head_bound(config: &B2buaConfig) -> Option<&FirstIngressBound> {
 
 /// `invite`, as it leaves the stack, held to `bound`
 /// ([`write_check::new_request_head`]); past it the leg is not dialled,
-/// refused under the field `invite` with none of its text.
-pub(super) fn held_to_first_ingress(
+/// refused under the field `invite` for [`PastBound::HeadLines`] with none
+/// of its text.
+pub(crate) fn held_to_first_ingress(
     invite: &SipRequest,
     bound: Option<&FirstIngressBound>,
 ) -> Result<(), UnreadableAddress> {
     let Some(bound) = bound else { return Ok(()) };
-    write_check::new_request_head(invite, bound).map_err(|refusal| UnreadableAddress {
-        field: "invite",
-        value: String::new(),
-        reason: refusal.reason,
+    write_check::new_request_head(invite, bound).map_err(|refusal| {
+        UnreadableAddress::past_bound("invite", PastBound::HeadLines, refusal.reason)
     })
 }

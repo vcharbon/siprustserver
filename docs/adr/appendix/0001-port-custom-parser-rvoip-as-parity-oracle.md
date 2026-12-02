@@ -170,9 +170,12 @@ caller gets its final: 500 on the first route. A stated one is never replaced by
 relayed one (`relay::identity_line`). The head of the INVITE as it leaves, its start
 line, the lines of the caller relayed, a decision's and the worker's own, fits the bound
 on lines as the reader counts them, or the INVITE dials no leg either
-(`relay::dialled_head`); an add a decision states yields to that bound and is handed
-back. Behind the front proxy that bound does not apply: the proxy reads what a worker
-sends with room.
+(`relay::dialled_head`), the adds a decision states counted with the rest: they are
+never left out to fit. Behind the front proxy that bound does not apply: the proxy reads
+what a worker sends with room. A caller's own text can take an INVITE past the head's
+bound or a From or To past its line's, so such a refusal is counted under its reason in
+`b2bua_legs_not_dialled_total` (`head_lines`, `identity_line`) and logs nothing per
+call (`relay::past_bound`).
 
 **The room** (`max_*`) is what every read of the wire is held to. A line and a
 Request-URI are bounded by the datagram, 65,535 bytes: a hop adds `received` and

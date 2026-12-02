@@ -326,25 +326,7 @@ pub fn admitted(
         &mut skipped,
     ) {
         Ok(built) => built,
-        Err(err) => {
-            tracing::warn!(
-                call_ref = %call.call_ref,
-                detail = %err.detail(),
-                "routing decision refused"
-            );
-            let refused = crate::initial_invite::reject_call(
-                call,
-                a_invite,
-                500,
-                Some(err.to_string()),
-                None,
-                &[],
-                advertisement,
-                now_ms,
-                TerminationCause::Admission,
-            );
-            return answered_after_the_fold(fx, refused);
-        }
+        Err(err) => return undialled(call, a_invite, &err, fx, advertisement, now_ms),
     };
 
     let dialled_by = match &route.update_body {
@@ -354,12 +336,16 @@ pub fn admitted(
     crate::anchor::anchor_dialled_invite(&mut call, &mut leg, dialled_by, &mut effect);
     // The route's adds yield to the INVITE as minted.
     let adds = route.update_headers.as_ref().map(b2bua_sdk::header_update::header_adds);
-    skipped.extend(crate::rules::stated_headers::add_to_minted(
+    let added = crate::rules::stated_headers::add_to_minted(
         &mut leg,
         &mut effect,
         &adds.unwrap_or_default(),
         config,
-    ));
+    );
+    match added {
+        Ok(refused) => skipped.extend(refused),
+        Err(err) => return undialled(call, a_invite, &err, fx, advertisement, now_ms),
+    }
     if let Some(unsupported) = unserved_by_dialling(&call, a_invite, &effect) {
         let refused = refuse_extension(call, a_invite, &unsupported, advertisement, now_ms);
         return answered_after_the_fold(fx, refused);
@@ -420,6 +406,41 @@ pub fn admitted(
 /// `refused`, the final the call is answered once its route is folded, with
 /// `fold`, the effects the fold produced (the entries it left out of the
 /// call), in front of its own.
+/// The route refused for `err`, the leg it names not dialled: the caller
+/// answered 500, the field named in the reason phrase and none of its
+/// text (ADR-0022). A refusal for a first-ingress bound the INVITE would
+/// pass is counted ([`BufferedObservabilityEffect::LegNotDialled`]), as a
+/// caller's own text can reach it; any other is logged.
+fn undialled(
+    call: Call,
+    a_invite: &SipRequest,
+    err: &relay::UnreadableAddress,
+    mut fx: HandlerEffects,
+    advertisement: &sip_message::generators::CapabilitySet,
+    now_ms: i64,
+) -> Routed {
+    match err.past {
+        Some(past) => fx.buffered.push(BufferedObservabilityEffect::LegNotDialled { past }),
+        None => tracing::warn!(
+            call_ref = %call.call_ref,
+            detail = %err.detail(),
+            "routing decision refused"
+        ),
+    }
+    let refused = crate::initial_invite::reject_call(
+        call,
+        a_invite,
+        500,
+        Some(err.to_string()),
+        None,
+        &[],
+        advertisement,
+        now_ms,
+        TerminationCause::Admission,
+    );
+    answered_after_the_fold(fx, refused)
+}
+
 fn answered_after_the_fold(mut fold: HandlerEffects, mut refused: HandlerResult) -> Routed {
     fold.extend(std::mem::take(&mut refused.effects));
     refused.effects = fold;

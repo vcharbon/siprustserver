@@ -9,7 +9,7 @@ use sip_message::header::{self, HeaderName, NameAddr};
 use sip_message::write_check::{self, WriteRefusal};
 use sip_message::{FirstIngressBound, SipStr};
 
-use super::UnreadableAddress;
+use super::{PastBound, UnreadableAddress};
 
 /// The From line the B2BUA mints of `identity` on the INVITE it dials, under
 /// a tag of its own, refused where it passes `bound`.
@@ -47,7 +47,7 @@ pub(super) fn dialled_identity(
     match line(&identity) {
         Ok(()) => Ok(identity),
         Err(refusal) => {
-            Err(UnreadableAddress { field, value: String::new(), reason: refusal.reason })
+            Err(UnreadableAddress::past_bound(field, PastBound::IdentityLine, refusal.reason))
         }
     }
 }
@@ -62,7 +62,8 @@ pub(super) fn stated_identity(
 ) -> Result<Option<NameAddr>, UnreadableAddress> {
     let Some(text) = text else { return Ok(None) };
     if let Err(refusal) = write_check::header_value(text) {
-        return Err(UnreadableAddress { field, value: String::new(), reason: refusal.reason });
+        let reason = refusal.reason;
+        return Err(UnreadableAddress { field, value: String::new(), reason, past: None });
     }
     super::address::identity(field, text).map(Some)
 }

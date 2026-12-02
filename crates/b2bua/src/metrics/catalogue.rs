@@ -168,6 +168,7 @@ const WORKER_REST: &[Family] = &[
     worker::REQUESTS_OUT_OVERFLOW,
     worker::RETRANSMITS,
     wire_drops::OUTBOUND_UNSENT,
+    wire_drops::LEGS_NOT_DIALLED,
     wire_drops::UNROUTABLE_DROPPED,
     wire_drops::UNROUTABLE_REFUSED,
     wire_drops::UNROUTABLE_REFUSED_OVERFLOW,

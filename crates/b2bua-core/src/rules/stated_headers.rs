@@ -40,6 +40,7 @@ use crate::config::B2buaConfig;
 use crate::effects::{
     BufferedObservabilityEffect, HandlerResult, OutboundBody, OutboundSipEffect, Provenance,
 };
+use crate::rules::relay;
 
 /// Stamp every outbound message of `result` with its call's stated headers,
 /// rebinding any retained copy of a message the stamp changes. Each statement
@@ -360,53 +361,45 @@ impl<S: StartKind> Draft for sip_message::draft::Draft<S> {
 
 /// The INVITE `effect` mints on `leg` under `config`, with every add of
 /// `adds` whose name it carries no line of; the leg's handles hold the
-/// INVITE as it leaves. Hands back the adds skipped.
-#[must_use]
+/// INVITE as it leaves. Hands back the adds skipped, each a line the wire
+/// cannot carry whole. An INVITE whose adds take its head past the bound
+/// its next hop reads it under ([`relay::held_to_first_ingress`]) is not
+/// dialled with them left out: the leg is refused, and `effect` and `leg`
+/// are left as they were.
 pub fn add_to_minted(
     leg: &mut call::Leg,
     effect: &mut OutboundSipEffect,
     adds: &[(String, Vec<String>)],
     config: &B2buaConfig,
-) -> Vec<WriteRefusal> {
+) -> Result<Vec<WriteRefusal>, relay::UnreadableAddress> {
     let mut skipped = Vec::new();
     if adds.is_empty() {
-        return skipped;
+        return Ok(skipped);
     }
     if let OutboundBody::Request(req) = &mut effect.body {
-        let was = req.image().to_vec();
-        let bounds = (&config.parser_limits.first_ingress, crate::rules::relay::head_bound(config));
-        *req = with_adds(req.clone(), adds, bounds, &mut skipped);
-        call::helpers::restate_leg_invite(leg, &was, req.image());
+        let added = with_adds(req.clone(), adds, &config.parser_limits.first_ingress, &mut skipped);
+        relay::held_to_first_ingress(&added, relay::head_bound(config))?;
+        call::helpers::restate_leg_invite(leg, req.image(), added.image());
+        *req = added;
     }
-    skipped
+    Ok(skipped)
 }
 
 /// `req`, a new request, with every add of `adds` whose name it carries no
 /// line of: the lines a builder states only where the built message lacks
-/// the name, each held to `first_ingress`, and the head they make held to
-/// `head` where one is given ([`write_check::new_request_head`]). An add
-/// skipped is pushed onto `skipped`; adds that would take the head past
-/// `head` are all skipped, and `req` is left as it was.
+/// the name, held to `first_ingress`. An add skipped is pushed onto
+/// `skipped`.
 pub fn with_adds(
     req: SipRequest,
     adds: &[(String, Vec<String>)],
-    (first_ingress, head): (&FirstIngressBound, Option<&FirstIngressBound>),
+    first_ingress: &FirstIngressBound,
     skipped: &mut Vec<WriteRefusal>,
 ) -> SipRequest {
     let set = as_adds(adds.iter());
     let bound = Some(first_ingress);
-    let added =
-        restated(&[&set], restatable, |name| carried(req.raw(name)), || req.thaw(), bound, skipped)
-            .and_then(|d| d.freeze().ok());
-    let Some(added) = added else { return req };
-    let Some(head) = head else { return added };
-    match write_check::new_request_head(&added, head) {
-        Ok(()) => added,
-        Err(refusal) => {
-            skipped.push(refusal);
-            req
-        }
-    }
+    restated(&[&set], restatable, |name| carried(req.raw(name)), || req.thaw(), bound, skipped)
+        .and_then(|d| d.freeze().ok())
+        .unwrap_or(req)
 }
 
 /// `resp`, a final of its status the stack mints, with every add of `adds`

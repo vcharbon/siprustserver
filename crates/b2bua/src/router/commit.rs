@@ -509,7 +509,8 @@ fn takes(commit: CommitKind, eff: &BufferedObservabilityEffect) -> bool {
         BufferedObservabilityEffect::StatedTextSkipped { .. } => false,
         BufferedObservabilityEffect::SecondFinalRefused { .. }
         | BufferedObservabilityEffect::ProvisionalAfterFinalRefused { .. }
-        | BufferedObservabilityEffect::GoingAwayAbsorbed { .. } => true,
+        | BufferedObservabilityEffect::GoingAwayAbsorbed { .. }
+        | BufferedObservabilityEffect::LegNotDialled { .. } => true,
     }
 }
 
@@ -535,6 +536,9 @@ async fn observe(
             }
             BufferedObservabilityEffect::TerminationUnrecorded => {
                 ctx.metrics.bump_termination_unrecorded()
+            }
+            BufferedObservabilityEffect::LegNotDialled { past } => {
+                ctx.metrics.record_leg_not_dialled(*past)
             }
             BufferedObservabilityEffect::StatedTextSkipped { .. } => {}
         }

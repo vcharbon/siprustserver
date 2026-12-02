@@ -33,6 +33,7 @@ fn to_bare_uri(refer_to: &str) -> Result<String, relay::UnreadableAddress> {
             field: "refer_to",
             value: refer_to.to_string(),
             reason: err.reason,
+            past: None,
         })
 }
 
@@ -46,6 +47,7 @@ fn decided_uri(new_refer_to: &str) -> Result<String, relay::UnreadableAddress> {
             field: "new_refer_to",
             value: new_refer_to.to_string(),
             reason: err.reason,
+            past: None,
         })
 }
 
