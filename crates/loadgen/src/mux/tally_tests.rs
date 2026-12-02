@@ -81,6 +81,38 @@ async fn a_copy_is_a_retransmission_and_a_new_transaction_a_new_occurrence() {
     );
 }
 
+/// The PRACKs of forked early dialogs share a CSeq number and differ by their
+/// To-tag (RFC 3261 §12.2.1.1, RFC 3262 §4): each is an occurrence of its
+/// own, a copy of one of them a re-send of that one.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn forked_pracks_are_occurrences_and_only_a_copy_is_a_resend() {
+    let prack = |tag: &str| {
+        let text = String::from_utf8(req("PRACK", 2)).unwrap();
+        text.replace("Call-ID:", &format!("To: <sip:bob@192.0.2.2>;tag={tag}\r\nCall-ID:"))
+            .into_bytes()
+    };
+    let t = CallTally::new("alice");
+    send(&t, None, Dir::Out, &req("INVITE", 1));
+    for tag in ["f1", "f2", "f3"] {
+        send(&t, None, Dir::In, &resp_tagged(183, "INVITE", 1, Some(1), tag));
+        send(&t, None, Dir::Out, &prack(tag));
+        send(&t, None, Dir::In, &resp_tagged(200, "PRACK", 2, None, tag));
+    }
+    send(&t, None, Dir::Out, &prack("f2"));
+    t.on_resend(CallTally::resend_key(None, &identity(&prack("f3"))));
+    let rows = arrows(&t.finish());
+    let pracks: Vec<_> = rows.iter().filter(|r| r.2 == "PRACK").collect();
+    assert_eq!(
+        pracks,
+        vec![
+            &a("alice", "SUT", "PRACK", 1, 0, 0),
+            &a("alice", "SUT", "PRACK", 2, 0, 1),
+            &a("alice", "SUT", "PRACK", 3, 0, 1),
+        ]
+    );
+}
+
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn each_lane_keeps_its_last_new_arrow_in_before_the_outcome() {
