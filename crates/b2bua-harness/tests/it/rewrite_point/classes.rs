@@ -27,7 +27,14 @@ const HELD_ACK: Duration = Duration::from_millis(600);
 #[tokio::test(start_paused = true)]
 async fn every_message_of_an_answered_call_carries_what_the_point_was_handed() {
     let s = scene("rewrite-point-answered-call", marking).await;
-    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_sdp(OFFER)
+        .delayed_ack(HELD_ACK)
+        .through(s.b2bua.addr)
+        .send()
+        .await;
     let mut uas = s.bob.receive("INVITE").await;
     uas.respond(180, "Ringing").await;
     call.expect(180).await;

@@ -246,14 +246,13 @@ fn stamped_on(
     skipped: &mut Vec<WriteRefusal>,
 ) -> Option<SipRequest> {
     let sent = sent_request(req);
-    let creates_dialog = sent.creates_dialog;
-    let launched = kind != LegKind::A && req.method() == Method::Invite && creates_dialog;
+    let launched = kind != LegKind::A && sent.creates_dialog;
     let mut sets = vec![&stated.every_message];
     if launched {
         sets.push(&stated.launched_invite);
     }
     sets.extend(of_kind(stated, kind, sent));
-    let bound = creates_dialog.then_some(first_ingress);
+    let bound = req.to().tag().is_none().then_some(first_ingress);
     restated(&sets, restatable, |name| carried(req.raw(name)), || req.thaw(), bound, skipped)?
         .freeze()
         .inspect_err(|e| unstamped(call, leg_id, e, skipped))
@@ -286,10 +285,11 @@ fn stamped_response(
         .ok()
 }
 
-/// What `req`, a request the stack sends, is as a message kind reads it: one
-/// with no To tag creates its dialog.
+/// What `req`, a request the stack sends, is as a message kind reads it: an
+/// INVITE with no To tag creates its dialog.
 pub(crate) fn sent_request(req: &SipRequest) -> SentMessage<'_> {
-    SentMessage::request(req.method().as_str(), req.to().tag().is_none())
+    let creates_dialog = req.method() == Method::Invite && req.to().tag().is_none();
+    SentMessage::request(req.method().as_str(), creates_dialog)
 }
 
 /// What `resp`, a response the stack sends on a leg of `kind`, is as a

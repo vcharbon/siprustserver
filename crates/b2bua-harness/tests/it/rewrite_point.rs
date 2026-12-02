@@ -78,7 +78,6 @@ async fn scene(name: &str, point: b2bua::rewrite::OutboundRewrite) -> B2buaScene
 struct Sent {
     start: String,
     cseq: String,
-    raw: Vec<u8>,
     msg: SipMessage,
 }
 
@@ -113,7 +112,7 @@ fn sent(report: &RunReport, from: SocketAddr, to: SocketAddr) -> Vec<Sent> {
                 SipMessage::Request(r) => format!("{} {}", r.cseq().seq(), r.cseq().method()),
                 SipMessage::Response(r) => format!("{} {}", r.cseq().seq(), r.cseq().method()),
             };
-            Sent { start, cseq, raw: e.raw.clone(), msg }
+            Sent { start, cseq, msg }
         })
         .collect()
 }
