@@ -18,8 +18,8 @@ const OFFER_V6: &str = "v=0\r\no=alice 2890844526 2890844526 IN IP6 2001:db8::10
                         c=IN IP6 2001:db8::10\r\nt=0 0\r\nm=audio 49170 RTP/AVP 0\r\n";
 
 /// Alice's offer moving her stream onto an RFC 3849 address, inside the
-/// dialog.
-const REOFFER_V6: &str = "v=0\r\no=alice 2890844526 2890844527 IN IP6 2001:db8::10\r\ns=-\r\n\
+/// dialog: her origin stays as it was (RFC 4566 §5.2).
+const REOFFER_V6: &str = "v=0\r\no=alice 2890844526 2890844527 IN IP4 192.0.2.10\r\ns=-\r\n\
                           c=IN IP6 2001:db8::10\r\nt=0 0\r\nm=audio 49170 RTP/AVP 0\r\n";
 
 #[tokio::test(start_paused = true)]

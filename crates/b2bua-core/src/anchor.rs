@@ -24,6 +24,7 @@ mod crossing;
 mod directions;
 pub mod early;
 mod exchange;
+mod foreign;
 mod gone;
 mod heard;
 mod port;
@@ -33,6 +34,7 @@ pub use commands::{state_far_addresses, AnchorObligation};
 pub use crossing::{anchor_dialled_invite, anchor_on_leg};
 pub use early::{EarlyDialog, EarlyKey, EARLY_DIALOGS_TRACKED};
 pub use exchange::{exchange_opened, offer_refused, previewing};
+pub use foreign::{foreign_family_rules, FOREIGN_FAMILY_REASON};
 pub use gone::{session_gone_rules, GONE_REASON, GONE_TOPIC};
 pub use heard::{callee_requested, callee_responded, callee_responded_inside};
 pub use port::{AnchorCommand, Direction, Far, NoticeAddress, Release, Unaddressed, Unbuilt};
@@ -225,8 +227,19 @@ pub fn session_owed(call: &Call) -> bool {
 /// The anchor slot `call` carries, `None` when it carries none or it does not
 /// read.
 fn slot_of(call: &Call) -> Option<Slot> {
-    let slot = call.ext.as_ref()?.get(ANCHOR_EXT)?;
+    slot_in(call.ext.as_ref())
+}
+
+/// The anchor slot `ext`, a call's extension map, carries.
+fn slot_in(ext: Option<&call::ExtMap>) -> Option<Slot> {
+    let slot = ext?.get(ANCHOR_EXT)?;
     serde_json::from_value(slot.clone()).ok()
+}
+
+/// What the relay granted the call whose extension map is `ext`: the read a
+/// rule makes of its call's view.
+fn granted_in(ext: Option<&call::ExtMap>) -> Option<CallAnchor> {
+    slot_in(ext)?.granted
 }
 
 /// `call` carrying `slot`.

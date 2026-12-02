@@ -68,3 +68,8 @@ pub(crate) fn callee_requested(_call: &mut Call, _leg_id: &str, _req: &SipReques
 pub(crate) fn session_gone_rules() -> Vec<b2bua_sdk::model::RuleDefinition> {
     Vec::new()
 }
+
+/// No rule: no call holds a relay session without the feature.
+pub(crate) fn foreign_family_rules() -> Vec<b2bua_sdk::model::RuleDefinition> {
+    Vec::new()
+}

@@ -43,6 +43,7 @@ pub use b2bua_core::anchor::{
     anchor_of, carry_anchor, session_name, session_owed, AnchorCommand, AnchorObligation,
     AnchorSide, AnchorSideId, CallAnchor, Direction, Far, HeldOffer, NoticeAddress, PartyAddress,
     Release, Statement, Told, Unaddressed, Unbuilt, ANCHOR_EXT, EARLY_DIALOGS_TRACKED,
+    FOREIGN_FAMILY_REASON,
 };
 pub use gone::{session_gone, GoneOutcome, GoneSource, SessionsGone};
 pub use notices::{notice_channel, NoticeDropped, NoticeInbox, NoticeSender};
@@ -57,10 +58,6 @@ pub use relay::{InvalidRelayBounds, MediaRelay, RelayBounds, GIVEN_UP_RECORDS};
 
 /// The reason phrase of the 503 a call the relay granted no session gets.
 pub const NO_ANCHOR_REASON: &str = "Service Unavailable - no media relay session";
-
-/// The reason phrase of the 488 a call gets whose offer states an address of
-/// a family the relay's side facing the caller lacks.
-pub const UNREACHABLE_OFFER_REASON: &str = "Not Acceptable Here - no relay address of that family";
 
 /// The media relay an initial consult opens on.
 #[derive(Clone, Copy)]
@@ -239,7 +236,7 @@ fn unreachable(
         call,
         a_invite,
         488,
-        Some(UNREACHABLE_OFFER_REASON.to_string()),
+        Some(FOREIGN_FAMILY_REASON.to_string()),
         None,
         &[],
         &config.minted_final_advertisement,
