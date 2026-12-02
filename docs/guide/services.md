@@ -89,7 +89,8 @@ what your answer states, set `failed_peer_headers` to `FailedPeerHeaders::Withhe
 of the failed callee gets to the caller on that final. A relay always carries the final of the
 failed callee (ADR-0017). A final that the stack sends with a status of its own (the setup
 deadline, the message cap, a missing generation) carries no line of a failed callee. A refusal
-that your engine answers `Refused` at `call_failure` carries the lines of the failed callee.
+that your engine answers `Refused` at `call_failure`, and a final of the announcement service,
+carry the lines of the failed callee.
 
 **Headers on the messages of the call.** A route can state headers for the messages that the
 call engine sends during the call (`features.stated_headers`). Each statement sets, adds or
