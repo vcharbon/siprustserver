@@ -71,7 +71,8 @@ the answer deadlines of the requests the turn sent off its turn (the budgets of 
 arming (the refresh period), the stated headers on every outbound message, the message ring's
 record of what the turn sends and the turn's seal. After the stated headers, each outbound message
 passes the configuration's rewrite point, all or none (ADR-0075). The interpreter calls it, under
-the configuration the call pinned. The model invariant check, persistence and effects follow.
+the configuration the call pinned where the node has a rewrite point, else under the node's. The
+model invariant check, persistence and effects follow.
 
 ### 7. The initial INVITE
 

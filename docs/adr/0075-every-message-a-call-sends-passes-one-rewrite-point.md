@@ -29,8 +29,9 @@ edits need the message as it leaves, every message of the call, the same on ever
 `B2buaConfig::outbound_rewrite: Option<OutboundRewrite>`, `None` by default, where
 `OutboundRewrite = fn(&Outbound<'_>) -> Rewrite`. A function pointer, not a trait object: it
 reads nothing but its input, holds no state and costs a branch when `None`. It is a node value:
-every generation (ADR-0073) carries the node's, and the pass reads it from the configuration the
-call pinned, so `Outbound::config` is the pinned one.
+every generation (ADR-0073) carries the node's. Where the node has a point, the landing pass runs
+under the configuration the call pinned, so `Outbound::config` is the pinned one; where it has
+none, under the node's, since the pass reads no other generation value.
 
 `Outbound` hands the point the call's record as the turn leaves it, the pinned configuration,
 the leg the message goes to and its face, the message's kind (`SentMessage`), its provenance,
@@ -42,51 +43,71 @@ notes, `&'static str` counted by the embedder.
 ### 2. Where it runs, and what it skips
 
 The landing pass runs it on each outbound effect after `stamp_outbound`, so it sees the stated
-headers and can edit over them. The router's own answers outside a turn (the dialog gate's
-`481`, a stray CANCEL's `481`, a store fault's `500`) run it through `rewrite_answer`, with
-`Authored` provenance and no source leg. It is not handed: a retained datagram's repeat (its
-bytes left once already), a message to no leg, to a leg the record does not hold or to a media
-leg, a `100 Trying`, and the messages the transaction layer builds on its own (a CANCEL's `200`,
-the `487` ending a cancelled INVITE, the ACK of a non-2xx final).
+headers and can edit over them. Every answer the router gives outside a turn with the call's
+record in hand runs it through `rewrite_answer`, `Authored`, no source leg, under the pinned
+configuration, toward where the answer is sent: the dialog gate's `481`, a stray CANCEL's `481`,
+a store fault's `500`, the `200` and `500` of a call whose generation the node no longer holds,
+a tripped turn's `500`, and the answer owed to a request its queue discarded, the call resident.
+An answer with no record to read is not handed (the appendix lists both). Nor is a retained
+datagram's repeat (its bytes left once already), a message to no leg, to a leg the record does
+not hold or to a media leg, a `100 Trying`, or what the transaction layer builds on its own (a
+CANCEL's `200`, the `487` ending a cancelled INVITE, the ACK of a non-2xx final).
 
 ### 3. All or nothing, the stack the one judge
 
 The edits are applied to a copy of the message and judged there by the checks every message the
-stack writes is held to, no second copy of them: each name `Restatement::Free`, `Reason` only
-where `Restating::reason_taken`, each line through `write_check::header_lines` (held to the
-first-ingress bound on a new request), the copy whole at `freeze`, a new request's head within
-`head_bound`, the copy within `max_udp_payload` toward an IP literal wherever the message as
-built was. One refusal discards the copy: the message leaves as built and `DISCARDED` is noted
-on its face. A rewrite never refuses a message and never ends a call.
+stack writes is held to, no second copy of them. Before any is applied, the set holds no more
+edits, and no more lines, than a head holds under the node's parser limits
+(`SipParserLimits::max_header_lines`); each name is a token (`write_check::header_name`, a
+removal's too) and `Restatement::Free`, `Reason` only where `Restating::reason_taken`, each line
+through `write_check::header_lines` (held to the first-ingress bound on a new request) and within
+`max_header_length`. An edit stating a header's current lines is no edit. The copy is built in
+one pass over the head, then held whole at `freeze`, its head to the lines a receiving stack
+reads (`max_header_lines`), a new request's to `head_bound`, the copy within `max_udp_payload`
+toward an IP literal wherever the message as built was. One refusal discards the copy: the
+message leaves as built and `DISCARDED` is noted on its face. A rewrite never refuses a message
+and never ends a call.
 
 ### 4. The source leg
 
 `OutboundSipEffect::from_leg` names the leg whose message this one carries forward: a relayed
 request or response, a relayed ACK, the BYE or CANCEL that carries a peer's hang-up or
 cancellation to the other leg. It is set at each such site and `None` on the stack's own
-account. Deriving it from the effect afterwards was rejected: a site knows it, the pass would
-guess.
+account. A BYE queued behind a leg's INVITE transaction keeps it; the failure restated to the
+caller names the failed leg; a message to the leg whose event it answers names none. Deriving it
+from the effect afterwards was rejected: a site knows it, the pass would guess.
 
 ### 5. Rebinding
 
 Every image the call retains of a message the point changed is rebound to the message as it
-left (`call::helpers::restate_retained`): a ladder's repeat, the launched INVITE's handle, and a
-dialog's request records, whose image seeds the client transaction a takeover rebuilds. A
-retransmission is the request as it left (RFC 3261 §17.1.1.2, §17.1.2.2) on every node.
+left (`call::helpers::restate_retained`): a ladder's repeat, the launched INVITE's handle, a
+dialog's request records, and a dialled INVITE's CANCEL (`OutboundInvite::cancel_image`), each
+image seeding the client transaction a takeover rebuilds. A retransmission is the request as it
+left (RFC 3261 §9.1, §17.1.1.2, §17.1.2.2) on every node.
 
 ### 6. Notes
 
-Each note, the point's own and the engine's `DISCARDED`, becomes `Noted { face, note }` on the
-turn's buffered effects (`BufferedObservabilityEffect::RewriteNoted`), handed after commit to the
-embedder's sink, `B2buaDeps::rewrite_notes`. No sink drops them. The engine logs none per call.
+Each note, the point's own and the engine's, becomes `Noted { face, note }` on the turn's
+buffered effects (`BufferedObservabilityEffect::RewriteNoted`), handed to the embedder's sink,
+`B2buaDeps::rewrite_notes`, as the turn queues its messages behind its write: a turn fenced off
+before then sends nothing and notes nothing. A router answer's notes are handed as it is sent.
+No sink drops them. The engine logs none per call.
+
+### 7. A point that panics
+
+A panic in the point is a discard: the message leaves as built, `PANICKED` is noted on its face,
+and the call goes on. The catch (`catch_unwind`) wraps the call of the point alone, in
+`b2bua-core/src/rewrite.rs` (`answered`): the point is the only code in the pass the stack does
+not own, and a function of its borrowed input, so its unwinding leaves no partial state, the
+condition of ADR-0051 §5's backstops. A catch around the turn would lose the turn. The point
+is held to no-panic as production code is; the process's panic hook still reports one.
 
 ## Consequences
 
 - The pure core stays pure: the point is a function of its input; the pass is in the landing
   pass, before the model invariant check, persistence and effects.
 - A no-op point leaves the wire byte for byte as `None` does (the harness proves it).
-- A discarded edit is a note, not a model defect: the embedder counts its own refusals.
-- A queued BYE (sent once the leg's INVITE transaction ends) names no source leg: the queue
-  keeps the request, not its cause.
+- A discarded edit, and a panic, is a note, not a model defect: the embedder counts its own.
+- The applier's work is bounded by the head and the edit set, each read once.
 - The embedder owns what it edits; the decision layer's statements and the core's headers keep
   the owners of ADR-0017 X2, since every edit outside `Restatement::Free` is discarded.

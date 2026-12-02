@@ -6,7 +6,8 @@
 //! leg, to a leg the record does not hold or to a media leg, and no
 //! `100 Trying`. Every image the call retains of a message the point changes
 //! is rebound to the message as it leaves, so a repeat of it, and a request
-//! sent again from its record, carry what the point left.
+//! sent again from its record, carry what the point left. A point that
+//! panics on a message leaves it as built, noted [`PANICKED`].
 
 mod apply;
 

@@ -12,27 +12,32 @@ A caller `a` (face `Originator`) and a callee `b-1` (face `Originated`). `from` 
 | dialled INVITE | b-1 | Relayed | a | `decision/route_fold.rs`, `rules/actions/create_leg.rs` |
 | 18x, 2xx, a refusal relayed | a | Relayed | b-1 | `relay_response.rs`, `relay_pending_response.rs` |
 | a decided reject, a stack final | a | Authored | none | `respond.rs` |
-| the failure restated from the callee's final | a | Relayed | none | `respond.rs` (`relay_failure_to_a_leg`) |
+| the failure restated from the callee's final | a | Relayed | the failed leg | `respond.rs` (`relay_failure_to_a_leg`) |
 | ACK of a 2xx | either | Relayed | the other | `relay_request.rs`, `evidence.rs` |
 | ACK the stack owes (its own 2xx's) | either | Authored | none | `ack_leg.rs` |
 | re-INVITE, INFO, UPDATE, other in-dialog | either | Relayed | the other | `relay_request.rs` |
 | the answers to them | either | Relayed | the other | `relay_response.rs` |
 | keepalive OPTIONS | either | Probe | none | `originate.rs` (the in-dialog request) |
 | BYE carrying a peer's BYE | the other | Authored | the BYE's leg | `bye.rs` via `relayed_teardown.rs` |
-| BYE queued behind the INVITE transaction | the other | Authored | none | `bye.rs` (`queued_bye`) |
+| BYE queued behind the INVITE transaction | the other | Authored | the BYE's leg | `bye.rs` (`send_queued_bye`) |
 | BYE on the stack's own account (timeout, decision) | either | Authored | none | `bye.rs` |
 | 200 to a BYE | the BYE's leg | Authored | none | `respond.rs` |
 | CANCEL carrying the caller's | b-1 | Authored | a | `teardown.rs` (`send_cancel`) |
+| CANCEL to the callee whose early BYE ends the call | b-1 | Authored | none | `teardown.rs` (`send_cancel`) |
 | CANCEL of a pending re-INVITE | the other | Authored | the originator | `reinvite_cancel.rs` |
 | the dialog gate's 481, a stray CANCEL's 481, a store fault's 500 | the request's leg | Authored | none | `router/dialog_gate.rs`, `stray_cancel.rs`, `store_fault_gate.rs` |
+| the 200 and 500 of a call whose generation is not held, a tripped turn's 500 | the request's leg | Authored | none | `router/generation_missing.rs`, `tripped.rs` |
+| the answer owed to a request its queue discarded, the call resident | the request's leg | Authored | none | `router/owed.rs` (`OwedAnswer::on`) |
+| a router answer with no record: a refused or unroutable initial INVITE, an out-of-dialog OPTIONS, an unheld call's answer, an owed answer to a call not resident | | | | not handed: no call to read (`initial_turn.rs`, `admit.rs`, `ingress.rs`, `unroutable.rs`, `unheld.rs`, `owed.rs`) |
 | 100 Trying | a | | | not handed |
 | a retained repeat (2xx, ACK, ladder) | | | | not handed: the rebound image leaves |
 | a CANCEL's 200, the 487 ending a cancelled INVITE, the ACK of a non-2xx | | | | not handed: the transaction layer's |
 | to a media leg, to no leg | | | | not handed |
 
-The failure restated to the caller from the callee's final names no source leg: its image is
-the call's, not a leg's (`authored_final.rs`). A point that needs the leg reads the latest
-attempt from `Outbound::call`.
+The failure restated to the caller from the callee's final names the leg whose failure the
+decision answered (`authored_final.rs`, `failed_leg_answered`). A message toward the leg whose
+event it answers names no source leg: a CANCEL to a callee whose own BYE ends the call carries
+nothing of hers back to her.
 
 ## Rejected alternatives
 
@@ -57,18 +62,26 @@ attempt from `Outbound::call`.
   `Call-ID`, `Supported`) discards every edit; `Reason` on a final that keeps its own cause; a
   removal; a line the wire cannot carry whole, a single-valued header twice; a retained 2xx
   rebound, a request record rebound; a new request's head lines left, and one past; a final past
-  the largest UDP payload toward an IP literal; no point; the messages not handed.
+  the largest UDP payload toward an IP literal; no point; the messages not handed, a media leg
+  among them. `rewrite/bound_tests.rs`: edits and lines past what a head holds, on a response
+  and an in-dialog request; a line past the parser limits; a removal naming no token; an edit
+  stating a header's current lines; a point that panics.
+- `crates/b2bua-core/tests/it/rules/teardown_source_leg.rs`: the source leg of a queued BYE, of
+  a restated failure and of the evidence ACK.
 - `crates/b2bua-harness/tests/it/rewrite_point/`: on full calls each way, the RFC audit on
   (`classes.rs`), the dialled INVITE, relayed 18x, 2xx and 486, a 2xx and an ACK repeated, the
   relayed ACKs, re-INVITEs and INFOs and their answers, the probes, the BYE carrying a
   hang-up and its 200, a decided reject, the CANCEL of a call and of a re-INVITE, a PRACK the
-  stack owes, and the transaction layer's answers unmarked. Not reached there: an ACK for a
-  lost non-2xx, a straggler ACK, a queued BYE, a BYE on the stack's own account, a
-  restated failure, a synthesized 503, a session refresh, a NOTIFY, the evidence and unheld
-  answers; each passes the same pass over its effect.
-  The router's own answers (`side_paths.rs`). A no-op point leaving the wire byte for byte, the
-  pinned configuration across a generation switch, the notes and a discard reaching the sink
-  (`seam.rs`).
+  stack owes, a re-dialled attempt's INVITE, a CANCEL to a callee that hung up early, and the
+  transaction layer's answers unmarked. Not reached there: an ACK for a lost non-2xx, a
+  straggler ACK, a BYE on the stack's own account, a synthesized 503, a session refresh, a
+  NOTIFY and the unheld answers; each passes the same pass over its effect.
+  The router's own answers (`side_paths.rs`, `router_answers.rs`: a generation not held, a
+  tripped cap, a capped BYE). A no-op point leaving the wire byte for byte, the pinned
+  configuration across a generation switch, on a turn and on a router answer, the notes and a
+  discard reaching the sink, a panicking point (`seam.rs`); a turn fenced off after its write
+  noting nothing (`fenced.rs`).
 - `crates/failover-harness/tests/it/stated_bye_repeated_by_the_survivor.rs`: a BYE the point
   wrote on, held unanswered as the primary dies, is sent again by the survivor carrying the
-  line, from the request record's rebound image.
+  line, from the request record's rebound image. `cancel_repeated_by_the_survivor.rs`: the
+  same for a dialled INVITE's CANCEL, by the point and by a stated header.
