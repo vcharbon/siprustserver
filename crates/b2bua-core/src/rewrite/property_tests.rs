@@ -149,16 +149,33 @@ enum DrawnEdit {
     Remove(&'static str),
     /// The header set to the lines the message as built carries of it.
     Restate(&'static str),
+    /// The header set to its current lines stated twice.
+    Twice(&'static str),
+    /// The header set to a value as long as the message's longest line of
+    /// those it carries beside its own, one byte of it changed.
+    AsLong(&'static str),
 }
 
 fn line() -> impl Strategy<Value = Drawn> {
     (prop::sample::select(LINE_NAMES), -2i64..=2, any::<bool>(), edge())
 }
 
-/// A removal, or a restatement of a header the message's own lines name.
+/// A message's own lines: up to four drawn, led two times in three by a line
+/// past the line bound under a compact, an odd-cased or a lower-cased name.
+fn lines() -> impl Strategy<Value = Vec<Drawn>> {
+    let named = prop::sample::select(vec!["s", "SUBJECT", "x-a"]);
+    let long = prop::option::weighted(2.0 / 3.0, named);
+    (long, prop::collection::vec(line(), 0..=4)).prop_map(|(long, lines)| {
+        long.map(|name| (name, 2, false, None)).into_iter().chain(lines).collect()
+    })
+}
+
+/// A removal of any header or of one the message's own lines name, or a
+/// restatement of one they name.
 fn quiet_edit() -> impl Strategy<Value = DrawnEdit> {
     prop_oneof![
-        2 => prop::sample::select(NAMES).prop_map(DrawnEdit::Remove),
+        1 => prop::sample::select(NAMES).prop_map(DrawnEdit::Remove),
+        1 => prop::sample::select(LINE_NAMES).prop_map(DrawnEdit::Remove),
         1 => prop::sample::select(LINE_NAMES).prop_map(DrawnEdit::Restate),
     ]
 }
@@ -171,6 +188,8 @@ fn edit() -> impl Strategy<Value = DrawnEdit> {
         )
             .prop_map(|(name, values)| DrawnEdit::Set(name, values)),
         3 => quiet_edit(),
+        1 => prop::sample::select(LINE_NAMES).prop_map(DrawnEdit::Twice),
+        1 => prop::sample::select(NAMES).prop_map(DrawnEdit::AsLong),
     ]
 }
 
@@ -205,7 +224,7 @@ fn case() -> impl Strategy<Value = Case> {
     (
         (kind(), any::<bool>(), any::<bool>()),
         limits(),
-        prop::collection::vec(line(), 0..=4),
+        lines(),
         prop_oneof![3 => Just(None), 1 => (-3_000i64..=3_000).prop_map(Some)],
         prop_oneof![1 => Just(None), 2 => (-2i64..=2).prop_map(Some)],
         edits(),
@@ -315,6 +334,15 @@ fn edits_of(case: &Case, lines: &[SipHeader]) -> Vec<Edit> {
             }
             DrawnEdit::Remove(name) => Edit::remove(*name),
             DrawnEdit::Restate(name) => Edit::set(*name, current(name, lines)),
+            DrawnEdit::Twice(name) => {
+                let now = current(name, lines);
+                Edit::set(*name, now.iter().chain(&now).cloned().collect())
+            }
+            DrawnEdit::AsLong(name) => {
+                let longest = lines.iter().map(|l| header_line_length(&l.name, &l.value)).max();
+                let len = longest.unwrap_or(0).saturating_sub(header_line_length(name, ""));
+                Edit::set(*name, vec![format!("w{}", "v".repeat(len.saturating_sub(1)))])
+            }
         })
         .collect()
 }
@@ -552,7 +580,7 @@ fn judged(case: Case) -> Result<(Outcome, Reached), TestCaseError> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
 
     #[test]
     fn what_leaves_reads_under_the_parsers_limits(case in case()) {
