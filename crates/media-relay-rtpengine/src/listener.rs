@@ -8,6 +8,13 @@
 //! 5 s of silence, so the answer waits for nothing. Every request answered
 //! is counted once ([`NoticeCounters`]).
 //!
+//! The transport holds the listener's connections to its settings' limits
+//! ([`NoticeSettings::LIMITS`]): a source the settings do not list is closed
+//! at accept, before a byte is read, and so is a connection past the cap; a
+//! body past the frame's bound, a head past its bound, and a head, a body
+//! or a connection with no request past its deadline are refused or closed.
+//! Each is counted by the transport's reason, unanswered by the listener.
+//!
 //! Nothing in a callback authenticates the relay: its source address is the
 //! relay host's address on its route to the listener, which need not be the
 //! control address, from a port of its own each time. A source the
@@ -16,17 +23,22 @@
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
+use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use b2bua::anchor::NoticeSender;
-use http_net::{peer, HttpRequest, HttpResponse, HttpServerHandle, HttpService, HttpTransport};
+use http_net::{
+    peer, HttpRequest, HttpResponse, HttpServerHandle, HttpService, HttpTransport, Refusal,
+    ServerLimits,
+};
 use rtpengine_ng::callback;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::task::JoinHandle;
 
 use crate::confirm::{self, Queue};
-use crate::notice_counters::{NoticeCounters, NoticeCounts};
+use crate::notice_counters::{NoticeCounters, NoticeCounts, NoticeReader};
 use crate::port::{RtpenginePort, StartError};
 
 /// Where the listener binds, what it takes, and from whom.
@@ -46,13 +58,39 @@ pub struct NoticeSettings {
     /// callback is dropped and counted, and its session is learned as one
     /// the relay holds no more by other means.
     pub queue_max: usize,
+    /// What the transport holds the listener's connections to
+    /// ([`NoticeSettings::LIMITS`]); a source not listed is closed at
+    /// accept whatever these state.
+    pub limits: ServerLimits,
 }
 
 impl NoticeSettings {
+    /// The transport's limits of a listener: a body of the frame and the
+    /// longest name; a head of 8,192 bytes, the transport's least, and the
+    /// relay's head is under 200; a head, a body, and a connection with no
+    /// request, each 1 s at most, well under the 5 s the relay waits for an
+    /// answer; 8 connections at once, the relay sending one tick's callbacks
+    /// one at a time.
+    pub const LIMITS: ServerLimits = ServerLimits {
+        max_body_bytes: callback::MAX_BODY,
+        max_head_bytes: Some(8_192),
+        head: Some(Duration::from_secs(1)),
+        body: Some(Duration::from_secs(1)),
+        idle: Some(Duration::from_secs(1)),
+        max_connections: NonZeroUsize::new(8),
+    };
+
     /// The listener at `bind`, taking callbacks to `path` from `source`
-    /// alone, 1,024 of them waiting for their confirmation at most.
+    /// alone, 1,024 of them waiting for their confirmation at most, held to
+    /// [`NoticeSettings::LIMITS`].
     pub fn new(bind: SocketAddr, path: impl Into<String>, source: IpAddr) -> Self {
-        Self { bind, path: path.into(), sources: BTreeSet::from([source]), queue_max: 1_024 }
+        Self {
+            bind,
+            path: path.into(),
+            sources: BTreeSet::from([source]),
+            queue_max: 1_024,
+            limits: Self::LIMITS,
+        }
     }
 
     /// These settings taking callbacks from `source` too.
@@ -79,6 +117,13 @@ impl NoticeSettings {
         }
         if self.queue_max == 0 {
             refusals.push("the confirmation queue's bound is zero".to_owned());
+        }
+        if self.limits.max_body_bytes < callback::MAX_BODY {
+            refusals.push(format!(
+                "the transport's body bound {} is under the callback's {}",
+                self.limits.max_body_bytes,
+                callback::MAX_BODY
+            ));
         }
         (!refusals.is_empty()).then(|| refusals.join("; "))
     }
@@ -110,7 +155,8 @@ impl NoticeListener {
         let counts = Arc::new(NoticeCounts::default());
         let (queue, confirmer) = confirm::start(settings.queue_max, port, notices, counts.clone());
         let sources = settings.sources.iter().map(IpAddr::to_canonical).collect();
-        let hearing = Arc::new(Hearing { path: settings.path, sources, queue, counts });
+        let limits = settings.limits;
+        let hearing = Arc::new(Hearing { path: settings.path, sources, queue, counts, limits });
         match http.serve(settings.bind, hearing.clone()).await {
             Ok(server) => Ok(NoticeListener { hearing, server, confirmer }),
             Err(refused) => {
@@ -134,6 +180,11 @@ impl NoticeListener {
         self.hearing.counts.snapshot()
     }
 
+    /// A reader of what the listener counts, that holds nothing else of it.
+    pub fn reader(&self) -> NoticeReader {
+        NoticeReader(self.hearing.counts.clone())
+    }
+
     /// The address the listener is bound on.
     pub fn local_addr(&self) -> SocketAddr {
         self.server.local_addr()
@@ -154,9 +205,14 @@ struct Hearing {
     sources: BTreeSet<IpAddr>,
     queue: Queue,
     counts: Arc<NoticeCounts>,
+    limits: ServerLimits,
 }
 
 impl Hearing {
+    fn listed(&self, peer: SocketAddr) -> bool {
+        self.sources.contains(&peer.ip().to_canonical())
+    }
+
     fn hear(&self, peer: Option<SocketAddr>, request: &HttpRequest) -> HttpResponse {
         NoticeCounts::bump(self.take(peer, request));
         HttpResponse::status(200)
@@ -171,8 +227,7 @@ impl Hearing {
         request: &HttpRequest,
     ) -> &std::sync::atomic::AtomicU64 {
         let counts = &self.counts;
-        let listed = peer.is_some_and(|peer| self.sources.contains(&peer.ip().to_canonical()));
-        if !listed {
+        if !peer.is_some_and(|peer| self.listed(peer)) {
             return &counts.foreign;
         }
         if request.method != "POST" || request.path != self.path {
@@ -192,5 +247,17 @@ impl Hearing {
 impl HttpService for Hearing {
     async fn handle(&self, request: HttpRequest) -> HttpResponse {
         self.hear(peer::current(), &request)
+    }
+
+    fn limits(&self) -> ServerLimits {
+        self.limits
+    }
+
+    fn admits(&self, peer: SocketAddr) -> bool {
+        self.listed(peer)
+    }
+
+    fn refused(&self, refusal: Refusal) {
+        self.counts.refused(refusal);
     }
 }

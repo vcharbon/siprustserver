@@ -13,7 +13,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-use b2bua::anchor::{notice_channel, NoticeInbox};
+use b2bua::anchor::{notice_channel, NoticeInbox, NoticeSender};
 use http_net::{HttpRequest, HttpResponse, HttpTransport};
 use http_net_testkit::SimulatedHttpNetwork;
 use media_relay_rtpengine::{NoticeCounters, NoticeListener, NoticeSettings, StartError, MAX_NAME};
@@ -21,7 +21,7 @@ use media_relay_rtpengine::{NoticeCounters, NoticeListener, NoticeSettings, Star
 use crate::relay::{at, Bench, Received, UNKNOWN};
 
 /// Where the listener binds.
-pub const LISTEN: &str = "198.51.100.1:8000";
+pub const LISTEN: &str = "198.51.100.1:8090";
 /// The callback path.
 pub const PATH: &str = "/RPC2";
 /// The relay host's address on its route to the listener.
@@ -45,15 +45,20 @@ pub fn callback(session: &str) -> HttpRequest {
 
 /// The relay host's address, at a port of its own.
 fn from_relay() -> Option<SocketAddr> {
-    Some(SocketAddr::new(SOURCE, 47_716))
+    Some(SocketAddr::new(SOURCE, 40_321))
 }
 
+/// The bound of the worker's inbox in these tests.
+const INBOX: usize = 16;
+
 /// The port toward a scripted relay, its listener on a simulated fabric,
-/// and the worker's inbox, kept so a notice confirmed enters it.
+/// the worker's inbox, kept so a notice confirmed enters it, and a sender
+/// of the test's own into that inbox, that reads how full it is.
 struct Heard {
     bench: Bench,
     listener: NoticeListener,
     _inbox: NoticeInbox,
+    probe: NoticeSender,
 }
 
 impl Heard {
@@ -64,10 +69,18 @@ impl Heard {
     async fn with(settings: NoticeSettings) -> Heard {
         let bench = Bench::new().await;
         let http = SimulatedHttpNetwork::new();
-        let (sender, inbox) = notice_channel(NonZeroUsize::new(16).unwrap());
+        let (sender, inbox) = notice_channel(NonZeroUsize::new(INBOX).unwrap());
+        let probe = sender.clone();
         let listener = NoticeListener::start(bench.port.clone(), settings, &http, sender);
         let listener = listener.await.unwrap();
-        Heard { bench, listener, _inbox: inbox }
+        Heard { bench, listener, _inbox: inbox, probe }
+    }
+
+    /// The notices the listener delivered into the inbox, read by filling
+    /// what room it has left with the test's own; the last read of a test.
+    fn delivered(&self) -> usize {
+        let room = (0..=INBOX).take_while(|_| self.probe.gone("probe#filler").is_ok()).count();
+        INBOX - room
     }
 
     /// `request` from `peer` heard, its answer asserted the empty `200`,
@@ -104,6 +117,32 @@ async fn a_callback_whose_session_the_relay_holds_no_more_is_confirmed_and_deliv
     let counters = heard.settled().await;
     let expected = NoticeCounters { queued: 1, confirmed: 1, ..NoticeCounters::default() };
     assert_eq!(counters, expected);
+    assert_eq!(heard.delivered(), 1, "the notice is in the inbox");
+}
+
+/// The longest session name the port states: an ordinal of the cookie's
+/// longest tag, a Call-ID and a From-tag each as long as a header line of
+/// the first-ingress bound (8,192 bytes) leaves it, and a mark.
+fn longest_session() -> String {
+    let ordinal = "o".repeat(rtpengine_ng::cookie::MAX_TAG);
+    let call_id = "c".repeat(8_192 - "i: ".len());
+    let from_tag = "t".repeat(8_192 - "f: ;tag=".len());
+    let mark = "m".repeat(16);
+    format!("{ordinal}|{call_id}|{from_tag}#{mark}")
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_callback_naming_the_longest_session_the_port_states_is_confirmed_and_delivered() {
+    let heard = Heard::new().await;
+    let session = longest_session();
+    assert_eq!(session.len(), MAX_NAME);
+    heard.hear(from_relay(), &callback(&session));
+    let query = heard.query_of(&session).await;
+    heard.bench.reply(&query, UNKNOWN).await;
+    let counters = heard.settled().await;
+    let expected = NoticeCounters { queued: 1, confirmed: 1, ..NoticeCounters::default() };
+    assert_eq!(counters, expected);
+    assert!(NoticeSettings::LIMITS.max_body_bytes >= callback(&session).body.len());
 }
 
 #[tokio::test(start_paused = true)]
@@ -114,6 +153,7 @@ async fn a_callback_whose_session_the_relay_still_holds_is_dropped() {
     heard.bench.reply(&query, "d6:result2:ok4:tagsdee").await;
     let counters = heard.settled().await;
     assert_eq!(counters, NoticeCounters { queued: 1, held: 1, ..NoticeCounters::default() });
+    assert_eq!(heard.delivered(), 0, "nothing in the inbox");
 }
 
 #[tokio::test(start_paused = true)]
@@ -127,6 +167,7 @@ async fn a_callback_whose_query_is_refused_or_unanswered_is_dropped() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     let counters = heard.settled().await;
     assert_eq!(counters, NoticeCounters { queued: 2, unanswered: 2, ..NoticeCounters::default() });
+    assert_eq!(heard.delivered(), 0, "nothing in the inbox");
 }
 
 #[tokio::test(start_paused = true)]
@@ -142,12 +183,13 @@ async fn each_callback_of_one_session_is_confirmed_and_delivered() {
     let counters = heard.settled().await;
     let expected = NoticeCounters { queued: 3, confirmed: 3, ..NoticeCounters::default() };
     assert_eq!(counters, expected);
+    assert_eq!(heard.delivered(), 3, "each one in the inbox");
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_callback_from_an_address_not_listed_or_not_stated_is_dropped_unasked() {
     let heard = Heard::new().await;
-    heard.hear(Some(at("192.0.2.66:47716")), &callback(SESSION));
+    heard.hear(Some(at("192.0.2.66:40321")), &callback(SESSION));
     heard.hear(None, &callback(SESSION));
     let counters = heard.settled().await;
     assert_eq!(counters, NoticeCounters { foreign: 2, ..NoticeCounters::default() });

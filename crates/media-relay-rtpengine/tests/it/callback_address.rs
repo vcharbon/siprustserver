@@ -42,12 +42,12 @@ async fn requests(bench: &Bench) -> Vec<Received> {
 
 #[tokio::test(start_paused = true)]
 async fn every_offer_and_answer_states_the_callback_address() {
-    let bench = Bench::with(settings().with_callback(IpAddr::from([192, 0, 2, 30]))).await;
+    let bench = Bench::with(settings().with_callback(IpAddr::from([192, 0, 2, 77]))).await;
     let sent = requests(&bench).await;
     let commands: Vec<String> = sent.iter().map(Received::command).collect();
     assert_eq!(commands, ["offer", "answer", "answer", "answer"]);
     for request in &sent {
-        assert_eq!(request.text("xmlrpc-callback").as_deref(), Some("192.0.2.30"));
+        assert_eq!(request.text("xmlrpc-callback").as_deref(), Some("192.0.2.77"));
     }
 }
 

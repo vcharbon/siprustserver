@@ -73,7 +73,7 @@ impl Noticed {
 
     /// The relay's callback for `session`, from the relay host's address.
     fn called_back(&self, session: &str) {
-        let answer = self.listener.hear(Some(SocketAddr::new(SOURCE, 47_716)), &callback(session));
+        let answer = self.listener.hear(Some(SocketAddr::new(SOURCE, 40_321)), &callback(session));
         assert_eq!(answer.status, 200);
     }
 

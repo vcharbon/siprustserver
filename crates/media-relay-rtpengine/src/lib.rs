@@ -59,7 +59,7 @@ mod supervise;
 
 pub use counters::PortCounters;
 pub use listener::{NoticeListener, NoticeSettings};
-pub use notice_counters::NoticeCounters;
+pub use notice_counters::{NoticeCounters, NoticeReader};
 pub use port::{Queried, RtpenginePort, StartError};
 pub use rtpengine_ng::callback::MAX_NAME;
 pub use rtpengine_ng::reply::{Count, Statistics, TagStatistics};

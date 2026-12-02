@@ -10,8 +10,9 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use b2bua::anchor::notice_channel;
-use http_net::RealHttpNetwork;
+use http_net::{RealHttpNetwork, Refusal, ServerLimits};
 use media_relay_rtpengine::{NoticeCounters, NoticeListener, NoticeSettings};
+use rtpengine_ng::callback;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -84,13 +85,105 @@ async fn the_relays_request_from_a_listed_address_is_answered_empty_and_confirme
     assert_eq!(listener.counters(), expected);
 }
 
+/// What `stream` reads until its peer closes it, `None` when it is still
+/// open after `wait`.
+async fn read_to_close(stream: &mut TcpStream, wait: Duration) -> Option<Vec<u8>> {
+    let mut read = Vec::new();
+    let mut buf = [0u8; 1024];
+    let ended = tokio::time::timeout(wait, async {
+        loop {
+            match stream.read(&mut buf).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => read.extend_from_slice(buf.get(..n).unwrap()),
+            }
+        }
+    });
+    ended.await.ok().map(|()| read)
+}
+
+/// The listener's counters once `done` holds of them, or after 1 s.
+async fn counted(
+    listener: &NoticeListener,
+    done: impl Fn(&NoticeCounters) -> bool,
+) -> NoticeCounters {
+    for _ in 0..200 {
+        if done(&listener.counters()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    listener.counters()
+}
+
 #[tokio::test]
-async fn the_relays_request_from_an_address_not_listed_is_answered_empty_and_dropped() {
+async fn a_connection_from_an_address_not_listed_is_closed_at_accept_unanswered_and_unasked() {
     let bench = Bench::new().await;
     let (listener, _inbox) = served(&bench, IpAddr::from([192, 0, 2, 99])).await;
     let at = listener.local_addr();
-    assert_empty_200(&exchange(at, &request(at, SESSION)).await);
-    assert_eq!(listener.counters(), NoticeCounters { foreign: 1, ..NoticeCounters::default() });
+    let mut stream = TcpStream::connect(at).await.unwrap();
+    let _ = stream.write_all(&request(at, SESSION)).await;
+    let read = read_to_close(&mut stream, Duration::from_millis(500)).await;
+    assert_eq!(read, Some(Vec::new()), "closed with no byte answered");
+    let counters = counted(&listener, |c| c.transport_refused(Refusal::Unadmitted) == 1).await;
+    assert_eq!(counters.transport_refused(Refusal::Unadmitted), 1, "{counters:?}");
+    assert_eq!(NoticeCounters { transport: [0; 7], ..counters }, NoticeCounters::default());
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert!(bench.drained().is_empty(), "no query sent");
+}
+
+#[tokio::test]
+async fn the_listener_holds_its_connections_to_the_limits_its_settings_state() {
+    let bench = Bench::new().await;
+    let (sender, _inbox) = notice_channel(NonZeroUsize::new(16).unwrap());
+    let short = Duration::from_millis(100);
+    let limits = ServerLimits {
+        head: Some(short),
+        idle: Some(short),
+        max_connections: NonZeroUsize::new(2),
+        ..NoticeSettings::LIMITS
+    };
+    let settings = NoticeSettings { limits, ..NoticeSettings::new(at_loopback(), PATH, LOOPBACK) };
+    let http = RealHttpNetwork::new();
+    let listener =
+        NoticeListener::start(bench.port.clone(), settings, &http, sender).await.unwrap();
+    let at = listener.local_addr();
+    let mut silent = TcpStream::connect(at).await.unwrap();
+    let mut begun = TcpStream::connect(at).await.unwrap();
+    begun.write_all(b"POST /RPC2 HTTP/1.1\r\nHost: a\r\n").await.unwrap();
+    let mut over = TcpStream::connect(at).await.unwrap();
+    let wait = Duration::from_millis(600);
+    assert_eq!(read_to_close(&mut over, wait).await, Some(Vec::new()), "past the cap");
+    assert_eq!(read_to_close(&mut silent, wait).await, Some(Vec::new()), "idle");
+    assert_eq!(read_to_close(&mut begun, wait).await, Some(Vec::new()), "a head unfinished");
+    let refusals = [Refusal::OverCap, Refusal::Idle, Refusal::HeadDeadline];
+    let all = |c: &NoticeCounters| refusals.iter().all(|r| c.transport_refused(*r) == 1);
+    let counters = counted(&listener, all).await;
+    assert!(all(&counters), "{counters:?}");
+    let mut large = TcpStream::connect(at).await.unwrap();
+    let past = callback::MAX_BODY + 1;
+    let head = format!("POST {PATH} HTTP/1.1\r\nHost: a\r\nContent-Length: {past}\r\n\r\n");
+    large.write_all(head.as_bytes()).await.unwrap();
+    let read = read_to_close(&mut large, wait).await.unwrap_or_default();
+    assert!(read.starts_with(b"HTTP/1.1 413"), "{}", String::from_utf8_lossy(&read));
+}
+
+#[tokio::test]
+async fn a_callback_is_answered_within_50_ms_while_the_confirmation_waits_on_an_unanswered_query() {
+    let bench = Bench::new().await;
+    let (listener, _inbox) = served(&bench, LOOPBACK).await;
+    let at = listener.local_addr();
+    assert_empty_200(&exchange(at, &request(at, SESSION)).await);
+    let query = bench.next().await;
+    assert_eq!(query.text("call-id").as_deref(), Some(SESSION));
+    let second = request(at, "w1|9a@host.example.org|t2#k2");
+    let started = std::time::Instant::now();
+    let answered = tokio::time::timeout(Duration::from_millis(50), exchange(at, &second));
+    let answer = answered.await.expect("answered within 50 ms");
+    assert_empty_200(&answer);
+    assert!(started.elapsed() < Duration::from_millis(50));
+    assert_eq!(listener.counters().queued, 2, "both queued while the first is asked");
+}
+
+fn at_loopback() -> SocketAddr {
+    SocketAddr::new(LOOPBACK, 0)
 }
