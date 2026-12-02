@@ -298,15 +298,21 @@ to a ringing callee and a 503 to a caller not answered yet. The CDR event reason
 `relay-session-gone`. `relay_counts` counts each such session (`sessions_gone`).
 
 When the callee forks, the worker tells the relay one early dialog for the callee side: the
-dialog that sent a description last, but a dialog that claims early media with
+dialog that changed its description last, but a dialog that claims early media with
 `P-Early-Media: sendrecv` or `sendonly` (RFC 5009) stays until a later dialog claims it too.
-The caller hears that dialog only, and her media goes to it only. At the 2xx the relay gets the
-winner's address, also when the 2xx has no SDP. Before the answer, the `P-Early-Media`
-direction of that dialog also limits which way media crosses. The worker uses the header as it
-receives it. The worker keeps 8 early dialogs for each dialled leg. A ninth drops the oldest
-one that the relay is not told, and `b2bua_early_dialogs_untracked_total` counts it. The worker
-tells the relay a side again only when its address or direction changes. The relay sends RTCP to the `a=rtcp` port of a party. An offer from the caller at an
-address family that the relay side toward her does not have gets a 488.
+The worker reads the header on the callee's provisionals, on its UPDATE, and on its 2xx to a
+PRACK or an UPDATE. The caller hears that dialog only, and her media goes to it only. At the 2xx
+the relay gets the winner's address, also when the 2xx has no SDP. When the worker has no
+description of the winner and the 2xx has no SDP, the worker closes the callee side: the relay
+sends no media to any fork, and `b2bua_early_answers_closed_total` counts it. Before the answer,
+the `P-Early-Media` direction of that dialog also limits which way media crosses. The worker
+uses the header as it receives it. The worker keeps 8 early dialogs for each dialled leg. A
+ninth drops first a dialog that sent no description, else the oldest one that the relay is not
+told, and `b2bua_early_dialogs_untracked_total` counts it. The worker tells the relay a side
+again only when its RTP address, its RTCP address or its direction changes, and tells it
+nothing for a call that is ending. The relay sends RTCP to the `a=rtcp` port of a party. An
+offer at an address family that the relay side toward its sender does not have gets a 488: the
+caller's INVITE ends, and a re-INVITE or an UPDATE leaves the dialog as it was.
 
 The relay can also tell you that it let a session go. To pass these notices to the worker, make
 an inbox with `b2bua::anchor::notice_channel` and give it with the relay
