@@ -135,7 +135,7 @@ pub fn new_request_line(
 /// To-tag), held to the bound on the lines of a head its next hop reads it
 /// under at first ingress: at most `bound.header_lines`, the start line
 /// included, counted as that reader counts them
-/// ([`header_block`](crate::parser::custom::scanner::header_block)).
+/// ([`header_block`]).
 pub fn new_request_head(
     request: &SipRequest,
     bound: &FirstIngressBound,
