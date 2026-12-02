@@ -37,7 +37,7 @@ use sip_message::header::HeaderName;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{Method, SipMessage, SipParser, SipRequest};
 
-use crate::call_terminate_on_backup::OFFER;
+use crate::call_terminate_on_backup::{ANSWER, OFFER};
 
 /// The header the rewrite point writes on every CANCEL toward the callee.
 const REWRITTEN: &str = "X-Rewritten";
@@ -149,4 +149,79 @@ async fn the_survivors_copy_of_a_rewritten_cancel_carries_the_rewrite() {
 async fn the_survivors_copy_of_a_stated_cancel_carries_the_statement() {
     let recipe = ClusterRecipe::deciding(|_| stating_cancel(BOB.parse().unwrap()));
     the_survivors_copy_carries("stated-cancel-repeated-by-the-survivor", recipe, STATED).await;
+}
+
+/// The scenario on an answered call under `recipe`: the caller's re-INVITE
+/// rings at the callee, she CANCELs it, the primary relays her CANCEL
+/// (ADR-0065) and dies with the callee holding it; the callee's next
+/// provisional releases the survivor's copy. Every copy carries `header` as
+/// the one line `cancel`; the re-INVITE ends 487 and the caller hangs up.
+async fn the_survivors_copy_of_a_reinvites_cancel_carries(
+    name: &str,
+    recipe: ClusterRecipe,
+    header: &str,
+) {
+    let mut cluster = Cluster::start(name, &recipe).await;
+    let alice = cluster.fh.agent("alice", ALICE).await;
+    let bob = cluster.fh.agent("bob", BOB).await;
+    let placement = cluster.place_next_call(&alice, "b1");
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(cluster.proxy.addr()).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+    cluster.fh.advance(Duration::from_millis(500)).await;
+    let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+
+    let mut reinvite = dialog.reinvite(None).await;
+    let mut at_bob = bob.receive("INVITE").await;
+    at_bob.respond(180, "Ringing").await;
+    reinvite.expect(180).await;
+    cluster.fh.advance(Duration::from_millis(300)).await;
+    let mut cancel = reinvite.cancel().await;
+    let mut callee_cancel = bob.receive("CANCEL").await;
+    assert_eq!(lines(callee_cancel.request(), header), ["cancel"], "the primary's CANCEL");
+    cancel.expect(200).await;
+    cluster.fh.advance(Duration::from_millis(500)).await;
+
+    cluster.fh.strike(Incident::PrimaryKilled);
+    cluster.kill(&placement.primary, &placement.backup);
+    cluster.fh.advance(Duration::from_millis(300)).await;
+    at_bob.respond(183, "Session Progress").await;
+    cluster.fh.advance(Duration::from_secs(4)).await;
+    let copies = cancels_toward(&cluster, bob.addr());
+    assert!(copies.len() >= 2, "the survivor sent the CANCEL again: {} copies", copies.len());
+    for copy in &copies {
+        assert_eq!(lines(copy, header), ["cancel"], "every copy of the CANCEL bob receives");
+    }
+
+    callee_cancel.respond(200, "OK").await;
+    at_bob.respond(487, "Request Terminated").await;
+    bob.receive_absorbing("ACK", &["INVITE", "CANCEL"]).await;
+    reinvite.expect(487).await;
+    let mut bye = dialog.bye().await;
+    bob.receive_tolerating("BYE", &["OPTIONS", "CANCEL"]).await.respond(200, "OK").await;
+    bye.expect_tolerating(200, &["OPTIONS"]).await;
+    cluster.node(&placement.backup).simulate_peer_removed(&placement.primary);
+    let drained = cluster.fh.settle_terminal(async || cluster.is_clear_of(&call_ref).await).await;
+    assert!(drained, "the cluster forgets the call");
+    cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
+    assert_call_fully_over(&cluster.nodes(), &call_ref, &cluster.limiter).await;
+    cluster.fh.assert_sip_rfc_clean(name);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_survivors_copy_of_a_reinvites_rewritten_cancel_carries_the_rewrite() {
+    let mut recipe = ClusterRecipe::routing_to(BOB.parse().unwrap());
+    recipe.tune = Arc::new(|c| c.outbound_rewrite = Some(rewriting_cancel));
+    let name = "reinvite-rewritten-cancel-repeated-by-the-survivor";
+    the_survivors_copy_of_a_reinvites_cancel_carries(name, recipe, REWRITTEN).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_survivors_copy_of_a_reinvites_stated_cancel_carries_the_statement() {
+    let recipe = ClusterRecipe::deciding(|_| stating_cancel(BOB.parse().unwrap()));
+    let name = "reinvite-stated-cancel-repeated-by-the-survivor";
+    the_survivors_copy_of_a_reinvites_cancel_carries(name, recipe, STATED).await;
 }
