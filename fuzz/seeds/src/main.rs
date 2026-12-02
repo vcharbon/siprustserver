@@ -25,6 +25,7 @@ use fuzz_lanes::message_lane::seeds as message_seeds;
 use fuzz_lanes::proxy_lane::probe;
 use fuzz_lanes::proxy_lane::rig::Variant;
 use fuzz_lanes::proxy_lane::seeds as proxy_seeds;
+use fuzz_lanes::rtpengine_lane::callback as rtpengine_callback;
 use fuzz_lanes::rtpengine_lane::seeds as rtpengine_seeds;
 use fuzz_lanes::turn_lane::drive::{self, Setup};
 use fuzz_lanes::turn_lane::{invite, scripts};
@@ -153,6 +154,9 @@ fn lane_seeds() -> Corpus {
     }
     for seed in rtpengine_seeds::all() {
         add(&mut corpus, "rtpengine_reply", seed.wire);
+    }
+    for seed in rtpengine_callback::seeds() {
+        add(&mut corpus, "rtpengine_callback", seed.body);
     }
     for seed in frame_seeds::all() {
         add(&mut corpus, "repl_frame", seed.wire);

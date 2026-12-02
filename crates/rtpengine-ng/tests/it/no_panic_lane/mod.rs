@@ -1,7 +1,8 @@
-//! The no-panic property lane of the NG reply readers (ADR-0051 §8):
-//! whatever bytes a relay's datagram carries, the frame, the bencode
-//! decoder and every typed reply return a value or a typed error, never a
-//! panic.
+//! The no-panic property lane of the NG reply readers and of the callback
+//! reader (ADR-0051 §8): whatever bytes a relay's datagram carries, the
+//! frame, the bencode decoder and every typed reply return a value or a
+//! typed error, never a panic; whatever body a callback carries, its reader
+//! returns the session the body frames or a typed error ([`callback`]).
 //!
 //! A case ([`case`]) reads the datagram as the port reads a reply: the
 //! frame, then each typed reply of its body (the outcome, the relay port its
@@ -9,7 +10,7 @@
 //! or a `delete`), and the bytes from the first `d` on decoded alone, so a
 //! mutation reaches the decoder whether or not the cookie still frames.
 //!
-//! Two slow-lane tests (`just test-slow` runs them in the test profile, so
+//! Four slow-lane tests (`just test-slow` runs them in the test profile, so
 //! overflow checks and debug assertions are on), on threads with the lane's
 //! small stack:
 //!
@@ -17,7 +18,10 @@
 //!   mutation of every seed ([`wire_mutations::binary::families`]);
 //! - [`random_mutations_never_panic`]: proptest over stacked random
 //!   mutations, a fixed case count, failures persisted under
-//!   `proptest-regressions/` beside this file.
+//!   `proptest-regressions/` beside this file;
+//! - [`callback_structured_corpus_never_panics`] and
+//!   [`callback_random_mutations_never_panic`]: the same over the callback
+//!   seeds, each session read framed again as the body it was read from.
 
 use std::fmt::Write as _;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -26,6 +30,7 @@ use proptest::collection::vec;
 use wire_mutations::binary::{self, Mutation};
 use wire_mutations::lane::{on_lane_stack, runner, LANE_STACK};
 
+mod callback;
 mod case;
 mod seeds;
 
@@ -112,6 +117,62 @@ fn structured_corpus_never_panics() {
         let _ = writeln!(report, "{line}");
     }
     assert!(report.is_empty(), "a reader panicked:\n{report}");
+}
+
+/// Every callback seed reads as the session it names, and cut by its last
+/// byte reads as no callback.
+#[test]
+fn every_callback_seed_reads_as_the_session_it_names() {
+    on_lane_stack(|| {
+        for seed in callback::seeds() {
+            assert_eq!(callback::case(&seed.body).as_deref(), Ok(seed.session), "{}", seed.name);
+            let cut = seed.body.get(..seed.body.len() - 1).unwrap_or_default();
+            assert!(callback::case(cut).is_err(), "{}: a cut body names no session", seed.name);
+        }
+    });
+}
+
+/// Every structured mutation of every callback seed returns a session or
+/// an error, and a session read is framed again as the body.
+#[test]
+#[ignore = "slow lane: no-panic property lane"]
+fn callback_structured_corpus_never_panics() {
+    on_lane_stack(|| {
+        let mut failed = String::new();
+        for seed in callback::seeds() {
+            for (family, mutations) in binary::families(&seed.body) {
+                for m in mutations {
+                    let input = binary::apply(&seed.body, &m);
+                    let read = catch_unwind(AssertUnwindSafe(|| callback::framed_again(&input)));
+                    if !matches!(read, Ok(true)) {
+                        let _ = writeln!(failed, "{} {family} {m:?}", seed.name);
+                    }
+                }
+            }
+        }
+        assert!(failed.is_empty(), "a callback read panicked or misread:\n{failed}");
+    });
+}
+
+/// Up to four stacked mutations of any callback seed return a session or
+/// an error, and a session read is framed again as the body.
+#[test]
+#[ignore = "slow lane: no-panic property lane"]
+fn callback_random_mutations_never_panic() {
+    on_lane_stack(|| {
+        let seeds = callback::seeds();
+        let strategy = (0..seeds.len(), vec(binary::mutation(), 1..=4));
+        let mut runner = runner("tests/it/no_panic_lane/proptest-regressions/callbacks.txt", CASES);
+        let result = runner.run(&strategy, |(i, mutations)| {
+            let input =
+                mutations.iter().fold(seeds[i].body.clone(), |acc, m| binary::apply(&acc, m));
+            proptest::prop_assert!(callback::framed_again(&input));
+            Ok(())
+        });
+        if let Err(e) = result {
+            panic!("{e}");
+        }
+    });
 }
 
 /// Up to four stacked mutations of any seed return a value or an error.
