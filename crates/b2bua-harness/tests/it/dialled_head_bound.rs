@@ -2,9 +2,11 @@
 //! route's header statements, passes the bound on the lines of a head its
 //! next hop reads a new request under (100, the start line included,
 //! ADR-0001) dials no leg: a next hop would refuse it at its first ingress.
-//! On the first route the caller is answered 500; on a failover the call
-//! ends and the caller gets its final (ADR-0022). Each call is complete and
-//! reaped.
+//! A route's add is a statement too: the leg is refused rather than sent
+//! without it. On the first route the caller is answered 500; on a
+//! failover the call ends and the caller gets its final (ADR-0022). Each
+//! refusal is counted under `reason="head_lines"` in
+//! `b2bua_legs_not_dialled_total`. Each call is complete and reaped.
 //!
 //!   alice ──▶ b2bua ──▶ bob (first route), or bob ✗ ──▶ carol (failover)
 
@@ -27,21 +29,35 @@ const CAROL_PORT: u16 = 5071;
 /// the bound.
 const ALICES_OWN: usize = 85;
 
-/// The lines a route sets: with alice's and the B2BUA's own, the dialled
+/// The lines a route states: with alice's and the B2BUA's own, the dialled
 /// INVITE's head passes the bound.
-const SET: usize = 12;
+const STATED: usize = 12;
 
 /// A route to `port` on 127.0.0.1 under the callback context `context`,
-/// setting [`SET`] headers when `setting`.
-fn route(port: u16, context: Option<&str>, setting: bool) -> RouteDecision {
+/// stating [`STATED`] headers, each its one line made by `statement`.
+fn route(
+    port: u16,
+    context: Option<&str>,
+    statement: Option<fn(String) -> HeaderUpdate>,
+) -> RouteDecision {
     let mut route = route_to("127.0.0.1", port);
     route.callback_context = context.map(str::to_owned);
-    if setting {
-        let sets: SipHeaderUpdates =
-            (0..SET).map(|n| (format!("X-Set-{n}"), HeaderUpdate::line(n.to_string()))).collect();
-        route.update_headers = Some(sets);
+    if let Some(statement) = statement {
+        let stated: SipHeaderUpdates =
+            (0..STATED).map(|n| (format!("X-Stated-{n}"), statement(n.to_string()))).collect();
+        route.update_headers = Some(stated);
     }
     route
+}
+
+/// A set of one line.
+fn set(line: String) -> HeaderUpdate {
+    HeaderUpdate::line(line)
+}
+
+/// An add of one line.
+fn add(line: String) -> HeaderUpdate {
+    HeaderUpdate::Add(vec![line])
 }
 
 /// alice's INVITE toward bob through the B2BUA, with an offer and
@@ -60,13 +76,18 @@ fn invites_to(report: &RunReport, port: u16) -> usize {
     report.entries().iter().filter(|e| e.to == to && e.raw.starts_with(b"INVITE ")).count()
 }
 
-/// The first route's head passes the bound: bob is dialled no INVITE and
-/// alice is answered 500.
-#[tokio::test(start_paused = true)]
-async fn a_first_route_whose_head_passes_the_bound_dials_no_leg_and_answers_500() {
-    let s = B2buaScene::with_b2bua("dialled-head-bound-first", |bob| {
+/// Whether `s`'s worker counted one leg not dialled for its head.
+fn counted_once(s: &B2buaScene) -> bool {
+    let line = "b2bua_legs_not_dialled_total{reason=\"head_lines\"} 1\n";
+    s.b2bua.metrics().prometheus_text().contains(line)
+}
+
+/// The first route, stating its lines by `statement`, takes the head past
+/// the bound: bob is dialled no INVITE and alice is answered 500.
+async fn first_route_past_the_bound(name: &str, statement: fn(String) -> HeaderUpdate) {
+    let s = B2buaScene::with_b2bua(name, move |bob| {
         let engine = ScriptedDecisionEngine::builder()
-            .fallback(move |_| NewCallResponse::Route(route(bob, None, true)))
+            .fallback(move |_| NewCallResponse::Route(route(bob, None, Some(statement))))
             .build();
         B2buaSut::builder(Arc::new(engine))
     })
@@ -74,8 +95,22 @@ async fn a_first_route_whose_head_passes_the_bound_dials_no_leg_and_answers_500(
     let bob = s.bob.addr().port();
     let mut call = invite(&s).await;
     call.expect(500).await;
+    assert!(counted_once(&s), "counted under its reason");
     let report = s.finish().await;
     assert_eq!(invites_to(&report, bob), 0, "bob is dialled nothing");
+}
+
+/// The first route's sets take the head past the bound.
+#[tokio::test(start_paused = true)]
+async fn a_first_route_whose_head_passes_the_bound_dials_no_leg_and_answers_500() {
+    first_route_past_the_bound("dialled-head-bound-first", set).await;
+}
+
+/// The first route's adds take the head past the bound: the leg is
+/// refused, never dialled with the adds left out.
+#[tokio::test(start_paused = true)]
+async fn a_first_route_whose_adds_take_the_head_past_the_bound_dials_no_leg_and_answers_500() {
+    first_route_past_the_bound("dialled-head-bound-adds", add).await;
 }
 
 /// bob refuses 503; the failover route's head passes the bound: carol is
@@ -85,8 +120,8 @@ async fn a_first_route_whose_head_passes_the_bound_dials_no_leg_and_answers_500(
 async fn a_failover_route_whose_head_passes_the_bound_dials_no_leg_and_the_caller_gets_its_final() {
     let s = B2buaScene::with_b2bua("dialled-head-bound-failover", |bob| {
         let engine = ScriptedDecisionEngine::builder()
-            .fallback(move |_| NewCallResponse::Route(route(bob, Some("first"), false)))
-            .on_failure(|_| CallTreatment::Route(route(CAROL_PORT, None, true)))
+            .fallback(move |_| NewCallResponse::Route(route(bob, Some("first"), None)))
+            .on_failure(|_| CallTreatment::Route(route(CAROL_PORT, None, Some(set))))
             .build();
         B2buaSut::builder(Arc::new(engine))
     })
@@ -96,6 +131,7 @@ async fn a_failover_route_whose_head_passes_the_bound_dials_no_leg_and_the_calle
     s.bob.receive("INVITE").await.respond(503, "Service Unavailable").await;
     s.bob.receive("ACK").await;
     call.expect(503).await;
+    assert!(counted_once(&s), "counted under its reason");
     let report = s.finish().await;
     drop(carol);
     assert_eq!(invites_to(&report, CAROL_PORT), 0, "carol is dialled nothing");

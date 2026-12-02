@@ -3,7 +3,8 @@
 //! hop reads the new INVITE under dials no leg: the B2BUA never sends the
 //! caller's identity in place of the one stated. On the first route the
 //! caller is answered 500; on a failover the call ends and the caller gets
-//! its final (ADR-0022). Each call is complete and reaped.
+//! its final (ADR-0022). Each refusal is counted under its reason in
+//! `b2bua_legs_not_dialled_total`. Each call is complete and reaped.
 //!
 //!   alice ──▶ b2bua ──▶ bob (first route), or bob ✗ ──▶ carol (failover)
 
@@ -39,6 +40,12 @@ fn route(port: u16, context: Option<&str>, new_from: Option<String>) -> RouteDec
     route
 }
 
+/// Whether `s`'s worker counted one leg not dialled for `reason`.
+fn counted_once(s: &B2buaScene, reason: &str) -> bool {
+    let line = format!("b2bua_legs_not_dialled_total{{reason=\"{reason}\"}} 1\n");
+    s.b2bua.metrics().prometheus_text().contains(&line)
+}
+
 /// The INVITEs `report` shows sent to `port` on 127.0.0.1.
 fn invites_to(report: &RunReport, port: u16) -> usize {
     let to = std::net::SocketAddr::from(([127, 0, 0, 1], port));
@@ -61,6 +68,7 @@ async fn a_first_route_stating_a_from_past_the_bound_dials_no_leg_and_answers_50
     let bob = s.bob.addr().port();
     let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
     call.expect(500).await;
+    assert!(counted_once(&s, "identity_line"), "counted under its reason");
     let report = s.finish().await;
     assert_eq!(invites_to(&report, bob), 0, "bob is dialled nothing");
 }
@@ -86,6 +94,7 @@ async fn a_failover_route_stating_a_from_past_the_bound_dials_no_leg_and_the_cal
     s.bob.receive("INVITE").await.respond(503, "Service Unavailable").await;
     s.bob.receive("ACK").await;
     call.expect(503).await;
+    assert!(counted_once(&s, "identity_line"), "counted under its reason");
     let report = s.finish().await;
     drop(carol);
     assert_eq!(invites_to(&report, CAROL_PORT), 0, "carol is dialled nothing");
