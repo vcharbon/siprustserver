@@ -5,7 +5,7 @@
 //! cookie is reused only for a retry of an equal request.
 
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::request::Side;
 
@@ -64,12 +64,12 @@ pub enum Slot {
 }
 
 /// A command's entry: the body its cookie was minted for, the cookie, and
-/// its age, when it was minted and its rank among the mints.
+/// its age, the time it was minted at and its rank among the mints.
 #[derive(Debug, Clone)]
 struct Entry {
     body: Vec<u8>,
     cookie: Cookie,
-    age: (Instant, u64),
+    age: (Duration, u64),
 }
 
 /// The key of an entry: a session's name and slot.
@@ -86,7 +86,7 @@ type Key = (String, Slot);
 #[derive(Debug, Clone)]
 pub struct RetryTable {
     entries: BTreeMap<Key, Entry>,
-    by_age: BTreeMap<(Instant, u64), Key>,
+    by_age: BTreeMap<(Duration, u64), Key>,
     minted: u64,
     max: usize,
     lifetime: Duration,
@@ -105,15 +105,16 @@ impl RetryTable {
         }
     }
 
-    /// The cookie of `body`, sent on `session`'s `slot` at `now`: its
-    /// entry's when the entry holds an equal body and lives, else one
-    /// `mint` gives, then held.
+    /// The cookie of `body`, sent on `session`'s `slot` at `now`, the time
+    /// since an origin the caller keeps for the table's life: its entry's
+    /// when the entry holds an equal body and lives, else one `mint` gives,
+    /// then held.
     pub fn cookie(
         &mut self,
         session: &str,
         slot: Slot,
         body: &[u8],
-        now: Instant,
+        now: Duration,
         mint: &mut CookieMint,
     ) -> Cookie {
         self.expire(now);
@@ -161,12 +162,12 @@ impl RetryTable {
     }
 
     /// The entries minted `lifetime` or longer before `now` go.
-    fn expire(&mut self, now: Instant) {
+    fn expire(&mut self, now: Duration) {
         for _ in 0..self.by_age.len() {
             let Some(((minted, _), _)) = self.by_age.first_key_value() else {
                 return;
             };
-            if now.saturating_duration_since(*minted) < self.lifetime {
+            if now.saturating_sub(*minted) < self.lifetime {
                 return;
             }
             if let Some((_, key)) = self.by_age.pop_first() {

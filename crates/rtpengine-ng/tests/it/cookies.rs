@@ -4,22 +4,21 @@
 //! past it is let go, and past its bound the oldest is.
 
 use std::collections::BTreeSet;
-use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+
+use std::time::Duration;
 
 use rtpengine_ng::{cookie, CookieMint, RetryTable, Side, Slot};
 
 /// The lifetime of the tests' entries.
 const LIFE: Duration = Duration::from_secs(35);
 
-/// The one instant the tests start at.
-fn t0() -> Instant {
-    static T0: OnceLock<Instant> = OnceLock::new();
-    *T0.get_or_init(Instant::now)
+/// The time the tests start at.
+fn t0() -> Duration {
+    Duration::ZERO
 }
 
-fn at(seconds: u64) -> Instant {
-    t0() + Duration::from_secs(seconds)
+fn at(seconds: u64) -> Duration {
+    Duration::from_secs(seconds)
 }
 
 #[test]

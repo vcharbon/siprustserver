@@ -40,10 +40,13 @@ pub enum Queried {
     Refused(String),
 }
 
-/// The cookies of one port: its mint and its retry table.
+/// The cookies of one port: its mint, its retry table and the table's
+/// origin of time.
 struct Cookies {
     mint: CookieMint,
     retries: RetryTable,
+    /// The origin of the retry table's time: the port's start.
+    started: tokio::time::Instant,
 }
 
 /// An rtpengine relay driven as a media port.
@@ -100,6 +103,7 @@ impl RtpenginePort {
         let cookies = Cookies {
             mint: CookieMint::new(&settings.instance, nonce),
             retries: RetryTable::new(settings.retry_max, settings.retry_lifetime),
+            started: tokio::time::Instant::now(),
         };
         let grants = Mutex::new(Grants::new(settings.granted_max));
         let port =
@@ -223,8 +227,8 @@ impl RtpenginePort {
         let body = request.body();
         let cookie = {
             let mut cookies = LOCKS.mutex(&self.cookies, "rtpengine_cookies");
-            let Cookies { mint, retries } = &mut *cookies;
-            retries.cookie(session, slot, &body, tokio::time::Instant::now().into_std(), mint)
+            let Cookies { mint, retries, started } = &mut *cookies;
+            retries.cookie(session, slot, &body, started.elapsed(), mint)
         };
         let raw = self.channel.exchange(&cookie, &body, Patience::Bounded).await;
         let raw = raw.ok_or_else(|| Unreachable("rtpengine did not answer".to_owned()))?;
