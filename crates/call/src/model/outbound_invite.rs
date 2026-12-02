@@ -27,10 +27,11 @@ pub struct OutboundInvite {
     pub final_at_ms: Option<i64>,
     /// This stack sent a CANCEL of the INVITE (§9.1).
     pub cancel_sent: bool,
-    /// The headers that CANCEL stated beyond the ones it echoes from the
-    /// INVITE (a `Reason`, RFC 3326), so a node that takes the call over
-    /// rebuilds the same CANCEL.
-    pub cancel_headers: Vec<(String, String)>,
+    /// That CANCEL as it left, byte for byte, so a node serving the call from
+    /// its record sends it again as it left (RFC 3261 §17.1.2.2); `None`
+    /// where no CANCEL left or none could be built.
+    #[serde(default, with = "serde_bytes")]
+    pub cancel_image: Option<Vec<u8>>,
     /// Its client transaction reported that nothing answered it, not even a
     /// 100 (RFC 3261 §17.1.1.2, a dead hop), and no response reached the call
     /// since: what the hop may still send is the transaction layer's to close
@@ -48,7 +49,7 @@ impl OutboundInvite {
             final_received: None,
             final_at_ms: None,
             cancel_sent: false,
-            cancel_headers: Vec::new(),
+            cancel_image: None,
             hop_dead: false,
         }
     }

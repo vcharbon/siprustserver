@@ -205,12 +205,16 @@ fn unacked_2xx_slot_mut<'a>(
 /// Rebind every retained copy of a message in `call` whose bytes are `was`
 /// to `now` — the retained emissions ([`RetainedEmission::restate`]), the
 /// caller's non-2xx final and latest provisional included, the images of the
-/// INVITEs this side sent, and the image of every other request a request
-/// record holds as sent, a retired dialog's included: the message they copy
-/// left restated.
+/// INVITEs this side sent and of the CANCEL of a dialling one, and the image
+/// of every other request a request record holds as sent, a retired dialog's
+/// included: the message they copy left restated.
 pub fn restate_retained(call: &mut Call, was: &[u8], now: &[u8]) {
     for leg in std::iter::once(&mut call.a_leg).chain(call.b_legs.iter_mut()) {
         restate_leg_invite(leg, was, now);
+        let cancel = leg.outbound_invite_mut().and_then(|i| i.cancel_image.as_mut());
+        if let Some(image) = cancel.filter(|image| image.as_slice() == was) {
+            *image = now.to_vec();
+        }
         if let Some(received) = leg.invite.as_mut().and_then(|r| r.invite.as_mut()) {
             for sent in received.rejection.iter_mut().chain(received.provisional.iter_mut()) {
                 sent.restate(was, now);

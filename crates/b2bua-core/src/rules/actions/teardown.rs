@@ -275,10 +275,13 @@ impl ActionExecutor<'_> {
         let media = call.b_legs.iter().find(|l| l.leg_id == leg_id).is_some_and(is_media);
         let stated = if media { without_reason(&relayed.headers) } else { relayed.headers.clone() };
         let cancel = self.cancel_to_leg(call, leg_id, &stated);
+        let image = cancel.as_ref().and_then(|c| match &c.body {
+            OutboundBody::Request(req) => Some(req.image().to_vec()),
+            _ => None,
+        });
         let from_leg = relayed.from.clone();
         fx.outbound.extend(cancel.map(|cancel| OutboundSipEffect { from_leg, ..cancel }));
-        let stated = stated.iter().map(|h| (h.name.as_str().into(), h.value.as_str().into()));
-        call::helpers::record_cancel_sent(call, leg_id, stated.collect());
+        call::helpers::record_cancel_sent(call, leg_id, image);
     }
 
     fn cancel_to_leg(
