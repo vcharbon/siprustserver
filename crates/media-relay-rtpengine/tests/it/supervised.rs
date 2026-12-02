@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::Notify;
+
 use async_trait::async_trait;
 use b2bua::anchor::{
     AnchorCommand, AnchorPort, AnchorRefused, AnchorSideId, Direction, Far, Open, Release,
@@ -22,18 +24,28 @@ use sip_net_testkit::SimulatedSignalingNetwork;
 
 use crate::relay::{at, described, Bench, BIND, CONTROL, MEDIA};
 
-/// The simulated fabric, the port's endpoint faulty: its first receive
-/// panics, or, `closed`, every receive finds it closed.
-struct Faulty {
-    inner: Arc<dyn SignalingNetwork>,
-    closed: bool,
+/// How the port's endpoint fails.
+#[derive(Clone)]
+enum Fault {
+    /// Its first receive panics.
+    PanicsOnce,
+    /// Every receive finds it closed.
+    Closed,
+    /// It closes when the notice is given.
+    ClosesOn(Arc<Notify>),
 }
 
-/// An endpoint whose first receive panics, or that is closed.
+/// The simulated fabric, the port's endpoint failing as `fault` says.
+struct Faulty {
+    inner: Arc<dyn SignalingNetwork>,
+    fault: Fault,
+}
+
+/// An endpoint that fails as its fault says.
 struct Panicking {
     inner: Box<dyn UdpEndpoint>,
     armed: AtomicBool,
-    closed: bool,
+    fault: Fault,
 }
 
 #[async_trait]
@@ -43,11 +55,18 @@ impl UdpEndpoint for Panicking {
     }
 
     async fn recv(&self) -> Option<UdpPacket> {
-        if self.closed {
-            return None;
+        match &self.fault {
+            Fault::Closed => None,
+            Fault::ClosesOn(notice) => tokio::select! {
+                packet = self.inner.recv() => packet,
+                () = notice.notified() => None,
+            },
+            Fault::PanicsOnce => {
+                let armed = self.armed.swap(false, Ordering::Relaxed);
+                assert!(!armed, "probe: the reader's run panics");
+                self.inner.recv().await
+            }
         }
-        assert!(!self.armed.swap(false, Ordering::Relaxed), "probe: the reader's run panics");
-        self.inner.recv().await
     }
 
     fn try_recv(&self) -> Option<UdpPacket> {
@@ -75,7 +94,8 @@ impl UdpEndpoint for Panicking {
 impl SignalingNetwork for Faulty {
     async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
         let inner = self.inner.bind_udp(opts).await?;
-        Ok(Box::new(Panicking { inner, armed: AtomicBool::new(true), closed: self.closed }))
+        let fault = self.fault.clone();
+        Ok(Box::new(Panicking { inner, armed: AtomicBool::new(true), fault }))
     }
 
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {
@@ -107,7 +127,7 @@ impl SignalingNetwork for Faulty {
 async fn an_opening_is_answered_by_the_reader_made_again_after_its_run_panicked() {
     let net: Arc<dyn SignalingNetwork> = Arc::new(SimulatedSignalingNetwork::new(1));
     let relay = net.bind_udp(BindUdpOpts::new(at(CONTROL), 64)).await.unwrap();
-    let faulty = Faulty { inner: net.clone(), closed: false };
+    let faulty = Faulty { inner: net.clone(), fault: Fault::PanicsOnce };
     let settings = Settings::new("pair-1", at(CONTROL), at(BIND), "node-a", "main", MEDIA);
     let (port, _reader) = RtpenginePort::start(settings, &faulty, 1).await.unwrap();
     let bench = Bench { net, relay, port };
@@ -135,7 +155,7 @@ async fn an_opening_is_answered_by_the_reader_made_again_after_its_run_panicked(
 async fn a_port_whose_endpoint_closes_fails_closed_every_request_answered_at_once() {
     let (_log_guard, log) = observe_testkit::test_buffer();
     let net: Arc<dyn SignalingNetwork> = Arc::new(SimulatedSignalingNetwork::new(1));
-    let faulty = Faulty { inner: net.clone(), closed: true };
+    let faulty = Faulty { inner: net.clone(), fault: Fault::Closed };
     let settings = Settings::new("pair-1", at(CONTROL), at(BIND), "node-a", "main", MEDIA);
     let (port, reader) = RtpenginePort::start(settings, &faulty, 1).await.unwrap();
     let resolved = tokio::time::timeout(Duration::from_secs(1), reader).await;
@@ -157,4 +177,29 @@ async fn a_port_whose_endpoint_closes_fails_closed_every_request_answered_at_onc
     assert_eq!(port.counters().channel_closed, 1);
     assert_eq!(media_relay_rtpengine::RESTARTS.count(media_relay_rtpengine::READER), 0);
     assert_eq!(log.matching("control endpoint closed").len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn requests_in_flight_when_the_endpoint_closes_are_answered_closed_at_once() {
+    let net: Arc<dyn SignalingNetwork> = Arc::new(SimulatedSignalingNetwork::new(1));
+    let relay = net.bind_udp(BindUdpOpts::new(at(CONTROL), 64)).await.unwrap();
+    let notice = Arc::new(Notify::new());
+    let faulty = Faulty { inner: net.clone(), fault: Fault::ClosesOn(notice.clone()) };
+    let settings = Settings::new("pair-1", at(CONTROL), at(BIND), "node-a", "main", MEDIA);
+    let (port, _reader) = RtpenginePort::start(settings, &faulty, 1).await.unwrap();
+    let bench = Bench { net, relay, port };
+    let port = bench.port.clone();
+    let open = tokio::spawn(async move { port.open(&Open::new("e-1", "pair-1")).await });
+    bench.next().await;
+    let port = bench.port.clone();
+    let far =
+        Far::new("e-2", AnchorSideId::Callee, at("203.0.113.62:17000"), None, Direction::SendRecv);
+    let sent = tokio::spawn(async move { port.send(&AnchorCommand::Far(far)).await });
+    bench.next().await;
+    let started = tokio::time::Instant::now();
+    notice.notify_one();
+    assert_eq!(sent.await.unwrap(), Err(Unreachable("rtpengine control channel closed".into())));
+    assert_eq!(open.await.unwrap(), Err(AnchorRefused("rtpengine control channel closed".into())));
+    assert!(started.elapsed() < Duration::from_millis(100), "{:?}", started.elapsed());
+    assert_eq!(bench.port.counters().channel_closed, 1);
 }
