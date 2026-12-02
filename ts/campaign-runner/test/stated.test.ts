@@ -12,6 +12,7 @@ import { statedOf } from "../src/stated.js"
 const LANE: LaneDifferences.Differences = {
   judged: new Set(["from", "to", "supported", "contact"]),
   unjudged: "a header the system does not process",
+  classes: [],
   named: [{ name: "own-option-tag", header: "supported", adds: ["replaces"], reason: "the system adds its own option tag" }],
   leavesOut: []
 }
@@ -69,9 +70,25 @@ describe("the failures a lane states", () => {
     expect(statedOf(LANE, [header("Supported", "present", "absent", 'step "s3"', "exists")]).size).toBe(0)
   })
 
-  it("read the rows of one step alone: a row of another step is not folded in", () => {
-    const rows = [header("Supported", "100rel", "100rel, timer, replaces"), header("Supported", "timer", "timer", 'step "s9"')]
-    expect(statedOf(LANE, rows).size).toBe(0)
+  it("read the rows of one step alone: a row of another step neither explains a token nor withholds one", () => {
+    const explained = [
+      header("Supported", "100rel", "100rel, timer, replaces"),
+      header("Supported", "timer", "100rel, timer, replaces", 'step "s9"')
+    ]
+    expect(statedOf(LANE, explained).size).toBe(0)
+    const withheld = [
+      header("Supported", "100rel, timer", "100rel, timer, replaces"),
+      header("Supported", "path", "100rel, timer, replaces", 'step "s9"')
+    ]
+    expect([...statedOf(LANE, withheld)]).toEqual([[0, OWN_TAG]])
+  })
+
+  it("state a header a class of the lane holds as that class, for its reason, and any other unjudged one as unjudged-header", () => {
+    const advertised = { name: "stack-advertisement", headers: new Set(["accept", "allow-events"]), reason: "an advertisement the stack owns" }
+    const lane = { ...LANE, classes: [advertised] }
+    const failures = [header("Accept", "application/sdp", "absent"), header("u", "refer", "absent"), header("X-Example", "a", "absent")]
+    const ADVERTISED = { difference: "stack-advertisement", reason: "an advertisement the stack owns" }
+    expect([...statedOf(lane, failures)]).toEqual([[0, ADVERTISED], [1, ADVERTISED], [2, UNJUDGED]])
   })
 
   it("are none on a lane stating no difference, whatever the header", () => {

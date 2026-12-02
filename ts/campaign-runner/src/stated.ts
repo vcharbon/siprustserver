@@ -7,7 +7,7 @@
  * messages, a body, a dialled user, a timer) is always judged.
  *
  * - On a header the lane does not judge, any such failure is of the class
- *   `unjudged-header`.
+ *   the lane's `classes` hold the header in, else of `unjudged-header`.
  * - On a judged header, an `eq` failure is a named difference where the
  *   system's list holds every token the step's failing rows of the header
  *   state and, beside them, only tokens the difference `adds`, at least one.
@@ -60,7 +60,7 @@ export const statedOf = (
     const checked = headerOf(failure)
     if (checked === undefined) continue
     if (differences.judged !== undefined && !differences.judged.has(checked.header)) {
-      stated.set(at, { difference: LaneDifferences.UNJUDGED, reason: differences.unjudged ?? "" })
+      stated.set(at, LaneDifferences.unjudgedOf(differences, checked.header))
       continue
     }
     if (!checked.whole || failure["op"] !== "eq") continue

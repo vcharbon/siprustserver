@@ -46,6 +46,7 @@ const cell = (dir: string): Cell => ({
 const LANE: LaneDifferences.Differences = {
   judged: new Set(["from", "to", "supported"]),
   unjudged: "a header the system does not process",
+  classes: [],
   named: [{ name: "own-option-tag", header: "supported", adds: ["replaces"], reason: "the system adds its own option tag" }],
   leavesOut: []
 }

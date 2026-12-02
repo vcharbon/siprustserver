@@ -521,8 +521,12 @@ timing_tolerance_ms = 20
 keepalive_ms = 30000
 known_bugs = ["…"]             # failures this lane waives
 [differences]                  # what its system is stated to do otherwise than the reference
-judged_headers = ["From", "To", "Supported"]   # a header check on any other one is stated
+judged_headers = ["From", "To", "Call-ID", "CSeq", "Supported"]   # any other one is stated
 unjudged = "a header the system does not process"
+[[differences.classes]]        # unjudged headers of their own class and reason
+name = "stack-advertisement"
+headers = ["Accept"]
+reason = "…"
 [[differences.named]]          # a design difference on a judged header
 name = "own-option-tag"
 header = "Supported"
@@ -565,7 +569,10 @@ from, so that a cell shows it apart from a failure (§8). Only a header check th
 sequence of the messages, a body, a dialled user and a timer are always judged.
 
 - `judged_headers`: where it is stated, a header check on any other header is a difference of
-  the class `unjudged-header`, for the reason `unjudged` states; the two are stated together.
+  the class a `[[differences.classes]]` entry (`name`, `headers`, `reason`) holds the header
+  in, for that reason, else of the class `unjudged-header`, for the reason `unjudged` states;
+  the two are stated together, and the list holds From, To, Call-ID and CSeq, which identify
+  the dialog (RFC 3261 §8.1.1, §12). A header stands in one class at most, never a judged one.
 - `[[differences.named]]`: a known design difference on a judged header, `adds` the tokens the
   system's list carries beside every token the step's failing rows of the header state; a list
   lacking a token, or holding one neither the rows nor `adds` name, still fails.
@@ -575,9 +582,10 @@ sequence of the messages, a body, a dialled user and a timer are always judged.
   took a 401 or a 407 to an INVITE (RFC 3261 §22.2).
 
 Header names compare as RFC 3261 §7.3.1 reads them, letter case aside and a compact form as its
-full name. The loader refuses a header stated twice so read, a named difference on a header
-`judged_headers` leaves out, a name or a shape stated twice, a shape the base does not read, and
-a reason over 300 characters. A lane stating no `[differences]` judges every failure as before.
+full name. The loader refuses a header stated twice so read, `judged_headers` empty or without
+one of the dialog's four, a named difference on a header `judged_headers` leaves out, a class
+on a judged header, a header in two classes, a name or a shape stated twice, a shape the base
+does not read, and a reason over 300 characters. A lane stating no `[differences]` judges every failure as before.
 
 A case states the planes it injects (`planes`, beside its document: `signalling`, `media`, or
 both; `signalling` where it states none, and `signalling` beside `media` where it states
