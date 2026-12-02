@@ -20,8 +20,8 @@ use crate::counters::Counters;
 use crate::settings::Settings;
 
 /// The locks of this crate.
-pub(crate) static LOCKS: Recoveries<2> =
-    Recoveries::new(["rtpengine_pending", "rtpengine_cookies"]);
+pub(crate) static LOCKS: Recoveries<3> =
+    Recoveries::new(["rtpengine_pending", "rtpengine_cookies", "rtpengine_grants"]);
 
 /// The replies queued on the endpoint and not yet read, at most.
 const QUEUE_MAX: usize = 1_024;

@@ -23,7 +23,9 @@ pub(crate) struct Counters {
 /// What the port counted since it started.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PortCounters {
-    /// The sessions the relay granted an opening of.
+    /// The sessions the relay granted an opening of: an opening of a session
+    /// granted and not released counts no grant again, while the port
+    /// remembers it (`Settings::granted_max`).
     pub granted: u64,
     /// The sessions the relay released with their statistics.
     pub released: u64,

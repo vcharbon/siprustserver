@@ -17,6 +17,7 @@ use tokio::task::JoinHandle;
 
 use crate::channel::{Channel, Patience, LOCKS};
 use crate::counters::{Counters, PortCounters};
+use crate::grants::Grants;
 use crate::settings::Settings;
 
 /// Why a port did not start.
@@ -76,6 +77,7 @@ pub struct RtpenginePort {
     settings: Settings,
     channel: Arc<Channel>,
     cookies: Mutex<Cookies>,
+    grants: Mutex<Grants>,
     counters: Arc<Counters>,
 }
 
@@ -99,7 +101,9 @@ impl RtpenginePort {
             mint: CookieMint::new(&settings.instance, nonce),
             retries: RetryTable::new(settings.retry_max, settings.retry_lifetime),
         };
-        let port = RtpenginePort { settings, channel, cookies: Mutex::new(cookies), counters };
+        let grants = Mutex::new(Grants::new(settings.granted_max));
+        let port =
+            RtpenginePort { settings, channel, cookies: Mutex::new(cookies), grants, counters };
         Ok((Arc::new(port), reader))
     }
 
@@ -168,28 +172,42 @@ impl RtpenginePort {
         }
     }
 
-    /// The relay port the reply `raw` describes, or why it describes none.
-    fn granted(&self, raw: &[u8]) -> Result<u16, AnchorRefused> {
-        let frame = frame::read(raw).map_err(|e| AnchorRefused(e.to_string()))?;
-        match reply::outcome(&frame.body) {
-            Ok(Outcome::Ok { .. }) => {
-                reply::granted_port(&frame.body).map_err(|e| AnchorRefused(e.to_string()))
-            }
+    /// The relay port the reply `raw` describes, the relay's refusal, or
+    /// `None` for a reply that is no reply of an opening's request.
+    fn granted(&self, raw: &[u8]) -> Option<Result<u16, AnchorRefused>> {
+        let body = match frame::read(raw) {
+            Ok(frame) => frame.body,
+            Err(e) => return self.unreadable_opening(e.to_string()),
+        };
+        match reply::outcome(&body) {
+            Ok(Outcome::Ok { .. }) => match reply::granted_port(&body) {
+                Ok(port) => Some(Ok(port)),
+                Err(e) => self.unreadable_opening(e.to_string()),
+            },
             Ok(Outcome::Error(reason) | Outcome::LoadLimit(reason)) => {
-                Err(AnchorRefused(reason.to_owned()))
+                Some(Err(AnchorRefused(reason.to_owned())))
             }
-            Ok(Outcome::Pong) => Err(AnchorRefused("a pong".to_owned())),
-            Err(e) => Err(AnchorRefused(e.to_string())),
+            Ok(Outcome::Pong) => self.unreadable_opening("a pong".to_owned()),
+            Err(e) => self.unreadable_opening(e.to_string()),
         }
     }
 
+    /// No answer, the reply `why` does not read counted.
+    fn unreadable_opening<T>(&self, why: String) -> Option<T> {
+        self.unreadable(why);
+        None
+    }
+
     /// One request of an opening, sent under a fresh cookie and awaited as
-    /// long as the opening is: the relay port its reply describes.
+    /// long as the opening is: the relay port its reply describes, or the
+    /// relay's refusal. A reply that is no reply of it is counted and
+    /// answered as silence is, by no end: a refusal counts as an answer, and
+    /// a relay that answers what it was not asked is no relay that answers.
     async fn opening(&self, request: Request) -> Result<u16, AnchorRefused> {
         let cookie = self.mint();
         let raw = self.channel.exchange(&cookie, &request.body(), Patience::Awaited).await;
-        match raw {
-            Some(raw) => self.granted(&raw),
+        match raw.and_then(|raw| self.granted(&raw)) {
+            Some(granted) => granted,
             None => std::future::pending().await,
         }
     }
@@ -216,6 +234,12 @@ impl RtpenginePort {
 
     fn forget(&self, session: &str) {
         LOCKS.mutex(&self.cookies, "rtpengine_cookies").retries.forget(session);
+    }
+
+    /// `session` is gone from the relay: its cookies and its grant go.
+    fn let_go(&self, session: &str) {
+        self.forget(session);
+        LOCKS.mutex(&self.grants, "rtpengine_grants").release(session);
     }
 
     async fn far(&self, far: &Far) -> Result<Answer, Unreachable> {
@@ -272,11 +296,11 @@ impl RtpenginePort {
         match answer {
             Answer::Released(_) => {
                 Counters::bump(&self.counters.released);
-                self.forget(session);
+                self.let_go(session);
             }
             Answer::NotHeld => {
                 Counters::bump(&self.counters.refused);
-                self.forget(session);
+                self.let_go(session);
             }
             Answer::Refused(_) | Answer::Taken => Counters::bump(&self.counters.refused),
         }
@@ -302,7 +326,9 @@ impl AnchorPort for RtpenginePort {
         let answer = Request::answer(&open.session, Side::Callee, &placeholder, true);
         let caller_port = self.opening(answer).await?;
         self.forget(&open.session);
-        Counters::bump(&self.counters.granted);
+        if LOCKS.mutex(&self.grants, "rtpengine_grants").grant(&open.session) {
+            Counters::bump(&self.counters.granted);
+        }
         Ok(AnchorGrant {
             caller: SocketAddr::new(caller_ip, caller_port),
             callee: SocketAddr::new(callee_ip, callee_port),

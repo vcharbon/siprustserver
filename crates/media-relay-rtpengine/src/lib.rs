@@ -7,7 +7,8 @@
 //! Each request is sent under one cookie, again after each wait of the
 //! settings' schedule while no reply came; a command is answered
 //! unreachable past its bound, and an opening waits as long as it is
-//! awaited, so the relay's silence is never answered as a refusal. A retry
+//! awaited, so the relay's silence, or a reply that is no reply of the
+//! opening, is never answered as a refusal. A retry
 //! of a command equal to one not yet settled is sent under its cookie
 //! again, so the relay answers it from its cache; any other command gets a
 //! new cookie. A reply is read only from the control address and under the
@@ -33,6 +34,7 @@
 
 mod channel;
 mod counters;
+mod grants;
 mod port;
 mod settings;
 
