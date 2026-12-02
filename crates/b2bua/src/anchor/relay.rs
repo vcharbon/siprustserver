@@ -319,4 +319,63 @@ mod tests {
         let why = InvalidRelayBounds::AdmitPastCap { admit_pending: 10_000, queue_cap: 10_000 };
         assert_eq!(past.validate(), Err(why));
     }
+
+    /// A sink that holds each write for `hold`, or for ever when `None`,
+    /// then keeps the record's session.
+    struct Holding {
+        hold: Option<Duration>,
+        written: std::sync::Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl MediaRecordSink for Holding {
+        async fn write(
+            &self,
+            record: &super::super::MediaRecord,
+        ) -> Result<(), super::super::RecordRefused> {
+            match self.hold {
+                Some(hold) => tokio::time::sleep(hold).await,
+                None => std::future::pending().await,
+            }
+            self.written.lock().unwrap().push(record.incarnation.clone());
+            Ok(())
+        }
+    }
+
+    /// The worker's hold on the test relay, its records written to a sink
+    /// holding each write for `hold`, one release handed over.
+    fn released(hold: Option<Duration>) -> (WorkerRelay, Arc<Holding>, JoinHandle<()>) {
+        let sink = Arc::new(Holding { hold, written: std::sync::Mutex::default() });
+        let port = Arc::new(crate::router::test_relay::Relay::default());
+        let relay = MediaRelay::new(port, NoticeAddress::new("w0"))
+            .with_records(sink.clone(), super::super::DEFAULT_RECORD_BOUND);
+        let (reentry, _) = tokio::sync::mpsc::unbounded_channel();
+        let (worker, task) = WorkerRelay::start(relay, reentry, Clock::test_at(0));
+        worker.hand_over(AnchorCommand::Release(super::super::Release::new("w0|c@h|t#k1")));
+        (worker, sink, task)
+    }
+
+    /// A planned exit's flush returns once the record its release left is
+    /// written: the sink's write is part of the exit's wait.
+    #[tokio::test(start_paused = true)]
+    async fn a_flush_returns_once_the_records_of_its_releases_are_written() {
+        let (worker, sink, task) = released(Some(Duration::from_millis(700)));
+        let start = tokio::time::Instant::now();
+        worker.flush(Duration::from_secs(3)).await;
+        assert_eq!(start.elapsed(), Duration::from_millis(700), "the record's write");
+        assert_eq!(*sink.written.lock().unwrap(), ["w0|c@h|t#k1"]);
+        task.abort();
+    }
+
+    /// A sink that never writes holds a planned exit's flush to its bound,
+    /// and no longer.
+    #[tokio::test(start_paused = true)]
+    async fn a_flush_waits_for_a_sink_that_never_writes_up_to_its_bound() {
+        let (worker, sink, task) = released(None);
+        let start = tokio::time::Instant::now();
+        worker.flush(Duration::from_secs(3)).await;
+        assert_eq!(start.elapsed(), Duration::from_secs(3), "the flush's bound");
+        assert!(sink.written.lock().unwrap().is_empty());
+        task.abort();
+    }
 }
