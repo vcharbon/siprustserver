@@ -46,8 +46,9 @@ dialog ends with the INVITE's transaction (RFC 3261 §13.2.2.4).
 - **Replay** (`test/reference-replay.test.ts`, in the checks): the capture is ingested with the
   identity extraction (`@sip/corpus` `ExtractionIdentity`: the kept flows document is the raw
   one, under no seed), cut by the base's case generator (`@sip/corpus` `cut/base-generator.ts`,
-  the neutral policy, the runner's legs joined by its `counter-prefix` Call-ID derivation and
-  the default leg rules) into
+  the neutral policy with the reading of why each attempt ended, `ChainReading.observedChain`,
+  the runner's legs joined by its `counter-prefix` Call-ID derivation and the default leg
+  rules) into
   one case, and replayed by the base's campaign run on the simulated lane as its one cell, which
   passes. The callee is claimed by arrival order, since its R-URI names no number.
 

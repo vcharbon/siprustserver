@@ -33,7 +33,7 @@
           },
           "cause": "transaction-timeout",
           "cause_evidence": [
-            "no response to the attempt INVITE reached the vantage, and the next attempt was dialled"
+            "no response to the attempt INVITE reached the vantage, and the next attempt was dialled 32010 ms after it, once its transaction's 64·T1 had run out"
           ],
           "leg": "B",
           "position": 0
