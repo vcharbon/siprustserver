@@ -139,13 +139,8 @@ async fn a_held_call_reads_in_the_store_gauges_at_once_and_its_hangup_empties_th
         TransportKind::Live,
         EVENT_WITHIN,
     );
-    let [alice_at, bob_at] = loopback_ports::free_addresses(&[Kind::Udp, Kind::Udp])
-        .expect("free loopback addresses")[..]
-    else {
-        unreachable!("one address per kind")
-    };
-    let alice = h.agent("alice", &alice_at.to_string()).await;
-    let bob = h.agent("bob", &bob_at.to_string()).await;
+    let alice = h.agent("alice", "127.0.0.1:0").await;
+    let bob = h.agent("bob", "127.0.0.1:0").await;
     let runner = Runner::start(bob.addr());
 
     let mut call = alice.invite(&bob).with_sdp(OFFER_SDP).through(runner.sip).send().await;

@@ -14,7 +14,8 @@ impl Harness {
     /// the shared, recording-wrapped fabric: a UA-role (`{Uac, Uas}`) bind on
     /// an `Ext` lane, so its findings are the party's own, never the SUT's
     /// (a party-less waiver covers them). The SUT itself binds with
-    /// [`bind_sut`](Self::bind_sut).
+    /// [`bind_sut`](Self::bind_sut). Returns the endpoint and the address the
+    /// bind was given (port 0 resolved to the OS's port), its lane's address.
     pub async fn bind_peer(
         &self,
         name: impl Into<String>,
@@ -42,8 +43,6 @@ impl Harness {
         pre_ingress: Option<PreIngressHook>,
     ) -> (Box<dyn UdpEndpoint>, SocketAddr) {
         let addr: SocketAddr = addr.parse().unwrap_or_else(|e| panic!("bad addr {addr:?}: {e}"));
-        self.addrs.note_bound(addr);
-        self.recorder.register_lane(addr, name.into(), NetworkTag::Ext);
         let roles = HashSet::from([sip_net::UaRole::Uac, sip_net::UaRole::Uas]);
         let mut opts = BindUdpOpts::new(addr, SUT_QUEUE_MAX).with_roles(roles);
         if let Some(hook) = pre_ingress {
@@ -51,6 +50,8 @@ impl Harness {
         }
         let ep =
             self.network.bind_udp(opts).await.unwrap_or_else(|e| panic!("bind {addr} failed: {e}"));
+        let addr = ep.local_addr();
+        self.register_lane(addr, name.into(), NetworkTag::Ext);
         (ep, addr)
     }
 }

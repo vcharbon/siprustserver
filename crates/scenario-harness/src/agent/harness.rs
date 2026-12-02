@@ -495,9 +495,9 @@ impl Harness {
         self.network.clone()
     }
 
-    /// Register a recorder lane (one per bound socket) — used by every agent and
-    /// SUT bind, and the `callee_group` builder, which registers a single lane
-    /// for the shared callee socket.
+    /// Register a recorder lane (one per bound socket) — used by `agent_with_opts`,
+    /// `bind_sut_with_opts`, `bind_peer_opts` and the `callee_group` builder,
+    /// which registers a single lane for the shared callee socket.
     pub(crate) fn register_lane(&self, addr: SocketAddr, name: String, tag: NetworkTag) {
         self.addrs.note_bound(addr);
         self.recorder.register_lane(addr, name, tag);
