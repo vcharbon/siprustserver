@@ -413,11 +413,14 @@ pub fn admitted(
     Routed { result: HandlerResult { call, effects: fx }, route: Some(answer) }
 }
 
-/// The route refused for `err`, the leg it names not dialled: the caller
-/// answered 500, the field named in the reason phrase and none of its
-/// text (ADR-0022). A refusal for a first-ingress bound the INVITE would
-/// pass is counted ([`BufferedObservabilityEffect::LegNotDialled`]), as a
-/// caller's own text can reach it; any other is logged.
+/// The route refused for `err`, the leg it names not dialled (ADR-0022). A
+/// refusal for a first-ingress bound the INVITE would pass is the stack's
+/// inability to dial the route: the caller is answered the bare 503 of X3,
+/// as a failover that cannot dial answers it, and the refusal is counted
+/// ([`BufferedObservabilityEffect::LegNotDialled`]), as a caller's own text
+/// can reach it. Any other is a decision field that does not read: the
+/// caller is answered 500, the field named in the reason phrase and none of
+/// its text, and the refusal is logged.
 fn undialled(
     call: Call,
     a_invite: &SipRequest,
@@ -426,25 +429,23 @@ fn undialled(
     advertisement: &sip_message::generators::CapabilitySet,
     now_ms: i64,
 ) -> Routed {
-    match err.past {
-        Some(past) => fx.buffered.push(BufferedObservabilityEffect::LegNotDialled { past }),
-        None => tracing::warn!(
-            call_ref = %call.call_ref,
-            detail = %err.detail(),
-            "routing decision refused"
-        ),
-    }
-    let refused = crate::initial_invite::reject_call(
-        call,
-        a_invite,
-        500,
-        Some(err.to_string()),
-        None,
-        &[],
-        advertisement,
-        now_ms,
-        TerminationCause::Admission,
-    );
+    use crate::initial_invite::reject_call;
+    let cause = TerminationCause::Admission;
+    let refused = match err.past {
+        Some(past) => {
+            fx.buffered.push(BufferedObservabilityEffect::LegNotDialled { past });
+            reject_call(call, a_invite, 503, None, None, &[], advertisement, now_ms, cause)
+        }
+        None => {
+            tracing::warn!(
+                call_ref = %call.call_ref,
+                detail = %err.detail(),
+                "routing decision refused"
+            );
+            let phrase = Some(err.to_string());
+            reject_call(call, a_invite, 500, phrase, None, &[], advertisement, now_ms, cause)
+        }
+    };
     answered_after_the_fold(fx, refused)
 }
 

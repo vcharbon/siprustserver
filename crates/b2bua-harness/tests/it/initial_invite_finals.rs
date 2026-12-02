@@ -49,6 +49,7 @@ const FINALS: &[Row] = &[
     ("b2bua-core/src/decision/route_fold.rs", "483", Rfc3261),
     ("b2bua-core/src/decision/route_fold.rs", "400", Rfc3261),
     ("b2bua-core/src/decision/route_fold.rs", "503", InternalError),
+    ("b2bua-core/src/decision/route_fold.rs", "503", InternalError),
     ("b2bua-core/src/decision/route_fold.rs", "500", InternalError),
     // A Relay treatment with no captured failure to relay; an unavailable
     // decision; a redirect whose target does not read.
