@@ -11,6 +11,7 @@
 //! message as built, noted ([`seam`]).
 
 mod classes;
+mod compact_forms;
 mod fenced;
 mod router_answers;
 mod seam;
