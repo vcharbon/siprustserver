@@ -165,9 +165,9 @@ ingress: the worker holds the lines it mints to the same bound. A line a decisio
 states fits it, or is left out and handed back. The Call-ID derived from the
 caller's fits it, or gives way to one the worker mints. The From and To fit it as
 the worker writes them, in angle brackets, the From under the tag the worker draws
-(RFC 3261 §8.1.1.3): a stated one that does not fit is left out and handed back,
-and a relayed one that does not fit dials no leg, the caller answered 500
-(`relay::identity_line`).
+(RFC 3261 §8.1.1.3). One that does not fit, stated or relayed, dials no leg, and the
+caller gets its final: 500 on the first route. A stated one is never replaced by the
+relayed one (`relay::identity_line`).
 
 **The room** (`max_*`) is what every read of the wire is held to. A line and a
 Request-URI are bounded by the datagram, 65,535 bytes: a hop adds `received` and

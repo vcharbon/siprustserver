@@ -18,11 +18,11 @@ use sip_message::{hops, SipHeader as MsgHeader, SipRequest, SipStr};
 use crate::config::B2buaConfig;
 use crate::effects::{OutboundBody, OutboundSipEffect, OutboundTxnMode, Provenance};
 
-use super::address::{address, identity, UnreadableAddress};
+use super::address::{address, UnreadableAddress};
 use super::body::{description_in, media_type, override_content_type};
 use super::egress::apply_b_leg_egress;
 use super::identity::{allocate_leg_contact, dialling_via, stated_contact, CallMarks};
-use super::identity_line::{dialled_from_line, dialled_identity, dialled_to_line};
+use super::identity_line::{dialled_from_line, dialled_identity, dialled_to_line, stated_identity};
 use super::option_tags::{apply_offered_option_tags, apply_withheld_option_tags};
 use super::stated_text::{admitted, writable_on_new_request};
 use b2bua_sdk::model::Body;
@@ -145,17 +145,6 @@ fn minted_body(
     (body, content_type, described)
 }
 
-/// Whether `text` fits a header value; a refusal is pushed onto `skipped`.
-fn fits_a_line(text: &str, skipped: &mut Vec<WriteRefusal>) -> bool {
-    match write_check::header_value(text) {
-        Ok(()) => true,
-        Err(refusal) => {
-            skipped.push(refusal);
-            false
-        }
-    }
-}
-
 /// True iff `header_updates` names `header` with no value — a caller stating
 /// that this name does not ride, which the §16.6 relay and the configured
 /// carry-through both honour so a withheld name has one meaning on every path.
@@ -188,8 +177,11 @@ pub(crate) fn dialling_invite(leg: &Leg) -> Option<SipRequest> {
 /// Build a fresh b-leg + its outbound INVITE effect (initial route + failover).
 ///
 /// Errs when a decision-supplied address (`new_ruri` / `new_from` / `new_to`)
-/// does not read: there is no b-leg to originate, and the caller answers the
-/// affected leg instead of dialing a fabricated target.
+/// does not read, or a stated From or To is one the INVITE cannot carry as
+/// stated (no header value, or a line past the next hop's first-ingress
+/// bound), and when the relayed one's line passes that bound: there is no
+/// b-leg to originate, and the caller answers the affected leg instead of
+/// dialing a fabricated target or an identity nobody stated.
 ///
 /// A `header_updates` statement, set or removal, of a header the mint does
 /// not take from a decision ([`HeaderName::stated_at_mint`]) is refused onto
@@ -278,25 +270,17 @@ pub fn build_b_leg(
         Some(text) => address("new_ruri", text)?,
         None => a_leg_invite.request_uri().clone(),
     };
-    // An identity the wire cannot carry whole keeps the relayed one, skipped
-    // and handed back; one that does not read refuses the leg.
-    let stated_from = new_from.filter(|text| fits_a_line(text, skipped));
-    let stated_from = stated_from.map(|text| identity("new_from", text)).transpose()?;
-    let stated_to = new_to.filter(|text| fits_a_line(text, skipped));
-    let stated_to = stated_to.map(|text| identity("new_to", text)).transpose()?;
     let from_addr = dialled_identity(
-        stated_from,
+        stated_identity("new_from", new_from)?,
         NameAddr::new(a_leg_invite.from().uri().clone()),
         |addr| dialled_from_line(addr, first_ingress),
-        "from",
-        skipped,
+        ("new_from", "from"),
     )?;
     let to_addr = dialled_identity(
-        stated_to,
+        stated_identity("new_to", new_to)?,
         NameAddr::new(a_leg_invite.to().uri().clone()),
         |addr| dialled_to_line(addr, first_ingress),
-        "to",
-        skipped,
+        ("new_to", "to"),
     )?;
     let (body, content_type, entity_headers) = minted_body(a_leg_invite, body_override, skipped);
     // `(name, Some(v))` sets, `(name, None)` removes — either way the name is the
