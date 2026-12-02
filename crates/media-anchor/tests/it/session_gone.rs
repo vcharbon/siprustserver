@@ -1,19 +1,15 @@
-//! An anchored call whose relay session goes in mid-call, let go by the
-//! relay or released by another hand than the call's. The relay's notice of
-//! a session gone carries the session's name and the B2BUA's notice address.
-//! The far address the call states next is answered not held, and the call
-//! ends: a BYE on each confirmed leg, sent behind the ACK of the leg's own
-//! 2xx (RFC 3261 §15), a CANCEL on a ringing leg (§9.1), and a 503 to a
-//! caller not yet answered (ADR-0022). The call's own release then finds
-//! nothing held.
+//! An anchored call whose relay session goes in mid-call, released by
+//! another hand than the call's, with no notice. The far address the call
+//! states next is answered not held, and the call ends: a BYE on each
+//! confirmed leg, sent behind the ACK of the leg's own 2xx (RFC 3261 §15), a
+//! CANCEL on a ringing leg (§9.1), and a 503 to a caller not yet answered
+//! (ADR-0022). The call's own release then finds nothing held. A session
+//! gone reaches only the live call of its incarnation resident on the
+//! B2BUA: every other is dropped and counted.
 
-use std::sync::Arc;
-
-use b2bua::anchor::{session_gone, AnchorPort, GoneOutcome, GoneSource};
+use b2bua::anchor::{session_gone, GoneOutcome, GoneSource};
 use b2bua_harness::settle_until;
 use call::{CdrEventType, TerminationCause};
-use media_relay::RelayNotice;
-use media_relay_core::Notice;
 use scenario_harness::{callflow, Dialog};
 
 use crate::scene::{Anchored, ANSWER, HOP, OFFER};
@@ -30,36 +26,6 @@ const REOFFER_AT_THE_RELAY: &str = "v=0\r\no=alice 2890844526 2890844527 IN IP4 
 
 /// The reason the record of a call whose relay session is gone closes on.
 const GONE: &str = "relay-session-gone";
-
-/// The relay lets the call's session go on its own: its notice names the
-/// session and the notice address the B2BUA stated with its far addresses.
-/// The call goes on until its BYE, whose release finds nothing held.
-#[tokio::test(start_paused = true)]
-async fn the_notice_of_a_session_gone_names_it_and_the_nodes_notice_address() {
-    let anchored = Anchored::new("anchored-session-expired", 8).await;
-    let scene = &anchored.scene;
-    let mut dialog = callflow::Call::new(&scene.alice, &scene.bob, scene.b2bua.addr)
-        .offer(OFFER)
-        .answer(ANSWER)
-        .establish()
-        .await;
-    scene.h.advance(HOP).await;
-    assert!(anchored.relay.expire(anchored.session()).await.unwrap());
-    let gone = RelayNotice {
-        notice: Notice::Gone { session: anchored.session() },
-        name: Some(Arc::from(anchored.session_name())),
-        to: Some(Arc::from(scene.b2bua.addr.to_string())),
-    };
-    assert_eq!(anchored.notice(), Some(gone));
-    assert_eq!(anchored.sessions().await, 0);
-
-    scene.hangup(&mut dialog).await;
-    scene.h.advance(HOP).await;
-    let probe = anchored.anchor.probe().await.unwrap();
-    assert!(probe.held.is_empty(), "{probe:?}");
-    assert_eq!((probe.granted, probe.released), (1, 1), "the relay counts it released");
-    anchored.finish().await;
-}
 
 /// The session goes behind an answered call; alice's re-offer, once bob
 /// answers it, states her new address, answered not held. The B2BUA ends the
@@ -270,7 +236,7 @@ fn gone(session: &str) -> b2bua::CallEvent {
 }
 
 /// The first lines the B2BUA sent from the `mark`-th recorded datagram on.
-fn sent_since(anchored: &Anchored, mark: usize) -> Vec<String> {
+pub(crate) fn sent_since(anchored: &Anchored, mark: usize) -> Vec<String> {
     let scene = &anchored.scene;
     let entries = scene.h.wire_entries().into_iter().skip(mark);
     let sent = entries.filter(|e| e.from == scene.b2bua.addr);
@@ -281,10 +247,16 @@ fn sent_since(anchored: &Anchored, mark: usize) -> Vec<String> {
 /// The worker counted one session gone, answered not held, and it came to
 /// `outcome`; no other.
 fn assert_counted(anchored: &Anchored, outcome: GoneOutcome) {
+    assert_counted_rows(anchored, &[(GoneSource::NotHeld, outcome)]);
+}
+
+/// The worker counted one session gone for each of `rows`, learnt from its
+/// source and come to its outcome; no other.
+pub(crate) fn assert_counted_rows(anchored: &Anchored, rows: &[(GoneSource, GoneOutcome)]) {
     let counts = anchored.scene.b2bua.relay_counts().expect("the worker is given the relay");
     let gone = counts.sessions_gone;
     for (source, counted, n) in gone.rows() {
-        let expected = u64::from(source == GoneSource::NotHeld && counted == outcome);
+        let expected = rows.iter().filter(|row| **row == (source, counted)).count() as u64;
         assert_eq!(n, expected, "{} {}: {gone:?}", source.label(), counted.label());
     }
 }

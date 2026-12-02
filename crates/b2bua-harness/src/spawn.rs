@@ -35,24 +35,40 @@ pub fn spawn_b2bua_core(
     spawn_core(endpoint, params, None, tune)
 }
 
-/// [`spawn_b2bua_core`], the worker given the media relay `anchor` under
-/// `bounds` (`B2buaCore::spawn_anchored`): the seam the `failover-harness`
-/// gives every worker of a cluster one relay through.
+/// [`spawn_b2bua_core`], the worker given the media relay `relay`
+/// (`B2buaCore::spawn_anchored`): the seam the `failover-harness` gives every
+/// worker of a cluster one relay through.
 #[cfg(feature = "media")]
 pub fn spawn_anchored_b2bua_core(
     endpoint: Box<dyn UdpEndpoint>,
     params: B2buaSpawnParams,
-    anchor: Arc<dyn b2bua::anchor::AnchorPort>,
-    bounds: b2bua::anchor::RelayBounds,
+    relay: RelayGiven,
     tune: impl FnOnce(&mut B2buaConfig),
 ) -> B2buaCore {
-    spawn_core(endpoint, params, Some((anchor, bounds)), tune)
+    spawn_core(endpoint, params, Some(relay), tune)
 }
 
-/// The media relay a SUT is given and the SUT's bounds on it, with the
-/// engine's `media` feature.
+/// Where a worker's relay notices come from: given the notice address the
+/// worker states to the relay, the inbox it reads them from. It is asked at
+/// each spawn, so a worker spawned again reads an inbox of its own.
 #[cfg(feature = "media")]
-pub(crate) type Relay = Option<(Arc<dyn b2bua::anchor::AnchorPort>, b2bua::anchor::RelayBounds)>;
+pub type NoticeSource =
+    Arc<dyn Fn(&b2bua::anchor::NoticeAddress) -> b2bua::anchor::NoticeInbox + Send + Sync>;
+
+/// The media relay a worker is given: the port it drives, the worker's
+/// bounds on it, and where the relay's notices reach the worker from; none
+/// reach it without a source.
+#[cfg(feature = "media")]
+#[derive(Clone)]
+pub struct RelayGiven {
+    pub port: Arc<dyn b2bua::anchor::AnchorPort>,
+    pub bounds: b2bua::anchor::RelayBounds,
+    pub notices: Option<NoticeSource>,
+}
+
+/// The media relay a SUT is given, with the engine's `media` feature.
+#[cfg(feature = "media")]
+pub(crate) type Relay = Option<RelayGiven>;
 
 /// The media relay a SUT's builder is given, with the engine's `media`
 /// feature.
@@ -161,7 +177,7 @@ pub(crate) fn spawn_core(
 
 /// The worker on `endpoint`, given the media relay `anchor` of the pair
 /// `(anchor, sip_addr)`, the relay sending its notices to the worker's SIP
-/// address.
+/// address, and the worker reading those its source delivers.
 #[cfg(feature = "media")]
 fn spawned(
     endpoint: Box<dyn UdpEndpoint>,
@@ -171,11 +187,16 @@ fn spawned(
     (anchor, sip_addr): (Relay, SocketAddr),
 ) -> B2buaCore {
     let notices = b2bua::anchor::NoticeAddress::new(sip_addr.to_string());
-    let given = anchor.map(|(port, bounds)| {
+    let given = anchor.map(|RelayGiven { port, bounds, notices: source }| {
+        let inbox = source.map(|source| source(&notices));
         let relay = b2bua::anchor::MediaRelay::new(port, notices);
-        relay
+        let relay = relay
             .with_bounds(bounds)
-            .unwrap_or_else(|refused| panic!("a test's relay bounds: {refused}"))
+            .unwrap_or_else(|refused| panic!("a test's relay bounds: {refused}"));
+        match inbox {
+            Some(inbox) => relay.with_notices(inbox),
+            None => relay,
+        }
     });
     B2buaCore::spawn_anchored(endpoint, deps, services, overload, given)
 }

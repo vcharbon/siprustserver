@@ -60,7 +60,20 @@ impl FailoverHarness {
         anchor: Arc<dyn b2bua::anchor::AnchorPort>,
         bounds: b2bua::anchor::RelayBounds,
     ) -> Self {
-        self.worker_anchor = Some((anchor, bounds));
+        let notices = self.worker_anchor.take().and_then(|given| given.notices);
+        self.worker_anchor = Some(b2bua_harness::RelayGiven { port: anchor, bounds, notices });
+        self
+    }
+
+    /// Deliver the relay's notices to every worker anchored from now on
+    /// ([`with_worker_anchor`](Self::with_worker_anchor), given before):
+    /// each incarnation reads the inbox `source` makes for its own notice
+    /// address (the failover twin of `B2buaSutBuilder::relay_notices`).
+    #[cfg(feature = "media")]
+    pub fn with_worker_notices(mut self, source: b2bua_harness::NoticeSource) -> Self {
+        if let Some(given) = &mut self.worker_anchor {
+            given.notices = Some(source);
+        }
         self
     }
 
@@ -97,9 +110,7 @@ impl ReplicatedB2buaSut {
         tune: impl FnOnce(&mut b2bua::B2buaConfig),
     ) -> B2buaCore {
         match self.anchor.clone() {
-            Some((anchor, bounds)) => {
-                b2bua_harness::spawn_anchored_b2bua_core(endpoint, params, anchor, bounds, tune)
-            }
+            Some(given) => b2bua_harness::spawn_anchored_b2bua_core(endpoint, params, given, tune),
             None => b2bua_harness::spawn_b2bua_core(endpoint, params, tune),
         }
     }

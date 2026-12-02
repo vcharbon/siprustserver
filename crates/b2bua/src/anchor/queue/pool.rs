@@ -146,7 +146,7 @@ async fn until(due: Option<Instant>) {
 
 /// Run the task `body` makes until it ends; each time it panics, `recover`
 /// runs and `body` makes it again. The task dies with the supervisor.
-pub(super) async fn supervised<F, Fut>(mut body: F, mut recover: impl FnMut())
+pub(crate) async fn supervised<F, Fut>(mut body: F, mut recover: impl FnMut())
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = ()> + Send + 'static,

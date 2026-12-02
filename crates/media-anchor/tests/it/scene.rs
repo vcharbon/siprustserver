@@ -6,24 +6,24 @@
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use b2bua::anchor::{
-    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, Probe, Unreachable,
+    notice_channel, AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, NoticeAddress,
+    NoticeInbox, NoticeSender, Open, Probe, Unreachable,
 };
-use b2bua_harness::{callflow, B2buaScene, B2buaSut, B2buaSutBuilder};
-use media_anchor::RelayAnchor;
+use b2bua_harness::{callflow, B2buaScene, B2buaSut, B2buaSutBuilder, NoticeSource};
+use media_anchor::{NoticeForwarder, RelayAnchor};
 use media_harness::player::{Player, PlayerConfig};
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay::RelayHandle;
-use media_relay::RelayNotice;
 use media_relay_core::{RelayConfig, SessionId, Side};
 use scenario_harness::run::RunReport;
 use scenario_harness::{Harness, MediaElement};
 use sip_net::SignalingNetwork;
-use tokio::sync::mpsc::UnboundedReceiver;
 
 pub const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
 pub const FIRST_PORT: u16 = 30000;
@@ -56,8 +56,11 @@ pub struct Anchored {
     pub scene: B2buaScene,
     pub relay: RelayHandle,
     pub anchor: RelayAnchor,
+    /// Forwards the relay's notices to the B2BUA's inbox, routed by the
+    /// B2BUA's notice address.
+    pub forwarder: NoticeForwarder,
     named: Arc<Named>,
-    notices: Mutex<UnboundedReceiver<RelayNotice>>,
+    inbox: Arc<Mutex<Option<NoticeSender>>>,
 }
 
 /// The port the scene's B2BUA drives, keeping the name of each session it
@@ -125,19 +128,30 @@ impl Anchored {
         port: impl FnOnce(RelayAnchor) -> Arc<dyn AnchorPort>,
         build: impl FnOnce(u16) -> B2buaSutBuilder,
     ) -> Self {
-        Self::built_on(Harness::new(name), pairs, network, port, build).await
+        let bound = NoticeInbox::DEFAULT_BOUND;
+        Self::built_on(Harness::new(name), pairs, bound, network, port, build).await
+    }
+
+    /// [`new`](Self::new), the B2BUA's notice inbox holding `bound` notices.
+    pub async fn with_notice_bound(name: &str, pairs: u16, bound: NonZeroUsize) -> Self {
+        let route = |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port);
+        let anchor = |anchor| Arc::new(anchor) as Arc<dyn AnchorPort>;
+        Self::built_on(Harness::new(name), pairs, bound, |recorded| recorded, anchor, route).await
     }
 
     /// [`new`](Self::new) on the harness `h`: a fabric of the test's own.
     pub async fn on_harness(h: Harness, pairs: u16) -> Self {
         let route = |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port);
-        Self::built_on(h, pairs, |recorded| recorded, |anchor| Arc::new(anchor), route).await
+        let bound = NoticeInbox::DEFAULT_BOUND;
+        Self::built_on(h, pairs, bound, |recorded| recorded, |anchor| Arc::new(anchor), route).await
     }
 
-    /// [`on_network`](Self::on_network) on the harness `h`.
+    /// [`on_network`](Self::on_network) on the harness `h`, the B2BUA's
+    /// notice inbox holding `bound` notices.
     async fn built_on(
         h: Harness,
         pairs: u16,
+        bound: NonZeroUsize,
         network: impl FnOnce(Arc<dyn SignalingNetwork>) -> Arc<dyn SignalingNetwork>,
         port: impl FnOnce(RelayAnchor) -> Arc<dyn AnchorPort>,
         build: impl FnOnce(u16) -> B2buaSutBuilder,
@@ -147,11 +161,15 @@ impl Anchored {
         let config =
             RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, Duration::from_secs(30)).unwrap();
         let (relay, notices) = media_relay::spawn(recorded, config);
+        let forwarder = NoticeForwarder::spawn(notices);
+        let inbox = Arc::new(Mutex::new(None));
+        let source = inbox_source(&forwarder, &inbox, bound);
         let anchor = RelayAnchor::new(relay.clone(), RELAY_IP, PAIR);
         let named = Arc::new(Named { port: port(anchor.clone()), names: Mutex::default() });
         let port: Arc<dyn AnchorPort> = Arc::new(Pairing { inner: named.clone(), element });
-        let scene = B2buaScene::on_harness(h, |bob_port| build(bob_port).anchor(port)).await;
-        Self { scene, relay, anchor, named, notices: Mutex::new(notices) }
+        let anchored = |bob_port| build(bob_port).anchor(port).relay_notices(source);
+        let scene = B2buaScene::on_harness(h, anchored).await;
+        Self { scene, relay, anchor, forwarder, named, inbox }
     }
 
     /// The canonical call through the anchored B2BUA, with media: each party
@@ -204,9 +222,10 @@ impl Anchored {
         report.side(side).and_then(|s| s.stated).map(|far| far.rtp)
     }
 
-    /// The relay's next notice not taken yet, when it raised one.
-    pub fn notice(&self) -> Option<RelayNotice> {
-        self.notices.lock().unwrap().try_recv().ok()
+    /// The sender of the B2BUA's notice inbox: what a host delivers by hand.
+    pub fn notices(&self) -> NoticeSender {
+        let inbox = self.inbox.lock().unwrap();
+        inbox.clone().expect("the B2BUA was given its notice inbox")
     }
 
     /// The name of the session the B2BUA last allocated, the call's.
@@ -261,6 +280,22 @@ impl Anchored {
         assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);
         report
     }
+}
+
+/// The source of the B2BUA's notice inbox: `bound` notices, routed at
+/// `forwarder` under the B2BUA's notice address, its sender kept in `kept`.
+fn inbox_source(
+    forwarder: &NoticeForwarder,
+    kept: &Arc<Mutex<Option<NoticeSender>>>,
+    bound: NonZeroUsize,
+) -> NoticeSource {
+    let (forwarder, kept) = (forwarder.clone(), kept.clone());
+    Arc::new(move |address: &NoticeAddress| {
+        let (sender, inbox) = notice_channel(bound);
+        forwarder.route(address.as_str(), sender.clone());
+        *kept.lock().unwrap() = Some(sender);
+        inbox
+    })
 }
 
 /// The anchor port the B2BUA drives, stating each session it grants as the

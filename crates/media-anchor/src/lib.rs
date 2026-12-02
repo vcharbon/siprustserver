@@ -19,7 +19,9 @@
 //! answers its report; a repeated release, or one of a name the relay holds
 //! no session for, answers that nothing was held. The notice address a far
 //! address names is the one the relay's notices of the session carry from
-//! then on ([`media_relay::RelayNotice`]). What the relay refuses or cannot
+//! then on ([`media_relay::RelayNotice`]), and [`NoticeForwarder`] delivers
+//! each notice of a session gone to the worker at that address. What the
+//! relay refuses or cannot
 //! take is counted ([`RelayAnchor::refused`]), a far address of a session
 //! it does not hold apart ([`RelayAnchor::not_held`]), and so is a side
 //! whose party names no address ([`RelayAnchor::unaddressed`]).
@@ -42,7 +44,10 @@
 )]
 
 mod commands;
+mod forward;
 mod session_id;
+
+pub use forward::NoticeForwarder;
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};

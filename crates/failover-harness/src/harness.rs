@@ -143,7 +143,7 @@ pub struct ReplicatedB2buaSut {
     adaptation_http: Option<b2bua::AdaptationHttpPort>,
     /// The media relay each incarnation is given, bounds and all; `None`: none.
     #[cfg(feature = "media")]
-    anchor: Option<(Arc<dyn b2bua::anchor::AnchorPort>, b2bua::anchor::RelayBounds)>,
+    anchor: Option<b2bua_harness::RelayGiven>,
     /// The rule composition each incarnation runs.
     compose: b2bua::rules::ComposeOptions,
     /// The cluster's views ledger, shared with the harness: this node registers
@@ -729,7 +729,7 @@ pub struct FailoverHarness {
     /// [`with_worker_anchor`](Self::with_worker_anchor) is given, on each of
     /// its incarnations, bounds and all. None by default: no call is anchored.
     #[cfg(feature = "media")]
-    worker_anchor: Option<(Arc<dyn b2bua::anchor::AnchorPort>, b2bua::anchor::RelayBounds)>,
+    worker_anchor: Option<b2bua_harness::RelayGiven>,
     /// The rule composition every worker spawned after
     /// [`with_worker_compose`](Self::with_worker_compose) runs; every built-in
     /// CORE machine by default.

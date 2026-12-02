@@ -7,8 +7,10 @@
 //! ([`AnchorPort`]): a call's opening is awaited within its own bound and a
 //! breaker (`opening`, `breaker`), every other command goes through the
 //! worker's command queue (`queue`), under the [`RelayBounds`] the host
-//! gives. A worker given none opens nothing, awaits nothing more and sends no
-//! command: its calls carry no anchor.
+//! gives. The relay's notices that it let a session go reach the worker
+//! through the inbox the host gives with the relay ([`NoticeInbox`]), and end
+//! the call the session names. A worker given none opens nothing, awaits
+//! nothing more and sends no command: its calls carry no anchor.
 
 use std::time::Duration;
 
@@ -28,6 +30,7 @@ mod breaker;
 #[cfg(test)]
 mod drain_tests;
 pub(crate) mod gone;
+mod notices;
 mod opening;
 mod port;
 mod queue;
@@ -39,6 +42,7 @@ pub use b2bua_core::anchor::{
     Release, Statement, Told, Unaddressed, Unbuilt, ANCHOR_EXT,
 };
 pub use gone::{session_gone, GoneOutcome, GoneSource, SessionsGone};
+pub use notices::{notice_channel, NoticeDropped, NoticeInbox, NoticeSender};
 pub use port::{
     AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, OpenSide, Probe, SessionReport,
     SideReport, Tally, Unreachable,

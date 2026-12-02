@@ -15,16 +15,20 @@ pub enum GoneSource {
     /// The relay answered a far address that it holds no session of that
     /// name.
     NotHeld,
+    /// The host delivered the relay's notice that it let the session go
+    /// ([`NoticeSender::gone`](super::NoticeSender::gone)).
+    Notice,
 }
 
 impl GoneSource {
     /// Every source, in the order of [`SessionsGone::rows`].
-    pub const ALL: [Self; 1] = [Self::NotHeld];
+    pub const ALL: [Self; 2] = [Self::NotHeld, Self::Notice];
 
     /// The source's name: the event's outcome and the label of its count.
     pub fn label(self) -> &'static str {
         match self {
             Self::NotHeld => "not_held",
+            Self::Notice => "notice",
         }
     }
 
@@ -35,6 +39,7 @@ impl GoneSource {
     fn index(self) -> usize {
         match self {
             Self::NotHeld => 0,
+            Self::Notice => 1,
         }
     }
 }
@@ -189,9 +194,20 @@ mod tests {
         counts.add(GoneSource::NotHeld, GoneOutcome::Parked);
         counts.add(GoneSource::NotHeld, GoneOutcome::Parked);
         counts.add(GoneSource::NotHeld, GoneOutcome::Ended);
-        let rows: Vec<_> = counts.rows().map(|(_, o, n)| (o.label(), n)).collect();
-        let expected =
-            [("ended", 1), ("no_call", 0), ("parked", 2), ("other_incarnation", 0), ("ending", 0)];
+        counts.add(GoneSource::Notice, GoneOutcome::NoCall);
+        let rows: Vec<_> = counts.rows().map(|(s, o, n)| (s.label(), o.label(), n)).collect();
+        let expected = [
+            ("not_held", "ended", 1),
+            ("not_held", "no_call", 0),
+            ("not_held", "parked", 2),
+            ("not_held", "other_incarnation", 0),
+            ("not_held", "ending", 0),
+            ("notice", "ended", 0),
+            ("notice", "no_call", 1),
+            ("notice", "parked", 0),
+            ("notice", "other_incarnation", 0),
+            ("notice", "ending", 0),
+        ];
         assert_eq!(rows, expected);
     }
 
@@ -199,10 +215,20 @@ mod tests {
     fn counts_stated_with_a_value_read_back_as_stated() {
         let stated = SessionsGone::default()
             .with(GoneSource::NotHeld, GoneOutcome::Ending, 7)
-            .with(GoneSource::NotHeld, GoneOutcome::NoCall, 3);
-        let rows: Vec<_> = stated.rows().map(|(_, o, n)| (o.label(), n)).collect();
-        let expected =
-            [("ended", 0), ("no_call", 3), ("parked", 0), ("other_incarnation", 0), ("ending", 7)];
+            .with(GoneSource::Notice, GoneOutcome::NoCall, 3);
+        let rows: Vec<_> = stated.rows().filter(|(_, _, n)| *n > 0).collect();
+        let expected = [
+            (GoneSource::NotHeld, GoneOutcome::Ending, 7),
+            (GoneSource::Notice, GoneOutcome::NoCall, 3),
+        ];
         assert_eq!(rows, expected);
+    }
+
+    #[test]
+    fn a_notice_names_its_source_and_reads_back() {
+        let event = session_gone("w0|c@h|t#k3", GoneSource::Notice).expect("an incarnation");
+        let CallEvent::InternalEvent { outcome, .. } = &event else { panic!() };
+        assert_eq!(outcome, "notice");
+        assert_eq!(of(&event).map(|gone| gone.source), Some(GoneSource::Notice));
     }
 }

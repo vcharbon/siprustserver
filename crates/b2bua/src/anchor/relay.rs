@@ -4,6 +4,7 @@
 //! (`queue`), and its openings through the queue's admission, their own
 //! bound and the breaker (`opening`).
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,6 +14,7 @@ use tokio::task::JoinHandle;
 
 use super::breaker::OpenBreaker;
 use super::gone::{GoneOutcome, GoneSource};
+use super::notices::NoticeInbox;
 use super::opening::OpenRefused;
 use super::queue::{CommandQueue, GonePost, RelayBacklog, RelayCounts, BACKOFF_MAX};
 use super::{AnchorCommand, AnchorGrant, AnchorPort, NoticeAddress, Open};
@@ -20,26 +22,34 @@ use crate::limiter::release_queue::ReleaseFlush;
 use crate::setup_budget::SetupBudget;
 
 /// The media relay a host gives a worker: the port it drives, where the
-/// relay sends the notices of the sessions this worker commands, and the
-/// worker's bounds on it, valid ([`RelayBounds::validate`]).
-#[derive(Clone)]
+/// relay sends the notices of the sessions this worker commands, the inbox
+/// the host delivers those notices to, when it hears them, and the worker's
+/// bounds on it, valid ([`RelayBounds::validate`]).
 pub struct MediaRelay {
     pub port: Arc<dyn AnchorPort>,
     pub notices: NoticeAddress,
+    inbox: Option<NoticeInbox>,
     bounds: RelayBounds,
 }
 
 impl MediaRelay {
     /// The relay `port` drives, its notices sent to `notices`, under the
-    /// default [`RelayBounds`].
+    /// default [`RelayBounds`]; no notice reaches the worker.
     pub fn new(port: Arc<dyn AnchorPort>, notices: NoticeAddress) -> Self {
-        Self { port, notices, bounds: RelayBounds::default() }
+        Self { port, notices, inbox: None, bounds: RelayBounds::default() }
     }
 
     /// This relay under `bounds`; `Err` naming the bound out of range.
     pub fn with_bounds(self, bounds: RelayBounds) -> Result<Self, InvalidRelayBounds> {
         bounds.validate()?;
         Ok(Self { bounds, ..self })
+    }
+
+    /// This relay, the notices the host delivers through `inbox`'s sender
+    /// ([`notice_channel`](super::notice_channel)) reaching the worker: each
+    /// session gone ends the live call it names, resident on the worker.
+    pub fn with_notices(self, inbox: NoticeInbox) -> Self {
+        Self { inbox: Some(inbox), ..self }
     }
 
     /// The worker's bounds on this relay.
@@ -159,12 +169,14 @@ pub(crate) struct WorkerRelay {
     bounds: RelayBounds,
     queue: Arc<CommandQueue>,
     breaker: OpenBreaker,
+    notices_dropped: Arc<AtomicU64>,
 }
 
 impl WorkerRelay {
     /// The worker's hold on `relay`, and the task sending its queued
-    /// commands, which runs until it is aborted with the worker. Each session
-    /// its queue finds gone re-enters the worker's calls on `reentry`.
+    /// commands and draining its notice inbox, which runs until it is
+    /// aborted with the worker. Each session its queue finds gone, and each
+    /// one a notice names, re-enters the worker's calls on `reentry`.
     pub(crate) fn start(
         relay: MediaRelay,
         reentry: UnboundedSender<CallEvent>,
@@ -172,11 +184,21 @@ impl WorkerRelay {
         let post: GonePost = Box::new(move |event| {
             let _ = reentry.send(event);
         });
-        let queue = CommandQueue::new(relay.port.clone(), &relay.bounds, post);
-        let task = observe::spawn_keeping_node(queue.clone().run());
-        let breaker = OpenBreaker::new(relay.bounds.breaker_misses, relay.bounds.breaker_open);
-        let worker =
-            Self { port: relay.port, notices: relay.notices, bounds: relay.bounds, queue, breaker };
+        let MediaRelay { port, notices, inbox, bounds } = relay;
+        let queue = CommandQueue::new(port.clone(), &bounds, post);
+        let notices_dropped = inbox.as_ref().map_or_else(Arc::default, NoticeInbox::dropped);
+        let dispatcher = queue.clone().run();
+        let task = match inbox {
+            Some(inbox) => {
+                let drain = inbox.drain_into(queue.clone());
+                observe::spawn_keeping_node(async move {
+                    tokio::join!(dispatcher, drain);
+                })
+            }
+            None => observe::spawn_keeping_node(dispatcher),
+        };
+        let breaker = OpenBreaker::new(bounds.breaker_misses, bounds.breaker_open);
+        let worker = Self { port, notices, bounds, queue, breaker, notices_dropped };
         (worker, task)
     }
 
@@ -215,9 +237,10 @@ impl WorkerRelay {
         self.queue.unsent()
     }
 
-    /// What the worker's command queue counted so far.
+    /// What the worker's command queue and its notice inbox counted so far.
     pub(crate) fn counts(&self) -> RelayCounts {
-        self.queue.counts()
+        let notices_dropped = self.notices_dropped.load(Ordering::Relaxed);
+        RelayCounts { notices_dropped, ..self.queue.counts() }
     }
 
     /// A session found gone, learnt from `source`, came to `outcome` at the

@@ -69,6 +69,7 @@ use crate::limiter::release_queue::ReleaseFlush;
 use b2bua_sdk::event::CallEvent;
 use line::State;
 pub(crate) use line::{Refusal, BACKOFF_MAX};
+pub(crate) use pool::supervised;
 
 mod line;
 mod pool;
@@ -94,8 +95,8 @@ pub struct RelayCounts {
     /// Sends that failed: unanswered within the send bound, answered
     /// unreachable, or panicked.
     pub failed_sends: u64,
-    /// Sends, and dispatchers, that panicked: what they held queued again,
-    /// the dispatcher going on.
+    /// Sends, dispatchers and notice drains that panicked: what they held
+    /// queued again, the dispatcher and the drain going on.
     pub restarts: u64,
     /// Openings refused because the queue held its cap of names.
     pub refused_full: u64,
@@ -118,6 +119,10 @@ pub struct RelayCounts {
     /// Sessions the relay no longer holds, each counted once at the router's
     /// gate ([`SessionsGone`]).
     pub sessions_gone: SessionsGone,
+    /// Relay notices the host delivered while the worker's notice inbox was
+    /// full: dropped, their calls going on until a far address of theirs is
+    /// answered not held or they end by other means.
+    pub notices_dropped: u64,
 }
 
 /// Why a new call's opening is refused, one count of [`RelayCounts`] each.
@@ -305,11 +310,17 @@ impl CommandQueue {
     /// The session `session` is gone, learnt from `source`: its event is
     /// posted to the worker's calls; a name that is no call's incarnation
     /// reaches no call and is counted so.
-    fn post_gone(&self, session: &str, source: GoneSource) {
+    pub(crate) fn post_gone(&self, session: &str, source: GoneSource) {
         match super::gone::session_gone(session, source) {
             Some(event) => (self.gone)(event),
             None => self.count_gone(source, GoneOutcome::NoCall),
         }
+    }
+
+    /// The worker's notice drain panicked: counted, logged, started again.
+    pub(crate) fn notice_reader_restarted(&self) {
+        self.lock().counts.restarts += 1;
+        tracing::error!("relay notice drain panicked; restarting it");
     }
 
     /// What the queue holds now.

@@ -12,17 +12,17 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use b2bua::anchor::{
-    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, Probe, Unreachable,
+    AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer, NoticeAddress, NoticeInbox,
+    Open, Probe, Unreachable,
 };
+use b2bua_harness::NoticeSource;
 use failover_harness::FailoverHarness;
-use media_anchor::RelayAnchor;
+use media_anchor::{NoticeForwarder, RelayAnchor};
 use media_harness::player::{Player, PlayerConfig};
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName, SendLedger};
 use media_relay::RelayHandle;
-use media_relay::RelayNotice;
 use media_relay_core::{RelayConfig, SessionId, Side};
 use scenario_harness::MediaElement;
-use tokio::sync::mpsc::UnboundedReceiver;
 
 pub(crate) const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
 const FIRST_PORT: u16 = 30000;
@@ -57,22 +57,27 @@ pub(crate) struct ForwardingRelay {
     anchor: RelayAnchor,
     sends: SendLedger,
     named: Arc<Named>,
-    _notices: UnboundedReceiver<RelayNotice>,
+    forwarder: NoticeForwarder,
 }
 
 /// A harness named `name` over workers `b1` and `b2`, every worker it spawns
-/// given one forwarding relay of eight pairs, and that relay.
+/// given one forwarding relay of eight pairs, whose notices reach the worker
+/// each names by its notice address, and that relay.
 pub(crate) fn forwarding(name: &str) -> (FailoverHarness, ForwardingRelay) {
     let fh = FailoverHarness::new(name, &["b1", "b2"]);
     let element = fh.media_element("relay");
     let config = RelayConfig::new(RELAY_IP, FIRST_PORT, 8, Duration::from_secs(30)).unwrap();
     let (relay, notices) = media_relay::spawn(element.network(), config);
+    let forwarder = NoticeForwarder::spawn(notices);
+    let routed = forwarder.clone();
+    let source: NoticeSource = Arc::new(move |address: &NoticeAddress| {
+        routed.inbox_for(address.as_str(), NoticeInbox::DEFAULT_BOUND)
+    });
     let anchor = RelayAnchor::new(relay.clone(), RELAY_IP, PAIR);
     let named = Arc::new(Named { port: Arc::new(anchor.clone()), names: Mutex::default() });
     let port: Arc<dyn AnchorPort> = Arc::new(Pairing { inner: named.clone(), element });
-    let relay =
-        ForwardingRelay { relay, anchor, sends: SendLedger::default(), named, _notices: notices };
-    (fh.with_worker_anchor(port), relay)
+    let relay = ForwardingRelay { relay, anchor, sends: SendLedger::default(), named, forwarder };
+    (fh.with_worker_anchor(port).with_worker_notices(source), relay)
 }
 
 impl ForwardingRelay {
@@ -122,12 +127,19 @@ impl ForwardingRelay {
         self.relay.status().await.unwrap().counters.sessions
     }
 
+    /// Let the call's session go as the relay lets one go on its own: its
+    /// notice goes to the worker that last stated a far address of it.
+    pub(crate) async fn expire(&self) {
+        assert!(self.relay.expire(self.session()).await.unwrap(), "the relay held the session");
+    }
+
     /// Assert that the relay took every command, no far address was stated
-    /// of a session it does not hold and no player met a refused send, then
-    /// close the relay.
+    /// of a session it does not hold, every notice of a session gone reached
+    /// a worker and no player met a refused send, then close the relay.
     pub(crate) async fn close(self) {
         assert_eq!(self.anchor.refused(), 0, "the relay took every command");
         assert_eq!(self.anchor.not_held(), 0, "far addresses of a session not held");
+        assert_eq!(self.forwarder.unrouted(), 0, "notices that reached no worker");
         self.sends.check();
         self.relay.close().await.unwrap();
     }

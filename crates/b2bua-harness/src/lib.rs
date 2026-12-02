@@ -52,9 +52,9 @@ pub use proxy_core::{spawn_proxy_core, spawn_proxy_reading, ExternalProxyFace, P
 pub use router_pace::{Pace, RouterPace};
 pub use scene::{B2buaScene, ALICE_PORT, B2BUA_PORT, BOB_PORT};
 pub use settle::settle_until;
-#[cfg(feature = "media")]
-pub use spawn::spawn_anchored_b2bua_core;
 pub use spawn::spawn_b2bua_core;
+#[cfg(feature = "media")]
+pub use spawn::{spawn_anchored_b2bua_core, NoticeSource, RelayGiven};
 pub use spawn_params::{cluster_key, B2buaSpawnParams};
 use terminated::{TerminatedCalls, TerminatedCallsWriter};
 pub use wire_reads::{invite_final_statuses, stated, stated_by_response};
@@ -120,6 +120,8 @@ pub struct B2buaSutBuilder {
     anchor: spawn::RelayPort,
     #[cfg(feature = "media")]
     relay_bounds: b2bua::anchor::RelayBounds,
+    #[cfg(feature = "media")]
+    relay_notices: Option<spawn::NoticeSource>,
     generations: Option<Arc<dyn b2bua::generation_source::ConfigGenerationSource>>,
 }
 
@@ -179,6 +181,15 @@ impl B2buaSutBuilder {
     #[cfg(feature = "media")]
     pub fn relay_bounds(mut self, bounds: b2bua::anchor::RelayBounds) -> Self {
         self.relay_bounds = bounds;
+        self
+    }
+
+    /// Deliver the media relay's notices to the SUT through the inbox
+    /// `source` makes for the SUT's notice address, given before or after
+    /// the relay ([`anchor`](Self::anchor)). Default: no notice reaches it.
+    #[cfg(feature = "media")]
+    pub fn relay_notices(mut self, source: spawn::NoticeSource) -> Self {
+        self.relay_notices = Some(source);
         self
     }
 
@@ -356,10 +367,16 @@ impl B2buaSutBuilder {
             anchor,
             #[cfg(feature = "media")]
             relay_bounds,
+            #[cfg(feature = "media")]
+            relay_notices,
             generations,
         } = self;
         #[cfg(feature = "media")]
-        let anchor = anchor.map(|port| (port, relay_bounds));
+        let anchor = anchor.map(|port| spawn::RelayGiven {
+            port,
+            bounds: relay_bounds,
+            notices: relay_notices,
+        });
         if !untraced {
             failure_view::trace_every_call();
         }
@@ -524,6 +541,8 @@ impl B2buaSut {
             anchor: None,
             #[cfg(feature = "media")]
             relay_bounds: b2bua::anchor::RelayBounds::default(),
+            #[cfg(feature = "media")]
+            relay_notices: None,
             generations: None,
         }
     }

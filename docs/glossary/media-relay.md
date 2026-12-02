@@ -83,8 +83,8 @@ and frees it as a release does and counts it released.
 
 **Relay session gone**:
 What the engine learns when the relay no longer holds a call's session: a
-far address answered not held (`GoneSource`). The
-worker's command queue posts one internal event naming the session, the
+far address answered not held, or a session gone notice the host delivers
+(`GoneSource`). The worker posts one internal event naming the session, the
 call's incarnation (`b2bua::anchor::session_gone`). A gate ahead of every
 lookup passes it only to the live call of that incarnation resident on the
 node; it drops every other one and never brings a call in (`GoneOutcome`:
@@ -95,10 +95,23 @@ ACK of the leg's own 2xx (RFC 3261 §15), a CANCEL to each ringing leg, and a
 `Supervisor` once the caller holds a 2xx, `Admission` before, with the CDR
 event reason `relay-session-gone`. The release stays owed and is answered
 not held. The session is not opened again: its parties hold the old ports.
-A call that states no new far address does not learn it. A far address the
-relay refuses is counted (`statements_refused`), and the call goes on. The
-worker counts each session gone by source and outcome
+A call that states no new far address learns it only from a notice. A far
+address the relay refuses is counted (`statements_refused`), and the call
+goes on. The worker counts each session gone by source and outcome
 (`RelayCounts::sessions_gone`).
+
+**Notice inbox**:
+The bounded inbox a host gives the worker with its relay
+(`MediaRelay::with_notices`, `b2bua::anchor::notice_channel`). The host
+delivers each session gone notice through its sender (`NoticeSender::gone`)
+and never waits; the worker drains the inbox on a supervised task and posts a
+relay session gone for each. The host delivers only a notice it has confirmed
+is the relay's own: its source, and, where the transport does not prove that,
+a query to the relay. A full inbox drops the notice and counts it
+(`RelayCounts::notices_dropped`). A worker given no inbox hears no notice.
+In a test, and in a process that runs the simulated relay, the relay's
+notices go to the worker their notice address names
+(`media_anchor::NoticeForwarder`); an inactivity notice goes to no worker.
 
 **Simulated relay**:
 The media relay on the simulated fabric under the paused clock, as tests run
@@ -337,9 +350,10 @@ rtpengine 26.3.1.5.
   session go, and the next far address is answered not held, which ends the
   call (a relay session gone). The engine releases every session itself: the
   daemon's timeout frees only what no node holds.
-- **Notices**: the port asks for none. A far address answered not held is how
-  the engine learns of a session the relay ended on its own timeout; a call
-  that states none goes on with no media.
+- **Notices**: the port asks for none, so nothing fills the worker's notice
+  inbox. A far address answered not held is how the engine learns of a session the
+  relay ended on its own timeout; a call that states none goes on with no
+  media.
 
 **Media feature**:
 The cargo feature `media` of `sip-message`, `b2bua-core`, `b2bua` and
@@ -439,6 +453,6 @@ rolling restart: a terminating endpoint stays in the slice until its
 process is gone (ADR-0031). The release rule above accepts it.
 
 The call whose session was so cut ends at its next far address, answered
-not held (a relay session gone). Nothing reclaims a session so left yet: no
+not held (a relay session gone); a release sends no notice. Nothing reclaims a session so left yet: no
 one reads the relay's inactivity notice, and the reconciliation that
 releases a session no node knows is still to come.

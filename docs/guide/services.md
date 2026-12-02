@@ -288,6 +288,13 @@ holds the session of a call, the worker ends that call: a BYE to each answered p
 to a ringing callee and a 503 to a caller not answered yet. The CDR event reason is
 `relay-session-gone`. `relay_counts` counts each such session (`sessions_gone`).
 
+The relay can also tell you that it let a session go. To pass these notices to the worker, make
+an inbox with `b2bua::anchor::notice_channel` and give it with the relay
+(`MediaRelay::with_notices`). Give the sender (`NoticeSender`) to the code that listens to the
+relay. That code calls `NoticeSender::gone` with the session name of each notice. It sends only
+a notice that it confirmed came from your relay. The worker then ends that call in the same
+way. A full inbox drops the notice and `relay_counts` counts it (`notices_dropped`).
+
 ## What the engine does for a service
 
 A service author writes logic for one worker. The engine supplies the rest (ADR-0055).

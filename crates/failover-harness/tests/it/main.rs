@@ -15,6 +15,7 @@ mod a_returned_primary_serves_its_dialogs;
 mod abandoned_callee_via_lb;
 mod anchored_dialled_invite_resent;
 mod anchored_end_on_a_copy;
+mod anchored_notice_reaches_its_owner;
 mod anchored_reask_of_a_replaced_node;
 mod anchored_relay_support;
 mod anchored_session_gone_on_a_copy;
