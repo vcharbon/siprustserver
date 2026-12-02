@@ -2,7 +2,7 @@
 //! it draws (RFC 3261 §8.1.1.3), passes the first-ingress bound its next
 //! hop reads the new INVITE under dials no leg: the B2BUA never sends the
 //! caller's identity in place of the one stated. On the first route the
-//! caller is answered 500; on a failover the call ends and the caller gets
+//! caller is answered 503; on a failover the call ends and the caller gets
 //! its final (ADR-0022). Each refusal is counted under its reason in
 //! `b2bua_legs_not_dialled_total`. Each call is complete and reaped.
 //!
@@ -53,9 +53,9 @@ fn invites_to(report: &RunReport, port: u16) -> usize {
 }
 
 /// The first route states a From past the bound: bob is dialled no INVITE
-/// and alice is answered 500.
+/// and alice is answered 503.
 #[tokio::test(start_paused = true)]
-async fn a_first_route_stating_a_from_past_the_bound_dials_no_leg_and_answers_500() {
+async fn a_first_route_stating_a_from_past_the_bound_dials_no_leg_and_answers_503() {
     let s = B2buaScene::with_b2bua("stated-identity-bound-first", |bob| {
         let engine = ScriptedDecisionEngine::builder()
             .fallback(move |_| {
@@ -67,7 +67,7 @@ async fn a_first_route_stating_a_from_past_the_bound_dials_no_leg_and_answers_50
     .await;
     let bob = s.bob.addr().port();
     let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
-    call.expect(500).await;
+    call.expect(503).await;
     assert!(counted_once(&s, "identity_line"), "counted under its reason");
     let report = s.finish().await;
     assert_eq!(invites_to(&report, bob), 0, "bob is dialled nothing");

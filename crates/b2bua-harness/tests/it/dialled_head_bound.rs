@@ -3,8 +3,10 @@
 //! headers, passes the bound on the lines of a head its next hop reads a
 //! new request under (100, the start line included, ADR-0001) dials no
 //! leg: a next hop would refuse it at its first ingress. A route's add is a
-//! statement too: the leg is refused rather than sent without it. On the first route the caller is answered 500; on a
-//! failover the call ends and the caller gets its final (ADR-0022). Each
+//! statement too: the leg is refused rather than sent without it. On the
+//! first route the caller is answered 503, as for every route the stack
+//! cannot dial (ADR-0022 X3); on a failover the call ends and the caller
+//! gets its final (ADR-0022). Each
 //! refusal is counted under `reason="head_lines"` in
 //! `b2bua_legs_not_dialled_total`. Each call is complete and reaped.
 //!
@@ -96,13 +98,13 @@ fn stamping(port: u16) -> RouteDecision {
 }
 
 /// The first route, stating its lines by `statement`, takes the head past
-/// the bound: bob is dialled no INVITE and alice is answered 500.
+/// the bound: bob is dialled no INVITE and alice is answered 503.
 async fn first_route_past_the_bound(name: &str, statement: fn(String) -> HeaderUpdate) {
     first_route_of(name, move |bob| route(bob, None, Some(statement))).await;
 }
 
 /// The first route `route` gives toward bob's port takes the head past the
-/// bound: bob is dialled no INVITE and alice is answered 500.
+/// bound: bob is dialled no INVITE and alice is answered 503.
 async fn first_route_of(
     name: &str,
     route: impl Fn(u16) -> RouteDecision + Clone + Send + Sync + 'static,
@@ -116,7 +118,7 @@ async fn first_route_of(
     .await;
     let bob = s.bob.addr().port();
     let mut call = invite(&s).await;
-    call.expect(500).await;
+    call.expect(503).await;
     assert!(counted_once(&s), "counted under its reason");
     let report = s.finish().await;
     assert_eq!(invites_to(&report, bob), 0, "bob is dialled nothing");
@@ -124,14 +126,14 @@ async fn first_route_of(
 
 /// The first route's sets take the head past the bound.
 #[tokio::test(start_paused = true)]
-async fn a_first_route_whose_head_passes_the_bound_dials_no_leg_and_answers_500() {
+async fn a_first_route_whose_head_passes_the_bound_dials_no_leg_and_answers_503() {
     first_route_past_the_bound("dialled-head-bound-first", set).await;
 }
 
 /// The first route's adds take the head past the bound: the leg is
 /// refused, never dialled with the adds left out.
 #[tokio::test(start_paused = true)]
-async fn a_first_route_whose_adds_take_the_head_past_the_bound_dials_no_leg_and_answers_500() {
+async fn a_first_route_whose_adds_take_the_head_past_the_bound_dials_no_leg_and_answers_503() {
     first_route_past_the_bound("dialled-head-bound-adds", add).await;
 }
 
