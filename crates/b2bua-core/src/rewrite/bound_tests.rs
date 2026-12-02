@@ -330,9 +330,7 @@ fn removing_a_short_line(_: &Outbound<'_>) -> Rewrite {
 #[test]
 fn a_final_built_past_the_datagram_under_compact_names_takes_a_removal() {
     let compact = [("s", "x"), ("o", "dialog"), ("u", "dialog"), ("X-A", "v")];
-    let config = config_with(removing_a_short_line);
-    let call = call_of(&config, "compact-datagram");
-    let small = final_of(&call, 486, &compact).image().len();
+    let small = final_through(removing_a_short_line, &compact).0.image().len();
     let fill =
         "f".repeat(sip_message::datagram::MAX_UDP_PAYLOAD + 1 - small - "X-Fill: \r\n".len());
     let extra: Vec<(&str, &str)> = compact.into_iter().chain([("X-Fill", fill.as_str())]).collect();
