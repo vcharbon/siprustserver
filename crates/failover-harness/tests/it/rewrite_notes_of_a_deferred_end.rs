@@ -1,18 +1,18 @@
 //! **The notes of a takeover copy's end deferred to its primary reach the
 //! node's sink.** The rewrite point of the workers' configuration notes every
-//! message it is handed (ADR-0075). The callee rings; the primary dies in
-//! place, announced (`Incident::PrimaryKilled`), still a member of the set.
-//! The callee refuses the call: the backup's takeover copy relays his `486`
-//! to the caller on the turn that ends the call, which defers its discharge
-//! to the primary (ADR-0020 X3) but sends what it owes the wire. That `486`
-//! is noted where it leaves, as on any other turn; the primary's departure
-//! then discharges the call.
+//! message it is handed (ADR-0075). The callee rings; the primary is cut off
+//! the signalling plane and the proxy reads it dead, while it runs on, a
+//! member of the set. The callee refuses the call: the backup's takeover copy
+//! relays his `486` to the caller on the turn that ends the call, which
+//! defers its discharge to the live primary (ADR-0020 X3) but sends what it
+//! owes the wire. That `486` is noted where it leaves, as on any other turn;
+//! the primary, reachable again, discharges the call.
 //!
 //! ```text
 //!   P serves · B synchronized · bob rings
-//!                ✗ P killed in place, announced ✗
+//!                ✗ P cut off, read dead, running ✗
 //!   bob ─486─▶ B copy ─486 (noted)─▶ alice   (the end deferred to P)
-//!   P departs: B's sweep discharges the call
+//!   P reachable again: the call discharged
 //! ```
 //!
 //! Beyond the failover sweep: what the deferring terminal reports.
@@ -24,7 +24,7 @@ use b2bua::rewrite::{Noted, Outbound, Rewrite};
 use call::message_kind::Face;
 use failover_harness::cluster::{Cluster, ClusterRecipe};
 use failover_harness::sweep::{ALICE, BOB};
-use failover_harness::{assert_call_fully_over, Incident};
+use failover_harness::{assert_call_fully_over, Cause, Role};
 
 use crate::call_terminate_on_backup::OFFER;
 
@@ -54,9 +54,7 @@ async fn a_takeover_copy_deferring_to_its_primary_reports_its_notes() {
     cluster.fh.advance(Duration::from_millis(500)).await;
     let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
 
-    cluster.fh.strike(Incident::PrimaryKilled);
-    cluster.kill(&placement.primary, &placement.backup);
-    cluster.fh.advance(Duration::from_millis(300)).await;
+    cluster.steer(&placement, Role::Backup, Cause::Partition);
     let before = notes.lock().unwrap().len();
     uas.respond(486, "Busy Here").await;
     call.expect(486).await;
@@ -64,7 +62,7 @@ async fn a_takeover_copy_deferring_to_its_primary_reports_its_notes() {
     let to_her = Noted { face: Face::Originator, note: SEEN };
     assert_eq!(deferred, [to_her], "the 486 relayed to her is noted");
 
-    cluster.node(&placement.backup).simulate_peer_removed(&placement.primary);
+    cluster.restore(&placement, Role::Primary);
     let drained = cluster.fh.settle_terminal(async || cluster.is_clear_of(&call_ref).await).await;
     assert!(drained, "the cluster forgets the call");
     cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
