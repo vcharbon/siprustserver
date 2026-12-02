@@ -36,6 +36,9 @@ pub struct LossViews {
 /// Where a call's settlement hands its [`LossViews`].
 pub(crate) type LossViewsSlot = Arc<Mutex<Option<LossViews>>>;
 
+/// Where a call's record write hands its final outcome.
+pub(crate) type SettledSlot = Arc<Mutex<Option<CallOutcome>>>;
+
 impl Driver {
     /// Run the first call the driver's seed picks from its mix, its outcome
     /// record held in memory (run `one-call`, stream `main`), and wait for
@@ -48,6 +51,8 @@ impl Driver {
         self.run.outcomes = Some(sink.clone());
         let views = LossViewsSlot::default();
         self.run.loss_views = Some(views.clone());
+        let settled = SettledSlot::default();
+        self.run.settled = Some(settled.clone());
         let mut rng = self.run.seed;
         let entry = self.pick(&mut rng).clone();
         sink.offered(entry.id);
@@ -62,6 +67,7 @@ impl Driver {
             Err(e) => std::panic::resume_unwind(e.into_panic()),
         };
         self.drain().await;
+        let outcome = settled.lock().unwrap().take().unwrap_or(outcome);
         let findings = match &outcome {
             CallOutcome::RfcAuditFail(findings) => findings.clone(),
             _ => Vec::new(),

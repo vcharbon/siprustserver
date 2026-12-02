@@ -109,12 +109,6 @@ impl ResultClass {
     pub fn label_is_ok(label: &str) -> bool {
         label == "ok"
     }
-
-    /// Whether the class whose [`label`](Self::label) is `label` is
-    /// `degraded`.
-    pub fn label_is_degraded(label: &str) -> bool {
-        label == "degraded"
-    }
 }
 
 impl std::fmt::Display for ResultClass {

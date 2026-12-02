@@ -218,6 +218,38 @@ async fn an_excused_refusal_is_no_failure() {
     }
 }
 
+/// One refusal relayed to two of the caller's requests that both left before
+/// it and failed after it excuses one of them; the facts are excused once, so
+/// a second pass with the same refusal keeps the other.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn the_facts_are_excused_once() {
+    let (caller, callee) = (Side::Caller, Side::Leg("callee"));
+    let options =
+        |side, dir, first: &str, cid, cseq, tag| (side, dir, msg(first, cid, cseq, tag, ""));
+    let events = vec![
+        (caller, Dir::Out, msg("INVITE sip:b@h SIP/2.0", "c13", "1 INVITE", "", "")),
+        (caller, Dir::In, msg("SIP/2.0 200 OK", "c13", "1 INVITE", "t1", "")),
+        (callee, Dir::In, msg("INVITE sip:q@h SIP/2.0", "b13", "1 INVITE", "", "")),
+        (callee, Dir::Out, msg("SIP/2.0 200 OK", "b13", "1 INVITE", "q1", "")),
+        options(caller, Dir::Out, "OPTIONS sip:b@h SIP/2.0", "c13", "2 OPTIONS", "t1"),
+        options(caller, Dir::Out, "OPTIONS sip:b@h SIP/2.0", "c13", "3 OPTIONS", "t1"),
+        options(callee, Dir::In, "OPTIONS sip:q@h SIP/2.0", "b13", "2 OPTIONS", "q1"),
+        options(callee, Dir::Out, "SIP/2.0 500 Out Of Order", "b13", "2 OPTIONS", "q1"),
+        options(callee, Dir::In, "OPTIONS sip:q@h SIP/2.0", "b13", "3 OPTIONS", "q1"),
+        options(callee, Dir::Out, "SIP/2.0 500 Out Of Order", "b13", "3 OPTIONS", "q1"),
+        options(caller, Dir::In, "SIP/2.0 500 Out Of Order", "c13", "2 OPTIONS", "t1"),
+        options(caller, Dir::In, "SIP/2.0 500 Out Of Order", "c13", "3 OPTIONS", "t1"),
+    ];
+    let wire = CallWire::new(Clock::test_at(0));
+    assert_eq!(under_a_store(&wire, &events).failures.len(), 2);
+    let refusal = [callee_refusal("OPTIONS", 500, 7)];
+    wire.excuse(&refusal);
+    assert_eq!(wire.facts().failures.len(), 1, "one refusal excuses one failure");
+    wire.excuse(&refusal);
+    assert_eq!(wire.facts().failures.len(), 1, "a second pass excuses nothing");
+}
+
 /// When the copies of the UPDATE a 500 refuses leave the caller, around the
 /// INFO she sends next.
 #[derive(Debug, Clone, Copy, PartialEq)]

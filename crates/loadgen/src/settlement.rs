@@ -168,7 +168,9 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let sinks = (run.outcomes.clone(), wire);
     let produced = after::Producing { tally: tally.clone(), case };
     let recorded = binder.is_recording();
-    let telling = after::Telling { reporter: run.reporter.clone(), id, recorded, e2e, deferred };
+    let reporter = run.reporter.clone();
+    let settled = run.settled.clone();
+    let telling = after::Telling { reporter, id, recorded, e2e, deferred, settled };
     let write =
         after::outcome_write(sinks, telling, outcome.clone(), (ended_at_ms, produced), excused);
     tail.finish(write, fold, Box::new(judged.reading(id)), awaits);

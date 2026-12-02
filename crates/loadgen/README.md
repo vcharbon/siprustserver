@@ -347,7 +347,8 @@ schema names for every producer, a loadgen record states:
 - `messages`: per side (`alice`, each leg's role) and message label, the
   distinct messages sent and their re-sent copies, the distinct messages
   received and their duplicates: "ACK sent once" reads apart from "ACK never
-  sent";
+  sent". The counts stand as of the record's write: a held call's teardown
+  after it (its CANCEL or BYE) is on the ladder only;
 - `final_source`: the callee leg whose own final the SUT relayed to the
   INVITE, else `null` for the SUT's own, and the final's `Server` and
   `User-Agent`; a wrong-status case names it too (`….by-bob`, `….by-sut`);

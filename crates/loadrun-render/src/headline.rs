@@ -122,7 +122,6 @@ pub(crate) fn headline(out: &mut String, idx: &LoadRunIndex, live: Option<Live>)
     }
 }
 
-/// `label n`, red when `n` is not zero.
 /// The degraded calls: amber when some.
 fn degraded(n: u64) -> String {
     if n == 0 {
@@ -135,6 +134,7 @@ fn degraded(n: u64) -> String {
     }
 }
 
+/// `label n`, red when `n` is not zero.
 fn flagged(label: &str, n: u64) -> String {
     if n == 0 {
         format!("{label} 0")

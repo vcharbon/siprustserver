@@ -254,7 +254,8 @@ impl Reporter {
     /// still has room, and fold its `evidence` into the recorded and audited
     /// tallies. `case` is the outcome's bounded
     /// discriminator ([`CallOutcome::case`] — the driver computes it once, with
-    /// the call's phase trail).
+    /// the call's phase trail). A failed call joins the last failures; an
+    /// accepted ending, `degraded` included, does not.
     pub fn record(
         &self,
         scenario: ScenarioId,
@@ -315,7 +316,7 @@ impl Reporter {
             }
         }
         // A refused key is no SUT failure: it never pushes one out of the list.
-        if !class.is_ok() && class != ResultClass::Rejected {
+        if !class.is_accepted() && class != ResultClass::Rejected {
             let at_ms = self.ms_since_start(Instant::now());
             g.live.note_failure(at_ms, &key, page);
         }

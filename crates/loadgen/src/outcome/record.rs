@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 
 use crate::class::{CallOutcome, ResultClass};
 use crate::mux::{ArrowKey, ArrowStat, SUT_LANE};
-use crate::outcome::wire::{LegRequest, WireFacts, WireFailure};
+use crate::outcome::wire::{LegFacts, LegRequest, WireFacts, WireFailure};
 use scenario_harness::StepError;
 
 /// The record schema this module writes.
@@ -221,9 +221,9 @@ pub fn build(
     }))
 }
 
-/// Who sent the INVITE's final: the callee leg whose own INVITE drew a final
-/// of that code, the SUT relaying it, else `null`, the SUT's own; with the
-/// final's Server and User-Agent. `null` without a final.
+/// Who sent the INVITE's final: the callee leg whose own INVITE final of that
+/// code the SUT relayed ([`final_leg`]), else `null`, the SUT's own; with
+/// the final's Server and User-Agent. `null` without a final.
 fn final_source(wire: &WireFacts) -> Value {
     if wire.final_code.is_none() {
         return Value::Null;
@@ -235,17 +235,22 @@ fn final_source(wire: &WireFacts) -> Value {
     })
 }
 
-/// The callee leg whose own INVITE drew a final of the code the caller's
-/// INVITE drew; `None`: the SUT authored it.
+/// The callee leg whose own INVITE final the SUT relayed as the caller's:
+/// of the legs that sent a final of that code before the caller's arrived,
+/// the latest to send it. `None`: the SUT authored it.
 pub fn final_leg(wire: &WireFacts) -> Option<&str> {
-    let code = wire.final_code?;
-    wire.legs.iter().find(|l| l.final_code == Some(code)).map(|l| l.role.as_str())
+    let (code, setup_ended) = (wire.final_code?, wire.setup_ended_at_ms?);
+    let before = |l: &&LegFacts| {
+        l.final_code == Some(code) && l.final_at_ms.is_some_and(|at| at <= setup_ended)
+    };
+    wire.legs.iter().filter(before).max_by_key(|l| l.final_at_ms).map(|l| l.role.as_str())
 }
 
-/// The messages each side crossed, by side (the caller's lane, each leg's
-/// role) and ladder label (`INVITE`, `200 (INVITE)`): the distinct messages
-/// it sent and the copies it re-sent, the distinct messages it received and
-/// the copies it received again. Bounded by the call's arrow cap.
+/// The messages each side crossed up to the record's write, by side (the
+/// caller's lane, each leg's role) and ladder label (`INVITE`,
+/// `200 (INVITE)`): the distinct messages it sent and the copies it re-sent,
+/// the distinct messages it received and the copies it received again.
+/// Bounded by the call's arrow cap.
 fn messages(arrows: &[(ArrowKey, ArrowStat)]) -> Value {
     let mut sides: Map<String, Value> = Map::new();
     for (key, stat) in arrows {

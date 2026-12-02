@@ -14,7 +14,7 @@ use scenario_harness::{AgentBinder, JudgeState, LossRefusal};
 
 use super::hold::{Fold, Write};
 use crate::class::{CallOutcome, ResultClass};
-use crate::driver::{LossViews, LossViewsSlot};
+use crate::driver::{LossViews, LossViewsSlot, SettledSlot};
 use crate::loss_store::LossStore;
 use crate::mux::CallTally;
 use crate::outcome::{record::degraded, CallWire, OutcomeSink, Produced};
@@ -37,6 +37,8 @@ pub(super) struct Telling {
     pub(super) recorded: bool,
     pub(super) e2e: Duration,
     pub(super) deferred: Option<Deferred>,
+    /// Where a one-call run is handed the final outcome.
+    pub(super) settled: Option<SettledSlot>,
 }
 
 /// The class record of an accepted call held awaiting a final: its class
@@ -48,7 +50,8 @@ pub(super) struct Deferred {
 
 /// What writes the call's outcome record into `sink` from `wire`'s facts as
 /// they stand when it runs, the call ended at `ended_at_ms`, less the
-/// failures the refusals `excused` names then explain ([`CallWire::excuse`]).
+/// failures the refusals `excused` names then explain ([`CallWire::excuse`]:
+/// a no-op on facts the handover already excused).
 /// A deferred call is classed and recorded with the reporter first, from
 /// those facts. A call of a class other than `ok` that ran unrecorded leaves
 /// a message sample in its bucket, up to the bucket's own cap of them: its
@@ -62,7 +65,7 @@ pub(super) fn outcome_write(
     excused: impl FnOnce() -> Vec<LossRefusal> + Send + 'static,
 ) -> Write {
     Box::new(move || {
-        let Telling { reporter, id, recorded, e2e, deferred } = telling;
+        let Telling { reporter, id, recorded, e2e, deferred, settled } = telling;
         let facts = wire.map(|wire| {
             wire.excuse(&excused());
             wire.facts()
@@ -101,6 +104,9 @@ pub(super) fn outcome_write(
             let e2e_ms = e2e.as_secs_f64() * 1000.0;
             let sample = RenderedSample { html, detail, e2e_ms };
             reporter.store_message_sample(id, &class, &case, sample);
+        }
+        if let Some(slot) = settled {
+            *slot.lock().unwrap() = Some(outcome.clone());
         }
         outcome
     })

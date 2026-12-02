@@ -42,8 +42,8 @@ mod seeds;
 pub(crate) use binding::CALLER;
 use binding::{bind_agents, bind_refusal, call_binder, call_key, call_routing, KEY_DRAWS};
 pub use call_config::{CallConfig, CallTuning};
-pub(crate) use one_call::LossViewsSlot;
 pub use one_call::{LossViews, OneCall};
+pub(crate) use one_call::{LossViewsSlot, SettledSlot};
 use record::record_unrun;
 use seeds::{next_seed, xorshift};
 
@@ -103,6 +103,9 @@ pub(crate) struct Run {
     pub(crate) tails: Arc<RwLock<()>>,
     /// Where a one-call run is handed its call's loss facts; `None` on a run.
     pub(crate) loss_views: Option<LossViewsSlot>,
+    /// Where a one-call run is handed its call's final outcome, as its record
+    /// write settles it; `None` on a run.
+    pub(crate) settled: Option<SettledSlot>,
 }
 
 /// Offers calls at the live CPS target, one task per call picked from the
@@ -153,6 +156,7 @@ impl Driver {
                 outcomes: None,
                 tails: Arc::default(),
                 loss_views: None,
+                settled: None,
             },
         }
     }

@@ -132,7 +132,7 @@
       "items": { "$ref": "#/$defs/leg" }
     },
     "messages": {
-      "description": "The messages each side the generator played crossed, by side (the caller's lane name, each leg's role) and message label (the request method, or the status and CSeq method: `200 (INVITE)`): `sent`, the distinct messages it sent; `resent`, the copies of them it sent again; `received`, the distinct messages it received; `duplicates`, the copies of them it received again. A request of its own To-tag, CSeq and method, or a response of its own status, CSeq, RSeq and To-tag, is one distinct message. Absent from a generator that does not count them.",
+      "description": "The messages each side the generator played crossed, by side (the caller's lane name, each leg's role) and message label (the request method, or the status and CSeq method: `200 (INVITE)`): `sent`, the distinct messages it sent; `resent`, the copies of them it sent again; `received`, the distinct messages it received; `duplicates`, the copies of them it received again. A request of its own To-tag, CSeq and method, or a response of its own status, CSeq, RSeq and To-tag, is one distinct message. The counts stand as of the record's write: the traffic of a teardown the generator runs after it is not in them. Absent from a generator that does not count them.",
       "type": "object",
       "additionalProperties": {
         "type": "object",

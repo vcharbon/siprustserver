@@ -397,7 +397,13 @@ fn step_cause(outcome: &CallOutcome) -> String {
 #[test]
 #[ignore = "slow lane: loadgen"]
 fn the_final_names_its_source() {
-    let busy = LegFacts { role: "bob".into(), final_code: Some(486), ..LegFacts::default() };
+    let leg = |role: &str, code, at| LegFacts {
+        role: role.into(),
+        final_code: Some(code),
+        final_at_ms: Some(at),
+        ..LegFacts::default()
+    };
+    let busy = leg("bob", 486, 1_100);
     let relayed = WireFacts {
         legs: vec![busy.clone()],
         final_server: Some("sut/1.0".into()),
@@ -414,6 +420,13 @@ fn the_final_names_its_source() {
         json!({ "leg": null, "server": null, "user_agent": "ua" })
     );
     assert_eq!(record(&placed(), &timeout())["final_source"], Value::Null);
+    let rerouted = WireFacts {
+        legs: vec![leg("bob", 486, 1_050), leg("carol", 486, 1_150)],
+        ..rejected(486, None)
+    };
+    assert_eq!(final_leg(&rerouted), Some("carol"), "the latest leg's final before the caller's");
+    let late = WireFacts { legs: vec![leg("bob", 486, 1_300)], ..rejected(486, None) };
+    assert_eq!(final_leg(&late), None, "a leg's final after the caller's relays nothing");
 }
 
 /// The record states the case of loadgen's class, null for none, and the

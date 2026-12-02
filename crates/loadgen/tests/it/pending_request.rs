@@ -221,8 +221,8 @@ impl ActorScenario for RequireInfoByeCrossing {
     }
 }
 
-/// One recorded [`RequireInfoByeCrossing`] call on the paused-clock rig with
-/// the retransmission engine on and `drop` armed, run alone
+/// One [`RequireInfoByeCrossing`] call on the paused-clock rig, recorded when
+/// `record`, with the retransmission engine on and `drop` armed, run alone
 /// ([`Driver::one_call`]); asserts the B2BUA received `infos_before_end`
 /// INFO copies before the call ended and one after it ([`caller_infos`]),
 /// and returns what the call left and the run's reporter once the SUT is
@@ -231,6 +231,7 @@ async fn require_info_call(
     base: u16,
     drop: TargetedDrop,
     infos_before_end: usize,
+    record: bool,
 ) -> (OneCall, Arc<Reporter>) {
     let (h, b2bua, core, transport) = setup_fake(base).await;
     let mut registry = ShapeRegistry::with_defaults();
@@ -238,8 +239,9 @@ async fn require_info_call(
         ShapeDescriptor::new(REQUIRE_SHAPE).load_shared(Arc::new(RequireInfoByeCrossing)),
     );
     let mix = MixEntry::by_id(&registry, REQUIRE_SHAPE, &ScenarioInputs::default(), 1.0).unwrap();
+    let every = u64::from(record);
     let reporter =
-        Arc::new(Reporter::new(ReporterCfg { sample_cap: 0, background_record_every: 1 }));
+        Arc::new(Reporter::new(ReporterCfg { sample_cap: 0, background_record_every: every }));
     let mut c = cfg(b2bua.addr, 1.0, 1, 4, 0x0824);
     c.default_tuning =
         CallTuning { retransmit: true, drop_nth: Some(drop), ..CallTuning::default() };
@@ -279,10 +281,23 @@ fn assert_clean(call: &OneCall, reporter: &Reporter, class: ResultClass) {
 #[tokio::test(start_paused = true)]
 async fn a_rejection_drawn_by_a_retransmission_after_the_verdict_is_audited() {
     let drop = TargetedDrop::final_response("INFO", 1, DropDir::Inbound);
-    let (call, reporter) = require_info_call(7910, drop, 1).await;
+    let (call, reporter) = require_info_call(7910, drop, 1, true).await;
     assert_clean(&call, &reporter, ResultClass::Degraded);
     let CallOutcome::Degraded { failed, .. } = &call.outcome else { unreachable!() };
     assert_eq!(failed, &["caller.INFO.420"]);
+}
+
+/// The same call unrecorded is held awaiting the INFO's final, so it is
+/// classed at its record write, once the retransmission drew the 420: the
+/// reporter, the record and the one call's outcome all read it degraded.
+#[tokio::test(start_paused = true)]
+async fn an_unrecorded_call_awaiting_a_final_is_classed_at_its_record_write() {
+    let drop = TargetedDrop::final_response("INFO", 1, DropDir::Inbound);
+    let (call, reporter) = require_info_call(7915, drop, 1, false).await;
+    assert_clean(&call, &reporter, ResultClass::Degraded);
+    let r = call.record.as_ref().expect("the record");
+    assert_eq!(r["producer_verdict"], "degraded:answered", "{r}");
+    assert_eq!(r["producer_case"], "caller.INFO.420", "{r}");
 }
 
 /// The caller's INFO requiring an unsupported option tag is lost on its way
@@ -293,6 +308,6 @@ async fn a_rejection_drawn_by_a_retransmission_after_the_verdict_is_audited() {
 #[tokio::test(start_paused = true)]
 async fn a_481_drawn_by_a_retransmission_after_the_verdict_is_audited() {
     let drop = TargetedDrop::request("INFO", 1, DropDir::Outbound);
-    let (call, reporter) = require_info_call(7920, drop, 0).await;
+    let (call, reporter) = require_info_call(7920, drop, 0, true).await;
     assert_clean(&call, &reporter, ResultClass::Ok);
 }

@@ -36,6 +36,7 @@ impl HeldBytes for WireFacts {
             failures_at_seal: _,
             teardown_released: _,
             leg_headers: _,
+            excused: _,
         } = self;
         call_id.held_bytes()
             + final_cause.held_bytes()
@@ -58,6 +59,7 @@ impl HeldBytes for LegFacts {
             headers,
             invite_cseq: _,
             final_code: _,
+            final_at_ms: _,
             early_media: _,
             cancelled: _,
             received,

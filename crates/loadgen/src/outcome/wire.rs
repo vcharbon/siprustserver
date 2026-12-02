@@ -77,6 +77,8 @@ pub struct LegFacts {
     pub(crate) invite_cseq: Option<u32>,
     /// The final the leg sent to its INVITE.
     pub final_code: Option<u16>,
+    /// When the leg sent that final.
+    pub final_at_ms: Option<i64>,
     /// An 18x with a session description went out before the final.
     pub early_media: bool,
     /// A CANCEL reached the leg.
@@ -157,6 +159,8 @@ pub struct WireFacts {
     /// The headers each leg's opening INVITE is read for
     /// ([`LegFacts::headers`]).
     pub(crate) leg_headers: Arc<[String]>,
+    /// The facts were excused ([`CallWire::excuse`]).
+    pub(crate) excused: bool,
 }
 
 impl WireFacts {
@@ -260,9 +264,14 @@ impl CallWire {
     /// of the call refused a request the call's losses explain, and the
     /// system under test may have relayed that refusal to another side
     /// ([`rfc_rules::loss::relayed_refusal`]). The dialog stays read as gone
-    /// while a 481 failure from before the seal stays.
+    /// while a 481 failure from before the seal stays. The facts are excused
+    /// once: a refusal excuses one failure per pass, so a later call changes
+    /// nothing.
     pub fn excuse(&self, refusals: &[LossRefusal]) {
         let mut f = self.facts.lock().unwrap();
+        if std::mem::replace(&mut f.excused, true) {
+            return;
+        }
         let kept = relayed(&f.failures, None, refusals);
         let before_seal = if f.sealed { f.failures_at_seal } else { f.failures.len() };
         let gone = f.failures.iter().zip(&kept).take(before_seal);
@@ -590,6 +599,7 @@ impl WireFacts {
                 }
                 if code >= 200 {
                     leg.final_code = Some(code);
+                    leg.final_at_ms = Some(now);
                     if code >= 300 {
                         mark_setup_refused(&mut leg.pending);
                     }
