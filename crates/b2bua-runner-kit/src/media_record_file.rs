@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use b2bua::anchor::{MediaRecord, MediaRecordSink, RecordRefused};
 
 use crate::env_read::stated;
-use crate::RunnerBase;
+use crate::{RunnerBase, CDR_FILE_VARIABLE};
 
 /// The variable naming the file the media records are appended to.
 pub const MEDIA_RECORD_FILE_VARIABLE: &str = "B2BUA_MEDIA_RECORD_FILE";
@@ -43,15 +43,37 @@ impl FileMediaRecordWriter {
 
 /// The file sink `B2BUA_MEDIA_RECORD_FILE` selects as `lookup` states it;
 /// `None` where it is unset or blank. `Err` names the variable where the
-/// file cannot be opened.
+/// file cannot be opened, and both variables where it is the file
+/// `B2BUA_CDR_FILE` names.
 pub fn file_media_record_writer_from_lookup(
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<Option<FileMediaRecordWriter>, String> {
     let Some(file) = stated(lookup(MEDIA_RECORD_FILE_VARIABLE)) else { return Ok(None) };
     let path = PathBuf::from(file);
+    if let Some(cdrs) = stated(lookup(CDR_FILE_VARIABLE)) {
+        if same_file(&path, Path::new(&cdrs)) {
+            return Err(format!(
+                "{MEDIA_RECORD_FILE_VARIABLE} and {CDR_FILE_VARIABLE} name one file, {}: each \
+                 sink appends to a file of its own",
+                path.display()
+            ));
+        }
+    }
     let writer = FileMediaRecordWriter::open(&path)
         .map_err(|e| format!("{MEDIA_RECORD_FILE_VARIABLE}={}: {e}", path.display()))?;
     Ok(Some(writer))
+}
+
+/// Whether `a` and `b` name one file: the same path, or, where both
+/// resolve, the same resolved path.
+fn same_file(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 impl RunnerBase {
@@ -141,7 +163,8 @@ mod tests {
     #[test]
     fn a_file_that_cannot_be_opened_is_refused_naming_the_variable() {
         let file = scratch("unopenable").join("missing-dir").join("media.jsonl");
-        let lookup = |_: &str| Some(file.display().to_string());
+        let lookup =
+            |k: &str| (k == MEDIA_RECORD_FILE_VARIABLE).then(|| file.display().to_string());
         let refused = file_media_record_writer_from_lookup(lookup).err().expect("refused");
         let named = format!("{MEDIA_RECORD_FILE_VARIABLE}={}", file.display());
         assert!(refused.starts_with(&named), "{refused}");

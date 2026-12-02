@@ -217,7 +217,7 @@ behaviour for another; a value missing where required, or malformed, refuses the
 | `B2BUA_PEERS`, `B2BUA_REPL_SERVICE`, `B2BUA_NAMESPACE` | none, `b2bua-worker`, `POD_NAMESPACE` else `sip-test` | a fixed peer list, else the EndpointSlices of that Service in that namespace |
 | `B2BUA_CAPTURE` | none | a pcapng file the worker appends each SIP datagram it sends and receives to; refused with an unspecified listen address |
 | `B2BUA_CDR_FILE`, `B2BUA_CDR_RABBITMQ_URL`, `B2BUA_CDR_RABBITMQ_QUEUE` | none, none, `cdr` | the CDR sink, one at most: a JSON-lines file, or the brokers (one URI or a comma-separated list of a cluster's nodes) and their queue; neither, CDRs are discarded |
-| `B2BUA_MEDIA_RECORD_FILE` | none | a JSON-lines file the media records of a runner that gives its worker a media relay go to, one line per release (`FileMediaRecordWriter`, [media-relay.md](glossary/media-relay.md)); unset, none is written |
+| `B2BUA_MEDIA_RECORD_FILE` | none | a JSON-lines file the media records of a runner that gives its worker a media relay go to, one line per release (`FileMediaRecordWriter`, [media-relay.md](glossary/media-relay.md)); unset, none is written; the file `B2BUA_CDR_FILE` names, or one that does not open, refuses the boot |
 | `B2BUA_CDR_CAPTURED_HEADERS`, `B2BUA_CDR_FINAL_RESPONSE_HEADERS` | none, the captured ones | the headers the call record captures, and those an INVITE final's record keeps |
 | `B2BUA_RELAY_HEADERS` | none | headers copied verbatim from the a-leg INVITE onto every b-leg INVITE; the structural ones never |
 | `B2BUA_PRIVACY_SERVICE` | on | this worker is the trust boundary of RFC 3323 §5: a relayed message whose `Privacy` conceals the identity leaves the asserted identity behind |
