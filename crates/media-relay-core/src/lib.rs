@@ -18,6 +18,12 @@
 //! disabled stream (RFC 3264 §5.1), is refused. A party behind an address
 //! translator, whose source is not its stated address, is not heard.
 //!
+//! A far address carries the **direction** its party states (RFC 3264
+//! §6.1). The relay withholds RTP from a party whose direction receives
+//! nothing (`sendonly`, `inactive`), counting it on the side it arrived on,
+//! and sends it RTCP whatever its direction (RFC 3264 §5.1). What a party
+//! sends against its own direction is forwarded as any other datagram.
+//!
 //! A session raises one [`Notice::Inactive`] and stays until it is released.
 //! A notice is due when the relay forwarded no datagram of the session, RTP
 //! or RTCP, for the configured **inactivity** time. A datagram read at the
@@ -52,6 +58,7 @@ mod answers;
 mod config;
 mod counters;
 mod datagram;
+mod direction;
 mod ids;
 mod inactivity;
 mod ports;
@@ -62,6 +69,7 @@ mod source;
 pub use answers::{AllocateError, DropReason, ExpectFarError, FarChange, Notice, Release, Verdict};
 pub use config::{ConfigError, RelayConfig};
 pub use counters::{Flow, RelayCounters, SideCounters};
+pub use direction::Direction;
 pub use ids::{Component, PortPair, SessionId, Side};
 pub use relay::Relay;
 pub use session::{FarAddress, SessionReport, SideReport};

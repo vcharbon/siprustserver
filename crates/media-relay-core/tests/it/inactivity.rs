@@ -51,7 +51,7 @@ fn a_party_whose_other_side_is_never_allocated_is_no_activity() {
 #[test]
 fn rtcp_toward_a_side_with_no_rtcp_address_is_no_activity() {
     let (mut relay, a, _) = call();
-    let no_rtcp = FarAddress { rtp: addr(BOB_STATED), rtcp: None };
+    let no_rtcp = FarAddress { rtcp: None, ..FarAddress::new(addr(BOB_STATED)) };
     relay.expect_far(SESSION, Side::B, no_rtcp).unwrap();
     let reason = DropReason::NoDestination;
     assert_dropped_datagrams_leave_the_notice_due(&mut relay, a.rtcp, ALICE_RTCP, RTCP_LEN, reason);

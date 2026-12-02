@@ -38,7 +38,8 @@ fn rtcp_from_another_port_of_the_stated_ip_is_dropped_and_moves_nothing() {
 fn an_explicit_rtcp_address_on_another_ip_is_heard_and_answered() {
     let (mut relay, a, b) = call();
     let rtcp = addr("192.0.2.99:6000");
-    relay.expect_far(SESSION, Side::A, FarAddress { rtp: addr(ALICE), rtcp: Some(rtcp) }).unwrap();
+    let far = FarAddress { rtcp: Some(rtcp), ..FarAddress::new(addr(ALICE)) };
+    relay.expect_far(SESSION, Side::A, far).unwrap();
     relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(20));
     let alice = relay.on_datagram(a.rtcp, rtcp, RTCP_LEN, at_ms(25));
     assert_eq!(alice, Verdict::Forward { from: b.rtcp, to: addr(BOB_STATED_RTCP) });

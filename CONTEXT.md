@@ -325,7 +325,7 @@ Full definitions: [docs/glossary/media-relay.md](docs/glossary/media-relay.md).
 - **Relay session**: one call's media path through a media relay, named by its controller; two relay sides. Avoid: media session.
 - **Relay side**: one end of a relay session: a port pair facing one far party. Avoid: leg, peer.
 - **Port pair**: a relay side's local ports, RTP on the even one and RTCP on the odd one above; never-used pairs lowest first, then released ones in the order freed.
-- **Far address**: the address a relay side's controller states for its far party (its SDP's, RTCP explicit or on the port above): the one source the side hears and where it sends; never on the relay's own IPs or port 0.
+- **Far address**: the address a relay side's controller states for its far party (its SDP's, RTCP explicit or on the port above): the one source the side hears and where it sends, RTP only while the party's stated direction receives, RTCP whatever the direction; never on the relay's own IPs or port 0.
 - **Strict source**: a relay port dropping, and counting, every datagram not from exactly its side's stated address of the port's component; before an address is stated the side hears no one.
 - **Inactivity notice**: what a relay session raises once when the relay forwarded none of its datagrams, RTP or RTCP, for the inactivity time; it stays until released.
 - **Simulated relay**: the media relay on the simulated fabric under the paused clock, as tests run it.

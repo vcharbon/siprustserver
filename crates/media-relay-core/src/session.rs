@@ -5,7 +5,9 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use crate::answers::DropReason;
 use crate::counters::SideCounters;
+use crate::direction::Direction;
 use crate::ids::{Component, PortPair, Side};
 
 /// The far address a side's controller states: where the far party said it
@@ -13,18 +15,25 @@ use crate::ids::{Component, PortPair, Side};
 /// address and port of its SDP.
 /// `rtcp` is the RTCP address: an explicit one (RFC 3605), on any IP, or the
 /// RTP port plus one (RFC 3550 §11); `None` states no RTCP address.
+/// `direction` is the direction the party's SDP states of its stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FarAddress {
     pub rtp: SocketAddr,
     pub rtcp: Option<SocketAddr>,
+    pub direction: Direction,
 }
 
 impl FarAddress {
-    /// `rtp`, with RTCP on the port above it; no RTCP address when `rtp` is
-    /// on port 65535.
+    /// `rtp`, with RTCP on the port above it, sending and receiving; no
+    /// RTCP address when `rtp` is on port 65535.
     pub fn new(rtp: SocketAddr) -> Self {
         let rtcp = rtp.port().checked_add(1).map(|port| SocketAddr::new(rtp.ip(), port));
-        Self { rtp, rtcp }
+        Self { rtp, rtcp, direction: Direction::SendRecv }
+    }
+
+    /// This far address, its party stating `direction`.
+    pub fn with_direction(self, direction: Direction) -> Self {
+        Self { direction, ..self }
     }
 
     /// The address of `component`.
@@ -51,9 +60,16 @@ impl SideState {
     }
 
     /// Where a datagram for this side's far party goes on `component`: the
-    /// stated address of that component, when there is one.
-    pub(crate) fn destination(&self, component: Component) -> Option<SocketAddr> {
-        self.stated.and_then(|far| far.of(component))
+    /// stated address of that component. With none, it has no destination;
+    /// RTP toward a party whose stated direction receives nothing is
+    /// withheld.
+    pub(crate) fn destination(&self, component: Component) -> Result<SocketAddr, DropReason> {
+        let far = self.stated.ok_or(DropReason::NoDestination)?;
+        let to = far.of(component).ok_or(DropReason::NoDestination)?;
+        match component {
+            Component::Rtp if !far.direction.receives() => Err(DropReason::Withheld),
+            Component::Rtp | Component::Rtcp => Ok(to),
+        }
     }
 
     pub(crate) fn report(&self) -> SideReport {

@@ -101,9 +101,9 @@ impl Relay {
     }
 
     /// State the far address of `side` of `session`: the only source its
-    /// ports hear, and where the other side's datagrams go. It takes effect
-    /// at the next datagram; the address it replaces is a foreign source from
-    /// then on.
+    /// ports hear, and where the other side's datagrams go, RTP only while
+    /// its direction receives. It takes effect at the next datagram; the
+    /// address it replaces is a foreign source from then on.
     ///
     /// An address on one of the relay's own IPs, whatever its port, or on
     /// port 0 is refused, the RTP address checked before the RTCP one; a

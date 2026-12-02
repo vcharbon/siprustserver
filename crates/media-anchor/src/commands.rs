@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use b2bua::anchor::{
-    AnchorCommand, AnchorSideId, Answer, SessionReport, SideReport, Tally, Unreachable,
+    AnchorCommand, AnchorSideId, Answer, Direction, SessionReport, SideReport, Tally, Unreachable,
 };
 use media_relay::{ExpectFarFailure, RelayHandle};
 use media_relay_core::{ExpectFarError, FarAddress, Flow, Release, Side};
@@ -31,7 +31,11 @@ pub(crate) async fn perform(
     let answer = match command {
         AnchorCommand::Far(far) => {
             let session = session_id::of(&far.session);
-            let stated = FarAddress { rtp: far.rtp, rtcp: far.rtcp };
+            let stated = FarAddress {
+                rtp: far.rtp,
+                rtcp: far.rtcp,
+                direction: relay_direction(far.direction),
+            };
             match relay.expect_far(session, relay_side(far.side), stated).await {
                 Ok(_) => Ok(Answer::Taken),
                 Err(ExpectFarFailure::Refused(ExpectFarError::NotHeld(_))) => Ok(Answer::NotHeld),
@@ -70,6 +74,16 @@ fn reported(report: &media_relay_core::SessionReport) -> SessionReport {
 
 fn tally(flow: Flow) -> Tally {
     Tally { packets: flow.packets, bytes: flow.bytes }
+}
+
+/// The relay's direction of the B2BUA's `direction`, as the party states it.
+fn relay_direction(direction: Direction) -> media_relay_core::Direction {
+    match direction {
+        Direction::SendRecv => media_relay_core::Direction::SendRecv,
+        Direction::SendOnly => media_relay_core::Direction::SendOnly,
+        Direction::RecvOnly => media_relay_core::Direction::RecvOnly,
+        Direction::Inactive => media_relay_core::Direction::Inactive,
+    }
 }
 
 /// The relay side facing the B2BUA's side `side`.

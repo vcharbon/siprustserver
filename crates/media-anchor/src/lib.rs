@@ -13,11 +13,12 @@
 //! first.
 //!
 //! Each command the B2BUA sends is run against the relay as it is sent: a
-//! side's far address is stated with the RTCP address the command names,
-//! and a release unbinds the session, whichever port opened it, and answers
-//! its report; a repeated release, or one of a name the relay holds no
-//! session for, answers that nothing was held. The relay does not act on a
-//! command's direction or notice address. What the relay refuses or cannot
+//! side's far address is stated with the RTCP address and the direction the
+//! command names, so the relay withholds RTP from a party that receives
+//! nothing, and a release unbinds the session, whichever port opened it, and
+//! answers its report; a repeated release, or one of a name the relay holds
+//! no session for, answers that nothing was held. The relay does not act on
+//! a command's notice address. What the relay refuses or cannot
 //! take is counted ([`RelayAnchor::refused`]), and so is a side whose party
 //! names no address ([`RelayAnchor::unaddressed`]).
 

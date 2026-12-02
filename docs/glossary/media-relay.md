@@ -44,7 +44,12 @@ only from this address and sends to it; a changed far address takes effect
 at the next datagram, and the same one stated again changes nothing. A far
 address on one of the relay's own IPs, whatever its port, is refused, since
 the relay would send into itself, and so is one on port 0, a disabled stream
-(RFC 3264 §5.1).
+(RFC 3264 §5.1). It carries the direction the party's SDP states (RFC 3264
+§6.1): the relay withholds RTP from a party whose direction receives
+nothing (`sendonly`, `inactive`), counting it on the side it arrived on as
+received and withheld, and sends RTCP whatever the direction (RFC 3264
+§5.1). What a party sends against its own direction is forwarded. A
+statement changing only the direction is a change.
 
 **Strict source**:
 A relay port dropping, and counting on its side, every datagram whose source
@@ -346,9 +351,6 @@ Not built for an anchored call:
 - more than one stream: the first audio stream on a port other than 0 is
   anchored, every other one is put on port 0;
 - ICE: `a=candidate` and `a=remote-candidates` ride as written;
-- a stream's direction (RFC 3264 §6.1): each `Far` states it, and a party
-  at the unspecified address as receiving nothing, but the simulated relay
-  forwards both ways whatever it states;
 - `a=rtcp-mux` (RFC 5761): a party's own `a=rtcp` is its RTCP address, else
   the port above RTP, where `sip_message`'s stream reader
   (`first_audio_stream`) reads a muxed stream's RTCP on its RTP port; the

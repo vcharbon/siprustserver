@@ -56,7 +56,7 @@ fn a_side_stated_as_its_own_rtp_port_is_refused_and_keeps_its_party() {
 fn an_rtcp_address_on_the_relay_ip_is_refused_whatever_its_port() {
     let (mut relay, a, b) = call();
     let outside_the_range = relay_at(40001);
-    let far = FarAddress { rtp: addr(CAROL), rtcp: Some(outside_the_range) };
+    let far = FarAddress { rtcp: Some(outside_the_range), ..FarAddress::new(addr(CAROL)) };
     assert_eq!(
         relay.expect_far(SESSION, Side::B, far),
         Err(ExpectFarError::OwnAddress(outside_the_range))
@@ -111,7 +111,7 @@ fn a_far_rtp_port_0_is_refused() {
 fn an_explicit_rtcp_port_0_is_refused() {
     let (mut relay, a, b) = call();
     let disabled = addr("198.51.100.20:0");
-    let far = FarAddress { rtp: addr(BOB_STATED), rtcp: Some(disabled) };
+    let far = FarAddress { rtcp: Some(disabled), ..FarAddress::new(addr(BOB_STATED)) };
     assert_eq!(relay.expect_far(SESSION, Side::B, far), Err(ExpectFarError::PortZero(disabled)));
     let rtcp = relay.on_datagram(a.rtcp, addr(ALICE_RTCP), RTCP_LEN, at_ms(100));
     assert_eq!(rtcp, Verdict::Forward { from: b.rtcp, to: addr(BOB_STATED_RTCP) });

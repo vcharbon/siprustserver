@@ -2,6 +2,7 @@
 //! Addresses are RFC 5737's; time is a `Duration` since the relay's origin.
 
 mod config;
+mod direction;
 mod far_change;
 mod forwarding;
 mod inactivity;

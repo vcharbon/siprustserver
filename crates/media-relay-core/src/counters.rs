@@ -18,8 +18,8 @@ impl Flow {
 /// The counters of one side. `received` is what its far party sent to its
 /// ports and the relay took; `sent` is what the relay sent from its ports to
 /// its far party. A drop is counted on the side the datagram arrived on: one
-/// the port does not take is in no flow, one with no destination is in that
-/// side's `received` and in no `sent`.
+/// the port does not take is in no flow, one with no destination or
+/// withheld is in that side's `received` and in no `sent`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SideCounters {
     pub received: Flow,
@@ -33,6 +33,10 @@ pub struct SideCounters {
     /// is not allocated, or states no address of the datagram's component.
     /// None of them is activity.
     pub dropped_no_destination: u64,
+    /// RTP datagrams taken from the far party and withheld from the other
+    /// side's, whose stated direction receives nothing (`SendOnly`,
+    /// `Inactive`). None of them is activity.
+    pub dropped_withheld: u64,
 }
 
 /// The counters of the relay as a whole.

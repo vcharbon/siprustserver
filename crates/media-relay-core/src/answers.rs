@@ -31,6 +31,9 @@ pub enum DropReason {
     /// The other side is not allocated, or states no address of the
     /// datagram's component. Counted on the arrival side.
     NoDestination,
+    /// RTP toward a side whose stated direction receives nothing
+    /// (`SendOnly`, `Inactive`, RFC 3264 §6.1). Counted on the arrival side.
+    Withheld,
 }
 
 /// An allocation the relay cannot make.
@@ -61,10 +64,12 @@ pub enum ExpectFarError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FarChange {
     /// The address is stated for the first time, or differs from the one
-    /// stated: from the next datagram on, the side hears only the new one and
-    /// the other side's datagrams go to it.
+    /// stated, its direction included: from the next datagram on, the side
+    /// hears only the new one and the other side's datagrams go to it as its
+    /// direction lets them.
     Changed,
-    /// The address is the one already stated: nothing changes.
+    /// The address and its direction are the ones already stated: nothing
+    /// changes.
     Unchanged,
 }
 

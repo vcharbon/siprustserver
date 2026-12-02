@@ -16,10 +16,11 @@ impl Relay {
     ///
     /// A port takes a datagram only from its side's stated address of the
     /// port's component. A datagram it takes leaves from the other side's
-    /// port of the same component toward that side's stated address of it.
-    /// A datagram forwarded, RTP or RTCP, is activity: the session's last
-    /// activity moves up to `now`, never back. A datagram dropped, for any
-    /// reason, is none.
+    /// port of the same component toward that side's stated address of it,
+    /// but RTP toward a side whose stated direction receives nothing
+    /// (`SendOnly`, `Inactive`), which is withheld. A datagram forwarded,
+    /// RTP or RTCP, is activity: the session's last activity moves up to
+    /// `now`, never back. A datagram dropped, for any reason, is none.
     pub fn on_datagram(
         &mut self,
         port: u16,
@@ -49,14 +50,19 @@ impl Relay {
             return Verdict::Drop(reason);
         }
         arrival.counters.received.add(len);
-        let forward = departure.as_mut().and_then(|departure| {
-            let to = departure.destination(component)?;
-            departure.counters.sent.add(len);
-            Some(Verdict::Forward { from: departure.ports.port(component), to })
-        });
-        let Some(forward) = forward else {
-            count_drop(&mut arrival.counters, DropReason::NoDestination);
-            return Verdict::Drop(DropReason::NoDestination);
+        let forward = match departure.as_mut() {
+            Some(departure) => departure.destination(component).map(|to| {
+                departure.counters.sent.add(len);
+                Verdict::Forward { from: departure.ports.port(component), to }
+            }),
+            None => Err(DropReason::NoDestination),
+        };
+        let forward = match forward {
+            Ok(forward) => forward,
+            Err(reason) => {
+                count_drop(&mut arrival.counters, reason);
+                return Verdict::Drop(reason);
+            }
         };
         *last_activity = (*last_activity).max(now);
         forward
@@ -68,6 +74,7 @@ fn count_drop(counters: &mut SideCounters, reason: DropReason) {
         DropReason::StrictSource => &mut counters.dropped_strict_source,
         DropReason::NotStated => &mut counters.dropped_not_stated,
         DropReason::NoDestination => &mut counters.dropped_no_destination,
+        DropReason::Withheld => &mut counters.dropped_withheld,
         DropReason::UnknownPort => return,
     };
     *counter = counter.saturating_add(1);
