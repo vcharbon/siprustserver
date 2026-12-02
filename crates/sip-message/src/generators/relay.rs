@@ -302,8 +302,9 @@ pub fn stated_timestamp<'a>(
 }
 
 /// The network's own assertion about who the sender is — the thing RFC 3323
-/// privacy suppresses, as opposed to the `From` claim the sender makes.
-const ASSERTED_IDENTITY: &[HeaderName] =
+/// privacy suppresses, as opposed to the `From` claim the sender makes:
+/// every name [`asserts_identity`] holds.
+pub const ASSERTED_IDENTITY: &[HeaderName] =
     &[HeaderName::PAssertedIdentity, HeaderName::PPreferredIdentity, HeaderName::RemotePartyId];
 
 /// The RFC 3323 §4.2 priv-values that ask an intermediary to suppress the
@@ -311,23 +312,36 @@ const ASSERTED_IDENTITY: &[HeaderName] =
 /// own, `header` and `user` are §5.3's broader levels.
 const CONCEALING_PRIV_VALUES: &[&str] = &["id", "header", "user"];
 
-/// True iff `headers` carry a privacy request that conceals the asserted
-/// identity. The priv-values are separated as the header's own grammar
-/// declares ([`HeaderName::item_separator`]), and a value this stack does not
-/// model leaves the assertion alone.
-fn privacy_conceals_identity(headers: &[SipHeader]) -> bool {
+/// True iff the `(name, value)` lines of a message carry a privacy request
+/// that conceals the asserted identity. The priv-values are separated as the
+/// header's own grammar declares ([`HeaderName::item_separator`]), and a
+/// value this stack does not model leaves the assertion alone.
+fn privacy_conceals_identity<'a>(lines: impl IntoIterator<Item = (&'a str, &'a str)>) -> bool {
     let separator = HeaderName::Privacy.item_separator();
-    headers
-        .iter()
-        .filter(|hdr| HeaderName::Privacy.matches(&hdr.name))
-        .flat_map(|hdr| separator.split(hdr.value.as_str()))
+    lines
+        .into_iter()
+        .filter(|(name, _)| HeaderName::Privacy.matches(name))
+        .flat_map(|(_, value)| separator.split(value))
         .any(|value| CONCEALING_PRIV_VALUES.iter().any(|p| value.eq_ignore_ascii_case(p)))
 }
 
-/// True iff `scope` makes this element the privacy service and the source
-/// `headers` ask it to conceal the asserted identity.
-fn conceals_identity(headers: &[SipHeader], scope: RelayScope<'_>) -> bool {
-    scope.identity == IdentityPrivacy::Conceal && privacy_conceals_identity(headers)
+/// True iff an element whose privacy-service role is `identity` leaves the
+/// asserted identity ([`ASSERTED_IDENTITY`]) behind on what it mints from a
+/// message of the `(name, value)` lines `lines`: it is the privacy service
+/// and those lines ask it to conceal that identity (RFC 3323 §5.3, RFC 3325
+/// §7). The relay decides with this predicate ([`relayable_from`],
+/// [`relayable_headers`]); a party that states the asserted identity of a
+/// minted message decides with it too.
+pub fn conceals_identity<'a>(
+    lines: impl IntoIterator<Item = (&'a str, &'a str)>,
+    identity: IdentityPrivacy,
+) -> bool {
+    identity == IdentityPrivacy::Conceal && privacy_conceals_identity(lines)
+}
+
+/// [`conceals_identity`] of the source `headers` under `scope`'s role.
+fn scope_conceals_identity(headers: &[SipHeader], scope: RelayScope<'_>) -> bool {
+    conceals_identity(headers.iter().map(|h| (h.name.as_str(), h.value.as_str())), scope.identity)
 }
 
 /// True iff a header of this name (any casing) is the network's assertion
@@ -382,7 +396,7 @@ pub fn relayable(name: &str, scope: RelayScope<'_>) -> bool {
 /// identity the source's privacy request conceals where `scope` makes this
 /// element the privacy service (RFC 3325 §7).
 pub fn relayable_from(name: &str, headers: &[SipHeader], scope: RelayScope<'_>) -> bool {
-    relayable(name, scope) && !(asserts_identity(name) && conceals_identity(headers, scope))
+    relayable(name, scope) && !(asserts_identity(name) && scope_conceals_identity(headers, scope))
 }
 
 /// The received headers that ride onto the minted message, in wire order and
@@ -411,7 +425,7 @@ pub fn relayable_request_headers(request: &SipRequest, scope: RelayScope<'_>) ->
 
 /// The shared body of [`relayable_headers`] and [`relayable_request_headers`].
 fn relayed(headers: &[SipHeader], scope: RelayScope<'_>, narrowed_require: bool) -> Vec<SipHeader> {
-    let conceal = conceals_identity(headers, scope);
+    let conceal = scope_conceals_identity(headers, scope);
     let mut stamp = scope.stamp.filter(|_| scope.moment == SourceMoment::Current);
     headers
         .iter()
