@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use media_relay::{ExpectFarFailure, RelayNotice};
-use media_relay_core::{ExpectFarError, FarAddress, Notice, PortPair, SessionId, Side};
+use media_relay_core::{ExpectFarError, FarAddress, FarChange, Notice, PortPair, SessionId, Side};
 use sip_net::BindUdpOpts;
 
 use crate::scene::{recorded, Scene, ALICE, BOB, PAIRS, SESSION};
@@ -66,13 +66,26 @@ async fn an_expired_session_is_gone_and_its_notice_carries_its_name_and_notice_a
     assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);
 }
 
+/// A later node states the far address the session already has, as a node
+/// that took the call over does: the notice address moves to it all the
+/// same. A statement naming none, and one the relay refuses, leave it
+/// there.
 #[tokio::test(start_paused = true)]
 async fn the_notice_goes_to_the_notice_address_last_stated_and_a_statement_with_none_keeps_it() {
     let mut scene = Scene::new("relay-expire-later-node");
-    opened(&scene).await;
+    let (a, _) = opened(&scene).await;
     state(&scene, Side::A, ALICE, Some(FIRST_NODE)).await;
-    state(&scene, Side::B, BOB, Some(LATER_NODE)).await;
+    state(&scene, Side::B, BOB, Some(FIRST_NODE)).await;
+    let bob = FarAddress::new(BOB.parse().unwrap());
+    let again = scene.relay.expect_far_notifying(SESSION, Side::B, bob, Some(LATER_NODE)).await;
+    assert_eq!(again, Ok(FarChange::Unchanged));
     state(&scene, Side::A, ALICE, None).await;
+    let own = FarAddress::new(scene.at(a.rtp));
+    let refused = scene.relay.expect_far_notifying(SESSION, Side::A, own, Some(FIRST_NODE)).await;
+    assert_eq!(
+        refused,
+        Err(ExpectFarFailure::Refused(ExpectFarError::OwnAddress(scene.at(a.rtp))))
+    );
 
     assert!(scene.relay.expire(SESSION).await.unwrap());
     let notice = scene.notices.try_recv().unwrap();

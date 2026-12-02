@@ -94,8 +94,7 @@ impl AnchorCommand {
 
 /// Side `side` of `session` hears its party only from `rtp` and `rtcp`, and
 /// sends the other side's media to them, as far as `direction` lets it: no
-/// RTP to a party that receives nothing (RFC 3264 §6.1), and RTCP whatever
-/// the direction (§5.1).
+/// RTP to a party that receives nothing (RFC 3264 §6.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Far {
     pub session: String,

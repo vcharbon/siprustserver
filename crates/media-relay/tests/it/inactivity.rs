@@ -1,12 +1,15 @@
 //! A session whose media stops raises its inactivity notice at its last
 //! forwarded datagram's arrival plus the inactivity time, exactly, once, and
 //! stays held. A datagram that reaches its port at the instant the notice is
-//! due is forwarded after it, and the notice stands.
+//! due is forwarded after it, and the notice stands. The notice carries the
+//! session's name and the notice address last stated for it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use media_harness::{reference_clip, ClipName};
-use media_relay_core::{Notice, Side};
+use media_relay::RelayNotice;
+use media_relay_core::{FarAddress, Notice, Side};
 
 use crate::scene::{Scene, ALICE, BOB, HOP, INACTIVITY, SESSION};
 use media_harness::player::{FRAME_SAMPLES, PTIME};
@@ -77,6 +80,31 @@ async fn the_notice_is_raised_at_the_deadline_exactly_and_once() {
 
     alice.stop().await;
     bob.stop().await;
+    scene.relay.release(SESSION).await.unwrap();
+    let report = scene.finish().await;
+    assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);
+}
+
+/// The notice of a session opened by name and stated with a notice address
+/// carries both, for the node that last commanded it.
+#[tokio::test(start_paused = true)]
+async fn the_notice_carries_the_sessions_name_and_notice_address() {
+    let mut scene = Scene::new("relay-inactivity-routed");
+    let name = "w0|call-2@192.0.2.10|alice-tag#k3x9a2bq";
+    let node = "192.0.2.1:5060";
+    for (side, party) in [(Side::A, ALICE), (Side::B, BOB)] {
+        scene.relay.open(SESSION, name, side).await.unwrap();
+        let far = FarAddress::new(party.parse().unwrap());
+        scene.relay.expect_far_notifying(SESSION, side, far, Some(node)).await.unwrap();
+    }
+
+    scene.h.advance(INACTIVITY).await;
+    let inactive = RelayNotice {
+        notice: Notice::Inactive { session: SESSION, idle_since: Duration::ZERO },
+        name: Some(Arc::from(name)),
+        to: Some(Arc::from(node)),
+    };
+    assert_eq!(scene.notices.try_recv(), Ok(inactive));
     scene.relay.release(SESSION).await.unwrap();
     let report = scene.finish().await;
     assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);
