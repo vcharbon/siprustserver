@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 
 use rtp_rules::{
     check, Description, Direction, Elements, Ending, Exchange, Finding, Instants, Kind, Options,
-    Outcome, Report, Rule, Session, Signalling,
+    Outcome, Report, Rule, Session, Signalling, Tolerance,
 };
 use rtp_trace::{Fate, MediaTrace};
 use rtp_wire::PayloadType;
@@ -321,6 +321,55 @@ fn a_gap_a_relay_leaves_withholding_toward_a_closed_direction_is_a_note() {
         .map(|f| (f.from, f.to, f.count))
         .collect();
     assert_eq!(losses, [(addr(SIDE_A), addr(ALICE), 1)]);
+}
+
+/// [`checked`] within the real clock's tolerance, its grace 200 ms.
+fn checked_on_the_real_clock(sent: Vec<Sent>, signalling: Signalling) -> Report {
+    let options = Options {
+        formats: formats(),
+        signalling: Some(signalling),
+        elements: Elements::none().with_pair(addr(SIDE_A), addr(SIDE_B), 0),
+        tolerance: Tolerance::CAPTURE,
+        ..Options::assert_exact()
+    };
+    check(&MediaTrace::new(records(sent)), options)
+}
+
+/// Whether `report` gates on a gap in the relay's copies to alice.
+fn gates_on_the_gap_to_alice(report: &Report) -> bool {
+    report
+        .failing()
+        .any(|f| f.kind == Kind::SequenceGap && (f.from, f.to) == (addr(SIDE_A), addr(ALICE)))
+}
+
+/// Bob is silent through the hold and sends again from his answer to the
+/// resume at 1700; the relay forwards none of his packets that reach it
+/// before 1881, resuming 180 ms late. Those it kept reached it with the
+/// direction open again: it lost what it owed, and the gap gates on the
+/// real clock's tolerance as on the paused clock's, whatever its grace.
+#[test]
+fn a_gap_a_relay_leaves_resuming_late_gates_on_the_real_clock() {
+    let bob = talkspurts(BOB, SIDE_B, 0xb, &[(500, 1000), (1700, 2400)]);
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |s| s.at_ms < 1000 || s.at_ms >= 1880);
+    let sent = [bob, to_alice].concat();
+    let real = checked_on_the_real_clock(sent.clone(), held_and_resumed());
+    assert!(gates_on_the_gap_to_alice(&real), "{:#?}", real.findings());
+    let paused = checked(sent, held_and_resumed());
+    assert!(gates_on_the_gap_to_alice(&paused), "{:#?}", paused.findings());
+}
+
+/// Bob sends throughout, against his `recvonly` answer through the hold; the
+/// relay withholds what reaches it from its answer to the hold to the
+/// millisecond before its answer to the resume. On the real clock's
+/// tolerance too, only bob's breach gates, charged to him: the gap the
+/// relay leaves is a note.
+#[test]
+fn a_gap_a_relay_leaves_withholding_through_a_hold_is_a_note_on_the_real_clock() {
+    let bob = talkspurts(BOB, SIDE_B, 0xb, &[(500, 2400)]);
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |s| !(1100..1700).contains(&s.at_ms));
+    let report = checked_on_the_real_clock([bob, to_alice].concat(), held_and_resumed());
+    assert_eq!(failing(&report), [(Rule::Direction, addr(BOB), 20)], "{:#?}", report.findings());
+    assert!(!gates_on_the_gap_to_alice(&report));
 }
 
 /// The relay keeps bob's packets from 600 to 640 of a call both ways open,
