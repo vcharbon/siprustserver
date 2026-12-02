@@ -320,6 +320,29 @@ fn a_final_built_past_the_datagram_takes_no_edit_that_makes_it_larger() {
     assert!(noted(&result).is_empty(), "nothing noted");
 }
 
+fn removing_a_short_line(_: &Outbound<'_>) -> Rewrite {
+    Rewrite { edits: vec![Edit::remove("X-A")], notes: Vec::new() }
+}
+
+/// A final the stack built past the largest UDP payload under compact names
+/// takes a removal that saves fewer bytes than the copy's long names add:
+/// the copy is held to the message as the copy writes it.
+#[test]
+fn a_final_built_past_the_datagram_under_compact_names_takes_a_removal() {
+    let compact = [("s", "x"), ("o", "dialog"), ("u", "dialog"), ("X-A", "v")];
+    let config = config_with(removing_a_short_line);
+    let call = call_of(&config, "compact-datagram");
+    let small = final_of(&call, 486, &compact).image().len();
+    let fill =
+        "f".repeat(sip_message::datagram::MAX_UDP_PAYLOAD + 1 - small - "X-Fill: \r\n".len());
+    let extra: Vec<(&str, &str)> = compact.into_iter().chain([("X-Fill", fill.as_str())]).collect();
+    let (built, result) = final_through(removing_a_short_line, &extra);
+    assert!(built.image().len() > sip_message::datagram::MAX_UDP_PAYLOAD, "built past it");
+    let sent = response_of(&result);
+    assert!(sent.raw(HeaderName::from("X-A")).next().is_none(), "the removal applied");
+    assert!(noted(&result).is_empty(), "nothing noted");
+}
+
 fn setting_one_header_twice(_: &Outbound<'_>) -> Rewrite {
     Rewrite {
         edits: vec![Edit::set("X-A", kilobytes(70)), Edit::set("X-A", vec!["small".into()])],

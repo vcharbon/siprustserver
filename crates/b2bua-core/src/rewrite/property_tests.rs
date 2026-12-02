@@ -15,7 +15,8 @@
 //!   widened to the message's own measure; each of its lines past the line
 //!   bound is a line of the message as built, of the same header with the
 //!   same value, paired one to one; toward an IP literal it holds no more
-//!   bytes than the largest UDP payload, or than the message as built.
+//!   bytes than the largest UDP payload, or than the message as built as the
+//!   stack writes it again unedited, its names in their long forms.
 
 use std::cell::RefCell;
 use std::net::SocketAddr;
@@ -177,6 +178,7 @@ fn quiet_edit() -> impl Strategy<Value = DrawnEdit> {
         1 => prop::sample::select(NAMES).prop_map(DrawnEdit::Remove),
         1 => prop::sample::select(LINE_NAMES).prop_map(DrawnEdit::Remove),
         1 => prop::sample::select(LINE_NAMES).prop_map(DrawnEdit::Restate),
+        1 => Just(DrawnEdit::Remove("Reason")),
     ]
 }
 
@@ -225,7 +227,7 @@ fn case() -> impl Strategy<Value = Case> {
         (kind(), any::<bool>(), any::<bool>()),
         limits(),
         lines(),
-        prop_oneof![3 => Just(None), 1 => (-3_000i64..=3_000).prop_map(Some)],
+        prop_oneof![1 => Just(None), 1 => (-3_000i64..=3_000).prop_map(Some)],
         prop_oneof![1 => Just(None), 2 => (-2i64..=2).prop_map(Some)],
         edits(),
     )
@@ -289,14 +291,16 @@ fn headers(body: &OutboundBody) -> &[SipHeader] {
     }
 }
 
-/// Lines of `bytes` bytes as a message writes them, each value at most
-/// [`BULK_VALUE`] long.
+/// Lines of about `bytes` bytes as a message writes them: two under compact
+/// names, then values at most [`BULK_VALUE`] long.
 fn bulk(bytes: usize) -> Vec<(String, String)> {
+    let compact = [("k", "timer"), ("u", "dialog")].map(|(n, v)| (n.to_string(), v.to_string()));
     let line = |n: usize, len: usize| (format!("X-Bulk-{n}"), "b".repeat(len.max(1)));
     let whole = BULK_VALUE + "X-Bulk-0: \r\n".len();
     let count = bytes / whole;
     let rest = (bytes % whole).saturating_sub("X-Bulk-0: \r\n".len());
-    (0..count).map(|n| line(n, BULK_VALUE)).chain(std::iter::once(line(count, rest))).collect()
+    let lines = (0..count).map(|n| line(n, BULK_VALUE)).chain(std::iter::once(line(count, rest)));
+    compact.into_iter().chain(lines).collect()
 }
 
 /// The message `case` draws, its bulk and pads in place; `None` where the
@@ -494,6 +498,12 @@ struct Reached {
     carried_past_the_bound: bool,
     /// A message within 4 KB of the largest UDP payload toward an IP literal.
     near_the_datagram: bool,
+    /// Removals and restatements alone on a message built past the largest
+    /// UDP payload under a compact name, toward an IP literal.
+    quiet_past_the_datagram: bool,
+    /// Removals and restatements alone naming an absent `Reason` on the
+    /// stack's own `503` to the caller's INVITE, which takes none.
+    absent_reason_untaken: bool,
 }
 
 /// The case judged by the parser, and what became of it.
@@ -516,7 +526,20 @@ fn judged(case: Case) -> Result<(Outcome, Reached), TestCaseError> {
     let quiet = quiet(&edits, headers(&body));
     let head = header_block(&as_built).map_or(0, |b| b.lines);
     let past = |l: &SipHeader| header_line_length(&l.name, &l.value) > line_bound;
+    let datagram = max_udp_payload(SocketAddr::from(LITERAL));
+    let compact = headers(&body).iter().any(|l| l.name.len() == 1);
+    let unedited = match &body {
+        OutboundBody::Request(r) => r.thaw().freeze().map(|r| r.image().len()).ok(),
+        OutboundBody::Response(r) => r.thaw().freeze().map(|r| r.image().len()).ok(),
+        _ => None,
+    };
+    let names_reason = edits.iter().any(|e| HeaderName::Reason.matches(&e.name));
     let reached = Reached {
+        quiet_past_the_datagram: quiet && case.literal && compact && as_built.len() > datagram,
+        absent_reason_untaken: quiet
+            && case.authored
+            && matches!(case.kind, Kind::Final(503))
+            && names_reason,
         quiet_past_the_head: quiet && head > limits.max_header_lines,
         long_restated: case.edits.iter().any(|e| match e {
             DrawnEdit::Restate(name) => {
@@ -526,8 +549,7 @@ fn judged(case: Case) -> Result<(Outcome, Reached), TestCaseError> {
             _ => false,
         }),
         carried_past_the_bound: false,
-        near_the_datagram: case.literal
-            && as_built.len() + 4_096 > max_udp_payload(SocketAddr::from(LITERAL)),
+        near_the_datagram: case.literal && as_built.len() + 4_096 > datagram,
     };
     DRAWN.with(|d| *d.borrow_mut() = edits);
     let provenance = if case.authored { Provenance::Authored } else { Provenance::Relayed };
@@ -557,7 +579,7 @@ fn judged(case: Case) -> Result<(Outcome, Reached), TestCaseError> {
         "a line past the bound {line_bound} the message as built does not carry: {uncarried:?}"
     );
     if case.literal {
-        let most = max_udp_payload(SocketAddr::from(LITERAL)).max(as_built.len());
+        let most = datagram.max(unedited.unwrap_or(0)).max(as_built.len());
         prop_assert!(sent.len() <= most, "{} bytes past the datagram {most}", sent.len());
     }
     let reached = Reached { carried_past_the_bound: sent_lines.iter().any(past), ..reached };
@@ -593,13 +615,15 @@ proptest! {
 /// discards, edit sets that change nothing, copies that read, copies of
 /// messages built past a bound that fail it by no more, removals and
 /// restatements alone on a message past the head-line bound, a restatement
-/// of a long line, a changed copy carrying a long line, and a message about
-/// the largest UDP payload toward an IP literal.
+/// of a long line, a changed copy carrying a long line, a message about the
+/// largest UDP payload toward an IP literal, removals and restatements alone
+/// on one past it under compact names, and on the stack's own `503` naming
+/// an absent `Reason`.
 #[test]
 fn the_property_reaches_every_outcome() {
     let mut runner = proptest::test_runner::TestRunner::deterministic();
     let mut seen = std::collections::BTreeSet::new();
-    let mut counts = [0usize; 4];
+    let mut counts = [0usize; 6];
     for _ in 0..1024 {
         let drawn = case().new_tree(&mut runner).expect("a case").current();
         let (outcome, reached) = judged(drawn).expect("the property holds");
@@ -609,6 +633,8 @@ fn the_property_reaches_every_outcome() {
             reached.long_restated,
             reached.carried_past_the_bound,
             reached.near_the_datagram,
+            reached.quiet_past_the_datagram,
+            reached.absent_reason_untaken,
         ];
         for (count, flag) in counts.iter_mut().zip(flags) {
             *count += usize::from(flag);
