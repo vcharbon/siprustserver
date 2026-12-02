@@ -16,11 +16,12 @@
 //! A leg claims once. An INVITE no candidate claims is an UNCLAIMED arrival, and
 //! the run says so rather than delivering it to whoever is next.
 //!
-//! A `ruri-pos` claim on the document's only receiving leg, on a lane that binds
-//! no number at all, whose callee identity declares no dial form and holds the
-//! user its capture observed, is a candidate by `arrival-order` that carries
-//! that user ([`Captured`]): the run checks the user the INVITE it takes was
-//! dialled at against it (`Instance`'s claim table).
+//! A `ruri-pos` claim on the only receiving leg of its endpoint, on a lane that
+//! binds no number at all, whose callee identity declares no dial form and
+//! holds the user its capture observed, is a candidate by `arrival-order` that
+//! carries that user ([`Captured`]): the run checks the user the INVITE it
+//! takes was dialled at against it (`Instance`'s claim table). Legs that share
+//! an endpoint keep their position claims.
 
 use std::collections::BTreeSet;
 

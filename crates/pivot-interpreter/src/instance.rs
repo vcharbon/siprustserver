@@ -9,7 +9,7 @@
 //! Each instance mints a NONCE the stack folds into every dialog identity, so
 //! two instances of one plan never collide (§14, "compile once, run many").
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pivot_schema::bundle::{
@@ -17,7 +17,7 @@ use pivot_schema::bundle::{
     RunVerdict, TimingNote, Waived,
 };
 use pivot_schema::known_bug::KnownBug;
-use pivot_schema::placement::{ClaimBy, Direction, Leg};
+use pivot_schema::placement::{Actor, ClaimBy, Direction, Leg};
 use sip_message::header::Uri;
 use sip_message::SipStr;
 
@@ -311,23 +311,28 @@ impl<'p> Instance<'p> {
 /// One claim candidate per leg an actor RECEIVES on, in document order.
 ///
 /// A receiving actor the document leaves claim-less is claimed by arrival
-/// order. So is a `ruri-pos` claim [`captured_in_place_of_position`] answers
-/// for: the one initial INVITE that reaches the called side is that leg's, and
-/// the user it was dialled at is checked against the capture's. Every other
-/// `ruri-pos` claim the lane left unbound refuses before the run dials.
+/// order. So is a `ruri-pos` claim on the only receiving leg of its endpoint
+/// that [`captured_in_place_of_position`] answers for: the one initial INVITE
+/// that reaches that endpoint is that leg's, and the user it was dialled at is
+/// checked against the capture's. Every other `ruri-pos` claim the lane left
+/// unbound refuses before the run dials.
 fn claim_candidates(plan: &Plan, config: &RunConfig) -> Vec<Candidate> {
-    let receiving: Vec<(usize, &Leg)> = plan
+    let receiving: Vec<(usize, &Leg, &Actor)> = plan
         .document()
         .legs
         .iter()
         .enumerate()
         .filter(|(_, leg)| leg.dir == Direction::In)
+        .filter_map(|(order, leg)| Some((order, leg, plan.actor(&leg.actor)?)))
         .collect();
-    let sole = receiving.len() == 1;
+    let mut per_endpoint: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, _, actor) in &receiving {
+        *per_endpoint.entry(actor.endpoint.as_str()).or_default() += 1;
+    }
     let mut out = Vec::new();
-    for (order, leg) in receiving {
-        let Some(actor) = plan.actor(&leg.actor) else { continue };
+    for (order, leg, actor) in receiving {
         let declared = actor.claim.map(|c| c.by).unwrap_or(ClaimBy::ArrivalOrder);
+        let sole = per_endpoint.get(actor.endpoint.as_str()) == Some(&1);
         let captured = (declared == ClaimBy::RuriPos && sole)
             .then(|| captured_in_place_of_position(plan, config, &leg.id))
             .flatten();
@@ -345,8 +350,8 @@ fn claim_candidates(plan: &Plan, config: &RunConfig) -> Vec<Candidate> {
     out
 }
 
-/// The party a `ruri-pos` claim on `leg`, the document's only receiving leg,
-/// is claimed by arrival in place of: where the lane binds no number at all
+/// The party a `ruri-pos` claim on `leg`, the only receiving leg of its
+/// endpoint, is claimed by arrival in place of: where the lane binds no number at all
 /// (no identity, no claim number) and the leg's callee identity declares no
 /// dial form, is of kind `unknown` and holds the user the capture observed,
 /// as a neutral cut writes a party it classifies under no numbering plan.

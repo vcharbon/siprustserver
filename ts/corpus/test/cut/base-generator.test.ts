@@ -13,13 +13,15 @@
  * addresses for its capture, and as a call dialling nobody where the address
  * is detected; dialled by number, its called leg is claimed by R-URI position
  * and its callee states no dial form, the claim the interpreter takes by
- * arrival order on a case's only called leg, and its cut is, file for file,
- * the case the interpreter's run ladder replays ({@link LADDER_CASE}); a
- * statement that does not read is refused whole, exit 2 naming it. A call the
+ * arrival order on the only called leg of its endpoint, and its cut is, file
+ * for file, the case the interpreter's run ladder replays ({@link LADDER_CASE});
+ * a statement that does not read is refused whole, exit 2 naming it. A call the
  * element re-routes once Bob failed is cut as one called branch of two
  * attempts, Bob's stating why the call moved on: the 503 he answered, or the
  * transaction timeout of an INVITE he answered nothing to; each cut is, file
- * for file, a case the interpreter lints and compiles ({@link REROUTED_CASES}).
+ * for file, a case the interpreter lints and compiles ({@link REROUTED_CASES}),
+ * and its ladder replays the 503's, Bob and Carol each claimed by arrival on an
+ * endpoint of their own.
  */
 import { Pivot } from "@sip/contracts"
 import { spawnSync } from "node:child_process"
