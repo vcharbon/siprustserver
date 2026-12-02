@@ -10,15 +10,15 @@ use sip_net_testkit::CaptureIndex;
 /// their INVITE's CSeq number.
 const NOT_REUSED: [Method; 2] = [Method::Ack, Method::Cancel];
 
-/// Whether the request at index `i` of `capture` re-uses the Call-ID and CSeq
-/// number of another transaction's request captured after `opened_at` and
-/// before it, and a 481 to it follows.
+/// Whether the request at index `i` of `capture` shares the Call-ID and CSeq
+/// number of a request under another top-Via branch captured after `opened_at`
+/// and before it (its own upstream hop included), and a 481 to it follows.
 ///
-/// No direction, dialog or hop key, no 481 branch, no re-use against skip: none
-/// admits more. Each leg has its own Call-ID, each side its own CSeq start, no
-/// shape sends one in-dialog request to two forks, and the copy reaches the peer
-/// after the stalled request. A proxy's forwarded copy has the proxy's branch, so
-/// it matches, but the copy the proxy takes has none before it and still gates.
+/// It keys no direction, dialog, leg or hop and tells no re-use from a skip: the
+/// 481 is the guard, since the peer holds no dialog for that request and its
+/// CSeq order is moot. The 481 needs no branch: the stalled request is on a
+/// dialog the peer holds and draws none. The upstream hop of a proxied request
+/// has no earlier match, so its finding is left to the rows after it.
 pub(super) fn reuses_a_stall_cseq(i: usize, capture: &CaptureIndex, opened_at: u64) -> bool {
     let Some(key) = capture.message(i).and_then(|m| m.request_txn(&NOT_REUSED)) else {
         return false;
@@ -104,5 +104,16 @@ mod tests {
             entry(7, response(481, "BYE", 4, "z9hG4bK-copy")),
         ]);
         assert!(!reuses_a_stall_cseq(1, &capture, 4));
+    }
+
+    #[test]
+    fn a_proxied_request_matches_its_own_upstream_hop() {
+        let capture = CaptureIndex::new(vec![
+            entry(6, request("BYE", 4, "z9hG4bK-copy")),
+            entry(7, request("BYE", 4, "z9hG4bK-proxy")),
+            entry(8, response(481, "BYE", 4, "z9hG4bK-proxy")),
+        ]);
+        assert!(!reuses_a_stall_cseq(0, &capture, 4));
+        assert!(reuses_a_stall_cseq(1, &capture, 4));
     }
 }
