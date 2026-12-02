@@ -28,19 +28,11 @@ pub fn stated(raw: &[u8]) -> Option<StatedStream> {
 
 /// The description `message` carries in `stream`, its author the dialog
 /// end that sent it: a request's From tag, a response's To tag. A stream
-/// stating `a=rtcp-mux` (RFC 5761) takes its RTCP on its RTP address. A
-/// provisional's `P-Early-Media` (RFC 5009) narrows its author's direction:
-/// what the network lets flow before the answer.
+/// stating `a=rtcp-mux` (RFC 5761) takes its RTCP on its RTP address.
 pub fn description(message: &Message<'_>, stream: StatedStream) -> Description {
-    let status = sniff::resp_status(message.raw);
-    let party = match status {
+    let party = match sniff::resp_status(message.raw) {
         Some(_) => sniff::to_tag(message.raw),
         None => sniff::from_tag(message.raw),
-    };
-    let own = direction_of(stream.direction);
-    let direction = match status {
-        Some(101..=199) => early_media_in(message.raw).map_or(own, |by| narrowed(own, by)),
-        _ => own,
     };
     Description {
         party,
@@ -48,9 +40,22 @@ pub fn description(message: &Message<'_>, stream: StatedStream) -> Description {
         delivered_ms: message.at.delivered_ms,
         rtp: stream.rtp,
         rtcp: if stream.rtcp_mux { stream.rtp } else { stream.rtcp },
-        direction,
+        direction: direction_of(stream.direction),
         payload_types: stream.payload_types.iter().filter_map(|pt| PayloadType::new(*pt)).collect(),
     }
+}
+
+/// The direction `raw`'s `P-Early-Media` states (RFC 5009), where it
+/// states one.
+pub(crate) fn early_media(raw: &[u8]) -> Option<SdpDirection> {
+    early_media_in(raw)
+}
+
+/// `description` sending and receiving only where `by`, from its author's
+/// view, lets media flow too: what the network lets flow before the answer.
+pub(crate) fn narrowed_by(description: Description, by: SdpDirection) -> Description {
+    let direction = narrowed(description.direction, by);
+    Description { direction, ..description }
 }
 
 fn direction_of(stated: SdpDirection) -> Direction {

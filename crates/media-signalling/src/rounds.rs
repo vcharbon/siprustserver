@@ -7,13 +7,24 @@
 //! session's opening offer at once, so early media is in force from it.
 //! Each dialog of a forked INVITE is an exchange of its own (§13.2.1): one
 //! branch's failure refuses the offer for that branch alone.
+//!
+//! Before the INVITE's 2xx, a provisional's `P-Early-Media` (RFC 5009)
+//! narrows its dialog's answer, and a later provisional with none keeps it
+//! (§8); the 2xx ends it. A 2xx that repeats no description puts its own
+//! dialog's last answer in force again, in its description's own direction.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use rtp_rules::{Description, Exchange, Outcome, Session};
+use sip_message::sdp_doc::SdpDirection;
 use sip_message::sniff;
 
+use crate::described::{early_media, narrowed_by};
 use crate::Message;
+
+/// An offer's answer in one dialog: the offer's index and the dialog's To
+/// tag.
+type Answering = (usize, String);
 
 /// A request by its sender's From tag, CSeq number and method.
 type Transaction = (String, u32, String);
@@ -41,6 +52,13 @@ pub(crate) struct Rounds {
     /// The offers an initial INVITE carried: an unreliable provisional's
     /// description answers one.
     opening: BTreeSet<usize>,
+    /// Each dialog's last answer to an offer, in its description's own
+    /// direction.
+    own: BTreeMap<Answering, Description>,
+    /// The early media each dialog's provisionals state, until the 2xx.
+    early: BTreeMap<Answering, SdpDirection>,
+    /// The exchange each offer's latest answer is in.
+    latest: BTreeMap<usize, usize>,
 }
 
 impl Rounds {
@@ -126,7 +144,34 @@ impl Rounds {
             (Some(index), Some(answer))
                 if binding || (status > 100 && self.opening.contains(&index)) =>
             {
+                let answering = (index, to_tag.to_string());
+                self.own.insert(answering.clone(), answer.clone());
+                let answer = if status < 200 {
+                    if let Some(stated) = early_media(message.raw) {
+                        self.early.insert(answering.clone(), stated);
+                    }
+                    match self.early.get(&answering) {
+                        Some(by) => narrowed_by(answer, *by),
+                        None => answer,
+                    }
+                } else {
+                    self.early.remove(&answering);
+                    answer
+                };
                 self.answer(index, answer);
+            }
+            (Some(index), None) if (200..300).contains(&status) && transaction.2 == "INVITE" => {
+                let answering = (index, to_tag.to_string());
+                self.early.remove(&answering);
+                if let Some(own) = self.own.get(&answering) {
+                    let at = message.at;
+                    let again = Description {
+                        sent_ms: at.sent_ms,
+                        delivered_ms: at.delivered_ms,
+                        ..own.clone()
+                    };
+                    self.answer(index, again);
+                }
             }
             (None, Some(offer)) if binding && transaction.2 == "INVITE" => {
                 let dialog = (transaction.0, transaction.1, to_tag.to_string());
@@ -141,22 +186,28 @@ impl Rounds {
 
     /// `answer` to the `index`th offer: its outcome when it has none or
     /// another dialog's failure refused it, a later exchange of the same
-    /// offer when it changes the answer it had.
+    /// offer when it changes the offer's latest answer.
     fn answer(&mut self, index: usize, answer: Description) {
+        let latest = self.latest.get(&index).copied().unwrap_or(index);
+        let earlier = self.session.exchanges.get(latest).and_then(|e| match &e.outcome {
+            Outcome::Answered(earlier) => Some(same_stream(earlier, &answer)),
+            Outcome::Pending | Outcome::Refused(_) => None,
+        });
         let Some(exchange) = self.session.exchanges.get_mut(index) else { return };
         let refused_elsewhere = self.refused_by.get(&index).is_some_and(|by| *by != answer.party);
-        match &exchange.outcome {
-            Outcome::Pending => exchange.outcome = Outcome::Answered(answer),
-            Outcome::Refused(_) if refused_elsewhere => {
+        match (&exchange.outcome, earlier) {
+            (Outcome::Pending, _) => exchange.outcome = Outcome::Answered(answer),
+            (Outcome::Refused(_), _) if refused_elsewhere => {
                 exchange.outcome = Outcome::Answered(answer);
                 self.refused_by.remove(&index);
             }
-            Outcome::Answered(earlier) if !same_stream(earlier, &answer) => {
+            (Outcome::Answered(_), Some(false)) => {
                 let offer = exchange.offer.clone();
                 let outcome = Outcome::Answered(answer);
+                self.latest.insert(index, self.session.exchanges.len());
                 self.session.exchanges.push(Exchange { offer, outcome });
             }
-            Outcome::Answered(_) | Outcome::Refused(_) => {}
+            (Outcome::Answered(_) | Outcome::Refused(_), _) => {}
         }
     }
 }
