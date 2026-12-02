@@ -10,8 +10,11 @@ use sip_net_testkit::{Fate, RecordedSipEntry, SendFate};
 
 use super::testkit::{caller_spec, scripted_spec};
 use crate::actor::*;
-use crate::realcall::{CallCtx, CallEnv, LostMessage};
+use crate::realcall::{CallCtx, CallEnv, Challenge, ChallengeResponder, LostMessage};
 use crate::{Agent, Harness, OFFER_SDP, SIMULATED_TRANSIT_DELAY_MS};
+
+/// The caller's first CSeq: its INVITE's.
+const C: u32 = crate::Party::Caller.first_cseq();
 
 /// Bob rings then stays silent; the call's loss notes report his 180 lost
 /// on send, though the fabric delivered it. He rings again, so alice hears a
@@ -72,11 +75,17 @@ const LOST_RINGS: usize = 50;
 /// The fabric loses the first [`LOST_RINGS`] provisionals above 100 that
 /// `callee` sends, and delivers every other datagram.
 fn lose_the_rings_of(callee: SocketAddr) -> SendFate {
+    lose_rings_of(callee, LOST_RINGS)
+}
+
+/// The fabric loses the first `n` provisionals above 100 that `callee`
+/// sends, and delivers every other datagram.
+fn lose_rings_of(callee: SocketAddr, n: usize) -> SendFate {
     let lost = AtomicUsize::new(0);
     Arc::new(move |src, _dst, raw| {
         let id = sniff::identity(raw);
         let ring = id.status.is_some_and(|s| (101..200).contains(&s));
-        if src == callee && ring && lost.fetch_add(1, Ordering::SeqCst) < LOST_RINGS {
+        if src == callee && ring && lost.fetch_add(1, Ordering::SeqCst) < n {
             Fate::Lose
         } else {
             Fate::Deliver
@@ -209,5 +218,75 @@ async fn a_callee_ringing_a_resent_invite_rings_each_early_dialog_once_per_round
         "the ring and a round per T1, each INVITE copy drawing one more"
     );
     assert!(verdict.is_ok(), "the call completes, got {verdict:?}");
+    h.finish().await;
+}
+
+/// A responder that answers any challenge with one static credential.
+struct StaticCredential;
+
+impl ChallengeResponder for StaticCredential {
+    fn respond(&self, _: &Challenge, _: &str, _: &str) -> Option<String> {
+        Some("Digest username=\"alice\", realm=\"sip\", nonce=\"n1\", response=\"0\"".to_string())
+    }
+}
+
+/// The To-tags of the 180s `callee` sent on its INVITE of CSeq `cseq`.
+fn ring_tags(h: &Harness, callee: &Agent, cseq: u32) -> Vec<String> {
+    let tag = |e: &RecordedSipEntry| {
+        let id = sniff::identity(&e.raw);
+        (id.cseq == Some(cseq)).then(|| id.to_tag.unwrap_or_default().to_string())
+    };
+    rings_sent(h, callee).iter().filter_map(tag).collect()
+}
+
+/// A held callee rings the caller's INVITE, the network loses that ring, and
+/// the callee challenges the INVITE `401` before its re-ring is due; the
+/// caller sends the INVITE again with a credential, a new transaction of the
+/// next CSeq (RFC 3261 §22.2). The callee rings and answers it: no ring on
+/// the second INVITE carries the early dialog of the first.
+#[tokio::test(start_paused = true)]
+async fn a_ring_lost_on_a_challenged_invite_never_rings_its_retry() {
+    let bob_addr: SocketAddr = "127.0.0.1:5070".parse().unwrap();
+    let h = Harness::with_transit_delay_and_send_fate(
+        "actor-re-ring-retried-invite",
+        SIMULATED_TRANSIT_DELAY_MS,
+        lose_rings_of(bob_addr, 1),
+    );
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Corr", "t");
+    env.challenge_responder = Some(Arc::new(StaticCredential));
+    let alice_confirmed = |s: &StateInner| s.leg_at_least("alice", LegPhase::Confirmed);
+    let goals = vec![
+        Goal::new(Barrier::None, GoalStep::Invite { callee: "bob", plan: None }),
+        Goal::new(Barrier::pred("confirmed", alice_confirmed), GoalStep::Bye),
+    ];
+    let ring = || Goal::new(Barrier::None, GoalStep::Ring { forks: &[], reliable: false });
+    let mut held = scripted_spec("bob", &bob, vec![]);
+    held.disposition = Disposition::Held;
+    held.goals = vec![
+        ring(),
+        Goal::new(Barrier::None, GoalStep::Final(HeldFinal { status: 401, winner: None }))
+            .after(Duration::from_millis(200)),
+        ring(),
+        Goal::new(Barrier::None, GoalStep::Answer { winner: None })
+            .after(Duration::from_millis(1250)),
+    ];
+    let call = ActorCall::new(
+        vec![caller_spec("alice", &alice, ("bob", bob.clone()), goals), held],
+        vec![],
+        SettleBarrier::default_ceiling(),
+        Expect::one(Branch::ANSWERED),
+    );
+    let ctx = CallCtx::new();
+    h.note_losses(ctx.loss_notes(), &alice, &[&bob]);
+    let verdict = run_built_actor_call(call, &env, &ctx).await;
+
+    let first = ring_tags(&h, &bob, C);
+    assert_eq!(first.len(), 1, "the first INVITE rang once: {first:?}");
+    let retry = ring_tags(&h, &bob, C + 1);
+    assert!(!retry.is_empty(), "the retried INVITE rang");
+    assert!(!retry.contains(&first[0]), "no ring of the retry under {first:?}: {retry:?}");
+    assert_eq!(verdict.branch(), Some("answered"), "{verdict:?}");
     h.finish().await;
 }
