@@ -36,26 +36,26 @@ mod tests {
         CustomParser::ingress(limits).parse(raw.as_bytes()).is_ok()
     }
 
-    /// The parser reads a line at its measure and refuses it one byte under:
-    /// a compact name counted in its long form, SP and HTAB at the value's
-    /// edges trimmed, other white space counted. Each line is longer than
-    /// every other line of the message.
+    /// A line measures its long name, `": "` and its value less the SP and
+    /// HTAB at its edges, other white space counted in its UTF-8 bytes; the
+    /// parser reads it at that length and refuses it one byte under. Each
+    /// line is longer than every other line of the message.
     #[test]
     fn the_parser_reads_a_line_at_its_measure_and_not_under() {
         let core = "v".repeat(200);
         let cases = [
-            ("X-A", format!("  {core}\t")),
-            ("s", core.clone()),
-            ("Subject", format!("{core} \u{a0}\u{a0}")),
-            ("X-A", format!("\u{3000}{core}\u{85}")),
+            ("X-A", format!("  {core}\t"), 205),
+            ("s", core.clone(), 209),
+            ("Subject", format!("{core} \u{a0}\u{a0}"), 214),
+            ("X-A", format!("\u{3000}{core}\u{85}"), 210),
         ];
-        for (name, value) in &cases {
-            let measure = header_line_length(name, value);
+        for (name, value, length) in &cases {
+            assert_eq!(header_line_length(name, value), *length, "{name:?} {value:?}");
             let line = format!("{name}: {value}");
-            assert!(reads(&line, measure), "{name:?} {value:?} reads at {measure}");
-            assert!(!reads(&line, measure - 1), "{name:?} {value:?} refused at {}", measure - 1);
+            assert!(reads(&line, *length), "{name:?} {value:?} reads at {length}");
+            assert!(!reads(&line, length - 1), "{name:?} {value:?} refused at {}", length - 1);
         }
-        assert_eq!(header_line_length("s", "x"), "Subject: x".len());
-        assert_eq!(header_line_length("X-A", " \tx\t "), "X-A: x".len());
+        assert_eq!(header_line_length("s", "x"), 10);
+        assert_eq!(header_line_length("X-A", " \tx\t "), 6);
     }
 }
