@@ -9,6 +9,7 @@
 //! message that carries it, so a message without them drops them.
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 
 /// The tag of a session's caller side: the side facing the a-leg.
 pub const CALLER_TAG: &str = "caller";
@@ -130,6 +131,14 @@ impl Request {
             .opening(placeholder)
     }
 
+    /// This request with `ip` as the address the relay calls back when it
+    /// lets the session go on its own timer ([`callback_text`]): the relay
+    /// keeps the address the last `offer` or `answer` of the session states,
+    /// and one with none changes nothing.
+    pub fn with_callback(self, ip: IpAddr) -> Self {
+        self.text("xmlrpc-callback", &callback_text(ip))
+    }
+
     /// The `delete` of session `call_id` by its caller tag, at once.
     pub fn delete(call_id: &str) -> Self {
         Self::command("delete", Some(call_id)).text("from-tag", CALLER_TAG).int("delete delay", 0)
@@ -174,6 +183,17 @@ impl Request {
         }
         out.push(b'e');
         out
+    }
+}
+
+/// `ip` as the `xmlrpc-callback` key states it: the relay puts the key's
+/// text in place of the host of its callback URL, so an IPv4 address is
+/// bare, an IPv6 address in brackets, and an IPv4-mapped one its IPv4
+/// address.
+pub fn callback_text(ip: IpAddr) -> String {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => format!("[{v6}]"),
     }
 }
 

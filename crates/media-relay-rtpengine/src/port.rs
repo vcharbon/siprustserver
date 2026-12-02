@@ -29,6 +29,8 @@ pub enum StartError {
     Settings(String),
     #[error("rtpengine control socket: {0}")]
     Bind(String),
+    #[error("rtpengine callback listener: {0}")]
+    Listen(String),
 }
 
 /// What a session's query found.
@@ -77,8 +79,11 @@ struct Cookies {
 /// is passed over, and its statistics too when they hold more values than
 /// the reader reads: such a release is answered with no report, counted,
 /// and one whose statistics are no dictionary is unreadable.
-/// The relay's notices are not asked for: a session the relay ends on its
-/// own timeout is learned from [`Self::list`].
+/// Every `offer` and `answer` states the settings' callback address, when
+/// they give one ([`Settings::callback`]): the relay calls it back when it
+/// lets a session go on its own timer, and a [`crate::NoticeListener`]
+/// hears it. With none, a session the relay ends on its own timer is
+/// learned from [`Self::list`] or from a far address answered not held.
 ///
 /// A session's retry cookies go when an opening of it starts and when it is
 /// granted, and when a release of it is answered: the relay set its sides
@@ -258,6 +263,15 @@ impl RtpenginePort {
         Ok(raw)
     }
 
+    /// `request`, an `offer` or an `answer`, stating the settings' callback
+    /// address when they give one.
+    fn calling_back(&self, request: Request) -> Request {
+        match self.settings.callback {
+            Some(ip) => request.with_callback(ip),
+            None => request,
+        }
+    }
+
     fn forget(&self, session: &str) {
         LOCKS.mutex(&self.cookies, "rtpengine_cookies").retries.forget(session);
     }
@@ -276,6 +290,7 @@ impl RtpenginePort {
             direction: direction_of(far.direction),
         };
         let request = Request::answer(&far.session, side, &description::of_stream(&stream), false);
+        let request = self.calling_back(request);
         let raw = self.command(&far.session, Slot::Far(side), &request).await?;
         let frame = frame::read(&raw).map_err(|e| self.unreadable(e.to_string()))?;
         let answer =
@@ -352,9 +367,9 @@ impl AnchorPort for RtpenginePort {
         let placeholder = description::placeholder();
         self.forget(&open.session);
         let offer = Request::offer(&open.session, &placeholder, interfaces, true);
-        let callee_port = self.opening(offer).await?;
+        let callee_port = self.opening(self.calling_back(offer)).await?;
         let answer = Request::answer(&open.session, Side::Callee, &placeholder, true);
-        let caller_port = self.opening(answer).await?;
+        let caller_port = self.opening(self.calling_back(answer)).await?;
         self.forget(&open.session);
         if LOCKS.mutex(&self.grants, "rtpengine_grants").grant(&open.session) {
             Counters::bump(&self.counters.granted);

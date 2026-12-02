@@ -4,7 +4,9 @@
 //! caller; an `answer` of a party is kept as that side's statement; each of
 //! them on a session not held is `Unknown call-id`; a `delete` lets the
 //! session go with its statistics, or warns it is not found; a `list` names
-//! the sessions held. Each session's ports come two by two from 30000.
+//! the sessions held; a `query` of a session held answers its statistics,
+//! of one not held `Unknown call-id`. Each session's ports come two by two
+//! from 30000.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -61,6 +63,18 @@ impl Responder {
     pub fn held(&self) -> usize {
         self.held.lock().unwrap().len()
     }
+
+    /// The relay lets `session` go on its own, as at one of its timeouts.
+    pub fn lose(&self, session: &str) {
+        self.held.lock().unwrap().remove(session);
+    }
+
+    /// The name of the one session the relay holds.
+    pub fn only(&self) -> String {
+        let held = self.held.lock().unwrap();
+        assert_eq!(held.len(), 1, "one session held");
+        held.keys().next().unwrap().clone()
+    }
 }
 
 /// The reply datagram of the request `raw`, the sessions `held` and the
@@ -109,6 +123,10 @@ fn answer(
             let names: String = held.keys().map(|name| s(name)).collect();
             format!("d{}l{names}e{}{}e", s("calls"), s("result"), s("ok"))
         }
+        "query" => match held.get(&session) {
+            Some(_) => format!("d{}{}{}dee", s("result"), s("ok"), s("tags")),
+            None => UNKNOWN.to_owned(),
+        },
         other => panic!("the port sent {other:?}"),
     };
     frame::write(frame.cookie, reply.as_bytes())

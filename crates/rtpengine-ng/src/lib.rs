@@ -8,7 +8,9 @@
 //! - [`reply`]: the outcome of a reply, the relay port it describes, the
 //!   names a `list` gives, a session's statistics;
 //! - [`description`]: the session description the port writes;
-//! - [`cookie`]: the cookie mint and the retry table.
+//! - [`cookie`]: the cookie mint and the retry table;
+//! - [`callback`]: the session the relay's callback names when it lets a
+//!   session go on its own timer, read by the body's fixed frame.
 //!
 //! A session is one relay call: its `call-id` is the session's name, its
 //! two sides two fixed tags. An opening is an `offer` then an `answer`, both
@@ -36,6 +38,7 @@
 )]
 
 pub mod bencode;
+pub mod callback;
 pub mod cookie;
 pub mod description;
 pub mod frame;

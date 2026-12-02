@@ -1,8 +1,9 @@
 //! The NG protocol's codec, frame, requests, replies, description and
-//! cookies, each against bytes written out in full; the replies' no-panic
-//! lane.
+//! cookies, and the relay's callback, each against bytes written out in
+//! full; the readers' no-panic lane.
 
 mod bencode;
+mod callback;
 mod cookies;
 mod description;
 mod frame;

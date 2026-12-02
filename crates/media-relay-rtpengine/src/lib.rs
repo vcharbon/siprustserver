@@ -20,6 +20,15 @@
 //! endpoint meanwhile. When the endpoint closes, the reader ends and the
 //! port fails closed: every command is unreachable and every opening
 //! refused at once, logged once and counted.
+//!
+//! [`NoticeListener`] hears the relay's callback when it lets a session go
+//! on its own timer, on the host's HTTP transport seam (`http-net`): it
+//! answers every request at once, takes a callback only from a listed
+//! source, reads its body by its frame, and queues the session's name; a
+//! task asks the relay of each name queued, and delivers to the worker's
+//! notice inbox only a session the relay answers it holds no more. The
+//! port states the listener's address on every `offer` and `answer`
+//! ([`Settings::callback`]).
 
 #![cfg_attr(
     not(test),
@@ -39,14 +48,20 @@
 )]
 
 mod channel;
+mod confirm;
 mod counters;
 mod grants;
+mod listener;
+mod notice_counters;
 mod port;
 mod settings;
 mod supervise;
 
 pub use counters::PortCounters;
+pub use listener::{NoticeListener, NoticeSettings};
+pub use notice_counters::NoticeCounters;
 pub use port::{Queried, RtpenginePort, StartError};
+pub use rtpengine_ng::callback::MAX_NAME;
 pub use rtpengine_ng::reply::{Count, Statistics, TagStatistics};
 pub use settings::{Settings, REPLY_CACHE};
-pub use supervise::{READER, RESTARTS, TASKS};
+pub use supervise::{CONFIRMER, READER, RESTARTS, TASKS};

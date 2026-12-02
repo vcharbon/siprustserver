@@ -3,7 +3,11 @@
 //! of the reply the script gives.
 
 mod anchored_call;
+mod callback_address;
 mod hostile;
+mod notice_call;
+mod notices;
+mod notices_served;
 mod openings;
 mod relay;
 mod releases;

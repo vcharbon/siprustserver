@@ -65,6 +65,13 @@ pub struct Settings {
     /// an opening of one again is not counted a grant; past it the oldest is
     /// forgotten.
     pub granted_max: usize,
+    /// The address the relay calls back when it lets a session go on its
+    /// own timer, stated on every `offer` and `answer`: the IP of the
+    /// listener that hears the callback ([`crate::NoticeListener`]). The
+    /// relay keeps the last one stated, and its callback URL gives the port
+    /// and the path. `None` states none: the relay calls back the source of
+    /// the request that opened the session, if its URL asks it to.
+    pub callback: Option<IpAddr>,
 }
 
 impl Settings {
@@ -73,7 +80,7 @@ impl Settings {
     /// `media`; 100, 200 and 400 ms between sends, a command answered
     /// unreachable after 900 ms, lists of up to 1,000 names, 1,024 requests
     /// pending, 4,096 commands in the retry table, each held 40 s, 4,096
-    /// sessions remembered granted.
+    /// sessions remembered granted, no callback address.
     pub fn new(
         pair: impl Into<String>,
         control: SocketAddr,
@@ -101,6 +108,7 @@ impl Settings {
             retry_max: 4_096,
             retry_lifetime: Duration::from_secs(40),
             granted_max: 4_096,
+            callback: None,
         }
     }
 
@@ -108,6 +116,11 @@ impl Settings {
     pub fn with_interface(mut self, interface: impl Into<String>, media: IpAddr) -> Self {
         self.media.insert(interface.into(), media);
         self
+    }
+
+    /// These settings with `ip` as the relay's callback address.
+    pub fn with_callback(self, ip: IpAddr) -> Self {
+        Self { callback: Some(ip), ..self }
     }
 
     /// Why these settings cannot drive a relay, if they cannot.
@@ -132,6 +145,9 @@ impl Settings {
         let unspecified = |ip: &IpAddr| ip.to_canonical().is_unspecified();
         if self.media.values().any(unspecified) {
             refusals.push("a media address is unspecified".to_owned());
+        }
+        if self.callback.as_ref().is_some_and(unspecified) {
+            refusals.push("the callback address is unspecified".to_owned());
         }
         if self.control.port() == 0 || unspecified(&self.control.ip()) {
             refusals.push(format!("the control address {} is no destination", self.control));
