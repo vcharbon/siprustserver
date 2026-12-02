@@ -2,8 +2,10 @@
 //! each request the port sends, read off the wire, and each answer it makes
 //! of the reply the script gives.
 
+mod anchored_call;
 mod hostile;
 mod openings;
 mod relay;
+mod responder;
 mod retries;
 mod scenarios;

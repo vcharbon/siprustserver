@@ -2857,8 +2857,10 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "b2bua",
+ "b2bua-harness",
  "lock-poison",
  "rtpengine-ng",
+ "scenario-harness",
  "sip-net",
  "sip-net-testkit",
  "thiserror 2.0.21",
