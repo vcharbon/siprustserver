@@ -223,18 +223,15 @@ impl Forked {
 
 /// The media rules do not know which early dialog of a forked callee the
 /// relay's callee side is attached to: they take each fork as owed what
-/// crosses the relay, and the address of the latest description as the one
-/// in force, also after a 2xx of another fork that repeats none. The relay
-/// drops the other fork's packets (its source is not the stated address),
-/// the caller's stream toward a fork resumes with a gap after another was
-/// attached, and the winner's address is in force again at the 2xx; each is
-/// waived on the relay, and what each party heard is judged.
+/// crosses the relay. The relay drops the other fork's packets (its source
+/// is not the stated address), and the caller's stream toward a fork
+/// resumes with a gap after another was attached; both are waived on the
+/// relay, and what each party heard is judged.
 fn waive_one_callee_dialog(anchored: &Anchored) {
     let h = &anchored.scene.h;
     let why = "the relay's callee side is attached to one early dialog at a time";
     h.waive(WaiverScope::rule("media-pass-through", why).on_party("relay"));
     h.waive(WaiverScope::rule("media-sequence", why).on_party("relay"));
-    h.waive(WaiverScope::rule("media-address", why).on_party("relay"));
 }
 
 /// The three parties' players: alice and the two forks.

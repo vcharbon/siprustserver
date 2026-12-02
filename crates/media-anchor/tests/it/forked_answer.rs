@@ -8,8 +8,10 @@ use std::net::SocketAddr;
 
 use b2bua::anchor::{AnchorSideId, Direction, EARLY_DIALOGS_TRACKED};
 
+use media_harness::ClipName;
+
 use crate::forked::{answer, Forked, FORK_A, FORK_B};
-use crate::scene::HOP;
+use crate::scene::{ALICE_MEDIA, HOP};
 
 /// Fork C's media address (RFC 5737).
 const FORK_C: &str = "198.51.100.22:5008";
@@ -62,6 +64,27 @@ async fn an_identical_repeat_of_a_fork_not_attached_leaves_the_attached_one() {
     forked.says(183, "fork-a", 2, Some(&sdp_a), &[]).await;
     assert_eq!(forked.callee_side().await, Some(FORK_B.parse().unwrap()));
     let mut dialog = forked.answers("fork-b", None).await;
+    forked.anchored.scene.hangup(&mut dialog).await;
+    forked.anchored.finish().await;
+}
+
+/// Bob's reliable 183 states `P-Early-Media: sendonly`; his 200 repeats no
+/// description. From the 200 both ways cross, and the media rules hold the
+/// descriptions' own directions in force (RFC 5009 §8): no waiver.
+#[tokio::test(start_paused = true)]
+async fn early_media_narrowing_ends_at_a_2xx_without_a_description() {
+    let mut forked = Forked::ringing("anchored-early-media-ends-at-2xx").await;
+    let alice = forked.anchored.player("alice-media", ALICE_MEDIA).await;
+    let fork_a = forked.anchored.player("fork-a-media", FORK_A).await;
+    let fork_b = forked.anchored.player("fork-b-media", FORK_B).await;
+    let sendonly = [("P-Early-Media", "sendonly")];
+    forked.says(183, "fork-a", 1, Some(&answer("fork-a", FORK_A)), &sendonly).await;
+    let mut dialog = forked.answers("fork-a", None).await;
+    let heard = forked.exchange(&alice, [&fork_a, &fork_b], [true, false]).await;
+    assert_eq!(heard, [Some(ClipName::Bob), Some(ClipName::Alice), None]);
+    for player in [alice, fork_a, fork_b] {
+        player.stop().await;
+    }
     forked.anchored.scene.hangup(&mut dialog).await;
     forked.anchored.finish().await;
 }
