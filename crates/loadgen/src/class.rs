@@ -20,6 +20,12 @@ use scenario_harness::StepError;
 pub enum CallOutcome {
     /// The call ended on one of its scenario's accepted branches.
     Ok { branch: &'static str },
+    /// The call ended on an accepted branch, but an in-dialog exchange of it
+    /// failed: a request answered non-2xx by other than the call's own UAs,
+    /// or left unanswered. Carries each failed exchange's bounded id
+    /// (`<side>.<method>.<code|unanswered>`), read from the call's wire facts
+    /// ([`crate::outcome::record::degraded`]).
+    Degraded { branch: &'static str, failed: Vec<String> },
     /// The call failed at `at` (the agent, its pending goal, the pending
     /// barrier) because of `cause`.
     Step { at: FailedAt, cause: StepError },
@@ -47,6 +53,9 @@ pub enum CallOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ResultClass {
     Ok,
+    /// An accepted ending with a failed in-dialog exchange
+    /// ([`CallOutcome::Degraded`]): neither ok nor failed.
+    Degraded,
     Timeout,
     /// Wrong response status — carries the code so e.g. a 486 and a 503 are
     /// distinct buckets (bounded cardinality: SIP status codes).
@@ -69,6 +78,7 @@ impl ResultClass {
     pub fn label(&self) -> String {
         match self {
             ResultClass::Ok => "ok".to_string(),
+            ResultClass::Degraded => "degraded".to_string(),
             ResultClass::Timeout => "timeout".to_string(),
             ResultClass::WrongStatus(c) => format!("status_{c}"),
             ResultClass::WrongMethod => "wrong_method".to_string(),
@@ -89,10 +99,21 @@ impl ResultClass {
         matches!(self, ResultClass::Ok)
     }
 
+    /// Whether the call ended on an accepted branch: `ok`, or `degraded`.
+    pub fn is_accepted(&self) -> bool {
+        matches!(self, ResultClass::Ok | ResultClass::Degraded)
+    }
+
     /// [`is_ok`](Self::is_ok) of the class whose [`label`](Self::label) is
     /// `label`.
     pub fn label_is_ok(label: &str) -> bool {
         label == "ok"
+    }
+
+    /// Whether the class whose [`label`](Self::label) is `label` is
+    /// `degraded`.
+    pub fn label_is_degraded(label: &str) -> bool {
+        label == "degraded"
     }
 }
 
@@ -106,6 +127,7 @@ impl From<&CallOutcome> for ResultClass {
     fn from(o: &CallOutcome) -> Self {
         match o {
             CallOutcome::Ok { .. } => ResultClass::Ok,
+            CallOutcome::Degraded { .. } => ResultClass::Degraded,
             CallOutcome::RfcAuditFail(_) => ResultClass::RfcAuditFail,
             CallOutcome::CheckFail(_) => ResultClass::CheckFail,
             CallOutcome::Panic(_) => ResultClass::Panic,
@@ -161,6 +183,9 @@ impl CallOutcome {
     pub fn detail(&self) -> Option<String> {
         match self {
             CallOutcome::Ok { .. } => None,
+            CallOutcome::Degraded { failed, .. } => {
+                Some(format!("failed exchanges: {}", failed.join(", ")))
+            }
             CallOutcome::Step { at, cause } => Some(format!("{cause} (at {at})")),
             CallOutcome::Panic(m) => Some(format!("panic: {m}")),
             CallOutcome::Rejected(reason) => {
@@ -197,6 +222,7 @@ impl CallOutcome {
     pub fn case(&self, last_phase: Option<&'static str>) -> String {
         let case = match self {
             CallOutcome::Ok { .. } => String::new(),
+            CallOutcome::Degraded { failed, .. } => joined_distinct(failed.iter().cloned()),
             CallOutcome::Step { at, .. } => at.to_string(),
             CallOutcome::Panic(_) => last_phase.unwrap_or("start").to_string(),
             CallOutcome::Rejected(reason) => reason.to_string(),

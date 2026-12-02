@@ -75,9 +75,10 @@ enum Stop {
 
 fn stop_of(outcome: &CallOutcome) -> Stop {
     match outcome {
-        CallOutcome::Ok { .. } | CallOutcome::RfcAuditFail(_) | CallOutcome::CheckFail(_) => {
-            Stop::Ok
-        }
+        CallOutcome::Ok { .. }
+        | CallOutcome::Degraded { .. }
+        | CallOutcome::RfcAuditFail(_)
+        | CallOutcome::CheckFail(_) => Stop::Ok,
         CallOutcome::Panic(_) | CallOutcome::Rejected(_) => Stop::Generator,
         CallOutcome::Step { cause, .. } => match cause {
             StepError::Timeout { .. } | StepError::QueueClosed { .. } => Stop::Timeout,
@@ -187,6 +188,7 @@ pub fn build(
     };
     let verdict = match outcome {
         CallOutcome::Ok { branch } => format!("ok:{branch}"),
+        CallOutcome::Degraded { branch, .. } => format!("degraded:{branch}"),
         other => ResultClass::from(other).label(),
     };
     let case = Some(produced.case).filter(|c| !c.is_empty());
@@ -269,6 +271,42 @@ fn messages(arrows: &[(ArrowKey, ArrowStat)]) -> Value {
         }
     }
     Value::Object(sides)
+}
+
+/// `outcome`, an accepted ending, as `wire`'s facts state its in-dialog
+/// exchanges: [`CallOutcome::Degraded`] when a request of a side was
+/// answered non-2xx, or is still unanswered (the BYE aside), else unchanged.
+/// A refusal of a code another side of the call sent to that method is that
+/// side's own UA's, relayed by the SUT: it degrades nothing. Any other
+/// outcome is returned unchanged.
+pub fn degraded(outcome: CallOutcome, wire: &WireFacts) -> CallOutcome {
+    let CallOutcome::Ok { branch } = outcome else { return outcome };
+    let sent_elsewhere = |side: Option<&str>, f: &WireFailure| {
+        let Some(code) = f.code else { return false };
+        let sent =
+            |finals: &[(String, u16)]| finals.iter().any(|(m, c)| *m == f.method && *c == code);
+        (side.is_some() && sent(&wire.sent_finals))
+            || wire.legs.iter().any(|l| Some(l.role.as_str()) != side && sent(&l.sent_finals))
+    };
+    let mut failed = Vec::new();
+    let mut note = |side: Option<&str>, f: &WireFailure| {
+        if !sent_elsewhere(side, f) {
+            let code = f.code.map_or("unanswered".to_string(), |c| c.to_string());
+            failed.push(format!("{}.{}.{code}", side.unwrap_or("caller"), f.method));
+        }
+    };
+    for f in wire.failures.iter().chain(&wire.unanswered()) {
+        note(None, f);
+    }
+    for leg in &wire.legs {
+        for f in leg.failures.iter().chain(&leg.unanswered()) {
+            note(Some(&leg.role), f);
+        }
+    }
+    match failed.is_empty() {
+        true => CallOutcome::Ok { branch },
+        false => CallOutcome::Degraded { branch, failed },
+    }
 }
 
 /// The caller's failed in-dialog requests, then each callee leg's own (naming

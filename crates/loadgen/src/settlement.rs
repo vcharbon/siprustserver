@@ -14,16 +14,22 @@
 //!    that settles in place gives up its permit here, read-locks `tails`
 //!    instead until step 6, and waits for its client transactions to end.
 //! 3. **Audit**, then the attached case's **checks** ([`verdict`]).
-//! 4. **Class.** The from-user key is released while the endpoints still
-//!    hold it, the ringing tally folded, and the reporter records the class
-//!    with its sample ([`reporting`]). The class waits for no background
-//!    release: it reads the verdict and the loss notes as they stand at the
-//!    handover, or once a call settled in place.
+//! 4. **Class.** An accepted call whose wire facts are final is `degraded`
+//!    by a failed in-dialog exchange ([`degraded`]). The from-user key is
+//!    released while the endpoints still hold it, cleanly for an accepted
+//!    ending, the ringing tally folded, and the reporter records the class
+//!    with its sample ([`reporting`]). The class reads the verdict and the
+//!    loss notes as they stand at the handover, or once a call settled in
+//!    place; only an accepted call held awaiting a final, which ran
+//!    unrecorded, is classed at its record write instead, once its release
+//!    settled the exchange.
 //! 5. **Record write, ladder fold, judge-bytes reading** ([`after`]), handed
 //!    to the hold's [`Tail`](hold::Tail): at once for a call not held, after
 //!    its release for a held one, whose record waits for the release only
-//!    when a final is awaited. The reading, last, frees the call's
-//!    loss-fact store: no reader of it runs after.
+//!    when a final is awaited. The write settles the call's final outcome,
+//!    which the fold reads, and leaves the message sample of a failed call
+//!    that ran unrecorded. The reading, last, frees the call's loss-fact
+//!    store: no reader of it runs after.
 //! 6. **Round trips, in-flight decrement, release, free.** The call's task
 //!    ends here, giving up its permit, or the `tails` read lock of a call
 //!    settled in place. A held call's release outlives it: it holds the
@@ -53,7 +59,7 @@ use crate::ctx::CallCtx;
 use crate::driver::Run;
 use crate::loss_store::LossStore;
 use crate::mux::{CallTally, MuxNetwork};
-use crate::outcome::CallWire;
+use crate::outcome::{record::degraded, CallWire};
 use crate::scenarios::ScenarioId;
 pub(crate) use in_flight::InFlight;
 use verdict::Audit;
@@ -128,27 +134,44 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let waivers = verdict::merged_waivers(case.as_ref(), plan_waivers);
     let (outcome, accepted) = verdict::audited(result, &waivers, &a);
     let (outcome, checks) = verdict::checked(outcome, case.as_ref(), &a, run.call.via);
+    let accepted_ok = matches!(outcome, CallOutcome::Ok { .. });
+    let deferred = accepted_ok && awaits && tail.is_held();
+    let outcome = match &wire {
+        Some(w) if accepted_ok && !deferred => {
+            w.excuse(&binder.loss_refusals(caller.name().to_string())());
+            degraded(outcome, &w.facts())
+        }
+        _ => outcome,
+    };
     let class = ResultClass::from(&outcome);
     if run.transport.correlation.is_from_user() {
-        run.transport.core.release_key(&key, class.is_ok());
+        run.transport.core.release_key(&key, class.is_accepted());
     }
     run.reporter.record_ringing(ctx.ringing());
     let banner = case.as_ref().map(|c| c.banner.as_str());
     let classed = reporting::Classed { accepted, e2e, banner, checks: &checks };
     let case = reporting::case_of(&outcome, &ctx, wire.as_ref());
-    reporting::record(&outcome, &class, &case, &a, classed);
+    let deferred = match deferred {
+        true => Some(after::Deferred { checkpoints: ctx.take_checkpoints(), accepted }),
+        false => {
+            reporting::record(&outcome, &class, &case, &a, classed);
+            None
+        }
+    };
 
-    let fold = after::ladder_fold(&run.reporter, id, &tally, &outcome);
+    let fold = after::ladder_fold(&run.reporter, id, &tally);
     let excused = binder.loss_refusals(caller.name().to_string());
     let views = run.loss_views.clone().map(|slot| after::Views::new(slot, &binder));
     let state = binder.judge_state();
     let judged =
         after::Judged { reporter: run.reporter.clone(), state, losses, wire: wire.clone(), views };
-    let sink = run.outcomes.clone();
+    let sinks = (run.outcomes.clone(), wire);
     let produced = after::Producing { tally: tally.clone(), case };
+    let recorded = binder.is_recording();
+    let telling = after::Telling { reporter: run.reporter.clone(), id, recorded, e2e, deferred };
     let write =
-        after::outcome_write(sink, wire, id, outcome.clone(), (ended_at_ms, produced), excused);
-    tail.finish(fold, Box::new(write), Box::new(judged.reading(id)), awaits);
+        after::outcome_write(sinks, telling, outcome.clone(), (ended_at_ms, produced), excused);
+    tail.finish(write, fold, Box::new(judged.reading(id)), awaits);
     rtts.finish();
     drop(in_flight);
     drop(held);

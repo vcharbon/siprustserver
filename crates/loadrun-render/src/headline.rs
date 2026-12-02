@@ -57,10 +57,11 @@ pub(crate) fn headline(out: &mut String, idx: &LoadRunIndex, live: Option<Live>)
         (
             "calls",
             format!(
-                "offered {} · placed {} · <span class=\"ok\">ok {}</span> · {}",
+                "offered {} · placed {} · <span class=\"ok\">ok {}</span> · {} · {}",
                 p.offered,
                 p.placed,
                 p.ok,
+                degraded(p.degraded),
                 flagged("failed", p.failed)
             ),
         ),
@@ -122,6 +123,18 @@ pub(crate) fn headline(out: &mut String, idx: &LoadRunIndex, live: Option<Live>)
 }
 
 /// `label n`, red when `n` is not zero.
+/// The degraded calls: amber when some.
+fn degraded(n: u64) -> String {
+    if n == 0 {
+        "degraded 0".to_string()
+    } else {
+        format!(
+            "<span class=\"warn\" title=\"ended on an accepted branch with a failed \
+                 exchange\">degraded {n}</span>"
+        )
+    }
+}
+
 fn flagged(label: &str, n: u64) -> String {
     if n == 0 {
         format!("{label} 0")

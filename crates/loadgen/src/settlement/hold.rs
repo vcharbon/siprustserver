@@ -12,30 +12,43 @@ use std::time::Duration;
 use scenario_harness::Agent;
 use tokio::sync::{oneshot, OwnedRwLockReadGuard, OwnedSemaphorePermit, RwLock};
 
+use crate::class::CallOutcome;
 use crate::mux::MuxNetwork;
 
 /// What runs once a call's traffic is over.
 type After = Box<dyn FnOnce() + Send>;
+
+/// The record write: the call's final outcome, which the fold reads.
+pub(crate) type Write = Box<dyn FnOnce() -> CallOutcome + Send>;
+
+/// The ladder fold, of the call's final outcome.
+pub(crate) type Fold = Box<dyn FnOnce(&CallOutcome) + Send>;
 
 /// Where a call hands what runs once its traffic is over: at once for a call
 /// not held, after its release for a held one.
 pub(crate) struct Tail(Option<oneshot::Sender<After>>);
 
 impl Tail {
-    /// Fold the call's messages into its ladder once its traffic is over;
-    /// write its record then too when the call awaited a final, else now;
-    /// `last` runs after both, once its traffic is over.
-    pub(crate) fn finish(self, fold: After, write: After, last: After, awaited: bool) {
+    /// Whether the call is held: what it is handed runs after its release.
+    pub(crate) fn is_held(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Write the call's record once its traffic is over when the call
+    /// awaited a final, else now; fold its messages into its ladder, of the
+    /// outcome the write settled, once its traffic is over; `last` runs
+    /// after both.
+    pub(crate) fn finish(self, write: Write, fold: Fold, last: After, awaited: bool) {
         let after: After = match awaited {
             true => Box::new(move || {
-                fold();
-                write();
+                let outcome = write();
+                fold(&outcome);
                 last();
             }),
             false => {
-                write();
+                let outcome = write();
                 Box::new(move || {
-                    fold();
+                    fold(&outcome);
                     last();
                 })
             }

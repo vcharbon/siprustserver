@@ -12,6 +12,7 @@ fn window(start_s: u64, span_s: u64, ok: u64, failed: u64) -> SeriesPoint {
         span_ms: span_s * 1000,
         placed: ok + failed,
         ok,
+        degraded: 0,
         failed,
         rejected: 0,
         retransmissions_received: failed,
@@ -53,6 +54,7 @@ fn index(finished: bool) -> LoadRunIndex {
             placed: 693,
             in_flight: 41,
             ok: 640,
+            degraded: 4,
             failed: 9,
             rejected: 3,
             generator_failures: 0,
@@ -184,6 +186,7 @@ fn the_headline_states_rate_flight_and_every_rejection_source() {
         "41 / 500 max",
         "offered 700 · placed 693",
         "ok 640",
+        "degraded 4</span>",
         "failed 9",
         "rejected class 3",
         "shed at max-in-flight 4",
@@ -354,7 +357,7 @@ fn the_status_line_reads_the_window_just_closed() {
     let w = window(30, 5, 97, 3);
     assert_eq!(
         status_line(&idx.progress, 60, &w),
-        "elapsed 0:35 / 1:00 · 20.0 cps (target 10) · in flight 41 · ok 640 fail 9 rej 3 · \
+        "elapsed 0:35 / 1:00 · 20.0 cps (target 10) · in flight 41 · ok 640 degr 4 fail 9 rej 3 · \
          error 3.0 % (last 5 s)"
     );
 }

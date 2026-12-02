@@ -57,7 +57,11 @@ pub(crate) fn results(out: &mut String, idx: &LoadRunIndex, prefix: &str) {
     );
     let none = none_recorded(idx.meta.sampling.as_ref());
     for row in &idx.counts {
-        let cls = if row.ok { "ok" } else { "nok" };
+        let cls = match (row.ok, row.class == "degraded") {
+            (true, _) => "ok",
+            (false, true) => "warn",
+            (false, false) => "nok",
+        };
         let judged = row.judged.as_ref().map(judged_text).unwrap_or_default();
         let _ = write!(
             out,

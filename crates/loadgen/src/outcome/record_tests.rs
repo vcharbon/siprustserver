@@ -477,3 +477,43 @@ fn a_result_failure_names_its_rule_or_step() {
         (json!("transport"), json!("established"))
     );
 }
+
+/// An accepted call is degraded by a failed in-dialog exchange of any side:
+/// a non-2xx final, or a request left unanswered, each named
+/// `<side>.<method>.<code|unanswered>`; a refusal another side of the call
+/// sent itself (a callee leg's 488 to the re-INVITE, relayed) degrades
+/// nothing, nor does any outcome other than ok. The record states the
+/// degraded verdict, its accepted ending and its case.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn a_failed_exchange_degrades_an_accepted_call() {
+    let fail = |method: &str, code: Option<u16>| WireFailure {
+        at_ms: 2_000,
+        method: method.into(),
+        code,
+        placed: None,
+    };
+    let mut wire = WireFacts { bye: Some(Some(200)), ..answered() };
+    wire.failures.push(fail("PRACK", Some(500)));
+    wire.failures.push(fail("INVITE", Some(488)));
+    wire.pending.insert((String::new(), 4, "INFO".into()), awaiting("INFO", 3_000));
+    let mut bob = LegFacts { role: "bob".into(), final_code: Some(200), ..LegFacts::default() };
+    bob.sent_finals.push(("INVITE".into(), 488));
+    bob.failures.push(fail("UPDATE", Some(491)));
+    wire.legs.push(bob);
+    let outcome = degraded(ok(), &wire);
+    let CallOutcome::Degraded { branch, failed } = &outcome else { panic!("{outcome:?}") };
+    assert_eq!(*branch, "answered");
+    assert_eq!(failed, &["caller.PRACK.500", "caller.INFO.unanswered", "bob.UPDATE.491"]);
+    assert_eq!(ResultClass::from(&outcome).label(), "degraded");
+    assert_eq!(outcome.case(None), "bob.UPDATE.491+caller.INFO.unanswered+caller.PRACK.500");
+    let r = build(&META, &wire, &outcome, 9_000, &Produced { case: "c", messages: &[] }).unwrap();
+    assert_eq!(
+        (r["producer_verdict"].clone(), r["ending"].clone()),
+        (json!("degraded:answered"), json!("answered"))
+    );
+
+    let clean = WireFacts { bye: Some(Some(200)), ..answered() };
+    assert!(matches!(degraded(ok(), &clean), CallOutcome::Ok { branch: "answered" }));
+    assert!(matches!(degraded(timeout(), &wire), CallOutcome::Step { .. }));
+}

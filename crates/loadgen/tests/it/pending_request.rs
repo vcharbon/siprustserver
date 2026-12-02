@@ -259,14 +259,14 @@ async fn require_info_call(
     (call, reporter)
 }
 
-/// The call is clean and classed ok: its audit kept no finding and the
-/// reporter counts it ok.
-fn assert_clean(call: &OneCall, reporter: &Reporter) {
+/// The call is clean: its audit kept no finding, and the reporter counts it
+/// in the accepted class `class`: `ok`, or `degraded` by the INFO's refusal.
+fn assert_clean(call: &OneCall, reporter: &Reporter, class: ResultClass) {
     let r = call.record.as_ref().expect("the placed call wrote its record");
-    assert!(matches!(call.outcome, CallOutcome::Ok { .. }), "{:?}\n{r}", call.outcome);
+    assert_eq!(ResultClass::from(&call.outcome), class, "{:?}\n{r}", call.outcome);
     let prometheus = reporter.render_prometheus();
     assert_eq!(reporter.count(REQUIRE_SHAPE, &ResultClass::RfcAuditFail), 0, "{prometheus}\n{r}");
-    assert_eq!(reporter.count(REQUIRE_SHAPE, &ResultClass::Ok), 1, "{prometheus}\n{r}");
+    assert_eq!(reporter.count(REQUIRE_SHAPE, &class), 1, "{prometheus}\n{r}");
 }
 
 /// The audit of a recorded call judges an in-dialog request by its client
@@ -274,12 +274,15 @@ fn assert_clean(call: &OneCall, reporter: &Reporter) {
 /// which requires an unsupported option tag, and that 420 is lost on its way
 /// to the caller; the callee's BYE ends the call, and the INFO's
 /// retransmission draws the 420 again from the B2BUA's server transaction
-/// (§17.2.2) after the verdict. The call is clean.
+/// (§17.2.2) after the verdict. The call is clean, and degraded by the
+/// INFO's 420: an exchange of the accepted call failed.
 #[tokio::test(start_paused = true)]
 async fn a_rejection_drawn_by_a_retransmission_after_the_verdict_is_audited() {
     let drop = TargetedDrop::final_response("INFO", 1, DropDir::Inbound);
     let (call, reporter) = require_info_call(7910, drop, 1).await;
-    assert_clean(&call, &reporter);
+    assert_clean(&call, &reporter, ResultClass::Degraded);
+    let CallOutcome::Degraded { failed, .. } = &call.outcome else { unreachable!() };
+    assert_eq!(failed, &["caller.INFO.420"]);
 }
 
 /// The caller's INFO requiring an unsupported option tag is lost on its way
@@ -291,5 +294,5 @@ async fn a_rejection_drawn_by_a_retransmission_after_the_verdict_is_audited() {
 async fn a_481_drawn_by_a_retransmission_after_the_verdict_is_audited() {
     let drop = TargetedDrop::request("INFO", 1, DropDir::Outbound);
     let (call, reporter) = require_info_call(7920, drop, 0).await;
-    assert_clean(&call, &reporter);
+    assert_clean(&call, &reporter, ResultClass::Ok);
 }

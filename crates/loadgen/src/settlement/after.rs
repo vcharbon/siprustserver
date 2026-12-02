@@ -1,20 +1,24 @@
 //! The steps a finished call hands its hold's [`Tail`]: the outcome record
-//! write, the ladder fold, and the reading of the bytes its judge state
-//! held, which frees the call's loss-fact store.
+//! write (with the class record of a call classed then, and the message
+//! sample of a failed call that ran unrecorded), the ladder fold, and the
+//! reading of the bytes its judge state held, which frees the call's
+//! loss-fact store.
 //!
 //! [`Tail`]: super::hold::Tail
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use rfc_rules::loss::LossFacts;
 use scenario_harness::{AgentBinder, JudgeState, LossRefusal};
 
-use crate::class::CallOutcome;
+use super::hold::{Fold, Write};
+use crate::class::{CallOutcome, ResultClass};
 use crate::driver::{LossViews, LossViewsSlot};
 use crate::loss_store::LossStore;
 use crate::mux::CallTally;
-use crate::outcome::{CallWire, OutcomeSink, Produced};
-use crate::report::{JudgeBytes, Reporter};
+use crate::outcome::{record::degraded, CallWire, OutcomeSink, Produced};
+use crate::report::{message_page, CallEvidence, JudgeBytes, RenderedSample, Reporter};
 use crate::scenarios::ScenarioId;
 
 /// What the record states beside the call's wire facts: the case of its
@@ -24,25 +28,82 @@ pub(super) struct Producing {
     pub(super) case: String,
 }
 
+/// What the record write tells the reporter of the `id` call: whether it ran
+/// recorded, its span, and, for a call classed when its record is written,
+/// its class record.
+pub(super) struct Telling {
+    pub(super) reporter: Arc<Reporter>,
+    pub(super) id: ScenarioId,
+    pub(super) recorded: bool,
+    pub(super) e2e: Duration,
+    pub(super) deferred: Option<Deferred>,
+}
+
+/// The class record of an accepted call held awaiting a final: its class
+/// reads the wire facts its release settles ([`degraded`]).
+pub(super) struct Deferred {
+    pub(super) checkpoints: Vec<(&'static str, Duration)>,
+    pub(super) accepted: bool,
+}
+
 /// What writes the call's outcome record into `sink` from `wire`'s facts as
 /// they stand when it runs, the call ended at `ended_at_ms`, less the
 /// failures the refusals `excused` names then explain ([`CallWire::excuse`]).
+/// A deferred call is classed and recorded with the reporter first, from
+/// those facts. A call of a class other than `ok` that ran unrecorded leaves
+/// a message sample in its bucket, up to the bucket's own cap of them: its
+/// own ladder and its record ([`message_page`]). The write's outcome is the
+/// call's final one.
 pub(super) fn outcome_write(
-    sink: Option<Arc<OutcomeSink>>,
-    wire: Option<CallWire>,
-    id: ScenarioId,
+    (sink, wire): (Option<Arc<OutcomeSink>>, Option<CallWire>),
+    telling: Telling,
     outcome: CallOutcome,
     (ended_at_ms, producing): (i64, Producing),
-    excused: impl FnOnce() -> Vec<LossRefusal> + Send,
-) -> impl FnOnce() + Send {
-    move || {
-        if let (Some(sink), Some(wire)) = (sink, wire) {
+    excused: impl FnOnce() -> Vec<LossRefusal> + Send + 'static,
+) -> Write {
+    Box::new(move || {
+        let Telling { reporter, id, recorded, e2e, deferred } = telling;
+        let facts = wire.map(|wire| {
             wire.excuse(&excused());
-            let messages = producing.tally.snapshot();
-            let produced = Produced { case: &producing.case, messages: &messages };
-            crate::outcome::write_call(&sink, id, &wire.facts(), &outcome, ended_at_ms, &produced);
+            wire.facts()
+        });
+        let (mut outcome, mut case) = (outcome, producing.case);
+        if let Some(d) = deferred {
+            if let Some(facts) = &facts {
+                outcome = degraded(outcome, facts);
+            }
+            if matches!(outcome, CallOutcome::Degraded { .. }) {
+                case = outcome.case(None);
+            }
+            let evidence = CallEvidence { recorded: false, accepted: d.accepted, sample: None };
+            reporter.record(id, &outcome, &case, e2e, &d.checkpoints, evidence);
         }
-    }
+        let messages = producing.tally.snapshot();
+        let record = match (sink, &facts) {
+            (Some(sink), Some(facts)) => {
+                let produced = Produced { case: &case, messages: &messages };
+                crate::outcome::write_call(&sink, id, facts, &outcome, ended_at_ms, &produced)
+            }
+            _ => None,
+        };
+        let class = ResultClass::from(&outcome);
+        if !recorded && !class.is_ok() && reporter.wants_message_sample(id, &class, &case) {
+            let detail = outcome.detail();
+            let page = message_page::Page {
+                scenario: id,
+                class: &class.label(),
+                case: &case,
+                detail: detail.as_deref(),
+                arrows: &messages,
+                record: record.as_ref(),
+            };
+            let html = Some(Arc::from(page.render()));
+            let e2e_ms = e2e.as_secs_f64() * 1000.0;
+            let sample = RenderedSample { html, detail, e2e_ms };
+            reporter.store_message_sample(id, &class, &case, sample);
+        }
+        outcome
+    })
 }
 
 /// Where a one-call run is handed the call's loss facts, as its store and
@@ -102,14 +163,13 @@ impl Judged {
     }
 }
 
-/// What folds the call's messages into its scenario's ladder, once its
-/// traffic is over.
+/// What folds the call's messages into its scenario's ladder, of its final
+/// outcome, once its traffic is over.
 pub(super) fn ladder_fold(
     reporter: &Arc<Reporter>,
     id: ScenarioId,
     tally: &Arc<CallTally>,
-    outcome: &CallOutcome,
-) -> Box<dyn FnOnce() + Send> {
-    let (reporter, tally, outcome) = (reporter.clone(), tally.clone(), outcome.clone());
-    Box::new(move || reporter.record_messages(id, tally.finish(), &outcome))
+) -> Fold {
+    let (reporter, tally) = (reporter.clone(), tally.clone());
+    Box::new(move |outcome| reporter.record_messages(id, tally.finish(), outcome))
 }

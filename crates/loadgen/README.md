@@ -296,7 +296,11 @@ The report is written to `--out-dir`, bucketed per
   *"alice expected 200, got 486 Busy Here"*). The class is `status_<code>`,
   `timeout`, `unexpected`, `rfc_audit_fail`, `check_fail`, `panic`,
   `transport` or `unparseable`; a failed call's case bucket is the step it
-  failed at, `<who>[:<goal kind>#<goal index>]@<barrier>`.
+  failed at, `<who>[:<goal kind>#<goal index>]@<barrier>`. A `degraded` call's
+  case is its failed exchanges, `<side>.<method>.<code|unanswered>`. A failed
+  or degraded call that ran unrecorded is a *message sample* instead: its own
+  message ladder (each message, its offset, the copies received and re-sent)
+  and its outcome record, without headers or bodies.
 - **Live report**: `http://<metrics-addr>/` (printed at startup) renders the
   same page from the running reporter, with the rate and drain controls.
 - **stderr**: a status line every 5 s.
@@ -309,7 +313,16 @@ The report is written to `--out-dir`, bucketed per
 Sampling is bounded: a call records when it is among the first `--sample-cap`
 of its scenario or in its scenario's fixed share of 1 in
 `--background-record-every`. An error burst thus never raises the recording
-cost. A non-sampled failure still gets a stub page with its reason.
+cost. A failed call that did not record still leaves a message sample, built
+from the message tally every call keeps, up to `--sample-cap` of them per
+bucket beside its recorded callflows: the first failures of each class and
+case always have a page.
+
+The ladder and the headline count a copy of a message as a re-send or a
+duplicate only when it repeats a message of the call: a request of the same
+To-tag, CSeq and method, a response of the same status, CSeq, RSeq and To-tag.
+The PRACKs of forked early dialogs share a CSeq number (RFC 3261 §12.2.1.1)
+and are each a message of their own.
 
 ### Calls across an incident
 
@@ -385,7 +398,13 @@ A scenario declares the endings it accepts as named branches
 `early_media_rejected`, `abandoned`, `answered_despite_cancel`,
 `answered_before_cancel`, `transfer_declined`, or a scenario-named predicate. A
 call that settles on one classes `ok` and counts under its branch; it still runs
-the RFC audit and the checks. Every other ending fails under its cause's class.
+the RFC audit and the checks. An accepted call with a failed in-dialog exchange
+(a request of any side answered non-2xx, or left unanswered, the BYE aside)
+classes `degraded` instead, counted apart from ok and failed calls in the
+headline, the series and `load-result.json`; a refusal one of the call's own
+UAs sent, relayed by the SUT, degrades nothing. The judgement reads the call's
+wire facts, so it needs the outcome records the binary always writes. Every
+other ending fails under its cause's class.
 
 How a SUT refuses a call under overload is its own convention, so a run that
 drives overload declares that final (`--overload-reject 503`, or

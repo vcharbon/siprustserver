@@ -51,6 +51,7 @@
       "description": "The run's headline figures as of this doc.",
       "$ref": "#/$defs/Progress",
       "default": {
+        "degraded": 0,
         "draining": false,
         "elapsedMs": 0,
         "failed": 0,
@@ -668,6 +669,13 @@
       "description": "The run's headline figures as of the doc.",
       "type": "object",
       "properties": {
+        "degraded": {
+          "description": "Calls ended on an accepted branch with a failed in-dialog exchange\n(the `degraded` class): neither ok nor failed.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
         "draining": {
           "description": "The run was drained: it places no new call.",
           "type": "boolean"
@@ -679,7 +687,7 @@
           "minimum": 0
         },
         "failed": {
-          "description": "Calls ended in failure: every class but `ok` and `rejected`.",
+          "description": "Calls ended in failure: every class but `ok`, `degraded` and\n`rejected`.",
           "type": "integer",
           "format": "uint64",
           "minimum": 0
@@ -709,7 +717,7 @@
           "minimum": 0
         },
         "ok": {
-          "description": "Calls ended on an accepted branch.",
+          "description": "Calls ended on an accepted branch with every exchange answered.",
           "type": "integer",
           "format": "uint64",
           "minimum": 0
@@ -944,6 +952,13 @@
       "description": "One window of the run's time series: what changed between its start and\nits end.",
       "type": "object",
       "properties": {
+        "degraded": {
+          "description": "Calls ended degraded in the window (as [`Progress::degraded`]).",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
         "failed": {
           "description": "Calls ended in failure in the window (as [`Progress::failed`]).",
           "type": "integer",

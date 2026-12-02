@@ -100,7 +100,9 @@ impl LadderAgg {
         let label = class.label();
         match class {
             ResultClass::Ok | ResultClass::Rejected => {}
-            ResultClass::RfcAuditFail | ResultClass::CheckFail => {
+            // A failed exchange of an accepted call, read after the call:
+            // charged to no arrow.
+            ResultClass::Degraded | ResultClass::RfcAuditFail | ResultClass::CheckFail => {
                 *self.after_call.entry(label).or_default() += 1
             }
             _ => {

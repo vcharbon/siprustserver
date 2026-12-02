@@ -25,9 +25,14 @@ pub struct Progress {
     pub placed: u64,
     /// Calls placed and not ended yet.
     pub in_flight: u64,
-    /// Calls ended on an accepted branch.
+    /// Calls ended on an accepted branch with every exchange answered.
     pub ok: u64,
-    /// Calls ended in failure: every class but `ok` and `rejected`.
+    /// Calls ended on an accepted branch with a failed in-dialog exchange
+    /// (the `degraded` class): neither ok nor failed.
+    #[serde(default)]
+    pub degraded: u64,
+    /// Calls ended in failure: every class but `ok`, `degraded` and
+    /// `rejected`.
     pub failed: u64,
     /// Calls of the `rejected` class: refused before any datagram.
     pub rejected: u64,
@@ -67,6 +72,9 @@ pub struct SeriesPoint {
     pub placed: u64,
     /// Calls ended ok in the window.
     pub ok: u64,
+    /// Calls ended degraded in the window (as [`Progress::degraded`]).
+    #[serde(default)]
+    pub degraded: u64,
     /// Calls ended in failure in the window (as [`Progress::failed`]).
     pub failed: u64,
     /// Calls refused before any datagram or shed at the cap in the window.
@@ -87,10 +95,15 @@ pub struct SeriesPoint {
 }
 
 impl SeriesPoint {
+    /// Calls that ran and ended in the window: ok, degraded or failed.
+    pub fn ended(&self) -> u64 {
+        self.ok + self.degraded + self.failed
+    }
+
     /// The failed share of the calls that ran and ended in the window, in
     /// percent; `None` when none ended.
     pub fn error_pct(&self) -> Option<f64> {
-        let ended = self.ok + self.failed;
+        let ended = self.ended();
         (ended > 0).then(|| self.failed as f64 * 100.0 / ended as f64)
     }
 
@@ -116,7 +129,7 @@ impl SeriesPoint {
     /// Retransmissions received and re-sent per call that ran and ended in the
     /// window; `None` when none ended.
     pub fn retransmissions_per_call(&self) -> Option<f64> {
-        let ended = self.ok + self.failed;
+        let ended = self.ended();
         let retr = self.retransmissions_received + self.retransmissions_resent;
         (ended > 0).then(|| retr as f64 / ended as f64)
     }
@@ -124,7 +137,7 @@ impl SeriesPoint {
     /// Whether the window holds a call's end-to-end latency: some call that
     /// ran ended in it.
     pub fn has_latency(&self) -> bool {
-        self.ok + self.failed > 0
+        self.ended() > 0
     }
 }
 

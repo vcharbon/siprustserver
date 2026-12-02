@@ -84,8 +84,11 @@ struct Inner {
     checkpoints: BTreeMap<(ScenarioId, &'static str), Hist>,
     /// SIP round trips per scenario and exchange (`Hist::round_trip` bounds).
     rtt: BTreeMap<(ScenarioId, Exchange), Hist>,
-    /// Samples stored per bucket.
+    /// Samples of recorded calls stored per bucket.
     sample_taken: BTreeMap<Bucket, u32>,
+    /// Message samples of unrecorded calls stored per bucket, apart from the
+    /// recorded ones.
+    message_taken: BTreeMap<Bucket, u32>,
     /// Calls placed per scenario, counted by the sampling gate.
     placed: BTreeMap<ScenarioId, u64>,
     /// Calls that ran recorded, per scenario.
@@ -280,7 +283,9 @@ impl Reporter {
             }
         }
         match outcome {
-            CallOutcome::Ok { branch } => *g.branches.entry((scenario, branch)).or_default() += 1,
+            CallOutcome::Ok { branch } | CallOutcome::Degraded { branch, .. } => {
+                *g.branches.entry((scenario, branch)).or_default() += 1
+            }
             CallOutcome::Step { at, .. } => {
                 *g.failed_steps.entry((scenario, *at)).or_default() += 1
             }
@@ -314,6 +319,42 @@ impl Reporter {
             let at_ms = self.ms_since_start(Instant::now());
             g.live.note_failure(at_ms, &key, page);
         }
+    }
+
+    /// Whether a message sample is still wanted for `(scenario, class,
+    /// case)`: its bucket holds fewer than `sample_cap` of them, whatever the
+    /// samples of recorded calls it holds.
+    pub fn wants_message_sample(
+        &self,
+        scenario: ScenarioId,
+        class: &ResultClass,
+        case: &str,
+    ) -> bool {
+        let g = self.inner.lock().unwrap();
+        let key = (scenario, class.label(), case.to_string());
+        g.message_taken.get(&key).copied().unwrap_or(0) < self.cfg.sample_cap
+    }
+
+    /// Store `sample`, the message sample of a call that ran unrecorded, in
+    /// its `(scenario, class, case)` bucket when the bucket holds fewer than
+    /// `sample_cap` message samples: in addition to the samples of recorded
+    /// calls, which it never displaces. Whether it was stored.
+    pub fn store_message_sample(
+        &self,
+        scenario: ScenarioId,
+        class: &ResultClass,
+        case: &str,
+        sample: RenderedSample,
+    ) -> bool {
+        let key = (scenario, class.label(), case.to_string());
+        let mut g = self.inner.lock().unwrap();
+        let taken = g.message_taken.entry(key.clone()).or_default();
+        if *taken >= self.cfg.sample_cap {
+            return false;
+        }
+        *taken += 1;
+        g.samples.entry(key).or_default().push(sample);
+        true
     }
 
     /// Fold the measured SIP round trips of one finished `scenario` call into
@@ -390,6 +431,7 @@ mod inspect;
 mod judge;
 mod ladder;
 mod live;
+pub mod message_page;
 mod pages;
 mod prometheus;
 mod series;
