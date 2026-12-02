@@ -106,10 +106,10 @@ async fn a_repeated_opening_is_followed_by_both_far_addresses_sent_anew_and_take
 async fn an_unsettled_command_past_the_tables_lifetime_is_sent_under_a_new_cookie() {
     let bench = Bench::new().await;
     let first = unanswered(&bench, callee()).await;
-    tokio::time::sleep(Duration::from_secs(30)).await;
+    tokio::time::sleep(Duration::from_secs(35)).await;
     let retry = unanswered(&bench, callee()).await;
-    assert_eq!(retry.cookie(), first.cookie(), "the queue's last retry");
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(retry.cookie(), first.cookie(), "the queue's last retry, 36 s on at most");
+    tokio::time::sleep(Duration::from_secs(4)).await;
     let late = unanswered(&bench, callee()).await;
     assert_ne!(late.cookie(), first.cookie());
     assert_eq!(bench.port.retries(), 1);
@@ -126,7 +126,7 @@ async fn the_retry_table_holds_no_more_than_its_bound_and_lets_expired_entries_g
         unanswered(&bench, release).await;
     }
     assert_eq!(bench.port.retries(), 3);
-    tokio::time::sleep(Duration::from_secs(40)).await;
+    tokio::time::sleep(Duration::from_secs(45)).await;
     unanswered(&bench, callee()).await;
     assert_eq!(bench.port.retries(), 1);
 }
