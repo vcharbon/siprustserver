@@ -162,6 +162,10 @@ pub struct Args {
     /// to, on `/insert/jsonline` with `_stream_fields=run,source,stream`.
     #[arg(long)]
     pub records_url: Option<String>,
+    /// A header whose first value each record's legs state from the INVITE
+    /// that opened them (the SUT's own call reference, say); repeatable.
+    #[arg(long = "record-leg-header", value_name = "NAME")]
+    pub record_leg_headers: Vec<String>,
     /// Print the id of every shape with a load body the registry holds, one
     /// per line, and exit without placing a call.
     #[arg(long, default_value_t = false)]
@@ -436,7 +440,8 @@ pub(super) fn outcome_sink(
     let file =
         args.records_file.clone().unwrap_or_else(|| args.out_dir.join("call-outcomes.jsonl"));
     let logs = args.records_url.as_deref().map(LogsTarget::parse).transpose().map_err(invalid)?;
-    Ok(OutcomeSink::new(&run, source, stream, &file, logs)?.with_call_id_tag(tag))
+    let sink = OutcomeSink::new(&run, source, stream, &file, logs)?.with_call_id_tag(tag);
+    Ok(sink.with_leg_headers(args.record_leg_headers.clone()))
 }
 
 /// The run's [`Correlation`] from `--correlate` and the header knobs.

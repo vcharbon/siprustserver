@@ -19,6 +19,9 @@ impl HeldBytes for WireFacts {
             final_code: _,
             final_cause,
             final_retry_after_s: _,
+            final_server,
+            final_user_agent,
+            sent_finals,
             early_media: _,
             cancelled: _,
             bye: _,
@@ -32,9 +35,13 @@ impl HeldBytes for WireFacts {
             sealed: _,
             failures_at_seal: _,
             teardown_released: _,
+            leg_headers: _,
         } = self;
         call_id.held_bytes()
             + final_cause.held_bytes()
+            + final_server.held_bytes()
+            + final_user_agent.held_bytes()
+            + finals_held(sent_finals)
             + received.held_bytes()
             + failures.held_bytes()
             + legs.held_bytes()
@@ -47,21 +54,34 @@ impl HeldBytes for LegFacts {
     fn held_bytes(&self) -> usize {
         let LegFacts {
             role,
+            call_id,
+            headers,
             invite_cseq: _,
             final_code: _,
             early_media: _,
             cancelled: _,
             received,
             failures,
+            sent_finals,
             pending,
             finals,
         } = self;
         role.held_bytes()
+            + finals_held(sent_finals)
+            + call_id.held_bytes()
+            + headers.iter().map(|(n, v)| n.held_bytes() + v.held_bytes()).sum::<usize>()
+            + headers.capacity() * std::mem::size_of::<(String, String)>()
             + received.held_bytes()
             + failures.held_bytes()
             + pending.held_bytes()
             + finals.held_bytes()
     }
+}
+
+/// The heap bytes of a side's sent finals.
+fn finals_held(sent: &Vec<(String, u16)>) -> usize {
+    sent.iter().map(|(m, _)| m.held_bytes()).sum::<usize>()
+        + sent.capacity() * std::mem::size_of::<(String, u16)>()
 }
 
 impl HeldBytes for LegRequest {

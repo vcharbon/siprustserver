@@ -4,6 +4,15 @@ use serde_json::json;
 use super::*;
 use crate::outcome::wire::{Awaiting, LegFacts, LegRequest, WireFailure};
 
+/// `stated`, a `failures` entry, with every key it does not state null.
+fn entry(stated: Value) -> Value {
+    let mut full = failure(0, "", None);
+    for (k, v) in stated.as_object().expect("an entry is an object") {
+        full[k] = v.clone();
+    }
+    full
+}
+
 /// A `method` request first sent at `sent_at`, awaiting its final.
 fn awaiting(method: &str, sent_at: i64) -> Awaiting {
     Awaiting { method: method.into(), sent_at, placed: 0, setup_refused: false }
@@ -52,7 +61,7 @@ fn timeout() -> CallOutcome {
 }
 
 fn record(wire: &WireFacts, outcome: &CallOutcome) -> Value {
-    build(&META, wire, outcome, 9_000).expect("a placed call has a record")
+    build(&META, wire, outcome, 9_000, &Produced::default()).expect("a placed call has a record")
 }
 
 /// An answered call torn down by its BYE: `answered`, released, no reason.
@@ -143,7 +152,7 @@ fn after_answer_the_dialog_facts_name_the_ending() {
     assert_eq!(r["ending"], "cut");
     assert_eq!(
         r["failures"][0],
-        json!({ "at_ms": 2_000, "kind": "dialog_request", "method": "INVITE", "code": 481 })
+        entry(json!({ "at_ms": 2_000, "kind": "dialog_request", "method": "INVITE", "code": 481 }))
     );
     let r = record(&WireFacts { bye: Some(None), ..answered() }, &timeout());
     assert_eq!(
@@ -193,7 +202,12 @@ fn a_step_timeout_after_answer_is_a_failure_whatever_the_teardown() {
         assert_eq!(r["ending"], "answered");
         assert_eq!(
             r["failures"],
-            json!([{ "at_ms": 9_000, "kind": "protocol", "detail": "step established timed out" }])
+            json!([entry(json!({
+                "at_ms": 9_000,
+                "kind": "protocol",
+                "step": "established",
+                "detail": format!("step established timed out: {}", step_cause(&outcome)),
+            }))])
         );
     }
     assert_eq!(
@@ -260,7 +274,7 @@ fn a_leg_record_states_its_received_requests() {
             "body_hex": "5349502f322e3020353033",
         }])
     );
-    assert!(r["legs"][1].get("received").is_none());
+    assert_eq!(r["legs"][1]["received"], json!([]));
 }
 
 /// A call refused before any datagram, or one that sent no INVITE, has no
@@ -268,8 +282,22 @@ fn a_leg_record_states_its_received_requests() {
 #[test]
 #[ignore = "slow lane: loadgen"]
 fn a_call_never_placed_has_no_record() {
-    assert!(build(&META, &placed(), &CallOutcome::Rejected("key_in_flight"), 1).is_none());
-    assert!(build(&META, &WireFacts::default(), &CallOutcome::Panic("p".into()), 1).is_none());
+    assert!(build(
+        &META,
+        &placed(),
+        &CallOutcome::Rejected("key_in_flight"),
+        1,
+        &Produced::default()
+    )
+    .is_none());
+    assert!(build(
+        &META,
+        &WireFacts::default(),
+        &CallOutcome::Panic("p".into()),
+        1,
+        &Produced::default()
+    )
+    .is_none());
 }
 
 /// Every in-dialog request (the BYE aside) left without a final when the call
@@ -283,7 +311,7 @@ fn an_unanswered_in_dialog_request_is_a_failure_without_a_code() {
     let r = record(&wire, &timeout());
     assert_eq!(
         r["failures"],
-        json!([{ "at_ms": 9_000, "kind": "dialog_request", "method": "INVITE" }])
+        json!([entry(json!({ "at_ms": 9_000, "kind": "dialog_request", "method": "INVITE" }))])
     );
 }
 
@@ -339,13 +367,113 @@ fn a_leg_s_failed_request_is_a_failure_naming_the_leg() {
         &WireFacts { legs: vec![callee], bye: Some(Some(200)), ..answered() },
         &ok(),
         50,
+        &Produced::default(),
     )
     .unwrap();
     assert_eq!(
         r["failures"],
         serde_json::json!([
-            { "at_ms": 7, "kind": "dialog_request", "method": "REFER", "code": 503, "leg": "callee" },
-            { "at_ms": 50, "kind": "dialog_request", "method": "INFO", "leg": "callee" },
+            entry(
+                json!({ "at_ms": 7, "kind": "dialog_request", "method": "REFER", "code": 503, "leg": "callee" })
+            ),
+            entry(
+                json!({ "at_ms": 50, "kind": "dialog_request", "method": "INFO", "leg": "callee" })
+            ),
         ])
+    );
+}
+
+/// The cause of the step `outcome` failed at, as a failure's detail states it.
+fn step_cause(outcome: &CallOutcome) -> String {
+    match outcome {
+        CallOutcome::Step { cause, .. } => cause.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// The final's source: a final of the code a callee leg's own INVITE drew is
+/// that leg's, relayed; another the SUT's own; both with the final's Server
+/// and User-Agent. No final, no source.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn the_final_names_its_source() {
+    let busy = LegFacts { role: "bob".into(), final_code: Some(486), ..LegFacts::default() };
+    let relayed = WireFacts {
+        legs: vec![busy.clone()],
+        final_server: Some("sut/1.0".into()),
+        ..rejected(486, None)
+    };
+    assert_eq!(
+        record(&relayed, &ok())["final_source"],
+        json!({ "leg": "bob", "server": "sut/1.0", "user_agent": null })
+    );
+    let own =
+        WireFacts { legs: vec![busy], final_user_agent: Some("ua".into()), ..rejected(480, None) };
+    assert_eq!(
+        record(&own, &ok())["final_source"],
+        json!({ "leg": null, "server": null, "user_agent": "ua" })
+    );
+    assert_eq!(record(&placed(), &timeout())["final_source"], Value::Null);
+}
+
+/// The record states the case of loadgen's class, null for none, and the
+/// messages each side crossed by label: what the side sent and re-sent,
+/// what it received and received again.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn the_record_states_its_case_and_each_side_s_messages() {
+    use crate::mux::{ArrowKey, ArrowStat};
+    let arrow = |from: &str, to: &str, label: &str, nth: u32, stat: (u64, u64, u64)| {
+        let key = ArrowKey { from: from.into(), to: to.into(), label: label.into(), nth };
+        let (count, duplicates, resent) = stat;
+        (key, ArrowStat { count, duplicates, resent, offset_ms_sum: 0.0 })
+    };
+    let arrows = [
+        arrow("alice", "SUT", "INVITE", 1, (1, 0, 2)),
+        arrow("SUT", "alice", "200 (INVITE)", 1, (1, 1, 0)),
+        arrow("alice", "SUT", "PRACK", 1, (1, 0, 0)),
+        arrow("alice", "SUT", "PRACK", 2, (1, 0, 1)),
+        arrow("SUT", "bob", "INVITE", 1, (1, 3, 0)),
+    ];
+    let produced = Produced { case: "alice-ack-0@established", messages: &arrows };
+    let r = build(&META, &answered(), &timeout(), 9_000, &produced).unwrap();
+    assert_eq!(r["producer_case"], "alice-ack-0@established");
+    let counts = |sent, resent, received, duplicates| json!({ "sent": sent, "resent": resent, "received": received, "duplicates": duplicates });
+    assert_eq!(
+        r["messages"],
+        json!({
+            "alice": {
+                "INVITE": counts(1, 2, 0, 0),
+                "200 (INVITE)": counts(0, 0, 1, 1),
+                "PRACK": counts(2, 1, 0, 0),
+            },
+            "bob": { "INVITE": counts(0, 0, 1, 3) },
+        })
+    );
+    assert_eq!(record(&answered(), &ok())["producer_case"], Value::Null);
+}
+
+/// A failure of loadgen's own result names its rule (an RFC rule id, a
+/// check), or the step and the code a wrong status drew.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn a_result_failure_names_its_rule_or_step() {
+    let finding = sip_net_testkit::RfcFinding {
+        rule: "ack-cseq-matches-invite".to_string(),
+        lane: "10.0.0.1:5060".to_string(),
+        detail: "d".to_string(),
+        advisory: false,
+        offending: None,
+        charged: None,
+        counterpart: None,
+    };
+    let wire = WireFacts { bye: Some(Some(200)), ..answered() };
+    let r = record(&wire, &CallOutcome::RfcAuditFail(vec![finding]));
+    assert_eq!(r["failures"][0]["rule"], "ack-cseq-matches-invite");
+    let transport = step(StepError::Transport { who: "alice".into(), detail: "x".into() });
+    let r = record(&rejected(503, None), &transport);
+    assert_eq!(
+        (r["failures"][0]["kind"].clone(), r["failures"][0]["step"].clone()),
+        (json!("transport"), json!("established"))
     );
 }

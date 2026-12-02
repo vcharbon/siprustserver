@@ -40,6 +40,33 @@ fn records_reach_the_file_and_the_counters() {
     ), "{text}");
 }
 
+/// The file a live run's reader opens ends on a newline after every write:
+/// records reach it as whole lines, a batch past the gathering bound in one
+/// write, the rest when the writer writes what it gathered.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn the_file_ends_on_a_whole_record_between_writes() {
+    let dir = scratch("lines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("records.jsonl");
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(&path).unwrap();
+    let mut lines = Lines::new(file, path.clone());
+    let pad = "x".repeat(3_000);
+    let mut sizes = Vec::new();
+    for n in 0..60 {
+        lines.push(&json!({ "n": n, "pad": pad }));
+        let text = std::fs::read(&path).unwrap();
+        assert!(text.is_empty() || text.ends_with(b"\n"), "a partial line after record {n}");
+        sizes.push(text.len());
+    }
+    lines.write();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(sizes.iter().any(|&s| s > 0), "a batch past the bound is written at once");
+    assert_eq!(text.lines().count(), 60);
+    assert!(text.lines().all(|l| serde_json::from_str::<Value>(l).is_ok()));
+}
+
 /// With a VictoriaLogs target, the records go out as one jsonline POST whose
 /// lines carry `_time` (the record's end), the record verbatim in `_msg`, and
 /// its stream and grouping fields.

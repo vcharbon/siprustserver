@@ -250,6 +250,13 @@ impl CallTally {
         }
     }
 
+    /// The arrows the call crossed so far, in first-seen order; the tally
+    /// stays open.
+    pub fn snapshot(&self) -> Vec<(ArrowKey, ArrowStat)> {
+        let g = self.state.lock().unwrap();
+        g.entries.iter().map(|e| (e.arrow.clone(), e.stat)).collect()
+    }
+
     /// The call's tally, for its scenario's ladder. The tally is then closed
     /// and emptied: a later datagram (a late copy, a resender still running)
     /// is not tallied, and nothing of the call stays held.

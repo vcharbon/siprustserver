@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "call-outcome.v1.schema.json",
-  "$comment": "minor 5",
+  "$comment": "minor 6",
   "title": "call-outcome.v1",
   "description": "One record per call a caller-side generator placed, written once when the generator is done with the call, whatever path it took. It states what the caller observed; it never judges it. The classifier compares it with the treatment catalog. Times are Unix epoch milliseconds. ADR-0049.",
   "type": "object",
@@ -86,6 +86,16 @@
       "minimum": 200,
       "maximum": 699
     },
+    "final_source": {
+      "description": "Who sent the INVITE's final, as the generator saw it: `leg`, the callee leg (its catalog role) whose own INVITE drew a final of that code, which the system under test relayed, else null, the system under test's own; `server` and `user_agent`, the final's Server and User-Agent values (null when absent). Null when no final arrived; absent from a generator that plays the caller only.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "leg": { "type": ["string", "null"], "pattern": "^[a-z][a-z0-9_]*$" },
+        "server": { "type": ["string", "null"] },
+        "user_agent": { "type": ["string", "null"] }
+      }
+    },
     "reason": {
       "description": "The failure key. With a final: the first value of its Reason header normalised to `<protocol>;cause=<n>` with the protocol lowercased (`q.850;cause=34`, `sip;cause=503`), or the status code alone (`486`) when it has no readable first value with a cause; the reason phrase is never used. Without a final: `timeout` (no final before the setup deadline), `transport` (a send or receive failed at the socket) or `protocol` (the generator stopped the call on a message it could not accept). Null on an answered call.",
       "anyOf": [
@@ -111,7 +121,7 @@
       "default": []
     },
     "received": {
-      "description": "The in-dialog requests the caller received (ACK aside), a retransmission once, the first 8: what each said, for a treatment that relays an in-dialog request to the caller. Absent when none.",
+      "description": "The in-dialog requests the caller received (ACK aside), a retransmission once, the first 8: what each said, for a treatment that relays an in-dialog request to the caller. Empty, or absent, when none.",
       "type": "array",
       "maxItems": 8,
       "items": { "$ref": "#/$defs/received_request" }
@@ -121,8 +131,20 @@
       "type": "array",
       "items": { "$ref": "#/$defs/leg" }
     },
+    "messages": {
+      "description": "The messages each side the generator played crossed, by side (the caller's lane name, each leg's role) and message label (the request method, or the status and CSeq method: `200 (INVITE)`): `sent`, the distinct messages it sent; `resent`, the copies of them it sent again; `received`, the distinct messages it received; `duplicates`, the copies of them it received again. A request of its own To-tag, CSeq and method, or a response of its own status, CSeq, RSeq and To-tag, is one distinct message. Absent from a generator that does not count them.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": { "$ref": "#/$defs/message_counts" }
+      }
+    },
     "producer_verdict": {
       "description": "The generator's own class of the call (a SIPp exit label, a loadgen result class or accepted branch), kept for analysis. The classifier never reads it.",
+      "type": ["string", "null"]
+    },
+    "producer_case": {
+      "description": "The generator's own refinement of `producer_verdict` (a loadgen case: the failed step, the RFC rule or check ids, the failed exchanges of a degraded call), kept for analysis. Null without one. The classifier never reads it.",
       "type": ["string", "null"]
     },
     "ext": {
@@ -209,23 +231,31 @@
           "enum": ["dialog_request", "protocol", "transport", "generator"]
         },
         "method": {
-          "description": "The request method concerned, when there is one.",
-          "type": "string"
+          "description": "The request method concerned; null or absent when there is none.",
+          "type": ["string", "null"]
         },
         "code": {
-          "description": "The status code received, when there is one.",
-          "type": "integer",
+          "description": "The status code received; null or absent when there is none.",
+          "type": ["integer", "null"],
           "minimum": 100,
           "maximum": 699
         },
         "leg": {
-          "description": "The callee leg (its catalog role) whose own in-dialog request failed; absent for the caller's.",
-          "type": "string",
+          "description": "The callee leg (its catalog role) whose own in-dialog request failed; null or absent for the caller's.",
+          "type": ["string", "null"],
           "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "rule": {
+          "description": "The generator's rule the failure states: an RFC rule id, a check's `<on>.<field>`; null or absent when none.",
+          "type": ["string", "null"]
+        },
+        "step": {
+          "description": "The generator's step the call failed at; null or absent when none.",
+          "type": ["string", "null"]
         },
         "detail": {
           "description": "A short bounded text: the RFC rule id followed by its charged party, lane and finding, the step that failed, the message received.",
-          "type": "string"
+          "type": ["string", "null"]
         }
       }
     },
@@ -235,6 +265,15 @@
       "required": ["role", "ending", "final_code"],
       "properties": {
         "role": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "call_id": {
+          "description": "The Call-ID of the INVITE that opened the leg.",
+          "type": ["string", "null"]
+        },
+        "headers": {
+          "description": "The first value of each header the generator was asked to read from the INVITE that opened the leg (the system under test's own call reference, say), by header name as asked.",
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
         "ending": {
           "description": "How the leg ended, from the callee side, in the caller's `ending` vocabulary. `rejected` is a non-2xx final the leg sent.",
           "enum": ["answered", "rejected", "abandoned", "timeout", "cut", "stranded", "failed"]
@@ -250,11 +289,23 @@
           "default": false
         },
         "received": {
-          "description": "The in-dialog requests the leg received (ACK and CANCEL aside), a retransmission once, the first 8: what each said, for a treatment whose leg opens only after an in-dialog consult (treatment-catalog.v1 `after_consult`).",
+          "description": "The in-dialog requests the leg received (ACK and CANCEL aside), a retransmission once, the first 8: what each said, for a treatment whose leg opens only after an in-dialog consult (treatment-catalog.v1 `after_consult`). Empty, or absent, when none.",
           "type": "array",
           "maxItems": 8,
           "items": { "$ref": "#/$defs/received_request" }
         }
+      }
+    },
+    "message_counts": {
+      "description": "One message label's counts on one side.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sent", "resent", "received", "duplicates"],
+      "properties": {
+        "sent": { "type": "integer", "minimum": 0 },
+        "resent": { "type": "integer", "minimum": 0 },
+        "received": { "type": "integer", "minimum": 0 },
+        "duplicates": { "type": "integer", "minimum": 0 }
       }
     },
     "received_request": {

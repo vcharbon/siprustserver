@@ -9,7 +9,9 @@ use scenario_harness::CheckNote;
 use super::verdict::Audit;
 use crate::class::{CallOutcome, ResultClass};
 use crate::ctx::CallCtx;
+use crate::outcome::{record::final_leg, CallWire};
 use crate::report::{CallEvidence, RenderedSample};
+use scenario_harness::StepError;
 
 /// What the record states beside the outcome.
 pub(super) struct Classed<'a> {
@@ -22,15 +24,38 @@ pub(super) struct Classed<'a> {
     pub(super) checks: &'a [CheckNote],
 }
 
-/// Record `outcome` of class `class` with the reporter, under its case (the
+/// The case of `outcome` ([`CallOutcome::case`], at the call's last phase);
+/// a step that drew a wrong final to the INVITE names who sent it, from
+/// `wire`'s facts: `.by-<leg>` for a callee leg's final the SUT relayed,
+/// `.by-sut` for the SUT's own.
+pub(super) fn case_of(outcome: &CallOutcome, ctx: &CallCtx, wire: Option<&CallWire>) -> String {
+    let case = outcome.case(ctx.phases().last().map(|(name, _)| *name));
+    let (CallOutcome::Step { cause: StepError::WrongStatus { got, .. }, .. }, Some(wire)) =
+        (outcome, wire)
+    else {
+        return case;
+    };
+    let facts = wire.facts();
+    if facts.final_code != Some(*got) {
+        return case;
+    }
+    format!("{case}.by-{}", final_leg(&facts).unwrap_or("sut"))
+}
+
+/// Record `outcome` of class `class` with the reporter, under its `case` (the
 /// rule, failed check or failed step that keys the sample buckets and the
 /// counts). Only a recorded call is a sample: its page states the binding
 /// banner and its checks, and a failed one its phase-annotated detail.
-pub(super) fn record(outcome: &CallOutcome, class: &ResultClass, a: &Audit<'_>, c: Classed<'_>) {
+pub(super) fn record(
+    outcome: &CallOutcome,
+    class: &ResultClass,
+    case: &str,
+    a: &Audit<'_>,
+    c: Classed<'_>,
+) {
     let checkpoints = a.ctx.take_checkpoints();
-    let case = outcome.case(a.ctx.phases().last().map(|(name, _)| *name));
     let recorded = a.binder.is_recording();
-    let sample = match recorded && a.reporter.wants_sample(a.id, class, &case) {
+    let sample = match recorded && a.reporter.wants_sample(a.id, class, case) {
         true => {
             let detail = phase_annotated_detail(outcome.detail(), a.ctx);
             let html =
@@ -44,7 +69,7 @@ pub(super) fn record(outcome: &CallOutcome, class: &ResultClass, a: &Audit<'_>, 
         false => None,
     };
     let evidence = CallEvidence { recorded, accepted: c.accepted, sample };
-    a.reporter.record(a.id, outcome, &case, c.e2e, &checkpoints, evidence);
+    a.reporter.record(a.id, outcome, case, c.e2e, &checkpoints, evidence);
 }
 
 /// A failed call's one-line `detail` with the call's diagnostic notes (the

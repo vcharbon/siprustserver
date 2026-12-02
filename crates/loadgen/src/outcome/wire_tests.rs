@@ -188,6 +188,43 @@ async fn each_leg_keeps_its_first_final() {
     assert!(f.legs[1].cancelled);
 }
 
+/// Each leg keeps the Call-ID of the INVITE that opened it and the first
+/// value of each named header that INVITE carried, cut to its bound; a header
+/// it lacks is not stated.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn each_leg_keeps_its_call_id_and_the_named_headers() {
+    let names: Arc<[String]> = Arc::from(["X-Call-Ref".to_string(), "X-Absent".to_string()]);
+    let wire = CallWire::new(Clock::test_at(0)).with_leg_headers(names);
+    let long = "r".repeat(LEG_HEADER_VALUE_MAX + 20);
+    let extra = format!("X-Call-Ref: ref-1\r\nX-Call-Ref: ref-2\r\n");
+    let f = feed(
+        &wire,
+        &[
+            (
+                Side::Leg("bob"),
+                Dir::In,
+                msg("INVITE sip:p@h SIP/2.0", "b1", "1 INVITE", "", &extra),
+            ),
+            (
+                Side::Leg("bob2"),
+                Dir::In,
+                msg(
+                    "INVITE sip:q@h SIP/2.0",
+                    "b2",
+                    "1 INVITE",
+                    "",
+                    &format!("X-Call-Ref: {long}\r\n"),
+                ),
+            ),
+        ],
+    );
+    assert_eq!(f.legs[0].call_id.as_deref(), Some("b1"));
+    assert_eq!(f.legs[0].headers, vec![("X-Call-Ref".to_string(), "ref-1".to_string())]);
+    assert_eq!(f.legs[1].call_id.as_deref(), Some("b2"));
+    assert_eq!(f.legs[1].headers[0].1.len(), LEG_HEADER_VALUE_MAX);
+}
+
 /// Once the verdict resolved, the teardown's CANCEL, the 487 it draws and a
 /// leg's late final change no setup fact; the BYE is still followed.
 #[tokio::test(start_paused = true)]
@@ -253,7 +290,7 @@ async fn a_challenged_invite_retried_restarts_the_setup() {
     );
     let meta = crate::outcome::RecordMeta { run: "r", source: "s", stream: "m", shape: "x" };
     let ok = crate::CallOutcome::Ok { branch: "answered" };
-    let r = crate::outcome::build(&meta, &f, &ok, 1).unwrap();
+    let r = crate::outcome::build(&meta, &f, &ok, 1, &Default::default()).unwrap();
     assert_eq!((r["ending"].as_str(), r["final_code"].as_u64()), (Some("answered"), Some(200)));
     assert_eq!(r["failures"], serde_json::json!([]));
 }

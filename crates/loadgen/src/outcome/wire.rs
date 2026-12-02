@@ -19,7 +19,7 @@ use scenario_harness::LossRefusal;
 use sip_clock::Clock;
 use sip_message::header::{cause_key, retry_after_seconds};
 use sip_message::sip_str::SipStr;
-use sip_message::sniff::{header_values, session_description, Identity};
+use sip_message::sniff::{header_value, header_values, session_description, Identity};
 
 use crate::loss_store::LossStore;
 use crate::mux::{Datagram, Dir, Lane, Side, WireTap};
@@ -48,10 +48,31 @@ pub struct WireFailure {
     pub(crate) placed: Option<(u64, u64)>,
 }
 
+/// The longest header value the facts keep ([`LegFacts::headers`], the
+/// final's Server and User-Agent).
+pub const LEG_HEADER_VALUE_MAX: usize = 128;
+
+/// The distinct in-dialog finals a side's facts keep ([`LegFacts::sent_finals`]).
+pub const SENT_FINALS_MAX: usize = 16;
+
+/// Note the in-dialog final `(method, code)` a side sent, once.
+fn note_sent_final(sent: &mut Vec<(String, u16)>, method: &str, code: u16) {
+    let known = sent.iter().any(|(m, c)| m == method && *c == code);
+    if !known && sent.len() < SENT_FINALS_MAX {
+        sent.push((method.to_string(), code));
+    }
+}
+
 /// What one callee leg did with the INVITE that opened it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LegFacts {
     pub role: String,
+    /// The Call-ID of the INVITE that opened the leg.
+    pub call_id: Option<String>,
+    /// The first value of each header the record names
+    /// ([`CallWire::with_leg_headers`]) the opening INVITE carried, in the
+    /// order named, each cut to [`LEG_HEADER_VALUE_MAX`] bytes.
+    pub headers: Vec<(String, String)>,
     /// The CSeq number of the INVITE that opened the leg.
     pub(crate) invite_cseq: Option<u32>,
     /// The final the leg sent to its INVITE.
@@ -65,6 +86,9 @@ pub struct LegFacts {
     pub received: Vec<LegRequest>,
     /// The leg's own in-dialog requests answered with a non-2xx final.
     pub failures: Vec<WireFailure>,
+    /// The in-dialog finals the leg sent (method, code), each once, the
+    /// first [`SENT_FINALS_MAX`]: refusals the leg's own UA authored.
+    pub sent_finals: Vec<(String, u16)>,
     /// The leg's own in-dialog requests awaiting a final, by CSeq number:
     /// their method and when they were first sent.
     pub(crate) pending: Pending,
@@ -97,6 +121,13 @@ pub struct WireFacts {
     pub final_cause: Option<String>,
     /// The delta-seconds of the final's Retry-After, when it carried one.
     pub final_retry_after_s: Option<u32>,
+    /// The final's Server header value, cut to [`LEG_HEADER_VALUE_MAX`].
+    pub final_server: Option<String>,
+    /// The final's User-Agent header value, cut to [`LEG_HEADER_VALUE_MAX`].
+    pub final_user_agent: Option<String>,
+    /// The in-dialog finals the caller sent (method, code), each once, the
+    /// first [`SENT_FINALS_MAX`]: refusals the caller's own UA authored.
+    pub sent_finals: Vec<(String, u16)>,
     pub early_media: bool,
     /// The caller sent a CANCEL before the verdict resolved.
     pub cancelled: bool,
@@ -123,6 +154,9 @@ pub struct WireFacts {
     pub(crate) failures_at_seal: usize,
     /// After the verdict, the generator's teardown BYE drew a 2xx.
     pub teardown_released: bool,
+    /// The headers each leg's opening INVITE is read for
+    /// ([`LegFacts::headers`]).
+    pub(crate) leg_headers: Arc<[String]>,
 }
 
 impl WireFacts {
@@ -162,6 +196,13 @@ impl CallWire {
     /// call's loss-fact store, from now on.
     pub(crate) fn read_losses_from(&self, store: Weak<LossStore>) {
         self.losses.set(store);
+    }
+
+    /// The facts read each callee leg's opening INVITE for the first value of
+    /// each header in `names` ([`LegFacts::headers`]).
+    pub fn with_leg_headers(self, names: Arc<[String]>) -> Self {
+        self.facts.lock().unwrap().leg_headers = names;
+        self
     }
 
     /// The tap the call's mux network feeds.
@@ -288,6 +329,21 @@ impl<'a> Crossed<'a> {
     }
 }
 
+/// The first value of each header of `names` that `raw` carries, cut to
+/// [`LEG_HEADER_VALUE_MAX`] bytes.
+fn leg_headers(names: &[String], raw: &[u8]) -> Vec<(String, String)> {
+    names.iter().filter_map(|n| header_value(raw, n).map(|v| (n.clone(), cut_value(v)))).collect()
+}
+
+/// `v` cut to [`LEG_HEADER_VALUE_MAX`] bytes, on a character boundary.
+fn cut_value(mut v: String) -> String {
+    if v.len() > LEG_HEADER_VALUE_MAX {
+        let at = (0..=LEG_HEADER_VALUE_MAX).rev().find(|&i| v.is_char_boundary(i));
+        v.truncate(at.unwrap_or(0));
+    }
+    v
+}
+
 /// Whether `raw` carries a session description.
 fn has_sdp(raw: &[u8]) -> bool {
     session_description(raw).is_some()
@@ -335,8 +391,11 @@ impl WireFacts {
                 }
                 note_request(&mut self.received, d, now);
             }
-            (Dir::Out, Some(code)) if method == "BYE" && code >= 200 => {
-                self.bye_received = Some(Some(code));
+            (Dir::Out, Some(code)) if code >= 200 => {
+                if method == "BYE" {
+                    self.bye_received = Some(Some(code));
+                }
+                note_sent_final(&mut self.sent_finals, method, code);
             }
             _ => {}
         }
@@ -418,6 +477,8 @@ impl WireFacts {
         self.final_code = None;
         self.final_cause = None;
         self.final_retry_after_s = None;
+        self.final_server = None;
+        self.final_user_agent = None;
         self.early_media = false;
     }
 
@@ -438,6 +499,8 @@ impl WireFacts {
         }
         self.setup_ended_at_ms = Some(now);
         self.final_code = Some(code);
+        self.final_server = header_value(raw, "Server").map(cut_value);
+        self.final_user_agent = header_value(raw, "User-Agent").map(cut_value);
         if code < 300 {
             self.answered_at_ms = Some(now);
         } else {
@@ -478,7 +541,11 @@ impl WireFacts {
             (Dir::In, None, None) => {
                 if id.method == Some("INVITE") && untagged(id) {
                     let (role, invite_cseq) = (role.to_string(), id.cseq);
-                    self.legs.push(LegFacts { role, invite_cseq, ..LegFacts::default() });
+                    let call_id = id.call_id.map(str::to_string);
+                    let headers = leg_headers(&self.leg_headers, d.raw());
+                    let opened =
+                        LegFacts { role, invite_cseq, call_id, headers, ..LegFacts::default() };
+                    self.legs.push(opened);
                 }
             }
             (Dir::In, None, Some(i)) if id.method == Some("CANCEL") => {
@@ -509,6 +576,12 @@ impl WireFacts {
             }
             (Dir::In, Some(code), Some(i)) => {
                 self.legs[i].own_final(id, &crossed.answer(code, d), now)
+            }
+            (Dir::Out, Some(code), Some(i))
+                if code >= 200 && !self.legs[i].opened_by(id) && id.cseq_method.is_some() =>
+            {
+                let method = id.cseq_method.unwrap_or_default();
+                note_sent_final(&mut self.legs[i].sent_finals, method, code);
             }
             (Dir::Out, Some(code), Some(i)) if id.cseq_method == Some("INVITE") => {
                 let leg = &mut self.legs[i];
@@ -548,6 +621,11 @@ impl WireFacts {
 }
 
 impl LegFacts {
+    /// Whether `id` is a response to the INVITE that opened the leg.
+    fn opened_by(&self, id: &Identity<'_>) -> bool {
+        id.cseq_method == Some("INVITE") && id.cseq.is_some() && id.cseq == self.invite_cseq
+    }
+
     /// What the leg crosses after the seal, `d` at `now`: the finals of its
     /// requests the seal left pending, and, when it sent no final to the
     /// INVITE that opened it before the seal, a non-2xx one it sends, which

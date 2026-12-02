@@ -135,7 +135,8 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     run.reporter.record_ringing(ctx.ringing());
     let banner = case.as_ref().map(|c| c.banner.as_str());
     let classed = reporting::Classed { accepted, e2e, banner, checks: &checks };
-    reporting::record(&outcome, &class, &a, classed);
+    let case = reporting::case_of(&outcome, &ctx, wire.as_ref());
+    reporting::record(&outcome, &class, &case, &a, classed);
 
     let fold = after::ladder_fold(&run.reporter, id, &tally, &outcome);
     let excused = binder.loss_refusals(caller.name().to_string());
@@ -144,7 +145,9 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let judged =
         after::Judged { reporter: run.reporter.clone(), state, losses, wire: wire.clone(), views };
     let sink = run.outcomes.clone();
-    let write = after::outcome_write(sink, wire, id, outcome.clone(), ended_at_ms, excused);
+    let produced = after::Producing { tally: tally.clone(), case };
+    let write =
+        after::outcome_write(sink, wire, id, outcome.clone(), (ended_at_ms, produced), excused);
     tail.finish(fold, Box::new(write), Box::new(judged.reading(id)), awaits);
     rtts.finish();
     drop(in_flight);

@@ -328,11 +328,27 @@ that a retransmission gets after the call ends.
 Every placed call writes one `call-outcome.v1` record
 (`tooling/hakit/schemas/call-outcome.v1.schema.json`, ADR-0049 §4): what the
 caller saw on the wire and how each callee leg ended; the result class rides in
-`producer_verdict` only. Records go to `--records-file` (default
-`<out-dir>/call-outcomes.jsonl`) and, with `--records-url`, to VictoriaLogs'
-`/insert/jsonline`. A call never placed writes no record and counts in
-`loadgen_not_placed_total{stream,shape,reason}`. `--list-shapes` prints the
-registered shape ids.
+`producer_verdict` and its case in `producer_case` only. Beside the facts the
+schema names for every producer, a loadgen record states:
+
+- `messages`: per side (`alice`, each leg's role) and message label, the
+  distinct messages sent and their re-sent copies, the distinct messages
+  received and their duplicates: "ACK sent once" reads apart from "ACK never
+  sent";
+- `final_source`: the callee leg whose own final the SUT relayed to the
+  INVITE, else `null` for the SUT's own, and the final's `Server` and
+  `User-Agent`; a wrong-status case names it too (`….by-bob`, `….by-sut`);
+- each leg's `call_id`, and with `--record-leg-header <name>` (repeatable) the
+  first value of that header on the INVITE that opened the leg, to join the
+  SUT's own logs;
+- on each failure, its `step`, `rule`, `method` and `code`, `null` when none.
+
+Records go to `--records-file` (default `<out-dir>/call-outcomes.jsonl`) and,
+with `--records-url`, to VictoriaLogs' `/insert/jsonline`. The file only ever
+grows by whole lines, so a reader of a live run reads whole records; a last
+line without its newline is a write in progress. A call never placed writes
+no record and counts in `loadgen_not_placed_total{stream,shape,reason}`.
+`--list-shapes` prints the registered shape ids.
 
 ---
 

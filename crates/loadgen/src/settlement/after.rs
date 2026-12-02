@@ -13,9 +13,16 @@ use crate::class::CallOutcome;
 use crate::driver::{LossViews, LossViewsSlot};
 use crate::loss_store::LossStore;
 use crate::mux::CallTally;
-use crate::outcome::{CallWire, OutcomeSink};
+use crate::outcome::{CallWire, OutcomeSink, Produced};
 use crate::report::{JudgeBytes, Reporter};
 use crate::scenarios::ScenarioId;
+
+/// What the record states beside the call's wire facts: the case of its
+/// class, and the messages its tally holds when the record is written.
+pub(super) struct Producing {
+    pub(super) tally: Arc<CallTally>,
+    pub(super) case: String,
+}
 
 /// What writes the call's outcome record into `sink` from `wire`'s facts as
 /// they stand when it runs, the call ended at `ended_at_ms`, less the
@@ -25,13 +32,15 @@ pub(super) fn outcome_write(
     wire: Option<CallWire>,
     id: ScenarioId,
     outcome: CallOutcome,
-    ended_at_ms: i64,
+    (ended_at_ms, producing): (i64, Producing),
     excused: impl FnOnce() -> Vec<LossRefusal> + Send,
 ) -> impl FnOnce() + Send {
     move || {
         if let (Some(sink), Some(wire)) = (sink, wire) {
             wire.excuse(&excused());
-            crate::outcome::write_call(&sink, id, &wire.facts(), &outcome, ended_at_ms);
+            let messages = producing.tally.snapshot();
+            let produced = Produced { case: &producing.case, messages: &messages };
+            crate::outcome::write_call(&sink, id, &wire.facts(), &outcome, ended_at_ms, &produced);
         }
     }
 }

@@ -3,7 +3,7 @@
 //! a reader in the same process; plus the per-stream counters of records
 //! written and calls never placed.
 
-use std::io::{BufWriter, Read, Write};
+use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TryRecvError};
@@ -22,8 +22,12 @@ use crate::catalogue::{
 /// The bound on each step of a push (connect, write, read the answer).
 const POST_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// How long after the last push the next batch goes out.
+/// How long after the last push the next batch goes out, and the longest a
+/// record waits for the file.
 const FLUSH_EVERY: Duration = Duration::from_millis(1000);
+
+/// The bytes of whole lines the file writer gathers before one write.
+const LINES_MAX: usize = 64 * 1024;
 
 /// The most records one push carries.
 const BATCH_MAX: usize = 1000;
@@ -47,6 +51,9 @@ pub struct OutcomeSink {
     /// ([`Self::with_call_id_tag`]), so two generators of one run never share
     /// a Call-ID.
     pub call_id_nonce: String,
+    /// The headers whose first value each record's legs state from the
+    /// INVITE that opened them.
+    pub leg_headers: Arc<[String]>,
     records: Records,
     writers: Mutex<Vec<JoinHandle<()>>>,
     counts: Arc<Counts>,
@@ -147,9 +154,8 @@ impl OutcomeSink {
         };
         let (tx, rx) = sync_channel(QUEUE_MAX);
         let (path, c) = (file.to_path_buf(), counts.clone());
-        let file_writer = spawn("outcome-writer", move || {
-            write_loop(rx, BufWriter::new(out), path, push_tx, &c)
-        })?;
+        let file_writer =
+            spawn("outcome-writer", move || write_loop(rx, Lines::new(out, path), push_tx, &c))?;
         writers.insert(0, file_writer);
         let records = Records::Queued(Mutex::new(Some(tx)));
         Ok(Self::assemble([run, source, stream], records, writers, counts))
@@ -173,10 +179,18 @@ impl OutcomeSink {
             source: source.to_string(),
             stream: stream.to_string(),
             call_id_nonce: run.to_string(),
+            leg_headers: Arc::from([]),
             records,
             writers: Mutex::new(writers),
             counts,
         }
+    }
+
+    /// The sink whose records state, for each leg, the first value of each
+    /// header in `names` its opening INVITE carried.
+    pub fn with_leg_headers(mut self, names: Vec<String>) -> Self {
+        self.leg_headers = names.into();
+        self
     }
 
     /// The sink of a generator whose Call-IDs carry `tag` after the run.
@@ -293,12 +307,51 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<JoinH
     std::thread::Builder::new().name(name.into()).spawn(f)
 }
 
-/// Append each record to the file and hand its log line to the pusher; the
-/// file is flushed every [`FLUSH_EVERY`] and when the sink closes.
+/// The records file's writer: whole lines gathered, each batch handed to the
+/// file in one `write_all`, so between two writes the file ends on a newline
+/// and a reader of a live run reads whole records. A last line without its
+/// newline is a write in progress.
+struct Lines {
+    file: std::fs::File,
+    path: PathBuf,
+    gathered: Vec<u8>,
+    written_at: Instant,
+}
+
+impl Lines {
+    fn new(file: std::fs::File, path: PathBuf) -> Self {
+        Self { file, path, gathered: Vec::new(), written_at: Instant::now() }
+    }
+
+    /// Gather `record`'s line; write the batch past [`LINES_MAX`] bytes or
+    /// [`FLUSH_EVERY`] after the last write.
+    fn push(&mut self, record: &Value) {
+        // Writing into a Vec cannot fail.
+        let _ = writeln!(self.gathered, "{record}");
+        if self.gathered.len() >= LINES_MAX || self.written_at.elapsed() >= FLUSH_EVERY {
+            self.write();
+        }
+    }
+
+    /// Hand the gathered lines to the file.
+    fn write(&mut self) {
+        self.written_at = Instant::now();
+        if self.gathered.is_empty() {
+            return;
+        }
+        if let Err(e) = self.file.write_all(&self.gathered) {
+            eprintln!("[loadgen] outcome records {}: {e}", self.path.display());
+        }
+        self.gathered.clear();
+    }
+}
+
+/// Append each record to the file and hand its log line to the pusher; a
+/// record reaches the file within [`FLUSH_EVERY`], and every record when the
+/// sink closes.
 fn write_loop(
     rx: Receiver<Value>,
-    mut out: BufWriter<std::fs::File>,
-    path: PathBuf,
+    mut out: Lines,
     push: Option<SyncSender<String>>,
     counts: &Counts,
 ) {
@@ -306,21 +359,19 @@ fn write_loop(
         let record = match rx.recv_timeout(FLUSH_EVERY) {
             Ok(record) => record,
             Err(RecvTimeoutError::Timeout) => {
-                let _ = out.flush();
+                out.write();
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,
         };
-        if let Err(e) = writeln!(out, "{record}") {
-            eprintln!("[loadgen] outcome records {}: {e}", path.display());
-        }
+        out.push(&record);
         if let Some(push) = &push {
             if push.try_send(logs_line(record)).is_err() {
                 counts.dropped("push", 1);
             }
         }
     }
-    let _ = out.flush();
+    out.write();
 }
 
 /// Push the log lines in batches of at most [`BATCH_MAX`], one batch per
