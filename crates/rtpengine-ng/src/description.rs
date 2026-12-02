@@ -1,5 +1,5 @@
 //! The session description a media port writes for the relay (RFC 8866): one
-//! audio stream of the one payload type 0, at a party's address, or the
+//! audio stream of [`PAYLOAD_TYPES`], at a party's address, or the
 //! placeholder an opening states before any party is known, the unspecified
 //! address on port 9.
 
@@ -7,6 +7,13 @@ use std::net::{IpAddr, SocketAddr};
 
 /// The port of the placeholder's stream.
 pub const PLACEHOLDER_PORT: u16 = 9;
+
+/// The payload types every description lists: each static audio type of the
+/// RTP/AVP profile (RFC 3551 §6), mapped by the profile, so no `a=rtpmap`.
+/// The relay forwards a packet of a type no description lists, and counts it
+/// among the receiving stream's errors (rtpengine 26.3.1.5); a dynamic type
+/// (96 to 127) is such a type, its encoding unknown to the port.
+pub const PAYLOAD_TYPES: &str = "0 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18";
 
 /// Which way a party's stream flows, as the party states it (RFC 3264 §6.1).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -62,7 +69,7 @@ pub fn placeholder() -> String {
 
 fn head(ip: IpAddr, port: u16) -> String {
     let at = connection(ip);
-    format!("v=0\r\no=- 1 1 {at}\r\ns=-\r\nc={at}\r\nt=0 0\r\nm=audio {port} RTP/AVP 0\r\n")
+    format!("v=0\r\no=- 1 1 {at}\r\ns=-\r\nc={at}\r\nt=0 0\r\nm=audio {port} RTP/AVP {PAYLOAD_TYPES}\r\n")
 }
 
 fn connection(ip: IpAddr) -> String {
