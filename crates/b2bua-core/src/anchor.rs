@@ -22,11 +22,13 @@ use sip_message::{AnchoredStream, StreamAddress};
 mod commands;
 mod crossing;
 mod exchange;
+mod gone;
 mod port;
 
 pub use commands::{state_far_addresses, AnchorObligation};
 pub use crossing::{anchor_dialled_invite, anchor_on_leg};
 pub use exchange::{exchange_opened, offer_refused, previewing};
+pub use gone::{session_gone_rules, GONE_REASON, GONE_TOPIC};
 pub use port::{AnchorCommand, Direction, Far, NoticeAddress, Release, Unaddressed, Unbuilt};
 
 /// The core-reserved `Call.ext` slot the anchor rides in: named with

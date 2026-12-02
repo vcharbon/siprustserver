@@ -14,6 +14,7 @@ use crate::anchor::{
     SessionReport, Unaddressed,
 };
 
+mod answers;
 mod horizon;
 mod settles;
 
@@ -142,7 +143,7 @@ impl Scripted {
 
 /// A queue on `port` under `bounds`, its dispatcher not started.
 fn idle(port: &Arc<Scripted>, bounds: RelayBounds) -> Arc<CommandQueue> {
-    CommandQueue::new(port.clone(), &bounds)
+    CommandQueue::new(port.clone(), &bounds, Box::new(|_| {}))
 }
 
 /// `queue`'s dispatcher, started.

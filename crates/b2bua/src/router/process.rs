@@ -1,5 +1,6 @@
 //! The per-call handler body: runs on the per-call FIFO with the state lock
-//! held — reaper verdict gate, the initial-INVITE turn, the incarnation gate,
+//! held — reaper verdict gate, the gate of a relay session gone
+//! (`session_gone_gate`), the initial-INVITE turn, the incarnation gate,
 //! the in-dialog lookup (resident, or materialised as a takeover / on-demand
 //! reclaim), the re-offer of an unmatched datagram to the transactions the
 //! call seeded, the CANCEL the layer matched nothing for, then the rule chain
@@ -22,6 +23,8 @@ use super::pinned::{Missing, TurnConfig};
 use super::reclaim::discharge_as_own;
 use super::release::{release_call, ReleaseKind};
 use super::resolve::Resolution;
+#[cfg(feature = "media")]
+use super::session_gone_gate::gate as session_gone_gate;
 use super::stray_cancel::reject_stray_cancel;
 use super::unrecoverable::discharge_after_turn;
 use super::unroutable::answer_no_call;
@@ -58,7 +61,11 @@ pub(super) async fn process(
     // The turn opens before its gates: their refusals draw identifiers too.
     let mut turn = TurnScope::of(ctx.id_gen.turn()).with_faults(ctx.wire_faults.snapshot());
 
-    match reaper_verdict_gate(ctx, event, &call_ref, now_ms).await {
+    let gate = match reaper_verdict_gate(ctx, event, &call_ref, now_ms).await {
+        Gate::Pass => session_gone_gate(ctx, event, &call_ref),
+        decided => decided,
+    };
+    match gate {
         Gate::Consumed => return false,
         Gate::Shed => {
             drop(_guard);
@@ -325,7 +332,7 @@ enum Handled {
 }
 
 /// How a pre-handler gate resolved the event.
-enum Gate {
+pub(super) enum Gate {
     /// Falls through to the normal handler path.
     Pass,
     /// Fully consumed — return, keeping the per-call ephemera (the call, or a
@@ -392,6 +399,13 @@ async fn reaper_verdict_gate(
         // which IS the staleness signal the sweep reads.
         ctx.state.touch(call_ref, now_ms);
     }
+    Gate::Pass
+}
+
+/// The gate of a relay session gone, which a worker built without the
+/// `media` feature never meets: every event passes.
+#[cfg(not(feature = "media"))]
+fn session_gone_gate(_ctx: &RouterCtx, _event: &CallEvent, _call_ref: &str) -> Gate {
     Gate::Pass
 }
 

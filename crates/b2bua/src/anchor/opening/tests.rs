@@ -88,7 +88,7 @@ impl Rig {
     fn idle(slow: Slow, bounds: RelayBounds) -> Self {
         let slow = Arc::new(slow);
         let port: Arc<dyn AnchorPort> = slow.clone();
-        let queue = CommandQueue::new(port.clone(), &bounds);
+        let queue = CommandQueue::new(port.clone(), &bounds, Box::new(|_| {}));
         let breaker = OpenBreaker::new(bounds.breaker_misses, bounds.breaker_open);
         Self { slow, port, queue, breaker, bounds }
     }

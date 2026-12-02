@@ -244,7 +244,17 @@ impl Anchored {
     /// addresses of a session the relay does not hold: one that went while
     /// its call lived.
     pub async fn finish_with_not_held(self, not_held: u64) -> RunReport {
-        assert_eq!(self.anchor.refused(), 0, "the relay took every command");
+        self.finish_counting(0, not_held).await
+    }
+
+    /// [`finish`](Self::finish), the relay having refused `refused` of the
+    /// anchor's commands.
+    pub async fn finish_refusing(self, refused: u64) -> RunReport {
+        self.finish_counting(refused, 0).await
+    }
+
+    async fn finish_counting(self, refused: u64, not_held: u64) -> RunReport {
+        assert_eq!(self.anchor.refused(), refused, "commands the relay refused");
         assert_eq!(self.anchor.not_held(), not_held, "far addresses of a session not held");
         self.relay.close().await.unwrap();
         let report = self.scene.finish().await;

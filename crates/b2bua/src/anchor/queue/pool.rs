@@ -8,8 +8,8 @@ use std::sync::Arc;
 use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::Instant;
 
-use super::line::Next;
-use super::{unanswered, CommandQueue};
+use super::line::{Next, State};
+use super::{unanswered, CommandQueue, GoneSource};
 use crate::abort_on_drop::AbortOnDrop;
 use crate::anchor::{AnchorCommand, Answer, Unreachable};
 
@@ -87,27 +87,54 @@ impl CommandQueue {
         }
     }
 
-    /// Settle the send task that ended: answered, or failed, a panic counted.
+    /// Settle the send task that ended: answered, what the answer says of a
+    /// statement read, or failed, a panic counted.
     fn joined(&self, joined: Result<(Id, Sent), JoinError>, names: &mut InFlight) {
         let now = Instant::now();
-        let (id, answered, panicked) = match joined {
-            Ok((id, sent)) => (id, sent.is_ok(), false),
-            Err(error) => (error.id(), false, error.is_panic()),
+        let (id, answer, panicked) = match joined {
+            Ok((id, sent)) => (id, sent.ok(), false),
+            Err(error) => (error.id(), None, error.is_panic()),
         };
         let Some((name, ticket)) = names.remove(&id) else { return };
         let mut state = self.lock();
-        match answered {
-            true => state.answered(&name, ticket, now),
-            false => state.failed(&name, ticket, now, self.bounds.retry),
-        }
+        let gone = match answer {
+            Some(answer) => {
+                let settled = state.answered(&name, ticket, now);
+                settled.is_some_and(|command| read(&mut state, &command, &answer))
+            }
+            None => {
+                state.failed(&name, ticket, now, self.bounds.retry);
+                false
+            }
+        };
         if panicked {
             state.counts.restarts += 1;
         }
         self.settled_if_empty(&state);
         drop(state);
+        if gone {
+            self.post_gone(&name, GoneSource::NotHeld);
+        }
         if panicked {
             tracing::error!("a relay command send panicked; it counts as a failed send");
         }
+    }
+}
+
+/// What `answer` says of `command`, read into `state`: a statement refused
+/// is counted; whether it is a statement whose session the relay does not
+/// hold. A release is not read.
+fn read(state: &mut State, command: &AnchorCommand, answer: &Answer) -> bool {
+    if matches!(command, AnchorCommand::Release(_)) {
+        return false;
+    }
+    match answer {
+        Answer::NotHeld => true,
+        Answer::Refused(_) => {
+            state.counts.statements_refused += 1;
+            false
+        }
+        Answer::Taken | Answer::Released(_) => false,
     }
 }
 

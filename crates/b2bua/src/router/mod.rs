@@ -8,6 +8,8 @@
 //! the pre-dispatch pipeline, `admit` a new INVITE's router rungs of the
 //! admission ladder, `discharged` the refusal of the identity of a call a
 //! peer discharged, `process` the per-call handler body,
+//! `session_gone_gate` the drop of a relay session gone that names no live
+//! call of its incarnation here,
 //! `commit` the tail of a turn, `record_cap` the record-size cap its write is
 //! held to, `turn_mark` a turn's marks at the turn-point
 //! seam, `callouts` the fire-and-forget
@@ -96,6 +98,10 @@ mod restore_hygiene;
 #[cfg(test)]
 mod retired_prack_turn_tests;
 mod route_payload;
+#[cfg(feature = "media")]
+mod session_gone_gate;
+#[cfg(all(test, feature = "media"))]
+mod session_gone_gate_tests;
 mod stand_down;
 mod store_fault_gate;
 mod stray_cancel;

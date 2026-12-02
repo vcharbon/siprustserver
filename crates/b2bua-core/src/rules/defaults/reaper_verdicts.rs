@@ -79,7 +79,7 @@ pub(super) fn reap_stale(ctx: &RuleContext) -> Option<RuleHandleResult> {
 /// teardown — BYE to each confirmed leg, CANCEL to each early b-leg, the
 /// final an unanswered a-leg is owed — with `TerminatingTimeout` bounding
 /// the wait for their answers.
-fn teardown_on_the_wire(
+pub(crate) fn teardown_on_the_wire(
     ctx: &RuleContext,
     reason: &'static str,
     cause: TerminationCause,

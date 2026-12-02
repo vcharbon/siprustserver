@@ -1,0 +1,183 @@
+//! A relay session gone: the internal event that tells the call
+//! ([`session_gone`], folded by the core rule of
+//! [`b2bua_core::anchor::GONE_TOPIC`], which ends the call), where the engine
+//! learnt it ([`GoneSource`]), what the router's gate made of it
+//! ([`GoneOutcome`]), and their counts ([`SessionsGone`]). The event names
+//! the session, the incarnation of the call it was opened for, so it reaches
+//! that call alone.
+
+use b2bua_core::anchor::GONE_TOPIC;
+use b2bua_sdk::event::CallEvent;
+
+/// Where the engine learnt that the relay no longer holds a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GoneSource {
+    /// The relay answered a far address, or an unaddressed side, that it
+    /// holds no session of that name.
+    NotHeld,
+}
+
+impl GoneSource {
+    /// Every source, in the order of [`SessionsGone::rows`].
+    pub const ALL: [Self; 1] = [Self::NotHeld];
+
+    /// The source's name: the event's outcome and the label of its count.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NotHeld => "not_held",
+        }
+    }
+
+    fn of(label: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|source| source.label() == label)
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::NotHeld => 0,
+        }
+    }
+}
+
+/// What the router's gate made of a session gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GoneOutcome {
+    /// The live call of that incarnation, resident here, took it and ends.
+    Ended,
+    /// No call of that `call_ref` is resident here: dropped.
+    NoCall,
+    /// The resident call is held for a later readiness, not served yet:
+    /// dropped.
+    Parked,
+    /// The resident call is another incarnation of the `call_ref`: dropped.
+    OtherIncarnation,
+    /// The call already ends: dropped, its teardown going on.
+    Ending,
+}
+
+impl GoneOutcome {
+    /// Every outcome, in the order of [`SessionsGone::rows`].
+    pub const ALL: [Self; 5] =
+        [Self::Ended, Self::NoCall, Self::Parked, Self::OtherIncarnation, Self::Ending];
+
+    /// The outcome's name: the label of its count.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ended => "ended",
+            Self::NoCall => "no_call",
+            Self::Parked => "parked",
+            Self::OtherIncarnation => "other_incarnation",
+            Self::Ending => "ending",
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::Ended => 0,
+            Self::NoCall => 1,
+            Self::Parked => 2,
+            Self::OtherIncarnation => 3,
+            Self::Ending => 4,
+        }
+    }
+}
+
+/// The sessions gone a worker counted, by source and outcome.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SessionsGone {
+    counts: [[u64; GoneOutcome::ALL.len()]; GoneSource::ALL.len()],
+}
+
+impl SessionsGone {
+    /// The sessions gone learnt from `source` whose gate came to `outcome`.
+    pub fn get(&self, source: GoneSource, outcome: GoneOutcome) -> u64 {
+        let row = self.counts.get(source.index());
+        row.and_then(|row| row.get(outcome.index())).copied().unwrap_or_default()
+    }
+
+    /// Every count, each source's outcomes in the order of
+    /// [`GoneOutcome::ALL`], the sources in the order of [`GoneSource::ALL`].
+    pub fn rows(&self) -> impl Iterator<Item = (GoneSource, GoneOutcome, u64)> + '_ {
+        GoneSource::ALL.into_iter().flat_map(move |source| {
+            GoneOutcome::ALL
+                .into_iter()
+                .map(move |outcome| (source, outcome, self.get(source, outcome)))
+        })
+    }
+
+    /// One more session gone from `source` to `outcome`.
+    pub(crate) fn add(&mut self, source: GoneSource, outcome: GoneOutcome) {
+        let row = self.counts.get_mut(source.index());
+        if let Some(count) = row.and_then(|row| row.get_mut(outcome.index())) {
+            *count = count.saturating_add(1);
+        }
+    }
+}
+
+/// What a session-gone event states: its source and the session it names.
+pub(crate) struct Gone<'a> {
+    pub(crate) source: GoneSource,
+    pub(crate) session: &'a str,
+}
+
+/// The event that tells the call `session` names, its incarnation, that the
+/// relay no longer holds it, learnt from `source`; `None` for a name that is
+/// no incarnation (`{call_ref}#{mark}`).
+pub fn session_gone(session: &str, source: GoneSource) -> Option<CallEvent> {
+    let (call_ref, _mark) = session.rsplit_once('#')?;
+    Some(CallEvent::InternalEvent {
+        call_ref: call_ref.to_string(),
+        topic: GONE_TOPIC.to_string(),
+        outcome: source.label().to_string(),
+        payload: serde_json::Value::Null,
+        body: Vec::new(),
+        incarnation: Some(session.to_string()),
+    })
+}
+
+/// Whether `event` tells a call that its relay session is gone.
+pub(crate) fn is_gone(event: &CallEvent) -> bool {
+    matches!(event, CallEvent::InternalEvent { topic, .. } if topic == GONE_TOPIC)
+}
+
+/// What `event`, a session-gone event, states; `None` for any other event,
+/// and for one whose source or session does not read.
+pub(crate) fn of(event: &CallEvent) -> Option<Gone<'_>> {
+    let CallEvent::InternalEvent { topic, outcome, incarnation, .. } = event else { return None };
+    if topic != GONE_TOPIC {
+        return None;
+    }
+    Some(Gone { source: GoneSource::of(outcome)?, session: incarnation.as_deref()? })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_event_names_the_call_and_the_session_and_reads_back() {
+        let event = session_gone("w0|c@h|t#k3", GoneSource::NotHeld).expect("an incarnation");
+        let CallEvent::InternalEvent { call_ref, outcome, .. } = &event else { panic!() };
+        assert_eq!((call_ref.as_str(), outcome.as_str()), ("w0|c@h|t", "not_held"));
+        let gone = of(&event).expect("it reads");
+        assert_eq!((gone.source, gone.session), (GoneSource::NotHeld, "w0|c@h|t#k3"));
+        assert!(is_gone(&event));
+    }
+
+    #[test]
+    fn a_name_that_is_no_incarnation_makes_no_event() {
+        assert!(session_gone("k3", GoneSource::NotHeld).is_none());
+    }
+
+    #[test]
+    fn each_count_is_its_own_row() {
+        let mut counts = SessionsGone::default();
+        counts.add(GoneSource::NotHeld, GoneOutcome::Parked);
+        counts.add(GoneSource::NotHeld, GoneOutcome::Parked);
+        counts.add(GoneSource::NotHeld, GoneOutcome::Ended);
+        let rows: Vec<_> = counts.rows().map(|(_, o, n)| (o.label(), n)).collect();
+        let expected =
+            [("ended", 1), ("no_call", 0), ("parked", 2), ("other_incarnation", 0), ("ending", 0)];
+        assert_eq!(rows, expected);
+    }
+}

@@ -7,11 +7,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use b2bua_sdk::event::CallEvent;
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
 use super::breaker::OpenBreaker;
+use super::gone::{GoneOutcome, GoneSource};
 use super::opening::OpenRefused;
-use super::queue::{CommandQueue, RelayBacklog, RelayCounts, BACKOFF_MAX};
+use super::queue::{CommandQueue, GonePost, RelayBacklog, RelayCounts, BACKOFF_MAX};
 use super::{AnchorCommand, AnchorGrant, AnchorPort, NoticeAddress, Open};
 use crate::limiter::release_queue::ReleaseFlush;
 use crate::setup_budget::SetupBudget;
@@ -160,9 +163,16 @@ pub(crate) struct WorkerRelay {
 
 impl WorkerRelay {
     /// The worker's hold on `relay`, and the task sending its queued
-    /// commands, which runs until it is aborted with the worker.
-    pub(crate) fn start(relay: MediaRelay) -> (Self, JoinHandle<()>) {
-        let queue = CommandQueue::new(relay.port.clone(), &relay.bounds);
+    /// commands, which runs until it is aborted with the worker. Each session
+    /// its queue finds gone re-enters the worker's calls on `reentry`.
+    pub(crate) fn start(
+        relay: MediaRelay,
+        reentry: UnboundedSender<CallEvent>,
+    ) -> (Self, JoinHandle<()>) {
+        let post: GonePost = Box::new(move |event| {
+            let _ = reentry.send(event);
+        });
+        let queue = CommandQueue::new(relay.port.clone(), &relay.bounds, post);
         let task = observe::spawn_keeping_node(queue.clone().run());
         let breaker = OpenBreaker::new(relay.bounds.breaker_misses, relay.bounds.breaker_open);
         let worker =
@@ -208,6 +218,12 @@ impl WorkerRelay {
     /// What the worker's command queue counted so far.
     pub(crate) fn counts(&self) -> RelayCounts {
         self.queue.counts()
+    }
+
+    /// A session found gone, learnt from `source`, came to `outcome` at the
+    /// router's gate.
+    pub(crate) fn count_gone(&self, source: GoneSource, outcome: GoneOutcome) {
+        self.queue.count_gone(source, outcome);
     }
 
     /// What the worker's command queue holds now.

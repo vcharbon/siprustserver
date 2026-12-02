@@ -27,6 +27,7 @@ use crate::setup_budget::SetupBudget;
 mod breaker;
 #[cfg(test)]
 mod drain_tests;
+pub(crate) mod gone;
 mod opening;
 mod port;
 mod queue;
@@ -37,6 +38,7 @@ pub use b2bua_core::anchor::{
     AnchorSide, AnchorSideId, CallAnchor, Direction, Far, HeldOffer, NoticeAddress, PartyAddress,
     Release, Statement, Told, Unaddressed, Unbuilt, ANCHOR_EXT,
 };
+pub use gone::{session_gone, GoneOutcome, GoneSource, SessionsGone};
 pub use port::{
     AnchorGrant, AnchorPort, AnchorRefused, Answer, Open, OpenSide, Probe, SessionReport,
     SideReport, Tally, Unreachable,

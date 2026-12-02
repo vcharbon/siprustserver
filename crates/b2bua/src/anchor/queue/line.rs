@@ -370,20 +370,27 @@ impl State {
     }
 
     /// `name`'s send `ticket` was answered at `now`: the relay answers, so
-    /// no backoff stands, the name's own included.
-    pub(super) fn answered(&mut self, name: &Arc<str>, ticket: u64, now: Instant) {
+    /// no backoff stands, the name's own included. The command it settled,
+    /// `None` when `ticket` is not the name's send in flight.
+    pub(super) fn answered(
+        &mut self,
+        name: &Arc<str>,
+        ticket: u64,
+        now: Instant,
+    ) -> Option<AnchorCommand> {
         let settled = self.edit(name, |pending| {
             let sending = pending.sending.take_if(|sending| sending.ticket == ticket)?;
             pending.failures = 0;
             pending.failing_since = None;
             pending.cool_until = None;
-            Some(sending.abandoned)
+            Some((sending.abandoned, sending.command))
         });
-        let Some(abandoned) = settled.flatten() else { return };
+        let (abandoned, command) = settled.flatten()?;
         self.settled(abandoned);
         self.last_answer = Some(now);
         self.failures = 0;
         self.retry_at = None;
+        Some(command)
     }
 
     /// `name`'s send `ticket` failed at `now`. A send an exit abandoned

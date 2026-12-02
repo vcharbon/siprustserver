@@ -46,3 +46,8 @@ pub(crate) fn offer_refused(_call: &mut Call, _leg_id: &str) {}
 
 /// Leaves the call and its effects as they are.
 pub(crate) fn state_far_addresses(_call: &mut Call, _effects: &mut HandlerEffects) {}
+
+/// No rule: no call holds a relay session without the feature.
+pub(crate) fn session_gone_rules() -> Vec<b2bua_sdk::model::RuleDefinition> {
+    Vec::new()
+}

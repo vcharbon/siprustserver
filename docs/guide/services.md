@@ -283,7 +283,10 @@ format as the platform checks.
 
 To anchor the media of each call on a media relay, turn on the kit's `media` feature. Then call
 `spawn_anchored` with your relay (`b2bua::anchor::MediaRelay`) in place of `spawn`. With
-`None`, the worker anchors no call, as `spawn` does.
+`None`, the worker anchors no call, as `spawn` does. When the relay answers that it no longer
+holds the session of a call, the worker ends that call: a BYE to each answered party, a CANCEL
+to a ringing callee and a 503 to a caller not answered yet. The CDR event reason is
+`relay-session-gone`. `relay_counts` counts each such session (`sessions_gone`).
 
 ## What the engine does for a service
 

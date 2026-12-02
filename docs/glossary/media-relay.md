@@ -81,6 +81,25 @@ it; the relay keeps the address only while it holds the session. The
 simulated relay lets a session go only at a test's `expire`, which unbinds
 and frees it as a release does and counts it released.
 
+**Relay session gone**:
+What the engine learns when the relay no longer holds a call's session: a
+far address or an unaddressed side answered not held (`GoneSource`). The
+worker's command queue posts one internal event naming the session, the
+call's incarnation (`b2bua::anchor::session_gone`). A gate ahead of every
+lookup passes it only to the live call of that incarnation resident on the
+node; it drops every other one and never brings a call in (`GoneOutcome`:
+no call, parked, another incarnation, the call already ending). The call
+ends as any end the stack decides: a BYE to each confirmed leg, behind the
+ACK of the leg's own 2xx (RFC 3261 §15), a CANCEL to each ringing leg, and a
+503 to a caller not answered yet (ADR-0022). The record closes under
+`Supervisor` once the caller holds a 2xx, `Admission` before, with the CDR
+event reason `relay-session-gone`. The release stays owed and is answered
+not held. The session is not opened again: its parties hold the old ports.
+A call that states no new far address does not learn it. A far address the
+relay refuses is counted (`statements_refused`), and the call goes on. The
+worker counts each session gone by source and outcome
+(`RelayCounts::sessions_gone`).
+
 **Simulated relay**:
 The media relay on the simulated fabric under the paused clock, as tests run
 it: the same `media-relay` code as on real UDP. Where it and the rtpengine
@@ -315,11 +334,12 @@ rtpengine 26.3.1.5.
 - **Relay timeout**: the daemon's RTP timeouts (`--timeout`, 60 s by default,
   `--silent-timeout` for a muted stream) are longer than the longest ring and
   the longest silent hold a deployment allows; past them the daemon lets the
-  session go, the next far address is answered not held, and the call stays
-  up with no media. The engine releases every session itself: the daemon's
-  timeout frees only what no node holds.
-- **Notices**: the port asks for none. The list is how the engine learns of a
-  session the relay ended on its own timeout.
+  session go, and the next far address is answered not held, which ends the
+  call (a relay session gone). The engine releases every session itself: the
+  daemon's timeout frees only what no node holds.
+- **Notices**: the port asks for none. A far address answered not held is how
+  the engine learns of a session the relay ended on its own timeout; a call
+  that states none goes on with no media.
 
 **Media feature**:
 The cargo feature `media` of `sip-message`, `b2bua-core`, `b2bua` and
@@ -418,6 +438,7 @@ removal of a live process's endpoint or on a partition, not on a graceful
 rolling restart: a terminating endpoint stays in the slice until its
 process is gone (ADR-0031). The release rule above accepts it.
 
-Nothing reclaims a session so left yet: no one reads the relay's inactivity
-notice, and the reconciliation that releases a session no node knows is
-still to come.
+The call whose session was so cut ends at its next far address, answered
+not held (a relay session gone). Nothing reclaims a session so left yet: no
+one reads the relay's inactivity notice, and the reconciliation that
+releases a session no node knows is still to come.

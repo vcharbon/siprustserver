@@ -30,8 +30,11 @@
 //! given up one retry bound after its failures began, and a dead relay's
 //! commands are all given up one retry bound, one backoff and one send
 //! bound after the later of their hand-over and its last answer at most,
-//! tried or not. An answer, whatever it says, settles the command: the port
-//! counts what the relay refused.
+//! tried or not. An answer, whatever it says, settles the command. A
+//! statement (a far address or an unaddressed side) the relay answers it
+//! holds no session for posts its name's session-gone event to the worker's
+//! calls (`gone`), and one it refuses is counted; a release answered so is
+//! not read, its session gone as the release wanted.
 //!
 //! Admission: a new opening is refused once the queue holds `queue_cap`
 //! names, an opening missed and still awaited counted as one (its memory
@@ -59,9 +62,15 @@ use std::time::Duration;
 use tokio::sync::{watch, Notify};
 use tokio::time::Instant;
 
+use super::gone::{GoneOutcome, GoneSource, SessionsGone};
 use super::relay::RelayBounds;
 use super::{AnchorCommand, AnchorPort, Unreachable};
 use crate::limiter::release_queue::ReleaseFlush;
+use b2bua_sdk::event::CallEvent;
+
+/// Where the queue posts the session-gone event of a statement answered
+/// not held: the worker's re-entry into its calls.
+pub(crate) type GonePost = Box<dyn Fn(CallEvent) + Send + Sync>;
 use line::State;
 pub(crate) use line::{Refusal, BACKOFF_MAX};
 
@@ -69,7 +78,9 @@ mod line;
 mod pool;
 
 /// What a worker's relay command queue counted over its life: its
-/// commands, and every new call's opening refused, once, by its reason.
+/// commands, every new call's opening refused, once, by its reason, and
+/// every session found gone, by where it was learnt and what the router's
+/// gate made of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RelayCounts {
     /// Releases given up, past the retry bound or at a planned exit, an
@@ -101,6 +112,11 @@ pub struct RelayCounts {
     pub refused_budget_spent: u64,
     /// Openings the relay answered with a refusal.
     pub refused_by_relay: u64,
+    /// Far addresses and unaddressed sides the relay refused: the call goes
+    /// on, the relay keeping what that side stated before.
+    pub statements_refused: u64,
+    /// Sessions the relay no longer holds ([`SessionsGone`]).
+    pub sessions_gone: SessionsGone,
 }
 
 /// Why a new call's opening is refused, one count of [`RelayCounts`] each.
@@ -167,6 +183,8 @@ pub(crate) struct CommandQueue {
     /// reason a counter: a rising line, summaries, and the totals once the
     /// pair grants again and stays quiet.
     refusals: Arc<observe::WaveSet>,
+    /// Where a session found gone is posted.
+    gone: GonePost,
     /// Set by a test: the dispatcher panics at its next turn.
     #[cfg(test)]
     dispatch_panics: std::sync::atomic::AtomicBool,
@@ -174,9 +192,13 @@ pub(crate) struct CommandQueue {
 
 impl CommandQueue {
     /// An empty queue sending through `port` under `bounds`, valid
-    /// ([`RelayBounds::validate`]). Nothing is sent until
-    /// [`run`](Self::run) is spawned.
-    pub(crate) fn new(port: Arc<dyn AnchorPort>, bounds: &RelayBounds) -> Arc<Self> {
+    /// ([`RelayBounds::validate`]), posting each session found gone to
+    /// `gone`. Nothing is sent until [`run`](Self::run) is spawned.
+    pub(crate) fn new(
+        port: Arc<dyn AnchorPort>,
+        bounds: &RelayBounds,
+        gone: GonePost,
+    ) -> Arc<Self> {
         Arc::new(Self {
             port,
             bounds: *bounds,
@@ -185,6 +207,7 @@ impl CommandQueue {
             settled: Notify::new(),
             abandoned: watch::Sender::new(0),
             refusals: crate::lifecycle::backend_waves("media-relay"),
+            gone,
             #[cfg(test)]
             dispatch_panics: std::sync::atomic::AtomicBool::new(false),
         })
@@ -271,6 +294,21 @@ impl CommandQueue {
     /// What the queue counted so far.
     pub(crate) fn counts(&self) -> RelayCounts {
         self.lock().counts
+    }
+
+    /// A session found gone, learnt from `source`, came to `outcome`.
+    pub(crate) fn count_gone(&self, source: GoneSource, outcome: GoneOutcome) {
+        self.lock().counts.sessions_gone.add(source, outcome);
+    }
+
+    /// The session `session` is gone, learnt from `source`: its event is
+    /// posted to the worker's calls; a name that is no call's incarnation
+    /// reaches no call and is counted so.
+    fn post_gone(&self, session: &str, source: GoneSource) {
+        match super::gone::session_gone(session, source) {
+            Some(event) => (self.gone)(event),
+            None => self.count_gone(source, GoneOutcome::NoCall),
+        }
     }
 
     /// What the queue holds now.
