@@ -44,6 +44,10 @@ pub struct Settings {
     /// queued) and its last send's bound (1 s), within the relay's cache of a
     /// cookie's reply (60 s from its first request, rtpengine 26.3.1.5).
     pub retry_lifetime: Duration,
+    /// The most sessions the port remembers granting and not releasing, so
+    /// an opening of one again is not counted a grant; past it the oldest is
+    /// forgotten.
+    pub granted_max: usize,
 }
 
 impl Settings {
@@ -51,7 +55,8 @@ impl Settings {
     /// cookies tagged `instance`, its default interface `interface` at
     /// `media`; 100, 200 and 400 ms between sends, a command answered
     /// unreachable after 900 ms, lists of up to 1,000 names, 1,024 requests
-    /// pending, 4,096 commands in the retry table, each held 35 s.
+    /// pending, 4,096 commands in the retry table, each held 35 s, 4,096
+    /// sessions remembered granted.
     pub fn new(
         pair: impl Into<String>,
         control: SocketAddr,
@@ -78,6 +83,7 @@ impl Settings {
             pending_max: 1_024,
             retry_max: 4_096,
             retry_lifetime: Duration::from_secs(35),
+            granted_max: 4_096,
         }
     }
 
@@ -129,6 +135,9 @@ impl Settings {
         }
         if self.retry_lifetime.is_zero() {
             refusals.push("the retry cookies' lifetime is zero".to_owned());
+        }
+        if self.granted_max == 0 {
+            refusals.push("the bound of the sessions remembered granted is zero".to_owned());
         }
         (!refusals.is_empty()).then(|| refusals.join("; "))
     }

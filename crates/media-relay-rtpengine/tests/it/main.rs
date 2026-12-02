@@ -3,6 +3,7 @@
 //! of the reply the script gives.
 
 mod hostile;
+mod openings;
 mod relay;
 mod retries;
 mod scenarios;
