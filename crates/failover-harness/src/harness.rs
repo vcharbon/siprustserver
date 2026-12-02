@@ -132,8 +132,8 @@ pub struct ReplicatedB2buaSut {
     /// of this node (initial spawn AND each reboot), so a tuned knob survives
     /// crash/reboot cycles. Default no-op.
     tune: Arc<dyn Fn(&mut b2bua::B2buaConfig) + Send + Sync>,
-    /// The source of config generations every incarnation is given, the same.
-    generations: Option<Arc<dyn b2bua::generation_source::ConfigGenerationSource>>,
+    /// What every incarnation is given beside its config, the same each time.
+    given: worker_options::Given,
     /// The callflow services each incarnation registers.
     services: fn() -> Vec<ServiceDef>,
     /// The adaptation HTTP port each incarnation's services send their
@@ -667,9 +667,9 @@ pub struct FailoverHarness {
     /// (after the parity defaults) — set via
     /// [`with_worker_tune`](Self::with_worker_tune) BEFORE spawning workers.
     worker_tune: Arc<dyn Fn(&mut b2bua::B2buaConfig) + Send + Sync>,
-    /// Each later-spawned worker's source of config generations
-    /// ([`Self::with_worker_generations`]).
-    worker_generations: WorkerGenerations,
+    /// What each later-spawned worker is given beside its config
+    /// ([`Self::with_worker_generations`], [`Self::with_worker_rewrite_notes`]).
+    worker_given: worker_options::WorkerGiven,
     /// What every proxy spawned after [`with_proxy_limits`](Self::with_proxy_limits)
     /// reads the wire under.
     proxy_limits: sip_message::SipParserLimits,
@@ -817,7 +817,7 @@ impl FailoverHarness {
             struck: Vec::new(),
             dialog_rows: Vec::new(),
             worker_tune: Arc::new(|_| {}),
-            worker_generations: Arc::new(|_| None),
+            worker_given: worker_options::WorkerGiven::default(),
             proxy_limits: sip_message::SipParserLimits::DEFAULT,
             worker_replica: b2bua::ReplicaConfig::default(),
             worker_services: Vec::new,
@@ -1106,7 +1106,7 @@ impl FailoverHarness {
             decision: self.callouts.wrap(spec.decision.clone(), ordinal),
             limiter: spec.limiter.clone(),
             tune: self.worker_tune.clone(),
-            generations: (self.worker_generations)(ordinal),
+            given: self.worker_given.given(ordinal),
             services: self.worker_services,
             adaptation_http: self.worker_adaptation_http.clone(),
             #[cfg(feature = "media")]

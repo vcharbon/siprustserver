@@ -136,6 +136,7 @@ mod replication_hold;
 mod retained_2xx_taken_into_the_record;
 mod retransmission_turn_is_quiet;
 mod retry_on_a_challenged_identity;
+mod rewrite_notes_of_a_deferred_end;
 mod rfc_acceptance_window;
 mod ring_deadline_takeover;
 mod ringing_call_taken_over_on_departure;

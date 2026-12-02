@@ -89,9 +89,50 @@ impl FailoverHarness {
     /// worker, which each of its incarnations is given again (the failover
     /// twin of `B2buaSutBuilder::generations`).
     pub fn with_worker_generations(mut self, generations: WorkerGenerations) -> Self {
-        self.worker_generations = generations;
+        self.worker_given.generations = generations;
         self
     }
+
+    /// Hand the notes of the rewrite point of every worker spawned from now
+    /// on, and of each of its incarnations, to `sink` (the failover twin of
+    /// `B2buaSutBuilder::rewrite_notes`).
+    pub fn with_worker_rewrite_notes(mut self, sink: b2bua::RewriteNotes) -> Self {
+        self.worker_given.rewrite_notes = Some(sink);
+        self
+    }
+}
+
+/// What every worker spawned from now on is given beside its config, each
+/// set on its own.
+#[derive(Clone)]
+pub(super) struct WorkerGiven {
+    generations: WorkerGenerations,
+    rewrite_notes: Option<b2bua::RewriteNotes>,
+}
+
+impl Default for WorkerGiven {
+    fn default() -> Self {
+        WorkerGiven { generations: Arc::new(|_| None), rewrite_notes: None }
+    }
+}
+
+impl WorkerGiven {
+    /// What the worker of `ordinal` spawned now is given.
+    pub(super) fn given(&self, ordinal: &str) -> Given {
+        Given {
+            generations: (self.generations)(ordinal),
+            rewrite_notes: self.rewrite_notes.clone(),
+        }
+    }
+}
+
+/// What every incarnation of one worker is given beside its config, the same
+/// each time: its source of config generations and where its rewrite point's
+/// notes go.
+#[derive(Clone)]
+pub(super) struct Given {
+    generations: Option<Arc<dyn ConfigGenerationSource>>,
+    rewrite_notes: Option<b2bua::RewriteNotes>,
 }
 
 /// The media relay every worker spawned is given, its bounds, and where its
@@ -160,8 +201,8 @@ impl ReplicatedB2buaSut {
             // Each incarnation names itself by its ledger key in the failure
             // dump's log lines and per-call trace facts.
             node: Some(self.incarnation_key()),
-            generations: self.generations.clone(),
-            rewrite_notes: None,
+            generations: self.given.generations.clone(),
+            rewrite_notes: self.given.rewrite_notes.clone(),
         }
     }
 

@@ -63,6 +63,9 @@ pub struct ClusterRecipe {
     /// Each worker's source of config generations, by ordinal; every
     /// incarnation of a worker is given the same one.
     pub generations: WorkerGenerations,
+    /// Where every worker's rewrite point's notes go, on each incarnation;
+    /// `None` drops them.
+    pub rewrite_notes: Option<b2bua::RewriteNotes>,
     /// The workers' replication tunables (a backup ceiling, the reboot budget).
     pub replica: b2bua::ReplicaConfig,
     /// HTTP servers the cluster serves on its fabric, beside the limiter.
@@ -87,6 +90,7 @@ impl ClusterRecipe {
             adaptation_http: None,
             tune: Arc::new(|_| {}),
             generations: Arc::new(|_| None),
+            rewrite_notes: None,
             replica: b2bua::ReplicaConfig::default(),
             http: Vec::new(),
         }
@@ -151,6 +155,9 @@ impl Cluster {
             .with_sync_level(level);
         if let Some(port) = &recipe.adaptation_http {
             fh = fh.with_worker_adaptation_http(port(&http));
+        }
+        if let Some(sink) = &recipe.rewrite_notes {
+            fh = fh.with_worker_rewrite_notes(sink.clone());
         }
         let pool: Vec<(&str, SocketAddr)> = WORKERS.iter().map(|(o, a)| (*o, addr(a))).collect();
         let proxy = fh.spawn_proxy(PROXY, &pool).await;
