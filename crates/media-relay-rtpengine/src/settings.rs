@@ -40,11 +40,13 @@ pub struct Settings {
     /// The most commands the retry table holds a cookie for.
     pub retry_max: usize,
     /// How long a command's cookie is held for its retries, from its first
-    /// send: past the engine's last retry of a command at its default bounds
-    /// (its first failure, at most a send bound of 1 s after its first send,
-    /// then a retry bound of 30 s, a backoff of 5 s and a send bound), within
-    /// the relay's cache of a cookie's reply (60 s from its first request,
-    /// rtpengine 26.3.1.5).
+    /// send: past the engine's last retry at its default bounds of a command
+    /// the relay answers nothing meanwhile (its first failure, at most a send
+    /// bound of 1 s after its first send, then a retry bound of 30 s, a
+    /// backoff of 5 s and a send bound), within the relay's cache of a
+    /// cookie's reply (60 s from its first request, rtpengine 26.3.1.5). A
+    /// retry after it is sent under a new cookie and applied again, which a
+    /// far address and a release bear.
     pub retry_lifetime: Duration,
     /// The most sessions the port remembers granting and not releasing, so
     /// an opening of one again is not counted a grant; past it the oldest is
