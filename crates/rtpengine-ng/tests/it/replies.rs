@@ -133,13 +133,13 @@ fn tag(name: &str, rtp: &str, rtcp: &str) -> String {
 fn statistics_sum_each_tags_streams_its_received_from_stats_and_its_sent_from_stats_out() {
     let caller = tag(
         "caller",
-        &stream("RTP", 1_700_000_010, (12, 2064, 5), (9, 900)),
-        &stream("RTCP", 1_700_000_011, (4, 112, 0), (3, 108)),
+        &stream("RTP", 1_700_000_010, (7, 700, 5), (5, 500)),
+        &stream("RTCP", 1_700_000_011, (2, 80, 0), (1, 40)),
     );
     let callee = tag(
         "callee",
-        &stream("RTP", 1_700_000_012, (9, 900, 0), (12, 2064)),
-        &stream("RTCP", 0, (3, 108, 0), (4, 112)),
+        &stream("RTP", 1_700_000_012, (3, 300, 0), (11, 1100)),
+        &stream("RTCP", 0, (1, 40, 0), (2, 80)),
     );
     let stranger = tag("stranger", &stream("RTP", 1, (99, 99, 0), (99, 99)), "");
     let body = format!(
@@ -155,14 +155,14 @@ fn statistics_sum_each_tags_streams_its_received_from_stats_and_its_sent_from_st
         reply::statistics(&reply.body),
         Ok(Statistics {
             caller: Some(TagStatistics {
-                received: Count { packets: 16, bytes: 2176 },
-                sent: Count { packets: 12, bytes: 1008 },
+                received: Count { packets: 9, bytes: 780 },
+                sent: Count { packets: 6, bytes: 540 },
                 errors: 5,
                 last_packet: Some(1_700_000_011),
             }),
             callee: Some(TagStatistics {
-                received: Count { packets: 12, bytes: 1008 },
-                sent: Count { packets: 16, bytes: 2176 },
+                received: Count { packets: 4, bytes: 340 },
+                sent: Count { packets: 13, bytes: 1180 },
                 errors: 0,
                 last_packet: Some(1_700_000_012),
             }),
@@ -193,4 +193,17 @@ fn a_negative_count_is_refused() {
     let caller = tag("caller", &stream("RTP", 1, (-1, 0, 0), (0, 0)), "");
     let reply = read(&format!("d{}d{caller}e{}{}e", s("tags"), s("result"), s("ok")));
     assert_eq!(reply::statistics(&reply.body), Err(ReplyError::Malformed("stats")));
+}
+
+#[test]
+fn a_whole_list_one_name_under_the_highest_limit_reads_with_a_warning_beside_it() {
+    let names = usize::try_from(reply::LIST_LIMIT_MAX).unwrap() - 1;
+    let calls: String = (0..names).map(|n| s(&format!("example-{n}"))).collect();
+    let body = format!("d5:callsl{calls}e{}{}{}{}e", s("result"), s("ok"), s("warning"), s("w"));
+    let datagram = format!("c1 {body}");
+    let frame = frame::read(datagram.as_bytes()).unwrap();
+    assert_eq!(reply::names(&frame.body).map(|names| names.len()), Ok(names));
+    let more =
+        format!("d5:callsl{}{calls}e{}{}{}{}e", s("x"), s("result"), s("ok"), s("warning"), s("w"));
+    assert!(frame::read(format!("c1 {more}").as_bytes()).is_err());
 }

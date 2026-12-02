@@ -98,13 +98,13 @@ fn statistics(local: bool) -> String {
         "caller",
         &format!(
             "{}{}",
-            stream("RTP", port(41234), (12, 2064, 3), (9, 900)),
-            stream("RTCP", port(41235), (2, 56, 0), (1, 36))
+            stream("RTP", port(41234), (7, 700, 3), (5, 500)),
+            stream("RTCP", port(41235), (2, 80, 0), (1, 40))
         ),
     );
-    let callee = tag("callee", &stream("RTP", port(43210), (9, 900, 0), (12, 2064)));
+    let callee = tag("callee", &stream("RTP", port(43210), (3, 300, 0), (11, 1100)));
     format!(
-        "d{}i1700000000e{}d{}d{}i12e{}i2064eee{}d{caller}{callee}e{}d{}d{}i21e{}i2964e{}i3eee{}e",
+        "d{}i1700000000e{}d{}d{}i7e{}i700eee{}d{caller}{callee}e{}d{}d{}i10e{}i1000e{}i3eee{}e",
         s("created"),
         s("SSRC"),
         s("43690"),
@@ -123,14 +123,14 @@ fn statistics(local: bool) -> String {
 fn carried() -> Statistics {
     Statistics {
         caller: Some(TagStatistics {
-            received: Count { packets: 14, bytes: 2120 },
-            sent: Count { packets: 10, bytes: 936 },
+            received: Count { packets: 9, bytes: 780 },
+            sent: Count { packets: 6, bytes: 540 },
             errors: 3,
             last_packet: Some(1_700_000_010),
         }),
         callee: Some(TagStatistics {
-            received: Count { packets: 9, bytes: 900 },
-            sent: Count { packets: 12, bytes: 2064 },
+            received: Count { packets: 3, bytes: 300 },
+            sent: Count { packets: 11, bytes: 1100 },
             errors: 0,
             last_packet: Some(1_700_000_010),
         }),

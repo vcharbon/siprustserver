@@ -67,6 +67,12 @@ pub fn granted_port(body: &Dict<'_>) -> Result<u16, ReplyError> {
     u16::try_from(port).map_err(|_| ReplyError::NoStream)
 }
 
+/// The highest `list` limit whose whole reply the reader reads: a reply of
+/// one name less, beside its dictionary, its `calls` key and list, its
+/// `result` and a `warning` (7 values), holds [`crate::bencode::MAX_ITEMS`]
+/// values at most.
+pub const LIST_LIMIT_MAX: u32 = 4_090;
+
 /// The call-ids `body`'s `calls` names.
 pub fn names(body: &Dict<'_>) -> Result<Vec<String>, ReplyError> {
     let calls = body.get("calls").ok_or(ReplyError::Missing("calls"))?;

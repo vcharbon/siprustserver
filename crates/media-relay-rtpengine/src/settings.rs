@@ -40,8 +40,9 @@ pub struct Settings {
     /// before it is answered unreachable. An opening waits for its reply as
     /// long as it is awaited.
     pub send_bound: Duration,
-    /// The most names a `list` asks for. A reply of that many names may be
-    /// cut, and is refused.
+    /// The most names a `list` asks for, 1 to
+    /// [`rtpengine_ng::reply::LIST_LIMIT_MAX`]. A reply of that many names
+    /// may be cut, and is refused.
     pub list_limit: u32,
     /// The most requests awaiting a reply at once.
     pub pending_max: usize,
@@ -138,6 +139,14 @@ impl Settings {
         }
         if self.list_limit == 0 {
             refusals.push("the list limit is zero".to_owned());
+        }
+        if self.list_limit > rtpengine_ng::reply::LIST_LIMIT_MAX {
+            refusals.push(format!(
+                "the list limit {} is over {}, the most a whole list reply holds under the \
+                 reader's bound",
+                self.list_limit,
+                rtpengine_ng::reply::LIST_LIMIT_MAX
+            ));
         }
         if self.pending_max == 0 {
             refusals.push("the pending bound is zero".to_owned());

@@ -228,7 +228,7 @@ async fn an_instance_tag_a_cookie_cannot_carry_whole_is_refused_at_start() {
 #[tokio::test(start_paused = true)]
 async fn a_list_limit_past_what_a_whole_list_holds_under_the_readers_bound_is_refused_at_start() {
     let net: Arc<dyn SignalingNetwork> = Arc::new(SimulatedSignalingNetwork::new(1));
-    for (limit, taken) in [(u32::MAX, false), (4_090, false), (4_089, true)] {
+    for (limit, taken) in [(u32::MAX, false), (4_091, false), (4_090, true)] {
         let mut settings = Settings::new("pair-1", at(CONTROL), at(BIND), "node-a", "main", MEDIA);
         settings.list_limit = limit;
         let started = RtpenginePort::start(settings, &*net, 7).await;
