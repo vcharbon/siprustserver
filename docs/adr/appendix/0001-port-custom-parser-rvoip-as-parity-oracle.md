@@ -167,7 +167,11 @@ caller's fits it, or gives way to one the worker mints. The From and To fit it a
 the worker writes them, in angle brackets, the From under the tag the worker draws
 (RFC 3261 §8.1.1.3). One that does not fit, stated or relayed, dials no leg, and the
 caller gets its final: 500 on the first route. A stated one is never replaced by the
-relayed one (`relay::identity_line`).
+relayed one (`relay::identity_line`). The head of the INVITE as it leaves, its start
+line, the lines of the caller relayed, a decision's and the worker's own, fits the bound
+on lines as the reader counts them, or the INVITE dials no leg either
+(`relay::dialled_head`); an add a decision states yields to that bound and is handed
+back.
 
 **The room** (`max_*`) is what every read of the wire is held to. A line and a
 Request-URI are bounded by the datagram, 65,535 bytes: a hop adds `received` and

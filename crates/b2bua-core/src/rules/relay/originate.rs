@@ -20,6 +20,7 @@ use crate::effects::{OutboundBody, OutboundSipEffect, OutboundTxnMode, Provenanc
 
 use super::address::{address, UnreadableAddress};
 use super::body::{description_in, media_type, override_content_type};
+use super::dialled_head::held_to_first_ingress;
 use super::egress::apply_b_leg_egress;
 use super::identity::{allocate_leg_contact, dialling_via, stated_contact, CallMarks};
 use super::identity_line::{dialled_from_line, dialled_identity, dialled_to_line, stated_identity};
@@ -424,6 +425,7 @@ pub fn build_b_leg(
     // transaction's send + retransmits; the preloaded Route rides the snapshot so
     // retransmits carry it too.
     let (invite, wire_dest) = apply_b_leg_egress(config, leg_id, &[], invite, dest.clone());
+    held_to_first_ingress(&invite, first_ingress)?;
 
     // The `call` crate stores dialog identity as text (ADR-0008), so the values
     // this INVITE was built from are written down as the bytes it carries: the

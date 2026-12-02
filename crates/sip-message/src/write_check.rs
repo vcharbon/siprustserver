@@ -15,8 +15,9 @@ use crate::char_class::is_token_char;
 use crate::control_bytes::{bare_control_byte, is_control, Escapes};
 use crate::header::{is_single_valued, HeaderName};
 use crate::parser::custom::headers::line_refusal;
+use crate::parser::custom::scanner::header_block;
 use crate::parser::{FirstIngressBound, SipParserLimits};
-use crate::types::SipHeader;
+use crate::types::{SipHeader, SipRequest};
 
 /// Where a writer was asked to put text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +47,8 @@ pub enum Position {
     StartLine,
     /// The lines of one header: one, for a single-valued header.
     HeaderLines,
+    /// The head of a message: its start line and every header line.
+    Head,
 }
 
 impl fmt::Display for Position {
@@ -60,6 +63,7 @@ impl fmt::Display for Position {
             Position::UriParam => "URI parameter",
             Position::StartLine => "start line",
             Position::HeaderLines => "header lines",
+            Position::Head => "head",
         })
     }
 }
@@ -125,6 +129,23 @@ pub fn new_request_line(
     bound: &FirstIngressBound,
 ) -> Result<(), WriteRefusal> {
     line_within(name, value, bound.header_length)
+}
+
+/// The head of `request`, a new request a writer built (one with no
+/// To-tag), held to the bound on the lines of a head its next hop reads it
+/// under at first ingress: at most `bound.header_lines`, the start line
+/// included, counted as that reader counts them
+/// ([`header_block`](crate::parser::custom::scanner::header_block)).
+pub fn new_request_head(
+    request: &SipRequest,
+    bound: &FirstIngressBound,
+) -> Result<(), WriteRefusal> {
+    let lines = header_block(request.image()).map_or(usize::MAX, |block| block.lines);
+    if lines <= bound.header_lines {
+        return Ok(());
+    }
+    let reason = format!("{lines} lines past the first-ingress bound {}", bound.header_lines);
+    Err(refusal(Position::Head, reason))
 }
 
 fn line_within(name: &str, value: &str, max_length: usize) -> Result<(), WriteRefusal> {

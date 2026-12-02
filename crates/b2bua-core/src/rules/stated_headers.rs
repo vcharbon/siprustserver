@@ -381,8 +381,10 @@ pub fn add_to_minted(
 
 /// `req`, a new request, with every add of `adds` whose name it carries no
 /// line of: the lines a builder states only where the built message lacks
-/// the name, held to `first_ingress`. An add skipped is pushed onto
-/// `skipped`.
+/// the name, held to `first_ingress`, each line and the head they make
+/// ([`write_check::new_request_head`]). An add skipped is pushed onto
+/// `skipped`; adds that would take the head past the bound are all
+/// skipped, and `req` is left as it was.
 pub fn with_adds(
     req: SipRequest,
     adds: &[(String, Vec<String>)],
@@ -391,9 +393,17 @@ pub fn with_adds(
 ) -> SipRequest {
     let set = as_adds(adds.iter());
     let bound = Some(first_ingress);
-    restated(&[&set], restatable, |name| carried(req.raw(name)), || req.thaw(), bound, skipped)
-        .and_then(|d| d.freeze().ok())
-        .unwrap_or(req)
+    let added =
+        restated(&[&set], restatable, |name| carried(req.raw(name)), || req.thaw(), bound, skipped)
+            .and_then(|d| d.freeze().ok());
+    let Some(added) = added else { return req };
+    match write_check::new_request_head(&added, first_ingress) {
+        Ok(()) => added,
+        Err(refusal) => {
+            skipped.push(refusal);
+            req
+        }
+    }
 }
 
 /// `resp`, a final of its status the stack mints, with every add of `adds`
