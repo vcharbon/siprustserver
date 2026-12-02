@@ -175,7 +175,7 @@ pub(super) async fn send_provisional(
             txn.adopt_to_tag(fork);
         }
     }
-    st.early_provisionals.insert(p.fork.map(str::to_string).unwrap_or_default());
+    st.early_provisionals.sent(p.fork.map(str::to_string).unwrap_or_default());
     if let Some(rseq) = rseq {
         st.trains.note_sent(&tag, rseq, body);
         st.trains.prack_holds.insert((tag.clone(), rseq), p.prack_answer_after);

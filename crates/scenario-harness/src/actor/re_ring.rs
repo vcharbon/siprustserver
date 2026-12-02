@@ -2,7 +2,8 @@
 //! provisional it sent: RFC 3261 §13.3.1.1 lets a UAS send further
 //! provisionals, and a system under test that never learns the callee rings
 //! cannot arm the no-answer timer its first 18x starts. A reliable
-//! provisional is the retransmit engine's to re-send.
+//! provisional is the retransmit engine's to re-send. A ring goes again no
+//! sooner than T1 after the previous ring on the INVITE (RFC 3261 §17).
 
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use tokio::time::Instant;
 use super::barrier::await_pred;
 use super::framing::CarriesBody;
 use super::runner::ActorState;
+use super::settle::T1;
 use super::state::{ObservedState, StateInner};
 use crate::realcall::LostMessage;
 use crate::StepError;
@@ -27,10 +29,24 @@ pub(super) fn armed(st: &ActorState<'_>) -> bool {
     st.held_silent.is_some() || st.pending_answer.is_some() || st.held.is_some()
 }
 
-/// Until a ring of `role` beyond the first `rung` is lost.
-pub(super) async fn wait(obs: &ObservedState, role: &'static str, rung: usize) {
+/// The earliest instant a re-ring may go: T1 after the last provisional the
+/// actor sent on its INVITE.
+pub(super) fn due(st: &ActorState<'_>) -> Option<Instant> {
+    st.early_provisionals.last_sent().map(|sent| sent + T1)
+}
+
+/// Until a ring of `role` beyond the first `rung` is lost and `at` has come.
+pub(super) async fn wait(
+    obs: &ObservedState,
+    role: &'static str,
+    rung: usize,
+    at: Option<Instant>,
+) {
     let far = Instant::now() + Duration::from_secs(3600);
     let _ = await_pred(obs, "re_ring", move |s| lost_rings(s, role).len() > rung, far).await;
+    if let Some(at) = at {
+        tokio::time::sleep_until(at).await;
+    }
 }
 
 /// Send each lost ring again on the held INVITE, under the tag it carried.
@@ -54,6 +70,7 @@ pub(super) async fn fire(st: &mut ActorState<'_>) -> Result<(), StepError> {
             r = r.framed(framing, sdp);
         }
         r.try_send().await?;
+        st.early_provisionals.sent_again();
     }
     st.rerung += lost.len();
     Ok(())

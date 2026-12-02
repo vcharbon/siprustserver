@@ -74,7 +74,7 @@ pub(super) async fn ring(
         }
         r.try_send().await?;
         let tag = early_tag(txn, fork);
-        st.early_provisionals.insert(fork.map(str::to_string).unwrap_or_default());
+        st.early_provisionals.sent(fork.map(str::to_string).unwrap_or_default());
         if reliable {
             st.trains.note_sent(&tag, 1, true);
             st.unpracked.entry(tag).or_insert_with(Instant::now);

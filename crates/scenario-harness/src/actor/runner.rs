@@ -24,6 +24,7 @@ use super::answers::may_renegotiate;
 use super::delta::AcceptedDeltaPolicy;
 use super::dialog_table::DialogTable;
 use super::drive::drive_goal;
+use super::early_provisionals::EarlyProvisionals;
 use super::ending::Expect;
 use super::endpoint::{ActorSpec, Automatics, CtxFeed, Disposition, MediaState};
 use super::give_up;
@@ -239,11 +240,11 @@ pub struct ActorState<'c> {
     /// observational — it cannot change the run's outcome. `None` = the hook
     /// is absent and behavior (including message retention) is unchanged.
     pub(super) reception_observer: Option<ReceptionObserver>,
-    /// The distinct To-tags this UAS has emitted >100 provisionals under on
-    /// its pending initial INVITE (`""` = the transaction's default sticky
-    /// tag) — the [`DialogSnapshot::early_dialog_count`] source. Read only
-    /// while an initial-INVITE target is still pending.
-    pub(super) early_provisionals: HashSet<String>,
+    /// The early dialogs this UAS rang on its pending initial INVITE: the
+    /// [`DialogSnapshot::early_dialog_count`] source, read only while an
+    /// initial-INVITE target is still pending, and the instant a re-ring is
+    /// paced from ([`super::re_ring`]).
+    pub(super) early_provisionals: EarlyProvisionals,
     /// The endings the call accepts, for the caller's actor only
     /// ([`Expect::NONE`] for every other): an accepted non-2xx final on the
     /// establishing INVITE ends this actor's call cleanly.
@@ -342,7 +343,7 @@ impl<'c> ActorState<'c> {
             originates,
             delta_policy,
             reception_observer,
-            early_provisionals: HashSet::new(),
+            early_provisionals: EarlyProvisionals::default(),
             accepts: Expect::NONE,
             invite_goal: None,
             failed_goal: None,
@@ -417,6 +418,7 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
         let prack_200_at = super::prack_hold::due(st);
         let deferred_at =
             [super::answers::due(st), super::held_pracks::due(st)].into_iter().flatten().min();
+        let re_ring_at = super::re_ring::due(st);
         tokio::select! {
             inbound = inbox.recv_boxed() => {
                 match inbound {
@@ -502,7 +504,7 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
                 Box::pin(super::answers::fire(st, deferred_at)).await?;
                 Box::pin(super::held_pracks::fire(st, deferred_at)).await?;
             }
-            _ = super::re_ring::wait(&obs, role, st.rerung), if super::re_ring::armed(st) => {
+            _ = super::re_ring::wait(&obs, role, st.rerung, re_ring_at), if super::re_ring::armed(st) => {
                 Box::pin(super::re_ring::fire(st)).await?;
             }
         }

@@ -210,7 +210,7 @@ pub(super) async fn drive_respond(
             && txn.request().method().as_str() == "INVITE"
             && txn.request().to().tag().is_none()
         {
-            st.early_provisionals.insert(early.unwrap_or("").to_string());
+            st.early_provisionals.sent(early.unwrap_or("").to_string());
         }
         let mut r = match template {
             Some((tmpl, opts)) => txn.respond_template(tmpl, opts),
