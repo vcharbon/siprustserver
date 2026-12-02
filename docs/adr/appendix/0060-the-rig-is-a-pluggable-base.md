@@ -579,7 +579,8 @@ sequence of the messages, a body, a dialled user and a timer are always judged.
 - `[[differences.leaves_out]]`: a shape of case the lane does not replay; such a cell is
   skipped `excluded: <shape> on <lane>: <reason>`, a case run on its own too. The shapes the
   base reads: `invite-resent-after-challenge`, a leg sending a dialog-creating INVITE after it
-  took a 401 or a 407 to an INVITE (RFC 3261 §22.2).
+  took a 401 or a 407 to its dialog-creating INVITE (RFC 3261 §22.2), on one path of the
+  document, each branch of an alternative read apart.
 
 Header names compare as RFC 3261 §7.3.1 reads them, letter case aside and a compact form as its
 full name. The loader refuses a header stated twice so read, `judged_headers` empty or without

@@ -45,6 +45,31 @@ describe("the shapes of a document", () => {
     const again = step("s8", "a1", "send", { method: "INVITE" }, true)
     expect(shapesOf({ flow: [invite("s1", "send"), final("s2", 200), reinvite, challenged, again] })).toEqual([])
   })
+
+  it("hold none for a dialog-creating INVITE after a challenge to a re-INVITE alone", () => {
+    const reinvite = step("s6", "a1", "send", { method: "INVITE" }, true)
+    const challenged = step("s7", "a1", "expect", { status: 401, "cseq-method": "INVITE" }, true)
+    const flow = [invite("s1", "send"), final("s2", 200), reinvite, challenged, ack("s8"), invite("s9", "send")]
+    expect(shapesOf({ flow })).toEqual([])
+  })
+
+  const alt = (id: string, ...branches: ReadonlyArray<ReadonlyArray<Flow.Step>>): Flow.Alt => ({
+    id,
+    op: "alt",
+    branches: branches.map((steps, at) => ({ name: `b${at}`, steps }))
+  })
+
+  it("read each branch of an alternative apart: a challenge in one and an INVITE in another are no shape", () => {
+    const flow = [invite("s1", "send"), alt("x1", [final("s2", 407), ack("s3")], [final("s4", 486), ack("s5"), invite("s6", "send")])]
+    expect(shapesOf({ flow })).toEqual([])
+  })
+
+  it("hold the shape on a branch that holds it, and after an alternative a branch of which took the challenge", () => {
+    const within = [invite("s1", "send"), alt("x1", [final("s2", 407), ack("s3"), invite("s4", "send")], [final("s5", 200)])]
+    expect(shapesOf({ flow: within })).toEqual(["invite-resent-after-challenge"])
+    const after = [invite("s1", "send"), alt("x1", [final("s2", 407), ack("s3")], [final("s4", 486), ack("s5")]), invite("s6", "send")]
+    expect(shapesOf({ flow: after })).toEqual(["invite-resent-after-challenge"])
+  })
 })
 
 describe("why a lane leaves out a cell", () => {
