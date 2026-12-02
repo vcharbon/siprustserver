@@ -1,8 +1,8 @@
 //! The control channel: one UDP endpoint toward the relay, the requests
 //! awaiting a reply by cookie, and the task that hands each reply to its
-//! request. A datagram from any source but the control address, one that
-//! is no frame, and one whose cookie no request awaits are dropped and
-//! counted.
+//! request by its cookie alone, the request's own reader reading the rest.
+//! A datagram from any source but the control address, one with no cookie,
+//! and one whose cookie no request awaits are dropped and counted.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -81,32 +81,29 @@ impl Channel {
 
     async fn read(self: Arc<Self>) {
         while let Some(packet) = self.endpoint.recv().await {
-            self.deliver(packet.src, packet.raw.to_vec());
+            self.deliver(packet.src, &packet.raw);
         }
     }
 
-    fn deliver(&self, src: SocketAddr, raw: Vec<u8>) {
+    fn deliver(&self, src: SocketAddr, raw: &[u8]) {
         if src != self.control {
             self.counters.foreign.fetch_add(1, Ordering::Relaxed);
             return;
         }
-        let cookie = match frame::read(&raw) {
-            Ok(frame) => frame.cookie.to_owned(),
-            Err(_) => {
-                self.counters.malformed.fetch_add(1, Ordering::Relaxed);
-                return;
-            }
+        let Ok(cookie) = frame::cookie_of(raw) else {
+            self.counters.malformed.fetch_add(1, Ordering::Relaxed);
+            return;
         };
-        let waiter = LOCKS.mutex(&self.pending, "rtpengine_pending").remove(&cookie);
-        let delivered = waiter.is_some_and(|(_, reply)| reply.send(raw).is_ok());
+        let waiter = LOCKS.mutex(&self.pending, "rtpengine_pending").remove(cookie);
+        let delivered = waiter.is_some_and(|(_, reply)| reply.send(raw.to_vec()).is_ok());
         if !delivered {
             self.counters.orphans.fetch_add(1, Ordering::Relaxed);
         }
     }
 
     /// `body` sent under `cookie`, again after each wait of the settings'
-    /// schedule while no reply came: the reply's datagram, a frame of that
-    /// cookie from the control address. `None` when no reply came within
+    /// schedule while no reply came: the reply's datagram, one of that cookie
+    /// from the control address, its body not yet read. `None` when no reply came within
     /// the send bound, or when the pending bound is reached; with
     /// [`Patience::Awaited`], it waits past the schedule for as long as it
     /// is awaited, and a request past the pending bound never completes.

@@ -18,6 +18,7 @@ pub(crate) struct Counters {
     pub(crate) pending_full: AtomicU64,
     pub(crate) send_errors: AtomicU64,
     pub(crate) lists_cut: AtomicU64,
+    pub(crate) reports_unread: AtomicU64,
 }
 
 /// What the port counted since it started.
@@ -27,8 +28,11 @@ pub struct PortCounters {
     /// granted and not released counts no grant again, while the port
     /// remembers it (`Settings::granted_max`).
     pub granted: u64,
-    /// The sessions the relay released with their statistics.
+    /// The sessions the relay released.
     pub released: u64,
+    /// The releases answered with no report, their statistics holding more
+    /// values than the reader reads.
+    pub reports_unread: u64,
     /// The commands the relay refused, a session it does not hold among
     /// them.
     pub refused: u64,
@@ -40,7 +44,8 @@ pub struct PortCounters {
     pub retransmits: u64,
     /// The datagrams from a source other than the control address.
     pub foreign: u64,
-    /// The datagrams from the control address that are no frame.
+    /// The datagrams from the control address with no cookie a reply is
+    /// read with.
     pub malformed: u64,
     /// The replies whose cookie no request awaits: late, repeated, or never
     /// asked.
@@ -76,6 +81,7 @@ impl Counters {
             pending_full: read(&self.pending_full),
             send_errors: read(&self.send_errors),
             lists_cut: read(&self.lists_cut),
+            reports_unread: read(&self.reports_unread),
         }
     }
 }

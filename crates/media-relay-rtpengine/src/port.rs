@@ -10,8 +10,10 @@ use b2bua::anchor::{
     AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, AnchorSideId, Answer, Direction, Far,
     Open, Probe, SessionReport, SideReport, Tally, Unreachable,
 };
+use rtpengine_ng::bencode::DecodeError;
+use rtpengine_ng::frame::{self, Frame, FrameError};
 use rtpengine_ng::reply::{self, Outcome, Statistics, TagStatistics, NOT_FOUND, UNKNOWN_CALL};
-use rtpengine_ng::{description, frame, Cookie, CookieMint, Request, RetryTable, Side, Slot};
+use rtpengine_ng::{description, Cookie, CookieMint, Request, RetryTable, Side, Slot};
 use sip_net::SignalingNetwork;
 use tokio::task::JoinHandle;
 
@@ -67,7 +69,9 @@ struct Cookies {
 /// refuses it for a session it does not hold (`Unknown call-id`, answered
 /// [`Answer::NotHeld`]) and never creates one. A release is a `delete` by
 /// the caller tag at once; a `delete` warned that the call is not found is
-/// answered [`Answer::NotHeld`]. The relay's notices are not asked for: a
+/// answered [`Answer::NotHeld`]. A `delete` reply's SSRC table is passed
+/// over, and its statistics too when they hold more values than the reader
+/// reads: such a release is answered with no report, counted. The relay's notices are not asked for: a
 /// session the relay ends on its own timeout is learned from [`Self::list`].
 ///
 /// A session's retry cookies go when an opening of it starts and when it is
@@ -134,7 +138,8 @@ impl RtpenginePort {
     /// What the relay holds of session `session`.
     pub async fn query(&self, session: &str) -> Result<Queried, Unreachable> {
         let raw = self.exchange_fresh(&Request::query(session), Patience::Bounded).await?;
-        let frame = frame::read(&raw).map_err(|e| self.unreadable(e.to_string()))?;
+        let frame = frame::read_passing(&raw, reply::NOT_READ);
+        let frame = frame.map_err(|e| self.unreadable(e.to_string()))?;
         match reply::outcome(&frame.body).map_err(|e| self.unreadable(e.to_string()))? {
             Outcome::Ok { .. } => reply::statistics(&frame.body)
                 .map(Queried::Held)
@@ -278,13 +283,17 @@ impl RtpenginePort {
 
     async fn release(&self, session: &str) -> Result<Answer, Unreachable> {
         let raw = self.command(session, Slot::Release, &Request::delete(session)).await?;
-        let frame = frame::read(&raw).map_err(|e| self.unreadable(e.to_string()))?;
+        let frame = released_frame(&raw).map_err(|e| self.unreadable(e.to_string()))?;
         let outcome = reply::outcome(&frame.body).map_err(|e| self.unreadable(e.to_string()))?;
         let answer = match outcome {
             Outcome::Ok { warning: Some(NOT_FOUND) } if !reply::has_statistics(&frame.body) => {
                 Answer::NotHeld
             }
             Outcome::Ok { .. } if !reply::has_statistics(&frame.body) => {
+                Answer::Released(SessionReport::default())
+            }
+            Outcome::Ok { .. } if reply::statistics_passed(&frame.body) => {
+                Counters::bump(&self.counters.reports_unread);
                 Answer::Released(SessionReport::default())
             }
             Outcome::Ok { .. } => {
@@ -376,6 +385,17 @@ impl AnchorPort for RtpenginePort {
         let held = self.list().await?;
         let counters = self.counters.snapshot();
         Ok(Probe { held, granted: counters.granted, released: counters.released })
+    }
+}
+
+/// The frame of a `delete` reply, its SSRC table passed over, and its
+/// statistics too when they hold more values than the reader reads.
+fn released_frame(raw: &[u8]) -> Result<Frame<'_>, FrameError> {
+    match frame::read_passing(raw, reply::NOT_READ) {
+        Err(FrameError::Body(DecodeError::TooManyItems)) => {
+            frame::read_passing(raw, reply::STATISTICS_PASSED)
+        }
+        read => read,
     }
 }
 

@@ -263,6 +263,12 @@ rtpengine 26.3.1.5.
 - **Release**: a `delete` by the caller tag, at once. Its statistics are the
   session's report: a side received what the relay received from its party
   (its tag's `stats`), and sent what the relay sent to it (`stats_out`).
+  The relay's table of the SSRCs it saw, one entry for every source a party
+  sends from, is passed over unread; a reply whose statistics themselves
+  hold more values than the reader reads is a release with no report,
+  counted.
+- **Dispatch**: a reply goes to the request that awaits its cookie, by the
+  cookie alone; the request's own reader reads the rest.
 - **List**: a `list` of at most its limit of names. A reply that holds its
   limit may be cut, and is unreachable; a list too long for a datagram gets
   no reply, and is unreachable at the send bound.

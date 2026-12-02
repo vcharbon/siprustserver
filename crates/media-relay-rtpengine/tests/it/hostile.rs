@@ -1,6 +1,6 @@
 //! The port under faulty and hostile replies: a reply twice, a reply after
-//! its request was given up, a cookie no request awaits, a datagram that is
-//! no frame, one of more values than the reader reads, one that frames but
+//! its request was given up, a cookie no request awaits, a datagram with no
+//! cookie, a reply of more values than the reader reads, one that frames but
 //! does not read, a refusal, a warning, the pending bound reached, a list
 //! the relay never answers (one too large for a datagram). Each is answered
 //! as a refusal or unreachable, counted, and leaves no waiter behind. Two
@@ -71,21 +71,37 @@ async fn a_reply_under_a_cookie_no_request_awaits_is_dropped_and_the_command_sti
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_datagram_that_is_no_frame_or_holds_more_values_than_the_reader_reads_is_malformed() {
+async fn a_datagram_with_no_cookie_is_malformed_and_the_command_still_waits() {
     let bench = Bench::new().await;
     let port = bench.port.clone();
     let sent = tokio::spawn(async move { port.send(&callee_far()).await });
     let request = bench.next().await;
-    bench.relay.send_to(b"no-space-at-all", request.src).await.unwrap();
+    for datagram in [b"no-space-at-all".as_slice(), b" d6:result2:oke", b"\x01\x02 de"] {
+        bench.relay.send_to(datagram, request.src).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert_eq!(bench.port.counters().malformed, 3);
+    bench.reply(&request, OK).await;
+    assert_eq!(sent.await.unwrap(), Ok(Answer::Taken));
+    assert_eq!(bench.port.pending(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_of_more_values_than_the_reader_reads_reaches_its_command_which_finds_it_unreadable(
+) {
+    let bench = Bench::new().await;
+    let port = bench.port.clone();
+    let sent = tokio::spawn(async move { port.send(&callee_far()).await });
+    let request = bench.next().await;
     let mut oversized = request.cookie().into_bytes();
     oversized.extend_from_slice(b" d5:callsl");
     oversized.extend(std::iter::repeat_n(b"1:a".as_slice(), 5_000).flatten());
     oversized.extend_from_slice(b"e6:result2:oke");
     bench.relay.send_to(&oversized, request.src).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(10)).await;
-    assert_eq!(bench.port.counters().malformed, 2);
-    bench.reply(&request, OK).await;
-    assert_eq!(sent.await.unwrap(), Ok(Answer::Taken));
+    let answer = sent.await.unwrap();
+    assert!(answer.is_err(), "{answer:?}");
+    let counters = bench.port.counters();
+    assert_eq!((counters.malformed, counters.unreadable, counters.orphans), (0, 1, 0));
     assert_eq!(bench.port.pending(), 0);
 }
 

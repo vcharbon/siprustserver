@@ -114,9 +114,23 @@ pub struct Statistics {
     pub callee: Option<TagStatistics>,
 }
 
+/// The keys of a `delete` or `query` reply a port does not read: the
+/// relay's table of the SSRCs it saw, one entry for every source a party
+/// sends from.
+pub const NOT_READ: &[&str] = &["SSRC"];
+
+/// The keys of a `delete` reply passed over when its statistics hold more
+/// values than the reader reads: [`NOT_READ`] and the statistics.
+pub const STATISTICS_PASSED: &[&str] = &["SSRC", "tags"];
+
 /// Whether `body` carries statistics: a `tags` dictionary.
 pub fn has_statistics(body: &Dict<'_>) -> bool {
     body.get("tags").is_some()
+}
+
+/// Whether `body`'s statistics were passed over ([`STATISTICS_PASSED`]).
+pub fn statistics_passed(body: &Dict<'_>) -> bool {
+    body.get("tags") == Some(&Value::Passed)
 }
 
 /// The statistics of `body`'s `tags`, the caller's tag and the callee's.

@@ -47,9 +47,15 @@ pub fn cookie_of(datagram: &[u8]) -> Result<&str, FrameError> {
 
 /// `datagram` read as a frame.
 pub fn read(datagram: &[u8]) -> Result<Frame<'_>, FrameError> {
+    read_passing(datagram, &[])
+}
+
+/// `datagram` read as a frame, the values of its body's keys `passed` read
+/// for their form only ([`bencode::decode_passing`]).
+pub fn read_passing<'a>(datagram: &'a [u8], passed: &[&str]) -> Result<Frame<'a>, FrameError> {
     let cookie = cookie_of(datagram)?;
     let body = datagram.get(cookie.len().saturating_add(1)..).ok_or(FrameError::NoCookie)?;
-    match bencode::decode(body).map_err(FrameError::Body)? {
+    match bencode::decode_passing(body, passed).map_err(FrameError::Body)? {
         bencode::Value::Dict(body) => Ok(Frame { cookie, body }),
         _ => Err(FrameError::NotDict),
     }

@@ -48,6 +48,8 @@ fn every_seed_reads_as_the_reply_it_was_written_as() {
             let read = case(&seed.wire);
             assert!(read.cookie.is_ok(), "{}: {:?}", seed.name, read.cookie);
             assert_eq!(read.bare, Ok(()), "{}", seed.name);
+            let statistics = matches!(seed.value, Value::Statistics(_));
+            assert_eq!(read.passed, Ok(statistics), "{}", seed.name);
             let body = read.body.unwrap_or_else(|| panic!("{}: no frame", seed.name));
             assert_eq!(body.outcome, Ok(seed.said.clone()), "{}", seed.name);
             match &seed.value {

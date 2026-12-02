@@ -1,7 +1,8 @@
 //! One case of the NG reply lane and its fuzz target: a relay's datagram
 //! read as the port reads it, the frame and then every typed reply of the
-//! body, and the bytes from the first `d` on decoded alone, so a mutation
-//! that breaks the cookie still reaches the decoder.
+//! body, the frame again with a release's keys passed over, and the bytes
+//! from the first `d` on decoded alone, so a mutation that breaks the
+//! cookie still reaches the decoder.
 
 use rtpengine_ng::bencode::{self, DecodeError};
 use rtpengine_ng::frame::{self, FrameError};
@@ -34,6 +35,9 @@ pub struct Read {
     pub cookie: Result<String, FrameError>,
     /// The frame's body read; `None` past a frame that does not read.
     pub body: Option<Body>,
+    /// The frame read with a release's statistics passed over: whether they
+    /// were.
+    pub passed: Result<bool, FrameError>,
     /// The bytes from the first `d` on, decoded as one value.
     pub bare: Result<(), DecodeError>,
 }
@@ -58,7 +62,9 @@ pub fn case(datagram: &[u8]) -> Read {
         statistics: reply::statistics(&frame.body),
         has_statistics: reply::has_statistics(&frame.body),
     });
+    let passed = frame::read_passing(datagram, reply::STATISTICS_PASSED)
+        .map(|frame| reply::statistics_passed(&frame.body));
     let start = datagram.iter().position(|b| *b == b'd').unwrap_or(0);
     let bare = bencode::decode(datagram.get(start..).unwrap_or_default()).map(|_| ());
-    Read { cookie, body, bare }
+    Read { cookie, body, passed, bare }
 }

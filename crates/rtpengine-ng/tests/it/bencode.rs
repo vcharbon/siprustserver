@@ -1,7 +1,9 @@
-//! The reader's values, its refusals of what BEP 3 does not allow, and its
-//! bounds.
+//! The reader's values, its refusals of what BEP 3 does not allow, its
+//! bounds, and the values it passes over.
 
-use rtpengine_ng::bencode::{decode, DecodeError, Value, MAX_DEPTH, MAX_INPUT, MAX_ITEMS};
+use rtpengine_ng::bencode::{
+    decode, decode_passing, DecodeError, Value, MAX_DEPTH, MAX_INPUT, MAX_ITEMS,
+};
 
 #[test]
 fn each_kind_of_value_reads_as_written() {
@@ -106,4 +108,34 @@ fn values_read_to_the_item_bound_and_no_more() {
 fn input_over_one_datagram_is_refused_unread() {
     let long = vec![b'i'; MAX_INPUT + 1];
     assert_eq!(decode(&long), Err(DecodeError::TooLong(MAX_INPUT + 1)));
+}
+
+fn many(items: usize) -> String {
+    format!("l{}e", "i0e".repeat(items))
+}
+
+#[test]
+fn a_passed_value_is_read_for_its_form_and_counts_no_value() {
+    let input = format!("d3:big{}6:result2:oke", many(MAX_ITEMS));
+    assert_eq!(decode(input.as_bytes()), Err(DecodeError::TooManyItems));
+    let read = decode_passing(input.as_bytes(), &["big"]).unwrap();
+    let dict = read.as_dict().unwrap();
+    assert_eq!(dict.get("big"), Some(&Value::Passed));
+    assert_eq!(dict.get("result").and_then(Value::as_text), Some("ok"));
+}
+
+#[test]
+fn a_passed_value_out_of_form_or_too_deep_is_refused_as_any_value_is() {
+    let deep = format!("d3:big{}{}e", "l".repeat(MAX_DEPTH), "e".repeat(MAX_DEPTH));
+    assert!(matches!(decode_passing(deep.as_bytes(), &["big"]), Err(DecodeError::TooDeep(_))));
+    for input in ["d3:bigd1:ae", "d3:bigli1e", "d3:bigdi1e1:ae", "d3:bigl9:ae"] {
+        assert!(decode_passing(input.as_bytes(), &["big"]).is_err(), "{input}");
+    }
+}
+
+#[test]
+fn only_the_outermost_dictionarys_keys_are_passed() {
+    let input = format!("d5:outerd3:big{}ee", many(MAX_ITEMS));
+    assert_eq!(decode_passing(input.as_bytes(), &["big"]), Err(DecodeError::TooManyItems));
+    assert_eq!(decode_passing(b"l3:bige", &["big"]), decode(b"l3:bige"));
 }

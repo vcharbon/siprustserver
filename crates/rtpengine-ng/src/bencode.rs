@@ -28,6 +28,8 @@ pub enum Value<'a> {
     Bytes(&'a [u8]),
     List(Vec<Value<'a>>),
     Dict(Dict<'a>),
+    /// A value read for its form and not held ([`decode_passing`]).
+    Passed,
 }
 
 impl<'a> Value<'a> {
@@ -116,11 +118,26 @@ pub enum DecodeError {
 
 /// The one value `input` holds, nothing after it.
 pub fn decode(input: &[u8]) -> Result<Value<'_>, DecodeError> {
+    decode_passing(input, &[])
+}
+
+/// The one value `input` holds, as [`decode`] reads it, but for the values
+/// of the keys `passed` of the outermost dictionary: each is read for its
+/// form under the same depth, neither held nor counted among the values,
+/// the keys of its dictionaries not checked for repeats, and stands as
+/// [`Value::Passed`].
+pub fn decode_passing<'a>(input: &'a [u8], passed: &[&str]) -> Result<Value<'a>, DecodeError> {
     if input.len() > MAX_INPUT {
         return Err(DecodeError::TooLong(input.len()));
     }
     let mut reader = Reader { input, at: 0, items: 0 };
-    let value = reader.value(&Depth::new(MAX_DEPTH))?;
+    let depth = Depth::new(MAX_DEPTH);
+    let value = if reader.peek()? == b'd' {
+        reader.charge()?;
+        reader.dict(&depth.descend().map_err(DecodeError::TooDeep)?, passed).map(Value::Dict)?
+    } else {
+        reader.value(&depth)?
+    };
     match input.len().checked_sub(reader.at) {
         Some(0) => Ok(value),
         Some(left) => Err(DecodeError::Trailing(left)),
@@ -159,7 +176,9 @@ impl<'a> Reader<'a> {
             b'i' => self.integer().map(Value::Int),
             b'0'..=b'9' => self.string().map(Value::Bytes),
             b'l' => self.list(&depth.descend().map_err(DecodeError::TooDeep)?).map(Value::List),
-            b'd' => self.dict(&depth.descend().map_err(DecodeError::TooDeep)?).map(Value::Dict),
+            b'd' => {
+                self.dict(&depth.descend().map_err(DecodeError::TooDeep)?, &[]).map(Value::Dict)
+            }
             _ => Err(DecodeError::Unexpected(self.at)),
         }
     }
@@ -241,7 +260,7 @@ impl<'a> Reader<'a> {
         Err(DecodeError::TooManyItems)
     }
 
-    fn dict(&mut self, depth: &Depth) -> Result<Dict<'a>, DecodeError> {
+    fn dict(&mut self, depth: &Depth, passed: &[&str]) -> Result<Dict<'a>, DecodeError> {
         self.advance(1)?;
         let mut entries = Vec::new();
         let mut seen = BTreeSet::new();
@@ -260,8 +279,40 @@ impl<'a> Reader<'a> {
             if !seen.insert(key) {
                 return Err(DecodeError::DuplicateKey(at));
             }
-            entries.push((key, self.value(depth)?));
+            let value = if passed.iter().any(|name| name.as_bytes() == key) {
+                self.pass(depth)?;
+                Value::Passed
+            } else {
+                self.value(depth)?
+            };
+            entries.push((key, value));
         }
         Err(DecodeError::TooManyItems)
+    }
+
+    /// The value at the position read for its form only, held nowhere.
+    fn pass(&mut self, depth: &Depth) -> Result<(), DecodeError> {
+        let keyed = match self.peek()? {
+            b'i' => return self.integer().map(drop),
+            b'0'..=b'9' => return self.string().map(drop),
+            b'l' => false,
+            b'd' => true,
+            _ => return Err(DecodeError::Unexpected(self.at)),
+        };
+        let inner = depth.descend().map_err(DecodeError::TooDeep)?;
+        self.advance(1)?;
+        for _ in 0..=self.input.len() {
+            let at = self.at;
+            match self.peek()? {
+                b'e' => return self.advance(1),
+                b'0'..=b'9' if keyed => {
+                    self.string()?;
+                }
+                _ if keyed => return Err(DecodeError::KeyNotString(at)),
+                _ => {}
+            }
+            self.pass(&inner)?;
+        }
+        Err(DecodeError::Truncated)
     }
 }
