@@ -6,6 +6,12 @@ use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
+/// How long the relay answers a cookie again from its cache of the reply,
+/// from its first request of the cookie (rtpengine 26.3.1.5): a retry under
+/// the cookie within it is answered, not applied again. A host holds
+/// [`Settings::retry_lifetime`] within it.
+pub const REPLY_CACHE: Duration = Duration::from_secs(60);
+
 /// The relay and the bounds of the port that drives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -50,13 +56,10 @@ pub struct Settings {
     /// The most commands the retry table holds a cookie for.
     pub retry_max: usize,
     /// How long a command's cookie is held for its retries, from its first
-    /// send: past the engine's last retry at its default bounds of a command
-    /// the relay answers nothing meanwhile (its first failure, at most a send
-    /// bound of 1 s after its first send, then a retry bound of 30 s, a
-    /// backoff of 5 s and a send bound), within the relay's cache of a
-    /// cookie's reply (60 s from its first request, rtpengine 26.3.1.5). A
-    /// retry after it is sent under a new cookie and applied again, which a
-    /// far address and a release bear.
+    /// send: past the engine's give-up horizon at its default bounds
+    /// (`b2bua::anchor::RelayBounds::give_up_horizon`, 37 s), within
+    /// [`REPLY_CACHE`]. A retry after it is sent under a new cookie and
+    /// applied again, which a far address and a release bear.
     pub retry_lifetime: Duration,
     /// The most sessions the port remembers granting and not releasing, so
     /// an opening of one again is not counted a grant; past it the oldest is
@@ -126,10 +129,11 @@ impl Settings {
                 self.default_interface
             ));
         }
-        if self.media.values().any(IpAddr::is_unspecified) {
+        let unspecified = |ip: &IpAddr| ip.to_canonical().is_unspecified();
+        if self.media.values().any(unspecified) {
             refusals.push("a media address is unspecified".to_owned());
         }
-        if self.control.port() == 0 || self.control.ip().is_unspecified() {
+        if self.control.port() == 0 || unspecified(&self.control.ip()) {
             refusals.push(format!("the control address {} is no destination", self.control));
         }
         if self.retransmits.iter().any(Duration::is_zero) {

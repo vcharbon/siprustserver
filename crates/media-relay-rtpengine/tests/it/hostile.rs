@@ -5,9 +5,11 @@
 //! the relay never answers (one too large for a datagram). Each is answered
 //! as a refusal or unreachable, counted, and leaves no waiter behind. Two
 //! instances never send a cookie alike, and a tag a cookie cannot carry
-//! whole, and a list limit past what a whole list holds, are refused.
+//! whole, a list limit past what a whole list holds, and an unspecified
+//! media or control address, IPv4-mapped IPv6 included, are refused.
 
 use std::collections::BTreeSet;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -240,5 +242,19 @@ async fn a_list_limit_past_what_a_whole_list_holds_under_the_readers_bound_is_re
         let started = RtpenginePort::start(settings, &*net, 7).await;
         let refused = matches!(started, Err(StartError::Settings(_)));
         assert_eq!(refused, !taken, "list limit {limit}");
+    }
+}
+
+#[test]
+fn an_unspecified_media_or_control_address_is_refused_ipv4_mapped_or_not() {
+    let unspecified: [IpAddr; 3] =
+        ["0.0.0.0", "::", "::ffff:0.0.0.0"].map(|ip| ip.parse().unwrap());
+    let settings = Settings::new("pair-1", at(CONTROL), at(BIND), "node-a", "main", MEDIA);
+    assert_eq!(settings.refusal(), None);
+    for ip in unspecified {
+        let media = settings.clone().with_interface("edge", ip);
+        assert!(media.refusal().is_some(), "media address {ip} taken");
+        let control = Settings { control: (ip, 12000).into(), ..settings.clone() };
+        assert!(control.refusal().is_some(), "control address {} taken", control.control);
     }
 }
