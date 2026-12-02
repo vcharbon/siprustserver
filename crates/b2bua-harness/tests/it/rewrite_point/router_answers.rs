@@ -1,8 +1,8 @@
 //! The answers the router gives with the call's record in hand where no turn
 //! lands pass the point too: the `200` to a peer's BYE on a call whose
 //! generation the node no longer holds, the `500` to the request in hand of a
-//! turn past a per-call cap, and the `200` to a BYE a capped call refuses to
-//! run.
+//! turn past a per-call cap, the `200` to a BYE a capped call refuses to
+//! run, and the `482` and `500` to an INVITE on a resident call's identity.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,12 +13,12 @@ use b2bua::generation_source::ConfigGenerationSource;
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use scenario_harness::dialogs::DIALOG_ENDED;
-use scenario_harness::WaiverScope;
+use scenario_harness::{Party, WaiverScope};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
 use sip_message::SipResponse;
 
-use super::{assert_marked, marking, sent, MARK};
+use super::{assert_marked, marking, scene, sent, MARK};
 use crate::common::unrun::{DialogIds, RouteFirstThenHang};
 
 fn mark_on(resp: &SipResponse) -> Vec<String> {
@@ -146,5 +146,67 @@ async fn the_answer_to_a_bye_a_capped_call_refuses_passes_the_point() {
     s.alice.receive("BYE").await.respond(200, "OK").await;
     settle_until(|| s.b2bua.is_reaped()).await;
     s.b2bua.assert_fully_reaped();
+    let _ = s.finish().await;
+}
+
+/// The caller's identity, reused by the requests under test.
+const CALL_ID: &str = "rewrite-identity@127.0.0.1";
+const FROM_TAG: &str = "rewrite-identity-from-tag";
+
+/// Waive, on the caller, the rules her reuse of a live call's identity
+/// breaks: the request under test.
+fn waive_reused_identity(s: &B2buaScene, why: &'static str) {
+    for rule in ["in-dialog-to-tag", "cseq-in-dialog-order"] {
+        s.h.waive(WaiverScope::rule(rule, why).on_party("alice"));
+    }
+}
+
+/// An INVITE on the identity of a call resident here is answered by the
+/// router from the call's record: a copy of its INVITE on another branch (a
+/// request a forking hop merged back, RFC 3261 §8.2.2.2) its `482`, a new
+/// CSeq the `500` that tells her to retry (§14.2). Both pass the point.
+#[tokio::test(start_paused = true)]
+async fn the_answers_to_an_invite_on_a_resident_calls_identity_pass_the_point() {
+    let s = scene("rewrite-point-identity-in-use", marking).await;
+    waive_reused_identity(&s, "alice reuses her live call's identity, the request under test");
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .identity(CALL_ID, FROM_TAG)
+        .with_sdp(OFFER_SDP)
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    let mut copy = s
+        .alice
+        .invite(&s.bob)
+        .identity(CALL_ID, FROM_TAG)
+        .with_sdp(OFFER_SDP)
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    let merged = copy.try_expect(482).await.expect("the merged copy is answered 482");
+    assert_eq!(mark_on(&merged), ["482 INVITE creating; authored; from=none; originator"]);
+
+    uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    let mut second = s
+        .alice
+        .invite(&s.bob)
+        .identity(CALL_ID, FROM_TAG)
+        .cseq(Party::Caller.first_cseq() + 19)
+        .with_sdp(OFFER_SDP)
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    let refusal = second.try_expect(500).await.expect("the new request is answered 500");
+    assert_eq!(mark_on(&refusal), ["500 INVITE; authored; from=none; originator"]);
+    s.hangup(&mut dialog).await;
+    settle_until(|| s.b2bua.is_reaped()).await;
     let _ = s.finish().await;
 }
