@@ -17,6 +17,7 @@ mod anchored_dialled_invite_resent;
 mod anchored_end_on_a_copy;
 mod anchored_reask_of_a_replaced_node;
 mod anchored_relay_support;
+mod anchored_session_gone_on_a_copy;
 mod anchored_setup_on_a_stopped_node;
 mod anchored_stuck_discharge;
 mod anchored_support;

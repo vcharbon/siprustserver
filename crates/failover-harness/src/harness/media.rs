@@ -1,13 +1,24 @@
 //! The media plane of a failover run: a relay's ports and each party's RTP
 //! endpoint bound on the recording's media view, as a single-node run binds
-//! them ([`Harness::media_element`], [`Harness::bind_media_peer`]), and the
-//! media rules judging what crossed them when the run drops.
+//! them ([`Harness::media_element`], [`Harness::bind_media_peer`]), the
+//! media rules judging what crossed them when the run drops, and what each
+//! worker counted of its relay.
 
 use std::net::SocketAddr;
 
 use scenario_harness::{Harness, MediaElement};
 
 use super::{FailoverHarness, HarnessHandle};
+
+#[cfg(feature = "media")]
+impl super::ReplicatedB2buaSut {
+    /// What this worker counted of the media relay it was given
+    /// (`B2buaCore::relay_counts`); `None` for a worker given none, and
+    /// while crashed.
+    pub fn relay_counts(&self) -> Option<b2bua::anchor::RelayCounts> {
+        self.core.as_ref().and_then(|c| c.relay_counts())
+    }
+}
 
 impl FailoverHarness {
     /// An element named `name` (a relay) whose ports bind on the run's media
