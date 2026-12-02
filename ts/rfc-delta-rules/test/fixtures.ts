@@ -58,6 +58,8 @@ export const NO_FACTS: RfcFacts = {
   referOutcomeAtStep: new Map(),
   untriedInviteSteps: new Set(),
   dialledAfterCancelSteps: new Set(),
+  teardownCrossAnswerSteps: new Set(),
+  teardownCrossRelaySteps: new Set(),
   facts: { run: EMPTY_RUN, legOfStep: new Map() }
 }
 
@@ -131,6 +133,27 @@ const sessionOpenedAt8 = ranWith(
   { s8: "A", s34: "A" },
   { receptions: { A: [{ step: "s8", status: 200, cseqMethod: "INVITE", origin: "o=- 111 100 IN IP4 192.0.2.10" }] } }
 )
+
+/** A 200 to the BYE of CSeq 3 that leg A received and no step claimed. */
+const byeAnswer200: ReadonlyArray<Classifier.Reception> = [{ status: 200, cseqMethod: "BYE", cseq: 3 }]
+
+/**
+ * A teardown crossed with `step` the system's final to a crossing BYE, on leg
+ * `stepLeg`; leg A received `received`.
+ */
+const crossAnsweredAt = (step: string, received: ReadonlyArray<Classifier.Reception> = [], stepLeg = "A"): RfcFacts => ({
+  ...ranWith({ [step]: stepLeg }, { receptions: { A: received } }),
+  teardownCrossAnswerSteps: new Set([step])
+})
+
+/** A 200 that leg A received under CSeq `cseq` and no step claimed. */
+const strayAnswer = (cseq: number): Probe.ShapeProbe => ({
+  kind: "shape",
+  step: "",
+  shapeKind: { shape: "extra-message", method: "200" },
+  scope: undefined,
+  stray: { leg: "A", cseq }
+})
 
 const inDialog = (method: string): Probe.MsgScope => ({ kind: "request", method, inDialog: true })
 const answering = (status: number, cseqMethod: string): Probe.MsgScope => ({ kind: "response", status, cseqMethod })
@@ -1009,6 +1032,66 @@ const SHAPE: ReadonlyArray<RfcFixture> = [
       probe: shape({ shape: "status-substitution", captured: 501, observed: 481 }, answering(481, "NOTIFY"), "s23"),
       facts: factsWith({ roundsPastReleaseSteps: new Set(["s28"]) })
     }]
+  },
+  {
+    id: "bye-teardown-cross-answered-locally",
+    named: [
+      { probe: shape({ shape: "status-substitution", captured: 481, observed: 200 }, on200Bye, "s25"), facts: crossAnsweredAt("s25") },
+      { probe: shape({ shape: "status-substitution", captured: 501, observed: 200 }, on200Bye, "s27"), facts: crossAnsweredAt("s27") },
+      { probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"), facts: factsWith({ teardownCrossRelaySteps: new Set(["s23"]) }) },
+      { probe: shape({ shape: "missing-message", method: "481-to-BYE" }, undefined, "s25"), facts: crossAnsweredAt("s25", byeAnswer200) },
+      { probe: strayAnswer(3), facts: crossAnsweredAt("s25", byeAnswer200) }
+    ],
+    visible: [
+      {
+        defect: "a 481 turned 200 on a BYE whose teardown crossed nowhere",
+        leftTo: undefined,
+        probe: shape({ shape: "status-substitution", captured: 481, observed: 200 }, on200Bye, "s25"),
+        facts: crossAnsweredAt("s27")
+      },
+      {
+        defect: "the 200 the capture shows turned 481 on the crossing BYE",
+        leftTo: undefined,
+        probe: shape({ shape: "status-substitution", captured: 200, observed: 481 }, answering(481, "BYE"), "s25"),
+        facts: crossAnsweredAt("s25")
+      },
+      {
+        defect: "a 481 turned 200 on a NOTIFY's answer at the crossing's step",
+        leftTo: undefined,
+        probe: shape({ shape: "status-substitution", captured: 481, observed: 200 }, answering(200, "NOTIFY"), "s25"),
+        facts: crossAnsweredAt("s25")
+      },
+      {
+        defect: "a 100 turned 200 on the crossing BYE, the trying row's to name",
+        leftTo: undefined,
+        probe: shape({ shape: "status-substitution", captured: 100, observed: 200 }, on200Bye, "s25"),
+        facts: crossAnsweredAt("s25")
+      },
+      {
+        defect: "a BYE missing on a leg its party never released",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"),
+        facts: crossAnsweredAt("s25")
+      },
+      {
+        defect: "the answer to the crossing BYE missing, and no 200 to a BYE outside the script",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "481-to-BYE" }, undefined, "s25"),
+        facts: crossAnsweredAt("s25")
+      },
+      {
+        defect: "a 200 outside the script on a leg where no teardown crossed",
+        leftTo: undefined,
+        probe: strayAnswer(3),
+        facts: crossAnsweredAt("s25", byeAnswer200, "B")
+      },
+      {
+        defect: "a 200 outside the script that answers no BYE",
+        leftTo: undefined,
+        probe: strayAnswer(3),
+        facts: crossAnsweredAt("s25", [{ status: 200, cseqMethod: "INVITE", cseq: 3 }])
+      }
+    ]
   }
 ]
 

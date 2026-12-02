@@ -6,6 +6,7 @@
  * lets the stack report progress first.
  */
 import { strays, substitution } from "@sip/delta-rules/families"
+import type { Probe } from "@sip/pipeline"
 import { statusOf } from "@sip/delta-rules/scope"
 import { autoAnswered, message, statusSubstitution, stray, substituted, TRYING_DEADLINE_MS } from "@sip/delta-rules/shapes"
 import { type RfcFacts, referTerminalNotifyAt } from "./facts.js"
@@ -176,6 +177,45 @@ export const tryingOmittedBeforeFinal: RfcRow = {
   shape: (s) =>
     s.shapeKind.shape === "trying-omitted" && s.shapeKind.afterMs <= TRYING_DEADLINE_MS &&
     statusOf(s.scope, "INVITE") !== undefined
+}
+
+/** A 200 to a BYE where the capture's side was answered a non-2xx final: the system answered the BYE itself. */
+const answeredItself = (s: Probe.ShapeProbe): boolean => {
+  const sub = statusSubstitution(s)
+  return sub !== undefined && sub.observed === 200 && (sub.captured ?? 0) >= 300 && statusOf(s.scope, "BYE") !== undefined
+}
+
+/** Whether the leg `leg` received a 200 to a BYE no step claimed, under CSeq `cseq` where stated. */
+const unclaimedByeAnswer = (facts: RfcFacts, leg: string | undefined, cseq?: number): boolean =>
+  leg !== undefined &&
+  (facts.facts.run.receptions.get(leg) ?? []).some((r) =>
+    r.step === undefined && r.status === 200 && r.cseqMethod === "BYE" && (cseq === undefined || r.cseq === cseq)
+  )
+
+/** The legs a {@link RfcFacts.teardownCrossAnswerSteps} step rides. */
+const crossAnswerLegs = (facts: RfcFacts): ReadonlySet<string> =>
+  new Set([...facts.teardownCrossAnswerSteps].flatMap((step) => facts.facts.legOfStep.get(step) ?? []))
+
+export const byeTeardownCrossAnsweredLocally: RfcRow = {
+  id: "bye-teardown-cross-answered-locally",
+  on: { kind: "shape", family: ["status-substitution", "missing-message", "extra-message"], scope: ["BYE"] },
+  gate: "teardownCrossAnswerSteps",
+  rfc: "RFC 3261 §15, §15.1.2",
+  why:
+    "Two BYEs of a teardown crossed on a leg: the replay answers each BYE 200 itself (RFC 3261 §15.1.2) " +
+    "and sends no BYE onto a leg its party released (§15), where the capture relayed the crossing BYE " +
+    "and its 481 or 501 end to end. A non-2xx answer, or a BYE missing elsewhere, stays visible.",
+  shape: (s, facts) => {
+    const kind = s.shapeKind
+    if (facts.teardownCrossRelaySteps.has(s.step)) return message(s, "missing-message", "BYE")
+    if (facts.teardownCrossAnswerSteps.has(s.step)) {
+      return answeredItself(s) ||
+        (kind.shape === "missing-message" && /^\d{3}-to-BYE$/.test(kind.method) &&
+          unclaimedByeAnswer(facts, facts.facts.legOfStep.get(s.step)))
+    }
+    return s.step === "" && s.stray !== undefined && message(s, "extra-message", "200") &&
+      crossAnswerLegs(facts).has(s.stray.leg) && unclaimedByeAnswer(facts, s.stray.leg, s.stray.cseq)
+  }
 }
 
 export const requestPastReleaseAnswered481: RfcRow = substitution<RfcFacts>({

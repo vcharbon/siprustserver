@@ -15,6 +15,8 @@ import {
   releasedLegSteps,
   rfcFactsOf,
   roundsPastReleaseSteps,
+  teardownCrossAnswerSteps,
+  teardownCrossRelaySteps,
   tryingOnEarlyByeSteps,
   tryingOnNonInviteSteps,
   untriedInviteSteps
@@ -355,5 +357,54 @@ describe("a call placed after the caller's CANCEL (RFC 3261 §9.2)", () => {
     expect(dialledAfterCancelSteps(read(dialledFirst, callAB)).size).toBe(0)
     expect(dialledAfterCancelSteps(read(cancelledFirst.filter((s) => s.id !== "s8"), callAB)).size).toBe(0)
     expect(dialledAfterCancelSteps(read(cancelledFirst)).size).toBe(0)
+  })
+})
+
+describe("a teardown whose two BYEs cross on a leg (RFC 3261 §15, §15.1.2)", () => {
+  const callAB: ReadonlyArray<Classifier.DocumentAttempt> = [{ call: "c1", callerLeg: "A", leg: "B", status: 200 }]
+  const crossed = [
+    step("s19", "B", "send", { method: "BYE", inDialog: true }),
+    step("s21", "A", "expect", { method: "BYE", inDialog: true }),
+    step("s22", "A", "send", { method: "BYE", inDialog: true }),
+    step("s23", "B", "expect", { method: "BYE", inDialog: true }),
+    step("s24", "B", "send", { status: 481, cseqMethod: "BYE", inDialog: true }),
+    step("s25", "A", "expect", { status: 481, cseqMethod: "BYE", inDialog: true }),
+    step("s26", "A", "send", { status: 501, cseqMethod: "BYE", inDialog: true }),
+    step("s27", "B", "expect", { status: 501, cseqMethod: "BYE", inDialog: true })
+  ]
+
+  it("names the system's answer to the crossing BYE and to the peer's BYE, and its BYE onto the peer's released leg", () => {
+    expect([...teardownCrossAnswerSteps(read(crossed, callAB))].sort()).toEqual(["s25", "s27"])
+    expect([...teardownCrossRelaySteps(read(crossed, callAB))]).toEqual(["s23"])
+  })
+
+  it("names the answer on the crossed leg where the party's BYE left first and the system's crossed it", () => {
+    const partyFirst = [
+      step("s10", "A", "send", { method: "BYE", inDialog: true }),
+      step("s11", "A", "expect", { method: "BYE", inDialog: true }),
+      step("s12", "A", "expect", { status: 481, cseqMethod: "BYE", inDialog: true }),
+      step("s13", "A", "send", { status: 200, cseqMethod: "BYE", inDialog: true })
+    ]
+    expect([...teardownCrossAnswerSteps(read(partyFirst))]).toEqual(["s12"])
+    expect(teardownCrossRelaySteps(read(partyFirst)).size).toBe(0)
+  })
+
+  it("names nothing where the party answered the system's BYE before its own, and no peer where no attempt ties the legs", () => {
+    const sequential = [
+      step("s19", "B", "send", { method: "BYE", inDialog: true }),
+      step("s21", "A", "expect", { method: "BYE", inDialog: true }),
+      step("s22", "A", "send", { status: 200, cseqMethod: "BYE", inDialog: true }),
+      step("s23", "B", "expect", { status: 200, cseqMethod: "BYE", inDialog: true })
+    ]
+    expect(teardownCrossAnswerSteps(read(sequential, callAB)).size).toBe(0)
+    expect(teardownCrossRelaySteps(read(sequential, callAB)).size).toBe(0)
+    expect([...teardownCrossAnswerSteps(read(crossed))].sort()).toEqual(["s25", "s27"])
+    expect(teardownCrossRelaySteps(read(crossed)).size).toBe(0)
+  })
+
+  it("names no BYE onto a peer's leg whose party released it after the system's BYE on the crossed leg", () => {
+    const peerLater = [crossed[1]!, crossed[2]!, crossed[0]!, ...crossed.slice(3)]
+    expect([...teardownCrossAnswerSteps(read(peerLater, callAB))].sort()).toEqual(["s25", "s27"])
+    expect(teardownCrossRelaySteps(read(peerLater, callAB)).size).toBe(0)
   })
 })
