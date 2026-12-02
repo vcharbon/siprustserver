@@ -53,25 +53,40 @@ the CANCEL as it left, the point's edits on it (§5 of the ADR).
 | the caller's CANCEL of a relayed re-INVITE, relayed (ADR-0065) | `RequestRecord::cancel_relayed` | `RequestRecord::cancel_image` | `cancel_repeated_by_the_survivor.rs`: a re-INVITE's, rewritten, stated |
 | the stack's own CANCEL of a pending re-INVITE it ends (`reject_pending_reinvite`) | the relay `cancelled` | not seeded: the round is closed, so neither the re-INVITE nor its CANCEL is | none |
 | a CANCEL held with no image (its build refused, `relay::unbuilt`; a leg with no handle seeds nothing) | sent, no image | rebuilt from the INVITE | `seeds/tests.rs`: `a_cancelled_b_leg_seeds_its_held_cancel_as_it_left` |
-| a CANCEL whose image does not read | sent, an image | rebuilt from the INVITE, counted (`b2bua_held_cancels_rebuilt_total`); the INVITE's seed stands | `seeds/tests.rs`: `an_unreadable_held_cancel_is_rebuilt` |
+| a CANCEL whose image does not read, or reads as another request | sent, an image | rebuilt from the INVITE, counted (`b2bua_held_cancels_rebuilt_total`); the INVITE's seed stands | `seeds/tests.rs`: `an_unreadable_held_cancel_is_rebuilt`, `a_held_cancel_image_of_another_request_is_rebuilt`; `materialise/tests.rs`: `a_takeover_counts_the_held_cancel_it_rebuilds` |
+
+## What is refused before the copy is built
+
+The edit set is first folded: the last edit of each header stands, and a removal of a header the
+message does not carry is dropped, so a removal-only set always applies. What stands is then
+refused, before any copy is built, where its lines are more than the copy's head may hold, or
+its own bytes more than the copy may hold toward an IP literal; where a name is no token
+(`write_check::header_name`) or not `Restatement::Free`, or is `Reason` where
+`Restating::reason_taken` is false; where a line fails `write_check::header_lines` or passes
+the line bound. These are cheap refusals: a set they let through is judged on the copy.
 
 ## A message built past a bound
 
 The stack can build a message past the bounds a receiving parser reads under: a relayed final
 carrying the caller's Via lines and the callee's own may hold more head lines than
-`max_header_lines`. It leaves so with no point, which is the stack's behaviour and not the
-point's to change. The point holds a copy to the larger of each bound and the message's own
-measure, so an edit set that removes a header from such a message, or puts a line no longer than
-its longest in place of another, is applied; one that adds a line to it is discarded.
+`max_header_lines`, or a line a peer sent at the bound that the stack lengthens (a tag on its
+`To`). It leaves so with no point, which is the stack's behaviour and not the point's to change.
+The point lets the copy carry such a line byte for byte and hold as many head lines as the
+message as built, so an edit set that removes a header from it, or puts a line within the bound
+in place of another, is applied; one that adds a head line, or a new line past the line bound,
+is discarded.
 
 ## Rejected alternatives
 
 - **Measuring each edit by the name it states.** A compact name (`s`) is written in its long
   form (`Subject`): the line the next hop reads is longer than the edit's. The copy is what is
   measured.
+- **A measure of the applier's own.** Each one drifted from the parser's (Unicode white space
+  trimmed where the parser trims SP and HTAB only); the parser's measure is the one measure.
 - **Holding every copy to the bounds alone.** A message the stack built past a bound could
   then take no edit, not even one that makes it smaller.
-
+- **A new line as long as the message's longest.** One long line of a peer's would license a
+  new line of any header past the bound, one the next hop refuses.
 - **A trait object on the dependencies.** It would carry state and effects into the landing
   pass, which is pure (ADR-0052); a function pointer on the configuration reads only its input
   and rides the pin.
@@ -97,10 +112,17 @@ its longest in place of another, is applied; one that adds a line to it is disca
   among them. `rewrite/bound_tests.rs`: edits and lines past what a head holds, on a response
   and an in-dialog request; a line past the parser limits; a line measured by the compact
   name's long form, on a response and on a new request at first ingress; removals of absent
-  headers past what a head holds; a final built past the head taking a removal and a
-  restatement, refusing an added line; a final built with a long line taking one no longer; a
-  removal naming no token; an edit stating a header's current lines; a point that panics.
-  `rewrite/apply/tests.rs`: an edit set past the datagram refused before a copy is built.
+  headers, however many, and a removal naming no token, changing nothing; a removal-only set
+  naming an absent `Reason` applied; a final built past the head taking a removal and a
+  restatement, refusing an added line; a final built with a long line carrying it and taking
+  no new line past the bound; a final built past the datagram taking no edit that makes it
+  larger; a header set twice counted by its last set; an edit stating a header's current
+  lines; a point that panics. `rewrite/apply/tests.rs`: an edit set past the datagram refused
+  before a copy is built. `rewrite/property_tests.rs`: for drawn messages and edit sets, every
+  changed message reads under the node's limits or fails them by no more than the message as
+  built, and every discarded one leaves as built, the stack's parser the oracle.
+- `crates/sip-message/src/parser/line_length.rs`: the parser reads a line at its measure and
+  refuses it one byte under.
 - `crates/b2bua-core/tests/it/rewrite_past_the_head.rs`: a relayed 200 of 140 lines loses
   the header the point removes.
 - `crates/b2bua-core/tests/it/rules/teardown_source_leg.rs`: the source leg of a queued BYE, of

@@ -59,21 +59,17 @@ CANCEL's `200`, the `487` ending a cancelled INVITE, the ACK of a non-2xx final)
 ### 3. All or nothing, the stack the one judge
 
 The edits are applied to a copy of the message and judged there by the checks every message the
-stack writes is held to, no second copy of them. The copy is held to the parser's bounds, its
-head lines (`max_header_lines`) and its longest line as the parser measures one (`name: value`,
-`max_header_length`), a new request's to the first-ingress bound too (`head_bound`,
-`header_length`), or to what the message as built measures where that is more: an edit set that
-leaves a message no worse is applied though the stack built it past a bound. Before any edit is
-applied, cheap refusals that never accept alone: no more edits, or lines, than the copy may
-hold; each name a token (`write_check::header_name`, a removal's too) and `Restatement::Free`,
-`Reason` only where `Restating::reason_taken`; each line through `write_check::header_lines`
-and no longer, as the edit names it, than a line may be; the edits' own bytes within
-`max_udp_payload` toward an IP literal where the message as built was. An edit stating a
-header's current lines is no edit. The copy is built in one pass over the head, held whole at
-`freeze`, then measured as written, every line by its written name, and held within
-`max_udp_payload` where the message as built was. One refusal discards the copy: the message
-leaves as built and `DISCARDED` is noted on its face. A rewrite never refuses a message and
-never ends a call.
+stack writes is held to, no second copy of them, and a line measured as the parser measures it
+(`sip_message::header_line_length`). The copy, built in one pass over the head and held whole at
+`freeze`, is held to the bounds the parser reads a head under (`max_header_lines`,
+`max_header_length`), a new request's to its first-ingress bound too: a new or changed line
+within the line bound, a line past it only where carried byte for byte from the message as
+built; no more head lines than the bound, or than the message as built; toward an IP literal no
+more bytes than `max_udp_payload`, or than the message as built. A removal of a header the
+message does not carry is no edit, nor is an edit stating a header's current lines. Cheap
+refusals before the copy is built never accept alone (the appendix lists them). One refusal
+discards the copy: the message leaves as built and `DISCARDED` is noted on its face. A rewrite
+never refuses a message and never ends a call.
 
 ### 4. The source leg
 
