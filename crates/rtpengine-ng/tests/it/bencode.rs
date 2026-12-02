@@ -2,7 +2,7 @@
 //! bounds, and the values it passes over.
 
 use rtpengine_ng::bencode::{
-    decode, decode_passing, DecodeError, Value, MAX_DEPTH, MAX_INPUT, MAX_ITEMS,
+    decode, decode_passing, DecodeError, Passed, Value, MAX_DEPTH, MAX_INPUT, MAX_ITEMS,
 };
 
 #[test]
@@ -120,7 +120,7 @@ fn a_passed_value_is_read_for_its_form_and_counts_no_value() {
     assert_eq!(decode(input.as_bytes()), Err(DecodeError::TooManyItems));
     let read = decode_passing(input.as_bytes(), &["big"]).unwrap();
     let dict = read.as_dict().unwrap();
-    assert_eq!(dict.get("big"), Some(&Value::Passed));
+    assert_eq!(dict.get("big"), Some(&Value::Passed(Passed::List)));
     assert_eq!(dict.get("result").and_then(Value::as_text), Some("ok"));
 }
 

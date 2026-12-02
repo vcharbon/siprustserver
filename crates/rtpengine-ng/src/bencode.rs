@@ -28,8 +28,18 @@ pub enum Value<'a> {
     Bytes(&'a [u8]),
     List(Vec<Value<'a>>),
     Dict(Dict<'a>),
-    /// A value read for its form and not held ([`decode_passing`]).
-    Passed,
+    /// A value read for its form and not held ([`decode_passing`]): its
+    /// kind.
+    Passed(Passed),
+}
+
+/// The kind of a value passed over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Passed {
+    Int,
+    Bytes,
+    List,
+    Dict,
 }
 
 impl<'a> Value<'a> {
@@ -280,8 +290,14 @@ impl<'a> Reader<'a> {
                 return Err(DecodeError::DuplicateKey(at));
             }
             let value = if passed.iter().any(|name| name.as_bytes() == key) {
+                let kind = match self.peek()? {
+                    b'i' => Passed::Int,
+                    b'l' => Passed::List,
+                    b'd' => Passed::Dict,
+                    _ => Passed::Bytes,
+                };
                 self.pass(depth)?;
-                Value::Passed
+                Value::Passed(kind)
             } else {
                 self.value(depth)?
             };

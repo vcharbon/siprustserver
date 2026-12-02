@@ -75,7 +75,8 @@ struct Cookies {
 /// `delete` by the caller tag at once; a `delete` warned that the call is
 /// not found is answered [`Answer::NotHeld`]. A `delete` reply's SSRC table
 /// is passed over, and its statistics too when they hold more values than
-/// the reader reads: such a release is answered with no report, counted.
+/// the reader reads: such a release is answered with no report, counted,
+/// and one whose statistics are no dictionary is unreadable.
 /// The relay's notices are not asked for: a session the relay ends on its
 /// own timeout is learned from [`Self::list`].
 ///

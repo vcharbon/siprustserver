@@ -3,7 +3,7 @@
 //! and the statistics of a `query` or a `delete`. Unknown keys are passed
 //! over; every key read has its type checked.
 
-use crate::bencode::{Dict, Value};
+use crate::bencode::{Dict, Passed, Value};
 use crate::request::{CALLEE_TAG, CALLER_TAG};
 
 /// The reason an `answer` or a `query` of a call-id the relay holds no call
@@ -134,9 +134,10 @@ pub fn has_statistics(body: &Dict<'_>) -> bool {
     body.get("tags").is_some()
 }
 
-/// Whether `body`'s statistics were passed over ([`STATISTICS_PASSED`]).
+/// Whether `body`'s statistics, a dictionary, were passed over
+/// ([`STATISTICS_PASSED`]).
 pub fn statistics_passed(body: &Dict<'_>) -> bool {
-    body.get("tags") == Some(&Value::Passed)
+    body.get("tags") == Some(&Value::Passed(Passed::Dict))
 }
 
 /// The statistics of `body`'s `tags`, the caller's tag and the callee's.

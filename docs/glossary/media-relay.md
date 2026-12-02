@@ -270,7 +270,7 @@ rtpengine 26.3.1.5.
   The relay's table of the SSRCs it saw, one entry for every source a party
   sends from, is passed over unread; a reply whose statistics themselves
   hold more values than the reader reads is a release with no report,
-  counted.
+  counted, unless they are no dictionary: such a reply is unreadable.
 - **Dispatch**: a reply goes to the request that awaits its cookie, by the
   cookie alone; the request's own reader reads the rest.
   The reader of the replies is supervised (ADR-0051 §5): a panic of one
