@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { Wire } from "@sip/contracts"
-import { bodyBytesOf, headersInOrder, identityNameAddr } from "../src/wire.js"
+import { bodyBytesOf, canonicalName, headersInOrder, identityNameAddr, sameHeader } from "../src/wire.js"
 
 describe("a From/To value as a dialog identity", () => {
   it("drops the tag and keeps every other header parameter in order", () => {
@@ -58,5 +58,44 @@ describe("a datagram whose head is not UTF-8", () => {
 
   it("still states its body, as the bytes after the blank line", () => {
     expect([...bodyBytesOf(msg)]).toEqual([..."v=0\n"].map((c) => c.charCodeAt(0)))
+  })
+})
+
+describe("a header name under its compact form", () => {
+  /**
+   * Every compact form IANA's SIP parameters registry lists, and the long
+   * name it stands for: the table `sip-message` reads under
+   * (`parser/custom/compact_forms.rs`).
+   */
+  const registered: ReadonlyArray<readonly [string, string]> = [
+    ["a", "Accept-Contact"],
+    ["b", "Referred-By"],
+    ["c", "Content-Type"],
+    ["d", "Request-Disposition"],
+    ["e", "Content-Encoding"],
+    ["f", "From"],
+    ["i", "Call-ID"],
+    ["j", "Reject-Contact"],
+    ["k", "Supported"],
+    ["l", "Content-Length"],
+    ["m", "Contact"],
+    ["o", "Event"],
+    ["r", "Refer-To"],
+    ["s", "Subject"],
+    ["t", "To"],
+    ["u", "Allow-Events"],
+    ["v", "Via"],
+    ["x", "Session-Expires"],
+    ["y", "Identity"]
+  ]
+
+  it.each(registered)("names under %s the header %s, in either case", (compact, long) => {
+    expect(canonicalName(compact)).toBe(long.toLowerCase())
+    expect(sameHeader(compact.toUpperCase(), long)).toBe(true)
+  })
+
+  it("names under a letter the registry does not list the header of that one-letter name", () => {
+    expect(canonicalName("g")).toBe("g")
+    expect(sameHeader("z", "z")).toBe(true)
   })
 })
