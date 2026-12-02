@@ -114,6 +114,7 @@ Full definitions: [docs/glossary/http-call-decision.md](docs/glossary/http-call-
 - **Reroute plan**: the ordered failover destinations and on-exhausted treatment, carried in the opaque callback context. ADR-0008.
 - **Sequential attempt reading**: why each attempt of a captured sequential chain handed over to the next; no unstated cause is minted.
 - **Message kind**: the messages a decision's statement or advertisement names: a request of a method (dialog-creating INVITE apart from re-INVITE), or its responses by class, code or every final. Avoid: message class.
+- **Rewrite point**: the embedder's pure function each message a call sends passes as it leaves; its header edits apply all or none. ADR-0075. Avoid: hook.
 
 ## Outbound backend vocabulary
 

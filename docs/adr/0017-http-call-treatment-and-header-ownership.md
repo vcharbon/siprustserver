@@ -60,7 +60,8 @@ or the core engine. For a normal service:
 
 Structural rewrites (From/To URI) go through typed identity fields (`new_from`, `new_to`), never
 the flat map. The map only appends and removes headers neither structural nor bound. Tags are
-never HTTP-settable.
+never HTTP-settable. An embedder's rewrite point (ADR-0075) edits after both, only headers a
+built message takes (`Restatement::Free`).
 
 A non-structural header neither party states has a third source, at the bottom of the precedence
 ladder. A final that answers a `/call/failure` consult also carries that consult's failing b-leg
@@ -78,8 +79,8 @@ failure, a refused redirect) carries none of it, so a superseded attempt's `Warn
 
 No allow-list filters the image, so a decision-authored final restates the failing peer's
 `Server` and its `Allow`, though the a-face responder is this stack, which states no `Server` of
-its own. This reads transparency about who refused as the rule. Withholding the
-responder-describing headers would change every failure final this stack mints.
+its own. Transparency about who refused is the rule: withholding those would change every
+failure final.
 
 ### X3. The reroute plan rides the opaque callback context (callback-per-failure)
 
@@ -90,8 +91,8 @@ failure `call_failure` pops the head, returns a `Route` to it and re-stashes the
 (`apply_route` persists the returned route's `callback_context` onto the call). On an empty list
 it returns the plan's `on_exhausted` treatment (`Reject` / `Relay` / `Redirect`).
 
-In tests, Alice injects the entire plan through the `X-Api-Call` header, and the stateless
-scripted adapter walks the plan it reads back out of the context.
+In tests, Alice injects the plan through `X-Api-Call`; the scripted adapter reads it back out
+of the context.
 
 ### X4. HA: zero new replicated fields
 
@@ -124,8 +125,7 @@ deserialize the full body, context included.
   additive headers.
 - The decision owns the full header set. It breaks the generator's Via/CSeq/Call-ID/branch/tag
   invariants.
-- Separate new-call and failover enums. The plan's `on_exhausted` is a treatment, so the sets are
-  identical.
+- Separate new-call and failover enums: `on_exhausted` is a treatment, so the sets are identical.
 
 Detail: [appendix, Considered alternatives](appendix/0017-http-call-treatment-and-header-ownership.md#considered-alternatives).
 

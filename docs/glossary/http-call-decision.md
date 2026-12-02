@@ -71,3 +71,12 @@ A call holds at most 16 entries in a list (`KINDS_MAX`), each able to apply to
 a message; the fold of a decision leaves the others out and reports them.
 _Avoid_: message class (the relay policy's static entry in `sip-message`, the
 same vocabulary for a deployment).
+
+**Rewrite point** (`B2buaConfig::outbound_rewrite`, `b2bua_sdk::rewrite`):
+The embedder's pure function every message a call sends is handed as it is
+about to leave, after the stated headers, with the call, the pinned
+configuration, the leg and face, the kind, the provenance and the leg whose
+message it carries forward (`from_leg`). It answers header edits and notes; the
+edits are applied all or none under the stack's own write checks, and a
+discarded set leaves the message as built, noted `rewrite_discarded`. ADR-0075.
+_Avoid_: hook, filter, manipulation.
