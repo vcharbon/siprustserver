@@ -155,6 +155,14 @@ plain_counters! {
         "b2bua_foreign_invite_copies_dropped_total",
         "initial INVITEs whose stickiness cookie names another worker as primary and that copy no replica this node holds, dropped with no final, their transaction relinquished with nothing sent: the primary owns the transaction, so placing them would dial a second call",
     ) => foreign_invite_copy_dropped, bump_foreign_invite_copy_dropped, foreign_invite_copies_dropped_total;
+    // A CANCEL a call's record holds as sent whose image does not read: the
+    // copy seeding its INVITE's client transaction rebuilds it from the
+    // INVITE, stating nothing more. Expected 0: a stored image is the stack's
+    // own bytes.
+    HELD_CANCEL_REBUILT = (
+        "b2bua_held_cancels_rebuilt_total",
+        "CANCELs a call's record holds as sent whose image did not read, rebuilt from their INVITE where a node seeded the INVITE's client transaction from the record (RFC 3261 §9.1); a stored image is the stack's own bytes — expected 0",
+    ) => held_cancel_rebuilt, bump_held_cancel_rebuilt, held_cancels_rebuilt_total;
     // Another incarnation's event: a timer fire, transaction timeout,
     // callout result or late message of an earlier call on the same
     // callRef, dropped before the live call's rules read it. Measures the

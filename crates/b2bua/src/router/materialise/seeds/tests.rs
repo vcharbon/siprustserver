@@ -618,14 +618,16 @@ fn a_cancelled_b_leg_seeds_its_held_cancel_as_it_left() {
 }
 
 /// A held CANCEL whose image does not read is rebuilt from the INVITE,
-/// stating nothing more: the INVITE's seed stands, and the record serves a
-/// copy of the call.
+/// stating nothing more, and counted: the INVITE's seed stands, and the
+/// record serves a copy of the call.
 #[test]
 fn an_unreadable_held_cancel_is_rebuilt() {
     let handle = b_handle(B_BRANCH, 1);
     let mut call = call_with(LegState::Trying, b_leg(LegState::Trying, Some(handle)));
     call::helpers::record_cancel_sent(&mut call, "b-1", Some(b"not a CANCEL".to_vec()));
-    assert_eq!(client_cancel(&seeds_for(&call, 0)), (false, Some(Vec::new())));
+    let reads = ImageReads::default();
+    assert_eq!(client_cancel(&seeds_reading(&call, 0, &reads)), (false, Some(Vec::new())));
+    assert_eq!(reads.cancels_rebuilt(), 1, "the rebuilt CANCEL is counted");
     assert_eq!(super::super::seed_images::unreadable_seed_image(&call, 0), None);
 }
 

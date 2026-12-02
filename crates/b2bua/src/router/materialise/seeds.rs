@@ -435,9 +435,10 @@ enum HeldCancel<'a> {
 
 /// The client seed of the INVITE `sent`: the INVITE as it left, the wire
 /// destination it was sent to, whether the record holds a provisional for it,
-/// and the CANCEL of it the record says was sent (RFC 3261 §9.1). `None`
-/// where the image or destination does not read, or the CANCEL does not read
-/// or rebuild — nothing can be rebuilt from it.
+/// and the CANCEL of it the record says was sent (RFC 3261 §9.1), rebuilt
+/// where its image does not read ([`ImageReads::held_cancel`]). `None` where
+/// the INVITE's image or destination does not read, or the CANCEL does not
+/// rebuild: nothing can be rebuilt from it.
 fn client_seed(
     sent: &SentRequest,
     provisional: bool,
@@ -448,7 +449,10 @@ fn client_seed(
     let dest = sip_net::ip_socket_addr(&sent.destination.host, sent.destination.port)?;
     let cancel = match cancel {
         None => None,
-        Some(HeldCancel::Sent(image)) => Some(Box::new(parse_request(image, reads)?)),
+        Some(HeldCancel::Sent(image)) => match reads.held_cancel(image) {
+            Some(cancel) => Some(Box::new(cancel)),
+            None => Some(Box::new(rebuilt_cancel(&invite)?)),
+        },
         Some(HeldCancel::Rebuilt) => Some(Box::new(rebuilt_cancel(&invite)?)),
     };
     Some(TxnSeed::ClientInvite { invite, dest, provisional, cancel, ack_ahead: None })

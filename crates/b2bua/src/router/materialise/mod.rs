@@ -289,7 +289,12 @@ async fn serve(
         .cloned()
         .collect();
     ctx.timers.restore(timers, call_ref.to_string(), call.incarnation()).await;
-    let mut seeds = seeds::seeds_for(call, now_ms);
+    let reads = seed_images::ImageReads::default();
+    let mut seeds = seeds::seeds_reading(call, now_ms, &reads);
+    for _ in 0..reads.cancels_rebuilt() {
+        tracing::warn!(%call_ref, "a held CANCEL's image does not read: rebuilt from its INVITE");
+        ctx.metrics.bump_held_cancel_rebuilt();
+    }
     seeds.extend(seeds::answered_seeds(call, now_ms));
     seeds.extend(rejected_dialled::rejected_dialled_seeds(call, now_ms));
     if answered || !matches!(origin, Origin::Takeover) {
