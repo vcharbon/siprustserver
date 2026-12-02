@@ -45,7 +45,8 @@ impl ActionExecutor<'_> {
         let Some(cancel) = pending_reinvite_cancel(call, leg_id, outbound_cseq, notes) else {
             return;
         };
-        fx.outbound.push(cancel.effect);
+        let originator = super::settle::relay_originator(call, leg_id, &cancel.t_id);
+        fx.outbound.push(OutboundSipEffect { from_leg: Some(originator), ..cancel.effect });
         call::helpers::relay_cancel(call, leg_id, &cancel.t_id, outbound_cseq);
     }
 
@@ -144,6 +145,7 @@ impl ActionExecutor<'_> {
             label: format!("{status} INVITE → {originator}"),
             leg_id: Some(originator),
             provenance: Provenance::Authored,
+            from_leg: None,
         });
         self.end_pending_reinvite(call, fx, (leg_id, &t_id, outbound_cseq), cancel);
     }
@@ -214,6 +216,7 @@ fn pending_reinvite_cancel(
             label: format!("CANCEL re-INVITE → {leg_id}"),
             leg_id: Some(leg_id.to_string()),
             provenance: Provenance::Authored,
+            from_leg: None,
         },
     })
 }

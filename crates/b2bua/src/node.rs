@@ -24,7 +24,7 @@ use crate::timers::TimerService;
 
 mod deps;
 pub mod replica;
-pub use deps::{B2buaDeps, ReplicationSetup};
+pub use deps::{B2buaDeps, ReplicationSetup, RewriteNotes};
 
 mod drain;
 #[cfg(test)]
@@ -182,6 +182,7 @@ impl B2buaCore {
             compose,
             capacity,
             generations,
+            rewrite_notes,
         } = deps;
         let node = NodeScope::current();
 
@@ -435,6 +436,7 @@ impl B2buaCore {
             // its default no longer than the service HTTP cap (ADR-0057 §2).
             adaptation_http: adaptation_http.map(|p| Arc::new(p.capped(http_cap))),
             generations: generations.map(crate::generation_source::KeptGenerations::new),
+            rewrite_notes,
             #[cfg(feature = "media")]
             anchor,
         });

@@ -162,5 +162,6 @@ fn effect(
         label: label.to_string(),
         leg_id: Some(leg.to_string()),
         provenance: Provenance::Authored,
+        from_leg: None,
     }
 }

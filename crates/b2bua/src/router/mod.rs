@@ -285,6 +285,9 @@ pub struct RouterCtx {
     /// configurations it keeps of them ([`crate::generation_source`]);
     /// `None`: no call is pinned.
     pub(crate) generations: Option<crate::generation_source::KeptGenerations>,
+    /// The embedder's sink of the rewrite point's notes (ADR-0075); `None`:
+    /// they are dropped.
+    pub(crate) rewrite_notes: Option<crate::node::RewriteNotes>,
     /// The media relay the host gave the worker ([`crate::anchor`]); `None`:
     /// no call is anchored.
     #[cfg(feature = "media")]
@@ -298,14 +301,18 @@ impl RouterCtx {
         self.framework_under(&self.config)
     }
 
-    /// What a turn's result lands under: the configuration, the budgets the
+    /// What a turn's result lands under: `config`, the configuration the
+    /// turn's call reads ([`config_of`](Self::config_of)), the budgets the
     /// requests sent off a call's turn are answered by (the adaptation port's
     /// default, the limiter's admit budget, a `/call/failure` consult's chain
     /// under the decision deadline) and the limiter's refresh period.
-    pub(crate) fn landing(&self) -> crate::landing::Landing<'_> {
+    pub(crate) fn landing_under<'a>(
+        &'a self,
+        config: &'a crate::config::B2buaConfig,
+    ) -> crate::landing::Landing<'a> {
         let admit = self.limiter.admit_budget();
         crate::landing::Landing {
-            config: &self.config,
+            config,
             budgets: crate::answer_deadline::AnswerBudgets {
                 http: self
                     .adaptation_http
@@ -316,6 +323,35 @@ impl RouterCtx {
                 release: crate::answer_deadline::release_budget_under(&self.config, admit),
             },
             refresh_period: self.limiter.refresh_period(),
+        }
+    }
+
+    /// Hand `noted` to the embedder's sink, when it gave one.
+    pub(crate) fn note_rewrite(&self, noted: crate::rewrite::Noted) {
+        if let Some(sink) = &self.rewrite_notes {
+            sink(noted);
+        }
+    }
+
+    /// Hand `answer`, this stack's own answer to `req` on `call`'s leg
+    /// `leg_id` sent outside a turn's landing pass, to the rewrite point of
+    /// the configuration `call` reads, as the landing pass hands it a
+    /// message (ADR-0075), and its notes to the sink.
+    pub(crate) fn rewrite_answer(
+        &self,
+        call: &call::Call,
+        leg_id: &str,
+        req: &sip_message::SipRequest,
+        answer: &mut sip_message::SipResponse,
+    ) {
+        if self.config.outbound_rewrite.is_none() {
+            return;
+        }
+        let config = self.ending_config_of(call);
+        let (host, port) = req.top_via().response_target();
+        let toward = (host.to_string(), port);
+        for noted in crate::rewrite::rewrite_answer(call, &config, leg_id, answer, &toward) {
+            self.note_rewrite(noted);
         }
     }
 

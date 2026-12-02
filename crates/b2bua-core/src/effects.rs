@@ -41,23 +41,7 @@ pub enum OutboundBody {
     Datagram(RetainedEmission),
 }
 
-/// Whose message an outbound emission carries, as the message ring records
-/// it. A retained datagram's repeat carries the value of the message it
-/// repeats and is never recorded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Provenance {
-    /// A peer leg's message forwarded (the RFC 3261 §16 half of a B2BUA), or
-    /// sent in reaction to one — a masked or promoted provisional, a failure
-    /// restated from the callee's final.
-    Relayed,
-    /// This stack's own: a UAS/UAC-authored final, an ACK or PRACK it owes, a
-    /// teardown, a decision's reject.
-    Authored,
-    /// A liveness probe this stack originates — the in-dialog OPTIONS
-    /// keepalive. Its own, and not dialog history: the ring records neither
-    /// it nor its answer.
-    Probe,
-}
+pub use b2bua_sdk::rewrite::{Noted, Provenance};
 
 /// One SIP message to emit.
 #[derive(Debug, Clone)]
@@ -68,6 +52,11 @@ pub struct OutboundSipEffect {
     pub label: String,
     pub leg_id: Option<String>,
     pub provenance: Provenance,
+    /// The leg whose message this one carries forward: the leg a relayed
+    /// request or response arrived on, the leg whose ACK, BYE or CANCEL this
+    /// stack's own carries the lines of. `None` for a message sent on this
+    /// stack's own account.
+    pub from_leg: Option<String>,
 }
 
 /// Critical state effects — run first, under an uninterruptible wrap; state is
@@ -149,6 +138,10 @@ pub enum BufferedObservabilityEffect {
     StatedTextSkipped {
         detail: String,
     },
+    /// The rewrite point noted this on a message the turn sends, or the
+    /// engine discarded that message's edits (ADR-0075). The router hands it
+    /// to the embedder's sink, which counts it; nothing is logged.
+    RewriteNoted(Noted),
 }
 
 impl BufferedObservabilityEffect {

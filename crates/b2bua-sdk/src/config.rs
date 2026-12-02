@@ -386,6 +386,11 @@ pub struct B2buaConfig {
     /// one turn may do; a crossing fails the turn. The upstream defaults are
     /// [`CallCaps::DEFAULT`].
     pub caps: CallCaps,
+    /// **The rewrite point** (ADR-0075): the embedder's function every
+    /// message a call sends passes just before it leaves, a node value.
+    /// `None` by default: nothing is handed it and every message leaves as
+    /// the stack built it.
+    pub outbound_rewrite: Option<crate::rewrite::OutboundRewrite>,
 }
 
 impl B2buaConfig {

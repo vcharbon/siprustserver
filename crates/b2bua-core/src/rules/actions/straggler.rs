@@ -116,6 +116,7 @@ impl ActionExecutor<'_> {
             label: format!("ACK (fork straggler {tag}) → {leg_id}"),
             leg_id: Some(leg_id.to_string()),
             provenance: Provenance::Authored,
+            from_leg: None,
         });
         if released.is_some() {
             return;

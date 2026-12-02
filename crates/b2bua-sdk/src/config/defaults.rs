@@ -74,6 +74,7 @@ impl Default for B2buaConfig {
             event_queue_gate: EventQueueGateConfig::default(),
             service_params: ServiceParams::default(),
             caps: CallCaps::DEFAULT,
+            outbound_rewrite: None,
         }
     }
 }

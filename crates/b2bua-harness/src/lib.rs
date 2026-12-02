@@ -123,9 +123,17 @@ pub struct B2buaSutBuilder {
     #[cfg(feature = "media")]
     relay: spawn::RelayOptions,
     generations: Option<Arc<dyn b2bua::generation_source::ConfigGenerationSource>>,
+    rewrite_notes: Option<b2bua::RewriteNotes>,
 }
 
 impl B2buaSutBuilder {
+    /// Hand the notes of the SUT's rewrite point to `sink`
+    /// ([`b2bua::B2buaDeps::rewrite_notes`]). Default: dropped.
+    pub fn rewrite_notes(mut self, sink: b2bua::RewriteNotes) -> Self {
+        self.rewrite_notes = Some(sink);
+        self
+    }
+
     /// Give the SUT `source`'s config generations: every call it creates pins
     /// the source's current one ([`b2bua::B2buaDeps::generations`]). Default: none.
     pub fn generations(
@@ -342,6 +350,7 @@ impl B2buaSutBuilder {
             #[cfg(feature = "media")]
             relay,
             generations,
+            rewrite_notes,
         } = self;
         #[cfg(feature = "media")]
         let anchor = anchor.map(|port| spawn::RelayGiven {
@@ -430,6 +439,7 @@ impl B2buaSutBuilder {
             deferred_ceilings,
             node: None,
             generations,
+            rewrite_notes,
         };
         let core = spawn::spawn_core(endpoint, params, anchor, |config| {
             // Production default is 300 s; the paused-clock keepalive tests advance
@@ -515,6 +525,7 @@ impl B2buaSut {
             #[cfg(feature = "media")]
             relay: spawn::RelayOptions::default(),
             generations: None,
+            rewrite_notes: None,
         }
     }
 

@@ -56,6 +56,7 @@ pub(super) async fn unwired_core(ordinal: &str) -> B2buaCore {
         compose: crate::rules::ComposeOptions::default(),
         capacity: None,
         generations: None,
+        rewrite_notes: None,
     };
     B2buaCore::spawn(endpoint, deps)
 }

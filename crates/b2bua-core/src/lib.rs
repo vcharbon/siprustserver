@@ -70,6 +70,7 @@ pub mod obligations;
 pub mod off_turn;
 pub mod owners;
 pub mod reaper_verdict;
+pub mod rewrite;
 pub mod ring_deadline;
 pub mod rule_chain;
 #[cfg(any(test, feature = "testkit"))]

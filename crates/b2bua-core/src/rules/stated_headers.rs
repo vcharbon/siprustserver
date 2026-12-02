@@ -136,15 +136,19 @@ pub fn stamp_response(call: &Call, leg_id: &str, resp: &mut SipResponse) -> Vec<
 /// Call-ID), handing back the statements skipped.
 #[must_use]
 pub fn stamp_answer(call: &Call, req: &SipRequest, answer: &mut SipResponse) -> Vec<WriteRefusal> {
-    let call_id = req.call_id().as_str();
-    let leg = std::iter::once(&call.a_leg)
-        .chain(call.b_legs.iter())
-        .find(|l| l.call_id == call_id)
-        .map(|l| l.leg_id.clone());
-    match leg {
-        Some(leg_id) => stamp_response(call, &leg_id, answer),
+    match answering_leg(call, req) {
+        Some(leg_id) => stamp_response(call, leg_id, answer),
         None => Vec::new(),
     }
+}
+
+/// The leg of `call` that `req` arrived on: the one holding its Call-ID.
+pub fn answering_leg<'c>(call: &'c Call, req: &SipRequest) -> Option<&'c str> {
+    let call_id = req.call_id().as_str();
+    std::iter::once(&call.a_leg)
+        .chain(call.b_legs.iter())
+        .find(|l| l.call_id == call_id)
+        .map(|l| l.leg_id.as_str())
 }
 
 /// The stated headers that reach `leg_id` — its own set, else the call's:
@@ -241,13 +245,13 @@ fn stamped_on(
     first_ingress: &FirstIngressBound,
     skipped: &mut Vec<WriteRefusal>,
 ) -> Option<SipRequest> {
-    let creates_dialog = req.to().tag().is_none();
+    let sent = sent_request(req);
+    let creates_dialog = sent.creates_dialog;
     let launched = kind != LegKind::A && req.method() == Method::Invite && creates_dialog;
     let mut sets = vec![&stated.every_message];
     if launched {
         sets.push(&stated.launched_invite);
     }
-    let sent = SentMessage::request(req.method().as_str(), creates_dialog);
     sets.extend(of_kind(stated, kind, sent));
     let bound = creates_dialog.then_some(first_ingress);
     restated(&sets, restatable, |name| carried(req.raw(name)), || req.thaw(), bound, skipped)?
@@ -268,24 +272,49 @@ fn stamped_response(
         return None;
     }
     let (stated, kind) = reaching(call, leg_id)?;
-    let to_initial = kind == LegKind::A
-        && resp.cseq().method() == Method::Invite
-        && resp.cseq().seq() == call.a_leg_invite.cseq;
-    let final_to_initial = to_initial && resp.status() >= 200;
+    let (sent, final_to_initial) = sent_response(call, kind, resp);
     let mut sets = vec![&stated.every_message];
     if final_to_initial {
         sets.push(&stated.originator_finals);
     }
-    let sent = SentMessage::response(resp.status(), resp.cseq().method().as_str(), to_initial);
     sets.extend(of_kind(stated, kind, sent));
-    let own_reason = authored
-        && final_to_initial
-        && ((500..600).contains(&resp.status()) || resp.has(&HeaderName::Reason));
+    let own_reason = keeps_own_reason(resp, authored, final_to_initial);
     let takes = |name: &str| restatable(name) && !(own_reason && HeaderName::Reason.matches(name));
     restated(&sets, takes, |name| carried(resp.raw(name)), || resp.thaw(), None, skipped)?
         .freeze()
         .inspect_err(|e| unstamped(call, leg_id, e, skipped))
         .ok()
+}
+
+/// What `req`, a request the stack sends, is as a message kind reads it: one
+/// with no To tag creates its dialog.
+pub(crate) fn sent_request(req: &SipRequest) -> SentMessage<'_> {
+    SentMessage::request(req.method().as_str(), req.to().tag().is_none())
+}
+
+/// What `resp`, a response the stack sends on a leg of `kind`, is as a
+/// message kind reads it, and whether it is a final to the originator's
+/// initial INVITE: a response to INVITE sent on her leg in that INVITE's
+/// CSeq answers it.
+pub(crate) fn sent_response<'r>(
+    call: &Call,
+    kind: LegKind,
+    resp: &'r SipResponse,
+) -> (SentMessage<'r>, bool) {
+    let to_initial = kind == LegKind::A
+        && resp.cseq().method() == Method::Invite
+        && resp.cseq().seq() == call.a_leg_invite.cseq;
+    let sent = SentMessage::response(resp.status(), resp.cseq().method().as_str(), to_initial);
+    (sent, to_initial && resp.status() >= 200)
+}
+
+/// Whether `resp` keeps the `Reason` it carries, or carries none: a final to
+/// the originator's initial INVITE (`final_to_initial`) the stack authored
+/// that is a 5xx or already states its cause (RFC 3326, ADR-0022 X3).
+pub(crate) fn keeps_own_reason(resp: &SipResponse, authored: bool, final_to_initial: bool) -> bool {
+    authored
+        && final_to_initial
+        && ((500..600).contains(&resp.status()) || resp.has(&HeaderName::Reason))
 }
 
 /// A restated message that does not freeze leaves as it was, unstated: every

@@ -99,6 +99,7 @@ impl ActionExecutor<'_> {
             label: format!("NOTIFY → {leg_id}"),
             leg_id: Some(leg_id.to_string()),
             provenance: Provenance::Authored,
+            from_leg: None,
         };
         self.record_own_effect(call, leg_id, id, &notify);
         fx.outbound.push(notify);
@@ -265,6 +266,7 @@ impl ActionExecutor<'_> {
             label: format!("re-INVITE → {leg_id}"),
             leg_id: Some(leg_id.to_string()),
             provenance: Provenance::Authored,
+            from_leg: None,
         });
     }
 
@@ -296,7 +298,7 @@ impl ActionExecutor<'_> {
                 .and_then(relay::media_type)
                 .or_else(|| (!body.is_empty()).then(relay::sdp));
             let lines = stated_lines(method, headers, body, descriptors, fx);
-            let relayed = Relayed { headers: lines, body: body.to_vec(), content_type };
+            let relayed = Relayed { headers: lines, body: body.to_vec(), content_type, from: None };
             return self.send_bye(call, fx, leg_id, None, relayed, None);
         }
         let Some(leg) = leg_at(call, leg_id) else { return };
@@ -422,6 +424,7 @@ impl ActionExecutor<'_> {
             label: format!("{method} → {leg_id}"),
             leg_id: Some(leg_id.to_string()),
             provenance,
+            from_leg: None,
         };
         self.record_own_effect(call, leg_id, &t_id, &request);
         fx.outbound.push(request);

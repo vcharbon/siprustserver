@@ -152,4 +152,12 @@ pub struct B2buaDeps {
     /// here pins the source's current one in its record. `None`: no call is
     /// pinned, and the records are those of an engine with no pin.
     pub generations: Option<Arc<dyn ConfigGenerationSource>>,
+    /// Where the notes of the rewrite point ([`crate::config::B2buaConfig::outbound_rewrite`],
+    /// ADR-0075) go, the engine's discards among them: each note once, as
+    /// the turn whose message it names is sent. `None`: they are dropped.
+    pub rewrite_notes: Option<RewriteNotes>,
 }
+
+/// The embedder's sink of the rewrite point's notes: it counts them, and
+/// returns at once.
+pub type RewriteNotes = Arc<dyn Fn(crate::rewrite::Noted) + Send + Sync>;

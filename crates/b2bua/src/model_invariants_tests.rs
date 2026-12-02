@@ -396,6 +396,7 @@ fn response(req: &sip_message::SipRequest, status: u16) -> crate::effects::Outbo
         label: "test".into(),
         leg_id: Some("a".into()),
         provenance: crate::effects::Provenance::Authored,
+        from_leg: None,
     }
 }
 

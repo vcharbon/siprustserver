@@ -85,7 +85,7 @@ pub(crate) mod test_call;
 pub use ::b2bua_core::{
     answer_deadline, attempts, caps, config, config_generation, decision_log,
     destination_allowlist, effects, failure_terminate, failure_unavailable, initial_invite,
-    landing, message_ring, obligations, off_turn, owners, reaper_verdict, ring_deadline,
+    landing, message_ring, obligations, off_turn, owners, reaper_verdict, rewrite, ring_deadline,
     rule_chain, rules, stack_identity, timer_arm, turn_notes, turn_scope, undecided,
     wire_fault_set,
 };
@@ -93,7 +93,7 @@ pub use ::b2bua_core::{
 pub use node::replica::ReplicaConfig;
 pub use node::stuck::StuckDischarge;
 pub use node::txn_config::EVENT_QUEUE_CAPACITY;
-pub use node::{B2buaCore, B2buaDeps, ReplicationSetup};
+pub use node::{B2buaCore, B2buaDeps, ReplicationSetup, RewriteNotes};
 pub use router::AdaptationHttpPort;
 
 pub use b2bua_sdk::event::CallEvent;

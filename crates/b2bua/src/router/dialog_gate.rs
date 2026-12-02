@@ -93,6 +93,7 @@ pub(super) fn admit(
         let detail = format!("stated header: {skipped}");
         crate::model_invariants::stated_text_skipped(&ctx.metrics, call, &detail);
     }
+    ctx.rewrite_answer(call, leg_id, req, &mut answer);
     Gate::Answered { answer: Some(Box::new(answer)), in_order }
 }
 

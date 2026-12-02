@@ -110,6 +110,7 @@ impl ActionExecutor<'_> {
             Ok(built) => built,
             Err(err) => return self.undialled(call, fx, ctx, &leg_id, &err),
         };
+        effect.from_leg = Some(call.a_leg.leg_id.clone());
         crate::rules::charging::uncharge_media_leg(
             call,
             kind,

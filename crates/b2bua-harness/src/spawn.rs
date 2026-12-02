@@ -132,6 +132,7 @@ pub(crate) fn spawn_core(
         deferred_ceilings,
         node,
         generations,
+        rewrite_notes,
     } = params;
     let node: Arc<str> = Arc::from(node.as_deref().unwrap_or(&ordinal));
     let mut config = B2buaConfig {
@@ -186,6 +187,7 @@ pub(crate) fn spawn_core(
         compose,
         capacity,
         generations,
+        rewrite_notes,
     };
     let anchored = (anchor, sip_addr);
     observe::NodeScope::named(node).enter(|| spawned(endpoint, deps, services, overload, anchored))

@@ -11,11 +11,13 @@ use b2bua_sdk::model::RuleContext;
 use b2bua_sdk::release_reason::CancelReason;
 
 /// What a minted teardown request carries of the peer's: its end-to-end
-/// headers and, on a BYE minted from the peer's BYE, its body.
+/// headers and, on a BYE minted from the peer's BYE, its body; `from`, the
+/// leg of the peer whose BYE or CANCEL it carries forward.
 pub(super) struct Relayed {
     pub(super) headers: Vec<SipHeader>,
     pub(super) body: Vec<u8>,
     pub(super) content_type: Option<MediaType>,
+    pub(super) from: Option<String>,
 }
 
 impl Relayed {
@@ -24,12 +26,13 @@ impl Relayed {
         Self::headers(Vec::new())
     }
 
-    /// Headers alone, no body.
+    /// Headers alone, no body, on this stack's own account.
     pub(super) fn headers(headers: Vec<SipHeader>) -> Self {
-        Self { headers, body: Vec::new(), content_type: None }
+        Self { headers, body: Vec::new(), content_type: None, from: None }
     }
 
-    /// The BYE carrying these and `reason`, `hops`, queued as what it says.
+    /// The BYE carrying these and `reason`, `hops`, queued as what it says;
+    /// the queued BYE names no peer's leg.
     pub(super) fn queued_bye(self, reason: Option<&str>, hops: Option<u32>) -> QueuedRequest {
         QueuedRequest::Bye {
             reason: reason.map(str::to_string),
@@ -79,13 +82,16 @@ pub(super) fn relayed_teardown(ctx: &RuleContext, situation: RelaySituation<'_>)
     if situation.message == RelayedMessage::Request(&Method::Cancel) {
         restate_cancel_reason(&mut headers, ctx.config.relayed_cancel_reason);
     }
+    let asked = bye.is_some() || matches!(ctx.event, b2bua_sdk::event::CallEvent::Cancelled { .. });
+    let from = asked.then(|| ctx.source_leg_id.to_string());
     match carried {
         Some(request) => Relayed {
             headers,
             body: request.body().to_vec(),
             content_type: request.raw(HeaderName::ContentType).next().and_then(relay::media_type),
+            from,
         },
-        None => Relayed::headers(headers),
+        None => Relayed { from, ..Relayed::headers(headers) },
     }
 }
 

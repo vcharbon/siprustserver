@@ -262,7 +262,8 @@ fn prepare<'a>(
     });
     let (ack, cancel) = trigger.map_or((None, None), held::of);
     let (result, admission) = super::unheld_book::admit_turn(ctx, result, now_ms);
-    let result = crate::landing::land(result, &ctx.landing(), now_ms);
+    let config = ctx.ending_config_of(&result.call);
+    let result = crate::landing::land(result, &ctx.landing_under(&config), now_ms);
     let kind = TurnKind::of(&result, received);
     let awaited_before = ctx.state.resident(call_ref).is_some_and(|c| !c.awaited.is_empty());
     let commit = classify(Landed::of(&result), || Residency::of(ctx, call_ref));
@@ -286,7 +287,8 @@ fn prepare<'a>(
 
 /// Report what the `prepared` turn of `call_ref` states against the model,
 /// before its write: the stated text its messages left out, a defect of the
-/// model that stated it whichever node sends them, and the model invariants
+/// model that stated it whichever node sends them, the notes of the rewrite
+/// point on its messages, handed to the embedder's sink, and the model invariants
 /// of its record against the one the previous turn landed. `turn` names what
 /// the turn handled.
 fn report_model(
@@ -296,8 +298,12 @@ fn report_model(
     turn: &(dyn std::fmt::Display + Sync),
 ) {
     for eff in &prepared.effects.buffered {
-        if let BufferedObservabilityEffect::StatedTextSkipped { detail } = eff {
-            crate::model_invariants::stated_text_skipped(&ctx.metrics, &prepared.call, detail);
+        match eff {
+            BufferedObservabilityEffect::StatedTextSkipped { detail } => {
+                crate::model_invariants::stated_text_skipped(&ctx.metrics, &prepared.call, detail);
+            }
+            BufferedObservabilityEffect::RewriteNoted(noted) => ctx.note_rewrite(*noted),
+            _ => {}
         }
     }
     if ctx.config.model_invariants {
@@ -506,7 +512,8 @@ fn takes(commit: CommitKind, eff: &BufferedObservabilityEffect) -> bool {
     match eff {
         BufferedObservabilityEffect::WriteCdr => !commit.removes() && !deferred,
         BufferedObservabilityEffect::TerminationUnrecorded => !deferred,
-        BufferedObservabilityEffect::StatedTextSkipped { .. } => false,
+        BufferedObservabilityEffect::StatedTextSkipped { .. }
+        | BufferedObservabilityEffect::RewriteNoted(_) => false,
         BufferedObservabilityEffect::SecondFinalRefused { .. }
         | BufferedObservabilityEffect::ProvisionalAfterFinalRefused { .. }
         | BufferedObservabilityEffect::GoingAwayAbsorbed { .. }
@@ -540,7 +547,8 @@ async fn observe(
             BufferedObservabilityEffect::LegNotDialled { past } => {
                 ctx.metrics.record_leg_not_dialled(*past)
             }
-            BufferedObservabilityEffect::StatedTextSkipped { .. } => {}
+            BufferedObservabilityEffect::StatedTextSkipped { .. }
+            | BufferedObservabilityEffect::RewriteNoted(_) => {}
         }
     }
 }

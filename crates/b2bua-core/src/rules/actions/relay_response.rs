@@ -258,6 +258,7 @@ impl ActionExecutor<'_> {
             ) else {
                 return;
             };
+            effect.from_leg = Some(source_leg_id.to_string());
             // A 2xx answers the caller: it goes through the one seam that
             // retains the datagram + arms the §13.3.1.4 ladder.
             if (200..300).contains(&status) {
@@ -346,6 +347,7 @@ impl ActionExecutor<'_> {
         ) else {
             return;
         };
+        effect.from_leg = Some(source_leg_id.to_string());
         // A 2xx answers the caller: it goes through the one seam that retains
         // the datagram + arms the §13.3.1.4 ladder.
         if (200..300).contains(&status) {

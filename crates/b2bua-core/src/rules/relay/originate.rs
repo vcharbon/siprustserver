@@ -484,6 +484,7 @@ pub fn build_b_leg(
             Some(_) => Provenance::Authored,
             None => Provenance::Relayed,
         },
+        from_leg: None,
     };
     Ok((leg, effect))
 }

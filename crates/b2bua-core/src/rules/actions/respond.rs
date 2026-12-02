@@ -119,6 +119,7 @@ impl ActionExecutor<'_> {
                 label: format!("{status} (respond)"),
                 leg_id: Some(ctx.source_leg_id.to_string()),
                 provenance: Provenance::Authored,
+                from_leg: None,
             });
         }
     }

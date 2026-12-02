@@ -1,0 +1,208 @@
+//! Every message class of a call, each way, through the landing pass: the
+//! dialled INVITE, the answers relayed to the caller, the relayed ACKs and
+//! in-dialog requests and their answers, the stack's own BYE, its answers to a
+//! BYE, its keepalive probes, its CANCEL, a decided reject, and the repeats of
+//! a retained 2xx and ACK. Each carries the mark of what the point was handed;
+//! a `100 Trying`, a CANCEL's `200` and the `487` the transaction layer builds
+//! carry none.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use b2bua::decision::{NewCallResponse, RejectDecision, ScriptedDecisionEngine};
+use b2bua_harness::{B2buaScene, B2buaSut};
+use sip_message::generators::InDialogMethod;
+
+use super::{
+    assert_marked, assert_unmarked, copies, marking, scene, sent, ALICE_REANSWER, ALICE_REOFFER,
+    ANSWER, A_LEG, BOB_REANSWER, BOB_REOFFER, B_LEG, OFFER,
+};
+
+/// How long a party holds its ACK: past T1, so the 2xx is repeated once.
+const HELD_ACK: Duration = Duration::from_millis(600);
+
+/// A call that rings, is answered with the caller's ACK held, re-INVITEd each
+/// way, carries an INFO each way and the keepalive probes, and is ended by
+/// the callee.
+#[tokio::test(start_paused = true)]
+async fn every_message_of_an_answered_call_carries_what_the_point_was_handed() {
+    let s = scene("rewrite-point-answered-call", marking).await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut alice_dialog = call.ack_delayed().await;
+    s.bob.receive("ACK").await;
+    s.alice.drain().await;
+    let mut bob_dialog = uas.dialog();
+
+    let mut reinvite = alice_dialog.reinvite(Some(ALICE_REOFFER)).await;
+    s.bob.receive("INVITE").await.respond(200, "OK").with_sdp(BOB_REANSWER).await;
+    reinvite.expect(200).await;
+    alice_dialog.ack(None).await;
+    s.bob.receive("ACK").await;
+
+    let mut reinvite = bob_dialog.reinvite(Some(BOB_REOFFER)).await;
+    s.alice.receive("INVITE").await.respond(200, "OK").with_sdp(ALICE_REANSWER).await;
+    reinvite.expect(200).await;
+    tokio::time::sleep(HELD_ACK).await;
+    s.bob.drain().await;
+    bob_dialog.ack(None).await;
+    s.alice.receive("ACK").await;
+
+    let mut info = alice_dialog
+        .send_request(InDialogMethod::Info)
+        .with_body("application/x-info", b"a".to_vec())
+        .send()
+        .await;
+    s.bob.receive("INFO").await.respond(200, "OK").await;
+    info.expect(200).await;
+    let mut info = bob_dialog
+        .send_request(InDialogMethod::Info)
+        .with_body("application/x-info", b"b".to_vec())
+        .send()
+        .await;
+    s.alice.receive("INFO").await.respond(200, "OK").await;
+    info.expect(200).await;
+
+    s.h.advance(Duration::from_secs(30)).await;
+    s.alice.receive("OPTIONS").await.respond(200, "OK").await;
+    s.bob.receive("OPTIONS").await.respond(200, "OK").await;
+
+    let mut bye = bob_dialog.bye().await;
+    s.alice.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+
+    let (b2bua, alice, bob) = (s.b2bua.addr, s.alice.addr(), s.bob.addr());
+    let report = s.finish().await;
+    let to_alice = sent(&report, b2bua, alice);
+    let to_bob = sent(&report, b2bua, bob);
+
+    let from_b =
+        |kind: &str, provenance: &str| format!("{kind}; {provenance}; from={B_LEG}; originator");
+    let from_a =
+        |kind: &str, provenance: &str| format!("{kind}; {provenance}; from={A_LEG}; originated");
+    assert_unmarked(&to_alice, "SIP/2.0 100 ", " INVITE");
+    assert_marked(&to_alice, "SIP/2.0 180 ", " INVITE", &from_b("180 INVITE creating", "relayed"));
+    let answers = copies(&to_alice, "SIP/2.0 200 ", "1001 INVITE");
+    assert!(answers.len() >= 2, "the held ACK drew a repeat of the answer");
+    assert_marked(
+        &to_alice,
+        "SIP/2.0 200 ",
+        "1001 INVITE",
+        &from_b("200 INVITE creating", "relayed"),
+    );
+    assert_marked(&to_alice, "SIP/2.0 200 ", "1002 INVITE", &from_b("200 INVITE", "relayed"));
+    assert_marked(&to_alice, "INVITE ", " INVITE", &from_b("INVITE", "relayed"));
+    assert_marked(&to_alice, "ACK ", " ACK", &from_b("ACK", "relayed"));
+    assert_marked(&to_alice, "INFO ", " INFO", &from_b("INFO", "relayed"));
+    assert_marked(&to_alice, "SIP/2.0 200 ", " INFO", &from_b("200 INFO", "relayed"));
+    assert_marked(&to_alice, "OPTIONS ", " OPTIONS", "OPTIONS; probe; from=none; originator");
+    assert_marked(&to_alice, "BYE ", " BYE", &from_b("BYE", "authored"));
+
+    assert_marked(&to_bob, "INVITE ", "1 INVITE", &from_a("INVITE creating", "relayed"));
+    assert_marked(&to_bob, "ACK ", "1 ACK", &from_a("ACK", "relayed"));
+    assert_marked(&to_bob, "INVITE ", "2 INVITE", &from_a("INVITE", "relayed"));
+    assert_marked(&to_bob, "ACK ", "2 ACK", &from_a("ACK", "relayed"));
+    let reinvite_answers = copies(&to_bob, "SIP/2.0 200 ", " INVITE");
+    assert!(reinvite_answers.len() >= 2, "the callee's held ACK drew a repeat of the answer");
+    assert_marked(&to_bob, "SIP/2.0 200 ", " INVITE", &from_a("200 INVITE", "relayed"));
+    assert_marked(&to_bob, "INFO ", " INFO", &from_a("INFO", "relayed"));
+    assert_marked(&to_bob, "SIP/2.0 200 ", " INFO", &from_a("200 INFO", "relayed"));
+    assert_marked(&to_bob, "OPTIONS ", " OPTIONS", "OPTIONS; probe; from=none; originated");
+    assert_marked(&to_bob, "SIP/2.0 200 ", " BYE", "200 BYE; authored; from=none; originated");
+}
+
+/// The caller ends an answered call: the BYE toward the callee carries her
+/// leg, the answer to her BYE is the stack's own.
+#[tokio::test(start_paused = true)]
+async fn the_callers_bye_and_its_answer_carry_what_the_point_was_handed() {
+    let s = scene("rewrite-point-callers-bye", marking).await;
+    let mut dialog = s.establish().await;
+    s.hangup(&mut dialog).await;
+    let (b2bua, alice, bob) = (s.b2bua.addr, s.alice.addr(), s.bob.addr());
+    let report = s.finish().await;
+    let to_alice = sent(&report, b2bua, alice);
+    let to_bob = sent(&report, b2bua, bob);
+    assert_marked(&to_bob, "BYE ", " BYE", &format!("BYE; authored; from={A_LEG}; originated"));
+    assert_marked(&to_alice, "SIP/2.0 200 ", " BYE", "200 BYE; authored; from=none; originator");
+}
+
+/// The caller CANCELs a ringing call: the CANCEL toward the callee carries
+/// her leg; the CANCEL's `200` and the `487` that end her INVITE, and the ACK
+/// of the callee's `487`, are the transaction layer's and carry no mark.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_carries_the_callers_leg_and_the_transaction_layers_answers_carry_nothing() {
+    let s = scene("rewrite-point-cancelled-call", marking).await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    let mut cancel = call.cancel().await;
+    cancel.expect(200).await;
+    s.bob.receive("CANCEL").await.respond(200, "OK").await;
+    uas.respond(487, "Request Terminated").await;
+    s.bob.receive("ACK").await;
+    call.expect(487).await;
+
+    let (b2bua, alice, bob) = (s.b2bua.addr, s.alice.addr(), s.bob.addr());
+    let report = s.finish().await;
+    let to_alice = sent(&report, b2bua, alice);
+    let to_bob = sent(&report, b2bua, bob);
+    assert_marked(
+        &to_bob,
+        "CANCEL ",
+        " CANCEL",
+        &format!("CANCEL; authored; from={A_LEG}; originated"),
+    );
+    assert_unmarked(&to_alice, "SIP/2.0 200 ", " CANCEL");
+    assert_unmarked(&to_alice, "SIP/2.0 487 ", " INVITE");
+    assert_unmarked(&to_bob, "ACK ", " ACK");
+}
+
+/// The callee refuses the call busy: its `486` reaches the caller relayed.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_relayed_to_the_caller_carries_the_callees_leg() {
+    let s = scene("rewrite-point-refused-call", marking).await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(486, "Busy Here").await;
+    s.bob.receive("ACK").await;
+    call.expect(486).await;
+
+    let (b2bua, alice) = (s.b2bua.addr, s.alice.addr());
+    let report = s.finish().await;
+    let to_alice = sent(&report, b2bua, alice);
+    let refused = format!("486 INVITE creating; relayed; from={B_LEG}; originator");
+    assert_marked(&to_alice, "SIP/2.0 486 ", " INVITE", &refused);
+}
+
+/// A decision rejects the call: the stack's own `403`.
+#[tokio::test(start_paused = true)]
+async fn a_decided_reject_is_the_stacks_own() {
+    let s = B2buaScene::with_b2bua("rewrite-point-decided-reject", |_| {
+        let engine = ScriptedDecisionEngine::builder()
+            .fallback(|_| {
+                NewCallResponse::Reject(RejectDecision {
+                    reject_code: 403,
+                    reject_reason: Some("Forbidden".into()),
+                    update_headers: None,
+                    service_ext: Default::default(),
+                    label: None,
+                })
+            })
+            .build();
+        B2buaSut::builder(Arc::new(engine)).tune(|c| c.outbound_rewrite = Some(marking))
+    })
+    .await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
+    call.expect(403).await;
+
+    let (b2bua, alice) = (s.b2bua.addr, s.alice.addr());
+    let report = s.finish().await;
+    let to_alice = sent(&report, b2bua, alice);
+    let rejected = "403 INVITE creating; authored; from=none; originator";
+    assert_marked(&to_alice, "SIP/2.0 403 ", " INVITE", rejected);
+}

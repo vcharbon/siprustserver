@@ -98,6 +98,7 @@ pub fn ack_b_leg(
             label: format!("ACK → {}", leg.leg_id),
             leg_id: Some(leg.leg_id.clone()),
             provenance,
+            from_leg: None,
         },
         branch,
     ))
@@ -138,6 +139,7 @@ pub fn ack_lost_non_2xx(
         label: format!("ACK (non-2xx) → {}", leg.leg_id),
         leg_id: Some(leg.leg_id.clone()),
         provenance: Provenance::Authored,
+        from_leg: None,
     })
 }
 

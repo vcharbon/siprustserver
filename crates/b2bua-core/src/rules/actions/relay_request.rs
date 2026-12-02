@@ -88,7 +88,7 @@ impl ActionExecutor<'_> {
                     Vec::new(),
                     None,
                     extra_headers,
-                    Provenance::Relayed,
+                    Some(ctx.source_leg_id),
                     caller,
                 );
                 return;
@@ -108,7 +108,7 @@ impl ActionExecutor<'_> {
                 body,
                 content_type,
                 extra_headers,
-                Provenance::Relayed,
+                Some(ctx.source_leg_id),
                 author,
             );
             return;
@@ -322,6 +322,7 @@ impl ActionExecutor<'_> {
             label: format!("relay {} → {target_leg}", req.method()),
             leg_id: Some(target_leg.to_string()),
             provenance: Provenance::Relayed,
+            from_leg: Some(ctx.source_leg_id.to_string()),
         });
     }
 }

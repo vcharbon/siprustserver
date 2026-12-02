@@ -226,6 +226,7 @@ impl ActionExecutor<'_> {
             label: format!("{status} {} → {target_leg}", r.cseq_method),
             leg_id: Some(target_leg.to_string()),
             provenance: Provenance::Relayed,
+            from_leg: Some(source_leg_id.to_string()),
         };
         // A reliable provisional leaving under our own number is ours
         // to repeat until PRACKed (RFC 3262 §3): retain it + arm the

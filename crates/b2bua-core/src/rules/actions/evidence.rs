@@ -9,7 +9,7 @@ use call::{Call, DialogState, Repeated, RetainedEmission};
 use sip_message::header::Via;
 use sip_message::{HeaderName, Method, SipHeader, SipRequest, SipResponse, SipStr};
 
-use crate::effects::{CriticalStateEffect, HandlerEffects, OutboundBody, Provenance};
+use crate::effects::{CriticalStateEffect, HandlerEffects, OutboundBody};
 use crate::rules::evidence::names_branch;
 use crate::rules::relay;
 use b2bua_sdk::event::CallEvent;
@@ -160,7 +160,7 @@ impl ActionExecutor<'_> {
                 leg_id,
                 Some(resp.cseq().seq()),
                 (answer, content_type, Vec::new()),
-                Provenance::Authored,
+                None,
                 relay::Author::Stack,
             );
             return;
@@ -315,7 +315,7 @@ impl ActionExecutor<'_> {
                 req.body().to_vec(),
                 content_type,
                 described.into_iter().collect(),
-                Provenance::Relayed,
+                Some(ctx.source_leg_id),
                 relay::Author::Leg(ctx.source_leg_id),
             );
         }

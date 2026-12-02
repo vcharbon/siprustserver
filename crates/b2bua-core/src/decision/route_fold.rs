@@ -328,6 +328,7 @@ pub fn admitted(
         Ok(built) => built,
         Err(err) => return undialled(call, a_invite, &err, fx, advertisement, now_ms),
     };
+    effect.from_leg = Some(call.a_leg.leg_id.clone());
 
     let dialled_by = match &route.update_body {
         BodyUpdate::Keep | BodyUpdate::AttachParts(_) => None,

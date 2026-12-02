@@ -64,6 +64,7 @@ pub mod redirect_contact;
 pub mod relayed_final;
 pub mod release_reason;
 mod request_record;
+pub mod rewrite;
 pub mod rule_call;
 mod rule_context;
 mod rule_definition;

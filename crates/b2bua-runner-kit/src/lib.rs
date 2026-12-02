@@ -468,6 +468,7 @@ impl RunnerBase {
             // from `config.capacity` (ADR-0037).
             capacity: None,
             generations: None,
+            rewrite_notes: None,
         }
     }
 

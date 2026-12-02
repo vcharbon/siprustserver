@@ -599,8 +599,7 @@ impl ReplicatedB2buaSut {
             ))),
             adaptation_http: self.adaptation_http.clone(),
             compose: self.compose.clone(),
-            // Default store + no injected store faults (ADR-0023): the HA
-            // stack's behaviour is identical to the pre-seam wiring.
+            // Default store, no injected store faults (ADR-0023).
             store: None,
             store_faults: None,
             wire_faults: None,
@@ -611,6 +610,7 @@ impl ReplicatedB2buaSut {
             // dump's log lines and per-call trace facts.
             node: Some(self.incarnation_key()),
             generations: self.generations.clone(),
+            rewrite_notes: None,
         };
         self.spawn_given(endpoint, params, |config| {
             // EXACT production (kind) timers — `deploy/helm/siprust/values-kind.yaml`.

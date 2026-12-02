@@ -30,5 +30,6 @@ pub(super) fn reject_stray_cancel(
         let detail = format!("stated header: {skipped}");
         crate::model_invariants::stated_text_skipped(&ctx.metrics, call, &detail);
     }
+    ctx.rewrite_answer(call, leg_id, req, &mut refusal);
     Some(refusal)
 }

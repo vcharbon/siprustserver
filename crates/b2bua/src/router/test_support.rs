@@ -219,6 +219,7 @@ async fn node_given(
         compose: crate::rules::ComposeOptions::default(),
         capacity: None,
         generations: None,
+        rewrite_notes: None,
     };
     Node {
         core: B2buaCore::spawn_given(

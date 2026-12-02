@@ -117,8 +117,7 @@ impl ActionExecutor<'_> {
                 // early dialog its peer ended aside: a 200 crossing the
                 // CANCEL is reaped by `cancel-200-crossing`.
                 _ if ringing => {
-                    let relayed = relayed(&Method::Cancel, &id);
-                    self.send_cancel(call, fx, &id, &relayed.headers);
+                    self.send_cancel(call, fx, &id, &relayed(&Method::Cancel, &id));
                     settle(call, fx, Legs::One(&id), Cause::LegEnd, self.now_ms);
                 }
                 // Already ended or being ended: its CANCEL or BYE left, its
@@ -191,7 +190,7 @@ impl ActionExecutor<'_> {
             // The CANCEL leaves the leg `Cancelling`: a 200 OK crossing it
             // matches `cancel-200-crossing` and is ACK+BYE'd.
             _ if ringing => {
-                self.send_cancel(call, fx, leg_id, &stated);
+                self.send_cancel(call, fx, leg_id, &Relayed::headers(stated));
             }
             _ => {}
         }
@@ -218,7 +217,7 @@ impl ActionExecutor<'_> {
         // re-offers a leg being cancelled.
         self.retire(call, fx, Scope::Leg(leg_id));
         let situation = RelaySituation::request(&Method::Cancel, relay::toward_leg(leg_id));
-        self.send_cancel(call, fx, leg_id, &relayed_teardown(ctx, situation).headers);
+        self.send_cancel(call, fx, leg_id, &relayed_teardown(ctx, situation));
         settle(call, fx, Legs::One(leg_id), Cause::LegEnd, self.now_ms);
     }
 
@@ -270,12 +269,14 @@ impl ActionExecutor<'_> {
         call: &mut Call,
         fx: &mut HandlerEffects,
         leg_id: &str,
-        relayed: &[SipHeader],
+        relayed: &Relayed,
     ) {
         self.settle_owed_pracks(call, fx, Owed::Leg(leg_id), Settle::Ending);
         let media = call.b_legs.iter().find(|l| l.leg_id == leg_id).is_some_and(is_media);
-        let stated = if media { without_reason(relayed) } else { relayed.to_vec() };
-        fx.outbound.extend(self.cancel_to_leg(call, leg_id, &stated));
+        let stated = if media { without_reason(&relayed.headers) } else { relayed.headers.clone() };
+        let cancel = self.cancel_to_leg(call, leg_id, &stated);
+        let from_leg = relayed.from.clone();
+        fx.outbound.extend(cancel.map(|cancel| OutboundSipEffect { from_leg, ..cancel }));
         let stated = stated.iter().map(|h| (h.name.as_str().into(), h.value.as_str().into()));
         call::helpers::record_cancel_sent(call, leg_id, stated.collect());
     }
@@ -310,6 +311,7 @@ impl ActionExecutor<'_> {
             label: format!("CANCEL → {leg_id}"),
             leg_id: Some(leg_id.to_string()),
             provenance: Provenance::Authored,
+            from_leg: None,
         })
     }
 }

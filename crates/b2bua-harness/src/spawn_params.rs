@@ -82,6 +82,10 @@ pub struct B2buaSpawnParams {
     /// ([`B2buaDeps::generations`](b2bua::B2buaDeps::generations)). `None` →
     /// no call is pinned.
     pub generations: Option<Arc<dyn b2bua::generation_source::ConfigGenerationSource>>,
+    /// The sink of the rewrite point's notes
+    /// ([`B2buaDeps::rewrite_notes`](b2bua::B2buaDeps::rewrite_notes)). `None`
+    /// → dropped.
+    pub rewrite_notes: Option<b2bua::RewriteNotes>,
 }
 
 /// The key every harness worker and front proxy shares (ADR-0055 §12,

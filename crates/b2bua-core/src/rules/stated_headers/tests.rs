@@ -194,6 +194,7 @@ fn the_end_of_turn_stamp_rebinds_a_retained_copy_of_what_it_changes() {
         label: "retained".into(),
         leg_id: Some("a".into()),
         provenance: Provenance::Authored,
+        from_leg: None,
     });
     let result = stamp_outbound(HandlerResult { call, effects: fx }, &FirstIngressBound::DEFAULT);
     let OutboundBody::Request(sent) = &result.effects.outbound[0].body else { unreachable!() };
@@ -384,6 +385,7 @@ fn a_stated_reason_never_rides_a_5xx_the_stack_authors() {
             label: "final".into(),
             leg_id: Some("a".into()),
             provenance,
+            from_leg: None,
         });
         let result = stamp_outbound(
             HandlerResult { call: call.clone(), effects: fx },

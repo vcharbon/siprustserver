@@ -103,6 +103,9 @@ pub(super) async fn refuse_on_store_fault(
                 let detail = format!("stated header: {skipped}");
                 crate::model_invariants::stated_text_skipped(&ctx.metrics, call, &detail);
             }
+            if let Some(leg_id) = crate::rules::stated_headers::answering_leg(call, req) {
+                ctx.rewrite_answer(call, leg_id, req, &mut resp);
+            }
         }
         let _ = ctx.txn.send_response(resp, super::reply_to::reply_to(req, src)).await;
     }

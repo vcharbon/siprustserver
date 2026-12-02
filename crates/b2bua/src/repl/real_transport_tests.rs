@@ -136,7 +136,6 @@ async fn spawn_reclaimer_core(
     let sip_net = RealSignalingNetwork::new();
     let endpoint = sip_net.bind_udp(BindUdpOpts::new(loopback(), 256)).await.expect("bind sip udp");
     let sip_port = endpoint.local_addr().port();
-
     // Fresh empty store at a higher incarnation gen (the rebooted node).
     let changelog = Changelog::new(2, clock.clone());
     let store = Arc::new(ReplicatingCallStore::with_changelog(changelog, clock.clone()));
@@ -187,6 +186,7 @@ async fn spawn_reclaimer_core(
         compose: crate::rules::ComposeOptions::default(),
         capacity: None,
         generations: None,
+        rewrite_notes: None,
     };
     (B2buaCore::spawn(endpoint, deps), store)
 }

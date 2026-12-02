@@ -201,6 +201,7 @@ impl ActionExecutor<'_> {
             label: format!("PRACK → {}", id.leg),
             leg_id: Some(id.leg.clone()),
             provenance: Provenance::Authored,
+            from_leg: None,
         };
         self.record_own_effect(call, &id.leg, &t_id, &prack);
         fx.outbound.push(prack);

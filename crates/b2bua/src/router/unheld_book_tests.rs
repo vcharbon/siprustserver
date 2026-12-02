@@ -28,6 +28,7 @@ fn sent(label: &str) -> OutboundSipEffect {
         label: label.to_string(),
         leg_id: None,
         provenance: Provenance::Authored,
+        from_leg: None,
     }
 }
 
