@@ -181,9 +181,9 @@ impl<'a> Carried<'a> {
     }
 }
 
-/// A header an edit names, compared as a lookup compares it: a known
-/// header by its id, its compact form and casing alike, an extension header
-/// by its name, casing alike.
+/// A header an edit or a line names, compared as a lookup compares it: a
+/// known header by its id, its compact form and casing alike, an extension
+/// header by its long name, casing alike.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Named {
     Known(HeaderId),

@@ -57,13 +57,23 @@ the CANCEL as it left, the point's edits on it (§5 of the ADR).
 
 ## What is refused before the copy is built
 
-The edit set is first folded: the last edit of each header stands, and a removal of a header the
-message does not carry is dropped, so a removal-only set always applies. What stands is then
-refused, before any copy is built, where its lines are more than the copy's head may hold, or
-its own bytes more than the copy may hold toward an IP literal; where a name is no token
-(`write_check::header_name`) or not `Restatement::Free`, or is `Reason` where
-`Restating::reason_taken` is false; where a line fails `write_check::header_lines` or passes
-the line bound. These are cheap refusals: a set they let through is judged on the copy.
+The edit set is first folded: the last edit of each header stands, and an edit stating the
+header's current lines, in order, is dropped, a removal of a header the message does not carry
+among them, so a set of removals and restatements alone always applies. A change of order is a
+change (RFC 3261 §7.3.1). What stands is then refused, before any copy is built, where its
+lines are more than the copy's head may hold, or its own bytes more than the copy may hold
+toward an IP literal; where a name is no token (`write_check::header_name`) or not
+`Restatement::Free`, or is `Reason` where `Restating::reason_taken` is false; where a line
+fails `write_check::header_lines`, or passes the line bound and is none of the header's current
+lines, each paired once. These are cheap refusals: a set they let through is judged on the copy.
+
+## A carried line
+
+A line of the copy is carried where it pairs with a line of the message as built of the same
+header, by its key (a compact form, an odd casing and the long name alike), with the same value,
+each line of the message paired once. The copy writes a known header under its long name, so a
+line a peer wrote `SUBJECT:` leaves as `Subject:` and is still the line it carries. Every line
+of the copy past the line bound is carried, whether an edit names its header or not.
 
 ## A message built past a bound
 
@@ -71,9 +81,9 @@ The stack can build a message past the bounds a receiving parser reads under: a 
 carrying the caller's Via lines and the callee's own may hold more head lines than
 `max_header_lines`, or a line a peer sent at the bound that the stack lengthens (a tag on its
 `To`). It leaves so with no point, which is the stack's behaviour and not the point's to change.
-The point lets the copy carry such a line byte for byte and hold as many head lines as the
-message as built, so an edit set that removes a header from it, or puts a line within the bound
-in place of another, is applied; one that adds a head line, or a new line past the line bound,
+The point lets the copy carry such a line and hold as many head lines as the message as built,
+so an edit set that removes a header from it, or puts a line within the bound in place of
+another, is applied; one that adds a head line, or a line past the line bound it does not carry,
 is discarded.
 
 ## Rejected alternatives
@@ -87,6 +97,9 @@ is discarded.
   then take no edit, not even one that makes it smaller.
 - **A new line as long as the message's longest.** One long line of a peer's would license a
   new line of any header past the bound, one the next hop refuses.
+- **A carried line matched by the name written.** The copy writes a known header under its
+  long name: a long line a compact or odd-cased name wrote would no longer match itself, and
+  every edit of such a message would be discarded.
 - **A trait object on the dependencies.** It would carry state and effects into the landing
   pass, which is pure (ADR-0052); a function pointer on the configuration reads only its input
   and rides the pin.
@@ -118,11 +131,20 @@ is discarded.
   no new line past the bound; a final built past the datagram taking no edit that makes it
   larger; a header set twice counted by its last set; an edit stating a header's current
   lines; a point that panics. `rewrite/apply/tests.rs`: an edit set past the datagram refused
-  before a copy is built. `rewrite/property_tests.rs`: for drawn messages and edit sets, every
-  changed message reads under the node's limits or fails them by no more than the message as
-  built, and every discarded one leaves as built, the stack's parser the oracle.
-- `crates/sip-message/src/parser/line_length.rs`: the parser reads a line at its measure and
-  refuses it one byte under.
+  before a copy is built. `rewrite/carried_tests.rs`: a long line written under a compact or
+  odd-cased name carried; a restatement of a long line beside a removal no edit; a header of
+  several lines carrying its long line through an edit that changes, adds or moves another; a
+  long line carried once. `rewrite/property_tests.rs`: for drawn messages and edit sets, the
+  stack's parser the oracle, every changed message reads under the node's limits or fails them
+  by no more than the message as built, each of its lines past the line bound is carried, and
+  toward an IP literal it holds no more bytes than the bound or the message as built; every
+  discarded one leaves as built, and no set of removals and restatements alone is discarded.
+- `crates/sip-message/src/parser/line_length.rs`: a line's measure, and the parser reading a
+  line at it and refusing it one byte under. `write_check.rs`: the writer's check passes a line
+  exactly where the parser reads it.
+- `crates/b2bua-harness/tests/it/rewrite_point/compact_forms.rs`: a relayed INFO naming
+  extension headers by their compact forms crosses under the long names, and a point removing
+  the long names removes the lines.
 - `crates/b2bua-core/tests/it/rewrite_past_the_head.rs`: a relayed 200 of 140 lines loses
   the header the point removes.
 - `crates/b2bua-core/tests/it/rules/teardown_source_leg.rs`: the source leg of a queued BYE, of

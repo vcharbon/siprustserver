@@ -62,12 +62,13 @@ The edits are applied to a copy of the message and judged there by the checks ev
 stack writes is held to, no second copy of them, and a line measured as the parser measures it
 (`sip_message::header_line_length`). The copy, built in one pass over the head and held whole at
 `freeze`, is held to the bounds the parser reads a head under (`max_header_lines`,
-`max_header_length`), a new request's to its first-ingress bound too: a new or changed line
-within the line bound, a line past it only where carried byte for byte from the message as
-built; no more head lines than the bound, or than the message as built; toward an IP literal no
-more bytes than `max_udp_payload`, or than the message as built. A removal of a header the
-message does not carry is no edit, nor is an edit stating a header's current lines. Cheap
-refusals before the copy is built never accept alone (the appendix lists them). One refusal
+`max_header_length`), a new request's to its first-ingress bound too: no line past the line
+bound but a carried one (paired one to one with a line of the message as built of the same
+header, whatever name form writes either, with the same value); no more head lines than the
+bound, or than the message as built; toward an IP literal no more bytes than `max_udp_payload`,
+or than the message as built. An edit stating a header's current lines, in order, is no edit,
+a removal of a header the message does not carry among them, and is dropped before any check.
+Cheap refusals before the copy is built never accept alone (the appendix lists them). One refusal
 discards the copy: the message leaves as built and `DISCARDED` is noted on its face. A rewrite
 never refuses a message and never ends a call.
 
