@@ -199,6 +199,7 @@ async fn the_survivors_copy_of_a_reinvites_cancel_carries(
     callee_cancel.respond(200, "OK").await;
     at_bob.respond(487, "Request Terminated").await;
     bob.receive_absorbing("ACK", &["INVITE", "CANCEL"]).await;
+    reinvite.expect(183).await;
     reinvite.expect(487).await;
     let mut bye = dialog.bye().await;
     bob.receive_tolerating("BYE", &["OPTIONS", "CANCEL"]).await.respond(200, "OK").await;

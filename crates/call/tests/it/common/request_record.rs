@@ -52,6 +52,7 @@ pub(super) fn arb_pending_request() -> impl Strategy<Value = RequestRecord> {
             arb_uri(),
             arb_uri(),
             proptest::option::of("[0-9]{1,10}(\\.[0-9]{1,3})?"),
+            proptest::option::of(proptest::collection::vec(any::<u8>(), 0..64)),
         ),
     )
         .prop_map(
@@ -64,6 +65,7 @@ pub(super) fn arb_pending_request() -> impl Strategy<Value = RequestRecord> {
                     source_from,
                     source_to,
                     source_timestamp,
+                    cancel_image,
                 ),
             )| {
                 RequestRecord {
@@ -80,6 +82,7 @@ pub(super) fn arb_pending_request() -> impl Strategy<Value = RequestRecord> {
                     source_to,
                     cancelled: false,
                     cancel_relayed: false,
+                    cancel_image,
                     offered_100rel: false,
                     offered: false,
                     source_timestamp,

@@ -29,8 +29,9 @@ pub struct OutboundInvite {
     pub cancel_sent: bool,
     /// That CANCEL as it left, byte for byte, so a node serving the call from
     /// its record sends it again as it left (RFC 3261 §17.1.2.2); `None`
-    /// where no CANCEL left or none could be built.
-    #[serde(default, with = "serde_bytes")]
+    /// where no CANCEL left or none could be built. A record written before
+    /// this field does not decode.
+    #[serde(with = "serde_bytes")]
     pub cancel_image: Option<Vec<u8>>,
     /// Its client transaction reported that nothing answered it, not even a
     /// 100 (RFC 3261 §17.1.1.2, a dead hop), and no response reached the call

@@ -160,6 +160,7 @@ fn relayed_reinvite(outbound_cseq: i64, cancelled: bool) -> RequestRecord {
         deadline_ms: None,
         cancelled,
         cancel_relayed: false,
+        cancel_image: None,
         offered_100rel: false,
         offered: false,
         source_timestamp: None,

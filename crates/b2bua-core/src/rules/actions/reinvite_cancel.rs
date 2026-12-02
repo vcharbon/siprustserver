@@ -46,8 +46,12 @@ impl ActionExecutor<'_> {
             return;
         };
         let originator = super::settle::relay_originator(call, leg_id, &cancel.t_id);
+        let image = match &cancel.effect.body {
+            OutboundBody::Request(request) => Some(request.image().to_vec()),
+            _ => None,
+        };
         fx.outbound.push(OutboundSipEffect { from_leg: Some(originator), ..cancel.effect });
-        call::helpers::relay_cancel(call, leg_id, &cancel.t_id, outbound_cseq);
+        call::helpers::relay_cancel(call, leg_id, &cancel.t_id, outbound_cseq, image);
     }
 
     /// Settle the books of a relayed re-INVITE whose originator now holds this

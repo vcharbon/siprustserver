@@ -114,6 +114,12 @@ pub struct RequestRecord {
     /// target's final, a 487 or a 2xx that crossed the CANCEL, is relayed to
     /// her as any relayed final (ADR-0065).
     pub cancel_relayed: bool,
+    /// That relayed CANCEL as it left, byte for byte, so a node serving the
+    /// call from its record sends it again as it left (RFC 3261 §17.1.2.2);
+    /// `None` where none was relayed. A record written before this field
+    /// does not decode.
+    #[serde(with = "serde_bytes")]
+    pub cancel_image: Option<Vec<u8>>,
     /// The originator's request offered reliable provisionals — `100rel` in its
     /// own `Require` or `Supported` (RFC 3262 §3). The request this stack built
     /// toward the target may offer it where the originator did not (a declared
@@ -174,6 +180,7 @@ impl RequestRecord {
             source_to: String::new(),
             cancelled: false,
             cancel_relayed: false,
+            cancel_image: None,
             offered_100rel: false,
             offered: false,
             source_timestamp: None,

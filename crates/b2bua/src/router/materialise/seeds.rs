@@ -239,8 +239,8 @@ fn rejected_seed_reading(leg: &Leg, reads: &ImageReads) -> Option<TxnSeed> {
 /// taken, not ended at Timer B) and, for a relay, its originator holds no
 /// final yet. A re-INVITE records no provisional, and carries the ACK of the
 /// 2xx before it, and the CANCEL its originator's CANCEL relayed
-/// (`cancel_relayed`, ADR-0065), held until a provisional as the dialling
-/// INVITE's is (RFC 3261 §9.1).
+/// (`cancel_relayed`, ADR-0065), as it left, held until a provisional as the
+/// dialling INVITE's is (RFC 3261 §9.1).
 fn sent_invite_seed(
     leg: &Leg,
     dialog: &Dialog,
@@ -253,7 +253,10 @@ fn sent_invite_seed(
     if !(initial_in_flight || round_open) {
         return None;
     }
-    let cancel = (round_open && record.cancel_relayed).then_some(HeldCancel::Rebuilt);
+    let cancel = (round_open && record.cancel_relayed).then(|| match &record.cancel_image {
+        Some(image) => HeldCancel::Sent(image),
+        None => HeldCancel::Rebuilt,
+    });
     let provisional = initial_in_flight && !leg.dialogs.is_empty() && cancel.is_none();
     let mut seed = client_seed(sent, provisional, cancel, reads)?;
     if let TxnSeed::ClientInvite { ack_ahead, .. } = &mut seed {
