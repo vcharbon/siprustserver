@@ -279,7 +279,7 @@ impl ActionExecutor<'_> {
             OutboundBody::Request(req) => Some(req.image().to_vec()),
             _ => None,
         });
-        let from_leg = relayed.from.clone();
+        let from_leg = relayed.from.clone().filter(|from| from != leg_id);
         fx.outbound.extend(cancel.map(|cancel| OutboundSipEffect { from_leg, ..cancel }));
         call::helpers::record_cancel_sent(call, leg_id, image);
     }

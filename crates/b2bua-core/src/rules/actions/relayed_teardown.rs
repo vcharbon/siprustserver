@@ -31,8 +31,8 @@ impl Relayed {
         Self { headers, body: Vec::new(), content_type: None, from: None }
     }
 
-    /// The BYE carrying these and `reason`, `hops`, queued as what it says;
-    /// the queued BYE names no peer's leg.
+    /// The BYE carrying these and `reason`, `hops`, queued as what it says,
+    /// the peer's leg it carries forward with it.
     pub(super) fn queued_bye(self, reason: Option<&str>, hops: Option<u32>) -> QueuedRequest {
         QueuedRequest::Bye {
             reason: reason.map(str::to_string),
@@ -44,6 +44,7 @@ impl Relayed {
             body: self.body,
             content_type: self.content_type.map(|t| t.to_string()),
             max_forwards: hops,
+            from_leg: self.from,
         }
     }
 }

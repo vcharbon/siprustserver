@@ -75,7 +75,9 @@ impl ActionExecutor<'_> {
         id: &DialogId,
         bye: QueuedRequest,
     ) {
-        let QueuedRequest::Bye { reason, headers, body, content_type, max_forwards } = bye else {
+        let QueuedRequest::Bye { reason, headers, body, content_type, max_forwards, from_leg } =
+            bye
+        else {
             return;
         };
         let headers = headers
@@ -83,7 +85,7 @@ impl ActionExecutor<'_> {
             .map(|(name, value)| SipHeader { name: name.into(), value: value.into() })
             .collect();
         let content_type = content_type.as_deref().and_then(relay::media_type);
-        let relayed = Relayed { headers, body, content_type, from: None };
+        let relayed = Relayed { headers, body, content_type, from: from_leg };
         self.bye_now(call, fx, leg_id, id, reason.as_deref(), relayed, max_forwards);
         if call.state == call::CallModelState::Terminating {
             let backstop = TimerKey::call(TimerType::TerminatingTimeout);
@@ -137,7 +139,7 @@ impl ActionExecutor<'_> {
         // RFC 3261 §7.3.1) is one set, and keeping only its first line would
         // relay a one-token set the peer never stated.
         let stated = extra_headers.clone();
-        let from_leg = relayed.from;
+        let from_leg = relayed.from.filter(|from| from != leg_id);
         for header in relayed.headers {
             let name = HeaderName::from(header.name.as_str());
             if !stated.iter().any(|h| name.matches(&h.name)) {

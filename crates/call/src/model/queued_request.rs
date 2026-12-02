@@ -39,7 +39,9 @@ pub enum QueuedRequest {
         body: Vec<u8>,
     },
     /// A BYE: the `Reason` it states, the lines of the peer's it restates
-    /// (`(name, value)`, in order), its body, and its `Max-Forwards`.
+    /// (`(name, value)`, in order), its body, its `Max-Forwards`, and the leg
+    /// whose BYE or CANCEL it carries forward, `None` on this stack's own
+    /// account.
     Bye {
         reason: Option<String>,
         headers: Vec<(String, String)>,
@@ -47,5 +49,7 @@ pub enum QueuedRequest {
         body: Vec<u8>,
         content_type: Option<String>,
         max_forwards: Option<u32>,
+        #[serde(default)]
+        from_leg: Option<String>,
     },
 }

@@ -34,6 +34,20 @@ pub(super) fn build_a_leg_response_headers(
     Ok(out)
 }
 
+/// The failed leg whose final a `/call/failure` fold's final restates: the
+/// leg the consult named, where the fold answers that peer's own.
+pub(super) fn failed_leg_answered<'a>(ctx: &RuleContext<'a>) -> Option<&'a str> {
+    match ctx.event {
+        b2bua_sdk::event::CallEvent::InternalEvent { topic, payload, .. }
+            if topic == "call-failure-result"
+                && crate::failure_unavailable::answers_the_peer(payload) =>
+        {
+            payload.get("failed_leg_id").and_then(|v| v.as_str()).filter(|leg| !leg.is_empty())
+        }
+        _ => None,
+    }
+}
+
 /// The failing peer's relayable headers, but ONLY on a final that answers the
 /// `/call/failure` consult the image belongs to — the `call-failure-result`
 /// event — and only when that failure had a peer final: `None` when the final

@@ -24,7 +24,7 @@ use crate::rules::RelayedFinal;
 use b2bua_sdk::model::{GlareRefusal, RuleContext};
 
 use super::authored_final::{
-    build_a_leg_response_headers, failure_headers_answering, AuthoredFinal,
+    build_a_leg_response_headers, failed_leg_answered, failure_headers_answering, AuthoredFinal,
 };
 use super::ActionExecutor;
 
@@ -228,7 +228,8 @@ impl ActionExecutor<'_> {
             Provenance::Relayed,
             relay::Author::Stack,
         ) {
-            fx.outbound.push(effect);
+            let from_leg = failed_leg_answered(ctx).map(str::to_string);
+            fx.outbound.push(OutboundSipEffect { from_leg, ..effect });
         }
     }
 

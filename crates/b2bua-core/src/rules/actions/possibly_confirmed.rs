@@ -73,6 +73,7 @@ impl ActionExecutor<'_> {
             body: Vec::new(),
             content_type: None,
             max_forwards: None,
+            from_leg: None,
         };
         self.send_queued_bye(call, fx, &leg, &id, bye);
     }
