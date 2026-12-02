@@ -10,6 +10,7 @@ use std::time::Duration;
 use b2bua::config::GenerationValues;
 use b2bua::config_generation::ConfigGenerationId;
 use b2bua::generation_source::ConfigGenerationSource;
+use b2bua::store::{StoreFaultPoint, StoreFaults};
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use scenario_harness::dialogs::DIALOG_ENDED;
@@ -206,6 +207,52 @@ async fn the_answers_to_an_invite_on_a_resident_calls_identity_pass_the_point() 
         .await;
     let refusal = second.try_expect(500).await.expect("the new request is answered 500");
     assert_eq!(mark_on(&refusal), ["500 INVITE; authored; from=none; originator"]);
+    s.hangup(&mut dialog).await;
+    settle_until(|| s.b2bua.is_reaped()).await;
+    let _ = s.finish().await;
+}
+
+/// The call store faults on the turn of a copy of a ringing call's INVITE:
+/// the router answers the copy the fault's `500` with the call resident,
+/// and the answer passes the point; the call goes on to its `200`.
+#[tokio::test(start_paused = true)]
+async fn the_store_faults_500_to_a_copy_on_a_resident_calls_identity_passes_the_point() {
+    let faults = StoreFaults::default();
+    let s = B2buaScene::with_b2bua("rewrite-point-store-fault-on-copy", |bob| {
+        B2buaSut::route_all_to("127.0.0.1", bob)
+            .with_store_faults(faults.clone())
+            .tune(|c| c.outbound_rewrite = Some(marking))
+    })
+    .await;
+    waive_reused_identity(&s, "alice's INVITE resent on a new branch, the request under test");
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .identity(CALL_ID, FROM_TAG)
+        .with_sdp(OFFER_SDP)
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    faults.arm(StoreFaultPoint::LiveInitialInvite);
+    let mut copy = s
+        .alice
+        .invite(&s.bob)
+        .identity(CALL_ID, FROM_TAG)
+        .with_sdp(OFFER_SDP)
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    let fault = copy.try_expect(500).await.expect("the copy is answered the store fault's 500");
+    faults.disarm_all();
+    assert_eq!(mark_on(&fault), ["500 INVITE creating; authored; from=none; originator"]);
+
+    uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
     s.hangup(&mut dialog).await;
     settle_until(|| s.b2bua.is_reaped()).await;
     let _ = s.finish().await;
