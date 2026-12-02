@@ -1,0 +1,150 @@
+//! The answers the router gives with the call's record in hand where no turn
+//! lands pass the point too: the `200` to a peer's BYE on a call whose
+//! generation the node no longer holds, the `500` to the request in hand of a
+//! turn past a per-call cap, and the `200` to a BYE a capped call refuses to
+//! run.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use b2bua::config::GenerationValues;
+use b2bua::config_generation::ConfigGenerationId;
+use b2bua::generation_source::ConfigGenerationSource;
+use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
+use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
+use scenario_harness::dialogs::DIALOG_ENDED;
+use scenario_harness::WaiverScope;
+use sip_message::generators::InDialogMethod;
+use sip_message::header::HeaderName;
+use sip_message::SipResponse;
+
+use super::{assert_marked, marking, sent, MARK};
+use crate::common::unrun::{DialogIds, RouteFirstThenHang};
+
+fn mark_on(resp: &SipResponse) -> Vec<String> {
+    resp.raw(HeaderName::from(MARK)).map(str::to_string).collect()
+}
+
+/// A source whose current generation, and the ones it holds, the test sets.
+struct Retiring {
+    held: Mutex<(u64, Vec<u64>)>,
+}
+
+impl ConfigGenerationSource for Retiring {
+    fn current(&self) -> ConfigGenerationId {
+        ConfigGenerationId(self.held.lock().unwrap().0)
+    }
+
+    fn values(&self, generation: ConfigGenerationId) -> Option<Arc<GenerationValues>> {
+        let held = self.held.lock().unwrap().1.contains(&generation.0);
+        held.then(|| Arc::new(GenerationValues::default()))
+    }
+}
+
+/// The caller hangs up a call whose generation the node no longer holds,
+/// retired as a call of the next one was created: the router ends it off the
+/// turn (ADR-0073) and answers her BYE itself.
+#[tokio::test(start_paused = true)]
+async fn the_answer_to_a_bye_on_a_call_of_a_generation_not_held_passes_the_point() {
+    let source = Arc::new(Retiring { held: Mutex::new((1, vec![1])) });
+    let given = source.clone();
+    let s = B2buaScene::with_b2bua("rewrite-point-generation-not-held", move |bob| {
+        B2buaSut::route_all_to("127.0.0.1", bob)
+            .generations(given)
+            .tune(|c| c.outbound_rewrite = Some(marking))
+    })
+    .await;
+    let mut under_one = s.establish().await;
+    *source.held.lock().unwrap() = (2, vec![2]);
+    let mut under_two = s.establish().await;
+    let mut bye = under_one.bye().await;
+    s.bob.receive("BYE").await.respond(200, "OK").await;
+    let answer = bye.expect(200).await;
+    assert_eq!(mark_on(&answer), ["200 BYE; authored; from=none; originator"]);
+    s.hangup(&mut under_two).await;
+    s.finish().await;
+}
+
+/// The caller's INFO would hold a request record past the requests' cap
+/// (ADR-0057 §4): the router answers it `500` from the record it had, and the
+/// verdict's teardown BYEs both legs on the stack's own account.
+#[tokio::test(start_paused = true)]
+async fn the_500_to_the_request_of_a_turn_past_a_cap_passes_the_point() {
+    let s = B2buaScene::with_b2bua("rewrite-point-cap-trip", |bob| {
+        B2buaSut::route_all_to("127.0.0.1", bob).tune(|c| {
+            c.caps.requests = 0;
+            c.outbound_rewrite = Some(marking);
+        })
+    })
+    .await;
+    let mut dialog = s.establish().await;
+    let mut info = dialog.request(InDialogMethod::Info, None).await;
+    let refused = info.expect(500).await;
+    assert_eq!(mark_on(&refused), ["500 INFO; authored; from=none; originator"]);
+    s.alice.receive("BYE").await.respond(200, "OK").await;
+    s.bob.receive("BYE").await.respond(200, "OK").await;
+    settle_until(|| s.b2bua.is_reaped()).await;
+    let (b2bua, alice, bob) = (s.b2bua.addr, s.alice.addr(), s.bob.addr());
+    let report = s.finish().await;
+    let own = |face: &str| format!("BYE; authored; from=none; {face}");
+    assert_marked(&sent(&report, b2bua, alice), "BYE ", " BYE", &own("originator"));
+    assert_marked(&sent(&report, b2bua, bob), "BYE ", " BYE", &own("originated"));
+}
+
+/// The callee hangs up a call past its lifetime cap, whose turns no longer
+/// run: the router answers his BYE `200` where it refuses it (RFC 3261
+/// §15.1.2), from the record resident on the node.
+#[tokio::test(start_paused = true)]
+async fn the_answer_to_a_bye_a_capped_call_refuses_passes_the_point() {
+    let s = B2buaScene::with_b2bua("rewrite-point-capped-bye", |bob_port| {
+        B2buaSut::builder(Arc::new(RouteFirstThenHang::to("127.0.0.1", bob_port))).tune(|c| {
+            c.event_dispatch_concurrency = 1;
+            c.per_call_queue_depth = 1;
+            c.max_messages_per_call_lifetime = 20;
+            c.reaper_sweep_interval_sec = 3600;
+            c.outbound_rewrite = Some(marking);
+        })
+    })
+    .await;
+    s.h.waive(
+        WaiverScope::rule(
+            DIALOG_ENDED,
+            "a capped call answers the BYE where it is refused, so the call never learns it; the \
+             queued INFO and the cap's teardown reach bob's ended dialog, and his 481 ends them",
+        )
+        .on_party("bob"),
+    );
+    let carol = s.h.agent("carol", "127.0.0.1:5062").await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    let answer = call.expect(200).await;
+    let dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    let ids = DialogIds::of(&answer);
+    let mut b_dialog = uas.dialog();
+
+    let mut parked = carol.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
+    s.h.advance(Duration::from_millis(300)).await;
+    let base = dialog.local_cseq();
+    for cseq in base + 1..=base + 30 {
+        let info = ids.info(&s.alice, cseq, &format!("flood-{cseq}"));
+        s.alice.try_send_datagram(&info, s.b2bua.addr).await.expect("the INFO leaves");
+    }
+    s.h.advance(Duration::from_millis(300)).await;
+    assert_eq!(s.b2bua.metrics().message_cap_lifetime_crossed_total(), 1, "the cap is crossed");
+
+    let mut bye = b_dialog.bye().await;
+    let refused = bye.try_expect(200).await.expect("bob's BYE is answered where it is refused");
+    assert_eq!(mark_on(&refused), ["200 BYE; authored; from=none; originated"]);
+    s.h.advance(Duration::from_millis(300)).await;
+    while s.alice.take_queued().await.is_some() {}
+
+    parked.expect(503).await;
+    s.bob.receive("INFO").await.respond(481, "Call/Transaction Does Not Exist").await;
+    s.bob.receive("BYE").await.respond(481, "Call/Transaction Does Not Exist").await;
+    s.alice.receive("BYE").await.respond(200, "OK").await;
+    settle_until(|| s.b2bua.is_reaped()).await;
+    s.b2bua.assert_fully_reaped();
+    let _ = s.finish().await;
+}
