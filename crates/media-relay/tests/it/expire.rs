@@ -112,6 +112,29 @@ async fn a_session_released_or_never_held_expires_nothing_and_raises_no_notice()
     assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);
 }
 
+/// A session released, then opened again under its name and stated with no
+/// notice address: the released session's address went with it.
+#[tokio::test(start_paused = true)]
+async fn a_session_opened_again_after_its_release_keeps_no_notice_address_of_the_released_one() {
+    let mut scene = Scene::new("relay-expire-reopened");
+    opened(&scene).await;
+    state(&scene, Side::A, ALICE, Some(FIRST_NODE)).await;
+    scene.relay.release(SESSION).await.unwrap();
+    opened(&scene).await;
+    state(&scene, Side::A, ALICE, None).await;
+
+    assert!(scene.relay.expire(SESSION).await.unwrap());
+    let gone = RelayNotice {
+        notice: Notice::Gone { session: SESSION },
+        name: Some(Arc::from(NAME)),
+        to: None,
+    };
+    assert_eq!(scene.notices.try_recv(), Ok(gone));
+
+    let report = scene.finish().await;
+    assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_unnamed_session_never_stated_with_a_notice_address_expires_with_neither() {
     let mut scene = Scene::new("relay-expire-unnamed");
