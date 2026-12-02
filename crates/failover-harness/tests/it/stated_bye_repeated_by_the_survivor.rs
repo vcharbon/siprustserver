@@ -1,7 +1,9 @@
-//! **A BYE the survivor sends again carries what its first copy carried.** The
-//! decision states `X-Stated` on every BYE sent toward the callee. The caller
-//! hangs up on the primary, which answers her and sends its BYE to the callee,
-//! stated; the callee holds it unanswered. The primary dies, announced
+//! **A BYE the survivor sends again carries what its first copy carried.** A
+//! line is put on every BYE sent toward the callee: stated by the decision
+//! (`X-Stated`), or written by the rewrite point of the workers'
+//! configuration (`X-Rewritten`, ADR-0075). The caller hangs up on the
+//! primary, which answers her and sends its BYE to the callee carrying the
+//! line; the callee holds it unanswered. The primary dies, announced
 //! (`Incident::PrimaryKilled`), with that BYE's write applied at the backup.
 //! The backup takes the terminating call over from its record and sends the
 //! BYE again from the request record's image: the copy carries the line the
@@ -9,15 +11,15 @@
 //! left).
 //!
 //! ```text
-//!   alice ─BYE─▶ primary ─BYE (X-Stated)─▶ bob            (bob holds it)
+//!   alice ─BYE─▶ primary ─BYE (line)─▶ bob            (bob holds it)
 //!   alice ◀─200─ primary
 //!                ✗ primary killed, announced ✗
-//!                SURVIVOR ─BYE (X-Stated)─▶ bob           (from the record)
+//!                SURVIVOR ─BYE (line)─▶ bob           (from the record)
 //!                         ◀─200─ bob
 //! ```
 //!
 //! Beyond the failover sweep: what a request record's image holds of the
-//! statements stamped on its request.
+//! lines put on its request as it left.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -25,6 +27,7 @@ use std::time::Duration;
 
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{CallDecisionEngine, HeaderUpdate, NewCallResponse, ScriptedDecisionEngine};
+use b2bua::rewrite::{Edit, Outbound, Rewrite};
 use call::features::{KindStatement, StatedHeaders};
 use call::message_kind::{Face, MessageKind, RequestKind};
 use call::LimiterEntry;
@@ -40,6 +43,9 @@ use crate::call_terminate_on_backup::{ANSWER, OFFER};
 
 /// The header the decision states on every BYE toward the callee.
 const STATED: &str = "X-Stated";
+
+/// The header the rewrite point writes on every BYE toward the callee.
+const REWRITTEN: &str = "X-Rewritten";
 
 /// `X-Stated: bye` on every BYE sent toward an originated leg.
 fn stated_on_bye() -> StatedHeaders {
@@ -68,8 +74,19 @@ fn stating_route_to(dest: SocketAddr) -> Arc<dyn CallDecisionEngine> {
     )
 }
 
-fn stated(req: &SipRequest) -> Vec<String> {
-    req.raw(HeaderName::from(STATED)).map(str::to_string).collect()
+/// `X-Rewritten` on every BYE toward an originated leg, naming the leg whose
+/// hang-up it carries forward.
+fn rewriting_bye(out: &Outbound<'_>) -> Rewrite {
+    let bye = out.sent.method == "BYE" && out.sent.status.is_none();
+    if !bye || out.face != Face::Originated {
+        return Rewrite::default();
+    }
+    let from = out.from_leg.unwrap_or("none").to_string();
+    Rewrite { edits: vec![Edit::set(REWRITTEN, vec![from])], notes: Vec::new() }
+}
+
+fn lines(req: &SipRequest, name: &str) -> Vec<String> {
+    req.raw(HeaderName::from(name)).map(str::to_string).collect()
 }
 
 /// Every BYE the recorded wire put toward `to`, in order.
@@ -99,10 +116,9 @@ async fn established(cluster: &Cluster, alice: &Agent, bob: &Agent) -> scenario_
     dialog
 }
 
-#[tokio::test(start_paused = true)]
-async fn the_survivors_copy_of_a_stated_bye_carries_the_statement() {
-    let name = "stated-bye-repeated-by-the-survivor";
-    let recipe = ClusterRecipe::deciding(|_| stating_route_to(BOB.parse().unwrap()));
+/// The scenario under `recipe`: every copy of the BYE bob receives, the
+/// primary's and the survivor's, carries `header` as the one line `line`.
+async fn the_survivors_copy_carries(name: &str, recipe: ClusterRecipe, header: &str, line: &str) {
     let mut cluster = Cluster::start(name, &recipe).await;
     let alice = cluster.fh.agent("alice", ALICE).await;
     let bob = cluster.fh.agent("bob", BOB).await;
@@ -112,7 +128,7 @@ async fn the_survivors_copy_of_a_stated_bye_carries_the_statement() {
 
     let mut bye = dialog.bye().await;
     let mut callee_bye = bob.receive("BYE").await;
-    assert_eq!(stated(callee_bye.request()), ["bye"], "the primary's BYE is stated");
+    assert_eq!(lines(callee_bye.request(), header), [line], "the primary's BYE carries it");
     bye.expect(200).await;
 
     cluster.fh.strike(Incident::PrimaryKilled);
@@ -121,7 +137,7 @@ async fn the_survivors_copy_of_a_stated_bye_carries_the_statement() {
     let copies = byes_toward(&cluster, bob.addr());
     assert!(copies.len() >= 2, "the survivor sent the BYE again: {} copies", copies.len());
     for copy in &copies {
-        assert_eq!(stated(copy), ["bye"], "every copy of the BYE bob receives is stated");
+        assert_eq!(lines(copy, header), [line], "every copy of the BYE bob receives carries it");
     }
     callee_bye.respond(200, "OK").await;
 
@@ -130,4 +146,18 @@ async fn the_survivors_copy_of_a_stated_bye_carries_the_statement() {
     cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_over(&cluster.nodes(), &call_ref, &cluster.limiter).await;
     cluster.fh.assert_sip_rfc_clean(name);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_survivors_copy_of_a_stated_bye_carries_the_statement() {
+    let recipe = ClusterRecipe::deciding(|_| stating_route_to(BOB.parse().unwrap()));
+    the_survivors_copy_carries("stated-bye-repeated-by-the-survivor", recipe, STATED, "bye").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_survivors_copy_of_a_rewritten_bye_carries_the_rewrite() {
+    let mut recipe = ClusterRecipe::routing_to(BOB.parse().unwrap());
+    recipe.tune = Arc::new(|c| c.outbound_rewrite = Some(rewriting_bye));
+    let name = "rewritten-bye-repeated-by-the-survivor";
+    the_survivors_copy_carries(name, recipe, REWRITTEN, "a").await;
 }
