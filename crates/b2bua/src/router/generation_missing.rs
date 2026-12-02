@@ -99,9 +99,9 @@ pub(super) async fn end_missing(
     let label = &"the end of a call whose generation this node does not hold";
     off_wire::end(ctx, call_ref, ending, off_wire::Caller::Answer, now_ms, label).await;
     if peer_bye {
-        answer_bye(ctx, call_ref, event).await;
+        answer_bye(ctx, call_ref, &call, event).await;
     } else {
-        super::tripped::answer_500(ctx, call_ref, event).await;
+        super::tripped::answer_500(ctx, call_ref, Some(&call), event).await;
     }
 }
 
@@ -158,10 +158,11 @@ fn peer_bye_on_confirmed_leg(call: &Call, event: &CallEvent, source_leg_id: &str
 }
 
 /// Answer the BYE `event` carries `200 OK`, behind the write that ended its
-/// dialog.
-async fn answer_bye(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
-    let CallEvent::Sip { message, .. } = event else { return };
+/// dialog, the answer handed to the rewrite point with `call`'s record.
+async fn answer_bye(ctx: &Arc<RouterCtx>, call_ref: &str, call: &Call, event: &CallEvent) {
+    let CallEvent::Sip { message, src, .. } = event else { return };
     let SipMessage::Request(req) = message.as_ref() else { return };
-    let Ok(resp) = super::responses::build_200(req) else { return };
+    let Ok(mut resp) = super::responses::build_200(req) else { return };
+    ctx.rewrite_answer(call, req, *src, &mut resp);
     super::process::answer_after_the_write(ctx, call_ref, event, Some(Box::new(resp))).await;
 }

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use b2bua_core::caps::Tripped;
 use b2bua_sdk::event::CallEvent;
 use call::Call;
-use sip_message::{Method, SipMessage};
+use sip_message::{Method, SipMessage, SipResponse};
 
 use super::commit::commit_safepoint;
 use super::RouterCtx;
@@ -45,6 +45,7 @@ pub(super) async fn fail_turn(
     ctx.metrics.record_cap_trip(cap);
     let trip = crate::lifecycle::CapTrip { call_ref: call_ref.to_string(), kind: cap.kind() };
     ctx.cap_trip_waves.record_with(cap.label(), "trips", 1, trip);
+    let answer = in_hand.and_then(|event| refusal_500(ctx, safepoint.as_ref(), event));
     if let Some(mut call) = safepoint {
         if crate::trace::sampled(&call) {
             let fact = crate::turn_notes::TraceFact {
@@ -62,19 +63,35 @@ pub(super) async fn fail_turn(
         commit_safepoint(ctx, call_ref, HandlerResult::new(call), now_ms, label).await;
     }
     if let Some(event) = in_hand {
-        answer_500(ctx, call_ref, event).await;
+        super::process::answer_after_the_write(ctx, call_ref, event, answer.map(Box::new)).await;
     }
     ctx.reaper.report(call_ref, HandlerFailure::Tripped(tripped));
 }
 
-/// Answer the request `event` carries with the stack's bare `500`, unless it
-/// is an ACK, which takes no response.
-pub(super) async fn answer_500(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
-    let CallEvent::Sip { message, .. } = event else { return };
-    let SipMessage::Request(req) = message.as_ref() else { return };
+/// Answer the request `event` carries with the stack's bare `500`
+/// ([`refusal_500`]).
+pub(super) async fn answer_500(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    call: Option<&Call>,
+    event: &CallEvent,
+) {
+    let answer = refusal_500(ctx, call, event).map(Box::new);
+    super::process::answer_after_the_write(ctx, call_ref, event, answer).await;
+}
+
+/// The stack's bare `500` to the request `event` carries, handed to the
+/// rewrite point with `call`'s record where one is in hand; `None` for an
+/// ACK, which takes no response.
+fn refusal_500(ctx: &RouterCtx, call: Option<&Call>, event: &CallEvent) -> Option<SipResponse> {
+    let CallEvent::Sip { message, src, .. } = event else { return None };
+    let SipMessage::Request(req) = message.as_ref() else { return None };
     if req.method() == Method::Ack {
-        return;
+        return None;
     }
-    let Ok(resp) = super::responses::build_bare_500(req) else { return };
-    super::process::answer_after_the_write(ctx, call_ref, event, Some(Box::new(resp))).await;
+    let mut resp = super::responses::build_bare_500(req).ok()?;
+    if let Some(call) = call {
+        ctx.rewrite_answer(call, req, *src, &mut resp);
+    }
+    Some(resp)
 }

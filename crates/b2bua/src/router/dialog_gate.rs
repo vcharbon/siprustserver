@@ -64,7 +64,7 @@ pub(super) fn admit(
         refused => refused,
     };
     let in_order = refused.in_order().cloned();
-    let CallEvent::Sip { message, .. } = event else { return Gate::Dropped };
+    let CallEvent::Sip { message, src, .. } = event else { return Gate::Dropped };
     let SipMessage::Request(req) = message.as_ref() else { return Gate::Dropped };
     let answer = match refused {
         // An OPTIONS 200 states what this stack supports (§11.2).
@@ -93,7 +93,7 @@ pub(super) fn admit(
         let detail = format!("stated header: {skipped}");
         crate::model_invariants::stated_text_skipped(&ctx.metrics, call, &detail);
     }
-    ctx.rewrite_answer(call, leg_id, req, &mut answer);
+    ctx.rewrite_answer(call, req, *src, &mut answer);
     Gate::Answered { answer: Some(Box::new(answer)), in_order }
 }
 

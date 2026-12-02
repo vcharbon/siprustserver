@@ -249,7 +249,7 @@ pub(super) async fn on_event(
             ctx.state.retain_setup_cancelled(&call_ref, |cseq| ctx.unborn.holds(&call_ref, cseq));
         }
         let admitted = item.unborn.is_some();
-        OwedAnswer::of(ctx).render(&item.event, why, owed, admitted).await;
+        OwedAnswer::on(ctx, &call_ref).render(&item.event, why, owed, admitted).await;
     }
 }
 

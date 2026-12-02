@@ -333,23 +333,25 @@ impl RouterCtx {
         }
     }
 
-    /// Hand `answer`, this stack's own answer to `req` on `call`'s leg
-    /// `leg_id` sent outside a turn's landing pass, to the rewrite point of
-    /// the configuration `call` reads, as the landing pass hands it a
-    /// message (ADR-0075), and its notes to the sink.
+    /// Hand `answer`, this stack's own answer to `req`, received from `src`
+    /// on a leg of `call`, sent with the call's record in hand outside a
+    /// turn's landing pass, to the rewrite point of the configuration `call`
+    /// reads, as the landing pass hands it a message, toward where the answer
+    /// goes (ADR-0075); its notes to the sink.
     pub(crate) fn rewrite_answer(
         &self,
         call: &call::Call,
-        leg_id: &str,
         req: &sip_message::SipRequest,
+        src: std::net::SocketAddr,
         answer: &mut sip_message::SipResponse,
     ) {
         if self.config.outbound_rewrite.is_none() {
             return;
         }
+        let Some(leg_id) = crate::rules::stated_headers::answering_leg(call, req) else { return };
         let config = self.ending_config_of(call);
-        let (host, port) = req.top_via().response_target();
-        let toward = (host.to_string(), port);
+        let to = reply_to::reply_to(req, src);
+        let toward = (to.ip().to_string(), to.port());
         for noted in crate::rewrite::rewrite_answer(call, &config, leg_id, answer, &toward) {
             self.note_rewrite(noted);
         }
