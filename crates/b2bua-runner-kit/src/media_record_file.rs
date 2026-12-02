@@ -147,6 +147,22 @@ mod tests {
         assert!(refused.starts_with(&named), "{refused}");
     }
 
+    /// The file the CDR file variable names is refused, naming both
+    /// variables: two sinks never append to one file.
+    #[test]
+    fn the_cdr_file_is_refused_as_the_media_record_file() {
+        let file = scratch("shared").join("records.jsonl");
+        let named = file.display().to_string();
+        let lookup = |k: &str| {
+            (k == MEDIA_RECORD_FILE_VARIABLE || k == crate::CDR_FILE_VARIABLE)
+                .then(|| named.clone())
+        };
+        let refused = file_media_record_writer_from_lookup(lookup).err().expect("refused");
+        let both = format!("{MEDIA_RECORD_FILE_VARIABLE} and {}", crate::CDR_FILE_VARIABLE);
+        assert!(refused.starts_with(&both), "{refused}");
+        assert!(!file.exists(), "the file is not opened");
+    }
+
     /// A record the file refuses is refused to the worker, naming the file.
     #[cfg(target_os = "linux")]
     #[tokio::test]
