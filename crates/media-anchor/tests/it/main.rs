@@ -13,6 +13,7 @@ mod flows_fixture;
 mod foreign_family;
 mod forked;
 mod forked_answer;
+mod forked_cancel;
 mod forked_cap;
 mod held_party;
 mod hold;
