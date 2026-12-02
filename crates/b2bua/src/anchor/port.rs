@@ -12,7 +12,9 @@ use super::{AnchorCommand, Unbuilt};
 
 /// Open the session `session` of two sides on the relay pair `pair`: the
 /// session allocated if the relay holds none of that name, its grant
-/// answered again if it does.
+/// answered again if it does. A far address stated before an `Open`, a
+/// repeated one included, may not stand after it: the controller states
+/// both sides after every `Open`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Open {
     pub session: String,
@@ -120,7 +122,8 @@ pub struct Probe {
 /// A media relay pair as the worker drives it. A session is known by its
 /// name alone: an [`Open`] repeated under one name answers the grant it
 /// gave, and a command naming it is taken from any port on the same pair,
-/// whichever port opened it.
+/// whichever port opened it. Where relays behind the port differ:
+/// `docs/glossary/media-relays-compared.md`.
 #[async_trait]
 pub trait AnchorPort: Send + Sync {
     /// The name of the relay pair this port drives: the anchor slot of every

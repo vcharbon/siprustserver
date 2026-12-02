@@ -83,7 +83,9 @@ and frees it as a release does and counts it released.
 
 **Simulated relay**:
 The media relay on the simulated fabric under the paused clock, as tests run
-it: the same `media-relay` code as on real UDP.
+it: the same `media-relay` code as on real UDP. Where it and the rtpengine
+media port's relay differ, and what to rely on:
+[media-relays-compared.md](media-relays-compared.md).
 
 **Anchored call**:
 A call the B2BUA holds a relay session for: allocated, both sides, in the
@@ -143,7 +145,9 @@ node and any port on the relay pair:
 - `Open` names the session and the relay pair, with an interface per side
   (none yet: the relay's choice). It is awaited at the call's opening and
   answers the grant, the relay's address of each side, or a refusal; a
-  repeated `Open` answers the grant again.
+  repeated `Open` answers the grant again. A far address stated before an
+  `Open`, a repeated one included, may not stand after it: the controller
+  states both sides after every `Open`.
 - `Far` states a side's far address: stream 0, the RTP and RTCP addresses
   (the party's own `a=rtcp`, else the port above RTP, as for an `a=rtcp`
   on port 0, at the unspecified address or naming a domain), the direction
