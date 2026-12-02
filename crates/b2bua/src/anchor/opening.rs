@@ -104,7 +104,7 @@ pub(crate) async fn open(
                 (BUDGET_SPENT, OpeningRefused::BudgetSpent)
             };
             queue.refused(reason);
-            await_late(queue.late_open(), name, opening);
+            await_late(queue.late_open(&name), name, opening);
             Err(OpenRefused::asked(AnchorRefused(why.to_string())))
         }
     }

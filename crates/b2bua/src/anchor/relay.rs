@@ -342,11 +342,53 @@ mod tests {
         }
     }
 
+    use super::super::{AnchorRefused, Answer, Probe, Unreachable};
+
+    /// A relay that never answers a send.
+    struct Silent;
+
+    #[async_trait::async_trait]
+    impl AnchorPort for Silent {
+        fn pair(&self) -> &str {
+            "pair-a"
+        }
+
+        async fn open(&self, _: &Open) -> Result<AnchorGrant, AnchorRefused> {
+            Err(AnchorRefused("no opening in these tests".to_string()))
+        }
+
+        async fn send(&self, _: &AnchorCommand) -> Result<Answer, Unreachable> {
+            std::future::pending().await
+        }
+
+        async fn list(&self) -> Result<std::collections::BTreeSet<String>, Unreachable> {
+            Ok(std::collections::BTreeSet::new())
+        }
+
+        async fn probe(&self) -> Result<Probe, Unreachable> {
+            Ok(Probe::default())
+        }
+    }
+
+    /// Every release `worker` counted handed one record, counted written or
+    /// dropped by its reason.
+    fn every_release_recorded(worker: &WorkerRelay) {
+        let counts = worker.counts();
+        assert_eq!(counts.records(), counts.releases(), "one record a release: {counts:#?}");
+    }
+
     /// The worker's hold on the test relay, its records written to a sink
     /// holding each write for `hold`, one release handed over.
     fn released(hold: Option<Duration>) -> (WorkerRelay, Arc<Holding>, JoinHandle<()>) {
+        released_on(Arc::new(crate::router::test_relay::Relay::default()), hold)
+    }
+
+    /// [`released`] on the relay `port`.
+    fn released_on(
+        port: Arc<dyn AnchorPort>,
+        hold: Option<Duration>,
+    ) -> (WorkerRelay, Arc<Holding>, JoinHandle<()>) {
         let sink = Arc::new(Holding { hold, written: std::sync::Mutex::default() });
-        let port = Arc::new(crate::router::test_relay::Relay::default());
         let relay = MediaRelay::new(port, NoticeAddress::new("w0"))
             .with_records(sink.clone(), super::super::DEFAULT_RECORD_BOUND);
         let (reentry, _) = tokio::sync::mpsc::unbounded_channel();
@@ -364,11 +406,12 @@ mod tests {
         worker.flush(Duration::from_secs(3)).await;
         assert_eq!(start.elapsed(), Duration::from_millis(700), "the record's write");
         assert_eq!(*sink.written.lock().unwrap(), ["w0|c@h|t#k1"]);
+        every_release_recorded(&worker);
         task.abort();
     }
 
     /// A sink that never writes holds a planned exit's flush to its bound,
-    /// and no longer.
+    /// and no longer; the record it holds is counted dropped at the exit.
     #[tokio::test(start_paused = true)]
     async fn a_flush_waits_for_a_sink_that_never_writes_up_to_its_bound() {
         let (worker, sink, task) = released(None);
@@ -376,6 +419,22 @@ mod tests {
         worker.flush(Duration::from_secs(3)).await;
         assert_eq!(start.elapsed(), Duration::from_secs(3), "the flush's bound");
         assert!(sink.written.lock().unwrap().is_empty());
+        assert_eq!(worker.counts().records_dropped_exit, 1);
+        every_release_recorded(&worker);
+        task.abort();
+    }
+
+    /// A flush that reaches its bound gives up the release the relay never
+    /// answered: its record, given up, is written when the flush returns,
+    /// on a sink that writes.
+    #[tokio::test(start_paused = true)]
+    async fn the_record_of_a_release_a_flush_gives_up_is_written_when_it_returns() {
+        let (worker, sink, task) = released_on(Arc::new(Silent), Some(Duration::ZERO));
+        let start = tokio::time::Instant::now();
+        let flush = worker.flush(Duration::from_secs(1)).await;
+        assert_eq!((flush.given_up, start.elapsed()), (1, Duration::from_secs(1)));
+        assert_eq!(*sink.written.lock().unwrap(), ["w0|c@h|t#k1"], "written by the return");
+        every_release_recorded(&worker);
         task.abort();
     }
 }

@@ -1,7 +1,8 @@
 //! The media record of each release the queue settles: one per release, its
 //! end read from the relay's answer, or given up; a release an exit gave up
 //! in flight is recorded at the give-up, and its late answer records
-//! nothing more.
+//! nothing more. Each scenario ends on the invariant: the releases counted
+//! equal the records counted, written or dropped by every reason.
 
 use std::sync::Mutex as StdMutex;
 
@@ -57,16 +58,49 @@ impl AnchorPort for Answering {
     }
 }
 
+/// A sink whose every write waits for ever.
+struct Stuck;
+
+#[async_trait]
+impl MediaRecordSink for Stuck {
+    async fn write(&self, _: &MediaRecord) -> Result<(), RecordRefused> {
+        std::future::pending().await
+    }
+}
+
 /// A started queue on `port`, its records written to the sink it returns.
 fn recording(port: Arc<dyn AnchorPort>) -> (Arc<CommandQueue>, Arc<Kept>) {
+    recording_under(port, RelayBounds::default())
+}
+
+/// [`recording`] under `bounds`.
+fn recording_under(
+    port: Arc<dyn AnchorPort>,
+    bounds: RelayBounds,
+) -> (Arc<CommandQueue>, Arc<Kept>) {
     let sink = Arc::new(Kept::default());
+    (recording_to(port, bounds, sink.clone()), sink)
+}
+
+/// A started queue on `port` under `bounds`, its records written to `sink`.
+fn recording_to(
+    port: Arc<dyn AnchorPort>,
+    bounds: RelayBounds,
+    sink: Arc<dyn MediaRecordSink>,
+) -> Arc<CommandQueue> {
     let bound = crate::anchor::DEFAULT_RECORD_BOUND;
-    let (recorder, writer) = Recorder::start(sink.clone(), bound, "pair-a", Clock::test_at(0));
+    let (recorder, writer) = Recorder::start(sink, bound, "pair-a", Clock::test_at(0));
     tokio::spawn(writer);
-    let queue =
-        CommandQueue::recording(port, &RelayBounds::default(), Box::new(|_| {}), Some(recorder));
+    let queue = CommandQueue::recording(port, &bounds, Box::new(|_| {}), Some(recorder));
     start(&queue);
-    (queue, sink)
+    queue
+}
+
+/// Every release `queue` counted handed one record, counted written or
+/// dropped by its reason.
+fn every_release_recorded(queue: &CommandQueue) {
+    let counts = queue.counts();
+    assert_eq!(counts.records(), counts.releases(), "one record a release: {counts:#?}");
 }
 
 fn carried() -> SessionReport {
@@ -111,6 +145,7 @@ async fn each_release_is_recorded_and_counted_by_the_relay_s_answer() {
     );
     assert_eq!(by_answer, (1, 1, 1, 1));
     assert_eq!(counts.records_written, 4);
+    every_release_recorded(&queue);
 }
 
 /// An exit's flush gives up a release whose send the relay holds: its
@@ -133,4 +168,67 @@ async fn a_release_given_up_in_flight_at_an_exit_is_recorded_once() {
     assert_eq!(sink.ends().len(), 1, "the late answer writes no second record");
     let counts = queue.counts();
     assert_eq!((counts.releases_given_up, counts.releases_unreported), (1, 0));
+    every_release_recorded(&queue);
+}
+
+/// An opening awaited for its late answer at an exit is given up there and
+/// counted a release given up: it leaves its record, given up, written
+/// within the flush.
+#[tokio::test(start_paused = true)]
+async fn a_late_opening_given_up_at_an_exit_leaves_its_record_given_up() {
+    let (queue, sink) = recording(Arc::new(Scripted::default()));
+    let late = queue.late_open("w0|a@h|t#k1");
+    let flush = queue.flush(Duration::from_millis(100)).await;
+    settle().await;
+    assert_eq!((flush.given_up, queue.counts().releases_given_up), (1, 1));
+    assert_eq!(sink.ends(), [("w0|a@h|t#k1".to_string(), SessionEnd::GivenUp)]);
+    drop(late);
+    every_release_recorded(&queue);
+}
+
+/// The dispatcher panics with a release in flight past its retry bound:
+/// the recovery gives it up, and its record, given up, is written once.
+#[tokio::test(start_paused = true)]
+async fn a_release_a_dispatcher_panic_gives_up_leaves_one_record_given_up() {
+    let port = Arc::new(Scripted::gated());
+    let retry = Duration::from_secs(2);
+    let bounds = RelayBounds { retry, send: retry * 5, ..RelayBounds::default() };
+    let (queue, sink) = recording_under(port.clone(), bounds);
+    queue.push(release("w0|a@h|t#k1"));
+    settle().await;
+    advance_settled(retry + Duration::from_millis(500)).await;
+    queue.dispatch_panics.store(true, Ordering::SeqCst);
+    queue.wake.notify_one();
+    settle().await;
+    settle().await;
+    assert_eq!(given_up(&queue), (1, 0), "given up at the panic");
+    assert_eq!(sink.ends(), [("w0|a@h|t#k1".to_string(), SessionEnd::GivenUp)]);
+    port.let_go(1);
+    settle().await;
+    assert_eq!(sink.ends().len(), 1, "the late answer writes no second record");
+    every_release_recorded(&queue);
+}
+
+/// A sink that never writes holds one record in its hands and one in the
+/// buffer when the exit's bound comes: both are counted dropped at the
+/// exit, and so is a record handed after it, whatever the writer does
+/// later.
+#[tokio::test(start_paused = true)]
+async fn the_records_unwritten_at_the_exit_s_bound_are_counted_dropped_at_the_exit() {
+    let queue =
+        recording_to(Arc::new(Scripted::default()), RelayBounds::default(), Arc::new(Stuck));
+    queue.push(release("w0|a@h|t#k1"));
+    queue.push(release("w0|b@h|t#k2"));
+    settle().await;
+    settle().await;
+    let counts = queue.counts();
+    assert_eq!((counts.releases_unreported, counts.records()), (2, 0), "none written yet");
+    queue.settle_records(Instant::now() + Duration::from_millis(100)).await;
+    assert_eq!(queue.counts().records_dropped_exit, 2);
+    every_release_recorded(&queue);
+    queue.push(release("w0|c@h|t#k3"));
+    settle().await;
+    settle().await;
+    assert_eq!(queue.counts().records_dropped_exit, 3, "handed after the exit's bound");
+    every_release_recorded(&queue);
 }

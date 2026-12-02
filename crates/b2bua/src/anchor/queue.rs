@@ -145,6 +145,31 @@ pub struct RelayCounts {
     pub records_dropped_full: u64,
     /// Media records the sink refused, or whose write panicked.
     pub records_dropped_refused: u64,
+    /// Media records not written when a planned exit's flush reached its
+    /// bound, and every record handed after it.
+    pub records_dropped_exit: u64,
+}
+
+impl RelayCounts {
+    /// The releases counted, by every answer and given up.
+    pub fn releases(&self) -> u64 {
+        self.releases_reported
+            + self.releases_unreported
+            + self.releases_not_held
+            + self.releases_refused
+            + self.releases_given_up
+    }
+
+    /// The media records counted, written and dropped by every reason. With
+    /// a sink given, each release counted hands one record, so this equals
+    /// [`releases`](Self::releases) once no record is in the buffer or in
+    /// the sink's hands, and always after a planned exit's flush.
+    pub fn records(&self) -> u64 {
+        self.records_written
+            + self.records_dropped_full
+            + self.records_dropped_refused
+            + self.records_dropped_exit
+    }
 }
 
 /// Why a new call's opening is refused, one count of [`RelayCounts`] each.
@@ -308,9 +333,10 @@ impl CommandQueue {
         }
     }
 
-    /// An opening missed is awaited for its late answer until the guard
-    /// drops, or until it is abandoned at an exit or a crash.
-    pub(crate) fn late_open(self: &Arc<Self>) -> LateOpen {
+    /// An opening missed, of the session `_name`, is awaited for its late
+    /// answer until the guard drops, or until it is abandoned at an exit or
+    /// a crash.
+    pub(crate) fn late_open(self: &Arc<Self>, _name: &str) -> LateOpen {
         let mut state = self.lock();
         state.late_opens += 1;
         let abandoned = self.abandoned.subscribe();
