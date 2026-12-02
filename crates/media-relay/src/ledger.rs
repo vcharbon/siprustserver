@@ -45,6 +45,11 @@ impl Ledger {
         }
     }
 
+    /// The name `session` is held under, when it is named.
+    pub(crate) fn name_of(&self, session: SessionId) -> Option<Arc<str>> {
+        self.held.get(&session).cloned()
+    }
+
     pub(crate) fn names(&self) -> Names {
         Names {
             held: self.held.values().map(|name| name.to_string()).collect(),

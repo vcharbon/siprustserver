@@ -72,6 +72,15 @@ stated raises its notice while the other side's party sends. A datagram read
 at the instant the notice is due may be forwarded after it: the notice
 stands. The session stays, and forwards, until its controller releases it.
 
+**Session gone notice**:
+What a relay raises when it lets a session go with no release from its
+controller (`Notice::Gone`). Every notice `media-relay` hands out
+(`RelayNotice`) carries the session's name and the notice address last
+stated with one of its far addresses, that of the node that last commanded
+it; the relay keeps the address only while it holds the session. The
+simulated relay lets a session go only at a test's `expire`, which unbinds
+and frees it as a release does and counts it released.
+
 **Simulated relay**:
 The media relay on the simulated fabric under the paused clock, as tests run
 it: the same `media-relay` code as on real UDP.

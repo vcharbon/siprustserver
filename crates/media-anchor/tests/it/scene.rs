@@ -57,7 +57,7 @@ pub struct Anchored {
     pub relay: RelayHandle,
     pub anchor: RelayAnchor,
     named: Arc<Named>,
-    _notices: UnboundedReceiver<RelayNotice>,
+    notices: Mutex<UnboundedReceiver<RelayNotice>>,
 }
 
 /// The port the scene's B2BUA drives, keeping the name of each session it
@@ -151,7 +151,7 @@ impl Anchored {
         let named = Arc::new(Named { port: port(anchor.clone()), names: Mutex::default() });
         let port: Arc<dyn AnchorPort> = Arc::new(Pairing { inner: named.clone(), element });
         let scene = B2buaScene::on_harness(h, |bob_port| build(bob_port).anchor(port)).await;
-        Self { scene, relay, anchor, named, _notices: notices }
+        Self { scene, relay, anchor, named, notices: Mutex::new(notices) }
     }
 
     /// The canonical call through the anchored B2BUA, with media: each party
@@ -202,6 +202,17 @@ impl Anchored {
     pub async fn stated(&self, side: Side) -> Option<SocketAddr> {
         let report = self.relay.query(self.session()).await.unwrap()?;
         report.side(side).and_then(|s| s.stated).map(|far| far.rtp)
+    }
+
+    /// The relay's next notice not taken yet, when it raised one.
+    pub fn notice(&self) -> Option<RelayNotice> {
+        self.notices.lock().unwrap().try_recv().ok()
+    }
+
+    /// The name of the session the B2BUA last allocated, the call's.
+    pub fn session_name(&self) -> String {
+        let names = self.named.names.lock().unwrap();
+        names.last().expect("the B2BUA allocated the call's session").clone()
     }
 
     /// The relay's id of the session the B2BUA last allocated, the call's.

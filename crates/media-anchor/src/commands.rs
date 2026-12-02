@@ -3,7 +3,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use b2bua::anchor::{
-    AnchorCommand, AnchorSideId, Answer, Direction, SessionReport, SideReport, Tally, Unreachable,
+    AnchorCommand, AnchorSideId, Answer, Direction, NoticeAddress, SessionReport, SideReport,
+    Tally, Unreachable,
 };
 use media_relay::{ExpectFarFailure, RelayHandle};
 use media_relay_core::{ExpectFarError, FarAddress, Flow, Release, Side};
@@ -38,7 +39,8 @@ pub(crate) async fn perform(
                 rtcp: far.rtcp,
                 direction: relay_direction(far.direction),
             };
-            match relay.expect_far(session, relay_side(far.side), stated).await {
+            let notices = far.notices.as_ref().map(NoticeAddress::as_str);
+            match relay.expect_far_notifying(session, relay_side(far.side), stated, notices).await {
                 Ok(_) => Ok(Answer::Taken),
                 Err(ExpectFarFailure::Refused(ExpectFarError::NotHeld(_))) => {
                     counters.not_held.fetch_add(1, Ordering::Relaxed);

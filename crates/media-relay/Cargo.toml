@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "A media relay on a SignalingNetwork: one task owns a media-relay-core state, binds each side's port pair through `bind_udp` when the side is allocated (passing over a pair the network refuses) and unbinds it at release, feeds the core every datagram read by a port's current bind at the tokio instant it was read, sends what it decides, and answers commands and raises inactivity notices on channels. Its ports are on the configuration's IP, one of the relay's own, which no far address may name. The same code runs on the simulated fabric under a paused clock and on real UDP."
+description = "A media relay on a SignalingNetwork: one task owns a media-relay-core state, binds each side's port pair through `bind_udp` when the side is allocated (passing over a pair the network refuses) and unbinds it at release, feeds the core every datagram read by a port's current bind at the tokio instant it was read, sends what it decides, and answers commands and raises inactivity notices on channels, each notice with its session's name and the notice address last stated for it; a test control lets a session go as a relay lets one go on its own, with a notice that it is gone. Its ports are on the configuration's IP, one of the relay's own, which no far address may name. The same code runs on the simulated fabric under a paused clock and on real UDP."
 
 [package.metadata.purity]
 tier = "shell"

@@ -7,7 +7,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
 
-use media_relay_core::{PortPair, Relay, RelayConfig, Release, SessionId, Side, Verdict};
+use media_relay_core::{Notice, PortPair, Relay, RelayConfig, Release, SessionId, Side, Verdict};
 use sip_net::{BindError, SignalingNetwork};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -15,7 +15,7 @@ use tokio::time::Instant;
 use crate::bound::{Arrival, BoundPort};
 use crate::handle::{AllocateFailure, Command, RelayHandle, RelayStatus};
 use crate::ledger::Ledger;
-use crate::notice::RelayNotice;
+use crate::notice::{NoticeRoutes, RelayNotice};
 
 #[cfg(test)]
 mod tests;
@@ -31,7 +31,8 @@ const COMMANDS_MAX: usize = 64;
 /// Start a relay on `net` over `config`, its ports bound at the
 /// configuration's [`ip`](RelayConfig::ip). The relay's clock is
 /// `tokio::time`; its origin is this call. Returns the handle its commands go
-/// through and the channel its notices come out of.
+/// through and the channel its notices come out of, each with its session's
+/// name and notice address ([`RelayNotice`]).
 pub fn spawn(
     net: Arc<dyn SignalingNetwork>,
     config: RelayConfig,
@@ -57,6 +58,7 @@ struct Actor {
     arrivals_tx: mpsc::Sender<Arrival>,
     notices: mpsc::UnboundedSender<RelayNotice>,
     ledger: Ledger,
+    routes: NoticeRoutes,
     generations: u64,
     send_errors: u64,
     stale_arrivals: u64,
@@ -77,6 +79,7 @@ impl Actor {
             arrivals_tx,
             notices,
             ledger: Ledger::default(),
+            routes: NoticeRoutes::default(),
             generations: 0,
             send_errors: 0,
             stale_arrivals: 0,
@@ -122,7 +125,7 @@ impl Actor {
                     armed = None;
                     self.take_queued(&mut arrivals).await;
                     for notice in self.core.poll_inactivity(self.now()) {
-                        let _ = self.notices.send(RelayNotice { notice, name: None, to: None });
+                        let _ = self.notices.send(self.noticed(notice));
                     }
                 }
                 Some(arrival) = arrivals.recv() => self.arrival(arrival).await,
@@ -145,16 +148,24 @@ impl Actor {
                 }
                 let _ = reply.send(allocated);
             }
-            Command::ExpectFar { session, side, far, notices: _, reply } => {
-                let _ = reply.send(self.core.expect_far(session, side, far));
+            Command::ExpectFar { session, side, far, notices, reply } => {
+                let stated = self.core.expect_far(session, side, far);
+                if let (Ok(_), Some(to)) = (&stated, notices) {
+                    self.routes.stated(session, to);
+                }
+                let _ = reply.send(stated);
             }
             Command::Release { session, reply } => {
                 let release = self.release(session).await;
                 let _ = reply.send(release);
             }
             Command::Expire { session, reply } => {
-                let release = self.release(session).await;
-                let _ = reply.send(matches!(release, Release::Released(_)));
+                let gone = self.noticed(Notice::Gone { session });
+                let expired = matches!(self.release(session).await, Release::Released(_));
+                if expired {
+                    let _ = self.notices.send(gone);
+                }
+                let _ = reply.send(expired);
             }
             Command::Query { session, reply } => {
                 let _ = reply.send(self.core.query(session));
@@ -179,16 +190,24 @@ impl Actor {
     }
 
     /// Release `session` in the core, then unbind its ports, the ledger
-    /// counting a named session released.
+    /// counting a named session released and its notice address forgotten.
     async fn release(&mut self, session: SessionId) -> Release {
         let release = self.core.release(session);
         if let Release::Released(report) = &release {
             self.ledger.released(session);
+            self.routes.forget(session);
             for side in [report.a, report.b].into_iter().flatten() {
                 self.unbind(side.ports).await;
             }
         }
         release
+    }
+
+    /// `notice`, with its session's name and notice address as the task
+    /// holds them now.
+    fn noticed(&self, notice: Notice) -> RelayNotice {
+        let session = notice.session();
+        RelayNotice { notice, name: self.ledger.name_of(session), to: self.routes.to(session) }
     }
 
     /// Bind the pair the core hands out next and allocate it to the side; a

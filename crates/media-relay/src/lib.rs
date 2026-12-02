@@ -14,6 +14,14 @@
 //! read at the instant the notice is due may be forwarded after the notice
 //! was raised: the notice stands, and the session is notified once.
 //!
+//! Each notice goes out as a [`RelayNotice`], with the name its session was
+//! opened under and the notice address last stated with one of its far
+//! addresses, the address of the node that last commanded it; the task
+//! keeps that address only while it holds the session. The test control
+//! [`RelayHandle::expire`] lets a session go as a relay lets one go on its
+//! own, unbound and freed as at a release, and raises its
+//! [`Notice::Gone`](media_relay_core::Notice::Gone).
+//!
 //! Over the simulated fabric under a paused clock it is the relay of the
 //! paused-clock tests; over real UDP it is the same code.
 
