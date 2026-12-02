@@ -52,7 +52,7 @@ the CANCEL as it left, the point's edits on it (§5 of the ADR).
 | the stack's own CANCEL of the dialled INVITE (a ring deadline, a callee's early BYE, a teardown) | the same | the same | `cancel_repeated_by_the_survivor.rs`: the stack's own |
 | the caller's CANCEL of a relayed re-INVITE, relayed (ADR-0065) | `RequestRecord::cancel_relayed` | `RequestRecord::cancel_image` | `cancel_repeated_by_the_survivor.rs`: a re-INVITE's, rewritten, stated |
 | the stack's own CANCEL of a pending re-INVITE it ends (`reject_pending_reinvite`) | the relay `cancelled` | not seeded: the round is closed, so neither the re-INVITE nor its CANCEL is | none |
-| a CANCEL held with no image (the leg held no handle, so none was built) | sent, no image | rebuilt from the INVITE | `seeds/tests.rs`: `a_cancelled_b_leg_seeds_its_held_cancel_as_it_left` |
+| a CANCEL held with no image (its build refused, `relay::unbuilt`; a leg with no handle seeds nothing) | sent, no image | rebuilt from the INVITE | `seeds/tests.rs`: `a_cancelled_b_leg_seeds_its_held_cancel_as_it_left` |
 | a CANCEL whose image does not read | sent, an image | rebuilt from the INVITE, counted (`b2bua_held_cancels_rebuilt_total`); the INVITE's seed stands | `seeds/tests.rs`: `an_unreadable_held_cancel_is_rebuilt` |
 
 ## A message built past a bound
