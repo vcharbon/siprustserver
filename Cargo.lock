@@ -2863,6 +2863,7 @@ dependencies = [
  "scenario-harness",
  "sip-net",
  "sip-net-testkit",
+ "task-restart",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

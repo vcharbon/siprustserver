@@ -104,10 +104,18 @@ async fn an_opening_is_answered_by_the_reader_made_again_after_its_run_panicked(
     let open = tokio::spawn(async move { port.open(&Open::new("example-1", "pair-1")).await });
     let offer = bench.next().await;
     bench.reply(&offer, &described(41234)).await;
-    let answer = bench.next().await;
+    let mut answer = bench.next().await;
+    for _ in 0..8 {
+        if answer.command() == "answer" {
+            break;
+        }
+        answer = bench.next().await;
+    }
+    assert_eq!(answer.command(), "answer", "the offer's retransmissions, then the answer");
     bench.reply(&answer, &described(43210)).await;
     let grant = tokio::time::timeout(Duration::from_secs(10), open).await;
     let grant = grant.expect("the opening answered").unwrap().unwrap();
     assert_eq!(grant.callee, at("198.51.100.7:41234"));
     assert_eq!(bench.port.pending(), 0);
+    assert_eq!(media_relay_rtpengine::RESTARTS.count(media_relay_rtpengine::READER), 1);
 }

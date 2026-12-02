@@ -21,6 +21,7 @@ b2bua = { path = "../b2bua", features = ["media"] }
 lock-poison = { path = "../lock-poison" }
 rtpengine-ng = { path = "../rtpengine-ng" }
 sip-net = { path = "../sip-net" }
+task-restart = { path = "../task-restart" }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

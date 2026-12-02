@@ -19,6 +19,7 @@ pub(crate) struct Counters {
     pub(crate) send_errors: AtomicU64,
     pub(crate) lists_cut: AtomicU64,
     pub(crate) reports_unread: AtomicU64,
+    pub(crate) dispatch_panics: AtomicU64,
 }
 
 /// What the port counted since it started.
@@ -58,6 +59,8 @@ pub struct PortCounters {
     pub send_errors: u64,
     /// The lists refused as holding as many names as their limit.
     pub lists_cut: u64,
+    /// The datagrams whose dispatch panicked, each dropped: a defect.
+    pub dispatch_panics: u64,
 }
 
 impl Counters {
@@ -82,6 +85,7 @@ impl Counters {
             send_errors: read(&self.send_errors),
             lists_cut: read(&self.lists_cut),
             reports_unread: read(&self.reports_unread),
+            dispatch_panics: read(&self.dispatch_panics),
         }
     }
 }

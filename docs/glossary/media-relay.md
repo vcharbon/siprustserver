@@ -269,6 +269,10 @@ rtpengine 26.3.1.5.
   counted.
 - **Dispatch**: a reply goes to the request that awaits its cookie, by the
   cookie alone; the request's own reader reads the rest.
+  The reader of the replies is supervised (ADR-0051 §5): a panic of one
+  datagram's dispatch drops it, counted; a run that panics is made again
+  after the restart delay, counted under `rtpengine_reader`, the requests
+  awaiting a reply keeping their place and the replies queuing meanwhile.
 - **List**: a `list` of at most its limit of names. A reply that holds its
   limit may be cut, and is unreachable; a list too long for a datagram gets
   no reply, and is unreachable at the send bound.

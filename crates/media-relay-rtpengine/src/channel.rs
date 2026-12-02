@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,6 +19,7 @@ use tokio::task::JoinHandle;
 
 use crate::counters::Counters;
 use crate::settings::Settings;
+use crate::supervise::{READER, RESTARTS};
 
 /// The locks of this crate.
 pub(crate) static LOCKS: Recoveries<3> =
@@ -52,7 +54,8 @@ pub(crate) struct Channel {
 
 impl Channel {
     /// The channel `settings` state, bound on `net`, and the task reading
-    /// its replies, spawned on the runtime this is called on.
+    /// its replies, spawned on the runtime this is called on and made again
+    /// after a run that panics ([`task_restart::spawn_restarting`]).
     pub(crate) async fn start(
         net: &dyn SignalingNetwork,
         settings: &Settings,
@@ -70,7 +73,8 @@ impl Channel {
             generation: AtomicU64::new(0),
             counters,
         });
-        let reader = tokio::spawn(channel.clone().read());
+        let run = channel.clone();
+        let reader = task_restart::spawn_restarting(&RESTARTS, READER, move || run.clone().read());
         Ok((channel, reader))
     }
 
@@ -81,7 +85,21 @@ impl Channel {
 
     async fn read(self: Arc<Self>) {
         while let Some(packet) = self.endpoint.recv().await {
-            self.deliver(packet.src, &packet.raw);
+            self.contained(|| self.deliver(packet.src, &packet.raw));
+        }
+    }
+
+    /// `dispatch` of one datagram, a panic of it contained to that datagram,
+    /// counted, and logged the first time. Sound because the dispatch leaves
+    /// nothing half-written: the pending table's lock recovers from a poison,
+    /// and its one change, a waiter taken, is whole or not made.
+    fn contained(&self, dispatch: impl FnOnce()) {
+        if catch_unwind(AssertUnwindSafe(dispatch)).is_ok() {
+            return;
+        }
+        let before = self.counters.dispatch_panics.fetch_add(1, Ordering::Relaxed);
+        if before == 0 {
+            tracing::error!("rtpengine: a reply's dispatch panicked, the datagram dropped");
         }
     }
 
@@ -200,5 +218,33 @@ impl Drop for Waiter {
         if pending.get(&self.cookie).is_some_and(|(generation, _)| *generation == self.generation) {
             pending.remove(&self.cookie);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
+
+    use sip_net_testkit::SimulatedSignalingNetwork;
+
+    use super::*;
+
+    const MEDIA: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7));
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dispatch_that_panics_drops_its_datagram_counted_and_the_next_is_dispatched() {
+        let net = SimulatedSignalingNetwork::new(1);
+        let control: SocketAddr = "198.51.100.7:12000".parse().unwrap();
+        let bind: SocketAddr = "198.51.100.1:41000".parse().unwrap();
+        let settings = Settings::new("pair-1", control, bind, "node-a", "main", MEDIA);
+        let counters = Arc::new(Counters::default());
+        let (channel, reader) = Channel::start(&net, &settings, counters.clone()).await.unwrap();
+        reader.abort();
+        channel.contained(|| panic!("probe: a dispatch panics"));
+        channel.contained(|| panic!("probe: a dispatch panics"));
+        let mut dispatched = false;
+        channel.contained(|| dispatched = true);
+        assert!(dispatched);
+        assert_eq!(counters.snapshot().dispatch_panics, 2);
     }
 }

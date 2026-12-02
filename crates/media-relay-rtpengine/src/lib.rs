@@ -13,7 +13,11 @@
 //! again, so the relay answers it from its cache; any other command gets a
 //! new cookie. A reply is read only from the control address and under the
 //! cookie of a request awaiting one; every other datagram is dropped and
-//! counted ([`PortCounters`]).
+//! counted ([`PortCounters`]). The task reading the replies is supervised
+//! (ADR-0051 §5): a panic of one datagram's dispatch drops that datagram,
+//! counted, and a run that panics is made again, counted in [`RESTARTS`];
+//! the requests it left waiting keep their place, and replies queue on the
+//! endpoint meanwhile.
 
 #![cfg_attr(
     not(test),
@@ -37,8 +41,10 @@ mod counters;
 mod grants;
 mod port;
 mod settings;
+mod supervise;
 
 pub use counters::PortCounters;
 pub use port::{Queried, RtpenginePort, StartError};
 pub use rtpengine_ng::reply::{Count, Statistics, TagStatistics};
 pub use settings::Settings;
+pub use supervise::{READER, RESTARTS, TASKS};
