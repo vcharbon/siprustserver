@@ -151,6 +151,67 @@ async fn the_survivors_copy_of_a_stated_cancel_carries_the_statement() {
     the_survivors_copy_carries("stated-cancel-repeated-by-the-survivor", recipe, STATED).await;
 }
 
+/// How long the callee rings before the stack CANCELs him on its own account.
+const RING_MS: i64 = 2_000;
+
+/// The CANCEL the stack sends on its own account, the callee's ring deadline
+/// (`no_answer_ms`) passed, is held in the same image: the callee holds the
+/// primary's, the primary dies, and every copy the survivor sends carries the
+/// point's line; the caller's INVITE ends `480` once the callee's `487` comes.
+#[tokio::test(start_paused = true)]
+async fn the_survivors_copy_of_the_stacks_own_cancel_carries_the_rewrite() {
+    let name = "own-cancel-repeated-by-the-survivor";
+    let mut recipe = ClusterRecipe::deciding(|_| {
+        let dest: SocketAddr = BOB.parse().unwrap();
+        Arc::new(
+            ScriptedDecisionEngine::builder()
+                .fallback(move |_| {
+                    let mut r = route_to(&dest.ip().to_string(), dest.port());
+                    r.call_limiter = vec![LimiterEntry { id: TRUNK.into(), limit: 8 }];
+                    r.no_answer_ms = Some(RING_MS);
+                    NewCallResponse::Route(r)
+                })
+                .build(),
+        ) as Arc<dyn CallDecisionEngine>
+    });
+    recipe.tune = Arc::new(|c| c.outbound_rewrite = Some(rewriting_cancel));
+    let mut cluster = Cluster::start(name, &recipe).await;
+    let alice = cluster.fh.agent("alice", ALICE).await;
+    let bob = cluster.fh.agent("bob", BOB).await;
+    let placement = cluster.place_next_call(&alice, "b1");
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(cluster.proxy.addr()).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+    cluster.fh.advance(Duration::from_millis(RING_MS as u64 + 100)).await;
+    let mut callee_cancel = bob.receive("CANCEL").await;
+    assert_eq!(lines(callee_cancel.request(), REWRITTEN), ["cancel"], "the primary's CANCEL");
+    cluster.fh.advance(Duration::from_millis(500)).await;
+
+    cluster.fh.strike(Incident::PrimaryKilled);
+    cluster.kill(&placement.primary, &placement.backup);
+    cluster.fh.advance(Duration::from_millis(300)).await;
+    uas.respond(183, "Session Progress").await;
+    cluster.fh.advance(Duration::from_secs(4)).await;
+    let copies = cancels_toward(&cluster, bob.addr());
+    assert!(copies.len() >= 2, "the survivor sent the CANCEL again: {} copies", copies.len());
+    for copy in &copies {
+        assert_eq!(lines(copy, REWRITTEN), ["cancel"], "every copy of the CANCEL bob receives");
+    }
+
+    callee_cancel.respond(200, "OK").await;
+    uas.respond(487, "Request Terminated").await;
+    bob.receive_absorbing("ACK", &["CANCEL"]).await;
+    call.expect(480).await;
+    cluster.node(&placement.backup).simulate_peer_removed(&placement.primary);
+    let drained = cluster.fh.settle_terminal(async || cluster.is_clear_of(&call_ref).await).await;
+    assert!(drained, "the cluster forgets the call");
+    cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
+    assert_call_fully_over(&cluster.nodes(), &call_ref, &cluster.limiter).await;
+    cluster.fh.assert_sip_rfc_clean(name);
+}
+
 /// The scenario on an answered call under `recipe`: the caller's re-INVITE
 /// rings at the callee, she CANCELs it, the primary relays her CANCEL
 /// (ADR-0065) and dies with the callee holding it; the callee's next
