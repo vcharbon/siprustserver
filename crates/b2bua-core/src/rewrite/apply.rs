@@ -3,25 +3,23 @@
 //! to. A line is measured as the parser measures it
 //! ([`sip_message::header_line_length`]), and the copy is held to the bounds
 //! the parser reads a head under, a new request's to those its next hop reads
-//! it under at first ingress too: a new or changed line within the line
-//! bound, a line past it only where the copy carries it byte for byte from
-//! the message as built; no more head lines than the bound, or than the
-//! message as built where that is more; toward an IP literal no more bytes
-//! than the largest UDP payload, or than the message as built where that is
-//! more.
+//! it under at first ingress too: no line past the line bound but a carried
+//! one ([`Carried`]); no more head lines than the bound, or than the message
+//! as built where that is more; toward an IP literal no more bytes than the
+//! largest UDP payload, or than the message as built where that is more.
 //!
-//! A removal of a header the message does not carry is no edit, dropped
-//! before any check, as is any edit a later one of the same header replaces.
-//! Then cheap refusals: the set states no more lines than the copy may hold,
-//! and no more bytes toward an IP literal; each edit names by a token a
-//! header a built message takes ([`Restatement::Free`]), `Reason` only where
-//! the message takes it, and states lines the wire carries
-//! ([`write_check::header_lines`]), each within the line bound. An edit
-//! stating a header's current lines is no edit. These never accept alone: the
-//! copy, built in one pass over the head and held whole
-//! ([`freeze`](sip_message::draft::Draft::freeze)), is what is judged, every
-//! line as it is written. The copy is committed whole or discarded whole: a
-//! discarded one leaves the message as it was built.
+//! An edit a later one of the same header replaces is no edit, nor is one
+//! stating a header's current lines, in order, a removal of a header the
+//! message does not carry among them: each is dropped before any check. Then
+//! cheap refusals: the set states no more lines than the copy may hold, and
+//! no more bytes toward an IP literal; each edit names by a token a header a
+//! built message takes ([`Restatement::Free`]), `Reason` only where the
+//! message takes it, and states lines the wire carries
+//! ([`write_check::header_lines`]), each within the line bound or carried.
+//! These never accept alone: the copy, built in one pass over the head and
+//! held whole ([`freeze`](sip_message::draft::Draft::freeze)), is what is
+//! judged, every line as it is written. The copy is committed whole or
+//! discarded whole: a discarded one leaves the message as it was built.
 
 use sip_message::datagram::max_udp_payload;
 use sip_message::draft::{Draft, StartKind};
@@ -66,7 +64,7 @@ pub(super) fn request(
     let held = Held::of(req.image(), req.headers(), bounds, true, destination)?;
     let Some(set) = EditSet::of(edits, req.headers(), &held)? else { return Ok(None) };
     let copy = set.applied(req.thaw()).freeze().map_err(|_| Discarded)?;
-    held.judge(&set, copy.image(), copy.headers())?;
+    held.judge(copy.image(), copy.headers())?;
     Ok(Some(copy))
 }
 
@@ -85,7 +83,7 @@ pub(super) fn response(
     let held = Held::of(resp.image(), resp.headers(), bounds, reason_taken, destination)?;
     let Some(set) = EditSet::of(edits, resp.headers(), &held)? else { return Ok(None) };
     let copy = set.applied(resp.thaw()).freeze().map_err(|_| Discarded)?;
-    held.judge(&set, copy.image(), copy.headers())?;
+    held.judge(copy.image(), copy.headers())?;
     Ok(Some(copy))
 }
 
@@ -104,9 +102,8 @@ struct Held<'m> {
     bounds: Bounds,
     /// The head lines the copy may hold.
     lines: usize,
-    /// The message's own lines past the line bound: the copy may carry each
-    /// byte for byte, no other line past it.
-    carried: Vec<&'m SipHeader>,
+    /// The message's own lines past the line bound, by header and value.
+    carried: Vec<(Named, &'m str)>,
     /// The bytes the copy may hold, toward an IP literal.
     datagram: Option<usize>,
 }
@@ -123,46 +120,65 @@ impl<'m> Held<'m> {
         destination: &(String, u16),
     ) -> Result<Self, Discarded> {
         let built_lines = header_block(image).map_err(|_| Discarded)?.lines;
-        let carried = headers.iter().filter(|h| measure(h) > bounds.line).collect();
+        let carried = headers
+            .iter()
+            .filter(|h| header_line_length(&h.name, &h.value) > bounds.line)
+            .map(|h| (Named::of(&HeaderName::from(h.name.as_str())), h.value.as_str()))
+            .collect();
         let datagram = ip_socket_addr(&destination.0, destination.1)
             .map(|at| max_udp_payload(at).max(image.len()));
         Ok(Held { reason_taken, bounds, lines: bounds.lines.max(built_lines), carried, datagram })
     }
 
-    /// The copy whose bytes are `image` and lines `headers`, `set` applied,
-    /// holds no more head lines than it may, no line past the line bound but
-    /// one carried byte for byte from the message as built, and no more bytes
-    /// than it may toward an IP literal.
-    fn judge(
-        &self,
-        set: &EditSet<'_>,
-        image: &[u8],
-        headers: &[SipHeader],
-    ) -> Result<(), Discarded> {
+    /// The copy whose bytes are `image` and lines `headers` holds no more
+    /// head lines than it may, no line past the line bound but a carried one,
+    /// and no more bytes than it may toward an IP literal.
+    fn judge(&self, image: &[u8], headers: &[SipHeader]) -> Result<(), Discarded> {
         if header_block(image).map_err(|_| Discarded)?.lines > self.lines {
             return Err(Discarded);
         }
         if self.datagram.is_some_and(|max| image.len() > max) {
             return Err(Discarded);
         }
-        let mut carried: Vec<Option<&SipHeader>> = self.carried.iter().copied().map(Some).collect();
-        for line in headers.iter().filter(|h| measure(h) > self.bounds.line) {
-            if set.names(&HeaderName::from(line.name.as_str())) {
+        let mut carried = Carried::of(self.carried.iter().map(|(named, value)| (named, *value)));
+        let past = |h: &&SipHeader| header_line_length(&h.name, &h.value) > self.bounds.line;
+        for line in headers.iter().filter(past) {
+            let named = Named::of(&HeaderName::from(line.name.as_str()));
+            if !carried.take(&named, &line.value) {
                 return Err(Discarded);
             }
-            let same = |c: &&mut Option<&SipHeader>| {
-                c.is_some_and(|c| c.name == line.name && c.value == line.value)
-            };
-            let Some(slot) = carried.iter_mut().find(same) else { return Err(Discarded) };
-            *slot = None;
         }
         Ok(())
     }
 }
 
-/// `line` measured as the parser measures it.
-fn measure(line: &SipHeader) -> usize {
-    header_line_length(line.name.as_str(), line.value.as_str())
+/// The lines of the message as built a copy may carry past the line bound,
+/// each by its header and value. A line of the copy is carried when it pairs
+/// with one of them: the same header, whatever name form writes either, with
+/// the same value; each pairs once.
+struct Carried<'a> {
+    lines: Vec<Option<(&'a Named, &'a str)>>,
+}
+
+impl<'a> Carried<'a> {
+    fn of(lines: impl Iterator<Item = (&'a Named, &'a str)>) -> Self {
+        Carried { lines: lines.map(Some).collect() }
+    }
+
+    /// Whether a line of the header `named`, valued `value`, pairs with a
+    /// line not yet paired; that line is then paired.
+    fn take(&mut self, named: &Named, value: &str) -> bool {
+        let same = |line: &&mut Option<(&Named, &str)>| {
+            line.is_some_and(|(n, v)| n == named && v == value)
+        };
+        match self.lines.iter_mut().find(same) {
+            Some(slot) => {
+                *slot = None;
+                true
+            }
+            None => false,
+        }
+    }
 }
 
 /// A header an edit names, compared as a lookup compares it: a known
@@ -215,24 +231,20 @@ impl<'e> EditSet<'e> {
             }
         }
         let current = current_lines(&last, lines);
-        let standing: Vec<(Named, usize, &'e Edit, Vec<String>)> = last
+        let changing: Vec<(Named, usize, &'e Edit, Vec<String>)> = last
             .into_iter()
             .zip(current)
             .filter_map(|((name, at), now)| {
                 let edit = edits.get(at)?;
-                let absent_removal = edit.lines.is_empty() && now.is_empty();
-                (!absent_removal).then_some((name, at, edit, now))
+                (edit.lines != now).then_some((name, at, edit, now))
             })
             .collect();
-        within_a_head(standing.iter().map(|(_, _, edit, _)| *edit), held)?;
-        for (_, _, edit, _) in &standing {
-            taken(edit, held)?;
+        within_a_head(changing.iter().map(|(_, _, edit, _)| *edit), held)?;
+        for (named, _, edit, now) in &changing {
+            taken(edit, named, now, held)?;
         }
-        let changing: Vec<(Named, usize, &'e Edit)> = standing
-            .into_iter()
-            .filter(|(_, _, edit, now)| edit.lines != *now)
-            .map(|(name, at, edit, _)| (name, at, edit))
-            .collect();
+        let changing: Vec<(Named, usize, &'e Edit)> =
+            changing.into_iter().map(|(name, at, edit, _)| (name, at, edit)).collect();
         Ok((!changing.is_empty()).then_some(EditSet { edits: changing }))
     }
 
@@ -289,10 +301,11 @@ fn within_a_head<'e>(
     Ok(())
 }
 
-/// `edit` names by a token a header a built message takes, `Reason` only
-/// where the message takes it, and states lines the wire carries, each
-/// within the line bound.
-fn taken(edit: &Edit, held: &Held<'_>) -> Result<(), Discarded> {
+/// `edit`, of the header `named` whose current lines are `now`, names by a
+/// token a header a built message takes, `Reason` only where the message
+/// takes it, and states lines the wire carries, each within the line bound
+/// or carried from `now`.
+fn taken(edit: &Edit, named: &Named, now: &[String], held: &Held<'_>) -> Result<(), Discarded> {
     write_check::header_name(&edit.name).map_err(|_| Discarded)?;
     let free = HeaderName::restatement_of(&edit.name) == Restatement::Free;
     let reason = HeaderName::Reason.matches(&edit.name);
@@ -300,8 +313,12 @@ fn taken(edit: &Edit, held: &Held<'_>) -> Result<(), Discarded> {
         return Err(Discarded);
     }
     write_check::header_lines(&edit.name, &edit.lines, None).map_err(|_| Discarded)?;
-    if edit.lines.iter().any(|line| header_line_length(&edit.name, line) > held.bounds.line) {
-        return Err(Discarded);
+    let mut carried = Carried::of(now.iter().map(|value| (named, value.as_str())));
+    for line in &edit.lines {
+        let past = header_line_length(&edit.name, line) > held.bounds.line;
+        if past && !carried.take(named, line) {
+            return Err(Discarded);
+        }
     }
     Ok(())
 }
