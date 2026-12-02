@@ -389,6 +389,43 @@ fn a_gap_a_relay_leaves_keeping_what_it_owes_fails_a_test() {
     );
 }
 
+/// [`held_and_resumed`]'s exchanges with every direction `sendrecv`: two
+/// re-offers that close nothing.
+fn refreshed() -> Signalling {
+    let mut signalling = held_and_resumed();
+    for exchange in signalling.sessions.iter_mut().flat_map(|s| s.exchanges.iter_mut()) {
+        exchange.offer.direction = Direction::SendRecv;
+        if let Outcome::Answered(answer) = &mut exchange.outcome {
+            answer.direction = Direction::SendRecv;
+        }
+    }
+    signalling
+}
+
+/// A re-offer that closes nothing is under way from 1000 to the relay's
+/// answer at 1101; the relay keeps bob's packets that reach it meanwhile,
+/// which it was not owed with the exchange under way, then forwards again:
+/// the direction stayed open, so nothing explains the gap, and it gates.
+#[test]
+fn a_gap_a_relay_leaves_during_a_reoffer_that_closes_nothing_fails_a_test() {
+    let bob = spurt(BOB, SIDE_B, 0xb, 500, 1400);
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |s| !(1020..=1100).contains(&s.at_ms));
+    let report = checked([bob, to_alice].concat(), refreshed());
+    assert_eq!(failing(&report), [(Rule::Sequence, addr(SIDE_A), 1)], "{:#?}", report.findings());
+}
+
+/// The relay applies alice's hold as her offer reaches it, before its own
+/// answer closes the direction at 1101: what bob sends meanwhile is not
+/// owed, with the exchange under way, but reached it with the direction
+/// still open, and the gap it leaves gates once bob resumes.
+#[test]
+fn a_gap_a_relay_leaves_holding_before_the_answer_closes_the_direction_fails_a_test() {
+    let bob = talkspurts(BOB, SIDE_B, 0xb, &[(500, 1101), (1700, 2000)]);
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |s| !(1001..=1700).contains(&s.at_ms));
+    let report = checked([bob, to_alice].concat(), held_and_resumed());
+    assert_eq!(failing(&report), [(Rule::Sequence, addr(SIDE_A), 1)], "{:#?}", report.findings());
+}
+
 /// Each finding of rule 11 on what the relay kept: kind, source and count.
 fn kept(report: &Report) -> Vec<(Kind, SocketAddr, u64)> {
     let kept =
