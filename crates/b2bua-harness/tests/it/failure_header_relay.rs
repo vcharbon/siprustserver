@@ -120,6 +120,56 @@ async fn a_failing_finals_headers_ride_the_decision_authored_final() {
     let _report = s.finish().await;
 }
 
+/// A reject that withholds the failing peer's headers states its final
+/// alone: the callee refuses with the full diagnostic set and its own
+/// `Reason`, and the decision's 480 carries the decision's `Reason` and no
+/// line of the callee's.
+#[tokio::test(start_paused = true)]
+async fn a_reject_that_withholds_the_failing_finals_headers_carries_none_of_them() {
+    let s = plan_scene("failure-hdr-withheld").await;
+    let plan = plan(serde_json::json!({
+        "action": "reject", "code": 480, "reason": "Temporarily Unavailable",
+        "update_headers": {"Reason": "Q.850;cause=34"},
+        "failed_peer_headers": "withheld"
+    }));
+
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_sdp(OFFER)
+        .with_header("X-Api-Call", &plan)
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    s.bob
+        .receive("INVITE")
+        .await
+        .respond(486, "Busy Here")
+        .with_header("Warning", "399 gw.example \"Refused by ISUP\"")
+        .with_header("P-Charging-Vector", "icid-value=\"cv-bleg-1\"")
+        .with_header("P-Vendor-Thing", "annotation")
+        .with_header("Reason", "SIP;cause=486;text=\"Busy Here\"")
+        .with_header("Allow", "INVITE, ACK, CANCEL, BYE, INFO")
+        .await;
+    s.bob.receive("ACK").await;
+
+    let resp = call.expect(480).await;
+    let raw = |name: &str| -> Vec<String> {
+        resp.raw(HeaderName::from(name)).map(str::to_string).collect()
+    };
+    for name in ["Warning", "P-Charging-Vector", "P-Vendor-Thing"] {
+        assert_eq!(raw(name), Vec::<String>::new(), "the callee's {name} stays behind");
+    }
+    assert_eq!(raw("Reason"), ["Q.850;cause=34"], "the decision's Reason alone");
+    assert!(
+        !raw("Allow").iter().any(|line| line.contains("INFO")),
+        "the callee's advertisement stays behind: {:?}",
+        raw("Allow")
+    );
+
+    let _report = s.finish().await;
+}
+
 /// The callee's `Date` and `Timestamp` echo state when the callee sent its
 /// refusal (RFC 3261 §20.17 / §8.2.6.1). A final the decision authors is the
 /// stack's own message, sent after the consult: those readings stay behind.
