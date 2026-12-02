@@ -11,22 +11,30 @@
  */
 import { Wire } from "@sip/contracts"
 
-/** RFC 3261 compact forms of the header names the tier model names. */
+/**
+ * Every compact form IANA's SIP parameters registry lists, and its long
+ * name: the table `sip-message` reads under.
+ */
 const COMPACT: Record<string, string> = {
-  v: "via",
-  i: "call-id",
-  f: "from",
-  t: "to",
-  m: "contact",
-  l: "content-length",
-  c: "content-type",
-  e: "content-encoding",
-  s: "subject",
-  k: "supported",
-  r: "refer-to",
+  a: "accept-contact",
   b: "referred-by",
+  c: "content-type",
+  d: "request-disposition",
+  e: "content-encoding",
+  f: "from",
+  i: "call-id",
+  j: "reject-contact",
+  k: "supported",
+  l: "content-length",
+  m: "contact",
   o: "event",
-  x: "session-expires"
+  r: "refer-to",
+  s: "subject",
+  t: "to",
+  u: "allow-events",
+  v: "via",
+  x: "session-expires",
+  y: "identity"
 }
 
 /** Whether two header-name spellings name the same header. */
