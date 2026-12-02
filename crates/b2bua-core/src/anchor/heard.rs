@@ -12,7 +12,7 @@ use crate::effects::{BufferedObservabilityEffect, HandlerEffects};
 /// `call`'s anchor once `resp`, from `leg_id`, answered the INVITE that
 /// dialled that leg: a 101–198 is a provisional of the early dialog its To
 /// tag names (its description and its `P-Early-Media`), a 199 ends that
-/// dialog (RFC 6228), a 2xx answers ([`early::answered`]), a final of 300 or
+/// dialog (RFC 6228), a 2xx answers and closes the table, a final of 300 or
 /// more ends every early dialog of the leg. An early dialog dropped for room
 /// is noted in `effects` ([`BufferedObservabilityEffect::EarlyDialogUntracked`]).
 /// A call carrying no grant, a table the answer closed, and any other

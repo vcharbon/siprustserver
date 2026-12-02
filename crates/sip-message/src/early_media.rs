@@ -21,6 +21,14 @@ pub fn early_media(resp: &SipResponse) -> Option<SdpDirection> {
     resp.raw(HeaderName::PEarlyMedia).find_map(first_direction)
 }
 
+/// [`early_media`] read from the raw datagram `raw`, for the tooling that
+/// reads a capture.
+#[cfg(feature = "sniff")]
+pub fn early_media_in(raw: &[u8]) -> Option<SdpDirection> {
+    let lines = crate::sniff::header_values(raw, HeaderName::PEarlyMedia.as_wire_str());
+    lines.iter().find_map(|line| first_direction(line))
+}
+
 /// The first direction the `em-param` list `value` states.
 fn first_direction(value: &str) -> Option<SdpDirection> {
     value.split(',').map(crate::whitespace::trim).find_map(direction)

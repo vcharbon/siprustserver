@@ -40,9 +40,9 @@ async fn an_opening_183_with_a_description_carries_early_media_both_ways() {
 /// A 183 stating `P-Early-Media: <direction>` (RFC 5009, from the callee's
 /// view) lets early media cross only that way until the 200, after which the
 /// descriptions' own directions hold alone and both ways cross: before the
-/// 200, alice and bob hear `early`, alice's clip first. The media rules read
-/// a direction from the descriptions only: what the relay withholds by the
-/// header is waived on the relay, and what each party heard is judged.
+/// 200, alice and bob hear `early`, alice's clip first. Both speak before
+/// the 200 whatever the header lets through: where it closes a way, the
+/// packets sent that way break the media rules' direction, on purpose.
 async fn early_media_stating(
     name: &str,
     direction: &str,
@@ -50,8 +50,13 @@ async fn early_media_stating(
 ) {
     let anchored = Anchored::new(name, 8).await;
     let scene = &anchored.scene;
-    let why = "the relay withholds what P-Early-Media closes before the answer";
-    scene.h.waive(WaiverScope::rule("media-pass-through", why).on_party("relay"));
+    let why = "the party sends early media that P-Early-Media closes";
+    if matches!(direction, "recvonly" | "inactive") {
+        scene.h.waive(WaiverScope::rule("media-direction", why).on_party("bob-media"));
+    }
+    if matches!(direction, "sendonly" | "inactive") {
+        scene.h.waive(WaiverScope::rule("media-direction", why).on_party("alice-media"));
+    }
     let alice = anchored.player("alice-media", ALICE_MEDIA).await;
     let bob = anchored.player("bob-media", BOB_MEDIA).await;
     let mut call =

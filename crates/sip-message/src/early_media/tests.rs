@@ -45,6 +45,14 @@ fn the_first_direction_of_the_list_is_the_first_media_lines() {
 }
 
 #[test]
+fn the_raw_reader_reads_as_the_parsed_one() {
+    let raw = b"SIP/2.0 183 Session Progress\r\nP-Early-Media: gated\r\n\
+                P-Early-Media: SENDONLY\r\nContent-Length: 0\r\n\r\n";
+    assert_eq!(super::early_media_in(raw), Some(SdpDirection::SendOnly));
+    assert_eq!(super::early_media_in(b"SIP/2.0 183 OK\r\nContent-Length: 0\r\n\r\n"), None);
+}
+
+#[test]
 fn no_header_or_no_direction_states_none() {
     assert_eq!(early_media(&progress(&[])), None);
     assert_eq!(early_media(&progress(&["P-Early-Media: supported"])), None);

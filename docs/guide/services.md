@@ -303,8 +303,9 @@ dialog that sent a description last, but a dialog that claims early media with
 The caller hears that dialog only, and her media goes to it only. At the 2xx the relay gets the
 winner's address, also when the 2xx has no SDP. Before the answer, the `P-Early-Media`
 direction of that dialog also limits which way media crosses. The worker uses the header as it
-receives it. The worker tells the relay a side again only when its address or direction
-changes. The relay sends RTCP to the `a=rtcp` port of a party. An offer from the caller at an
+receives it. The worker keeps 8 early dialogs for each dialled leg. A ninth drops the oldest
+one that the relay is not told, and `b2bua_early_dialogs_untracked_total` counts it. The worker
+tells the relay a side again only when its address or direction changes. The relay sends RTCP to the `a=rtcp` port of a party. An offer from the caller at an
 address family that the relay side toward her does not have gets a 488.
 
 The relay can also tell you that it let a session go. To pass these notices to the worker, make

@@ -355,13 +355,15 @@ impl LegFold {
     }
 
     /// The system's description `stream`, where it states an RTP address:
-    /// the leg's media goes there from now.
+    /// the leg's media goes there from now, its RTCP on the RTP address when
+    /// it states `a=rtcp-mux` (RFC 5761).
     fn on_stated(&mut self, stream: &StatedStream, now_ms: u64) -> Vec<Act> {
         let Some(rtp) = stream.rtp else { return Vec::new() };
-        if self.stated.last().is_some_and(|s| s.rtp == rtp && s.rtcp == stream.rtcp) {
+        let rtcp = if stream.rtcp_mux { Some(rtp) } else { stream.rtcp };
+        if self.stated.last().is_some_and(|s| s.rtp == rtp && s.rtcp == rtcp) {
             return Vec::new();
         }
-        self.stated.push(Stated { rtp, rtcp: stream.rtcp, at_ms: now_ms });
+        self.stated.push(Stated { rtp, rtcp, at_ms: now_ms });
         self.playing.map(|_| Act::Retarget(rtp)).into_iter().collect()
     }
 

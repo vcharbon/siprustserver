@@ -12,7 +12,7 @@ use crate::effects::{FireAndForgetEffect, HandlerEffects};
 use crate::obligations::{Obligation, ObligationKind};
 
 /// Tell the shell, through `effects`, each side of `call`'s anchor whose far
-/// address or direction in effect ([`in_effect`]) it was not told yet, the
+/// address or direction in effect it was not told yet, the
 /// caller side's first, and note it told: an IP literal as
 /// [`AnchorCommand::Far`], a domain as [`AnchorCommand::Unaddressed`], once
 /// while the side names a domain, whatever its direction. The early dialogs

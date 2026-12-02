@@ -48,7 +48,7 @@ pub mod types;
 pub mod datagram;
 pub mod dead_notice;
 pub mod deviation;
-#[cfg(feature = "media")]
+#[cfg(any(feature = "media", feature = "sniff"))]
 pub mod early_media;
 pub mod emergency;
 pub mod generators;
@@ -97,7 +97,7 @@ pub use deviation::{
     Automatic, CseqDeviation, CseqOp, CseqOpAt, CseqPattern, DelayedAutomatic, DeviationError,
 };
 /// The direction a provisional's `P-Early-Media` lets early media flow (RFC 5009).
-#[cfg(feature = "media")]
+#[cfg(any(feature = "media", feature = "sniff"))]
 pub use early_media::early_media;
 pub use error::SipParseError;
 /// Header identity and the one ownership table (ADR-0025).

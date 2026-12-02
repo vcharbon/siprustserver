@@ -176,6 +176,13 @@ impl Forked {
         told.iter().map(|far| (far.side, far.rtp, far.direction)).collect()
     }
 
+    /// The RTCP address of each far address the relay was told so far, with
+    /// its side.
+    pub fn told_rtcp(&self) -> Vec<(AnchorSideId, Option<SocketAddr>)> {
+        let told = self.told.lock().unwrap();
+        told.iter().map(|far| (far.side, far.rtcp)).collect()
+    }
+
     /// `alice` says her clip to side A while each fork of `speaking` says its
     /// own to side B, fork A bob's and fork B charlie's: a fork speaks only
     /// inside its early dialog (RFC 3264 §5). The clip each was judged to

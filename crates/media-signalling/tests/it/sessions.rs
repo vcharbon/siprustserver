@@ -6,7 +6,7 @@
 use std::net::SocketAddr;
 
 use media_signalling::{Message, Reading};
-use rtp_rules::{Carried, Instants, Outcome};
+use rtp_rules::{Carried, Direction, Instants, Outcome};
 use rtp_wire::PayloadType;
 
 /// A description received at `port` of 192.0.2.10, PCMA and telephone
@@ -89,6 +89,30 @@ fn two_keys_read_the_same_messages_as_two_sessions() {
     let (signalling, _) = reading.finish().unwrap();
     assert_eq!(signalling.sessions.len(), 2);
     assert_eq!(signalling.sessions[0], signalling.sessions[1]);
+}
+
+/// Bob's 183 states `sendrecv` and `P-Early-Media` (RFC 5009) each
+/// direction in turn: his early description takes the narrower.
+#[test]
+fn a_provisionals_early_media_narrows_its_authors_direction() {
+    let cases = [
+        ("sendrecv", Direction::SendRecv),
+        ("sendonly", Direction::SendOnly),
+        ("recvonly", Direction::RecvOnly),
+        ("inactive", Direction::Inactive),
+    ];
+    for (early_media, narrowed) in cases {
+        let mut reading: Reading<u8> = Reading::new();
+        let invite = "INVITE sip:bob@example.com SIP/2.0";
+        let progress = format!("SIP/2.0 183 Session Progress\r\nP-Early-Media: {early_media}");
+        let offer = message(invite, "1 INVITE", false, Some(sdp(49170, "sendrecv")));
+        let early = message(&progress, "1 INVITE", true, Some(sdp(5004, "sendrecv")));
+        reading.feed(0, &Message { raw: &offer, at: at(0) });
+        reading.feed(0, &Message { raw: &early, at: at(10) });
+        let (signalling, _) = reading.finish().unwrap();
+        let answer = signalling.sessions[0].exchanges[0].answer().expect("the 183 answers");
+        assert_eq!(answer.direction, narrowed, "{early_media}");
+    }
 }
 
 #[test]

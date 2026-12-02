@@ -67,6 +67,17 @@ fn a_claim_is_displaced_only_by_a_later_claim() {
 }
 
 #[test]
+fn a_later_provisional_with_no_header_keeps_the_claim() {
+    let mut anchor = anchor();
+    said(&mut anchor, "a", Some(at("198.51.100.20")), Some(Direction::SendRecv));
+    said(&mut anchor, "b", Some(at("198.51.100.21")), None);
+    said(&mut anchor, "a", None, None);
+    assert_eq!(attached_tag(&anchor).as_deref(), Some("a"));
+    let claim = anchor.early.iter().find(|d| d.dialog == key("a")).and_then(|d| d.early_media);
+    assert_eq!(claim, Some(Direction::SendRecv));
+}
+
+#[test]
 fn recvonly_and_inactive_claim_nothing() {
     for direction in [Direction::RecvOnly, Direction::Inactive] {
         let mut anchor = anchor();
