@@ -21,7 +21,8 @@ pub const SUFFIX: &[u8] = b"</string></value></param></params></methodCall>";
 /// `{ordinal}|{call_id}|{from_tag}#{mark}`, when its ordinal is the port's
 /// instance, at most the cookie's longest tag ([`crate::cookie::MAX_TAG`]):
 /// a Call-ID and a From-tag each as long as one header line of the
-/// first-ingress bound leaves it ([`HEADER_LINE`]), and a mark of one tag
+/// first-ingress bound leaves it
+/// ([`sip_message::FirstIngressBound::DEFAULT`]), and a mark of one tag
 /// ([`sip_ids::TAG_BYTES`]). A longer name's callback is refused as too
 /// long.
 pub const MAX_NAME: usize = crate::cookie::MAX_TAG
