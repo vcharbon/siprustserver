@@ -385,11 +385,11 @@ impl Harness {
         self.agent(name, &addr).await
     }
 
-    /// Declare and bind a named UA at `addr` (e.g. `"127.0.0.1:5060"`). The
-    /// bind is role-tagged `{Uac, Uas}` — a test UA originates and answers but
-    /// is never a proxy, so proxy-subject RFC rules (no-target-404,
-    /// 100-within-200ms, strict-route rewrite, PRACK forwarding) do not judge
-    /// its lane. Use [`agent_with_roles`](Self::agent_with_roles) to override.
+    /// Declare and bind a named UA at `addr` (e.g. `"127.0.0.1:5060"`, port 0
+    /// resolved to the OS's). The bind is role-tagged `{Uac, Uas}` — a test UA
+    /// originates and answers but is never a proxy, so proxy-subject RFC rules
+    /// (no-target-404, 100-within-200ms, strict-route rewrite, PRACK forwarding)
+    /// do not judge its lane. Use [`agent_with_roles`](Self::agent_with_roles) to override.
     pub async fn agent(&self, name: impl Into<String>, addr: &str) -> Agent {
         let roles = HashSet::from([sip_net::UaRole::Uac, sip_net::UaRole::Uas]);
         self.agent_with_roles(name, addr, roles).await
@@ -437,8 +437,6 @@ impl Harness {
     ) -> Agent {
         let name = name.into();
         let addr: SocketAddr = addr.parse().unwrap_or_else(|e| panic!("bad addr {addr:?}: {e}"));
-        self.addrs.note_bound(addr);
-        self.recorder.register_lane(addr, name.clone(), NetworkTag::Ext);
         // A proxy relays requests it is not a party to: it holds no dialogs.
         let holds_dialogs =
             roles.contains(&sip_net::UaRole::Uac) || roles.contains(&sip_net::UaRole::Uas);
@@ -447,6 +445,8 @@ impl Harness {
         let opts = BindUdpOpts { pre_ingress, ..opts };
         let ep =
             self.network.bind_udp(opts).await.unwrap_or_else(|e| panic!("bind {addr} failed: {e}"));
+        let addr = ep.local_addr();
+        self.register_lane(addr, name.clone(), NetworkTag::Ext);
         let rr_fold = decide_rr_fold(&name);
         eprintln!(
             "[harness] UA {name}: Record-Route fold = {rr_fold:?} \
@@ -495,9 +495,9 @@ impl Harness {
         self.network.clone()
     }
 
-    /// Register a recorder lane (one per bound socket) — used by
-    /// [`agent_with_roles`](Self::agent_with_roles) and the `callee_group`
-    /// builder, which registers a single lane for the shared callee socket.
+    /// Register a recorder lane (one per bound socket) — used by every agent and
+    /// SUT bind, and the `callee_group` builder, which registers a single lane
+    /// for the shared callee socket.
     pub(crate) fn register_lane(&self, addr: SocketAddr, name: String, tag: NetworkTag) {
         self.addrs.note_bound(addr);
         self.recorder.register_lane(addr, name, tag);
@@ -524,13 +524,13 @@ impl Harness {
     }
 
     /// Bind a **System-Under-Test** endpoint on the shared, recording-wrapped
-    /// fabric and register a `Core` lane for it. Returns the raw
-    /// [`UdpEndpoint`] + its bound address so a real SUT (e.g. `sip-proxy`'s
-    /// `ProxyCore`) can run its own recv loop against the same network the
-    /// agents use — every `send_to`/`recv` still flows through the recorder, so
-    /// the recording remains the trace. The caller owns the spawned loop (abort
-    /// it on drop). This is the seam that lets the harness drive a real proxy,
-    /// not just peer-to-peer agents (ADR-0006 → ADR-0009).
+    /// fabric and register a `Core` lane for it. Returns the raw [`UdpEndpoint`]
+    /// and the address the bind was given (port 0 resolved to the OS's port) so
+    /// a real SUT (e.g. `sip-proxy`'s `ProxyCore`) can run its own recv loop on
+    /// the same network the agents use — every `send_to`/`recv` still flows
+    /// through the recorder, so the recording remains the trace. The caller owns
+    /// the spawned loop (abort it on drop). This is the seam that lets the harness
+    /// drive a real proxy, not just peer-to-peer agents (ADR-0006 → ADR-0009).
     pub async fn bind_sut(
         &self,
         name: impl Into<String>,
@@ -566,14 +566,14 @@ impl Harness {
     ) -> (Box<dyn UdpEndpoint>, SocketAddr) {
         let name = name.into();
         let addr: SocketAddr = addr.parse().unwrap_or_else(|e| panic!("bad addr {addr:?}: {e}"));
-        self.addrs.note_bound(addr);
-        self.recorder.register_lane(addr, name, NetworkTag::Core);
         let mut opts = BindUdpOpts::new(addr, SUT_QUEUE_MAX).with_roles(roles);
         if let Some(hook) = pre_ingress {
             opts = opts.with_pre_ingress(hook);
         }
         let ep =
             self.network.bind_udp(opts).await.unwrap_or_else(|e| panic!("bind {addr} failed: {e}"));
+        let addr = ep.local_addr();
+        self.register_lane(addr, name, NetworkTag::Core);
         (ep, addr)
     }
 
