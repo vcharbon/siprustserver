@@ -110,7 +110,25 @@ fn plan_of_callees(callees: usize, forms: &[&str]) -> Plan {
 /// [`plan_of_callees`] with the `s`th callee identity's fields beside its
 /// name written by `identity`, each callee claiming by `claim`.
 fn plan_with_callees(callees: usize, claim: &str, identity: impl Fn(usize) -> String) -> Plan {
+    plan_with_callees_on(callees, claim, identity, |_| 1)
+}
+
+/// [`plan_with_callees`] with the `s`th callee on the endpoint
+/// `ep{endpoint(s)}`, each endpoint at an address of its own.
+fn plan_with_callees_on(
+    callees: usize,
+    claim: &str,
+    identity: impl Fn(usize) -> String,
+    endpoint: impl Fn(usize) -> usize,
+) -> Plan {
     let range = 0..callees;
+    let used: BTreeSet<usize> = range.clone().map(&endpoint).collect();
+    let endpoints: Vec<String> = used
+        .iter()
+        .map(|n| {
+            format!(r#"{{ "id": "ep{n}", "observed": "192.0.2.{}:5060", "side": "peer", "binding": "dedicated" }}"#, 19 + n)
+        })
+        .collect();
     let identities: Vec<String> = range
         .clone()
         .map(|s| format!(r#"{{ "name": "called-0-{s}", {} }}"#, identity(s)))
@@ -123,7 +141,12 @@ fn plan_with_callees(callees: usize, claim: &str, identity: impl Fn(usize) -> St
         .collect();
     let actors: Vec<String> = range
         .clone()
-        .map(|s| format!(r#"{{ "id": "uas{s}", "kind": "uas", "endpoint": "ep1", "claim": {{ "by": "{claim}" }} }}"#))
+        .map(|s| {
+            format!(
+                r#"{{ "id": "uas{s}", "kind": "uas", "endpoint": "ep{}", "claim": {{ "by": "{claim}" }} }}"#,
+                endpoint(s)
+            )
+        })
         .collect();
     let legs: Vec<String> =
         range.map(|s| format!(r#"{{ "id": "B{s}", "actor": "uas{s}", "dir": "in" }}"#)).collect();
@@ -136,8 +159,7 @@ fn plan_with_callees(callees: usize, claim: &str, identity: impl Fn(usize) -> St
                 {{ "name": "caller", "kind": "unknown", "observed": "alice" }}, {identities} ],
               "calls": [ {{ "id": "c1", "caller_leg": "A", "attempts": [ {attempts} ] }} ],
               "endpoints": [
-                {{ "id": "ep0", "observed": "192.0.2.10:5060", "side": "peer", "binding": "dedicated" }},
-                {{ "id": "ep1", "observed": "192.0.2.20:5060", "side": "peer", "binding": "dedicated" }} ],
+                {{ "id": "ep0", "observed": "192.0.2.10:5060", "side": "peer", "binding": "dedicated" }}, {endpoints} ],
               "actors": [ {{ "id": "uac1", "kind": "uac", "endpoint": "ep0" }}, {actors} ],
               "legs": [ {{ "id": "A", "actor": "uac1", "dir": "out" }}, {legs} ],
               "flow": [ {{ "id": "s1", "leg": "A", "op": "send", "msg": {{ "method": "INVITE" }},
@@ -146,6 +168,7 @@ fn plan_with_callees(callees: usize, claim: &str, identity: impl Fn(usize) -> St
               "timing": {{ "expect_budget_ms": 1000, "settle_budget_ms": 1000 }}
             }}"#,
         identities = identities.join(", "),
+        endpoints = endpoints.join(", "),
         attempts = attempts.join(", "),
         actors = actors.join(", "),
         legs = legs.join(", "),
@@ -261,6 +284,86 @@ fn a_position_claim_no_lane_can_bind_beside_another_callee_still_refuses() {
         "{:?}",
         unbound[0]
     );
+}
+
+/// Alice calls two parties in turn, each on an endpoint of its own, each
+/// identity of kind `unknown` holding the user its capture observed.
+fn plan_of_callees_on_their_own_endpoints() -> Plan {
+    plan_with_callees_on(
+        2,
+        "ruri-pos",
+        |s| format!(r#""kind": "unknown", "observed": "1555010{s}""#),
+        |s| 1 + s,
+    )
+}
+
+#[test]
+fn a_position_claim_on_each_callee_s_own_endpoint_takes_the_call_arriving_there_by_arrival() {
+    let plan = plan_of_callees_on_their_own_endpoints();
+    let mut instance = Instance::new(&plan, config(IdentityBindings::new()));
+    assert!(instance.verdict().passed(), "{:?}", instance.verdict().failures);
+    assert_eq!(
+        instance.claim("ep2", "15550101", &invite_to("15550101")).unwrap(),
+        "B1",
+        "an INVITE reaching the second endpoint first is still the second endpoint's leg"
+    );
+    assert_eq!(instance.claim("ep1", "15550100", &invite_to("15550100")).unwrap(), "B0");
+    assert!(instance.verdict().passed(), "{:?}", instance.verdict().failures);
+    assert_eq!(
+        instance.verdict().arrival_claims,
+        vec![
+            ArrivalClaim {
+                leg: "B1".into(),
+                identity: "called-0-1".into(),
+                captured: "15550101".into(),
+                dialled: "15550101".into(),
+            },
+            ArrivalClaim {
+                leg: "B0".into(),
+                identity: "called-0-0".into(),
+                captured: "15550100".into(),
+                dialled: "15550100".into(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_callee_on_its_own_endpoint_dialled_at_another_user_fails_that_leg_alone() {
+    let plan = plan_of_callees_on_their_own_endpoints();
+    let mut instance = Instance::new(&plan, config(IdentityBindings::new()));
+    assert_eq!(instance.claim("ep1", "15550100", &invite_to("15550100")).unwrap(), "B0");
+    assert_eq!(instance.claim("ep2", "15559999", &invite_to("15559999")).unwrap(), "B1");
+    assert_eq!(
+        instance.verdict().failures,
+        vec![Failure::DialledUserDiffers {
+            leg: "B1".into(),
+            identity: "called-0-1".into(),
+            captured: "15550101".into(),
+            dialled: "15559999".into(),
+        }]
+    );
+}
+
+#[test]
+fn position_claims_refuse_where_their_legs_share_an_endpoint_and_not_on_an_endpoint_of_one_leg() {
+    let plan = plan_with_callees_on(
+        3,
+        "ruri-pos",
+        |s| format!(r#""kind": "unknown", "observed": "1555010{s}""#),
+        |s| if s < 2 { 1 } else { 2 },
+    );
+    let instance = Instance::new(&plan, config(IdentityBindings::new()));
+    let unbound: Vec<&str> = instance
+        .verdict()
+        .failures
+        .iter()
+        .filter_map(|failure| match failure {
+            Failure::IdentityUnbound { identity, .. } => Some(identity.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(unbound, ["called-0-0", "called-0-1"], "{:?}", instance.verdict().failures);
 }
 
 #[test]

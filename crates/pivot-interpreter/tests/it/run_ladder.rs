@@ -25,6 +25,7 @@ mod inject;
 mod limiter;
 mod matching;
 mod negative;
+mod rerouted_by_arrival;
 mod retransmissions;
 mod settle_floor;
 mod trying;
