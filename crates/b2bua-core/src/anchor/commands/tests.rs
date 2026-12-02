@@ -26,7 +26,8 @@ fn cross(call: &mut Call, from: &str, carried: Carried, sdp: &str) -> Vec<Anchor
     let caller = call.a_leg.leg_id.clone();
     let to = if from == caller { CALLEE.to_string() } else { caller };
     let range = Some(0..sdp.len());
-    let _ = anchor_on_leg(call, &to, Author::Leg(from), carried, sdp.as_bytes().to_vec(), range);
+    let body = sdp.as_bytes().to_vec();
+    let _ = anchor_on_leg(call, &to, None, Author::Leg(from), carried, body, range);
     let mut effects = HandlerEffects::new();
     state_far_addresses(call, &mut effects);
     commands(&effects)

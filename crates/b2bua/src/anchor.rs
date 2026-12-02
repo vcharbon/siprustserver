@@ -42,7 +42,7 @@ mod relay;
 pub use b2bua_core::anchor::{
     anchor_of, carry_anchor, session_name, session_owed, AnchorCommand, AnchorObligation,
     AnchorSide, AnchorSideId, CallAnchor, Direction, Far, HeldOffer, NoticeAddress, PartyAddress,
-    Release, Statement, Told, Unaddressed, Unbuilt, ANCHOR_EXT,
+    Release, Statement, Told, Unaddressed, Unbuilt, ANCHOR_EXT, EARLY_DIALOGS_TRACKED,
 };
 pub use gone::{session_gone, GoneOutcome, GoneSource, SessionsGone};
 pub use notices::{notice_channel, NoticeDropped, NoticeInbox, NoticeSender};
@@ -57,6 +57,10 @@ pub use relay::{InvalidRelayBounds, MediaRelay, RelayBounds, GIVEN_UP_RECORDS};
 
 /// The reason phrase of the 503 a call the relay granted no session gets.
 pub const NO_ANCHOR_REASON: &str = "Service Unavailable - no media relay session";
+
+/// The reason phrase of the 488 a call gets whose offer states an address of
+/// a family the relay's side facing the caller lacks.
+pub const UNREACHABLE_OFFER_REASON: &str = "Not Acceptable Here - no relay address of that family";
 
 /// The media relay an initial consult opens on.
 #[derive(Clone, Copy)]
@@ -128,6 +132,9 @@ pub(crate) async fn allocated(
     match (anchor, treated) {
         (Some(anchoring), Initial::Route { mut call, route }) => {
             match anchoring.allocate(&mut call, budget).await {
+                Ok(()) if out_of_reach(&call, a_invite) => {
+                    Initial::Final(Box::new(unreachable(*call, a_invite, config, now_ms)))
+                }
                 Ok(()) => Initial::Route { call, route },
                 Err(_) => Initial::Final(Box::new(refused(*call, a_invite, config, now_ms))),
             }
@@ -203,6 +210,36 @@ fn refused(call: Call, a_invite: &SipRequest, config: &B2buaConfig, now_ms: i64)
         a_invite,
         503,
         Some(NO_ANCHOR_REASON.to_string()),
+        None,
+        &[],
+        &config.minted_final_advertisement,
+        now_ms,
+        TerminationCause::Admission,
+    )
+}
+
+/// Whether the offer of `a_invite` states its anchored stream at an address
+/// the side the relay granted `call` facing the caller cannot reach
+/// ([`b2bua_core::anchor::offer_out_of_reach`]).
+fn out_of_reach(call: &Call, a_invite: &SipRequest) -> bool {
+    a_invite.sdp().is_some_and(|sdp| b2bua_core::anchor::offer_out_of_reach(call, sdp))
+}
+
+/// `call`, whose caller's INVITE is `a_invite`, refused because its offer
+/// states an address of a family the relay's side facing her lacks: her
+/// caller gets a 488 (RFC 3261 §21.4.26), the session the relay granted
+/// released at the call's end.
+fn unreachable(
+    call: Call,
+    a_invite: &SipRequest,
+    config: &B2buaConfig,
+    now_ms: i64,
+) -> HandlerResult {
+    crate::initial_invite::reject_call(
+        call,
+        a_invite,
+        488,
+        Some(UNREACHABLE_OFFER_REASON.to_string()),
         None,
         &[],
         &config.minted_final_advertisement,

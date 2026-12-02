@@ -514,7 +514,8 @@ fn takes(commit: CommitKind, eff: &BufferedObservabilityEffect) -> bool {
         BufferedObservabilityEffect::SecondFinalRefused { .. }
         | BufferedObservabilityEffect::ProvisionalAfterFinalRefused { .. }
         | BufferedObservabilityEffect::GoingAwayAbsorbed { .. }
-        | BufferedObservabilityEffect::LegNotDialled { .. } => true,
+        | BufferedObservabilityEffect::LegNotDialled { .. }
+        | BufferedObservabilityEffect::EarlyDialogUntracked => true,
     }
 }
 
@@ -543,6 +544,9 @@ async fn observe(
             }
             BufferedObservabilityEffect::LegNotDialled { past } => {
                 ctx.metrics.record_leg_not_dialled(*past)
+            }
+            BufferedObservabilityEffect::EarlyDialogUntracked => {
+                ctx.metrics.bump_early_dialogs_untracked()
             }
             BufferedObservabilityEffect::StatedTextSkipped { .. }
             | BufferedObservabilityEffect::RewriteNoted(_) => {}

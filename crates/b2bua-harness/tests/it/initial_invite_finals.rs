@@ -8,7 +8,7 @@
 //! - **refused answer**: an engine's answer whose status is no final it may state,
 //!   the plain 500 under the headers that engine stated.
 //! - **RFC 3261's own**: 400 (§8.1.1.3, §8.1.1.8), 420 (§8.2.2.3), 482 (§8.2.2.2), 483
-//!   (§16.3), 487 (§9.2).
+//!   (§16.3), 487 (§9.2), 488 (§21.4.26).
 //! - **no callee answered**: the generic defaults of a callee's silence, 480 or 408.
 //!
 //! The scan reads the places a final is built: [`SITES`], [`RESPOND`] and the
@@ -90,6 +90,8 @@ const FINALS: &[Row] = &[
     ("b2bua/src/admission/render.rs", "503", InternalError),
     // The media relay granted a routed call no session.
     ("b2bua/src/anchor.rs", "503", InternalError),
+    // The caller's offer states an address family the relay's side facing her lacks.
+    ("b2bua/src/anchor.rs", "488", Rfc3261),
     // The node does not hold the generation a call in setup pinned.
     ("b2bua/src/router/generation_missing.rs", "503", InternalError),
     ("b2bua/src/router/initial_turn.rs", "503", InternalError),
@@ -254,7 +256,7 @@ fn fits(class: Class, status: &str, bare: bool) -> bool {
         InternalError => bare && literal.is_some_and(|s| (500..=599).contains(&s)),
         Stated | Builder => literal.is_none(),
         RefusedAnswer => literal == Some(500),
-        Rfc3261 => matches!(literal, Some(400 | 420 | 482 | 483 | 487)),
+        Rfc3261 => matches!(literal, Some(400 | 420 | 482 | 483 | 487 | 488)),
         NoCalleeAnswered => matches!(literal, Some(480 | 408)) || status == "status",
         OtherRequest => true,
     }

@@ -62,8 +62,9 @@ fn a_call_with_no_anchor_is_left_as_it_is_and_owes_nothing() {
     let mut call = call();
     let before = call.clone();
     let range = Some(0..OFFER.len());
+    let author = Author::Leg("a");
     let (body, at) =
-        anchor_on_leg(&mut call, "b-1", Author::Leg("a"), Carried::Opening, OFFER.into(), range);
+        anchor_on_leg(&mut call, "b-1", None, author, Carried::Opening, OFFER.into(), range);
     assert_eq!((body.as_slice(), at), (OFFER.as_bytes(), Some(0..OFFER.len())));
     let mut effects = HandlerEffects::new();
     state_far_addresses(&mut call, &mut effects);
@@ -81,6 +82,7 @@ fn a_crossing_names_the_side_facing_its_leg_and_notes_its_authors_address_once()
     let (body, at) = anchor_on_leg(
         &mut call,
         "b-1",
+        None,
         Author::Leg(&caller),
         Carried::Opening,
         OFFER.into(),
@@ -109,7 +111,8 @@ fn a_named_address_is_moved_and_told_unaddressed_once() {
     let caller = call.a_leg.leg_id.clone();
     let range = Some(0..named.len());
     let author = Author::Leg(&caller);
-    let (body, _) = anchor_on_leg(&mut call, "b-1", author, Carried::Opening, named.into(), range);
+    let (body, _) =
+        anchor_on_leg(&mut call, "b-1", None, author, Carried::Opening, named.into(), range);
     let moved = String::from_utf8(body).unwrap();
     assert!(moved.contains("c=IN IP4 203.0.113.1\r\n") && moved.contains("m=audio 30002 "));
 
@@ -124,8 +127,9 @@ fn a_named_address_is_moved_and_told_unaddressed_once() {
 fn a_description_outside_any_exchange_is_not_anchored() {
     let mut call = anchored();
     let range = Some(0..OFFER.len());
+    let author = Author::Leg("a");
     let (body, _) =
-        anchor_on_leg(&mut call, "b-1", Author::Leg("a"), Carried::Outside, OFFER.into(), range);
+        anchor_on_leg(&mut call, "b-1", None, author, Carried::Outside, OFFER.into(), range);
     assert_eq!(body, OFFER.as_bytes());
 }
 
@@ -146,8 +150,9 @@ fn a_slot_with_no_grant_owes_the_release_and_anchors_nothing() {
     let mut call = owed();
     let before = call.clone();
     let range = Some(0..OFFER.len());
+    let author = Author::Leg("a");
     let (body, _) =
-        anchor_on_leg(&mut call, "b-1", Author::Leg("a"), Carried::Opening, OFFER.into(), range);
+        anchor_on_leg(&mut call, "b-1", None, author, Carried::Opening, OFFER.into(), range);
     assert_eq!(body, OFFER.as_bytes(), "no grant names a relay side");
     let mut effects = HandlerEffects::new();
     state_far_addresses(&mut call, &mut effects);

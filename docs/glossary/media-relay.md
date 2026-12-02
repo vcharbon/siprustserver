@@ -39,7 +39,10 @@ failure.
 The address a relay side's controller states for its far party: the
 connection address and port of the party's SDP, where the party receives and
 so sends from (symmetric RTP, RFC 4961). Its RTCP address is an explicit one
-(RFC 3605, any IP) or the RTP port plus one. A relay side hears its party
+(RFC 3605, any IP) or the RTP port plus one. An `a=rtcp` that names a domain
+gives no RTCP address. When both descriptions of the exchange state
+`a=rtcp-mux`, the party takes RTCP on its RTP address (RFC 5761 §5.1.1), and
+that is its RTCP address. `sip_message` has one reader of these rules. A relay side hears its party
 only from this address and sends to it; a changed far address takes effect
 at the next datagram, and the same one stated again changes nothing. A far
 address on one of the relay's own IPs, whatever its port, is refused, since
@@ -50,6 +53,36 @@ nothing (`sendonly`, `inactive`), counting it on the side it arrived on as
 received and withheld, and sends RTCP whatever the direction (RFC 3264
 §5.1). What a party sends against its own direction is forwarded. A
 statement changing only the direction is a change.
+
+**Attached early dialog**:
+The early dialog of a forked callee (RFC 3261 §12.1.2) whose description the
+callee side states before the answer. The core keeps each early dialog's own
+description and picks one, the same on every relay. The attached dialog is the
+one that stated a description last and is still alive. But a dialog that claims
+early media toward the caller is displaced only by a later dialog that claims
+it too. A dialog claims when its latest `P-Early-Media` (RFC 5009) is
+`sendrecv` or `sendonly`. `recvonly`, `inactive` or no header claims nothing,
+and a later `inactive` withdraws the claim. When the attached dialog ends (a
+199, RFC 6228, or the final of its leg), the most recent claiming dialog that
+is alive is attached, else the most recent one alive. At the 2xx the callee
+side takes the winner's description, also when the 2xx repeats none. The
+caller's media before the answer goes to the attached dialog only. The core
+tracks 8 early dialogs a leg (`EARLY_DIALOGS_TRACKED`). A ninth drops the
+leg's oldest one that is not attached, and `b2bua_early_dialogs_untracked_total`
+counts it. A side is stated only when what it states changes: another attached
+dialog, the winner at the 2xx when it is not the attached one, a re-INVITE or
+UPDATE that changes the address or the direction.
+
+**Early media direction**:
+Before the answer, each side's stated direction is the narrowest of its
+party's own and of what may cross before the answer. That is the attached
+dialog's `P-Early-Media` direction, from the callee's view (`sendonly`: toward
+the caller only; `recvonly`: toward the callee only; `inactive`: neither),
+both ways where it states none. Both sides are narrowed, so a relay that
+withholds only toward a party that receives nothing carries the same media
+as one that also drops what a party sends against its direction. At the 2xx
+the descriptions' own directions hold alone. The header is used as it is
+received.
 
 **Strict source**:
 A relay port dropping, and counting on its side, every datagram whose source
@@ -227,9 +260,11 @@ node and any port on the relay pair:
   states both sides after every `Open`.
 - `Far` states a side's far address: stream 0, the RTP and RTCP addresses
   (the party's own `a=rtcp`, else the port above RTP, as for an `a=rtcp`
-  on port 0, at the unspecified address or naming a domain), the direction
-  its party states (`sendrecv`, `sendonly`, `recvonly`,
-  `inactive`; a party at `0.0.0.0` receives nothing), and the commanding
+  on port 0 or at the unspecified address; none for an `a=rtcp` naming a
+  domain; the RTP address when both parties state `a=rtcp-mux`), the
+  direction stated for the side (`sendrecv`, `sendonly`, `recvonly`,
+  `inactive`; a party at `0.0.0.0` keeps its address and receives nothing;
+  before the answer, the early media direction), and the commanding
   node's notice address, a value the host gives the worker with its relay.
 - `Unaddressed` tells that a side's party names a domain; `Release` frees
   the session and answers its report, or that nothing was held.
@@ -445,13 +480,15 @@ Not built for an anchored call:
 - more than one stream: the first audio stream on a port other than 0 is
   anchored, every other one is put on port 0;
 - ICE: `a=candidate` and `a=remote-candidates` ride as written;
-- `a=rtcp-mux` (RFC 5761): a party's own `a=rtcp` is its RTCP address, else
-  the port above RTP, where `sip_message`'s stream reader
-  (`first_audio_stream`) reads a muxed stream's RTCP on its RTP port; the
-  two readers are made one with the per-dialog addresses;
-- an IPv6 far address on an IPv4 relay;
+- `a=rtcp-mux` (RFC 5761) toward the parties: the descriptions the stack
+  rewrites keep the attribute, while the relay takes RTCP on its own RTCP
+  ports;
+- an IPv6 offer toward a side with an IPv4 address only, in a re-INVITE or an
+  UPDATE: the caller's initial offer is refused 488, a later offer is not;
 - a multipart dialled INVITE, which leaves as it is;
-- forking: the last fork's description gives the callee side's far address.
+- an exchange inside an early dialog (UPDATE, PRACK) of a fork that a
+  masking policy shows the caller under the tag of another fork: it moves
+  the fork the caller's dialog showed last.
 
 An anchored call's relay session is left held, with no release, when:
 

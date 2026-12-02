@@ -1,0 +1,224 @@
+//! The early dialogs of the legs the stack dials, as the relay's callee side
+//! knows them before the answer (RFC 3261 §12.1.2): each early dialog's own
+//! statement of the anchored stream, the early media its provisionals claim
+//! (RFC 5009), and which one the callee side is **attached** to. A caller
+//! renders one early stream, so the relay is told one far address for the
+//! callee side: the attached dialog's.
+//!
+//! The attached dialog is the one stated most recently that is still alive,
+//! but that a dialog that claims early media toward the caller (its latest
+//! `P-Early-Media` states `sendrecv` or `sendonly`) is displaced only by a
+//! later claiming one. A dialog's rank moves up when one of its provisionals
+//! states a description, and when it starts to claim; the attached dialog is
+//! the claiming dialog of highest rank, else the dialog of highest rank. The
+//! same rule picks the next one when the attached dialog ends. The 2xx closes
+//! the table: the winner's statement becomes the callee side's.
+
+use call::{Call, DialogState, LegState};
+use serde::{Deserialize, Serialize};
+
+use super::{CallAnchor, Direction, Statement};
+
+/// The early dialogs the table tracks a leg at most: a forking callee shows
+/// about five. A new one past the cap drops the leg's oldest one that is not
+/// attached.
+pub const EARLY_DIALOGS_TRACKED: usize = 8;
+
+/// An early dialog of a leg the stack dials, by the leg and the peer's tag
+/// (RFC 3261 §12.1.2); a provisional with no To tag is the leg's dialog of
+/// the empty tag.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EarlyKey {
+    pub leg: String,
+    pub tag: String,
+}
+
+impl EarlyKey {
+    pub fn new(leg: impl Into<String>, tag: impl Into<String>) -> Self {
+        Self { leg: leg.into(), tag: tag.into() }
+    }
+}
+
+/// What the table holds of one early dialog.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EarlyDialog {
+    pub dialog: EarlyKey,
+    /// What the dialog's party last stated of the anchored stream; `None`
+    /// before it states a description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stated: Option<Statement>,
+    /// The direction its latest `P-Early-Media` states, from the callee's
+    /// view (RFC 5009); `None` before a provisional of the dialog states one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub early_media: Option<Direction>,
+    /// The order of its latest description or claim among the call's.
+    pub rank: u32,
+}
+
+impl EarlyDialog {
+    /// Whether the dialog claims early media toward the caller.
+    fn claims(&self) -> bool {
+        self.early_media.is_some_and(claims)
+    }
+}
+
+/// Whether a `P-Early-Media` direction claims early media toward the caller:
+/// `sendrecv` and `sendonly` let the callee's media flow to her.
+fn claims(direction: Direction) -> bool {
+    matches!(direction, Direction::SendRecv | Direction::SendOnly)
+}
+
+/// What a provisional of an early dialog says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Provisional {
+    /// What its description states of the anchored stream.
+    pub stated: Option<Statement>,
+    /// The direction its `P-Early-Media` states.
+    pub early_media: Option<Direction>,
+}
+
+/// What a provisional changed in the table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Heard {
+    /// A dialog that was not attached was dropped for the new one: the leg
+    /// held [`EARLY_DIALOGS_TRACKED`].
+    pub dropped: bool,
+}
+
+/// The dialog `anchor`'s callee side is attached to before the answer:
+/// among the early dialogs that stated a description, the claiming one of
+/// highest rank, else the one of highest rank.
+pub fn attached(anchor: &CallAnchor) -> Option<&EarlyDialog> {
+    anchor.early.iter().filter(|d| d.stated.is_some()).max_by_key(|d| (d.claims(), d.rank))
+}
+
+/// `anchor` once a provisional of `dialog` said `heard`. A table the answer
+/// closed is left as it is.
+pub(super) fn provisional(anchor: &mut CallAnchor, dialog: &EarlyKey, heard: Provisional) -> Heard {
+    if anchor.answered {
+        return Heard::default();
+    }
+    let mut outcome = Heard::default();
+    if !tracked(anchor, dialog) {
+        outcome.dropped = make_room(anchor, &dialog.leg);
+        let fresh =
+            EarlyDialog { dialog: dialog.clone(), stated: None, early_media: None, rank: 0 };
+        anchor.early.push(fresh);
+    }
+    let rank = anchor.ranked.saturating_add(1);
+    let Some(entry) = anchor.early.iter_mut().find(|d| d.dialog == *dialog) else {
+        return outcome;
+    };
+    let claimed = entry.claims();
+    if let Some(early_media) = heard.early_media {
+        entry.early_media = Some(early_media);
+    }
+    let moved = heard.stated.is_some() || (!claimed && entry.claims());
+    if let Some(stated) = heard.stated {
+        entry.stated = Some(restated(entry.stated, stated));
+    }
+    if moved {
+        entry.rank = rank;
+        anchor.ranked = rank;
+    }
+    outcome
+}
+
+/// `anchor` once `dialog`'s party stated `stated` inside its early dialog
+/// (an UPDATE or PRACK exchange, RFC 3311, RFC 3262). A table the answer
+/// closed is left as it is.
+pub(super) fn stated_inside(anchor: &mut CallAnchor, dialog: &EarlyKey, stated: Statement) {
+    provisional(anchor, dialog, Provisional { stated: Some(stated), early_media: None });
+}
+
+/// `anchor` with `dialog` ended: a 199 ended it (RFC 6228).
+pub(super) fn ended(anchor: &mut CallAnchor, dialog: &EarlyKey) {
+    anchor.early.retain(|d| d.dialog != *dialog);
+}
+
+/// `anchor` with every early dialog of `leg` ended: a final that is no 2xx
+/// answered the INVITE that dialled it (RFC 3261 §12.1).
+pub(super) fn leg_failed(anchor: &mut CallAnchor, leg: &str) {
+    anchor.early.retain(|d| d.dialog.leg != leg);
+}
+
+/// `anchor` once `dialog` answered with a 2xx stating `stated`: the callee
+/// side takes what it states, else what the dialog last stated, else what
+/// the attached dialog states, which the relay holds; the table closes. A
+/// table already closed is left as it is.
+pub(super) fn answered(anchor: &mut CallAnchor, dialog: &EarlyKey, stated: Option<Statement>) {
+    if anchor.answered {
+        return;
+    }
+    let own = anchor.early.iter().find(|d| d.dialog == *dialog).and_then(|d| d.stated);
+    let taken = stated.or(own).or_else(|| attached(anchor).and_then(|d| d.stated));
+    if let Some(taken) = taken {
+        let side = &mut anchor.callee;
+        side.direction = taken.direction;
+        side.rtcp_mux = taken.rtcp_mux;
+        if let Some(far) = taken.far {
+            side.far = Some(far);
+        }
+    }
+    anchor.early.clear();
+    anchor.answered = true;
+}
+
+/// `anchor` with each early dialog `call` no longer holds alive dropped: its
+/// leg gone or ended, or its dialog in another state than early. Whether it
+/// dropped any.
+pub(super) fn prune(anchor: &mut CallAnchor, call: &Call) -> bool {
+    let before = anchor.early.len();
+    anchor.early.retain(|d| alive(call, &d.dialog));
+    anchor.early.len() != before
+}
+
+/// Whether `call` holds `dialog` alive: its leg is not ended, and it holds no
+/// dialog of that tag in another state than early.
+fn alive(call: &Call, dialog: &EarlyKey) -> bool {
+    let Some(leg) = call.b_legs.iter().find(|l| l.leg_id == dialog.leg) else { return false };
+    leg.state() != LegState::Terminated
+        && !leg.dialogs.iter().any(|d| d.peer_tag == dialog.tag && d.state != DialogState::Early)
+}
+
+/// `stated` as it takes effect over `before`: a hold (no address) keeps the
+/// address the dialog held (RFC 3264 §8.4).
+fn restated(before: Option<Statement>, stated: Statement) -> Statement {
+    match (stated.far, before.and_then(|b| b.far)) {
+        (None, Some(far)) => Statement { far: Some(far), ..stated },
+        _ => stated,
+    }
+}
+
+/// Whether `anchor`'s table holds `dialog`.
+fn tracked(anchor: &CallAnchor, dialog: &EarlyKey) -> bool {
+    anchor.early.iter().any(|d| d.dialog == *dialog)
+}
+
+/// `anchor` with room for one more early dialog of `leg`: where the leg holds
+/// [`EARLY_DIALOGS_TRACKED`], its dialog of lowest rank that is not attached
+/// goes. Whether one went.
+fn make_room(anchor: &mut CallAnchor, leg: &str) -> bool {
+    let held = anchor.early.iter().filter(|d| d.dialog.leg == leg).count();
+    if held < EARLY_DIALOGS_TRACKED {
+        return false;
+    }
+    let keep = attached(anchor).map(|d| d.dialog.clone());
+    let oldest = anchor
+        .early
+        .iter()
+        .filter(|d| d.dialog.leg == leg && Some(&d.dialog) != keep.as_ref())
+        .min_by_key(|d| d.rank)
+        .map(|d| d.dialog.clone());
+    match oldest {
+        Some(oldest) => {
+            ended(anchor, &oldest);
+            true
+        }
+        None => false,
+    }
+}
+
+#[cfg(test)]
+#[path = "early/tests.rs"]
+mod tests;

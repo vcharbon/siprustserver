@@ -11,40 +11,71 @@
 
 use call::Call;
 
+use super::early::{self, EarlyKey};
 use super::{anchor_of, facing, set_anchor, AnchorSideId, CallAnchor, HeldOffer, Statement};
 use crate::rules::relay::Carried;
 
 /// `anchor`, `side`'s party having stated `stated` (`None`: no stream to
-/// anchor) in a description standing `carried`.
+/// anchor) in a description standing `carried`, inside the early dialog
+/// `early` where the callee side's party spoke in one before the answer.
+/// What an early dialog states in the initial INVITE's exchange the table
+/// took as the response arrived ([`super::callee_responded`]): it is not
+/// noted again here.
 pub(super) fn note(
     anchor: &mut CallAnchor,
     side: AnchorSideId,
+    early: Option<EarlyKey>,
     carried: Carried,
     stated: Option<Statement>,
 ) {
+    let early = early.filter(|_| side == AnchorSideId::Callee && !anchor.answered);
+    if carried == Carried::Opening && early.is_some() {
+        return;
+    }
     if carried != Carried::Opening {
         match anchor.offered.take() {
             Some(offer) if offer.side != side => {
-                settle(anchor, offer.side, offer.stated);
-                settle(anchor, side, stated);
+                settle(anchor, offer.side, offer.early, offer.stated);
+                settle(anchor, side, early, stated);
                 return;
             }
-            _ if anchor.side(side).far.is_some() => {
-                anchor.offered = Some(HeldOffer { side, stated });
+            _ if holds_far(anchor, side, early.as_ref()) => {
+                anchor.offered = Some(HeldOffer { side, stated, early });
                 return;
             }
             _ => {}
         }
     }
-    settle(anchor, side, stated);
+    settle(anchor, side, early, stated);
+}
+
+/// Whether `side`'s party, inside the early dialog `early` where one is
+/// named, holds a far address already: a description it states then is an
+/// offer, held until answered.
+fn holds_far(anchor: &CallAnchor, side: AnchorSideId, early: Option<&EarlyKey>) -> bool {
+    match early {
+        Some(key) => anchor.early.iter().any(|d| d.dialog == *key && d.stated.is_some()),
+        None => anchor.side(side).far.is_some(),
+    }
 }
 
 /// `side`'s party states `stated`: its direction, and where it receives,
-/// where it names that.
-fn settle(anchor: &mut CallAnchor, side: AnchorSideId, stated: Option<Statement>) {
+/// where it names that; inside the early dialog `early` where the callee
+/// side's party spoke in one before the answer.
+fn settle(
+    anchor: &mut CallAnchor,
+    side: AnchorSideId,
+    early: Option<EarlyKey>,
+    stated: Option<Statement>,
+) {
     let Some(stated) = stated else { return };
+    if let Some(key) = early.filter(|_| side == AnchorSideId::Callee && !anchor.answered) {
+        early::stated_inside(anchor, &key, stated);
+        return;
+    }
     let side = anchor.side_mut(side);
     side.direction = stated.direction;
+    side.rtcp_mux = stated.rtcp_mux;
     if let Some(far) = stated.far {
         side.far = Some(far);
     }

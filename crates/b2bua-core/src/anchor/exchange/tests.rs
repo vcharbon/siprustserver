@@ -23,7 +23,7 @@ fn cross(call: &mut Call, from: &str, carried: Carried, at: &str) {
     let to = if from == caller { CALLEE.to_string() } else { caller };
     let sdp = description(at);
     let range = Some(0..sdp.len());
-    let _ = anchor_on_leg(call, &to, Author::Leg(from), carried, sdp.into_bytes(), range);
+    let _ = anchor_on_leg(call, &to, None, Author::Leg(from), carried, sdp.into_bytes(), range);
 }
 
 /// The IP literal `side`'s party receives at, by `call`'s anchor.

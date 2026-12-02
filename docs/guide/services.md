@@ -297,6 +297,16 @@ holds the session of a call, the worker ends that call: a BYE to each answered p
 to a ringing callee and a 503 to a caller not answered yet. The CDR event reason is
 `relay-session-gone`. `relay_counts` counts each such session (`sessions_gone`).
 
+When the callee forks, the worker tells the relay one early dialog for the callee side: the
+dialog that sent a description last, but a dialog that claims early media with
+`P-Early-Media: sendrecv` or `sendonly` (RFC 5009) stays until a later dialog claims it too.
+The caller hears that dialog only, and her media goes to it only. At the 2xx the relay gets the
+winner's address, also when the 2xx has no SDP. Before the answer, the `P-Early-Media`
+direction of that dialog also limits which way media crosses. The worker uses the header as it
+receives it. The worker tells the relay a side again only when its address or direction
+changes. The relay sends RTCP to the `a=rtcp` port of a party. An offer from the caller at an
+address family that the relay side toward her does not have gets a 488.
+
 The relay can also tell you that it let a session go. To pass these notices to the worker, make
 an inbox with `b2bua::anchor::notice_channel` and give it with the relay
 (`MediaRelay::with_notices`). Give the sender (`NoticeSender`) to the code that listens to the

@@ -20,17 +20,22 @@ fn an_offer_states_its_address_rtcp_above_its_direction_and_formats() {
     assert_eq!(stream.rtpmaps, [(101, "telephone-event".to_string(), 8000)]);
 }
 
+/// The stream's RTCP address is the anchor's reading of it: `a=rtcp` moves
+/// it, a domain states none, and `a=rtcp-mux` is told apart, since
+/// multiplexing holds only once both descriptions state it (RFC 5761
+/// §5.1.1).
 #[test]
-fn an_rtcp_attribute_or_rtcp_mux_moves_rtcp() {
+fn an_rtcp_attribute_moves_rtcp_and_rtcp_mux_is_told_apart() {
     let with = |line: &str| OFFER.replace("a=sendonly\r\n", line);
     let elsewhere = first_audio_stream(with("a=rtcp:53020 IN IP4 198.51.100.7\r\n").as_bytes());
     assert_eq!(elsewhere.unwrap().rtcp, at("198.51.100.7:53020"));
     let port_only = first_audio_stream(with("a=rtcp:53020\r\n").as_bytes());
     assert_eq!(port_only.unwrap().rtcp, at("192.0.2.10:53020"));
     let named = first_audio_stream(with("a=rtcp:53020 IN IP4 rtcp.example.com\r\n").as_bytes());
-    assert_eq!(named.unwrap().rtcp, at("192.0.2.10:49171"), "a domain states no address");
+    assert_eq!(named.unwrap().rtcp, None, "a domain states no address a datagram can reach");
     let muxed = first_audio_stream(with("a=rtcp-mux\r\n").as_bytes()).unwrap();
-    assert_eq!((muxed.rtcp, muxed.direction), (at("192.0.2.10:49170"), SdpDirection::SendRecv));
+    assert_eq!((muxed.rtcp, muxed.rtcp_mux), (at("192.0.2.10:49171"), true));
+    assert!(!first_audio_stream(OFFER.as_bytes()).unwrap().rtcp_mux);
 }
 
 #[test]

@@ -129,6 +129,11 @@ pub enum BufferedObservabilityEffect {
     LegNotDialled {
         past: crate::rules::relay::PastBound,
     },
+    /// An anchored call's table of early dialogs dropped the oldest early
+    /// dialog of a leg that was not attached, for a new one past its cap
+    /// (`anchor::EARLY_DIALOGS_TRACKED`). The router counts it as
+    /// `early_dialogs_untracked`; nothing is logged per call.
+    EarlyDialogUntracked,
     /// Text stated from outside the stack — a header line, a reason phrase,
     /// a part line — did not fit its place on the wire and was left out of
     /// the message, or a decision's entries by message kind did not fit the

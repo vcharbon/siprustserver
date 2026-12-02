@@ -21,15 +21,22 @@ use sip_message::{AnchoredStream, StreamAddress};
 
 mod commands;
 mod crossing;
+mod directions;
+pub mod early;
 mod exchange;
 mod gone;
+mod heard;
 mod port;
+mod reach;
 
 pub use commands::{state_far_addresses, AnchorObligation};
 pub use crossing::{anchor_dialled_invite, anchor_on_leg};
+pub use early::{EarlyDialog, EarlyKey, EARLY_DIALOGS_TRACKED};
 pub use exchange::{exchange_opened, offer_refused, previewing};
 pub use gone::{session_gone_rules, GONE_REASON, GONE_TOPIC};
+pub use heard::callee_responded;
 pub use port::{AnchorCommand, Direction, Far, NoticeAddress, Release, Unaddressed, Unbuilt};
+pub use reach::offer_out_of_reach;
 
 /// The core-reserved `Call.ext` slot the anchor rides in: named with
 /// [`b2bua_sdk::service::CORE_SLOT_PREFIX`], so no service's slice takes it,
@@ -45,24 +52,46 @@ struct Slot {
     granted: Option<CallAnchor>,
 }
 
-/// What the relay granted a call: its session's two sides.
+/// What the relay granted a call: its session's two sides, and the early
+/// dialogs of the legs it dials until one answers ([`early`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallAnchor {
     pub caller: AnchorSide,
+    /// The callee side: before the answer the relay is told the attached
+    /// early dialog's statement ([`early::attached`]), from the answer on
+    /// this side's own.
     pub callee: AnchorSide,
     /// The in-dialog offer whose answer has not crossed yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offered: Option<HeldOffer>,
+    /// The early dialogs of the legs the stack dials, before the answer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub early: Vec<EarlyDialog>,
+    /// The last rank an early dialog took.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ranked: u32,
+    /// Whether a 2xx answered the INVITE of a leg the stack dials: the
+    /// early dialogs' table is closed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answered: bool,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// An offer inside the dialog, held until its answer crosses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeldOffer {
     /// The side whose party made the offer.
     pub side: AnchorSideId,
     /// What the offer states of the anchored stream, once answered; `None`:
     /// it has no stream to anchor.
     pub stated: Option<Statement>,
+    /// The early dialog the callee side's offer was made in, before the
+    /// answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub early: Option<EarlyKey>,
 }
 
 /// What a party's description states of the anchored stream.
@@ -73,6 +102,9 @@ pub struct Statement {
     pub far: Option<PartyAddress>,
     /// Its stream's direction, receiving nothing at the unspecified address.
     pub direction: Direction,
+    /// Whether it states `a=rtcp-mux` (RFC 5761 §5.1.1).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rtcp_mux: bool,
 }
 
 impl From<AnchoredStream> for Statement {
@@ -80,7 +112,7 @@ impl From<AnchoredStream> for Statement {
         let far = stated.address.map(PartyAddress::from);
         let direction = Direction::from(stated.direction);
         let direction = if far.is_some() { direction } else { direction.unreceiving() };
-        Self { far, direction }
+        Self { far, direction, rtcp_mux: stated.rtcp_mux }
     }
 }
 
@@ -124,13 +156,17 @@ pub struct AnchorSide {
     /// descriptions in effect.
     #[serde(default, skip_serializing_if = "Direction::is_sendrecv")]
     pub direction: Direction,
+    /// Whether this side's party states `a=rtcp-mux`, by the last of its
+    /// descriptions in effect.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rtcp_mux: bool,
     /// What the shell was last told of this side.
     pub stated: Option<Told>,
 }
 
 impl AnchorSide {
     fn new(local: SocketAddr) -> Self {
-        Self { local, far: None, direction: Direction::SendRecv, stated: None }
+        Self { local, far: None, direction: Direction::SendRecv, rtcp_mux: false, stated: None }
     }
 }
 
@@ -147,7 +183,14 @@ impl CallAnchor {
     /// The grant of a session whose caller side the relay receives at
     /// `caller` and whose callee side at `callee`, with no far address known.
     pub fn granted(caller: SocketAddr, callee: SocketAddr) -> Self {
-        Self { caller: AnchorSide::new(caller), callee: AnchorSide::new(callee), offered: None }
+        Self {
+            caller: AnchorSide::new(caller),
+            callee: AnchorSide::new(callee),
+            offered: None,
+            early: Vec::new(),
+            ranked: 0,
+            answered: false,
+        }
     }
 
     fn side_mut(&mut self, side: AnchorSideId) -> &mut AnchorSide {

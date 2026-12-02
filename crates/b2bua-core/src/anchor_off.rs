@@ -5,7 +5,8 @@
 
 use std::ops::Range;
 
-use call::Call;
+use call::{Call, DialogId};
+use sip_message::SipResponse;
 
 use crate::effects::{HandlerEffects, OutboundSipEffect};
 use crate::rules::relay::{Author, Carried};
@@ -14,6 +15,7 @@ use crate::rules::relay::{Author, Carried};
 pub(crate) fn anchor_on_leg(
     _call: &mut Call,
     _leg_id: &str,
+    _dialog: Option<&DialogId>,
     _author: Author<'_>,
     _carried: Carried,
     body: Vec<u8>,
@@ -46,6 +48,15 @@ pub(crate) fn offer_refused(_call: &mut Call, _leg_id: &str) {}
 
 /// Leaves the call and its effects as they are.
 pub(crate) fn state_far_addresses(_call: &mut Call, _effects: &mut HandlerEffects) {}
+
+/// Leaves the call and its effects as they are.
+pub(crate) fn callee_responded(
+    _call: &mut Call,
+    _effects: &mut HandlerEffects,
+    _leg_id: &str,
+    _resp: &SipResponse,
+) {
+}
 
 /// No rule: no call holds a relay session without the feature.
 pub(crate) fn session_gone_rules() -> Vec<b2bua_sdk::model::RuleDefinition> {

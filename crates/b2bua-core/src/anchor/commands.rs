@@ -5,42 +5,88 @@
 use call::Call;
 
 use super::{
-    anchor_of, session_name, session_owed, set_anchor, AnchorCommand, AnchorSideId, Far,
-    PartyAddress, Release, Told, Unaddressed,
+    anchor_of, directions, early, session_name, session_owed, set_anchor, AnchorCommand,
+    AnchorSide, AnchorSideId, CallAnchor, Direction, Far, PartyAddress, Release, Told, Unaddressed,
 };
 use crate::effects::{FireAndForgetEffect, HandlerEffects};
 use crate::obligations::{Obligation, ObligationKind};
 
 /// Tell the shell, through `effects`, each side of `call`'s anchor whose far
-/// address or direction it was not told yet, the caller side's first, and
-/// note it told: an IP literal as [`AnchorCommand::Far`], a domain as
-/// [`AnchorCommand::Unaddressed`], once while the side names a domain,
-/// whatever its direction. A call carrying no grant, a side with no far address, and
-/// a side told already are left as they are. Idempotent.
+/// address or direction in effect ([`in_effect`]) it was not told yet, the
+/// caller side's first, and note it told: an IP literal as
+/// [`AnchorCommand::Far`], a domain as [`AnchorCommand::Unaddressed`], once
+/// while the side names a domain, whatever its direction. The early dialogs
+/// `call` no longer holds alive leave the table first. A call carrying no
+/// grant, a side with no far address, and a side told already are left as
+/// they are: a side is told only what changed. Idempotent.
 pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     let Some(mut anchor) = anchor_of(call) else { return };
-    let mut told = false;
-    for id in [AnchorSideId::Caller, AnchorSideId::Callee] {
-        let session = session_name(call);
+    let mut changed = !anchor.answered && early::prune(&mut anchor, call);
+    let session = session_name(call);
+    let sides = [AnchorSideId::Caller, AnchorSideId::Callee];
+    for (id, now) in sides.into_iter().zip(in_effect(&anchor)) {
+        let Some(now) = now else { continue };
         let side = anchor.side_mut(id);
-        let Some(far) = side.far else { continue };
-        let now = Told { far, direction: side.direction };
         let before = side.stated.replace(now);
         if before == Some(now) {
             continue;
         }
-        told = true;
-        let command = match far {
+        changed = true;
+        let command = match now.far {
             PartyAddress::At { rtp, rtcp } => {
-                AnchorCommand::Far(Far::new(session, id, rtp, rtcp, side.direction))
+                AnchorCommand::Far(Far::new(session, id, rtp, rtcp, now.direction))
             }
-            PartyAddress::Named if before.is_some_and(|b| b.far == far) => continue,
+            PartyAddress::Named if before.is_some_and(|b| b.far == now.far) => continue,
             PartyAddress::Named => AnchorCommand::Unaddressed(Unaddressed::new(session, id)),
         };
         effects.fire_and_forget.push(FireAndForgetEffect::Anchor(command));
     }
-    if told {
+    if changed {
         set_anchor(call, &anchor);
+    }
+}
+
+/// What the relay is to hold of each side of `anchor`, the caller side's
+/// first; `None` for a side with no far address. Before the answer the
+/// callee side's is the attached early dialog's ([`early::attached`]), and
+/// both directions are narrowed by what may cross before the answer
+/// ([`directions`]). A side receives RTCP on its RTP address once both
+/// parties state `a=rtcp-mux` (RFC 5761 §5.1.1).
+pub(super) fn in_effect(anchor: &CallAnchor) -> [Option<Told>; 2] {
+    let attached = (!anchor.answered).then(|| early::attached(anchor)).flatten();
+    let caller = Party::of(&anchor.caller);
+    let callee = match attached.and_then(|d| d.stated) {
+        Some(stated) => {
+            Party { far: stated.far, direction: stated.direction, rtcp_mux: stated.rtcp_mux }
+        }
+        None => Party::of(&anchor.callee),
+    };
+    let allowed = directions::before_answer(attached.and_then(|d| d.early_media));
+    let [to_caller, to_callee] = directions::told(caller.direction, callee.direction, allowed);
+    let muxed = caller.rtcp_mux && callee.rtcp_mux;
+    [caller.told(to_caller, muxed), callee.told(to_callee, muxed)]
+}
+
+/// What a side's party states, as the relay is to hold it.
+struct Party {
+    far: Option<PartyAddress>,
+    direction: Direction,
+    rtcp_mux: bool,
+}
+
+impl Party {
+    fn of(side: &AnchorSide) -> Self {
+        Self { far: side.far, direction: side.direction, rtcp_mux: side.rtcp_mux }
+    }
+
+    /// The party told flowing `direction`, its RTCP on its RTP address where
+    /// `muxed`.
+    fn told(&self, direction: Direction, muxed: bool) -> Option<Told> {
+        let far = match self.far? {
+            PartyAddress::At { rtp, .. } if muxed => PartyAddress::At { rtp, rtcp: Some(rtp) },
+            far => far,
+        };
+        Some(Told { far, direction })
     }
 }
 

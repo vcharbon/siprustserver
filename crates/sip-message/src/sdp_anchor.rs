@@ -12,7 +12,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 
-use crate::sdp_address::{address_type, connection_ip, stated_rtcp};
+use crate::sdp_address::{address_type, connection_ip, multiplexes, rtcp_received_at};
 use crate::sdp_doc::{extract_direction, media_line, parse_sdp_body, MediaLine, SdpDirection};
 
 /// What an author states of its anchored stream.
@@ -25,15 +25,20 @@ pub struct AnchoredStream {
     /// The direction its attributes state, media-level over session-level,
     /// `sendrecv` where neither states one (RFC 3264 §6.1).
     pub direction: SdpDirection,
+    /// Whether the stream states `a=rtcp-mux` (RFC 5761 §5.1.1): its author
+    /// takes RTCP on its RTP address once the other party's description in
+    /// the exchange states it too.
+    pub rtcp_mux: bool,
 }
 
 /// Where an author says it receives the anchored stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StreamAddress {
-    /// RTP at this IP literal and port, and RTCP at `rtcp`: the stream's own
-    /// `a=rtcp` (RFC 3605 §2.1), else the port above RTP's (RFC 3550 §11),
-    /// an `a=rtcp` on port 0 or at the unspecified address standing for
-    /// none; `None` on RTP port 65535 with no `a=rtcp` to use.
+    /// RTP at this IP literal and port, and RTCP at `rtcp` when it does not
+    /// multiplex: the stream's own `a=rtcp` (RFC 3605 §2.1), else the port
+    /// above RTP's (RFC 3550 §11), an `a=rtcp` on port 0 or at the
+    /// unspecified address standing for none; `None` for an `a=rtcp`
+    /// naming a domain, and on RTP port 65535 with no `a=rtcp` to use.
     At { rtp: SocketAddr, rtcp: Option<SocketAddr> },
     /// At an address that is no IP literal of its address type (a domain
     /// name, RFC 4566 §5.7), which the stack does not resolve.
@@ -67,14 +72,13 @@ pub fn anchored_stream(sdp: &[u8]) -> Option<AnchoredStream> {
         Some(ip) => Some(received_at(media, SocketAddr::new(ip, port))),
         None => Some(StreamAddress::Named),
     });
-    Some(AnchoredStream { address, direction })
+    Some(AnchoredStream { address, direction, rtcp_mux: multiplexes(media) })
 }
 
-/// The stream `media` receives RTP of at `rtp`, with where it receives RTCP.
+/// The stream `media` receives RTP of at `rtp`, with where it receives RTCP
+/// when it does not multiplex ([`rtcp_received_at`]).
 fn received_at(media: &MediaLine, rtp: SocketAddr) -> StreamAddress {
-    let usable = |rtcp: &SocketAddr| !rtcp.ip().is_unspecified() && rtcp.port() != 0;
-    let above = || rtp.port().checked_add(1).map(|port| SocketAddr::new(rtp.ip(), port));
-    StreamAddress::At { rtp, rtcp: stated_rtcp(media, rtp).filter(usable).or_else(above) }
+    StreamAddress::At { rtp, rtcp: rtcp_received_at(media, rtp) }
 }
 
 /// `sdp` with its anchored stream received at `at`:

@@ -12,6 +12,7 @@ mod failover;
 mod flows_fixture;
 mod foreign_family;
 mod forked;
+mod forked_cap;
 mod held_party;
 mod hold;
 mod kept_packet;

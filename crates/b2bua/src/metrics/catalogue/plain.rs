@@ -143,6 +143,13 @@ plain_counters! {
         "b2bua_going_away_absorbed_total",
         "asynchronous triggers (timer fire / transaction timeout / internal-event fold) absorbed on a Terminating or Terminated call because the rule they matched is not a teardown rule; the race between a call's own clocks and its teardown, not a fault",
     ) => going_away_absorbed, bump_going_away_absorbed, going_away_absorbed_total;
+    // An anchored call's early dialogs past the table's cap a leg: the
+    // oldest one that was not attached left the table, so the relay can no
+    // longer be told its far address before the answer.
+    EARLY_DIALOGS_UNTRACKED = (
+        "b2bua_early_dialogs_untracked_total",
+        "early dialogs of a dialled leg an anchored call stopped tracking, the oldest one not attached, for a new one past the cap of early dialogs a leg; a callee forking past the cap",
+    ) => early_dialogs_untracked, bump_early_dialogs_untracked, early_dialogs_untracked_total;
     LATE_PRACK_ANSWERED = (
         "b2bua_late_prack_answered_total",
         "PRACKs that reached this node after their call's release and named a reliable provisional it showed, answered 200 (RFC 3262 §3); the caller's PRACK crossing the final",

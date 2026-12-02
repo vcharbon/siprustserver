@@ -4,21 +4,23 @@
 
 use std::ops::Range;
 
-use call::{Call, Leg};
+use call::{Call, DialogId, Leg};
 use sip_message::{anchor_description, anchored_stream, Bytes};
 
-use super::{anchor_of, facing, session_owed, set_anchor, Statement};
+use super::{anchor_of, facing, session_owed, set_anchor, EarlyKey, Statement};
 use crate::effects::{OutboundBody, OutboundSipEffect};
 use crate::rules::relay::{Author, Carried};
 
 /// `body`, holding a description at `description` written by `author`, as it
-/// leaves on `leg_id` of an anchored `call`, with where `body` then holds the
-/// description: moved onto the side facing `leg_id`, the author's side noting
-/// what a peer author states. A description outside any exchange, a body
-/// holding none, and a call carrying no anchor leave as they are.
+/// leaves on `leg_id` of an anchored `call` inside its dialog `dialog`, with
+/// where `body` then holds the description: moved onto the side facing
+/// `leg_id`, the author's side noting what a peer author states. A
+/// description outside any exchange, a body holding none, and a call
+/// carrying no anchor leave as they are.
 pub fn anchor_on_leg(
     call: &mut Call,
     leg_id: &str,
+    dialog: Option<&DialogId>,
     author: Author<'_>,
     carried: Carried,
     body: Vec<u8>,
@@ -27,8 +29,12 @@ pub fn anchor_on_leg(
     let Some(range) = description.clone().filter(|_| carried != Carried::Outside) else {
         return (body, description);
     };
+    let early = match author {
+        Author::Leg(from) => spoken_in(call, from, leg_id, dialog),
+        Author::Stack => None,
+    };
     let moved =
-        body.get(range.clone()).and_then(|sdp| anchored(call, leg_id, author, carried, sdp));
+        body.get(range.clone()).and_then(|sdp| anchored(call, leg_id, author, early, carried, sdp));
     let Some(moved) = moved else {
         return (body, description);
     };
@@ -59,7 +65,8 @@ pub fn anchor_dialled_invite(
     }
     let caller = call.a_leg.leg_id.clone();
     let author = by.unwrap_or(Author::Leg(&caller));
-    let Some(moved) = anchored(call, &leg.leg_id, author, Carried::Opening, req.body()) else {
+    let Some(moved) = anchored(call, &leg.leg_id, author, None, Carried::Opening, req.body())
+    else {
         return;
     };
     if let Ok(dialled) = req.thaw().with_body(Bytes::from(moved)).freeze() {
@@ -69,12 +76,14 @@ pub fn anchor_dialled_invite(
 }
 
 /// `sdp`, standing `carried`, moved onto the side of `call`'s anchor facing
-/// `leg_id`, the side facing a peer `author` noting what it states
-/// ([`super::exchange`]); `None` when `call` carries no anchor.
+/// `leg_id`, the side facing a peer `author` noting what it states inside
+/// the early dialog `early` where it spoke in one ([`super::exchange`]);
+/// `None` when `call` carries no anchor.
 fn anchored(
     call: &mut Call,
     leg_id: &str,
     author: Author<'_>,
+    early: Option<EarlyKey>,
     carried: Carried,
     sdp: &[u8],
 ) -> Option<Vec<u8>> {
@@ -83,10 +92,25 @@ fn anchored(
     if let Author::Leg(from) = author {
         let before = anchor.clone();
         let stated = anchored_stream(sdp).map(Statement::from);
-        super::exchange::note(&mut anchor, facing(call, from), carried, stated);
+        super::exchange::note(&mut anchor, facing(call, from), early, carried, stated);
         if anchor != before {
             set_anchor(call, &anchor);
         }
     }
     Some(moved)
+}
+
+/// The early dialog of `from`, a leg the stack dials, that a description
+/// leaving on the caller's leg `leg_id` inside her dialog `dialog` was
+/// spoken in: the callee dialog of `from` that dialog fronts, the one it
+/// showed last where it fronts several (RFC 3261 §12.1.2). `None` for a
+/// description that leaves on another leg or names no such dialog.
+fn spoken_in(call: &Call, from: &str, leg_id: &str, dialog: Option<&DialogId>) -> Option<EarlyKey> {
+    if call.a_leg.leg_id != leg_id || call.a_leg.leg_id == from {
+        return None;
+    }
+    let ours = &dialog?.our_tag;
+    let front = call.a_leg.dialogs.iter().find(|d| d.our_tag == *ours)?;
+    let fronted = front.fronts.iter().rev().find(|f| f.leg_id == from)?;
+    Some(EarlyKey::new(from, fronted.peer_tag.clone()))
 }

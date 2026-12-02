@@ -36,18 +36,53 @@ pub(crate) fn attribute<'a>(media: &'a MediaLine, name: &str) -> Option<&'a str>
     })
 }
 
-/// Where `media`'s `a=rtcp` says its author receives RTCP (RFC 3605 §2.1):
-/// the attribute's port, at the address it states, an IP literal of its
-/// address type, or at `rtp`'s IP where it states none. `None` where
-/// `media` has no `a=rtcp` with a port, or its address is no such literal
-/// (a domain): no address the description states.
-pub(crate) fn stated_rtcp(media: &MediaLine, rtp: SocketAddr) -> Option<SocketAddr> {
+/// Where `media`, its RTP received at `rtp`, receives RTCP when RTP and
+/// RTCP are not multiplexed, the one reading every reader of a stream's
+/// RTCP takes:
+///
+/// - its `a=rtcp` (RFC 3605 §2.1): the attribute's port, at the address it
+///   states, an IP literal of its address type, or at `rtp`'s IP where it
+///   states none; one naming a domain (RFC 4566 §5.7), which the stack does
+///   not resolve, gives `None`: no address a datagram can be sent to;
+/// - else the port above RTP's (RFC 3550 §11), `None` above port 65535.
+///
+/// An `a=rtcp` with no port number, on port 0 or at the unspecified address
+/// (an ICE placeholder) stands for none, and RTCP is on the port above.
+/// Whether the party multiplexes RTCP on its RTP port is [`multiplexes`].
+pub(crate) fn rtcp_received_at(media: &MediaLine, rtp: SocketAddr) -> Option<SocketAddr> {
+    let above = || rtp.port().checked_add(1).map(|port| SocketAddr::new(rtp.ip(), port));
+    match stated_rtcp(media, rtp) {
+        Some(StatedRtcp::At(at)) if !at.ip().is_unspecified() && at.port() != 0 => Some(at),
+        Some(StatedRtcp::Named) => None,
+        Some(StatedRtcp::At(_)) | None => above(),
+    }
+}
+
+/// Whether `media` states `a=rtcp-mux`: its author can take RTCP on its RTP
+/// port (RFC 5761 §5.1.1). It multiplexes only once the other party's
+/// description in the exchange states it too.
+pub(crate) fn multiplexes(media: &MediaLine) -> bool {
+    attribute(media, "rtcp-mux").is_some()
+}
+
+/// What an `a=rtcp` states of where its author receives RTCP.
+enum StatedRtcp {
+    At(SocketAddr),
+    Named,
+}
+
+/// What `media`'s `a=rtcp` states (RFC 3605 §2.1): its port at the IP
+/// literal it states, or at `rtp`'s IP where it states none, or a domain.
+/// `None` where `media` has no `a=rtcp` with a port number.
+fn stated_rtcp(media: &MediaLine, rtp: SocketAddr) -> Option<StatedRtcp> {
     let mut fields = crate::whitespace::split(attribute(media, "rtcp")?);
     let port = fields.next()?.parse::<u16>().ok()?;
     let rest: Vec<&str> = fields.collect();
-    let ip = match rest.is_empty() {
-        true => rtp.ip(),
-        false => connection_ip(&rest.join(" "))?,
-    };
-    Some(SocketAddr::new(ip, port))
+    if rest.is_empty() {
+        return Some(StatedRtcp::At(SocketAddr::new(rtp.ip(), port)));
+    }
+    Some(match connection_ip(&rest.join(" ")) {
+        Some(ip) => StatedRtcp::At(SocketAddr::new(ip, port)),
+        None => StatedRtcp::Named,
+    })
 }

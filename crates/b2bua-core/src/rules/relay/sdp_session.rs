@@ -169,7 +169,7 @@ pub fn continue_on_leg(
     policy: &dyn SdpFormPolicy,
 ) -> Vec<u8> {
     let (body, description) =
-        crate::anchor::anchor_on_leg(call, leg_id, author, carried, body, description);
+        crate::anchor::anchor_on_leg(call, leg_id, dialog, author, carried, body, description);
     let call_restated = has_restated(call);
     let formed = Formed { policy, call_restated };
     let caller = call.a_leg.leg_id == leg_id;

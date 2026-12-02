@@ -5,7 +5,7 @@
 
 use std::net::SocketAddr;
 
-use crate::sdp_address::{attribute, connection_ip, stated_rtcp};
+use crate::sdp_address::{connection_ip, multiplexes, rtcp_received_at};
 use crate::sdp_doc::{extract_direction, extract_rtpmaps, parse_sdp_body, MediaLine, SdpDirection};
 
 /// What a description states of its first audio stream.
@@ -16,10 +16,14 @@ pub struct StatedStream {
     /// unspecified address (a hold, RFC 3264 §8.4), or at an address that
     /// is no IP literal.
     pub rtp: Option<SocketAddr>,
-    /// Where its author receives RTCP: an `a=rtcp`'s port and address (RFC
-    /// 3605 §2.1), the RTP address under `a=rtcp-mux` (RFC 5761 §5.1.1),
-    /// else the port above the RTP one (RFC 3550 §11).
+    /// Where its author receives RTCP when it does not multiplex: an
+    /// `a=rtcp`'s port and address (RFC 3605 §2.1), else the port above the
+    /// RTP one (RFC 3550 §11); `None` with no RTP address, for an `a=rtcp`
+    /// naming a domain, and above port 65535.
     pub rtcp: Option<SocketAddr>,
+    /// Whether it states `a=rtcp-mux` (RFC 5761 §5.1.1): it takes RTCP on
+    /// its RTP address once the other party's description states it too.
+    pub rtcp_mux: bool,
     pub direction: SdpDirection,
     /// The payload types of its `m=` line that are numbers of 0 to 127.
     pub payload_types: Vec<u8>,
@@ -48,7 +52,8 @@ pub fn first_audio_stream(body: &[u8]) -> Option<StatedStream> {
         .collect();
     Some(StatedStream {
         rtp,
-        rtcp: rtp.map(|at| rtcp_address(media, at)),
+        rtcp: rtp.and_then(|at| rtcp_received_at(media, at)),
+        rtcp_mux: multiplexes(media),
         direction: extract_direction(&doc, media),
         payload_types,
         rtpmaps,
@@ -61,17 +66,6 @@ fn rtp_address(media: &MediaLine, session_c: Option<&str>) -> Option<SocketAddr>
     let port = u16::try_from(media.port?).ok().filter(|port| *port != 0)?;
     let ip = connection_ip(media.c_line.as_deref().or(session_c)?)?;
     (!ip.is_unspecified()).then_some(SocketAddr::new(ip, port))
-}
-
-/// Where `media`, its RTP received at `rtp`, receives RTCP.
-fn rtcp_address(media: &MediaLine, rtp: SocketAddr) -> SocketAddr {
-    if let Some(stated) = stated_rtcp(media, rtp) {
-        return stated;
-    }
-    if attribute(media, "rtcp-mux").is_some() {
-        return rtp;
-    }
-    SocketAddr::new(rtp.ip(), rtp.port().saturating_add(1))
 }
 
 #[cfg(test)]

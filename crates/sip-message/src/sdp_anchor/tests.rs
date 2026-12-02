@@ -21,7 +21,7 @@ fn at(rtp: &str) -> Option<AnchoredStream> {
 }
 
 fn stated(address: Option<StreamAddress>, direction: SdpDirection) -> Option<AnchoredStream> {
-    Some(AnchoredStream { address, direction })
+    Some(AnchoredStream { address, direction, rtcp_mux: false })
 }
 
 #[test]
@@ -71,10 +71,10 @@ fn a_streams_direction_stands_over_the_sessions() {
 }
 
 /// The anchored stream's `a=rtcp` states its RTCP address (RFC 3605 §2.1):
-/// its port at the stream's IP, or at the address it names. One no datagram
-/// can be sent to, on port 0 or at the unspecified address (an ICE
-/// placeholder), and one naming a domain, an address the description does
-/// not state, leave RTCP on the port above.
+/// its port at the stream's IP, or at the address it names. One on port 0
+/// or at the unspecified address (an ICE placeholder) leaves RTCP on the
+/// port above; one naming a domain, which the stack does not resolve,
+/// states no RTCP address a datagram can reach.
 #[test]
 fn an_rtcp_attribute_states_the_rtcp_address() {
     let rtp: SocketAddr = "192.0.2.10:49170".parse().unwrap();
@@ -90,11 +90,22 @@ fn an_rtcp_attribute_states_the_rtcp_address() {
     let above = Some("192.0.2.10:49171".parse().unwrap());
     assert_eq!(rtcp_of(with("a=rtcp:9 IN IP4 0.0.0.0")), above, "the unspecified address");
     assert_eq!(rtcp_of(with("a=rtcp:0")), above, "port 0");
-    assert_eq!(rtcp_of(with("a=rtcp:53020 IN IP4 rtcp.example.com")), above, "a domain");
+    assert_eq!(rtcp_of(with("a=rtcp:53020 IN IP4 rtcp.example.com")), None, "a domain");
     let top = "v=0\r\nc=IN IP4 192.0.2.10\r\nm=audio 65535 RTP/AVP 0\r\n";
     let top_rtp = "192.0.2.10:65535".parse().unwrap();
     let no_port_above = Some(StreamAddress::At { rtp: top_rtp, rtcp: None });
     assert_eq!(anchored_stream(top.as_bytes()), stated(no_port_above, SdpDirection::SendRecv));
+}
+
+/// `a=rtcp-mux` is read apart from the RTCP address: a party multiplexes only
+/// once both descriptions of the exchange state it (RFC 5761 §5.1.1).
+#[test]
+fn rtcp_mux_is_read_beside_the_rtcp_address() {
+    let sdp = "v=0\r\nc=IN IP4 192.0.2.10\r\nm=audio 49170 RTP/AVP 0\r\na=rtcp-mux\r\n";
+    let rtcp = Some("192.0.2.10:49171".parse().unwrap());
+    let address = Some(StreamAddress::At { rtp: "192.0.2.10:49170".parse().unwrap(), rtcp });
+    let muxed = AnchoredStream { address, direction: SdpDirection::SendRecv, rtcp_mux: true };
+    assert_eq!(anchored_stream(sdp.as_bytes()), Some(muxed));
 }
 
 #[test]
