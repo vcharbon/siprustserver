@@ -1,3 +1,4 @@
+use sip_message::header::HeaderName;
 use sip_message::SipParserLimits;
 
 use super::tests::{
@@ -121,6 +122,152 @@ fn an_edit_stating_a_headers_current_lines_changes_nothing() {
     let (built, result) = final_through(restating_same, &[("X-Same", "v"), ("X-Kept", "k")]);
     assert_eq!(response_of(&result).image(), built.image(), "the final leaves as built");
     assert!(noted(&result).is_empty(), "nothing noted");
+}
+
+/// What a line takes beside its value: the name's separator, `": "`.
+const SEPARATOR: usize = 2;
+
+/// The line bound a node's parser limits set in the tests of a node limit.
+const NODE_LINE: usize = 100;
+
+/// `Subject` by its compact name `s`, its line at the node's line bound as
+/// the edit names it.
+fn compact_subject(_: &Outbound<'_>) -> Rewrite {
+    let value = "x".repeat(NODE_LINE - "s".len() - SEPARATOR);
+    Rewrite { edits: vec![Edit::set("s", vec![value])], notes: Vec::new() }
+}
+
+/// The copy is what is measured: a line within the node's line bound under
+/// the compact name the edit used is past it as the copy writes it, under
+/// the header's long form, and the final leaves as built.
+#[test]
+fn a_line_is_measured_as_the_copy_writes_it() {
+    let mut config = config_with(compact_subject);
+    config.parser_limits.max_header_length = NODE_LINE;
+    let call = call_of(&config, "compact");
+    let built = final_of(&call, 486, &[]);
+    let effects = vec![effect(OutboundBody::Response(built.clone()), Provenance::Relayed)];
+    let result = rewritten(call, effects, &config);
+    assert_discarded(&built, &result);
+}
+
+/// `Subject` by its compact name, its line at the first-ingress line bound
+/// as the edit names it.
+fn compact_subject_at_first_ingress(_: &Outbound<'_>) -> Rewrite {
+    let bound = SipParserLimits::DEFAULT.first_ingress.header_length;
+    let value = "x".repeat(bound - "s".len() - SEPARATOR);
+    Rewrite { edits: vec![Edit::set("s", vec![value])], notes: Vec::new() }
+}
+
+/// A new request's line is measured as the copy writes it against the bound
+/// its next hop reads it under at first ingress.
+#[test]
+fn a_new_requests_line_is_measured_as_the_copy_writes_it() {
+    let config = config_with(compact_subject_at_first_ingress);
+    let call = call_of(&config, "compact-new");
+    let built = caller_of(&call);
+    assert!(built.to().tag().is_none(), "a new request");
+    let effects = vec![effect(OutboundBody::Request(built.clone()), Provenance::Relayed)];
+    let result = rewritten(call, effects, &config);
+    assert_eq!(request_of(&result).image(), built.image(), "the request leaves as built");
+    assert_eq!(noted(&result), [Noted { face: Face::Originator, note: DISCARDED }]);
+}
+
+/// Removals of headers the final does not carry, more than a head holds.
+fn removing_absent(_: &Outbound<'_>) -> Rewrite {
+    let edits = (0..HEAD_LINES * 4).map(|n| Edit::remove(format!("X-Absent-{n}"))).collect();
+    Rewrite { edits, notes: Vec::new() }
+}
+
+/// The edit set is held to what a head may hold before any edit is applied:
+/// removals past it leave the final as built, noted, though none of them
+/// names a header the final carries.
+#[test]
+fn an_edit_set_past_what_a_head_holds_is_discarded_before_it_is_applied() {
+    let (built, result) = final_through(removing_absent, &[]);
+    assert_discarded(&built, &result);
+}
+
+/// How far past the lines a head holds the final the stack built is.
+const PAST_THE_HEAD: usize = 8;
+
+/// `X-Pad-<n>` lines enough to bring a final past the lines a head holds.
+fn pads() -> Vec<(String, String)> {
+    (0..HEAD_LINES + PAST_THE_HEAD).map(|n| (format!("X-Pad-{n}"), "1".to_string())).collect()
+}
+
+fn removing_a_pad(_: &Outbound<'_>) -> Rewrite {
+    Rewrite { edits: vec![Edit::remove("X-Pad-0")], notes: Vec::new() }
+}
+
+fn restating_a_pad(_: &Outbound<'_>) -> Rewrite {
+    Rewrite { edits: vec![Edit::set("X-Pad-1", vec!["2".into()])], notes: Vec::new() }
+}
+
+fn adding_a_line(_: &Outbound<'_>) -> Rewrite {
+    Rewrite { edits: vec![Edit::set("X-Added", vec!["1".into()])], notes: Vec::new() }
+}
+
+/// An edit set that makes a message no worse is applied: a final the stack
+/// built past the lines a head holds loses the header a removal names, and
+/// takes a header's new line in place of its old one, nothing noted; an edit
+/// that adds a line to it leaves it as built, noted.
+#[test]
+fn a_final_built_past_the_head_takes_the_edits_that_make_it_no_worse() {
+    let pads = pads();
+    let extra: Vec<(&str, &str)> = pads.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    let (_, result) = final_through(removing_a_pad, &extra);
+    let sent = response_of(&result);
+    assert!(sent.raw(HeaderName::from("X-Pad-0")).next().is_none(), "the removal applied");
+    assert!(noted(&result).is_empty(), "nothing noted");
+    let (_, result) = final_through(restating_a_pad, &extra);
+    let sent = response_of(&result);
+    let lines: Vec<&str> = sent.raw(HeaderName::from("X-Pad-1")).collect();
+    assert_eq!(lines, ["2"], "the new line in place of the old");
+    assert!(noted(&result).is_empty(), "nothing noted");
+    let (built, result) = final_through(adding_a_line, &extra);
+    assert_discarded(&built, &result);
+}
+
+/// A line longer than the node's line bound, as a peer's final may bring.
+fn longer_than_the_bound() -> String {
+    "y".repeat(NODE_LINE * 2)
+}
+
+fn setting_a_line_as_long(_: &Outbound<'_>) -> Rewrite {
+    let value = "z".repeat(NODE_LINE * 2 - "X-Other".len() + "X-Long".len());
+    Rewrite { edits: vec![Edit::set("X-Other", vec![value])], notes: Vec::new() }
+}
+
+fn setting_a_line_longer(_: &Outbound<'_>) -> Rewrite {
+    Rewrite {
+        edits: vec![Edit::set("X-Other", vec!["z".repeat(NODE_LINE * 3)])],
+        notes: Vec::new(),
+    }
+}
+
+/// A final the stack built with a line past the node's line bound takes a
+/// line no longer than its own longest; a longer one leaves it as built.
+#[test]
+fn a_final_built_with_a_long_line_takes_a_line_no_longer() {
+    let long = longer_than_the_bound();
+    for (point, applied) in
+        [(setting_a_line_as_long as OutboundRewrite, true), (setting_a_line_longer, false)]
+    {
+        let mut config = config_with(point);
+        config.parser_limits.max_header_length = NODE_LINE;
+        let call = call_of(&config, "long-built");
+        let built = final_of(&call, 486, &[("X-Long", &long)]);
+        let effects = vec![effect(OutboundBody::Response(built.clone()), Provenance::Relayed)];
+        let result = rewritten(call, effects, &config);
+        if applied {
+            let sent = response_of(&result);
+            assert!(sent.raw(HeaderName::from("X-Other")).next().is_some(), "the line applied");
+            assert!(noted(&result).is_empty(), "nothing noted");
+        } else {
+            assert_discarded(&built, &result);
+        }
+    }
 }
 
 fn panicking(_: &Outbound<'_>) -> Rewrite {

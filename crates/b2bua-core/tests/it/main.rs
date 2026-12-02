@@ -13,6 +13,7 @@ mod evidence_triggers;
 mod fork_straggler_rules;
 mod lifecycle_transition_trace;
 mod media_leg_advertisement;
+mod rewrite_past_the_head;
 mod rules;
 mod service_macro;
 mod services;
