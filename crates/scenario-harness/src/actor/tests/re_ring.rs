@@ -6,12 +6,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sip_message::sniff;
-use sip_net_testkit::{Fate, SendFate};
+use sip_net_testkit::{Fate, RecordedSipEntry, SendFate};
 
 use super::testkit::{caller_spec, scripted_spec};
 use crate::actor::*;
 use crate::realcall::{CallCtx, CallEnv, LostMessage};
-use crate::{Harness, SIMULATED_TRANSIT_DELAY_MS};
+use crate::{Agent, Harness, OFFER_SDP, SIMULATED_TRANSIT_DELAY_MS};
 
 /// Bob rings then stays silent; the call's loss notes report his 180 lost
 /// on send, though the fabric delivered it. He rings again, so alice hears a
@@ -61,8 +61,8 @@ async fn a_silent_callee_whose_ring_was_lost_rings_again() {
     h.finish().await;
 }
 
-/// How long the held callee rings before it answers: off every multiple of
-/// T1, so no re-ring falls on the answer's instant.
+/// How long a callee rings before it answers: off every multiple of T1, so
+/// no re-ring falls on the answer's instant.
 const RING_FOR: Duration = Duration::from_millis(2200);
 
 /// More copies of the ring than a call ringing [`RING_FOR`] sends at one
@@ -120,18 +120,94 @@ async fn a_callee_whose_every_ring_is_lost_rings_again_once_per_t1() {
     h.note_losses(ctx.loss_notes(), &alice, &[&bob]);
     let verdict = run_built_actor_call(call, &env, &ctx).await;
 
-    let rings: Vec<_> = h
-        .wire_entries()
-        .into_iter()
-        .filter(|e| e.from == bob.addr() && sniff::identity(&e.raw).status == Some(180))
-        .collect();
+    let rings = rings_sent(&h, &bob);
     let sent: Vec<u64> = rings.iter().map(|e| e.sent_ms).collect();
-    assert!(rings.len() >= 2, "the callee rang again: {sent:?}");
     assert!(rings.iter().all(|e| !e.delivered), "every ring was lost: {sent:?}");
-    let t1 = u64::try_from(T1.as_millis()).unwrap();
-    assert!(sent.windows(2).all(|w| w[1] - w[0] >= t1), "rings T1 apart: {sent:?}");
-    let per_t1 = usize::try_from(RING_FOR.as_millis() / T1.as_millis()).unwrap();
-    assert!(rings.len() <= 1 + per_t1, "at most one ring per T1 of ringing: {sent:?}");
+    assert_eq!(sent, [100, 600, 1100, 1600, 2100], "the ring, then one copy per T1");
     assert_eq!(verdict.branch(), Some("answered"), "{verdict:?}");
+    h.finish().await;
+}
+
+/// The 180s `callee` sent, in the order sent.
+fn rings_sent(h: &Harness, callee: &Agent) -> Vec<RecordedSipEntry> {
+    let ring = |e: &RecordedSipEntry| sniff::identity(&e.raw).status == Some(180);
+    h.wire_entries().into_iter().filter(|e| e.from == callee.addr() && ring(e)).collect()
+}
+
+/// Fold each datagram lost to or from bob into `obs`, on his leg: a call
+/// whose caller no actor plays.
+fn fold_losses_on_bob(ctx: &CallCtx, obs: &ObservedState) {
+    let obs = obs.clone();
+    ctx.loss_notes().watch(move |message| {
+        if message.leg.as_deref() == Some("bob") {
+            let lost = Observation::Lost { leg: "bob", message: message.clone() };
+            obs.record(lost, tokio::time::Instant::now());
+        }
+    });
+}
+
+/// When the caller of [`a_callee_ringing_a_resent_invite_rings_each_early_dialog_once_per_round`]
+/// sends her INVITE again: between the callee's rounds of re-rings, so no copy
+/// the INVITE draws shares an instant with one.
+const RESENT_AT: [u64; 4] = [250, 750, 1250, 1750];
+
+/// A callee that rings on the INVITE's arrival, sends no `100 Trying`, and
+/// answers [`RING_FOR`] later; the caller sends her INVITE again at each of
+/// [`RESENT_AT`], and each copy draws the callee's last provisional again
+/// (RFC 3261 §17.2.1). The network loses every ring and every drawn copy.
+/// Each round of re-rings sends one copy for the early dialog however many
+/// copies of its ring were lost since the last round, T1 after the previous
+/// round, and the call is answered and hung up.
+#[tokio::test(start_paused = true)]
+async fn a_callee_ringing_a_resent_invite_rings_each_early_dialog_once_per_round() {
+    let bob_addr: SocketAddr = "127.0.0.1:5070".parse().unwrap();
+    let h = Harness::with_transit_delay_and_send_fate(
+        "actor-re-ring-resent-invite",
+        SIMULATED_TRANSIT_DELAY_MS,
+        lose_the_rings_of(bob_addr),
+    );
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let alice_task = {
+        let (alice, bob) = (alice.clone(), bob.clone());
+        tokio::spawn(async move {
+            let start = tokio::time::Instant::now();
+            let mut call = alice.invite(&bob).with_sdp(OFFER_SDP).send().await;
+            for at in RESENT_AT {
+                tokio::time::sleep_until(start + Duration::from_millis(at)).await;
+                call.retransmit().await;
+            }
+            call.expect(200).await;
+            let mut dialog = call.ack().await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            dialog.bye().await.expect(200).await;
+        })
+    };
+    let mut ringing = scripted_spec("bob", &bob, vec![]);
+    ringing.disposition = Disposition::RingThenAnswer { ring: RING_FOR };
+    let call = CallPlan {
+        actors: vec![ringing],
+        plan: vec![phase("established", |s| s.leg_at_least("bob", LegPhase::Confirmed))],
+        settle: SettleBarrier::default_ceiling(),
+        automatics: Automatics::default(),
+        delta_policy: None,
+        reception_observer: None,
+    };
+    let ctx = CallCtx::new();
+    let obs = ObservedState::new();
+    h.note_losses(ctx.loss_notes(), &alice, &[&bob]);
+    fold_losses_on_bob(&ctx, &obs);
+    let verdict = run_call_with(call, obs, &ctx, STEP_TIMEOUT, None).await;
+    alice_task.await.expect("alice's side completes");
+
+    let rings = rings_sent(&h, &bob);
+    let sent: Vec<u64> = rings.iter().map(|e| e.sent_ms).collect();
+    assert!(rings.iter().all(|e| !e.delivered), "every ring was lost: {sent:?}");
+    assert_eq!(
+        sent,
+        [100, 350, 600, 850, 1100, 1350, 1600, 1850, 2100],
+        "the ring and a round per T1, each INVITE copy drawing one more"
+    );
+    assert!(verdict.is_ok(), "the call completes, got {verdict:?}");
     h.finish().await;
 }
