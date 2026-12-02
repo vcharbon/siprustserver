@@ -324,6 +324,9 @@ describe("a handover from an attempt whose INVITE drew no response", () => {
     const { s, caller, attempts } = silent(false)
     const reading = read(s, caller, attempts, observedChain)
     expect(reading.causes.map((c) => [c.from, c.cause, c.after_ms])).toEqual([["called[0][0]", "transaction-timeout", undefined]])
+    expect(reading.causes[0]?.evidence, "the dwell from the attempt INVITE to the next").toEqual([
+      expect.stringContaining("the next attempt was dialled 32000 ms after it")
+    ])
     expect(reading.flags).toEqual([])
   })
 
@@ -332,6 +335,38 @@ describe("a handover from an attempt whose INVITE drew no response", () => {
     const reading = read(s, caller, attempts, observedChain)
     expect(reading.causes).toEqual([])
     expect(reading.flags.map((f) => f.kind)).toEqual(["failover-cause-unreadable"])
+  })
+
+  it("stays unreadable to that reading where the next attempt was dialled before the transaction's timeout ran out", () => {
+    const s = scenario()
+    const caller = callerLeg(s, 0)
+    const reading = read(s, caller, [attemptLeg(s, "b0", 1_000), attemptLeg(s, "b1", 1_050).response(200, { at: 2_000 })], observedChain)
+    expect(reading.causes).toEqual([])
+    expect(reading.flags.map((f) => [f.kind, f.detail])).toEqual([
+      ["failover-cause-unreadable", expect.stringContaining("the next attempt was dialled 50 ms after the attempt INVITE")]
+    ])
+  })
+
+  it.each([
+    ["the next attempt dialled 2 s after it", 3_000, [1_500, 2_500, 4_500]],
+    ["the next attempt dialled past its timeout", 33_000, [1_500, 2_500, 4_500, 8_500, 16_500, 32_500, 34_000]]
+  ] as const)("stays unreadable to that reading where the attempt INVITE is sent again after the next attempt was dialled, %s", (_, nextAt, resent) => {
+    const s = scenario()
+    const caller = callerLeg(s, 0)
+    const first = attemptLeg(s, "b0", 1_000)
+    for (const at of resent) first.invite({ at, by: "system", retx: true })
+    const reading = read(s, caller, [first, attemptLeg(s, "b1", nextAt).response(200, { at: nextAt + 1_000 })], observedChain)
+    expect(reading.causes).toEqual([])
+    expect(reading.flags.map((f) => f.kind)).toEqual(["failover-cause-unreadable"])
+  })
+
+  it("is the platform's own no-provisional timer to that reading where the system CANCELs it, as the deployment's reading reads it", () => {
+    const s = scenario()
+    const caller = callerLeg(s, 0)
+    const attempts = [attemptLeg(s, "b0", 1_000).cancel({ at: 6_000, by: "system" }), attemptLeg(s, "b1", 6_100).response(200, { at: 7_000 })]
+    const causes = (reading: Policy.CasePolicy["chain"]) => read(s, caller, attempts, reading).causes.map((c) => [c.from, c.cause, c.after_ms])
+    expect(causes(observedChain)).toEqual([["called[0][0]", "no-provisional", 5_000]])
+    expect(causes(observedChain)).toEqual(causes(chain))
   })
 
   it("states nothing on a last attempt, no handover resting on it", () => {
