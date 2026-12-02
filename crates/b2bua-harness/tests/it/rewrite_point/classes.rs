@@ -278,6 +278,7 @@ async fn a_decided_reject_is_the_stacks_own() {
         let engine = ScriptedDecisionEngine::builder()
             .fallback(|_| {
                 NewCallResponse::Reject(RejectDecision {
+                    failed_peer_headers: Default::default(),
                     reject_code: 403,
                     reject_reason: Some("Forbidden".into()),
                     update_headers: None,

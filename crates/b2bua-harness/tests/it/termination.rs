@@ -378,6 +378,7 @@ async fn a_decision_reject_is_recorded_and_cut_at_the_final_sent() {
         ScriptedDecisionEngine::builder()
             .fallback(|_| {
                 NewCallResponse::Reject(RejectDecision {
+                    failed_peer_headers: Default::default(),
                     reject_code: 403,
                     reject_reason: Some("Forbidden".into()),
                     update_headers: None,

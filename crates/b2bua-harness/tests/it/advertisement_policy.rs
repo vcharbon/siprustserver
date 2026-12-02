@@ -80,6 +80,7 @@ fn reject(code: u16, stated: Stated) -> RejectDecision {
     let update_headers: Option<SipHeaderUpdates> =
         update.map(|u| [("Accept".to_string(), u)].into_iter().collect());
     RejectDecision {
+        failed_peer_headers: Default::default(),
         reject_code: code,
         reject_reason: None,
         update_headers,

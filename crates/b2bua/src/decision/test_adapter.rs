@@ -5,20 +5,23 @@
 //! routes every call to a configured destination with mandatory platform
 //! features.
 
-use std::collections::BTreeMap;
-
 use async_trait::async_trait;
 use call::LimiterEntry;
 
-use super::SipHeaderUpdates;
 use super::{
-    default_platform_features, BodyUpdate, CallTreatment, NewCallRequest, NewCallResponse,
-    RedirectContact, RedirectDecision, RejectDecision, RouteDecision, SipDestination,
+    default_platform_features, BodyUpdate, CallTreatment, FailedPeerHeaders, NewCallRequest,
+    NewCallResponse, RedirectDecision, RejectDecision, RouteDecision, SipDestination,
 };
 use super::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallFailureResponse,
     CallReferRequest, CallReferResponse, CallReleaseRequest, CallReleaseResponse,
 };
+use plan_fields::{
+    failed_peer_headers, parse_contacts, parse_label, parse_service_ext, parse_update_headers,
+    status_code,
+};
+
+mod plan_fields;
 
 type NewCallRule = Box<dyn Fn(&NewCallRequest) -> Option<NewCallResponse> + Send + Sync>;
 /// A scripted `/call/refer` outcome a test can request. `Hang` models an HTTP
@@ -240,37 +243,6 @@ fn api_call_has_routes(req: &NewCallRequest) -> bool {
     parse_api_call_plan(req).and_then(|v| v.get("routes").map(|r| r.is_array())).unwrap_or(false)
 }
 
-/// `{name: line | [lines] | null}` → [`SipHeaderUpdates`] (`null` = remove);
-/// absent or not an object = no statement.
-fn parse_update_headers(v: Option<&serde_json::Value>) -> Option<SipHeaderUpdates> {
-    v.filter(|x| x.is_object()).and_then(|x| serde_json::from_value(x.clone()).ok())
-}
-
-/// The optional `label` of a plan object: absent (or not a string) = none.
-fn parse_label(obj: &serde_json::Value) -> Option<String> {
-    obj.get("label").and_then(|v| v.as_str()).map(str::to_string)
-}
-
-/// A plan object's `service_ext` map: absent = empty.
-fn parse_service_ext(obj: &serde_json::Value) -> BTreeMap<String, serde_json::Value> {
-    obj.get("service_ext")
-        .and_then(|v| v.as_object())
-        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-        .unwrap_or_default()
-}
-
-/// `[{uri, q?, params?}]` → ordered redirect Contact list.
-fn parse_contacts(v: Option<&serde_json::Value>) -> Vec<RedirectContact> {
-    v.and_then(|x| x.as_array())
-        .map(|arr| arr.iter().filter_map(RedirectContact::from_json).collect())
-        .unwrap_or_default()
-}
-
-/// A plan's status code or port, when it is a `u16`.
-fn status_code(v: &serde_json::Value) -> Option<u16> {
-    v.as_u64().and_then(|n| u16::try_from(n).ok())
-}
-
 /// Build a [`RouteDecision`] from one plan route object (destination + identity
 /// rewrites + header rewrites + optional per-route limiter). `callback_context`
 /// is filled in by the caller with the remaining plan.
@@ -325,6 +297,7 @@ fn treatment_from_obj(obj: &serde_json::Value) -> Option<CallTreatment> {
             update_headers: parse_update_headers(obj.get("update_headers")),
             service_ext: parse_service_ext(obj),
             label: parse_label(obj),
+            failed_peer_headers: failed_peer_headers(obj),
         })),
         "redirect" => Some(CallTreatment::Redirect(RedirectDecision {
             code: obj.get("code").and_then(status_code).unwrap_or(302),
@@ -659,7 +632,7 @@ pub fn route_to_with_18x_messages(
 }
 
 /// A reject decision: `code` and `reason`, with no header updates, service
-/// slices or label.
+/// slices or label, restating a failing peer's headers.
 pub fn reject(code: u16, reason: impl Into<String>) -> NewCallResponse {
     NewCallResponse::Reject(RejectDecision {
         reject_code: code,
@@ -667,6 +640,7 @@ pub fn reject(code: u16, reason: impl Into<String>) -> NewCallResponse {
         update_headers: None,
         service_ext: Default::default(),
         label: None,
+        failed_peer_headers: FailedPeerHeaders::Restated,
     })
 }
 

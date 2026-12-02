@@ -483,6 +483,7 @@ async fn a_fold_landing_on_a_call_going_away_records_no_refused_route() {
                 .on_failure(|req| {
                     if req.failure.origin == "call_limiter" {
                         return CallTreatment::Reject(b2bua::decision::RejectDecision {
+                            failed_peer_headers: Default::default(),
                             reject_code: 486,
                             reject_reason: Some("Busy Here".into()),
                             update_headers: None,

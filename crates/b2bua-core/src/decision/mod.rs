@@ -26,7 +26,7 @@ pub use route_fold::MAX_LIMITER_FAILOVER;
 pub use schemas::{
     default_platform_features, read_stated_port, BodyUpdate, CallFailureRequest,
     CallFailureResponse, CallReferRequest, CallReferResponse, CallReleaseRequest,
-    CallReleaseResponse, CallSnapshot, CallTreatment, FailureInfo, FeatureActivations, LegSnapshot,
-    NewCallRequest, NewCallResponse, RedirectDecision, RejectDecision, RouteDecision,
-    SipDestination,
+    CallReleaseResponse, CallSnapshot, CallTreatment, FailedPeerHeaders, FailureInfo,
+    FeatureActivations, LegSnapshot, NewCallRequest, NewCallResponse, RedirectDecision,
+    RejectDecision, RouteDecision, SipDestination,
 };

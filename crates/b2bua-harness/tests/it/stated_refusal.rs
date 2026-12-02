@@ -47,6 +47,7 @@ fn stated_headers() -> Option<SipHeaderUpdates> {
 
 fn reject(code: u16, reason: Option<&str>) -> RejectDecision {
     RejectDecision {
+        failed_peer_headers: Default::default(),
         reject_code: code,
         reject_reason: reason.map(str::to_string),
         update_headers: stated_headers(),

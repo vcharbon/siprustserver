@@ -69,7 +69,8 @@ final's relayable headers (`generators::relayable_headers`, response scope: cred
 negotiation and a privacy-concealed identity stay withheld). Per name: explicit `update_headers`
 (set or removal) > decision-typed fields > relayed from the failing peer's final > core-authored
 structural. The decision layer never needs to echo the `sip_headers` it was shown on
-`/call/failure`, since silence lets the peer's statement travel.
+`/call/failure`, since silence lets the peer's statement travel. A reject may withhold the image
+(`FailedPeerHeaders::Withheld`, [appendix](appendix/0017-http-call-treatment-and-header-ownership.md#a-reject-that-withholds-the-failing-peers-headers)).
 
 The image is scoped to the consult in flight, and that scope is the invariant. Every consult
 restates it, empty when the failure drew no peer final (a ring deadline, a transaction timeout).

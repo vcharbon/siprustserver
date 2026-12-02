@@ -17,6 +17,16 @@ so a From or To number rewrite is not expressible as a map entry.
 - **A 302 Contact**: rendered under RFC 3261 §20.10, the URI inside the brackets, `expires` and
   every other contact-param after them.
 
+## A reject that withholds the failing peer's headers
+
+A reject that answers a `/call/failure` consult restates the image by default
+(`FailedPeerHeaders::Restated`). With `FailedPeerHeaders::Withheld`, the `reject` fold clears
+the image before the final is built. The final then carries the decision's `update_headers` and
+the deployment's advertisement for a minted final, and no line of the failing peer. Use it when
+the decision does not speak for the peer: for example, its own rules end the next attempt. The
+stack then sends the peer's lines on no message that does not come from the peer's leg. A
+`Relay` always restates the image: that final relays the peer's own status.
+
 ## Considered alternatives
 
 - **Embed the route list as a structured top-level field on the decision and

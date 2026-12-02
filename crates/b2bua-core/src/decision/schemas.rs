@@ -183,6 +183,23 @@ pub struct RejectDecision {
     pub service_ext: BTreeMap<String, serde_json::Value>,
     /// See [`RouteDecision::label`].
     pub label: Option<String>,
+    /// Whether the failing peer's relayable headers ride under
+    /// `update_headers` on the final of a reject that answers a
+    /// `/call/failure` consult (ADR-0017 X2). Read at that consult alone:
+    /// a reject of a new call answers no peer.
+    pub failed_peer_headers: FailedPeerHeaders,
+}
+
+/// What a final a decision authors at a `/call/failure` consult carries of
+/// the failing peer's final (ADR-0017 X2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub enum FailedPeerHeaders {
+    /// Its relayable headers ride under the decision's own statements.
+    #[default]
+    Restated,
+    /// None of its lines ride: the final carries what the decision states,
+    /// and the deployment's advertisement for a minted final.
+    Withheld,
 }
 
 /// A "redirect" decision — answer the caller with a 3xx (default 302) carrying an

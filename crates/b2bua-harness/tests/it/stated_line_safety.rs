@@ -112,6 +112,7 @@ async fn a_failover_reject_with_a_line_break_still_answers_the_caller() {
                 headers.insert("X-Split".into(), set(&[SPLITTING]));
                 headers.insert("X-Kept".into(), set(&["fine"]));
                 CallTreatment::Reject(RejectDecision {
+                    failed_peer_headers: Default::default(),
                     reject_code: 486,
                     reject_reason: Some(format!("Busy{SPLITTING}")),
                     update_headers: Some(headers),

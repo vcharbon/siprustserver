@@ -48,6 +48,7 @@ impl CallDecisionEngine for RefusingBackend {
         _req: CallFailureRequest,
     ) -> Result<CallFailureResponse, CallDecisionError> {
         Ok(CallTreatment::Reject(RejectDecision {
+            failed_peer_headers: Default::default(),
             reject_code: 486,
             reject_reason: Some("Busy Here".into()),
             update_headers: None,

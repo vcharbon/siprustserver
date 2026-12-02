@@ -62,6 +62,7 @@ fn ringing_route(port: u16, failover_to: Option<u16>) -> Arc<dyn CallDecisionEng
                 return CallTreatment::Route(r);
             }
             CallTreatment::Reject(RejectDecision {
+                failed_peer_headers: Default::default(),
                 reject_code: 480,
                 reject_reason: Some("Temporarily Unavailable".into()),
                 update_headers: None,

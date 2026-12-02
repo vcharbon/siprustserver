@@ -83,6 +83,12 @@ call record, so a plan continues after a failover.
 it adds. The call engine owns the tags, Via, CSeq, Call-ID and Max-Forwards. An answer cannot
 change them (ADR-0017).
 
+**The headers of a failed callee.** A reject that answers `call_failure` carries the headers of
+the final that the failed callee sent, below the headers that your answer states. To send only
+what your answer states, set `failed_peer_headers` to `FailedPeerHeaders::Withheld`. Then no line
+of the failed callee gets to the caller on that final. A relay always carries the final of the
+failed callee (ADR-0017).
+
 **Headers on the messages of the call.** A route can state headers for the messages that the
 call engine sends during the call (`features.stated_headers`). Each statement sets, adds or
 removes the lines of one header name. A statement has a scope:

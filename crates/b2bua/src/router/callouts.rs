@@ -16,7 +16,8 @@ use super::RouterCtx;
 use crate::answer_deadline;
 use crate::decision::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallReleaseResponse, CallSnapshot,
-    CallTreatment, FailureCaller, FailureInfo, RedirectContact, SipHeaderUpdates,
+    CallTreatment, FailedPeerHeaders, FailureCaller, FailureInfo, RedirectContact,
+    SipHeaderUpdates,
 };
 use crate::decision_log::STACK_AUTHORED;
 use crate::limiter::report::{admit_report_of, LimiterAdmitResult};
@@ -24,6 +25,7 @@ use crate::limiter::{LimiterEntry, LimiterHeld, LimiterWorker};
 use crate::metrics::AdmitSite;
 use crate::{failure_terminate, failure_unavailable};
 use b2bua_sdk::event::CallEvent;
+use b2bua_sdk::failure_image::WITHHOLDS_FAILURE_IMAGE;
 use route_admit::admit_route_limiters;
 use tokio::sync::mpsc;
 
@@ -326,18 +328,20 @@ async fn failure_outcome(
             // Decision-authored reject — the plan declined to fail over and
             // supplied its own final failure (code/reason/headers).
             Ok(CallTreatment::Reject(rj)) => {
-                break (
-                    "reject",
-                    to_payload(FailureRejectPayload {
-                        code: rj.reject_code,
-                        reason: rj.reject_reason,
-                        update_headers: rj.update_headers,
-                        failed_leg_id,
-                        origin: (depth > 0).then_some("call_limiter"),
-                        service_ext: rj.service_ext,
-                        label: rj.label,
-                    }),
-                );
+                let withholds = rj.failed_peer_headers == FailedPeerHeaders::Withheld;
+                let mut payload = to_payload(FailureRejectPayload {
+                    code: rj.reject_code,
+                    reason: rj.reject_reason,
+                    update_headers: rj.update_headers,
+                    failed_leg_id,
+                    origin: (depth > 0).then_some("call_limiter"),
+                    service_ext: rj.service_ext,
+                    label: rj.label,
+                });
+                if withholds {
+                    put(&mut payload, WITHHOLDS_FAILURE_IMAGE, json!(true));
+                }
+                break ("reject", payload);
             }
             // Decision-authored 3xx redirect with a Contact list.
             Ok(CallTreatment::Redirect(rd)) => {
