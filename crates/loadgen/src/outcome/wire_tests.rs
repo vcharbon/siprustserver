@@ -197,15 +197,11 @@ async fn each_leg_keeps_its_call_id_and_the_named_headers() {
     let names: Arc<[String]> = Arc::from(["X-Call-Ref".to_string(), "X-Absent".to_string()]);
     let wire = CallWire::new(Clock::test_at(0)).with_leg_headers(names);
     let long = "r".repeat(LEG_HEADER_VALUE_MAX + 20);
-    let extra = format!("X-Call-Ref: ref-1\r\nX-Call-Ref: ref-2\r\n");
+    let extra = "X-Call-Ref: ref-1\r\nX-Call-Ref: ref-2\r\n";
     let f = feed(
         &wire,
         &[
-            (
-                Side::Leg("bob"),
-                Dir::In,
-                msg("INVITE sip:p@h SIP/2.0", "b1", "1 INVITE", "", &extra),
-            ),
+            (Side::Leg("bob"), Dir::In, msg("INVITE sip:p@h SIP/2.0", "b1", "1 INVITE", "", extra)),
             (
                 Side::Leg("bob2"),
                 Dir::In,
