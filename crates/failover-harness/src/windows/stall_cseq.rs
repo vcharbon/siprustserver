@@ -13,6 +13,12 @@ const NOT_REUSED: [Method; 2] = [Method::Ack, Method::Cancel];
 /// Whether the request at index `i` of `capture` re-uses the Call-ID and CSeq
 /// number of another transaction's request captured after `opened_at` and
 /// before it, and a 481 to it follows.
+///
+/// No direction, dialog or hop key, no 481 branch, no re-use against skip: none
+/// admits more. Each leg has its own Call-ID, each side its own CSeq start, no
+/// shape sends one in-dialog request to two forks, and the copy reaches the peer
+/// after the stalled request. A proxy's forwarded copy has the proxy's branch, so
+/// it matches, but the copy the proxy takes has none before it and still gates.
 pub(super) fn reuses_a_stall_cseq(i: usize, capture: &CaptureIndex, opened_at: u64) -> bool {
     let Some(key) = capture.message(i).and_then(|m| m.request_txn(&NOT_REUSED)) else {
         return false;
