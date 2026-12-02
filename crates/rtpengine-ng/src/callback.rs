@@ -18,11 +18,22 @@ pub const PREFIX: &[u8] = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><methodCal
 pub const SUFFIX: &[u8] = b"</string></value></param></params></methodCall>";
 
 /// The longest session name read: the longest a B2BUA names a session,
-/// `{ordinal}|{call_id}|{from_tag}#{mark}`, an ordinal of the cookie's
-/// longest tag ([`crate::cookie::MAX_TAG`]), a Call-ID and a From-tag each
-/// as long as a header line of 8,192 bytes leaves it (8,189 and 8,184), and
-/// a mark of 16. A longer name's callback is refused as too long.
-pub const MAX_NAME: usize = crate::cookie::MAX_TAG + 1 + 8_189 + 1 + 8_184 + 1 + 16;
+/// `{ordinal}|{call_id}|{from_tag}#{mark}`, when its ordinal is the port's
+/// instance, at most the cookie's longest tag ([`crate::cookie::MAX_TAG`]):
+/// a Call-ID and a From-tag each as long as one header line of the
+/// first-ingress bound leaves it ([`HEADER_LINE`]), and a mark of one tag
+/// ([`sip_ids::TAG_BYTES`]). A longer name's callback is refused as too
+/// long.
+pub const MAX_NAME: usize = crate::cookie::MAX_TAG
+    + "|".len()
+    + (HEADER_LINE - "i: ".len())
+    + "|".len()
+    + (HEADER_LINE - "f: ;tag=".len())
+    + "#".len()
+    + sip_ids::TAG_BYTES;
+
+/// The longest header line a B2BUA takes in a request that opens a call.
+const HEADER_LINE: usize = sip_message::FirstIngressBound::DEFAULT.header_length;
 
 /// The longest body read: the frame and a name of [`MAX_NAME`] bytes.
 pub const MAX_BODY: usize = PREFIX.len() + MAX_NAME + SUFFIX.len();

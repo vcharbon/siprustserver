@@ -120,15 +120,11 @@ async fn a_callback_whose_session_the_relay_holds_no_more_is_confirmed_and_deliv
     assert_eq!(heard.delivered(), 1, "the notice is in the inbox");
 }
 
-/// The longest session name the port states: an ordinal of the cookie's
-/// longest tag, a Call-ID and a From-tag each as long as a header line of
-/// the first-ingress bound (8,192 bytes) leaves it, and a mark.
+/// A session name of the longest the listener reads, in a B2BUA's grammar.
 pub fn longest_session() -> String {
-    let ordinal = "o".repeat(rtpengine_ng::cookie::MAX_TAG);
-    let call_id = "c".repeat(8_192 - "i: ".len());
-    let from_tag = "t".repeat(8_192 - "f: ;tag=".len());
-    let mark = "m".repeat(16);
-    format!("{ordinal}|{call_id}|{from_tag}#{mark}")
+    let (head, tail) = ("w1|", "|t1#m1");
+    let call_id = "c".repeat(MAX_NAME - head.len() - tail.len());
+    format!("{head}{call_id}{tail}")
 }
 
 #[tokio::test(start_paused = true)]

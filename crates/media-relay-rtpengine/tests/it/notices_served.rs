@@ -9,7 +9,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-use b2bua::anchor::notice_channel;
+use b2bua::anchor::{notice_channel, NoticeInbox};
 use http_net::{RealHttpNetwork, Refusal, ServerLimits};
 use media_relay_rtpengine::{NoticeCounters, NoticeListener, NoticeSettings};
 use rtpengine_ng::callback;
@@ -131,40 +131,114 @@ async fn a_connection_from_an_address_not_listed_is_closed_at_accept_unanswered_
     assert!(bench.drained().is_empty(), "no query sent");
 }
 
+/// The listener at loopback held to `limits`, its callbacks from the
+/// loopback.
+async fn limited(bench: &Bench, limits: ServerLimits) -> (NoticeListener, NoticeInbox) {
+    let (sender, inbox) = notice_channel(NonZeroUsize::new(16).unwrap());
+    let settings = NoticeSettings { limits, ..NoticeSettings::new(at_loopback(), PATH, LOOPBACK) };
+    let http = RealHttpNetwork::new();
+    let listener = NoticeListener::start(bench.port.clone(), settings, &http, sender).await;
+    (listener.unwrap(), inbox)
+}
+
 #[tokio::test]
-async fn the_listener_holds_its_connections_to_the_limits_its_settings_state() {
+async fn the_settings_cap_closes_a_connection_past_it_at_accept_and_their_bound_answers_413() {
     let bench = Bench::new().await;
-    let (sender, _inbox) = notice_channel(NonZeroUsize::new(16).unwrap());
-    let short = Duration::from_millis(100);
-    let limits = ServerLimits {
-        head: Some(short),
-        idle: Some(short),
+    let long = Some(Duration::from_secs(10));
+    let cap = ServerLimits {
+        idle: long,
+        head: long,
         max_connections: NonZeroUsize::new(2),
         ..NoticeSettings::LIMITS
     };
-    let settings = NoticeSettings { limits, ..NoticeSettings::new(at_loopback(), PATH, LOOPBACK) };
-    let http = RealHttpNetwork::new();
-    let listener =
-        NoticeListener::start(bench.port.clone(), settings, &http, sender).await.unwrap();
+    let (listener, _inbox) = limited(&bench, cap).await;
+    let at = listener.local_addr();
+    let _first = TcpStream::connect(at).await.unwrap();
+    let _second = TcpStream::connect(at).await.unwrap();
+    let mut over = TcpStream::connect(at).await.unwrap();
+    let wait = Duration::from_millis(600);
+    assert_eq!(read_to_close(&mut over, wait).await, Some(Vec::new()), "past the cap");
+    let counters = counted(&listener, |c| c.transport_refused(Refusal::OverCap) == 1).await;
+    assert_eq!(counters.transport_refused(Refusal::OverCap), 1, "{counters:?}");
+    drop(_first);
+    let mut large = None;
+    for _ in 0..100 {
+        let mut next = TcpStream::connect(at).await.unwrap();
+        let past = callback::MAX_BODY + 1;
+        let head = format!("POST {PATH} HTTP/1.1\r\nHost: a\r\nContent-Length: {past}\r\n\r\n");
+        let _ = next.write_all(head.as_bytes()).await;
+        let read = read_to_close(&mut next, wait).await.unwrap_or_default();
+        if !read.is_empty() {
+            large = Some(read);
+            break;
+        }
+    }
+    let read = large.unwrap_or_default();
+    assert!(read.starts_with(b"HTTP/1.1 413"), "{}", String::from_utf8_lossy(&read));
+}
+
+#[tokio::test]
+async fn the_settings_idle_and_head_deadlines_close_a_silent_connection_and_an_unfinished_head() {
+    let bench = Bench::new().await;
+    let short = Some(Duration::from_millis(100));
+    let deadlines = ServerLimits { head: short, idle: short, ..NoticeSettings::LIMITS };
+    let (listener, _inbox) = limited(&bench, deadlines).await;
     let at = listener.local_addr();
     let mut silent = TcpStream::connect(at).await.unwrap();
     let mut begun = TcpStream::connect(at).await.unwrap();
     begun.write_all(b"POST /RPC2 HTTP/1.1\r\nHost: a\r\n").await.unwrap();
-    let mut over = TcpStream::connect(at).await.unwrap();
     let wait = Duration::from_millis(600);
-    assert_eq!(read_to_close(&mut over, wait).await, Some(Vec::new()), "past the cap");
     assert_eq!(read_to_close(&mut silent, wait).await, Some(Vec::new()), "idle");
     assert_eq!(read_to_close(&mut begun, wait).await, Some(Vec::new()), "a head unfinished");
-    let refusals = [Refusal::OverCap, Refusal::Idle, Refusal::HeadDeadline];
+    let refusals = [Refusal::Idle, Refusal::HeadDeadline];
     let all = |c: &NoticeCounters| refusals.iter().all(|r| c.transport_refused(*r) == 1);
     let counters = counted(&listener, all).await;
     assert!(all(&counters), "{counters:?}");
-    let mut large = TcpStream::connect(at).await.unwrap();
-    let past = callback::MAX_BODY + 1;
-    let head = format!("POST {PATH} HTTP/1.1\r\nHost: a\r\nContent-Length: {past}\r\n\r\n");
-    large.write_all(head.as_bytes()).await.unwrap();
-    let read = read_to_close(&mut large, wait).await.unwrap_or_default();
-    assert!(read.starts_with(b"HTTP/1.1 413"), "{}", String::from_utf8_lossy(&read));
+}
+
+#[tokio::test]
+async fn the_listener_new_settings_build_closes_the_ninth_connection_of_a_source_at_accept() {
+    let bench = Bench::new().await;
+    let (listener, _inbox) = served(&bench, LOOPBACK).await;
+    let at = listener.local_addr();
+    let mut held = Vec::new();
+    for _ in 0..8 {
+        held.push(TcpStream::connect(at).await.unwrap());
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut ninth = TcpStream::connect(at).await.unwrap();
+    let wait = Duration::from_millis(500);
+    assert_eq!(read_to_close(&mut ninth, wait).await, Some(Vec::new()), "the ninth closed");
+    let counters = counted(&listener, |c| c.transport_refused(Refusal::OverCap) == 1).await;
+    assert_eq!(counters.transport_refused(Refusal::OverCap), 1, "{counters:?}");
+    for stream in &mut held {
+        assert_eq!(read_to_close(stream, Duration::from_millis(10)).await, None, "held");
+    }
+}
+
+#[tokio::test]
+#[ignore = "slow lane: real clock >= 1 s"]
+async fn the_listener_new_settings_build_closes_a_silent_connection_and_an_unfinished_body() {
+    let bench = Bench::new().await;
+    let (listener, _inbox) = served(&bench, LOOPBACK).await;
+    let at = listener.local_addr();
+    let started = std::time::Instant::now();
+    let mut silent = TcpStream::connect(at).await.unwrap();
+    let mut short = TcpStream::connect(at).await.unwrap();
+    let body = teardown(SESSION);
+    let head = format!("POST {PATH} HTTP/1.1\r\nHost: a\r\nContent-Length: {}\r\n\r\n", body.len());
+    let unfinished = [head.as_bytes(), body.get(..body.len() - 1).unwrap()].concat();
+    short.write_all(&unfinished).await.unwrap();
+    let wait = Duration::from_millis(1_500);
+    assert_eq!(read_to_close(&mut silent, wait).await, Some(Vec::new()), "idle");
+    assert_eq!(read_to_close(&mut short, wait).await, Some(Vec::new()), "a body one byte short");
+    let elapsed = started.elapsed();
+    assert!(elapsed < Duration::from_millis(1_400), "within the 1 s deadlines: {elapsed:?}");
+    let refusals = [Refusal::Idle, Refusal::BodyDeadline];
+    let all = |c: &NoticeCounters| refusals.iter().all(|r| c.transport_refused(*r) == 1);
+    let counters = counted(&listener, all).await;
+    assert!(all(&counters), "{counters:?}");
+    assert_eq!(counters.queued, 0, "nothing heard");
 }
 
 #[tokio::test]

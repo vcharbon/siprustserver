@@ -17,6 +17,8 @@ workspace = true
 
 [dependencies]
 bounds = { path = "../bounds" }
+# The callback's name bound follows the first-ingress header bound and the tag's length.
+sip-ids = { path = "../sip-ids" }
 sip-message = { path = "../sip-message" }
 thiserror = { workspace = true }
 
