@@ -12,6 +12,7 @@ mod apply;
 
 pub use b2bua_sdk::rewrite::{
     Edit, Noted, Outbound, OutboundRewrite, Provenance, Restating, Rewrite, Start, DISCARDED,
+    PANICKED,
 };
 
 use call::message_kind::Face;
@@ -211,5 +212,7 @@ impl<'a> Toward<'a> {
     }
 }
 
+#[cfg(test)]
+mod bound_tests;
 #[cfg(test)]
 mod tests;

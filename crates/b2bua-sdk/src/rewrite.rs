@@ -122,3 +122,7 @@ pub struct Noted {
 /// them fails a check the stack holds the message to, and the message leaves
 /// as it was built.
 pub const DISCARDED: &str = "rewrite_discarded";
+
+/// The note the engine adds where the function panics on a message: the
+/// message leaves as it was built and the call goes on.
+pub const PANICKED: &str = "rewrite_panicked";

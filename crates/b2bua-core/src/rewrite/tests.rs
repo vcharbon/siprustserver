@@ -6,16 +6,16 @@ use super::*;
 use crate::effects::{HandlerEffects, OutboundTxnMode};
 use crate::test_call::{caller_of, invite, src};
 
-fn config_with(point: OutboundRewrite) -> B2buaConfig {
+pub(super) fn config_with(point: OutboundRewrite) -> B2buaConfig {
     B2buaConfig { self_ordinal: "w0".into(), outbound_rewrite: Some(point), ..Default::default() }
 }
 
-fn call_of(config: &B2buaConfig, cid: &str) -> Call {
+pub(super) fn call_of(config: &B2buaConfig, cid: &str) -> Call {
     let mut ids = sip_ids::TurnIds::fixed(1);
     crate::initial_invite::build_initial_call(&invite(cid), src(), config, &mut ids, 0)
 }
 
-fn effect(body: OutboundBody, provenance: Provenance) -> OutboundSipEffect {
+pub(super) fn effect(body: OutboundBody, provenance: Provenance) -> OutboundSipEffect {
     OutboundSipEffect {
         body,
         mode: OutboundTxnMode::ServerResponse,
@@ -28,7 +28,7 @@ fn effect(body: OutboundBody, provenance: Provenance) -> OutboundSipEffect {
 }
 
 /// `status`, a final to the caller's INVITE of `call`, carrying `extra`.
-fn final_of(call: &Call, status: u16, extra: &[(&str, &str)]) -> SipResponse {
+pub(super) fn final_of(call: &Call, status: u16, extra: &[(&str, &str)]) -> SipResponse {
     let extra_headers = extra
         .iter()
         .map(|(n, v)| SipHeader { name: n.to_string().into(), value: v.to_string().into() })
@@ -39,27 +39,31 @@ fn final_of(call: &Call, status: u16, extra: &[(&str, &str)]) -> SipResponse {
 }
 
 /// `call`'s turn sending `effects`, landed through the rewrite point alone.
-fn rewritten(call: Call, effects: Vec<OutboundSipEffect>, config: &B2buaConfig) -> HandlerResult {
+pub(super) fn rewritten(
+    call: Call,
+    effects: Vec<OutboundSipEffect>,
+    config: &B2buaConfig,
+) -> HandlerResult {
     let mut fx = HandlerEffects::new();
     fx.outbound = effects;
     rewrite_outbound(HandlerResult { call, effects: fx }, config)
 }
 
-fn response_of(result: &HandlerResult) -> &SipResponse {
+pub(super) fn response_of(result: &HandlerResult) -> &SipResponse {
     let OutboundBody::Response(resp) = &result.effects.outbound[0].body else { unreachable!() };
     resp
 }
 
-fn request_of(result: &HandlerResult) -> &SipRequest {
+pub(super) fn request_of(result: &HandlerResult) -> &SipRequest {
     let OutboundBody::Request(req) = &result.effects.outbound[0].body else { unreachable!() };
     req
 }
 
-fn lines_of(resp: &SipResponse, name: &str) -> Vec<String> {
+pub(super) fn lines_of(resp: &SipResponse, name: &str) -> Vec<String> {
     resp.raw(HeaderName::from(name)).map(str::to_string).collect()
 }
 
-fn noted(result: &HandlerResult) -> Vec<Noted> {
+pub(super) fn noted(result: &HandlerResult) -> Vec<Noted> {
     result
         .effects
         .buffered
