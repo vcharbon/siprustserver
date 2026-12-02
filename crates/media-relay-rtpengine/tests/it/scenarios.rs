@@ -73,7 +73,7 @@ async fn an_opening_is_a_placeholder_offer_then_answer_its_grant_their_ports_at_
     assert!(offer
         .text("sdp")
         .unwrap()
-        .contains("c=IN IP4 0.0.0.0\r\nt=0 0\r\nm=audio 9 RTP/AVP 0"));
+        .contains("c=IN IP4 0.0.0.0\r\nt=0 0\r\nm=audio 9 RTP/AVP 0 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18\r\n"));
     assert_eq!(answer.command(), "answer");
     assert_eq!(
         (answer.text("from-tag"), answer.text("to-tag")),
@@ -169,7 +169,7 @@ async fn a_far_address_of_the_callee_is_an_answer_from_the_caller_tag_and_the_ca
     );
     let sdp = callee.text("sdp").unwrap();
     assert!(
-        sdp.contains("c=IN IP4 203.0.113.62\r\nt=0 0\r\nm=audio 17000 RTP/AVP 0\r\na=sendrecv"),
+        sdp.contains("c=IN IP4 203.0.113.62\r\nt=0 0\r\nm=audio 17000 RTP/AVP 0 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18\r\na=sendrecv"),
         "{sdp}"
     );
     assert!(!sdp.contains("a=rtcp"), "{sdp}");
@@ -181,7 +181,10 @@ async fn a_far_address_of_the_callee_is_an_answer_from_the_caller_tag_and_the_ca
         (caller.text("from-tag"), caller.text("to-tag")),
         (Some("callee".into()), Some("caller".into()))
     );
-    assert!(caller.text("sdp").unwrap().contains("m=audio 16000 RTP/AVP 0"));
+    assert!(caller
+        .text("sdp")
+        .unwrap()
+        .contains("m=audio 16000 RTP/AVP 0 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18\r\n"));
     for request in [&callee, &caller] {
         assert_eq!(
             request.texts("flags"),
