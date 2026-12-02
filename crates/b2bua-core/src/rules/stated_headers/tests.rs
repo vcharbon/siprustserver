@@ -408,9 +408,12 @@ fn an_add_past_the_head_bound_of_a_new_request_is_skipped() {
     let adds = vec![("X-Added".to_string(), lines(&["1"]))];
     let bound = |header_lines| FirstIngressBound { header_lines, ..FirstIngressBound::DEFAULT };
     let mut skipped = Vec::new();
-    let added = with_adds(req.clone(), &adds, &bound(head + 1), &mut skipped);
+    let lines = FirstIngressBound::DEFAULT;
+    let added = with_adds(req.clone(), &adds, (&lines, Some(&bound(head + 1))), &mut skipped);
     let added: Vec<&str> = added.raw(HeaderName::from("X-Added")).collect();
     assert_eq!((added, skipped.len()), (vec!["1"], 0));
-    let kept = with_adds(req.clone(), &adds, &bound(head), &mut skipped);
+    let kept = with_adds(req.clone(), &adds, (&lines, Some(&bound(head))), &mut skipped);
     assert_eq!((kept.image(), skipped.len()), (req.image(), 1), "{skipped:?}");
+    let unbounded = with_adds(req.clone(), &adds, (&lines, None), &mut skipped);
+    assert_eq!(unbounded.raw(HeaderName::from("X-Added")).count(), 1, "behind the front proxy");
 }

@@ -171,7 +171,8 @@ relayed one (`relay::identity_line`). The head of the INVITE as it leaves, its s
 line, the lines of the caller relayed, a decision's and the worker's own, fits the bound
 on lines as the reader counts them, or the INVITE dials no leg either
 (`relay::dialled_head`); an add a decision states yields to that bound and is handed
-back.
+back. Behind the front proxy that bound does not apply: the proxy reads what a worker
+sends with room.
 
 **The room** (`max_*`) is what every read of the wire is held to. A line and a
 Request-URI are bounded by the datagram, 65,535 bytes: a hop adds `received` and

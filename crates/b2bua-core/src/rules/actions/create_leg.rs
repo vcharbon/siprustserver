@@ -140,7 +140,7 @@ impl ActionExecutor<'_> {
             &mut leg,
             &mut effect,
             header_adds,
-            &self.config.parser_limits.first_ingress,
+            self.config,
         ));
         fx.buffered.extend(BufferedObservabilityEffect::skipped("originated INVITE", skipped));
         let dialled_by = body_override.map(|body| relay::Author::from(&body.author));

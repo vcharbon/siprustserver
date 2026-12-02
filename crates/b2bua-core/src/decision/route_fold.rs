@@ -358,7 +358,7 @@ pub fn admitted(
         &mut leg,
         &mut effect,
         &adds.unwrap_or_default(),
-        &config.parser_limits.first_ingress,
+        config,
     ));
     if let Some(unsupported) = unserved_by_dialling(&call, a_invite, &effect) {
         let refused = refuse_extension(call, a_invite, &unsupported, advertisement, now_ms);
