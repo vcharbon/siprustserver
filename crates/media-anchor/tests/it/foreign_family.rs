@@ -2,16 +2,18 @@
 //! facing its author has an IPv4 address only: the relay could not send that
 //! party its media, so the offer is refused 488 (RFC 3261 §21.4.26) and not
 //! relayed. The caller's initial offer is refused before any leg is dialled,
-//! the session the relay granted released; an offer inside the dialog is
-//! refused and the dialog goes on as it was (RFC 3261 §14.2, RFC 3311 §5.2).
+//! the session the relay granted released; an offer inside the dialog, from
+//! either party, is refused and the dialog goes on as it was (RFC 3261
+//! §14.2, RFC 3311 §5.2): its media flows, and its next offer is relayed.
 
 use std::time::Duration;
 
+use media_harness::ClipName;
 use media_relay_core::Side;
 use scenario_harness::callflow;
 use sip_message::generators::InDialogMethod;
 
-use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, HOP, OFFER};
+use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER};
 
 /// Alice's offer: one PCMU stream at an RFC 3849 address.
 const OFFER_V6: &str = "v=0\r\no=alice 2890844526 2890844526 IN IP6 2001:db8::10\r\ns=-\r\n\
@@ -21,6 +23,20 @@ const OFFER_V6: &str = "v=0\r\no=alice 2890844526 2890844526 IN IP6 2001:db8::10
 /// dialog: her origin stays as it was (RFC 4566 §5.2).
 const REOFFER_V6: &str = "v=0\r\no=alice 2890844526 2890844527 IN IP4 192.0.2.10\r\ns=-\r\n\
                           c=IN IP6 2001:db8::10\r\nt=0 0\r\nm=audio 49170 RTP/AVP 0\r\n";
+
+/// Alice's offer after a refused [`REOFFER_V6`]: her session's next version,
+/// received at [`ALICE_MEDIA`].
+const REOFFER_AT_HOME: &str = "v=0\r\no=alice 2890844526 2890844528 IN IP4 192.0.2.10\r\ns=-\r\n\
+                               c=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 49170 RTP/AVP 0\r\n";
+
+/// Bob's offer moving his stream onto an RFC 3849 address, inside the
+/// dialog: his origin stays as it was.
+const BOB_REOFFER_V6: &str = "v=0\r\no=bob 2808844564 2808844565 IN IP4 198.51.100.20\r\ns=-\r\n\
+                              c=IN IP6 2001:db8::20\r\nt=0 0\r\nm=audio 5004 RTP/AVP 0\r\n";
+
+/// Each party heard the other.
+const BOTH_WAYS: (Option<ClipName>, Option<ClipName>) =
+    (Some(ClipName::Bob), Some(ClipName::Alice));
 
 #[tokio::test(start_paused = true)]
 async fn an_ipv6_offer_toward_an_ipv4_side_is_refused_488_and_its_session_released() {
@@ -35,36 +51,79 @@ async fn an_ipv6_offer_toward_an_ipv4_side_is_refused_488_and_its_session_releas
     anchored.finish().await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn an_ipv6_reinvite_toward_an_ipv4_side_is_refused_488_and_the_dialog_goes_on() {
-    let anchored = Anchored::new("anchored-ipv6-reinvite-refused", 8).await;
+/// An answered call between alice and bob, the refusal of alice's in-dialog
+/// `method` offer of [`REOFFER_V6`], and the dialog after it: both media
+/// ways, then her next offer relayed and answered.
+async fn alices_ipv6_reoffer_is_refused(name: &str, method: InDialogMethod) {
+    let anchored = Anchored::new(name, 8).await;
     let scene = &anchored.scene;
     let mut dialog = callflow::Call::new(&scene.alice, &scene.bob, scene.b2bua.addr)
         .offer(OFFER)
         .answer(ANSWER)
         .establish()
         .await;
-    let mut reinvite = dialog.reinvite(Some(REOFFER_V6)).await;
-    reinvite.expect(488).await;
+    let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+    let bob = anchored.player("bob-media", BOB_MEDIA).await;
+
+    if matches!(method, InDialogMethod::Update) {
+        dialog.request(InDialogMethod::Update, Some(REOFFER_V6)).await.expect(488).await;
+    } else {
+        dialog.reinvite(Some(REOFFER_V6)).await.expect(488).await;
+    }
     scene.h.advance(HOP).await;
     assert_eq!(anchored.stated(Side::A).await, Some(ALICE_MEDIA.parse().unwrap()), "unmoved");
+    assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "after the refusal");
+
+    let mut next = dialog.reinvite(Some(REOFFER_AT_HOME)).await;
+    let mut uas = scene.bob.receive("INVITE").await;
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    next.expect(200).await;
+    dialog.ack(None).await;
+    scene.bob.receive("ACK").await;
+    scene.h.advance(HOP).await;
+    assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "after the next exchange");
+
+    alice.stop().await;
+    bob.stop().await;
     scene.hangup(&mut dialog).await;
     anchored.finish().await;
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_ipv6_reinvite_toward_an_ipv4_side_is_refused_488_and_the_dialog_goes_on() {
+    alices_ipv6_reoffer_is_refused("anchored-ipv6-reinvite-refused", InDialogMethod::Invite).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_ipv6_update_toward_an_ipv4_side_is_refused_488_and_the_dialog_goes_on() {
-    let anchored = Anchored::new("anchored-ipv6-update-refused", 8).await;
+    alices_ipv6_reoffer_is_refused("anchored-ipv6-update-refused", InDialogMethod::Update).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_callees_ipv6_reinvite_toward_an_ipv4_side_is_refused_488_and_the_dialog_goes_on() {
+    let anchored = Anchored::new("anchored-callee-ipv6-reinvite-refused", 8).await;
     let scene = &anchored.scene;
-    let mut dialog = callflow::Call::new(&scene.alice, &scene.bob, scene.b2bua.addr)
-        .offer(OFFER)
-        .answer(ANSWER)
-        .establish()
-        .await;
-    let mut update = dialog.request(InDialogMethod::Update, Some(REOFFER_V6)).await;
-    update.expect(488).await;
+    let mut call =
+        scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
+    let mut uas = scene.bob.receive("INVITE").await;
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    call.ack().await;
+    scene.bob.receive("ACK").await;
+    let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+    let bob = anchored.player("bob-media", BOB_MEDIA).await;
+
+    let mut bobs = uas.dialog();
+    bobs.reinvite(Some(BOB_REOFFER_V6)).await.expect(488).await;
     scene.h.advance(HOP).await;
-    assert_eq!(anchored.stated(Side::A).await, Some(ALICE_MEDIA.parse().unwrap()), "unmoved");
-    scene.hangup(&mut dialog).await;
+    assert_eq!(anchored.stated(Side::B).await, Some(BOB_MEDIA.parse().unwrap()), "unmoved");
+    assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "after the refusal");
+
+    alice.stop().await;
+    bob.stop().await;
+    let mut bye = bobs.bye().await;
+    scene.alice.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+    scene.h.advance(HOP).await;
     anchored.finish().await;
 }

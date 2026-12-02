@@ -115,3 +115,6 @@ fn answers_dialling_invite(call: &Call, leg_id: &str, resp: &SipResponse) -> boo
     resp.cseq().method() == Method::Invite
         && leg.dialled_cseq() == Some(i64::from(resp.cseq().seq()))
 }
+
+#[cfg(test)]
+mod tests;

@@ -197,7 +197,9 @@ fn chain_turn(
     let discharged = exec.discharge(&mut call, &mut ladder_fx, event, source_leg_id);
     if let CallEvent::Sip { message, .. } = event {
         if let SipMessage::Request(req) = message.as_ref() {
-            crate::anchor::callee_requested(&mut call, source_leg_id, req);
+            if rules_read {
+                crate::anchor::callee_requested(&mut call, source_leg_id, req);
+            }
         }
         if let SipMessage::Response(resp) = message.as_ref() {
             let leg = source_leg_id;
