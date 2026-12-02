@@ -17,10 +17,12 @@ pub const PREFIX: &[u8] = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><methodCal
 /// no line end after them.
 pub const SUFFIX: &[u8] = b"</string></value></param></params></methodCall>";
 
-/// The longest session name read. A session of a longer name has its
-/// callback refused as too long, and is learned as one the relay holds no
-/// more by other means.
-pub const MAX_NAME: usize = 1_024;
+/// The longest session name read: the longest a B2BUA names a session,
+/// `{ordinal}|{call_id}|{from_tag}#{mark}`, an ordinal of the cookie's
+/// longest tag ([`crate::cookie::MAX_TAG`]), a Call-ID and a From-tag each
+/// as long as a header line of 8,192 bytes leaves it (8,189 and 8,184), and
+/// a mark of 16. A longer name's callback is refused as too long.
+pub const MAX_NAME: usize = crate::cookie::MAX_TAG + 1 + 8_189 + 1 + 8_184 + 1 + 16;
 
 /// The longest body read: the frame and a name of [`MAX_NAME`] bytes.
 pub const MAX_BODY: usize = PREFIX.len() + MAX_NAME + SUFFIX.len();
