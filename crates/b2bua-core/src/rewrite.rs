@@ -1,7 +1,7 @@
 //! The rewrite point in the landing pass (ADR-0075): each message a turn
 //! sends to a leg of its call, its stated headers stamped, is handed to the
 //! configuration's [`OutboundRewrite`], and the edits it answers are applied
-//! to the message all or none ([`apply`]). The point is handed no retained
+//! to the message all or none (the module `apply`). The point is handed no retained
 //! datagram's repeat (its bytes left once already), no message sent to no
 //! leg, to a leg the record does not hold or to a media leg, and no
 //! `100 Trying`. Every image the call retains of a message the point changes
