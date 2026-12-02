@@ -22,7 +22,7 @@ use crate::anchor::{AnchorCommand, AnchorSideId, Far, Release, Unaddressed};
 pub(super) const BACKOFF_INITIAL: Duration = Duration::from_millis(200);
 
 /// The longest wait between two sends while the relay keeps failing.
-pub(super) const BACKOFF_MAX: Duration = Duration::from_secs(5);
+pub(crate) const BACKOFF_MAX: Duration = Duration::from_secs(5);
 
 /// A key of an index: an instant, and the name's own number, which keeps
 /// two names' keys apart.

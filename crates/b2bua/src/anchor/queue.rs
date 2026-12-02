@@ -62,8 +62,8 @@ use tokio::time::Instant;
 use super::relay::RelayBounds;
 use super::{AnchorCommand, AnchorPort, Unreachable};
 use crate::limiter::release_queue::ReleaseFlush;
-pub(crate) use line::Refusal;
 use line::State;
+pub(crate) use line::{Refusal, BACKOFF_MAX};
 
 mod line;
 mod pool;

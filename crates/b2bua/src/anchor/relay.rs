@@ -11,7 +11,7 @@ use tokio::task::JoinHandle;
 
 use super::breaker::OpenBreaker;
 use super::opening::OpenRefused;
-use super::queue::{CommandQueue, RelayBacklog, RelayCounts};
+use super::queue::{CommandQueue, RelayBacklog, RelayCounts, BACKOFF_MAX};
 use super::{AnchorCommand, AnchorGrant, AnchorPort, NoticeAddress, Open};
 use crate::limiter::release_queue::ReleaseFlush;
 use crate::setup_budget::SetupBudget;
@@ -134,6 +134,17 @@ impl RelayBounds {
             return Err(InvalidRelayBounds::AdmitPastCap { admit_pending, queue_cap });
         }
         Ok(())
+    }
+
+    /// The give-up horizon: the longest from a command's first send to the
+    /// end of the wait for its last, while no send of its name is answered
+    /// and the pool has a place whenever it may send. Its first send fails
+    /// at `send`, then come `retry`, the longest backoff and its last send's
+    /// own `send`: a port that holds what it needs of a command this long
+    /// from its first send holds it through every retry of it.
+    pub fn give_up_horizon(&self) -> Duration {
+        let sends = self.send.saturating_mul(2);
+        sends.saturating_add(self.retry).saturating_add(BACKOFF_MAX)
     }
 }
 
