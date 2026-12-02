@@ -102,13 +102,34 @@ fn removing_nothing_named(_: &Outbound<'_>) -> Rewrite {
     Rewrite { edits: vec![Edit::remove("")], notes: Vec::new() }
 }
 
-/// A removal naming no header a message can carry is refused as a set is.
+/// A removal naming no header a message can carry removes nothing: it is
+/// dropped before any check, the final leaves as built, nothing noted.
 #[test]
-fn a_removal_naming_no_token_is_discarded() {
+fn a_removal_naming_no_token_changes_nothing() {
     for point in [removing_no_token as OutboundRewrite, removing_nothing_named] {
         let (built, result) = final_through(point, &[]);
-        assert_discarded(&built, &result);
+        assert_eq!(response_of(&result).image(), built.image(), "the final leaves as built");
+        assert!(noted(&result).is_empty(), "nothing noted");
     }
+}
+
+fn removing_a_secret_and_reason(_: &Outbound<'_>) -> Rewrite {
+    Rewrite { edits: vec![Edit::remove("X-Secret"), Edit::remove("Reason")], notes: Vec::new() }
+}
+
+/// A removal-only set always applies: on the stack's own `503`, which takes
+/// no edit of `Reason` and carries none, the removal of `Reason` is dropped
+/// and the removal of the header it carries applies, nothing noted.
+#[test]
+fn a_removal_only_set_naming_an_absent_header_applies() {
+    let config = config_with(removing_a_secret_and_reason);
+    let call = call_of(&config, "rm");
+    let built = final_of(&call, 503, &[("X-Secret", "s")]);
+    let effects = vec![effect(OutboundBody::Response(built), Provenance::Authored)];
+    let result = rewritten(call, effects, &config);
+    let sent = response_of(&result);
+    assert!(sent.raw(HeaderName::from("X-Secret")).next().is_none(), "the removal applied");
+    assert!(noted(&result).is_empty(), "nothing noted");
 }
 
 fn restating_same(_: &Outbound<'_>) -> Rewrite {
@@ -179,13 +200,13 @@ fn removing_absent(_: &Outbound<'_>) -> Rewrite {
     Rewrite { edits, notes: Vec::new() }
 }
 
-/// The edit set is held to what a head may hold before any edit is applied:
-/// removals past it leave the final as built, noted, though none of them
-/// names a header the final carries.
+/// Removals of headers the final does not carry are dropped before the edit
+/// set is held to what a head may hold: however many, they change nothing.
 #[test]
-fn an_edit_set_past_what_a_head_holds_is_discarded_before_it_is_applied() {
+fn removals_of_absent_headers_change_nothing_however_many() {
     let (built, result) = final_through(removing_absent, &[]);
-    assert_discarded(&built, &result);
+    assert_eq!(response_of(&result).image(), built.image(), "the final leaves as built");
+    assert!(noted(&result).is_empty(), "nothing noted");
 }
 
 /// How far past the lines a head holds the final the stack built is.
@@ -239,20 +260,18 @@ fn setting_a_line_as_long(_: &Outbound<'_>) -> Rewrite {
     Rewrite { edits: vec![Edit::set("X-Other", vec![value])], notes: Vec::new() }
 }
 
-fn setting_a_line_longer(_: &Outbound<'_>) -> Rewrite {
-    Rewrite {
-        edits: vec![Edit::set("X-Other", vec!["z".repeat(NODE_LINE * 3)])],
-        notes: Vec::new(),
-    }
+fn setting_a_short_line(_: &Outbound<'_>) -> Rewrite {
+    Rewrite { edits: vec![Edit::set("X-Other", vec!["z".into()])], notes: Vec::new() }
 }
 
-/// A final the stack built with a line past the node's line bound takes a
-/// line no longer than its own longest; a longer one leaves it as built.
+/// A final the stack built with a line past the node's line bound carries
+/// that line byte for byte and takes a new line within the bound; a new line
+/// past it, however much shorter than the carried one, leaves it as built.
 #[test]
-fn a_final_built_with_a_long_line_takes_a_line_no_longer() {
+fn a_final_built_with_a_long_line_takes_no_new_line_past_the_bound() {
     let long = longer_than_the_bound();
     for (point, applied) in
-        [(setting_a_line_as_long as OutboundRewrite, true), (setting_a_line_longer, false)]
+        [(setting_a_short_line as OutboundRewrite, true), (setting_a_line_as_long, false)]
     {
         let mut config = config_with(point);
         config.parser_limits.max_header_length = NODE_LINE;
@@ -263,11 +282,60 @@ fn a_final_built_with_a_long_line_takes_a_line_no_longer() {
         if applied {
             let sent = response_of(&result);
             assert!(sent.raw(HeaderName::from("X-Other")).next().is_some(), "the line applied");
+            let carried: Vec<&str> = sent.raw(HeaderName::from("X-Long")).collect();
+            assert_eq!(carried, [long.as_str()], "the long line carried as built");
             assert!(noted(&result).is_empty(), "nothing noted");
         } else {
             assert_discarded(&built, &result);
         }
     }
+}
+
+/// `count` lines of a kilobyte each.
+fn kilobytes(count: usize) -> Vec<String> {
+    (0..count).map(|n| format!("{n}{}", "x".repeat(1000))).collect()
+}
+
+fn adding_ten_kilobytes(_: &Outbound<'_>) -> Rewrite {
+    Rewrite { edits: vec![Edit::set("X-Added", kilobytes(10))], notes: Vec::new() }
+}
+
+fn removing_a_kilobyte(_: &Outbound<'_>) -> Rewrite {
+    Rewrite { edits: vec![Edit::remove("X-Big-0")], notes: Vec::new() }
+}
+
+/// A final the stack built past the largest UDP payload toward an IP literal
+/// takes no edit that makes it larger; one that makes it smaller applies.
+#[test]
+fn a_final_built_past_the_datagram_takes_no_edit_that_makes_it_larger() {
+    let big: Vec<(String, String)> =
+        kilobytes(70).into_iter().enumerate().map(|(n, v)| (format!("X-Big-{n}"), v)).collect();
+    let extra: Vec<(&str, &str)> = big.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    let (built, result) = final_through(adding_ten_kilobytes, &extra);
+    assert!(built.image().len() > sip_message::datagram::MAX_UDP_PAYLOAD, "built past it");
+    assert_discarded(&built, &result);
+    let (_, result) = final_through(removing_a_kilobyte, &extra);
+    let sent = response_of(&result);
+    assert!(sent.raw(HeaderName::from("X-Big-0")).next().is_none(), "the removal applied");
+    assert!(noted(&result).is_empty(), "nothing noted");
+}
+
+fn setting_one_header_twice(_: &Outbound<'_>) -> Rewrite {
+    Rewrite {
+        edits: vec![Edit::set("X-A", kilobytes(70)), Edit::set("X-A", vec!["small".into()])],
+        notes: Vec::new(),
+    }
+}
+
+/// The edits' own bytes are counted as they stand, a header's last set in
+/// place of the ones before it: a header set past the largest UDP payload,
+/// then set again small, takes the small line.
+#[test]
+fn a_header_set_twice_is_counted_by_its_last_set() {
+    let (_, result) = final_through(setting_one_header_twice, &[]);
+    let lines: Vec<&str> = response_of(&result).raw(HeaderName::from("X-A")).collect();
+    assert_eq!(lines, ["small"], "the last set stands");
+    assert!(noted(&result).is_empty(), "nothing noted");
 }
 
 fn panicking(_: &Outbound<'_>) -> Rewrite {

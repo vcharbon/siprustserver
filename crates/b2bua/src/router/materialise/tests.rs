@@ -106,6 +106,34 @@ fn takeover_rising(
 // Takeover
 // ---------------------------------------------------------------------------
 
+/// A takeover serving a call whose record holds a CANCEL sent toward the
+/// callee, its image unreadable, rebuilds it from the dialled INVITE and
+/// counts it once.
+#[tokio::test(start_paused = true)]
+async fn a_takeover_counts_the_held_cancel_it_rebuilds() {
+    let n = node("w1").await;
+    let ctx = n.core.router_ctx();
+    let mut call = call_in("w0", "w1", "cid-cancel", CallModelState::Active, &n.clock);
+    let mut leg = call::testkit::dialled_leg("b-1", "btag");
+    let dialled = invite("w0", "w1", "cid-dialled");
+    call::testkit::dial_with(
+        &mut leg,
+        call::SentRequest {
+            branch: dialled.top_via().branch().unwrap_or_default().to_string(),
+            image: dialled.image().to_vec(),
+            destination: call::HostPort { host: "10.0.0.2".into(), port: 5070 },
+        },
+    );
+    call::helpers::add_b_leg(&mut call, leg);
+    call::helpers::record_cancel_sent(&mut call, "b-1", Some(b"not a CANCEL".to_vec()));
+    let r = call.call_ref.clone();
+    put(&n.store, BAK, "w0", &call).await;
+
+    let _guard = ctx.state.lock(&r).await;
+    served(materialise(ctx, &r, Origin::Takeover).await);
+    assert_eq!(n.metrics.held_cancels_rebuilt_total(), 1, "the rebuilt CANCEL is counted");
+}
+
 /// A `bak:` replica is served once — inserted, timers re-armed, marked,
 /// counted and logged — and found resident on the next call, which re-arms
 /// nothing.

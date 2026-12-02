@@ -631,6 +631,19 @@ fn an_unreadable_held_cancel_is_rebuilt() {
     assert_eq!(super::super::seed_images::unreadable_seed_image(&call, 0), None);
 }
 
+/// A held CANCEL whose image reads as another request is no CANCEL: it is
+/// rebuilt from the INVITE and counted, as one that does not read.
+#[test]
+fn a_held_cancel_image_of_another_request_is_rebuilt() {
+    let handle = b_handle(B_BRANCH, 1);
+    let invite = handle.image.clone();
+    let mut call = call_with(LegState::Trying, b_leg(LegState::Trying, Some(handle)));
+    call::helpers::record_cancel_sent(&mut call, "b-1", Some(invite));
+    let reads = ImageReads::default();
+    assert_eq!(client_cancel(&seeds_reading(&call, 0, &reads)), (false, Some(Vec::new())));
+    assert_eq!(reads.cancels_rebuilt(), 1, "the rebuilt CANCEL is counted");
+}
+
 /// This stack's own INFO on the b-leg's confirmed dialog, sent with the
 /// image of the b-leg's INVITE handle under `branch`, its Timer F ending at
 /// `deadline_ms`.
