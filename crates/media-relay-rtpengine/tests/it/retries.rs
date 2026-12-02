@@ -151,7 +151,8 @@ async fn a_far_sent_while_an_opening_awaits_its_answer_is_sent_after_the_grant_u
         }
         far = bench.next().await;
     }
-    assert!(during.await.unwrap().is_err());
+    let unanswered = Err(b2bua::anchor::Unreachable("rtpengine did not answer".into()));
+    assert_eq!(during.await.unwrap(), unanswered);
     bench.reply(&answer, &described(43210)).await;
     open.await.unwrap().unwrap();
     bench.drained();

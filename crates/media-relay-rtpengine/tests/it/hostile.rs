@@ -99,7 +99,13 @@ async fn a_reply_of_more_values_than_the_reader_reads_reaches_its_command_which_
     oversized.extend_from_slice(b"e6:result2:oke");
     bench.relay.send_to(&oversized, request.src).await.unwrap();
     let answer = sent.await.unwrap();
-    assert!(answer.is_err(), "{answer:?}");
+    assert_eq!(
+        answer,
+        Err(b2bua::anchor::Unreachable(
+            "rtpengine reply unreadable: the body is no bencode value: more than 4096 values"
+                .into()
+        ))
+    );
     let counters = bench.port.counters();
     assert_eq!((counters.malformed, counters.unreadable, counters.orphans), (0, 1, 0));
     assert_eq!(bench.port.pending(), 0);

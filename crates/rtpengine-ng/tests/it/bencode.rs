@@ -128,8 +128,14 @@ fn a_passed_value_is_read_for_its_form_and_counts_no_value() {
 fn a_passed_value_out_of_form_or_too_deep_is_refused_as_any_value_is() {
     let deep = format!("d3:big{}{}e", "l".repeat(MAX_DEPTH), "e".repeat(MAX_DEPTH));
     assert!(matches!(decode_passing(deep.as_bytes(), &["big"]), Err(DecodeError::TooDeep(_))));
-    for input in ["d3:bigd1:ae", "d3:bigli1e", "d3:bigdi1e1:ae", "d3:bigl9:ae"] {
-        assert!(decode_passing(input.as_bytes(), &["big"]).is_err(), "{input}");
+    let cases = [
+        ("d4:SSRCdi1ei2eee", DecodeError::KeyNotString(8)),
+        ("d4:SSRCd1:aee", DecodeError::Unexpected(11)),
+        ("d4:SSRCli1ee", DecodeError::Truncated),
+        ("d4:SSRCl9:aee", DecodeError::StringPastEnd(8)),
+    ];
+    for (input, refused) in cases {
+        assert_eq!(decode_passing(input.as_bytes(), &["SSRC"]), Err(refused), "{input}");
     }
 }
 

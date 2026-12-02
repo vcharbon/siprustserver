@@ -205,5 +205,6 @@ fn a_whole_list_one_name_under_the_highest_limit_reads_with_a_warning_beside_it(
     assert_eq!(reply::names(&frame.body).map(|names| names.len()), Ok(names));
     let more =
         format!("d5:callsl{}{calls}e{}{}{}{}e", s("x"), s("result"), s("ok"), s("warning"), s("w"));
-    assert!(frame::read(format!("c1 {more}").as_bytes()).is_err());
+    let refused = Err(frame::FrameError::Body(rtpengine_ng::bencode::DecodeError::TooManyItems));
+    assert_eq!(frame::read(format!("c1 {more}").as_bytes()).map(|_| ()), refused);
 }
