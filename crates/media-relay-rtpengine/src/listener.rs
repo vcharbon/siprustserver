@@ -163,8 +163,8 @@ impl Hearing {
     }
 
     /// The counter of what becomes of `request` from `peer`: dropped by its
-    /// reason, or dropped as the queue is full; none once queued, its
-    /// confirmation counting it.
+    /// reason, dropped as the queue is full, or queued, its session's name
+    /// in the queue.
     fn take(
         &self,
         peer: Option<SocketAddr>,
