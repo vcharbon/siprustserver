@@ -363,7 +363,7 @@ impl<S: StartKind> Draft for sip_message::draft::Draft<S> {
 /// `adds` whose name it carries no line of; the leg's handles hold the
 /// INVITE as it leaves. Hands back the adds skipped, each a line the wire
 /// cannot carry whole. An INVITE whose adds take its head past the bound
-/// its next hop reads it under ([`relay::held_to_first_ingress`]) is not
+/// its next hop reads it under ([`relay::PastBound::HeadLines`]) is not
 /// dialled with them left out: the leg is refused, and `effect` and `leg`
 /// are left as they were.
 pub fn add_to_minted(

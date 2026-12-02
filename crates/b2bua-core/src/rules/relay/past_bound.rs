@@ -8,10 +8,10 @@
 /// reads a new request under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PastBound {
-    /// The head's lines, the start line included ([`super::dialled_head`]).
+    /// The head's lines, the start line included (`relay::dialled_head`).
     HeadLines,
     /// The line of its From or To as the B2BUA writes it, stated or relayed
-    /// ([`super::identity_line`]).
+    /// ([`super::dialled_from_line`], [`super::dialled_to_line`]).
     IdentityLine,
 }
 
