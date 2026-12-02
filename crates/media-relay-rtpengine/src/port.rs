@@ -65,6 +65,13 @@ struct Cookies {
 /// the caller tag at once; a `delete` warned that the call is not found is
 /// answered [`Answer::NotHeld`]. The relay's notices are not asked for: a
 /// session the relay ends on its own timeout is learned from [`Self::list`].
+///
+/// A session's retry cookies go when an opening of it starts and when it is
+/// granted, and when a release of it is answered: the relay set its sides
+/// back or let it go, and would answer an equal command from its cache
+/// without applying it. A retry that loses its cookie so is applied again,
+/// which a far address and a release bear: each states the whole of what
+/// it asks.
 pub struct RtpenginePort {
     settings: Settings,
     channel: Arc<Channel>,
@@ -90,7 +97,7 @@ impl RtpenginePort {
             .map_err(|e| StartError::Bind(format!("{}: {e}", settings.bind)))?;
         let cookies = Cookies {
             mint: CookieMint::new(&settings.instance, nonce),
-            retries: RetryTable::new(settings.retry_max),
+            retries: RetryTable::new(settings.retry_max, settings.retry_lifetime),
         };
         let port = RtpenginePort { settings, channel, cookies: Mutex::new(cookies), counters };
         Ok((Arc::new(port), reader))
@@ -199,7 +206,7 @@ impl RtpenginePort {
         let cookie = {
             let mut cookies = LOCKS.mutex(&self.cookies, "rtpengine_cookies");
             let Cookies { mint, retries } = &mut *cookies;
-            retries.cookie(session, slot, &body, mint)
+            retries.cookie(session, slot, &body, tokio::time::Instant::now().into_std(), mint)
         };
         let raw = self.channel.exchange(&cookie, &body, Patience::Bounded).await;
         let raw = raw.ok_or_else(|| Unreachable("rtpengine did not answer".to_owned()))?;
@@ -289,6 +296,7 @@ impl AnchorPort for RtpenginePort {
         let named = open.caller.interface.is_some() || open.callee.interface.is_some();
         let interfaces = named.then_some([caller_interface, callee_interface]);
         let placeholder = description::placeholder();
+        self.forget(&open.session);
         let offer = Request::offer(&open.session, &placeholder, interfaces, true);
         let callee_port = self.opening(offer).await?;
         let answer = Request::answer(&open.session, Side::Callee, &placeholder, true);

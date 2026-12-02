@@ -5,6 +5,7 @@
 //! cookie is reused only for a retry of an equal request.
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use crate::request::Side;
 
@@ -62,44 +63,77 @@ pub enum Slot {
     Release,
 }
 
+/// A command's entry: the body its cookie was minted for, the cookie, and
+/// its age, when it was minted and its rank among the mints.
+#[derive(Debug, Clone)]
+struct Entry {
+    body: Vec<u8>,
+    cookie: Cookie,
+    age: (Instant, u64),
+}
+
+/// The key of an entry: a session's name and slot.
+type Key = (String, Slot);
+
 /// The cookie of each command not yet settled, by session and slot, with
-/// the body it was minted for. A request equal to its slot's entry is a
-/// retry and gets its cookie again; any other is minted a new one, which
-/// replaces the entry. At most `max` entries are kept: past it, the oldest
-/// by session name is let go, and a retry of it is minted a new cookie, so
-/// the relay applies it again.
+/// the body it was minted for. A request equal to its slot's entry within
+/// the entry's lifetime is a retry and gets its cookie again; any other is
+/// minted a new one, which replaces the entry. An entry lives its lifetime
+/// from its mint, a retry renewing nothing, as the relay's cache keeps a
+/// cookie's reply a fixed time from its first request; a request after it is
+/// minted a new cookie, so the relay applies it again. At most `max` entries
+/// are kept: past it, the oldest minted is let go.
 #[derive(Debug, Clone)]
 pub struct RetryTable {
-    entries: BTreeMap<(String, Slot), (Vec<u8>, Cookie)>,
+    entries: BTreeMap<Key, Entry>,
+    by_age: BTreeMap<(Instant, u64), Key>,
+    minted: u64,
     max: usize,
+    lifetime: Duration,
 }
 
 impl RetryTable {
-    /// An empty table of at most `max` entries, at least one.
-    pub fn new(max: usize) -> Self {
-        Self { entries: BTreeMap::new(), max: max.max(1) }
+    /// An empty table of at most `max` entries, at least one, each living
+    /// `lifetime`.
+    pub fn new(max: usize, lifetime: Duration) -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            by_age: BTreeMap::new(),
+            minted: 0,
+            max: max.max(1),
+            lifetime,
+        }
     }
 
-    /// The cookie of `body`, sent on `session`'s `slot`: its entry's when
-    /// the entry holds an equal body, else one `mint` gives, then held.
+    /// The cookie of `body`, sent on `session`'s `slot` at `now`: its
+    /// entry's when the entry holds an equal body and lives, else one
+    /// `mint` gives, then held.
     pub fn cookie(
         &mut self,
         session: &str,
         slot: Slot,
         body: &[u8],
+        now: Instant,
         mint: &mut CookieMint,
     ) -> Cookie {
+        self.expire(now);
         let key = (session.to_owned(), slot);
-        if let Some((held, cookie)) = self.entries.get(&key) {
-            if held.as_slice() == body {
-                return cookie.clone();
+        if let Some(entry) = self.entries.get(&key) {
+            if entry.body.as_slice() == body {
+                return entry.cookie.clone();
             }
         }
-        if !self.entries.contains_key(&key) && self.entries.len() >= self.max {
-            self.entries.pop_first();
+        self.remove(&key);
+        if self.entries.len() >= self.max {
+            if let Some((_, oldest)) = self.by_age.pop_first() {
+                self.entries.remove(&oldest);
+            }
         }
         let cookie = mint.mint();
-        self.entries.insert(key, (body.to_vec(), cookie.clone()));
+        self.minted = self.minted.wrapping_add(1);
+        let age = (now, self.minted);
+        self.by_age.insert(age, key.clone());
+        self.entries.insert(key, Entry { body: body.to_vec(), cookie: cookie.clone(), age });
         cookie
     }
 
@@ -107,16 +141,37 @@ impl RetryTable {
     /// entry goes, unless a later command replaced it.
     pub fn settle(&mut self, session: &str, slot: Slot, cookie: &Cookie) {
         let key = (session.to_owned(), slot);
-        if self.entries.get(&key).is_some_and(|(_, held)| held == cookie) {
-            self.entries.remove(&key);
+        if self.entries.get(&key).is_some_and(|entry| entry.cookie == *cookie) {
+            self.remove(&key);
         }
     }
 
-    /// Every entry of `session` goes: an opening or a release of it was
-    /// applied, after which an equal command is a new one.
+    /// Every entry of `session` goes: the relay set the session's sides
+    /// back, or let it go, so an equal command after it is a new one.
     pub fn forget(&mut self, session: &str) {
         for slot in [Slot::Far(Side::Caller), Slot::Far(Side::Callee), Slot::Release] {
-            self.entries.remove(&(session.to_owned(), slot));
+            self.remove(&(session.to_owned(), slot));
+        }
+    }
+
+    fn remove(&mut self, key: &Key) {
+        if let Some(entry) = self.entries.remove(key) {
+            self.by_age.remove(&entry.age);
+        }
+    }
+
+    /// The entries minted `lifetime` or longer before `now` go.
+    fn expire(&mut self, now: Instant) {
+        for _ in 0..self.by_age.len() {
+            let Some(((minted, _), _)) = self.by_age.first_key_value() else {
+                return;
+            };
+            if now.saturating_duration_since(*minted) < self.lifetime {
+                return;
+            }
+            if let Some((_, key)) = self.by_age.pop_first() {
+                self.entries.remove(&key);
+            }
         }
     }
 

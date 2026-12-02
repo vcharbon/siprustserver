@@ -39,6 +39,11 @@ pub struct Settings {
     pub pending_max: usize,
     /// The most commands the retry table holds a cookie for.
     pub retry_max: usize,
+    /// How long a command's cookie is held for its retries, from its first
+    /// send: past the engine's give-up of a command (30 s after it is first
+    /// queued) and its last send's bound (1 s), within the relay's cache of a
+    /// cookie's reply (60 s from its first request, rtpengine 26.3.1.5).
+    pub retry_lifetime: Duration,
 }
 
 impl Settings {
@@ -46,7 +51,7 @@ impl Settings {
     /// cookies tagged `instance`, its default interface `interface` at
     /// `media`; 100, 200 and 400 ms between sends, a command answered
     /// unreachable after 900 ms, lists of up to 1,000 names, 1,024 requests
-    /// pending, 4,096 commands in the retry table.
+    /// pending, 4,096 commands in the retry table, each held 35 s.
     pub fn new(
         pair: impl Into<String>,
         control: SocketAddr,
@@ -72,6 +77,7 @@ impl Settings {
             list_limit: 1_000,
             pending_max: 1_024,
             retry_max: 4_096,
+            retry_lifetime: Duration::from_secs(35),
         }
     }
 
@@ -120,6 +126,9 @@ impl Settings {
         }
         if self.retry_max == 0 {
             refusals.push("the retry table bound is zero".to_owned());
+        }
+        if self.retry_lifetime.is_zero() {
+            refusals.push("the retry cookies' lifetime is zero".to_owned());
         }
         (!refusals.is_empty()).then(|| refusals.join("; "))
     }
