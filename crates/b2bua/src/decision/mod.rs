@@ -74,7 +74,9 @@ impl DeadlineDecisionEngine {
     }
 
     /// The limiter-refusal failure consult of the call whose caller is
-    /// `caller`, under what is left of `budget` ([`Self::failure_of`]).
+    /// `caller`, under what is left of `budget`
+    /// ([`CallDecisionEngine::call_failure_under`]; with none,
+    /// [`CallDecisionEngine::call_failure`]).
     pub async fn call_failure_within(
         &self,
         caller: Option<FailureCaller>,
@@ -86,7 +88,9 @@ impl DeadlineDecisionEngine {
     }
 
     /// The failure consult of the call whose caller is `caller`, off the
-    /// call's turn, under the whole deadline ([`Self::failure_of`]).
+    /// call's turn, under the whole deadline
+    /// ([`CallDecisionEngine::call_failure_under`]; with none,
+    /// [`CallDecisionEngine::call_failure`]).
     pub async fn call_failure_of(
         &self,
         caller: Option<FailureCaller>,
