@@ -287,8 +287,7 @@ fn prepare<'a>(
 
 /// Report what the `prepared` turn of `call_ref` states against the model,
 /// before its write: the stated text its messages left out, a defect of the
-/// model that stated it whichever node sends them, the notes of the rewrite
-/// point on its messages, handed to the embedder's sink, and the model invariants
+/// model that stated it whichever node sends them, and the model invariants
 /// of its record against the one the previous turn landed. `turn` names what
 /// the turn handled.
 fn report_model(
@@ -298,12 +297,8 @@ fn report_model(
     turn: &(dyn std::fmt::Display + Sync),
 ) {
     for eff in &prepared.effects.buffered {
-        match eff {
-            BufferedObservabilityEffect::StatedTextSkipped { detail } => {
-                crate::model_invariants::stated_text_skipped(&ctx.metrics, &prepared.call, detail);
-            }
-            BufferedObservabilityEffect::RewriteNoted(noted) => ctx.note_rewrite(*noted),
-            _ => {}
+        if let BufferedObservabilityEffect::StatedTextSkipped { detail } = eff {
+            crate::model_invariants::stated_text_skipped(&ctx.metrics, &prepared.call, detail);
         }
     }
     if ctx.config.model_invariants {
@@ -371,6 +366,7 @@ async fn write_and_send(
         if fenced(ctx, call_ref) {
             return;
         }
+        note_rewrites(ctx, &effects.buffered);
         push(ctx, call_ref, entry).await;
         admission.sent(ctx);
         ctx.outboxes.drained(call_ref).await;
@@ -430,6 +426,7 @@ async fn write_and_send(
     if fenced(ctx, call_ref) {
         return;
     }
+    note_rewrites(ctx, &effects.buffered);
     push(ctx, call_ref, entry).await;
     admission.sent(ctx);
     if fenced(ctx, call_ref) {
@@ -549,6 +546,17 @@ async fn observe(
             }
             BufferedObservabilityEffect::StatedTextSkipped { .. }
             | BufferedObservabilityEffect::RewriteNoted(_) => {}
+        }
+    }
+}
+
+/// Hand the embedder's sink the rewrite point's notes on the messages a turn
+/// queues behind its write: noted as they leave, never for a turn that sends
+/// nothing.
+fn note_rewrites(ctx: &RouterCtx, buffered: &[BufferedObservabilityEffect]) {
+    for eff in buffered {
+        if let BufferedObservabilityEffect::RewriteNoted(noted) = eff {
+            ctx.note_rewrite(*noted);
         }
     }
 }
