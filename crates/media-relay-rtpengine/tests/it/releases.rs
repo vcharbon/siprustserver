@@ -88,3 +88,18 @@ async fn a_far_address_reply_of_more_values_than_the_reader_reads_is_unreadable(
     assert_eq!(sent.await.unwrap(), Err(Unreachable(unreadable.into())));
     assert_eq!(bench.port.counters().unreadable, 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_release_reply_past_the_bound_whose_tags_are_no_dictionary_is_unreadable() {
+    let bench = Bench::new().await;
+    let port = bench.port.clone();
+    let release = AnchorCommand::Release(Release::new(SESSION));
+    let sent = tokio::spawn(async move { port.send(&release).await });
+    let delete = bench.next().await;
+    let tags = format!("l{}e", "i0e".repeat(5_000));
+    bench.reply(&delete, &format!("d4:tags{tags}6:result2:oke")).await;
+    let unreadable = "rtpengine reply unreadable: the key \"tags\" has the wrong type";
+    assert_eq!(sent.await.unwrap(), Err(Unreachable(unreadable.into())));
+    let counters = bench.port.counters();
+    assert_eq!((counters.released, counters.reports_unread, counters.unreadable), (0, 0, 1));
+}
