@@ -26,6 +26,7 @@ use sip_net::UdpEndpoint;
 use sip_txn::IdGen;
 
 pub mod backlog;
+mod builder_seams;
 mod catalogued_counts;
 pub mod failure_view;
 mod inbound_pace;
@@ -127,23 +128,6 @@ pub struct B2buaSutBuilder {
 }
 
 impl B2buaSutBuilder {
-    /// Hand the notes of the SUT's rewrite point to `sink`
-    /// ([`b2bua::B2buaDeps::rewrite_notes`]). Default: dropped.
-    pub fn rewrite_notes(mut self, sink: b2bua::RewriteNotes) -> Self {
-        self.rewrite_notes = Some(sink);
-        self
-    }
-
-    /// Give the SUT `source`'s config generations: every call it creates pins
-    /// the source's current one ([`b2bua::B2buaDeps::generations`]). Default: none.
-    pub fn generations(
-        mut self,
-        source: Arc<dyn b2bua::generation_source::ConfigGenerationSource>,
-    ) -> Self {
-        self.generations = Some(source);
-        self
-    }
-
     /// Stamp the core's records on `clock` in place of `Clock::test_at(0)`: the
     /// wall anchor of a run whose records leave the process.
     pub fn clock(mut self, clock: Clock) -> Self {
