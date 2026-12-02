@@ -286,6 +286,12 @@ rtpengine 26.3.1.5.
   request. So a cookie is sent again only for a retry of an equal command
   not settled, for 40 s from its first send; a session's cookies go when an
   opening of it starts and ends and when its release is answered.
+- **Relay timeout**: the daemon's RTP timeouts (`--timeout`, 60 s by default,
+  `--silent-timeout` for a muted stream) are longer than the longest ring and
+  the longest silent hold a deployment allows; past them the daemon lets the
+  session go, the next far address is answered not held, and the call stays
+  up with no media. The engine releases every session itself: the daemon's
+  timeout frees only what no node holds.
 - **Notices**: the port asks for none. The list is how the engine learns of a
   session the relay ended on its own timeout.
 

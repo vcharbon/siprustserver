@@ -12,7 +12,10 @@ pub struct Settings {
     /// The name of the relay pair the port drives.
     pub pair: String,
     /// The relay's NG control address: requests go to it, and a reply is
-    /// read only from it.
+    /// read only from it. The relay's RTP timeouts (`--timeout`,
+    /// `--silent-timeout`) are longer than the longest ring and the longest
+    /// silent hold the deployment allows: past them the relay lets a
+    /// session go, and a call still up has no media.
     pub control: SocketAddr,
     /// The address the port's control socket binds: one on the control
     /// network only. A reply is taken from the control address under the
