@@ -10,17 +10,19 @@ use std::time::Duration;
 use b2bua::config::GenerationValues;
 use b2bua::config_generation::ConfigGenerationId;
 use b2bua::generation_source::ConfigGenerationSource;
+use b2bua::rewrite::{Edit, Outbound, Rewrite, Start};
 use b2bua::store::{StoreFaultPoint, StoreFaults};
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use scenario_harness::dialogs::DIALOG_ENDED;
-use scenario_harness::{Party, WaiverScope};
+use scenario_harness::{Inbound, Party, WaiverScope};
+use sip_message::datagram::MAX_UDP_PAYLOAD;
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
 use sip_message::SipResponse;
 
 use super::{assert_marked, marking, scene, sent, MARK};
-use crate::common::unrun::{DialogIds, RouteFirstThenHang};
+use crate::common::unrun::{establish_keeping_answer, DialogIds, RouteFirstThenHang};
 
 fn mark_on(resp: &SipResponse) -> Vec<String> {
     resp.raw(HeaderName::from(MARK)).map(str::to_string).collect()
@@ -90,6 +92,81 @@ async fn the_500_to_the_request_of_a_turn_past_a_cap_passes_the_point() {
     let own = |face: &str| format!("BYE; authored; from=none; {face}");
     assert_marked(&sent(&report, b2bua, alice), "BYE ", " BYE", &own("originator"));
     assert_marked(&sent(&report, b2bua, bob), "BYE ", " BYE", &own("originated"));
+}
+
+/// The size a `500` is swelled to: past the largest UDP payload over IPv4,
+/// within the one over IPv6.
+const BETWEEN_THE_FAMILIES: usize = MAX_UDP_PAYLOAD + 10;
+
+/// One `X-Swell` line's value, at most.
+const SWELL_LINE: usize = 1000;
+
+/// What `out`'s message measures as it is written: its start line, its head
+/// lines and the blank line closing them; the stack's `500` has no body.
+fn written(out: &Outbound<'_>) -> usize {
+    let start = match out.start {
+        Start::Response { status, reason } => format!("SIP/2.0 {status} {reason}").len(),
+        Start::Request { method, request_uri } => format!("{method} {request_uri} SIP/2.0").len(),
+    };
+    let head: usize =
+        out.lines.iter().map(|h| h.name.as_str().len() + h.value.as_str().len() + 4).sum();
+    start + 2 + head + 2
+}
+
+/// `X-Swell` lines bringing every `500` to [`BETWEEN_THE_FAMILIES`] bytes.
+fn swelling_the_500(out: &Outbound<'_>) -> Rewrite {
+    if out.sent.status != Some(500) {
+        return Rewrite::default();
+    }
+    let per_line = |value: usize| "X-Swell: ".len() + value + 2;
+    let mut left = BETWEEN_THE_FAMILIES - written(out);
+    let mut lines = Vec::new();
+    while left > per_line(SWELL_LINE) {
+        lines.push("x".repeat(SWELL_LINE));
+        left -= per_line(SWELL_LINE);
+    }
+    lines.push("x".repeat(left - per_line(0)));
+    Rewrite { edits: vec![Edit::set("X-Swell", lines)], notes: Vec::new() }
+}
+
+/// The caller's INFO, its top Via naming an IPv6 sent-by (RFC 3849) while
+/// it arrives from her IPv4 address, trips the requests' cap: the router's
+/// `500` goes where its server transaction sends it, her source address
+/// (RFC 3261 §18.2.2), and is held to the UDP payload toward it. Swelled
+/// past it, though within the IPv6 one, it leaves as built.
+#[tokio::test(start_paused = true)]
+async fn a_router_answer_is_held_to_the_datagram_toward_where_it_is_sent() {
+    let s = B2buaScene::with_b2bua("rewrite-point-answer-datagram", |bob| {
+        B2buaSut::route_all_to("127.0.0.1", bob).tune(|c| {
+            c.caps.requests = 0;
+            c.outbound_rewrite = Some(swelling_the_500);
+        })
+    })
+    .await;
+    let (dialog, answer) = establish_keeping_answer(&s.alice, &s.bob, s.b2bua.addr).await;
+    let info = DialogIds::of(&answer).info(&s.alice, dialog.local_cseq() + 1, "swell");
+    let ipv4 = format!("Via: SIP/2.0/UDP {};", s.alice.addr());
+    let ipv6 = format!("Via: SIP/2.0/UDP [2001:db8::1]:{};", s.alice.addr().port());
+    let info = String::from_utf8(info).expect("text").replacen(&ipv4, &ipv6, 1);
+    s.alice.try_send_datagram(info.as_bytes(), s.b2bua.addr).await.expect("the INFO leaves");
+    match s.alice.recv_any().await.expect("an answer to her INFO") {
+        Inbound::Response(r) => assert_eq!(r.status(), 500, "her INFO is answered"),
+        Inbound::Request(r) => panic!("a {} before the answer to her INFO", r.request().method()),
+    }
+    s.alice.receive("BYE").await.respond(200, "OK").await;
+    s.bob.receive("BYE").await.respond(200, "OK").await;
+    settle_until(|| s.b2bua.is_reaped()).await;
+    let (b2bua, alice) = (s.b2bua.addr, s.alice.addr());
+    let report = s.finish().await;
+    let refusals: Vec<Vec<u8>> = report
+        .entries()
+        .iter()
+        .filter(|e| e.from == b2bua && e.to == alice && e.raw.starts_with(b"SIP/2.0 500 "))
+        .map(|e| e.raw.clone())
+        .collect();
+    assert_eq!(refusals.len(), 1, "one 500 reaches her");
+    let text = String::from_utf8_lossy(&refusals[0]);
+    assert!(!text.contains("X-Swell"), "it leaves as built, {} bytes", refusals[0].len());
 }
 
 /// The callee hangs up a call past its lifetime cap, whose turns no longer
