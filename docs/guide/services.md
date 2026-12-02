@@ -295,6 +295,15 @@ relay. That code calls `NoticeSender::gone` with the session name of each notice
 a notice that it confirmed came from your relay. The worker then ends that call in the same
 way. A full inbox drops the notice and `relay_counts` counts it (`notices_dropped`).
 
+To keep what each relay session carried, give a sink with the relay
+(`MediaRelay::with_records`). The kit has one: `media_record_sink_from_env` opens the file that
+`B2BUA_MEDIA_RECORD_FILE` names, and appends one JSON line for each release. The line gives the
+session name (the call's incarnation, as in the CDR), the relay pair, the time, how the release
+ended, and the packets and bytes that each side received and sent. The worker writes the records
+through a bounded buffer and does not wait for them. A full buffer, or a sink that refuses a
+record, drops the record, and `relay_counts` counts it (`records_dropped_full`,
+`records_dropped_refused`).
+
 ## What the engine does for a service
 
 A service author writes logic for one worker. The engine supplies the rest (ADR-0055).

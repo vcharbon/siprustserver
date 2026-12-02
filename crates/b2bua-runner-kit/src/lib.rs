@@ -125,6 +125,8 @@ mod front_env;
 mod limiter_client;
 mod limiter_env;
 mod liveness_env;
+#[cfg(feature = "media")]
+mod media_record_file;
 mod null_cdr;
 pub mod poison;
 pub mod probe;
@@ -146,6 +148,10 @@ pub use cdr_rabbitmq::{
 pub use check::ConfigCheck;
 pub use env_read::{env_stated, split_host_port, stated, stated_list};
 pub use front_env::{addresses_from_lookup, WorkerAddresses};
+#[cfg(feature = "media")]
+pub use media_record_file::{
+    file_media_record_writer_from_lookup, FileMediaRecordWriter, MEDIA_RECORD_FILE_VARIABLE,
+};
 pub use null_cdr::NullCdrWriter;
 pub use replication::{replication_setup_from_lookup, ReplicationSettings};
 pub use runner_env::{switch, RunnerEnv};
