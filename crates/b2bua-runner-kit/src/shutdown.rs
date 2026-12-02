@@ -13,8 +13,10 @@
 //!   drain and no limiter release flush; the CDR sink delivers what was
 //!   written before. Exit non-zero.
 //! - **A loop task ended** — the transaction owner, the router or a vital
-//!   task (the timer driver, the CDR drainer, the changelog server)
-//!   returned, was aborted or panicked, before or during a
+//!   task (the timer driver, the CDR drainer, the changelog server, a vital
+//!   task of the runner's own given to
+//!   [`RunnerBase::run_until_shutdown_with_vital`]) returned, was aborted or
+//!   panicked, before or during a
 //!   drain: nothing serves any more. The queued limiter releases are flushed within the same bound,
 //!   and the process exits non-zero; the orchestrator restarts it.
 //! - **A loop stayed stalled** past `B2BUA_LOOP_EXIT_MS`, before or during a
@@ -38,9 +40,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua::drain::{DrainBounds, DrainExit};
-use b2bua::loops::LoopOut;
+use b2bua::loops::{LoopOut, WorkerLoops};
 use b2bua::B2buaCore;
 use poll_watchdog::{Stuck, Watchdog};
+use tokio::task::AbortHandle;
 
 use sip_clock::wall::millis_u64;
 use stuck::stuck_exit;
@@ -84,21 +87,65 @@ impl RunnerBase {
     /// Serve until a stop (see the module doc), act on it, and return the
     /// process's exit code.
     pub async fn run_until_shutdown(&self, core: &Arc<B2buaCore>) -> ExitCode {
+        self.serve(Watched::of(core, self.env.loop_exit), core).await
+    }
+
+    /// [`run_until_shutdown`](Self::run_until_shutdown), the runner's own
+    /// task `task`, named `name`, watched beside the worker's vital tasks:
+    /// the worker cannot serve without it, and its end, before or during a
+    /// drain, is the stop of a loop task that ended (the queued limiter
+    /// releases flushed, the CDR sink closed, exit non-zero). It is read
+    /// ended within one poll of the loops' watch
+    /// ([`b2bua::loops::ENDED_POLL`]).
+    pub async fn run_until_shutdown_with_vital(
+        &self,
+        core: &Arc<B2buaCore>,
+        name: &'static str,
+        task: AbortHandle,
+    ) -> ExitCode {
+        self.serve(Watched::of(core, self.env.loop_exit).with_vital(name, task), core).await
+    }
+
+    async fn serve(&self, watched: Watched, core: &B2buaCore) -> ExitCode {
         let interrupt = async {
             let _ = tokio::signal::ctrl_c().await;
         };
         let terminate = wait_sigterm(&self.name);
-        let exit = self.env.loop_exit;
         let (bounds, watchdog) = (self.env.drain, Watchdog::process());
-        serve_until_stop(core, &self.name, bounds, exit, watchdog, interrupt, terminate).await
+        serve_watched(core, &self.name, bounds, watched, watchdog, interrupt, terminate).await
     }
 }
 
-/// Serve `core` until `interrupt`, `terminate`, its own withdrawal, its
-/// supersession, a loop task ending, a loop stalled past `loop_exit` or a
-/// poll `watchdog` reads stuck, act on it under `bounds`, and return the exit
-/// code. A poll read stuck while another stop's exit runs cuts that exit
-/// short for the stuck exit.
+/// What the worker cannot serve without: its loops and vital tasks, a
+/// runner's own vital tasks among them. It is out once one of their tasks
+/// ends, or a loop stays stalled past its exit threshold.
+#[derive(Clone)]
+pub(crate) struct Watched {
+    loops: WorkerLoops,
+    loop_exit: Duration,
+}
+
+impl Watched {
+    /// `core`'s loops and vital tasks, a loop out once stalled past
+    /// `loop_exit`.
+    pub(crate) fn of(core: &B2buaCore, loop_exit: Duration) -> Self {
+        Self { loops: core.loops().clone(), loop_exit }
+    }
+
+    /// These and the vital task `task`, named `name`.
+    pub(crate) fn with_vital(self, name: &'static str, task: AbortHandle) -> Self {
+        Self { loops: self.loops.with_vital(name, task), ..self }
+    }
+
+    /// The first of them out ([`WorkerLoops::wait_out`]).
+    async fn out(&self) -> LoopOut {
+        self.loops.wait_out(self.loop_exit).await
+    }
+}
+
+/// [`serve_watched`] over `core`'s own loops and vital tasks, a loop out
+/// once stalled past `loop_exit`.
+#[cfg(test)]
 pub(crate) async fn serve_until_stop(
     core: &B2buaCore,
     name: &str,
@@ -108,8 +155,24 @@ pub(crate) async fn serve_until_stop(
     interrupt: impl Future<Output = ()>,
     terminate: impl Future<Output = ()>,
 ) -> ExitCode {
-    let loops = core.loops().clone();
-    let gone = loops.wait_out(loop_exit);
+    let watched = Watched::of(core, loop_exit);
+    serve_watched(core, name, bounds, watched, watchdog, interrupt, terminate).await
+}
+
+/// Serve `core` until `interrupt`, `terminate`, its own withdrawal, its
+/// supersession, one of `watched` out, or a poll `watchdog` reads stuck, act
+/// on it under `bounds`, and return the exit code. A poll read stuck while
+/// another stop's exit runs cuts that exit short for the stuck exit.
+pub(crate) async fn serve_watched(
+    core: &B2buaCore,
+    name: &str,
+    bounds: DrainBounds,
+    watched: Watched,
+    watchdog: &Watchdog,
+    interrupt: impl Future<Output = ()>,
+    terminate: impl Future<Output = ()>,
+) -> ExitCode {
+    let gone = watched.out();
     let stuck = watchdog.stuck();
     let withdrawn = core.withdrawn();
     let stop = next_stop(stuck, core.superseded(), interrupt, terminate, withdrawn, gone).await;
@@ -119,7 +182,7 @@ pub(crate) async fn serve_until_stop(
             Stop::Stuck(stuck) => stuck_exit(core, name, bounds, stuck).await,
             Stop::Superseded => superseded(core, name, bounds).await,
             Stop::Interrupt => interrupted(core, name, bounds).await,
-            Stop::Terminate | Stop::Withdrawn => drained(core, name, bounds, loop_exit, stop).await,
+            Stop::Terminate | Stop::Withdrawn => drained(core, name, bounds, &watched, stop).await,
             Stop::Loop(out) => loop_gone(core, name, bounds, out).await,
         }
     };
@@ -149,14 +212,14 @@ async fn interrupted(core: &B2buaCore, name: &str, bounds: DrainBounds) -> ExitC
     ExitCode::SUCCESS
 }
 
-/// SIGTERM or the worker's own withdrawal: the D2 drain, the loops still
+/// SIGTERM or the worker's own withdrawal: the D2 drain, `watched` still
 /// watched — one ending or staying stalled mid-drain cuts it short and exits
 /// non-zero. The exit reason and the residual are logged, never silently cut.
 async fn drained(
     core: &B2buaCore,
     name: &str,
     bounds: DrainBounds,
-    loop_exit: Duration,
+    watched: &Watched,
     stop: Stop,
 ) -> ExitCode {
     let cause = match stop {
@@ -171,10 +234,9 @@ async fn drained(
         release_flush_ms = millis_u64(bounds.release_flush),
         "begin draining"
     );
-    let loops = core.loops().clone();
     let out = tokio::select! {
         out = core.drain(bounds) => out,
-        out = loops.wait_out(loop_exit) => return loop_gone(core, name, bounds, out).await,
+        out = watched.out() => return loop_gone(core, name, bounds, out).await,
     };
     let (reason, residual) = (out.exit.label(), out.residual);
     match out.exit {

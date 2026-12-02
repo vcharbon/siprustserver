@@ -39,6 +39,8 @@ use topology::{Peer, SimulatedMembership};
 
 use super::*;
 
+mod vital;
+
 const NODE: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 2)), 5080);
 const CALLER: SocketAddr =
