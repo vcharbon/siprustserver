@@ -115,7 +115,8 @@ pub(super) async fn initial_invite_turn(
     let resident = ctx.state.contains(call_ref);
     if copy {
         let merged = build_merged_482(&mut turn.ids, req, &ctx.config.minted_final_advertisement);
-        if let Ok(merged) = merged {
+        if let Ok(mut merged) = merged {
+            ctx.rewrite_resident_answer(call_ref, req, src, &mut merged);
             let _ = ctx.txn.send_response(merged, reply_to(req, src)).await;
         }
         ctx.metrics.new_calls().refuse_copy();
@@ -126,7 +127,8 @@ pub(super) async fn initial_invite_turn(
     if resident {
         let retry_after = super::owed::OwedAnswer::of(ctx).jittered_retry_after_in(&mut turn.ids);
         let resp = build_retry_later_500(req, Some(turn.ids.new_tag()), retry_after);
-        if let Ok(resp) = resp {
+        if let Ok(mut resp) = resp {
+            ctx.rewrite_resident_answer(call_ref, req, src, &mut resp);
             let _ = ctx.txn.send_response(resp, reply_to(req, src)).await;
         }
         ctx.metrics.new_calls().reject(Refusal::IdentityInUse, class);

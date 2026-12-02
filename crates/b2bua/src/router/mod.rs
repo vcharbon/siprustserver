@@ -357,6 +357,22 @@ impl RouterCtx {
         }
     }
 
+    /// [`rewrite_answer`](Self::rewrite_answer) with the record of
+    /// `call_ref` resident here, read only where the node has a rewrite
+    /// point; a call not resident leaves `answer` as it is.
+    pub(crate) fn rewrite_resident_answer(
+        &self,
+        call_ref: &str,
+        req: &sip_message::SipRequest,
+        src: std::net::SocketAddr,
+        answer: &mut sip_message::SipResponse,
+    ) {
+        let resident = self.config.outbound_rewrite.and_then(|_| self.state.resident(call_ref));
+        if let Some(call) = resident {
+            self.rewrite_answer(&call, req, src, answer);
+        }
+    }
+
     /// The owners a turn on the resident call `call_ref` reads, from its
     /// store envelope (ADR-0055 §11).
     pub(crate) fn owners(&self, call_ref: &str) -> crate::owners::Owners {
