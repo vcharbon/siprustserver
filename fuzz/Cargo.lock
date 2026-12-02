@@ -497,6 +497,7 @@ dependencies = [
  "b2bua-sdk",
  "call",
  "repl-net",
+ "rtpengine-ng",
  "serde_json",
  "sip-clock",
  "sip-ids",
@@ -1050,6 +1051,15 @@ dependencies = [
 name = "rtp-wire"
 version = "0.1.0"
 dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "rtpengine-ng"
+version = "0.1.0"
+dependencies = [
+ "bounds",
+ "sip-message",
  "thiserror",
 ]
 

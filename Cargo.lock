@@ -4187,8 +4187,10 @@ name = "rtpengine-ng"
 version = "0.1.0"
 dependencies = [
  "bounds",
+ "proptest",
  "sip-message",
  "thiserror 2.0.21",
+ "wire-mutations",
 ]
 
 [[package]]

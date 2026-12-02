@@ -19,3 +19,8 @@ workspace = true
 bounds = { path = "../bounds" }
 sip-message = { path = "../sip-message" }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+# The no-panic lane's runner and binary mutations (ADR-0051 §8).
+wire-mutations = { path = "../wire-mutations" }

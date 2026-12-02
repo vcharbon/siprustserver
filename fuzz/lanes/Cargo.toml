@@ -12,6 +12,7 @@ b2bua-core = { path = "../../crates/b2bua-core", features = ["testkit"] }
 b2bua-sdk = { path = "../../crates/b2bua-sdk" }
 call = { path = "../../crates/call", features = ["testkit"] }
 repl-net = { path = "../../crates/repl-net" }
+rtpengine-ng = { path = "../../crates/rtpengine-ng" }
 serde_json = "1"
 sip-clock = { path = "../../crates/sip-clock" }
 sip-ids = { path = "../../crates/sip-ids", features = ["testkit"] }

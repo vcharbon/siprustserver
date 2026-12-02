@@ -9,6 +9,7 @@ pub mod frame_lane;
 pub mod input;
 pub mod message_lane;
 pub mod proxy_lane;
+pub mod rtpengine_lane;
 pub mod turn_lane;
 pub mod unheld_lane;
 
