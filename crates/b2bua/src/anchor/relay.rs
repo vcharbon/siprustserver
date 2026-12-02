@@ -4,11 +4,13 @@
 //! (`queue`), and its openings through the queue's admission, their own
 //! bound and the breaker (`opening`).
 
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua_sdk::event::CallEvent;
+use sip_clock::Clock;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
@@ -17,26 +19,41 @@ use super::gone::{GoneOutcome, GoneSource};
 use super::notices::NoticeInbox;
 use super::opening::OpenRefused;
 use super::queue::{CommandQueue, GonePost, RelayBacklog, RelayCounts, BACKOFF_MAX};
+use super::record::{MediaRecordSink, Recorder};
 use super::{AnchorCommand, AnchorGrant, AnchorPort, NoticeAddress, Open};
 use crate::limiter::release_queue::ReleaseFlush;
 use crate::setup_budget::SetupBudget;
 
 /// The media relay a host gives a worker: the port it drives, where the
 /// relay sends the notices of the sessions this worker commands, the inbox
-/// the host delivers those notices to, when it hears them, and the worker's
-/// bounds on it, valid ([`RelayBounds::validate`]).
+/// the host delivers those notices to, when it hears them, the sink of its
+/// media records, when the host keeps them, and the worker's bounds on it,
+/// valid ([`RelayBounds::validate`]).
 pub struct MediaRelay {
     pub port: Arc<dyn AnchorPort>,
     pub notices: NoticeAddress,
     inbox: Option<NoticeInbox>,
+    records: Option<RecordSink>,
     bounds: RelayBounds,
 }
 
+/// The sink of a worker's media records and the bound of its buffer.
+type RecordSink = (Arc<dyn MediaRecordSink>, NonZeroUsize);
+
 impl MediaRelay {
     /// The relay `port` drives, its notices sent to `notices`, under the
-    /// default [`RelayBounds`]; no notice reaches the worker.
+    /// default [`RelayBounds`]; no notice reaches the worker and no media
+    /// record is written.
     pub fn new(port: Arc<dyn AnchorPort>, notices: NoticeAddress) -> Self {
-        Self { port, notices, inbox: None, bounds: RelayBounds::default() }
+        Self { port, notices, inbox: None, records: None, bounds: RelayBounds::default() }
+    }
+
+    /// This relay, the media record of each release the worker's command
+    /// queue settles written to `sink` through a buffer of `bound` records
+    /// ([`DEFAULT_RECORD_BOUND`](super::DEFAULT_RECORD_BOUND) where the host
+    /// has no reason to state its own), off the call's path (`record`).
+    pub fn with_records(self, sink: Arc<dyn MediaRecordSink>, bound: NonZeroUsize) -> Self {
+        Self { records: Some((sink, bound)), ..self }
     }
 
     /// This relay under `bounds`; `Err` naming the bound out of range.
@@ -174,29 +191,43 @@ pub(crate) struct WorkerRelay {
 
 impl WorkerRelay {
     /// The worker's hold on `relay`, and the task sending its queued
-    /// commands and draining its notice inbox, which runs until it is
-    /// aborted with the worker. Each session its queue finds gone, and each
-    /// one a notice names, re-enters the worker's calls on `reentry`.
+    /// commands, draining its notice inbox and writing its media records,
+    /// stamped on `clock`, which runs until it is aborted with the worker.
+    /// Each session its queue finds gone, and each one a notice names,
+    /// re-enters the worker's calls on `reentry`.
     pub(crate) fn start(
         relay: MediaRelay,
         reentry: UnboundedSender<CallEvent>,
+        clock: Clock,
     ) -> (Self, JoinHandle<()>) {
         let post: GonePost = Box::new(move |event| {
             let _ = reentry.send(event);
         });
-        let MediaRelay { port, notices, inbox, bounds } = relay;
-        let queue = CommandQueue::new(port.clone(), &bounds, post);
+        let MediaRelay { port, notices, inbox, records, bounds } = relay;
+        let (recorder, writer) = match records {
+            Some((sink, bound)) => {
+                let (recorder, writer) = Recorder::start(sink, bound, port.pair(), clock);
+                (Some(recorder), Some(writer))
+            }
+            None => (None, None),
+        };
+        let queue = CommandQueue::recording(port.clone(), &bounds, post, recorder);
         let notices_dropped = inbox.as_ref().map_or_else(Arc::default, NoticeInbox::dropped);
         let dispatcher = queue.clone().run();
-        let task = match inbox {
-            Some(inbox) => {
-                let drain = inbox.drain_into(queue.clone());
-                observe::spawn_keeping_node(async move {
-                    tokio::join!(dispatcher, drain);
-                })
-            }
-            None => observe::spawn_keeping_node(dispatcher),
-        };
+        let drain = inbox.map(|inbox| inbox.drain_into(queue.clone()));
+        let task = observe::spawn_keeping_node(async move {
+            let drain = async move {
+                if let Some(drain) = drain {
+                    drain.await;
+                }
+            };
+            let writer = async move {
+                if let Some(writer) = writer {
+                    writer.await;
+                }
+            };
+            tokio::join!(dispatcher, drain, writer);
+        });
         let breaker = OpenBreaker::new(bounds.breaker_misses, bounds.breaker_open);
         let worker = Self { port, notices, bounds, queue, breaker, notices_dropped };
         (worker, task)
@@ -227,9 +258,13 @@ impl WorkerRelay {
     }
 
     /// A planned exit's last send of the queued commands
-    /// (`CommandQueue::flush`).
+    /// (`CommandQueue::flush`), then, within the same bound, the writing of
+    /// the media records their answers and give-ups left.
     pub(crate) async fn flush(&self, within: Duration) -> ReleaseFlush {
-        self.queue.flush(within).await
+        let deadline = sip_clock::deadline::after(tokio::time::Instant::now(), within);
+        let flush = self.queue.flush(within).await;
+        self.queue.settle_records(deadline).await;
+        flush
     }
 
     /// What a flush still waits for: none once stopped.
@@ -237,7 +272,8 @@ impl WorkerRelay {
         self.queue.unsent()
     }
 
-    /// What the worker's command queue and its notice inbox counted so far.
+    /// What the worker's command queue, its notice inbox and its record
+    /// buffer counted so far.
     pub(crate) fn counts(&self) -> RelayCounts {
         let notices_dropped = self.notices_dropped.load(Ordering::Relaxed);
         RelayCounts { notices_dropped, ..self.queue.counts() }

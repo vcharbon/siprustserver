@@ -63,6 +63,7 @@ use tokio::sync::{watch, Notify};
 use tokio::time::Instant;
 
 use super::gone::{GoneOutcome, GoneSource, SessionsGone};
+use super::record::Recorder;
 use super::relay::RelayBounds;
 use super::{AnchorCommand, AnchorPort, Unreachable};
 use crate::limiter::release_queue::ReleaseFlush;
@@ -79,11 +80,23 @@ mod pool;
 pub(crate) type GonePost = Box<dyn Fn(CallEvent) + Send + Sync>;
 
 /// What a worker's relay command queue counted over its life: its
-/// commands, every new call's opening refused, once, by its reason, and
-/// every session found gone, by where it was learnt and what the router's
-/// gate made of it.
+/// commands, every new call's opening granted, every one refused, once, by
+/// its reason, every release by the relay's answer, every session found
+/// gone, by where it was learnt and what the router's gate made of it, and
+/// the media records written and dropped.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RelayCounts {
+    /// Openings the relay granted, each a session opened for a new call.
+    pub sessions_opened: u64,
+    /// Releases the relay answered with a report of what the session
+    /// carried.
+    pub releases_reported: u64,
+    /// Releases the relay answered released, reporting no side.
+    pub releases_unreported: u64,
+    /// Releases the relay answered that it held no session of that name.
+    pub releases_not_held: u64,
+    /// Releases the relay refused: it may still hold the session.
+    pub releases_refused: u64,
     /// Releases given up, past the retry bound or at a planned exit, an
     /// opening still awaited for its late answer at the exit included: left
     /// to the reconciliation and the relay's timeouts.
@@ -95,9 +108,10 @@ pub struct RelayCounts {
     /// Sends that failed: unanswered within the send bound, answered
     /// unreachable, or panicked.
     pub failed_sends: u64,
-    /// Sends, dispatchers and notice drains that panicked, each going on: a
-    /// send's or a dispatcher's commands queued again; a drain's notice in
-    /// hand lost, the rest of its inbox kept.
+    /// Sends, dispatchers, notice drains and media record writers that
+    /// panicked, each going on: a send's or a dispatcher's commands queued
+    /// again; a drain's notice in hand lost, the rest of its inbox kept; a
+    /// writer's record in hand dropped, the rest of its buffer kept.
     pub restarts: u64,
     /// Openings refused because the queue held its cap of names.
     pub refused_full: u64,
@@ -124,6 +138,13 @@ pub struct RelayCounts {
     /// full: dropped, their calls going on until a far address of theirs is
     /// answered not held or they end by other means.
     pub notices_dropped: u64,
+    /// Media records the sink wrote.
+    pub records_written: u64,
+    /// Media records dropped because the worker's record buffer was full:
+    /// a sink slower than the releases.
+    pub records_dropped_full: u64,
+    /// Media records the sink refused, or whose write panicked.
+    pub records_dropped_refused: u64,
 }
 
 /// Why a new call's opening is refused, one count of [`RelayCounts`] each.
@@ -192,6 +213,9 @@ pub(crate) struct CommandQueue {
     refusals: Arc<observe::WaveSet>,
     /// Where a session found gone is posted.
     gone: GonePost,
+    /// Where the media record of each release settled goes, when the host
+    /// keeps them.
+    records: Option<Recorder>,
     /// Set by a test: the dispatcher panics at its next turn.
     #[cfg(test)]
     dispatch_panics: std::sync::atomic::AtomicBool,
@@ -201,10 +225,22 @@ impl CommandQueue {
     /// An empty queue sending through `port` under `bounds`, valid
     /// ([`RelayBounds::validate`]), posting each session found gone to
     /// `gone`. Nothing is sent until [`run`](Self::run) is spawned.
+    #[cfg(test)]
     pub(crate) fn new(
         port: Arc<dyn AnchorPort>,
         bounds: &RelayBounds,
         gone: GonePost,
+    ) -> Arc<Self> {
+        Self::recording(port, bounds, gone, None)
+    }
+
+    /// [`new`](Self::new), the media record of each release it settles
+    /// handed to `records` when given.
+    pub(crate) fn recording(
+        port: Arc<dyn AnchorPort>,
+        bounds: &RelayBounds,
+        gone: GonePost,
+        records: Option<Recorder>,
     ) -> Arc<Self> {
         Arc::new(Self {
             port,
@@ -215,6 +251,7 @@ impl CommandQueue {
             abandoned: watch::Sender::new(0),
             refusals: crate::lifecycle::backend_waves("media-relay"),
             gone,
+            records,
             #[cfg(test)]
             dispatch_panics: std::sync::atomic::AtomicBool::new(false),
         })
@@ -298,9 +335,25 @@ impl CommandQueue {
         self.lock().unsent()
     }
 
-    /// What the queue counted so far.
+    /// What the queue and its record buffer counted so far.
     pub(crate) fn counts(&self) -> RelayCounts {
-        self.lock().counts
+        let counts = self.lock().counts;
+        let Some(records) = self.records.as_ref().map(Recorder::counts) else { return counts };
+        RelayCounts {
+            restarts: counts.restarts + records.restarts,
+            records_written: records.written,
+            records_dropped_full: records.dropped_full,
+            records_dropped_refused: records.dropped_refused,
+            ..counts
+        }
+    }
+
+    /// Wait until every media record handed is written or dropped, or until
+    /// `deadline`; at once when the host keeps none.
+    pub(crate) async fn settle_records(&self, deadline: Instant) {
+        if let Some(records) = &self.records {
+            records.settle(deadline).await;
+        }
     }
 
     /// A session found gone, learnt from `source`, came to `outcome`.

@@ -1,0 +1,162 @@
+use std::sync::Mutex as StdMutex;
+use std::time::Duration;
+
+use super::*;
+use crate::anchor::port::Tally as Flow;
+
+/// A sink that keeps what it writes, refuses the records `refuse` names,
+/// panics on those `panic` names, and holds each write for `hold`.
+#[derive(Default)]
+struct Kept {
+    written: StdMutex<Vec<MediaRecord>>,
+    refuse: Vec<&'static str>,
+    panic: Vec<&'static str>,
+    hold: Option<Duration>,
+}
+
+#[async_trait]
+impl MediaRecordSink for Kept {
+    async fn write(&self, record: &MediaRecord) -> Result<(), RecordRefused> {
+        if let Some(hold) = self.hold {
+            tokio::time::sleep(hold).await;
+        }
+        let name = record.incarnation.as_str();
+        assert!(!self.panic.contains(&name), "the sink panics on {name}");
+        if self.refuse.contains(&name) {
+            return Err(RecordRefused("refused by the test".into()));
+        }
+        self.written.lock().unwrap().push(record.clone());
+        Ok(())
+    }
+}
+
+/// Let the writer task go as far as it can on the paused current-thread
+/// runtime.
+async fn yields() {
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+}
+
+fn report(packets: u64) -> SessionReport {
+    let side = SideReport {
+        received: Flow { packets, bytes: packets * 172 },
+        sent: Flow { packets: packets + 1, bytes: (packets + 1) * 172 },
+    };
+    SessionReport { caller: Some(side), callee: None }
+}
+
+fn started(sink: Arc<Kept>, bound: usize) -> Recorder {
+    let bound = NonZeroUsize::new(bound).unwrap();
+    let (recorder, writer) = Recorder::start(sink, bound, "pair-a", Clock::test_at(1_000));
+    tokio::spawn(writer);
+    recorder
+}
+
+/// A record names the session, the pair and the instant on the worker's
+/// clock, and holds each side as the report gives it.
+#[tokio::test(start_paused = true)]
+async fn a_record_holds_the_session_its_pair_its_instant_and_the_report() {
+    let sink = Arc::new(Kept::default());
+    let recorder = started(sink.clone(), 4);
+    tokio::time::advance(Duration::from_millis(250)).await;
+    recorder.record("w0|c@h|t#k1", SessionEnd::Released, report(3));
+    yields().await;
+    let expected = MediaRecord {
+        incarnation: "w0|c@h|t#k1".into(),
+        pair: "pair-a".into(),
+        at: 1_250,
+        end: SessionEnd::Released,
+        caller: report(3).caller,
+        callee: None,
+    };
+    assert_eq!(*sink.written.lock().unwrap(), [expected]);
+    assert_eq!(recorder.counts(), RecordCounts { written: 1, ..RecordCounts::default() });
+}
+
+/// A record handed while the buffer holds its bound is dropped and counted;
+/// the buffered ones are written.
+#[tokio::test(start_paused = true)]
+async fn a_record_handed_to_a_full_buffer_is_dropped_and_counted() {
+    let sink = Arc::new(Kept { hold: Some(Duration::from_secs(1)), ..Kept::default() });
+    let recorder = started(sink.clone(), 1);
+    recorder.record("w0|a@h|t#k1", SessionEnd::Released, report(1));
+    yields().await;
+    recorder.record("w0|b@h|t#k2", SessionEnd::Released, report(1));
+    recorder.record("w0|c@h|t#k3", SessionEnd::Released, report(1));
+    assert_eq!(recorder.counts().dropped_full, 1, "the third, the buffer holding the second");
+    tokio::time::advance(Duration::from_secs(3)).await;
+    yields().await;
+    let names: Vec<String> =
+        sink.written.lock().unwrap().iter().map(|r| r.incarnation.clone()).collect();
+    assert_eq!(names, ["w0|a@h|t#k1", "w0|b@h|t#k2"]);
+    let counts = RecordCounts { written: 2, dropped_full: 1, ..RecordCounts::default() };
+    assert_eq!(recorder.counts(), counts);
+}
+
+/// A record the sink refuses is counted dropped as refused, and one whose
+/// write panics too, the writer started again and counted: the next record
+/// is written.
+#[tokio::test(start_paused = true)]
+async fn a_refused_or_panicked_write_is_counted_and_the_writer_goes_on() {
+    let sink = Arc::new(Kept {
+        refuse: vec!["w0|a@h|t#k1"],
+        panic: vec!["w0|b@h|t#k2"],
+        ..Kept::default()
+    });
+    let recorder = started(sink.clone(), 4);
+    for name in ["w0|a@h|t#k1", "w0|b@h|t#k2", "w0|c@h|t#k3"] {
+        recorder.record(name, SessionEnd::NotHeld, SessionReport::default());
+    }
+    yields().await;
+    let names: Vec<String> =
+        sink.written.lock().unwrap().iter().map(|r| r.incarnation.clone()).collect();
+    assert_eq!(names, ["w0|c@h|t#k3"]);
+    let counts = RecordCounts { written: 1, dropped_refused: 2, restarts: 1, dropped_full: 0 };
+    assert_eq!(recorder.counts(), counts);
+}
+
+/// The settle returns once every record handed is written, and at its
+/// deadline while the sink still holds one.
+#[tokio::test(start_paused = true)]
+async fn the_settle_waits_for_the_records_handed_within_its_deadline() {
+    let sink = Arc::new(Kept { hold: Some(Duration::from_millis(300)), ..Kept::default() });
+    let recorder = started(sink.clone(), 4);
+    recorder.record("w0|a@h|t#k1", SessionEnd::GivenUp, SessionReport::default());
+    let start = Instant::now();
+    recorder.settle(start + Duration::from_secs(5)).await;
+    assert_eq!(start.elapsed(), Duration::from_millis(300), "once the record is written");
+    assert_eq!(recorder.counts().written, 1);
+
+    recorder.record("w0|b@h|t#k2", SessionEnd::GivenUp, SessionReport::default());
+    let start = Instant::now();
+    recorder.settle(start + Duration::from_millis(100)).await;
+    assert_eq!(start.elapsed(), Duration::from_millis(100), "at the deadline");
+    assert_eq!(recorder.counts().written, 1, "the second still in the sink's hands");
+}
+
+/// A record reads as one JSON object, its end in snake case.
+#[test]
+fn a_record_serialises_its_end_and_each_side() {
+    let record = MediaRecord {
+        incarnation: "w0|c@h|t#k1".into(),
+        pair: "pair-a".into(),
+        at: 7,
+        end: SessionEnd::NotHeld,
+        caller: report(1).caller,
+        callee: None,
+    };
+    let json = serde_json::to_value(&record).unwrap();
+    let expected = serde_json::json!({
+        "incarnation": "w0|c@h|t#k1",
+        "pair": "pair-a",
+        "at": 7,
+        "end": "not_held",
+        "caller": {
+            "received": { "packets": 1, "bytes": 172 },
+            "sent": { "packets": 2, "bytes": 344 },
+        },
+        "callee": null,
+    });
+    assert_eq!(json, expected);
+}

@@ -13,6 +13,7 @@ mod flows_fixture;
 mod held_party;
 mod hold;
 mod kept_packet;
+mod media_record;
 mod media_variant;
 mod open_bound;
 mod owed_from_birth;

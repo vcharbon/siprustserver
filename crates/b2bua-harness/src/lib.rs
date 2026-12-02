@@ -35,6 +35,8 @@ pub mod model_gate;
 mod operator;
 mod proxy_core;
 mod reaped;
+#[cfg(feature = "media")]
+mod relay_builder;
 pub mod router_pace;
 mod routes;
 mod scene;
@@ -54,7 +56,7 @@ pub use scene::{B2buaScene, ALICE_PORT, B2BUA_PORT, BOB_PORT};
 pub use settle::settle_until;
 pub use spawn::spawn_b2bua_core;
 #[cfg(feature = "media")]
-pub use spawn::{spawn_anchored_b2bua_core, NoticeSource, RelayGiven};
+pub use spawn::{spawn_anchored_b2bua_core, NoticeSource, RecordsGiven, RelayGiven};
 pub use spawn_params::{cluster_key, B2buaSpawnParams};
 use terminated::{TerminatedCalls, TerminatedCallsWriter};
 pub use wire_reads::{invite_final_statuses, stated, stated_by_response};
@@ -119,9 +121,7 @@ pub struct B2buaSutBuilder {
     clock: Option<Clock>,
     anchor: spawn::RelayPort,
     #[cfg(feature = "media")]
-    relay_bounds: b2bua::anchor::RelayBounds,
-    #[cfg(feature = "media")]
-    relay_notices: Option<spawn::NoticeSource>,
+    relay: spawn::RelayOptions,
     generations: Option<Arc<dyn b2bua::generation_source::ConfigGenerationSource>>,
 }
 
@@ -164,32 +164,6 @@ impl B2buaSutBuilder {
     /// written.
     pub fn cdr_tap(mut self, tap: Arc<dyn CdrWriter>) -> Self {
         self.cdr_tap = Some(tap);
-        self
-    }
-
-    /// Anchor every call the SUT routes on the media relay `anchor`
-    /// ([`B2buaCore::spawn_anchored`]). Default: none.
-    #[cfg(feature = "media")]
-    pub fn anchor(mut self, anchor: Arc<dyn b2bua::anchor::AnchorPort>) -> Self {
-        self.anchor = Some(anchor);
-        self
-    }
-
-    /// Hold the SUT to `bounds` on the media relay it is anchored on, given
-    /// before or after it ([`anchor`](Self::anchor)). Default:
-    /// `RelayBounds::default()`.
-    #[cfg(feature = "media")]
-    pub fn relay_bounds(mut self, bounds: b2bua::anchor::RelayBounds) -> Self {
-        self.relay_bounds = bounds;
-        self
-    }
-
-    /// Deliver the media relay's notices to the SUT through the inbox
-    /// `source` makes for the SUT's notice address, given before or after
-    /// the relay ([`anchor`](Self::anchor)). Default: no notice reaches it.
-    #[cfg(feature = "media")]
-    pub fn relay_notices(mut self, source: spawn::NoticeSource) -> Self {
-        self.relay_notices = Some(source);
         self
     }
 
@@ -366,16 +340,15 @@ impl B2buaSutBuilder {
             clock,
             anchor,
             #[cfg(feature = "media")]
-            relay_bounds,
-            #[cfg(feature = "media")]
-            relay_notices,
+            relay,
             generations,
         } = self;
         #[cfg(feature = "media")]
         let anchor = anchor.map(|port| spawn::RelayGiven {
             port,
-            bounds: relay_bounds,
-            notices: relay_notices,
+            bounds: relay.bounds,
+            notices: relay.notices,
+            records: relay.records,
         });
         if !untraced {
             failure_view::trace_every_call();
@@ -540,9 +513,7 @@ impl B2buaSut {
             clock: None,
             anchor: None,
             #[cfg(feature = "media")]
-            relay_bounds: b2bua::anchor::RelayBounds::default(),
-            #[cfg(feature = "media")]
-            relay_notices: None,
+            relay: spawn::RelayOptions::default(),
             generations: None,
         }
     }

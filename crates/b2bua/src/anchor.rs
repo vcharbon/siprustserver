@@ -9,7 +9,9 @@
 //! worker's command queue (`queue`), under the [`RelayBounds`] the host
 //! gives. The relay's notices that it let a session go reach the worker
 //! through the inbox the host gives with the relay ([`NoticeInbox`]), and end
-//! the call the session names. A worker given none opens nothing, awaits
+//! the call the session names. Each release the queue settles leaves a media
+//! record ([`MediaRecord`]) in the sink the host gives with the relay, written
+//! off the call's path (`record`). A worker given none opens nothing, awaits
 //! nothing more and sends no command: its calls carry no anchor.
 
 use std::time::Duration;
@@ -34,6 +36,7 @@ mod notices;
 mod opening;
 mod port;
 mod queue;
+mod record;
 mod relay;
 
 pub use b2bua_core::anchor::{
@@ -48,6 +51,7 @@ pub use port::{
     SideReport, Tally, Unreachable,
 };
 pub use queue::{RelayBacklog, RelayCounts};
+pub use record::{MediaRecord, MediaRecordSink, RecordRefused, SessionEnd, DEFAULT_RECORD_BOUND};
 pub(crate) use relay::WorkerRelay;
 pub use relay::{InvalidRelayBounds, MediaRelay, RelayBounds};
 

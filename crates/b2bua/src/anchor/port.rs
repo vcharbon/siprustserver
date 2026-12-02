@@ -87,7 +87,8 @@ pub enum Answer {
 }
 
 /// What a released session carried, side by side; `None`: a side never
-/// allocated.
+/// allocated, or not reported. A report of no side is a release the relay
+/// reported nothing of.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SessionReport {
     pub caller: Option<SideReport>,
@@ -96,14 +97,14 @@ pub struct SessionReport {
 
 /// What one side of a session carried: `received` from its party, `sent` to
 /// it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub struct SideReport {
     pub received: Tally,
     pub sent: Tally,
 }
 
 /// Datagrams and their bytes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Tally {
     pub packets: u64,
     pub bytes: u64,

@@ -107,7 +107,8 @@ impl WorkerAnchor {
     /// The relay a worker spawned now is given; `None` before a relay is.
     pub(super) fn given(&self) -> Option<b2bua_harness::RelayGiven> {
         let (port, bounds) = self.relay.clone()?;
-        Some(b2bua_harness::RelayGiven { port, bounds, notices: self.notices.clone() })
+        let notices = self.notices.clone();
+        Some(b2bua_harness::RelayGiven { port, bounds, notices, records: None })
     }
 }
 

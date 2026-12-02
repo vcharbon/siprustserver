@@ -381,7 +381,8 @@ impl B2buaCore {
         let obligations = crate::anchor::obligations(anchor.is_some());
         #[cfg(feature = "media")]
         let anchor = anchor.map(|given| {
-            let (relay, sender) = crate::anchor::WorkerRelay::start(given, reentry_tx.clone());
+            let (relay, sender) =
+                crate::anchor::WorkerRelay::start(given, reentry_tx.clone(), clock.clone());
             tasks.push(sender);
             relay
         });

@@ -55,15 +55,31 @@ pub fn spawn_anchored_b2bua_core(
 pub type NoticeSource =
     Arc<dyn Fn(&b2bua::anchor::NoticeAddress) -> b2bua::anchor::NoticeInbox + Send + Sync>;
 
+/// The sink a worker writes its media records to, and the bound of its
+/// buffer.
+#[cfg(feature = "media")]
+pub type RecordsGiven = (Arc<dyn b2bua::anchor::MediaRecordSink>, std::num::NonZeroUsize);
+
 /// The media relay a worker is given: the port it drives, the worker's
-/// bounds on it, and where the relay's notices reach the worker from; none
-/// reach it without a source.
+/// bounds on it, where the relay's notices reach the worker from, none
+/// without a source, and where its media records go, none without a sink.
 #[cfg(feature = "media")]
 #[derive(Clone)]
 pub struct RelayGiven {
     pub port: Arc<dyn b2bua::anchor::AnchorPort>,
     pub bounds: b2bua::anchor::RelayBounds,
     pub notices: Option<NoticeSource>,
+    pub records: Option<RecordsGiven>,
+}
+
+/// What a SUT's builder holds for the relay beside its port: the worker's
+/// bounds on it, where its notices come from and where its records go.
+#[cfg(feature = "media")]
+#[derive(Clone, Default)]
+pub(crate) struct RelayOptions {
+    pub(crate) bounds: b2bua::anchor::RelayBounds,
+    pub(crate) notices: Option<NoticeSource>,
+    pub(crate) records: Option<RecordsGiven>,
 }
 
 /// The media relay a SUT is given, with the engine's `media` feature.
@@ -177,7 +193,8 @@ pub(crate) fn spawn_core(
 
 /// The worker on `endpoint`, given the media relay `anchor` of the pair
 /// `(anchor, sip_addr)`, the relay sending its notices to the worker's SIP
-/// address, and the worker reading those its source delivers.
+/// address, the worker reading those its source delivers and writing its
+/// media records to its sink.
 #[cfg(feature = "media")]
 fn spawned(
     endpoint: Box<dyn UdpEndpoint>,
@@ -187,12 +204,16 @@ fn spawned(
     (anchor, sip_addr): (Relay, SocketAddr),
 ) -> B2buaCore {
     let notices = b2bua::anchor::NoticeAddress::new(sip_addr.to_string());
-    let given = anchor.map(|RelayGiven { port, bounds, notices: source }| {
+    let given = anchor.map(|RelayGiven { port, bounds, notices: source, records }| {
         let inbox = source.map(|source| source(&notices));
         let relay = b2bua::anchor::MediaRelay::new(port, notices);
         let relay = relay
             .with_bounds(bounds)
             .unwrap_or_else(|refused| panic!("a test's relay bounds: {refused}"));
+        let relay = match records {
+            Some((sink, bound)) => relay.with_records(sink, bound),
+            None => relay,
+        };
         match inbox {
             Some(inbox) => relay.with_notices(inbox),
             None => relay,
