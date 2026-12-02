@@ -180,6 +180,40 @@ async fn a_cancel_carries_the_callers_leg_and_the_transaction_layers_answers_car
     assert_unmarked(&to_bob, "ACK ", " ACK");
 }
 
+/// The callee ends its early dialog with a BYE (RFC 3261 §15): the CANCEL of
+/// its INVITE goes back to it on the stack's own account, naming no leg it
+/// carries forward, and the caller, unanswered, takes the stack's `503`.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_back_to_the_callee_that_hung_up_early_carries_no_source_leg() {
+    let s = scene("rewrite-point-early-bye", marking).await;
+    s.h.waive(
+        scenario_harness::WaiverScope::rule(
+            "no-bye-outside-or-early-dialog",
+            "the callee's BYE on its early dialog is the deviation under test (RFC 3261 §15)",
+        )
+        .on_party("bob"),
+    );
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    let mut early = uas.dialog();
+    let mut bye = early.bye().await;
+    bye.expect(200).await;
+    call.expect(503).await;
+    s.bob.receive("CANCEL").await.respond(200, "OK").await;
+    uas.respond(487, "Request Terminated").await;
+    s.bob.receive("ACK").await;
+
+    let (b2bua, alice, bob) = (s.b2bua.addr, s.alice.addr(), s.bob.addr());
+    let report = s.finish().await;
+    let to_alice = sent(&report, b2bua, alice);
+    let to_bob = sent(&report, b2bua, bob);
+    assert_marked(&to_bob, "CANCEL ", " CANCEL", "CANCEL; authored; from=none; originated");
+    let refused = "503 INVITE creating; authored; from=none; originator";
+    assert_marked(&to_alice, "SIP/2.0 503 ", " INVITE", refused);
+}
+
 /// The callee refuses the call busy: its `486` reaches the caller relayed.
 #[tokio::test(start_paused = true)]
 async fn a_refusal_relayed_to_the_caller_carries_the_callees_leg() {

@@ -74,6 +74,7 @@ mod stated_text_skips;
 mod subscription_record;
 mod tagless_unmodelled;
 mod teardown;
+mod teardown_source_leg;
 mod timer_fires;
 mod turn_invariants;
 mod txn_timeouts;
