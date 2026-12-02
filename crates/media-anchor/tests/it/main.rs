@@ -19,5 +19,6 @@ mod owed_from_birth;
 mod release;
 mod reoffer;
 mod scene;
+mod session_gone;
 mod session_names;
 mod unasked;
