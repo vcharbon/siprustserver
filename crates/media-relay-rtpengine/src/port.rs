@@ -101,9 +101,11 @@ impl RtpenginePort {
     /// resolves when the socket closes: the port has then failed closed,
     /// every command unreachable and every opening refused at once, and the
     /// host that holds the handle ends the process (ADR-0051 §5). `nonce` is 64 bits
-    /// of the operating system's random source, drawn at each start: no host
-    /// on the network can predict it, so none can answer a request under a
-    /// cookie before it saw the cookie sent.
+    /// of the operating system's random source, drawn at each start: a host
+    /// that saw no cookie of this start cannot predict one. A host that saw
+    /// one can: the rest of the start's cookies differ from it by their
+    /// counter alone, so it can answer the requests that follow ahead of the
+    /// relay, from the relay's address.
     pub async fn start(
         settings: Settings,
         net: &dyn SignalingNetwork,

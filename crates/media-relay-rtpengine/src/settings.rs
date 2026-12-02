@@ -22,7 +22,8 @@ pub struct Settings {
     /// cookie of a request awaiting one, and the protocol authenticates
     /// nothing more: a host that can send from the control address and
     /// learns a cookie in flight can answer that request as it likes (a
-    /// grant at a port of its choice, a release, a list).
+    /// grant at a port of its choice, a release, a list), and the requests
+    /// that follow it, whose cookies differ by their counter alone.
     pub bind: SocketAddr,
     /// The tag of this instance in every cookie it mints, one per node: 1 to
     /// 16 ASCII letters, digits, `-` and `_`, so the cookie carries it whole.

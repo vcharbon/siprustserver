@@ -286,9 +286,10 @@ rtpengine 26.3.1.5.
 - **Cookie**: an instance tag (1 to 16 ASCII letters, digits, `-` and `_`),
   the host's boot nonce (64 bits of the operating system's random source,
   drawn at each start) and a counter. It is the one secret against a forged
-  reply: the control socket binds on the control network only, and a host
-  that can send from the relay's address and sees a cookie in flight can
-  still answer that request. The relay answers a cookie it saw in
+  reply: the control socket binds on the control network only. A host that
+  can send from the relay's address and saw one cookie of a start can
+  answer that request and, the counter being the only part that changes,
+  the ones that follow. The relay answers a cookie it saw in
   the last 60 s from its cache, whoever sends it, and does not apply the
   request. So a cookie is sent again only for a retry of an equal command
   not settled, for 40 s from its first send; a session's cookies go when an
