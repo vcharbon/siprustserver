@@ -230,6 +230,8 @@ impl<'a> Toward<'a> {
 #[cfg(test)]
 mod bound_tests;
 #[cfg(test)]
+mod carried_tests;
+#[cfg(test)]
 mod property_tests;
 #[cfg(test)]
 mod tests;
