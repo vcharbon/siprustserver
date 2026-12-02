@@ -148,7 +148,9 @@ async fn an_opening_answered_late_is_refused_at_its_bound_and_its_late_grant_rel
     assert_eq!(*rig.slow.granted.lock().unwrap(), ["a"], "the relay granted it late");
     assert_eq!(rig.sent(), [AnchorCommand::Release(Release::new("a"))], "and it is released");
     let counts = rig.queue.counts();
-    assert_eq!(counts, RelayCounts { refused_unanswered: 1, ..RelayCounts::default() });
+    let released =
+        RelayCounts { refused_unanswered: 1, releases_unreported: 1, ..Default::default() };
+    assert_eq!(counts, released, "its late grant released, the test relay reporting nothing");
 }
 
 /// An opening the relay refuses is answered: counted under its own reason,

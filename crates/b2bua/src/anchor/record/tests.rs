@@ -85,8 +85,10 @@ async fn a_record_handed_to_a_full_buffer_is_dropped_and_counted() {
     recorder.record("w0|b@h|t#k2", SessionEnd::Released, report(1));
     recorder.record("w0|c@h|t#k3", SessionEnd::Released, report(1));
     assert_eq!(recorder.counts().dropped_full, 1, "the third, the buffer holding the second");
-    tokio::time::advance(Duration::from_secs(3)).await;
-    yields().await;
+    for _ in 0..2 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        yields().await;
+    }
     let names: Vec<String> =
         sink.written.lock().unwrap().iter().map(|r| r.incarnation.clone()).collect();
     assert_eq!(names, ["w0|a@h|t#k1", "w0|b@h|t#k2"]);

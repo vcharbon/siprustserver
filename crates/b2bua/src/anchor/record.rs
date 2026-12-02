@@ -59,7 +59,8 @@ pub struct MediaRecord {
 pub enum SessionEnd {
     /// The relay released the session and reported what it carried.
     Released,
-    /// The relay released the session and reported no side of it.
+    /// The relay released the session and reported no side of it, or
+    /// answered the release taken.
     Unreported,
     /// The relay held no session of that name: it let the session go on
     /// its own, or an earlier send of this release reached it and that
@@ -71,16 +72,6 @@ pub enum SessionEnd {
     /// planned exit's flush gave it up: the relay's timeouts free the
     /// session.
     GivenUp,
-}
-
-impl SessionEnd {
-    /// How a release the relay answered `report` ended.
-    pub(crate) fn of_report(report: &SessionReport) -> Self {
-        match (report.caller, report.callee) {
-            (None, None) => Self::Unreported,
-            _ => Self::Released,
-        }
-    }
 }
 
 /// The sink a host gives the worker for its media records.

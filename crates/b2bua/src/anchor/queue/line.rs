@@ -65,19 +65,26 @@ struct Pending {
     ready_key: Option<Key>,
 }
 
-/// What a sweep or an exit gave up, by kind.
+/// What a sweep or an exit gave up, by kind: the names whose release it gave
+/// up, the openings awaited for their late answer, and the statements.
 #[derive(Default)]
 struct GivenUp {
-    releases: u64,
+    releases: Vec<Arc<str>>,
+    late_opens: u64,
     statements: u64,
 }
 
 impl GivenUp {
-    fn count(&mut self, command: &AnchorCommand) {
+    fn count(&mut self, name: &Arc<str>, command: &AnchorCommand) {
         match command {
-            AnchorCommand::Release(_) => self.releases += 1,
+            AnchorCommand::Release(_) => self.releases.push(name.clone()),
             AnchorCommand::Far(_) | AnchorCommand::Unaddressed(_) => self.statements += 1,
         }
+    }
+
+    /// The releases given up, the late openings among them.
+    fn release_count(&self) -> u64 {
+        u64::try_from(self.releases.len()).unwrap_or(u64::MAX).saturating_add(self.late_opens)
     }
 }
 
@@ -206,8 +213,9 @@ impl Pending {
         }
     }
 
-    /// Give up the queued commands handed over at or before `cutoff`.
-    fn give_up_older(&mut self, cutoff: Instant, given_up: &mut GivenUp) {
+    /// Give up the queued commands of `name` handed over at or before
+    /// `cutoff`.
+    fn give_up_older(&mut self, name: &Arc<str>, cutoff: Instant, given_up: &mut GivenUp) {
         let stale = |at: Instant| at <= cutoff;
         for side in [AnchorSideId::Caller, AnchorSideId::Callee] {
             if self.side(side).take_if(|(_, at)| stale(*at)).is_some() {
@@ -215,17 +223,19 @@ impl Pending {
             }
         }
         if self.release.take_if(|at| stale(*at)).is_some() {
-            given_up.releases += 1;
+            given_up.releases.push(name.clone());
         }
     }
 
-    /// Its commands, queued and in flight, counted as given up; a send in
-    /// flight already abandoned is not counted again.
-    fn give_up(&self, given_up: &mut GivenUp) {
-        given_up.releases += u64::from(self.release.is_some());
+    /// Its commands, `name`'s, queued and in flight, counted as given up; a
+    /// send in flight already abandoned is not counted again.
+    fn give_up(&self, name: &Arc<str>, given_up: &mut GivenUp) {
+        if self.release.is_some() {
+            given_up.releases.push(name.clone());
+        }
         given_up.statements += u64::from(self.caller.is_some()) + u64::from(self.callee.is_some());
         if let Some(sending) = self.sending.as_ref().filter(|sending| !sending.abandoned) {
-            given_up.count(&sending.command);
+            given_up.count(name, &sending.command);
         }
     }
 
@@ -293,6 +303,9 @@ pub(super) struct State {
     /// The worker crashed: nothing is sent, flushed or waited for.
     pub(super) stopped: bool,
     pub(super) counts: RelayCounts,
+    /// The names whose release was given up since the queue last took them
+    /// ([`take_given_up`](Self::take_given_up)).
+    given_up_releases: Vec<Arc<str>>,
 }
 
 impl State {
@@ -371,13 +384,14 @@ impl State {
 
     /// `name`'s send `ticket` was answered at `now`: the relay answers, so
     /// no backoff stands, the name's own included. The command it settled,
-    /// `None` when `ticket` is not the name's send in flight.
+    /// and whether an exit gave it up while it ran; `None` when `ticket` is
+    /// not the name's send in flight.
     pub(super) fn answered(
         &mut self,
         name: &Arc<str>,
         ticket: u64,
         now: Instant,
-    ) -> Option<AnchorCommand> {
+    ) -> Option<(AnchorCommand, bool)> {
         let settled = self.edit(name, |pending| {
             let sending = pending.sending.take_if(|sending| sending.ticket == ticket)?;
             pending.failures = 0;
@@ -390,7 +404,12 @@ impl State {
         self.last_answer = Some(now);
         self.failures = 0;
         self.retry_at = None;
-        Some(command)
+        Some((command, abandoned))
+    }
+
+    /// The names whose release was given up since the last take, each once.
+    pub(super) fn take_given_up(&mut self) -> Vec<Arc<str>> {
+        std::mem::take(&mut self.given_up_releases)
     }
 
     /// `name`'s send `ticket` failed at `now`. A send an exit abandoned
@@ -417,7 +436,7 @@ impl State {
             if now.saturating_duration_since(sending.at.max(failing_since)) < retry {
                 pending.put_back(sending.command, sending.at);
             } else if pending.still_owed(&sending.command) {
-                given_up.count(&sending.command);
+                given_up.count(name, &sending.command);
             }
             Some(Some(sending.started))
         });
@@ -431,7 +450,7 @@ impl State {
             self.back_off(now);
         }
         self.give_up_unanswered(now, retry, &mut given_up);
-        self.add_given_up(&given_up);
+        self.add_given_up(given_up);
     }
 
     /// A send in flight settled, `abandoned` by an exit or not.
@@ -465,14 +484,18 @@ impl State {
         let stale: Vec<Arc<str>> =
             self.ages.range(..=(cutoff, u64::MAX)).map(|(_, name)| name.clone()).collect();
         for name in &stale {
-            self.edit(name, |pending| pending.give_up_older(cutoff, given_up));
+            self.edit(name, |pending| pending.give_up_older(name, cutoff, given_up));
         }
     }
 
-    fn add_given_up(&mut self, given_up: &GivenUp) {
-        self.counts.releases_given_up += given_up.releases;
+    /// Count what was given up, and keep the names of its releases for
+    /// their records.
+    fn add_given_up(&mut self, given_up: GivenUp) {
+        let releases = given_up.release_count();
+        self.counts.releases_given_up += releases;
         self.counts.statements_given_up += given_up.statements;
-        let total = given_up.releases + given_up.statements;
+        self.given_up_releases.extend(given_up.releases);
+        let total = releases + given_up.statements;
         if total > 0 {
             tracing::debug!(
                 given_up = total,
@@ -515,19 +538,21 @@ impl State {
     /// settles, so a name never has two sends at once.
     pub(super) fn give_up_all(&mut self) -> usize {
         let mut given_up = GivenUp::default();
-        for pending in self.pending.values() {
-            pending.give_up(&mut given_up);
+        for (name, pending) in &self.pending {
+            pending.give_up(name, &mut given_up);
         }
-        given_up.releases += self.late_opens as u64;
+        given_up.late_opens = self.late_opens as u64;
         self.late_opens = 0;
         self.pending.retain(|_, pending| pending.abandon());
         self.ages.clear();
         self.ready.clear();
         self.queued = 0;
         self.abandoned = self.in_flight;
-        self.counts.releases_given_up += given_up.releases;
+        let total = given_up.release_count() + given_up.statements;
+        self.counts.releases_given_up += given_up.release_count();
         self.counts.statements_given_up += given_up.statements;
-        usize::try_from(given_up.releases + given_up.statements).unwrap_or(usize::MAX)
+        self.given_up_releases.extend(given_up.releases);
+        usize::try_from(total).unwrap_or(usize::MAX)
     }
 
     /// Whether a new opening may be tried at `now` under `bounds`.

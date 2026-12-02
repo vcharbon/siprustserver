@@ -16,6 +16,7 @@ use crate::anchor::{
 
 mod answers;
 mod horizon;
+mod records;
 mod settles;
 
 /// A relay port that logs every command sent and answers it, fails it,

@@ -116,7 +116,8 @@ async fn a_worker_drained_with_releases_queued_sends_them_before_it_exits() {
     assert_eq!(*relay.released.lock().unwrap(), NAMES, "every queued release was sent");
     assert_eq!(outcome.exit, DrainExit::Quiescent);
     assert_eq!(outcome.elapsed, Duration::from_secs(1), "the exit followed the last answer");
-    assert_eq!(node.core.relay_counts(), Some(RelayCounts::default()), "nothing given up");
+    let released = RelayCounts { releases_unreported: 2, ..RelayCounts::default() };
+    assert_eq!(node.core.relay_counts(), Some(released), "each answered, nothing given up");
 }
 
 /// A call ends while the drain's flush is in progress, after the relay's

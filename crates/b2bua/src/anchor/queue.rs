@@ -63,9 +63,9 @@ use tokio::sync::{watch, Notify};
 use tokio::time::Instant;
 
 use super::gone::{GoneOutcome, GoneSource, SessionsGone};
-use super::record::Recorder;
+use super::record::{Recorder, SessionEnd};
 use super::relay::RelayBounds;
-use super::{AnchorCommand, AnchorPort, Unreachable};
+use super::{AnchorCommand, AnchorPort, SessionReport, Unreachable};
 use crate::limiter::release_queue::ReleaseFlush;
 use b2bua_sdk::event::CallEvent;
 use line::State;
@@ -299,9 +299,10 @@ impl CommandQueue {
         self.refusals.record(self.port.pair(), why.label(), 1);
     }
 
-    /// A new call's opening granted: an episode of refusals the relay pair
-    /// is in ends once it stays quiet.
+    /// A new call's opening granted: counted, and an episode of refusals
+    /// the relay pair is in ends once it stays quiet.
     pub(crate) fn granted(&self) {
+        self.lock().counts.sessions_opened += 1;
         if self.refusals.is_active() {
             self.refusals.recovered(self.port.pair());
         }
@@ -434,13 +435,15 @@ impl CommandQueue {
         ReleaseFlush { queued, given_up, elapsed: start.elapsed() }
     }
 
-    /// Give up everything queued, in flight and awaited, counted and
-    /// logged; how many.
+    /// Give up everything queued, in flight and awaited, counted, logged
+    /// and each release recorded; how many.
     fn give_up_all(&self) -> usize {
         let mut state = self.lock();
         let given_up = state.give_up_all();
+        let releases = state.take_given_up();
         self.abandoned.send_modify(|generation| *generation += 1);
         drop(state);
+        self.record_given_up(releases);
         if given_up > 0 {
             tracing::warn!(
                 given_up,
@@ -450,6 +453,22 @@ impl CommandQueue {
         }
         self.settled.notify_waiters();
         given_up
+    }
+
+    /// Hand the record of `name`'s release, ended `end` with `report`, to
+    /// the record buffer, when the host keeps records.
+    fn record(&self, name: &str, end: SessionEnd, report: SessionReport) {
+        if let Some(records) = &self.records {
+            records.record(name, end, report);
+        }
+    }
+
+    /// Hand the record of each release `names` gives up to the record
+    /// buffer, given up now.
+    fn record_given_up(&self, names: Vec<Arc<str>>) {
+        for name in names {
+            self.record(&name, SessionEnd::GivenUp, SessionReport::default());
+        }
     }
 
     /// Wake the flush once nothing is left to send or await.

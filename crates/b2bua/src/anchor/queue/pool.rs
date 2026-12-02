@@ -11,7 +11,7 @@ use tokio::time::Instant;
 use super::line::{Next, State};
 use super::{unanswered, CommandQueue, GoneSource};
 use crate::abort_on_drop::AbortOnDrop;
-use crate::anchor::{AnchorCommand, Answer, Unreachable};
+use crate::anchor::{AnchorCommand, Answer, SessionEnd, SessionReport, Unreachable};
 
 /// What a send task ends with.
 type Sent = Result<Answer, Unreachable>;
@@ -30,7 +30,7 @@ impl CommandQueue {
 
     /// The dispatcher panicked at `now`: its sends in flight failed, and
     /// the queue backs off, once; a flush waiting for those sends is woken
-    /// once nothing is left.
+    /// once nothing is left. A release those failures give up is recorded.
     pub(super) fn recover(&self) {
         let now = Instant::now();
         let mut state = self.lock();
@@ -40,7 +40,9 @@ impl CommandQueue {
         }
         state.counts.restarts += 1;
         self.settled_if_empty(&state);
+        let given_up = state.take_given_up();
         drop(state);
+        self.record_given_up(given_up);
         tracing::error!(in_flight, "relay command dispatcher panicked; restarting it");
     }
 
@@ -88,7 +90,9 @@ impl CommandQueue {
     }
 
     /// Settle the send task that ended: answered, what the answer says of a
-    /// statement read, or failed, a panic counted.
+    /// statement or a release read, or failed, a panic counted. A release
+    /// answered, or given up by the failure, is recorded; one an exit gave
+    /// up while it ran was recorded then.
     fn joined(&self, joined: Result<(Id, Sent), JoinError>, names: &mut InFlight) {
         let now = Instant::now();
         let (id, answer, panicked) = match joined {
@@ -97,43 +101,79 @@ impl CommandQueue {
         };
         let Some((name, ticket)) = names.remove(&id) else { return };
         let mut state = self.lock();
-        let gone = match answer {
-            Some(answer) => {
-                let settled = state.answered(&name, ticket, now);
-                settled.is_some_and(|command| read(&mut state, &command, &answer))
-            }
+        let read = match answer {
+            Some(answer) => match state.answered(&name, ticket, now) {
+                Some((command, abandoned)) => read(&mut state, &command, &answer, abandoned),
+                None => Read::default(),
+            },
             None => {
                 state.failed(&name, ticket, now, self.bounds.retry);
-                false
+                Read::default()
             }
         };
         if panicked {
             state.counts.restarts += 1;
         }
         self.settled_if_empty(&state);
+        let given_up = state.take_given_up();
         drop(state);
-        if gone {
+        if read.gone {
             self.post_gone(&name, GoneSource::NotHeld);
         }
+        if let Some((end, report)) = read.released {
+            self.record(&name, end, report);
+        }
+        self.record_given_up(given_up);
         if panicked {
             tracing::error!("a relay command send panicked; it counts as a failed send");
         }
     }
 }
 
+/// What an answer says of the command it settled.
+#[derive(Default)]
+struct Read {
+    /// A far address whose session the relay does not hold.
+    gone: bool,
+    /// A release, and how it ended.
+    released: Option<(SessionEnd, SessionReport)>,
+}
+
 /// What `answer` says of `command`, read into `state`: a statement refused
-/// is counted; whether it is a far address whose session the relay does not
-/// hold. A release is not read.
-fn read(state: &mut State, command: &AnchorCommand, answer: &Answer) -> bool {
+/// is counted, and a release by how it ended, unless an exit gave it up
+/// while it ran (`abandoned`).
+fn read(state: &mut State, command: &AnchorCommand, answer: &Answer, abandoned: bool) -> Read {
     match (command, answer) {
-        (AnchorCommand::Release(_), _) => false,
-        (AnchorCommand::Far(_), Answer::NotHeld) => true,
+        (AnchorCommand::Release(_), _) if abandoned => Read::default(),
+        (AnchorCommand::Release(_), answer) => {
+            Read { gone: false, released: Some(released(state, answer)) }
+        }
+        (AnchorCommand::Far(_), Answer::NotHeld) => Read { gone: true, released: None },
         (_, Answer::Refused(_)) => {
             state.counts.statements_refused += 1;
-            false
+            Read::default()
         }
-        _ => false,
+        _ => Read::default(),
     }
+}
+
+/// How a release the relay answered `answer` ended, and what it reported,
+/// counted into `state`. A release answered taken is one released with no
+/// report.
+fn released(state: &mut State, answer: &Answer) -> (SessionEnd, SessionReport) {
+    let counts = &mut state.counts;
+    let none = SessionReport::default();
+    let (end, report, count) = match answer {
+        Answer::Released(report) if *report == none => {
+            (SessionEnd::Unreported, none, &mut counts.releases_unreported)
+        }
+        Answer::Released(report) => (SessionEnd::Released, *report, &mut counts.releases_reported),
+        Answer::Taken => (SessionEnd::Unreported, none, &mut counts.releases_unreported),
+        Answer::NotHeld => (SessionEnd::NotHeld, none, &mut counts.releases_not_held),
+        Answer::Refused(_) => (SessionEnd::Refused, none, &mut counts.releases_refused),
+    };
+    *count += 1;
+    (end, report)
 }
 
 /// Resolves at `due`, or never when `None`.

@@ -117,6 +117,34 @@ In a test, and in a process that runs the simulated relay, the relay's
 notices go to the worker their notice address names
 (`media_anchor::NoticeForwarder`); an inactivity notice goes to no worker.
 
+**Media record**:
+What one relay session carried and how its release ended
+(`b2bua::anchor::MediaRecord`): the session's name, which is the call's
+incarnation as its CDR carries it, the relay pair, the instant on the
+worker's clock, how it ended (`SessionEnd`), and each side's received and
+sent packets and bytes as the relay's report gives them. The release ends
+`released` with a report, `unreported` when the relay reports no side,
+`not_held` when the relay held no session of that name (it let the
+session go, or an earlier send of this release reached it and that answer
+was lost), `refused`, or `given_up` when no send was answered within the
+retry bound or a planned exit's flush gave it up. The command queue writes
+one record for each release it settles; a release an exit gave up in
+flight is recorded at the give-up, and its late answer records nothing.
+The CDR never waits for the record. The queue hands it to a bounded buffer
+(`MediaRelay::with_records`, 1 024 records by default) and never waits; a
+supervised task writes the buffer to the sink the host gives
+(`MediaRecordSink`). A full buffer drops the record, and so does a sink
+that refuses it or panics: each record is counted written or dropped by
+its reason (`RelayCounts::records_written`, `records_dropped_full`,
+`records_dropped_refused`), the first drop said at warn. A planned exit's
+flush waits for the records within its bound. A crash loses the records
+still buffered. The worker dedupes nothing (ADR-0055 §5): the late grant of
+an opening missed is released, and recorded, beside the call's own
+release, so a consumer dedupes on the name. The runner kit's sink appends
+each record as one JSON line to the file `B2BUA_MEDIA_RECORD_FILE` names
+(`b2bua_runner_kit::FileMediaRecordWriter`). A worker given no sink writes
+no record and counts each release all the same.
+
 **Simulated relay**:
 The media relay on the simulated fabric under the paused clock, as tests run
 it: the same `media-relay` code as on real UDP. Where it and the rtpengine
@@ -271,9 +299,11 @@ bound):
   not given up, and a dead relay starves no name: each command is given up
   a retry bound after the later of its hand-over and the relay's last
   answer, plus a backoff and a send bound at most.
-- **Readings**: `B2buaCore::relay_counts` counts the releases given up, the
-  far addresses and unaddressed sides given up apart, the failed sends, the
-  panics, and the openings refused full and behind;
+- **Readings**: `B2buaCore::relay_counts` counts the openings granted
+  (`sessions_opened`), the releases by the relay's answer (reported,
+  unreported, not held, refused), the releases given up, the far addresses
+  and unaddressed sides given up apart, the failed sends, the panics, the
+  openings refused by reason, and the media records written and dropped;
   `B2buaCore::relay_backlog` reads what waits, what is in flight, the
   openings still awaited and how long the first command that could be sent
   has waited for a place, the wait admission reads.
