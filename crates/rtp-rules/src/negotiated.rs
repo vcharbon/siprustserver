@@ -135,16 +135,11 @@ impl Negotiated {
         holds(port, false) && holds(pair, true)
     }
 
-    /// Whether an element that keeps a packet that reached its `port` at
-    /// `at_ms`, out of `pair`, withholds it toward a closed direction: both
-    /// are its own ends of sessions live for them then, and `pair`'s
-    /// exchange in force at `at_ms`, or the millisecond a trace's instants
-    /// are rounded to before it, does not send to a peer that receives: the
-    /// packet reached the element from the answer that closed the direction
-    /// to the one that opened it again, an element told of an answer as it
-    /// crosses acting on it at that millisecond or the next. The tolerance's
-    /// grace widens nothing: an element that opens again later lost what it
-    /// owed.
+    /// Whether a packet that reached the element's `port` at `at_ms`, out of
+    /// `pair`, reached it toward a closed direction: both ends live, and
+    /// `pair`'s exchange in force then, or `ROUNDED_MS` before, does not
+    /// send to a peer that receives. ADR-0072 appendix, "A relay withholds
+    /// toward a closed direction".
     pub(crate) fn withholds(&self, port: SocketAddr, pair: Option<SocketAddr>, at_ms: u64) -> bool {
         let Some(pair) = pair else { return false };
         let earlier = at_ms.saturating_sub(ROUNDED_MS);
