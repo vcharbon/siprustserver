@@ -22,6 +22,7 @@ use super::address::{address, identity, UnreadableAddress};
 use super::body::{description_in, media_type, override_content_type};
 use super::egress::apply_b_leg_egress;
 use super::identity::{allocate_leg_contact, dialling_via, stated_contact, CallMarks};
+use super::identity_line::{dialled_from_line, dialled_identity, dialled_to_line};
 use super::option_tags::{apply_offered_option_tags, apply_withheld_option_tags};
 use super::stated_text::{admitted, writable_on_new_request};
 use b2bua_sdk::model::Body;
@@ -279,14 +280,24 @@ pub fn build_b_leg(
     };
     // An identity the wire cannot carry whole keeps the relayed one, skipped
     // and handed back; one that does not read refuses the leg.
-    let from_addr = match new_from.filter(|text| fits_a_line(text, skipped)) {
-        Some(text) => identity("new_from", text)?,
-        None => NameAddr::new(a_leg_invite.from().uri().clone()),
-    };
-    let to_addr = match new_to.filter(|text| fits_a_line(text, skipped)) {
-        Some(text) => identity("new_to", text)?,
-        None => NameAddr::new(a_leg_invite.to().uri().clone()),
-    };
+    let stated_from = new_from.filter(|text| fits_a_line(text, skipped));
+    let stated_from = stated_from.map(|text| identity("new_from", text)).transpose()?;
+    let stated_to = new_to.filter(|text| fits_a_line(text, skipped));
+    let stated_to = stated_to.map(|text| identity("new_to", text)).transpose()?;
+    let from_addr = dialled_identity(
+        stated_from,
+        NameAddr::new(a_leg_invite.from().uri().clone()),
+        |addr| dialled_from_line(addr, first_ingress),
+        "from",
+        skipped,
+    )?;
+    let to_addr = dialled_identity(
+        stated_to,
+        NameAddr::new(a_leg_invite.to().uri().clone()),
+        |addr| dialled_to_line(addr, first_ingress),
+        "to",
+        skipped,
+    )?;
     let (body, content_type, entity_headers) = minted_body(a_leg_invite, body_override, skipped);
     // `(name, Some(v))` sets, `(name, None)` removes — either way the name is the
     // caller's and no relayed or configured copy of it rides (see [`removed`]).

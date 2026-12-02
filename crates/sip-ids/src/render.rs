@@ -3,9 +3,12 @@
 /// Branch identifiers MUST start with this magic cookie (RFC 3261 §8.1.1.7).
 pub const MAGIC_COOKIE: &str = "z9hG4bK";
 
-/// RFC 3261 From/To tag — 8 base-36 chars.
+/// The length of every tag [`tag`] renders.
+pub const TAG_BYTES: usize = 8;
+
+/// RFC 3261 From/To tag — [`TAG_BYTES`] base-36 chars.
 pub fn tag(draw: u64) -> String {
-    to_base36(draw, 8)
+    to_base36(draw, TAG_BYTES)
 }
 
 /// RFC 3261 Via branch with the mandatory magic cookie: `z9hG4bK` + 16 hex

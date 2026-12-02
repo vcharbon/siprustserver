@@ -40,6 +40,6 @@ mod turn;
 
 pub use derive::derived_tag;
 pub use key::IdKey;
-pub use render::MAGIC_COOKIE;
+pub use render::{MAGIC_COOKIE, TAG_BYTES};
 pub use sign::{SigningKey, MAX_KEY_BYTES, MIN_KEY_BYTES, SIGNATURE_BYTES};
 pub use turn::TurnIds;

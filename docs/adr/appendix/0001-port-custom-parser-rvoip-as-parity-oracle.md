@@ -160,6 +160,15 @@ A request with a To-tag carries what hops added to its dialog's lines, so it
 meets no bound of its own: a body already reaches the datagram, so a bound on it
 would not lower what a party can spend on the proxy's memo.
 
+The INVITE a worker dials is a new request, and its next hop reads it at first
+ingress: the worker holds the lines it mints to the same bound. A line a decision
+states fits it, or is left out and handed back. The Call-ID derived from the
+caller's fits it, or gives way to one the worker mints. The From and To fit it as
+the worker writes them, in angle brackets, the From under the tag the worker draws
+(RFC 3261 §8.1.1.3): a stated one that does not fit is left out and handed back,
+and a relayed one that does not fit dials no leg, the caller answered 500
+(`relay::identity_line`).
+
 **The room** (`max_*`) is what every read of the wire is held to. A line and a
 Request-URI are bounded by the datagram, 65,535 bytes: a hop adds `received` and
 `rport`, a To-tag, and lines a worker writes from a party's values, its Via and

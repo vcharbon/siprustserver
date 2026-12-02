@@ -37,6 +37,7 @@ mod dialog;
 mod egress;
 mod failure_ext;
 mod identity;
+mod identity_line;
 mod option_tags;
 mod originate;
 mod owed_answer;
@@ -113,6 +114,7 @@ pub use body::{
     carries_sdp, describe_body, description_in, description_of, media_type, mints_offer, sdp,
 };
 pub use dialog::{received_on, target_dest, to_gen_dialog, uas_addresses, wire_cseq};
+pub use identity_line::{dialled_from_line, dialled_to_line};
 
 // The relayed-failure-headers Call.ext slot.
 pub use failure_ext::{
