@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use b2bua::anchor::{
@@ -15,7 +16,8 @@ use b2bua::anchor::{
 };
 use b2bua_harness::B2buaSut;
 use media_anchor::RelayAnchor;
-use scenario_harness::{callflow, Dialog};
+use media_harness::ClipName;
+use scenario_harness::{callflow, Dialog, WaiverScope};
 
 use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER};
 
@@ -103,6 +105,44 @@ async fn a_hold_and_its_resume_tell_the_relay_each_sides_direction() {
     assert_eq!(told.lock().unwrap()[4..], opened[..], "the resume, once answered");
     assert_eq!(told.lock().unwrap().len(), 6);
 
+    scene.hangup(&mut dialog).await;
+    anchored.finish().await;
+}
+
+/// A hold that outlives the relay's inactivity time (30 s): what alice sends
+/// reaches bob and nothing reaches her while she holds, the relay raises
+/// its inactivity notice and keeps the session (a call ends on proof that
+/// its session is gone, never on silence), and her resume carries both ways
+/// again.
+#[tokio::test(start_paused = true)]
+async fn a_long_hold_outlives_the_relays_inactivity_and_its_resume_carries_both_ways() {
+    let quiet = |bob_port| {
+        B2buaSut::route_all_to("127.0.0.1", bob_port).tune(|c| c.keepalive_interval_sec = 3_600)
+    };
+    let anchored = Anchored::with("anchored-long-hold", 8, quiet).await;
+    let scene = &anchored.scene;
+    let why = "bob keeps sending while held, which the relay withholds from alice";
+    scene.h.waive(WaiverScope::rule("media-direction", why).on_party("bob-media"));
+    let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+    let bob = anchored.player("bob-media", BOB_MEDIA).await;
+    let mut dialog = callflow::Call::new(&scene.alice, &scene.bob, scene.b2bua.addr)
+        .offer(OFFER)
+        .answer(ANSWER)
+        .establish()
+        .await;
+    scene.h.advance(HOP).await;
+    let both = (Some(ClipName::Bob), Some(ClipName::Alice));
+    assert_eq!(anchored.exchange(&alice, &bob).await, both, "answered");
+
+    reoffer(&anchored, &mut dialog, HOLD, HELD).await;
+    assert_eq!(anchored.exchange(&alice, &bob).await, (None, Some(ClipName::Alice)), "held");
+    scene.h.advance(Duration::from_secs(31)).await;
+    assert_eq!(anchored.sessions().await, 1, "the session outlives its inactivity");
+
+    reoffer(&anchored, &mut dialog, RESUME, RESUMED).await;
+    assert_eq!(anchored.exchange(&alice, &bob).await, both, "resumed");
+    alice.stop().await;
+    bob.stop().await;
     scene.hangup(&mut dialog).await;
     anchored.finish().await;
 }
