@@ -84,7 +84,10 @@ carrying the caller's Via lines and the callee's own may hold more head lines th
 The point lets the copy carry such a line and hold as many head lines as the message as built,
 so an edit set that removes a header from it, or puts a line within the bound in place of
 another, is applied; one that adds a head line, or a line past the line bound it does not carry,
-is discarded.
+is discarded. Toward an IP literal the copy may hold as many bytes as the message as built
+written under its long names: the copy writes a compact name (`s`, `k`) in its long form, so a
+removal from a message the stack built past the largest UDP payload under compact names still
+applies though it saves fewer bytes than the long names add.
 
 ## Rejected alternatives
 
@@ -129,7 +132,7 @@ is discarded.
   naming an absent `Reason` applied; a final built past the head taking a removal and a
   restatement, refusing an added line; a final built with a long line carrying it and taking
   no new line past the bound; a final built past the datagram taking no edit that makes it
-  larger; a header set twice counted by its last set; an edit stating a header's current
+  larger, and under compact names taking a removal; a header set twice counted by its last set; an edit stating a header's current
   lines; a point that panics. `rewrite/apply/tests.rs`: an edit set past the datagram refused
   before a copy is built. `rewrite/carried_tests.rs`: a long line written under a compact or
   odd-cased name carried; a restatement of a long line beside a removal no edit; a header of

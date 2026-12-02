@@ -6,7 +6,8 @@
 //! it under at first ingress too: no line past the line bound but a carried
 //! one ([`Carried`]); no more head lines than the bound, or than the message
 //! as built where that is more; toward an IP literal no more bytes than the
-//! largest UDP payload, or than the message as built where that is more.
+//! largest UDP payload, or than the message as built written under its long
+//! names, as the copy writes every name, where that is more.
 //!
 //! An edit a later one of the same header replaces is no edit, nor is one
 //! stating a header's current lines, in order, a removal of a header the

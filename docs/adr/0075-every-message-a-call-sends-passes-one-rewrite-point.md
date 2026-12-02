@@ -66,7 +66,7 @@ stack writes is held to, no second copy of them, and a line measured as the pars
 bound but a carried one (paired one to one with a line of the message as built of the same
 header, whatever name form writes either, with the same value); no more head lines than the
 bound, or than the message as built; toward an IP literal no more bytes than `max_udp_payload`,
-or than the message as built. An edit stating a header's current lines, in order, is no edit,
+or than the message as built written under its long names. An edit stating a header's current lines, in order, is no edit,
 a removal of a header the message does not carry among them, and is dropped before any check.
 Cheap refusals before the copy is built never accept alone (the appendix lists them). One refusal
 discards the copy: the message leaves as built and `DISCARDED` is noted on its face. A rewrite
