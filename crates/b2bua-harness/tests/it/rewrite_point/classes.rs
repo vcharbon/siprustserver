@@ -64,7 +64,7 @@ async fn every_message_of_an_answered_call_carries_what_the_point_was_handed() {
     let mut reinvite = bob_dialog.reinvite(Some(BOB_REOFFER)).await;
     s.alice.receive("INVITE").await.respond(200, "OK").with_sdp(ALICE_REANSWER).await;
     reinvite.expect(200).await;
-    tokio::time::sleep(HELD_ACK).await;
+    s.h.advance(HELD_ACK).await;
     s.bob.drain().await;
     bob_dialog.ack(None).await;
     s.alice.receive("ACK").await;
