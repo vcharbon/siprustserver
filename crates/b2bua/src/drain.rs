@@ -213,7 +213,9 @@ pub struct DrainBounds {
     pub floor: Duration,
     /// The most one release flush waits for the limiter release queue to
     /// empty; the drain never returns later than `grace + release_flush`,
-    /// or `grace + 2 × release_flush` when its grace ended calls.
+    /// or `grace + 2 × release_flush` when its grace ended calls, each flush
+    /// that gave a relay command up waiting `anchor::GIVEN_UP_RECORDS` more
+    /// at most for its media records.
     pub release_flush: Duration,
     /// The most the CDR sink's close waits, after the drain, for the records
     /// it holds (`CdrWriter::close`); the drain itself does not read it.

@@ -66,11 +66,11 @@ struct Pending {
 }
 
 /// What a sweep or an exit gave up, by kind: the names whose release it gave
-/// up, the openings awaited for their late answer, and the statements.
+/// up, an exit's openings awaited for their late answer among them, and the
+/// statements.
 #[derive(Default)]
 struct GivenUp {
     releases: Vec<Arc<str>>,
-    late_opens: u64,
     statements: u64,
 }
 
@@ -84,7 +84,7 @@ impl GivenUp {
 
     /// The releases given up, the late openings among them.
     fn release_count(&self) -> u64 {
-        u64::try_from(self.releases.len()).unwrap_or(u64::MAX).saturating_add(self.late_opens)
+        u64::try_from(self.releases.len()).unwrap_or(u64::MAX)
     }
 }
 
@@ -298,8 +298,9 @@ pub(super) struct State {
     retry_at: Option<Instant>,
     /// When a send was last answered.
     last_answer: Option<Instant>,
-    /// Openings missed and still awaited for their late answer.
-    pub(super) late_opens: usize,
+    /// The sessions of the openings missed and still awaited for their late
+    /// answer, one entry each.
+    pub(super) late_opens: Vec<Arc<str>>,
     /// The worker crashed: nothing is sent, flushed or waited for.
     pub(super) stopped: bool,
     pub(super) counts: RelayCounts,
@@ -541,8 +542,7 @@ impl State {
         for (name, pending) in &self.pending {
             pending.give_up(name, &mut given_up);
         }
-        given_up.late_opens = self.late_opens as u64;
-        self.late_opens = 0;
+        given_up.releases.append(&mut self.late_opens);
         self.pending.retain(|_, pending| pending.abandon());
         self.ages.clear();
         self.ready.clear();
@@ -557,7 +557,7 @@ impl State {
 
     /// Whether a new opening may be tried at `now` under `bounds`.
     pub(super) fn admit(&self, now: Instant, bounds: &RelayBounds) -> Result<(), Refusal> {
-        if self.pending.len() + self.late_opens >= bounds.queue_cap {
+        if self.pending.len() + self.late_opens.len() >= bounds.queue_cap {
             return Err(Refusal::Full);
         }
         if self.queued > bounds.admit_pending || self.oldest_wait(now) > bounds.admit_wait {
@@ -597,7 +597,9 @@ impl State {
     pub(super) fn unsent(&self) -> usize {
         match self.stopped {
             true => 0,
-            false => self.queued + self.in_flight.saturating_sub(self.abandoned) + self.late_opens,
+            false => {
+                self.queued + self.in_flight.saturating_sub(self.abandoned) + self.late_opens.len()
+            }
         }
     }
 
@@ -612,7 +614,7 @@ impl State {
         RelayBacklog {
             waiting: self.queued,
             in_flight: self.in_flight,
-            late_opens: self.late_opens,
+            late_opens: self.late_opens.len(),
             oldest_wait: self.oldest_wait(now),
         }
     }

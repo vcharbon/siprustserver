@@ -4,14 +4,22 @@
 //! the queue hands it to a bounded buffer and never waits, and a supervised
 //! task of the worker's writes the buffer to the sink the host gives with
 //! its relay ([`MediaRelay::with_records`]). A full buffer drops the record,
-//! and so does a sink that refuses it or panics; each record handed is
-//! counted once, written or dropped by its reason ([`RelayCounts`]), the
-//! first drop said at warn. A sink slower than the releases costs records,
-//! never a call's teardown nor a command's send. The worker dedupes nothing
-//! (ADR-0055 §5): a consumer dedupes on the incarnation, as for the CDR.
+//! and so does a sink that refuses it or panics, and a planned exit's bound
+//! counts what is still unwritten dropped. Each release counted hands one
+//! record, counted once, written or dropped by its reason
+//! ([`RelayCounts::records`] equals [`RelayCounts::releases`] once the
+//! buffer is empty), the first drop said at warn. A sink slower than the
+//! releases costs records, never a call's teardown nor a command's send.
+//!
+//! Releases are not openings: a session the relay never granted still
+//! leaves the record of the release its call owed, and a grant landing past
+//! its bound a second record of the same incarnation. The worker dedupes
+//! nothing (ADR-0055 §5): a consumer joins and dedupes on the incarnation,
+//! as for the CDR.
 //!
 //! [`MediaRelay::with_records`]: super::MediaRelay::with_records
-//! [`RelayCounts`]: super::RelayCounts
+//! [`RelayCounts::records`]: super::RelayCounts::records
+//! [`RelayCounts::releases`]: super::RelayCounts::releases
 
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -25,6 +33,7 @@ use tokio::time::Instant;
 
 use super::port::{SessionReport, SideReport};
 use super::queue::supervised;
+use crate::cdr::{LineRate, LINE_INTERVAL};
 
 /// The records a worker's buffer holds when the host has no reason to state
 /// its own bound: 1 024.
@@ -63,14 +72,16 @@ pub enum SessionEnd {
     /// answered the release taken.
     Unreported,
     /// The relay held no session of that name: it let the session go on
-    /// its own, or an earlier send of this release reached it and that
-    /// answer was lost.
+    /// its own; an earlier send of this release reached it and that answer
+    /// was lost; it refused the call's opening; or the call's release left
+    /// before a grant landing past the opening's bound, whose own release
+    /// then leaves a second record of the incarnation.
     NotHeld,
     /// The relay refused the release, and may still hold the session.
     Refused,
     /// No send of the release was answered within the retry bound, or a
-    /// planned exit's flush gave it up: the relay's timeouts free the
-    /// session.
+    /// planned exit's flush gave it up, an opening still awaited for its
+    /// late answer included: the relay's timeouts free the session.
     GivenUp,
 }
 
@@ -92,25 +103,122 @@ pub(crate) struct RecordCounts {
     pub(crate) written: u64,
     pub(crate) dropped_full: u64,
     pub(crate) dropped_refused: u64,
+    pub(crate) dropped_exit: u64,
     pub(crate) restarts: u64,
 }
 
-/// The counts and the backlog the buffer's two ends share.
-#[derive(Default)]
+/// The bit of [`Tally::pending`] set once a planned exit's bound counted
+/// the records left dropped.
+const CLOSED: u64 = 1 << 63;
+
+/// The counts and the backlog the buffer's two ends share. Each record
+/// handed is counted once: written, dropped by its reason, or dropped at
+/// the exit, whichever settles it first.
 struct Tally {
     written: AtomicU64,
     dropped_full: AtomicU64,
     dropped_refused: AtomicU64,
+    dropped_exit: AtomicU64,
     restarts: AtomicU64,
-    /// Records handed to the buffer and not yet counted written or dropped.
+    /// Records handed to the buffer and not yet counted, with [`CLOSED`]
+    /// once the exit's bound passed.
     pending: AtomicU64,
     /// Woken each time `pending` reaches zero.
     settled: Notify,
     /// Set at the first drop: that one alone is said at warn.
     warned: AtomicBool,
+    /// The rate of the writer's restart line.
+    restart_lines: LineRate,
 }
 
 impl Tally {
+    fn new() -> Self {
+        Self {
+            written: AtomicU64::new(0),
+            dropped_full: AtomicU64::new(0),
+            dropped_refused: AtomicU64::new(0),
+            dropped_exit: AtomicU64::new(0),
+            restarts: AtomicU64::new(0),
+            pending: AtomicU64::new(0),
+            settled: Notify::new(),
+            warned: AtomicBool::new(false),
+            restart_lines: LineRate::new(),
+        }
+    }
+
+    /// One record handed: pending, or, past the exit's bound, counted
+    /// dropped at the exit at once; whether it is pending.
+    fn handed(&self) -> bool {
+        let mut now = self.pending.load(Ordering::Acquire);
+        loop {
+            if now & CLOSED != 0 {
+                self.dropped(&self.dropped_exit, "the exit's bound has passed");
+                return false;
+            }
+            match self.pending.compare_exchange_weak(
+                now,
+                now + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(seen) => now = seen,
+            }
+        }
+    }
+
+    /// One pending record settled: whether its outcome is to be counted,
+    /// not when the exit's bound already counted it. The settle is woken
+    /// once none is pending.
+    fn settle_one(&self) -> bool {
+        let mut now = self.pending.load(Ordering::Acquire);
+        loop {
+            if now & CLOSED != 0 || now == 0 {
+                return false;
+            }
+            match self.pending.compare_exchange_weak(
+                now,
+                now - 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(seen) => now = seen,
+            }
+        }
+        if now == 1 {
+            self.settled.notify_waiters();
+        }
+        true
+    }
+
+    /// The exit's bound has passed: every record still pending is counted
+    /// dropped at the exit, as is every record handed later; how many were
+    /// pending.
+    fn close(&self) -> u64 {
+        let before = self.pending.fetch_or(CLOSED, Ordering::AcqRel);
+        if before & CLOSED != 0 {
+            return 0;
+        }
+        let left = before & !CLOSED;
+        self.dropped_exit.fetch_add(left, Ordering::Relaxed);
+        left
+    }
+
+    /// The writer panicked: counted, and said at most once a
+    /// [`LINE_INTERVAL`].
+    fn restarted(&self) {
+        self.restarts.fetch_add(1, Ordering::Relaxed);
+        if let Some(restarts) = self.restart_lines.counted() {
+            tracing::error!(
+                restarts,
+                interval_ms = sip_clock::wall::millis_u64(LINE_INTERVAL),
+                "the media record writer panicked and restarted since the last such line, each \
+                 record in hand counted dropped; said at most once per interval"
+            );
+        }
+    }
+
     /// One record dropped, `count` its reason's counter, for `why`.
     fn dropped(&self, count: &AtomicU64, why: &str) {
         count.fetch_add(1, Ordering::Relaxed);
@@ -149,22 +257,22 @@ impl Recorder {
     ) -> (Self, RecordDrain) {
         #[expect(clippy::disallowed_methods, reason = "a NonZeroUsize bound is not zero")]
         let (tx, rx) = mpsc::channel(bound.get());
-        let tally = Arc::new(Tally::default());
+        let tally = Arc::new(Tally::new());
         let rx = Arc::new(Mutex::new(rx));
         let (writing, restarted) = (tally.clone(), tally.clone());
         let body = move || drained(rx.clone(), sink.clone(), writing.clone());
-        let recover = move || {
-            restarted.restarts.fetch_add(1, Ordering::Relaxed);
-            tracing::error!("media record writer panicked; restarting it");
-        };
+        let recover = move || restarted.restarted();
         let drain: RecordDrain = Box::pin(supervised(body, recover));
         (Self { tx, pair: pair.to_owned(), clock, tally }, drain)
     }
 
     /// Hand the record of the session `incarnation`, whose release ended
     /// `end` with `report`, to the buffer; never waits. A full buffer drops
-    /// it, counted.
+    /// it, counted, and so does a planned exit's bound once passed.
     pub(crate) fn record(&self, incarnation: &str, end: SessionEnd, report: SessionReport) {
+        if !self.tally.handed() {
+            return;
+        }
         let record = MediaRecord {
             incarnation: incarnation.to_owned(),
             pair: self.pair.clone(),
@@ -173,9 +281,7 @@ impl Recorder {
             caller: report.caller,
             callee: report.callee,
         };
-        self.tally.pending.fetch_add(1, Ordering::Relaxed);
-        if self.tx.try_send(record).is_err() {
-            release_one(&self.tally);
+        if self.tx.try_send(record).is_err() && self.tally.settle_one() {
             self.tally.dropped(&self.tally.dropped_full, "the record buffer is full");
         }
     }
@@ -187,25 +293,29 @@ impl Recorder {
             written: read(&self.tally.written),
             dropped_full: read(&self.tally.dropped_full),
             dropped_refused: read(&self.tally.dropped_refused),
+            dropped_exit: read(&self.tally.dropped_exit),
             restarts: read(&self.tally.restarts),
         }
     }
 
-    /// Wait until every record handed is written or dropped, or until
-    /// `deadline`, where what is left is said at warn and left to the task.
+    /// Wait until every record handed is written or dropped, or until a
+    /// planned exit's `deadline`, where what is left is counted dropped at
+    /// the exit, as is every record handed later, whatever the writer does
+    /// with them.
     pub(crate) async fn settle(&self, deadline: Instant) {
         loop {
             let settled = self.tally.settled.notified();
             tokio::pin!(settled);
             settled.as_mut().enable();
-            let left = self.tally.pending.load(Ordering::Relaxed);
-            if left == 0 {
+            let pending = self.tally.pending.load(Ordering::Acquire);
+            if pending == 0 || pending & CLOSED != 0 {
                 return;
             }
             tokio::select! {
                 () = settled => {}
                 () = tokio::time::sleep_until(deadline) => {
-                    tracing::warn!(left, "media records not yet written at the exit's bound");
+                    let left = self.tally.close();
+                    tracing::warn!(left, "media records not written at the exit's bound, counted dropped");
                     return;
                 }
             }
@@ -213,39 +323,34 @@ impl Recorder {
     }
 }
 
-/// One handed record of `tally` no longer pending: the settle is woken once
-/// none is.
-fn release_one(tally: &Tally) {
-    if tally.pending.fetch_sub(1, Ordering::Relaxed) == 1 {
-        tally.settled.notify_waiters();
-    }
-}
-
 /// A record taken from the buffer: counted dropped as refused unless its
-/// write counted it, should the write panic.
+/// write settled it, should the write panic.
 struct InHand<'a> {
     tally: &'a Tally,
-    counted: bool,
+    settled: bool,
 }
 
 impl InHand<'_> {
     fn written(&mut self) {
-        self.tally.written.fetch_add(1, Ordering::Relaxed);
-        self.counted = true;
+        self.settled = true;
+        if self.tally.settle_one() {
+            self.tally.written.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     fn refused(&mut self, why: &RecordRefused) {
-        self.tally.dropped(&self.tally.dropped_refused, &why.0);
-        self.counted = true;
+        self.settled = true;
+        if self.tally.settle_one() {
+            self.tally.dropped(&self.tally.dropped_refused, &why.0);
+        }
     }
 }
 
 impl Drop for InHand<'_> {
     fn drop(&mut self) {
-        if !self.counted {
+        if !self.settled && self.tally.settle_one() {
             self.tally.dropped(&self.tally.dropped_refused, "the sink's write panicked");
         }
-        release_one(self.tally);
     }
 }
 
@@ -257,7 +362,7 @@ async fn drained(
 ) {
     let mut rx = rx.lock().await;
     while let Some(record) = rx.recv().await {
-        let mut in_hand = InHand { tally: &tally, counted: false };
+        let mut in_hand = InHand { tally: &tally, settled: false };
         match sink.write(&record).await {
             Ok(()) => in_hand.written(),
             Err(why) => in_hand.refused(&why),

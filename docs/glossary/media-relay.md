@@ -124,23 +124,36 @@ incarnation as its CDR carries it, the relay pair, the instant on the
 worker's clock, how it ended (`SessionEnd`), and each side's received and
 sent packets and bytes as the relay's report gives them. The release ends
 `released` with a report, `unreported` when the relay reports no side,
-`not_held` when the relay held no session of that name (it let the
-session go, or an earlier send of this release reached it and that answer
-was lost), `refused`, or `given_up` when no send was answered within the
-retry bound or a planned exit's flush gave it up. The command queue writes
-one record for each release it settles; a release an exit gave up in
-flight is recorded at the give-up, and its late answer records nothing.
-The CDR never waits for the record. The queue hands it to a bounded buffer
-(`MediaRelay::with_records`, 1 024 records by default) and never waits; a
-supervised task writes the buffer to the sink the host gives
-(`MediaRecordSink`). A full buffer drops the record, and so does a sink
-that refuses it or panics: each record is counted written or dropped by
-its reason (`RelayCounts::records_written`, `records_dropped_full`,
-`records_dropped_refused`), the first drop said at warn. A planned exit's
-flush waits for the records within its bound. A crash loses the records
-still buffered. The worker dedupes nothing (ADR-0055 §5): the late grant of
-an opening missed is released, and recorded, beside the call's own
-release, so a consumer dedupes on the name. The runner kit's sink appends
+`not_held` when the relay held no session of that name, `refused`, or
+`given_up` when no send was answered within the retry bound or a planned
+exit's flush gave it up, an opening still awaited for its late answer
+included. `not_held` has one meaning, the relay's answer "no such
+session", and four causes: the relay let the session go; an earlier send
+of this release reached it and that answer was lost; the relay refused the
+call's opening, whose release the call still owes; the call's release left
+before a grant that landed past the opening's bound, whose own release
+then leaves a second record of the same incarnation, `released` with
+nothing carried. A consumer joins the records to the CDR on the
+incarnation and may find two. Releases are not openings: the releases
+counted may exceed `RelayCounts::sessions_opened`, by each opening refused
+and each late grant. The invariant is one record a release: each release
+counted (`RelayCounts::releases`, every answer and given up) hands one
+record, counted once written or dropped (`RelayCounts::records`), so the
+two are equal once the buffer is empty and always after a planned exit's
+flush. A release an exit gave up in flight is recorded at the give-up,
+and its late answer records nothing. The CDR never waits for the record.
+The queue hands it to a bounded buffer (`MediaRelay::with_records`, 1 024
+records by default) and never waits; a supervised task writes the buffer
+to the sink the host gives (`MediaRecordSink`). A full buffer drops the
+record, and so does a sink that refuses it or panics: each record is
+counted written or dropped by its reason (`RelayCounts::records_written`,
+`records_dropped_full`, `records_dropped_refused`), the first drop said at
+warn, a writer's panics said at most once a minute. A planned exit's flush
+waits for the records within its bound, and, when it gave commands up,
+`GIVEN_UP_RECORDS` (100 ms) more at most for theirs; what is unwritten then,
+and every record handed later, is counted dropped at the exit
+(`records_dropped_exit`). A crash loses the records still buffered,
+counted nowhere. The worker dedupes nothing (ADR-0055 §5). The runner kit's sink appends
 each record as one JSON line to the file `B2BUA_MEDIA_RECORD_FILE` names
 (`b2bua_runner_kit::FileMediaRecordWriter`). A worker given no sink writes
 no record and counts each release all the same.

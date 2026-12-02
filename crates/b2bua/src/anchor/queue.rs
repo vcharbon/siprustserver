@@ -87,6 +87,9 @@ pub(crate) type GonePost = Box<dyn Fn(CallEvent) + Send + Sync>;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RelayCounts {
     /// Openings the relay granted, each a session opened for a new call.
+    /// The releases may count more: an opening the relay refused still
+    /// owes its release, and a grant landing past its bound, never counted
+    /// here, is released beside the call's own release.
     pub sessions_opened: u64,
     /// Releases the relay answered with a report of what the session
     /// carried.
@@ -333,16 +336,17 @@ impl CommandQueue {
         }
     }
 
-    /// An opening missed, of the session `_name`, is awaited for its late
-    /// answer until the guard drops, or until it is abandoned at an exit or
-    /// a crash.
-    pub(crate) fn late_open(self: &Arc<Self>, _name: &str) -> LateOpen {
+    /// An opening missed, of the session `name`, is awaited for its late
+    /// answer until the guard drops, or until it is abandoned at an exit,
+    /// where it is given up and recorded by `name`, or at a crash.
+    pub(crate) fn late_open(self: &Arc<Self>, name: &str) -> LateOpen {
+        let name: Arc<str> = Arc::from(name);
         let mut state = self.lock();
-        state.late_opens += 1;
+        state.late_opens.push(name.clone());
         let abandoned = self.abandoned.subscribe();
         let generation = *abandoned.borrow();
         drop(state);
-        LateOpen { queue: self.clone(), generation, abandoned }
+        LateOpen { queue: self.clone(), name, generation, abandoned }
     }
 
     /// The bound on an opening's wait for its late answer.
@@ -371,6 +375,7 @@ impl CommandQueue {
             records_written: records.written,
             records_dropped_full: records.dropped_full,
             records_dropped_refused: records.dropped_refused,
+            records_dropped_exit: records.dropped_exit,
             ..counts
         }
     }
@@ -414,7 +419,7 @@ impl CommandQueue {
     pub(crate) fn stop(&self) {
         let mut state = self.lock();
         state.stopped = true;
-        state.late_opens = 0;
+        state.late_opens.clear();
         self.abandoned.send_modify(|generation| *generation += 1);
         drop(state);
         self.settled.notify_waiters();
@@ -510,6 +515,7 @@ impl CommandQueue {
 /// abandons it.
 pub(crate) struct LateOpen {
     queue: Arc<CommandQueue>,
+    name: Arc<str>,
     generation: u64,
     abandoned: watch::Receiver<u64>,
 }
@@ -532,7 +538,9 @@ impl Drop for LateOpen {
     fn drop(&mut self) {
         let mut state = self.queue.lock();
         if *self.queue.abandoned.borrow() == self.generation {
-            state.late_opens = state.late_opens.saturating_sub(1);
+            if let Some(at) = state.late_opens.iter().position(|name| *name == self.name) {
+                state.late_opens.swap_remove(at);
+            }
         }
         self.queue.settled_if_empty(&state);
     }

@@ -53,7 +53,7 @@ pub use port::{
 pub use queue::{RelayBacklog, RelayCounts};
 pub use record::{MediaRecord, MediaRecordSink, RecordRefused, SessionEnd, DEFAULT_RECORD_BOUND};
 pub(crate) use relay::WorkerRelay;
-pub use relay::{InvalidRelayBounds, MediaRelay, RelayBounds};
+pub use relay::{InvalidRelayBounds, MediaRelay, RelayBounds, GIVEN_UP_RECORDS};
 
 /// The reason phrase of the 503 a call the relay granted no session gets.
 pub const NO_ANCHOR_REASON: &str = "Service Unavailable - no media relay session";

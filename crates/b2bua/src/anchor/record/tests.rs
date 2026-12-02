@@ -114,7 +114,8 @@ async fn a_refused_or_panicked_write_is_counted_and_the_writer_goes_on() {
     let names: Vec<String> =
         sink.written.lock().unwrap().iter().map(|r| r.incarnation.clone()).collect();
     assert_eq!(names, ["w0|c@h|t#k3"]);
-    let counts = RecordCounts { written: 1, dropped_refused: 2, restarts: 1, dropped_full: 0 };
+    let counts =
+        RecordCounts { written: 1, dropped_refused: 2, restarts: 1, ..RecordCounts::default() };
     assert_eq!(recorder.counts(), counts);
 }
 

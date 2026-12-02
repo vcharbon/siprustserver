@@ -22,6 +22,10 @@
 //!   grammar selects ([`RunnerBase::rabbitmq_cdr_sink_from_env`];
 //!   `_with_encoder` publishes a runner-chosen [`CdrEncoder`](b2bua::cdr::CdrEncoder)
 //!   format, [`RunnerBase::wired_cdr_sink`] takes a writer the runner built);
+//! - `RunnerBase::media_record_sink_from_env` (the `media` feature) — the
+//!   media record sink the env selects, given to the worker's relay: the
+//!   JSON-lines file `B2BUA_MEDIA_RECORD_FILE` names
+//!   (`FileMediaRecordWriter`), else none;
 //! - [`RunnerBase::replication_setup_from_env`] — the peer-to-peer
 //!   replication the `B2BUA_REPL*` grammar selects ([`ReplicationSettings`]:
 //!   static or EndpointSlice membership, per-attempt peer addressing), assigned

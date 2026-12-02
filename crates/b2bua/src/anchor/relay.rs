@@ -24,6 +24,10 @@ use super::{AnchorCommand, AnchorGrant, AnchorPort, NoticeAddress, Open};
 use crate::limiter::release_queue::ReleaseFlush;
 use crate::setup_budget::SetupBudget;
 
+/// The longest a planned exit's flush that gave commands up waits past its
+/// bound for the media records of those give-ups: 100 ms.
+pub const GIVEN_UP_RECORDS: Duration = Duration::from_millis(100);
+
 /// The media relay a host gives a worker: the port it drives, where the
 /// relay sends the notices of the sessions this worker commands, the inbox
 /// the host delivers those notices to, when it hears them, the sink of its
@@ -259,11 +263,17 @@ impl WorkerRelay {
 
     /// A planned exit's last send of the queued commands
     /// (`CommandQueue::flush`), then, within the same bound, the writing of
-    /// the media records their answers and give-ups left.
+    /// the media records their answers and give-ups left; a flush that gave
+    /// a command up waits [`GIVEN_UP_RECORDS`] more at most for those
+    /// records. What is unwritten then is counted dropped at the exit.
     pub(crate) async fn flush(&self, within: Duration) -> ReleaseFlush {
         let deadline = sip_clock::deadline::after(tokio::time::Instant::now(), within);
         let flush = self.queue.flush(within).await;
-        self.queue.settle_records(deadline).await;
+        let records_by = match flush.given_up {
+            0 => deadline,
+            _ => deadline.max(tokio::time::Instant::now() + GIVEN_UP_RECORDS),
+        };
+        self.queue.settle_records(records_by).await;
         flush
     }
 
