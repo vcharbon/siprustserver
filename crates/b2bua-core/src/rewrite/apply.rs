@@ -145,14 +145,16 @@ impl<'m> Held<'m> {
         if self.datagram.is_some_and(|max| image.len() > max) {
             return Err(Discarded);
         }
-        let mut carried = self.carried.clone();
+        let mut carried: Vec<Option<&SipHeader>> = self.carried.iter().copied().map(Some).collect();
         for line in headers.iter().filter(|h| measure(h) > self.bounds.line) {
             if set.names(&HeaderName::from(line.name.as_str())) {
                 return Err(Discarded);
             }
-            let same = |c: &&SipHeader| c.name == line.name && c.value == line.value;
-            let Some(at) = carried.iter().position(same) else { return Err(Discarded) };
-            carried.swap_remove(at);
+            let same = |c: &&mut Option<&SipHeader>| {
+                c.is_some_and(|c| c.name == line.name && c.value == line.value)
+            };
+            let Some(slot) = carried.iter_mut().find(same) else { return Err(Discarded) };
+            *slot = None;
         }
         Ok(())
     }
