@@ -71,6 +71,9 @@ fn noted(result: &HandlerResult) -> Vec<Noted> {
         .collect()
 }
 
+/// Extra header lines a final carries, by name and value.
+type Lines = &'static [(&'static str, &'static str)];
+
 /// `X-Edited` set, then `name` set too.
 fn setting(name: &'static str) -> impl Fn(&Outbound<'_>) -> Rewrite {
     move |_| Rewrite {
@@ -135,7 +138,7 @@ fn stating_reason(out: &Outbound<'_>) -> Rewrite {
 #[test]
 fn a_final_that_keeps_its_own_cause_takes_no_reason_edit() {
     let config = config_with(stating_reason);
-    let cases: [(u16, Provenance, &[(&str, &str)], bool); 4] = [
+    let cases: [(u16, Provenance, Lines, bool); 4] = [
         (503, Provenance::Authored, &[], false),
         (486, Provenance::Authored, &[("Reason", "SIP;cause=486")], false),
         (503, Provenance::Relayed, &[], true),
