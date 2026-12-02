@@ -1,0 +1,113 @@
+//! The reply reader supervised (ADR-0051 §5): a run that panics is made
+//! again, counted, and the requests it left waiting are answered by the
+//! next run, whose replies queued meanwhile.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use b2bua::anchor::{AnchorPort, Open};
+use media_relay_rtpengine::{RtpenginePort, Settings};
+use sip_net::{
+    BindError, BindUdpOpts, SendError, SignalingNetwork, UdpEndpoint, UdpEndpointCounters,
+    UdpPacket, UndeliveredPacket,
+};
+use sip_net_testkit::SimulatedSignalingNetwork;
+
+use crate::relay::{at, described, Bench, BIND, CONTROL, MEDIA};
+
+/// The simulated fabric, the first receive of the port's endpoint panicking.
+struct Faulty {
+    inner: Arc<dyn SignalingNetwork>,
+}
+
+/// An endpoint whose first receive panics.
+struct Panicking {
+    inner: Box<dyn UdpEndpoint>,
+    armed: AtomicBool,
+}
+
+#[async_trait]
+impl UdpEndpoint for Panicking {
+    async fn send_to(&self, buf: &[u8], dst: std::net::SocketAddr) -> Result<(), SendError> {
+        self.inner.send_to(buf, dst).await
+    }
+
+    async fn recv(&self) -> Option<UdpPacket> {
+        assert!(!self.armed.swap(false, Ordering::Relaxed), "probe: the reader's run panics");
+        self.inner.recv().await
+    }
+
+    fn try_recv(&self) -> Option<UdpPacket> {
+        self.inner.try_recv()
+    }
+
+    fn local_addr(&self) -> std::net::SocketAddr {
+        self.inner.local_addr()
+    }
+
+    fn queue_depth(&self) -> usize {
+        self.inner.queue_depth()
+    }
+
+    fn queue_max(&self) -> usize {
+        self.inner.queue_max()
+    }
+
+    fn counters(&self) -> UdpEndpointCounters {
+        self.inner.counters()
+    }
+}
+
+#[async_trait]
+impl SignalingNetwork for Faulty {
+    async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        let inner = self.inner.bind_udp(opts).await?;
+        Ok(Box::new(Panicking { inner, armed: AtomicBool::new(true) }))
+    }
+
+    async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {
+        self.inner.drain_undeliverable().await
+    }
+
+    fn transit_delay_ms(&self) -> Option<u64> {
+        self.inner.transit_delay_ms()
+    }
+
+    fn in_flight(&self) -> i64 {
+        self.inner.in_flight()
+    }
+
+    fn bump_in_flight(&self, delta: i64) {
+        self.inner.bump_in_flight(delta);
+    }
+
+    fn queue_depths(&self) -> Vec<(std::net::SocketAddr, usize)> {
+        self.inner.queue_depths()
+    }
+
+    async fn await_in_flight(&self, timeout: Duration) {
+        self.inner.await_in_flight(timeout).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_opening_is_answered_by_the_reader_made_again_after_its_run_panicked() {
+    let net: Arc<dyn SignalingNetwork> = Arc::new(SimulatedSignalingNetwork::new(1));
+    let relay = net.bind_udp(BindUdpOpts::new(at(CONTROL), 64)).await.unwrap();
+    let faulty = Faulty { inner: net.clone() };
+    let settings = Settings::new("pair-1", at(CONTROL), at(BIND), "node-a", "main", MEDIA);
+    let (port, _reader) = RtpenginePort::start(settings, &faulty, 1).await.unwrap();
+    let bench = Bench { net, relay, port };
+    let port = bench.port.clone();
+    let open = tokio::spawn(async move { port.open(&Open::new("example-1", "pair-1")).await });
+    let offer = bench.next().await;
+    bench.reply(&offer, &described(41234)).await;
+    let answer = bench.next().await;
+    bench.reply(&answer, &described(43210)).await;
+    let grant = tokio::time::timeout(Duration::from_secs(10), open).await;
+    let grant = grant.expect("the opening answered").unwrap().unwrap();
+    assert_eq!(grant.callee, at("198.51.100.7:41234"));
+    assert_eq!(bench.port.pending(), 0);
+}

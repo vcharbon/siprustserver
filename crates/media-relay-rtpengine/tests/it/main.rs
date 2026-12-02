@@ -11,3 +11,4 @@ mod responder;
 mod retries;
 mod scenarios;
 mod statistics;
+mod supervised;
