@@ -49,13 +49,27 @@ pub(super) async fn wait(
     }
 }
 
-/// Send each lost ring again on the held INVITE, under the tag it carried.
+/// One ring per early dialog among `lost`: the latest lost under each To-tag,
+/// in the order the tags were first lost.
+fn round(lost: &[LostMessage]) -> Vec<&LostMessage> {
+    let mut round: Vec<&LostMessage> = Vec::new();
+    for ring in lost {
+        match round.iter_mut().find(|r| r.to_tag == ring.to_tag) {
+            Some(r) => *r = ring,
+            None => round.push(ring),
+        }
+    }
+    round
+}
+
+/// Send the rings lost since the last round again on the held INVITE, one
+/// per early dialog under the tag it carried.
 pub(super) async fn fire(st: &mut ActorState<'_>) -> Result<(), StepError> {
     let lost: Vec<LostMessage> =
         st.obs.with_snapshot(|s| lost_rings(s, st.role).into_iter().skip(st.rerung).collect());
     let sdp = st.answer_body();
     let framing = st.media.framing();
-    for ring in &lost {
+    for ring in round(&lost) {
         let txn = st
             .held_silent
             .as_deref_mut()
