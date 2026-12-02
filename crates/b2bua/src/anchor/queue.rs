@@ -538,9 +538,12 @@ impl Drop for LateOpen {
     fn drop(&mut self) {
         let mut state = self.queue.lock();
         if *self.queue.abandoned.borrow() == self.generation {
-            if let Some(at) = state.late_opens.iter().position(|name| *name == self.name) {
-                state.late_opens.swap_remove(at);
-            }
+            let mut removed = false;
+            state.late_opens.retain(|name| {
+                let kept = removed || *name != self.name;
+                removed |= !kept;
+                kept
+            });
         }
         self.queue.settled_if_empty(&state);
     }
