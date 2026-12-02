@@ -9,9 +9,10 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use b2bua::anchor::{notice_channel, NoticeDropped, NoticeInbox, NoticeSender};
+use lock_poison::Recoveries;
 use media_relay::RelayNotice;
 use media_relay_core::Notice;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -81,6 +82,94 @@ impl NoticeForwarder {
     /// The routes, taken as they stand after a panic elsewhere: each entry
     /// is written whole.
     fn routes(&self) -> MutexGuard<'_, BTreeMap<Arc<str>, NoticeSender>> {
-        self.routes.to.lock().unwrap_or_else(PoisonError::into_inner)
+        RECOVERIES.mutex(&self.routes.to, NOTICE_ROUTES)
+    }
+}
+
+/// The name of the forwarder's lock on its routes (ADR-0051 §7).
+const NOTICE_ROUTES: &str = "notice_routes";
+
+/// The recoveries of the forwarders' locks in this process.
+static RECOVERIES: Recoveries<1> = Recoveries::new([NOTICE_ROUTES]);
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use media_relay_core::SessionId;
+    use tokio::sync::mpsc;
+
+    use super::*;
+
+    const SESSION: SessionId = SessionId(7);
+
+    fn gone(name: Option<&str>, to: Option<&str>) -> RelayNotice {
+        let (name, to) = (name.map(Arc::from), to.map(Arc::from));
+        RelayNotice { notice: Notice::Gone { session: SESSION }, name, to }
+    }
+
+    fn inactive(to: &str) -> RelayNotice {
+        let notice = Notice::Inactive { session: SESSION, idle_since: Duration::ZERO };
+        RelayNotice { notice, name: Some(Arc::from("w0|c@h|t#k1")), to: Some(Arc::from(to)) }
+    }
+
+    /// What a forwarder made of `notices`: its one route, at `node`, an
+    /// inbox of one notice, kept unread; that route's sender and inbox, and
+    /// the forwarder. The verdict depends on the current-thread runtime of
+    /// `#[tokio::test]`: one yield lets the forwarder's task handle every
+    /// notice sent before it.
+    async fn forwarded(notices: Vec<RelayNotice>) -> (NoticeSender, NoticeInbox, NoticeForwarder) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let forwarder = NoticeForwarder::spawn(rx);
+        let (sender, inbox) = notice_channel(NonZeroUsize::MIN);
+        forwarder.route("node", sender.clone());
+        for notice in notices {
+            tx.send(notice).expect("the forwarder reads");
+        }
+        drop(tx);
+        tokio::task::yield_now().await;
+        (sender, inbox, forwarder)
+    }
+
+    #[tokio::test]
+    async fn a_notice_of_a_session_gone_fills_the_inbox_of_the_node_it_names() {
+        let notices = vec![gone(Some("w0|c@h|t#k1"), Some("node"))];
+        let (sender, _inbox, forwarder) = forwarded(notices).await;
+        assert_eq!(sender.gone("w0|c@h|t#k2"), Err(NoticeDropped::Full), "the inbox took it");
+        assert_eq!(forwarder.unrouted(), 0);
+    }
+
+    #[tokio::test]
+    async fn an_inactivity_notice_goes_to_no_node_and_is_not_counted() {
+        let (sender, _inbox, forwarder) = forwarded(vec![inactive("node")]).await;
+        assert_eq!(sender.gone("w0|c@h|t#k2"), Ok(()), "the inbox was empty");
+        assert_eq!(forwarder.unrouted(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_notice_with_no_name_no_address_or_an_address_no_node_has_is_counted() {
+        let notices = vec![
+            gone(None, Some("node")),
+            gone(Some("w0|c@h|t#k1"), None),
+            gone(Some("w0|c@h|t#k1"), Some("elsewhere")),
+        ];
+        let (sender, _inbox, forwarder) = forwarded(notices).await;
+        assert_eq!(sender.gone("w0|c@h|t#k2"), Ok(()), "the inbox was empty");
+        assert_eq!(forwarder.unrouted(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_notice_to_a_node_whose_inbox_is_gone_is_counted() {
+        let notices = vec![gone(Some("w0|c@h|t#k1"), Some("node"))];
+        let (tx, rx) = mpsc::unbounded_channel();
+        let forwarder = NoticeForwarder::spawn(rx);
+        let (sender, inbox) = notice_channel(NonZeroUsize::MIN);
+        forwarder.route("node", sender);
+        drop(inbox);
+        for notice in notices {
+            tx.send(notice).expect("the forwarder reads");
+        }
+        tokio::task::yield_now().await;
+        assert_eq!(forwarder.unrouted(), 1);
     }
 }

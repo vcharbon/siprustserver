@@ -18,6 +18,7 @@ workspace = true
 [dependencies]
 async-trait = { workspace = true }
 b2bua = { path = "../b2bua", features = ["media"] }
+lock-poison = { path = "../lock-poison" }
 media-relay = { path = "../media-relay" }
 media-relay-core = { path = "../media-relay-core" }
 tokio = { workspace = true }

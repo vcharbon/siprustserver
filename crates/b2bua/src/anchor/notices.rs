@@ -27,6 +27,7 @@ use super::queue::{supervised, CommandQueue};
 
 /// Make an inbox of `bound` notices and the sender that fills it.
 pub fn notice_channel(bound: NonZeroUsize) -> (NoticeSender, NoticeInbox) {
+    #[expect(clippy::disallowed_methods, reason = "a NonZeroUsize bound is not zero")]
     let (tx, rx) = mpsc::channel(bound.get());
     let dropped = Arc::new(AtomicU64::new(0));
     let inbox = NoticeInbox { rx: Arc::new(Mutex::new(rx)), dropped: dropped.clone() };

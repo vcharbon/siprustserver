@@ -2798,6 +2798,7 @@ dependencies = [
  "b2bua",
  "b2bua-harness",
  "call",
+ "lock-poison",
  "media-harness",
  "media-relay",
  "media-relay-core",
