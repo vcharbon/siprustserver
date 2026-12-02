@@ -331,6 +331,7 @@ Full definitions: [docs/glossary/media-relay.md](docs/glossary/media-relay.md).
 - **Simulated relay**: the media relay on the simulated fabric under the paused clock, as tests run it.
 - **Anchored call**: a call the B2BUA holds a relay session for, from its initial consult to its end, the session named from the call's incarnation and its release owed from the call's creation write; every description it puts on a leg names the relay side facing that leg (`b2bua::anchor`). Not a message anchor, nor a max-duration anchor.
 - **Media port**: what a worker asks of a media relay (`Open`, `Far`, `Unaddressed`, `Release`, `List`, `Probe`), a session known by its name from any node; the opening passes the queue's admission, its own bound and the breaker, every other command leaves through the worker's command queue, keyed by name, sent by a pool one command per name, and flushed at a drain (`b2bua::anchor::AnchorPort`, `RelayBounds`).
+- **rtpengine media port**: the media port over an rtpengine daemon's NG control protocol (`media-relay-rtpengine`, `rtpengine-ng`): one relay call a session, an opening a placeholder `offer` then `answer`, a far address an `answer` toward the side's tag, a release a `delete`; each static audio payload type listed; a cookie sent again only for a retry.
 - **Media feature**: the cargo feature `media` the anchored call compiles under, off by default; the `@` core slots of a call's ext are the core's in both builds (`just media-off`).
 
 ## RTP wire vocabulary

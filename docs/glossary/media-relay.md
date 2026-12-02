@@ -231,6 +231,50 @@ bound):
   was in flight sends nothing more until that send settles. A crash loses
   the queue.
 
+**rtpengine media port**:
+The media port over an rtpengine daemon (`media-relay-rtpengine`), through
+its NG control protocol on UDP, which the pure `rtpengine-ng` reads and
+writes under bounds (a datagram, a depth, a count of values). A relay session
+is one relay call: its `call-id` is the session's name, its caller side the
+tag `caller`, its callee side the tag `callee`. The relay's texts it reads
+(`Unknown call-id`, the warning of a `delete` not found) are those of
+rtpengine 26.3.1.5.
+
+- **Opening**: an `offer` then an `answer`, both of a placeholder (the
+  unspecified address, port 9). Each reply states the relay's port facing a
+  side; the address is the media address of the side's interface, from the
+  port's settings, since a placeholder's reply states none. An opening of a
+  session the relay holds answers the same ports and sets both sides back to
+  the placeholder: the engine states both sides after every opening. An
+  opening waits as long as it is awaited: the relay's silence and a reply
+  that is no reply of it never end it, so the breaker sees a relay that does
+  not answer; the relay's refusal is a refusal.
+- **Far address**: an `answer` toward the side's tag, the caller side's with
+  the tags swapped. The relay refuses it for a session it does not hold
+  (`Unknown call-id`, answered not held) and so never creates one. Every
+  `offer` and `answer` carries `port latching`, `strict source` and
+  `endpoint-learning: off`: the relay keeps a flag only for the message that
+  carries it.
+- **Payload types**: every description lists each static audio payload type
+  of RTP/AVP (RFC 3551 §6). The relay forwards a packet of a type the
+  descriptions do not list, a dynamic one (96 to 127) among them, and counts
+  it among the receiving stream's errors, beside the datagrams strict source
+  drops.
+- **Release**: a `delete` by the caller tag, at once. Its statistics are the
+  session's report: a side received what the relay received from its party
+  (its tag's `stats`), and sent what the relay sent to it (`stats_out`).
+- **List**: a `list` of at most its limit of names. A reply that holds its
+  limit may be cut, and is unreachable; a list too long for a datagram gets
+  no reply, and is unreachable at the send bound.
+- **Cookie**: an instance tag (1 to 16 ASCII letters, digits, `-` and `_`),
+  the host's boot nonce and a counter. The relay answers a cookie it saw in
+  the last 60 s from its cache, whoever sends it, and does not apply the
+  request. So a cookie is sent again only for a retry of an equal command
+  not settled, for 40 s from its first send; a session's cookies go when an
+  opening of it starts and ends and when its release is answered.
+- **Notices**: the port asks for none. The list is how the engine learns of a
+  session the relay ended on its own timeout.
+
 **Media feature**:
 The cargo feature `media` of `sip-message`, `b2bua-core`, `b2bua` and
 `b2bua-harness`, off by default; `media-anchor` turns it on, and so do the
