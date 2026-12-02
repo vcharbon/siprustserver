@@ -27,6 +27,7 @@ pub struct NoticeForwarder {
 #[derive(Debug, Default)]
 struct Routes {
     to: Mutex<BTreeMap<Arc<str>, NoticeSender>>,
+    forwarded: AtomicU64,
     unrouted: AtomicU64,
 }
 
@@ -58,6 +59,13 @@ impl NoticeForwarder {
         inbox
     }
 
+    /// The notices of a session gone handed to the inbox of the worker they
+    /// name; one the inbox had no room for among them, which that worker
+    /// counts dropped.
+    pub fn forwarded(&self) -> u64 {
+        self.routes.forwarded.load(Ordering::Relaxed)
+    }
+
     /// The notices of a session gone that reached no worker's inbox: with
     /// no session name or no notice address, addressed to no worker routed
     /// here, or to a worker gone. One its worker's inbox had no room for is
@@ -74,9 +82,11 @@ impl NoticeForwarder {
             }
             _ => None,
         };
-        if !matches!(delivered, Some(Ok(()) | Err(NoticeDropped::Full))) {
-            self.routes.unrouted.fetch_add(1, Ordering::Relaxed);
-        }
+        let count = match delivered {
+            Some(Ok(()) | Err(NoticeDropped::Full)) => &self.routes.forwarded,
+            _ => &self.routes.unrouted,
+        };
+        count.fetch_add(1, Ordering::Relaxed);
     }
 
     /// The routes, taken as they stand after a panic elsewhere: each entry
@@ -136,14 +146,14 @@ mod tests {
         let notices = vec![gone(Some("w0|c@h|t#k1"), Some("node"))];
         let (sender, _inbox, forwarder) = forwarded(notices).await;
         assert_eq!(sender.gone("w0|c@h|t#k2"), Err(NoticeDropped::Full), "the inbox took it");
-        assert_eq!(forwarder.unrouted(), 0);
+        assert_eq!((forwarder.forwarded(), forwarder.unrouted()), (1, 0));
     }
 
     #[tokio::test]
     async fn an_inactivity_notice_goes_to_no_node_and_is_not_counted() {
         let (sender, _inbox, forwarder) = forwarded(vec![inactive("node")]).await;
         assert_eq!(sender.gone("w0|c@h|t#k2"), Ok(()), "the inbox was empty");
-        assert_eq!(forwarder.unrouted(), 0);
+        assert_eq!((forwarder.forwarded(), forwarder.unrouted()), (0, 0));
     }
 
     #[tokio::test]
@@ -155,9 +165,11 @@ mod tests {
         ];
         let (sender, _inbox, forwarder) = forwarded(notices).await;
         assert_eq!(sender.gone("w0|c@h|t#k2"), Ok(()), "the inbox was empty");
-        assert_eq!(forwarder.unrouted(), 3);
+        assert_eq!((forwarder.forwarded(), forwarder.unrouted()), (0, 3));
     }
 
+    /// The verdict depends on the current-thread runtime of `#[tokio::test]`:
+    /// one yield lets the forwarder's task handle the notice sent before it.
     #[tokio::test]
     async fn a_notice_to_a_node_whose_inbox_is_gone_is_counted() {
         let notices = vec![gone(Some("w0|c@h|t#k1"), Some("node"))];
@@ -170,6 +182,6 @@ mod tests {
             tx.send(notice).expect("the forwarder reads");
         }
         tokio::task::yield_now().await;
-        assert_eq!(forwarder.unrouted(), 1);
+        assert_eq!((forwarder.forwarded(), forwarder.unrouted()), (0, 1));
     }
 }

@@ -21,10 +21,10 @@
 //! address names is the one the relay's notices of the session carry from
 //! then on ([`media_relay::RelayNotice`]), and [`NoticeForwarder`] delivers
 //! each notice of a session gone to the worker at that address. What the
-//! relay refuses or cannot
-//! take is counted ([`RelayAnchor::refused`]), a far address of a session
-//! it does not hold apart ([`RelayAnchor::not_held`]), and so is a side
-//! whose party names no address ([`RelayAnchor::unaddressed`]).
+//! relay refuses or cannot take is counted ([`RelayAnchor::refused`]), a far
+//! address of a session it does not hold apart ([`RelayAnchor::not_held`]),
+//! and so is a side whose party names no address
+//! ([`RelayAnchor::unaddressed`]).
 
 #![cfg_attr(
     not(test),

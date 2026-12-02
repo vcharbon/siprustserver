@@ -113,13 +113,14 @@ async fn a_notice_after_its_call_ended_reaches_no_call_and_is_counted() {
     anchored.finish().await;
 }
 
-/// The relay's notice and a far address answered not held tell the call the
-/// same thing at one instant: the call ends once, a BYE to each party, and
-/// the one of the two that reaches it second finds it ending, counted so.
-/// Which comes first is the runtime's order; the verdict holds either way.
+/// A far address answered not held, then the relay's notice, at one
+/// instant: the call ends once, by the answer, a BYE to each party, and the
+/// notice finds it ending, counted so. The answer comes first: it is posted
+/// on the B2BUA's re-entry at once, the notice only once the forwarder and
+/// the drain have run, which the paused current-thread runtime does after.
 #[tokio::test(start_paused = true)]
-async fn a_notice_and_a_not_held_answer_for_one_call_end_it_once() {
-    let anchored = Anchored::new("anchored-notice-and-not-held", 8).await;
+async fn a_not_held_answer_then_a_notice_for_one_call_end_it_once() {
+    let anchored = Anchored::new("anchored-not-held-then-notice", 8).await;
     let scene = &anchored.scene;
     let _dialog = established(&anchored).await;
     scene.h.advance(HOP).await;
@@ -133,14 +134,42 @@ async fn a_notice_and_a_not_held_answer_for_one_call_end_it_once() {
     scene.h.advance(HOP).await;
 
     assert_ended(&anchored, TerminationCause::Supervisor);
-    let counts = scene.b2bua.relay_counts().expect("the worker is given the relay");
-    let counted: Vec<_> = counts.sessions_gone.rows().filter(|(_, _, n)| *n > 0).collect();
-    let mut outcomes: Vec<_> = counted.iter().map(|(_, o, n)| (o.label(), *n)).collect();
-    outcomes.sort_unstable();
-    assert_eq!(outcomes, [("ended", 1), ("ending", 1)], "{counted:?}");
-    let mut sources: Vec<_> = counted.iter().map(|(s, _, _)| s.label()).collect();
-    sources.sort_unstable();
-    assert_eq!(sources, ["not_held", "notice"], "{counted:?}");
+    assert_counted_rows(
+        &anchored,
+        &[(GoneSource::NotHeld, GoneOutcome::Ended), (GoneSource::Notice, GoneOutcome::Ending)],
+    );
+    anchored.finish().await;
+}
+
+/// The relay's notice, then a far address answered not held: the call ends
+/// once, by the notice, a BYE to each party, and the answer finds it ending,
+/// counted so. The answer is posted once the notice's end is counted.
+#[tokio::test(start_paused = true)]
+async fn a_notice_then_a_not_held_answer_for_one_call_end_it_once() {
+    let anchored = Anchored::new("anchored-notice-then-not-held", 8).await;
+    let scene = &anchored.scene;
+    let _dialog = established(&anchored).await;
+    scene.h.advance(HOP).await;
+    let name = anchored.session_name();
+    assert!(anchored.relay.expire(anchored.session()).await.unwrap());
+    let ended = |anchored: &Anchored| {
+        let counts = anchored.scene.b2bua.relay_counts().expect("the worker is given the relay");
+        counts.sessions_gone.get(GoneSource::Notice, GoneOutcome::Ended) == 1
+    };
+    settle_until(|| ended(&anchored)).await;
+    assert!(ended(&anchored), "the notice ended the call first");
+    let not_held = session_gone(&name, GoneSource::NotHeld).expect("an incarnation");
+    scene.b2bua.post_event(not_held);
+
+    scene.bob.receive("BYE").await.respond(200, "OK").await;
+    scene.alice.receive("BYE").await.respond(200, "OK").await;
+    scene.h.advance(HOP).await;
+
+    assert_ended(&anchored, TerminationCause::Supervisor);
+    assert_counted_rows(
+        &anchored,
+        &[(GoneSource::Notice, GoneOutcome::Ended), (GoneSource::NotHeld, GoneOutcome::Ending)],
+    );
     anchored.finish().await;
 }
 
