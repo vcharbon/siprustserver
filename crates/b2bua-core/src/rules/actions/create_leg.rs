@@ -127,6 +127,17 @@ impl ActionExecutor<'_> {
             Ok(refused) => skipped.extend(refused),
             Err(err) => return self.undialled(call, fx, ctx, &leg_id, &err),
         }
+        let kind_dialled = kind.unwrap_or(LegKind::Destination);
+        let stamped = crate::rules::stated_headers::held_as_stamped(
+            call,
+            &leg_id,
+            kind_dialled,
+            &effect,
+            self.config,
+        );
+        if let Err(err) = stamped {
+            return self.undialled(call, fx, ctx, &leg_id, &err);
+        }
         fx.buffered.extend(BufferedObservabilityEffect::skipped("originated INVITE", skipped));
         let dialled_by = body_override.map(|body| relay::Author::from(&body.author));
         crate::anchor::anchor_dialled_invite(call, &mut leg, dialled_by, &mut effect);

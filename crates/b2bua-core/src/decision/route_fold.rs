@@ -346,6 +346,16 @@ pub fn admitted(
         Ok(refused) => skipped.extend(refused),
         Err(err) => return undialled(call, a_invite, &err, fx, advertisement, now_ms),
     }
+    let stamped = crate::rules::stated_headers::held_as_stamped(
+        &call,
+        leg_id,
+        call::LegKind::Destination,
+        &effect,
+        config,
+    );
+    if let Err(err) = stamped {
+        return undialled(call, a_invite, &err, fx, advertisement, now_ms);
+    }
     if let Some(unsupported) = unserved_by_dialling(&call, a_invite, &effect) {
         let refused = refuse_extension(call, a_invite, &unsupported, advertisement, now_ms);
         return answered_after_the_fold(fx, refused);
@@ -403,9 +413,6 @@ pub fn admitted(
     Routed { result: HandlerResult { call, effects: fx }, route: Some(answer) }
 }
 
-/// `refused`, the final the call is answered once its route is folded, with
-/// `fold`, the effects the fold produced (the entries it left out of the
-/// call), in front of its own.
 /// The route refused for `err`, the leg it names not dialled: the caller
 /// answered 500, the field named in the reason phrase and none of its
 /// text (ADR-0022). A refusal for a first-ingress bound the INVITE would
@@ -441,6 +448,9 @@ fn undialled(
     answered_after_the_fold(fx, refused)
 }
 
+/// `refused`, the final the call is answered once its route is folded, with
+/// `fold`, the effects the fold produced (the entries it left out of the
+/// call), in front of its own.
 fn answered_after_the_fold(mut fold: HandlerEffects, mut refused: HandlerResult) -> Routed {
     fold.extend(std::mem::take(&mut refused.effects));
     refused.effects = fold;

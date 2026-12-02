@@ -204,6 +204,43 @@ fn stamped_request(
     skipped: &mut Vec<WriteRefusal>,
 ) -> Option<SipRequest> {
     let (stated, kind) = reaching(call, leg_id)?;
+    stamped_on(call, leg_id, (stated, kind), req, first_ingress, skipped)
+}
+
+/// `effect`'s INVITE, built for the leg `leg_id` of `kind` the call is
+/// about to originate and not yet holds, held to the bound on the lines of
+/// a head its next hop reads it under ([`relay::head_bound`]) as the stamp
+/// at the end of the turn leaves it: the lines the call's stated headers
+/// add are counted with the ones the INVITE was built with. A media leg
+/// takes no stamp. Past the bound the leg is not dialled, refused as
+/// [`relay::held_to_first_ingress`] refuses it.
+pub(crate) fn held_as_stamped(
+    call: &Call,
+    leg_id: &str,
+    kind: LegKind,
+    effect: &OutboundSipEffect,
+    config: &B2buaConfig,
+) -> Result<(), relay::UnreadableAddress> {
+    let OutboundBody::Request(req) = &effect.body else { return Ok(()) };
+    let Some(bound) = relay::head_bound(config) else { return Ok(()) };
+    let stated = call.features.as_ref().and_then(|f| f.stated_headers.as_ref());
+    let Some(stated) = stated.filter(|_| kind != LegKind::Media) else { return Ok(()) };
+    let mut skipped = Vec::new();
+    let reaching = (stated.of_leg(leg_id), kind);
+    let stamped = stamped_on(call, leg_id, reaching, req, bound, &mut skipped);
+    relay::held_to_first_ingress(stamped.as_ref().unwrap_or(req), Some(bound))
+}
+
+/// `req`, sent on the leg `leg_id` of `kind`, stamped with `stated`, the
+/// statements that reach that leg; `None` where it states nothing for it.
+fn stamped_on(
+    call: &Call,
+    leg_id: &str,
+    (stated, kind): (&StatedHeaders, LegKind),
+    req: &SipRequest,
+    first_ingress: &FirstIngressBound,
+    skipped: &mut Vec<WriteRefusal>,
+) -> Option<SipRequest> {
     let creates_dialog = req.to().tag().is_none();
     let launched = kind != LegKind::A && req.method() == Method::Invite && creates_dialog;
     let mut sets = vec![&stated.every_message];

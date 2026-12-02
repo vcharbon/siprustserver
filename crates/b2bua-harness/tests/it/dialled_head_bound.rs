@@ -1,9 +1,9 @@
 //! An INVITE whose head, as the B2BUA builds it from the caller's and a
-//! route's header statements, passes the bound on the lines of a head its
-//! next hop reads a new request under (100, the start line included,
-//! ADR-0001) dials no leg: a next hop would refuse it at its first ingress.
-//! A route's add is a statement too: the leg is refused rather than sent
-//! without it. On the first route the caller is answered 500; on a
+//! route's header statements and stamps it with the call's stated
+//! headers, passes the bound on the lines of a head its next hop reads a
+//! new request under (100, the start line included, ADR-0001) dials no
+//! leg: a next hop would refuse it at its first ingress. A route's add is a
+//! statement too: the leg is refused rather than sent without it. On the first route the caller is answered 500; on a
 //! failover the call ends and the caller gets its final (ADR-0022). Each
 //! refusal is counted under `reason="head_lines"` in
 //! `b2bua_legs_not_dialled_total`. Each call is complete and reaped.
