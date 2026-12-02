@@ -16,7 +16,8 @@ pub struct Settings {
     pub control: SocketAddr,
     /// The address the port's control socket binds.
     pub bind: SocketAddr,
-    /// The tag of this instance in every cookie it mints: one per node.
+    /// The tag of this instance in every cookie it mints, one per node: 1 to
+    /// 16 ASCII letters, digits, `-` and `_`, so the cookie carries it whole.
     pub instance: String,
     /// The relay interface a side is opened on when its `Open` names none:
     /// the relay's default interface.
@@ -86,8 +87,12 @@ impl Settings {
         if self.pair.is_empty() {
             refusals.push("the pair name is empty".to_owned());
         }
-        if self.instance.is_empty() {
-            refusals.push("the instance tag is empty".to_owned());
+        if !rtpengine_ng::cookie::is_tag(&self.instance) {
+            refusals.push(format!(
+                "the instance tag {:?} is not 1 to {} ASCII letters, digits, '-' or '_'",
+                self.instance,
+                rtpengine_ng::cookie::MAX_TAG
+            ));
         }
         if !self.media.contains_key(&self.default_interface) {
             refusals.push(format!(

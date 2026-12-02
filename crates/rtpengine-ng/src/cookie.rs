@@ -28,9 +28,17 @@ pub struct CookieMint {
     counter: u64,
 }
 
+/// Whether a cookie carries `tag` whole: 1 to [`MAX_TAG`] ASCII letters,
+/// digits, `-` and `_`.
+pub fn is_tag(tag: &str) -> bool {
+    (1..=MAX_TAG).contains(&tag.len())
+        && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 impl CookieMint {
     /// The mint of the instance `tag`, booted with `nonce`. The tag keeps
-    /// its first [`MAX_TAG`] ASCII letters, digits, `-` and `_`.
+    /// its first [`MAX_TAG`] ASCII letters, digits, `-` and `_`: two tags
+    /// [`is_tag`] refuses may mint the same cookies.
     pub fn new(tag: &str, nonce: u64) -> Self {
         let tag: String = tag
             .chars()
