@@ -76,13 +76,15 @@ set explicitly. A `Drop` body never panics: a panic during unwinding aborts.
 
 ### 5. Panic strategy and backstops
 
-`panic = "unwind"`. Two backstops, sound because neither holds partial state:
+`panic = "unwind"`. Three backstops, sound because none holds partial state:
 
 - an explicit `catch_unwind` around the datagram parse in each shared loop (owned bytes, pure
   parser): a panic drops the datagram and is counted;
 - the per-call handler task: a panic is a `JoinError`; on an active call the reaper's first
   strike tears the call down on the wire through the existing teardown (BYE to confirmed legs,
-  CANCEL to early legs, the final owed to the caller), the second strike discharges silently.
+  CANCEL to early legs, the final owed to the caller), the second strike discharges silently;
+- a `catch_unwind` around the embedder's rewrite point, a function of borrowed input
+  (ADR-0075 §7): the message leaves as built, noted.
 
 Every handler panic and every discharge is counted and alerted on: each one is a defect.
 

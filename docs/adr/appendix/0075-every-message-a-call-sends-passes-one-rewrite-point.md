@@ -28,7 +28,8 @@ A caller `a` (face `Originator`) and a callee `b-1` (face `Originated`). `from` 
 | the dialog gate's 481, a stray CANCEL's 481, a store fault's 500 | the request's leg | Authored | none | `router/dialog_gate.rs`, `stray_cancel.rs`, `store_fault_gate.rs` |
 | the 200 and 500 of a call whose generation is not held, a tripped turn's 500 | the request's leg | Authored | none | `router/generation_missing.rs`, `tripped.rs` |
 | the answer owed to a request its queue discarded, the call resident | the request's leg | Authored | none | `router/owed.rs` (`OwedAnswer::on`) |
-| a router answer with no record: a refused or unroutable initial INVITE, an out-of-dialog OPTIONS, an unheld call's answer, an owed answer to a call not resident | | | | not handed: no call to read (`initial_turn.rs`, `admit.rs`, `ingress.rs`, `unroutable.rs`, `unheld.rs`, `owed.rs`) |
+| the 482 to a merged copy, the 500 to a new INVITE on the identity, a store fault's 500 to either, the call resident | a | Authored | none | `router/initial_turn.rs` (`rewrite_resident_answer`) |
+| a router answer with no record: a refused, unroutable or unborn initial INVITE (the admission ladder, a store fault with no call resident, a caller INVITE the stack cannot rebuild), a discharged identity's 503, an out-of-dialog OPTIONS, an unheld call's answer, a released call's late PRACK, an owed answer to a call not resident | | | | not handed: no call to read (`admit.rs`, `initial_turn.rs`, `discharged.rs`, `ingress.rs`, `unroutable.rs`, `unheld.rs`, `late_prack.rs`, `owed.rs`) |
 | 100 Trying | a | | | not handed |
 | a retained repeat (2xx, ACK, ladder) | | | | not handed: the rebound image leaves |
 | a CANCEL's 200, the 487 ending a cancelled INVITE, the ACK of a non-2xx | | | | not handed: the transaction layer's |
@@ -77,7 +78,7 @@ nothing of hers back to her.
   straggler ACK, a BYE on the stack's own account, a synthesized 503, a session refresh, a
   NOTIFY and the unheld answers; each passes the same pass over its effect.
   The router's own answers (`side_paths.rs`, `router_answers.rs`: a generation not held, a
-  tripped cap, a capped BYE). A no-op point leaving the wire byte for byte, the pinned
+  tripped cap, a capped BYE, an INVITE on a resident call's identity, a store fault on a copy). A no-op point leaving the wire byte for byte, the pinned
   configuration across a generation switch, on a turn and on a router answer, the notes and a
   discard reaching the sink, a panicking point (`seam.rs`); a turn fenced off after its write
   noting nothing (`fenced.rs`).

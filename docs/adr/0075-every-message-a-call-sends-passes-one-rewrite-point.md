@@ -9,8 +9,9 @@
 `crates/b2bua/src/router/mod.rs` (`RouterCtx::rewrite_answer`); the sink in
 `crates/b2bua/src/node/deps.rs` (`B2buaDeps::rewrite_notes`).
 
-Amends ADR-0052 §6 (the landing pass runs the rewrite point after the stated headers) and
-ADR-0017 X2 (an embedder edits after both owners, within the decision layer's columns). The
+Amends ADR-0052 §6 (the landing pass runs the rewrite point after the stated headers),
+ADR-0017 X2 (an embedder edits after both owners, within the decision layer's columns) and
+ADR-0051 §5 (a third backstop, §7 here). The
 [appendix](appendix/0075-every-message-a-call-sends-passes-one-rewrite-point.md) holds each
 message class and what the point is handed for it, the rejected alternatives and the tests.
 
@@ -47,8 +48,9 @@ headers and can edit over them. Every answer the router gives outside a turn wit
 record in hand runs it through `rewrite_answer`, `Authored`, no source leg, under the pinned
 configuration, toward where the answer is sent: the dialog gate's `481`, a stray CANCEL's `481`,
 a store fault's `500`, the `200` and `500` of a call whose generation the node no longer holds,
-a tripped turn's `500`, and the answer owed to a request its queue discarded, the call resident.
-An answer with no record to read is not handed (the appendix lists both). Nor is a retained
+a tripped turn's `500`, the answer owed to a request its queue discarded, and the `482` and
+`500` to an INVITE on its identity, the call resident. An answer with no record to read is not
+handed (the appendix lists both). Nor is a retained
 datagram's repeat (its bytes left once already), a message to no leg, to a leg the record does
 not hold or to a media leg, a `100 Trying`, or what the transaction layer builds on its own (a
 CANCEL's `200`, the `487` ending a cancelled INVITE, the ACK of a non-2xx final).
@@ -83,14 +85,17 @@ Every image the call retains of a message the point changed is rebound to the me
 left (`call::helpers::restate_retained`): a ladder's repeat, the launched INVITE's handle, a
 dialog's request records, and a dialled INVITE's CANCEL (`OutboundInvite::cancel_image`), each
 image seeding the client transaction a takeover rebuilds. A retransmission is the request as it
-left (RFC 3261 §9.1, §17.1.1.2, §17.1.2.2) on every node.
+left (RFC 3261 §9.1, §17.1.1.2, §17.1.2.2) on every node, but for the CANCEL of a relayed
+re-INVITE, which a takeover rebuilds from the re-INVITE alone: a survivor's copy of it carries
+none of the point's edits.
 
 ### 6. Notes
 
 Each note, the point's own and the engine's, becomes `Noted { face, note }` on the turn's
 buffered effects (`BufferedObservabilityEffect::RewriteNoted`), handed to the embedder's sink,
 `B2buaDeps::rewrite_notes`, as the turn queues its messages behind its write: a turn fenced off
-before then sends nothing and notes nothing. A router answer's notes are handed as it is sent.
+before then sends nothing and notes nothing. A router answer's notes are handed as it is built
+to leave.
 No sink drops them. The engine logs none per call.
 
 ### 7. A point that panics
@@ -100,7 +105,8 @@ and the call goes on. The catch (`catch_unwind`) wraps the call of the point alo
 `b2bua-core/src/rewrite.rs` (`answered`): the point is the only code in the pass the stack does
 not own, and a function of its borrowed input, so its unwinding leaves no partial state, the
 condition of ADR-0051 §5's backstops. A catch around the turn would lose the turn. The point
-is held to no-panic as production code is; the process's panic hook still reports one.
+is held to no-panic as production code is; the process's panic hook still reports one, at most
+once per site per interval.
 
 ## Consequences
 
@@ -109,5 +115,8 @@ is held to no-panic as production code is; the process's panic hook still report
 - A no-op point leaves the wire byte for byte as `None` does (the harness proves it).
 - A discarded edit, and a panic, is a note, not a model defect: the embedder counts its own.
 - The applier's work is bounded by the head and the edit set, each read once.
+- A relayed re-INVITE's CANCEL repeated by a survivor after a takeover leaves as the stack
+  builds it (§5).
+- A router answer takes the point but not the call's stated headers.
 - The embedder owns what it edits; the decision layer's statements and the core's headers keep
   the owners of ADR-0017 X2, since every edit outside `Restatement::Free` is discarded.
