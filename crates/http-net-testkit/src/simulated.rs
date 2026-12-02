@@ -51,6 +51,17 @@
 //! in flight on one fails `Eof`. Faults, scripts and the counters are keyed
 //! by the backend a request reached. A connection the service answered on is
 //! announced to it ([`HttpService::connection_opened`]) and its end too.
+//!
+//! ## A service's limits and a request's source
+//! A fabric from a stated source ([`SimulatedHttpNetwork::from_source`])
+//! runs each answer with that source as its peer (`http_net::peer`). The
+//! fabric holds a service to what it states ([`HttpService::limits`]), as
+//! the real server does: a new connection from a source the service does
+//! not admit, or past its connection cap, is closed before the service
+//! sees its request (`Eof`), and a body past its bound is answered `413`;
+//! each is reported ([`HttpService::refused`]). A fabric with no source
+//! asks no admission and sets no peer. A request arrives whole: no head,
+//! body or idle deadline applies.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -63,8 +74,8 @@ use http_net::{HttpClient, ResolvedTarget};
 use tokio::sync::Notify;
 
 use super::{
-    BindError, HttpAnswer, HttpError, HttpRequest, HttpResponse, HttpServerHandle, HttpService,
-    HttpTransport,
+    peer, BindError, HttpAnswer, HttpError, HttpRequest, HttpResponse, HttpServerHandle,
+    HttpService, HttpTransport, Refusal, ServerLimits,
 };
 use crate::settings::ClientSettings;
 
@@ -135,6 +146,11 @@ impl Connection {
         self.front
     }
 
+    /// Whether a service has answered on it.
+    fn is_established(&self) -> bool {
+        self.service.is_some()
+    }
+
     /// First answer on it: announce it to `service`.
     fn establish(&mut self, backend: SocketAddr, service: &Arc<dyn HttpService>) {
         if self.service.is_some() {
@@ -191,6 +207,9 @@ impl Drop for InFlight<'_> {
 #[derive(Clone)]
 pub struct SimulatedHttpNetwork {
     shared: Arc<Shared>,
+    /// The address its requests come from, when stated
+    /// ([`from_source`](Self::from_source)).
+    source: Option<SocketAddr>,
 }
 
 impl Default for SimulatedHttpNetwork {
@@ -224,7 +243,13 @@ impl SimulatedHttpNetwork {
                 opened: Mutex::new(HashMap::new()),
                 open: Mutex::new(HashMap::new()),
             }),
+            source: None,
         }
+    }
+
+    /// The same fabric, its requests from `source`.
+    pub fn from_source(&self, source: SocketAddr) -> Self {
+        Self { shared: self.shared.clone(), source: Some(source) }
     }
 
     /// The same fabric with `timeout` bounding a connect that never
@@ -410,6 +435,27 @@ impl HttpTransport for SimulatedHttpNetwork {
 }
 
 impl SimulatedHttpNetwork {
+    /// Why `conn`, not yet answered on, is closed before its first request
+    /// reaches `service` at `dst`: a stated source the service does not
+    /// admit, then a connection past the cap of `limits`.
+    fn refusal_at_accept(
+        &self,
+        conn: &Connection,
+        dst: SocketAddr,
+        service: &dyn HttpService,
+        limits: &ServerLimits,
+    ) -> Option<Refusal> {
+        if conn.is_established() {
+            return None;
+        }
+        if self.source.is_some_and(|source| !service.admits(source)) {
+            return Some(Refusal::Unadmitted);
+        }
+        let held = self.connections_open(dst);
+        let over = limits.max_connections.is_some_and(|cap| held >= cap.get());
+        over.then_some(Refusal::OverCap)
+    }
+
     /// One request on `conn`.
     pub(super) async fn exchange(
         &self,
@@ -454,8 +500,22 @@ impl SimulatedHttpNetwork {
             tokio::time::sleep(delay).await;
             return Err(HttpError::eof(dst));
         }
+        let limits = service.limits();
+        if let Some(refusal) = self.refusal_at_accept(conn, dst, &*service, &limits) {
+            service.refused(refusal);
+            tokio::time::sleep(delay).await;
+            return Err(HttpError::eof(dst));
+        }
         conn.establish(dst, &service);
-        let answer = service.answer(req).await;
+        if req.body.len() > limits.max_body_bytes {
+            service.refused(Refusal::TooLarge);
+            tokio::time::sleep(delay).await;
+            return Ok(HttpResponse::status(413));
+        }
+        let answer = match self.source {
+            Some(source) => peer::scope(source, service.answer(req)).await,
+            None => service.answer(req).await,
+        };
         tokio::time::sleep(delay).await;
         if !self.is_open(conn) {
             return Err(HttpError::eof(dst));
