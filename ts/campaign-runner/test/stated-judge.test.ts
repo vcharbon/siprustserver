@@ -85,7 +85,8 @@ interface Bundle {
   readonly failures: ReadonlyArray<Readonly<Record<string, unknown>>>
   /** The lane's lines; the call charged with every failure, the cleanup passing, where none is stated. */
   readonly lines?: ReadonlyArray<unknown> | null
-  readonly rfc?: ReadonlyArray<{ readonly rule: string; readonly detail: string; readonly gating: boolean }>
+  /** The audit's findings, none where unstated; `null` writes no `rfc.json`, a string writes that text as it. */
+  readonly rfc?: ReadonlyArray<{ readonly rule: string; readonly detail: string; readonly gating: boolean }> | null | string
 }
 
 const bundleOf = (b: Bundle): string => {
@@ -102,13 +103,15 @@ const bundleOf = (b: Bundle): string => {
     ]
     : b.lines
   if (lines !== null) write("verifications.json", lines)
-  if (b.rfc !== undefined) write("rfc.json", { status: "audited", findings: b.rfc })
+  if (typeof b.rfc === "string") fs.writeFileSync(path.join(dir, "rfc.json"), b.rfc)
+  else if (b.rfc !== null) write("rfc.json", { status: "audited", findings: b.rfc ?? [] })
   return dir
 }
 
 const judged = (b: Bundle, differences?: LaneDifferences.Differences): Promise<CellResult> => {
   const dir = bundleOf(b)
-  const exit = b.failures.length > 0 || (b.rfc ?? []).some((f) => f.gating) ? 1 : 0
+  const gating = Array.isArray(b.rfc) && b.rfc.some((f) => f.gating)
+  const exit = b.failures.length > 0 || gating || b.rfc === null || typeof b.rfc === "string" ? 1 : 0
   return Effect.runPromise(
     judge(TYPER, "hosted", cell(dir), exit, "the tool said so", dir, differences).pipe(Effect.provide(NodeServices.layer))
   )
@@ -176,6 +179,33 @@ describe("a cell judged under its lane's stated differences", () => {
   it("fails where the lane wrote no lines of its own, every failure stated: no gate is seen to hold", async () => {
     const result = await judged({ failures: [header("X-Example", "a", "absent")], lines: null }, LANE)
     expect(result.status).toBe("failure")
+  })
+
+  it("fails where the audit is missing or does not read, every failure stated, as it does with nothing stated", async () => {
+    const failures = [header("X-Example", "a", "absent")]
+    for (const rfc of [null, "{ not json"]) {
+      const result = await judged({ failures, rfc }, LANE)
+      expect([rfc === null ? "missing" : "unreadable", result.status]).toEqual([rfc === null ? "missing" : "unreadable", "failure"])
+      expect(statedLinesOf(result)).toHaveLength(1)
+    }
+  })
+
+  it("fails where the lane answered no call line, every failure stated: an empty list or a gate alone", async () => {
+    const failures = [header("X-Example", "a", "absent")]
+    for (const lines of [[], [{ name: "cleanup", source: "lane gate", answer: "pass" }]]) {
+      const result = await judged({ failures, lines }, LANE)
+      expect([lines.length, result.status]).toEqual([lines.length, "failure"])
+    }
+  })
+
+  it("keeps the deciding call line on a pass with stated differences, passing, its stated lines beside it", async () => {
+    const result = await judged({ failures: [header("X-Example", "a", "absent")] }, LANE)
+    const lines = caseResultOf([], result).verifications ?? []
+    expect(lines.filter((line) => line.name === "call").map((line) => [line.answer, line.stated === true])).toEqual([
+      ["pass", false],
+      ["fail", true]
+    ])
+    expect(storedStatusOf(result)).toBe("pass, with stated differences")
   })
 
   it("judges the same bundle as before on a lane stating nothing", async () => {

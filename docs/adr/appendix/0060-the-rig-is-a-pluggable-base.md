@@ -417,10 +417,12 @@ A cell that ran:
 The campaign's judge marks a verdict failure `stated` where the lane's `[differences]` states
 it; the stated ones are lines of the cell whatever its status, and an informative `differences`
 line counts them (how many, on how many headers, per difference with its reason). A cell
-passes with stated differences only where each of its verdict failures is stated, no RFC
-finding gates, and each failing line its lane answered (`verifications.json`, which it must
-have written) is charged with stated failures alone; else it fails, its stated lines beside
-its failures.
+passes with stated differences only where each of its verdict failures is stated, its
+`rfc.json` reads and no finding of it gates, its lane answered a `call` line
+(`verifications.json`), and each failing line its lane answered is charged with stated
+failures alone; else it fails, its stated lines beside its failures, a missing or unreadable
+audit failing it as it does where the lane states nothing. A deciding line charged with stated
+failures alone stays on the pass, passing, its stated lines beside it.
 
 A cell that did not run keeps the outcome it has today, with its reason: `excluded` (a tag, or
 a shape of case its lane leaves out),

@@ -114,9 +114,10 @@ const markedOf = (checks: ReadonlyArray<Check>, stated: ReadonlyMap<number, Stat
  * and its `bundle`, its checks typed by `typer`, each verdict failure the
  * lane's `differences` state marked as a difference, never a failure
  * (`stated.ts`). A cell whose every verdict failure is stated passes, its
- * stated checks kept, where nothing else fails it: no gating RFC finding,
- * and every failing line its lane answered (`verifications.json`, which it
- * must have written) charged with stated failures alone.
+ * stated checks kept, where nothing else fails it: its `rfc.json` read with
+ * no gating finding, a `call` line among the lines its lane answered
+ * (`verifications.json`), and every failing one of them charged with stated
+ * failures alone.
  */
 export const judge = <C extends Cell>(
   typer: Typer,
@@ -145,7 +146,8 @@ export const judge = <C extends Cell>(
     const answered = answeredOf(yield* readAny(path.join(bundle, VERIFICATIONS_FILE), null))
     const lines = failures.flatMap((failure, at) => (stated.has(at) ? [] : [failureLine(failure)]))
     for (const f of findings) if (f.gating) lines.push(`rfc ${f.rule}: ${f.detail}`)
-    const explained = stated.size > 0 && stated.size === failures.length && answered !== null
+    const explained = stated.size > 0 && stated.size === failures.length && rfc._tag === "Some" &&
+      (answered ?? []).some((line) => line.name === CheckLines.CALL)
     const failed = lines.length > 0 ||
       (answered ?? []).some((line) => failsBeyond(line, stated)) ||
       (!explained && (verdict.value.status === "failed" || exit === 1))

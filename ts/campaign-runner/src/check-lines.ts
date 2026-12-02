@@ -122,13 +122,26 @@ export const differencesLineOf = (checks: ReadonlyArray<Check>): Line | undefine
 }
 
 /**
+ * A deciding `line` whose typed checks are all stated: a pass where it fails
+ * charged with stated failures alone (`statedAt`, their verdict indices), its
+ * message saying so; else the line as its lane answered it.
+ */
+const passingOf = (line: Line, statedAt: ReadonlySet<number>): Line => {
+  const charged = chargedOf(line)
+  if (line.answer !== "fail" || charged.length === 0 || !charged.every((at) => statedAt.has(at))) return line
+  return { name: line.name, source: line.source, answer: "pass", message: `${charged.length} failure(s), each stated` }
+}
+
+/**
  * The lines of a cell that ran with `checks` failed: the lines its lane
  * `answered` (else a `call` line, failing where a check of the call failed),
  * then its `audit` line where it states one; each that decides the cell
  * standing as the failed checks that belong to it (its source kept) where
  * there are any, and the checks no such line names following; a stated
  * check's line is a stated one, and the line counting them all closes the
- * list ({@link differencesLineOf}).
+ * list ({@link differencesLineOf}). A deciding line whose checks are all
+ * stated stays, before them: passing where its lane charged it with them
+ * alone, a lane's synthetic `call` line passing where they are its only ones.
  */
 export const linesOf = (
   own: Own,
@@ -140,13 +153,16 @@ export const linesOf = (
   const lane = answered ?? [{
     name: CALL,
     source: "interpreter",
-    answer: failed.some((line) => line.name === CALL) ? "fail" : "pass"
+    answer: failed.some((line) => line.name === CALL && line.stated !== true) ? "fail" : "pass"
   } satisfies Line]
   const stated = audit === undefined ? lane : [...lane, audit]
   const deciding = stated.filter(Verification.decides)
+  const statedAt = new Set(checks.flatMap((check) => (check.stated === undefined || check.failure === undefined ? [] : [check.failure])))
   const kept = stated.flatMap((line): ReadonlyArray<Line> => {
     const typed = Verification.decides(line) ? failed.filter((check) => check.name === line.name) : []
-    return typed.length === 0 ? [line] : typed.map((check) => ({ ...check, source: line.source }))
+    const own = typed.map((check) => ({ ...check, source: line.source }))
+    if (typed.length === 0 || typed.some((check) => check.stated !== true)) return typed.length === 0 ? [line] : own
+    return [passingOf(line, statedAt), ...own]
   })
   const counted = differencesLineOf(checks)
   return [
