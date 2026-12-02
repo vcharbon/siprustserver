@@ -108,8 +108,14 @@ impl Channel {
     }
 
     async fn read(self: Arc<Self>) {
+        self.read_with(Self::deliver).await;
+    }
+
+    /// Each datagram the endpoint receives handed to `dispatch`, contained,
+    /// until the endpoint closes, then the channel closed.
+    async fn read_with(self: Arc<Self>, dispatch: impl Fn(&Self, SocketAddr, &[u8])) {
         while let Some(packet) = self.endpoint.recv().await {
-            self.contained(|| self.deliver(packet.src, &packet.raw));
+            self.contained(|| dispatch(&self, packet.src, &packet.raw));
         }
         self.close();
     }
@@ -298,6 +304,7 @@ impl Drop for Waiter {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
+    use rtpengine_ng::CookieMint;
     use sip_net_testkit::SimulatedSignalingNetwork;
 
     use super::*;
@@ -305,19 +312,34 @@ mod tests {
     const MEDIA: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7));
 
     #[tokio::test(start_paused = true)]
-    async fn a_dispatch_that_panics_drops_its_datagram_counted_and_the_next_is_dispatched() {
+    async fn a_dispatch_that_panics_in_the_read_drops_its_datagram_counted_logged_once() {
+        let (_log_guard, log) = observe_testkit::test_buffer();
         let net = SimulatedSignalingNetwork::new(1);
         let control: SocketAddr = "198.51.100.7:12000".parse().unwrap();
         let bind: SocketAddr = "198.51.100.1:41000".parse().unwrap();
+        let relay = net.bind_udp(BindUdpOpts::new(control, 8)).await.unwrap();
         let settings = Settings::new("pair-1", control, bind, "node-a", "main", MEDIA);
         let counters = Arc::new(Counters::default());
         let (channel, reader) = Channel::start(&net, &settings, counters.clone()).await.unwrap();
         reader.abort();
-        channel.contained(|| panic!("probe: a dispatch panics"));
-        channel.contained(|| panic!("probe: a dispatch panics"));
-        let mut dispatched = false;
-        channel.contained(|| dispatched = true);
-        assert!(dispatched);
+        tokio::task::yield_now().await;
+        let probe = |channel: &Channel, src: SocketAddr, raw: &[u8]| {
+            assert!(!raw.starts_with(b"probe"), "probe: a dispatch panics");
+            channel.deliver(src, raw);
+        };
+        tokio::spawn(channel.clone().read_with(probe));
+        let cookie = CookieMint::new("n", 1).mint();
+        let Registered::Waiting(mut waiter) = channel.register(&cookie) else {
+            panic!("a waiter registered");
+        };
+        for datagram in [b"probe 1".as_slice(), b"probe 2"] {
+            relay.send_to(datagram, bind).await.unwrap();
+        }
+        let reply = frame::write(cookie.as_str(), b"de");
+        relay.send_to(&reply, bind).await.unwrap();
+        let got = tokio::time::timeout(Duration::from_secs(1), &mut waiter.reply).await;
+        assert_eq!(got.expect("the reply after the panics").ok(), Some(reply));
         assert_eq!(counters.snapshot().dispatch_panics, 2);
+        assert_eq!(log.matching("dispatch panicked").len(), 1);
     }
 }
