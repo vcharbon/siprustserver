@@ -12,8 +12,8 @@
 mod apply;
 
 pub use b2bua_sdk::rewrite::{
-    Edit, Noted, Outbound, OutboundRewrite, Provenance, Restating, Rewrite, Start, DISCARDED,
-    PANICKED,
+    Built, Edit, Noted, Outbound, OutboundRewrite, Provenance, Restating, Rewrite, Start,
+    DISCARDED, PANICKED,
 };
 
 use call::message_kind::Face;
@@ -65,6 +65,37 @@ pub fn rewrite_answer(
         }
         None => Vec::new(),
     }
+}
+
+/// Whether the engine commits `edits` on `outbound`'s message: the judgement
+/// the landing pass applies to what the point answers, its checks run on a
+/// copy that is then dropped. A point that answers only what this commits
+/// is never discarded. Pure, and bounded by the message and the edits.
+pub fn commits(outbound: &Outbound<'_>, edits: &[Edit]) -> bool {
+    match outbound.built {
+        Built::Request(req) => applied_request(outbound, req, edits).is_ok(),
+        Built::Response(resp) => applied_response(outbound, resp, edits).is_ok(),
+    }
+}
+
+/// `req`, `outbound`'s message, with `edits` applied as `outbound` states
+/// it is sent; `Ok(None)` where they leave it as it is.
+fn applied_request(
+    outbound: &Outbound<'_>,
+    req: &SipRequest,
+    edits: &[Edit],
+) -> Result<Option<SipRequest>, apply::Discarded> {
+    apply::request(req, edits, outbound.config, outbound.destination)
+}
+
+/// `resp`, `outbound`'s message, with `edits` applied as `outbound` states
+/// it is sent and what it takes; `Ok(None)` where they leave it as it is.
+fn applied_response(
+    outbound: &Outbound<'_>,
+    resp: &SipResponse,
+    edits: &[Edit],
+) -> Result<Option<SipResponse>, apply::Discarded> {
+    apply::response(resp, edits, outbound.restating, outbound.config, outbound.destination)
 }
 
 /// What `point` answers for `outbound`; `None` where it panics. The catch
@@ -184,9 +215,11 @@ impl<'a> Toward<'a> {
             start: Start::Request { method: req.method(), request_uri: req.request_uri() },
             lines: req.headers(),
             restating,
+            built: Built::Request(req),
+            destination: handed.destination,
         };
         let Some(answer) = answered(point, &outbound) else { return self.panicked() };
-        let applied = apply::request(req, &answer.edits, self.config, handed.destination);
+        let applied = applied_request(&outbound, req, &answer.edits);
         let notes = self.noted(answer.notes, applied.is_err());
         Rewritten { notes, message: applied.ok().flatten() }
     }
@@ -218,10 +251,11 @@ impl<'a> Toward<'a> {
             start: Start::Response { status: resp.status(), reason: resp.reason() },
             lines: resp.headers(),
             restating,
+            built: Built::Response(resp),
+            destination: handed.destination,
         };
         let Some(answer) = answered(point, &outbound) else { return Some(self.panicked()) };
-        let applied =
-            apply::response(resp, &answer.edits, restating, self.config, handed.destination);
+        let applied = applied_response(&outbound, resp, &answer.edits);
         let notes = self.noted(answer.notes, applied.is_err());
         Some(Rewritten { notes, message: applied.ok().flatten() })
     }

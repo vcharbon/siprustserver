@@ -89,6 +89,17 @@ written under its long names: the copy writes a compact name (`s`, `k`) in its l
 removal from a message the stack built past the largest UDP payload under compact names still
 applies though it saves fewer bytes than the long names add.
 
+## The point's own judgement
+
+A point that must never be discarded (one that would rather send a message with fewer edits than
+leave it as built) asks `commits(outbound, edits)` before it answers. `commits` runs the landing
+pass's own checks on a copy built from `Outbound::built` toward `Outbound::destination`, under
+`Outbound::config` and `Outbound::restating`, and drops the copy; the landing pass then runs the
+same function on what the point answers. A point that restates the checks instead holds a second
+implementation, which refuses more than the engine or less after each change of the checks. The
+cost is one more copy of a message the point edits. The property test holds `commits` to the
+landing pass's verdict on every drawn case.
+
 ## Rejected alternatives
 
 - **Measuring each edit by the name it states.** A compact name (`s`) is written in its long

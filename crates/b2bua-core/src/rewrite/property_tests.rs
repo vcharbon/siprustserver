@@ -16,9 +16,11 @@
 //!   bound is a line of the message as built, of the same header with the
 //!   same value, paired one to one; toward an IP literal it holds no more
 //!   bytes than the largest UDP payload, or than the message as built as the
-//!   stack writes it again unedited, its names in their long forms.
+//!   stack writes it again unedited, its names in their long forms;
+//! - [`commits`], asked by the point of the set it answers, says the set
+//!   is committed exactly where the landing pass commits it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::net::SocketAddr;
 
 use proptest::prelude::*;
@@ -37,11 +39,15 @@ use crate::test_call::caller_of;
 
 thread_local! {
     static DRAWN: RefCell<Vec<Edit>> = const { RefCell::new(Vec::new()) };
+    static JUDGED: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
-/// The drawn edit set, on every message.
-fn drawn(_: &Outbound<'_>) -> Rewrite {
-    Rewrite { edits: DRAWN.with(|d| d.borrow().clone()), notes: Vec::new() }
+/// The drawn edit set, on every message, with what [`commits`] says of it
+/// kept.
+fn drawn(out: &Outbound<'_>) -> Rewrite {
+    let edits = DRAWN.with(|d| d.borrow().clone());
+    JUDGED.with(|judged| judged.set(Some(commits(out, &edits))));
+    Rewrite { edits, notes: Vec::new() }
 }
 
 /// Every character Unicode names white space, and the control bytes a value
@@ -557,9 +563,13 @@ fn judged(case: Case) -> Result<(Outcome, Reached), TestCaseError> {
     if !case.literal {
         sending.destination = ("proxy.example.com".into(), LITERAL.1);
     }
+    JUDGED.with(|judged| judged.set(None));
     let result = rewritten(call, vec![sending], &config);
     let sent = image(&result.effects.outbound[0].body).to_vec();
     let discarded = noted(&result).iter().any(|n| n.note == DISCARDED);
+    if let Some(judged) = JUDGED.with(Cell::take) {
+        prop_assert_eq!(judged, !discarded, "the point's judgement is the landing pass's");
+    }
     if discarded {
         prop_assert_eq!(&sent, &as_built, "a discard leaves the message as built");
         prop_assert!(

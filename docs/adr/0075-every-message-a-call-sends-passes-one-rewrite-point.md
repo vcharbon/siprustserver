@@ -38,8 +38,9 @@ none, under the node's, since the pass reads no other generation value.
 the leg the message goes to and its face, the message's kind (`SentMessage`), its provenance,
 the leg whose message it carries forward (`from_leg`), the start line, the head lines and what
 the message takes (`Restating`: a `Reason` edit, the head lines left under a first-ingress
-bound). `Rewrite` answers header edits (`Edit`: a name and its lines, none to remove it) and
-notes, `&'static str` counted by the embedder.
+bound), the message as built and its next hop. `commits` gives the point the landing pass's own
+judgement of an edit set. `Rewrite` answers header edits (`Edit`: a name and its lines, none to
+remove it) and notes, `&'static str` counted by the embedder.
 
 ### 2. Where it runs, and what it skips
 

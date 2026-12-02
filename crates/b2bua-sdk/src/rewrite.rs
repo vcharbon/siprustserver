@@ -8,7 +8,7 @@
 use call::message_kind::{Face, SentMessage};
 use call::{Call, Leg};
 use sip_message::header::Uri;
-use sip_message::{Method, SipHeader};
+use sip_message::{Method, SipHeader, SipRequest, SipResponse};
 
 use crate::config::B2buaConfig;
 
@@ -76,6 +76,18 @@ pub struct Outbound<'a> {
     /// The message's header lines, in wire order.
     pub lines: &'a [SipHeader],
     pub restating: Restating,
+    /// The message as the stack built it, whose `start` and `lines` these
+    /// are: what the engine applies the edits to.
+    pub built: Built<'a>,
+    /// Where it is sent: the host and the port of its next hop.
+    pub destination: &'a (String, u16),
+}
+
+/// A message as the stack built it, before its edits.
+#[derive(Debug, Clone, Copy)]
+pub enum Built<'a> {
+    Request(&'a SipRequest),
+    Response(&'a SipResponse),
 }
 
 /// One header's lines as the message leaves with them; no line removes the
