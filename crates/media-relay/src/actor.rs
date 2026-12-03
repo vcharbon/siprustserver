@@ -149,7 +149,7 @@ impl Actor {
                 let _ = reply.send(allocated);
             }
             Command::ExpectFar { session, side, far, notices, reply } => {
-                let stated = self.core.expect_far(session, side, far);
+                let stated = self.core.expect_far(session, side, far, self.now());
                 if let (Ok(_), Some(to)) = (&stated, notices) {
                     self.routes.stated(session, to);
                 }

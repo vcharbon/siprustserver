@@ -15,8 +15,8 @@ impl Relay {
     /// `now`. The relay reads no byte of it.
     ///
     /// A port takes a datagram only from its side's stated address of the
-    /// port's component, or, on a learned side, from the source it takes
-    /// (`source`), whatever the directions. A datagram it takes leaves from
+    /// port's component, or, on a learned side, from the sources its window
+    /// admits (`source`), whatever the directions. A datagram it takes leaves from
     /// the other side's port of the same component toward that side's far
     /// party of it, but RTP toward a side whose stated direction receives
     /// nothing (`SendOnly`, `Inactive`), which is withheld. A datagram forwarded,

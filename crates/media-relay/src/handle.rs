@@ -130,7 +130,9 @@ impl RelayHandle {
         self.ask(|reply| Command::Allocate { session, name, side, reply }).await?
     }
 
-    /// State the far address of `side` of `session`: the one source it hears
+    /// State the far address of `side` of `session` at the relay's clock's
+    /// instant: the source it hears, or on a learned side the sources its
+    /// window admits from then on ([`media_relay_core::Relay::expect_far`]),
     /// and where it sends. One on the relay's own IPs or on port 0 is
     /// refused.
     pub async fn expect_far(

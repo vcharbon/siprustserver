@@ -13,7 +13,8 @@ use crate::support::{
 fn after_a_far_change_the_former_address_and_another_port_of_the_new_ip_are_dropped() {
     let (mut relay, a, b) = call();
     relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(20));
-    let change = relay.expect_far(SESSION, Side::A, FarAddress::new(addr(CAROL))).unwrap();
+    let change =
+        relay.expect_far(SESSION, Side::A, FarAddress::new(addr(CAROL)), at_ms(25)).unwrap();
     assert_eq!(change, FarChange::Changed);
 
     let late = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(30));
@@ -38,7 +39,7 @@ fn after_a_far_change_the_other_sides_rtcp_goes_to_the_new_rtcp_address() {
     relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(20));
     relay.on_datagram(a.rtcp, addr(ALICE_RTCP), RTCP_LEN, at_ms(25));
     let moved = addr("192.0.2.11:49180");
-    relay.expect_far(SESSION, Side::A, FarAddress::new(moved)).unwrap();
+    relay.expect_far(SESSION, Side::A, FarAddress::new(moved), at_ms(28)).unwrap();
     relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(30));
     let stale = relay.on_datagram(a.rtcp, addr(ALICE_RTCP), RTCP_LEN, at_ms(35));
     assert_eq!(stale, Verdict::Drop(DropReason::StrictSource), "the former RTCP address");

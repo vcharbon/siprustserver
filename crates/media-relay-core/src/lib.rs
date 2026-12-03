@@ -17,13 +17,10 @@
 //! which would send the relay's datagrams back into it, or on port 0, a
 //! disabled stream (RFC 3264 §5.1), is refused. A party behind an address
 //! translator, whose source is not its stated address, is not heard, unless
-//! its far address states its source **learned**: the side then takes the
-//! first source that sends to each of its ports after the statement, a
-//! source at the stated address taking its place for [`LEARNING_WINDOW`]
-//! after that, and holds it until a statement changes its RTP address, its
-//! RTCP address or its source (one that keeps the three, such as a change
-//! of direction alone, keeps every source taken); it sends the other side's
-//! datagrams there (`source`).
+//! its far address states its source **learned**: the side then holds a
+//! source of each of its ports, admitted by a window of [`LEARNING_WINDOW`]
+//! from each statement that changes its RTP address, its RTCP address or
+//! its source, and sends the other side's datagrams there (`source`).
 //!
 //! A far address carries the **direction** its party states (RFC 3264
 //! §6.1). The relay withholds RTP from a party whose direction receives

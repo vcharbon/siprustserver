@@ -58,8 +58,7 @@ pub fn state(
     far: FarAddress,
     at: Duration,
 ) -> Result<FarChange, ExpectFarError> {
-    let _ = at;
-    relay.expect_far(SESSION, side, far)
+    relay.expect_far(SESSION, side, far, at)
 }
 
 /// A relay of 4 pairs with both sides of [`SESSION`] allocated at 0 and each
@@ -74,7 +73,7 @@ pub fn call_with(pairs: u16) -> (Relay, PortPair, PortPair) {
     let mut relay = relay(pairs);
     let a = relay.allocate(SESSION, Side::A, at_ms(0)).unwrap();
     let b = relay.allocate(SESSION, Side::B, at_ms(0)).unwrap();
-    relay.expect_far(SESSION, Side::A, FarAddress::new(addr(ALICE))).unwrap();
-    relay.expect_far(SESSION, Side::B, FarAddress::new(addr(BOB_STATED))).unwrap();
+    state(&mut relay, Side::A, FarAddress::new(addr(ALICE)), at_ms(0)).unwrap();
+    state(&mut relay, Side::B, FarAddress::new(addr(BOB_STATED)), at_ms(0)).unwrap();
     (relay, a, b)
 }

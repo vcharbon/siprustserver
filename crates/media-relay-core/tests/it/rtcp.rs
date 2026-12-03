@@ -39,7 +39,7 @@ fn an_explicit_rtcp_address_on_another_ip_is_heard_and_answered() {
     let (mut relay, a, b) = call();
     let rtcp = addr("192.0.2.99:6000");
     let far = FarAddress { rtcp: Some(rtcp), ..FarAddress::new(addr(ALICE)) };
-    relay.expect_far(SESSION, Side::A, far).unwrap();
+    relay.expect_far(SESSION, Side::A, far, at_ms(0)).unwrap();
     relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(20));
     let alice = relay.on_datagram(a.rtcp, rtcp, RTCP_LEN, at_ms(25));
     assert_eq!(alice, Verdict::Forward { from: b.rtcp, to: addr(BOB_STATED_RTCP) });
@@ -72,7 +72,7 @@ fn a_recvonly_sides_rtcp_reaches_the_other_side_while_only_the_other_sends_rtp()
 fn a_side_with_no_rtcp_address_hears_no_rtcp_and_is_sent_none() {
     let (mut relay, a, b) = call();
     let last_port = addr("192.0.2.10:65535");
-    relay.expect_far(SESSION, Side::A, FarAddress::new(last_port)).unwrap();
+    relay.expect_far(SESSION, Side::A, FarAddress::new(last_port), at_ms(0)).unwrap();
     let from_a = relay.on_datagram(a.rtcp, addr("192.0.2.10:65534"), RTCP_LEN, at_ms(20));
     assert_eq!(from_a, Verdict::Drop(DropReason::StrictSource));
     let toward_a = relay.on_datagram(b.rtcp, addr(BOB_STATED_RTCP), RTCP_LEN, at_ms(25));

@@ -4,14 +4,17 @@
 //! 2xx comes from a second dialog, behind a translator too, and states the
 //! side anew. The stale ring-back source sends once more right after the
 //! 2xx and stops 0.5 s later; the answering party sends from 20 ms after it.
-//! Past the learning window the answering party is the source held: media
-//! crosses both ways with it, and the stale source is refused.
+//! Inside the learning window the relay forwards both to the caller,
+//! interleaved, a shape waived on those two streams alone. Past it the
+//! answering party is the source held: media crosses both ways with it,
+//! and the stale source is refused.
 
 use std::time::Duration;
 
 use media_harness::player::{Script, Verb};
 use media_harness::{reference_clip, ClipName};
 use media_relay_core::{Side, LEARNING_WINDOW};
+use scenario_harness::WaiverScope;
 
 use crate::forked::{answer, Forked, FORK_A, FORK_B};
 use crate::learned_source::{routed_with, translated, LEARNED_CALLEE};
@@ -54,6 +57,9 @@ async fn a_stale_ringback_source_stopping_inside_the_window_leaves_the_answering
     let stale_plays = ringback.play(stale_once_more, anchored.at(SIDE_B));
     h.advance(Duration::from_millis(20)).await;
     let answering_plays = answering.say(reference_clip(ClipName::Charlie), anchored.at(SIDE_B));
+    for ssrc in [ringback.ssrc(), answering.ssrc()] {
+        h.waive(both_admitted_in_the_window(ssrc));
+    }
     let alice_plays = alice.say(reference_clip(ClipName::Alice), anchored.at(SIDE_A));
     h.advance(Duration::from_secs(2)).await;
     stale_plays.await.unwrap();
@@ -77,6 +83,13 @@ async fn a_stale_ringback_source_stopping_inside_the_window_leaves_the_answering
     }
     forked.anchored.scene.hangup(&mut dialog).await;
     forked.anchored.finish().await;
+}
+
+/// The waiver of the interleaving on the caller's path of the stream `ssrc`
+/// sends: inside the window the relay forwards both sources it admits.
+fn both_admitted_in_the_window(ssrc: u32) -> WaiverScope {
+    let why = "inside the learning window the relay forwards every source it admits";
+    WaiverScope::rule("media-ssrc", why).of_kind("interleaved").on_party("relay").on_stream(ssrc)
 }
 
 /// The datagrams bob's side has refused as foreign sources so far.

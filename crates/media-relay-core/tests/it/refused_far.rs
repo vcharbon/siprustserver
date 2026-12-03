@@ -24,12 +24,12 @@ fn assert_bob_still_hears_alice(relay: &mut Relay, a_rtp: u16, b_rtp: u16) {
 #[test]
 fn sides_stated_as_each_others_relay_ports_are_refused_and_one_frame_is_forwarded_once() {
     let (mut relay, a, b) = call();
-    let toward_b = relay.expect_far(SESSION, Side::A, FarAddress::new(relay_at(b.rtp)));
+    let toward_b = relay.expect_far(SESSION, Side::A, FarAddress::new(relay_at(b.rtp)), at_ms(50));
     assert_eq!(toward_b, Err(ExpectFarError::OwnAddress(relay_at(b.rtp))));
     let bob = relay.on_datagram(b.rtp, addr(BOB_STATED), RTP_LEN, at_ms(100));
     assert_eq!(bob, Verdict::Forward { from: a.rtp, to: addr(ALICE) });
 
-    let toward_a = relay.expect_far(SESSION, Side::B, FarAddress::new(relay_at(a.rtp)));
+    let toward_a = relay.expect_far(SESSION, Side::B, FarAddress::new(relay_at(a.rtp)), at_ms(150));
     assert_eq!(toward_a, Err(ExpectFarError::OwnAddress(relay_at(a.rtp))));
     let looped = relay.on_datagram(b.rtp, relay_at(a.rtp), RTP_LEN, at_ms(200));
     assert_eq!(looped, Verdict::Drop(DropReason::StrictSource));
@@ -47,7 +47,7 @@ fn sides_stated_as_each_others_relay_ports_are_refused_and_one_frame_is_forwarde
 #[test]
 fn a_side_stated_as_its_own_rtp_port_is_refused_and_keeps_its_party() {
     let (mut relay, a, b) = call();
-    let refused = relay.expect_far(SESSION, Side::B, FarAddress::new(relay_at(b.rtp)));
+    let refused = relay.expect_far(SESSION, Side::B, FarAddress::new(relay_at(b.rtp)), at_ms(50));
     assert_eq!(refused, Err(ExpectFarError::OwnAddress(relay_at(b.rtp))));
     assert_bob_still_hears_alice(&mut relay, a.rtp, b.rtp);
 }
@@ -58,7 +58,7 @@ fn an_rtcp_address_on_the_relay_ip_is_refused_whatever_its_port() {
     let outside_the_range = relay_at(40001);
     let far = FarAddress { rtcp: Some(outside_the_range), ..FarAddress::new(addr(CAROL)) };
     assert_eq!(
-        relay.expect_far(SESSION, Side::B, far),
+        relay.expect_far(SESSION, Side::B, far, at_ms(50)),
         Err(ExpectFarError::OwnAddress(outside_the_range))
     );
     assert_bob_still_hears_alice(&mut relay, a.rtp, b.rtp);
@@ -70,7 +70,7 @@ fn an_rtcp_address_on_the_relay_ip_is_refused_whatever_its_port() {
 fn an_ipv4_mapped_spelling_of_the_relay_ip_is_refused() {
     let (mut relay, a, b) = call();
     let mapped: SocketAddr = format!("[::ffff:{RELAY_IP}]:{}", b.rtp).parse().unwrap();
-    let refused = relay.expect_far(SESSION, Side::A, FarAddress::new(mapped));
+    let refused = relay.expect_far(SESSION, Side::A, FarAddress::new(mapped), at_ms(50));
     assert_eq!(refused, Err(ExpectFarError::OwnAddress(mapped)));
     let bob = relay.on_datagram(b.rtp, addr(BOB_STATED), RTP_LEN, at_ms(100));
     assert_eq!(bob, Verdict::Forward { from: a.rtp, to: addr(ALICE) });
@@ -83,7 +83,7 @@ fn an_ip_added_to_the_relays_own_is_refused() {
     let mut relay = Relay::new(config.with_own_ip(advertised));
     relay.allocate(SESSION, Side::A, at_ms(0)).unwrap();
     let far = SocketAddr::new(advertised, 49170);
-    let refused = relay.expect_far(SESSION, Side::A, FarAddress::new(far));
+    let refused = relay.expect_far(SESSION, Side::A, FarAddress::new(far), at_ms(50));
     assert_eq!(refused, Err(ExpectFarError::OwnAddress(far)));
     assert_eq!(relay.query(SESSION).unwrap().side(Side::A).unwrap().stated, None);
 }
@@ -92,7 +92,7 @@ fn an_ip_added_to_the_relays_own_is_refused() {
 fn a_far_address_on_another_ip_with_a_port_inside_the_relays_range_is_accepted() {
     let (mut relay, a, b) = call();
     let far = addr("198.51.100.20:30002");
-    let change = relay.expect_far(SESSION, Side::B, FarAddress::new(far));
+    let change = relay.expect_far(SESSION, Side::B, FarAddress::new(far), at_ms(50));
     assert_eq!(change, Ok(FarChange::Changed));
     let alice = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(100));
     assert_eq!(alice, Verdict::Forward { from: b.rtp, to: far });
@@ -102,7 +102,7 @@ fn a_far_address_on_another_ip_with_a_port_inside_the_relays_range_is_accepted()
 fn a_far_rtp_port_0_is_refused() {
     let (mut relay, a, b) = call();
     let disabled = addr("198.51.100.20:0");
-    let refused = relay.expect_far(SESSION, Side::B, FarAddress::new(disabled));
+    let refused = relay.expect_far(SESSION, Side::B, FarAddress::new(disabled), at_ms(50));
     assert_eq!(refused, Err(ExpectFarError::PortZero(disabled)));
     assert_bob_still_hears_alice(&mut relay, a.rtp, b.rtp);
 }
@@ -112,7 +112,10 @@ fn an_explicit_rtcp_port_0_is_refused() {
     let (mut relay, a, b) = call();
     let disabled = addr("198.51.100.20:0");
     let far = FarAddress { rtcp: Some(disabled), ..FarAddress::new(addr(BOB_STATED)) };
-    assert_eq!(relay.expect_far(SESSION, Side::B, far), Err(ExpectFarError::PortZero(disabled)));
+    assert_eq!(
+        relay.expect_far(SESSION, Side::B, far, at_ms(50)),
+        Err(ExpectFarError::PortZero(disabled))
+    );
     let rtcp = relay.on_datagram(a.rtcp, addr(ALICE_RTCP), RTCP_LEN, at_ms(100));
     assert_eq!(rtcp, Verdict::Forward { from: b.rtcp, to: addr(BOB_STATED_RTCP) });
 }

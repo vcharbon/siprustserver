@@ -34,7 +34,7 @@ fn a_party_whose_other_side_is_never_stated_is_no_activity() {
     let mut relay = relay(4);
     let a = relay.allocate(SESSION, Side::A, at_ms(0)).unwrap();
     relay.allocate(SESSION, Side::B, at_ms(0)).unwrap();
-    relay.expect_far(SESSION, Side::A, FarAddress::new(addr(ALICE))).unwrap();
+    relay.expect_far(SESSION, Side::A, FarAddress::new(addr(ALICE)), at_ms(0)).unwrap();
     let reason = DropReason::NoDestination;
     assert_dropped_datagrams_leave_the_notice_due(&mut relay, a.rtp, ALICE, RTP_LEN, reason);
 }
@@ -43,7 +43,7 @@ fn a_party_whose_other_side_is_never_stated_is_no_activity() {
 fn a_party_whose_other_side_is_never_allocated_is_no_activity() {
     let mut relay = relay(4);
     let a = relay.allocate(SESSION, Side::A, at_ms(0)).unwrap();
-    relay.expect_far(SESSION, Side::A, FarAddress::new(addr(ALICE))).unwrap();
+    relay.expect_far(SESSION, Side::A, FarAddress::new(addr(ALICE)), at_ms(0)).unwrap();
     let reason = DropReason::NoDestination;
     assert_dropped_datagrams_leave_the_notice_due(&mut relay, a.rtp, ALICE, RTP_LEN, reason);
 }
@@ -52,7 +52,7 @@ fn a_party_whose_other_side_is_never_allocated_is_no_activity() {
 fn rtcp_toward_a_side_with_no_rtcp_address_is_no_activity() {
     let (mut relay, a, _) = call();
     let no_rtcp = FarAddress { rtcp: None, ..FarAddress::new(addr(BOB_STATED)) };
-    relay.expect_far(SESSION, Side::B, no_rtcp).unwrap();
+    relay.expect_far(SESSION, Side::B, no_rtcp, at_ms(0)).unwrap();
     let reason = DropReason::NoDestination;
     assert_dropped_datagrams_leave_the_notice_due(&mut relay, a.rtcp, ALICE_RTCP, RTCP_LEN, reason);
 }
@@ -62,7 +62,7 @@ fn the_party_of_a_side_not_stated_is_no_activity() {
     let mut relay = relay(4);
     let a = relay.allocate(SESSION, Side::A, at_ms(0)).unwrap();
     relay.allocate(SESSION, Side::B, at_ms(0)).unwrap();
-    relay.expect_far(SESSION, Side::B, FarAddress::new(addr(BOB_STATED))).unwrap();
+    relay.expect_far(SESSION, Side::B, FarAddress::new(addr(BOB_STATED)), at_ms(0)).unwrap();
     let reason = DropReason::NotStated;
     assert_dropped_datagrams_leave_the_notice_due(&mut relay, a.rtp, ALICE, RTP_LEN, reason);
 }

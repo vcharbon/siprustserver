@@ -67,7 +67,8 @@ pub enum FarChange {
     /// one stated in its addresses, its direction or its source: from the
     /// next datagram on, the side hears as the new one states and the other
     /// side's datagrams go to it as its direction lets them. A learned side
-    /// stated anew with only its direction changed keeps the sources it took.
+    /// stated anew with only its direction changed keeps the sources it
+    /// holds and opens no window (`source`).
     Changed,
     /// The addresses, the direction and the source are the ones already
     /// stated: nothing changes.

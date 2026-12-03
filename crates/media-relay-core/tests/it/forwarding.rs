@@ -38,7 +38,7 @@ fn a_far_address_on_the_last_port_states_no_rtcp_address() {
 fn a_datagram_with_no_other_side_is_dropped_and_counted_as_received() {
     let mut relay = relay(4);
     let a = relay.allocate(SESSION, Side::A, at_ms(0)).unwrap();
-    relay.expect_far(SESSION, Side::A, FarAddress::new(addr(ALICE))).unwrap();
+    relay.expect_far(SESSION, Side::A, FarAddress::new(addr(ALICE)), at_ms(0)).unwrap();
     let verdict = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(20));
     assert_eq!(verdict, Verdict::Drop(DropReason::NoDestination));
     let side = *relay.query(SESSION).unwrap().side(Side::A).unwrap();

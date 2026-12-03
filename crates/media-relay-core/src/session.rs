@@ -9,6 +9,7 @@ use crate::answers::DropReason;
 use crate::counters::SideCounters;
 use crate::direction::Direction;
 use crate::ids::{Component, PortPair, Side};
+use crate::source::Held;
 
 /// The far address a side's controller states: where the far party said it
 /// receives, and so sends from (symmetric RTP, RFC 4961): the connection
@@ -31,8 +32,8 @@ pub enum Source {
     /// The stated address of each component, and no other.
     #[default]
     Stated,
-    /// The source the side takes from the datagrams it hears, each
-    /// component apart (`crate::LEARNING_WINDOW`).
+    /// The source the side holds from the datagrams it hears, each
+    /// component apart, by the learning window's rule (`source`).
     Learned,
 }
 
@@ -63,23 +64,17 @@ impl FarAddress {
     }
 }
 
-/// The source a learned side took on a component since a statement last
-/// changed its addresses or its source, and the end of the window in which
-/// a source at the stated address of that component still takes its place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Taken {
-    pub(crate) source: SocketAddr,
-    pub(crate) window_ends: Duration,
-}
-
-/// One side of a session.
+/// One side of a session. `held_rtp`, `held_rtcp` and `window_ends` are a
+/// learned side's (`source`); `window_ends` is `None` once the window
+/// ended.
 #[derive(Debug, Clone)]
 pub(crate) struct SideState {
     pub(crate) pair_index: u16,
     pub(crate) ports: PortPair,
     pub(crate) stated: Option<FarAddress>,
-    pub(crate) taken_rtp: Option<Taken>,
-    pub(crate) taken_rtcp: Option<Taken>,
+    pub(crate) held_rtp: Option<Held>,
+    pub(crate) held_rtcp: Option<Held>,
+    pub(crate) window_ends: Option<Duration>,
     pub(crate) counters: SideCounters,
 }
 
@@ -89,14 +84,15 @@ impl SideState {
             pair_index,
             ports,
             stated: None,
-            taken_rtp: None,
-            taken_rtcp: None,
+            held_rtp: None,
+            held_rtcp: None,
+            window_ends: None,
             counters: SideCounters::default(),
         }
     }
 
     /// Where a datagram for this side's far party goes on `component`: the
-    /// source a learned side took on that component, else the stated
+    /// source a learned side holds on that component, else the stated
     /// address of it. With none, it has no destination; RTP toward a party
     /// whose stated direction receives nothing is withheld.
     pub(crate) fn destination(&self, component: Component) -> Result<SocketAddr, DropReason> {
@@ -110,16 +106,15 @@ impl SideState {
 
     pub(crate) fn report(&self) -> SideReport {
         let learned = Learned {
-            rtp: self.taken_rtp.map(|t| t.source),
-            rtcp: self.taken_rtcp.map(|t| t.source),
+            rtp: self.held_rtp.map(|h| h.source),
+            rtcp: self.held_rtcp.map(|h| h.source),
         };
         SideReport { ports: self.ports, stated: self.stated, learned, counters: self.counters }
     }
 }
 
-/// The sources a learned side took since a statement last changed its
-/// addresses or its source, each component's; `None`: none taken yet, or a
-/// side whose source is stated.
+/// The source a learned side holds on each component (`source`); `None`:
+/// none held yet, or a side whose source is stated.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Learned {
     pub rtp: Option<SocketAddr>,

@@ -22,8 +22,8 @@ fn next_session_on_the_released_pairs() -> (Relay, PortPair, PortPair) {
     let a = relay.allocate(NEXT, Side::A, at_ms(40)).unwrap();
     let b = relay.allocate(NEXT, Side::B, at_ms(40)).unwrap();
     assert_eq!((a, b), (a1, b1), "the full range hands the pairs out again");
-    relay.expect_far(NEXT, Side::A, FarAddress::new(addr(CAROL))).unwrap();
-    relay.expect_far(NEXT, Side::B, FarAddress::new(addr(BOB_STATED))).unwrap();
+    relay.expect_far(NEXT, Side::A, FarAddress::new(addr(CAROL)), at_ms(40)).unwrap();
+    relay.expect_far(NEXT, Side::B, FarAddress::new(addr(BOB_STATED)), at_ms(40)).unwrap();
     (relay, a, b)
 }
 

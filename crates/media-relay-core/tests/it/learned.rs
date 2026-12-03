@@ -1,10 +1,9 @@
-//! A side whose far address is stated [`Source::Learned`] takes the first
-//! source that sends to it after the statement, each component apart, and
-//! sends the other side's media there; for [`LEARNING_WINDOW`] after it took
-//! one a source at the stated address takes its place, then the side hears
-//! the source it holds and no other. A statement that changes the side's
-//! RTP address, its RTCP address or its source learns anew; one that
-//! changes only its direction keeps what the side took.
+//! A side whose far address is stated [`Source::Learned`] holds the source
+//! that sends to it, each component apart, and sends the other side's media
+//! there; past [`LEARNING_WINDOW`] it hears the source it holds and no
+//! other. A statement that changes the side's RTP address, its RTCP address
+//! or its source learns anew; one that changes only its direction keeps
+//! what the side holds. The window's own cases are `learning_window`'s.
 
 use media_relay_core::{
     Direction, DropReason, FarAddress, FarChange, Learned, Relay, Side, Source, Verdict,
@@ -12,8 +11,8 @@ use media_relay_core::{
 };
 
 use crate::support::{
-    addr, at_ms, relay, ALICE, ALICE_RTCP, BOB_STATED, BOB_STATED_RTCP, MALLORY, RTCP_LEN, RTP_LEN,
-    SESSION,
+    addr, at_ms, relay, state, ALICE, ALICE_RTCP, BOB_STATED, BOB_STATED_RTCP, MALLORY, RTCP_LEN,
+    RTP_LEN, SESSION,
 };
 
 /// Where bob's address translator sends his RTP from.
@@ -33,9 +32,9 @@ fn learned_call() -> (Relay, media_relay_core::PortPair, media_relay_core::PortP
     let mut relay = relay(4);
     let a = relay.allocate(SESSION, Side::A, at_ms(0)).unwrap();
     let b = relay.allocate(SESSION, Side::B, at_ms(0)).unwrap();
-    relay.expect_far(SESSION, Side::A, FarAddress::new(addr(ALICE))).unwrap();
+    state(&mut relay, Side::A, FarAddress::new(addr(ALICE)), at_ms(0)).unwrap();
     let bob = FarAddress::new(addr(BOB_STATED)).with_source(Source::Learned);
-    relay.expect_far(SESSION, Side::B, bob).unwrap();
+    state(&mut relay, Side::B, bob, at_ms(0)).unwrap();
     (relay, a, b)
 }
 
@@ -118,7 +117,7 @@ fn rtcp_is_learned_apart_from_rtp() {
 fn a_source_is_taken_from_a_datagram_its_direction_withholds() {
     let (mut relay, a, b) = learned_call();
     let closed = FarAddress::new(addr(ALICE)).with_direction(media_relay_core::Direction::SendOnly);
-    relay.expect_far(SESSION, Side::A, closed).unwrap();
+    state(&mut relay, Side::A, closed, at_ms(0)).unwrap();
     let from_bob = relay.on_datagram(b.rtp, addr(BOB_SOURCE), RTP_LEN, at_ms(20));
     assert_eq!(from_bob, Verdict::Drop(DropReason::Withheld), "alice receives nothing");
     let to_bob = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(40));
@@ -130,7 +129,7 @@ fn a_new_statement_learns_anew() {
     let (mut relay, a, b) = learned_call();
     relay.on_datagram(b.rtp, addr(BOB_SOURCE), RTP_LEN, at_ms(20));
     let moved = FarAddress::new(addr(BOB_MOVED)).with_source(Source::Learned);
-    relay.expect_far(SESSION, Side::B, moved).unwrap();
+    state(&mut relay, Side::B, moved, at_ms(30)).unwrap();
     assert_eq!(learned(&relay), Learned::default(), "the statement forgets the source");
     let to_bob = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(60_000));
     assert_eq!(to_bob, Verdict::Forward { from: b.rtp, to: addr(BOB_MOVED) });
@@ -159,7 +158,7 @@ fn a_statement_that_changes_only_the_rtp_address_forgets_every_source_taken() {
     let (mut relay, a, b) = learned_call_with_sources_taken();
     let bob = FarAddress::new(addr(BOB_STATED)).with_source(Source::Learned);
     let moved = FarAddress { rtp: addr(BOB_MOVED), ..bob };
-    assert_eq!(relay.expect_far(SESSION, Side::B, moved).unwrap(), FarChange::Changed);
+    assert_eq!(state(&mut relay, Side::B, moved, at_ms(35)).unwrap(), FarChange::Changed);
     assert_eq!(learned(&relay), Learned::default());
     let to_bob = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(40));
     assert_eq!(to_bob, Verdict::Forward { from: b.rtp, to: addr(BOB_MOVED) });
@@ -172,7 +171,7 @@ fn a_statement_that_changes_only_the_rtcp_address_forgets_every_source_taken() {
     let (mut relay, a, b) = learned_call_with_sources_taken();
     let bob = FarAddress::new(addr(BOB_STATED)).with_source(Source::Learned);
     let moved = FarAddress { rtcp: Some(addr(BOB_MOVED_RTCP)), ..bob };
-    assert_eq!(relay.expect_far(SESSION, Side::B, moved).unwrap(), FarChange::Changed);
+    assert_eq!(state(&mut relay, Side::B, moved, at_ms(35)).unwrap(), FarChange::Changed);
     assert_eq!(learned(&relay), Learned::default());
     let to_bob = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(40));
     assert_eq!(to_bob, Verdict::Forward { from: b.rtp, to: addr(BOB_STATED) });
@@ -191,14 +190,14 @@ fn a_statement_that_changes_only_the_source_to_learned_takes_the_first_source() 
     assert_eq!(refused, Verdict::Drop(DropReason::StrictSource), "stated");
     let bob = FarAddress::new(addr(BOB_STATED));
     let learning = bob.with_source(Source::Learned);
-    assert_eq!(relay.expect_far(SESSION, Side::B, learning).unwrap(), FarChange::Changed);
+    assert_eq!(state(&mut relay, Side::B, learning, at_ms(30)).unwrap(), FarChange::Changed);
     let taken = relay.on_datagram(b.rtp, addr(BOB_SOURCE), RTP_LEN, at_ms(40));
     assert_eq!(taken, Verdict::Forward { from: a.rtp, to: addr(ALICE) }, "learned");
     let to_bob = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(60));
     assert_eq!(to_bob, Verdict::Forward { from: b.rtp, to: addr(BOB_SOURCE) });
 
-    relay.expect_far(SESSION, Side::B, bob).unwrap();
-    relay.expect_far(SESSION, Side::B, learning).unwrap();
+    state(&mut relay, Side::B, bob, at_ms(70)).unwrap();
+    state(&mut relay, Side::B, learning, at_ms(70)).unwrap();
     let moved = relay.on_datagram(b.rtp, addr(BOB_MOVED_SOURCE), RTP_LEN, at_ms(80));
     assert_eq!(moved, Verdict::Forward { from: a.rtp, to: addr(ALICE) }, "learned anew");
     let to_bob = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(100));
@@ -211,7 +210,7 @@ fn a_statement_that_changes_nothing_keeps_the_source_taken() {
     let (mut relay, a, b) = learned_call();
     relay.on_datagram(b.rtp, addr(BOB_SOURCE), RTP_LEN, at_ms(20));
     let same = FarAddress::new(addr(BOB_STATED)).with_source(Source::Learned);
-    relay.expect_far(SESSION, Side::B, same).unwrap();
+    state(&mut relay, Side::B, same, at_ms(30)).unwrap();
     let to_bob = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(40));
     assert_eq!(to_bob, Verdict::Forward { from: b.rtp, to: addr(BOB_SOURCE) });
 }
@@ -228,10 +227,10 @@ fn restated_with_another_direction_keeps_the_sources(from: Direction, to: Direct
     let pair = format!("{from:?} to {to:?}");
     let (mut relay, a, b) = learned_call();
     let bob = FarAddress::new(addr(BOB_STATED)).with_source(Source::Learned);
-    relay.expect_far(SESSION, Side::B, bob.with_direction(from)).unwrap();
+    state(&mut relay, Side::B, bob.with_direction(from), at_ms(0)).unwrap();
     relay.on_datagram(b.rtp, addr(BOB_SOURCE), RTP_LEN, at_ms(20));
     relay.on_datagram(b.rtcp, addr(BOB_SOURCE_RTCP), RTCP_LEN, at_ms(30));
-    let change = relay.expect_far(SESSION, Side::B, bob.with_direction(to)).unwrap();
+    let change = state(&mut relay, Side::B, bob.with_direction(to), at_ms(35)).unwrap();
     assert_eq!(change, FarChange::Changed, "{pair}: the direction is stated anew");
     let taken = Learned { rtp: Some(addr(BOB_SOURCE)), rtcp: Some(addr(BOB_SOURCE_RTCP)) };
     assert_eq!(learned(&relay), taken, "{pair}: the sources taken are kept");
@@ -269,7 +268,7 @@ fn a_side_stated_again_with_its_source_stated_hears_the_stated_address_alone() {
     let (mut relay, a, b) = learned_call();
     relay.on_datagram(b.rtp, addr(BOB_SOURCE), RTP_LEN, at_ms(20));
     let stated = FarAddress::new(addr(BOB_STATED));
-    assert_eq!(relay.expect_far(SESSION, Side::B, stated).unwrap(), FarChange::Changed);
+    assert_eq!(state(&mut relay, Side::B, stated, at_ms(30)).unwrap(), FarChange::Changed);
     let from_source = relay.on_datagram(b.rtp, addr(BOB_SOURCE), RTP_LEN, at_ms(40));
     assert_eq!(from_source, Verdict::Drop(DropReason::StrictSource));
     let to_bob = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(60));

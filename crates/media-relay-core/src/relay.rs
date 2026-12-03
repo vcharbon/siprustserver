@@ -100,22 +100,22 @@ impl Relay {
         Ok(ports)
     }
 
-    /// State the far address of `side` of `session`: the only source its
-    /// ports hear, and where the other side's datagrams go, RTP only while
-    /// its direction receives. A learned side keeps the sources it took
-    /// when the statement keeps its RTP address, its RTCP address and its
-    /// source, and takes them anew otherwise (`source`). It takes effect at
-    /// the next datagram; the address it replaces, and a source forgotten,
-    /// are foreign sources from then on.
+    /// State the far address of `side` of `session` at `now`: the source
+    /// its ports hear, the stated address or, on a learned side, the
+    /// sources its window admits from `now` (`source`), and where the other
+    /// side's datagrams go, RTP only while its direction receives. It takes
+    /// effect at the next datagram.
     ///
     /// An address on one of the relay's own IPs, whatever its port, or on
     /// port 0 is refused, the RTP address checked before the RTCP one; a
-    /// refused statement changes nothing.
+    /// refused statement, and one of the far address already stated,
+    /// changes nothing.
     pub fn expect_far(
         &mut self,
         session: SessionId,
         side: Side,
         far: FarAddress,
+        now: Duration,
     ) -> Result<FarChange, ExpectFarError> {
         let state = self
             .sessions
@@ -133,7 +133,7 @@ impl Relay {
         if state.stated == Some(far) {
             return Ok(FarChange::Unchanged);
         }
-        state.state_far(far);
+        state.state_far(far, now);
         Ok(FarChange::Changed)
     }
 

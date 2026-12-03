@@ -50,7 +50,7 @@ fn a_side_whose_far_address_is_not_stated_hears_no_one() {
     let mut relay = relay(4);
     let a = relay.allocate(SESSION, Side::A, at_ms(0)).unwrap();
     let b = relay.allocate(SESSION, Side::B, at_ms(0)).unwrap();
-    relay.expect_far(SESSION, Side::B, FarAddress::new(addr(BOB_STATED))).unwrap();
+    relay.expect_far(SESSION, Side::B, FarAddress::new(addr(BOB_STATED)), at_ms(0)).unwrap();
     let unstated = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(20));
     assert_eq!(unstated, Verdict::Drop(DropReason::NotStated));
     let rtcp = relay.on_datagram(a.rtcp, addr(ALICE_RTCP), RTCP_LEN, at_ms(25));
@@ -61,7 +61,7 @@ fn a_side_whose_far_address_is_not_stated_hears_no_one() {
     let toward_a = relay.on_datagram(b.rtp, addr(BOB_STATED), RTP_LEN, at_ms(30));
     assert_eq!(toward_a, Verdict::Drop(DropReason::NoDestination), "toward a side not stated");
 
-    relay.expect_far(SESSION, Side::A, FarAddress::new(addr(ALICE))).unwrap();
+    relay.expect_far(SESSION, Side::A, FarAddress::new(addr(ALICE)), at_ms(35)).unwrap();
     let stated = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(40));
     assert_eq!(stated, Verdict::Forward { from: b.rtp, to: addr(BOB_STATED) });
 }
@@ -70,7 +70,8 @@ fn a_side_whose_far_address_is_not_stated_hears_no_one() {
 fn the_same_far_address_restated_changes_nothing() {
     let (mut relay, a, _) = call();
     relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(20));
-    let change = relay.expect_far(SESSION, Side::A, FarAddress::new(addr(ALICE))).unwrap();
+    let change =
+        relay.expect_far(SESSION, Side::A, FarAddress::new(addr(ALICE)), at_ms(25)).unwrap();
     assert_eq!(change, FarChange::Unchanged);
     let intruder = relay.on_datagram(a.rtp, addr(MALLORY), RTP_LEN, at_ms(30));
     assert_eq!(intruder, Verdict::Drop(DropReason::StrictSource));
@@ -80,6 +81,6 @@ fn the_same_far_address_restated_changes_nothing() {
 fn stating_a_far_address_on_a_side_not_held_is_refused() {
     let (mut relay, _, _) = call();
     let unknown = media_relay_core::SessionId(9);
-    let refused = relay.expect_far(unknown, Side::A, FarAddress::new(addr(ALICE)));
+    let refused = relay.expect_far(unknown, Side::A, FarAddress::new(addr(ALICE)), at_ms(0));
     assert_eq!(refused, Err(media_relay_core::ExpectFarError::NotHeld(unknown)));
 }

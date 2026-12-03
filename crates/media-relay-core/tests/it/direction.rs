@@ -17,7 +17,7 @@ use crate::support::{
 fn alice_states(direction: Direction) -> (Relay, PortPair, PortPair) {
     let (mut relay, a, b) = call();
     let far = FarAddress::new(addr(ALICE)).with_direction(direction);
-    assert_eq!(relay.expect_far(SESSION, Side::A, far), Ok(FarChange::Changed));
+    assert_eq!(relay.expect_far(SESSION, Side::A, far, at_ms(0)), Ok(FarChange::Changed));
     (relay, a, b)
 }
 
@@ -75,8 +75,8 @@ fn a_statement_changing_only_the_direction_changes_what_the_party_is_sent() {
     let held = relay.on_datagram(b.rtp, addr(BOB_STATED), RTP_LEN, at_ms(20));
     assert_eq!(held, Verdict::Drop(DropReason::Withheld));
     let resumed = FarAddress::new(addr(ALICE));
-    assert_eq!(relay.expect_far(SESSION, Side::A, resumed), Ok(FarChange::Changed));
-    assert_eq!(relay.expect_far(SESSION, Side::A, resumed), Ok(FarChange::Unchanged));
+    assert_eq!(relay.expect_far(SESSION, Side::A, resumed, at_ms(25)), Ok(FarChange::Changed));
+    assert_eq!(relay.expect_far(SESSION, Side::A, resumed, at_ms(25)), Ok(FarChange::Unchanged));
     let bob = relay.on_datagram(b.rtp, addr(BOB_STATED), RTP_LEN, at_ms(30));
     assert_eq!(bob, Verdict::Forward { from: a.rtp, to: addr(ALICE) });
 }
