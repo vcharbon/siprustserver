@@ -164,10 +164,11 @@ fn an_answer_stating_a_hold_keeps_the_dialogs_address() {
     assert_eq!(anchor.callee.direction, Direction::Inactive);
 }
 
-/// A provisional repeating a dialog's description and early media is not a
-/// new statement: the dialog keeps its rank.
+/// A provisional repeating a dialog's description is not a new statement,
+/// and an early media that claims nothing is no claim: the dialog keeps its
+/// rank. A changed description and a new claim raise it.
 #[test]
-fn an_identical_repeat_does_not_raise_the_rank() {
+fn only_a_changed_description_or_a_new_claim_raises_the_rank() {
     let mut anchor = anchor();
     said(&mut anchor, "a", Some(at("198.51.100.20")), None);
     said(&mut anchor, "b", Some(at("198.51.100.21")), None);
@@ -175,8 +176,29 @@ fn an_identical_repeat_does_not_raise_the_rank() {
     assert_eq!(attached_tag(&anchor).as_deref(), Some("b"), "a repeated itself");
     said(&mut anchor, "a", Some(at("198.51.100.22")), None);
     assert_eq!(attached_tag(&anchor).as_deref(), Some("a"), "a changed its description");
-    said(&mut anchor, "b", None, Some(Direction::RecvOnly));
-    assert_eq!(attached_tag(&anchor).as_deref(), Some("b"), "b changed its early media");
+    for direction in [Direction::RecvOnly, Direction::Inactive] {
+        said(&mut anchor, "b", None, Some(direction));
+        assert_eq!(attached_tag(&anchor).as_deref(), Some("a"), "b claims nothing: {direction:?}");
+    }
+    said(&mut anchor, "b", None, Some(Direction::SendOnly));
+    assert_eq!(attached_tag(&anchor).as_deref(), Some("b"), "b claims");
+    said(&mut anchor, "b", None, Some(Direction::SendRecv));
+    said(&mut anchor, "a", None, Some(Direction::SendOnly));
+    assert_eq!(attached_tag(&anchor).as_deref(), Some("a"), "a claims later");
+    said(&mut anchor, "b", None, Some(Direction::SendRecv));
+    assert_eq!(attached_tag(&anchor).as_deref(), Some("a"), "b still claims: nothing new");
+}
+
+/// A withdrawal of the attached dialog's claim leaves it attached among
+/// dialogs that claim nothing: a withdrawal raises no other dialog.
+#[test]
+fn a_withdrawal_raises_no_other_dialog() {
+    let mut anchor = anchor();
+    said(&mut anchor, "a", Some(at("198.51.100.20")), None);
+    said(&mut anchor, "b", Some(at("198.51.100.21")), Some(Direction::SendOnly));
+    said(&mut anchor, "a", None, Some(Direction::Inactive));
+    said(&mut anchor, "b", None, Some(Direction::Inactive));
+    assert_eq!(attached_tag(&anchor).as_deref(), Some("b"));
 }
 
 /// Past the cap, a dialog that stated no description goes before the
@@ -195,22 +217,47 @@ fn the_cap_drops_a_dialog_with_no_description_first() {
     assert!(tags.contains(&"t0") && !tags.contains(&"t1"), "{tags:?}");
 }
 
-/// One early dialog past the cap drops the leg's oldest that is not
-/// attached, and says so.
+/// One described early dialog past the cap drops the leg's oldest that is
+/// not attached, and says so.
 #[test]
 fn one_dialog_past_the_cap_drops_the_oldest_not_attached() {
+    let mut anchor = full();
+    let heard = provisional(
+        &mut anchor,
+        &key("past"),
+        Provisional { stated: Some(at("198.51.100.22")), early_media: None },
+    );
+    assert!(heard.dropped);
+    let tags: Vec<&str> = anchor.early.iter().map(|d| d.dialog.tag.as_str()).collect();
+    assert_eq!(tags.len(), EARLY_DIALOGS_TRACKED);
+    assert!(tags.contains(&"t0") && tags.contains(&"past"), "the attached one stays: {tags:?}");
+    assert!(!tags.contains(&"t1"), "the oldest not attached goes: {tags:?}");
+    let other_leg = provisional(&mut anchor, &EarlyKey::new("b-2", "x"), Provisional::default());
+    assert!(!other_leg.dropped, "the cap is a leg's");
+}
+
+/// A dialog that states no description, new to a leg whose tracked dialogs
+/// all stated one, is the one not tracked, and says so.
+#[test]
+fn an_undescribed_dialog_past_the_cap_is_not_tracked() {
+    let mut anchor = full();
+    let before = anchor.early.clone();
+    let heard = provisional(
+        &mut anchor,
+        &key("past"),
+        Provisional { stated: None, early_media: Some(Direction::SendRecv) },
+    );
+    assert!(heard.dropped);
+    assert_eq!(anchor.early, before);
+}
+
+/// A leg holding [`EARLY_DIALOGS_TRACKED`] described dialogs, `t0` claiming.
+fn full() -> CallAnchor {
     let mut anchor = anchor();
     said(&mut anchor, "t0", Some(at("198.51.100.20")), Some(Direction::SendRecv));
     for n in 1..EARLY_DIALOGS_TRACKED {
         said(&mut anchor, &format!("t{n}"), Some(at("198.51.100.21")), None);
     }
     assert_eq!(anchor.early.len(), EARLY_DIALOGS_TRACKED);
-    let heard = provisional(&mut anchor, &key("past"), Provisional::default());
-    assert!(heard.dropped);
-    let tags: Vec<&str> = anchor.early.iter().map(|d| d.dialog.tag.as_str()).collect();
-    assert_eq!(tags.len(), EARLY_DIALOGS_TRACKED);
-    assert!(tags.contains(&"t0"), "the attached one stays: {tags:?}");
-    assert!(!tags.contains(&"t1"), "the oldest not attached goes: {tags:?}");
-    let other_leg = provisional(&mut anchor, &EarlyKey::new("b-2", "x"), Provisional::default());
-    assert!(!other_leg.dropped, "the cap is a leg's");
+    anchor
 }

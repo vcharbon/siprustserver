@@ -8,13 +8,15 @@
 //! The attached dialog is the one stated most recently that is still alive,
 //! but that a dialog that claims early media toward the caller (its latest
 //! `P-Early-Media` states `sendrecv` or `sendonly`) is displaced only by a
-//! later claiming one. A dialog's rank moves up when what it states changes,
-//! its description or its `P-Early-Media`: a repeat is not a new statement.
-//! The attached dialog is the claiming dialog of highest rank, else the
-//! dialog of highest rank. The same rule picks the next one when the
-//! attached dialog ends. The 2xx closes the table: the winner's statement
-//! becomes the callee side's, and a winner whose description the table does
-//! not hold closes the side.
+//! later claiming one. A dialog's rank moves up on a description that
+//! differs from its last one and on a new claim (from claiming nothing to
+//! claiming) alone: a repeat, a withdrawal, `recvonly` and `inactive` move
+//! nothing. The attached dialog is, among the dialogs that stated a
+//! description, the claiming one of highest rank, else the one of highest
+//! rank. The same rule picks the next one when the attached dialog ends.
+//! The 2xx closes the table: the winner's statement becomes the callee
+//! side's, and a winner whose description the table does not hold closes
+//! the side.
 
 use call::{Call, DialogState, LegState};
 use serde::{Deserialize, Serialize};
@@ -22,8 +24,10 @@ use serde::{Deserialize, Serialize};
 use super::{CallAnchor, Direction, Statement};
 
 /// The early dialogs the table tracks a leg at most: a forking callee shows
-/// about five. A new one past the cap drops the leg's oldest one that is not
-/// attached.
+/// about five. A new one past the cap drops the leg's first dialog that
+/// stated no description, else, where the new one states a description, the
+/// leg's dialog of lowest rank that is not attached; else the new one is not
+/// tracked.
 pub const EARLY_DIALOGS_TRACKED: usize = 8;
 
 /// An early dialog of a leg the stack dials, by the leg and the peer's tag
@@ -53,7 +57,8 @@ pub struct EarlyDialog {
     /// view (RFC 5009); `None` before a provisional of the dialog states one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub early_media: Option<Direction>,
-    /// The order of its latest description or claim among the call's.
+    /// The order among the call's of its latest description that differed
+    /// from its last one, or of its latest new claim.
     pub rank: u32,
 }
 
@@ -82,9 +87,20 @@ pub struct Provisional {
 /// What a provisional changed in the table.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Heard {
-    /// A dialog that was not attached was dropped for the new one: the leg
-    /// held [`EARLY_DIALOGS_TRACKED`].
+    /// The leg held [`EARLY_DIALOGS_TRACKED`] and one dialog is not tracked:
+    /// one that was not attached, dropped for the new one, or the new one.
     pub dropped: bool,
+}
+
+/// What room a full leg makes for a new early dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Room {
+    /// The leg holds fewer than [`EARLY_DIALOGS_TRACKED`].
+    Free,
+    /// A dialog that was not attached was dropped.
+    Made,
+    /// No dialog may go: the new one is not tracked.
+    None,
 }
 
 /// The dialog `anchor`'s callee side is attached to before the answer:
@@ -102,7 +118,11 @@ pub(super) fn provisional(anchor: &mut CallAnchor, dialog: &EarlyKey, heard: Pro
     }
     let mut outcome = Heard::default();
     if !tracked(anchor, dialog) {
-        outcome.dropped = make_room(anchor, &dialog.leg);
+        match make_room(anchor, &dialog.leg, heard.stated.is_some()) {
+            Room::Free => {}
+            Room::Made => outcome.dropped = true,
+            Room::None => return Heard { dropped: true },
+        }
         let fresh =
             EarlyDialog { dialog: dialog.clone(), stated: None, early_media: None, rank: 0 };
         anchor.early.push(fresh);
@@ -111,14 +131,14 @@ pub(super) fn provisional(anchor: &mut CallAnchor, dialog: &EarlyKey, heard: Pro
     let Some(entry) = anchor.early.iter_mut().find(|d| d.dialog == *dialog) else {
         return outcome;
     };
-    let before = (entry.stated, entry.early_media);
+    let (stated_before, claimed_before) = (entry.stated, entry.claims());
     if let Some(early_media) = heard.early_media {
         entry.early_media = Some(early_media);
     }
     if let Some(stated) = heard.stated {
         entry.stated = Some(restated(entry.stated, stated));
     }
-    if (entry.stated, entry.early_media) != before {
+    if entry.stated != stated_before || (entry.claims() && !claimed_before) {
         entry.rank = rank;
         anchor.ranked = rank;
     }
@@ -231,28 +251,31 @@ fn tracked(anchor: &CallAnchor, dialog: &EarlyKey) -> bool {
     anchor.early.iter().any(|d| d.dialog == *dialog)
 }
 
-/// `anchor` with room for one more early dialog of `leg`: where the leg holds
-/// [`EARLY_DIALOGS_TRACKED`], its dialog that stated no description goes
-/// first, else its dialog of lowest rank that is not attached. Whether one
-/// went.
-fn make_room(anchor: &mut CallAnchor, leg: &str) -> bool {
+/// `anchor` with room for one more early dialog of `leg`, one stating a
+/// description where `described`: where the leg holds
+/// [`EARLY_DIALOGS_TRACKED`], its first dialog that stated no description
+/// goes, else, for a described one alone, its dialog of lowest rank that is
+/// not attached. A dialog that stated a description never goes for one that
+/// states none.
+fn make_room(anchor: &mut CallAnchor, leg: &str, described: bool) -> Room {
     let held = anchor.early.iter().filter(|d| d.dialog.leg == leg).count();
     if held < EARLY_DIALOGS_TRACKED {
-        return false;
+        return Room::Free;
     }
     let keep = attached(anchor).map(|d| d.dialog.clone());
-    let oldest = anchor
+    let victim = anchor
         .early
         .iter()
         .filter(|d| d.dialog.leg == leg && Some(&d.dialog) != keep.as_ref())
-        .min_by_key(|d| (d.stated.is_some(), d.rank))
+        .filter(|d| described || d.stated.is_none())
+        .min_by_key(|d| d.stated.map(|_| d.rank))
         .map(|d| d.dialog.clone());
-    match oldest {
-        Some(oldest) => {
-            ended(anchor, &oldest);
-            true
+    match victim {
+        Some(victim) => {
+            ended(anchor, &victim);
+            Room::Made
         }
-        None => false,
+        None => Room::None,
     }
 }
 
