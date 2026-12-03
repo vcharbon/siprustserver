@@ -514,7 +514,7 @@ fn has_restated(call: &Call) -> bool {
     })
 }
 
-fn leg_ref<'a>(call: &'a Call, leg_id: &str) -> Option<&'a Leg> {
+pub(super) fn leg_ref<'a>(call: &'a Call, leg_id: &str) -> Option<&'a Leg> {
     std::iter::once(&call.a_leg).chain(&call.b_legs).find(|l| l.leg_id == leg_id)
 }
 

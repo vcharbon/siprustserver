@@ -1,11 +1,13 @@
 //! Each dialog's session state (RFC 3264 §8 per dialog, RFC 3261 §12.1.2):
 //! an early dialog keeps its own until one confirms and hands it to its leg,
 //! and a description the stack composes inside a dialog continues the session
-//! the stack stated there.
+//! the stack stated there, or opens the dialog's session where it stated
+//! none.
 
 use call::{Call, Dialog, DialogId, Leg, LegSdpSession, LegState};
 
-use super::sdp_session::{leg_mut, origin_of};
+use super::sdp_session::{continue_on_leg, leg_mut, leg_ref, origin_of, Author, Carried};
+use crate::config::SdpFormPolicy;
 
 /// The early dialog `id` of `leg`: on the caller's leg (`caller`) by this
 /// stack's tag, its early dialogs sharing the caller's; on a leg this stack
@@ -120,4 +122,44 @@ pub fn in_dialog_session(sdp: Vec<u8>, origin: Option<&str>) -> Option<Vec<u8>> 
         Some(origin) => sip_message::under_origin(&sdp, origin).or(Some(sdp)),
         None => Some(sdp),
     }
+}
+
+/// `sdp`, a description the stack composed, as it leaves in a request on
+/// `leg_id`'s dialog `dialog`: the next version of the session the stack
+/// stated there where it stated one ([`next_origin_on`]), and the dialog's
+/// session state records it ([`continue_on_leg`]), so what another author
+/// describes there later continues it (RFC 3264 §8). On a dialog beside the
+/// leg's confirmed one (a fork the answer retires) it leaves as composed and
+/// no state records it: the leg's state is the confirmed dialog's, and a
+/// response to the INVITE makes no second offer there (RFC 3261 §13.2.1).
+pub fn composed_on_dialog(
+    call: &mut Call,
+    leg_id: &str,
+    dialog: &DialogId,
+    sdp: Vec<u8>,
+    policy: &dyn SdpFormPolicy,
+) -> Vec<u8> {
+    let Some(leg) = leg_ref(call, leg_id) else { return sdp };
+    if leg.dialogs.confirmed().is_some_and(|confirmed| confirmed.id() != *dialog) {
+        return sdp;
+    }
+    let origin = leg
+        .dialogs
+        .by_tags(&dialog.our_tag, &dialog.peer_tag)
+        .and_then(|held| next_origin_on(leg, held));
+    let sdp = match origin {
+        Some(origin) => sip_message::under_origin(&sdp, &origin).unwrap_or(sdp),
+        None => sdp,
+    };
+    let whole = 0..sdp.len();
+    continue_on_leg(
+        call,
+        leg_id,
+        Some(dialog),
+        Author::Stack,
+        Carried::InDialog,
+        sdp,
+        Some(whole),
+        policy,
+    )
 }

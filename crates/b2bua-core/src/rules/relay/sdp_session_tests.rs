@@ -687,5 +687,8 @@ fn a_confirmed_dialog_restates_a_stack_description_at_the_next_version() {
 #[path = "sdp_session_caller_tests.rs"]
 mod caller;
 
+#[path = "sdp_session_composed_tests.rs"]
+mod composed;
+
 #[path = "sdp_session_form_tests.rs"]
 mod form;
