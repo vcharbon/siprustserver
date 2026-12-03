@@ -143,6 +143,24 @@ fn a_datagram_of_an_older_instant_given_after_the_windows_end_finds_it_ended() {
     assert_eq!(call.held(), Some(addr(BOB_SOURCE)));
 }
 
+/// A datagram read before a statement that opens the window and given after
+/// it belongs to the source heard before: the side takes nothing of it. Its
+/// party receives at the new stated address until a source sends, and the
+/// first source after the empty window is held and final at once.
+#[test]
+fn a_datagram_read_before_the_statement_that_opened_the_window_is_refused() {
+    let mut call = Call::new();
+    call.admits(BOB_SOURCE, 200);
+    call.bob_stated_at(BOB_ANSWERED, 10_000);
+    let read_before = call.sends(BOB_SOURCE, 9_990);
+    call.alice_reaches(BOB_ANSWERED, 11_000);
+    call.admits(ANSWERING_SOURCE, 13_500);
+    call.alice_reaches(ANSWERING_SOURCE, 13_520);
+    call.refuses(BOB_SOURCE, 13_540);
+    assert_eq!(call.held(), Some(addr(ANSWERING_SOURCE)));
+    assert_eq!(read_before, Verdict::Drop(DropReason::StrictSource), "read at 9 990 ms");
+}
+
 /// A party silent through the window receives at its stated address; the
 /// first source after the window is final at once, even against a datagram
 /// from the stated address itself.
