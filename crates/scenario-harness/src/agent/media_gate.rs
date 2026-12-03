@@ -17,7 +17,7 @@ use sip_net_testkit::{RfcFinding, SignalingNetworkEvent};
 use super::harness::element_binds::SharedElementPorts;
 use super::media_signalling::negotiated;
 use super::run_guards::{addr_names, sut_names};
-use super::waiver::{apply_waivers, WaiverState};
+use super::waiver::{apply_media_waivers, MediaShape, WaiverState};
 
 /// The media rules' outcome over one run.
 pub(super) struct MediaGate {
@@ -106,7 +106,11 @@ pub(super) fn media_gate(
         sut.insert(name.clone());
         names.insert(port, name);
     }
-    let waived = apply_waivers(&as_rfc, &[], waivers, &names, &sut);
+    let shapes: Vec<MediaShape> = findings
+        .iter()
+        .map(|f| MediaShape { kind: f.kind.name(), ssrc: f.ssrc.map(|s| s.get()) })
+        .collect();
+    let waived = apply_media_waivers(&as_rfc, &shapes, waivers, &names, &sut);
     Some(MediaGate { trace, findings, forwarding, gating: waived.gating, waived_sut: waived.sut })
 }
 

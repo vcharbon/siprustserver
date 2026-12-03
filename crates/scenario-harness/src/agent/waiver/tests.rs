@@ -36,7 +36,7 @@ fn covered(
     entries: &[RecordedSipEntry],
     attr: &Attribution,
 ) -> bool {
-    covers(w, f, finding_party(f, entries, attr).as_deref(), attr)
+    covers(w, f, finding_party(f, entries, attr).as_deref(), attr, None)
 }
 
 /// ADR-0024 §6 load-lane specific: sub-lane party attribution. Two logical
@@ -201,8 +201,39 @@ fn waived_sut_findings_are_counted_per_rule() {
         WaiverState::new(WaiverScope::rule(RULE, "alice")),
     ];
     let findings = [finding(RULE, 1), finding(RULE, 1), finding(RULE, 2)];
-    let out = waive(&findings, &entries, &waivers, &attr);
+    let out = waive(&findings, &[], &entries, &waivers, &attr);
     assert!(out.gating.is_empty(), "every finding is waived");
     assert_eq!(out.simulated, BTreeMap::from([(RULE.to_string(), 1)]));
     assert_eq!(out.sut, BTreeMap::from([(RULE.to_string(), 2)]));
+}
+
+/// A media finding of `rule` charged to the element at `charged`, no
+/// message.
+fn media_finding(rule: &str, charged: &str) -> RfcFinding {
+    RfcFinding { offending: None, charged: Some(charged.into()), ..finding(rule, 1) }
+}
+
+/// A waiver narrowed to a kind and a stream covers the media findings of
+/// that kind on that stream alone: the same rule and party on another
+/// stream, of another kind, and a finding of no media shape stay gated.
+#[test]
+fn a_waiver_of_a_media_kind_and_stream_covers_that_flow_alone() {
+    let mut map = HashMap::new();
+    map.insert("203.0.113.1:30002".parse().unwrap(), "relay".to_string());
+    let sut = HashSet::from(["relay".to_string()]);
+    let rule = "media-pass-through";
+    let narrowed = WaiverScope::rule(rule, "one stream").on_party("relay");
+    let waivers =
+        [WaiverState::new(narrowed.of_kind("not-forwarded").on_stream(0x1234).conditional())];
+    let found = vec![media_finding(rule, "203.0.113.1:30002"); 4];
+    let shapes = [
+        MediaShape { kind: "not-forwarded", ssrc: Some(0x1234) },
+        MediaShape { kind: "not-forwarded", ssrc: Some(0x5678) },
+        MediaShape { kind: "released", ssrc: Some(0x1234) },
+    ];
+    let out = apply_media_waivers(&found, &shapes, &waivers, &map, &sut);
+    assert_eq!(out.gating.len(), 3, "another stream, another kind, no shape: gated");
+    assert_eq!(out.sut, BTreeMap::from([(rule.to_string(), 1)]), "the named flow waived");
+    let sip = apply_waivers(&found[..1], &[], &waivers, &map, &sut);
+    assert_eq!(sip.gating.len(), 1, "a narrowed waiver covers no finding of no media shape");
 }

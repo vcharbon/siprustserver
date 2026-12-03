@@ -69,6 +69,13 @@ pub struct WaiverScope {
     /// A dialog-verdict waiver that covers only a request ending its
     /// subscription (a NOTIFY stating `terminated`).
     pub terminating: bool,
+    /// A media waiver's finding kind, as the media report names it
+    /// (`not-forwarded`); `None` = any kind. A waiver naming a kind or a
+    /// stream covers media findings alone.
+    pub kind: Option<String>,
+    /// A media waiver's stream: the SSRC the packets of the finding's flow
+    /// carry; `None` = any stream.
+    pub ssrc: Option<u32>,
     /// Human-readable reason (surfaced on registration / in the report).
     pub justification: String,
 }
@@ -86,8 +93,25 @@ impl WaiverScope {
             since: None,
             once_per_dialog: false,
             terminating: false,
+            kind: None,
+            ssrc: None,
             justification: justification.into(),
         }
+    }
+
+    /// Narrow a media waiver to the findings of `kind`, its name in the
+    /// media report (`before`, `unstated`, `not-forwarded`).
+    pub fn of_kind(mut self, kind: impl Into<String>) -> Self {
+        self.kind = Some(kind.into());
+        self
+    }
+
+    /// Narrow a media waiver to the flow whose packets carry `ssrc`: a test
+    /// that gives a shape of its own stream its own SSRC waives that shape
+    /// and nothing else of the same party.
+    pub fn on_stream(mut self, ssrc: u32) -> Self {
+        self.ssrc = Some(ssrc);
+        self
     }
 
     /// Narrow a dialog-verdict waiver to the verdicts on `method` requests.
@@ -247,11 +271,40 @@ fn inside_sut(f: &RfcFinding, entries: &[RecordedSipEntry], attr: &Attribution) 
     })
 }
 
-/// Whether `w` covers `finding`, charged to `party`: the rule matches, the
-/// position (when scoped) is the offending entry, and the party is the one the
-/// waiver names — or, for a party-less waiver, a simulated party.
-fn covers(w: &WaiverScope, finding: &RfcFinding, party: Option<&str>, attr: &Attribution) -> bool {
-    if w.rule != finding.rule {
+/// What a media finding is beside its rule: its kind's name and the SSRC
+/// its flow's packets carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MediaShape<'a> {
+    pub kind: &'a str,
+    pub ssrc: Option<u32>,
+}
+
+/// Whether `w`'s kind and stream narrowings admit a finding of `shape`: a
+/// waiver with neither admits any finding; one naming either admits a
+/// media finding of that kind and stream alone.
+fn admits(w: &WaiverScope, shape: Option<MediaShape>) -> bool {
+    match shape {
+        Some(shape) => {
+            w.kind.as_deref().is_none_or(|kind| kind == shape.kind)
+                && w.ssrc.is_none_or(|ssrc| shape.ssrc == Some(ssrc))
+        }
+        None => w.kind.is_none() && w.ssrc.is_none(),
+    }
+}
+
+/// Whether `w` covers `finding`, charged to `party`, of `shape` when it is a
+/// media finding: the rule matches, the kind and stream (when scoped) are
+/// the finding's, the position (when scoped) is the offending entry, and the
+/// party is the one the waiver names — or, for a party-less waiver, a
+/// simulated party.
+fn covers(
+    w: &WaiverScope,
+    finding: &RfcFinding,
+    party: Option<&str>,
+    attr: &Attribution,
+    shape: Option<MediaShape>,
+) -> bool {
+    if w.rule != finding.rule || !admits(w, shape) {
         return false;
     }
     if let Some(pos) = w.position {
@@ -286,31 +339,35 @@ fn survivors(
     waivers: &[WaiverState],
     attr: &Attribution,
 ) -> Waived<(RfcFinding, Option<String>)> {
-    waive(findings, &audit_wire_entries(events), waivers, attr)
+    waive(findings, &[], &audit_wire_entries(events), waivers, attr)
 }
 
 /// The gating findings ([`Waived::gating`]) that SURVIVE the waivers (marking each covering
 /// waiver used) — the shared core of both apply variants. Attribution
 /// references each finding's `offending` index into `entries` directly. Takes
 /// the PRE-EVALUATED suite output and wire entries so a caller that already
-/// built them (the finish gate) never builds them twice.
+/// built them (the finish gate) never builds them twice. `shapes` holds the
+/// shape of each media finding, in the order of `findings`; a finding past
+/// its end is no media finding.
 fn waive(
     findings: &[RfcFinding],
+    shapes: &[MediaShape],
     entries: &[RecordedSipEntry],
     waivers: &[WaiverState],
     attr: &Attribution,
 ) -> Waived<(RfcFinding, Option<String>)> {
     let mut out = Waived { gating: Vec::new(), sut: BTreeMap::new(), simulated: BTreeMap::new() };
-    for f in findings {
+    for (i, f) in findings.iter().enumerate() {
         let party = finding_party(f, entries, attr);
         let gates = !f.advisory
             || (sip_net_testkit::rfc_rule_gates_sut(&f.rule) && attr.is_sut(party.as_deref()));
         if !gates || inside_sut(f, entries, attr) {
             continue;
         }
+        let shape = shapes.get(i).copied();
         let mut waived = false;
         for w in waivers {
-            if covers(&w.scope, f, party.as_deref(), attr) {
+            if covers(&w.scope, f, party.as_deref(), attr, shape) {
                 w.used.set(true);
                 waived = true;
             }
@@ -339,7 +396,20 @@ pub(super) fn apply_waivers(
     names: &HashMap<SocketAddr, String>,
     sut: &HashSet<String>,
 ) -> Waived<(RfcFinding, Option<String>)> {
-    waive(findings, entries, waivers, &Attribution::AddrNames { names, sut })
+    waive(findings, &[], entries, waivers, &Attribution::AddrNames { names, sut })
+}
+
+/// [`apply_waivers`] over media findings, `shapes` the shape of each in
+/// their order: a waiver narrowed to a kind or a stream covers those of
+/// that kind and stream alone.
+pub(super) fn apply_media_waivers(
+    findings: &[RfcFinding],
+    shapes: &[MediaShape],
+    waivers: &[WaiverState],
+    names: &HashMap<SocketAddr, String>,
+    sut: &HashSet<String>,
+) -> Waived<(RfcFinding, Option<String>)> {
+    waive(findings, shapes, &[], waivers, &Attribution::AddrNames { names, sut })
 }
 
 /// The finding-preserving apply variant (ADR-0024 §6): the surviving structured
