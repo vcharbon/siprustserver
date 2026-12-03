@@ -5,13 +5,15 @@
 //! the callee's own early UPDATE; 199s; an optional crowd of six more
 //! described dialogs, which fills the table; then a 2xx from a live fork,
 //! with its description, with none after a reliable answer, or stating a
-//! hold, or the leg's failure. The test keeps its own table of what it sent
-//! ([`model`]) and asserts after every step that the relay's callee side
-//! was last told what the table expects, that a side is told only when what
-//! it holds changes, and that the dialogs the table drops are counted. The
-//! parties speak as their directions allow while one of the forks is
-//! attached, so the media rules judge every relay decision. Each case runs
-//! a full call, terminated and reaped, the RFC audit on.
+//! hold, or the leg's failure, its consult letting it stand or, on the first
+//! attempt, routing the call again to a callee that forks the same way: a
+//! second attempt of its own three forks. The test keeps its own table of
+//! what it sent ([`model`]) and asserts after every step that the relay's
+//! callee side was last told what the table expects, that a side is told
+//! only when what it holds changes, and that the dialogs the table drops are
+//! counted. The parties speak as their directions allow while one of the
+//! forks is attached, so the media rules judge every relay decision. Each
+//! case runs a full call, terminated and reaped, the RFC audit on.
 //!
 //! `FORKED_PROPERTY_SEED=n` runs case `n` alone; else the cases
 //! `0..FORKED_PROPERTY_CASES` (default [`CASES`]) run in turn.
@@ -37,6 +39,20 @@ const CASES: u64 = 48;
 
 /// Fork C's media address (RFC 5737).
 const FORK_C: &str = "198.51.100.22:5008";
+
+/// Each attempt's three forks: tag, media address (RFC 5737) and media party.
+const ATTEMPTS: [[(&str, &str, &str); 3]; 2] = [
+    [
+        ("fork-a", FORK_A, "fork-a-media"),
+        ("fork-b", FORK_B, "fork-b-media"),
+        ("fork-c", FORK_C, "fork-c-media"),
+    ],
+    [
+        ("fork-d", "198.51.100.23:5010", "fork-d-media"),
+        ("fork-e", "198.51.100.24:5012", "fork-e-media"),
+        ("fork-f", "198.51.100.25:5014", "fork-f-media"),
+    ],
+];
 
 /// The dialogs of the crowd: with two described forks they fill the table.
 const CROWD: usize = 6;
@@ -109,7 +125,9 @@ enum Step {
         fork: usize,
         sdp: Answer,
     },
-    Fails,
+    Fails {
+        rerouted: bool,
+    },
 }
 
 /// The description a 2xx carries.
@@ -125,6 +143,7 @@ enum Answer {
 struct Fork {
     tag: &'static str,
     at: &'static str,
+    party: &'static str,
     rseq: u32,
     a_tag: Option<String>,
     reliable_answer: bool,
@@ -134,10 +153,11 @@ struct Fork {
 }
 
 impl Fork {
-    fn new(tag: &'static str, at: &'static str) -> Self {
+    fn new(tag: &'static str, at: &'static str, party: &'static str) -> Self {
         Self {
             tag,
             at,
+            party,
             rseq: 0,
             a_tag: None,
             reliable_answer: false,
@@ -155,12 +175,13 @@ impl Fork {
 /// A case's draws: the next step given the forks as they stand. A case
 /// that plans the crowd (`planned`) has fork C state no description before
 /// its 2xx, so the described dialogs never pass the cap; `crowd` is whether
-/// the crowd is still to come.
+/// the crowd is still to come. A failure of the `first` attempt alone may be
+/// routed again.
 fn draw_step(
     draw: &mut Draw,
     forks: &[Fork],
     (planned, crowd): (bool, &mut bool),
-    step: u64,
+    (step, first): (u64, bool),
 ) -> Step {
     let live: Vec<usize> =
         (0..forks.len().min(3)).filter(|&i| forks.get(i).is_some_and(|f| f.live)).collect();
@@ -168,7 +189,7 @@ fn draw_step(
         |draw: &mut Draw| live.get(draw.below(live.len() as u64) as usize).copied().unwrap_or(0);
     if step >= EARLY_STEPS || draw.chance(1, 12) {
         if draw.chance(1, 10) {
-            return Step::Fails;
+            return Step::Fails { rerouted: first && draw.chance(1, 2) };
         }
         let fork = pick(draw);
         let reliable = forks.get(fork).is_some_and(|f| f.reliable_answer);
@@ -184,7 +205,7 @@ fn draw_step(
         return Step::Crowd;
     }
     let fork = pick(draw);
-    let Some(f) = forks.get(fork) else { return Step::Fails };
+    let Some(f) = forks.get(fork) else { return Step::Fails { rerouted: false } };
     let may_describe = !(fork == 2 && planned);
     match draw.below(10) {
         0..=3 => Step::Reliable {
@@ -325,25 +346,29 @@ fn check(forked: &Forked, model: &Model, case: &Case, told_before: (usize, usize
 }
 
 /// The parties speak for 2 s as their directions allow, while one of the
-/// three forks is attached or answered: the media rules judge what the
-/// relay forwards. A fork's stream is new at each change of its attachment
+/// attempt's three forks is attached or answered: the media rules judge
+/// what the relay forwards. `voices` are alice's player and those of the
+/// attempt's forks, whose streams are counted from `base`. A fork's stream
+/// is new at each change of its attachment, and the caller's and the
+/// attached fork's while a dialog the cap dropped earlier is attached
 /// ([`Streams`]).
 async fn speak(
     forked: &Forked,
-    model: &Model,
-    forks: &[Fork],
-    players: &[Player],
+    (model, forks): (&Model, &[Fork]),
+    (alice, voices): (&Player, &[Player]),
     streams: &mut Streams,
+    base: usize,
 ) {
     let Some(Held::At(at, callee_direction)) = model.held else { return };
     let Some(attached) = forks.iter().take(3).position(|f| f.addr() == at) else { return };
+    let returned = !model.answered
+        && forks.get(attached).and_then(|f| model.dialog(f.tag)).is_some_and(|d| d.returned);
     let clips = [ClipName::Bob, ClipName::Charlie, ClipName::Bob];
-    let parties = ["fork-a-media", "fork-b-media", "fork-c-media"];
+    let h = &forked.anchored.scene.h;
     let mut plays = Vec::new();
     if sends(reversed(callee_direction)) {
-        if let Some(alice) = players.first() {
-            plays.push(alice.say(reference_clip(ClipName::Alice), forked.anchored.at(SIDE_A)));
-        }
+        let said = (reference_clip(ClipName::Alice), forked.anchored.at(SIDE_A));
+        plays.push(streams.caller(h, alice, returned, said));
     }
     for (i, fork) in forks.iter().take(3).enumerate() {
         let own = model.dialog(fork.tag).map(|d| d.early_media);
@@ -354,11 +379,10 @@ async fn speak(
                 && model.dialog(fork.tag).is_some_and(|d| d.described)
                 && own.is_some_and(|em| sends(narrowed(em)))
         };
-        let speaker = (players.get(i + 1), clips.get(i), parties.get(i));
-        if let (true, (Some(player), Some(clip), Some(party))) = (may, speaker) {
+        if let (true, Some(player), Some(clip)) = (may, voices.get(i), clips.get(i)) {
             let said = (reference_clip(*clip), forked.anchored.at(SIDE_B));
-            let h = &forked.anchored.scene.h;
-            plays.push(streams.play(h, (i, party), player, i == attached, said));
+            let under = (i == attached, returned);
+            plays.push(streams.play(h, (base + i, fork.party), player, under, said));
         }
     }
     forked.anchored.scene.h.advance(std::time::Duration::from_secs(2)).await;
@@ -454,7 +478,7 @@ async fn play(
                     "198.51.100.46:5004",
                 ]
                 .get(n)?;
-                let mut fork = Fork::new(tag, at);
+                let mut fork = Fork::new(tag, at, tag);
                 fork.rseq = 1;
                 forked.says(183, tag, 1, Some(&answer(tag, at)), &[]).await;
                 model.states(tag, fork.addr(), true, None);
@@ -475,11 +499,9 @@ async fn play(
             model.answers(f.tag, f.addr(), direction);
             return Some(dialog);
         }
-        Step::Fails => {
-            forked.uas.respond(486, "Busy Here").await;
-            forked.anchored.scene.bob.receive("ACK").await;
-            forked.call.expect(486).await;
-            forked.anchored.scene.h.advance(HOP).await;
+        Step::Fails { rerouted } => {
+            forked.fails(rerouted).await;
+            model.fails(rerouted);
         }
     }
     None
@@ -489,52 +511,74 @@ async fn play(
 /// ended and the run's verdicts.
 async fn run_case(seed: u64) {
     let mut draw = Draw(seed);
-    let mut forked = Forked::ringing(&format!("anchored-forked-property-{seed}")).await;
+    let mut forked = Forked::consulting(&format!("anchored-forked-property-{seed}")).await;
     let why = "the relay's callee side is attached to one early dialog at a time";
     forked
         .anchored
         .scene
         .h
         .waive(WaiverScope::rule("media-sequence", why).on_party("relay").conditional());
-    let mut players = vec![forked.anchored.player("alice-media", ALICE_MEDIA).await];
-    for (name, at) in [("fork-a-media", FORK_A), ("fork-b-media", FORK_B), ("fork-c-media", FORK_C)]
-    {
-        players.push(forked.anchored.player(name, at).await);
-    }
-    let mut forks =
-        vec![Fork::new("fork-a", FORK_A), Fork::new("fork-b", FORK_B), Fork::new("fork-c", FORK_C)];
+    let alice = forked.anchored.player("alice-media", ALICE_MEDIA).await;
+    let (mut forks, mut voices) = attempt(&forked, 0).await;
+    let mut retired = Vec::new();
     let mut model = Model::default();
-    let planned = draw.chance(1, 3);
+    let mut planned = draw.chance(1, 3);
     let mut crowd = planned;
     let mut case = Case { seed, steps: Vec::new() };
     let mut streams = Streams::default();
-    let mut answered = None;
-    for n in 0..=EARLY_STEPS {
-        let step = draw_step(&mut draw, &forks, (planned, &mut crowd), n);
+    let mut answered;
+    let (mut n, mut tried) = (0, 0);
+    loop {
+        let step = draw_step(&mut draw, &forks, (planned, &mut crowd), (n, tried == 0));
         let told_before =
             (told(&forked, AnchorSideId::Callee).len(), told(&forked, AnchorSideId::Caller).len());
         case.steps.push(step.clone());
-        let terminal = matches!(step, Step::Answers { .. } | Step::Fails);
         answered = play(&mut forked, &mut model, &mut forks, &step).await;
         check(&forked, &model, &case, told_before);
-        if !matches!(step, Step::Fails) {
-            speak(&forked, &model, &forks, &players, &mut streams).await;
+        match step {
+            Step::Fails { rerouted: false } => break,
+            Step::Fails { rerouted: true } => {
+                tried += 1;
+                (n, planned, crowd) = (0, false, false);
+                let (next, spoken) = attempt(&forked, tried).await;
+                forks = next;
+                retired.extend(std::mem::replace(&mut voices, spoken));
+                continue;
+            }
+            _ => {}
         }
-        if terminal {
+        let base = tried * 3;
+        speak(&forked, (&model, &forks), (&alice, &voices), &mut streams, base).await;
+        if matches!(step, Step::Answers { .. }) {
             break;
         }
+        n += 1;
     }
     eprintln!("forked property seed {seed}: {:?}", case.steps);
     streams.assert_apart();
-    for player in players {
+    for player in std::iter::once(alice).chain(retired).chain(voices) {
         player.stop().await;
     }
     if let Some(mut dialog) = answered {
         forked.anchored.scene.hangup(&mut dialog).await;
     }
     let report = forked.anchored.finish().await;
-    let Waived { fork, relay } = streams.waived(&report);
-    eprintln!("forked property seed {seed}: waived fork-charged {fork}, relay-charged {relay}");
+    let Waived { fork, relay, returned } = streams.waived(&report);
+    eprintln!(
+        "forked property seed {seed}: waived fork-charged {fork}, relay-charged {relay}, \
+         returned {returned}"
+    );
+}
+
+/// Attempt `tried`'s three forks and their players.
+async fn attempt(forked: &Forked, tried: usize) -> (Vec<Fork>, Vec<Player>) {
+    let mut forks = Vec::new();
+    let mut voices = Vec::new();
+    for (tag, at, party) in ATTEMPTS.get(tried).copied().unwrap_or_default() {
+        voices.push(forked.anchored.player(party, at).await);
+        forks.push(Fork::new(tag, at, party));
+    }
+    (forks, voices)
 }
 
 #[tokio::test(start_paused = true)]

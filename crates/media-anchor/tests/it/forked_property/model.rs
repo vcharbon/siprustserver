@@ -2,9 +2,12 @@
 //! what the test sent, never read from the core: what the relay's callee
 //! side must hold after each message (I1, I2).
 //!
-//! - I1: the callee side holds the attached dialog's address, the answering
-//!   dialog's own, or it is closed; never an ended dialog's, never another
-//!   fork's at or after the 2xx; every closing is counted.
+//! - I1: the callee side holds a live attached dialog's address, the
+//!   answering dialog's own, or it is closed from the moment the call goes
+//!   on without that dialog: at once when it ends while others of its
+//!   attempt ring, at the next dial when its attempt fails; never another
+//!   fork's at or after the 2xx; every closing is counted. An attempt's own
+//!   failure tells nothing.
 //! - I2: attached is, among the live tracked dialogs that stated a
 //!   description, a claiming one first, then the highest rank. The rank
 //!   rises on a first description and on a new claim alone. A full table
@@ -34,6 +37,10 @@ pub struct Dialog {
     pub rank: u64,
     pub tracked: bool,
     pub live: bool,
+    /// The table dropped the dialog for room earlier in the call and took it
+    /// again: a new dialog, which states no `P-Early-Media` of its earlier
+    /// self.
+    pub returned: bool,
 }
 
 /// The test's table, and what it expects the relay to hold.
@@ -104,6 +111,7 @@ impl Model {
                     self.untracked += 1;
                     return;
                 }
+                let dropped = self.index(tag);
                 let fresh = Dialog {
                     tag: tag.to_string(),
                     at,
@@ -112,8 +120,9 @@ impl Model {
                     rank: 0,
                     tracked: true,
                     live: true,
+                    returned: dropped.is_some(),
                 };
-                if let Some(i) = self.index(tag) {
+                if let Some(i) = dropped {
                     self.dialogs.remove(i);
                 }
                 self.dialogs.push(fresh);
@@ -174,6 +183,18 @@ impl Model {
             d.live = false;
         }
         self.settle();
+    }
+
+    /// The attempt's leg failed: every one of its dialogs ends, and the
+    /// relay is told nothing. Where `rerouted`, the call dials again, and a
+    /// callee side that held an address is closed at that dial.
+    pub fn fails(&mut self, rerouted: bool) {
+        for d in &mut self.dialogs {
+            d.live = false;
+        }
+        if rerouted && matches!(self.held, Some(Held::At(..))) {
+            self.hold(Some(Held::Closed));
+        }
     }
 
     /// What the callee side holds before the answer: the attached dialog's
