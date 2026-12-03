@@ -27,6 +27,7 @@ mod media_variant;
 mod open_bound;
 mod origin_property;
 mod owed_from_birth;
+mod owned_bodies;
 mod release;
 mod reoffer;
 mod retry_after_a_challenge;

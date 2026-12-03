@@ -1,0 +1,255 @@
+//! Under an owned origin every session description the B2BUA sends on a
+//! dialog states that dialog's own origin (RFC 3264 §8, RFC 4566 §5.2),
+//! whatever reaches it: a peer's `o=` line no reader accepts, replaced as
+//! text; the answer the B2BUA composes in its own PRACK (RFC 3262 §5); and a
+//! failure final's capability description (RFC 3261 §21.4.26), no step of
+//! the session, which states the dialog's current origin and advances
+//! nothing. Each call is full, terminated and reaped, the RFC audit on,
+//! anchored on the relay and plain.
+
+use b2bua::config::{LegOrigin, OwnedOrigin};
+use b2bua_harness::{B2buaScene, B2buaSut, B2buaSutBuilder};
+use scenario_harness::{Dialog, WaiverScope};
+
+use crate::origin_property::model::{Ledger, Owned, Versions};
+use crate::scene::{Anchored, RELAY_IP};
+
+const ALICE_SID: u64 = 2890844526;
+const BOB_SID: u64 = 2808844564;
+
+fn owning(bob_port: u16) -> B2buaSutBuilder {
+    B2buaSut::route_all_to("127.0.0.1", bob_port)
+        .tune(|c| c.leg_origin = LegOrigin::Owned(OwnedOrigin::default()))
+}
+
+fn sdp(origin: &str, ip: &str, port: u16, direction: &str) -> String {
+    format!(
+        "v=0\r\no={origin}\r\ns=-\r\nc=IN IP4 {ip}\r\nt=0 0\r\nm=audio {port} RTP/AVP 0\r\na={direction}\r\n"
+    )
+}
+
+fn alice(version: u64, port: u16, direction: &str) -> String {
+    sdp(&format!("alice {ALICE_SID} {version} IN IP4 192.0.2.10"), "192.0.2.10", port, direction)
+}
+
+fn bob(version: u64, port: u16, direction: &str) -> String {
+    sdp(&format!("bob {BOB_SID} {version} IN IP4 198.51.100.20"), "198.51.100.20", port, direction)
+}
+
+/// The `o=` value of `body`.
+fn origin(body: &[u8]) -> String {
+    let text = String::from_utf8_lossy(body);
+    text.split("\r\n").find_map(|l| l.strip_prefix("o=")).expect("an o= line").to_string()
+}
+
+/// The `o=` value of `body` without its version.
+fn identity(body: &[u8]) -> Vec<String> {
+    let o = origin(body);
+    o.split(' ').enumerate().filter(|(i, _)| *i != 2).map(|(_, f)| f.to_string()).collect()
+}
+
+/// The version of `body`'s `o=` line.
+fn version(body: &[u8]) -> u64 {
+    origin(body).split(' ').nth(2).and_then(|v| v.parse().ok()).expect("a session version")
+}
+
+/// The scene of a case, anchored on the relay or plain.
+enum Stage {
+    Anchored(Box<Anchored>),
+    Plain(Box<B2buaScene>),
+}
+
+impl Stage {
+    async fn new(name: &str, anchored: bool) -> Self {
+        match anchored {
+            true => Self::Anchored(Box::new(Anchored::with(name, 8, owning).await)),
+            false => Self::Plain(Box::new(B2buaScene::with_b2bua(name, owning).await)),
+        }
+    }
+
+    fn scene(&self) -> &B2buaScene {
+        match self {
+            Self::Anchored(a) => &a.scene,
+            Self::Plain(s) => s,
+        }
+    }
+
+    /// Finish the scene, `rule` waived on alice where she breaks it on purpose.
+    async fn finish(self, alice_breaks: Option<&str>) {
+        let s = self.scene();
+        let alice = s.alice.addr();
+        if let Some(rule) = alice_breaks {
+            s.h.waive(WaiverScope::rule(rule, "alice breaks it on purpose").on_party("alice"));
+        }
+        match (self, alice_breaks) {
+            (Self::Anchored(a), Some(rule)) => {
+                drop(a.finish_with_peer_finding(&[(rule, alice)]).await)
+            }
+            (Self::Anchored(a), None) => drop(a.finish().await),
+            (Self::Plain(s), _) => drop((*s).finish().await),
+        }
+    }
+}
+
+/// Every description each party receives, judged as one session a dialog
+/// under the origin the B2BUA owns.
+struct Judge {
+    ledger: Ledger,
+    owned: Owned,
+}
+
+impl Judge {
+    fn new(s: &B2buaScene, anchored: bool) -> Self {
+        let address = if anchored { RELAY_IP.to_string() } else { s.b2bua.addr.ip().to_string() };
+        let owned = Owned { user: "-".into(), address, foreign_ids: vec![ALICE_SID, BOB_SID] };
+        Self { ledger: Ledger::default(), owned }
+    }
+
+    fn alice(&mut self, tag: Option<&str>, body: &[u8]) {
+        let dialog = tag.expect("the B2BUA's tag on alice's dialog");
+        self.ledger.received("alice", dialog, body, Versions::Exact, Some(&self.owned));
+    }
+
+    fn bob(&mut self, call_id: &str, body: &[u8]) {
+        self.ledger.received("bob", call_id, body, Versions::Exact, Some(&self.owned));
+    }
+}
+
+/// alice's call to bob answered: alice's dialog, bob's, bob's Call-ID, and
+/// the answer alice received.
+async fn answered(s: &B2buaScene, j: &mut Judge) -> (Dialog, Dialog, String, Vec<u8>) {
+    let offer = alice(1, 49170, "sendrecv");
+    let mut call = s.alice.invite(&s.bob).with_sdp(&offer).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    let call_id = uas.request().call_id().as_str().to_string();
+    j.bob(&call_id, uas.request().body());
+    uas.respond(200, "OK").with_sdp(&bob(1, 5004, "sendrecv")).await;
+    let ok = call.expect(200).await;
+    j.alice(ok.to().tag(), ok.body());
+    let a = call.ack().await;
+    s.bob.receive("ACK").await;
+    (a, uas.dialog(), call_id, ok.body().to_vec())
+}
+
+/// alice re-offers under an `o=` line whose version no 64-bit integer holds
+/// (RFC 3264 §5 bounds it): bob receives the dialog's own origin, one up.
+async fn an_unreadable_origin(anchored: bool) {
+    let stage = Stage::new(&format!("owned-bodies-unreadable-{anchored}"), anchored).await;
+    let s = stage.scene();
+    let mut j = Judge::new(s, anchored);
+    let (mut a, _b, call_id, _) = answered(s, &mut j).await;
+    let odd = sdp(
+        &format!("alice {ALICE_SID} 99999999999999999999 IN IP4 192.0.2.10"),
+        "192.0.2.10",
+        49172,
+        "sendrecv",
+    );
+    let mut reinvite = a.reinvite(Some(&odd)).await;
+    let mut at_bob = s.bob.receive("INVITE").await;
+    j.bob(&call_id, at_bob.request().body());
+    at_bob.respond(200, "OK").with_sdp(&bob(2, 5006, "sendrecv")).await;
+    let ok = reinvite.expect(200).await;
+    j.alice(ok.to().tag(), ok.body());
+    a.ack(None).await;
+    s.bob.receive("ACK").await;
+    s.hangup(&mut a).await;
+    stage.finish(Some("sdp-origin-continuity")).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_origin_no_reader_accepts_leaves_as_the_dialogs_own_plain() {
+    an_unreadable_origin(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_origin_no_reader_accepts_leaves_as_the_dialogs_own_anchored() {
+    an_unreadable_origin(true).await;
+}
+
+/// bob refuses alice's re-offer with a 488 carrying his capabilities: alice
+/// receives them under her dialog's current origin, the version the last
+/// description there stated, and the next description there is one up.
+async fn a_refusal_with_a_description(anchored: bool) {
+    let stage = Stage::new(&format!("owned-bodies-488-{anchored}"), anchored).await;
+    let s = stage.scene();
+    let mut j = Judge::new(s, anchored);
+    let (mut a, mut b, call_id, a_answer) = answered(s, &mut j).await;
+    let mut reinvite = a.reinvite(Some(&alice(2, 49172, "sendrecv"))).await;
+    let mut at_bob = s.bob.receive("INVITE").await;
+    j.bob(&call_id, at_bob.request().body());
+    at_bob.respond(488, "Not Acceptable Here").with_sdp(&bob(7, 5004, "sendrecv")).await;
+    s.bob.receive("ACK").await;
+    let refused = reinvite.expect(488).await;
+    let held = &a_answer;
+    assert_eq!(identity(refused.body()), identity(held), "the dialog's origin");
+    assert_eq!(version(refused.body()), version(held), "the version advances not");
+
+    let mut reinvite = b.reinvite(Some(&bob(2, 5004, "sendonly"))).await;
+    let mut at_alice = s.alice.receive("INVITE").await;
+    j.alice(at_alice.request().from().tag(), at_alice.request().body());
+    at_alice.respond(200, "OK").with_sdp(&alice(2, 49170, "recvonly")).await;
+    let ok = reinvite.expect(200).await;
+    j.bob(&call_id, ok.body());
+    b.ack(None).await;
+    s.alice.receive("ACK").await;
+    s.hangup(&mut a).await;
+    stage.finish(None).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failure_finals_description_states_the_dialogs_origin_and_advances_nothing_plain() {
+    a_refusal_with_a_description(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failure_finals_description_states_the_dialogs_origin_and_advances_nothing_anchored() {
+    a_refusal_with_a_description(true).await;
+}
+
+/// alice's offerless INVITE, without 100rel: bob offers in a reliable 183,
+/// which the B2BUA PRACKs itself with an answer of its own composing (RFC
+/// 3262 §5), every stream rejected (RFC 3264 §6); bob's 200 repeats the
+/// offer, alice answers in her ACK, then re-offers. Every description bob
+/// receives states his dialog's own origin, one up per change.
+async fn the_stacks_own_prack_answer(anchored: bool) {
+    let stage = Stage::new(&format!("owned-bodies-prack-{anchored}"), anchored).await;
+    let s = stage.scene();
+    let mut j = Judge::new(s, anchored);
+    let mut call = s.alice.invite(&s.bob).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    let call_id = uas.request().call_id().as_str().to_string();
+    let offer = bob(1, 5004, "sendrecv");
+    uas.respond(183, "Session Progress").with_sdp(&offer).reliable(1).await;
+    let preview = call.expect(183).await;
+    j.alice(preview.to().tag(), preview.body());
+    let mut prack = s.bob.receive("PRACK").await;
+    j.bob(&call_id, prack.request().body());
+    prack.respond(200, "OK").await;
+    uas.respond(200, "OK").with_sdp(&offer).await;
+    let ok = call.expect(200).await;
+    j.alice(ok.to().tag(), ok.body());
+    let mut a = call.ack_with(Some(&alice(1, 49170, "sendrecv"))).await;
+    let ack = s.bob.receive("ACK").await;
+    j.bob(&call_id, ack.request().body());
+    let mut reinvite = a.reinvite(Some(&alice(2, 49172, "sendrecv"))).await;
+    let mut at_bob = s.bob.receive("INVITE").await;
+    j.bob(&call_id, at_bob.request().body());
+    at_bob.respond(200, "OK").with_sdp(&bob(2, 5006, "sendrecv")).await;
+    let ok = reinvite.expect(200).await;
+    j.alice(ok.to().tag(), ok.body());
+    a.ack(None).await;
+    s.bob.receive("ACK").await;
+    s.hangup(&mut a).await;
+    assert_eq!(j.ledger.judged, 7, "every description both parties received judged");
+    stage.finish(None).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_stacks_own_prack_answer_states_the_dialogs_origin_plain() {
+    the_stacks_own_prack_answer(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_stacks_own_prack_answer_states_the_dialogs_origin_anchored() {
+    the_stacks_own_prack_answer(true).await;
+}
