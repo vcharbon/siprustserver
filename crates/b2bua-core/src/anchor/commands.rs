@@ -26,9 +26,9 @@ use crate::obligations::{Obligation, ObligationKind};
 /// that is ending, or whose caller's leg ended, tells nothing: its
 /// session's release follows. Before the answer, once every leg the call
 /// dialled has ended (its attempt failed, the failure not yet relayed nor
-/// routed again), the callee side is told nothing: a call that goes on
-/// closes it at its next dial, and one that ends releases the session.
-/// Idempotent.
+/// routed again), neither side is told anything: a call that goes on states
+/// both at its next dial, its callee side closed, and one that ends
+/// releases the session. Idempotent.
 pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     if call.state != CallModelState::Active || call.a_leg.state() == LegState::Terminated {
         return;
@@ -39,10 +39,7 @@ pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     let session = session_name(call);
     let sides = [AnchorSideId::Caller, AnchorSideId::Callee];
     for (id, now) in sides.into_iter().zip(in_effect(&anchor)) {
-        let Some(now) = now else { continue };
-        if id == AnchorSideId::Callee && failed {
-            continue;
-        }
+        let Some(now) = now.filter(|_| !failed) else { continue };
         let side = anchor.side_mut(id);
         let before = side.stated.replace(now);
         if before == Some(now) {
