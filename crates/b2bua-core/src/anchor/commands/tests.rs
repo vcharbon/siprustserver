@@ -1,8 +1,10 @@
-use call::Call;
+use call::{Call, LegState};
 
+use crate::anchor::early::{self, EarlyKey, Provisional};
 use crate::anchor::tests::{addr, anchored, commands, session};
 use crate::anchor::{
-    anchor_on_leg, state_far_addresses, AnchorCommand, AnchorSideId, Direction, Far,
+    anchor_of, anchor_on_leg, set_anchor, state_far_addresses, AnchorCommand, AnchorSideId,
+    Direction, Far, PartyAddress, Statement,
 };
 use crate::effects::{BufferedObservabilityEffect, HandlerEffects};
 use crate::rules::relay::{Author, Carried};
@@ -166,6 +168,84 @@ fn a_partys_rtcp_attribute_is_told_as_its_rtcp_address() {
     let rtcp = Some(addr("192.0.2.10:53020"));
     let told = Far::new(session(), AnchorSideId::Caller, addr(ALICE), rtcp, Direction::SendRecv);
     assert_eq!(cross(&mut call, &caller, Carried::Opening, &offer), vec![AnchorCommand::Far(told)]);
+}
+
+/// The relay's address of a party receiving at `at`, RTCP on the port above.
+fn statement(at: &str) -> Statement {
+    let rtp = addr(at);
+    let far =
+        PartyAddress::At { rtp, rtcp: Some(addr(&format!("{}:{}", rtp.ip(), rtp.port() + 1))) };
+    Statement { far: Some(far), direction: Direction::SendRecv, rtcp_mux: false }
+}
+
+/// `call` once the early dialog `tag` of `leg` stated a description received
+/// at `at`, and what the turn closing then tells the shell.
+fn early_described(call: &mut Call, leg: &str, tag: &str, at: &str) -> HandlerEffects {
+    let mut anchor = anchor_of(call).unwrap();
+    let said = Provisional { stated: Some(statement(at)), early_media: None };
+    early::provisional(&mut anchor, &EarlyKey::new(leg, tag), said);
+    set_anchor(call, &anchor);
+    turn_closes(call)
+}
+
+/// `call` once the INVITE that dialled `leg` took a failure final, and what
+/// the turn closing then tells the shell.
+fn leg_fails(call: &mut Call, leg: &str) -> HandlerEffects {
+    let ended = call.b_legs.iter_mut().find(|l| l.leg_id == leg).unwrap();
+    call::testkit::stage_leg(ended, LegState::Terminated);
+    let mut anchor = anchor_of(call).unwrap();
+    early::leg_failed(&mut anchor, leg);
+    set_anchor(call, &anchor);
+    turn_closes(call)
+}
+
+/// What the turn closing tells the shell of `call`.
+fn turn_closes(call: &mut Call) -> HandlerEffects {
+    let mut effects = HandlerEffects::new();
+    state_far_addresses(call, &mut effects);
+    effects
+}
+
+/// A call whose first leg rings, alice told at [`ALICE`] and the leg's early
+/// dialog `fork-a` at [`BOB`].
+fn ringing() -> Call {
+    let mut call = anchored();
+    let caller = call.a_leg.leg_id.clone();
+    cross(&mut call, &caller, Carried::Opening, &description("192.0.2.10", 49170, ""));
+    call.b_legs.push(call::testkit::dialled_leg(CALLEE, "own-1"));
+    let told = early_described(&mut call, CALLEE, "fork-a", BOB);
+    assert_eq!(commands(&told), vec![far(AnchorSideId::Callee, BOB, Direction::SendRecv)]);
+    call
+}
+
+/// The attempt's own failure (its one leg fails, the failure consult
+/// pending) tells the relay nothing; the call going on to a second attempt
+/// closes the callee side at the dial, counted once, and that attempt's
+/// first described dialog opens it.
+#[test]
+fn an_attempts_failure_tells_nothing_and_the_next_dial_closes_the_callee_side() {
+    let mut call = ringing();
+    let failed = leg_fails(&mut call, CALLEE);
+    assert_eq!((commands(&failed), closings(&failed)), (vec![], 0), "the failure tells nothing");
+    call.b_legs.push(call::testkit::dialled_leg("b-2", "own-2"));
+    let dialled = turn_closes(&mut call);
+    assert_eq!((commands(&dialled), closings(&dialled)), (vec![closed(AnchorSideId::Callee)], 1));
+    let again = turn_closes(&mut call);
+    assert_eq!((commands(&again), closings(&again)), (vec![], 0), "told once");
+    let carol = "198.51.100.30:5006";
+    let opened = early_described(&mut call, "b-2", "fork-c", carol);
+    assert_eq!(commands(&opened), vec![far(AnchorSideId::Callee, carol, Direction::SendRecv)]);
+}
+
+/// A leg that fails while another leg of the call rings closes the callee
+/// side at once when no dialog left stated a description.
+#[test]
+fn a_leg_that_fails_while_another_rings_closes_the_callee_side_at_once() {
+    let mut call = ringing();
+    call.b_legs.push(call::testkit::dialled_leg("b-2", "own-2"));
+    assert_eq!(commands(&turn_closes(&mut call)), vec![], "b-2 states nothing yet");
+    let failed = leg_fails(&mut call, CALLEE);
+    assert_eq!((commands(&failed), closings(&failed)), (vec![closed(AnchorSideId::Callee)], 1));
 }
 
 /// A party naming a domain is told unaddressed once: a later change of its

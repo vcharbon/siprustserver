@@ -9,6 +9,7 @@
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -16,7 +17,9 @@ use b2bua::anchor::{
     AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, AnchorSideId, Answer, Direction, Far,
     Open, Probe, Unreachable,
 };
-use b2bua_harness::{stated_by_response, B2buaSut};
+use b2bua::decision::test_adapter::route_to;
+use b2bua::decision::{CallTreatment, NewCallResponse, RouteDecision, ScriptedDecisionEngine};
+use b2bua_harness::{stated_by_response, B2buaSut, B2buaSutBuilder};
 use media_anchor::RelayAnchor;
 use media_harness::player::Player;
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
@@ -80,6 +83,14 @@ pub struct Forked {
     told: Arc<Mutex<Vec<Far>>>,
     pub call: ClientInvite,
     pub uas: ServerTxn,
+    /// Whether the next failure consult routes the call to bob again; a
+    /// scene of [`ringing`](Self::ringing) consults on no failure.
+    reroute: Arc<AtomicBool>,
+}
+
+/// A route to bob at `bob_port` whose failure is consulted.
+fn consulted_route(bob_port: u16) -> RouteDecision {
+    RouteDecision { callback_context: Some("forked".into()), ..route_to("127.0.0.1", bob_port) }
 }
 
 impl Forked {
@@ -91,10 +102,38 @@ impl Forked {
 
     /// [`ringing`](Self::ringing), alice's INVITE offering `offer`.
     pub async fn ringing_offering(name: &str, offer: &str) -> Self {
+        let route = |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port);
+        Self::dialled(name, offer, Arc::default(), route).await
+    }
+
+    /// [`ringing`](Self::ringing), each failure of a leg consulted: the
+    /// consult routes the call to bob again where [`fails`](Self::fails)
+    /// asks it, else lets the failure stand.
+    pub async fn consulting(name: &str) -> Self {
+        let reroute = Arc::new(AtomicBool::new(false));
+        let asked = reroute.clone();
+        let route = move |bob_port| {
+            let decision = ScriptedDecisionEngine::builder()
+                .fallback(move |_| NewCallResponse::Route(consulted_route(bob_port)))
+                .on_failure(move |_| match asked.swap(false, Ordering::SeqCst) {
+                    true => CallTreatment::Route(consulted_route(bob_port)),
+                    false => CallTreatment::Relay { label: None },
+                })
+                .build();
+            B2buaSut::builder(Arc::new(decision))
+        };
+        Self::dialled(name, OFFER, reroute, route).await
+    }
+
+    async fn dialled(
+        name: &str,
+        offer: &str,
+        reroute: Arc<AtomicBool>,
+        route: impl FnOnce(u16) -> B2buaSutBuilder,
+    ) -> Self {
         let told = Arc::new(Mutex::new(Vec::new()));
         let kept = told.clone();
         let port = move |anchor| Arc::new(Recording { anchor, told: kept }) as Arc<dyn AnchorPort>;
-        let route = |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port);
         let anchored = Anchored::through(name, 8, port, route).await;
         let scene = &anchored.scene;
         let call = scene
@@ -106,7 +145,23 @@ impl Forked {
             .send()
             .await;
         let uas = scene.bob.receive("INVITE").await;
-        Self { anchored, told, call, uas }
+        Self { anchored, told, call, uas, reroute }
+    }
+
+    /// Bob's 486 to the INVITE that rings: on a [`consulting`](Self::consulting)
+    /// scene, where `rerouted` the consult dials bob again and his new INVITE
+    /// rings, else alice gets the 486.
+    pub async fn fails(&mut self, rerouted: bool) {
+        self.reroute.store(rerouted, Ordering::SeqCst);
+        self.uas.respond(486, "Busy Here").await;
+        self.anchored.scene.bob.receive("ACK").await;
+        match rerouted {
+            true => self.uas = self.anchored.scene.bob.receive("INVITE").await,
+            false => {
+                self.call.expect(486).await;
+            }
+        }
+        self.anchored.scene.h.advance(HOP).await;
     }
 
     /// Fork `tag`'s reliable provisional `code` numbered `rseq`, carrying
