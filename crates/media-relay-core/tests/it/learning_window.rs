@@ -1,8 +1,11 @@
-//! A learned side's learning window, one case per behaviour measured on the
-//! reference relay: the window opens at the statement, a source whose rank
+//! A learned side's learning window: one case per behaviour measured on the
+//! reference relay (the window opens at the statement, a source whose rank
 //! is at least the best admitted in it is admitted and held, the source held
 //! at its end is final, and after an empty window the first source to send
-//! is final at once.
+//! is final at once), and the cases of datagrams given after one of a later
+//! instant: the window ends at the first datagram at or past its end, of
+//! either component, and a datagram read before the statement that opened
+//! it is refused.
 
 use std::net::SocketAddr;
 
