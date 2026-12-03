@@ -22,7 +22,9 @@
 //! send after it is held and final at once. A datagram the directions
 //! withhold counts as its source sending. The window ends at the first
 //! datagram at or past its end, so a datagram of an older instant given
-//! after it finds it ended.
+//! after it finds it ended. A datagram of an instant older than the
+//! statement that opened the window is refused: it holds nothing and ends
+//! nothing.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -59,6 +61,32 @@ impl Rank {
     }
 }
 
+/// A learned side's window: the instant of the statement that opened it,
+/// and whether a datagram at or past its end has ended it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Window {
+    opened: Duration,
+    ended: bool,
+}
+
+impl Window {
+    fn opening_at(now: Duration) -> Self {
+        Self { opened: now, ended: false }
+    }
+
+    /// Whether `now` is older than the statement that opened the window.
+    fn predates(self, now: Duration) -> bool {
+        now < self.opened
+    }
+
+    /// Whether the window is open at `now`; a `now` at or past its end ends
+    /// it.
+    fn open_at(&mut self, now: Duration) -> bool {
+        self.ended |= now >= self.opened.saturating_add(LEARNING_WINDOW);
+        !self.ended
+    }
+}
+
 /// The source a learned side holds on a component, and its rank: the best
 /// rank admitted in the window, the source admitted last having it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +112,10 @@ impl SideState {
         if stated.source == Source::Stated {
             return if expected == Some(src) { Ok(()) } else { Err(DropReason::StrictSource) };
         }
-        let learning = self.learning_at(now);
+        if self.window.predates(now) {
+            return Err(DropReason::StrictSource);
+        }
+        let learning = self.window.open_at(now);
         let rank = Rank::of(src, expected);
         let held = self.held_mut(component);
         let admitted = match *held {
@@ -120,18 +151,8 @@ impl SideState {
         if !keeps_sources {
             self.held_rtp = None;
             self.held_rtcp = None;
-            self.window_ends = Some(now.saturating_add(LEARNING_WINDOW));
+            self.window = Window::opening_at(now);
         }
-    }
-
-    /// Whether the side's window is open at `now`; a `now` at or past its
-    /// end ends it.
-    fn learning_at(&mut self, now: Duration) -> bool {
-        let open = self.window_ends.is_some_and(|end| now < end);
-        if !open {
-            self.window_ends = None;
-        }
-        open
     }
 
     fn held_mut(&mut self, component: Component) -> &mut Option<Held> {

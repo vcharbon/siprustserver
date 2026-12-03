@@ -9,7 +9,7 @@ use crate::answers::DropReason;
 use crate::counters::SideCounters;
 use crate::direction::Direction;
 use crate::ids::{Component, PortPair, Side};
-use crate::source::Held;
+use crate::source::{Held, Window};
 
 /// The far address a side's controller states: where the far party said it
 /// receives, and so sends from (symmetric RTP, RFC 4961): the connection
@@ -64,9 +64,8 @@ impl FarAddress {
     }
 }
 
-/// One side of a session. `held_rtp`, `held_rtcp` and `window_ends` are a
-/// learned side's (`source`); `window_ends` is `None` once the window
-/// ended.
+/// One side of a session. `held_rtp`, `held_rtcp` and `window` are a
+/// learned side's (`source`); `window` is set at the side's first statement.
 #[derive(Debug, Clone)]
 pub(crate) struct SideState {
     pub(crate) pair_index: u16,
@@ -74,7 +73,7 @@ pub(crate) struct SideState {
     pub(crate) stated: Option<FarAddress>,
     pub(crate) held_rtp: Option<Held>,
     pub(crate) held_rtcp: Option<Held>,
-    pub(crate) window_ends: Option<Duration>,
+    pub(crate) window: Window,
     pub(crate) counters: SideCounters,
 }
 
@@ -86,7 +85,7 @@ impl SideState {
             stated: None,
             held_rtp: None,
             held_rtcp: None,
-            window_ends: None,
+            window: Window::default(),
             counters: SideCounters::default(),
         }
     }
