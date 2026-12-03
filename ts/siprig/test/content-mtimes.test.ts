@@ -135,6 +135,22 @@ describe("content-mtimes gives each path the time its content was first built at
     })
   }
 
+  it("refuses a link that names a directory, saying so, and replaces no other link", () => {
+    const dir = scratchTree({ "src/a.rs": "a\n", "src/d/b.rs": "b\n", "src/dl": { link: "d" }, "src/good.rs": { link: "a.rs" } })
+    const out = step(dir)
+    expect({ status: out.status, said: out.stderr.includes("src/dl names a directory"), good: fs.lstatSync(path.join(dir, "src/good.rs")).isSymbolicLink() })
+      .toEqual({ status: 1, said: true, good: true })
+  })
+
+  it("checks every link before it replaces one: the good link stays a link whichever of the two the walk meets first", () => {
+    const kept = ([["a.rs", "nowhere.rs"], ["nowhere.rs", "a.rs"]] as const).map(([one, two]) => {
+      const dir = scratchTree({ "src/a.rs": "a\n", "src/one.rs": { link: one }, "src/two.rs": { link: two } })
+      const good = path.join(dir, one === "a.rs" ? "src/one.rs" : "src/two.rs")
+      return { status: step(dir).status, link: fs.lstatSync(good).isSymbolicLink() }
+    })
+    expect(kept).toEqual([{ status: 1, link: true }, { status: 1, link: true }])
+  })
+
   it("refuses a tree that is no directory, exit 2", () => {
     const out = spawnSync(STEP, ["/nonexistent/tree", "/nonexistent/target"], { encoding: "utf8" })
     expect({ status: out.status, named: out.stderr.includes("/nonexistent/tree") }).toEqual({ status: 2, named: true })
