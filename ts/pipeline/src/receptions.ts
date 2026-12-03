@@ -1,7 +1,7 @@
 /**
  * What each leg's scripted actor received, and what it sent, one summary per
  * datagram, read off the run's recording: which step claimed it, its start line
- * and CSeq number and method, its From and Record-Route, and the subscription state,
+ * and CSeq number and method, its instant, its From and Record-Route, and the subscription state,
  * sipfrag status and session origin it carries; and the one order across both
  * directions a rule reads, a BYE ahead of the INVITE's final. The run-side
  * facts a rule reads beside a confrontation row, which states only the one
@@ -44,6 +44,7 @@ export const receptionOf = (message: Bundle.RecordedMessage): Reception | undefi
     ...(start.kind === "request" ? { method: start.method } : { status: start.status }),
     cseqMethod,
     ...(cseq === undefined ? {} : { cseq }),
+    atUs: message.at_us,
     ...(state === undefined || state === "" ? {} : { subscriptionState: state }),
     ...(frag === null ? {} : { fragStatus: Number(frag[1]) }),
     ...(origin === undefined ? {} : { origin }),

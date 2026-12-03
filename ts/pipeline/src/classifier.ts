@@ -199,6 +199,12 @@ export interface Reception {
   readonly cseqMethod: string
   /** The CSeq number as the run's wire carried it; absent where the datagram states none readable. */
   readonly cseq?: number
+  /**
+   * The instant the leg's actor recorded it, in µs from the start of the run:
+   * one clock across every leg of the run (`at_us`); absent where a reader
+   * states none.
+   */
+  readonly atUs?: number
   /** The Subscription-State's state token, lowercased (RFC 6665 §8.2.3), where it carries one. */
   readonly subscriptionState?: string
   /** The status line a `message/sipfrag` body states (RFC 3420), where it carries one. */
