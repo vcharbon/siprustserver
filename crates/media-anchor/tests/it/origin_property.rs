@@ -1,0 +1,376 @@
+//! A property of the session each dialog of a call carries (RFC 3264 §8,
+//! RFC 4566 §5.2): drawn calls, anchored on the relay or plain, whose
+//! parties change their own `o=` line as they go (a username, an address, an
+//! address type, a sess-id). Each call is an INVITE, a re-route to a second
+//! callee leg or none, unreliable 183 previews, the 2xx, then re-INVITEs each
+//! way, an UPDATE, a hold and its resume, an offerless re-INVITE and a refused
+//! re-offer, in a drawn order, and the BYE. The test reads every description
+//! the B2BUA sends each party and holds it to the last one that party
+//! received on the same dialog: one identity a dialog, the version one up on
+//! a changed description and one up or the same on an unchanged one. Each
+//! case runs a full call, terminated and reaped, the RFC audit on; a party's
+//! own deviation is waived on that party alone.
+//!
+//! `ORIGIN_PROPERTY_SEED=n` runs case `n` alone; else the cases
+//! `0..ORIGIN_PROPERTY_CASES` (default [`CASES`]) run in turn.
+
+mod model;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use b2bua::decision::test_adapter::route_to;
+use b2bua::decision::{CallTreatment, NewCallResponse, RouteDecision, ScriptedDecisionEngine};
+use b2bua_harness::{B2buaScene, B2buaSut, B2buaSutBuilder};
+use scenario_harness::{Dialog, WaiverScope};
+use sip_message::generators::InDialogMethod;
+use sip_message::{SipRequest, SipResponse};
+
+use crate::scene::Anchored;
+use model::{Draw, Ledger, Mutation, Party, Versions};
+
+/// The cases one run draws by default.
+const CASES: u64 = 24;
+
+/// The most in-dialog steps a case draws.
+const STEPS: u64 = 6;
+
+/// The rule a party that changes its own `o=` line breaks on its own leg.
+const ORIGIN_RULE: &str = "sdp-origin-continuity";
+
+/// What the B2BUA states of the origin on a leg.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// The stack's default: each description states its author's origin,
+    /// restated under the session the dialog carries.
+    Authored,
+}
+
+impl Mode {
+    /// Whether a party's version may also stray from its own description.
+    fn versions_drawn(self) -> bool {
+        false
+    }
+
+    fn versions(self) -> Versions {
+        Versions::Rfc
+    }
+
+    fn builder(self, bob_port: u16, reroute: Arc<AtomicBool>) -> B2buaSutBuilder {
+        let engine = ScriptedDecisionEngine::builder()
+            .fallback(move |_| NewCallResponse::Route(consulted(bob_port)))
+            .on_failure(move |_| match reroute.swap(false, Ordering::SeqCst) {
+                true => CallTreatment::Route(consulted(bob_port)),
+                false => CallTreatment::Relay { label: None },
+            })
+            .build();
+        B2buaSut::builder(Arc::new(engine))
+    }
+}
+
+/// A route to bob at `bob_port` whose failure is consulted.
+fn consulted(bob_port: u16) -> RouteDecision {
+    RouteDecision { callback_context: Some("origin".into()), ..route_to("127.0.0.1", bob_port) }
+}
+
+/// The scene of one case: anchored on the relay, or plain.
+enum Stage {
+    Anchored(Box<Anchored>),
+    Plain(B2buaScene),
+}
+
+impl Stage {
+    async fn new(name: &str, anchored: bool, mode: Mode, reroute: Arc<AtomicBool>) -> Self {
+        let build = move |bob_port| mode.builder(bob_port, reroute);
+        match anchored {
+            true => Self::Anchored(Box::new(Anchored::with(name, 8, build).await)),
+            false => Self::Plain(B2buaScene::with_b2bua(name, build).await),
+        }
+    }
+
+    fn scene(&self) -> &B2buaScene {
+        match self {
+            Self::Anchored(a) => &a.scene,
+            Self::Plain(s) => s,
+        }
+    }
+
+    async fn finish(self) {
+        match self {
+            Self::Anchored(a) => drop(a.finish().await),
+            Self::Plain(s) => drop(s.finish().await),
+        }
+    }
+}
+
+/// The ledger of a case and how it judges.
+struct Judge {
+    ledger: Ledger,
+    versions: Versions,
+}
+
+impl Judge {
+    fn to_alice(&mut self, tag: Option<&str>, body: &[u8]) {
+        let dialog = tag.expect("the B2BUA's tag on alice's dialog").to_string();
+        self.ledger.received("alice", &dialog, body, self.versions, None);
+    }
+
+    /// A response the B2BUA sent alice: its dialog is the B2BUA's To tag.
+    fn alice_response(&mut self, resp: &SipResponse) {
+        self.to_alice(resp.to().tag(), resp.body());
+    }
+
+    /// A request the B2BUA sent alice: its dialog is the B2BUA's From tag.
+    fn alice_request(&mut self, req: &SipRequest) {
+        self.to_alice(req.from().tag(), req.body());
+    }
+
+    /// A message the B2BUA sent bob on the leg of `call_id`.
+    fn to_bob(&mut self, call_id: &str, body: &[u8]) {
+        self.ledger.received("bob", call_id, body, self.versions, None);
+    }
+}
+
+/// One in-dialog step of a case.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    AliceReoffers,
+    BobReoffers,
+    AliceUpdates,
+    HoldAndResume,
+    Offerless,
+    Refused,
+}
+
+impl Step {
+    fn drawn(d: &mut Draw) -> Self {
+        match d.below(6) {
+            0 => Self::AliceReoffers,
+            1 => Self::BobReoffers,
+            2 => Self::AliceUpdates,
+            3 => Self::HoldAndResume,
+            4 => Self::Offerless,
+            _ => Self::Refused,
+        }
+    }
+}
+
+/// The parties' sessions and the draw that moves them.
+struct Writers {
+    draw: Draw,
+    alice: Party,
+    bob: Party,
+    versions: bool,
+}
+
+impl Writers {
+    fn alice(&mut self, direction: &str) -> String {
+        let (moves, mutation) = (self.draw.chance(1, 2), self.draw.mutation(self.versions));
+        self.alice.describe(moves, direction, mutation)
+    }
+
+    fn bob(&mut self, direction: &str) -> String {
+        let (moves, mutation) = (self.draw.chance(1, 2), self.draw.mutation(self.versions));
+        self.bob.describe(moves, direction, mutation)
+    }
+}
+
+/// Alice's re-INVITE offering in `offered`, bob answering in `answered`.
+async fn alice_reoffers(
+    s: &B2buaScene,
+    (a, w, j): (&mut Dialog, &mut Writers, &mut Judge),
+    (offered, answered): (&str, &str),
+) {
+    let offer = w.alice(offered);
+    let mut reinvite = a.reinvite(Some(&offer)).await;
+    let mut at_bob = s.bob.receive("INVITE").await;
+    j.to_bob(at_bob.request().call_id().as_str(), at_bob.request().body());
+    let answer = w.bob(answered);
+    at_bob.respond(200, "OK").with_sdp(&answer).await;
+    let ok = reinvite.expect(200).await;
+    j.alice_response(&ok);
+    a.ack(None).await;
+    s.bob.receive("ACK").await;
+}
+
+/// One in-dialog step, alice on `a`, bob on `b`.
+async fn step(
+    s: &B2buaScene,
+    (a, b): (&mut Dialog, &mut Dialog),
+    (w, j): (&mut Writers, &mut Judge),
+    step: Step,
+) {
+    match step {
+        Step::AliceReoffers => alice_reoffers(s, (a, w, j), ("sendrecv", "sendrecv")).await,
+        Step::HoldAndResume => {
+            alice_reoffers(s, (&mut *a, &mut *w, &mut *j), ("sendonly", "recvonly")).await;
+            alice_reoffers(s, (a, w, j), ("sendrecv", "sendrecv")).await;
+        }
+        Step::BobReoffers => {
+            let offer = w.bob("sendrecv");
+            let mut reinvite = b.reinvite(Some(&offer)).await;
+            let mut at_alice = s.alice.receive("INVITE").await;
+            j.alice_request(at_alice.request());
+            let answer = w.alice("sendrecv");
+            at_alice.respond(200, "OK").with_sdp(&answer).await;
+            let ok = reinvite.expect(200).await;
+            j.to_bob(ok.call_id().as_str(), ok.body());
+            b.ack(None).await;
+            s.alice.receive("ACK").await;
+        }
+        Step::AliceUpdates => {
+            let offer = w.alice("sendrecv");
+            let mut update = a.request(InDialogMethod::Update, Some(&offer)).await;
+            let mut at_bob = s.bob.receive("UPDATE").await;
+            j.to_bob(at_bob.request().call_id().as_str(), at_bob.request().body());
+            let answer = w.bob("sendrecv");
+            at_bob.respond(200, "OK").with_sdp(&answer).await;
+            let ok = update.expect(200).await;
+            j.alice_response(&ok);
+        }
+        Step::Offerless => {
+            let mut reinvite = a.reinvite(None).await;
+            let mut at_bob = s.bob.receive("INVITE").await;
+            let offer = w.bob("sendrecv");
+            at_bob.respond(200, "OK").with_sdp(&offer).await;
+            let ok = reinvite.expect(200).await;
+            j.alice_response(&ok);
+            let answer = w.alice("sendrecv");
+            a.ack(Some(&answer)).await;
+            let ack = s.bob.receive("ACK").await;
+            j.to_bob(ack.request().call_id().as_str(), ack.request().body());
+        }
+        Step::Refused => {
+            let offer = w.alice("sendrecv");
+            let mut reinvite = a.reinvite(Some(&offer)).await;
+            let mut at_bob = s.bob.receive("INVITE").await;
+            j.to_bob(at_bob.request().call_id().as_str(), at_bob.request().body());
+            at_bob.respond(488, "Not Acceptable Here").await;
+            s.bob.receive("ACK").await;
+            reinvite.expect(488).await;
+        }
+    }
+}
+
+async fn run_case(seed: u64, mode: Mode) {
+    let mut draw = Draw(seed);
+    let anchored = draw.chance(1, 2);
+    let rerouted = draw.chance(1, 3);
+    let reroute = Arc::new(AtomicBool::new(false));
+    let name = format!("origin-property-{seed}");
+    let stage = Stage::new(&name, anchored, mode, reroute.clone()).await;
+    let s = stage.scene();
+    let mut w = Writers {
+        draw,
+        alice: Party::new("alice", 2890844526, "192.0.2.10", 49170),
+        bob: Party::new("bob", 2808844564, "198.51.100.20", 5004),
+        versions: mode.versions_drawn(),
+    };
+    let mut j = Judge { ledger: Ledger::default(), versions: mode.versions() };
+    let mut steps = Vec::new();
+
+    let offer = w.alice.describe(false, "sendrecv", Mutation::None);
+    let mut call = s.alice.invite(&s.bob).with_sdp(&offer).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    j.to_bob(uas.request().call_id().as_str(), uas.request().body());
+    if rerouted {
+        if w.draw.chance(1, 2) {
+            let preview = w.bob("sendrecv");
+            uas.respond(183, "Session Progress").with_sdp(&preview).await;
+            j.alice_response(&call.expect(183).await);
+        }
+        reroute.store(true, Ordering::SeqCst);
+        uas.respond(486, "Busy Here").await;
+        s.bob.receive("ACK").await;
+        uas = s.bob.receive("INVITE").await;
+        j.to_bob(uas.request().call_id().as_str(), uas.request().body());
+        w.bob = Party::new("bob", 2808845564, "198.51.100.21", 5006);
+    }
+    for _ in 0..w.draw.below(3) {
+        let preview = w.bob("sendrecv");
+        uas.respond(183, "Session Progress").with_sdp(&preview).await;
+        j.alice_response(&call.expect(183).await);
+    }
+    let answer = w.bob("sendrecv");
+    uas.respond(200, "OK").with_sdp(&answer).await;
+    j.alice_response(&call.expect(200).await);
+    let mut a = call.ack().await;
+    s.bob.receive("ACK").await;
+    let mut b = uas.dialog();
+    for _ in 0..1 + w.draw.below(STEPS) {
+        let drawn = Step::drawn(&mut w.draw);
+        steps.push(drawn);
+        step(s, (&mut a, &mut b), (&mut w, &mut j), drawn).await;
+    }
+    s.hangup(&mut a).await;
+    eprintln!(
+        "origin property {mode:?} seed {seed}: anchored {anchored}, rerouted {rerouted}, \
+         steps {steps:?}, {} descriptions judged",
+        j.ledger.judged
+    );
+    for (party, writer) in [("alice", &w.alice), ("bob", &w.bob)] {
+        if writer.deviated {
+            let why = "the party changes its own o= line on purpose";
+            s.h.waive(WaiverScope::rule(ORIGIN_RULE, why).on_party(party));
+        }
+    }
+    stage.finish().await;
+}
+
+fn seeds() -> Vec<u64> {
+    let one = std::env::var("ORIGIN_PROPERTY_SEED").ok().and_then(|s| s.parse::<u64>().ok());
+    let cases =
+        std::env::var("ORIGIN_PROPERTY_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(CASES);
+    one.map_or_else(|| (0..cases).collect(), |seed| vec![seed])
+}
+
+#[tokio::test(start_paused = true)]
+async fn by_default_each_dialog_carries_one_session_whatever_its_author_writes() {
+    for seed in seeds() {
+        run_case(seed, Mode::Authored).await;
+    }
+}
+
+/// The shape of RFC 3264 §8 a party breaks most often: its re-offer keeps
+/// its sess-id, raises its version and changes its `o=` username and
+/// address. The far party receives it under the session it holds.
+async fn a_reoffer_changing_its_username_and_address(anchored: bool, mode: Mode) {
+    let name = format!("origin-reoffer-username-address-{anchored}");
+    let stage = Stage::new(&name, anchored, mode, Arc::new(AtomicBool::new(false))).await;
+    let s = stage.scene();
+    let mut alice = Party::new("alice", 2890844526, "192.0.2.10", 49170);
+    let mut bob = Party::new("bob", 2808844564, "198.51.100.20", 5004);
+    let mut j = Judge { ledger: Ledger::default(), versions: mode.versions() };
+    let offer = alice.describe(false, "sendrecv", Mutation::None);
+    let mut call = s.alice.invite(&s.bob).with_sdp(&offer).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    j.to_bob(uas.request().call_id().as_str(), uas.request().body());
+    uas.respond(200, "OK").with_sdp(&bob.describe(false, "sendrecv", Mutation::None)).await;
+    j.alice_response(&call.expect(200).await);
+    let mut a = call.ack().await;
+    s.bob.receive("ACK").await;
+
+    let reoffer = alice.describe(true, "sendrecv", Mutation::UsernameAndAddress);
+    let mut reinvite = a.reinvite(Some(&reoffer)).await;
+    let mut at_bob = s.bob.receive("INVITE").await;
+    j.to_bob(at_bob.request().call_id().as_str(), at_bob.request().body());
+    at_bob.respond(200, "OK").with_sdp(&bob.describe(false, "sendrecv", Mutation::None)).await;
+    j.alice_response(&reinvite.expect(200).await);
+    a.ack(None).await;
+    s.bob.receive("ACK").await;
+
+    s.hangup(&mut a).await;
+    let why = "alice changes her o= username and address on her re-offer";
+    s.h.waive(WaiverScope::rule(ORIGIN_RULE, why).on_party("alice"));
+    stage.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn by_default_a_reoffer_changing_its_username_and_address_is_restated_plain() {
+    a_reoffer_changing_its_username_and_address(false, Mode::Authored).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn by_default_a_reoffer_changing_its_username_and_address_is_restated_anchored() {
+    a_reoffer_changing_its_username_and_address(true, Mode::Authored).await;
+}
