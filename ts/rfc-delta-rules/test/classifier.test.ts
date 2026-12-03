@@ -14,8 +14,9 @@ const step = (id: string, leg: string, op: "send" | "expect", over: Partial<Clas
   ({ id, leg, op, auto: false, optional: false, inDialog: true, ...over })
 
 /**
- * Bob releases the call, Alice's BYE crosses the system's, and the capture
- * relays both answers end to end; in the run, the system answers Bob's BYE 200.
+ * Bob releases the call, Alice's BYE crosses the system's 10 ms later, and the
+ * capture relays both answers end to end; in the run, Bob's BYE leaves first
+ * and the system answers it 200.
  */
 const crossedTeardown: Classifier.CaseContext = {
   pack: undefined,
@@ -24,14 +25,14 @@ const crossedTeardown: Classifier.CaseContext = {
     calls: 1,
     attempts: [{ call: "c1", callerLeg: "A", leg: "B", status: 200 }],
     steps: [
-      step("s19", "B", "send", { method: "BYE" }),
-      step("s21", "A", "expect", { method: "BYE" }),
-      step("s22", "A", "send", { method: "BYE" }),
-      step("s23", "B", "expect", { method: "BYE" }),
-      step("s24", "B", "send", { status: 481, cseqMethod: "BYE" }),
-      step("s25", "A", "expect", { status: 481, cseqMethod: "BYE" }),
-      step("s26", "A", "send", { status: 501, cseqMethod: "BYE" }),
-      step("s27", "B", "expect", { status: 501, cseqMethod: "BYE" })
+      step("s19", "B", "send", { method: "BYE", atUs: 1_000 }),
+      step("s21", "A", "expect", { method: "BYE", atUs: 2_000 }),
+      step("s22", "A", "send", { method: "BYE", atUs: 11_000 }),
+      step("s23", "B", "expect", { method: "BYE", atUs: 12_000 }),
+      step("s24", "B", "send", { status: 481, cseqMethod: "BYE", atUs: 13_000 }),
+      step("s25", "A", "expect", { status: 481, cseqMethod: "BYE", atUs: 14_000 }),
+      step("s26", "A", "send", { status: 501, cseqMethod: "BYE", atUs: 15_000 }),
+      step("s27", "B", "expect", { status: 501, cseqMethod: "BYE", atUs: 16_000 })
     ]
   },
   run: {
@@ -40,8 +41,11 @@ const crossedTeardown: Classifier.CaseContext = {
     legsTornDownBySystem: 1,
     sentRSeqs: new Map(),
     openers: new Map(),
-    receptions: new Map([["B", [{ status: 200, cseqMethod: "BYE", cseq: 2 }]]]),
-    sent: new Map([["B", [{ step: "s19", method: "BYE", cseqMethod: "BYE", cseq: 2 }]]]),
+    receptions: new Map([["B", [{ status: 200, cseqMethod: "BYE", cseq: 2, atUs: 2_000 }]]]),
+    sent: new Map([
+      ["B", [{ step: "s19", method: "BYE", cseqMethod: "BYE", cseq: 2, atUs: 1_000 }]],
+      ["A", [{ step: "s22", method: "BYE", cseqMethod: "BYE", cseq: 3, atUs: 11_000 }]]
+    ]),
     byeAheadOfInviteFinal: new Set()
   }
 }

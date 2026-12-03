@@ -16,9 +16,12 @@
  * a drawn relay time after the element received the one it relays. The first
  * BYE is relayed end to end onto the partner leg, a crossing partner's BYE
  * relayed back, and each answer relayed: a party that has sent its own BYE answers the
- * relayed one 481 or 501. A third leg, and a second dialog of the first
- * party's leg, are torn down by the element's own BYE; a third party's
- * crossing BYE is answered 200 by the element itself.
+ * relayed one 481 or 501. A third leg is torn down by the element's own BYE,
+ * and a third party's crossing BYE answered 200 by the element itself. A
+ * second dialog of the first party's leg is torn down by the element's own BYE
+ * as the first BYE reaches it, or once every answer is relayed: a document
+ * names no dialog, so a BYE onto that leg between the crossing BYE and its
+ * relay is no relay the row can tell.
  *
  * The probes: the run against the document, step by step. An expect step no
  * reception took is missing; a final of another status is substituted; a
@@ -143,8 +146,8 @@ const scriptOf = (t: Teardown): ReadonlyArray<Scripted> => {
   expectAt(`sysbye/${p}`, p, relayedX)
   if (z !== undefined) expectAt(`sysbye/${z}`, z, relayedX)
   if (t.secondDialog === "early") {
-    expectAt(`sysbye2/${x}`, x, relayedX)
-    send(`answer2/${x}`, x, relayedX + 2 * d, 200)
+    expectAt(`sysbye2/${x}`, x, atX)
+    send(`answer2/${x}`, x, atX + 2 * d, 200)
   }
   if (atP !== undefined) {
     send(`bye/${p}`, p, atP)

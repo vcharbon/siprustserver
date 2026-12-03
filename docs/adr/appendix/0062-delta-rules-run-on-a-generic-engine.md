@@ -21,12 +21,17 @@ CANCEL (§9.2); a 481 to a round past the leg's release (§12.2.2, §15.1); the 
 transaction open at its leg's release (§15.1.2); a REFER's outcome reported after a progress
 NOTIFY (RFC 3515 §2.4.5); the answers of a teardown whose two BYEs cross on a leg, each BYE
 answered 2xx by the system itself, and its BYE onto a leg its party released (§15, §15.1.2).
-Two BYEs cross where the later leaves before the final to the earlier, or, where the document
-states no such final, inside the earlier's transaction (64·T1 on the document's instants). A
-leg is released by its party's BYE where a 2xx, a 481, a 408 or no final answers it
-(§15.1.1), or where that final is the system's own answer on a crossed leg and the run answers
-it 2xx alone. A 200 no step claimed is the answer only where no step of its leg took a final
-to that BYE.
+Two BYEs cross where the later leaves before the final to the earlier, where the document states
+one, and inside the earlier's transaction (64·T1 on the document's instants; a document with no
+instants crosses nothing). A leg is released by its party's BYE where a 2xx, a 481, a 408 or no
+final answers it (§15.1.1), or where that final is the system's own answer on a crossed leg and
+the run answers it 2xx alone. The system's BYE onto a released leg is the first that leaves after
+the release and the crossing BYE and before the system's final to the crossing BYE, one a leg; a
+later one is owed to another dialog. The run holds the release only where the leg's party sent
+the call's first BYE on the run's one clock: the system handled that BYE before any other, so no
+BYE onto the leg was owed. A 200 no step claimed is the answer only where no step of its leg
+took a final to that BYE. A property test draws correct teardowns of two or three legs and
+mutations of each.
 
 The rows' fixtures use 555 numbers and RFC 5737 addresses.
 
