@@ -120,6 +120,8 @@ export interface DocumentStep {
   readonly sdp?: true
   /** A provisional the document states as reliable: `RSeq`, or `Require: 100rel` (RFC 3262). */
   readonly reliable?: true
+  /** The captured instant of the step's message, in µs, where the document states it (`observed.at_us`). */
+  readonly atUs?: number
 }
 
 /** One scripted INVITE final the flow states no ACK expectation for. */

@@ -234,7 +234,8 @@ const documentStep = (step: Flow.Step): DocumentStep => {
     optional: step.optional ?? false,
     inDialog: step.in_dialog ?? false,
     ...(carriesSdp(step.msg.body) ? { sdp: true as const } : {}),
-    ...(statesReliable(step.msg) ? { reliable: true as const } : {})
+    ...(statesReliable(step.msg) ? { reliable: true as const } : {}),
+    ...(step.observed === undefined ? {} : { atUs: step.observed.at_us })
   }
 }
 

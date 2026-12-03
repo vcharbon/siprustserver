@@ -1208,4 +1208,12 @@ describe("a cell confronted without its captured legs and stated bodies", () => 
     expect(() => confront({ pivot, verdict, recordings })).toThrow(/did not supply/)
     expect(confrontShapes({ pivot, verdict, recordings }).probes).toHaveLength(1)
   })
+
+  it("states each step's captured instant where the document states one, and none where it does not", () => {
+    const observed = { ...pivot, flow: [pivot.flow[0]!, { ...pivot.flow[1]!, observed: { leg: 1, msg: 4, at_us: 2_500 } }] }
+    expect(confrontShapes({ pivot: observed, verdict, recordings }).context.document.steps.map((s) => [s.id, s.atUs])).toEqual([
+      ["s9", undefined],
+      ["s11", 2_500]
+    ])
+  })
 })
