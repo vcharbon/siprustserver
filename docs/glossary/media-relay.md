@@ -75,7 +75,9 @@ its **learning window**: for `media_relay_core::LEARNING_WINDOW` a source
 ranked at least as near the stated address as any before it is forwarded,
 the last one held, and at its end the source held is final. A stale or
 foreign source that sends inside it is heard, and held if it sends last;
-a call states a side only when what it states changes.
+one that ranks nearer the stated address than the party is held from its
+first datagram and the party refused. A call states a side only when what
+it states changes.
 
 **Attached early dialog**:
 The early dialog of a forked callee (RFC 3261 §12.1.2) whose description the
