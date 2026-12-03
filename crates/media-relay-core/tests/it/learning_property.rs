@@ -5,7 +5,8 @@
 //! nothing), datagrams to either side's ports from five sources (one of each
 //! rank against the side's stated address of the component, two of rank 0)
 //! on RTP and RTCP, each read at the clock's instant or up to a few hundred
-//! ms before it, and advances of the clock across and inside the window. At
+//! ms before it, and advances of the clock across and inside the window and
+//! to its end. At
 //! each datagram the model recomputes from the whole list of the case's
 //! events whether the side's port admits it, where it goes on the other side
 //! (that side's stated address while it holds no source) and which source the
@@ -55,7 +56,7 @@ const DIRECTIONS: [Direction; 4] =
 const SOURCES: [Source; 3] = [Source::Learned, Source::Learned, Source::Stated];
 const ADVANCES_MS: [u64; 5] = [20, 100, 500, 1500, 3000];
 /// How long before the clock's instant a datagram is read.
-const READ_BEFORE_MS: [u64; 6] = [0, 0, 0, 20, 150, 400];
+const READ_BEFORE_MS: [u64; 5] = [0, 0, 20, 150, 400];
 
 /// What a party states of its RTCP address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -415,6 +416,18 @@ impl Case {
         self.check(reported, held, &format!("the {component:?} source {side:?} holds"));
     }
 
+    /// The clock moved to [`LEARNING_WINDOW`] after the last statement of
+    /// either side, when that instant is ahead of it: where a window that
+    /// statement opened ends.
+    fn to_the_end_of_the_last_statements_window(&mut self) {
+        let last = self.events.iter().rev().find_map(|e| match e {
+            Event::Stated { at, .. } => Some(*at),
+            Event::Datagram { .. } => None,
+        });
+        let end = last.unwrap_or_default() + LEARNING_WINDOW;
+        self.now = self.now.max(end);
+    }
+
     fn check<T: PartialEq + std::fmt::Debug>(&self, actual: T, expected: T, what: &str) {
         assert_eq!(
             actual, expected,
@@ -453,7 +466,8 @@ fn run_case(seed: u64) {
                 let read_before = Duration::from_millis(draw.pick(&READ_BEFORE_MS));
                 case.datagram(side, component, kind, read_before);
             }
-            _ => case.now += Duration::from_millis(draw.pick(&ADVANCES_MS)),
+            7 | 8 => case.now += Duration::from_millis(draw.pick(&ADVANCES_MS)),
+            _ => case.to_the_end_of_the_last_statements_window(),
         }
     }
 }
