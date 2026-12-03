@@ -113,18 +113,11 @@ impl Model {
                     tracked: true,
                     live: true,
                 };
-                match self.index(tag) {
-                    Some(i) => {
-                        if let Some(slot) = self.dialogs.get_mut(i) {
-                            *slot = fresh;
-                        }
-                        i
-                    }
-                    None => {
-                        self.dialogs.push(fresh);
-                        self.dialogs.len() - 1
-                    }
+                if let Some(i) = self.index(tag) {
+                    self.dialogs.remove(i);
                 }
+                self.dialogs.push(fresh);
+                self.dialogs.len() - 1
             }
         };
         self.clock += 1;
@@ -153,7 +146,8 @@ impl Model {
     }
 
     /// Room for a newcomer that states a description when `described`: the
-    /// first seen undescribed dialog, else, for a described newcomer alone,
+    /// undescribed dialog the table took first (a dialog taken again after
+    /// it was dropped is taken last), else, for a described newcomer alone,
     /// the described one of lowest rank, never the attached one. Whether
     /// one was dropped.
     fn make_room(&mut self, described: bool) -> bool {
