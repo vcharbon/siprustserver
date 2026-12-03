@@ -63,9 +63,9 @@ impl FarAddress {
     }
 }
 
-/// The source a learned side took on a component since its far address was
-/// last stated, and the end of the window in which a source at the stated
-/// address of that component still takes its place.
+/// The source a learned side took on a component since a statement last
+/// changed its addresses or its source, and the end of the window in which
+/// a source at the stated address of that component still takes its place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Taken {
     pub(crate) source: SocketAddr,
@@ -117,9 +117,9 @@ impl SideState {
     }
 }
 
-/// The sources a learned side took since its far address was last stated,
-/// each component's; `None`: none taken yet, or a side whose source is
-/// stated.
+/// The sources a learned side took since a statement last changed its
+/// addresses or its source, each component's; `None`: none taken yet, or a
+/// side whose source is stated.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Learned {
     pub rtp: Option<SocketAddr>,

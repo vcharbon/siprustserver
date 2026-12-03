@@ -102,10 +102,11 @@ impl Relay {
 
     /// State the far address of `side` of `session`: the only source its
     /// ports hear, and where the other side's datagrams go, RTP only while
-    /// its direction receives; a learned side takes its sources anew
-    /// (`source`). It takes effect at the next datagram; the address it
-    /// replaces, and a source a learned side took, are foreign sources from
-    /// then on.
+    /// its direction receives. A learned side keeps the sources it took
+    /// when the statement keeps its RTP address, its RTCP address and its
+    /// source, and takes them anew otherwise (`source`). It takes effect at
+    /// the next datagram; the address it replaces, and a source forgotten,
+    /// are foreign sources from then on.
     ///
     /// An address on one of the relay's own IPs, whatever its port, or on
     /// port 0 is refused, the RTP address checked before the RTCP one; a
@@ -132,8 +133,7 @@ impl Relay {
         if state.stated == Some(far) {
             return Ok(FarChange::Unchanged);
         }
-        state.stated = Some(far);
-        state.forget_sources();
+        state.state_far(far);
         Ok(FarChange::Changed)
     }
 

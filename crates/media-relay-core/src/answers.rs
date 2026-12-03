@@ -63,13 +63,14 @@ pub enum ExpectFarError {
 /// What a statement of a side's far address did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FarChange {
-    /// The address is stated for the first time, or differs from the one
-    /// stated, its direction included: from the next datagram on, the side
-    /// hears only the new one and the other side's datagrams go to it as its
-    /// direction lets them.
+    /// The far address is stated for the first time, or differs from the
+    /// one stated in its addresses, its direction or its source: from the
+    /// next datagram on, the side hears as the new one states and the other
+    /// side's datagrams go to it as its direction lets them. A learned side
+    /// stated anew with only its direction changed keeps the sources it took.
     Changed,
-    /// The address and its direction are the ones already stated: nothing
-    /// changes.
+    /// The addresses, the direction and the source are the ones already
+    /// stated: nothing changes.
     Unchanged,
 }
 

@@ -4,14 +4,16 @@
 //! after the statement, and for [`LEARNING_WINDOW`] from that datagram a
 //! source at the stated address of the component takes its place; then it
 //! hears the source it holds and no other. RTP and RTCP are learned apart.
-//! A new statement that changes the far address forgets what was taken.
+//! A statement of a side that keeps its RTP address, its RTCP address and
+//! its source keeps every source the side took; one that changes any of
+//! the three forgets them.
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
 use crate::answers::DropReason;
 use crate::ids::Component;
-use crate::session::{SideState, Source, Taken};
+use crate::session::{FarAddress, SideState, Source, Taken};
 
 /// How long after a learned side takes a source a source at the stated
 /// address still takes its place: provisional, the reference relay's
@@ -61,11 +63,17 @@ impl SideState {
         taken.map(|t| t.source).or_else(|| self.stated.and_then(|far| far.of(component)))
     }
 
-    /// The side forgets every source it took: its far address was stated
-    /// anew.
-    pub(crate) fn forget_sources(&mut self) {
-        self.taken_rtp = None;
-        self.taken_rtcp = None;
+    /// The side stated `far`: the sources it took are kept when `far`
+    /// keeps the RTP address, the RTCP address and the source of the far
+    /// address stated before, and forgotten otherwise.
+    pub(crate) fn state_far(&mut self, far: FarAddress) {
+        let hearing = |far: FarAddress| (far.rtp, far.rtcp, far.source);
+        let keeps_sources = self.stated.is_some_and(|stated| hearing(stated) == hearing(far));
+        self.stated = Some(far);
+        if !keeps_sources {
+            self.taken_rtp = None;
+            self.taken_rtcp = None;
+        }
     }
 
     fn taken_mut(&mut self, component: Component) -> &mut Option<Taken> {
