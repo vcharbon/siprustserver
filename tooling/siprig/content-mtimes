@@ -8,7 +8,11 @@
 # of the last tree run over: the time given and the content's digest (a file's sha256, a
 # directory's entry names). A path the record holds with the same content keeps its time;
 # every other path gets one time later than every file <target> holds. The record is then
-# rewritten with the tree's paths alone. Exit 2 on a usage error, 1 when a step fails.
+# rewritten with the tree's paths alone. No symbolic link is an input: <tree> is the build's own
+# copy, and each link in it is first replaced by a copy of the file it names, inside the tree;
+# a link that dangles, names a directory, or leads out of the tree or into <target> refuses the
+# run, naming it, before any path changes. Exit 2 on a usage error, 1 on such a link or when a
+# step fails.
 set -euo pipefail
 export LC_ALL=C
 
@@ -31,6 +35,25 @@ fresh_time() {
   awk -v clock="$clock" -v newest="${newest:-0}" \
     'BEGIN { if (newest + 0 >= clock + 0) printf "%.9f\n", newest + 1; else print clock }'
 }
+
+# The file the link <link> names, or the run refused where it names none inside the tree.
+file_named_by() {
+  local link=$1 named
+  named="$(realpath -e -- "$link" 2>/dev/null)" || { echo "content-mtimes: $link dangles" >&2; exit 1; }
+  case "$named" in
+    "$target" | "$target"/*) echo "content-mtimes: $link leads into the target, to $named" >&2; exit 1 ;;
+    "$tree"/*) ;;
+    *) echo "content-mtimes: $link leads out of the tree, to $named" >&2; exit 1 ;;
+  esac
+  [ -f "$named" ] || { echo "content-mtimes: $link names a directory, $named" >&2; exit 1; }
+  echo "$named"
+}
+
+links=()
+while IFS= read -r -d '' link; do links+=("$link"); done \
+  < <(find "$tree" -path "$target" -prune -o -type l -print0)
+for link in "${links[@]}"; do file_named_by "$link" > /dev/null; done
+for link in "${links[@]}"; do cp --remove-destination -- "$(file_named_by "$link")" "$link"; done
 
 find "$tree" -mindepth 1 -path "$target" -prune -o -print0 | sort -z > "$work/paths"
 find "$tree" -path "$target" -prune -o -type f -print0 | sort -z \

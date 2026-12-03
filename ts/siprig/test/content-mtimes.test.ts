@@ -104,6 +104,37 @@ describe("content-mtimes gives each path the time its content was first built at
       .toEqual({ status: 0, later: true, output })
   })
 
+  it("gives a file of the target deep in its tree, ahead of the clock, a time below every changed path's", () => {
+    const { b, dir } = once()
+    const deep = path.join(dir, "target/release/.fingerprint/said-0123/invoked.timestamp")
+    lay(dir, { "target/release/.fingerprint/said-0123/invoked.timestamp": "" })
+    ahead(deep, 3)
+    fs.writeFileSync(b, "b changed\n")
+    aged(b)
+    expect({ status: step(dir).status, later: mtime(b) > mtime(deep) }).toEqual({ status: 0, later: true })
+  })
+
+  it("replaces a link to a file of the tree by a copy of that file, so a link is never an input", () => {
+    const dir = scratchTree({ "src/first.rs": "first\n", "src/lib.rs": { link: "first.rs" } })
+    const lib = path.join(dir, "src/lib.rs")
+    expect({ status: step(dir).status, link: fs.lstatSync(lib).isSymbolicLink(), text: fs.readFileSync(lib, "utf8") })
+      .toEqual({ status: 0, link: false, text: "first\n" })
+  })
+
+  for (const [named, target] of [
+    ["dangles", "nowhere.rs"],
+    ["leads out of the tree", "/etc/hostname"],
+    ["leads into the target", "../target/out"]
+  ] as const) {
+    it(`refuses a link that ${named}, exit 1, naming it, and changes no time`, () => {
+      const dir = scratchTree({ "src/a.rs": "a\n", "src/lib.rs": { link: target }, "target/out": "built\n" })
+      aged(path.join(dir, "src/a.rs"))
+      const out = step(dir)
+      expect({ status: out.status, named: out.stderr.includes("src/lib.rs"), a: mtime(path.join(dir, "src/a.rs")) })
+        .toEqual({ status: 1, named: true, a: BigInt(OLD.getTime()) * 1_000_000n })
+    })
+  }
+
   it("refuses a tree that is no directory, exit 2", () => {
     const out = spawnSync(STEP, ["/nonexistent/tree", "/nonexistent/target"], { encoding: "utf8" })
     expect({ status: out.status, named: out.stderr.includes("/nonexistent/tree") }).toEqual({ status: 2, named: true })
@@ -111,12 +142,15 @@ describe("content-mtimes gives each path the time its content was first built at
 })
 
 describe("cargo over two trees copied in turn to one path, the second older on disk", () => {
+  /** A library whose `said()` returns `said`. */
+  const libSaying = (said: string) => `pub fn said() -> &'static str {\n    "${said}"\n}\n`
+
   /** The tree at `dir` made a crate whose binary prints `said`, its files dated `OLD`. */
   const crate = (dir: string, said: string) => {
     fs.rmSync(path.join(dir, "src"), { recursive: true, force: true })
     lay(dir, {
       "Cargo.toml": "[package]\nname = \"said\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-      "src/lib.rs": `pub fn said() -> &'static str {\n    "${said}"\n}\n`,
+      "src/lib.rs": libSaying(said),
       "src/main.rs": "fn main() {\n    println!(\"{}\", said::said());\n}\n"
     })
     aged(path.join(dir, "Cargo.toml"), path.join(dir, "src/lib.rs"), path.join(dir, "src/main.rs"))
@@ -139,6 +173,21 @@ describe("cargo over two trees copied in turn to one path, the second older on d
     built(dir, false)
     crate(dir, "second")
     expect(built(dir, false)).toBe("first")
+  }, 120_000)
+
+  it("with the step, builds the content a retargeted link names", () => {
+    const dir = scratchTree()
+    /** The tree as a checkout whose `src/lib.rs` links to `target`, its two candidates dated `OLD`. */
+    const linkedTo = (target: string) => {
+      crate(dir, "unused")
+      fs.rmSync(path.join(dir, "src/lib.rs"))
+      lay(dir, { "src/first.rs": libSaying("first"), "src/second.rs": libSaying("second"), "src/lib.rs": { link: target } })
+      aged(path.join(dir, "src/first.rs"), path.join(dir, "src/second.rs"))
+    }
+    linkedTo("first.rs")
+    const first = built(dir, true)
+    linkedTo("second.rs")
+    expect([first, built(dir, true)]).toEqual(["first", "second"])
   }, 120_000)
 
   it("with the step, builds the second tree's crate, then the first's again", () => {

@@ -40,7 +40,9 @@ whose files are older than another checkout's last build would link that checkou
 `content-mtimes <tree> <target>` runs before cargo. It gives each file and directory of the
 tree the time at which the target first held a build of its present content, from a record it
 keeps in the target (`.content-mtimes`); a path whose content changed gets a time later than
-every file of the target. Cargo then rebuilds what differs and keeps the rest, whatever
+every file of the target. No link is an input: it first replaces each link of the tree by a
+copy of the file it names, and refuses, naming it, a link that dangles, names a directory, or
+leads out of the tree or into the target. Cargo then rebuilds what differs and keeps the rest, whatever
 checkout it comes from. Every build into that cache runs it first; a Dockerfile of another
 repository that builds the same way runs it from its copy of this one
 (`ts/siprig/test/content-mtimes.test.ts` holds the contract).
