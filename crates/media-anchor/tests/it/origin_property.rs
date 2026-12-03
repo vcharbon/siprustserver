@@ -103,7 +103,7 @@ fn consulted(bob_port: u16) -> RouteDecision {
 /// The scene of one case: anchored on the relay, or plain.
 enum Stage {
     Anchored(Box<Anchored>),
-    Plain(B2buaScene),
+    Plain(Box<B2buaScene>),
 }
 
 impl Stage {
@@ -111,7 +111,7 @@ impl Stage {
         let build = move |bob_port| mode.builder(bob_port, reroute);
         match anchored {
             true => Self::Anchored(Box::new(Anchored::with(name, 8, build).await)),
-            false => Self::Plain(B2buaScene::with_b2bua(name, build).await),
+            false => Self::Plain(Box::new(B2buaScene::with_b2bua(name, build).await)),
         }
     }
 
@@ -136,7 +136,7 @@ impl Stage {
             .collect();
         match self {
             Self::Anchored(a) => drop(a.finish_with_peer_finding(ORIGIN_RULE, &peers).await),
-            Self::Plain(s) => drop(s.finish().await),
+            Self::Plain(s) => drop((*s).finish().await),
         }
     }
 }
@@ -157,23 +157,23 @@ impl Judge {
         }
     }
 
-    fn to_alice(&mut self, tag: Option<&str>, body: &[u8]) {
+    fn sent_alice(&mut self, tag: Option<&str>, body: &[u8]) {
         let dialog = tag.expect("the B2BUA's tag on alice's dialog").to_string();
         self.ledger.received("alice", &dialog, body, self.versions, self.owned.as_ref());
     }
 
     /// A response the B2BUA sent alice: its dialog is the B2BUA's To tag.
     fn alice_response(&mut self, resp: &SipResponse) {
-        self.to_alice(resp.to().tag(), resp.body());
+        self.sent_alice(resp.to().tag(), resp.body());
     }
 
     /// A request the B2BUA sent alice: its dialog is the B2BUA's From tag.
     fn alice_request(&mut self, req: &SipRequest) {
-        self.to_alice(req.from().tag(), req.body());
+        self.sent_alice(req.from().tag(), req.body());
     }
 
     /// A message the B2BUA sent bob on the leg of `call_id`.
-    fn to_bob(&mut self, call_id: &str, body: &[u8]) {
+    fn sent_bob(&mut self, call_id: &str, body: &[u8]) {
         self.ledger.received("bob", call_id, body, self.versions, self.owned.as_ref());
     }
 }
@@ -231,7 +231,7 @@ async fn alice_reoffers(
     let offer = w.alice(offered);
     let mut reinvite = a.reinvite(Some(&offer)).await;
     let mut at_bob = s.bob.receive("INVITE").await;
-    j.to_bob(at_bob.request().call_id().as_str(), at_bob.request().body());
+    j.sent_bob(at_bob.request().call_id().as_str(), at_bob.request().body());
     let answer = w.bob(answered);
     at_bob.respond(200, "OK").with_sdp(&answer).await;
     let ok = reinvite.expect(200).await;
@@ -261,7 +261,7 @@ async fn step(
             let answer = w.alice("sendrecv");
             at_alice.respond(200, "OK").with_sdp(&answer).await;
             let ok = reinvite.expect(200).await;
-            j.to_bob(ok.call_id().as_str(), ok.body());
+            j.sent_bob(ok.call_id().as_str(), ok.body());
             b.ack(None).await;
             s.alice.receive("ACK").await;
         }
@@ -269,7 +269,7 @@ async fn step(
             let offer = w.alice("sendrecv");
             let mut update = a.request(InDialogMethod::Update, Some(&offer)).await;
             let mut at_bob = s.bob.receive("UPDATE").await;
-            j.to_bob(at_bob.request().call_id().as_str(), at_bob.request().body());
+            j.sent_bob(at_bob.request().call_id().as_str(), at_bob.request().body());
             let answer = w.bob("sendrecv");
             at_bob.respond(200, "OK").with_sdp(&answer).await;
             let ok = update.expect(200).await;
@@ -285,13 +285,13 @@ async fn step(
             let answer = w.alice("sendrecv");
             a.ack(Some(&answer)).await;
             let ack = s.bob.receive("ACK").await;
-            j.to_bob(ack.request().call_id().as_str(), ack.request().body());
+            j.sent_bob(ack.request().call_id().as_str(), ack.request().body());
         }
         Step::Refused => {
             let offer = w.alice("sendrecv");
             let mut reinvite = a.reinvite(Some(&offer)).await;
             let mut at_bob = s.bob.receive("INVITE").await;
-            j.to_bob(at_bob.request().call_id().as_str(), at_bob.request().body());
+            j.sent_bob(at_bob.request().call_id().as_str(), at_bob.request().body());
             at_bob.respond(488, "Not Acceptable Here").await;
             s.bob.receive("ACK").await;
             reinvite.expect(488).await;
@@ -320,7 +320,7 @@ async fn run_case(seed: u64, mode: Mode) {
     let offer = w.alice.describe(false, "sendrecv", Mutation::None);
     let mut call = s.alice.invite(&s.bob).with_sdp(&offer).through(s.b2bua.addr).send().await;
     let mut uas = s.bob.receive("INVITE").await;
-    j.to_bob(uas.request().call_id().as_str(), uas.request().body());
+    j.sent_bob(uas.request().call_id().as_str(), uas.request().body());
     if rerouted {
         if w.draw.chance(1, 2) {
             let preview = w.bob("sendrecv");
@@ -331,7 +331,7 @@ async fn run_case(seed: u64, mode: Mode) {
         uas.respond(486, "Busy Here").await;
         s.bob.receive("ACK").await;
         uas = s.bob.receive("INVITE").await;
-        j.to_bob(uas.request().call_id().as_str(), uas.request().body());
+        j.sent_bob(uas.request().call_id().as_str(), uas.request().body());
         first_bob =
             std::mem::replace(&mut w.bob, Party::new("bob", 2808845564, "198.51.100.21", 5006));
     }
@@ -391,7 +391,7 @@ async fn a_reoffer_changing_its_username_and_address(anchored: bool, mode: Mode)
     let offer = alice.describe(false, "sendrecv", Mutation::None);
     let mut call = s.alice.invite(&s.bob).with_sdp(&offer).through(s.b2bua.addr).send().await;
     let mut uas = s.bob.receive("INVITE").await;
-    j.to_bob(uas.request().call_id().as_str(), uas.request().body());
+    j.sent_bob(uas.request().call_id().as_str(), uas.request().body());
     if mode == Mode::Authored && !anchored {
         let relayed = String::from_utf8_lossy(uas.request().body()).into_owned();
         assert_eq!(relayed, offer, "a plain relay leaves a compliant author's offer as written");
@@ -410,7 +410,7 @@ async fn a_reoffer_changing_its_username_and_address(anchored: bool, mode: Mode)
     let reoffer = alice.describe(true, "sendrecv", Mutation::UsernameAndAddress);
     let mut reinvite = a.reinvite(Some(&reoffer)).await;
     let mut at_bob = s.bob.receive("INVITE").await;
-    j.to_bob(at_bob.request().call_id().as_str(), at_bob.request().body());
+    j.sent_bob(at_bob.request().call_id().as_str(), at_bob.request().body());
     at_bob.respond(200, "OK").with_sdp(&bob.describe(false, "sendrecv", Mutation::None)).await;
     j.alice_response(&reinvite.expect(200).await);
     a.ack(None).await;

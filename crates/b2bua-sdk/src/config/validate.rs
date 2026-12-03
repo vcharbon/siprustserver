@@ -20,6 +20,19 @@ impl B2buaConfig {
         }
     }
 
+    /// An owned origin whose username RFC 4566 §5.2 does not allow.
+    fn check_leg_origin(&self, out: &mut Vec<String>) {
+        if let crate::leg_origin::LegOrigin::Owned(owned) = &self.leg_origin {
+            if !owned.states_a_username() {
+                out.push(format!(
+                    "leg_origin username {:?}: an o= username is one or more visible ASCII \
+                     characters, no space (RFC 4566 §5.2)",
+                    owned.username
+                ));
+            }
+        }
+    }
+
     fn check(&self, out: &mut Vec<String>) {
         if let Some((host, port)) = self.front.outbound_proxy() {
             if host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_err() {
@@ -37,15 +50,7 @@ impl B2buaConfig {
                 ));
             }
         }
-        if let crate::leg_origin::LegOrigin::Owned(owned) = &self.leg_origin {
-            if !owned.states_a_username() {
-                out.push(format!(
-                    "leg_origin username {:?}: an o= username is one or more visible ASCII \
-                     characters, no space (RFC 4566 §5.2)",
-                    owned.username
-                ));
-            }
-        }
+        self.check_leg_origin(out);
         if !(1..=100).contains(&self.new_call_permit_share_percent) {
             out.push(format!(
                 "B2BUA_NEW_CALL_PERMIT_SHARE_PCT={} outside 1..=100: new calls need at least \
