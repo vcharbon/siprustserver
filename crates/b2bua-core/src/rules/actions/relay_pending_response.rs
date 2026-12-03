@@ -136,9 +136,10 @@ impl ActionExecutor<'_> {
             }
         }
         // The dialog the answered request came in on: its sender's tag. A
-        // relay of a dialog the answer retired leaves as written: its
-        // description belongs to no session this stack keeps, and never
-        // moves the answered one's (RFC 3264 §8).
+        // relay of a dialog the answer retired leaves as written, but for the
+        // origin this stack owns there: its description belongs to no
+        // session this stack keeps, and never moves the answered one's (RFC
+        // 3264 §8).
         let dialog = From::parse(&SipStr::owned(&pending.source_from))
             .ok()
             .and_then(|from| from.tag().map(str::to_string))
@@ -148,7 +149,17 @@ impl ActionExecutor<'_> {
             });
         let previews = (101..200).contains(&status) && ladder.is_none();
         let relay_body = match &holder {
-            RecordHolder::Retired(_) => r.body.clone(),
+            RecordHolder::Retired(_) => match dialog.as_ref() {
+                Some(id) => {
+                    let description = relay::description_in(
+                        &r.body,
+                        r.content_type.as_ref(),
+                        &transparent_headers,
+                    );
+                    relay::own_on_retired(call, target_leg, id, r.body.clone(), description)
+                }
+                None => r.body.clone(),
+            },
             RecordHolder::Dialog(_) => {
                 let description =
                     relay::description_in(&r.body, r.content_type.as_ref(), &transparent_headers);

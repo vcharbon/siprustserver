@@ -94,7 +94,9 @@ pub(crate) use stated_text::{
 pub(crate) use unbuilt::unbuilt;
 
 // One session per dialog, whoever authored the description (RFC 3264 §8).
-pub use owned_origin::{next_owned_origin_on, own_dialled_invite, state_leg_origin, ORIGIN_EXT};
+pub use owned_origin::{
+    next_owned_origin_on, own_dialled_invite, own_on_retired, state_leg_origin, ORIGIN_EXT,
+};
 pub use sdp_dialogs::{
     adopt_answered_caller_dialog, adopt_confirmed_dialog, in_dialog_session, next_origin_in_dialog,
     next_origin_on, sent_reinvite_origins,

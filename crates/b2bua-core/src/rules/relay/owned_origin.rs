@@ -15,7 +15,10 @@ use serde::{Deserialize, Serialize};
 use sip_message::header::Uri;
 use sip_message::{owned_origin, parse_origin, under_origin, Bytes, SipStr};
 
-use super::sdp_session::{digest, origin_of};
+use std::ops::Range;
+
+use super::sdp_dialogs::early_dialog_mut;
+use super::sdp_session::{digest, leg_mut, leg_ref, origin_of};
 use crate::config::{LegOrigin, OriginAddress};
 use crate::effects::{OutboundBody, OutboundSipEffect};
 
@@ -156,6 +159,35 @@ pub fn own_dialled_invite(call: &Call, leg: &mut Leg, effect: &mut OutboundSipEf
         effect.body = OutboundBody::Request(dialled);
         leg.sdp_session = state;
     }
+}
+
+/// `body`, relayed on `leg_id`'s retired dialog `dialog` with its session
+/// description at `description`: under the origin this stack owns, that
+/// description states the origin the dialog stated, the version as
+/// [`own`] sets it, and the dialog's own session state records it. A
+/// retired dialog's description moves no other state. `body` as it is where
+/// `call` states no owned origin, or where it carries no description.
+pub fn own_on_retired(
+    call: &mut Call,
+    leg_id: &str,
+    dialog: &DialogId,
+    body: Vec<u8>,
+    description: Option<Range<usize>>,
+) -> Vec<u8> {
+    let Some(range) = description else { return body };
+    let caller = call.a_leg.leg_id == leg_id;
+    let owner = leg_ref(call, leg_id).and_then(|leg| Owner::of(call, leg, Some(dialog)));
+    let (Some(owner), Some(leg)) = (owner, leg_mut(call, leg_id)) else { return body };
+    let Some(held) = early_dialog_mut(leg, caller, dialog) else { return body };
+    let state = held.sdp_session.get_or_insert_with(LegSdpSession::default);
+    let Some(owned) = body.get(range.clone()).and_then(|sdp| own(state, &owner, sdp)) else {
+        return body;
+    };
+    let mut joined = Vec::with_capacity(body.len().saturating_sub(range.len()) + owned.len());
+    joined.extend(body.iter().take(range.start));
+    joined.extend_from_slice(&owned);
+    joined.extend(body.iter().skip(range.end));
+    joined
 }
 
 /// The `o=` value a description this stack composes and sends on `leg`'s
