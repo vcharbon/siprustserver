@@ -1,15 +1,20 @@
 //! A property of the session each dialog of a call carries (RFC 3264 §8,
 //! RFC 4566 §5.2): drawn calls, anchored on the relay or plain, whose
 //! parties change their own `o=` line as they go (a username, an address, an
-//! address type, a sess-id). Each call is an INVITE, a re-route to a second
-//! callee leg or none, unreliable 183 previews, the 2xx, then re-INVITEs each
-//! way, an UPDATE, a hold and its resume, an offerless re-INVITE and a refused
-//! re-offer, in a drawn order, and the BYE. The test reads every description
-//! the B2BUA sends each party and holds it to the last one that party
-//! received on the same dialog: one identity a dialog, the version one up on
-//! a changed description and one up or the same on an unchanged one. Each
-//! case runs a full call, terminated and reaped, the RFC audit on; a party's
-//! own deviation is waived on that party alone.
+//! address type, a sess-id; under an owned origin also a version that strays
+//! or that no reader accepts). Each call is an INVITE with an offer, a
+//! re-route to a second callee leg or none and unreliable 183 previews, or an
+//! offerless INVITE whose offer comes in a reliable 183 its PRACK answers
+//! (RFC 3262); the 2xx, then re-INVITEs each way, an UPDATE, a hold and its
+//! resume, an offerless re-INVITE each way, a refused re-offer with and
+//! without the refuser's capabilities, and glare (RFC 3261 §14.1), in a drawn
+//! order, a hold and its resume last, and the BYE. The test reads every
+//! description the B2BUA sends each party and holds it to the last one that
+//! party received on the same dialog: one identity a dialog, the version one
+//! up on a changed description and one up or the same on an unchanged one; a
+//! failure final's capabilities state the dialog's current origin. Each case
+//! runs a full call, terminated and reaped, the RFC audit on; a party's own
+//! deviation is waived on that party alone.
 //!
 //! `ORIGIN_PROPERTY_SEED=n` runs case `n` alone; else the cases
 //! `0..ORIGIN_PROPERTY_CASES` (default [`CASES`]) run in turn.
@@ -26,6 +31,7 @@ use b2bua::decision::{CallTreatment, NewCallResponse, RouteDecision, ScriptedDec
 use b2bua_harness::{B2buaScene, B2buaSut, B2buaSutBuilder};
 use scenario_harness::{Dialog, WaiverScope};
 use sip_message::generators::InDialogMethod;
+use sip_message::header::RSeq;
 use sip_message::{SipRequest, SipResponse};
 
 use crate::scene::{Anchored, RELAY_IP};
@@ -123,15 +129,21 @@ impl Stage {
     }
 
     /// Waive [`ORIGIN_RULE`] on each of `deviating`, the parties that broke
-    /// it on purpose, then finish the scene.
-    async fn finish(self, deviating: &[&str]) {
+    /// it on purpose, and, where it fires, on each of `unread`, the parties
+    /// that wrote a line the audit does not read; then finish the scene.
+    async fn finish(self, deviating: &[&str], unread: &[&str]) {
         let s = self.scene();
         let why = "the party changes its own o= line on purpose";
         for party in deviating {
             s.h.waive(WaiverScope::rule(ORIGIN_RULE, why).on_party(*party));
         }
+        let why = "the party wrote a version no reader accepts, which the audit does not read";
+        for party in unread.iter().filter(|p| !deviating.contains(p)) {
+            s.h.waive(WaiverScope::rule(ORIGIN_RULE, why).on_party(*party).conditional());
+        }
         let findings: Vec<(&str, SocketAddr)> = deviating
             .iter()
+            .chain(unread)
             .map(|p| (ORIGIN_RULE, if *p == "alice" { s.alice.addr() } else { s.bob.addr() }))
             .collect();
         match self {
@@ -172,6 +184,12 @@ impl Judge {
         self.sent_alice(req.from().tag(), req.body());
     }
 
+    /// A failure final the B2BUA sent alice: its body outside any exchange.
+    fn alice_outside(&mut self, resp: &SipResponse) {
+        let dialog = resp.to().tag().expect("the B2BUA's tag on alice's dialog").to_string();
+        self.ledger.outside("alice", &dialog, resp.body(), self.owned.as_ref());
+    }
+
     /// A message the B2BUA sent bob on the leg of `call_id`.
     fn sent_bob(&mut self, call_id: &str, body: &[u8]) {
         self.ledger.received("bob", call_id, body, self.versions, self.owned.as_ref());
@@ -186,18 +204,24 @@ enum Step {
     AliceUpdates,
     HoldAndResume,
     Offerless,
+    BobOfferless,
     Refused,
+    RefusedWithCapabilities,
+    Glare,
 }
 
 impl Step {
     fn drawn(d: &mut Draw) -> Self {
-        match d.below(6) {
+        match d.below(9) {
             0 => Self::AliceReoffers,
             1 => Self::BobReoffers,
             2 => Self::AliceUpdates,
             3 => Self::HoldAndResume,
             4 => Self::Offerless,
-            _ => Self::Refused,
+            5 => Self::BobOfferless,
+            6 => Self::Refused,
+            7 => Self::RefusedWithCapabilities,
+            _ => Self::Glare,
         }
     }
 }
@@ -287,14 +311,52 @@ async fn step(
             let ack = s.bob.receive("ACK").await;
             j.sent_bob(ack.request().call_id().as_str(), ack.request().body());
         }
-        Step::Refused => {
+        Step::BobOfferless => {
+            let mut reinvite = b.reinvite(None).await;
+            let mut at_alice = s.alice.receive("INVITE").await;
+            let offer = w.alice("sendrecv");
+            at_alice.respond(200, "OK").with_sdp(&offer).await;
+            let ok = reinvite.expect(200).await;
+            j.sent_bob(ok.call_id().as_str(), ok.body());
+            let answer = w.bob("sendrecv");
+            b.ack(Some(&answer)).await;
+            let ack = s.alice.receive("ACK").await;
+            j.alice_request(ack.request());
+        }
+        Step::Refused | Step::RefusedWithCapabilities => {
             let offer = w.alice("sendrecv");
             let mut reinvite = a.reinvite(Some(&offer)).await;
             let mut at_bob = s.bob.receive("INVITE").await;
             j.sent_bob(at_bob.request().call_id().as_str(), at_bob.request().body());
-            at_bob.respond(488, "Not Acceptable Here").await;
+            let refusal = at_bob.respond(488, "Not Acceptable Here");
+            match step {
+                Step::Refused => refusal.await,
+                _ => refusal.with_sdp(&w.bob.capabilities()).await,
+            }
             s.bob.receive("ACK").await;
-            reinvite.expect(488).await;
+            let refused = reinvite.expect(488).await;
+            j.alice_outside(&refused);
+        }
+        Step::Glare => {
+            let offer = w.alice("sendrecv");
+            let mut alices = a.reinvite(Some(&offer)).await;
+            let mut at_bob = s.bob.receive("INVITE").await;
+            j.sent_bob(at_bob.request().call_id().as_str(), at_bob.request().body());
+            let crossing = w.bob("sendrecv");
+            let mut bobs = b.reinvite(Some(&crossing)).await;
+            bobs.expect(491).await;
+            at_bob.respond(491, "Request Pending").await;
+            s.bob.receive("ACK").await;
+            alices.expect(491).await;
+            let mut retried = b.reinvite(Some(&crossing)).await;
+            let mut at_alice = s.alice.receive("INVITE").await;
+            j.alice_request(at_alice.request());
+            let answer = w.alice("sendrecv");
+            at_alice.respond(200, "OK").with_sdp(&answer).await;
+            let ok = retried.expect(200).await;
+            j.sent_bob(ok.call_id().as_str(), ok.body());
+            b.ack(None).await;
+            s.alice.receive("ACK").await;
         }
     }
 }
@@ -305,6 +367,7 @@ async fn run_case(seed: u64, mode: Mode) -> (usize, usize) {
     let mut draw = Draw(seed);
     let anchored = draw.chance(1, 2);
     let rerouted = draw.chance(1, 3);
+    let offerless = !rerouted && draw.chance(1, 4);
     let reroute = Arc::new(AtomicBool::new(false));
     let name = format!("origin-property-{seed}");
     let stage = Stage::new(&name, anchored, mode, reroute.clone()).await;
@@ -316,9 +379,13 @@ async fn run_case(seed: u64, mode: Mode) -> (usize, usize) {
         versions: mode.versions_drawn(),
     };
     let mut j = Judge::new(s, anchored, mode);
-    let mut steps = Vec::new();
     let mut first_bob = Party::new("bob", 2808844564, "198.51.100.20", 5004);
+    let case = Case { seed, mode, anchored, rerouted, offerless };
 
+    if offerless {
+        let dialogs = offerless_opening(s, &mut w, &mut j).await;
+        return finish_case(stage, dialogs, (w, j), first_bob, case).await;
+    }
     let offer = w.alice.describe(false, "sendrecv", Mutation::None);
     let mut call = s.alice.invite(&s.bob).with_sdp(&offer).through(s.b2bua.addr).send().await;
     let mut uas = s.bob.receive("INVITE").await;
@@ -345,25 +412,92 @@ async fn run_case(seed: u64, mode: Mode) -> (usize, usize) {
     let answer = w.bob("sendrecv");
     uas.respond(200, "OK").with_sdp(&answer).await;
     j.alice_response(&call.expect(200).await);
-    let mut a = call.ack().await;
+    let a = call.ack().await;
     s.bob.receive("ACK").await;
-    let mut b = uas.dialog();
+    finish_case(stage, (a, uas.dialog()), (w, j), first_bob, case).await
+}
+
+/// What a case drew before its steps.
+#[derive(Clone, Copy)]
+struct Case {
+    seed: u64,
+    mode: Mode,
+    anchored: bool,
+    rerouted: bool,
+    offerless: bool,
+}
+
+/// alice's offerless INVITE asking for reliable provisionals (RFC 3262 §3):
+/// bob offers in a reliable 183, alice answers in her PRACK (§5), and bob's
+/// 200 carries no description; alice's dialog and bob's.
+async fn offerless_opening(s: &B2buaScene, w: &mut Writers, j: &mut Judge) -> (Dialog, Dialog) {
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_header("Supported", "100rel")
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    let mut uas = s.bob.receive("INVITE").await;
+    let offer = w.bob.describe(false, "sendrecv", Mutation::None);
+    uas.respond(183, "Session Progress").reliable(1).with_sdp(&offer).await;
+    let reliable = call.expect(183).await;
+    j.alice_response(&reliable);
+    let tag = reliable.to().tag().expect("the B2BUA's tag on alice's dialog").to_string();
+    let rseq = reliable.header::<RSeq>().expect("an RSeq").expect("a readable RSeq").value();
+    let answer = w.alice.describe(false, "sendrecv", Mutation::None);
+    let rack = format!("{rseq} {} INVITE", scenario_harness::Party::Caller.first_cseq());
+    let mut prack = call
+        .send_request(InDialogMethod::Prack)
+        .with_to_tag(&tag)
+        .with_rack(&rack)
+        .with_sdp(&answer)
+        .send()
+        .await;
+    let mut at_bob = s.bob.receive("PRACK").await;
+    j.sent_bob(at_bob.request().call_id().as_str(), at_bob.request().body());
+    at_bob.respond(200, "OK").await;
+    prack.expect(200).await;
+    uas.respond(200, "OK").await;
+    j.alice_response(&call.expect(200).await);
+    let a = call.ack().await;
+    s.bob.receive("ACK").await;
+    (a, uas.dialog())
+}
+
+/// The drawn steps of a case on alice's dialog `a` and bob's `b`, a hold and
+/// its resume last (a change the far party sees, anchored or not), then the
+/// BYE and the scene's end; the descriptions judged that changed and that
+/// did not.
+async fn finish_case(
+    stage: Stage,
+    (mut a, mut b): (Dialog, Dialog),
+    (mut w, mut j): (Writers, Judge),
+    first_bob: Party,
+    case: Case,
+) -> (usize, usize) {
+    let s = stage.scene();
+    let mut steps = Vec::new();
     for _ in 0..1 + w.draw.below(STEPS) {
-        let drawn = Step::drawn(&mut w.draw);
-        steps.push(drawn);
+        steps.push(Step::drawn(&mut w.draw));
+    }
+    steps.push(Step::HoldAndResume);
+    for &drawn in &steps {
         step(s, (&mut a, &mut b), (&mut w, &mut j), drawn).await;
     }
     s.hangup(&mut a).await;
+    let Case { seed, mode, anchored, rerouted, offerless } = case;
     eprintln!(
         "origin property {mode:?} seed {seed}: anchored {anchored}, rerouted {rerouted}, \
-         steps {steps:?}, {} descriptions judged",
-        j.ledger.judged
+         offerless {offerless}, steps {steps:?}, {} descriptions judged, {} outside",
+        j.ledger.judged, j.ledger.outside
     );
-    let deviating: Vec<&str> = [("alice", &w.alice), ("bob", &w.bob), ("bob", &first_bob)]
-        .into_iter()
-        .filter_map(|(party, writer)| writer.deviated.then_some(party))
-        .collect();
-    stage.finish(&deviating).await;
+    let writers = [("alice", &w.alice), ("bob", &w.bob), ("bob", &first_bob)];
+    let deviating: Vec<&str> =
+        writers.iter().filter_map(|(party, writer)| writer.deviated.then_some(*party)).collect();
+    let unread: Vec<&str> =
+        writers.iter().filter_map(|(party, writer)| writer.unreadable.then_some(*party)).collect();
+    stage.finish(&deviating, &unread).await;
     (j.ledger.changed, j.ledger.repeated)
 }
 
@@ -447,7 +581,7 @@ async fn a_reoffer_changing_its_username_and_address(anchored: bool, mode: Mode)
     s.bob.receive("ACK").await;
 
     s.hangup(&mut a).await;
-    stage.finish(&["alice"]).await;
+    stage.finish(&["alice"], &[]).await;
 }
 
 #[tokio::test(start_paused = true)]

@@ -27,9 +27,10 @@ impl Draw {
 
     /// What a party does to its next `o=` line: four times in ten nothing;
     /// else a change of one identity field, or, where `versions` is set, a
-    /// version that does not follow its description.
+    /// version that does not follow its description or that no reader
+    /// accepts.
     pub fn mutation(&mut self, versions: bool) -> Mutation {
-        let kinds = if versions { 11 } else { 8 };
+        let kinds = if versions { 12 } else { 8 };
         match self.below(kinds) {
             0 => Mutation::Username,
             1 => Mutation::Address,
@@ -38,6 +39,7 @@ impl Draw {
             8 => Mutation::VersionJumps,
             9 => Mutation::VersionStays,
             10 => Mutation::VersionGoesBack,
+            11 => Mutation::Unreadable,
             _ => Mutation::None,
         }
     }
@@ -60,6 +62,9 @@ pub enum Mutation {
     VersionStays,
     /// The version one below the last one.
     VersionGoesBack,
+    /// A version past 64 bits (RFC 3264 §5): a line no reader accepts. The
+    /// party's own count goes on as if it had written the next version.
+    Unreadable,
 }
 
 impl Mutation {
@@ -86,6 +91,10 @@ pub struct Party {
     /// after its first one on a dialog states another identity, or a version
     /// RFC 3264 §8 does not allow.
     pub deviated: bool,
+    /// This party wrote a version no reader accepts: the audit judges no such
+    /// line, and the party's next description it judges against the last
+    /// line it read, which a party's own count may have passed.
+    pub unreadable: bool,
 }
 
 impl Party {
@@ -102,6 +111,7 @@ impl Party {
             session_ids: vec![session_id],
             users: vec![user.to_string()],
             deviated: false,
+            unreadable: false,
         }
     }
 
@@ -148,15 +158,32 @@ impl Party {
                 | Mutation::VersionJumps
                 | Mutation::VersionStays
                 | Mutation::VersionGoesBack
+                | Mutation::Unreadable
         );
+        let unreadable = mutation == Mutation::Unreadable;
         self.deviated |= self.last.is_some() && (identity || !follows);
+        self.unreadable |= unreadable;
         self.session_ids.push(self.session_id);
         self.users.push(self.user.clone());
         self.last = Some(rest.clone());
+        let version =
+            if unreadable { "99999999999999999999".to_string() } else { self.version.to_string() };
+        self.origin_with(&version, &rest)
+    }
+
+    /// The party's capabilities, as a failure final carries them (RFC 3261
+    /// §21.4.26): its last description under its current origin, no step of
+    /// its session.
+    pub fn capabilities(&self) -> String {
+        let rest = self.last.clone().unwrap_or_default();
+        self.origin_with(&self.version.to_string(), &rest)
+    }
+
+    fn origin_with(&self, version: &str, rest: &str) -> String {
         let addrtype = if self.ipv6 { "IP6" } else { "IP4" };
         format!(
-            "v=0\r\no={} {} {} IN {addrtype} {}\r\n{rest}",
-            self.user, self.session_id, self.version, self.origin_ip
+            "v=0\r\no={} {} {version} IN {addrtype} {}\r\n{rest}",
+            self.user, self.session_id, self.origin_ip
         )
     }
 }
@@ -212,6 +239,8 @@ pub struct Ledger {
     /// changed, and that did not.
     pub changed: usize,
     pub repeated: usize,
+    /// The bodies judged outside any exchange.
+    pub outside: usize,
 }
 
 impl Ledger {
@@ -266,5 +295,23 @@ impl Ledger {
         }
         stream.push(now);
         self.judged += 1;
+    }
+
+    /// Judge `body`, received by `party` on its dialog `dialog` outside any
+    /// offer/answer exchange (a failure final's capabilities): no step of the
+    /// session. Under `owned` it states the dialog's current origin, its
+    /// version that of the last description there; else it is the author's
+    /// and judged nowhere.
+    pub fn outside(&mut self, party: &str, dialog: &str, body: &[u8], owned: Option<&Owned>) {
+        if body.is_empty() || owned.is_none() {
+            return;
+        }
+        let now = seen(body);
+        let context = format!("{party} on {dialog}: {}", String::from_utf8_lossy(body));
+        let key = (party.to_string(), dialog.to_string());
+        let before = self.dialogs.get(&key).and_then(|s| s.last()).expect("a session to stand in");
+        assert_eq!(now.identity, before.identity, "the dialog's current origin, {context}");
+        assert_eq!(now.version, before.version, "a version no step moves, {context}");
+        self.outside += 1;
     }
 }
