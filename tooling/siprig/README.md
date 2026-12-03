@@ -26,7 +26,10 @@ kit stamp <dir>                                     SHA=, DIRTY=, DIFF= of the c
 
 The labels `org.siprig.base.commit`, `org.siprig.base.dirty` (`1` for uncommitted changes)
 and `org.siprig.base.diff` (their digest, the stamp's `DIFF`) state the checkout the base is
-built from; a pack's image inherits them. `kit stamp <dir>` prints the same values for a
+built from; a pack's image inherits them. A stamp is the whole checkout's, whatever
+directory of it is named: `DIFF` digests its diff against `HEAD`, binary files included, and
+each untracked file that git does not ignore, hashed from the checkout's top level (a link by
+its text; a nested repository left out). `kit stamp <dir>` prints the same values for a
 checkout, so a caller can hold an image to the tree it runs from.
 
 The binaries are built in the Rust stage, every checkout copied to `/src`, cargo's target

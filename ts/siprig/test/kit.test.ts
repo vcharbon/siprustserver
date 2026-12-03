@@ -204,6 +204,42 @@ describe("kit stamp", () => {
     })
   })
 
+  /** The DIFF line `kit stamp` prints for `dir` after `change`. */
+  const diffAfter = (dir: string, change: () => void): string => {
+    change()
+    const out = kit(fakeDocker(), "stamp", dir)
+    expect(out.status, out.stderr).toBe(0)
+    return /^DIFF=(.*)$/m.exec(out.stdout)?.[1] ?? ""
+  }
+
+  it("tells two contents of an untracked file outside the directory named apart: the stamp is the checkout's", () => {
+    const top = checkout("main", { "pack/pack.toml": manifest(), "crates/core/src/lib.rs": "mod extra;\n" })
+    const pack = path.join(top, "pack")
+    const extra = path.join(top, "crates/core/src/extra.rs")
+    const one = diffAfter(pack, () => fs.writeFileSync(extra, "pub const SAID: &str = \"one\";\n"))
+    const two = diffAfter(pack, () => fs.writeFileSync(extra, "pub const SAID: &str = \"two\";\n"))
+    expect({ one: one.length, differ: one !== two }).toEqual({ one: 64, differ: true })
+  })
+
+  it("tells two contents of a tracked binary file apart", () => {
+    const top = checkout("main", { "pack.toml": manifest(), "blob.bin": "\u0000\u0001base" })
+    const blob = path.join(top, "blob.bin")
+    const one = diffAfter(top, () => fs.writeFileSync(blob, "\u0000\u0001one"))
+    const two = diffAfter(top, () => fs.writeFileSync(blob, "\u0000\u0001two"))
+    expect({ one: one.length, differ: one !== two }).toEqual({ one: 64, differ: true })
+  })
+
+  it("reads an untracked link by its text, a link to a directory included, and tells two targets apart", () => {
+    const top = checkout("main", { "pack.toml": manifest(), "a/file": "a\n", "b/file": "b\n" })
+    const modules = path.join(top, "modules")
+    const one = diffAfter(top, () => fs.symlinkSync("a", modules))
+    const two = diffAfter(top, () => {
+      fs.rmSync(modules)
+      fs.symlinkSync("b", modules)
+    })
+    expect({ one: one.length, differ: one !== two }).toEqual({ one: 64, differ: true })
+  })
+
   it("refuses a directory in no checkout, exit 2", () => {
     const out = kit(fakeDocker(), "stamp", tree())
     expect({ status: out.status, said: out.stderr.includes("in no git checkout") }).toEqual({ status: 2, said: true })

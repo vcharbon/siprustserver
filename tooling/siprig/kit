@@ -13,8 +13,8 @@
 # naming the key, the pack's tree checked as staged for the image (what its
 # checkout holds, ignored files left out); the binaries are copied with every
 # link followed. Each image's provenance is read off git here, since no image
-# ships a repository: SHA, BRANCH, DIRTY and DIFF (a digest of the diff and the
-# untracked files) in <component>.env, which the image's `git` answers from,
+# ships a repository: SHA, BRANCH, DIRTY and DIFF (a digest of the whole
+# checkout's diff and untracked files) in <component>.env, which the image's `git` answers from,
 # and SHA, DIRTY and DIFF as the labels org.siprig.base.{commit,dirty,diff} of
 # the base image (which a pack's image inherits) and org.siprig.pack.{…} of a
 # pack's image; `kit stamp` prints them for a checkout, `KEY=value` lines.
@@ -31,14 +31,30 @@ TAG_FORM='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
 usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "kit: $*" >&2; exit 2; }
 
-# One checkout's stamp: SHA, BRANCH, DIRTY (0|1), DIFF (the digest of its diff and untracked files), DIR (where the image holds it).
+# Each untracked file of the checkout at <top>, ignored ones left out, on a line: its path and
+# the digest of its content, a link's of its text; a directory (a nested repository) left out.
+untracked_digests() {
+  local top=$1 path
+  git -C "$top" ls-files --others --exclude-standard -z | while IFS= read -r -d '' path; do
+    if [ -L "$top/$path" ]; then
+      printf 'link %s %s\n' "$path" "$(readlink "$top/$path" | sha256sum | cut -d' ' -f1)"
+    elif [ -f "$top/$path" ]; then
+      printf 'file %s %s\n' "$path" "$(sha256sum < "$top/$path" | cut -d' ' -f1)"
+    fi
+  done
+}
+
+# The stamp of the checkout holding <dir>, the whole checkout: SHA, BRANCH, DIRTY (0|1), DIFF
+# (the digest of its diff against HEAD, binary files included, and of its untracked files),
+# DIR (where the image holds it).
 stamp_of() {
-  local dir=$1 at=$2 sha branch dirty=0 diff=""
-  sha="$(git -C "$dir" rev-parse HEAD)"
-  branch="$(git -C "$dir" rev-parse --abbrev-ref HEAD)"
-  if [ -n "$(git -C "$dir" status --porcelain)" ]; then
+  local dir=$1 at=$2 top sha branch dirty=0 diff=""
+  top="$(git -C "$dir" rev-parse --show-toplevel)"
+  sha="$(git -C "$top" rev-parse HEAD)"
+  branch="$(git -C "$top" rev-parse --abbrev-ref HEAD)"
+  if [ -n "$(git -C "$top" status --porcelain)" ]; then
     dirty=1
-    diff="$({ git -C "$dir" diff HEAD; git -C "$dir" ls-files --others --exclude-standard -z | (cd "$dir" && xargs -0 -r sha256sum); } | sha256sum | cut -d' ' -f1)"
+    diff="$({ git -C "$top" diff --binary HEAD; untracked_digests "$top"; } | sha256sum | cut -d' ' -f1)"
   fi
   printf 'SHA=%s\nBRANCH=%s\nDIRTY=%s\nDIFF=%s\nDIR=%s\n' "$sha" "$branch" "$dirty" "$diff" "$at"
 }
