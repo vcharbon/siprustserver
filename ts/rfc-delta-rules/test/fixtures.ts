@@ -169,27 +169,57 @@ const relayOnRunAnswer = (received: ReadonlyArray<Classifier.Reception>): RfcFac
   teardownCrossRelaySteps: new Map([["s23", "s19"]])
 })
 
+/** One in-dialog step of a teardown document. */
+const teardownStep = (id: string, leg: string, op: "send" | "expect", over: Partial<Classifier.DocumentStep>): Classifier.DocumentStep =>
+  ({ id, leg, op, auto: false, optional: false, inDialog: true, ...over })
+
+/** The facts of a teardown document of the calls `attempts` states, its run empty. */
+const teardownFactsOf = (steps: ReadonlyArray<Classifier.DocumentStep>, attempts: ReadonlyArray<Classifier.DocumentAttempt>): RfcFacts =>
+  rfcFactsOf(documentReadingOf({ unackedFinals: [], calls: 1, attempts, steps }), EMPTY_RUN)
+
+const CALL_AB: ReadonlyArray<Classifier.DocumentAttempt> = [{ call: "c1", callerLeg: "A", leg: "B", status: 200 }]
+
 /**
  * The facts of a document where the party answered the system's BYE 200 and
  * then sent a BYE of its own on the dialog that had ended, answered 481: no
  * teardown crossed.
  */
-const endedThenBye = rfcFactsOf(
-  documentReadingOf({
-    unackedFinals: [],
-    calls: 1,
-    attempts: [{ call: "c1", callerLeg: "A", leg: "B", status: 200 }],
-    steps: [
-      { id: "s1", leg: "B", op: "send", method: "BYE", auto: false, optional: false, inDialog: true },
-      { id: "s2", leg: "A", op: "expect", method: "BYE", auto: false, optional: false, inDialog: true },
-      { id: "s3", leg: "A", op: "send", status: 200, cseqMethod: "BYE", auto: false, optional: false, inDialog: true },
-      { id: "s4", leg: "B", op: "expect", status: 200, cseqMethod: "BYE", auto: false, optional: false, inDialog: true },
-      { id: "s5", leg: "A", op: "send", method: "BYE", auto: false, optional: false, inDialog: true },
-      { id: "s6", leg: "A", op: "expect", status: 481, cseqMethod: "BYE", auto: false, optional: false, inDialog: true }
-    ]
-  }),
-  EMPTY_RUN
-)
+const endedThenBye = teardownFactsOf([
+  teardownStep("s1", "B", "send", { method: "BYE" }),
+  teardownStep("s2", "A", "expect", { method: "BYE" }),
+  teardownStep("s3", "A", "send", { status: 200, cseqMethod: "BYE" }),
+  teardownStep("s4", "B", "expect", { status: 200, cseqMethod: "BYE" }),
+  teardownStep("s5", "A", "send", { method: "BYE" }),
+  teardownStep("s6", "A", "expect", { status: 481, cseqMethod: "BYE" })
+], CALL_AB)
+
+/**
+ * The facts of a document where the system's BYE to A has no final, and A's
+ * own BYE leaves 40 s later, past that BYE's transaction: no teardown crossed.
+ */
+const unansweredThenLateBye = teardownFactsOf([
+  teardownStep("s19", "B", "send", { method: "BYE", atUs: 0 }),
+  teardownStep("s21", "A", "expect", { method: "BYE", atUs: 1_000 }),
+  teardownStep("s27", "B", "expect", { status: 408, cseqMethod: "BYE", atUs: 2_000 }),
+  teardownStep("s40", "A", "send", { method: "BYE", atUs: 40_001_000 }),
+  teardownStep("s41", "A", "expect", { status: 481, cseqMethod: "BYE", atUs: 40_002_000 })
+], CALL_AB)
+
+/**
+ * The facts of a document where B's BYE was refused 403, its dialog kept, and
+ * then a teardown crossed on A with C released: the system's BYE onto B at s23
+ * is no BYE onto a released leg.
+ */
+const refusedPeerThenCross = teardownFactsOf([
+  teardownStep("s5", "B", "send", { method: "BYE" }),
+  teardownStep("s6", "B", "expect", { status: 403, cseqMethod: "BYE" }),
+  teardownStep("s19", "C", "send", { method: "BYE" }),
+  teardownStep("s21", "A", "expect", { method: "BYE" }),
+  teardownStep("s22", "A", "send", { method: "BYE" }),
+  teardownStep("s23", "B", "expect", { method: "BYE" }),
+  teardownStep("s25", "A", "expect", { status: 481, cseqMethod: "BYE" }),
+  teardownStep("s26", "A", "send", { status: 501, cseqMethod: "BYE" })
+], [...CALL_AB, { call: "c1", callerLeg: "A", leg: "C", status: 200 }])
 
 const inDialog = (method: string): Probe.MsgScope => ({ kind: "request", method, inDialog: true })
 const answering = (status: number, cseqMethod: string): Probe.MsgScope => ({ kind: "response", status, cseqMethod })
@@ -1109,6 +1139,18 @@ const SHAPE: ReadonlyArray<RfcFixture> = [
         leftTo: undefined,
         probe: shape({ shape: "status-substitution", captured: 481, observed: 200 }, on200Bye, "s6"),
         facts: endedThenBye
+      },
+      {
+        defect: "a 481 turned 200 on a BYE that left past the transaction of the system's unanswered BYE, no teardown crossed",
+        leftTo: undefined,
+        probe: shape({ shape: "status-substitution", captured: 481, observed: 200 }, on200Bye, "s41"),
+        facts: unansweredThenLateBye
+      },
+      {
+        defect: "a BYE missing onto a leg whose party's BYE was refused 403, its dialog kept",
+        leftTo: undefined,
+        probe: shape({ shape: "missing-message", method: "BYE" }, undefined, "s23"),
+        facts: refusedPeerThenCross
       },
       {
         defect: "a 481 turned 200 on a BYE whose teardown crossed nowhere",
