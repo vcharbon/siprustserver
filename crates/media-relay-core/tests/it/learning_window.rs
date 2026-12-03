@@ -130,6 +130,19 @@ fn the_window_runs_from_the_statement_to_its_end_excluded() {
     assert_eq!(call.held(), Some(addr(OTHER_SOURCE)));
 }
 
+/// A datagram at the window's end ends it: one read earlier but given after
+/// it finds the source held final.
+#[test]
+fn a_datagram_of_an_older_instant_given_after_the_windows_end_finds_it_ended() {
+    let mut call = Call::new();
+    call.admits(BOB_SOURCE, 200);
+    let end = end_of_window_from(0);
+    call.admits(BOB_SOURCE, end);
+    call.refuses(OTHER_SOURCE, end - 1);
+    call.alice_reaches(BOB_SOURCE, end + 10);
+    assert_eq!(call.held(), Some(addr(BOB_SOURCE)));
+}
+
 /// A party silent through the window receives at its stated address; the
 /// first source after the window is final at once, even against a datagram
 /// from the stated address itself.
