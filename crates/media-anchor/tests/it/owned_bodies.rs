@@ -12,6 +12,7 @@ use std::net::SocketAddr;
 use b2bua::config::{LegOrigin, OwnedOrigin};
 use b2bua_harness::{B2buaScene, B2buaSut, B2buaSutBuilder};
 use scenario_harness::{Dialog, WaiverScope};
+use sip_message::generators::InDialogMethod;
 
 use crate::origin_property::model::{Ledger, Owned, Versions};
 use crate::scene::{Anchored, RELAY_IP};
@@ -162,6 +163,60 @@ async fn an_origin_no_reader_accepts_leaves_as_the_dialogs_own_plain() {
 #[tokio::test(start_paused = true)]
 async fn an_origin_no_reader_accepts_leaves_as_the_dialogs_own_anchored() {
     an_unreadable_origin(true).await;
+}
+
+/// alice's description at `version`, its `s=` the one octet `octet`, which is
+/// no UTF-8, under the charset it states (RFC 4566 §6 `a=charset`).
+fn alice_octet(version: u64, octet: u8) -> Vec<u8> {
+    let mut body =
+        format!("v=0\r\no=alice {ALICE_SID} {version} IN IP4 192.0.2.10\r\ns=").into_bytes();
+    body.push(octet);
+    body.extend_from_slice(
+        b"\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\na=charset:ISO-8859-1\r\nm=audio 49170 RTP/AVP 0\r\na=sendrecv\r\n",
+    );
+    body
+}
+
+/// alice re-offers twice, her `s=` one octet that is no UTF-8 (RFC 4566 §5.3:
+/// an octet string), another octet the second time: the two descriptions
+/// differ, so bob receives each one version up, its octet as alice wrote it.
+async fn two_descriptions_one_octet_apart(anchored: bool) {
+    let stage = Stage::new(&format!("owned-bodies-octets-{anchored}"), anchored).await;
+    let s = stage.scene();
+    let mut j = Judge::new(s, anchored);
+    let (mut a, _b, _, _) = answered(s, &mut j).await;
+    let mut received = Vec::new();
+    for (alice_version, octet) in [(2, 0xe9u8), (3, 0xe8)] {
+        let mut reinvite = a
+            .send_request(InDialogMethod::Invite)
+            .with_body("application/sdp", alice_octet(alice_version, octet))
+            .send_cancellable()
+            .await;
+        let mut at_bob = s.bob.receive("INVITE").await;
+        let got = at_bob.request().body().to_vec();
+        assert!(got.windows(3).any(|w| w == [b'=', octet, b'\r']), "the octet as alice wrote it");
+        received.push((identity(&got), version(&got)));
+        at_bob.respond(200, "OK").with_sdp(&bob(1, 5004, "sendrecv")).await;
+        let ok = reinvite.expect(200).await;
+        j.alice(ok.to().tag(), ok.body());
+        a.ack(None).await;
+        s.bob.receive("ACK").await;
+    }
+    assert_eq!(received[0].0, received[1].0, "one session on bob's dialog");
+    let versions: Vec<u64> = received.iter().map(|(_, v)| *v).collect();
+    assert_eq!(versions, [2, 3], "each changed description one version up");
+    s.hangup(&mut a).await;
+    stage.finish(&[]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_descriptions_one_octet_apart_leave_one_version_apart_plain() {
+    two_descriptions_one_octet_apart(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_descriptions_one_octet_apart_leave_one_version_apart_anchored() {
+    two_descriptions_one_octet_apart(true).await;
 }
 
 /// bob refuses alice's re-offer with a 488 carrying his capabilities: alice

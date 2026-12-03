@@ -85,6 +85,17 @@ mod tests {
         assert_ne!(apart_from_origin(&other), apart_from_origin(&readable));
     }
 
+    /// Two descriptions one octet apart, each octet no UTF-8, differ apart
+    /// from their origin, as [`crate::parse_origin`] reads them.
+    #[test]
+    fn two_octets_that_are_no_utf8_tell_two_descriptions_apart() {
+        let e9 = b"v=0\r\no=a 1 1 IN IP4 x\r\ns=\xe9\r\nm=audio 1 RTP/AVP 0\r\n";
+        let e8 = b"v=0\r\no=a 1 1 IN IP4 x\r\ns=\xe8\r\nm=audio 1 RTP/AVP 0\r\n";
+        assert_ne!(apart_from_origin(e9), apart_from_origin(e8));
+        let parsed = |sdp: &[u8]| crate::parse_origin(sdp).map(|o| o.body_excluding_origin);
+        assert_eq!(apart_from_origin(e9), parsed(e9));
+    }
+
     /// No `v=0` first, an `o=` line only in a media section, or a line break
     /// in the inserted value: nothing to replace.
     #[test]
