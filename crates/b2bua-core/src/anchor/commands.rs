@@ -24,17 +24,25 @@ use crate::obligations::{Obligation, ObligationKind};
 /// they are: a side is told only what changed. A side told closed is noted
 /// in `effects` ([`BufferedObservabilityEffect::AnchorSideClosed`]). A call
 /// that is ending, or whose caller's leg ended, tells nothing: its
-/// session's release follows. Idempotent.
+/// session's release follows. Before the answer, once every leg the call
+/// dialled has ended (its attempt failed, the failure not yet relayed nor
+/// routed again), the callee side is told nothing: a call that goes on
+/// closes it at its next dial, and one that ends releases the session.
+/// Idempotent.
 pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     if call.state != CallModelState::Active || call.a_leg.state() == LegState::Terminated {
         return;
     }
     let Some(mut anchor) = anchor_of(call) else { return };
     let mut changed = !anchor.answered && early::prune(&mut anchor, call);
+    let failed = !anchor.answered && attempt_failed(call);
     let session = session_name(call);
     let sides = [AnchorSideId::Caller, AnchorSideId::Callee];
     for (id, now) in sides.into_iter().zip(in_effect(&anchor)) {
         let Some(now) = now else { continue };
+        if id == AnchorSideId::Callee && failed {
+            continue;
+        }
         let side = anchor.side_mut(id);
         let before = side.stated.replace(now);
         if before == Some(now) {
@@ -58,12 +66,19 @@ pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     }
 }
 
+/// Whether `call` dialled a leg and every leg it dialled has ended: its
+/// attempt failed, and the call has not gone on to another.
+fn attempt_failed(call: &Call) -> bool {
+    !call.b_legs.is_empty() && call.b_legs.iter().all(|l| l.state() == LegState::Terminated)
+}
+
 /// What the relay is to hold of each side of `anchor`, the caller side's
 /// first; `None` for a side with no far address. Before the answer the
 /// callee side's is the attached early dialog's ([`early::attached`]), else
 /// what its party stated outside any early dialog; with neither, a side
-/// told anything before is closed, never left on an ended dialog's address. Before the answer both directions are narrowed
-/// by what may cross then ([`directions`]). A side receives RTCP on its RTP
+/// told anything before is closed, never left on an ended dialog's address.
+/// Before the answer both directions are narrowed by what may cross then
+/// ([`directions`]). A side receives RTCP on its RTP
 /// address once both parties state `a=rtcp-mux` (RFC 5761 §5.1.1). A side
 /// whose party receives at an address of another family than the side's
 /// own is closed: the relay cannot send there ([`Told::closed`]).
