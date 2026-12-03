@@ -7,7 +7,7 @@
 use std::net::SocketAddr;
 
 use media_relay_core::{
-    DropReason, FarAddress, PortPair, Relay, Side, Source, Verdict, LEARNING_WINDOW,
+    Direction, DropReason, FarAddress, PortPair, Relay, Side, Source, Verdict, LEARNING_WINDOW,
 };
 
 use crate::support::{
@@ -127,6 +127,56 @@ fn the_window_runs_from_the_statement_to_its_end_excluded() {
     call.admits(OTHER_SOURCE, end - 1);
     call.refuses(BOB_SOURCE, end);
     call.alice_reaches(OTHER_SOURCE, end + 10);
+    assert_eq!(call.held(), Some(addr(OTHER_SOURCE)));
+}
+
+/// A call whose bob, stated at 0, is held at his translator's source from
+/// 200 ms.
+fn held_at_his_source_from_200_ms() -> Call {
+    let mut call = Call::new();
+    call.admits(BOB_SOURCE, 200);
+    call.alice_reaches(BOB_SOURCE, 210);
+    call
+}
+
+/// The window is 3 s from the statement at 0: a second source sending first
+/// at 2 999 ms is admitted and final, at 3 000 ms refused.
+#[test]
+fn a_second_source_is_admitted_at_2999_ms_from_the_statement_and_refused_at_3000_ms() {
+    let mut call = held_at_his_source_from_200_ms();
+    call.admits(OTHER_SOURCE, 2_999);
+    call.refuses(BOB_SOURCE, 3_000);
+    call.admits(OTHER_SOURCE, 4_200);
+    call.alice_reaches(OTHER_SOURCE, 4_210);
+
+    let mut call = held_at_his_source_from_200_ms();
+    call.refuses(OTHER_SOURCE, 3_000);
+    call.refuses(OTHER_SOURCE, 4_200);
+    call.alice_reaches(BOB_SOURCE, 4_210);
+    assert_eq!(call.held(), Some(addr(BOB_SOURCE)));
+}
+
+/// A statement of the direction alone at 1 000 ms keeps the window opened
+/// at 0 and the source held: a datagram read at 900 ms and given after it
+/// is admitted, a new source is admitted at 1 200 ms, and the window still
+/// ends at 3 000 ms.
+#[test]
+fn a_statement_that_keeps_the_addresses_and_the_source_keeps_the_window_where_it_ends() {
+    let mut call = Call::new();
+    call.admits(BOB_SOURCE, 200);
+    let on_hold = FarAddress::new(addr(BOB_STATED))
+        .with_source(Source::Learned)
+        .with_direction(Direction::RecvOnly);
+    state(&mut call.relay, Side::B, on_hold, at_ms(1_000)).unwrap();
+    call.alice_reaches(BOB_SOURCE, 1_010);
+    call.admits(BOB_SOURCE, 900);
+    call.admits(OTHER_SOURCE, 1_200);
+    call.alice_reaches(OTHER_SOURCE, 1_210);
+    call.admits(OTHER_SOURCE, 2_999);
+    call.refuses(BOB_SOURCE, 3_000);
+    call.admits(OTHER_SOURCE, 3_100);
+    call.refuses(BOB_SOURCE, 3_900);
+    call.alice_reaches(OTHER_SOURCE, 3_910);
     assert_eq!(call.held(), Some(addr(OTHER_SOURCE)));
 }
 
