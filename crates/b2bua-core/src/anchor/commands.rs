@@ -76,7 +76,9 @@ fn attempt_failed(call: &Call) -> bool {
 /// first; `None` for a side with no far address. Before the answer the
 /// callee side's is the attached early dialog's ([`early::attached`]), else
 /// what its party stated outside any early dialog; with neither, a side
-/// told anything before is closed, never left on an ended dialog's address.
+/// told anything before is closed, never left on an ended dialog's address
+/// once the call dials again ([`state_far_addresses`] tells the shell
+/// nothing while every leg dialled has ended).
 /// Before the answer both directions are narrowed by what may cross then
 /// ([`directions`]). A side receives RTCP on its RTP
 /// address once both parties state `a=rtcp-mux` (RFC 5761 §5.1.1). A side
