@@ -310,8 +310,9 @@ never to a dialog that ended. When the attempt itself fails (every leg that the 
 ended, and the failure consult is pending), the worker tells the relay nothing. When the call
 then ends, the worker releases the session. When the call goes on to another attempt, the
 worker closes the callee side at the new dial, and the first dialog of that attempt that sends
-a description opens it again. At the 2xx the relay gets the winner's address, also when the
-2xx has no SDP. When the worker has no address of the winner and the 2xx has no SDP, the worker
+a description opens it again. The worker sends the caller no 199 (RFC 6228) for the early
+dialogs of the failed attempt: this is a limit. At the 2xx the relay gets the winner's
+address, also when the 2xx has no SDP. When the worker has no address of the winner and the 2xx has no SDP, the worker
 closes the callee side, and `b2bua_early_answers_closed_total` counts it. When an answer puts a
 party at an address family that its relay side does not have, the worker closes that side too.
 `b2bua_anchor_sides_closed_total` counts each side that the relay is told closed. The call goes

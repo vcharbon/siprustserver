@@ -57,6 +57,10 @@ pub struct Model {
     /// The statements of the callee side the relay is owed so far: one per
     /// change of what it holds.
     pub changes: usize,
+    /// The call was routed again after an attempt that held, live at its
+    /// failure, a described dialog whose `P-Early-Media` narrowed the
+    /// caller's direction; the caller is sent no 199 (RFC 6228) for it.
+    pub rerouted_past_narrowing: bool,
 }
 
 /// Whether `early_media` claims early media toward the caller (RFC 5009).
@@ -187,8 +191,13 @@ impl Model {
 
     /// The attempt's leg failed: every one of its dialogs ends, and the
     /// relay is told nothing. Where `rerouted`, the call dials again, and a
-    /// callee side that held an address is closed at that dial.
+    /// callee side that held an address is closed at that dial; whether the
+    /// attempt left a narrowing behind is kept.
     pub fn fails(&mut self, rerouted: bool) {
+        let narrowing = self.dialogs.iter().any(|d| {
+            d.live && d.described && d.early_media.is_some_and(|em| em != Direction::SendRecv)
+        });
+        self.rerouted_past_narrowing |= rerouted && narrowing;
         for d in &mut self.dialogs {
             d.live = false;
         }

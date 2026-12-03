@@ -32,7 +32,7 @@ use sip_message::generators::InDialogMethod;
 use crate::forked::{answer, Forked, FORK_A, FORK_B};
 use crate::scene::{ALICE_MEDIA, HOP, SIDE_A, SIDE_B};
 use model::{narrowed, Held, Model};
-use streams::{Streams, Waived};
+use streams::{CallerUnder, Streams, Waived};
 
 /// The cases one run draws by default.
 const CASES: u64 = 48;
@@ -350,7 +350,8 @@ fn check(forked: &Forked, model: &Model, case: &Case, told_before: (usize, usize
 /// what the relay forwards. `voices` are alice's player and those of the
 /// attempt's forks, whose streams are counted from `base`. A fork's stream
 /// is new at each change of its attachment, and the caller's and the
-/// attached fork's while a dialog the cap dropped earlier is attached
+/// attached fork's while a dialog the cap dropped earlier is attached; the
+/// caller's also from a re-route past a narrowing to the answer
 /// ([`Streams`]).
 async fn speak(
     forked: &Forked,
@@ -368,7 +369,8 @@ async fn speak(
     let mut plays = Vec::new();
     if sends(reversed(callee_direction)) {
         let said = (reference_clip(ClipName::Alice), forked.anchored.at(SIDE_A));
-        plays.push(streams.caller(h, alice, returned, said));
+        let under = CallerUnder::of(returned, model.rerouted_past_narrowing && !model.answered);
+        plays.push(streams.caller(h, alice, under, said));
     }
     for (i, fork) in forks.iter().take(3).enumerate() {
         let own = model.dialog(fork.tag).map(|d| d.early_media);
@@ -563,10 +565,11 @@ async fn run_case(seed: u64) {
         forked.anchored.scene.hangup(&mut dialog).await;
     }
     let report = forked.anchored.finish().await;
-    let Waived { fork, relay, returned } = streams.waived(&report);
+    let Waived { fork, relay, returned, rerouted } = streams.waived(&report);
+    let armed = model.rerouted_past_narrowing;
     eprintln!(
         "forked property seed {seed}: waived fork-charged {fork}, relay-charged {relay}, \
-         returned {returned}"
+         returned {returned}, rerouted {rerouted}; re-routed past a narrowing {armed}"
     );
 }
 

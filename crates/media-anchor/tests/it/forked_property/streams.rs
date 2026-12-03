@@ -12,9 +12,17 @@
 //! with no `P-Early-Media` of its own, while the media rules keep the one it
 //! stated before. So while such a dialog is attached before the answer, the
 //! caller and that dialog each play a stream of their own, and on those
-//! streams alone the `media-direction` rule is waived. Every other stream,
-//! and every stream after the answer, stays gated; the sets of streams never
-//! meet.
+//! streams alone the `media-direction` rule is waived.
+//!
+//! At a re-route the caller is sent no 199 (RFC 6228) for the failed
+//! attempt's early dialogs, so the media rules keep such a dialog, and its
+//! `P-Early-Media`, ahead of the new attempt's. So where the failed attempt
+//! held a dialog whose `P-Early-Media` narrowed the caller's direction, the
+//! caller plays a stream of her own from the re-route to the answer, and on
+//! that stream alone the `media-direction` rule is waived.
+//!
+//! Every other stream, and every stream after the answer, stays gated; the
+//! sets of streams never meet.
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -35,6 +43,10 @@ const RELAY_SHAPE: (&str, &str) = ("media-pass-through", "not-forwarded");
 /// is attached before the answer.
 const RETURNED_RULE: &str = "media-direction";
 
+/// The rule waived on the caller's stream from a re-route past a narrowing
+/// to the answer.
+const REROUTED_RULE: &str = "media-direction";
+
 /// The relay's party name.
 const RELAY: &str = "relay";
 
@@ -46,16 +58,45 @@ const CALLER: &str = "alice-media";
 /// before the answer.
 type Under = (bool, bool);
 
+/// What the caller's stream is played under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallerUnder {
+    Gated,
+    /// A dialog the cap dropped earlier is attached before the answer.
+    Returned,
+    /// The call was routed again past an attempt whose dialog's
+    /// `P-Early-Media` narrowed her direction, and is not answered yet.
+    Rerouted,
+}
+
+impl CallerUnder {
+    /// The caller's state while a `returned` dialog is attached, or in a
+    /// re-route's window past a narrowing (`rerouted`), never both.
+    pub fn of(returned: bool, rerouted: bool) -> Self {
+        assert!(
+            !(returned && rerouted),
+            "a returned dialog is attached in a re-route's window past a narrowing"
+        );
+        match (returned, rerouted) {
+            (true, _) => Self::Returned,
+            (_, true) => Self::Rerouted,
+            _ => Self::Gated,
+        }
+    }
+}
+
 /// Each party's last play, by the fork's index (the caller's apart), and
-/// the SSRCs of every stream played while not attached, while attached and
-/// while a returned dialog is attached.
+/// the SSRCs of every stream played while not attached, while attached,
+/// while a returned dialog is attached, and the caller's in a re-route's
+/// window past a narrowing.
 #[derive(Debug, Default)]
 pub struct Streams {
     last: Vec<Option<Under>>,
-    caller_last: Option<bool>,
+    caller_last: Option<CallerUnder>,
     detached: BTreeSet<u32>,
     attached: BTreeSet<u32>,
     returned: BTreeSet<u32>,
+    rerouted: BTreeSet<u32>,
     caller_gated: BTreeSet<u32>,
 }
 
@@ -65,6 +106,7 @@ pub struct Waived {
     pub fork: u64,
     pub relay: u64,
     pub returned: u64,
+    pub rerouted: u64,
 }
 
 /// `player`'s play of `samples` to `to`, a new stream (its SSRC then) when
@@ -125,26 +167,31 @@ impl Streams {
         play
     }
 
-    /// The caller, on `player`, plays `samples` to `to`, while a returned
-    /// dialog is attached where `returned`: a new stream when that differs
-    /// from her last play, its `media-direction` waived while `returned`.
+    /// The caller, on `player`, plays `samples` to `to`, `under` what she
+    /// plays: a new stream when that differs from her last play, its
+    /// `media-direction` waived unless `Gated`.
     pub fn caller(
         &mut self,
         h: &Harness,
         player: &Player,
-        returned: bool,
+        under: CallerUnder,
         said: (Vec<i16>, SocketAddr),
     ) -> JoinHandle<Sent> {
-        let restart = self.caller_last.is_some_and(|was| was != returned);
+        let restart = self.caller_last.is_some_and(|was| was != under);
         let (play, ssrc) = played(player, restart, said);
-        self.caller_last = Some(returned);
-        match returned {
-            true => {
+        self.caller_last = Some(under);
+        match under {
+            CallerUnder::Returned => {
                 if self.returned.insert(ssrc) {
                     waive_returned(h, CALLER, ssrc);
                 }
             }
-            false => {
+            CallerUnder::Rerouted => {
+                if self.rerouted.insert(ssrc) {
+                    waive_rerouted(h, ssrc);
+                }
+            }
+            CallerUnder::Gated => {
                 self.caller_gated.insert(ssrc);
             }
         }
@@ -153,7 +200,8 @@ impl Streams {
 
     /// The streams waived never carry a packet played under another set.
     pub fn assert_apart(&self) {
-        let sets = [&self.detached, &self.attached, &self.returned, &self.caller_gated];
+        let sets =
+            [&self.detached, &self.attached, &self.returned, &self.rerouted, &self.caller_gated];
         for (i, one) in sets.iter().enumerate() {
             for other in sets.iter().skip(i + 1) {
                 assert!(
@@ -173,6 +221,8 @@ impl Streams {
             let shape = (f.rule().token(), f.kind.name());
             if self.returned.contains(&ssrc) && shape.0 == RETURNED_RULE {
                 waived.returned += 1;
+            } else if self.rerouted.contains(&ssrc) && shape.0 == REROUTED_RULE {
+                waived.rerouted += 1;
             } else if !self.detached.contains(&ssrc) {
                 continue;
             } else if FORK_SHAPES.contains(&shape) {
@@ -210,4 +260,12 @@ fn waive(h: &Harness, party: &str, ssrc: u32) {
 fn waive_returned(h: &Harness, party: &str, ssrc: u32) {
     let why = "a dialog the cap dropped comes back new to the core, its earlier P-Early-Media kept by the media rules";
     h.waive(WaiverScope::rule(RETURNED_RULE, why).on_party(party).on_stream(ssrc).conditional());
+}
+
+/// The waiver of the caller's stream `ssrc`, played from a re-route past an
+/// attempt whose dialog's `P-Early-Media` narrowed her direction to the
+/// answer.
+fn waive_rerouted(h: &Harness, ssrc: u32) {
+    let why = "at a re-route the caller is sent no 199 for the failed attempt's early dialogs, whose P-Early-Media the media rules keep";
+    h.waive(WaiverScope::rule(REROUTED_RULE, why).on_party(CALLER).on_stream(ssrc).conditional());
 }
