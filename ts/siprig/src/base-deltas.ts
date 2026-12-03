@@ -4,14 +4,15 @@
  * the generic delta rows (`[deltas] lists`) and a lane its list
  * (`[differences] delta_list`), the list is loaded against the generic rows'
  * ids, a list `<name>.deltas.json` beside the lane's own file standing in for
- * the pack's. A lane naming a list where the pack names none, and a list that
- * does not load, refuse the run before its job opens. A lane naming no list
- * classifies nothing.
+ * the pack's; the cell's counting line names the file that decided. A lane
+ * naming a list where the pack names none, and a list that does not load,
+ * refuse the run before its job opens. A lane naming no list classifies
+ * nothing.
  */
 import type { Deltas } from "@sip/campaign-runner/deltas"
 import { ReadyClassifier } from "@sip/rfc-delta-rules"
 import * as Effect from "effect/Effect"
-import type * as FileSystem from "effect/FileSystem"
+import * as FileSystem from "effect/FileSystem"
 import * as path from "node:path"
 
 /** One lane of the run: its name, its own file, and the list its `[differences]` names. */
@@ -44,9 +45,23 @@ export const deltasOf = (
       const policy = yield* ReadyClassifier.loadPolicy(list, lists, path.dirname(file)).pipe(
         Effect.mapError((error) => `${file}: differences.delta_list: ${loadRefusalOf(error)}`)
       )
-      out.set(lane, { classifierFor: ReadyClassifier.cellClassifierOf(policy), whyOf: (id) => ReadyClassifier.whyOf(id) ?? "" })
+      out.set(lane, {
+        classifierFor: ReadyClassifier.cellClassifierOf(policy),
+        whyOf: (id) => ReadyClassifier.whyOf(id) ?? "",
+        list: yield* listFileOf(list, lists, path.dirname(file))
+      })
     }
     return out
+  })
+
+/** The file the list `name` loads from: `<beside>/<name>.deltas.json` where it is there, else the pack's `<lists>/<name>.json`. */
+const listFileOf = (name: string, lists: string, beside: string) =>
+  Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const own = path.join(beside, `${name}.deltas.json`)
+    return (yield* fs.exists(own).pipe(Effect.orElseSucceed(() => false)))
+      ? { file: own, pack: false }
+      : { file: path.join(lists, `${name}.json`), pack: true }
   })
 
 export * as BaseDeltas from "./base-deltas.ts"

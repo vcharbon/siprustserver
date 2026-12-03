@@ -1,7 +1,8 @@
 /**
  * The base's classification of a campaign's lanes: a lane naming a list of the
  * pack's ready classifier classifies its cells by it, a list beside the lane's
- * own file standing in; a lane naming none classifies nothing; a lane naming a
+ * own file standing in, each naming the file that decides; a lane naming none
+ * classifies nothing; a lane naming a
  * list the pack has no lists for, a list naming an id no generic row has, and
  * a list that is not there refuse the run.
  */
@@ -74,6 +75,7 @@ describe("the base's classification of a campaign's lanes", () => {
     const deltas = Result.isSuccess(read) ? read.success.get("sbc") : undefined
     expect(deltas?.classifierFor(CONTEXT)(trying)).toEqual({ class: "accepted", rule: "trying-omitted-before-final", ticket: "" })
     expect(deltas?.whyOf(ROW)).toMatch(/RFC 3261 §15\.1\.2/)
+    expect(deltas?.list).toEqual({ file: path.join(lists, "sbc.json"), pack: true })
   })
 
   it("reads a list beside the lane's own file in place of the pack's", async () => {
@@ -82,6 +84,7 @@ describe("the base's classification of a campaign's lanes", () => {
     const read = await run(lists, [{ lane: "sbc", file: path.join(lanesDir, "sbc.toml"), list: "sbc" }])
     const deltas = Result.isSuccess(read) ? read.success.get("sbc") : undefined
     expect(deltas?.classifierFor(CONTEXT)(trying)).toEqual({ class: "unlisted", rule: "trying-omitted-before-final", ticket: "" })
+    expect(deltas?.list).toEqual({ file: path.join(lanesDir, "sbc.deltas.json"), pack: false })
   })
 
   it("refuses a lane naming a list where the pack names none, an id no generic row has, and a list that is not there", async () => {

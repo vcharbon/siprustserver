@@ -16,6 +16,7 @@
 import { Verification } from "@sip/contracts"
 import * as LaneDifferences from "@sip/rig/lane-differences"
 import { type Check, detailOf } from "@sip/store/campaign-results"
+import { type DeltaList, listOf } from "./deltas.js"
 
 type Line = Verification.Verification
 
@@ -97,10 +98,11 @@ const countOf = (n: number, headers: number): string => (headers === 0 ? `${n}` 
 
 /**
  * The informative line counting `checks`' stated differences: how many, on how
- * many headers, then each difference by name with its own counts and reason;
- * none where no check is stated. The header names stay in the lines it counts.
+ * many headers, then each difference by name with its own counts and reason,
+ * and the lane list `list` where one of them is a delta rule it accepts; none
+ * where no check is stated. The header names stay in the lines it counts.
  */
-export const differencesLineOf = (checks: ReadonlyArray<Check>): Line | undefined => {
+export const differencesLineOf = (checks: ReadonlyArray<Check>, list?: DeltaList): Line | undefined => {
   const stated = checks.filter((check) => check.stated !== undefined)
   if (stated.length === 0) return undefined
   const byName = new Map<string, { readonly reason: string; readonly checks: Array<Check> }>()
@@ -116,8 +118,9 @@ export const differencesLineOf = (checks: ReadonlyArray<Check>): Line | undefine
     name: DIFFERENCES,
     source: Verification.BASE_SOURCES.rig,
     answer: "pass",
-    message: `${stated.length} stated difference(s)${all === 0 ? "" : ` on ${all} header(s)`}: ${each.join("; ")}`,
-    detail: { differences: stated.length, headers: all },
+    message: `${stated.length} stated difference(s)${all === 0 ? "" : ` on ${all} header(s)`}: ${each.join("; ")}` +
+      (list === undefined ? "" : `; by the lane list ${listOf(list)}`),
+    detail: { differences: stated.length, headers: all, ...(list === undefined ? {} : { list: list.file, pack: list.pack }) },
     informative: true
   }
 }
@@ -143,12 +146,14 @@ const passingOf = (line: Line, statedAt: ReadonlySet<number>): Line => {
  * list ({@link differencesLineOf}). A deciding line whose checks are all
  * stated stays, before them: passing where its lane charged it with them
  * alone, a lane's synthetic `call` line passing where they are its only ones.
+ * The counting line names the lane list `list` where it stated one of them.
  */
 export const linesOf = (
   own: Own,
   checks: ReadonlyArray<Check>,
   answered?: ReadonlyArray<Line>,
-  audit?: Line
+  audit?: Line,
+  list?: DeltaList
 ): ReadonlyArray<Line> => {
   const failed = checks.map((check) => lineOf(own, check, answered))
   const lane = answered ?? [{
@@ -165,7 +170,7 @@ export const linesOf = (
     if (typed.length === 0 || typed.some((check) => check.stated !== true)) return typed.length === 0 ? [line] : own
     return [passingOf(line, statedAt), ...own]
   })
-  const counted = differencesLineOf(checks)
+  const counted = differencesLineOf(checks, list)
   return [
     ...kept,
     ...failed.filter((check) => !deciding.some((line) => line.name === check.name)),

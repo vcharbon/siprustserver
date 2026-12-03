@@ -21,6 +21,12 @@ CANCEL (§9.2); a 481 to a round past the leg's release (§12.2.2, §15.1); the 
 transaction open at its leg's release (§15.1.2); a REFER's outcome reported after a progress
 NOTIFY (RFC 3515 §2.4.5); the answers of a teardown whose two BYEs cross on a leg, each BYE
 answered 2xx by the system itself, and its BYE onto a leg its party released (§15, §15.1.2).
+Two BYEs cross where the later leaves before the final to the earlier, or, where the document
+states no such final, inside the earlier's transaction (64·T1 on the document's instants). A
+leg is released by its party's BYE where a 2xx, a 481, a 408 or no final answers it
+(§15.1.1), or where that final is the system's own answer on a crossed leg and the run answers
+it 2xx alone. A 200 no step claimed is the answer only where no step of its leg took a final
+to that BYE.
 
 The rows' fixtures use 555 numbers and RFC 5737 addresses.
 
@@ -43,10 +49,14 @@ A list that does not load refuses the run before its job opens.
   retransmission probes alone (`@sip/pipeline` `confrontShapes`). No header probe arises, so
   no header row answers a campaign cell; the lane's `[differences]` table states its header
   differences by class. Its bodies stay the interpreter's to judge.
-- A verdict failure is stated as the rule that names it where the probes at its place (its
-  step, or the leg and CSeq of a datagram no step claimed) are one or more, each `accepted`.
-  A `known_bug` entry answers nothing there: the cell fails.
-- A probe its lane does not accept fails the cell on a line of its own: its signature, its
-  class and its rule.
+- The classification explains the verdict's failures; it never judges the cell. A verdict
+  failure is stated as the rule that names it where the probes at its place (every probe at
+  its step, or the strays of the leg and CSeq of a datagram no step claimed) are one or more,
+  each `accepted`. A `known_bug` entry answers nothing there: the failure stands. The
+  counting line names the list that decided: its file, and whether it is the pack's.
+- A probe its lane does not accept decides nothing, in either direction: a failure it answers
+  stands as a failure, and a probe at a step with no failure changes no verdict. Each shows on
+  an informative line: its signature, its class and its rule.
 - The bless's RFC inheritance and body gate do not run: every gating RFC charge keeps the
-  cell red, and a passing cell is never read.
+  cell red, and a passing cell stays passing.
+- A new generic row reaches such a pack at once, unlisted until a list names it.

@@ -6,26 +6,38 @@
  * so no header probe arises, and its bodies stay the interpreter's to judge.
  * Each probe is classified by the lane's list.
  *
- * A verdict failure is stated as the rule that names it where the probes it
- * yields at its own place (its step, or the leg and CSeq of a datagram no step
- * claimed) are one or more, each `accepted` by the lane's list. A failure no
- * probe answers, one a probe of another class answers, and a bundle that does
- * not read state nothing.
+ * The classification explains the verdict's failures; it never judges the
+ * cell. A failure of a kind the confrontation reads as a shape is stated as
+ * the rule that names it where the probes at its place (its step, or the leg
+ * and CSeq of a datagram no step claimed) are one or more, each `accepted` by
+ * the lane's list. A failure no probe answers, one a probe of another class
+ * answers, and a bundle that does not read state nothing. A probe the list
+ * does not accept shows on an informative line and decides nothing.
  */
-import { Bundle, Pivot } from "@sip/contracts"
+import { Bundle, Pivot, Verification } from "@sip/contracts"
 import { type Classifier, Confront, Probe } from "@sip/pipeline"
 import type { StatedDifference } from "@sip/store/campaign-results"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as path from "node:path"
 
-/** What a pack states of one lane's classification: the per-cell classifier its list decides, and each rule's ruling. */
+/** The lane list that decides a lane's classification: its own file, and whether it is the pack's or one beside the lane's file. */
+export interface DeltaList {
+  readonly file: string
+  readonly pack: boolean
+}
+
+/** What a pack states of one lane's classification: the per-cell classifier its list decides, each rule's ruling, and the list. */
 export interface Deltas {
   /** The classifier of one cell, read once off its case context. */
   readonly classifierFor: (context: Classifier.CaseContext) => Classifier.ProbeClassifier
   /** The ruling of the rule `id`, its `why`. */
   readonly whyOf: (id: string) => string
+  readonly list: DeltaList
 }
+
+/** The rig's informative line naming the probes of a cell its lane's list does not accept. */
+export const DELTAS = "deltas"
 
 /** One probe of a cell and its class on the cell's lane. */
 export interface Classified {
@@ -71,17 +83,13 @@ const arrivedCseqOf = (failure: Failure): number | undefined => {
   return typeof cseq === "number" ? cseq : undefined
 }
 
-/** The probes `failure` yields at its own place. */
+/** The probes at the place of `failure`: every probe at its step, or the strays of its leg and CSeq; none for a failure no shape reads. */
 const answeringOf = (failure: Failure, classified: ReadonlyArray<Classified>): ReadonlyArray<Classified> => {
-  const at = (step: unknown, shape?: string) =>
-    classified.filter(({ probe }) => probe.kind === "shape" && probe.step === step && (shape === undefined || probe.shapeKind.shape === shape))
   switch (failure["failure"]) {
     case "unmatched-datagram":
-      return at(failure["step"])
     case "expect-timed-out":
-      return at(failure["step"], "missing-message")
     case "trying-omitted":
-      return at(failure["step"], "trying-omitted")
+      return classified.filter(({ probe }) => probe.step !== "" && probe.step === failure["step"])
     case "unexpected-datagram":
     case "datagram-after-flow": {
       const cseq = arrivedCseqOf(failure)
@@ -118,13 +126,26 @@ export const deltaStatedOf = (
 }
 
 /**
- * Each probe of `classified` its lane does not accept, as a line: its
- * signature (the shape, never a value of the capture), its class and the rule
- * that names it where one does.
+ * The informative line naming each probe of `classified` the list `list` does
+ * not accept, by its signature (the shape, never a value of the capture), its
+ * class and the rule that names it where one does; none where it accepts
+ * every probe. It decides nothing: the verdict's failures do.
  */
-export const unacceptedLinesOf = (classified: ReadonlyArray<Classified>): ReadonlyArray<string> =>
-  classified.flatMap(({ probe, classification }) =>
-    classification.class === "accepted"
-      ? []
-      : [`delta ${Probe.signature(probe)}: ${classification.class}${classification.rule === "" ? "" : ` (${classification.rule})`}`]
+export const unacceptedLineOf = (classified: ReadonlyArray<Classified>, list: DeltaList): Verification.Verification | undefined => {
+  const unaccepted = classified.filter(({ classification }) => classification.class !== "accepted")
+  if (unaccepted.length === 0) return undefined
+  const each = unaccepted.map(({ probe, classification }) =>
+    `${Probe.signature(probe)}: ${classification.class}${classification.rule === "" ? "" : ` (${classification.rule})`}`
   )
+  return {
+    name: DELTAS,
+    source: Verification.BASE_SOURCES.rig,
+    answer: "pass",
+    message: `${unaccepted.length} probe(s) the lane list ${listOf(list)} does not accept, deciding nothing: ${each.join("; ")}`,
+    detail: { probes: unaccepted.length, list: list.file, pack: list.pack },
+    informative: true
+  }
+}
+
+/** The list `list` as a line names it: its file, and whose it is. */
+export const listOf = (list: DeltaList): string => `${list.file} (${list.pack ? "the pack's" : "beside the lane's file"})`

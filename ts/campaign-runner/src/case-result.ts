@@ -37,7 +37,8 @@ export const failedLines = (
 
 /**
  * A cell's case result as the store holds it, its failed checks typed over
- * `own`: the lines of a cell that ran end with what the rig's collectors
+ * `own`: the lines of a cell that ran end with the informative line of the
+ * probes its lane's list does not accept, then what the rig's collectors
  * answered of it; a pass's lines hold its stated checks, which decide nothing.
  */
 export const caseResultOf = (own: CheckLines.Own, result: CellResult): Model.CaseResult => {
@@ -52,19 +53,23 @@ export const caseResultOf = (own: CheckLines.Own, result: CellResult): Model.Cas
     document: null
   }
   const collected = result.collected ?? []
+  const judged = [
+    ...CheckLines.linesOf(own, result.checks, result.answered, result.audit, result.deltaList),
+    ...(result.deltas === undefined ? [] : [result.deltas])
+  ]
   switch (result.status) {
     case "pass":
       return {
         ...base,
         passed: true,
         mainError: null,
-        verifications: [...CheckLines.linesOf(own, result.checks, result.answered, result.audit), ...collected]
+        verifications: [...judged, ...collected]
       }
     case "skipped": {
       const skipped = result.skipped ?? result.message
       const lines = Results.ranUnchecked(skipped)
         ? [
-          ...CheckLines.linesOf(own, result.checks, result.answered, result.audit),
+          ...judged,
           ...(result.unchecked === undefined ? [] : [result.unchecked]),
           ...collected
         ]
@@ -91,7 +96,7 @@ export const caseResultOf = (own: CheckLines.Own, result: CellResult): Model.Cas
           detail: firstLine(result.message)
         },
         verifications: failedLines(
-          [...CheckLines.linesOf(own, result.checks, result.answered, result.audit), ...collected],
+          [...judged, ...collected],
           firstLine(result.message)
         )
       }

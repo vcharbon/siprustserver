@@ -11,6 +11,7 @@ import { Verification } from "@sip/contracts"
 import type { Planes } from "@sip/rig"
 import type * as LaneDifferences from "@sip/rig/lane-differences"
 import type { Check } from "@sip/store/campaign-results"
+import type { DeltaList } from "./deltas.js"
 
 /** A lane a campaign run drives, in its short form (its catalog id less the pack's lane prefix). */
 export type Lane = string
@@ -115,6 +116,10 @@ export interface CellResult<C extends Cell = Cell> {
   readonly answered?: ReadonlyArray<Verification.Verification>
   /** The audit's line (`rfc.json`), where the cell's bundle holds one. */
   readonly audit?: Verification.Verification
+  /** The lane list that stated one or more of its failures as a delta rule (`deltas.ts`), where one did. */
+  readonly deltaList?: DeltaList
+  /** The informative line of the probes its lane's list does not accept (`deltas.ts`), where there are any. */
+  readonly deltas?: Verification.Verification
   /** The line of a verification the lane could not make, where the cell was skipped as not checkable for it. */
   readonly unchecked?: Verification.Verification
   /** What the rig's collectors answered of the cell, where they answered anything (`withCollected`). */

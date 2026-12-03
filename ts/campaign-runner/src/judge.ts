@@ -29,7 +29,7 @@ import * as path from "node:path"
 import { type Cell, type CellResult, errored, type Lane, skippedOf } from "./cell.js"
 import * as CheckLines from "./check-lines.js"
 import { notRequestedOf } from "./claims.js"
-import { classifiedOf, type Deltas, deltaStatedOf, unacceptedLinesOf } from "./deltas.js"
+import { classifiedOf, type Deltas, deltaStatedOf, unacceptedLineOf } from "./deltas.js"
 import { type Stated, statedOf } from "./stated.js"
 import type { Check } from "@sip/store/campaign-results"
 
@@ -115,10 +115,11 @@ const markedOf = (checks: ReadonlyArray<Check>, stated: ReadonlyMap<number, Stat
  * The cell's result on `lane` from the tool's `exit` code, its `summary` line
  * and its `bundle`, its checks typed by `typer`, each verdict failure the
  * lane's `differences` state marked as a difference, never a failure
- * (`stated.ts`). Where the lane classifies (`deltas`) and a failure is left,
- * the cell's shape probes are classified, and each failure a probe the lane
- * accepts answers is stated as that rule (`deltas.ts`); each probe it does not
- * accept fails the cell, on a line of its own. A cell whose every verdict
+ * (`stated.ts`). Where the lane classifies (`deltas`), the cell's shape probes
+ * are classified, and each failure the table leaves whose probes at its place
+ * the lane's list all accepts is stated as their rule (`deltas.ts`), the
+ * counting line naming the list; a probe the list does not accept decides
+ * nothing and shows on an informative line. A cell whose every verdict
  * failure is stated passes, its stated checks kept, where nothing else fails
  * it: its `rfc.json` read with no gating finding, a `call` line among the
  * lines its lane answered (`verifications.json`), and every failing one of
@@ -149,14 +150,16 @@ export const judge = <C extends Cell>(
     const failures = verdict.value.failures ?? []
     const findings = rfc._tag === "Some" ? rfc.value.findings ?? [] : []
     const tabled = statedOf(differences, failures)
-    const classified = deltas === undefined || tabled.size === failures.length ? undefined : yield* classifiedOf(deltas, bundle)
-    const stated: ReadonlyMap<number, Stated> = deltas === undefined || classified === undefined
-      ? tabled
-      : new Map([...tabled, ...deltaStatedOf(deltas, failures, classified, new Set(tabled.keys()))])
+    const classified = deltas === undefined ? undefined : yield* classifiedOf(deltas, bundle)
+    const byRule = deltas === undefined || classified === undefined
+      ? new Map<number, Stated>()
+      : deltaStatedOf(deltas, failures, classified, new Set(tabled.keys()))
+    const stated: ReadonlyMap<number, Stated> = new Map([...tabled, ...byRule])
+    const unaccepted = deltas === undefined || classified === undefined ? undefined : unacceptedLineOf(classified, deltas.list)
+    const deltaList = byRule.size === 0 ? undefined : deltas?.list
     const answered = answeredOf(yield* readAny(path.join(bundle, VERIFICATIONS_FILE), null))
     const lines = failures.flatMap((failure, at) => (stated.has(at) ? [] : [failureLine(failure)]))
     for (const f of findings) if (f.gating) lines.push(`rfc ${f.rule}: ${f.detail}`)
-    lines.push(...unacceptedLinesOf(classified ?? []))
     const explained = stated.size > 0 && stated.size === failures.length && rfc._tag === "Some" &&
       (answered ?? []).some((line) => line.name === CheckLines.CALL)
     const failed = lines.length > 0 ||
@@ -165,7 +168,7 @@ export const judge = <C extends Cell>(
     if (failed && lines.length === 0) lines.push(summary.trim())
     const typed = failed || stated.size > 0 ? markedOf(yield* typer({ failures, rfc: findings, bundle, cell }), stated) : []
     const checks = failed ? typed : typed.filter((check) => check.stated !== undefined)
-    const counted = CheckLines.differencesLineOf(checks)
+    const counted = CheckLines.differencesLineOf(checks, deltaList)
     const audit = CheckLines.auditLineOf(
       rfc._tag === "Some"
         ? { status: rfc.value.status, reason: rfc.value.reason, gating: findings.filter((f) => f.gating).length }
@@ -175,6 +178,8 @@ export const judge = <C extends Cell>(
       ...base,
       ...(answered === null ? {} : { answered }),
       ...(audit === undefined ? {} : { audit }),
+      ...(deltaList === undefined ? {} : { deltaList }),
+      ...(unaccepted === undefined ? {} : { deltas: unaccepted }),
       verdict: verdict.value.status,
       failedStep: verdict.value.failed_step ?? null,
       rfcGating: rfc._tag === "Some" ? findings.filter((f) => f.gating).length : null,

@@ -426,9 +426,11 @@ failures alone stays on the pass, passing, its stated lines beside it.
 
 Where the pack names the lists of the ready delta classifier and the lane one of them
 (`delta_list`, §11), a failure its table leaves is classified (ADR-0062 item 9, appendix §9):
-one the lane's list accepts is stated as the rule that names it, the rule's `why` its reason,
-and a probe the list does not accept fails the cell on a line of its own. The report counts
-each stated difference, a class or a rule, by the cells showing it.
+one whose probes at its place the lane's list all accepts is stated as the rule that names
+them, the rule's `why` its reason, and the `differences` line names the list that decided. A
+probe the list does not accept decides nothing: it shows on the informative line `deltas`,
+and the failure it answers stands. The report counts each stated difference, a class or a
+rule, by the cells showing it.
 
 A cell that did not run keeps the outcome it has today, with its reason: `excluded` (a tag, or
 a shape of case its lane leaves out),
