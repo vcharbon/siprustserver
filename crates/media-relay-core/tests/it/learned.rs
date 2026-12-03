@@ -62,18 +62,19 @@ fn a_learned_side_takes_its_first_source_and_sends_the_other_side_there() {
 }
 
 #[test]
-fn a_third_source_is_refused_once_a_source_is_taken() {
+fn a_third_source_is_forwarded_inside_the_window_and_refused_past_it() {
     let (mut relay, a, b) = learned_call();
     relay.on_datagram(b.rtp, addr(BOB_SOURCE), RTP_LEN, at_ms(20));
     let inside = relay.on_datagram(b.rtp, addr(MALLORY), RTP_LEN, at_ms(500));
-    assert_eq!(inside, Verdict::Drop(DropReason::StrictSource), "inside the window");
-    let after = at_ms(20) + LEARNING_WINDOW + at_ms(1);
+    assert_eq!(inside, Verdict::Forward { from: a.rtp, to: addr(ALICE) }, "inside the window");
+    relay.on_datagram(b.rtp, addr(BOB_SOURCE), RTP_LEN, at_ms(520));
+    let after = LEARNING_WINDOW + at_ms(1);
     let past = relay.on_datagram(b.rtp, addr(MALLORY), RTP_LEN, after);
     assert_eq!(past, Verdict::Drop(DropReason::StrictSource), "past the window");
     let to_bob = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, after);
     assert_eq!(to_bob, Verdict::Forward { from: b.rtp, to: addr(BOB_SOURCE) });
     let side_b = relay.query(SESSION).unwrap().side(Side::B).unwrap().counters;
-    assert_eq!((side_b.received.packets, side_b.dropped_strict_source), (1, 2));
+    assert_eq!((side_b.received.packets, side_b.dropped_strict_source), (3, 1));
 }
 
 #[test]

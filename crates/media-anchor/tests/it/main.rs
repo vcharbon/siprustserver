@@ -37,4 +37,5 @@ mod scene;
 mod session_gone;
 mod session_names;
 mod session_notice;
+mod stale_source;
 mod unasked;

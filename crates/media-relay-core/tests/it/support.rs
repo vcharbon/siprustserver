@@ -3,7 +3,9 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
-use media_relay_core::{FarAddress, PortPair, Relay, RelayConfig, SessionId, Side};
+use media_relay_core::{
+    ExpectFarError, FarAddress, FarChange, PortPair, Relay, RelayConfig, SessionId, Side,
+};
 
 /// Alice's RTP address, the one her SDP states.
 pub const ALICE: &str = "192.0.2.10:49170";
@@ -47,6 +49,17 @@ pub fn relay(pairs: u16) -> Relay {
 /// The relay's address of local port `port`.
 pub fn relay_at(port: u16) -> SocketAddr {
     SocketAddr::new(RELAY_IP, port)
+}
+
+/// `side` of [`SESSION`] stated `far` at `at`.
+pub fn state(
+    relay: &mut Relay,
+    side: Side,
+    far: FarAddress,
+    at: Duration,
+) -> Result<FarChange, ExpectFarError> {
+    let _ = at;
+    relay.expect_far(SESSION, side, far)
 }
 
 /// A relay of 4 pairs with both sides of [`SESSION`] allocated at 0 and each

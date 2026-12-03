@@ -79,6 +79,10 @@ impl AnchorPort for Recording {
     async fn probe(&self) -> Result<Probe, Unreachable> {
         self.anchor.probe().await
     }
+
+    fn learns_sources(&self) -> bool {
+        self.anchor.learns_sources()
+    }
 }
 
 /// A decision engine whose failure consult, where `hold` is set when it is
@@ -161,6 +165,12 @@ impl Forked {
     pub async fn ringing_offering(name: &str, offer: &str) -> Self {
         let route = |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port);
         Self::dialled(name, offer, Consult::default(), route).await
+    }
+
+    /// [`ringing`](Self::ringing), the B2BUA the one `build` makes from
+    /// bob's port.
+    pub async fn ringing_with(name: &str, build: impl FnOnce(u16) -> B2buaSutBuilder) -> Self {
+        Self::dialled(name, OFFER, Consult::default(), build).await
     }
 
     /// [`ringing`](Self::ringing), each failure of a leg consulted: the
