@@ -3,7 +3,7 @@
 //! states stated, the relay hears the stated address alone, so nothing it
 //! sends crosses. On a side the route states learned, the relay takes its
 //! real source and sends the other party's media there, both ways; once a
-//! source is taken and the window has passed, a third source is refused.
+//! source is taken, a third source away from the stated address is refused.
 //! Each party sends from the translator's address on purpose, so its
 //! packets break the media rules' address rule; on a learned side the
 //! relay's own packets toward that address break it too, which is the
@@ -19,7 +19,7 @@ use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{B2buaSut, B2buaSutBuilder};
 use media_harness::player::Player;
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
-use media_relay_core::{Side, LEARNING_WINDOW};
+use media_relay_core::Side;
 use scenario_harness::{callflow, WaiverScope};
 
 use crate::hold::{reoffer, HELD, HOLD, RESUME, RESUMED};
@@ -110,10 +110,9 @@ async fn a_learned_callee_side_carries_media_both_ways_from_its_real_source() {
     assert_eq!(learned.side(Side::B).unwrap().learned.rtp, Some(BOB_SOURCE.parse().unwrap()));
     assert_eq!(learned.side(Side::A).unwrap().learned, Default::default(), "alice's is stated");
 
-    scene.h.advance(LEARNING_WINDOW).await;
     let mallory = anchored.player("mallory-media", MALLORY).await;
     let mallory_plays = mallory.say(reference_clip(ClipName::Charlie), relay(&anchored, SIDE_B));
-    assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "past the window");
+    assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "with mallory sending");
     let sent = mallory_plays.await.unwrap();
     let report = anchored.relay.query(anchored.session()).await.unwrap().unwrap();
     let side_b = report.side(Side::B).unwrap();
