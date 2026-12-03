@@ -57,33 +57,52 @@ statement changing only the direction is a change.
 **Attached early dialog**:
 The early dialog of a forked callee (RFC 3261 §12.1.2) whose description the
 callee side states before the answer. The core keeps each early dialog's own
-description and picks one, the same on every relay. The attached dialog is the
-one that changed what it states last and is still alive: a provisional that
-repeats a dialog's description and `P-Early-Media` is no new statement. But a
-dialog that claims early media toward the caller is displaced only by a later
-dialog that claims it too. A dialog claims when its latest `P-Early-Media`
-(RFC 5009) is `sendrecv` or `sendonly`. `recvonly`, `inactive` or no header
-claims nothing, and a later `inactive` withdraws the claim; a later message
-with no header keeps the claim (RFC 5009 §8). The core reads the header on the
-callee's provisionals, on its UPDATE and on its 2xx to a PRACK or an UPDATE in
-the early dialog, the direction of the anchored stream's own media line. When
-the attached dialog ends (a 199, RFC 6228, or the final of its leg), the most
-recent claiming dialog that is alive is attached, else the most recent one
-alive. At the 2xx the callee side takes the winner's description, also when
-the 2xx repeats none; a 2xx stating a hold keeps the address the dialog last
-stated. When the stack holds no description of the winner (the cap dropped
-its dialog, or the dialog was never seen) and the 2xx states none, the callee
-side is **closed**: the relay is told the unspecified address at port 9 and
-`inactive`, so it forwards nothing either way and never to an earlier fork,
-and `b2bua_early_answers_closed_total` counts it. The call goes on, and the
-party's next offer opens the side again. The caller's media before the answer
-goes to the attached dialog only. The core tracks 8 early dialogs a leg
-(`EARLY_DIALOGS_TRACKED`). A ninth drops the leg's dialog that stated no
-description first, else its oldest one that is not attached, and
-`b2bua_early_dialogs_untracked_total` counts it. A side is stated only when
-what it states changes: another attached dialog, the winner at the 2xx when it
-is not the attached one, a re-INVITE or UPDATE that changes the RTP address,
-the RTCP address or the direction. A call that is ending states nothing more.
+description and picks one, the same on every relay. Among the live dialogs
+that stated a description, a dialog that claims early media toward the caller
+comes first, then the dialog of highest rank. A dialog claims when its latest
+`P-Early-Media` (RFC 5009) is `sendrecv` or `sendonly`. `recvonly`,
+`inactive` or no header claims nothing, and a later `inactive` withdraws the
+claim; a later message with no header keeps the claim (RFC 5009 §8). The rank
+rises only on a description that differs from the dialog's last one and on a
+new claim (from no claim to a claim). A repeat, a withdrawal, `recvonly` and
+`inactive` raise nothing. So a claiming dialog is displaced only by a later
+dialog that claims too. The core reads the header on the callee's
+provisionals, with or without a description, on its 2xx to a PRACK or an
+UPDATE in the early dialog, and on its own early UPDATE once a rule relays
+that UPDATE toward the caller: an UPDATE that the stack refuses or holds
+states nothing. It reads the direction of the anchored stream's own media
+line. When the attached dialog ends (a 199, RFC 6228, or the final of its
+leg), the dialog that comes first among those left is attached. When no live
+dialog that is left stated a description, the callee side is **closed**: the relay is told
+the unspecified address at port 9 and `inactive`, so it forwards nothing
+either way and never to a dialog that ended, until a dialog states a
+description. At the 2xx the callee side takes the winner's description, also
+when the 2xx repeats none; a 2xx stating a hold keeps the address the dialog
+last stated. When the stack holds no address of the winner (the cap dropped
+its dialog, the dialog was never seen, or it states a hold and never stated
+an address) and the 2xx states none, the callee side is closed, never left on
+another fork, and `b2bua_early_answers_closed_total` counts it. When an
+answer puts a party at an address family that its relay side does not have,
+that side is closed too: the relay cannot send there. An offer of such an
+address in an INVITE, a re-INVITE or an UPDATE gets a 488 before it is
+relayed; an offer in a PRACK (RFC 3262 §5) does not, because RFC 3262 §3
+requires a 2xx to a PRACK that matches its provisional, and the core does
+not check its family. The call goes on, and the party's
+next offer opens the side again. `b2bua_anchor_sides_closed_total` counts
+each closing that the relay is told. The media rules hold the winner's answer
+in force on a side that the core closed, so they charge the relay that drops
+its media: a closed side is an abnormal call, and the counters show it. The caller's media before the answer goes to the attached dialog
+only. The core tracks 8 early dialogs a leg (`EARLY_DIALOGS_TRACKED`). For a
+ninth, the leg's dialog that stated no description and that the core took
+first goes. When none is left, a ninth that states a description drops the
+dialog of lowest rank that is not attached, and a ninth that states none is
+not tracked: a dialog that stated a description never goes for one that
+states none. `b2bua_early_dialogs_untracked_total` counts each dialog that
+goes or is not tracked. A dialog that goes and comes back is a new dialog to
+the core, with no `P-Early-Media` of its own. A side is stated only when what
+it states changes: another attached dialog, the winner at the 2xx when it is
+not the attached one, a re-INVITE or UPDATE that changes the RTP address, the
+RTCP address or the direction. A call that is ending states nothing more.
 
 **Early media direction**:
 Before the answer, each side's stated direction is the narrowest of its

@@ -297,22 +297,35 @@ holds the session of a call, the worker ends that call: a BYE to each answered p
 to a ringing callee and a 503 to a caller not answered yet. The CDR event reason is
 `relay-session-gone`. `relay_counts` counts each such session (`sessions_gone`).
 
-When the callee forks, the worker tells the relay one early dialog for the callee side: the
-dialog that changed its description last, but a dialog that claims early media with
-`P-Early-Media: sendrecv` or `sendonly` (RFC 5009) stays until a later dialog claims it too.
-The worker reads the header on the callee's provisionals, on its UPDATE, and on its 2xx to a
-PRACK or an UPDATE. The caller hears that dialog only, and her media goes to it only. At the 2xx
-the relay gets the winner's address, also when the 2xx has no SDP. When the worker has no
-description of the winner and the 2xx has no SDP, the worker closes the callee side: the relay
-sends no media to any fork, and `b2bua_early_answers_closed_total` counts it. Before the answer,
-the `P-Early-Media` direction of that dialog also limits which way media crosses. The worker
-uses the header as it receives it. The worker keeps 8 early dialogs for each dialled leg. A
-ninth drops first a dialog that sent no description, else the oldest one that the relay is not
-told, and `b2bua_early_dialogs_untracked_total` counts it. The worker tells the relay a side
+When the callee forks, the worker tells the relay one early dialog for the callee side: among
+the live dialogs that sent a description, a dialog that claims early media with
+`P-Early-Media: sendrecv` or `sendonly` (RFC 5009) first, else the dialog that changed its
+description last. A dialog that claims stays until a later dialog claims too. A repeated
+description, `recvonly`, `inactive` and a withdrawn claim do not move the relay. The worker
+reads the header on the callee's provisionals, with or without SDP, on its 2xx to a PRACK or an
+UPDATE, and on its early UPDATE when it relays that UPDATE to the caller. The caller hears that
+dialog only, and her media goes to it only. When that dialog ends and no other live dialog sent
+a description, the worker closes the callee side: the relay sends no media either way, and
+never to a dialog that ended. At the 2xx the relay gets the winner's address, also when the
+2xx has no SDP. When the worker has no address of the winner and the 2xx has no SDP, the worker
+closes the callee side, and `b2bua_early_answers_closed_total` counts it. When an answer puts a
+party at an address family that its relay side does not have, the worker closes that side too.
+`b2bua_anchor_sides_closed_total` counts each side that the relay is told closed. The call goes
+on, and the next offer of the party opens the side again. The media rules charge the relay for
+the media it drops on a closed side: a closed side is an abnormal call. Before the answer, the
+`P-Early-Media` direction of the attached dialog also limits which way media crosses. The
+worker uses the header as it receives it. The worker keeps 8 early dialogs for each dialled
+leg. For a ninth, the worker first drops the dialog that sent no description and that it kept
+first. When there is no such dialog, a ninth that sends a description drops the oldest one that
+the relay is not told, and a ninth that sends no description is not kept.
+`b2bua_early_dialogs_untracked_total` counts each dialog dropped or not kept. A dropped dialog
+that comes back is a new dialog, with no `P-Early-Media`. The worker tells the relay a side
 again only when its RTP address, its RTCP address or its direction changes, and tells it
 nothing for a call that is ending. The relay sends RTCP to the `a=rtcp` port of a party. An
 offer at an address family that the relay side toward its sender does not have gets a 488: the
-caller's INVITE ends, and a re-INVITE or an UPDATE leaves the dialog as it was.
+caller's INVITE ends, and a re-INVITE or an UPDATE leaves the dialog as it was. An offer in a
+PRACK gets no 488 (RFC 3262 §3 requires a 2xx to it), and the worker does not check its
+family.
 
 The relay can also tell you that it let a session go. To pass these notices to the worker, make
 an inbox with `b2bua::anchor::notice_channel` and give it with the relay
