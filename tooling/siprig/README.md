@@ -8,6 +8,7 @@ repository, and a pack's image `<name>-rig:<tag>`, built from the base one and t
 kit base [--tag T]                                  siprig:<T>; default the short sha, -dirty for a dirty tree
 kit pack <dir> [--tag T] [--base IMAGE]             <name>-rig:<T> from the pack at <dir>, FROM IMAGE
 kit tar <dir> [--tag T] [--base IMAGE] [--out DIR]  the pack's image saved as DIR/<name>-rig-<T>.tar.zst, its wrapper beside it
+kit stamp <dir>                                     SHA=, DIRTY=, DIFF= of the checkout holding <dir>, as an image's labels state them
 ```
 
 `kit pack` defaults `T` to the short sha of the checkout holding the pack and `IMAGE` to
@@ -22,6 +23,24 @@ kit tar <dir> [--tag T] [--base IMAGE] [--out DIR]  the pack's image saved as DI
 | `/opt/siprig/bin` | `sipflow`, `pivot-schema`, and the plain replay binary as `replay` (`SIPRIG_BIN_DIR`, first on `PATH`) |
 | `/opt/siprig/image/bin` | the base's commands, after `/opt/siprig/bin` on `PATH` |
 | `/opt/siprig/image/stamp` | one `<component>.env` per checkout built in: `SHA`, `BRANCH`, `DIRTY`, `DIFF`, `DIR` |
+
+The labels `org.siprig.base.commit`, `org.siprig.base.dirty` (`1` for uncommitted changes)
+and `org.siprig.base.diff` (their digest, the stamp's `DIFF`) state the checkout the base is
+built from; a pack's image inherits them. `kit stamp <dir>` prints the same values for a
+checkout, so a caller can hold an image to the tree it runs from.
+
+The binaries are built in the Rust stage, every checkout copied to `/src`, cargo's target
+directory a BuildKit cache mount (`siprig-target-by-content`) that every checkout shares and
+one build at a time holds (`sharing=locked`). Cargo takes a crate as built when none of its
+files is newer than its last build, and the copy keeps the checkout's file times: a checkout
+whose files are older than another checkout's last build would link that checkout's crates.
+`content-mtimes <tree> <target>` runs before cargo. It gives each file and directory of the
+tree the time at which the target first held a build of its present content, from a record it
+keeps in the target (`.content-mtimes`); a path whose content changed gets a time later than
+every file of the target. Cargo then rebuilds what differs and keeps the rest, whatever
+checkout it comes from. Every build into that cache runs it first; a Dockerfile of another
+repository that builds the same way runs it from its copy of this one
+(`ts/siprig/test/content-mtimes.test.ts` holds the contract).
 
 Node, postgres (its major in the label `org.siprig.pg-major`), s6-overlay and the docker
 CLI; no Python. The image needs no network once built: the viewer app loads nothing from
@@ -84,7 +103,9 @@ It then builds:
 - `[image] setup`, run once in `/opt/siprig/pack` as root, the packages and the tree in
   place, `SIPRIG_BUILD_CACHE` a directory kept between builds;
 - the pack's stamp `<component>.env` (`DIR=/opt/siprig/pack`), `SIPRIG_COMPONENT`, and the
-  labels `org.siprig.pack`, `org.siprig.wrapper`;
+  labels `org.siprig.pack`, `org.siprig.wrapper`, and, for a pack in a checkout,
+  `org.siprig.pack.commit`, `org.siprig.pack.dirty` and `org.siprig.pack.diff`, the stamp's
+  values (`kit stamp <dir>` prints them);
 - the wrapper named by `wrapper`, written from `wrapper` here naming the image by
   `render-wrapper <wrapper> <image:tag>` (which a pack's own tests run too): at
   `/opt/siprig/image/wrapper` in the image, and beside the tarball `kit tar` writes.
