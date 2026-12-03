@@ -13,7 +13,8 @@
 use call::{Call, Dialog, DialogId, Leg, LegSdpSession, LegState, OwnedSent};
 use serde::{Deserialize, Serialize};
 use sip_message::header::Uri;
-use sip_message::{owned_origin, parse_origin, under_origin, Bytes, SipStr};
+use sip_message::origin_text::{apart_from_origin, under_origin_as_text};
+use sip_message::{owned_origin, Bytes, SipStr};
 
 use std::ops::Range;
 
@@ -74,6 +75,11 @@ pub(super) struct Owner {
 }
 
 impl Owner {
+    /// The `o=` value of the first description on the dialog.
+    fn first(&self) -> String {
+        owned_origin(&self.username, self.session_id, self.first_version, &self.address)
+    }
+
     /// The owner of the origin on `leg`, a leg of `call` or one it dials,
     /// inside its dialog `dialog` (`None`: the leg's one dialog, or none
     /// yet); `None` where `call` states no owned origin. The sess-id derives
@@ -112,20 +118,44 @@ fn contact_host(contact: &str) -> Option<String> {
 /// under the origin `owner` owns there: the identity `state` holds, else
 /// `owner`'s; the version `state` holds where `sdp`, apart from its `o=`
 /// line, repeats what last left there, the one above where it differs, and
-/// `owner`'s first where none left. `state` records what leaves. `None` where
-/// `sdp` has no readable `o=` line.
+/// `owner`'s first where none left. The `o=` line is read as text, so a line
+/// no reader accepts is replaced too. `state` records what leaves. `None`
+/// where `sdp` has no session-level `o=` line.
 pub(super) fn own(state: &mut LegSdpSession, owner: &Owner, sdp: &[u8]) -> Option<Vec<u8>> {
-    let digest = digest(&parse_origin(sdp)?.body_excluding_origin);
+    let digest = digest(&apart_from_origin(sdp)?);
     let origin = match &state.owned {
         Some(held) if held.digest == digest => held.origin.clone(),
         Some(held) => next_value(&held.origin).unwrap_or_else(|| held.origin.clone()),
-        None => {
-            owned_origin(&owner.username, owner.session_id, owner.first_version, &owner.address)
-        }
+        None => owner.first(),
     };
-    let owned = under_origin(sdp, &origin)?;
+    let owned = under_origin_as_text(sdp, &origin)?;
     state.owned = Some(OwnedSent { origin, digest });
     Some(owned)
+}
+
+/// `sdp`, a body outside the offer/answer exchange (a failure final's or an
+/// `OPTIONS` answer's capabilities, RFC 3261 §21.4.26, §11.2) leaving on a
+/// dialog whose session state is `state`: under the origin the dialog last
+/// stated, else `owner`'s first, its version as it stands. It is no step of
+/// the session: `state` records nothing.
+pub(super) fn current(state: &LegSdpSession, owner: &Owner, sdp: &[u8]) -> Option<Vec<u8>> {
+    let origin = state.owned.as_ref().map_or_else(|| owner.first(), |held| held.origin.clone());
+    under_origin_as_text(sdp, &origin)
+}
+
+/// `body` with `rewrite` of its range `range` in that range's place; `body`
+/// as it is where `rewrite` gives nothing.
+pub(super) fn spliced(
+    body: Vec<u8>,
+    range: Range<usize>,
+    rewrite: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
+) -> Vec<u8> {
+    let Some(owned) = body.get(range.clone()).and_then(rewrite) else { return body };
+    let mut joined = Vec::with_capacity(body.len().saturating_sub(range.len()) + owned.len());
+    joined.extend(body.iter().take(range.start));
+    joined.extend_from_slice(&owned);
+    joined.extend(body.iter().skip(range.end));
+    joined
 }
 
 /// The `o=` value one version above `value`; `None` at the top version.
@@ -144,15 +174,16 @@ pub fn own_dialled_invite(call: &Call, leg: &mut Leg, effect: &mut OutboundSipEf
     let (Some(owner), Some(range)) = (Owner::of(call, leg, None), req.sdp_range()) else {
         return;
     };
-    let body = req.body();
     let mut state = leg.sdp_session.clone();
-    let Some(owned) = body.get(range.clone()).and_then(|sdp| own(&mut state, &owner, sdp)) else {
+    let mut owned = false;
+    let joined = spliced(req.body().to_vec(), range, |sdp| {
+        let out = own(&mut state, &owner, sdp);
+        owned = out.is_some();
+        out
+    });
+    if !owned {
         return;
-    };
-    let mut joined = Vec::with_capacity(body.len().saturating_sub(range.len()) + owned.len());
-    joined.extend(body.iter().take(range.start));
-    joined.extend_from_slice(&owned);
-    joined.extend(body.iter().skip(range.end));
+    }
     if let Ok(dialled) = req.thaw().with_body(Bytes::from(joined)).freeze() {
         call::helpers::restate_leg_invite(leg, req.image(), dialled.image());
         effect.body = OutboundBody::Request(dialled);
@@ -160,14 +191,16 @@ pub fn own_dialled_invite(call: &Call, leg: &mut Leg, effect: &mut OutboundSipEf
     }
 }
 
-/// `body`, relayed on `leg_id`'s retired dialog `dialog` with its session
-/// description at `description`: under the origin this stack owns, that
-/// description states the origin the dialog stated, the version kept on a
-/// repeat and one up on a change, and the dialog's own session state
-/// records it. A
-/// retired dialog's description moves no other state. `body` as it is where
-/// `call` states no owned origin, or where it carries no description.
-pub fn own_on_retired(
+/// `body`, sent on `leg_id`'s dialog `dialog` with its session description
+/// at `description` without crossing the session seam (a description this
+/// stack composes, as the answer of its own PRACK; one it relays in a dialog
+/// the answer retired): under the origin this stack owns, the description
+/// states the dialog's origin, the version kept on a repeat and one up on a
+/// change, and the dialog's session state records it: the leg's for its
+/// confirmed dialog, else the dialog's own, opened from the leg's where it
+/// holds none. `body` as it is where `call` states no owned origin, or where
+/// it carries no description.
+pub fn own_on_dialog(
     call: &mut Call,
     leg_id: &str,
     dialog: &DialogId,
@@ -178,22 +211,38 @@ pub fn own_on_retired(
     let caller = call.a_leg.leg_id == leg_id;
     let owner = leg_ref(call, leg_id).and_then(|leg| Owner::of(call, leg, Some(dialog)));
     let (Some(owner), Some(leg)) = (owner, leg_mut(call, leg_id)) else { return body };
-    let Some(held) = early_dialog_mut(leg, caller, dialog) else { return body };
-    let state = held.sdp_session.get_or_insert_with(LegSdpSession::default);
-    let Some(owned) = body.get(range.clone()).and_then(|sdp| own(state, &owner, sdp)) else {
-        return body;
+    let confirmed = leg.dialogs.confirmed().is_some_and(|d| d.id() == *dialog);
+    let state = if confirmed {
+        &mut leg.sdp_session
+    } else {
+        let opening = leg.sdp_session.clone();
+        let Some(held) = early_dialog_mut(leg, caller, dialog) else { return body };
+        held.sdp_session.get_or_insert(opening)
     };
-    let mut joined = Vec::with_capacity(body.len().saturating_sub(range.len()) + owned.len());
-    joined.extend(body.iter().take(range.start));
-    joined.extend_from_slice(&owned);
-    joined.extend(body.iter().skip(range.end));
-    joined
+    spliced(body, range, |sdp| own(state, &owner, sdp))
 }
 
-/// The `o=` value a description this stack composes and sends on `leg`'s
-/// dialog `dialog` without crossing the session seam states (an ACK of a
-/// straggling fork's 2xx, the answer to a 2xx once the call is released):
-/// the origin this stack owns there one up, else `None`.
+/// `body`, a description this stack composes on `leg`'s dialog `dialog`, a
+/// dialog `call` holds apart from its legs while it releases it (a straggling
+/// fork's, whose 2xx this stack ACKs): under the origin this stack owns, as
+/// [`own_on_dialog`] states it, `dialog`'s own session state recording it,
+/// opened from the leg's where it holds none.
+pub fn own_on_released_dialog(
+    call: &Call,
+    leg: &Leg,
+    dialog: &mut Dialog,
+    body: Vec<u8>,
+) -> Vec<u8> {
+    let Some(owner) = Owner::of(call, leg, Some(&dialog.id())) else { return body };
+    let state = dialog.sdp_session.get_or_insert_with(|| leg.sdp_session.clone());
+    let whole = 0..body.len();
+    spliced(body, whole, |sdp| own(state, &owner, sdp))
+}
+
+/// The `o=` value a description this stack composes once `call` is released
+/// states on `leg`'s dialog `dialog` (the answer to a 2xx no call holds any
+/// more, which no record keeps): the origin this stack owns there one up,
+/// else `None`.
 pub fn next_owned_origin_on(leg: &Leg, dialog: &Dialog) -> Option<String> {
     let early = (leg.state() != LegState::Confirmed).then_some(dialog.sdp_session.as_ref());
     let state = early.flatten().unwrap_or(&leg.sdp_session);

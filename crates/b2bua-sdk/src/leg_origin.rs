@@ -16,20 +16,27 @@ pub enum LegOrigin {
     Owned(OwnedOrigin),
 }
 
-/// An origin the stack owns. Every description the stack sends on a dialog
-/// states one identity, fixed when the first one leaves there: the
+/// An origin the stack owns. Every session description the stack sends on a
+/// dialog states one identity, fixed when the first one leaves there: the
 /// [`username`](Self::username), a sess-id the stack derives, `IN`, and the
-/// address [`address`](Self::address) names. The first version is the CSeq
-/// number of the caller's INVITE; the version rises by one when a
-/// description differs, apart from its `o=` line, from the last one sent on
-/// the dialog, and stays on an unchanged one (RFC 3264 §8). The sess-id of a
-/// dialled leg derives from the leg's Call-ID, as the Call-ID derives from the
-/// caller's (ADR-0059), so the dialogs of one leg share it and a retry after a
-/// challenge (RFC 3261 §8.1.3.5: the same Call-ID, the CSeq one higher)
-/// continues it at the next version; the sess-id of the caller's dialog
-/// derives from her Call-ID and this stack's tag on it. The stack writes no
-/// peer's identity, and what a peer describes travels back to that peer as
-/// without the policy.
+/// address [`address`](Self::address) names. The first version is 1; the
+/// version rises by one when a description differs, apart from its `o=` line,
+/// from the last one sent on the dialog, and stays on an unchanged one (RFC
+/// 3264 §8). This holds for a description the stack relays, one whose `o=`
+/// line no reader accepts included, and for one it composes (the answer of
+/// its own PRACK, the ACK of a straggling fork's 2xx). A body outside the
+/// offer/answer exchange (a failure final's or an `OPTIONS` answer's
+/// capabilities, RFC 3261 §21.4.26, §11.2) states the dialog's current origin
+/// and moves no version. The sess-id derives from the leg's Call-ID and the
+/// stack's own tag on the leg, so two dialog-creating INVITEs on one Call-ID
+/// state two sessions: a retry after a challenge, which the stack dials under
+/// a tag of its own (RFC 3261 §12), opens a session of its own at any CSeq
+/// step. A limit: the early dialogs that forks of one dialled leg create
+/// share the session of the leg's INVITE, and the ACK of a straggling fork
+/// that the stack sent no description of its own continues the version the
+/// answered dialog reached; each peer still sees one session on its dialog.
+/// The stack writes no peer's identity, and what a peer describes
+/// travels back to that peer as without the policy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnedOrigin {
     /// The `<username>`: one or more visible ASCII characters, no space

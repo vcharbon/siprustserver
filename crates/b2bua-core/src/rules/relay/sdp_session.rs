@@ -57,7 +57,10 @@
 //! description says, and the description then leaves under the origin the
 //! stack owns on its dialog ([`super::owned_origin`]); the session state above
 //! still records the author's origins, so what a peer describes travels back
-//! as without the policy.
+//! as without the policy. Under that origin every session description the
+//! stack sends on a dialog states the dialog's own origin: one whose `o=`
+//! line no reader accepts takes it as text, and one outside any exchange
+//! ([`Carried::Outside`]) the dialog's current origin, advancing nothing.
 
 use std::borrow::Cow;
 
@@ -111,8 +114,8 @@ pub enum Carried {
     Answering,
     /// Outside any exchange (RFC 3264 §4 / RFC 3262 §5 / RFC 3311 §5 name
     /// INVITE, ACK, PRACK and UPDATE; a response of 300 or more describes
-    /// capabilities, RFC 3261 §13.2.1 / §21.4.26): left as written, recorded
-    /// nowhere.
+    /// capabilities, RFC 3261 §13.2.1 / §21.4.26): left as written but for
+    /// an origin this stack owns, recorded nowhere.
     Outside,
 }
 
@@ -208,17 +211,29 @@ fn continue_session(
     description: Option<Range<usize>>,
     formed: Formed<'_>,
 ) -> Vec<u8> {
-    if carried == Carried::Outside {
-        return body;
-    }
     let Some(range) = description else {
         return body;
     };
+    if carried == Carried::Outside {
+        return match (formed.owner, leg_mut(call, leg_id)) {
+            (Some(owner), Some(leg)) => {
+                let state = &leg.sdp_session;
+                owned_origin::spliced(body, range, |sdp| owned_origin::current(state, owner, sdp))
+            }
+            _ => body,
+        };
+    }
     let Some(sdp) = body.get(range.clone()) else {
         return body;
     };
     let Some(origin) = parse_origin(sdp) else {
-        return body;
+        return match (formed.owner, leg_mut(call, leg_id)) {
+            (Some(owner), Some(leg)) => {
+                let state = &mut leg.sdp_session;
+                owned_origin::spliced(body, range, |sdp| owned_origin::own(state, owner, sdp))
+            }
+            _ => body,
+        };
     };
     let reordered = match author {
         Author::Leg(from) if carried.in_dialog() => {

@@ -32,7 +32,12 @@ impl ActionExecutor<'_> {
     /// ([`crate::anchor::offer_refused`]);
     /// a provisional that leaves toward the originator unreliable, however it
     /// arrived, previews the answer and settles none
-    /// ([`crate::anchor::previewing`]).
+    /// ([`crate::anchor::previewing`]). The description crosses the session
+    /// seam in the dialog the answered request came in on, named by its
+    /// sender's tag. A relay in a dialog the answer retired leaves as
+    /// written but for the origin this stack owns there
+    /// ([`relay::own_on_dialog`]): its description belongs to no session
+    /// this stack keeps, and never moves the answered one's (RFC 3264 §8).
     pub(super) fn relay_pending_response(
         &mut self,
         call: &mut Call,
@@ -135,11 +140,6 @@ impl ActionExecutor<'_> {
                 None => relay::strip_reliability(&mut transparent_headers),
             }
         }
-        // The dialog the answered request came in on: its sender's tag. A
-        // relay of a dialog the answer retired leaves as written, but for the
-        // origin this stack owns there: its description belongs to no
-        // session this stack keeps, and never moves the answered one's (RFC
-        // 3264 §8).
         let dialog = From::parse(&SipStr::owned(&pending.source_from))
             .ok()
             .and_then(|from| from.tag().map(str::to_string))
@@ -156,7 +156,7 @@ impl ActionExecutor<'_> {
                         r.content_type.as_ref(),
                         &transparent_headers,
                     );
-                    relay::own_on_retired(call, target_leg, id, r.body.clone(), description)
+                    relay::own_on_dialog(call, target_leg, id, r.body.clone(), description)
                 }
                 None => r.body.clone(),
             },

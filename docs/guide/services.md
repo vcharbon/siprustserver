@@ -417,20 +417,33 @@ Set `B2buaConfig::leg_origin` to `LegOrigin::Owned` to make the worker state its
 each leg. Then each description that the worker sends has the origin of the worker:
 
 - The username is `OwnedOrigin::username` (`-` by default).
-- The session ID comes from the Call-ID of the leg. On the caller's leg, it also comes from the
-  tag of the worker. All the dialogs of a callee leg have the same session ID.
+- The session ID comes from the Call-ID of the leg and the tag of the worker on the leg.
 - The address is the address of the relay on the side of the leg when the relay anchors the
   call. Else, it is the host of the Contact of the worker on the leg.
   `OriginAddress::Signalling` always uses the Contact host.
-- The first version is the CSeq number of the caller's INVITE. The version increases by one when
-  the description changes. It does not change when the worker sends the same description again.
+- The first version is 1. The version increases by one when the description changes. It does
+  not change when the worker sends the same description again.
+
+This applies to each session description that the worker sends on a dialog:
+
+- A description that the worker relays. When the `o=` line of the author is not valid (for
+  example, a version that is too large), the worker replaces the line.
+- A description that the worker makes: the answer in its own PRACK, and the ACK to a 2xx of a
+  fork that it releases.
+- A body that is not part of an offer/answer exchange (the capabilities in a 488 or in the
+  answer to an OPTIONS). It has the current origin of the dialog, and the version does not
+  change.
 
 The worker sets the identity of a dialog with its first description. A later change of the relay
-or of the Contact does not change it. A retry of the caller after a challenge (the same Call-ID,
-the CSeq one higher) dials the same Call-ID again on the callee leg. Thus the retry continues the
-session of the first INVITE at the next version. The call record holds the origin of each dialog,
-so a takeover continues the version. What the far party describes goes back to the author as
-without this setting.
+or of the Contact does not change it. A retry of the caller after a challenge dials the same
+Call-ID again on the callee leg, with a new tag of the worker. Thus the retry has a session of
+its own, at version 1, for all CSeq values of the retry. The call record holds the origin of each
+dialog, so a takeover continues the version. What the far party describes goes back to the
+author as without this setting.
+
+Limit: the early dialogs of the forks of one callee leg have the session of the INVITE of the
+leg. The ACK of a fork that the worker releases continues the version of its early dialog when
+the worker sent a description there. Else, it continues the version of the answered dialog.
 
 ## How to test a service
 

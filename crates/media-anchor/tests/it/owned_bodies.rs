@@ -7,6 +7,8 @@
 //! nothing. Each call is full, terminated and reaped, the RFC audit on,
 //! anchored on the relay and plain.
 
+use std::net::SocketAddr;
+
 use b2bua::config::{LegOrigin, OwnedOrigin};
 use b2bua_harness::{B2buaScene, B2buaSut, B2buaSutBuilder};
 use scenario_harness::{Dialog, WaiverScope};
@@ -16,6 +18,9 @@ use crate::scene::{Anchored, RELAY_IP};
 
 const ALICE_SID: u64 = 2890844526;
 const BOB_SID: u64 = 2808844564;
+/// The rule a reliable provisional to an INVITE that did not ask for one
+/// breaks (RFC 3262 §3).
+const UNASKED_RELIABLE: &str = "reliable-needs-client-opt-in";
 
 fn owning(bob_port: u16) -> B2buaSutBuilder {
     B2buaSut::route_all_to("127.0.0.1", bob_port)
@@ -74,19 +79,12 @@ impl Stage {
         }
     }
 
-    /// Finish the scene, `rule` waived on alice where she breaks it on purpose.
-    async fn finish(self, alice_breaks: Option<&str>) {
-        let s = self.scene();
-        let alice = s.alice.addr();
-        if let Some(rule) = alice_breaks {
-            s.h.waive(WaiverScope::rule(rule, "alice breaks it on purpose").on_party("alice"));
-        }
-        match (self, alice_breaks) {
-            (Self::Anchored(a), Some(rule)) => {
-                drop(a.finish_with_peer_finding(&[(rule, alice)]).await)
-            }
-            (Self::Anchored(a), None) => drop(a.finish().await),
-            (Self::Plain(s), _) => drop((*s).finish().await),
+    /// Finish the scene, the layer audit accepting `peer_findings`: a rule
+    /// each and the peer that breaks it on purpose.
+    async fn finish(self, peer_findings: &[(&str, SocketAddr)]) {
+        match self {
+            Self::Anchored(a) => drop(a.finish_with_peer_finding(peer_findings).await),
+            Self::Plain(s) => drop((*s).finish().await),
         }
     }
 }
@@ -153,7 +151,7 @@ async fn an_unreadable_origin(anchored: bool) {
     a.ack(None).await;
     s.bob.receive("ACK").await;
     s.hangup(&mut a).await;
-    stage.finish(Some("sdp-origin-continuity")).await;
+    stage.finish(&[]).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -187,13 +185,13 @@ async fn a_refusal_with_a_description(anchored: bool) {
     let mut reinvite = b.reinvite(Some(&bob(2, 5004, "sendonly"))).await;
     let mut at_alice = s.alice.receive("INVITE").await;
     j.alice(at_alice.request().from().tag(), at_alice.request().body());
-    at_alice.respond(200, "OK").with_sdp(&alice(2, 49170, "recvonly")).await;
+    at_alice.respond(200, "OK").with_sdp(&alice(3, 49170, "recvonly")).await;
     let ok = reinvite.expect(200).await;
     j.bob(&call_id, ok.body());
     b.ack(None).await;
     s.alice.receive("ACK").await;
     s.hangup(&mut a).await;
-    stage.finish(None).await;
+    stage.finish(&[]).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -206,14 +204,18 @@ async fn a_failure_finals_description_states_the_dialogs_origin_and_advances_not
     a_refusal_with_a_description(true).await;
 }
 
-/// alice's offerless INVITE, without 100rel: bob offers in a reliable 183,
-/// which the B2BUA PRACKs itself with an answer of its own composing (RFC
-/// 3262 §5), every stream rejected (RFC 3264 §6); bob's 200 repeats the
-/// offer, alice answers in her ACK, then re-offers. Every description bob
-/// receives states his dialog's own origin, one up per change.
+/// alice's offerless INVITE, without 100rel: bob offers in a reliable 183
+/// nobody asked for (his own deviation from RFC 3262 §3, waived on him),
+/// which the B2BUA PRACKs itself with an answer of its own composing (§5),
+/// every stream rejected (RFC 3264 §6); bob's 200 repeats the offer, alice
+/// answers in her ACK, then re-offers. Every description bob receives states
+/// his dialog's own origin, one up per change; the ACK he receives is bare,
+/// the PRACK having answered his offer.
 async fn the_stacks_own_prack_answer(anchored: bool) {
     let stage = Stage::new(&format!("owned-bodies-prack-{anchored}"), anchored).await;
     let s = stage.scene();
+    let why = "bob sends a reliable provisional the INVITE did not ask for";
+    s.h.waive(WaiverScope::rule(UNASKED_RELIABLE, why).on_party("bob"));
     let mut j = Judge::new(s, anchored);
     let mut call = s.alice.invite(&s.bob).through(s.b2bua.addr).send().await;
     let mut uas = s.bob.receive("INVITE").await;
@@ -240,8 +242,9 @@ async fn the_stacks_own_prack_answer(anchored: bool) {
     a.ack(None).await;
     s.bob.receive("ACK").await;
     s.hangup(&mut a).await;
-    assert_eq!(j.ledger.judged, 7, "every description both parties received judged");
-    stage.finish(None).await;
+    assert_eq!(j.ledger.judged, 5, "every description both parties received judged");
+    let bob = s.bob.addr();
+    stage.finish(&[(UNASKED_RELIABLE, bob)]).await;
 }
 
 #[tokio::test(start_paused = true)]

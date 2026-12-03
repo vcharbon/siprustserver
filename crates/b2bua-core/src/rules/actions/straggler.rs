@@ -27,9 +27,11 @@ impl ActionExecutor<'_> {
     /// A delayed offer (§13.2.1: the leg's INVITE carried none) puts the offer
     /// in the 2xx, and the ACK MUST answer it (§13.2.2.4): the answer rejects
     /// every stream (RFC 3264 §6, port 0), the least a dialog about to be
-    /// BYEd can commit to. Where a reliable provisional of the straggler's
-    /// dialog carried the offer, its PRACK answered it and the ACK is bare
-    /// (RFC 3262 §5).
+    /// BYEd can commit to, in the session the fork's dialog carries: the
+    /// INVITE's (§8), under the origin this stack owns where it owns one
+    /// ([`relay::own_on_released_dialog`]). Where a reliable provisional of
+    /// the straggler's dialog carried the offer, its PRACK answered it and
+    /// the ACK is bare (RFC 3262 §5).
     pub(super) fn release_straggler(
         &mut self,
         call: &mut Call,
@@ -77,10 +79,7 @@ impl ActionExecutor<'_> {
             .then(|| resp.sdp())
             .flatten()
             .and_then(|offer| {
-                // In the session the fork's dialog carries: the INVITE's (§8).
-                let origin = call::helpers::callee_dialog(leg, &tag)
-                    .and_then(|dialog| relay::next_owned_origin_on(leg, dialog))
-                    .or_else(|| relay::next_origin_in_dialog(leg, &tag));
+                let origin = relay::next_origin_in_dialog(leg, &tag);
                 sip_message::sdp_answer::reject_offer(
                     offer,
                     &sip_message::BuildHeldSdpOptions {
@@ -89,7 +88,8 @@ impl ActionExecutor<'_> {
                     },
                 )
                 .and_then(|bytes| relay::in_dialog_session(bytes, origin.as_deref()))
-            });
+            })
+            .map(|answer| relay::own_on_released_dialog(call, leg, &mut straggler, answer));
         let ack_branch = released.clone().unwrap_or_else(|| self.turn.ids.new_branch());
         let dialog = relay::to_gen_dialog(leg, &straggler);
         let opts = GenerateAckFor2xxOpts {

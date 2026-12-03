@@ -115,7 +115,8 @@ impl ActionExecutor<'_> {
     /// Originate the PRACK of the provisional `id` on its responder's dialog,
     /// selected strictly by the responder's tag (forks are independent
     /// dialogs), carrying `answer` where it answers an offer the provisional
-    /// carried (RFC 3262 §5). The `RAck` is `<rseq> <invite-cseq> INVITE`
+    /// carried (RFC 3262 §5), under the origin this stack owns there where it
+    /// owns one ([`relay::own_on_dialog`]). The `RAck` is `<rseq> <invite-cseq> INVITE`
     /// (§7.2); the dialog's local CSeq advances by one. The responder's PRACK
     /// is then this stack's own, on the recorded client branch, and the offer
     /// its answer rode is no longer owed.
@@ -146,6 +147,11 @@ impl ActionExecutor<'_> {
             return;
         };
         let t_id = dialog.id();
+        let answer = answer.map(|answer| {
+            let whole = 0..answer.len();
+            relay::own_on_dialog(call, &id.leg, &t_id, answer, Some(whole))
+        });
+        let Some(leg) = leg_at(call, &id.leg) else { return };
         // Per-dialog CSeq (RFC 3261 §12.2.1.1): each forked early dialog has
         // its own sequence.
         let outbound_cseq = dialog.our_cseq + 1;
