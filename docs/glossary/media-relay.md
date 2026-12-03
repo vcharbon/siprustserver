@@ -70,9 +70,12 @@ always stated, so that no source is taken where no party is. A route that
 states none, or both stated, leaves the call's record as it was without
 it. A relay whose port cannot learn (`AnchorPort::learns_sources`) holds
 the stated address: a host gives it no route that states a learned side.
-Every statement of a learned side is a moment at which a stale or foreign
-source that sends first can be taken; a call states a side only when what
-it states changes.
+A statement that changes a learned side's addresses or its source opens
+its **learning window**: for `media_relay_core::LEARNING_WINDOW` a source
+ranked at least as near the stated address as any before it is forwarded,
+the last one held, and at its end the source held is final. A stale or
+foreign source that sends inside it is heard, and held if it sends last;
+a call states a side only when what it states changes.
 
 **Attached early dialog**:
 The early dialog of a forked callee (RFC 3261 §12.1.2) whose description the
@@ -155,7 +158,8 @@ released session on a reused pair are all foreign. Before its far address is
 stated a side hears no one, and those datagrams are counted apart. A party
 behind an address translator, whose source is not its stated address, is not
 heard, unless its side's media source is learned: the side then holds the
-source it took, and every other source is foreign. What it costs at a call's start: a callee sends from its answer, and
+source its learning window held last, and past the window every other
+source is foreign. What it costs at a call's start: a callee sends from its answer, and
 its first packets reach the relay while that answer reaches the element
 that states the callee's address to it; those the relay reads before then
 are dropped, the first packet at most where media and signalling take the
@@ -258,8 +262,8 @@ no record and counts each release all the same.
 **Simulated relay**:
 The media relay on the simulated fabric under the paused clock, as tests run
 it: the same `media-relay` code as on real UDP. A learned side follows the
-reference relay's big lines only (`media_relay_core::LEARNING_WINDOW`).
-Where it and the rtpengine
+reference relay's learning window, made deterministic: of two sources of
+one rank inside it, the one that sent last is held. Where it and the rtpengine
 media port's relay differ, and what to rely on:
 [media-relays-compared.md](media-relays-compared.md).
 
@@ -468,7 +472,8 @@ rtpengine 26.3.1.5.
   message of the call, one that states only the other side or the same
   description included, and for about 3 s after the message any source
   that sends can take it and is forwarded; a source at the stated address,
-  then on its IP, then on its port, takes it at once. Past the window
+  then on its IP, then on its port, takes it at once, and a source of a
+  lower rank is dropped from then on. Past the window
   strict source holds the source taken, and nothing but a message moves it:
   a source taken wrongly in the window stays until the side is stated
   again. Two early dialogs behind translators that both send to the one
