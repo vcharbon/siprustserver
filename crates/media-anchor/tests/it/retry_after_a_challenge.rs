@@ -11,12 +11,14 @@ use std::time::Duration;
 
 use b2bua::config::{LegOrigin, OwnedOrigin};
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
-use scenario_harness::{ClientInvite, Party};
+use scenario_harness::{ClientInvite, Party, WaiverScope};
 
 use crate::origin_property::model::{Ledger, Versions};
 use crate::scene::{Anchored, ANSWER, OFFER};
 
 const CALL_ID: &str = "challenged@192.0.2.10";
+/// The rule a retry more than one CSeq higher breaks.
+const CSEQ_RULE: &str = "cseq-in-dialog-order";
 const FROM_TAG: &str = "challenged-from-tag";
 /// Past the simulated transit of a request and its answer.
 const TRANSIT: Duration = Duration::from_millis(500);
@@ -56,6 +58,10 @@ fn judged(ledger: &mut Ledger, req: &sip_message::SipRequest) -> (String, Vec<St
 /// retry's INVITE under another From tag and another sess-id, both at the
 /// first version.
 async fn challenged_then_retried(s: &B2buaScene, ledger: &mut Ledger, step: u32) {
+    if step != 1 {
+        let why = "alice retries more than one CSeq higher on purpose (RFC 3261 §8.1.3.5)";
+        s.h.waive(WaiverScope::rule(CSEQ_RULE, why).on_party("alice"));
+    }
     let first_cseq = Party::Caller.first_cseq();
     let mut first = invite(s, first_cseq, false).await;
     let mut uas = s.bob.receive("INVITE").await;
@@ -96,7 +102,11 @@ async fn anchored_retry(name: &str, step: u32) {
     assert_eq!(ledger.judged, 2, "both INVITEs judged");
     assert_eq!(anchored.sessions_allocated(), 2, "each call allocated a relay session");
     assert_eq!(anchored.sessions().await, 0, "both relay sessions released");
-    anchored.finish().await;
+    let alice = anchored.scene.alice.addr();
+    match step {
+        1 => drop(anchored.finish().await),
+        _ => drop(anchored.finish_with_peer_finding(&[(CSEQ_RULE, alice)]).await),
+    }
 }
 
 async fn plain_retry(name: &str, step: u32) {
@@ -117,8 +127,8 @@ async fn a_retry_after_a_challenge_opens_an_owned_session_of_its_own_and_leaks_n
     plain_retry("owned-origin-retry-plain", 1).await;
 }
 
-/// A CSeq two higher (§8.1.3.5 asks one higher; §12.2.2 lets a UAS take any
-/// higher): the retry's session is a session of its own all the same.
+/// A CSeq two higher, alice's own deviation from §8.1.3.5, waived on her:
+/// the retry's session is a session of its own all the same.
 #[tokio::test(start_paused = true)]
 async fn a_retry_two_cseqs_higher_opens_an_owned_session_of_its_own_anchored() {
     anchored_retry("owned-origin-retry-two-anchored", 2).await;

@@ -28,9 +28,11 @@ use crate::effects::{OutboundBody, OutboundSipEffect};
 pub const ORIGIN_EXT: &str = "@origin";
 
 /// The bits of a sess-id: a signed 64-bit integer holds it (RFC 3264 §5).
-/// The first version, a CSeq number, lies below 2^32, far below the 2^62 - 1
-/// §5 bounds it by.
 const SESSION_ID_MASK: u64 = (1 << 62) - 1;
+
+/// The version of the first description on a dialog, below the 2^62 - 1
+/// RFC 3264 §5 bounds it by.
+const FIRST_VERSION: u64 = 1;
 
 /// What the slot states.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,17 +77,14 @@ impl Owner {
     /// The owner of the origin on `leg`, a leg of `call` or one it dials,
     /// inside its dialog `dialog` (`None`: the leg's one dialog, or none
     /// yet); `None` where `call` states no owned origin. The sess-id derives
-    /// from the leg's Call-ID, and on the caller's leg from this stack's tag
-    /// too; the first version is the CSeq number of the caller's INVITE.
+    /// from the leg's Call-ID and this stack's tag there (the dialog's, else
+    /// the leg's), so two dialog-creating INVITEs on one Call-ID state two
+    /// sessions, and the forks of one dialled leg share its INVITE's; the
+    /// first version is [`FIRST_VERSION`].
     pub(super) fn of(call: &Call, leg: &Leg, dialog: Option<&DialogId>) -> Option<Self> {
         let slot = slot_of(call)?;
-        let key = match call.a_leg.leg_id == leg.leg_id {
-            true => {
-                let ours = dialog.map(|d| d.our_tag.as_str()).or(leg.own_tag.as_deref());
-                format!("{}\n{}", leg.call_id, ours.unwrap_or_default())
-            }
-            false => leg.call_id.clone(),
-        };
+        let ours = dialog.map(|d| d.our_tag.as_str()).or(call::helpers::leg_own_tag(leg));
+        let key = format!("{}\n{}", leg.call_id, ours.unwrap_or_default());
         let relay = slot.media.then(|| crate::anchor::relay_address_facing(call, &leg.leg_id));
         let address = relay
             .flatten()
@@ -95,7 +94,7 @@ impl Owner {
         Some(Self {
             username: slot.username,
             session_id: digest(&key) & SESSION_ID_MASK,
-            first_version: u64::from(call.a_leg_invite.cseq),
+            first_version: FIRST_VERSION,
             address,
         })
     }
