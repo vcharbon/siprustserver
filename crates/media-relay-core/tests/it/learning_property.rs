@@ -419,7 +419,7 @@ impl Case {
     /// The clock moved to [`LEARNING_WINDOW`] after the last statement of
     /// either side, when that instant is ahead of it: where a window that
     /// statement opened ends.
-    fn to_the_end_of_the_last_statements_window(&mut self) {
+    fn advance_to_the_end_of_the_last_statements_window(&mut self) {
         let last = self.events.iter().rev().find_map(|e| match e {
             Event::Stated { at, .. } => Some(*at),
             Event::Datagram { .. } => None,
@@ -467,7 +467,7 @@ fn run_case(seed: u64) {
                 case.datagram(side, component, kind, read_before);
             }
             7 | 8 => case.now += Duration::from_millis(draw.pick(&ADVANCES_MS)),
-            _ => case.to_the_end_of_the_last_statements_window(),
+            _ => case.advance_to_the_end_of_the_last_statements_window(),
         }
     }
 }
