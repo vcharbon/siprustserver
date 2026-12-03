@@ -9,10 +9,20 @@
 import { spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
-import { describe, expect, it } from "vitest"
+import { afterAll, describe, expect, it } from "vitest"
 import { KIT_DIR, lay, tree } from "./kit-harness.ts"
 
 const STEP = path.join(KIT_DIR, "content-mtimes")
+
+const made: Array<string> = []
+afterAll(() => made.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })))
+
+/** A temporary tree of `files`, removed after the suite. */
+const scratchTree = (files: Parameters<typeof tree>[0] = {}): string => {
+  const dir = tree(files)
+  made.push(dir)
+  return dir
+}
 
 /** `content-mtimes <dir> <dir>/target`: its exit status and stderr. */
 const step = (dir: string) => {
@@ -30,15 +40,22 @@ const aged = (...files: ReadonlyArray<string>) => {
   for (const file of files) fs.utimesSync(file, OLD, OLD)
 }
 
+/** `file` dated `hours` ahead of the clock: an output of a build a clock set ahead wrote. */
+const ahead = (file: string, hours: number) => {
+  const later = new Date(Date.now() + hours * 3_600_000)
+  fs.utimesSync(file, later, later)
+}
+
 describe("content-mtimes gives each path the time its content was first built at", () => {
-  /** A tree with two sources and a target holding one output, the step run once over it. */
+  /** A tree with two sources and a target holding one output dated ahead of the clock, the step run once over it. */
   const once = () => {
-    const dir = tree({ "src/a.rs": "a\n", "src/b.rs": "b\n", "target/out": "built\n" })
+    const dir = scratchTree({ "src/a.rs": "a\n", "src/b.rs": "b\n", "target/out": "built\n" })
+    ahead(path.join(dir, "target/out"), 1)
     const first = step(dir)
     return { dir, first, a: path.join(dir, "src/a.rs"), b: path.join(dir, "src/b.rs"), out: path.join(dir, "target/out") }
   }
 
-  it("gives every path of a tree it never saw a time later than every file of the target", () => {
+  it("gives every path of a tree it never saw a time later than every file of the target, the clock's or not", () => {
     const { a, b, first, out } = once()
     expect({ status: first.status, aLater: mtime(a) > mtime(out), same: mtime(a) === mtime(b) })
       .toEqual({ status: 0, aLater: true, same: true })
@@ -56,29 +73,34 @@ describe("content-mtimes gives each path the time its content was first built at
     const given = mtime(a)
     fs.writeFileSync(b, "b changed\n")
     lay(dir, { "target/rebuilt": "built again\n" })
+    ahead(path.join(dir, "target/rebuilt"), 2)
     aged(a, b)
     expect(step(dir).status).toBe(0)
     expect({ a: mtime(a), bLater: mtime(b) > mtime(path.join(dir, "target/rebuilt")) }).toEqual({ a: given, bLater: true })
   })
 
-  it("gives a content it built before, then replaced, a new time: the target holds the last build only", () => {
+  it("gives a content it built before, then replaced, a time later than the build in between: the record holds the last content only", () => {
     const { b, dir } = once()
     fs.writeFileSync(b, "b changed\n")
     step(dir)
-    const changed = mtime(b)
+    const between = path.join(dir, "target/between")
+    lay(dir, { "target/between": "built from the change\n" })
+    ahead(between, 2)
     fs.writeFileSync(b, "b\n")
     aged(b)
-    expect({ status: step(dir).status, later: mtime(b) > changed }).toEqual({ status: 0, later: true })
+    expect({ status: step(dir).status, later: mtime(b) > mtime(between) }).toEqual({ status: 0, later: true })
   })
 
-  it("gives a directory a new time when an entry goes, and leaves the target's files as they are", () => {
-    const { a, dir, out } = once()
+  it("gives a directory a time later than the last build when an entry goes, and leaves the target's files as they are", () => {
+    const { a, dir } = once()
     const directory = path.join(dir, "src")
-    const given = mtime(directory)
-    const output = mtime(out)
+    const between = path.join(dir, "target/between")
+    lay(dir, { "target/between": "built\n" })
+    ahead(between, 2)
+    const output = mtime(between)
     fs.rmSync(a)
     aged(directory)
-    expect({ status: step(dir).status, later: mtime(directory) > given, output: mtime(out) })
+    expect({ status: step(dir).status, later: mtime(directory) > output, output: mtime(between) })
       .toEqual({ status: 0, later: true, output })
   })
 
@@ -112,7 +134,7 @@ describe("cargo over two trees copied in turn to one path, the second older on d
   }
 
   it("without the step, takes the first tree's build for the second's", () => {
-    const dir = tree()
+    const dir = scratchTree()
     crate(dir, "first")
     built(dir, false)
     crate(dir, "second")
@@ -120,7 +142,7 @@ describe("cargo over two trees copied in turn to one path, the second older on d
   }, 120_000)
 
   it("with the step, builds the second tree's crate, then the first's again", () => {
-    const dir = tree()
+    const dir = scratchTree()
     crate(dir, "first")
     const first = built(dir, true)
     crate(dir, "second")
