@@ -163,8 +163,9 @@ pub fn own_dialled_invite(call: &Call, leg: &mut Leg, effect: &mut OutboundSipEf
 
 /// `body`, relayed on `leg_id`'s retired dialog `dialog` with its session
 /// description at `description`: under the origin this stack owns, that
-/// description states the origin the dialog stated, the version as
-/// [`own`] sets it, and the dialog's own session state records it. A
+/// description states the origin the dialog stated, the version kept on a
+/// repeat and one up on a change, and the dialog's own session state
+/// records it. A
 /// retired dialog's description moves no other state. `body` as it is where
 /// `call` states no owned origin, or where it carries no description.
 pub fn own_on_retired(
