@@ -119,8 +119,9 @@ fn contact_host(contact: &str) -> Option<String> {
 /// `owner`'s; the version `state` holds where `sdp`, apart from its `o=`
 /// line, repeats what last left there, the one above where it differs, and
 /// `owner`'s first where none left. The `o=` line is read as text, so a line
-/// no reader accepts is replaced too. `state` records what leaves. `None`
-/// where `sdp` has no session-level `o=` line.
+/// no reader accepts is replaced too, and a later session-level `o=` line is
+/// removed. `state` records what leaves. `None` where `sdp` has no
+/// session-level `o=` line.
 pub(super) fn own(state: &mut LegSdpSession, owner: &Owner, sdp: &[u8]) -> Option<Vec<u8>> {
     let digest = digest(&apart_from_origin(sdp)?);
     let origin = match &state.owned {

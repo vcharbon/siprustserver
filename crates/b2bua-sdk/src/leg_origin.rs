@@ -24,19 +24,24 @@ pub enum LegOrigin {
 /// from the last one sent on the dialog, and stays on an unchanged one (RFC
 /// 3264 §8). This holds for a description the stack relays, one whose `o=`
 /// line no reader accepts included, and for one it composes (the answer of
-/// its own PRACK, the ACK of a straggling fork's 2xx). A body outside the
-/// offer/answer exchange (a failure final's or an `OPTIONS` answer's
-/// capabilities, RFC 3261 §21.4.26, §11.2) states the dialog's current origin
-/// and moves no version. The sess-id derives from the leg's Call-ID and the
-/// stack's own tag on the leg, so two dialog-creating INVITEs on one Call-ID
-/// state two sessions: a retry after a challenge, which the stack dials under
-/// a tag of its own (RFC 3261 §12), opens a session of its own at any CSeq
-/// step. A limit: the early dialogs that forks of one dialled leg create
-/// share the session of the leg's INVITE, and the ACK of a straggling fork
-/// that the stack sent no description of its own continues the version the
-/// answered dialog reached; each peer still sees one session on its dialog.
-/// The stack writes no peer's identity, and what a peer describes
-/// travels back to that peer as without the policy.
+/// its own PRACK, the ACK of a straggling fork's 2xx). A description leaves
+/// with one origin line: a second session-level `o=` line is removed. A body
+/// outside the offer/answer exchange (a failure final's or an `OPTIONS`
+/// answer's capabilities, RFC 3261 §21.4.26, §11.2) states the dialog's
+/// current origin and moves no version. The sess-id derives from the leg's
+/// Call-ID and the stack's own tag on the leg, so two dialog-creating INVITEs
+/// on one Call-ID state two sessions: a retry after a challenge, which the
+/// stack dials under a tag of its own (RFC 3261 §12), opens a session of its
+/// own at any CSeq step. A limit: the early dialogs that forks of one dialled
+/// leg create share the session of the leg's INVITE, and the ACK of a
+/// straggling fork that the stack sent no description of its own continues
+/// the version the answered dialog reached; each peer still sees one session
+/// on its dialog. Another limit: a body whose first line is not `v=0` (a
+/// byte-order mark before it included), whose lines end in CR alone, or whose
+/// only `o=` line follows its first `m=` holds no origin line the stack
+/// finds: its `o=` lines leave as written. Elsewhere the stack writes no
+/// peer's identity, and what a peer describes travels back to that peer as
+/// without the policy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnedOrigin {
     /// The `<username>`: one or more visible ASCII characters, no space

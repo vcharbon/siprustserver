@@ -434,6 +434,9 @@ This applies to each session description that the worker sends on a dialog:
   answer to an OPTIONS). It has the current origin of the dialog, and the version does not
   change.
 
+A description that the worker sends has one `o=` line. When the description of the author has a
+second `o=` line before its first `m=` line, the worker removes the second line.
+
 The worker sets the identity of a dialog with its first description. A later change of the relay
 or of the Contact does not change it. A retry of the caller after a challenge dials the same
 Call-ID again on the callee leg, with a new tag of the worker. Thus the retry has a session of
@@ -444,6 +447,10 @@ author as without this setting.
 Limit: the early dialogs of the forks of one callee leg have the session of the INVITE of the
 leg. The ACK of a fork that the worker releases continues the version of its early dialog when
 the worker sent a description there. Else, it continues the version of the answered dialog.
+
+Limit: the worker does not find the `o=` line of a body when the first line of the body is not
+`v=0` (also when a byte-order mark comes before it), when its lines end in CR alone, or when its
+only `o=` line comes after its first `m=` line. The `o=` lines of such a body do not change.
 
 ## How to test a service
 

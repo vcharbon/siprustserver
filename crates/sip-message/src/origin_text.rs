@@ -1,64 +1,93 @@
 //! A description's session-level `o=` line read as text, whatever its fields
 //! say (RFC 4566 §5.2): a line no reader of [`crate::parse_origin`] accepts
 //! (a version past 64 bits, a field too many) is still the line a stack that
-//! owns the origin replaces. Every byte outside the line's value leaves as
-//! written.
+//! owns the origin replaces. A description states one such line (RFC 4566
+//! §5): a later one is no origin of the description, and a stack that owns
+//! the origin removes it. A session-level line is one before the first `m=`
+//! of a description whose first line is `v=0`, lines ending in LF or CRLF.
+//! Every byte outside those lines leaves as written.
 //!
 //! Pure and deterministic: no clocks, no randomness, no I/O.
 
-use std::ops::Range;
+/// A line of a description.
+struct Line<'a> {
+    /// The offset of its first byte.
+    start: usize,
+    /// The offset of the next line's first byte, its line end between.
+    next: usize,
+    /// Its text without its line end.
+    text: &'a [u8],
+    /// Whether it is a session-level `o=` line.
+    origin: bool,
+}
 
-/// The byte range of the value of `sdp`'s session-level `o=` line: after
-/// `o=`, before its line end. `None` where `sdp` does not begin with `v=0`, or
-/// states no `o=` line before its first `m=`.
-fn origin_value(sdp: &[u8]) -> Option<Range<usize>> {
-    let mut lines = lines_at(sdp);
-    if lines.next().map(|(_, l)| l) != Some(&b"v=0"[..]) {
-        return None;
+/// Every line of `sdp`, in order, covering every byte; empty where `sdp`'s
+/// first line is not `v=0`.
+fn lines_of(sdp: &[u8]) -> Vec<Line<'_>> {
+    let len = sdp.len();
+    let mut session = true;
+    let lines: Vec<Line<'_>> = sdp
+        .split(|&b| b == b'\n')
+        .scan(0usize, |at, raw| {
+            let start = *at;
+            *at = at.saturating_add(raw.len()).saturating_add(1);
+            let text = raw.strip_suffix(b"\r").unwrap_or(raw);
+            session = session && !text.starts_with(b"m=");
+            let origin = session && text.starts_with(b"o=");
+            Some(Line { start, next: (*at).min(len), text, origin })
+        })
+        .collect();
+    match lines.first() {
+        Some(first) if first.text == b"v=0" => lines,
+        _ => Vec::new(),
     }
-    let (start, line) =
-        lines.take_while(|(_, l)| !l.starts_with(b"m=")).find(|(_, l)| l.starts_with(b"o="))?;
-    Some(start.checked_add(2)?..start.checked_add(line.len())?)
 }
 
-/// Every line of `sdp`: its byte offset and its text without its line end.
-fn lines_at(sdp: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
-    sdp.split(|&b| b == b'\n').scan(0usize, |at, line| {
-        let start = *at;
-        *at = at.saturating_add(line.len()).saturating_add(1);
-        Some((start, line.strip_suffix(b"\r").unwrap_or(line)))
-    })
+/// `line` read as [`crate::parse_origin`] reads it: each byte that is no
+/// UTF-8 as its stand-in ([`crate::sdp_octets`]), else as lossy UTF-8.
+fn read(line: &[u8]) -> String {
+    crate::sdp_octets::decode(line).unwrap_or_else(|| String::from_utf8_lossy(line).into_owned())
 }
 
-/// `sdp`'s lines but its session-level `o=` line, joined by `\n`, each read
-/// as [`crate::parse_origin`] reads it (each byte that is no UTF-8 as its
-/// stand-in, [`crate::sdp_octets`]): what two descriptions that differ in
-/// their `o=` line alone share, and nothing two descriptions one octet apart
+/// `sdp`'s lines but its session-level `o=` lines, joined by `\n`, each read
+/// as [`crate::parse_origin`] reads it: what two descriptions that differ in
+/// those lines alone share, and nothing two descriptions one octet apart
 /// share. `None` where `sdp` has no such line.
 pub fn apart_from_origin(sdp: &[u8]) -> Option<String> {
-    let line_start = origin_value(sdp)?.start.checked_sub(2)?;
-    let lines = lines_at(sdp)
-        .filter(|(start, _)| *start != line_start)
-        .map(|(_, l)| {
-            crate::sdp_octets::decode(l).unwrap_or_else(|| String::from_utf8_lossy(l).into_owned())
-        })
-        .collect::<Vec<_>>();
-    Some(lines.join("\n"))
+    let lines = lines_of(sdp);
+    if !lines.iter().any(|line| line.origin) {
+        return None;
+    }
+    let kept: Vec<String> =
+        lines.iter().filter(|line| !line.origin).map(|line| read(line.text)).collect();
+    Some(kept.join("\n"))
 }
 
-/// `sdp` with `origin` as the value of its session-level `o=` line, read as
-/// text whatever it says; every other byte as written. `None` where `sdp` has
-/// no such line, or where `origin` holds a line break.
+/// `sdp` with `origin` as the value of its first session-level `o=` line,
+/// read as text whatever it says, and every later session-level `o=` line
+/// removed with its line end; every other byte as written. `None` where `sdp`
+/// has no such line, or where `origin` holds a line break.
 pub fn under_origin_as_text(sdp: &[u8], origin: &str) -> Option<Vec<u8>> {
     if origin.bytes().any(|b| b == b'\r' || b == b'\n') {
         return None;
     }
-    let value = origin_value(sdp)?;
-    let mut out = Vec::with_capacity(sdp.len().saturating_sub(value.len()) + origin.len());
-    out.extend_from_slice(sdp.get(..value.start)?);
-    out.extend_from_slice(origin.as_bytes());
-    out.extend_from_slice(sdp.get(value.end..)?);
-    Some(out)
+    let lines = lines_of(sdp);
+    let mut out = Vec::with_capacity(sdp.len().saturating_add(origin.len()));
+    let mut stated = false;
+    for line in &lines {
+        match (line.origin, stated) {
+            (false, _) => out.extend_from_slice(sdp.get(line.start..line.next)?),
+            (true, false) => {
+                let value_end = line.start.checked_add(line.text.len())?;
+                out.extend_from_slice(b"o=");
+                out.extend_from_slice(origin.as_bytes());
+                out.extend_from_slice(sdp.get(value_end..line.next)?);
+                stated = true;
+            }
+            (true, true) => {}
+        }
+    }
+    stated.then_some(out)
 }
 
 #[cfg(test)]
@@ -98,6 +127,22 @@ mod tests {
         assert_ne!(apart_from_origin(e9), apart_from_origin(e8));
         let parsed = |sdp: &[u8]| crate::parse_origin(sdp).map(|o| o.body_excluding_origin);
         assert_eq!(apart_from_origin(e9), parsed(e9));
+    }
+
+    /// A description stating a second session-level `o=` line leaves with
+    /// one: the second goes with its line end, an `o=` line after `m=` stays,
+    /// and what lies apart from the origin ignores every session-level one.
+    #[test]
+    fn a_second_session_origin_is_removed() {
+        let two = b"v=0\r\no=a 1 1 IN IP4 x\r\no=b 2 2 IN IP4 y\r\ns=-\r\nm=audio 1 RTP/AVP 0\r\no=c 3 3 IN IP4 z\r\n";
+        let owned = under_origin_as_text(two, "- 7 2 IN IP4 203.0.113.1").unwrap();
+        let one = b"v=0\r\no=- 7 2 IN IP4 203.0.113.1\r\ns=-\r\nm=audio 1 RTP/AVP 0\r\no=c 3 3 IN IP4 z\r\n";
+        assert_eq!(owned, one.to_vec());
+        assert_eq!(apart_from_origin(two), apart_from_origin(&owned));
+        let other = b"v=0\r\no=a 1 1 IN IP4 x\r\no=q 9 9 IN IP4 w\r\ns=-\r\nm=audio 1 RTP/AVP 0\r\no=c 3 3 IN IP4 z\r\n";
+        assert_eq!(apart_from_origin(two), apart_from_origin(other));
+        let last = under_origin_as_text(b"v=0\no=a 1 1 IN IP4 x\ns=-\no=b 2 2 IN IP4 y", "z");
+        assert_eq!(last, Some(b"v=0\no=z\ns=-\n".to_vec()));
     }
 
     /// No `v=0` first, an `o=` line only in a media section, or a line break
