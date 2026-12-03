@@ -15,10 +15,11 @@ impl Relay {
     /// `now`. The relay reads no byte of it.
     ///
     /// A port takes a datagram only from its side's stated address of the
-    /// port's component. A datagram it takes leaves from the other side's
-    /// port of the same component toward that side's stated address of it,
-    /// but RTP toward a side whose stated direction receives nothing
-    /// (`SendOnly`, `Inactive`), which is withheld. A datagram forwarded,
+    /// port's component, or, on a learned side, from the source it takes
+    /// (`source`), whatever the directions. A datagram it takes leaves from
+    /// the other side's port of the same component toward that side's far
+    /// party of it, but RTP toward a side whose stated direction receives
+    /// nothing (`SendOnly`, `Inactive`), which is withheld. A datagram forwarded,
     /// RTP or RTCP, is activity: the session's last activity moves up to
     /// `now`, never back. A datagram dropped, for any reason, is none.
     pub fn on_datagram(
@@ -45,7 +46,7 @@ impl Relay {
         let Some(arrival) = arrival.as_mut() else {
             return unknown_port(&mut self.counters);
         };
-        if let Err(reason) = arrival.admit(component, src) {
+        if let Err(reason) = arrival.admit(component, src, now) {
             count_drop(&mut arrival.counters, reason);
             return Verdict::Drop(reason);
         }

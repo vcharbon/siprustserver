@@ -96,12 +96,12 @@ impl SideState {
     }
 
     /// Where a datagram for this side's far party goes on `component`: the
-    /// stated address of that component. With none, it has no destination;
-    /// RTP toward a party whose stated direction receives nothing is
-    /// withheld.
+    /// source a learned side took on that component, else the stated
+    /// address of it. With none, it has no destination; RTP toward a party
+    /// whose stated direction receives nothing is withheld.
     pub(crate) fn destination(&self, component: Component) -> Result<SocketAddr, DropReason> {
         let far = self.stated.ok_or(DropReason::NoDestination)?;
-        let to = far.of(component).ok_or(DropReason::NoDestination)?;
+        let to = self.far_of(component).ok_or(DropReason::NoDestination)?;
         match component {
             Component::Rtp if !far.direction.receives() => Err(DropReason::Withheld),
             Component::Rtp | Component::Rtcp => Ok(to),

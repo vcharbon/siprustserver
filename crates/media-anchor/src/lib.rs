@@ -146,4 +146,8 @@ impl AnchorPort for RelayAnchor {
         let names = self.relay.names().await.map_err(closed)?;
         Ok(Probe { held: names.held, granted: names.granted, released: names.released })
     }
+
+    fn learns_sources(&self) -> bool {
+        true
+    }
 }

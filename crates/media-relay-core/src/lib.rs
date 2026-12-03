@@ -16,7 +16,12 @@
 //! effect at the next datagram. A far address on one of the relay's own IPs,
 //! which would send the relay's datagrams back into it, or on port 0, a
 //! disabled stream (RFC 3264 §5.1), is refused. A party behind an address
-//! translator, whose source is not its stated address, is not heard.
+//! translator, whose source is not its stated address, is not heard, unless
+//! its far address states its source **learned**: the side then takes the
+//! first source that sends to each of its ports after the statement, a
+//! source at the stated address taking its place for [`LEARNING_WINDOW`]
+//! after that, and holds it until the next statement that changes the far
+//! address; it sends the other side's datagrams there (`source`).
 //!
 //! A far address carries the **direction** its party states (RFC 3264
 //! §6.1). The relay withholds RTP from a party whose direction receives
