@@ -5,6 +5,7 @@
 mod anchored_call;
 mod callback_address;
 mod hostile;
+mod learning;
 mod notice_call;
 mod notices;
 mod notices_served;
