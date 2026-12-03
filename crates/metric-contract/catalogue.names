@@ -19,6 +19,7 @@ b2bua-runner b2bua_provisional_after_final_refused_total counter fixed {}
 b2bua-runner b2bua_going_away_absorbed_total counter fixed {}
 b2bua-runner b2bua_early_dialogs_untracked_total counter fixed {}
 b2bua-runner b2bua_early_answers_closed_total counter fixed {}
+b2bua-runner b2bua_anchor_sides_closed_total counter fixed {}
 b2bua-runner b2bua_late_prack_answered_total counter fixed {}
 b2bua-runner b2bua_foreign_invite_copies_dropped_total counter fixed {}
 b2bua-runner b2bua_held_cancels_rebuilt_total counter fixed {}
