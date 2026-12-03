@@ -31,13 +31,17 @@ fn lines_at(sdp: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
 }
 
 /// `sdp`'s lines but its session-level `o=` line, joined by `\n`, each read
-/// as UTF-8 where it is: what two descriptions that differ in their `o=` line
-/// alone share. `None` where `sdp` has no such line.
+/// as [`crate::parse_origin`] reads it (each byte that is no UTF-8 as its
+/// stand-in, [`crate::sdp_octets`]): what two descriptions that differ in
+/// their `o=` line alone share, and nothing two descriptions one octet apart
+/// share. `None` where `sdp` has no such line.
 pub fn apart_from_origin(sdp: &[u8]) -> Option<String> {
     let line_start = origin_value(sdp)?.start.checked_sub(2)?;
     let lines = lines_at(sdp)
         .filter(|(start, _)| *start != line_start)
-        .map(|(_, l)| String::from_utf8_lossy(l).into_owned())
+        .map(|(_, l)| {
+            crate::sdp_octets::decode(l).unwrap_or_else(|| String::from_utf8_lossy(l).into_owned())
+        })
         .collect::<Vec<_>>();
     Some(lines.join("\n"))
 }
