@@ -5,7 +5,8 @@
 //! the source it holds and no other. A new statement learns anew.
 
 use media_relay_core::{
-    DropReason, FarAddress, Learned, Relay, Side, Source, Verdict, LEARNING_WINDOW,
+    Direction, DropReason, FarAddress, FarChange, Learned, Relay, Side, Source, Verdict,
+    LEARNING_WINDOW,
 };
 
 use crate::support::{
@@ -144,6 +145,54 @@ fn a_statement_that_changes_nothing_keeps_the_source_taken() {
     relay.expect_far(SESSION, Side::B, same).unwrap();
     let to_bob = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(40));
     assert_eq!(to_bob, Verdict::Forward { from: b.rtp, to: addr(BOB_SOURCE) });
+}
+
+const DIRECTIONS: [Direction; 4] =
+    [Direction::SendRecv, Direction::SendOnly, Direction::RecvOnly, Direction::Inactive];
+
+/// Bob's side stated learned flowing `from`, his RTP and RTCP sources
+/// taken at 20 and 30 ms, then stated again flowing `to` at the same
+/// addresses: the statement is a change, his sources are kept, alice's
+/// media goes to them as `to` lets it, they are still admitted, and past
+/// the window his stated address is still a foreign source.
+fn restated_with_another_direction_keeps_the_sources(from: Direction, to: Direction) {
+    let pair = format!("{from:?} to {to:?}");
+    let (mut relay, a, b) = learned_call();
+    let bob = FarAddress::new(addr(BOB_STATED)).with_source(Source::Learned);
+    relay.expect_far(SESSION, Side::B, bob.with_direction(from)).unwrap();
+    relay.on_datagram(b.rtp, addr(BOB_SOURCE), RTP_LEN, at_ms(20));
+    relay.on_datagram(b.rtcp, addr(BOB_SOURCE_RTCP), RTCP_LEN, at_ms(30));
+    let change = relay.expect_far(SESSION, Side::B, bob.with_direction(to)).unwrap();
+    assert_eq!(change, FarChange::Changed, "{pair}: the direction is stated anew");
+    let taken = Learned { rtp: Some(addr(BOB_SOURCE)), rtcp: Some(addr(BOB_SOURCE_RTCP)) };
+    assert_eq!(learned(&relay), taken, "{pair}: the sources taken are kept");
+
+    let rtcp_to_bob = relay.on_datagram(a.rtcp, addr(ALICE_RTCP), RTCP_LEN, at_ms(40));
+    assert_eq!(rtcp_to_bob, Verdict::Forward { from: b.rtcp, to: addr(BOB_SOURCE_RTCP) }, "{pair}");
+    let rtp_to_bob = relay.on_datagram(a.rtp, addr(ALICE), RTP_LEN, at_ms(50));
+    let expected = if to.receives() {
+        Verdict::Forward { from: b.rtp, to: addr(BOB_SOURCE) }
+    } else {
+        Verdict::Drop(DropReason::Withheld)
+    };
+    assert_eq!(rtp_to_bob, expected, "{pair}: alice's RTP as bob's direction lets it");
+
+    let past = at_ms(20) + LEARNING_WINDOW + at_ms(1);
+    let stated = relay.on_datagram(b.rtp, addr(BOB_STATED), RTP_LEN, past);
+    assert_eq!(stated, Verdict::Drop(DropReason::StrictSource), "{pair}: no window opened");
+    let from_bob = relay.on_datagram(b.rtp, addr(BOB_SOURCE), RTP_LEN, past);
+    assert_eq!(from_bob, Verdict::Forward { from: a.rtp, to: addr(ALICE) }, "{pair}");
+    let rtcp_from_bob = relay.on_datagram(b.rtcp, addr(BOB_SOURCE_RTCP), RTCP_LEN, past);
+    assert_eq!(rtcp_from_bob, Verdict::Forward { from: a.rtcp, to: addr(ALICE_RTCP) }, "{pair}");
+}
+
+#[test]
+fn a_statement_that_changes_only_the_direction_keeps_the_sources_taken() {
+    for from in DIRECTIONS {
+        for to in DIRECTIONS.into_iter().filter(|to| *to != from) {
+            restated_with_another_direction_keeps_the_sources(from, to);
+        }
+    }
 }
 
 #[test]

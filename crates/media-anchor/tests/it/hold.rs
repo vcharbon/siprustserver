@@ -23,16 +23,16 @@ use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER};
 
 /// Alice's re-offer holding the call: her session's next version, sending
 /// only, at her own address.
-const HOLD: &str = "v=0\r\no=alice 2890844526 2890844527 IN IP4 192.0.2.10\r\ns=-\r\n\
+pub const HOLD: &str = "v=0\r\no=alice 2890844526 2890844527 IN IP4 192.0.2.10\r\ns=-\r\n\
                     c=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 49170 RTP/AVP 0\r\na=sendonly\r\n";
 /// Bob's answer to [`HOLD`]: receiving only.
-const HELD: &str = "v=0\r\no=bob 2808844564 2808844565 IN IP4 198.51.100.20\r\ns=-\r\n\
+pub const HELD: &str = "v=0\r\no=bob 2808844564 2808844565 IN IP4 198.51.100.20\r\ns=-\r\n\
                     c=IN IP4 198.51.100.20\r\nt=0 0\r\nm=audio 5004 RTP/AVP 0\r\na=recvonly\r\n";
 /// Alice's re-offer resuming the call.
-const RESUME: &str = "v=0\r\no=alice 2890844526 2890844528 IN IP4 192.0.2.10\r\ns=-\r\n\
+pub const RESUME: &str = "v=0\r\no=alice 2890844526 2890844528 IN IP4 192.0.2.10\r\ns=-\r\n\
                       c=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 49170 RTP/AVP 0\r\na=sendrecv\r\n";
 /// Bob's answer to [`RESUME`]: sending and receiving.
-const RESUMED: &str = "v=0\r\no=bob 2808844564 2808844566 IN IP4 198.51.100.20\r\ns=-\r\n\
+pub const RESUMED: &str = "v=0\r\no=bob 2808844564 2808844566 IN IP4 198.51.100.20\r\ns=-\r\n\
                        c=IN IP4 198.51.100.20\r\nt=0 0\r\nm=audio 5004 RTP/AVP 0\r\n";
 
 /// The relay's port, keeping every far address the B2BUA sent it.
@@ -149,7 +149,7 @@ async fn a_long_hold_outlives_the_relays_inactivity_and_its_resume_carries_both_
 
 /// Alice's re-INVITE offering `offer`, bob's 200 answering `answer`, and the
 /// ACK, each across the B2BUA.
-async fn reoffer(anchored: &Anchored, dialog: &mut Dialog, offer: &str, answer: &str) {
+pub async fn reoffer(anchored: &Anchored, dialog: &mut Dialog, offer: &str, answer: &str) {
     let scene = &anchored.scene;
     let mut reinvite = dialog.reinvite(Some(offer)).await;
     let mut uas = scene.bob.receive("INVITE").await;

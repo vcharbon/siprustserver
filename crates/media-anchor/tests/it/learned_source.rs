@@ -11,16 +11,19 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use b2bua::anchor::{MediaSource, MediaSources};
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{B2buaSut, B2buaSutBuilder};
-use media_harness::{reference_clip, ClipName};
+use media_harness::player::Player;
+use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay_core::{Side, LEARNING_WINDOW};
 use scenario_harness::{callflow, WaiverScope};
 
-use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER, SIDE_B};
+use crate::hold::{reoffer, HELD, HOLD, RESUME, RESUMED};
+use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER, SIDE_A, SIDE_B};
 
 /// Where bob's translator sends his media from: not his stated address.
 const BOB_SOURCE: &str = "198.51.100.77:40000";
@@ -124,6 +127,56 @@ async fn a_learned_callee_side_carries_media_both_ways_from_its_real_source() {
     scene.hangup(&mut dialog).await;
     scene.h.advance(HOP).await;
     assert_eq!(anchored.sessions().await, 0);
+    anchored.finish().await;
+}
+
+/// `alice` alone plays her clip to the relay's side A, `bob` silent: the
+/// clip `bob` is judged to have heard meanwhile.
+async fn heard_alone(anchored: &Anchored, alice: &Player, bob: &Player) -> Option<ClipName> {
+    let before = bob.heard().pcm.len();
+    let plays = alice.say(reference_clip(ClipName::Alice), relay(anchored, SIDE_A));
+    anchored.scene.h.advance(Duration::from_secs(2)).await;
+    plays.await.unwrap();
+    anchored.scene.h.advance(HOP * 2).await;
+    let heard = bob.heard().pcm;
+    classify(heard.get(before..).unwrap_or_default(), &ClassifyOptions::default()).matched
+}
+
+/// Bob behind a translator on a learned side, held by alice (RFC 3264
+/// §8.4: her `sendonly`, his `recvonly` at the same address) and silent
+/// while held: the hold states his side anew with its address and its
+/// source unchanged, so the relay keeps his source, and alice's media
+/// reaches it, never his stated address; after the resume both ways cross.
+#[tokio::test(start_paused = true)]
+async fn a_held_learned_callee_hears_the_hold_at_his_real_source_and_both_ways_after_the_resume() {
+    let anchored =
+        Anchored::with("anchored-source-held", 8, |port| routed_with(port, LEARNED_CALLEE)).await;
+    let scene = &anchored.scene;
+    scene.h.waive(translated("bob-translated"));
+    scene.h.waive(translated("relay"));
+    let mut dialog = callflow::Call::new(&scene.alice, &scene.bob, scene.b2bua.addr)
+        .offer(OFFER)
+        .answer(ANSWER)
+        .establish()
+        .await;
+    let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+    let stated = anchored.player("bob-stated", BOB_MEDIA).await;
+    let bob = anchored.player("bob-translated", BOB_SOURCE).await;
+    assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "answered");
+
+    reoffer(&anchored, &mut dialog, HOLD, HELD).await;
+    let at_stated = stated.heard().packets;
+    assert_eq!(heard_alone(&anchored, &alice, &bob).await, Some(ClipName::Alice), "held");
+    assert_eq!(stated.heard().packets, at_stated, "never his stated address while held");
+    let report = anchored.relay.query(anchored.session()).await.unwrap().unwrap();
+    assert_eq!(report.side(Side::B).unwrap().learned.rtp, Some(BOB_SOURCE.parse().unwrap()));
+
+    reoffer(&anchored, &mut dialog, RESUME, RESUMED).await;
+    assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "resumed");
+    alice.stop().await;
+    stated.stop().await;
+    bob.stop().await;
+    scene.hangup(&mut dialog).await;
     anchored.finish().await;
 }
 
