@@ -6,7 +6,7 @@
  * lets the stack report progress first.
  */
 import { strays, substitution } from "@sip/delta-rules/families"
-import type { Probe } from "@sip/pipeline"
+import type { Classifier, Probe } from "@sip/pipeline"
 import { statusOf } from "@sip/delta-rules/scope"
 import { autoAnswered, message, statusSubstitution, stray, substituted, TRYING_DEADLINE_MS } from "@sip/delta-rules/shapes"
 import { type RfcFacts, referTerminalNotifyAt } from "./facts.js"
@@ -185,12 +185,38 @@ const answeredItself = (s: Probe.ShapeProbe): boolean => {
   return sub !== undefined && sub.observed === 200 && (sub.captured ?? 0) >= 300 && statusOf(s.scope, "BYE") !== undefined
 }
 
-/** Whether the leg `leg` received a 200 to a BYE no step claimed, under CSeq `cseq` where stated. */
-const unclaimedByeAnswer = (facts: RfcFacts, leg: string | undefined, cseq?: number): boolean =>
-  leg !== undefined &&
-  (facts.facts.run.receptions.get(leg) ?? []).some((r) =>
-    r.step === undefined && r.status === 200 && r.cseqMethod === "BYE" && (cseq === undefined || r.cseq === cseq)
+/** The finals to a BYE the leg `leg` received in the run. */
+const byeFinalsOn = (facts: RfcFacts, leg: string): ReadonlyArray<Classifier.Reception> =>
+  (facts.facts.run.receptions.get(leg) ?? []).filter((r) => r.cseqMethod === "BYE" && (r.status ?? 0) >= 200)
+
+/**
+ * Whether the leg `leg` received a 200 to a BYE no step claimed, under CSeq
+ * `cseq` where stated, and no step of the leg took a final to that BYE: the
+ * BYE's one answer (RFC 3261 §17.2.2).
+ */
+const soleUnclaimedByeAnswer = (facts: RfcFacts, leg: string | undefined, cseq?: number): boolean => {
+  if (leg === undefined) return false
+  const finals = byeFinalsOn(facts, leg)
+  return finals.some((r) =>
+    r.step === undefined && r.status === 200 && (cseq === undefined || r.cseq === cseq) &&
+    !finals.some((other) => other.step !== undefined && other.cseq === r.cseq)
   )
+}
+
+/**
+ * Whether the run answered the BYE the leg's party sent at `step` with 2xx
+ * finals alone, one or more: the answer that ends its dialog (RFC 3261
+ * §15.1.1).
+ */
+const releasedInRun = (facts: RfcFacts, step: string): boolean => {
+  const leg = facts.facts.legOfStep.get(step)
+  const bye = leg === undefined
+    ? undefined
+    : (facts.facts.run.sent.get(leg) ?? []).find((r) => r.step === step && r.method === "BYE")
+  if (leg === undefined || bye?.cseq === undefined) return false
+  const finals = byeFinalsOn(facts, leg).filter((r) => r.cseq === bye.cseq)
+  return finals.length > 0 && finals.every((r) => r.status! < 300)
+}
 
 /** The legs a {@link RfcFacts.teardownCrossAnswerSteps} step rides. */
 const crossAnswerLegs = (facts: RfcFacts): ReadonlySet<string> =>
@@ -202,19 +228,22 @@ export const byeTeardownCrossAnsweredLocally: RfcRow = {
   gate: "teardownCrossAnswerSteps",
   rfc: "RFC 3261 §15, §15.1.2",
   why:
-    "Two BYEs of a teardown crossed on a leg: the replay answers each BYE 200 itself (RFC 3261 §15.1.2) " +
-    "and sends no BYE onto a leg its party released (§15), where the capture relayed the crossing BYE " +
-    "and its 481 or 501 end to end. A non-2xx answer, or a BYE missing elsewhere, stays visible.",
+    "Two BYEs crossed on a leg: the replay answers each BYE 200 itself (RFC 3261 §15.1.2) and sends " +
+    "no BYE onto a leg its party released (§15.1.1: a 2xx, 481, 408 or no final), where the capture " +
+    "relayed both answers end to end. A BYE answered twice or non-2xx, or a BYE missing elsewhere, stays visible.",
   shape: (s, facts) => {
     const kind = s.shapeKind
-    if (facts.teardownCrossRelaySteps.has(s.step)) return message(s, "missing-message", "BYE")
+    if (facts.teardownCrossRelaySteps.has(s.step)) {
+      const release = facts.teardownCrossRelaySteps.get(s.step)
+      return message(s, "missing-message", "BYE") && (release === undefined || releasedInRun(facts, release))
+    }
     if (facts.teardownCrossAnswerSteps.has(s.step)) {
       return answeredItself(s) ||
         (kind.shape === "missing-message" && /^\d{3}-to-BYE$/.test(kind.method) &&
-          unclaimedByeAnswer(facts, facts.facts.legOfStep.get(s.step)))
+          soleUnclaimedByeAnswer(facts, facts.facts.legOfStep.get(s.step)))
     }
     return s.step === "" && s.stray !== undefined && message(s, "extra-message", "200") &&
-      crossAnswerLegs(facts).has(s.stray.leg) && unclaimedByeAnswer(facts, s.stray.leg, s.stray.cseq)
+      crossAnswerLegs(facts).has(s.stray.leg) && soleUnclaimedByeAnswer(facts, s.stray.leg, s.stray.cseq)
   }
 }
 

@@ -17,6 +17,7 @@ import {
 } from "@sip/delta-rules/document-reading"
 import { type RunFacts, runFactsOf } from "@sip/delta-rules/run-facts"
 import type { Classifier, DocumentFacts } from "@sip/pipeline"
+import { GIVE_UP_SILENCE_US } from "@sip/pipeline/leg-facts"
 
 type DocumentLeg = DocumentFacts.DocumentLeg
 
@@ -86,9 +87,10 @@ export interface RfcFacts {
   readonly teardownCrossAnswerSteps: ReadonlySet<string>
   /**
    * The system's BYEs onto a leg its party released before a teardown crossed
-   * on another leg of the call — see {@link teardownCrossRelaySteps}.
+   * on another leg of the call, each with the party's BYE whose answer in the
+   * run must release it — see {@link teardownCrossRelaySteps}.
    */
-  readonly teardownCrossRelaySteps: ReadonlySet<string>
+  readonly teardownCrossRelaySteps: ReadonlyMap<string, string | undefined>
   /**
    * The run's per-leg facts (`@sip/delta-rules` `run-facts.ts`): what each
    * leg's actor received, sent and opened with, joined to a probe by the
@@ -408,20 +410,31 @@ interface TeardownCross {
   readonly system: Entry
 }
 
+/** Whether `later` leaves inside the transaction of `earlier`, 64·T1 on the document's own instants; never where one states none. */
+const insideTransaction = (document: DocumentReading, earlier: Entry, later: Entry): boolean => {
+  const from = document.stepOf(earlier.step.id)?.atUs
+  const to = document.stepOf(later.step.id)?.atUs
+  return from !== undefined && to !== undefined && to - from < GIVE_UP_SILENCE_US
+}
+
 /**
  * The teardown crossing on `leg`, where its party's first BYE and the system's
  * first BYE there cross: the later of the two leaves before the other side's
- * final to the earlier one, or the document states no such final (RFC 3261
- * §15.1.1, §15.1.2).
+ * final to the earlier one, or, where the document states no such final,
+ * inside the earlier one's transaction (RFC 3261 §15.1.1, §15.1.2, §17.1.2.2).
  */
-const crossOn = (leg: DocumentLeg): TeardownCross | undefined => {
+const crossOn = (document: DocumentReading, leg: DocumentLeg): TeardownCross | undefined => {
   const party = leg.entries.find((e) => !e.bySystem && isRequestOf(e, "BYE"))
   const system = leg.entries.find((e) => e.bySystem && isRequestOf(e, "BYE"))
   if (party === undefined || system === undefined) return undefined
   const [first, second] = party.index < system.index ? [party, system] : [system, party]
   const answer = after(leg, first).find((e) => e.bySystem !== first.bySystem && isFinalTo(e, "BYE"))
-  return answer === undefined || answer.index > second.index ? { leg, party, system } : undefined
+  const crossed = answer === undefined ? insideTransaction(document, first, second) : answer.index > second.index
+  return crossed ? { leg, party, system } : undefined
 }
+
+/** Whether a final to a BYE ends the dialog for its sender: a 2xx, a 481 or a 408 (RFC 3261 §15.1.1). */
+const endsDialog = (final: Entry): boolean => isSuccessTo(final, "BYE") || final.status === 481 || final.status === 408
 
 /** By leg, the other legs of the calls it is the caller leg or an attempt leg of (`document.attempts`). */
 const callPeersOf = (shape: Classifier.DocumentShape): ReadonlyMap<string, ReadonlySet<string>> => {
@@ -442,51 +455,87 @@ const callPeersOf = (shape: Classifier.DocumentShape): ReadonlyMap<string, Reado
   return out
 }
 
-/** A peer leg of a crossing and its party's BYE, where that party released its leg before the system's BYE on the crossed leg. */
-const releasedPeersOf = (
-  { facts, shape }: DocumentReading,
-  cross: TeardownCross
-): ReadonlyArray<{ readonly leg: DocumentLeg; readonly released: Entry }> =>
-  [...(callPeersOf(shape).get(cross.leg.leg) ?? [])].flatMap((peer) => {
-    const leg = facts.legs.get(peer)
-    const released = leg?.entries.find((e) => !e.bySystem && isRequestOf(e, "BYE"))
-    return leg === undefined || released === undefined || released.index > cross.system.index ? [] : [{ leg, released }]
-  })
-
 /** Every teardown crossing of the document, one per crossed leg. */
-const crossingsOf = ({ facts }: DocumentReading): ReadonlyArray<TeardownCross> =>
-  [...facts.legs.values()].flatMap((leg) => {
-    const cross = crossOn(leg)
+const crossingsOf = (document: DocumentReading): ReadonlyArray<TeardownCross> =>
+  [...document.facts.legs.values()].flatMap((leg) => {
+    const cross = crossOn(document, leg)
     return cross === undefined ? [] : [cross]
   })
+
+/** On each crossed leg, the system's finals to the party's BYE. */
+const crossedAnswersOf = (crossings: ReadonlyArray<TeardownCross>): ReadonlyArray<Entry> =>
+  crossings.flatMap((cross) => after(cross.leg, cross.party).filter((e) => e.bySystem && isFinalTo(e, "BYE")))
+
+/**
+ * A peer leg of a crossing, its party's BYE and how that BYE released it,
+ * where it left before the system's BYE on the crossed leg: `document` where
+ * the document states a final that ends the dialog, or none (RFC 3261
+ * §15.1.1); `run` where that final is the system's own answer on a crossed
+ * leg, which ends the dialog only where the run answers the BYE 2xx.
+ */
+const releasedPeersOf = (
+  document: DocumentReading,
+  cross: TeardownCross,
+  crossedAnswers: ReadonlySet<string>
+): ReadonlyArray<ReleasedPeer> =>
+  [...(callPeersOf(document.shape).get(cross.leg.leg) ?? [])].flatMap((peer): ReadonlyArray<ReleasedPeer> => {
+    const leg = document.facts.legs.get(peer)
+    const released = leg?.entries.find((e) => !e.bySystem && isRequestOf(e, "BYE"))
+    if (leg === undefined || released === undefined || released.index > cross.system.index) return []
+    const final = after(leg, released).find((e) => e.bySystem && isFinalTo(e, "BYE"))
+    if (final === undefined || endsDialog(final)) return [{ leg, released, by: "document" }]
+    return crossedAnswers.has(final.step.id) ? [{ leg, released, by: "run" }] : []
+  })
+
+/** A peer leg of a crossing, the party's BYE that released it, and what that release rests on. */
+interface ReleasedPeer {
+  readonly leg: DocumentLeg
+  readonly released: Entry
+  readonly by: "document" | "run"
+}
 
 /**
  * `bye-teardown-cross-answered-locally`: on a leg whose party's BYE and the
  * system's BYE cross, the system's finals to the party's BYE; on another leg
- * of the call whose party released it before the system's BYE on the crossed
- * leg, the system's finals to that party's BYE. RFC 3261 §15.1.2 has the UAS
- * answer each BYE 2xx itself, where a relay may carry the other side's final.
+ * of the call its party released before the system's BYE on the crossed leg
+ * ({@link releasedPeersOf}), the system's finals to that party's BYE. RFC 3261
+ * §15.1.2 has the UAS answer each BYE 2xx itself, where a relay may carry the
+ * other side's final.
  */
-export const teardownCrossAnswerSteps = (document: DocumentReading): ReadonlySet<string> =>
-  idsOf(crossingsOf(document).flatMap((cross) => [
-    ...after(cross.leg, cross.party).filter((e) => e.bySystem && isFinalTo(e, "BYE")),
-    ...releasedPeersOf(document, cross).flatMap(({ leg, released }) =>
-      after(leg, released).filter((e) => e.bySystem && isFinalTo(e, "BYE"))
+export const teardownCrossAnswerSteps = (document: DocumentReading): ReadonlySet<string> => {
+  const crossings = crossingsOf(document)
+  const crossed = crossedAnswersOf(crossings)
+  const answers = idsOf(crossed)
+  return idsOf([
+    ...crossed,
+    ...crossings.flatMap((cross) =>
+      releasedPeersOf(document, cross, answers).flatMap(({ leg, released }) =>
+        after(leg, released).filter((e) => e.bySystem && isFinalTo(e, "BYE"))
+      )
     )
-  ]))
+  ])
+}
 
 /**
  * `bye-teardown-cross-answered-locally`: the system's BYEs, after the crossing
- * party's BYE, onto another leg of the call whose party released it before the
- * system's BYE on the crossed leg: a BYE onto a dialog its party's own BYE
- * already ended (RFC 3261 §15), which a relay may carry or not.
+ * party's BYE, onto another leg of the call its party released before the
+ * system's BYE on the crossed leg ({@link releasedPeersOf}): a BYE onto a
+ * dialog its party's own BYE already ended (RFC 3261 §15), which a relay may
+ * carry or not. By that BYE's step, the step of the party's BYE whose answer
+ * in the run must be a 2xx for the release to hold; undefined where the
+ * document's own final released the leg.
  */
-export const teardownCrossRelaySteps = (document: DocumentReading): ReadonlySet<string> =>
-  idsOf(crossingsOf(document).flatMap((cross) =>
-    releasedPeersOf(document, cross).flatMap(({ leg, released }) =>
-      after(leg, released).filter((e) => e.bySystem && isRequestOf(e, "BYE") && e.index > cross.party.index)
+export const teardownCrossRelaySteps = (document: DocumentReading): ReadonlyMap<string, string | undefined> => {
+  const crossings = crossingsOf(document)
+  const answers = idsOf(crossedAnswersOf(crossings))
+  return new Map(crossings.flatMap((cross) =>
+    releasedPeersOf(document, cross, answers).flatMap(({ leg, released, by }) =>
+      after(leg, released)
+        .filter((e) => e.bySystem && isRequestOf(e, "BYE") && e.index > cross.party.index)
+        .map((e) => [e.step.id, by === "run" ? released.step.id : undefined] as const)
     )
   ))
+}
 
 /** Every fact the generic rows read, off a cell's document reading and its run: a deployment spreads it into its own case facts. */
 export const rfcFactsOf = (document: DocumentReading, run: Classifier.RunShape): RfcFacts => ({

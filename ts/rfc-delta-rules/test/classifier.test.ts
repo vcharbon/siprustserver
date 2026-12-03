@@ -13,7 +13,10 @@ import { RFC_ROWS } from "../src/sections.js"
 const step = (id: string, leg: string, op: "send" | "expect", over: Partial<Classifier.DocumentStep>): Classifier.DocumentStep =>
   ({ id, leg, op, auto: false, optional: false, inDialog: true, ...over })
 
-/** Bob releases the call, Alice's BYE crosses the system's, and the capture relays both answers end to end. */
+/**
+ * Bob releases the call, Alice's BYE crosses the system's, and the capture
+ * relays both answers end to end; in the run, the system answers Bob's BYE 200.
+ */
 const crossedTeardown: Classifier.CaseContext = {
   pack: undefined,
   document: {
@@ -37,8 +40,8 @@ const crossedTeardown: Classifier.CaseContext = {
     legsTornDownBySystem: 1,
     sentRSeqs: new Map(),
     openers: new Map(),
-    receptions: new Map(),
-    sent: new Map(),
+    receptions: new Map([["B", [{ status: 200, cseqMethod: "BYE", cseq: 2 }]]]),
+    sent: new Map([["B", [{ step: "s19", method: "BYE", cseqMethod: "BYE", cseq: 2 }]]]),
     byeAheadOfInviteFinal: new Set()
   }
 }

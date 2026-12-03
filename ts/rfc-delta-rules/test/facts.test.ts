@@ -375,7 +375,7 @@ describe("a teardown whose two BYEs cross on a leg (RFC 3261 §15, §15.1.2)", (
 
   it("names the system's answer to the crossing BYE and to the peer's BYE, and its BYE onto the peer's released leg", () => {
     expect([...teardownCrossAnswerSteps(read(crossed, callAB))].sort()).toEqual(["s25", "s27"])
-    expect([...teardownCrossRelaySteps(read(crossed, callAB))]).toEqual(["s23"])
+    expect([...teardownCrossRelaySteps(read(crossed, callAB))]).toEqual([["s23", "s19"]])
   })
 
   it("names the answer on the crossed leg where the party's BYE left first and the system's crossed it", () => {
@@ -406,5 +406,70 @@ describe("a teardown whose two BYEs cross on a leg (RFC 3261 §15, §15.1.2)", (
     const peerLater = [crossed[1]!, crossed[2]!, crossed[0]!, ...crossed.slice(3)]
     expect([...teardownCrossAnswerSteps(read(peerLater, callAB))].sort()).toEqual(["s25", "s27"])
     expect(teardownCrossRelaySteps(read(peerLater, callAB)).size).toBe(0)
+  })
+
+  it("names nothing where the party answered the system's BYE 200, then sent a BYE of its own on the dialog that ended", () => {
+    const ended = [
+      step("s1", "B", "send", { method: "BYE", inDialog: true }),
+      step("s2", "A", "expect", { method: "BYE", inDialog: true }),
+      step("s3", "A", "send", { status: 200, cseqMethod: "BYE", inDialog: true }),
+      step("s4", "B", "expect", { status: 200, cseqMethod: "BYE", inDialog: true }),
+      step("s5", "A", "send", { method: "BYE", inDialog: true }),
+      step("s6", "A", "expect", { status: 481, cseqMethod: "BYE", inDialog: true })
+    ]
+    expect(teardownCrossAnswerSteps(read(ended, callAB)).size).toBe(0)
+    expect(teardownCrossRelaySteps(read(ended, callAB)).size).toBe(0)
+  })
+
+  describe("where the document states no final to the BYE that left first", () => {
+    const unanswered = (gapUs: number | undefined) => [
+      step("s19", "B", "send", { method: "BYE", inDialog: true, atUs: 0 }),
+      step("s21", "A", "expect", { method: "BYE", inDialog: true, atUs: 1_000 }),
+      step("s27", "B", "expect", { status: 408, cseqMethod: "BYE", inDialog: true, atUs: 2_000 }),
+      step("s40", "A", "send", { method: "BYE", inDialog: true, ...(gapUs === undefined ? {} : { atUs: 1_000 + gapUs }) }),
+      step("s41", "A", "expect", { status: 481, cseqMethod: "BYE", inDialog: true })
+    ]
+
+    it("names the crossing where the second BYE left inside the first one's transaction, 64·T1 on the document's instants", () => {
+      expect([...teardownCrossAnswerSteps(read(unanswered(31_999_999), callAB))].sort()).toEqual(["s27", "s41"])
+    })
+
+    it("names nothing where the second BYE left once that transaction was over, or the document states no instant", () => {
+      expect(teardownCrossAnswerSteps(read(unanswered(32_000_000), callAB)).size).toBe(0)
+      expect(teardownCrossAnswerSteps(read(unanswered(undefined), callAB)).size).toBe(0)
+    })
+  })
+
+  describe("a peer leg released before the crossing (RFC 3261 §15.1.1)", () => {
+    const callABC: ReadonlyArray<Classifier.DocumentAttempt> = [
+      { call: "c1", callerLeg: "A", leg: "B", status: 200 },
+      { call: "c1", callerLeg: "A", leg: "C", status: 200 }
+    ]
+    const peerAnswered = (status: number | undefined) => [
+      step("s5", "B", "send", { method: "BYE", inDialog: true }),
+      ...(status === undefined ? [] : [step("s6", "B", "expect", { status, cseqMethod: "BYE", inDialog: true })]),
+      step("s21", "A", "expect", { method: "BYE", inDialog: true }),
+      step("s22", "A", "send", { method: "BYE", inDialog: true }),
+      step("s23", "B", "expect", { method: "BYE", inDialog: true }),
+      step("s25", "A", "expect", { status: 481, cseqMethod: "BYE", inDialog: true }),
+      step("s26", "A", "send", { status: 501, cseqMethod: "BYE", inDialog: true })
+    ]
+
+    it("is released by a 2xx, a 481, a 408 or no final to its party's BYE: the system's BYE onto it named", () => {
+      for (const status of [200, 481, 408, undefined]) {
+        expect([status, [...teardownCrossRelaySteps(read(peerAnswered(status), callABC))]]).toEqual([status, [["s23", undefined]]])
+      }
+    })
+
+    it("is not released by another final the document states: a 403 or a 501 leaves its dialog up, no BYE onto it named", () => {
+      for (const status of [403, 486, 501]) {
+        expect([status, teardownCrossRelaySteps(read(peerAnswered(status), callABC)).size]).toEqual([status, 0])
+        expect([status, teardownCrossAnswerSteps(read(peerAnswered(status), callABC)).has("s6")]).toEqual([status, false])
+      }
+    })
+
+    it("is released, on the run's own answer, where its party's BYE crossed the system's and the system answers it itself", () => {
+      expect([...teardownCrossRelaySteps(read(crossed, callAB))]).toEqual([["s23", "s19"]])
+    })
   })
 })
