@@ -307,10 +307,13 @@ UPDATE, and on its early UPDATE when it relays that UPDATE to the caller. The ca
 dialog only, and her media goes to it only. When that dialog ends and no other live dialog sent
 a description, the worker closes the callee side: the relay sends no media either way, and
 never to a dialog that ended. When the attempt itself fails (every leg that the call dialled
-ended, and the failure consult is pending), the worker tells the relay nothing. When the call
+ended, and the failure consult is pending), the worker tells the relay nothing, on either
+side. During the consult, the callee side still holds the address of the failed dialog, for no
+longer than the decision's deadline: the caller's media can go there until then. When the call
 then ends, the worker releases the session. When the call goes on to another attempt, the
-worker closes the callee side at the new dial, and the first dialog of that attempt that sends
-a description opens it again. The worker sends the caller no 199 (RFC 6228) for the early
+worker states both sides at the new dial: it closes the callee side, and gives the caller side
+her own direction. The first dialog of that attempt that sends a description opens the callee
+side again. The worker sends the caller no 199 (RFC 6228) for the early
 dialogs of the failed attempt: this is a limit. At the 2xx the relay gets the winner's
 address, also when the 2xx has no SDP. When the worker has no address of the winner and the 2xx has no SDP, the worker
 closes the callee side, and `b2bua_early_answers_closed_total` counts it. When an answer puts a

@@ -78,10 +78,13 @@ description, the callee side is **closed**: the relay is told the unspecified
 address at port 9 and `inactive`, so it forwards nothing either way and never
 to a dialog that ended, until a dialog states a description. The failure of
 the attempt itself (every leg that the call dialled has ended, and the
-failure consult is pending) tells the relay nothing. When the call ends
-then, its session is released. When the call goes on to another attempt,
-the callee side is closed at the new dial, and the first dialog of that
-attempt that states a description opens it again. At the 2xx the callee side takes the winner's description, also
+failure consult is pending) tells the relay nothing, on either side: during
+the consult, the callee side still holds the failed dialog's address, for no
+longer than the decision's deadline. When the call ends then, its session is
+released. When the call goes on to another attempt, both sides are stated
+at the new dial: the callee side closed, the caller side in her own
+direction. The first dialog of that attempt that states a description opens
+the callee side again. At the 2xx the callee side takes the winner's description, also
 when the 2xx repeats none; a 2xx stating a hold keeps the address the dialog
 last stated. When the stack holds no address of the winner (the cap dropped
 its dialog, the dialog was never seen, or it states a hold and never stated
