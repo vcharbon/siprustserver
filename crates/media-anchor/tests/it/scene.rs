@@ -277,14 +277,20 @@ impl Anchored {
         self.finish_counting(refused, 0).await
     }
 
-    /// [`finish`](Self::finish), the layer audit's verdict a finding of
-    /// `rule` sent from one of `peers` or none: parties that break `rule` on
-    /// purpose, each waived on the RFC audit by name, which still gates the
-    /// B2BUA.
-    pub async fn finish_with_peer_finding(self, rule: &str, peers: &[SocketAddr]) -> RunReport {
-        let peers: Vec<String> = peers.iter().map(SocketAddr::to_string).collect();
-        let theirs = |v: &sip_net_testkit::SignalingAuditViolation| {
-            v.check == rule && v.bind_key.as_ref().is_some_and(|k| peers.contains(k))
+    /// [`finish`](Self::finish), every failing finding of the layer audit
+    /// one of `findings` names: a rule and the peer that breaks it on
+    /// purpose, waived on the RFC audit by name, which still gates the B2BUA.
+    /// A finding is the peer's where its bind is the peer's, or where its
+    /// detail names the peer as the sender.
+    pub async fn finish_with_peer_finding(self, findings: &[(&str, SocketAddr)]) -> RunReport {
+        let findings: Vec<(&str, String)> =
+            findings.iter().map(|(rule, peer)| (*rule, peer.to_string())).collect();
+        let theirs = |a: &Anomaly| {
+            findings.iter().any(|(rule, peer)| {
+                a.check == *rule
+                    && (a.bind_key.as_deref() == Some(peer.as_str())
+                        || a.detail.starts_with(&format!("{peer}: ")))
+            })
         };
         self.finish_judged(0, 0, &theirs).await
     }
@@ -293,20 +299,39 @@ impl Anchored {
         self.finish_judged(refused, not_held, &|_| false).await
     }
 
+    /// Finish the scene, `refused` and `not_held` the relay's counts; every
+    /// failing finding the layer recorded, not only the first, `accepted`.
     async fn finish_judged(
         self,
         refused: u64,
         not_held: u64,
-        accepted: &dyn Fn(&sip_net_testkit::SignalingAuditViolation) -> bool,
+        accepted: &dyn Fn(&Anomaly) -> bool,
     ) -> RunReport {
         assert_eq!(self.anchor.refused(), refused, "commands the relay refused");
         assert_eq!(self.anchor.not_held(), not_held, "far addresses of a session not held");
         self.relay.close().await.unwrap();
+        let recorder = self.scene.h.recorder();
         let report = self.scene.finish().await;
-        let judged = report.audit.as_ref().err().is_none_or(accepted);
-        assert!(judged, "layer audit: {:?}", report.audit);
+        let audit_kinds = ["signalingAudit", "queueLeak", "undeliverable", "inFlightImbalance"];
+        let unaccepted: Vec<_> = recorder
+            .anomalies()
+            .into_iter()
+            .filter(|a| audit_kinds.contains(&a.kind) && a.severity.fails())
+            .map(|a| Anomaly { check: a.check, detail: a.detail, bind_key: a.bind_key })
+            .filter(|a| !accepted(a))
+            .collect();
+        assert!(unaccepted.is_empty(), "layer audit: {unaccepted:?}, first {:?}", report.audit);
         report
     }
+}
+
+/// A failing finding of the layer audit: its rule, what it says, and the
+/// bind it was recorded on.
+#[derive(Debug)]
+pub struct Anomaly {
+    pub check: String,
+    pub detail: String,
+    pub bind_key: Option<String>,
 }
 
 /// The source of the B2BUA's notice inbox: `bound` notices, routed at

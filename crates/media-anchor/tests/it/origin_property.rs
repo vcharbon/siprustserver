@@ -130,12 +130,12 @@ impl Stage {
         for party in deviating {
             s.h.waive(WaiverScope::rule(ORIGIN_RULE, why).on_party(*party));
         }
-        let peers: Vec<SocketAddr> = deviating
+        let findings: Vec<(&str, SocketAddr)> = deviating
             .iter()
-            .map(|p| if *p == "alice" { s.alice.addr() } else { s.bob.addr() })
+            .map(|p| (ORIGIN_RULE, if *p == "alice" { s.alice.addr() } else { s.bob.addr() }))
             .collect();
         match self {
-            Self::Anchored(a) => drop(a.finish_with_peer_finding(ORIGIN_RULE, &peers).await),
+            Self::Anchored(a) => drop(a.finish_with_peer_finding(&findings).await),
             Self::Plain(s) => drop((*s).finish().await),
         }
     }
