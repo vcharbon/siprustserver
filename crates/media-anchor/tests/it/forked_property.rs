@@ -17,6 +17,7 @@
 //! `0..FORKED_PROPERTY_CASES` (default [`CASES`]) run in turn.
 
 mod model;
+mod streams;
 
 use std::net::SocketAddr;
 
@@ -29,6 +30,7 @@ use sip_message::generators::InDialogMethod;
 use crate::forked::{answer, Forked, FORK_A, FORK_B};
 use crate::scene::{ALICE_MEDIA, HOP, SIDE_A, SIDE_B};
 use model::{narrowed, Held, Model};
+use streams::{Streams, Waived};
 
 /// The cases one run draws by default.
 const CASES: u64 = 48;
@@ -324,11 +326,19 @@ fn check(forked: &Forked, model: &Model, case: &Case, told_before: (usize, usize
 
 /// The parties speak for 2 s as their directions allow, while one of the
 /// three forks is attached or answered: the media rules judge what the
-/// relay forwards.
-async fn speak(forked: &Forked, model: &Model, forks: &[Fork], players: &[Player]) {
+/// relay forwards. A fork's stream is new at each change of its attachment
+/// ([`Streams`]).
+async fn speak(
+    forked: &Forked,
+    model: &Model,
+    forks: &[Fork],
+    players: &[Player],
+    streams: &mut Streams,
+) {
     let Some(Held::At(at, callee_direction)) = model.held else { return };
     let Some(attached) = forks.iter().take(3).position(|f| f.addr() == at) else { return };
     let clips = [ClipName::Bob, ClipName::Charlie, ClipName::Bob];
+    let parties = ["fork-a-media", "fork-b-media", "fork-c-media"];
     let mut plays = Vec::new();
     if sends(reversed(callee_direction)) {
         if let Some(alice) = players.first() {
@@ -344,8 +354,11 @@ async fn speak(forked: &Forked, model: &Model, forks: &[Fork], players: &[Player
                 && model.dialog(fork.tag).is_some_and(|d| d.described)
                 && own.is_some_and(|em| sends(narrowed(em)))
         };
-        if let (true, Some(player), Some(clip)) = (may, players.get(i + 1), clips.get(i)) {
-            plays.push(player.say(reference_clip(*clip), forked.anchored.at(SIDE_B)));
+        let speaker = (players.get(i + 1), clips.get(i), parties.get(i));
+        if let (true, (Some(player), Some(clip), Some(party))) = (may, speaker) {
+            let said = (reference_clip(*clip), forked.anchored.at(SIDE_B));
+            let h = &forked.anchored.scene.h;
+            plays.push(streams.play(h, (i, party), player, i == attached, said));
         }
     }
     forked.anchored.scene.h.advance(std::time::Duration::from_secs(2)).await;
@@ -494,6 +507,7 @@ async fn run_case(seed: u64) {
     let planned = draw.chance(1, 3);
     let mut crowd = planned;
     let mut case = Case { seed, steps: Vec::new() };
+    let mut streams = Streams::default();
     let mut answered = None;
     for n in 0..=EARLY_STEPS {
         let step = draw_step(&mut draw, &forks, (planned, &mut crowd), n);
@@ -504,20 +518,23 @@ async fn run_case(seed: u64) {
         answered = play(&mut forked, &mut model, &mut forks, &step).await;
         check(&forked, &model, &case, told_before);
         if !matches!(step, Step::Fails) {
-            speak(&forked, &model, &forks, &players).await;
+            speak(&forked, &model, &forks, &players, &mut streams).await;
         }
         if terminal {
             break;
         }
     }
     eprintln!("forked property seed {seed}: {:?}", case.steps);
+    streams.assert_apart();
     for player in players {
         player.stop().await;
     }
     if let Some(mut dialog) = answered {
         forked.anchored.scene.hangup(&mut dialog).await;
     }
-    forked.anchored.finish().await;
+    let report = forked.anchored.finish().await;
+    let Waived { fork, relay } = streams.waived(&report);
+    eprintln!("forked property seed {seed}: waived fork-charged {fork}, relay-charged {relay}");
 }
 
 #[tokio::test(start_paused = true)]
