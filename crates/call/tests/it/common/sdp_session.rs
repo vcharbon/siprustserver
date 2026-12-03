@@ -1,6 +1,6 @@
 //! The proptest strategy of a leg's session state ([`LegSdpSession`]).
 
-use call::model::LegSdpSession;
+use call::model::{LegSdpSession, OwnedSent};
 use proptest::prelude::*;
 
 pub(super) fn arb_sdp_session() -> impl Strategy<Value = LegSdpSession> {
@@ -17,6 +17,7 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = LegSdpSession> {
             proptest::option::of("[a-z0-9 .]{1,40}"),
             any::<bool>(),
         ),
+        proptest::option::of(("[a-z0-9 .]{1,40}", any::<u64>())),
     )
         .prop_map(
             |(
@@ -28,6 +29,7 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = LegSdpSession> {
                 session_id,
                 (restated, exchanges_opened, has_restated),
                 (sent_digest, absorbed_origin, sent_canonical),
+                owned,
             )| {
                 LegSdpSession {
                     sent_origin,
@@ -43,6 +45,7 @@ pub(super) fn arb_sdp_session() -> impl Strategy<Value = LegSdpSession> {
                     restated,
                     exchanges_opened,
                     has_restated,
+                    owned: owned.map(|(origin, digest)| OwnedSent { origin, digest }),
                 }
             },
         )

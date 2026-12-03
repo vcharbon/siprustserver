@@ -147,6 +147,7 @@ impl ActionExecutor<'_> {
             None => relay::Author::Leg(&call.a_leg.leg_id),
         };
         leg.sdp_session = relay::opened(&effect, author);
+        relay::own_dialled_invite(call, &mut leg, &mut effect);
         if let Some(ctx_str) = callback_context {
             call.callback_context = Some(ctx_str.to_string());
         }

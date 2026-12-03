@@ -14,11 +14,13 @@
 //! `ORIGIN_PROPERTY_SEED=n` runs case `n` alone; else the cases
 //! `0..ORIGIN_PROPERTY_CASES` (default [`CASES`]) run in turn.
 
-mod model;
+pub mod model;
 
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use b2bua::config::{LegOrigin, OriginAddress, OwnedOrigin};
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{CallTreatment, NewCallResponse, RouteDecision, ScriptedDecisionEngine};
 use b2bua_harness::{B2buaScene, B2buaSut, B2buaSutBuilder};
@@ -26,8 +28,8 @@ use scenario_harness::{Dialog, WaiverScope};
 use sip_message::generators::InDialogMethod;
 use sip_message::{SipRequest, SipResponse};
 
-use crate::scene::Anchored;
-use model::{Draw, Ledger, Mutation, Party, Versions};
+use crate::scene::{Anchored, RELAY_IP};
+use model::{Draw, Ledger, Mutation, Owned, Party, Versions};
 
 /// The cases one run draws by default.
 const CASES: u64 = 24;
@@ -44,16 +46,35 @@ enum Mode {
     /// The stack's default: each description states its author's origin,
     /// restated under the session the dialog carries.
     Authored,
+    /// The policy: the origin on every leg is the B2BUA's own, its address
+    /// taken as stated.
+    Owned(OriginAddress),
 }
 
 impl Mode {
     /// Whether a party's version may also stray from its own description.
     fn versions_drawn(self) -> bool {
-        false
+        matches!(self, Self::Owned(_))
     }
 
     fn versions(self) -> Versions {
-        Versions::Rfc
+        match self {
+            Self::Authored => Versions::Rfc,
+            Self::Owned(_) => Versions::Exact,
+        }
+    }
+
+    /// The origin the B2BUA owns on each leg of `s`, anchored or not.
+    fn owned(self, s: &B2buaScene, anchored: bool) -> Option<Owned> {
+        let Self::Owned(address) = self else { return None };
+        let address = match (address, anchored) {
+            (OriginAddress::Media, true) => RELAY_IP.to_string(),
+            _ => s.b2bua.addr.ip().to_string(),
+        };
+        let foreign_ids = (0..64)
+            .flat_map(|k| [2890844526 + 1000 * k, 2808844564 + 1000 * k, 2808845564 + 1000 * k])
+            .collect();
+        Some(Owned { user: "-".into(), address, foreign_ids })
     }
 
     fn builder(self, bob_port: u16, reroute: Arc<AtomicBool>) -> B2buaSutBuilder {
@@ -64,7 +85,13 @@ impl Mode {
                 false => CallTreatment::Relay { label: None },
             })
             .build();
-        B2buaSut::builder(Arc::new(engine))
+        let builder = B2buaSut::builder(Arc::new(engine));
+        match self {
+            Self::Authored => builder,
+            Self::Owned(address) => builder.tune(move |c| {
+                c.leg_origin = LegOrigin::Owned(OwnedOrigin { address, ..OwnedOrigin::default() })
+            }),
+        }
     }
 }
 
@@ -95,9 +122,20 @@ impl Stage {
         }
     }
 
-    async fn finish(self) {
+    /// Waive [`ORIGIN_RULE`] on each of `deviating`, the parties that broke
+    /// it on purpose, then finish the scene.
+    async fn finish(self, deviating: &[&str]) {
+        let s = self.scene();
+        let why = "the party changes its own o= line on purpose";
+        for party in deviating {
+            s.h.waive(WaiverScope::rule(ORIGIN_RULE, why).on_party(*party));
+        }
+        let peers: Vec<SocketAddr> = deviating
+            .iter()
+            .map(|p| if *p == "alice" { s.alice.addr() } else { s.bob.addr() })
+            .collect();
         match self {
-            Self::Anchored(a) => drop(a.finish().await),
+            Self::Anchored(a) => drop(a.finish_with_peer_finding(ORIGIN_RULE, &peers).await),
             Self::Plain(s) => drop(s.finish().await),
         }
     }
@@ -107,12 +145,21 @@ impl Stage {
 struct Judge {
     ledger: Ledger,
     versions: Versions,
+    owned: Option<Owned>,
 }
 
 impl Judge {
+    fn new(s: &B2buaScene, anchored: bool, mode: Mode) -> Self {
+        Self {
+            ledger: Ledger::default(),
+            versions: mode.versions(),
+            owned: mode.owned(s, anchored),
+        }
+    }
+
     fn to_alice(&mut self, tag: Option<&str>, body: &[u8]) {
         let dialog = tag.expect("the B2BUA's tag on alice's dialog").to_string();
-        self.ledger.received("alice", &dialog, body, self.versions, None);
+        self.ledger.received("alice", &dialog, body, self.versions, self.owned.as_ref());
     }
 
     /// A response the B2BUA sent alice: its dialog is the B2BUA's To tag.
@@ -127,7 +174,7 @@ impl Judge {
 
     /// A message the B2BUA sent bob on the leg of `call_id`.
     fn to_bob(&mut self, call_id: &str, body: &[u8]) {
-        self.ledger.received("bob", call_id, body, self.versions, None);
+        self.ledger.received("bob", call_id, body, self.versions, self.owned.as_ref());
     }
 }
 
@@ -266,8 +313,9 @@ async fn run_case(seed: u64, mode: Mode) {
         bob: Party::new("bob", 2808844564, "198.51.100.20", 5004),
         versions: mode.versions_drawn(),
     };
-    let mut j = Judge { ledger: Ledger::default(), versions: mode.versions() };
+    let mut j = Judge::new(s, anchored, mode);
     let mut steps = Vec::new();
+    let mut first_bob = Party::new("bob", 2808844564, "198.51.100.20", 5004);
 
     let offer = w.alice.describe(false, "sendrecv", Mutation::None);
     let mut call = s.alice.invite(&s.bob).with_sdp(&offer).through(s.b2bua.addr).send().await;
@@ -284,7 +332,8 @@ async fn run_case(seed: u64, mode: Mode) {
         s.bob.receive("ACK").await;
         uas = s.bob.receive("INVITE").await;
         j.to_bob(uas.request().call_id().as_str(), uas.request().body());
-        w.bob = Party::new("bob", 2808845564, "198.51.100.21", 5006);
+        first_bob =
+            std::mem::replace(&mut w.bob, Party::new("bob", 2808845564, "198.51.100.21", 5006));
     }
     for _ in 0..w.draw.below(3) {
         let preview = w.bob("sendrecv");
@@ -308,13 +357,11 @@ async fn run_case(seed: u64, mode: Mode) {
          steps {steps:?}, {} descriptions judged",
         j.ledger.judged
     );
-    for (party, writer) in [("alice", &w.alice), ("bob", &w.bob)] {
-        if writer.deviated {
-            let why = "the party changes its own o= line on purpose";
-            s.h.waive(WaiverScope::rule(ORIGIN_RULE, why).on_party(party));
-        }
-    }
-    stage.finish().await;
+    let deviating: Vec<&str> = [("alice", &w.alice), ("bob", &w.bob), ("bob", &first_bob)]
+        .into_iter()
+        .filter_map(|(party, writer)| writer.deviated.then_some(party))
+        .collect();
+    stage.finish(&deviating).await;
 }
 
 fn seeds() -> Vec<u64> {
@@ -340,13 +387,23 @@ async fn a_reoffer_changing_its_username_and_address(anchored: bool, mode: Mode)
     let s = stage.scene();
     let mut alice = Party::new("alice", 2890844526, "192.0.2.10", 49170);
     let mut bob = Party::new("bob", 2808844564, "198.51.100.20", 5004);
-    let mut j = Judge { ledger: Ledger::default(), versions: mode.versions() };
+    let mut j = Judge::new(s, anchored, mode);
     let offer = alice.describe(false, "sendrecv", Mutation::None);
     let mut call = s.alice.invite(&s.bob).with_sdp(&offer).through(s.b2bua.addr).send().await;
     let mut uas = s.bob.receive("INVITE").await;
     j.to_bob(uas.request().call_id().as_str(), uas.request().body());
-    uas.respond(200, "OK").with_sdp(&bob.describe(false, "sendrecv", Mutation::None)).await;
-    j.alice_response(&call.expect(200).await);
+    if mode == Mode::Authored && !anchored {
+        let relayed = String::from_utf8_lossy(uas.request().body()).into_owned();
+        assert_eq!(relayed, offer, "a plain relay leaves a compliant author's offer as written");
+    }
+    let answer = bob.describe(false, "sendrecv", Mutation::None);
+    uas.respond(200, "OK").with_sdp(&answer).await;
+    let ok = call.expect(200).await;
+    if mode == Mode::Authored && !anchored {
+        let relayed = String::from_utf8_lossy(ok.body()).into_owned();
+        assert_eq!(relayed, answer, "a plain relay leaves a compliant author's answer as written");
+    }
+    j.alice_response(&ok);
     let mut a = call.ack().await;
     s.bob.receive("ACK").await;
 
@@ -360,9 +417,7 @@ async fn a_reoffer_changing_its_username_and_address(anchored: bool, mode: Mode)
     s.bob.receive("ACK").await;
 
     s.hangup(&mut a).await;
-    let why = "alice changes her o= username and address on her re-offer";
-    s.h.waive(WaiverScope::rule(ORIGIN_RULE, why).on_party("alice"));
-    stage.finish().await;
+    stage.finish(&["alice"]).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -373,4 +428,29 @@ async fn by_default_a_reoffer_changing_its_username_and_address_is_restated_plai
 #[tokio::test(start_paused = true)]
 async fn by_default_a_reoffer_changing_its_username_and_address_is_restated_anchored() {
     a_reoffer_changing_its_username_and_address(true, Mode::Authored).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn under_an_owned_origin_a_reoffer_changing_its_username_and_address_leaves_plain() {
+    a_reoffer_changing_its_username_and_address(false, Mode::Owned(OriginAddress::Media)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn under_an_owned_origin_a_reoffer_changing_its_username_and_address_leaves_anchored() {
+    a_reoffer_changing_its_username_and_address(true, Mode::Owned(OriginAddress::Media)).await;
+}
+
+/// The other address an owned origin may state: the leg's signalling
+/// address, the call anchored on the relay all the same.
+#[tokio::test(start_paused = true)]
+async fn an_owned_origin_at_the_signalling_address_states_it_on_an_anchored_call() {
+    let mode = Mode::Owned(OriginAddress::Signalling);
+    a_reoffer_changing_its_username_and_address(true, mode).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn under_an_owned_origin_each_dialog_states_one_origin_of_the_stacks_own() {
+    for seed in seeds() {
+        run_case(seed, Mode::Owned(OriginAddress::Media)).await;
+    }
 }

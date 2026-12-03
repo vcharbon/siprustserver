@@ -78,7 +78,9 @@ impl ActionExecutor<'_> {
             .flatten()
             .and_then(|offer| {
                 // In the session the fork's dialog carries: the INVITE's (§8).
-                let origin = relay::next_origin_in_dialog(leg, &tag);
+                let origin = call::helpers::callee_dialog(leg, &tag)
+                    .and_then(|dialog| relay::next_owned_origin_on(leg, dialog))
+                    .or_else(|| relay::next_origin_in_dialog(leg, &tag));
                 sip_message::sdp_answer::reject_offer(
                     offer,
                     &sip_message::BuildHeldSdpOptions {

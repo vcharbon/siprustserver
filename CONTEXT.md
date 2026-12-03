@@ -193,6 +193,7 @@ Full definitions: [docs/glossary/dialog-model.md](docs/glossary/dialog-model.md)
 - **Leg state**: read off the leg's dialogs and its INVITE's facts, never stored (`Leg::state`).
 - **Dialog gate**: the engine step resolving a message to its dialog before any rule, refusing what the dialog does not take.
 - **Not now**: a relayed request no dialog can carry yet while its own dialog lives: 500 with `Retry-After`.
+- **Owned origin**: the `o=` identity the stack states on a dialog under `LegOrigin::Owned`, fixed by its first description there, its version one up per changed description (RFC 3264 §8). Avoid: SBC origin, own SDP.
 
 ## Call reaper vocabulary
 

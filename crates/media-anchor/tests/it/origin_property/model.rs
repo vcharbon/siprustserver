@@ -82,7 +82,9 @@ pub struct Party {
     pub session_ids: Vec<u64>,
     /// The usernames this party has written.
     pub users: Vec<String>,
-    /// This party deviated from its own session at least once.
+    /// This party deviated from its own session at least once: a description
+    /// after its first one on a dialog states another identity, or a version
+    /// RFC 3264 §8 does not allow.
     pub deviated: bool,
 }
 
@@ -115,6 +117,8 @@ impl Party {
             self.media_ip, self.port
         );
         let changed = self.last.as_deref() != Some(rest.as_str());
+        let mutation = if self.last.is_none() { Mutation::None } else { mutation };
+        let before = self.version;
         match mutation {
             Mutation::Username => self.user = format!("{}-{}", self.user, self.users.len()),
             Mutation::Address => self.origin_ip = format!("192.0.2.{}", 100 + self.users.len()),
@@ -137,7 +141,15 @@ impl Party {
             _ if changed || self.last.is_none() || mutation.deviates() => self.version + 1,
             _ => self.version,
         };
-        self.deviated |= mutation.deviates();
+        let follows = self.version == before + 1 || (self.version == before && !changed);
+        let identity = !matches!(
+            mutation,
+            Mutation::None
+                | Mutation::VersionJumps
+                | Mutation::VersionStays
+                | Mutation::VersionGoesBack
+        );
+        self.deviated |= self.last.is_some() && (identity || !follows);
         self.session_ids.push(self.session_id);
         self.users.push(self.user.clone());
         self.last = Some(rest.clone());

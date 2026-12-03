@@ -40,6 +40,11 @@ pub(crate) fn previewing<R>(call: &mut Call, cross: impl FnOnce(&mut Call) -> R)
     cross(call)
 }
 
+/// No relay address: no call carries a grant.
+pub(crate) fn relay_address_facing(_call: &Call, _leg_id: &str) -> Option<std::net::IpAddr> {
+    None
+}
+
 /// Leaves the call as it is.
 pub(crate) fn exchange_opened(_call: &mut Call) {}
 

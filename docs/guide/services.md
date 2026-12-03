@@ -394,6 +394,7 @@ bound, see [engineering-rules.md](engineering-rules.md).
 | Forked calls: several early dialogs on one leg | Yes |
 | Crossed requests | Yes: 491 on a re-INVITE that crosses a re-INVITE |
 | Multipart bodies (RFC 5621) | Yes: keep, replace, attach parts |
+| One session per dialog (RFC 3264 §8) | Yes. See [The origin of a session description](#the-origin-of-a-session-description). |
 | Privacy (RFC 3323), Reason (RFC 3326), P-Charging-Vector (RFC 7315) | Yes |
 | Session timers (RFC 4028) | Relayed end to end, except where a declared `Supported` does not name `timer`. The worker runs no session timer of its own. |
 | Redirection | The worker can send a 3xx. It does not follow a 3xx from a callee. |
@@ -402,6 +403,34 @@ bound, see [engineering-rules.md](engineering-rules.md).
 Not supported: TCP and TLS, digest authentication, REGISTER, attended transfer (Replaces), DNS
 SRV for a destination, and media. The worker handles signalling only. RTP flows between the
 endpoints or through your media servers.
+
+### The origin of a session description
+
+Each dialog of a leg keeps one session: the `o=` identity (username, session ID, network type,
+address type and address, RFC 4566 §5.2) does not change in the dialog. By default, a
+description has the origin of its author. When a description comes from another author, or from
+the same author with a changed identity, the worker gives it the identity of the session of the
+dialog and the next version. A description from the author of the session, with the same
+identity, goes through without change.
+
+Set `B2buaConfig::leg_origin` to `LegOrigin::Owned` to make the worker state its own origin on
+each leg. Then each description that the worker sends has the origin of the worker:
+
+- The username is `OwnedOrigin::username` (`-` by default).
+- The session ID comes from the Call-ID of the leg. On the caller's leg, it also comes from the
+  tag of the worker. All the dialogs of a callee leg have the same session ID.
+- The address is the address of the relay on the side of the leg when the relay anchors the
+  call. Else, it is the host of the Contact of the worker on the leg.
+  `OriginAddress::Signalling` always uses the Contact host.
+- The first version is the CSeq number of the caller's INVITE. The version increases by one when
+  the description changes. It does not change when the worker sends the same description again.
+
+The worker sets the identity of a dialog with its first description. A later change of the relay
+or of the Contact does not change it. A retry of the caller after a challenge (the same Call-ID,
+the CSeq one higher) dials the same Call-ID again on the callee leg. Thus the retry continues the
+session of the first INVITE at the next version. The call record holds the origin of each dialog,
+so a takeover continues the version. What the far party describes goes back to the author as
+without this setting.
 
 ## How to test a service
 

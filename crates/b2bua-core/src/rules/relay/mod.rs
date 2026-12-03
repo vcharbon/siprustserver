@@ -19,6 +19,7 @@
 //! - `body` — the media type describing a body this stack emits
 //! - `failure_ext` — the relayed-failure-headers `Call.ext` slot
 //! - `sdp_session` — each dialog's one session across description authors
+//! - `owned_origin` — the origin this stack owns on a leg, where it owns one
 //! - `session_timer` — which minted requests carry the RFC 4028 negotiation
 //! - `provisional_withhold` — the call's own withhold on relayed provisionals
 //! - `unbuilt` — the record of a message this stack could not build
@@ -42,6 +43,7 @@ mod identity_line;
 mod option_tags;
 mod originate;
 mod owed_answer;
+mod owned_origin;
 mod passthrough;
 mod past_bound;
 mod provisional_withhold;
@@ -92,6 +94,7 @@ pub(crate) use stated_text::{
 pub(crate) use unbuilt::unbuilt;
 
 // One session per dialog, whoever authored the description (RFC 3264 §8).
+pub use owned_origin::{next_owned_origin_on, own_dialled_invite, state_leg_origin, ORIGIN_EXT};
 pub use sdp_dialogs::{
     adopt_answered_caller_dialog, adopt_confirmed_dialog, in_dialog_session, next_origin_in_dialog,
     next_origin_on, sent_reinvite_origins,

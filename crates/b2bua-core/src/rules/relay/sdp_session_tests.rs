@@ -143,8 +143,8 @@ fn another_leg_is_restated_whatever_its_session_id() {
 }
 
 /// A plain relay stays byte-transparent: the dialog's author under its own
-/// sess-id leaves as written, a moved address or a version that did not rise
-/// included (the author's own account of its session).
+/// identity leaves as written, a version that did not rise included (the
+/// author's own account of its session).
 #[test]
 fn the_dialogs_own_author_leaves_as_written() {
     let mut c = call();
@@ -157,10 +157,34 @@ fn the_dialogs_own_author_leaves_as_written() {
     );
     for body in [
         sdp("bob 202 2 IN IP4 192.0.2.2", 20002),
-        sdp("sbc 202 3 IN IP4 198.51.100.9", 20004),
-        sdp("sbc 202 3 IN IP4 198.51.100.9", 20006),
+        sdp("bob 202 2 IN IP4 192.0.2.2", 20004),
+        sdp("bob 202 3 IN IP4 192.0.2.2", 20006),
     ] {
         assert_eq!(send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &body), body);
+    }
+}
+
+/// The dialog's author under another identity (RFC 4566 §5.2: its username
+/// and address changed, its sess-id kept) states another session: restated
+/// as the next version of the session the dialog carries, and so is every
+/// later description of its own.
+#[test]
+fn the_authors_changed_identity_is_restated() {
+    let mut c = call();
+    send(
+        &mut c,
+        "a",
+        Author::Leg("b-1"),
+        Carried::Opening,
+        &sdp("bob 202 1 IN IP4 192.0.2.2", 20000),
+    );
+    for (version, (origin, port)) in
+        [("sbc 202 2 IN IP4 198.51.100.9", 20002), ("sbc 202 3 IN IP4 198.51.100.9", 20004)]
+            .into_iter()
+            .enumerate()
+    {
+        let out = send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &sdp(origin, port));
+        assert_eq!(o_line(&out), format!("o=bob 202 {} IN IP4 192.0.2.2", version + 2));
     }
 }
 

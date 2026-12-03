@@ -2,6 +2,7 @@
 //! rules read. Behavioural timeouts that have a
 //! tokio analogue stay here as plain values.
 
+use crate::leg_origin::LegOrigin;
 use crate::sdp_form::{AsWritten, SdpFormPolicy};
 use crate::service_params::ServiceParams;
 
@@ -348,6 +349,11 @@ pub struct B2buaConfig {
     /// The service's hook deciding the form an in-dialog session description
     /// leaves in ([`SdpFormPolicy`]); [`AsWritten`] by default.
     pub sdp_form: std::sync::Arc<dyn SdpFormPolicy>,
+    /// Whose origin (`o=`) each session description the stack sends on a leg
+    /// states ([`LegOrigin`]): the author's by default.
+    /// [`validate`](Self::validate) refuses an owned origin whose username RFC
+    /// 4566 §5.2 does not allow.
+    pub leg_origin: LegOrigin,
     /// **Node capability advertisement.** The `Allow`/`Supported`/`Accept`
     /// set this worker states on every 200 it answers to an OPTIONS (RFC 3261
     /// §11.2) — the out-of-dialog health reply, the one it answers in a

@@ -54,6 +54,7 @@ pub mod glare;
 pub mod header_update;
 pub mod in_dialog_relay;
 pub mod leg_end;
+pub mod leg_origin;
 pub mod lifecycle;
 mod matcher;
 pub mod model;
@@ -109,5 +110,6 @@ pub mod rules {
 
 pub use config::B2buaConfig;
 pub use event::CallEvent;
+pub use leg_origin::{LegOrigin, OriginAddress, OwnedOrigin};
 pub use sdp_form::{AsWritten, SdpCrossing, SdpForm, SdpFormPolicy};
 pub use service_params::ServiceParams;

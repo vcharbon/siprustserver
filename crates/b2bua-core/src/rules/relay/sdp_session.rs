@@ -10,9 +10,10 @@
 //! restated under the session the dialog carries
 //! ([`sip_message::restate_session`]): another leg's (a transfer target, a
 //! rerouted destination, a media server), one of the stack's own, the
-//! author's under a new sess-id, and the author's own once the stack has
-//! restated. The same author's same version again within one exchange the
-//! peer opened (a repeated provisional, the final repeating it) is the same
+//! author's under another identity (any of the five identity fields of RFC
+//! 4566 §5.2 changed: username, sess-id, nettype, addrtype, address), and the
+//! author's own once the stack has restated. The same author's same version
+//! again within one exchange the peer opened (a repeated provisional, the final repeating it) is the same
 //! description: restated at the version already given. Each INVITE of the
 //! peer, offerless included, and each UPDATE offer opens a new exchange, in
 //! which even an unchanged description is the next version ([`note_request`]
@@ -21,7 +22,7 @@
 //! author never described ([`sip_message::in_author_order`]). Before
 //! confirmation (the initial INVITE, its provisionals and final) the first
 //! description in a dialog opens its session; a later one there by another
-//! author, or under another sess-id, is restated as that session's next
+//! author, or under another identity, is restated as that session's next
 //! version (one early dialog, one session).
 //!
 //! What a peer receives continues what it last received: where the stack
@@ -50,11 +51,19 @@
 //! restated anything in the call is the call's fact: each leg records the
 //! restatements it carried, and a confirming dialog takes over the facts of
 //! the forks it replaces.
+//!
+//! Where the call states an origin this stack owns
+//! ([`crate::config::LegOrigin::Owned`]), all of the above decides what a
+//! description says, and the description then leaves under the origin the
+//! stack owns on its dialog ([`super::owned_origin`]); the session state above
+//! still records the author's origins, so what a peer describes travels back
+//! as without the policy.
 
 use std::borrow::Cow;
 
 use call::{Call, DialogId, Leg, LegSdpSession, LegState};
 
+use super::owned_origin::{self, Owner};
 use super::sdp_dialogs::{early_dialog_mut, enter_early_dialog};
 use sip_message::SdpOrigin;
 
@@ -171,7 +180,8 @@ pub fn continue_on_leg(
     let (body, description) =
         crate::anchor::anchor_on_leg(call, leg_id, dialog, author, carried, body, description);
     let call_restated = has_restated(call);
-    let formed = Formed { policy, call_restated };
+    let owner = leg_ref(call, leg_id).and_then(|leg| Owner::of(call, leg, dialog));
+    let formed = Formed { policy, call_restated, owner: owner.as_ref() };
     let caller = call.a_leg.leg_id == leg_id;
     let Some(opening) = dialog.and_then(|id| enter_early_dialog(call, leg_id, caller, id)) else {
         return continue_session(call, leg_id, author, carried, body, description, formed);
@@ -207,7 +217,7 @@ fn continue_session(
     let Some(sdp) = body.get(range.clone()) else {
         return body;
     };
-    let Some(session_id) = parse_origin(sdp).map(|o| o.session_id) else {
+    let Some(origin) = parse_origin(sdp) else {
         return body;
     };
     let reordered = match author {
@@ -235,7 +245,7 @@ fn continue_session(
         && carried.in_dialog()
         && matches!(leg.state(), LegState::Trying | LegState::Early)
         && stated(leg).is_some_and(|s| states_next_version(sdp, &s.origin));
-    let own = continues_itself(&leg.sdp_session, author, &session_id);
+    let own = continues_itself(&leg.sdp_session, author, &origin);
     let skips = own && skips_absorbed(&leg.sdp_session, sdp, absorbed.as_deref());
     let in_session = match carried {
         Carried::Opening => leg.sdp_session.sent_origin.is_some(),
@@ -288,7 +298,7 @@ fn continue_session(
                     Author::Leg(from) => Some(from.to_string()),
                     Author::Stack => None,
                 };
-                state.session_id = Some(session_id);
+                state.session_id = Some(origin.session_id);
                 state.restated = false;
             }
             Cow::Borrowed(sdp)
@@ -307,6 +317,10 @@ fn continue_session(
     }
     let out = match reformed.then(|| canonical_form(&out)).flatten() {
         Some(canonical) => Cow::Owned(canonical),
+        None => out,
+    };
+    let out = match formed.owner.and_then(|owner| owned_origin::own(state, owner, &out)) {
+        Some(owned) => Cow::Owned(owned),
         None => out,
     };
     if matches!(out, Cow::Borrowed(_)) && reordered.is_none() {
@@ -384,18 +398,18 @@ pub(super) fn origin_of(value: &str) -> Option<SdpOrigin> {
     parse_origin(format!("v=0\r\no={value}\r\n").as_bytes())
 }
 
-/// Whether a description by `author` stating `session_id` continues, by its
+/// Whether a description by `author` stating `origin` continues, by its
 /// author's own account, the session `state`'s dialog carries: the dialog's
-/// author, the same sess-id, and no version of the stack's own in between.
-fn continues_itself(state: &LegSdpSession, author: Author<'_>, session_id: &str) -> bool {
-    match author {
-        Author::Leg(from) => {
-            state.session_author.as_deref() == Some(from)
-                && state.session_id.as_deref() == Some(session_id)
-                && !state.restated
-        }
-        Author::Stack => false,
-    }
+/// author, the same five identity fields as the last description the stack
+/// sent there (RFC 4566 §5.2: username, sess-id, nettype, addrtype, address),
+/// and no version of the stack's own in between.
+fn continues_itself(state: &LegSdpSession, author: Author<'_>, origin: &SdpOrigin) -> bool {
+    let Author::Leg(from) = author else { return false };
+    let same_session = match state.sent_origin.as_deref().and_then(origin_of) {
+        Some(held) => held.identifies_same_session(origin),
+        None => state.session_id.as_deref() == Some(origin.session_id.as_str()),
+    };
+    state.session_author.as_deref() == Some(from) && same_session && !state.restated
 }
 
 /// Whether `sdp`, its author's own continuation of the session `state`
@@ -437,7 +451,7 @@ fn repeats_what_was_held(state: &LegSdpSession, sdp: &[u8]) -> bool {
 
 /// The 64-bit FNV-1a digest of `text`: stable across processes and builds,
 /// so a replicated call compares alike on every node.
-fn digest(text: &str) -> u64 {
+pub(super) fn digest(text: &str) -> u64 {
     text.bytes()
         .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
 }
@@ -491,13 +505,15 @@ fn stated(leg: &Leg) -> Option<StatedSession> {
     })
 }
 
-/// The policy deciding an in-dialog description's form, and whether the call
-/// had a restatement before this description (read before any early-dialog
-/// state takes the leg's place).
+/// The policy deciding an in-dialog description's form, whether the call had
+/// a restatement before this description (read before any early-dialog state
+/// takes the leg's place), and the origin this stack owns on the dialog, if
+/// it owns one.
 #[derive(Clone, Copy)]
 struct Formed<'a> {
     policy: &'a dyn SdpFormPolicy,
     call_restated: bool,
+    owner: Option<&'a Owner>,
 }
 
 impl Formed<'_> {

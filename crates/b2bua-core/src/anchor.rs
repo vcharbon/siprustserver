@@ -316,6 +316,13 @@ pub fn carry_anchor(from: &Call, to: &mut Call) {
     }
 }
 
+/// The relay's address on the side of `call`'s session facing `leg_id`: the
+/// address the `c=` lines of a description leaving on that leg state. `None`
+/// where `call` carries no grant.
+pub fn relay_address_facing(call: &Call, leg_id: &str) -> Option<std::net::IpAddr> {
+    Some(anchor_of(call)?.side(facing(call, leg_id)).local.ip())
+}
+
 /// The side of the session facing `leg_id`.
 fn facing(call: &Call, leg_id: &str) -> AnchorSideId {
     if call.a_leg.leg_id == leg_id {

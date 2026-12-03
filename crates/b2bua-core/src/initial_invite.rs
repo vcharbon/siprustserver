@@ -95,7 +95,7 @@ pub fn build_initial_call(
         cseq: invite.cseq().seq(),
         from_tag: invite.from().tag().unwrap_or_default().to_string(),
     };
-    Call {
+    let mut call = Call {
         call_ref,
         a_leg,
         b_legs: vec![],
@@ -155,7 +155,9 @@ pub fn build_initial_call(
         answered: Vec::new(),
         awaited: Vec::new(),
         snoozes: Vec::new(),
-    }
+    };
+    relay::state_leg_origin(&mut call, &config.leg_origin, &config.sip_local_ip);
+    call
 }
 
 /// What the initial consult's answer leaves.

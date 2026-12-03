@@ -66,6 +66,7 @@ impl Default for B2buaConfig {
             own_release_reason: None,
             default_sdp: None,
             sdp_form: std::sync::Arc::new(AsWritten),
+            leg_origin: super::LegOrigin::Authored,
             node_capabilities: sip_message::generators::CapabilitySet::default(),
             relayed_options_advertisement: super::RelayedOptionsAdvertisement::NodeSet,
             minted_final_advertisement: sip_message::generators::CapabilitySet::silent(),

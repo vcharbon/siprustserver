@@ -167,6 +167,10 @@ fn representative_a_leg() -> Leg {
             session_id: Some("202".into()),
             restated: true,
             has_restated: true,
+            owned: Some(call::OwnedSent {
+                origin: "- 4242 3 IN IP4 203.0.113.1".into(),
+                digest: 0x5eed_d16e_5700_0002,
+            }),
         },
     };
     a_leg.dialogs.confirmed_mut().expect("the answered dialog").fronts =

@@ -234,6 +234,11 @@ impl Anchored {
         names.last().expect("the B2BUA allocated the call's session").clone()
     }
 
+    /// The sessions the B2BUA allocated on the relay so far.
+    pub fn sessions_allocated(&self) -> usize {
+        self.named.names.lock().unwrap().len()
+    }
+
     /// The relay's id of the session the B2BUA last allocated, the call's.
     pub fn session(&self) -> SessionId {
         let names = self.named.names.lock().unwrap();
@@ -272,12 +277,34 @@ impl Anchored {
         self.finish_counting(refused, 0).await
     }
 
+    /// [`finish`](Self::finish), the layer audit's verdict a finding of
+    /// `rule` sent from one of `peers` or none: parties that break `rule` on
+    /// purpose, each waived on the RFC audit by name, which still gates the
+    /// B2BUA.
+    pub async fn finish_with_peer_finding(self, rule: &str, peers: &[SocketAddr]) -> RunReport {
+        let peers: Vec<String> = peers.iter().map(SocketAddr::to_string).collect();
+        let theirs = |v: &sip_net_testkit::SignalingAuditViolation| {
+            v.check == rule && v.bind_key.as_ref().is_some_and(|k| peers.contains(k))
+        };
+        self.finish_judged(0, 0, &theirs).await
+    }
+
     async fn finish_counting(self, refused: u64, not_held: u64) -> RunReport {
+        self.finish_judged(refused, not_held, &|_| false).await
+    }
+
+    async fn finish_judged(
+        self,
+        refused: u64,
+        not_held: u64,
+        accepted: &dyn Fn(&sip_net_testkit::SignalingAuditViolation) -> bool,
+    ) -> RunReport {
         assert_eq!(self.anchor.refused(), refused, "commands the relay refused");
         assert_eq!(self.anchor.not_held(), not_held, "far addresses of a session not held");
         self.relay.close().await.unwrap();
         let report = self.scene.finish().await;
-        assert!(report.audit.is_ok(), "layer audit: {:?}", report.audit);
+        let judged = report.audit.as_ref().err().is_none_or(accepted);
+        assert!(judged, "layer audit: {:?}", report.audit);
         report
     }
 }
