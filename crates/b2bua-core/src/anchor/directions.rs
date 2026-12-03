@@ -6,7 +6,7 @@
 //! withholds media only toward a party that receives nothing, and one that
 //! also drops what a party sends against its direction, carry the same media.
 
-use super::{Direction, MediaBeforeAnswer};
+use super::{Crossing, Direction, MediaBeforeAnswer};
 
 impl Direction {
     /// Whether a party stating this direction sends: `sendrecv` and
@@ -48,16 +48,22 @@ impl Direction {
 /// Which way media may cross, from the callee's view. From the answer on
 /// (`answered`) both ways, the descriptions' own directions bounding it
 /// alone. Before it, the narrowest of the operands that bound early media:
-/// `policy`, and the direction the attached early dialog's latest
-/// `P-Early-Media` states (RFC 5009; `sendonly`: toward the caller only,
-/// `recvonly`: toward the callee only), both ways where it states none.
+/// `policy` (the callee's media toward the caller where `from_callee` is
+/// allowed, the caller's toward the callee where `from_caller` is), and the
+/// direction the attached early dialog's latest `P-Early-Media` states
+/// (RFC 5009; `sendonly`: toward the caller only, `recvonly`: toward the
+/// callee only), both ways where it states none.
 pub(super) fn allowed(
     answered: bool,
     early_media: Option<Direction>,
     policy: MediaBeforeAnswer,
 ) -> Direction {
-    let _ = policy;
-    early_media.filter(|_| !answered).unwrap_or_default()
+    if answered {
+        return Direction::SendRecv;
+    }
+    let crosses = |crossing| crossing == Crossing::Allowed;
+    let by_policy = Direction::of(crosses(policy.from_callee), crosses(policy.from_caller));
+    early_media.unwrap_or_default().narrowed(by_policy)
 }
 
 /// The directions the relay is told for the caller side and the callee side

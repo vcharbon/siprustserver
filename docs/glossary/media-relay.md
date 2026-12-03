@@ -143,14 +143,22 @@ RTCP address or the direction. A call that is ending states nothing more.
 
 **Early media direction**:
 Before the answer, each side's stated direction is the narrowest of its
-party's own and of what may cross before the answer. That is the attached
-dialog's `P-Early-Media` direction, from the callee's view (`sendonly`: toward
-the caller only; `recvonly`: toward the callee only; `inactive`: neither),
-both ways where it states none. Both sides are narrowed, so a relay that
-withholds only toward a party that receives nothing carries the same media
-as one that also drops what a party sends against its direction. At the 2xx
-the descriptions' own directions hold alone. The header is used as it is
-received.
+party's own and of what may cross before the answer. That is the narrowest
+of two operands. The route's **media before the answer**
+(`FeatureActivations::media_before_answer`) lets the caller's media cross
+toward the callee or withholds it (`from_caller`), and the callee's toward
+the caller (`from_callee`), each `allowed` where the route states none. The
+attached dialog's `P-Early-Media` direction, from the callee's view
+(`sendonly`: toward the caller only; `recvonly`: toward the callee only;
+`inactive`: neither), lets both ways where it states none. Both sides are
+narrowed, so a relay that withholds only toward a party that receives nothing
+carries the same media as one that also drops what a party sends against its
+direction. A side narrowed keeps its party's address: withheld both ways, it
+is `inactive` there, never closed. At the 2xx the descriptions' own
+directions hold alone, so a route that withholds states both sides again
+there. A re-route replaces the route's operand with its own. The header is
+used as it is received. A way is withheld whole: RTP of every payload type,
+telephone events included; like the directions, it bounds RTP and not RTCP.
 
 **Strict source**:
 A relay port dropping, and counting on its side, every datagram whose source

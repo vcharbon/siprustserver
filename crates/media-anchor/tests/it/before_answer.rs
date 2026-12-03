@@ -4,9 +4,11 @@
 //! route withholds carries nothing until the 200, the relay counting what
 //! it withholds, and a `P-Early-Media` narrows what is left (RFC 5009);
 //! from the 200 on both ways cross. Where the header closes a way, the
-//! packets sent that way break the media rules' direction, on purpose; a
-//! way the route withholds is no statement on the wire, and nothing is
-//! waived for it.
+//! packets sent that way break the media rules' direction, on purpose. A
+//! way the route alone withholds is no statement on the wire, so the media
+//! rules charge the relay `not-forwarded` on that party's stream: that
+//! shape is waived on that stream alone, and what crosses after the 200 is
+//! asserted by what each party hears.
 
 use std::sync::Arc;
 
@@ -14,6 +16,7 @@ use b2bua::anchor::{Crossing, MediaBeforeAnswer, MediaSource, MediaSources};
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{CallTreatment, NewCallResponse, RouteDecision, ScriptedDecisionEngine};
 use b2bua_harness::{B2buaSut, B2buaSutBuilder};
+use media_harness::player::Player;
 use media_harness::ClipName;
 use media_relay_core::{Direction, Side};
 use scenario_harness::WaiverScope;
@@ -69,6 +72,33 @@ fn waive_early_media(anchored: &Anchored, early_media: Option<&str>) {
     }
 }
 
+/// The waiver of the relay's `not-forwarded` on `party`'s stream, whose
+/// way the route withholds before the answer.
+fn waive_withheld(anchored: &Anchored, party: &Player) {
+    let why = "the route withholds this party's media before the answer, unstated on the wire";
+    let waiver = WaiverScope::rule("media-pass-through", why).on_party("relay");
+    anchored.scene.h.waive(waiver.of_kind("not-forwarded").on_stream(party.ssrc()));
+}
+
+/// The waivers of the relay's `not-forwarded` on the streams of `alice`
+/// and `bob` whose way `policy` withholds and a `P-Early-Media` stating
+/// `early_media` lets (RFC 5009): a way the header closes is charged to
+/// the party that sends on it.
+fn waive_withheld_by(
+    anchored: &Anchored,
+    (policy, early_media): (MediaBeforeAnswer, Option<&str>),
+    (alice, bob): (&Player, &Player),
+) {
+    let toward_bob = matches!(early_media, None | Some("sendrecv" | "recvonly"));
+    let toward_alice = matches!(early_media, None | Some("sendrecv" | "sendonly"));
+    if policy.from_caller == WITHHELD && toward_bob {
+        waive_withheld(anchored, alice);
+    }
+    if policy.from_callee == WITHHELD && toward_alice {
+        waive_withheld(anchored, bob);
+    }
+}
+
 /// A call routed under `policy`, bob's 183 stating `early_media`: before
 /// the 200 alice and bob hear `early`, and the relay counts as withheld
 /// the media of each party whose way it closed; after it both ways cross.
@@ -83,6 +113,7 @@ async fn crossing_before_the_answer(
     waive_early_media(&anchored, early_media);
     let alice = anchored.player("alice-media", ALICE_MEDIA).await;
     let bob = anchored.player("bob-media", BOB_MEDIA).await;
+    waive_withheld_by(&anchored, (policy, early_media), (&alice, &bob));
     let mut call =
         scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
     let mut uas = scene.bob.receive("INVITE").await;
@@ -138,16 +169,16 @@ async fn both_ways_withheld_carry_nothing_until_the_200() {
     crossing_before_the_answer("before-answer-neither", both, None, NEITHER_WAY).await;
 }
 
-/// `P-Early-Media: recvonly` lets only alice's media toward bob, which the
-/// route withholds: nothing crosses.
+/// `P-Early-Media: inactive` closes the way each route leaves open:
+/// nothing crosses.
 #[tokio::test(start_paused = true)]
 async fn early_media_that_allows_less_than_the_route_narrows_it_further() {
     let caller = policy(WITHHELD, ALLOWED);
-    let name = "before-answer-from-caller-recvonly";
-    crossing_before_the_answer(name, caller, Some("recvonly"), NEITHER_WAY).await;
+    let name = "before-answer-from-caller-inactive";
+    crossing_before_the_answer(name, caller, Some("inactive"), NEITHER_WAY).await;
     let callee = policy(ALLOWED, WITHHELD);
-    let name = "before-answer-from-callee-sendonly";
-    crossing_before_the_answer(name, callee, Some("sendonly"), NEITHER_WAY).await;
+    let name = "before-answer-from-callee-inactive";
+    crossing_before_the_answer(name, callee, Some("inactive"), NEITHER_WAY).await;
 }
 
 /// `P-Early-Media: sendrecv` lets both ways; the route still withholds
@@ -268,7 +299,11 @@ async fn a_reroute_replaces_the_policy_with_its_own() {
     let caller = policy(WITHHELD, ALLOWED);
     let anchored = Anchored::with("before-answer-reroute", 8, move |bob_port| {
         let decision = ScriptedDecisionEngine::builder()
-            .fallback(move |_| NewCallResponse::Route(route(bob_port, caller, Default::default())))
+            .fallback(move |_| {
+                let mut first = route(bob_port, caller, Default::default());
+                first.callback_context = Some("ctx".into());
+                NewCallResponse::Route(first)
+            })
             .on_failure(move |_| CallTreatment::Route(route_to("127.0.0.1", CAROL_PORT)))
             .build();
         B2buaSut::builder(Arc::new(decision))
@@ -279,6 +314,7 @@ async fn a_reroute_replaces_the_policy_with_its_own() {
     let alice = anchored.player("alice-media", ALICE_MEDIA).await;
     let bob = anchored.player("bob-media", BOB_MEDIA).await;
     let carol_media = anchored.player("carol-media", CAROL_MEDIA).await;
+    waive_withheld(&anchored, &alice);
     let mut call =
         scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
     let mut first = scene.bob.receive("INVITE").await;
