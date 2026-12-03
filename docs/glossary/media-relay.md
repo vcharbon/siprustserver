@@ -52,7 +52,27 @@ the relay would send into itself, and so is one on port 0, a disabled stream
 nothing (`sendonly`, `inactive`), counting it on the side it arrived on as
 received and withheld, and sends RTCP whatever the direction (RFC 3264
 §5.1). What a party sends against its own direction is forwarded. A
-statement changing only the direction is a change.
+statement changing only the direction is a change. It also states the
+side's **media source**, stated or learned; a statement changing only that
+is a change too.
+
+**Media source**:
+How a relay side knows where its far party's media comes from. **Stated**
+(the default): the side hears the far address alone (strict source).
+**Learned**: the side takes the source its party's media comes from, RTP
+and RTCP apart, sends the other side's media there, and holds to it; a
+party behind an address translator, whose description states an address
+it does not send from, is heard. A route states it for each side, in its
+features (`call::features::MediaSources`): the side facing the caller, and
+the side facing every leg the call dials. The engine carries it on every
+far address of that side and reads nothing else of it; a side closed is
+always stated, so that no source is taken where no party is. A route that
+states none, or both stated, leaves the call's record as it was without
+it. A relay whose port cannot learn (`AnchorPort::learns_sources`) holds
+the stated address: a host gives it no route that states a learned side.
+Every statement of a learned side is a moment at which a stale or foreign
+source that sends first can be taken; a call states a side only when what
+it states changes.
 
 **Attached early dialog**:
 The early dialog of a forked callee (RFC 3261 §12.1.2) whose description the
@@ -134,7 +154,8 @@ port of the stated IP, the former address after a change, and the party of a
 released session on a reused pair are all foreign. Before its far address is
 stated a side hears no one, and those datagrams are counted apart. A party
 behind an address translator, whose source is not its stated address, is not
-heard. What it costs at a call's start: a callee sends from its answer, and
+heard, unless its side's media source is learned: the side then holds the
+source it took, and every other source is foreign. What it costs at a call's start: a callee sends from its answer, and
 its first packets reach the relay while that answer reaches the element
 that states the callee's address to it; those the relay reads before then
 are dropped, the first packet at most where media and signalling take the
@@ -236,7 +257,9 @@ no record and counts each release all the same.
 
 **Simulated relay**:
 The media relay on the simulated fabric under the paused clock, as tests run
-it: the same `media-relay` code as on real UDP. Where it and the rtpengine
+it: the same `media-relay` code as on real UDP. A learned side follows the
+reference relay's big lines only (`media_relay_core::LEARNING_WINDOW`).
+Where it and the rtpengine
 media port's relay differ, and what to rely on:
 [media-relays-compared.md](media-relays-compared.md).
 
@@ -307,8 +330,12 @@ node and any port on the relay pair:
   domain; the RTP address when both parties state `a=rtcp-mux`), the
   direction stated for the side (`sendrecv`, `sendonly`, `recvonly`,
   `inactive`; a party at `0.0.0.0` keeps its address and receives nothing;
-  before the answer, the early media direction), and the commanding
-  node's notice address, a value the host gives the worker with its relay.
+  before the answer, the early media direction), the side's media source,
+  and the commanding node's notice address, a value the host gives the
+  worker with its relay.
+- `learns_sources` says whether the relay can learn a side's source; a
+  port that wraps another answers what the wrapped one answers, and the
+  default is no.
 - `Unaddressed` tells that a side's party names a domain; `Release` frees
   the session and answers its report, or that nothing was held.
 - `List` answers the names the relay pair holds. `Probe`, for a test's
@@ -432,8 +459,23 @@ rtpengine 26.3.1.5.
   asked. The relay refuses it for a session it does not hold
   (`Unknown call-id`, answered not held) and so never creates one. Every
   `offer` and `answer` carries `port latching`, `strict source` and
-  `endpoint-learning: off`: the relay keeps a flag only for the message that
-  carries it.
+  `endpoint-learning`: the relay keeps a flag only for the message that
+  carries it, and the key of a side until a message states that side again.
+  The key is `heuristic` on each far address of a learned side, `off` on
+  every other message, the opening's included.
+- **Learned source**, as rtpengine 26.3.1.5 was seen to do it (userspace
+  forwarding): the side takes the first source that sends after each
+  message that states it, and for about 3 s after the message any source
+  that sends can take it and is forwarded; a source at the stated address,
+  then on its IP, then on its port, takes it at once. Past the window
+  strict source holds the source taken, and nothing but a message moves it:
+  a source taken wrongly in the window stays until the side is stated
+  again. Two early dialogs behind translators that both send to the one
+  relay port before the answer: which one the caller hears is not
+  determined. RTCP is learned apart, from RTCP packets; a party that sends
+  no RTCP gets RTCP at its stated address. A side whose stated direction
+  blocks its packets is learned from them all the same. Kernel forwarding
+  and a translator that rebinds during the call were not measured.
 - **Payload types**: every description lists each static audio payload type
   of RTP/AVP (RFC 3551 §6). The relay forwards a packet of a type the
   descriptions do not list, a dynamic one (96 to 127) among them, and counts

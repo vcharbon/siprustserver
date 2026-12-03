@@ -29,3 +29,8 @@ daemon. Terms: [media-relay.md](media-relay.md).
 | a command sent again | answered from the same state | the adapter sends a cookie again only for a retry of an equal command; the daemon replays any cookie it saw in the last 60 s | the port's answer |
 | a flag of a message (`strict source`, `port latching`) | n/a | kept for the message that carries it only: the adapter states them on each | n/a |
 | a release | at once | at once: the adapter sends `delete delay: 0` against the daemon's default of 30 s | at once |
+| a learned side: which source it takes | the first source that sends to each port after a statement that changed its far address; a source at the stated address takes its place for 3 s from that first datagram (provisional), then the side holds it | the first source after each message that states the side (`endpoint-learning: heuristic`); for about 3 s from the message any source can take it and is forwarded, a source at the stated address, its IP or its port taking it at once; then strict source holds it | a party that alone sends to its side, from one source, is taken; nothing before a source is taken |
+| a learned side stated again with the same description | keeps what it took | opens the window again: the next source to send can take it | the engine states a side only when what it states changes |
+| a learned side's RTCP | learned apart from RTP, from RTCP datagrams | learned apart, from RTCP packets | RTCP to the stated address until the party sends some |
+| a learned side whose direction blocks its packets | learned from them | learned from them | learned |
+| the key of a side (`endpoint-learning`) | n/a | kept from the message that states the side until the next one: the adapter states it on each | n/a |

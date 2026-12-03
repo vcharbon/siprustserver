@@ -92,6 +92,10 @@ impl AnchorPort for Named {
     async fn probe(&self) -> Result<Probe, Unreachable> {
         self.port.probe().await
     }
+
+    fn learns_sources(&self) -> bool {
+        self.port.learns_sources()
+    }
 }
 
 impl Anchored {
@@ -382,5 +386,9 @@ impl AnchorPort for Pairing {
 
     async fn probe(&self) -> Result<Probe, Unreachable> {
         self.inner.probe().await
+    }
+
+    fn learns_sources(&self) -> bool {
+        self.inner.learns_sources()
     }
 }
