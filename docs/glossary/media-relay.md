@@ -72,11 +72,16 @@ UPDATE in the early dialog, and on its own early UPDATE once a rule relays
 that UPDATE toward the caller: an UPDATE that the stack refuses or holds
 states nothing. It reads the direction of the anchored stream's own media
 line. When the attached dialog ends (a 199, RFC 6228, or the final of its
-leg), the dialog that comes first among those left is attached. When no live
-dialog that is left stated a description, the callee side is **closed**: the relay is told
-the unspecified address at port 9 and `inactive`, so it forwards nothing
-either way and never to a dialog that ended, until a dialog states a
-description. At the 2xx the callee side takes the winner's description, also
+leg while another leg of the call rings), the dialog that comes first among
+those left is attached. When no live dialog that is left stated a
+description, the callee side is **closed**: the relay is told the unspecified
+address at port 9 and `inactive`, so it forwards nothing either way and never
+to a dialog that ended, until a dialog states a description. The failure of
+the attempt itself (every leg that the call dialled has ended, and the
+failure consult is pending) tells the relay nothing. When the call ends
+then, its session is released. When the call goes on to another attempt,
+the callee side is closed at the new dial, and the first dialog of that
+attempt that states a description opens it again. At the 2xx the callee side takes the winner's description, also
 when the 2xx repeats none; a 2xx stating a hold keeps the address the dialog
 last stated. When the stack holds no address of the winner (the cap dropped
 its dialog, the dialog was never seen, or it states a hold and never stated
@@ -89,17 +94,21 @@ relayed; an offer in a PRACK (RFC 3262 §5) does not, because RFC 3262 §3
 requires a 2xx to a PRACK that matches its provisional, and the core does
 not check its family. The call goes on, and the party's
 next offer opens the side again. `b2bua_anchor_sides_closed_total` counts
-each closing that the relay is told. The media rules hold the winner's answer
-in force on a side that the core closed, so they charge the relay that drops
-its media: a closed side is an abnormal call, and the counters show it. The caller's media before the answer goes to the attached dialog
-only. The core tracks 8 early dialogs a leg (`EARLY_DIALOGS_TRACKED`). For a
+each closing that the relay is told. A side is closed only in the cases
+above. The media rules hold the winner's answer in force on a side that the
+core closed at the answer, so they charge the relay for the media that it
+drops there. The caller's media before the answer goes to the attached
+dialog only. The core tracks 8 early dialogs a leg (`EARLY_DIALOGS_TRACKED`). For a
 ninth, the leg's dialog that stated no description and that the core took
 first goes. When none is left, a ninth that states a description drops the
 dialog of lowest rank that is not attached, and a ninth that states none is
 not tracked: a dialog that stated a description never goes for one that
 states none. `b2bua_early_dialogs_untracked_total` counts each dialog that
 goes or is not tracked. A dialog that goes and comes back is a new dialog to
-the core, with no `P-Early-Media` of its own. A side is stated only when what
+the core, with no `P-Early-Media` of its own: the table is bounded, and what
+it dropped is gone. The media rules keep no cap, so for such a dialog they
+keep the `P-Early-Media` that it stated before, and the two can differ on
+its direction. This is a limit. A side is stated only when what
 it states changes: another attached dialog, the winner at the 2xx when it is
 not the attached one, a re-INVITE or UPDATE that changes the RTP address, the
 RTCP address or the direction. A call that is ending states nothing more.
