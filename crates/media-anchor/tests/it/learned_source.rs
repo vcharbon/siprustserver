@@ -279,8 +279,8 @@ const REOFFER: &str = "v=0\r\no=alice 2890844526 2890844527 IN IP4 192.0.2.10\r\
                        c=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 49180 RTP/AVP 0\r\n";
 
 /// A re-INVITE that moves a learned party's stated address, once answered,
-/// learns her source anew: her new source is heard both ways at once, and
-/// the source taken before is a foreign one from then on.
+/// learns her source anew: her new source is heard both ways at once and
+/// held, and past the window the source taken before is a foreign one.
 #[tokio::test(start_paused = true)]
 async fn a_reinvite_that_moves_a_learned_partys_address_learns_her_source_anew() {
     let anchored =

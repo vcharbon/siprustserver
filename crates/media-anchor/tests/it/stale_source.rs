@@ -7,7 +7,8 @@
 //! Inside the learning window the relay forwards both to the caller,
 //! interleaved, a shape waived on those two streams alone. Past it the
 //! answering party is the source held: media crosses both ways with it,
-//! and the stale source is refused.
+//! and the stale source, sending anew under an SSRC no waiver covers, is
+//! refused.
 
 use std::time::Duration;
 
@@ -53,8 +54,7 @@ async fn a_stale_ringback_source_stopping_inside_the_window_leaves_the_answering
     let h = &anchored.scene.h;
     let mut stale = reference_clip(ClipName::Ringback);
     stale.truncate(STALE_SAMPLES);
-    let stale_once_more = Script::new().then(Verb::Restart).then(Verb::Say(stale));
-    let stale_plays = ringback.play(stale_once_more, anchored.at(SIDE_B));
+    let stale_plays = ringback.play(anew(stale), anchored.at(SIDE_B));
     h.advance(Duration::from_millis(20)).await;
     let answering_plays = answering.say(reference_clip(ClipName::Charlie), anchored.at(SIDE_B));
     for ssrc in [ringback.ssrc(), answering.ssrc()] {
@@ -68,7 +68,7 @@ async fn a_stale_ringback_source_stopping_inside_the_window_leaves_the_answering
     h.advance(LEARNING_WINDOW).await;
 
     let refused_before = side_b_refused(&forked).await;
-    let stale_again = ringback.say(reference_clip(ClipName::Ringback), anchored.at(SIDE_B));
+    let stale_again = ringback.play(anew(reference_clip(ClipName::Ringback)), anchored.at(SIDE_B));
     let heard = forked.exchange(&alice, [&answering, &ringback], [true, false]).await;
     let stale_sent = stale_again.await.unwrap();
     assert_eq!(heard, [Some(ClipName::Bob), Some(ClipName::Alice), None], "past the window");
@@ -83,6 +83,11 @@ async fn a_stale_ringback_source_stopping_inside_the_window_leaves_the_answering
     }
     forked.anchored.scene.hangup(&mut dialog).await;
     forked.anchored.finish().await;
+}
+
+/// A script that says `samples` under a new SSRC.
+fn anew(samples: Vec<i16>) -> Script {
+    Script::new().then(Verb::Restart).then(Verb::Say(samples))
 }
 
 /// The waiver of the interleaving on the caller's path of the stream `ssrc`
