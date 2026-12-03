@@ -152,6 +152,25 @@ fn an_answer_whose_description_is_not_held_closes_the_callee_side() {
     assert!(!is_closed(&stated), "its own description is held");
 }
 
+/// A 2xx from a dialog whose address the table does not hold, repeating no
+/// description or stating a hold at the unspecified address, closes the
+/// callee side and says so, whatever address the side held before: never
+/// another fork's.
+#[test]
+fn an_answer_with_no_address_of_its_own_closes_the_side_whatever_it_held() {
+    let hold = Statement { far: None, direction: Direction::SendOnly, rtcp_mux: false };
+    for stated in [None, Some(hold)] {
+        for before in [None, at("198.51.100.30").far] {
+            let mut anchor = anchor();
+            anchor.callee.far = before;
+            said(&mut anchor, "a", Some(at("198.51.100.20")), None);
+            said(&mut anchor, "z", None, Some(Direction::SendRecv));
+            assert!(answered(&mut anchor, &key("z"), stated), "counted: {stated:?} {before:?}");
+            assert!(is_closed(&anchor), "{stated:?} {before:?}: {:?}", anchor.callee);
+        }
+    }
+}
+
 /// A 2xx stating a hold (RFC 3264 §8.4) keeps the address its dialog last
 /// stated, the direction the 2xx's.
 #[test]

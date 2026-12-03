@@ -95,6 +95,48 @@ fn a_hold_at_the_unspecified_address_keeps_the_address_and_receives_nothing() {
     );
 }
 
+/// A description of one stream received at the IPv6 address `c` and `port`.
+fn description6(c: &str, port: u16) -> String {
+    format!(
+        "v=0\r\no=- 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP6 {c}\r\nt=0 0\r\n\
+         m=audio {port} RTP/AVP 0\r\n"
+    )
+}
+
+/// Side `side` told closed: an address no party holds, nothing flowing.
+fn closed(side: AnchorSideId) -> AnchorCommand {
+    let nowhere = addr("0.0.0.0:9");
+    AnchorCommand::Far(Far::new(session(), side, nowhere, None, Direction::Inactive))
+}
+
+/// Bob answers alice's re-offer at IPv6, which the relay's IPv4 callee side
+/// cannot reach: that side is told closed, never the IPv6 address.
+#[test]
+fn an_answer_of_a_family_its_side_lacks_closes_the_callee_side() {
+    let mut call = answered();
+    let caller = call.a_leg.leg_id.clone();
+    let reoffer = description("192.0.2.10", 49170, "a=sendonly\r\n");
+    assert_eq!(cross(&mut call, &caller, Carried::InDialog, &reoffer), vec![]);
+    assert_eq!(
+        cross(&mut call, CALLEE, Carried::Answering, &description6("2001:db8::20", 5004)),
+        vec![far(AnchorSideId::Caller, ALICE, Direction::SendOnly), closed(AnchorSideId::Callee)]
+    );
+}
+
+/// Alice answers bob's offer (in the 2xx to her offerless re-INVITE) at
+/// IPv6 in her ACK: the relay's IPv4 caller side is told closed.
+#[test]
+fn an_answer_of_a_family_its_side_lacks_closes_the_caller_side() {
+    let mut call = answered();
+    let caller = call.a_leg.leg_id.clone();
+    let offer = description("198.51.100.20", 5004, "a=sendonly\r\n");
+    assert_eq!(cross(&mut call, CALLEE, Carried::InDialog, &offer), vec![]);
+    assert_eq!(
+        cross(&mut call, &caller, Carried::Answering, &description6("2001:db8::10", 49170)),
+        vec![closed(AnchorSideId::Caller), far(AnchorSideId::Callee, BOB, Direction::SendOnly)]
+    );
+}
+
 /// A party's own `a=rtcp` (RFC 3605 §2.1) is told as its RTCP address.
 #[test]
 fn a_partys_rtcp_attribute_is_told_as_its_rtcp_address() {
