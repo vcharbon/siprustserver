@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use b2bua::anchor::{
     AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, AnchorSideId, Answer, Direction, Far,
-    Open, Probe, SessionReport, SideReport, Tally, Unreachable,
+    MediaSource, Open, Probe, SessionReport, SideReport, Tally, Unreachable,
 };
 use rtpengine_ng::bencode::DecodeError;
 use rtpengine_ng::frame::{self, Frame, FrameError};
 use rtpengine_ng::reply::{self, Outcome, Statistics, TagStatistics, NOT_FOUND, UNKNOWN_CALL};
-use rtpengine_ng::{description, Cookie, CookieMint, Request, RetryTable, Side, Slot};
+use rtpengine_ng::{description, Cookie, CookieMint, Learning, Request, RetryTable, Side, Slot};
 use sip_net::SignalingNetwork;
 use tokio::task::JoinHandle;
 
@@ -289,7 +289,8 @@ impl RtpenginePort {
             rtcp: far.rtcp,
             direction: direction_of(far.direction),
         };
-        let request = Request::answer(&far.session, side, &description::of_stream(&stream), false);
+        let request = Request::answer(&far.session, side, &description::of_stream(&stream), false)
+            .learning(learning_of(far.source));
         let request = self.calling_back(request);
         let raw = self.command(&far.session, Slot::Far(side), &request).await?;
         let frame = frame::read(&raw).map_err(|e| self.unreadable(e.to_string()))?;
@@ -418,6 +419,10 @@ impl AnchorPort for RtpenginePort {
         let counters = self.counters.snapshot();
         Ok(Probe { held, granted: counters.granted, released: counters.released })
     }
+
+    fn learns_sources(&self) -> bool {
+        true
+    }
 }
 
 /// The frame of a `delete` reply, its SSRC table passed over, and its
@@ -443,6 +448,15 @@ fn side_of(side: AnchorSideId) -> Side {
     match side {
         AnchorSideId::Caller => Side::Caller,
         AnchorSideId::Callee => Side::Callee,
+    }
+}
+
+/// The relay's learning of a side whose source is `source`: `heuristic`
+/// with the flags' `strict source`, which holds the source taken.
+fn learning_of(source: MediaSource) -> Learning {
+    match source {
+        MediaSource::Stated => Learning::Off,
+        MediaSource::Learned => Learning::Heuristic,
     }
 }
 

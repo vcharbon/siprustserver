@@ -5,8 +5,11 @@
 //! the tag [`CALLEE_TAG`].
 //!
 //! Every `offer` and `answer` carries the flags `port latching` and `strict
-//! source` and `endpoint-learning: off`: the relay keeps a flag only for the
-//! message that carries it, so a message without them drops them.
+//! source` and the key `endpoint-learning`, `off` unless the request states
+//! a side whose source the relay learns ([`Learning`]): the relay keeps a
+//! flag only for the message that carries it, so a message without them
+//! drops them, and keeps the key of the side a message states until another
+//! message states that side.
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -19,6 +22,30 @@ pub const CALLEE_TAG: &str = "callee";
 
 /// The flags every `offer` and `answer` carries.
 pub const FLAGS: [&str; 2] = ["port latching", "strict source"];
+
+/// How the relay learns the source of the side a request states: the value
+/// of its `endpoint-learning` key.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Learning {
+    /// `off`: the side hears its stated address alone.
+    #[default]
+    Off,
+    /// `heuristic`: the side takes the source that sends to it, a source at
+    /// the stated address, then its IP, then its port preferred; with
+    /// `strict source`, it holds the source taken once the relay's window
+    /// after the message has passed.
+    Heuristic,
+}
+
+impl Learning {
+    /// The key's value.
+    pub fn key(self) -> &'static str {
+        match self {
+            Learning::Off => "off",
+            Learning::Heuristic => "heuristic",
+        }
+    }
+}
 
 /// One side of a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -86,7 +113,13 @@ impl Request {
     }
 
     fn flagged(self) -> Self {
-        self.texts("flags", &FLAGS).text("endpoint-learning", "off")
+        self.texts("flags", &FLAGS).text("endpoint-learning", Learning::Off.key())
+    }
+
+    /// This `offer` or `answer`, the side it states learned as `learning`
+    /// says.
+    pub fn learning(self, learning: Learning) -> Self {
+        self.text("endpoint-learning", learning.key())
     }
 
     fn opening(self, placeholder: bool) -> Self {

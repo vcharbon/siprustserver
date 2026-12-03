@@ -4,7 +4,7 @@
 use std::net::IpAddr;
 
 use rtpengine_ng::request::callback_text;
-use rtpengine_ng::{Request, Side};
+use rtpengine_ng::{Learning, Request, Side};
 
 fn text(request: &Request) -> String {
     String::from_utf8(request.body()).unwrap()
@@ -40,6 +40,18 @@ fn the_callee_side_is_stated_from_the_caller_tag_and_the_caller_side_with_the_ta
     let caller = text(&Request::answer("example-1", Side::Caller, "SDP", false));
     assert!(caller.contains("8:from-tag6:callee"), "{caller}");
     assert!(caller.contains("6:to-tag6:caller"), "{caller}");
+}
+
+#[test]
+fn a_learned_side_is_stated_with_the_key_heuristic_beside_the_two_flags() {
+    let learned = Request::answer("example-1", Side::Callee, "SDP", false);
+    assert_eq!(
+        text(&learned.learning(Learning::Heuristic)),
+        "d7:call-id9:example-17:command6:answer17:endpoint-learning9:heuristic\
+         5:flagsl13:port latching13:strict sourcee8:from-tag6:caller3:sdp3:SDP6:to-tag6:calleee"
+    );
+    let pinned = Request::answer("example-1", Side::Caller, "SDP", false).learning(Learning::Off);
+    assert!(text(&pinned).contains("17:endpoint-learning3:off5:flags"), "{}", text(&pinned));
 }
 
 #[test]

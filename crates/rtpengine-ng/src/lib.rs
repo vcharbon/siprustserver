@@ -47,4 +47,4 @@ pub mod request;
 
 pub use cookie::{Cookie, CookieMint, RetryTable, Slot};
 pub use description::{Direction, Stream};
-pub use request::{Request, Side};
+pub use request::{Learning, Request, Side};
