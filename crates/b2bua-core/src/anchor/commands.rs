@@ -29,7 +29,8 @@ use crate::obligations::{Obligation, ObligationKind};
 /// routed again), neither side is told anything: a call that goes on states
 /// both at its next dial, its callee side closed, and one that ends
 /// releases the session. Each side's source is the one `call`'s features
-/// state for it ([`media_sources`]); a change of it alone is told too.
+/// state for it (`FeatureActivations::media_sources`, stated where they
+/// state none); a change of it alone is told too.
 /// Idempotent.
 pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     if call.state != CallModelState::Active || call.a_leg.state() == LegState::Terminated {
