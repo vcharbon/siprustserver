@@ -5,10 +5,10 @@ repository, and a pack's image `<name>-rig:<tag>`, built from the base one and t
 `pack.toml`. The front door is `kit`:
 
 ```
-kit base [--tag T]                                  siprig:<T>; default the short sha, -dirty for a dirty tree
-kit pack <dir> [--tag T] [--base IMAGE]             <name>-rig:<T> from the pack at <dir>, FROM IMAGE
-kit tar <dir> [--tag T] [--base IMAGE] [--out DIR]  the pack's image saved as DIR/<name>-rig-<T>.tar.zst, its wrapper beside it
-kit stamp <dir>                                     SHA=, DIRTY=, DIFF= of the checkout holding <dir>, as an image's labels state them
+kit base [--tag T] [--stamp F]                                  siprig:<T>; default the short sha, -dirty for a dirty tree
+kit pack <dir> [--tag T] [--base IMAGE] [--stamp F]             <name>-rig:<T> from the pack at <dir>, FROM IMAGE
+kit tar <dir> [--tag T] [--base IMAGE] [--stamp F] [--out DIR]  the pack's image saved as DIR/<name>-rig-<T>.tar.zst, its wrapper beside it
+kit stamp <dir> [--full]                                        SHA=, DIRTY=, DIFF= of the checkout holding <dir>, as an image's labels state them; --full adds BRANCH=
 ```
 
 `kit pack` defaults `T` to the short sha of the checkout holding the pack and `IMAGE` to
@@ -28,9 +28,20 @@ The labels `org.siprig.base.commit`, `org.siprig.base.dirty` (`1` for uncommitte
 and `org.siprig.base.diff` (their digest, the stamp's `DIFF`) state the checkout the base is
 built from; a pack's image inherits them. A stamp is the whole checkout's, whatever
 directory of it is named: `DIFF` digests its diff against `HEAD`, binary files included, and
-each untracked file that git does not ignore, hashed from the checkout's top level (a link by
-its text; a nested repository left out). `kit stamp <dir>` prints the same values for a
-checkout, so a caller can hold an image to the tree it runs from.
+each untracked file that git does not ignore, hashed from the checkout's top level with its
+mode (a link by its text). A nested repository is walked as plain files: each of its files
+that the checkout's ignore rules do not leave out, its `.git` left out. Untracked files count
+whatever the checkout's settings hide from `git status` (`status.showUntrackedFiles`, a
+submodule's `ignore`). `kit stamp <dir>` prints the same values for a checkout, so a caller
+can hold an image to the tree it runs from.
+
+A build is not atomic: the tree can change between the first step and the last. So a caller
+that builds in several steps takes the stamp once, before its first step (`kit stamp <dir>
+--full > F`), and hands it to each build (`--stamp F`): the labels and the image's stamp then
+state F, not the tree as it is when the kit runs. After its last step the caller takes the
+stamp again, and removes the image where the two differ. `--stamp` refuses, exit 2 before any
+build, a file that lacks one of `SHA`, `BRANCH`, `DIRTY`, `DIFF`, states another key, or whose
+`DIRTY` and `DIFF` do not agree.
 
 The binaries are built in the Rust stage, every checkout copied to `/src`, cargo's target
 directory a BuildKit cache mount (`siprig-target-by-content`) that every checkout shares and
