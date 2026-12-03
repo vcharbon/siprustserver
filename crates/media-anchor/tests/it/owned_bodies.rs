@@ -1,7 +1,8 @@
 //! Under an owned origin every session description the B2BUA sends on a
 //! dialog states that dialog's own origin (RFC 3264 §8, RFC 4566 §5.2),
 //! whatever reaches it: a peer's `o=` line no reader accepts, replaced as
-//! text; two descriptions one octet apart, one version apart; the answer the
+//! text; two descriptions one octet apart, one version apart; a second
+//! session-level `o=` line, which leaves removed; the answer the
 //! B2BUA composes in its own PRACK (RFC 3262 §5), on an early dialog and on a
 //! confirmed one, and in the ACK of a straggling fork's 2xx; and a failure
 //! final's capability description (RFC 3261 §21.4.26), no step of the
@@ -224,6 +225,49 @@ async fn two_descriptions_one_octet_apart_leave_one_version_apart_plain() {
 #[tokio::test(start_paused = true)]
 async fn two_descriptions_one_octet_apart_leave_one_version_apart_anchored() {
     two_descriptions_one_octet_apart(true).await;
+}
+
+/// The second session-level `o=` line of alice's re-offer.
+const SECOND_ORIGIN: &str = "o=alice 1 1 IN IP4 203.0.113.9\r\n";
+
+/// alice re-offers a description stating a second session-level `o=` line
+/// (RFC 4566 §5 allows one): bob receives one, the dialog's own at the next
+/// version, the second gone; on a plain call every other byte as alice wrote
+/// it.
+async fn two_session_origins(anchored: bool) {
+    let stage = Stage::new(&format!("owned-bodies-two-origins-{anchored}"), anchored).await;
+    let s = stage.scene();
+    let mut j = Judge::new(s, anchored);
+    let (mut a, _b, call_id, _) = answered(s, &mut j).await;
+    let offer = alice(2, 49172, "sendrecv");
+    let s_line = offer.find("\r\ns=").expect("an s= line") + 2;
+    let doubled = format!("{}{SECOND_ORIGIN}{}", &offer[..s_line], &offer[s_line..]);
+    let mut reinvite = a.reinvite(Some(&doubled)).await;
+    let mut at_bob = s.bob.receive("INVITE").await;
+    let got = at_bob.request().body().to_vec();
+    let origins = got.split(|&b| b == b'\n').filter(|l| l.starts_with(b"o=")).count();
+    assert_eq!(origins, 1, "one o= line: {}", String::from_utf8_lossy(&got));
+    j.bob(&call_id, &got);
+    if !anchored {
+        assert_eq!(apart_from_origin(&got), apart_from_origin(offer.as_bytes()), "alice's bytes");
+    }
+    at_bob.respond(200, "OK").with_sdp(&bob(2, 5006, "sendrecv")).await;
+    let ok = reinvite.expect(200).await;
+    j.alice(ok.to().tag(), ok.body());
+    a.ack(None).await;
+    s.bob.receive("ACK").await;
+    s.hangup(&mut a).await;
+    stage.finish(&[]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_session_origin_leaves_removed_plain() {
+    two_session_origins(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_session_origin_leaves_removed_anchored() {
+    two_session_origins(true).await;
 }
 
 /// bob refuses alice's re-offer with a 488 carrying capabilities that differ
