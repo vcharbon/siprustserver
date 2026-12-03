@@ -13,7 +13,9 @@ use sip_message::{
 
 use super::early::{self, EarlyKey, Provisional};
 use super::{anchor_of, set_anchor, Direction, Statement};
-use crate::effects::{BufferedObservabilityEffect, HandlerEffects};
+use crate::effects::{
+    BufferedObservabilityEffect, HandlerEffects, OutboundBody, OutboundSipEffect,
+};
 
 /// `call`'s anchor once `resp`, from `leg_id`, answered the INVITE that
 /// dialled that leg: a 101–198 is a provisional of the early dialog its To
@@ -73,12 +75,22 @@ pub fn callee_responded_inside(call: &mut Call, leg_id: &str, resp: &SipResponse
     stated_inside(call, &EarlyKey::new(leg_id, tag), early_media(resp, line));
 }
 
-/// `call`'s anchor once `req`, an UPDATE from `leg_id`'s party in an early
-/// dialog the table tracks, states `P-Early-Media` (RFC 5009 §8): that
-/// dialog's early media is what it states. Any other request is left as it
-/// is.
-pub fn callee_requested(call: &mut Call, leg_id: &str, req: &SipRequest) {
-    if req.method() != Method::Update {
+/// `call`'s anchor once a rule relayed `req`, an UPDATE from `leg_id`'s
+/// party in an early dialog the table tracks, stating `P-Early-Media` (RFC
+/// 5009 §8): that dialog's early media is what it states. `outbound`, the
+/// messages the rule sends, holds the UPDATE relayed: an UPDATE the stack
+/// refuses or holds states nothing. Any other request is left as it is.
+pub fn callee_requested(
+    call: &mut Call,
+    leg_id: &str,
+    req: &SipRequest,
+    outbound: &[OutboundSipEffect],
+) {
+    let relayed = outbound.iter().any(|out| {
+        out.from_leg.as_deref() == Some(leg_id)
+            && matches!(&out.body, OutboundBody::Request(sent) if sent.method() == Method::Update)
+    });
+    if req.method() != Method::Update || !relayed {
         return;
     }
     let tag = req.from().tag().unwrap_or_default();

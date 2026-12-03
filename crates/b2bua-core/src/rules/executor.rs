@@ -157,7 +157,11 @@ fn first_handling(
         report_diagnostics(rule, call, &outcome);
         check_declared_effects(rule, &outcome.actions, call, &mut exec.turn.notes);
         exec.turn.rule = Some(rule.id);
-        let result = exec.execute(&outcome.actions, call, ctx);
+        let mut result = exec.execute(&outcome.actions, call, ctx);
+        if let Some(req) = ctx.request() {
+            let relayed = &result.effects.outbound;
+            crate::anchor::callee_requested(&mut result.call, ctx.source_leg_id, req, relayed);
+        }
         exec.turn.rule = None;
         // The rule's OWN cursor move is checked against what the rule
         // produced — the projections, the terminal fold below and the

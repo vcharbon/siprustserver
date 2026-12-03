@@ -62,7 +62,13 @@ pub(crate) fn callee_responded(
 pub(crate) fn callee_responded_inside(_call: &mut Call, _leg_id: &str, _resp: &SipResponse) {}
 
 /// Leaves the call as it is.
-pub(crate) fn callee_requested(_call: &mut Call, _leg_id: &str, _req: &SipRequest) {}
+pub(crate) fn callee_requested(
+    _call: &mut Call,
+    _leg_id: &str,
+    _req: &SipRequest,
+    _outbound: &[OutboundSipEffect],
+) {
+}
 
 /// No rule: no call holds a relay session without the feature.
 pub(crate) fn session_gone_rules() -> Vec<b2bua_sdk::model::RuleDefinition> {

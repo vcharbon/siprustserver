@@ -1,6 +1,6 @@
 use std::net::SocketAddr;
 
-use call::Call;
+use call::{Call, TxnKind};
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser, SipRequest, SipResponse};
 
@@ -8,6 +8,7 @@ use super::{callee_requested, callee_responded_inside};
 use crate::anchor::early::{self, attached, EarlyKey, Provisional};
 use crate::anchor::tests::anchored;
 use crate::anchor::{anchor_of, set_anchor, Direction, PartyAddress, Statement};
+use crate::effects::{OutboundBody, OutboundSipEffect, OutboundTxnMode, Provenance};
 
 const CALLEE: &str = "b-1";
 
@@ -81,14 +82,32 @@ fn ok_to(method: &str, tag: &str, early_media: &str) -> SipResponse {
     }
 }
 
-/// RFC 5009 §8: the callee's UPDATE inside an early dialog states that
-/// dialog's early media, as a provisional does.
+/// What a turn sends that relays `req`, from `leg`, to the caller.
+fn relaying(req: &SipRequest, leg: &str) -> Vec<OutboundSipEffect> {
+    vec![OutboundSipEffect {
+        body: OutboundBody::Request(req.clone()),
+        mode: OutboundTxnMode::NewClient(TxnKind::NonInvite),
+        destination: ("10.0.0.9".into(), 5060),
+        label: "relay".into(),
+        leg_id: Some("a".into()),
+        provenance: Provenance::Authored,
+        from_leg: Some(leg.into()),
+    }]
+}
+
+/// `call` once the callee's `req`, from `CALLEE`, was relayed.
+fn relayed(call: &mut Call, req: &SipRequest) {
+    callee_requested(call, CALLEE, req, &relaying(req, CALLEE));
+}
+
+/// RFC 5009 §8: the callee's UPDATE inside an early dialog, relayed,
+/// states that dialog's early media, as a provisional does.
 #[test]
 fn the_callees_update_states_and_withdraws_a_claim() {
     let mut call = forked();
-    callee_requested(&mut call, CALLEE, &update("b", "sendonly"));
+    relayed(&mut call, &update("b", "sendonly"));
     assert_eq!(attached_tag(&call).as_deref(), Some("b"), "b claims later");
-    callee_requested(&mut call, CALLEE, &update("b", "inactive"));
+    relayed(&mut call, &update("b", "inactive"));
     assert_eq!(attached_tag(&call).as_deref(), Some("a"), "b withdrew, a's claim stands");
 }
 
@@ -96,8 +115,20 @@ fn the_callees_update_states_and_withdraws_a_claim() {
 fn an_update_in_a_dialog_the_table_does_not_track_changes_nothing() {
     let mut call = forked();
     let before = anchor_of(&call);
-    callee_requested(&mut call, CALLEE, &update("c", "sendrecv"));
-    callee_requested(&mut call, "b-2", &update("b", "sendrecv"));
+    relayed(&mut call, &update("c", "sendrecv"));
+    let other = update("b", "sendrecv");
+    callee_requested(&mut call, "b-2", &other, &relaying(&other, "b-2"));
+    assert_eq!(anchor_of(&call), before);
+}
+
+/// An UPDATE the turn does not relay (refused, or held) states nothing.
+#[test]
+fn an_update_not_relayed_states_nothing() {
+    let mut call = forked();
+    let before = anchor_of(&call);
+    callee_requested(&mut call, CALLEE, &update("b", "sendonly"), &[]);
+    let req = update("b", "sendonly");
+    callee_requested(&mut call, CALLEE, &req, &relaying(&req, "b-2"));
     assert_eq!(anchor_of(&call), before);
 }
 
