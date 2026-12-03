@@ -3,11 +3,11 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use b2bua::anchor::{
-    AnchorCommand, AnchorSideId, Answer, Direction, NoticeAddress, SessionReport, SideReport,
-    Tally, Unreachable,
+    AnchorCommand, AnchorSideId, Answer, Direction, MediaSource, NoticeAddress, SessionReport,
+    SideReport, Tally, Unreachable,
 };
 use media_relay::{ExpectFarFailure, RelayHandle};
-use media_relay_core::{ExpectFarError, FarAddress, Flow, Release, Side};
+use media_relay_core::{ExpectFarError, FarAddress, Flow, Release, Side, Source};
 
 use crate::session_id;
 
@@ -38,6 +38,7 @@ pub(crate) async fn perform(
                 rtp: far.rtp,
                 rtcp: far.rtcp,
                 direction: relay_direction(far.direction),
+                source: relay_source(far.source),
             };
             let notices = far.notices.as_ref().map(NoticeAddress::as_str);
             match relay.expect_far_notifying(session, relay_side(far.side), stated, notices).await {
@@ -90,6 +91,14 @@ fn relay_direction(direction: Direction) -> media_relay_core::Direction {
         Direction::SendOnly => media_relay_core::Direction::SendOnly,
         Direction::RecvOnly => media_relay_core::Direction::RecvOnly,
         Direction::Inactive => media_relay_core::Direction::Inactive,
+    }
+}
+
+/// The relay's source rule of the B2BUA's `source`.
+fn relay_source(source: MediaSource) -> Source {
+    match source {
+        MediaSource::Stated => Source::Stated,
+        MediaSource::Learned => Source::Learned,
     }
 }
 

@@ -72,4 +72,5 @@ pub use counters::{Flow, RelayCounters, SideCounters};
 pub use direction::Direction;
 pub use ids::{Component, PortPair, SessionId, Side};
 pub use relay::Relay;
-pub use session::{FarAddress, SessionReport, SideReport};
+pub use session::{FarAddress, Learned, SessionReport, SideReport, Source};
+pub use source::LEARNING_WINDOW;

@@ -16,24 +16,42 @@ use crate::ids::{Component, PortPair, Side};
 /// `rtcp` is the RTCP address: an explicit one (RFC 3605), on any IP, or the
 /// RTP port plus one (RFC 3550 §11); `None` states no RTCP address.
 /// `direction` is the direction the party's SDP states of its stream.
+/// `source` is how the side knows the party's source ([`Source`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FarAddress {
     pub rtp: SocketAddr,
     pub rtcp: Option<SocketAddr>,
     pub direction: Direction,
+    pub source: Source,
+}
+
+/// How a side knows its far party's source.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Source {
+    /// The stated address of each component, and no other.
+    #[default]
+    Stated,
+    /// The source the side takes from the datagrams it hears, each
+    /// component apart (`crate::LEARNING_WINDOW`).
+    Learned,
 }
 
 impl FarAddress {
-    /// `rtp`, with RTCP on the port above it, sending and receiving; no
-    /// RTCP address when `rtp` is on port 65535.
+    /// `rtp`, with RTCP on the port above it, sending and receiving, its
+    /// source stated; no RTCP address when `rtp` is on port 65535.
     pub fn new(rtp: SocketAddr) -> Self {
         let rtcp = rtp.port().checked_add(1).map(|port| SocketAddr::new(rtp.ip(), port));
-        Self { rtp, rtcp, direction: Direction::SendRecv }
+        Self { rtp, rtcp, direction: Direction::SendRecv, source: Source::Stated }
     }
 
     /// This far address, its party stating `direction`.
     pub fn with_direction(self, direction: Direction) -> Self {
         Self { direction, ..self }
+    }
+
+    /// This far address, its side knowing the party's source by `source`.
+    pub fn with_source(self, source: Source) -> Self {
+        Self { source, ..self }
     }
 
     /// The address of `component`.
@@ -45,18 +63,36 @@ impl FarAddress {
     }
 }
 
+/// The source a learned side took on a component since its far address was
+/// last stated, and the end of the window in which a source at the stated
+/// address of that component still takes its place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Taken {
+    pub(crate) source: SocketAddr,
+    pub(crate) window_ends: Duration,
+}
+
 /// One side of a session.
 #[derive(Debug, Clone)]
 pub(crate) struct SideState {
     pub(crate) pair_index: u16,
     pub(crate) ports: PortPair,
     pub(crate) stated: Option<FarAddress>,
+    pub(crate) taken_rtp: Option<Taken>,
+    pub(crate) taken_rtcp: Option<Taken>,
     pub(crate) counters: SideCounters,
 }
 
 impl SideState {
     pub(crate) fn new(pair_index: u16, ports: PortPair) -> Self {
-        Self { pair_index, ports, stated: None, counters: SideCounters::default() }
+        Self {
+            pair_index,
+            ports,
+            stated: None,
+            taken_rtp: None,
+            taken_rtcp: None,
+            counters: SideCounters::default(),
+        }
     }
 
     /// Where a datagram for this side's far party goes on `component`: the
@@ -73,8 +109,21 @@ impl SideState {
     }
 
     pub(crate) fn report(&self) -> SideReport {
-        SideReport { ports: self.ports, stated: self.stated, counters: self.counters }
+        let learned = Learned {
+            rtp: self.taken_rtp.map(|t| t.source),
+            rtcp: self.taken_rtcp.map(|t| t.source),
+        };
+        SideReport { ports: self.ports, stated: self.stated, learned, counters: self.counters }
     }
+}
+
+/// The sources a learned side took since its far address was last stated,
+/// each component's; `None`: none taken yet, or a side whose source is
+/// stated.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Learned {
+    pub rtp: Option<SocketAddr>,
+    pub rtcp: Option<SocketAddr>,
 }
 
 /// A session: its sides, the instant of its last activity and its place in
@@ -125,6 +174,7 @@ impl Session {
 pub struct SideReport {
     pub ports: PortPair,
     pub stated: Option<FarAddress>,
+    pub learned: Learned,
     pub counters: SideCounters,
 }
 
