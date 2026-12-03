@@ -481,6 +481,7 @@ pub fn default_platform_features() -> FeatureActivations {
         stated_headers: None,
         uncharged_media_legs: false,
         withhold_on_relayed_provisionals: None,
+        media_sources: None,
     }
 }
 

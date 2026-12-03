@@ -46,6 +46,7 @@ fn features_declaring(allow: &[&str], supported: &[&str]) -> FeatureActivations 
         stated_headers: None,
         uncharged_media_legs: false,
         withhold_on_relayed_provisionals: None,
+        media_sources: None,
         advertise_capabilities: Some(AdvertiseCapabilitiesFeature {
             toward_originator: Some(AdvertisedCapabilities {
                 allow: Some(allow.iter().map(|s| s.to_string()).collect()),

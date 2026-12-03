@@ -7,6 +7,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use call::features::MediaSource;
 use serde::{Deserialize, Serialize};
 use sip_message::SdpDirection;
 
@@ -94,7 +95,11 @@ impl AnchorCommand {
 
 /// Side `side` of `session` hears its party only from `rtp` and `rtcp`, and
 /// sends the other side's media to them, as far as `direction` lets it: no
-/// RTP to a party that receives nothing (RFC 3264 §6.1).
+/// RTP to a party that receives nothing (RFC 3264 §6.1). Under
+/// [`MediaSource::Learned`] the side takes the source its party's media
+/// comes from in place of `rtp` and `rtcp`, each apart, and holds to it, a
+/// source at the stated address preferred; a relay whose port cannot learn
+/// (`AnchorPort::learns_sources` in `b2bua`) holds the stated address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Far {
     pub session: String,
@@ -106,6 +111,9 @@ pub struct Far {
     pub rtcp: Option<SocketAddr>,
     /// The direction the side's party states of its stream.
     pub direction: Direction,
+    /// How the side knows its party's source: the route's, for the trunk
+    /// the side faces; a side closed is always [`MediaSource::Stated`].
+    pub source: MediaSource,
     /// Where the relay sends the session's notices: the commanding node's
     /// [`NoticeAddress`]. The core emits `None`; the node states its own as
     /// it hands the command over.
@@ -117,7 +125,8 @@ pub struct Far {
 
 impl Far {
     /// Side `side` of `session`'s stream 0 at `rtp` and `rtcp`, flowing
-    /// `direction`, no notice address stated.
+    /// `direction`, its source [`MediaSource::Stated`], no notice address
+    /// stated.
     pub fn new(
         session: impl Into<String>,
         side: AnchorSideId,
@@ -132,11 +141,17 @@ impl Far {
             rtp,
             rtcp,
             direction,
+            source: MediaSource::Stated,
             notices: None,
             keys: None,
             ice: None,
             dtls: None,
         }
+    }
+
+    /// This far address, its side knowing its party's source by `source`.
+    pub fn with_source(self, source: MediaSource) -> Self {
+        Self { source, ..self }
     }
 }
 

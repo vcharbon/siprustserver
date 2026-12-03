@@ -8,8 +8,8 @@ use call::{Call, CallModelState, LegState};
 
 use super::{
     anchor_of, directions, early, session_name, session_owed, set_anchor, AnchorCommand,
-    AnchorSide, AnchorSideId, CallAnchor, Direction, Far, PartyAddress, Release, Statement, Told,
-    Unaddressed,
+    AnchorSide, AnchorSideId, CallAnchor, Direction, Far, MediaSource, MediaSources, PartyAddress,
+    Release, Statement, Told, Unaddressed,
 };
 use crate::effects::{BufferedObservabilityEffect, FireAndForgetEffect, HandlerEffects};
 use crate::obligations::{Obligation, ObligationKind};
@@ -28,7 +28,9 @@ use crate::obligations::{Obligation, ObligationKind};
 /// dialled has ended (its attempt failed, the failure not yet relayed nor
 /// routed again), neither side is told anything: a call that goes on states
 /// both at its next dial, its callee side closed, and one that ends
-/// releases the session. Idempotent.
+/// releases the session. Each side's source is the one `call`'s features
+/// state for it ([`media_sources`]); a change of it alone is told too.
+/// Idempotent.
 pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     if call.state != CallModelState::Active || call.a_leg.state() == LegState::Terminated {
         return;
@@ -36,9 +38,10 @@ pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     let Some(mut anchor) = anchor_of(call) else { return };
     let mut changed = !anchor.answered && early::prune(&mut anchor, call);
     let failed = !anchor.answered && attempt_failed(call);
+    let sources = media_sources(call);
     let session = session_name(call);
     let sides = [AnchorSideId::Caller, AnchorSideId::Callee];
-    for (id, now) in sides.into_iter().zip(in_effect(&anchor)) {
+    for (id, now) in sides.into_iter().zip(in_effect(&anchor, sources)) {
         let Some(now) = now.filter(|_| !failed) else { continue };
         let side = anchor.side_mut(id);
         let before = side.stated.replace(now);
@@ -50,9 +53,9 @@ pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
             effects.buffered.push(BufferedObservabilityEffect::AnchorSideClosed);
         }
         let command = match now.far {
-            PartyAddress::At { rtp, rtcp } => {
-                AnchorCommand::Far(Far::new(session, id, rtp, rtcp, now.direction))
-            }
+            PartyAddress::At { rtp, rtcp } => AnchorCommand::Far(
+                Far::new(session, id, rtp, rtcp, now.direction).with_source(now.source),
+            ),
             PartyAddress::Named if before.is_some_and(|b| b.far == now.far) => continue,
             PartyAddress::Named => AnchorCommand::Unaddressed(Unaddressed::new(session, id)),
         };
@@ -69,6 +72,14 @@ fn attempt_failed(call: &Call) -> bool {
     !call.b_legs.is_empty() && call.b_legs.iter().all(|l| l.state() == LegState::Terminated)
 }
 
+/// The media source of each side of `call`'s anchor: what the features of
+/// the route last applied state, both [`MediaSource::Stated`] where they
+/// state none. The core carries it to the relay and reads nothing else of
+/// it.
+fn media_sources(call: &Call) -> MediaSources {
+    call.features.as_ref().and_then(|f| f.media_sources).unwrap_or_default()
+}
+
 /// What the relay is to hold of each side of `anchor`, the caller side's
 /// first; `None` for a side with no far address. Before the answer the
 /// callee side's is the attached early dialog's ([`early::attached`]), else
@@ -80,8 +91,10 @@ fn attempt_failed(call: &Call) -> bool {
 /// ([`directions`]). A side receives RTCP on its RTP
 /// address once both parties state `a=rtcp-mux` (RFC 5761 §5.1.1). A side
 /// whose party receives at an address of another family than the side's
-/// own is closed: the relay cannot send there ([`Told::closed`]).
-pub(super) fn in_effect(anchor: &CallAnchor) -> [Option<Told>; 2] {
+/// own is closed: the relay cannot send there ([`Told::closed`]). A side
+/// holding a party knows its source as `sources` states for it; a closed
+/// side is stated.
+pub(super) fn in_effect(anchor: &CallAnchor, sources: MediaSources) -> [Option<Told>; 2] {
     let attached = (!anchor.answered).then(|| early::attached(anchor)).flatten();
     let caller = Party::of(&anchor.caller);
     let callee = match attached.and_then(|d| d.stated) {
@@ -93,8 +106,8 @@ pub(super) fn in_effect(anchor: &CallAnchor) -> [Option<Told>; 2] {
     let [to_caller, to_callee] = directions::told(caller.direction, callee.direction, allowed);
     let muxed = caller.rtcp_mux && callee.rtcp_mux;
     [
-        caller.told(to_caller, muxed, anchor.caller.local),
-        callee.told(to_callee, muxed, anchor.callee.local),
+        caller.told((to_caller, sources.caller), muxed, anchor.caller.local),
+        callee.told((to_callee, sources.callee), muxed, anchor.callee.local),
     ]
 }
 
@@ -127,10 +140,16 @@ impl Party {
         Self { far: None, direction: Direction::Inactive, rtcp_mux: false, closed: told_before }
     }
 
-    /// The party told flowing `direction`, its RTCP on its RTP address where
-    /// `muxed`, on a side whose relay address is `local`; closed where the
-    /// side holds no party or its party's address is of another family.
-    fn told(&self, direction: Direction, muxed: bool, local: SocketAddr) -> Option<Told> {
+    /// The party told flowing `direction`, its source known by `source`, its
+    /// RTCP on its RTP address where `muxed`, on a side whose relay address
+    /// is `local`; closed where the side holds no party or its party's
+    /// address is of another family.
+    fn told(
+        &self,
+        (direction, source): (Direction, MediaSource),
+        muxed: bool,
+        local: SocketAddr,
+    ) -> Option<Told> {
         if self.closed {
             return Some(Told::closed(local));
         }
@@ -142,7 +161,7 @@ impl Party {
             PartyAddress::At { rtp, .. } if muxed => PartyAddress::At { rtp, rtcp: Some(rtp) },
             far => far,
         };
-        Some(Told { far, direction })
+        Some(Told { far, direction, source })
     }
 }
 

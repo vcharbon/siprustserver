@@ -331,6 +331,7 @@ pub fn representative_call() -> Call {
             stated_headers: Some(representative_stated_headers()),
             uncharged_media_legs: true,
             withhold_on_relayed_provisionals: Some(vec!["P-Asserted-Identity".into()]),
+            media_sources: None,
         }),
         policy_update_headers: None,
         policy_update_body: None,
@@ -533,6 +534,7 @@ fn arb_features() -> impl Strategy<Value = FeatureActivations> {
                 stated_headers: stated,
                 uncharged_media_legs: false,
                 withhold_on_relayed_provisionals: withheld,
+                media_sources: None,
             }
         })
 }

@@ -30,6 +30,7 @@ mod heard;
 mod port;
 mod reach;
 
+pub use call::features::{MediaSource, MediaSources};
 pub use commands::{state_far_addresses, AnchorObligation};
 pub use crossing::{anchor_dialled_invite, anchor_on_leg};
 pub use early::{EarlyDialog, EarlyKey, EARLY_DIALOGS_TRACKED};
@@ -152,18 +153,30 @@ impl From<StreamAddress> for PartyAddress {
     }
 }
 
-/// What the shell was last told of a side: its far address and direction.
+/// What the shell was last told of a side: its far address, direction and
+/// how it knows its party's source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Told {
     pub far: PartyAddress,
     pub direction: Direction,
+    #[serde(default, skip_serializing_if = "is_stated")]
+    pub source: MediaSource,
+}
+
+fn is_stated(source: &MediaSource) -> bool {
+    *source == MediaSource::Stated
 }
 
 impl Told {
     /// A side whose relay address is `local` told closed: no media
-    /// forwarded either way ([`PartyAddress::closed`]).
+    /// forwarded either way ([`PartyAddress::closed`]), its source stated,
+    /// so that no source is taken there.
     fn closed(local: SocketAddr) -> Self {
-        Self { far: PartyAddress::closed(local), direction: Direction::Inactive }
+        Self {
+            far: PartyAddress::closed(local),
+            direction: Direction::Inactive,
+            source: MediaSource::Stated,
+        }
     }
 }
 

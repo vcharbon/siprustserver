@@ -4,7 +4,7 @@ use crate::anchor::early::{self, EarlyKey, Provisional};
 use crate::anchor::tests::{addr, anchored, commands, session};
 use crate::anchor::{
     anchor_of, anchor_on_leg, set_anchor, state_far_addresses, AnchorCommand, AnchorSideId,
-    Direction, Far, PartyAddress, Statement,
+    Direction, Far, MediaSource, MediaSources, PartyAddress, Statement,
 };
 use crate::effects::{BufferedObservabilityEffect, HandlerEffects};
 use crate::rules::relay::{Author, Carried};
@@ -264,4 +264,97 @@ fn a_named_side_is_told_unaddressed_once_whatever_its_direction() {
         cross(&mut call, CALLEE, Carried::Answering, &answer),
         vec![far(AnchorSideId::Callee, BOB, Direction::RecvOnly)]
     );
+}
+
+/// `call` under a route whose features state `sources`.
+fn routed_with(call: &mut Call, sources: Option<MediaSources>) {
+    let mut features = crate::decision::default_platform_features();
+    features.media_sources = sources;
+    call.features = Some(features);
+}
+
+/// [`far`], its side's source `source`.
+fn far_by(side: AnchorSideId, at: &str, source: MediaSource) -> AnchorCommand {
+    match far(side, at, Direction::SendRecv) {
+        AnchorCommand::Far(stated) => AnchorCommand::Far(stated.with_source(source)),
+        other => other,
+    }
+}
+
+const LEARNED_CALLEE: MediaSources =
+    MediaSources { caller: MediaSource::Stated, callee: MediaSource::Learned };
+
+/// Each side is told the source the route's features state for it, the
+/// caller side and the callee side apart.
+#[test]
+fn each_side_is_told_the_source_the_route_states_for_it() {
+    let mut call = anchored();
+    routed_with(&mut call, Some(LEARNED_CALLEE));
+    let caller = call.a_leg.leg_id.clone();
+    let offered =
+        cross(&mut call, &caller, Carried::Opening, &description("192.0.2.10", 49170, ""));
+    assert_eq!(offered, vec![far_by(AnchorSideId::Caller, ALICE, MediaSource::Stated)]);
+    let answered =
+        cross(&mut call, CALLEE, Carried::Opening, &description("198.51.100.20", 5004, ""));
+    assert_eq!(answered, vec![far_by(AnchorSideId::Callee, BOB, MediaSource::Learned)]);
+}
+
+/// A route whose features change a side's source alone, its party's
+/// address and direction the same, tells that side again with it, and only
+/// that side.
+#[test]
+fn a_change_of_a_sides_source_alone_tells_that_side_again() {
+    let mut call = answered();
+    routed_with(&mut call, Some(LEARNED_CALLEE));
+    assert_eq!(turn_closes(&mut call).fire_and_forget.len(), 1);
+    routed_with(&mut call, Some(LEARNED_CALLEE));
+    assert_eq!(commands(&turn_closes(&mut call)), vec![], "nothing changed");
+    routed_with(&mut call, None);
+    let told = commands(&turn_closes(&mut call));
+    assert_eq!(told, vec![far_by(AnchorSideId::Callee, BOB, MediaSource::Stated)]);
+}
+
+/// A side told closed is told its source stated whatever the route states:
+/// a learned side would take a source where no party is.
+#[test]
+fn a_side_closed_is_told_its_source_stated() {
+    let mut call = answered();
+    routed_with(&mut call, Some(MediaSources { caller: MediaSource::Learned, ..LEARNED_CALLEE }));
+    let caller = call.a_leg.leg_id.clone();
+    let reoffer = description("192.0.2.10", 49170, "a=sendonly\r\n");
+    cross(&mut call, &caller, Carried::InDialog, &reoffer);
+    let told = commands(&crossed(
+        &mut call,
+        CALLEE,
+        Carried::Answering,
+        &description6("2001:db8::20", 5004),
+    ));
+    let alice = match far(AnchorSideId::Caller, ALICE, Direction::SendOnly) {
+        AnchorCommand::Far(stated) => AnchorCommand::Far(stated.with_source(MediaSource::Learned)),
+        other => other,
+    };
+    assert_eq!(told, vec![alice, closed(AnchorSideId::Callee)]);
+}
+
+/// A call whose route states no source, or both stated, carries nothing of
+/// it in its anchor slot: its record is the one it was before the source
+/// existed.
+#[test]
+fn a_call_of_stated_sources_carries_no_source_in_its_record() {
+    for sources in [None, Some(MediaSources::default())] {
+        let mut call = anchored();
+        routed_with(&mut call, sources);
+        let caller = call.a_leg.leg_id.clone();
+        cross(&mut call, &caller, Carried::Opening, &description("192.0.2.10", 49170, ""));
+        cross(&mut call, CALLEE, Carried::Opening, &description("198.51.100.20", 5004, ""));
+        let slot = call.ext.as_ref().and_then(|ext| ext.get(crate::anchor::ANCHOR_EXT)).cloned();
+        let text = serde_json::to_string(&slot).unwrap();
+        assert_eq!(text.matches("\"stated\":{\"direction\"").count(), 2, "{text}");
+        assert!(!text.contains("source"), "{text}");
+    }
+    let mut learned = anchored();
+    routed_with(&mut learned, Some(LEARNED_CALLEE));
+    cross(&mut learned, CALLEE, Carried::Opening, &description("198.51.100.20", 5004, ""));
+    let slot = learned.ext.as_ref().and_then(|ext| ext.get(crate::anchor::ANCHOR_EXT)).cloned();
+    assert!(serde_json::to_string(&slot).unwrap().contains("\"source\":\"learned\""));
 }

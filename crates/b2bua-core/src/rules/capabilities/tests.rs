@@ -20,6 +20,7 @@ fn declaring(caps: AdvertisedCapabilities) -> FeatureActivations {
         stated_headers: None,
         uncharged_media_legs: false,
         withhold_on_relayed_provisionals: None,
+        media_sources: None,
         advertise_capabilities: Some(AdvertiseCapabilitiesFeature {
             toward_originator: None,
             toward_originated: Some(caps),

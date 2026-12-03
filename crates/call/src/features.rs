@@ -279,6 +279,33 @@ pub struct FeatureActivations {
     /// features replace it. `None` — nothing is left behind.
     #[serde(default)]
     pub withhold_on_relayed_provisionals: Option<Vec<String>>,
+    /// How a media relay that anchors the call knows each side's media
+    /// source ([`MediaSources`]). Each decision's own: a later route's
+    /// features replace it. `None`: both sides [`MediaSource::Stated`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_sources: Option<MediaSources>,
+}
+
+/// How a media relay knows where a party's media comes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaSource {
+    /// The relay hears the party only from the address its description
+    /// states.
+    #[default]
+    Stated,
+    /// The relay takes the source the party's media comes from, and holds
+    /// to it: a party behind an address translator, whose description
+    /// states an address it does not send from.
+    Learned,
+}
+
+/// The media source of each side of a call a relay anchors: the side
+/// facing the caller, and the side facing every leg the call dials.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaSources {
+    pub caller: MediaSource,
+    pub callee: MediaSource,
 }
 
 /// A decision's header statements, one set per scope, each applied to every
@@ -409,6 +436,7 @@ mod tests {
             stated_headers: None,
             uncharged_media_legs: false,
             withhold_on_relayed_provisionals: None,
+            media_sources: None,
         }
     }
 

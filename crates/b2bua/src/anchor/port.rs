@@ -142,4 +142,13 @@ pub trait AnchorPort: Send + Sync {
 
     /// What the relay pair holds and held ([`Probe`]).
     async fn probe(&self) -> Result<Probe, Unreachable>;
+
+    /// Whether the relay can learn a side's source: a [`super::Far`] of
+    /// [`super::MediaSource::Learned`] takes effect as stated there. A port
+    /// that answers `false` holds the stated address whatever the source,
+    /// so a host gives it no route stating a learned side. A port that
+    /// wraps another answers what the wrapped one answers.
+    fn learns_sources(&self) -> bool {
+        false
+    }
 }
