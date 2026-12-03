@@ -30,7 +30,7 @@ mod heard;
 mod port;
 mod reach;
 
-pub use call::features::{MediaSource, MediaSources};
+pub use call::features::{Crossing, MediaBeforeAnswer, MediaSource, MediaSources};
 pub use commands::{state_far_addresses, AnchorObligation};
 pub use crossing::{anchor_dialled_invite, anchor_on_leg};
 pub use early::{EarlyDialog, EarlyKey, EARLY_DIALOGS_TRACKED};

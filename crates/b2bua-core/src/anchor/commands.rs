@@ -8,8 +8,8 @@ use call::{Call, CallModelState, LegState};
 
 use super::{
     anchor_of, directions, early, session_name, session_owed, set_anchor, AnchorCommand,
-    AnchorSide, AnchorSideId, CallAnchor, Direction, Far, MediaSource, MediaSources, PartyAddress,
-    Release, Statement, Told, Unaddressed,
+    AnchorSide, AnchorSideId, CallAnchor, Direction, Far, MediaBeforeAnswer, MediaSource,
+    MediaSources, PartyAddress, Release, Statement, Told, Unaddressed,
 };
 use crate::effects::{BufferedObservabilityEffect, FireAndForgetEffect, HandlerEffects};
 use crate::obligations::{Obligation, ObligationKind};
@@ -30,8 +30,10 @@ use crate::obligations::{Obligation, ObligationKind};
 /// both at its next dial, its callee side closed, and one that ends
 /// releases the session. Each side's source is the one `call`'s features
 /// state for it (`FeatureActivations::media_sources`, stated where they
-/// state none); a change of it alone is told too.
-/// Idempotent.
+/// state none); a change of it alone is told too. Before the answer each
+/// direction is bounded by what the features let cross then
+/// (`FeatureActivations::media_before_answer`, both ways where they state
+/// none). Idempotent.
 pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     if call.state != CallModelState::Active || call.a_leg.state() == LegState::Terminated {
         return;
@@ -39,10 +41,10 @@ pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     let Some(mut anchor) = anchor_of(call) else { return };
     let mut changed = !anchor.answered && early::prune(&mut anchor, call);
     let failed = !anchor.answered && attempt_failed(call);
-    let sources = media_sources(call);
+    let routed = (media_sources(call), media_before_answer(call));
     let session = session_name(call);
     let sides = [AnchorSideId::Caller, AnchorSideId::Callee];
-    for (id, now) in sides.into_iter().zip(in_effect(&anchor, sources)) {
+    for (id, now) in sides.into_iter().zip(in_effect(&anchor, routed)) {
         let Some(now) = now.filter(|_| !failed) else { continue };
         let side = anchor.side_mut(id);
         let before = side.stated.replace(now);
@@ -81,6 +83,12 @@ fn media_sources(call: &Call) -> MediaSources {
     call.features.as_ref().and_then(|f| f.media_sources).unwrap_or_default()
 }
 
+/// Which way media may cross before the answer of `call`: what the features
+/// of the route last applied state, both ways where they state none.
+fn media_before_answer(call: &Call) -> MediaBeforeAnswer {
+    call.features.as_ref().and_then(|f| f.media_before_answer).unwrap_or_default()
+}
+
 /// What the relay is to hold of each side of `anchor`, the caller side's
 /// first; `None` for a side with no far address. Before the answer the
 /// callee side's is the attached early dialog's ([`early::attached`]), else
@@ -88,14 +96,19 @@ fn media_sources(call: &Call) -> MediaSources {
 /// told anything before is closed, never left on an ended dialog's address
 /// once the call dials again ([`state_far_addresses`] tells the shell
 /// nothing while every leg dialled has ended).
-/// Before the answer both directions are narrowed by what may cross then
-/// ([`directions`]). A side receives RTCP on its RTP
+/// Before the answer both directions are narrowed by what may cross then,
+/// `before_answer` and the attached dialog's `P-Early-Media`
+/// ([`directions`]); a narrowed side keeps its party's address. A side
+/// receives RTCP on its RTP
 /// address once both parties state `a=rtcp-mux` (RFC 5761 §5.1.1). A side
 /// whose party receives at an address of another family than the side's
 /// own is closed: the relay cannot send there ([`Told::closed`]). A side
 /// holding a party knows its source as `sources` states for it; a closed
 /// side is stated.
-pub(super) fn in_effect(anchor: &CallAnchor, sources: MediaSources) -> [Option<Told>; 2] {
+pub(super) fn in_effect(
+    anchor: &CallAnchor,
+    (sources, before_answer): (MediaSources, MediaBeforeAnswer),
+) -> [Option<Told>; 2] {
     let attached = (!anchor.answered).then(|| early::attached(anchor)).flatten();
     let caller = Party::of(&anchor.caller);
     let callee = match attached.and_then(|d| d.stated) {
@@ -103,7 +116,8 @@ pub(super) fn in_effect(anchor: &CallAnchor, sources: MediaSources) -> [Option<T
         None if anchor.answered || anchor.callee.far.is_some() => Party::of(&anchor.callee),
         None => Party::unattached(anchor.callee.stated.is_some()),
     };
-    let allowed = directions::before_answer(attached.and_then(|d| d.early_media));
+    let early_media = attached.and_then(|d| d.early_media);
+    let allowed = directions::allowed(anchor.answered, early_media, before_answer);
     let [to_caller, to_callee] = directions::told(caller.direction, callee.direction, allowed);
     let muxed = caller.rtcp_mux && callee.rtcp_mux;
     [

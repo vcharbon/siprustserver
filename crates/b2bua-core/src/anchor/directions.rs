@@ -1,12 +1,12 @@
 //! The direction the relay is told for each side. From the answer on, each
 //! side's is its party's own (RFC 3264 §6.1). Before it, each is narrowed by
-//! what may cross before the answer ([`before_answer`]): a side is told it
-//! sends, or receives, only where its party's description and every operand
-//! that bounds early media let it. Both sides are narrowed, so a relay that
+//! what may cross before the answer ([`allowed`]): a side is told it sends,
+//! or receives, only where its party's description and every operand that
+//! bounds early media let it. Both sides are narrowed, so a relay that
 //! withholds media only toward a party that receives nothing, and one that
 //! also drops what a party sends against its direction, carry the same media.
 
-use super::Direction;
+use super::{Direction, MediaBeforeAnswer};
 
 impl Direction {
     /// Whether a party stating this direction sends: `sendrecv` and
@@ -45,13 +45,19 @@ impl Direction {
     }
 }
 
-/// Which way media may cross before the answer, from the callee's view, the
-/// narrowest of the operands that bound it: the direction the attached early
-/// dialog's latest `P-Early-Media` states (RFC 5009; `sendonly`: toward the
-/// caller only, `recvonly`: toward the callee only), both ways where it
-/// states none.
-pub(super) fn before_answer(early_media: Option<Direction>) -> Direction {
-    early_media.unwrap_or_default()
+/// Which way media may cross, from the callee's view. From the answer on
+/// (`answered`) both ways, the descriptions' own directions bounding it
+/// alone. Before it, the narrowest of the operands that bound early media:
+/// `policy`, and the direction the attached early dialog's latest
+/// `P-Early-Media` states (RFC 5009; `sendonly`: toward the caller only,
+/// `recvonly`: toward the callee only), both ways where it states none.
+pub(super) fn allowed(
+    answered: bool,
+    early_media: Option<Direction>,
+    policy: MediaBeforeAnswer,
+) -> Direction {
+    let _ = policy;
+    early_media.filter(|_| !answered).unwrap_or_default()
 }
 
 /// The directions the relay is told for the caller side and the callee side

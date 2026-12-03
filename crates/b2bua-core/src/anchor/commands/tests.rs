@@ -4,7 +4,8 @@ use crate::anchor::early::{self, EarlyKey, Provisional};
 use crate::anchor::tests::{addr, anchored, commands, session};
 use crate::anchor::{
     anchor_of, anchor_on_leg, set_anchor, state_far_addresses, AnchorCommand, AnchorSideId,
-    Direction, Far, MediaSource, MediaSources, PartyAddress, Statement,
+    Crossing, Direction, Far, MediaBeforeAnswer, MediaSource, MediaSources, PartyAddress,
+    Statement,
 };
 use crate::effects::{BufferedObservabilityEffect, HandlerEffects};
 use crate::rules::relay::{Author, Carried};
@@ -357,4 +358,64 @@ fn a_call_of_stated_sources_carries_no_source_in_its_record() {
     cross(&mut learned, CALLEE, Carried::Opening, &description("198.51.100.20", 5004, ""));
     let slot = learned.ext.as_ref().and_then(|ext| ext.get(crate::anchor::ANCHOR_EXT)).cloned();
     assert!(serde_json::to_string(&slot).unwrap().contains("\"source\":\"learned\""));
+}
+
+/// `call` under a route whose features let cross before the answer what
+/// `policy` states.
+fn withholding(call: &mut Call, policy: Option<MediaBeforeAnswer>) {
+    let mut features = crate::decision::default_platform_features();
+    features.media_before_answer = policy;
+    call.features = Some(features);
+}
+
+/// A call ringing under `policy`, alice told at her offer and the early
+/// dialog `fork-a` at [`BOB`]; what the relay was told, in order, then
+/// what the dialog's 2xx with no description tells it (its answer was the
+/// 183's, RFC 3264 §2).
+fn ringing_then_answered(policy: Option<MediaBeforeAnswer>) -> [Vec<AnchorCommand>; 2] {
+    let mut call = anchored();
+    withholding(&mut call, policy);
+    let caller = call.a_leg.leg_id.clone();
+    let mut early =
+        cross(&mut call, &caller, Carried::Opening, &description("192.0.2.10", 49170, ""));
+    call.b_legs.push(call::testkit::dialled_leg(CALLEE, "own-1"));
+    early.extend(commands(&early_described(&mut call, CALLEE, "fork-a", BOB)));
+    let mut anchor = anchor_of(&call).unwrap();
+    early::answered(&mut anchor, &EarlyKey::new(CALLEE, "fork-a"), None);
+    set_anchor(&mut call, &anchor);
+    [early, commands(&turn_closes(&mut call))]
+}
+
+/// A route withholding the caller's media before the answer tells her side
+/// `recvonly` from her offer and the callee's `sendonly` at its 183, at
+/// their own addresses; a 2xx with no description tells both their own
+/// direction, and nothing else changes.
+#[test]
+fn a_withholding_route_narrows_each_side_until_the_answer_tells_its_own() {
+    let caller = MediaBeforeAnswer { from_caller: Crossing::Withheld, ..Default::default() };
+    let [early, answered] = ringing_then_answered(Some(caller));
+    let narrowed = vec![
+        far(AnchorSideId::Caller, ALICE, Direction::RecvOnly),
+        far(AnchorSideId::Callee, BOB, Direction::SendOnly),
+    ];
+    assert_eq!(early, narrowed);
+    let own = vec![
+        far(AnchorSideId::Caller, ALICE, Direction::SendRecv),
+        far(AnchorSideId::Callee, BOB, Direction::SendRecv),
+    ];
+    assert_eq!(answered, own);
+}
+
+/// A route that withholds nothing, stated or not, tells the relay what a
+/// call tells it with no policy: each side once, nothing at the answer.
+#[test]
+fn a_route_that_withholds_nothing_tells_nothing_more() {
+    let none = ringing_then_answered(None);
+    assert_eq!(ringing_then_answered(Some(MediaBeforeAnswer::default())), none);
+    let [early, answered] = none;
+    let own = vec![
+        far(AnchorSideId::Caller, ALICE, Direction::SendRecv),
+        far(AnchorSideId::Callee, BOB, Direction::SendRecv),
+    ];
+    assert_eq!((early, answered), (own, vec![]));
 }

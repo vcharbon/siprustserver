@@ -284,6 +284,33 @@ pub struct FeatureActivations {
     /// features replace it. `None`: both sides [`MediaSource::Stated`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_sources: Option<MediaSources>,
+    /// Which way media may cross before the answer through a media relay
+    /// that anchors the call ([`MediaBeforeAnswer`]). Each decision's own: a
+    /// later route's features replace it. `None`: both ways
+    /// [`Crossing::Allowed`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_before_answer: Option<MediaBeforeAnswer>,
+}
+
+/// Whether media crosses one way through a media relay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Crossing {
+    /// The relay forwards it, as the other operands that bound it let it.
+    #[default]
+    Allowed,
+    /// The relay forwards none of it.
+    Withheld,
+}
+
+/// Which way media crosses before the answer: the caller's toward the
+/// callee, the callee's toward the caller. Each is narrowed further by the
+/// early dialog's `P-Early-Media` (RFC 5009) and by the parties' own
+/// directions (RFC 3264 §6.1); from the answer on it bounds nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaBeforeAnswer {
+    pub from_caller: Crossing,
+    pub from_callee: Crossing,
 }
 
 /// How a media relay knows where a party's media comes from.
@@ -437,6 +464,7 @@ mod tests {
             uncharged_media_legs: false,
             withhold_on_relayed_provisionals: None,
             media_sources: None,
+            media_before_answer: None,
         }
     }
 
@@ -478,6 +506,27 @@ mod tests {
         let mut later = features(None);
         later.latch_call_lifetime(Some(&standing));
         assert_eq!(later.stated_headers, None);
+    }
+
+    /// What may cross before the answer is each route's own, and a route
+    /// stating none writes nothing of it, so its record is the one it was
+    /// before the field existed.
+    #[test]
+    fn media_before_answer_is_each_routes_own_and_absent_when_unstated() {
+        let unstated = serde_json::to_string(&features(None)).unwrap();
+        assert!(!unstated.contains("media_before_answer"), "{unstated}");
+        let mut standing = features(None);
+        let policy =
+            MediaBeforeAnswer { from_caller: Crossing::Withheld, from_callee: Crossing::Allowed };
+        standing.media_before_answer = Some(policy);
+        let stated = serde_json::to_string(&standing).unwrap();
+        let wire = r#""media_before_answer":{"from_caller":"withheld","from_callee":"allowed"}"#;
+        assert!(stated.contains(wire), "{stated}");
+        let read: FeatureActivations = serde_json::from_str(&stated).unwrap();
+        assert_eq!(read.media_before_answer, Some(policy));
+        let mut later = features(None);
+        later.latch_call_lifetime(Some(&standing));
+        assert_eq!(later.media_before_answer, None);
     }
 
     #[test]
