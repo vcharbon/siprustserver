@@ -208,6 +208,10 @@ pub struct Ledger {
     dialogs: BTreeMap<(String, String), Vec<Seen>>,
     /// The descriptions judged.
     pub judged: usize,
+    /// The descriptions judged against an earlier one on their dialog that
+    /// changed, and that did not.
+    pub changed: usize,
+    pub repeated: usize,
 }
 
 impl Ledger {
@@ -240,6 +244,10 @@ impl Ledger {
         if let Some(before) = stream.last() {
             assert_eq!(now.identity, before.identity, "one session a dialog, {context}");
             let changed = now.rest != before.rest;
+            match changed {
+                true => self.changed += 1,
+                false => self.repeated += 1,
+            }
             let step = now.version.checked_sub(before.version);
             let fits = match (versions, changed) {
                 (_, true) => step == Some(1),

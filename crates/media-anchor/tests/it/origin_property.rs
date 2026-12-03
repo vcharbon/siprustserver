@@ -299,7 +299,9 @@ async fn step(
     }
 }
 
-async fn run_case(seed: u64, mode: Mode) {
+/// Case `seed` under `mode`; the descriptions judged that changed and that
+/// did not.
+async fn run_case(seed: u64, mode: Mode) -> (usize, usize) {
     let mut draw = Draw(seed);
     let anchored = draw.chance(1, 2);
     let rerouted = draw.chance(1, 3);
@@ -362,6 +364,7 @@ async fn run_case(seed: u64, mode: Mode) {
         .filter_map(|(party, writer)| writer.deviated.then_some(party))
         .collect();
     stage.finish(&deviating).await;
+    (j.ledger.changed, j.ledger.repeated)
 }
 
 fn seeds() -> Vec<u64> {
@@ -375,6 +378,23 @@ fn seeds() -> Vec<u64> {
 async fn by_default_each_dialog_carries_one_session_whatever_its_author_writes() {
     for seed in seeds() {
         run_case(seed, Mode::Authored).await;
+    }
+}
+
+/// The owned origin's drawn calls: the default run judges both kinds of
+/// step, a changed description (the version one up) and an unchanged one
+/// (the version kept), so neither half of the version's rule goes unjudged.
+#[tokio::test(start_paused = true)]
+async fn under_an_owned_origin_each_dialog_states_one_origin_of_the_stacks_own() {
+    let seeds = seeds();
+    let (mut changed, mut repeated) = (0, 0);
+    for &seed in &seeds {
+        let (c, r) = run_case(seed, Mode::Owned(OriginAddress::Media)).await;
+        (changed, repeated) = (changed + c, repeated + r);
+    }
+    eprintln!("origin property owned: {changed} changed, {repeated} unchanged descriptions judged");
+    if seeds.len() > 1 {
+        assert!(changed > 0 && repeated > 0, "{changed} changed, {repeated} unchanged");
     }
 }
 
@@ -406,6 +426,16 @@ async fn a_reoffer_changing_its_username_and_address(anchored: bool, mode: Mode)
     j.alice_response(&ok);
     let mut a = call.ack().await;
     s.bob.receive("ACK").await;
+    let call_ref = call::derive_call_ref("w0", a.call_id(), a.local_tag());
+    let live = s.b2bua.live_call(&call_ref).expect("the answered call is live");
+    let recorded = live.b_legs.first().and_then(|leg| leg.invite.as_ref()?.sent.clone());
+    let recorded = String::from_utf8_lossy(&recorded.expect("the leg's INVITE").image).into_owned();
+    let dialled = String::from_utf8_lossy(uas.request().body()).into_owned();
+    let dialled_origin = dialled.split("\r\n").find(|l| l.starts_with("o=")).expect("an o= line");
+    assert!(
+        recorded.contains(dialled_origin),
+        "the leg's INVITE record holds the INVITE that left"
+    );
 
     let reoffer = alice.describe(true, "sendrecv", Mutation::UsernameAndAddress);
     let mut reinvite = a.reinvite(Some(&reoffer)).await;
@@ -446,11 +476,4 @@ async fn under_an_owned_origin_a_reoffer_changing_its_username_and_address_leave
 async fn an_owned_origin_at_the_signalling_address_states_it_on_an_anchored_call() {
     let mode = Mode::Owned(OriginAddress::Signalling);
     a_reoffer_changing_its_username_and_address(true, mode).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn under_an_owned_origin_each_dialog_states_one_origin_of_the_stacks_own() {
-    for seed in seeds() {
-        run_case(seed, Mode::Owned(OriginAddress::Media)).await;
-    }
 }
