@@ -15,6 +15,7 @@ mod forked;
 mod forked_answer;
 mod forked_cancel;
 mod forked_cap;
+mod forked_closed;
 mod forked_inside;
 mod forked_property;
 mod held_party;
