@@ -461,7 +461,7 @@ fn run_case(seed: u64) {
                 case.states(side);
             }
             1..=6 => {
-                let component = if draw.below(10) < 7 { Component::Rtp } else { Component::Rtcp };
+                let component = draw.pick(&[Component::Rtp, Component::Rtcp]);
                 let kind = draw.below(5);
                 let read_before = Duration::from_millis(draw.pick(&READ_BEFORE_MS));
                 case.datagram(side, component, kind, read_before);

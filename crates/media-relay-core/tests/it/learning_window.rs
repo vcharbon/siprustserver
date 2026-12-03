@@ -11,12 +11,15 @@ use media_relay_core::{
 };
 
 use crate::support::{
-    addr, at_ms, relay, state, ALICE, BOB_OTHER_PORT, BOB_STATED, RTP_LEN, SESSION,
+    addr, at_ms, relay, state, ALICE, ALICE_RTCP, BOB_OTHER_PORT, BOB_STATED, RTCP_LEN, RTP_LEN,
+    SESSION,
 };
 
 /// Where bob's address translator sends from: neither the IP nor the port
 /// of his stated address.
 const BOB_SOURCE: &str = "198.51.100.77:40000";
+/// Where bob's translator sends his RTCP from.
+const BOB_SOURCE_RTCP: &str = "198.51.100.77:40001";
 /// A second source of no rank.
 const OTHER_SOURCE: &str = "198.51.100.79:40100";
 /// Another IP on the port of bob's stated address.
@@ -209,6 +212,20 @@ fn a_datagram_read_before_the_statement_that_opened_the_window_is_refused() {
     call.refuses(BOB_SOURCE, 13_540);
     assert_eq!(call.held(), Some(addr(ANSWERING_SOURCE)));
     assert_eq!(read_before, Verdict::Drop(DropReason::StrictSource), "read at 9 990 ms");
+}
+
+/// The window is one for the side's RTP and RTCP: an RTCP datagram at its
+/// end ends it, and an RTP datagram read before that and given after it
+/// finds the RTP source held final.
+#[test]
+fn an_rtcp_datagram_at_the_windows_end_ends_it_for_rtp_too() {
+    let mut call = Call::new();
+    call.admits(BOB_SOURCE, 200);
+    let rtcp = call.relay.on_datagram(call.b.rtcp, addr(BOB_SOURCE_RTCP), RTCP_LEN, at_ms(3_000));
+    assert_eq!(rtcp, Verdict::Forward { from: call.a.rtcp, to: addr(ALICE_RTCP) });
+    call.refuses(OTHER_SOURCE, 2_999);
+    call.alice_reaches(BOB_SOURCE, 3_010);
+    assert_eq!(call.held(), Some(addr(BOB_SOURCE)));
 }
 
 /// A party silent through the window receives at its stated address; the
