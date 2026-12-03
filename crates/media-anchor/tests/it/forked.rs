@@ -18,7 +18,11 @@ use b2bua::anchor::{
     Open, Probe, Unreachable,
 };
 use b2bua::decision::test_adapter::route_to;
-use b2bua::decision::{CallTreatment, NewCallResponse, RouteDecision, ScriptedDecisionEngine};
+use b2bua::decision::{
+    CallDecisionEngine, CallDecisionError, CallFailureRequest, CallFailureResponse,
+    CallReferRequest, CallReferResponse, CallReleaseRequest, CallReleaseResponse, CallTreatment,
+    NewCallRequest, NewCallResponse, RouteDecision, ScriptedDecisionEngine,
+};
 use b2bua_harness::{stated_by_response, B2buaSut, B2buaSutBuilder};
 use media_anchor::RelayAnchor;
 use media_harness::player::Player;
@@ -26,6 +30,7 @@ use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay_core::Side;
 use scenario_harness::{ClientInvite, Dialog, Party, ServerTxn, WaiverScope};
 use sip_message::generators::InDialogMethod;
+use tokio::sync::Notify;
 
 use crate::scene::{Anchored, ALICE_MEDIA, HOP, OFFER, SIDE_A, SIDE_B};
 
@@ -76,6 +81,46 @@ impl AnchorPort for Recording {
     }
 }
 
+/// A decision engine whose failure consult, where `hold` is set when it is
+/// asked, answers only once `answer` is notified; every other consult is the
+/// scripted engine's own.
+struct Holding {
+    inner: ScriptedDecisionEngine,
+    hold: Arc<AtomicBool>,
+    answer: Arc<Notify>,
+}
+
+#[async_trait]
+impl CallDecisionEngine for Holding {
+    async fn new_call(&self, req: NewCallRequest) -> Result<NewCallResponse, CallDecisionError> {
+        self.inner.new_call(req).await
+    }
+
+    async fn call_failure(
+        &self,
+        req: CallFailureRequest,
+    ) -> Result<CallFailureResponse, CallDecisionError> {
+        if self.hold.swap(false, Ordering::SeqCst) {
+            self.answer.notified().await;
+        }
+        self.inner.call_failure(req).await
+    }
+
+    async fn call_refer(
+        &self,
+        req: CallReferRequest,
+    ) -> Result<CallReferResponse, CallDecisionError> {
+        self.inner.call_refer(req).await
+    }
+
+    async fn call_release(
+        &self,
+        req: CallReleaseRequest,
+    ) -> Result<CallReleaseResponse, CallDecisionError> {
+        self.inner.call_release(req).await
+    }
+}
+
 /// An anchored scene whose relay port keeps the far addresses it was told,
 /// alice ringing bob, who forks.
 pub struct Forked {
@@ -86,11 +131,23 @@ pub struct Forked {
     /// Whether the next failure consult routes the call to bob again; a
     /// scene of [`ringing`](Self::ringing) consults on no failure.
     reroute: Arc<AtomicBool>,
+    /// Whether the next failure consult waits for [`dials`](Self::dials).
+    hold: Arc<AtomicBool>,
+    answer: Arc<Notify>,
 }
 
 /// A route to bob at `bob_port` whose failure is consulted.
 fn consulted_route(bob_port: u16) -> RouteDecision {
     RouteDecision { callback_context: Some("forked".into()), ..route_to("127.0.0.1", bob_port) }
+}
+
+/// What the scene asks of the next failure consult: to route the call
+/// again, to wait, and the answer it waits for.
+#[derive(Default)]
+struct Consult {
+    reroute: Arc<AtomicBool>,
+    hold: Arc<AtomicBool>,
+    answer: Arc<Notify>,
 }
 
 impl Forked {
@@ -103,32 +160,33 @@ impl Forked {
     /// [`ringing`](Self::ringing), alice's INVITE offering `offer`.
     pub async fn ringing_offering(name: &str, offer: &str) -> Self {
         let route = |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port);
-        Self::dialled(name, offer, Arc::default(), route).await
+        Self::dialled(name, offer, Consult::default(), route).await
     }
 
     /// [`ringing`](Self::ringing), each failure of a leg consulted: the
     /// consult routes the call to bob again where [`fails`](Self::fails)
     /// asks it, else lets the failure stand.
     pub async fn consulting(name: &str) -> Self {
-        let reroute = Arc::new(AtomicBool::new(false));
-        let asked = reroute.clone();
+        let consult = Consult::default();
+        let asked = consult.reroute.clone();
+        let (hold, answer) = (consult.hold.clone(), consult.answer.clone());
         let route = move |bob_port| {
-            let decision = ScriptedDecisionEngine::builder()
+            let inner = ScriptedDecisionEngine::builder()
                 .fallback(move |_| NewCallResponse::Route(consulted_route(bob_port)))
                 .on_failure(move |_| match asked.swap(false, Ordering::SeqCst) {
                     true => CallTreatment::Route(consulted_route(bob_port)),
                     false => CallTreatment::Relay { label: None },
                 })
                 .build();
-            B2buaSut::builder(Arc::new(decision))
+            B2buaSut::builder(Arc::new(Holding { inner, hold, answer }))
         };
-        Self::dialled(name, OFFER, reroute, route).await
+        Self::dialled(name, OFFER, consult, route).await
     }
 
     async fn dialled(
         name: &str,
         offer: &str,
-        reroute: Arc<AtomicBool>,
+        Consult { reroute, hold, answer }: Consult,
         route: impl FnOnce(u16) -> B2buaSutBuilder,
     ) -> Self {
         let told = Arc::new(Mutex::new(Vec::new()));
@@ -145,22 +203,43 @@ impl Forked {
             .send()
             .await;
         let uas = scene.bob.receive("INVITE").await;
-        Self { anchored, told, call, uas, reroute }
+        Self { anchored, told, call, uas, reroute, hold, answer }
     }
 
     /// Bob's 486 to the INVITE that rings: on a [`consulting`](Self::consulting)
     /// scene, where `rerouted` the consult dials bob again and his new INVITE
     /// rings, else alice gets the 486.
     pub async fn fails(&mut self, rerouted: bool) {
-        self.reroute.store(rerouted, Ordering::SeqCst);
-        self.uas.respond(486, "Busy Here").await;
-        self.anchored.scene.bob.receive("ACK").await;
         match rerouted {
-            true => self.uas = self.anchored.scene.bob.receive("INVITE").await,
+            true => {
+                self.fails_consulted().await;
+                self.dials().await;
+            }
             false => {
+                self.uas.respond(486, "Busy Here").await;
+                self.anchored.scene.bob.receive("ACK").await;
                 self.call.expect(486).await;
+                self.anchored.scene.h.advance(HOP).await;
             }
         }
+    }
+
+    /// Bob's 486 to the INVITE that rings, on a
+    /// [`consulting`](Self::consulting) scene: its consult, which routes the
+    /// call to bob again, is pending until [`dials`](Self::dials).
+    pub async fn fails_consulted(&mut self) {
+        self.reroute.store(true, Ordering::SeqCst);
+        self.hold.store(true, Ordering::SeqCst);
+        self.uas.respond(486, "Busy Here").await;
+        self.anchored.scene.bob.receive("ACK").await;
+        self.anchored.scene.h.advance(HOP).await;
+    }
+
+    /// The pending consult of [`fails_consulted`](Self::fails_consulted)
+    /// answers: bob's new INVITE rings.
+    pub async fn dials(&mut self) {
+        self.answer.notify_one();
+        self.uas = self.anchored.scene.bob.receive("INVITE").await;
         self.anchored.scene.h.advance(HOP).await;
     }
 

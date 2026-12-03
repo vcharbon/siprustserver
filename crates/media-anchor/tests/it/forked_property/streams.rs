@@ -21,8 +21,13 @@
 //! caller plays a stream of her own from the re-route to the answer, and on
 //! that stream alone the `media-direction` rule is waived.
 //!
+//! The caller plays a new stream at each change of the dialog attached and
+//! at the answer, so each of her streams before the answer reaches one early
+//! dialog. On those streams alone the `media-sequence` rule is waived: her
+//! stream toward one dialog skips nothing another took.
+//!
 //! Every other stream, and every stream after the answer, stays gated; the
-//! sets of streams never meet.
+//! sets of streams the other rules waive never meet.
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -46,6 +51,9 @@ const RETURNED_RULE: &str = "media-direction";
 /// The rule waived on the caller's stream from a re-route past a narrowing
 /// to the answer.
 const REROUTED_RULE: &str = "media-direction";
+
+/// The rule waived on the caller's streams before the answer.
+const SEQUENCE_RULE: &str = "media-sequence";
 
 /// The relay's party name.
 const RELAY: &str = "relay";
@@ -85,19 +93,25 @@ impl CallerUnder {
     }
 }
 
-/// Each party's last play, by the fork's index (the caller's apart), and
+/// Where the caller's stream goes: the callee side's address and whether
+/// the call is answered.
+pub type Toward = (SocketAddr, bool);
+
+/// Each party's last play, by the player's index (the caller's apart), and
 /// the SSRCs of every stream played while not attached, while attached,
-/// while a returned dialog is attached, and the caller's in a re-route's
-/// window past a narrowing.
+/// while a returned dialog is attached, the caller's in a re-route's window
+/// past a narrowing, and the caller's before the answer.
 #[derive(Debug, Default)]
 pub struct Streams {
     last: Vec<Option<Under>>,
-    caller_last: Option<CallerUnder>,
+    caller_last: Option<(CallerUnder, Toward)>,
     detached: BTreeSet<u32>,
     attached: BTreeSet<u32>,
     returned: BTreeSet<u32>,
     rerouted: BTreeSet<u32>,
     caller_gated: BTreeSet<u32>,
+    caller_early: BTreeSet<u32>,
+    caller_answered: BTreeSet<u32>,
 }
 
 /// The waived findings of a run, by whom they charge or the stream's shape.
@@ -107,6 +121,7 @@ pub struct Waived {
     pub relay: u64,
     pub returned: u64,
     pub rerouted: u64,
+    pub sequence: u64,
 }
 
 /// `player`'s play of `samples` to `to`, a new stream (its SSRC then) when
@@ -168,18 +183,29 @@ impl Streams {
     }
 
     /// The caller, on `player`, plays `samples` to `to`, `under` what she
-    /// plays: a new stream when that differs from her last play, its
-    /// `media-direction` waived unless `Gated`.
+    /// plays, `toward` the callee side's address, answered or not: a new
+    /// stream when either differs from her last play, its `media-direction`
+    /// waived unless `Gated`, its `media-sequence` before the answer.
     pub fn caller(
         &mut self,
         h: &Harness,
         player: &Player,
-        under: CallerUnder,
+        (under, toward): (CallerUnder, Toward),
         said: (Vec<i16>, SocketAddr),
     ) -> JoinHandle<Sent> {
-        let restart = self.caller_last.is_some_and(|was| was != under);
+        let restart = self.caller_last.is_some_and(|was| was != (under, toward));
         let (play, ssrc) = played(player, restart, said);
-        self.caller_last = Some(under);
+        self.caller_last = Some((under, toward));
+        match toward.1 {
+            true => {
+                self.caller_answered.insert(ssrc);
+            }
+            false => {
+                if self.caller_early.insert(ssrc) {
+                    waive_sequence(h, ssrc);
+                }
+            }
+        }
         match under {
             CallerUnder::Returned => {
                 if self.returned.insert(ssrc) {
@@ -198,7 +224,8 @@ impl Streams {
         play
     }
 
-    /// The streams waived never carry a packet played under another set.
+    /// The streams waived never carry a packet played under another set, and
+    /// the caller's before the answer none after it.
     pub fn assert_apart(&self) {
         let sets =
             [&self.detached, &self.attached, &self.returned, &self.rerouted, &self.caller_gated];
@@ -210,6 +237,10 @@ impl Streams {
                 );
             }
         }
+        assert!(
+            self.caller_early.is_disjoint(&self.caller_answered),
+            "a caller's stream played before and after the answer"
+        );
     }
 
     /// The findings of `report` its waivers covered, by whom they charge or
@@ -219,7 +250,9 @@ impl Streams {
         for f in report.media_findings().iter().filter(|f| f.gates()) {
             let Some(ssrc) = f.ssrc.map(|s| s.get()) else { continue };
             let shape = (f.rule().token(), f.kind.name());
-            if self.returned.contains(&ssrc) && shape.0 == RETURNED_RULE {
+            if self.caller_early.contains(&ssrc) && shape.0 == SEQUENCE_RULE {
+                waived.sequence += 1;
+            } else if self.returned.contains(&ssrc) && shape.0 == RETURNED_RULE {
                 waived.returned += 1;
             } else if self.rerouted.contains(&ssrc) && shape.0 == REROUTED_RULE {
                 waived.rerouted += 1;
@@ -260,6 +293,13 @@ fn waive(h: &Harness, party: &str, ssrc: u32) {
 fn waive_returned(h: &Harness, party: &str, ssrc: u32) {
     let why = "a dialog the cap dropped comes back new to the core, its earlier P-Early-Media kept by the media rules";
     h.waive(WaiverScope::rule(RETURNED_RULE, why).on_party(party).on_stream(ssrc).conditional());
+}
+
+/// The waiver of the caller's stream `ssrc`, played before the answer toward
+/// one early dialog.
+fn waive_sequence(h: &Harness, ssrc: u32) {
+    let why = "the caller's stream before the answer reaches the one early dialog attached";
+    h.waive(WaiverScope::rule(SEQUENCE_RULE, why).on_party(RELAY).on_stream(ssrc).conditional());
 }
 
 /// The waiver of the caller's stream `ssrc`, played from a re-route past an

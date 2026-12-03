@@ -2,18 +2,21 @@
 //! sequences on three forks of reliable and unreliable provisionals, with
 //! and without a description, each `P-Early-Media` value or none, on an
 //! 18x, on the 200 to the caller's PRACK, on the 200 to her UPDATE and on
-//! the callee's own early UPDATE; 199s; an optional crowd of six more
-//! described dialogs, which fills the table; then a 2xx from a live fork,
-//! with its description, with none after a reliable answer, or stating a
-//! hold, or the leg's failure, its consult letting it stand or, on the first
-//! attempt, routing the call again to a callee that forks the same way: a
-//! second attempt of its own three forks. The test keeps its own table of
-//! what it sent ([`model`]) and asserts after every step that the relay's
-//! callee side was last told what the table expects, that a side is told
-//! only when what it holds changes, and that the dialogs the table drops are
-//! counted. The parties speak as their directions allow while one of the
-//! forks is attached, so the media rules judge every relay decision. Each
-//! case runs a full call, terminated and reaped, the RFC audit on.
+//! the callee's own early UPDATE; a fork's unreliable preview at another
+//! address before its reliable answer; 199s; an optional crowd of six more described dialogs, which
+//! fills the table; then a 2xx from a live fork, with its description, with
+//! none after a reliable answer, or stating a hold, or the leg's failure,
+//! its consult letting it stand or, on the first attempt, routing the call
+//! again to a callee that forks the same way: a second attempt of its own
+//! three forks. The test keeps its own table of what it sent ([`model`]) and
+//! asserts after every step, from the INVITE to the call's end, the failure
+//! and its pending consult included, that each relay side was last told what
+//! the table expects, in address and direction, that it was told once per
+//! change and never else, and that the dialogs the table drops and each
+//! closing of the callee side are counted. The parties speak as their
+//! directions allow while one of the forks is attached, so the media rules
+//! judge every relay decision. Each case runs a full call, terminated and
+//! reaped, the RFC audit on.
 //!
 //! `FORKED_PROPERTY_SEED=n` runs case `n` alone; else the cases
 //! `0..FORKED_PROPERTY_CASES` (default [`CASES`]) run in turn.
@@ -26,12 +29,11 @@ use std::net::SocketAddr;
 use b2bua::anchor::{AnchorSideId, Direction};
 use media_harness::player::Player;
 use media_harness::{reference_clip, ClipName};
-use scenario_harness::WaiverScope;
 use sip_message::generators::InDialogMethod;
 
 use crate::forked::{answer, Forked, FORK_A, FORK_B};
 use crate::scene::{ALICE_MEDIA, HOP, SIDE_A, SIDE_B};
-use model::{narrowed, Held, Model};
+use model::{narrowed, toward_caller, Held, Model};
 use streams::{CallerUnder, Streams, Waived};
 
 /// The cases one run draws by default.
@@ -40,19 +42,26 @@ const CASES: u64 = 48;
 /// Fork C's media address (RFC 5737).
 const FORK_C: &str = "198.51.100.22:5008";
 
-/// Each attempt's three forks: tag, media address (RFC 5737) and media party.
-const ATTEMPTS: [[(&str, &str, &str); 3]; 2] = [
+/// One fork of an attempt: its tag, and its two media addresses (RFC 5737)
+/// with the media party at each.
+type Planned = (&'static str, [&'static str; 2], [&'static str; 2]);
+
+/// Each attempt's three forks.
+const ATTEMPTS: [[Planned; 3]; 2] = [
     [
-        ("fork-a", FORK_A, "fork-a-media"),
-        ("fork-b", FORK_B, "fork-b-media"),
-        ("fork-c", FORK_C, "fork-c-media"),
+        ("fork-a", [FORK_A, "198.51.100.20:5040"], ["fork-a-media", "fork-a2-media"]),
+        ("fork-b", [FORK_B, "198.51.100.21:5042"], ["fork-b-media", "fork-b2-media"]),
+        ("fork-c", [FORK_C, "198.51.100.22:5044"], ["fork-c-media", "fork-c2-media"]),
     ],
     [
-        ("fork-d", "198.51.100.23:5010", "fork-d-media"),
-        ("fork-e", "198.51.100.24:5012", "fork-e-media"),
-        ("fork-f", "198.51.100.25:5014", "fork-f-media"),
+        ("fork-d", ["198.51.100.23:5010", "198.51.100.23:5046"], ["fork-d-media", "fork-d2-media"]),
+        ("fork-e", ["198.51.100.24:5012", "198.51.100.24:5048"], ["fork-e-media", "fork-e2-media"]),
+        ("fork-f", ["198.51.100.25:5014", "198.51.100.25:5050"], ["fork-f-media", "fork-f2-media"]),
     ],
 ];
+
+/// The version of a fork's first description (RFC 4566 §5.2).
+const FIRST_VERSION: u32 = 2808844564;
 
 /// The dialogs of the crowd: with two described forks they fill the table.
 const CROWD: usize = 6;
@@ -104,10 +113,13 @@ enum Step {
         early_media: Option<Direction>,
         on_prack: Option<Direction>,
     },
+    /// An unreliable provisional; where `moves`, its description states the
+    /// fork's other address.
     Unreliable {
         fork: usize,
         described: bool,
         early_media: Option<Direction>,
+        moves: bool,
     },
     CallerUpdate {
         fork: usize,
@@ -142,8 +154,11 @@ enum Answer {
 #[derive(Clone, Debug)]
 struct Fork {
     tag: &'static str,
-    at: &'static str,
-    party: &'static str,
+    at: [&'static str; 2],
+    party: [&'static str; 2],
+    /// Which of its two addresses it describes.
+    slot: usize,
+    version: u32,
     rseq: u32,
     a_tag: Option<String>,
     reliable_answer: bool,
@@ -153,11 +168,13 @@ struct Fork {
 }
 
 impl Fork {
-    fn new(tag: &'static str, at: &'static str, party: &'static str) -> Self {
+    fn new((tag, at, party): Planned) -> Self {
         Self {
             tag,
             at,
             party,
+            slot: 0,
+            version: FIRST_VERSION,
             rseq: 0,
             a_tag: None,
             reliable_answer: false,
@@ -168,7 +185,18 @@ impl Fork {
     }
 
     fn addr(&self) -> SocketAddr {
-        self.at.parse().unwrap()
+        self.at.get(self.slot).copied().unwrap_or(FORK_A).parse().unwrap()
+    }
+
+    /// Its description as it stands, with `extra`.
+    fn description(&self, extra: &str) -> String {
+        described(self.tag, &self.addr().to_string(), self.version, extra)
+    }
+
+    /// It describes its other address, in a new version of its description.
+    fn moves(&mut self) {
+        self.slot = 1 - self.slot;
+        self.version += 1;
     }
 }
 
@@ -176,7 +204,9 @@ impl Fork {
 /// that plans the crowd (`planned`) has fork C state no description before
 /// its 2xx, so the described dialogs never pass the cap; `crowd` is whether
 /// the crowd is still to come. A failure of the `first` attempt alone may be
-/// routed again.
+/// routed again. A fork previews another address only before its reliable
+/// answer: a description in a later response to the INVITE repeats that
+/// answer (RFC 3261 §13.2.1).
 fn draw_step(
     draw: &mut Draw,
     forks: &[Fork],
@@ -214,11 +244,15 @@ fn draw_step(
             early_media: draw.early_media(),
             on_prack: if draw.chance(1, 4) { Some(draw.direction()) } else { None },
         },
-        4 | 5 => Step::Unreliable {
-            fork,
-            described: may_describe && draw.chance(2, 3),
-            early_media: draw.early_media(),
-        },
+        4 | 5 => {
+            let described = may_describe && draw.chance(2, 3);
+            Step::Unreliable {
+                fork,
+                described,
+                early_media: draw.early_media(),
+                moves: described && !f.reliable_answer && draw.chance(1, 2),
+            }
+        }
         6 if f.a_tag.is_some() => Step::CallerUpdate { fork, early_media: draw.direction() },
         7 if f.a_tag.is_some() && !f.updated => {
             Step::CalleeUpdate { fork, early_media: draw.direction() }
@@ -246,23 +280,15 @@ fn pem(early_media: Option<Direction>) -> Vec<(&'static str, &'static str)> {
 
 /// Fork `tag`'s description at `at`, its version `version`, with `extra`.
 fn described(tag: &str, at: &str, version: u32, extra: &str) -> String {
-    answer(tag, at).replace("2808844564 2808844564", &format!("2808844564 {version}")) + extra
-}
-
-/// The caller's direction under the attached dialog's early media.
-fn reversed(direction: Direction) -> Direction {
-    match direction {
-        Direction::SendOnly => Direction::RecvOnly,
-        Direction::RecvOnly => Direction::SendOnly,
-        other => other,
-    }
+    let first = format!("{FIRST_VERSION} {FIRST_VERSION}");
+    answer(tag, at).replace(&first, &format!("{FIRST_VERSION} {version}")) + extra
 }
 
 fn sends(direction: Direction) -> bool {
     matches!(direction, Direction::SendRecv | Direction::SendOnly)
 }
 
-/// What the callee side was told, as the table names it.
+/// What a side was told, as the table names it.
 fn as_held(rtp: SocketAddr, direction: Direction) -> Held {
     if rtp.ip().is_unspecified() && direction == Direction::Inactive {
         Held::Closed
@@ -293,84 +319,67 @@ impl Case {
     }
 }
 
-/// The checks after a step: what the callee side was last told is the
-/// table's, a side is told again only when what it holds changes, and the
-/// dialogs the table drops and each closing of the callee side are counted.
-fn check(forked: &Forked, model: &Model, case: &Case, told_before: (usize, usize)) {
+/// The checks at a point of the call: what each side was last told is the
+/// table's, each side was told once per change of what it holds and never
+/// else, and the dialogs the table drops and each closing of the callee side
+/// are counted.
+fn check(forked: &Forked, model: &Model, case: &Case, at: &str) {
+    let what = |check: &str| case.fail(&format!("{at}: {check}"));
     let callee = told(forked, AnchorSideId::Callee);
     let caller = told(forked, AnchorSideId::Caller);
-    assert_eq!(
-        callee.last().copied(),
-        model.held,
-        "{}",
-        case.fail("the callee side's last statement")
-    );
-    assert_eq!(
-        callee.len(),
-        model.changes,
-        "{}",
-        case.fail("the callee side told once per change")
-    );
-    for pair in caller.get(told_before.1.saturating_sub(1)..).unwrap_or_default().windows(2) {
-        assert_ne!(
-            pair.first(),
-            pair.get(1),
-            "{}",
-            case.fail("the caller side told again unchanged")
-        );
-    }
-    if let (Some(attached), false) = (model.attached(), model.answered) {
-        let expected =
-            Held::At(ALICE_MEDIA.parse().unwrap(), reversed(narrowed(attached.early_media)));
-        assert_eq!(
-            caller.last().copied(),
-            Some(expected),
-            "{}",
-            case.fail("the caller side's direction")
-        );
-    }
+    assert_eq!(callee.last().copied(), model.callee.held, "{}", what("the callee side's last"));
+    assert_eq!(callee.len(), model.callee.changes, "{}", what("the callee side once per change"));
+    assert_eq!(caller.last().copied(), model.caller.held, "{}", what("the caller side's last"));
+    assert_eq!(caller.len(), model.caller.changes, "{}", what("the caller side once per change"));
     let metrics = forked.anchored.scene.b2bua.metrics();
-    assert_eq!(
-        metrics.early_dialogs_untracked_total(),
-        model.untracked,
-        "{}",
-        case.fail("untracked dialogs")
-    );
+    assert_eq!(metrics.early_dialogs_untracked_total(), model.untracked, "{}", what("untracked"));
     assert_eq!(
         metrics.early_answers_closed_total(),
         model.closed_at_answer,
         "{}",
-        case.fail("closed answers")
+        what("closed answers")
     );
-    assert_eq!(metrics.anchor_sides_closed_total(), model.closings, "{}", case.fail("closings"));
+    assert_eq!(metrics.anchor_sides_closed_total(), model.closings, "{}", what("closings"));
+}
+
+/// The players of one attempt's forks, two to a fork: one at each of its
+/// addresses.
+struct Voices(Vec<Player>);
+
+impl Voices {
+    /// Fork `i`'s player at the address it describes, and its index.
+    fn of(&self, i: usize, fork: &Fork) -> Option<(usize, &Player)> {
+        let index = i * 2 + fork.slot;
+        self.0.get(index).map(|p| (index, p))
+    }
 }
 
 /// The parties speak for 2 s as their directions allow, while one of the
 /// attempt's three forks is attached or answered: the media rules judge
-/// what the relay forwards. `voices` are alice's player and those of the
-/// attempt's forks, whose streams are counted from `base`. A fork's stream
-/// is new at each change of its attachment, and the caller's and the
-/// attached fork's while a dialog the cap dropped earlier is attached; the
-/// caller's also from a re-route past a narrowing to the answer
-/// ([`Streams`]).
+/// what the relay forwards. `voices` are the players of the attempt's
+/// forks, whose streams are counted from `base`. A fork's stream is new at
+/// each change of its attachment, and the caller's at each change of the
+/// dialog attached and at the answer; the caller's and the attached fork's
+/// also while a dialog the cap dropped earlier is attached, and the
+/// caller's from a re-route past a narrowing to the answer ([`Streams`]).
 async fn speak(
     forked: &Forked,
     (model, forks): (&Model, &[Fork]),
-    (alice, voices): (&Player, &[Player]),
+    (alice, voices): (&Player, &Voices),
     streams: &mut Streams,
     base: usize,
 ) {
-    let Some(Held::At(at, callee_direction)) = model.held else { return };
+    let Some(Held::At(at, callee_direction)) = model.callee.held else { return };
     let Some(attached) = forks.iter().take(3).position(|f| f.addr() == at) else { return };
     let returned = !model.answered
         && forks.get(attached).and_then(|f| model.dialog(f.tag)).is_some_and(|d| d.returned);
     let clips = [ClipName::Bob, ClipName::Charlie, ClipName::Bob];
     let h = &forked.anchored.scene.h;
     let mut plays = Vec::new();
-    if sends(reversed(callee_direction)) {
+    if sends(toward_caller(Some(callee_direction))) {
         let said = (reference_clip(ClipName::Alice), forked.anchored.at(SIDE_A));
         let under = CallerUnder::of(returned, model.rerouted_past_narrowing && !model.answered);
-        plays.push(streams.caller(h, alice, under, said));
+        plays.push(streams.caller(h, alice, (under, (at, model.answered)), said));
     }
     for (i, fork) in forks.iter().take(3).enumerate() {
         let own = model.dialog(fork.tag).map(|d| d.early_media);
@@ -381,10 +390,11 @@ async fn speak(
                 && model.dialog(fork.tag).is_some_and(|d| d.described)
                 && own.is_some_and(|em| sends(narrowed(em)))
         };
-        if let (true, Some(player), Some(clip)) = (may, voices.get(i), clips.get(i)) {
+        if let (true, Some((index, player)), Some(clip)) = (may, voices.of(i, fork), clips.get(i)) {
             let said = (reference_clip(*clip), forked.anchored.at(SIDE_B));
             let under = (i == attached, returned);
-            plays.push(streams.play(h, (base + i, fork.party), player, under, said));
+            let party = fork.party.get(fork.slot).copied().unwrap_or_default();
+            plays.push(streams.play(h, (base + index, party), player, under, said));
         }
     }
     forked.anchored.scene.h.advance(std::time::Duration::from_secs(2)).await;
@@ -394,18 +404,39 @@ async fn speak(
     forked.anchored.scene.h.advance(HOP * 2).await;
 }
 
-/// Plays step `step` on the wire and in the table.
+/// The callee's early UPDATE from fork `f`, carrying `early_media`, which
+/// the table takes as the UPDATE is relayed, checked then and once the
+/// caller's 200 crossed.
+async fn callee_updates(
+    (forked, model, case): (&mut Forked, &mut Model, &Case),
+    f: &mut Fork,
+    early_media: Direction,
+) {
+    f.updated = true;
+    forked.uas.adopt_to_tag(f.tag);
+    let mut bobs = forked.uas.dialog();
+    let (name, value) = pem(Some(early_media)).into_iter().next().unwrap_or_default();
+    let mut update =
+        bobs.send_request(InDialogMethod::Update).with_header(name, value).send().await;
+    let mut hers = forked.anchored.scene.alice.receive("UPDATE").await;
+    model.states_inside(f.tag, f.addr(), false, Some(early_media));
+    check(forked, model, case, "at the UPDATE relayed");
+    hers.respond(200, "OK").await;
+    update.expect(200).await;
+    forked.anchored.scene.h.advance(HOP).await;
+}
+
+/// Plays step `step`, the last of `case`, on the wire and in the table.
 async fn play(
-    forked: &mut Forked,
-    model: &mut Model,
+    (forked, model): (&mut Forked, &mut Model),
     forks: &mut Vec<Fork>,
-    step: &Step,
+    (step, case): (&Step, &Case),
 ) -> Option<scenario_harness::Dialog> {
     match step.clone() {
         Step::Reliable { fork, described: with, early_media, on_prack } => {
             let f = forks.get_mut(fork)?;
             f.rseq += 1;
-            let sdp = with.then(|| answer(f.tag, f.at));
+            let sdp = with.then(|| f.description(""));
             let code = if with { 183 } else { 180 };
             let a_tag = forked
                 .says_pracked(
@@ -422,11 +453,14 @@ async fn play(
             let (tag, at) = (f.tag, f.addr());
             model.states(tag, at, with, early_media);
             if let Some(on_prack) = on_prack {
-                model.states_inside(tag, at, on_prack);
+                model.states_inside(tag, at, false, Some(on_prack));
             }
         }
-        Step::Unreliable { fork, described: with, early_media } => {
+        Step::Unreliable { fork, described: with, early_media, moves } => {
             let f = forks.get_mut(fork)?;
+            if moves {
+                f.moves();
+            }
             let mut said = forked
                 .uas
                 .respond(if with { 183 } else { 180 }, "Session Progress")
@@ -435,7 +469,7 @@ async fn play(
                 said = said.with_header(name, value);
             }
             match with {
-                true => said.with_sdp(&answer(f.tag, f.at)).await,
+                true => said.with_sdp(&f.description("")).await,
                 false => said.await,
             }
             forked.call.expect(if with { 183 } else { 180 }).await;
@@ -446,20 +480,11 @@ async fn play(
         Step::CallerUpdate { fork, early_media } => {
             let f = forks.get(fork)?;
             forked.updates(f.a_tag.as_deref()?, &pem(Some(early_media))).await;
-            model.states_inside(f.tag, f.addr(), early_media);
+            model.states_inside(f.tag, f.addr(), false, Some(early_media));
         }
         Step::CalleeUpdate { fork, early_media } => {
             let f = forks.get_mut(fork)?;
-            f.updated = true;
-            forked.uas.adopt_to_tag(f.tag);
-            let mut bobs = forked.uas.dialog();
-            let (name, value) = pem(Some(early_media)).into_iter().next()?;
-            let mut update =
-                bobs.send_request(InDialogMethod::Update).with_header(name, value).send().await;
-            forked.anchored.scene.alice.receive("UPDATE").await.respond(200, "OK").await;
-            update.expect(200).await;
-            forked.anchored.scene.h.advance(HOP).await;
-            model.states_inside(f.tag, f.addr(), early_media);
+            callee_updates((forked, model, case), f, early_media).await;
         }
         Step::Ends { fork } => {
             let f = forks.get_mut(fork)?;
@@ -480,7 +505,7 @@ async fn play(
                     "198.51.100.46:5004",
                 ]
                 .get(n)?;
-                let mut fork = Fork::new(tag, at, tag);
+                let mut fork = Fork::new((tag, [at, at], [tag, tag]));
                 fork.rseq = 1;
                 forked.says(183, tag, 1, Some(&answer(tag, at)), &[]).await;
                 model.states(tag, fork.addr(), true, None);
@@ -490,66 +515,67 @@ async fn play(
         Step::Answers { fork, sdp } => {
             let f = forks.get(fork)?;
             let (body, direction) = match sdp {
-                Answer::Own => (Some(answer(f.tag, f.at)), Some(Direction::SendRecv)),
+                Answer::Own => (Some(f.description("")), Some(Direction::SendRecv)),
                 Answer::Repeated => (None, None),
-                Answer::Hold => (
-                    Some(described(f.tag, f.at, 2808844565, "a=sendonly\r\n")),
-                    Some(Direction::SendOnly),
-                ),
+                Answer::Hold => {
+                    let mut held = f.clone();
+                    held.version += 1;
+                    (Some(held.description("a=sendonly\r\n")), Some(Direction::SendOnly))
+                }
             };
             let dialog = forked.answers(f.tag, body.as_deref()).await;
             model.answers(f.tag, f.addr(), direction);
             return Some(dialog);
         }
-        Step::Fails { rerouted } => {
-            forked.fails(rerouted).await;
-            model.fails(rerouted);
+        Step::Fails { rerouted: false } => {
+            forked.fails(false).await;
+            model.fails(false);
+        }
+        Step::Fails { rerouted: true } => {
+            forked.fails_consulted().await;
+            model.fails(true);
         }
     }
     None
 }
 
 /// Case `seed`: its draws, played and checked step by step, then the call
-/// ended and the run's verdicts.
+/// ended, checked once more, and the run's verdicts.
 async fn run_case(seed: u64) {
     let mut draw = Draw(seed);
     let mut forked = Forked::consulting(&format!("anchored-forked-property-{seed}")).await;
-    let why = "the relay's callee side is attached to one early dialog at a time";
-    forked
-        .anchored
-        .scene
-        .h
-        .waive(WaiverScope::rule("media-sequence", why).on_party("relay").conditional());
     let alice = forked.anchored.player("alice-media", ALICE_MEDIA).await;
     let (mut forks, mut voices) = attempt(&forked, 0).await;
     let mut retired = Vec::new();
-    let mut model = Model::default();
+    let mut model = Model::new(ALICE_MEDIA.parse().unwrap());
     let mut planned = draw.chance(1, 3);
     let mut crowd = planned;
     let mut case = Case { seed, steps: Vec::new() };
+    check(&forked, &model, &case, "at the INVITE");
     let mut streams = Streams::default();
     let mut answered;
     let (mut n, mut tried) = (0, 0);
     loop {
         let step = draw_step(&mut draw, &forks, (planned, &mut crowd), (n, tried == 0));
-        let told_before =
-            (told(&forked, AnchorSideId::Callee).len(), told(&forked, AnchorSideId::Caller).len());
         case.steps.push(step.clone());
-        answered = play(&mut forked, &mut model, &mut forks, &step).await;
-        check(&forked, &model, &case, told_before);
+        answered = play((&mut forked, &mut model), &mut forks, (&step, &case)).await;
+        check(&forked, &model, &case, "after the step");
         match step {
             Step::Fails { rerouted: false } => break,
             Step::Fails { rerouted: true } => {
+                forked.dials().await;
+                model.dials();
+                check(&forked, &model, &case, "at the next dial");
                 tried += 1;
                 (n, planned, crowd) = (0, false, false);
                 let (next, spoken) = attempt(&forked, tried).await;
                 forks = next;
-                retired.extend(std::mem::replace(&mut voices, spoken));
+                retired.extend(std::mem::replace(&mut voices, spoken).0);
                 continue;
             }
             _ => {}
         }
-        let base = tried * 3;
+        let base = tried * 6;
         speak(&forked, (&model, &forks), (&alice, &voices), &mut streams, base).await;
         if matches!(step, Step::Answers { .. }) {
             break;
@@ -558,30 +584,36 @@ async fn run_case(seed: u64) {
     }
     eprintln!("forked property seed {seed}: {:?}", case.steps);
     streams.assert_apart();
-    for player in std::iter::once(alice).chain(retired).chain(voices) {
+    for player in std::iter::once(alice).chain(retired).chain(voices.0) {
         player.stop().await;
     }
     if let Some(mut dialog) = answered {
         forked.anchored.scene.hangup(&mut dialog).await;
     }
+    forked.anchored.scene.h.advance(HOP).await;
+    check(&forked, &model, &case, "at the call's end");
     let report = forked.anchored.finish().await;
-    let Waived { fork, relay, returned, rerouted } = streams.waived(&report);
+    let Waived { fork, relay, returned, rerouted, sequence } = streams.waived(&report);
     let armed = model.rerouted_past_narrowing;
     eprintln!(
         "forked property seed {seed}: waived fork-charged {fork}, relay-charged {relay}, \
-         returned {returned}, rerouted {rerouted}; re-routed past a narrowing {armed}"
+         returned {returned}, rerouted {rerouted}, sequence {sequence}; \
+         re-routed past a narrowing {armed}"
     );
 }
 
 /// Attempt `tried`'s three forks and their players.
-async fn attempt(forked: &Forked, tried: usize) -> (Vec<Fork>, Vec<Player>) {
+async fn attempt(forked: &Forked, tried: usize) -> (Vec<Fork>, Voices) {
     let mut forks = Vec::new();
     let mut voices = Vec::new();
-    for (tag, at, party) in ATTEMPTS.get(tried).copied().unwrap_or_default() {
-        voices.push(forked.anchored.player(party, at).await);
-        forks.push(Fork::new(tag, at, party));
+    for planned in ATTEMPTS.get(tried).copied().unwrap_or_default() {
+        let (_, at, party) = planned;
+        for (party, at) in party.into_iter().zip(at) {
+            voices.push(forked.anchored.player(party, at).await);
+        }
+        forks.push(Fork::new(planned));
     }
-    (forks, voices)
+    (forks, Voices(voices))
 }
 
 #[tokio::test(start_paused = true)]
