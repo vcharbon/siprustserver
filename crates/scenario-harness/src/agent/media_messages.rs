@@ -2,7 +2,7 @@
 //! carried them: every copy of one message (a proxy's forward, a
 //! retransmission) folded into one, sent when its author first sent it and
 //! known when its taker first received it, the bytes of its first copy
-//! kept.
+//! kept; a sender's later message of other bytes is another message.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -31,22 +31,25 @@ fn identity(raw: &[u8]) -> Identity {
 
 /// The messages of `entries` in the order their first copies were sent.
 /// A message's author sent the copy no other copy reached; its taker took
-/// the copy that reached no one who sent another.
+/// the copy that reached no one who sent another. A copy whose sender sent
+/// another copy of other bytes is a message of its own ([`another_send`]).
 pub(super) fn messages(entries: &[RecordedSipEntry]) -> Vec<Message<'_>> {
-    let mut groups: BTreeMap<Identity, Vec<&RecordedSipEntry>> = BTreeMap::new();
-    let mut order: Vec<Identity> = Vec::new();
+    let mut latest: BTreeMap<Identity, usize> = BTreeMap::new();
+    let mut groups: Vec<Vec<&RecordedSipEntry>> = Vec::new();
     for entry in entries {
         let id = identity(&entry.raw);
-        let copies = groups.entry(id.clone()).or_default();
-        if copies.is_empty() {
-            order.push(id);
+        let joined = latest.get(&id).and_then(|&at| groups.get_mut(at));
+        match joined {
+            Some(copies) if !another_send(copies, entry) => copies.push(entry),
+            _ => {
+                latest.insert(id, groups.len());
+                groups.push(vec![entry]);
+            }
         }
-        copies.push(entry);
     }
-    order
+    groups
         .iter()
-        .filter_map(|id| {
-            let copies = groups.get(id)?;
+        .filter_map(|copies| {
             let first = copies.first()?;
             let senders: Vec<SocketAddr> = copies.iter().map(|c| c.from).collect();
             let takers: Vec<SocketAddr> = copies.iter().map(|c| c.to).collect();
@@ -64,4 +67,12 @@ pub(super) fn messages(entries: &[RecordedSipEntry]) -> Vec<Message<'_>> {
             Some(Message { raw: &first.raw, at: Instants { sent_ms, delivered_ms } })
         })
         .collect()
+}
+
+/// Whether `entry` is another message than the one `copies` carry: its
+/// sender sent one of them with other bytes. A retransmission repeats its
+/// bytes and a forward leaves another sender, so two provisionals of one
+/// dialog alike but for a header (`P-Early-Media`) stay two messages.
+fn another_send(copies: &[&RecordedSipEntry], entry: &RecordedSipEntry) -> bool {
+    copies.iter().any(|copy| copy.from == entry.from && copy.raw != entry.raw)
 }
