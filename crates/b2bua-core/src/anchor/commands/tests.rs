@@ -4,7 +4,7 @@ use crate::anchor::tests::{addr, anchored, commands, session};
 use crate::anchor::{
     anchor_on_leg, state_far_addresses, AnchorCommand, AnchorSideId, Direction, Far,
 };
-use crate::effects::HandlerEffects;
+use crate::effects::{BufferedObservabilityEffect, HandlerEffects};
 use crate::rules::relay::{Author, Carried};
 
 const CALLEE: &str = "b-1";
@@ -23,6 +23,11 @@ fn description(c: &str, port: u16, lines: &str) -> String {
 /// `call` once `sdp`, written by `from`'s party, crossed toward the other
 /// side standing `carried`, and what the turn closing then tells the shell.
 fn cross(call: &mut Call, from: &str, carried: Carried, sdp: &str) -> Vec<AnchorCommand> {
+    commands(&crossed(call, from, carried, sdp))
+}
+
+/// [`cross`]'s effects whole.
+fn crossed(call: &mut Call, from: &str, carried: Carried, sdp: &str) -> HandlerEffects {
     let caller = call.a_leg.leg_id.clone();
     let to = if from == caller { CALLEE.to_string() } else { caller };
     let range = Some(0..sdp.len());
@@ -30,7 +35,15 @@ fn cross(call: &mut Call, from: &str, carried: Carried, sdp: &str) -> Vec<Anchor
     let _ = anchor_on_leg(call, &to, None, Author::Leg(from), carried, body, range);
     let mut effects = HandlerEffects::new();
     state_far_addresses(call, &mut effects);
-    commands(&effects)
+    effects
+}
+
+/// The sides `effects` notes told closed.
+fn closings(effects: &HandlerEffects) -> usize {
+    let closing = |e: &&BufferedObservabilityEffect| {
+        matches!(e, BufferedObservabilityEffect::AnchorSideClosed)
+    };
+    effects.buffered.iter().filter(closing).count()
 }
 
 /// Side `side` stated at `at`, RTCP on the port above, flowing `direction`.
@@ -110,17 +123,24 @@ fn closed(side: AnchorSideId) -> AnchorCommand {
 }
 
 /// Bob answers alice's re-offer at IPv6, which the relay's IPv4 callee side
-/// cannot reach: that side is told closed, never the IPv6 address.
+/// cannot reach: that side is told closed, never the IPv6 address, and the
+/// closing is counted once.
 #[test]
 fn an_answer_of_a_family_its_side_lacks_closes_the_callee_side() {
     let mut call = answered();
     let caller = call.a_leg.leg_id.clone();
     let reoffer = description("192.0.2.10", 49170, "a=sendonly\r\n");
     assert_eq!(cross(&mut call, &caller, Carried::InDialog, &reoffer), vec![]);
+    let effects =
+        crossed(&mut call, CALLEE, Carried::Answering, &description6("2001:db8::20", 5004));
     assert_eq!(
-        cross(&mut call, CALLEE, Carried::Answering, &description6("2001:db8::20", 5004)),
+        commands(&effects),
         vec![far(AnchorSideId::Caller, ALICE, Direction::SendOnly), closed(AnchorSideId::Callee)]
     );
+    assert_eq!(closings(&effects), 1);
+    let mut again = HandlerEffects::new();
+    state_far_addresses(&mut call, &mut again);
+    assert_eq!((commands(&again), closings(&again)), (vec![], 0), "told once");
 }
 
 /// Alice answers bob's offer (in the 2xx to her offerless re-INVITE) at

@@ -272,7 +272,7 @@ impl Case {
 
 /// The checks after a step: what the callee side was last told is the
 /// table's, a side is told again only when what it holds changes, and the
-/// dialogs the table drops are counted.
+/// dialogs the table drops and each closing of the callee side are counted.
 fn check(forked: &Forked, model: &Model, case: &Case, told_before: (usize, usize)) {
     let callee = told(forked, AnchorSideId::Callee);
     let caller = told(forked, AnchorSideId::Caller);
@@ -319,6 +319,7 @@ fn check(forked: &Forked, model: &Model, case: &Case, told_before: (usize, usize
         "{}",
         case.fail("closed answers")
     );
+    assert_eq!(metrics.anchor_sides_closed_total(), model.closings, "{}", case.fail("closings"));
 }
 
 /// The parties speak for 2 s as their directions allow, while one of the

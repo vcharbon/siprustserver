@@ -4,7 +4,7 @@
 //!
 //! - I1: the callee side holds the attached dialog's address, the answering
 //!   dialog's own, or it is closed; never an ended dialog's, never another
-//!   fork's at or after the 2xx.
+//!   fork's at or after the 2xx; every closing is counted.
 //! - I2: attached is, among the live tracked dialogs that stated a
 //!   description, a claiming one first, then the highest rank. The rank
 //!   rises on a first description and on a new claim alone. A full table
@@ -44,6 +44,8 @@ pub struct Model {
     pub held: Option<Held>,
     pub untracked: u64,
     pub closed_at_answer: u64,
+    /// The statements of a closed callee side the relay is owed so far.
+    pub closings: u64,
     pub answered: bool,
     /// The statements of the callee side the relay is owed so far: one per
     /// change of what it holds.
@@ -193,6 +195,9 @@ impl Model {
     fn hold(&mut self, next: Option<Held>) {
         if next != self.held {
             self.changes += 1;
+            if next == Some(Held::Closed) {
+                self.closings += 1;
+            }
         }
         self.held = next;
     }

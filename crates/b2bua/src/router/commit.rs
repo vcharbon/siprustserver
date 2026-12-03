@@ -516,7 +516,8 @@ fn takes(commit: CommitKind, eff: &BufferedObservabilityEffect) -> bool {
         | BufferedObservabilityEffect::GoingAwayAbsorbed { .. }
         | BufferedObservabilityEffect::LegNotDialled { .. }
         | BufferedObservabilityEffect::EarlyDialogUntracked
-        | BufferedObservabilityEffect::EarlyAnswerClosed => true,
+        | BufferedObservabilityEffect::EarlyAnswerClosed
+        | BufferedObservabilityEffect::AnchorSideClosed => true,
     }
 }
 
@@ -552,6 +553,7 @@ async fn observe(
             BufferedObservabilityEffect::EarlyAnswerClosed => {
                 ctx.metrics.bump_early_answers_closed()
             }
+            BufferedObservabilityEffect::AnchorSideClosed => ctx.metrics.bump_anchor_sides_closed(),
             BufferedObservabilityEffect::StatedTextSkipped { .. }
             | BufferedObservabilityEffect::RewriteNoted(_) => {}
         }

@@ -148,12 +148,16 @@ plain_counters! {
     // longer be told its far address before the answer.
     EARLY_DIALOGS_UNTRACKED = (
         "b2bua_early_dialogs_untracked_total",
-        "early dialogs of a dialled leg an anchored call stopped tracking past the cap of early dialogs a leg: one that stated no description first, else the oldest one not attached; a callee forking past the cap",
+        "early dialogs of a dialled leg an anchored call stopped tracking or never tracked past the cap of early dialogs a leg: one that stated no description first, else, for a new one that states a description, the oldest one not attached, else the new one; a callee forking past the cap",
     ) => early_dialogs_untracked, bump_early_dialogs_untracked, early_dialogs_untracked_total;
     EARLY_ANSWERS_CLOSED = (
         "b2bua_early_answers_closed_total",
-        "anchored calls answered by an early dialog whose description the stack does not hold (dropped past the cap, or never seen) with a 2xx stating none: the relay's callee side is closed, no media forwarded either way, until the party offers again",
+        "anchored calls answered by an early dialog of which the stack holds no address (dropped past the cap, never seen, or a hold from one that never stated an address) with a 2xx stating none: the relay's callee side is closed, no media forwarded either way, until the party offers again",
     ) => early_answers_closed, bump_early_answers_closed, early_answers_closed_total;
+    ANCHOR_SIDES_CLOSED = (
+        "b2bua_anchor_sides_closed_total",
+        "relay sides an anchored call told closed, no media forwarded either way: the attached early dialog ended with no other described one alive, an answer gave the callee side no address of its winner's, or a party receives at an address family the side lacks",
+    ) => anchor_sides_closed, bump_anchor_sides_closed, anchor_sides_closed_total;
     LATE_PRACK_ANSWERED = (
         "b2bua_late_prack_answered_total",
         "PRACKs that reached this node after their call's release and named a reliable provisional it showed, answered 200 (RFC 3262 §3); the caller's PRACK crossing the final",

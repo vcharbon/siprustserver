@@ -129,15 +129,23 @@ pub enum BufferedObservabilityEffect {
     LegNotDialled {
         past: crate::rules::relay::PastBound,
     },
-    /// An anchored call's table of early dialogs dropped an early dialog of a
-    /// leg that was not attached, one that stated no description first, for
-    /// a new one past its cap (`anchor::EARLY_DIALOGS_TRACKED`). The router
-    /// counts it as `early_dialogs_untracked`; nothing is logged per call.
+    /// An anchored call's table of early dialogs left an early dialog of a
+    /// leg untracked past its cap (`anchor::EARLY_DIALOGS_TRACKED`): one that
+    /// was not attached, one that stated no description first, dropped for
+    /// a new one, or the new one itself where it states no description and
+    /// every other stated one. The router counts it as
+    /// `early_dialogs_untracked`; nothing is logged per call.
     EarlyDialogUntracked,
-    /// An anchored call's 2xx came from an early dialog whose description
-    /// the table does not hold: the callee side was closed. The router counts
-    /// it as `early_answers_closed`; nothing is logged per call.
+    /// An anchored call's 2xx came from an early dialog of which the table
+    /// holds no address: the callee side was closed. The router counts it
+    /// as `early_answers_closed`; nothing is logged per call.
     EarlyAnswerClosed,
+    /// An anchored call told the relay a side closed (no media forwarded
+    /// either way): the early dialog attached ended with no other to take
+    /// its place, an answer gave the callee side no address of its winner's,
+    /// or a party receives at an address family the side lacks. The router
+    /// counts it as `anchor_sides_closed`; nothing is logged per call.
+    AnchorSideClosed,
     /// Text stated from outside the stack — a header line, a reason phrase,
     /// a part line — did not fit its place on the wire and was left out of
     /// the message, or a decision's entries by message kind did not fit the

@@ -129,6 +129,20 @@ pub enum PartyAddress {
     Named,
 }
 
+impl PartyAddress {
+    /// The far address of a side closed: the unspecified address of
+    /// `local`'s family at the discard port, which no party holds. Under
+    /// strict source the relay hears no one there, and `inactive` sends it
+    /// nothing.
+    fn closed(local: SocketAddr) -> Self {
+        let nowhere = match local.ip() {
+            std::net::IpAddr::V4(_) => std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+            std::net::IpAddr::V6(_) => std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
+        };
+        Self::At { rtp: SocketAddr::new(nowhere, 9), rtcp: None }
+    }
+}
+
 impl From<StreamAddress> for PartyAddress {
     fn from(stated: StreamAddress) -> Self {
         match stated {
@@ -143,6 +157,14 @@ impl From<StreamAddress> for PartyAddress {
 pub struct Told {
     pub far: PartyAddress,
     pub direction: Direction,
+}
+
+impl Told {
+    /// A side whose relay address is `local` told closed: no media
+    /// forwarded either way ([`PartyAddress::closed`]).
+    fn closed(local: SocketAddr) -> Self {
+        Self { far: PartyAddress::closed(local), direction: Direction::Inactive }
+    }
 }
 
 /// One side of the relay session.

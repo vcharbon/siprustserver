@@ -2,13 +2,16 @@
 //! parties stated since the shell was last told, once, and the release of its
 //! session when it ends ([`AnchorObligation`], ADR-0020 X7).
 
+use std::net::SocketAddr;
+
 use call::{Call, CallModelState, LegState};
 
 use super::{
     anchor_of, directions, early, session_name, session_owed, set_anchor, AnchorCommand,
-    AnchorSide, AnchorSideId, CallAnchor, Direction, Far, PartyAddress, Release, Told, Unaddressed,
+    AnchorSide, AnchorSideId, CallAnchor, Direction, Far, PartyAddress, Release, Statement, Told,
+    Unaddressed,
 };
-use crate::effects::{FireAndForgetEffect, HandlerEffects};
+use crate::effects::{BufferedObservabilityEffect, FireAndForgetEffect, HandlerEffects};
 use crate::obligations::{Obligation, ObligationKind};
 
 /// Tell the shell, through `effects`, each side of `call`'s anchor whose far
@@ -18,9 +21,10 @@ use crate::obligations::{Obligation, ObligationKind};
 /// while the side names a domain, whatever its direction. The early dialogs
 /// `call` no longer holds alive leave the table first. A call carrying no
 /// grant, a side with no far address, and a side told already are left as
-/// they are: a side is told only what changed. A call that is ending, or
-/// whose caller's leg ended, tells nothing: its session's release follows.
-/// Idempotent.
+/// they are: a side is told only what changed. A side told closed is noted
+/// in `effects` ([`BufferedObservabilityEffect::AnchorSideClosed`]). A call
+/// that is ending, or whose caller's leg ended, tells nothing: its
+/// session's release follows. Idempotent.
 pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
     if call.state != CallModelState::Active || call.a_leg.state() == LegState::Terminated {
         return;
@@ -37,6 +41,9 @@ pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
             continue;
         }
         changed = true;
+        if now == Told::closed(side.local) {
+            effects.buffered.push(BufferedObservabilityEffect::AnchorSideClosed);
+        }
         let command = match now.far {
             PartyAddress::At { rtp, rtcp } => {
                 AnchorCommand::Far(Far::new(session, id, rtp, rtcp, now.direction))
@@ -53,41 +60,71 @@ pub fn state_far_addresses(call: &mut Call, effects: &mut HandlerEffects) {
 
 /// What the relay is to hold of each side of `anchor`, the caller side's
 /// first; `None` for a side with no far address. Before the answer the
-/// callee side's is the attached early dialog's ([`early::attached`]), and
-/// both directions are narrowed by what may cross before the answer
-/// ([`directions`]). A side receives RTCP on its RTP address once both
-/// parties state `a=rtcp-mux` (RFC 5761 §5.1.1).
+/// callee side's is the attached early dialog's ([`early::attached`]), else
+/// what its party stated outside any early dialog; with neither, a side
+/// told anything before is closed, never left on an ended dialog's address. Before the answer both directions are narrowed
+/// by what may cross then ([`directions`]). A side receives RTCP on its RTP
+/// address once both parties state `a=rtcp-mux` (RFC 5761 §5.1.1). A side
+/// whose party receives at an address of another family than the side's
+/// own is closed: the relay cannot send there ([`Told::closed`]).
 pub(super) fn in_effect(anchor: &CallAnchor) -> [Option<Told>; 2] {
     let attached = (!anchor.answered).then(|| early::attached(anchor)).flatten();
     let caller = Party::of(&anchor.caller);
     let callee = match attached.and_then(|d| d.stated) {
-        Some(stated) => {
-            Party { far: stated.far, direction: stated.direction, rtcp_mux: stated.rtcp_mux }
-        }
-        None => Party::of(&anchor.callee),
+        Some(stated) => Party::stating(stated),
+        None if anchor.answered || anchor.callee.far.is_some() => Party::of(&anchor.callee),
+        None => Party::unattached(anchor.callee.stated.is_some()),
     };
     let allowed = directions::before_answer(attached.and_then(|d| d.early_media));
     let [to_caller, to_callee] = directions::told(caller.direction, callee.direction, allowed);
     let muxed = caller.rtcp_mux && callee.rtcp_mux;
-    [caller.told(to_caller, muxed), callee.told(to_callee, muxed)]
+    [
+        caller.told(to_caller, muxed, anchor.caller.local),
+        callee.told(to_callee, muxed, anchor.callee.local),
+    ]
 }
 
-/// What a side's party states, as the relay is to hold it.
+/// What a side's party states, as the relay is to hold it; `closed`: the
+/// side holds no party.
 struct Party {
     far: Option<PartyAddress>,
     direction: Direction,
     rtcp_mux: bool,
+    closed: bool,
 }
 
 impl Party {
     fn of(side: &AnchorSide) -> Self {
-        Self { far: side.far, direction: side.direction, rtcp_mux: side.rtcp_mux }
+        Self { far: side.far, direction: side.direction, rtcp_mux: side.rtcp_mux, closed: false }
+    }
+
+    fn stating(stated: Statement) -> Self {
+        Self {
+            far: stated.far,
+            direction: stated.direction,
+            rtcp_mux: stated.rtcp_mux,
+            closed: false,
+        }
+    }
+
+    /// The callee side before the answer with no early dialog attached:
+    /// closed once `told_before`, else holding no party yet.
+    fn unattached(told_before: bool) -> Self {
+        Self { far: None, direction: Direction::Inactive, rtcp_mux: false, closed: told_before }
     }
 
     /// The party told flowing `direction`, its RTCP on its RTP address where
-    /// `muxed`.
-    fn told(&self, direction: Direction, muxed: bool) -> Option<Told> {
+    /// `muxed`, on a side whose relay address is `local`; closed where the
+    /// side holds no party or its party's address is of another family.
+    fn told(&self, direction: Direction, muxed: bool, local: SocketAddr) -> Option<Told> {
+        if self.closed {
+            return Some(Told::closed(local));
+        }
         let far = match self.far? {
+            PartyAddress::At { rtp, .. } if rtp.is_ipv4() != local.is_ipv4() => {
+                return Some(Told::closed(local));
+            }
+            far if Told::closed(local).far == far => return Some(Told::closed(local)),
             PartyAddress::At { rtp, .. } if muxed => PartyAddress::At { rtp, rtcp: Some(rtp) },
             far => far,
         };

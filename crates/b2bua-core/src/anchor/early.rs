@@ -21,7 +21,7 @@
 use call::{Call, DialogState, LegState};
 use serde::{Deserialize, Serialize};
 
-use super::{CallAnchor, Direction, Statement};
+use super::{CallAnchor, Direction, PartyAddress, Statement};
 
 /// The early dialogs the table tracks a leg at most: a forking callee shows
 /// about five. A new one past the cap drops the leg's first dialog that
@@ -165,11 +165,12 @@ pub(super) fn leg_failed(anchor: &mut CallAnchor, leg: &str) {
 
 /// `anchor` once `dialog` answered with a 2xx stating `stated`: the callee
 /// side takes what it states, a hold keeping the address the dialog last
-/// stated, else what the dialog last stated; the table closes. Where the
-/// side holds no address of the dialog's, it is closed ([`closed`]), never
-/// left on an earlier fork's address, in the direction the 2xx states, else
-/// `inactive`. Whether it was closed for want of any description of the
-/// dialog. A table already closed is left as it is.
+/// stated, else what the dialog last stated; the table closes. Where that
+/// gives no address of the dialog's own (a dialog the table does not hold,
+/// or one that never stated an address), the side is closed
+/// ([`PartyAddress::closed`]), whatever it held before: never another
+/// fork's address. Whether it was closed. A table already closed is left as
+/// it is.
 pub(super) fn answered(
     anchor: &mut CallAnchor,
     dialog: &EarlyKey,
@@ -191,33 +192,16 @@ pub(super) fn answered(
             side.rtcp_mux = rtcp_mux;
             false
         }
-        Some(Statement { far: None, direction, rtcp_mux }) if side.far.is_some() => {
-            side.direction = direction;
-            side.rtcp_mux = rtcp_mux;
-            false
-        }
-        None if side.far.is_some() => false,
         _ => {
-            side.far = Some(closed(side.local));
-            side.direction = taken.map_or(Direction::Inactive, |t| t.direction);
+            side.far = Some(PartyAddress::closed(side.local));
+            side.direction = Direction::Inactive;
             side.rtcp_mux = false;
-            taken.is_none()
+            true
         }
     };
     anchor.early.clear();
     anchor.answered = true;
     shut
-}
-
-/// The far address of a side closed: the unspecified address of `local`'s
-/// family at the discard port, which no party holds. Under strict source
-/// the relay hears no one there, and `inactive` sends it nothing.
-fn closed(local: std::net::SocketAddr) -> super::PartyAddress {
-    let nowhere = match local.ip() {
-        std::net::IpAddr::V4(_) => std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
-        std::net::IpAddr::V6(_) => std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
-    };
-    super::PartyAddress::At { rtp: std::net::SocketAddr::new(nowhere, 9), rtcp: None }
 }
 
 /// `anchor` with each early dialog `call` no longer holds alive dropped: its
