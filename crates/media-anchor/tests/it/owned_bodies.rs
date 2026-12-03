@@ -1,11 +1,13 @@
 //! Under an owned origin every session description the B2BUA sends on a
 //! dialog states that dialog's own origin (RFC 3264 §8, RFC 4566 §5.2),
 //! whatever reaches it: a peer's `o=` line no reader accepts, replaced as
-//! text; the answer the B2BUA composes in its own PRACK (RFC 3262 §5); and a
-//! failure final's capability description (RFC 3261 §21.4.26), no step of
-//! the session, which states the dialog's current origin and advances
-//! nothing. Each call is full, terminated and reaped, the RFC audit on,
-//! anchored on the relay and plain.
+//! text; two descriptions one octet apart, one version apart; the answer the
+//! B2BUA composes in its own PRACK (RFC 3262 §5), on an early dialog and on a
+//! confirmed one, and in the ACK of a straggling fork's 2xx; and a failure
+//! final's capability description (RFC 3261 §21.4.26), no step of the
+//! session, which states the dialog's current origin and advances nothing.
+//! Each call is full, terminated and reaped, the RFC audit on, anchored on
+//! the relay and plain.
 
 use std::net::SocketAddr;
 
@@ -52,6 +54,11 @@ fn origin(body: &[u8]) -> String {
 fn identity(body: &[u8]) -> Vec<String> {
     let o = origin(body);
     o.split(' ').enumerate().filter(|(i, _)| *i != 2).map(|(_, f)| f.to_string()).collect()
+}
+
+/// `body`'s lines but its `o=` lines.
+fn apart_from_origin(body: &[u8]) -> Vec<Vec<u8>> {
+    body.split(|&b| b == b'\n').filter(|l| !l.starts_with(b"o=")).map(<[u8]>::to_vec).collect()
 }
 
 /// The version of `body`'s `o=` line.
@@ -219,9 +226,10 @@ async fn two_descriptions_one_octet_apart_leave_one_version_apart_anchored() {
     two_descriptions_one_octet_apart(true).await;
 }
 
-/// bob refuses alice's re-offer with a 488 carrying his capabilities: alice
-/// receives them under her dialog's current origin, the version the last
-/// description there stated, and the next description there is one up.
+/// bob refuses alice's re-offer with a 488 carrying capabilities that differ
+/// from his answer: alice receives them under her dialog's current origin,
+/// the version the last description there stated, and the next description
+/// there is one up.
 async fn a_refusal_with_a_description(anchored: bool) {
     let stage = Stage::new(&format!("owned-bodies-488-{anchored}"), anchored).await;
     let s = stage.scene();
@@ -230,10 +238,11 @@ async fn a_refusal_with_a_description(anchored: bool) {
     let mut reinvite = a.reinvite(Some(&alice(2, 49172, "sendrecv"))).await;
     let mut at_bob = s.bob.receive("INVITE").await;
     j.bob(&call_id, at_bob.request().body());
-    at_bob.respond(488, "Not Acceptable Here").with_sdp(&bob(7, 5004, "sendrecv")).await;
+    at_bob.respond(488, "Not Acceptable Here").with_sdp(&bob(7, 5008, "sendrecv")).await;
     s.bob.receive("ACK").await;
     let refused = reinvite.expect(488).await;
     let held = &a_answer;
+    assert_ne!(apart_from_origin(refused.body()), apart_from_origin(held), "another description");
     assert_eq!(identity(refused.body()), identity(held), "the dialog's origin");
     assert_eq!(version(refused.body()), version(held), "the version advances not");
 
@@ -310,4 +319,142 @@ async fn the_stacks_own_prack_answer_states_the_dialogs_origin_plain() {
 #[tokio::test(start_paused = true)]
 async fn the_stacks_own_prack_answer_states_the_dialogs_origin_anchored() {
     the_stacks_own_prack_answer(true).await;
+}
+
+/// alice's offerless INVITE forks: two forks preview on their own tags, the
+/// second answers with its offer, alice answers in her ACK; the first fork
+/// answers late, and the B2BUA ACKs that straggler with an answer of its own
+/// composing that rejects every stream (RFC 3264 §6), then releases it. The
+/// straggler's ACK states the session of bob's leg, the forks sharing the
+/// INVITE's, at the version one above the one the answered dialog reached
+/// (the limit the contract states); then alice re-offers on the answered
+/// dialog.
+async fn a_straggling_forks_ack(anchored: bool) {
+    let stage = Stage::new(&format!("owned-bodies-straggler-{anchored}"), anchored).await;
+    let s = stage.scene();
+    let mut j = Judge::new(s, anchored);
+    let mut call = s.alice.invite(&s.bob).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    let call_id = uas.request().call_id().as_str().to_string();
+    let first = sdp("bob 1111 1 IN IP4 198.51.100.20", "198.51.100.20", 5004, "sendrecv");
+    let second = sdp("carol 2222 1 IN IP4 198.51.100.30", "198.51.100.30", 6004, "sendrecv");
+    uas.respond(183, "Session Progress").with_to_tag("fork1").with_sdp(&first).await;
+    let preview = call.expect(183).await;
+    j.alice(preview.to().tag(), preview.body());
+    uas.respond(183, "Session Progress").with_to_tag("fork2").with_sdp(&second).await;
+    let preview = call.expect(183).await;
+    j.alice(preview.to().tag(), preview.body());
+    uas.adopt_to_tag("fork2");
+    uas.respond(200, "OK").with_sdp(&second).await;
+    let ok = call.expect(200).await;
+    j.alice(ok.to().tag(), ok.body());
+    let mut a = call.ack_with(Some(&alice(1, 49170, "sendrecv"))).await;
+    let answered_ack = s.bob.receive("ACK").await.request().body().to_vec();
+    j.bob(&format!("{call_id}|fork2"), &answered_ack);
+
+    uas.respond(200, "OK").with_to_tag("fork1").with_sdp(&first).await;
+    let straggler_ack = s.bob.receive("ACK").await.request().body().to_vec();
+    j.bob(&format!("{call_id}|fork1"), &straggler_ack);
+    assert_eq!(identity(&straggler_ack), identity(&answered_ack), "the session of bob's leg");
+    assert_eq!(version(&straggler_ack), version(&answered_ack) + 1, "the answered dialog's next");
+    let mut bye = s.bob.receive("BYE").await;
+    bye.respond(200, "OK").await;
+
+    let mut reinvite = a.reinvite(Some(&alice(2, 49172, "sendrecv"))).await;
+    let mut at_bob = s.bob.receive("INVITE").await;
+    j.bob(&format!("{call_id}|fork2"), at_bob.request().body());
+    let reanswer = sdp("carol 2222 2 IN IP4 198.51.100.30", "198.51.100.30", 6006, "sendrecv");
+    at_bob.respond(200, "OK").with_sdp(&reanswer).await;
+    let ok = reinvite.expect(200).await;
+    j.alice(ok.to().tag(), ok.body());
+    a.ack(None).await;
+    s.bob.receive("ACK").await;
+    s.hangup(&mut a).await;
+    assert_eq!(j.ledger.judged, 7, "every description both parties received judged");
+    stage.finish(&[]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_straggling_forks_ack_states_the_legs_session_plain() {
+    a_straggling_forks_ack(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_straggling_forks_ack_states_the_legs_session_anchored() {
+    a_straggling_forks_ack(true).await;
+}
+
+/// The rule a UAS breaks that answers an INVITE 2xx while a reliable
+/// provisional carrying an offer is not PRACKed (RFC 3262 §3).
+const EARLY_2XX: &str = "delay-2xx-on-unacked-reliable-1xx-with-sdp";
+/// The rule a UAC breaks that never PRACKs a reliable provisional.
+const UNACKED_RELIABLE: &str = "unacked-reliable-provisional";
+
+/// alice's offerless INVITE asks for 100rel; bob offers in a reliable 183,
+/// shown to alice reliably, and answers 200 before her PRACK (his own
+/// deviation from RFC 3262 §3, which the B2BUA relays to alice); alice ACKs
+/// with no answer and never PRACKs. The B2BUA PRACKs bob's 183 itself on his
+/// confirmed dialog as her ACK leaves, its answer rejecting every stream (RFC
+/// 3262 §5, RFC 3264 §6), at his dialog's first version; alice's re-offer
+/// then reaches bob one version up.
+async fn the_stacks_own_prack_on_a_confirmed_dialog(anchored: bool) {
+    let stage = Stage::new(&format!("owned-bodies-confirmed-prack-{anchored}"), anchored).await;
+    let s = stage.scene();
+    let bob_deviates = "bob answers 200 before his reliable offer is PRACKed";
+    s.h.waive(WaiverScope::rule(EARLY_2XX, bob_deviates).on_party("bob"));
+    let relayed = "the B2BUA relays bob's early 200 before alice PRACKed the 183 it showed her";
+    s.h.waive(WaiverScope::rule(EARLY_2XX, relayed).on_party("b2bua"));
+    let alice_deviates = "alice never PRACKs the reliable 183 shown to her before the 200";
+    s.h.waive(WaiverScope::rule(UNACKED_RELIABLE, alice_deviates).on_party("alice"));
+    let mut j = Judge::new(s, anchored);
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_header("Supported", "100rel")
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    let mut uas = s.bob.receive("INVITE").await;
+    let call_id = uas.request().call_id().as_str().to_string();
+    let offer = bob(1, 5004, "sendrecv");
+    uas.respond(183, "Session Progress").with_sdp(&offer).reliable(1).await;
+    let preview = call.expect(183).await;
+    j.alice(preview.to().tag(), preview.body());
+    uas.respond(200, "OK").with_sdp(&offer).await;
+    let ok = call.expect(200).await;
+    j.alice(ok.to().tag(), ok.body());
+    let mut a = call.ack().await;
+    let mut prack = s.bob.receive("PRACK").await;
+    let answer = prack.request().body().to_vec();
+    j.bob(&call_id, &answer);
+    assert_eq!(version(&answer), 1, "the first description on bob's dialog");
+    prack.respond(200, "OK").await;
+    let ack = s.bob.receive("ACK").await;
+    assert!(ack.request().body().is_empty(), "the PRACK answered bob's offer: a bare ACK");
+
+    let mut reinvite = a.reinvite(Some(&alice(1, 49172, "sendrecv"))).await;
+    let mut at_bob = s.bob.receive("INVITE").await;
+    let reoffer = at_bob.request().body().to_vec();
+    j.bob(&call_id, &reoffer);
+    assert_eq!(version(&reoffer), 2, "one up on bob's confirmed dialog");
+    at_bob.respond(200, "OK").with_sdp(&bob(2, 5006, "sendrecv")).await;
+    let ok = reinvite.expect(200).await;
+    j.alice(ok.to().tag(), ok.body());
+    a.ack(None).await;
+    s.bob.receive("ACK").await;
+    s.hangup(&mut a).await;
+    assert_eq!(j.ledger.judged, 5, "every description both parties received judged");
+    let (alice, bob) = (s.alice.addr(), s.bob.addr());
+    let b2bua = s.b2bua.addr;
+    stage.finish(&[(EARLY_2XX, bob), (EARLY_2XX, b2bua), (UNACKED_RELIABLE, alice)]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_stacks_own_prack_on_a_confirmed_dialog_states_its_origin_plain() {
+    the_stacks_own_prack_on_a_confirmed_dialog(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_stacks_own_prack_on_a_confirmed_dialog_states_its_origin_anchored() {
+    the_stacks_own_prack_on_a_confirmed_dialog(true).await;
 }
