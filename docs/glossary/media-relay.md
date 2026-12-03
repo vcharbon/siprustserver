@@ -465,7 +465,8 @@ rtpengine 26.3.1.5.
   every other message, the opening's included.
 - **Learned source**, as rtpengine 26.3.1.5 was seen to do it (userspace
   forwarding): the side takes the first source that sends after each
-  message that states it, and for about 3 s after the message any source
+  message of the call, one that states only the other side or the same
+  description included, and for about 3 s after the message any source
   that sends can take it and is forwarded; a source at the stated address,
   then on its IP, then on its port, takes it at once. Past the window
   strict source holds the source taken, and nothing but a message moves it:
