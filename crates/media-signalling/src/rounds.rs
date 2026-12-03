@@ -8,10 +8,14 @@
 //! Each dialog of a forked INVITE is an exchange of its own (§13.2.1): one
 //! branch's failure refuses the offer for that branch alone.
 //!
-//! Before the INVITE's 2xx, a provisional's `P-Early-Media` (RFC 5009)
-//! narrows its dialog's answer, and a later provisional with none keeps it
-//! (§8); the 2xx ends it. A 2xx that repeats no description puts its own
-//! dialog's last answer in force again, in its description's own direction.
+//! Before an initial INVITE's 2xx, the answer in force is its attached
+//! early dialog's ([`Early`]), narrowed by the `P-Early-Media` the
+//! dialog's messages toward the caller state (RFC 5009 Table 1: a
+//! provisional, with or without a description, the 2xx to her PRACK or
+//! UPDATE, and the callee's own UPDATE once a 2xx answers it); a later
+//! message with none keeps it (§8). The 2xx ends it: a 2xx that repeats no
+//! description puts its own dialog's last answer in force again, in its
+//! description's own direction.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,7 +23,8 @@ use rtp_rules::{Description, Exchange, Outcome, Session};
 use sip_message::sdp_doc::SdpDirection;
 use sip_message::sniff;
 
-use crate::described::{early_media, narrowed_by};
+use crate::described::early_media;
+use crate::early::{same_stream, Early};
 use crate::Message;
 
 /// An offer's answer in one dialog: the offer's index and the dialog's To
@@ -55,8 +60,16 @@ pub(crate) struct Rounds {
     /// Each dialog's last answer to an offer, in its description's own
     /// direction.
     own: BTreeMap<Answering, Description>,
-    /// The early media each dialog's provisionals state, until the 2xx.
-    early: BTreeMap<Answering, SdpDirection>,
+    /// The early dialogs of each initial INVITE's offer, until its 2xx.
+    early: BTreeMap<usize, Early>,
+    /// The initial INVITE's offers a 2xx answered: a later provisional to
+    /// it puts nothing in force.
+    answered: BTreeSet<usize>,
+    /// The offer of each caller's initial INVITE, by her From tag.
+    callers: BTreeMap<String, usize>,
+    /// The early media each callee's UPDATE toward the caller states, by
+    /// its transaction, until a final answers it.
+    updates: BTreeMap<Transaction, SdpDirection>,
     /// The exchange each offer's latest answer is in.
     latest: BTreeMap<usize, usize>,
 }
@@ -74,10 +87,61 @@ impl Rounds {
             None => {
                 let initial = transaction.2 == "INVITE" && to_tag.is_empty();
                 let rack = sniff::rack_cseq(raw);
+                if transaction.2 == "UPDATE" && self.callers.contains_key(&to_tag) {
+                    if let Some(stated) = early_media(raw) {
+                        self.updates.insert(transaction.clone(), stated);
+                    }
+                }
                 self.request(transaction, &to_tag, initial, rack, description)
             }
-            Some(status) => self.response(message, transaction, &to_tag, status, description),
+            Some(status) => {
+                self.inside(message, &transaction, &to_tag, status);
+                self.response(message, transaction, &to_tag, status, description)
+            }
         }
+    }
+
+    /// A response of `status` to `transaction`, a PRACK or an UPDATE, in
+    /// the early dialog `to_tag` names: a 2xx toward the caller (to her
+    /// PRACK or UPDATE) states its dialog's early media, and a 2xx to the
+    /// callee's UPDATE the early media that UPDATE stated (RFC 5009 Table
+    /// 1); a final that is no 2xx states nothing.
+    fn inside(
+        &mut self,
+        message: &Message<'_>,
+        transaction: &Transaction,
+        to_tag: &str,
+        status: u16,
+    ) {
+        let (from_tag, _, method) = transaction;
+        if !matches!(method.as_str(), "PRACK" | "UPDATE") || status < 200 {
+            return;
+        }
+        let pending = self.updates.remove(transaction);
+        if status >= 300 {
+            return;
+        }
+        let stated = match (self.callers.get(from_tag), self.callers.get(to_tag)) {
+            (Some(index), _) => early_media(message.raw).map(|s| (*index, to_tag, s)),
+            (None, Some(index)) => pending.map(|s| (*index, from_tag.as_str(), s)),
+            (None, None) => None,
+        };
+        let Some((index, dialog, stated)) = stated else { return };
+        if let Some(early) = self.early.get_mut(&index) {
+            early.states(dialog, None, Some(stated), false);
+            self.put_in_force(index, message);
+        }
+    }
+
+    /// The `index`th offer's attached early dialog's answer put in force,
+    /// from `message` on.
+    fn put_in_force(&mut self, index: usize, message: &Message<'_>) {
+        let Some(answer) = self.early.get_mut(&index).and_then(Early::in_force) else { return };
+        let at = message.at;
+        self.answer(
+            index,
+            Description { sent_ms: at.sent_ms, delivered_ms: at.delivered_ms, ..answer },
+        );
     }
 
     /// A request's `description`: the answer an ACK or a PRACK (its `rack`
@@ -113,6 +177,8 @@ impl Rounds {
         let index = self.session.exchanges.len();
         if initial {
             self.opening.insert(index);
+            self.callers.insert(tag.clone(), index);
+            self.early.insert(index, Early::default());
         }
         self.offered.insert(transaction, index);
         self.session.exchanges.push(Exchange { offer: description, outcome: Outcome::Pending });
@@ -141,28 +207,33 @@ impl Rounds {
                     }
                 }
             }
+            (Some(index), _) if status < 200 && self.answered.contains(&index) => {}
+            (Some(index), answer) if status < 200 && self.early.contains_key(&index) => {
+                let opens = status > 100;
+                let answer = answer.filter(|_| opens);
+                if let Some(answer) = &answer {
+                    self.own.insert((index, to_tag.to_string()), answer.clone());
+                }
+                if let Some(early) = self.early.get_mut(&index) {
+                    match status {
+                        199 => early.ends(to_tag),
+                        _ => early.states(to_tag, answer, early_media(message.raw), opens),
+                    }
+                }
+                self.put_in_force(index, message);
+            }
             (Some(index), Some(answer))
                 if binding || (status > 100 && self.opening.contains(&index)) =>
             {
-                let answering = (index, to_tag.to_string());
-                self.own.insert(answering.clone(), answer.clone());
-                let answer = if status < 200 {
-                    if let Some(stated) = early_media(message.raw) {
-                        self.early.insert(answering.clone(), stated);
-                    }
-                    match self.early.get(&answering) {
-                        Some(by) => narrowed_by(answer, *by),
-                        None => answer,
-                    }
-                } else {
-                    self.early.remove(&answering);
-                    answer
-                };
+                self.own.insert((index, to_tag.to_string()), answer.clone());
+                if status >= 200 {
+                    self.close_early(index);
+                }
                 self.answer(index, answer);
             }
             (Some(index), None) if (200..300).contains(&status) && transaction.2 == "INVITE" => {
                 let answering = (index, to_tag.to_string());
-                self.early.remove(&answering);
+                self.close_early(index);
                 if let Some(own) = self.own.get(&answering) {
                     let at = message.at;
                     let again = Description {
@@ -181,6 +252,13 @@ impl Rounds {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The `index`th offer's early dialogs closed by a 2xx to its INVITE.
+    fn close_early(&mut self, index: usize) {
+        if self.early.remove(&index).is_some() {
+            self.answered.insert(index);
         }
     }
 
@@ -210,9 +288,4 @@ impl Rounds {
             (Outcome::Answered(_) | Outcome::Refused(_), _) => {}
         }
     }
-}
-
-/// Whether `a` and `b` state the same stream, whatever their instants.
-fn same_stream(a: &Description, b: &Description) -> bool {
-    (a.rtp, a.rtcp, a.direction, &a.payload_types) == (b.rtp, b.rtcp, b.direction, &b.payload_types)
 }
