@@ -381,8 +381,8 @@ async fn play(
             f.reliable_answer |= with;
             let (tag, at) = (f.tag, f.addr());
             model.states(tag, at, with, early_media);
-            if on_prack.is_some() {
-                model.states(tag, at, false, on_prack);
+            if let Some(on_prack) = on_prack {
+                model.states_inside(tag, at, on_prack);
             }
         }
         Step::Unreliable { fork, described: with, early_media } => {
@@ -406,7 +406,7 @@ async fn play(
         Step::CallerUpdate { fork, early_media } => {
             let f = forks.get(fork)?;
             forked.updates(f.a_tag.as_deref()?, &pem(Some(early_media))).await;
-            model.states(f.tag, f.addr(), false, Some(early_media));
+            model.states_inside(f.tag, f.addr(), early_media);
         }
         Step::CalleeUpdate { fork, early_media } => {
             let f = forks.get_mut(fork)?;
@@ -419,7 +419,7 @@ async fn play(
             forked.anchored.scene.alice.receive("UPDATE").await.respond(200, "OK").await;
             update.expect(200).await;
             forked.anchored.scene.h.advance(HOP).await;
-            model.states(f.tag, f.addr(), false, Some(early_media));
+            model.states_inside(f.tag, f.addr(), early_media);
         }
         Step::Ends { fork } => {
             let f = forks.get_mut(fork)?;

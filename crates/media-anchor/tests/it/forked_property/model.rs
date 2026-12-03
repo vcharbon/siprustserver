@@ -141,20 +141,28 @@ impl Model {
         self.settle();
     }
 
-    /// Room for a newcomer that states a description when `described`:
-    /// an undescribed dialog first, else the oldest not attached. Whether
+    /// Dialog `tag` states `early_media` inside its early dialog (an UPDATE,
+    /// the 200 to a PRACK or an UPDATE): a dialog the table tracks alone
+    /// takes it, since only a provisional brings a dialog to the table.
+    pub fn states_inside(&mut self, tag: &str, at: SocketAddr, early_media: Direction) {
+        if self.dialog(tag).is_some_and(|d| d.tracked && d.live) {
+            self.states(tag, at, false, Some(early_media));
+        }
+    }
+
+    /// Room for a newcomer that states a description when `described`: the
+    /// first seen undescribed dialog, else, for a described newcomer alone,
+    /// the described one of lowest rank, never the attached one. Whether
     /// one was dropped.
     fn make_room(&mut self, described: bool) -> bool {
-        if !described {
-            return false;
-        }
         let attached = self.attached().map(|d| d.tag.clone());
         let victim = self
             .dialogs
             .iter()
             .enumerate()
             .filter(|(_, d)| d.tracked && d.live && Some(&d.tag) != attached.as_ref())
-            .min_by_key(|(_, d)| (d.described, d.rank))
+            .filter(|(_, d)| described || !d.described)
+            .min_by_key(|(i, d)| (d.described, if d.described { d.rank } else { *i as u64 }))
             .map(|(i, _)| i);
         let Some(i) = victim else { return false };
         if let Some(d) = self.dialogs.get_mut(i) {
