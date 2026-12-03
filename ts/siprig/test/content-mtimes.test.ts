@@ -1,0 +1,131 @@
+/**
+ * `tooling/siprig/content-mtimes <tree> <target>`: each path of the tree gets
+ * the modification time at which the target first held its present content, so
+ * that cargo's freshness check, which reads modification times, reads content.
+ * A tree whose files are older on disk than the target's last build, and differ
+ * from what it built, is rebuilt: the case of two checkouts copied in turn to
+ * one path over one cache mount.
+ */
+import { spawnSync } from "node:child_process"
+import * as fs from "node:fs"
+import * as path from "node:path"
+import { describe, expect, it } from "vitest"
+import { KIT_DIR, lay, tree } from "./kit-harness.ts"
+
+const STEP = path.join(KIT_DIR, "content-mtimes")
+
+/** `content-mtimes <dir> <dir>/target`: its exit status and stderr. */
+const step = (dir: string) => {
+  const out = spawnSync(STEP, [dir, path.join(dir, "target")], { encoding: "utf8" })
+  return { status: out.status, stderr: out.stderr }
+}
+
+/** The modification time of `file`, in nanoseconds. */
+const mtime = (file: string): bigint => fs.statSync(file, { bigint: true }).mtimeNs
+
+/** A time long before any build: what a copy of an old checkout carries. */
+const OLD = new Date("2001-02-03T04:05:06Z")
+
+const aged = (...files: ReadonlyArray<string>) => {
+  for (const file of files) fs.utimesSync(file, OLD, OLD)
+}
+
+describe("content-mtimes gives each path the time its content was first built at", () => {
+  /** A tree with two sources and a target holding one output, the step run once over it. */
+  const once = () => {
+    const dir = tree({ "src/a.rs": "a\n", "src/b.rs": "b\n", "target/out": "built\n" })
+    const first = step(dir)
+    return { dir, first, a: path.join(dir, "src/a.rs"), b: path.join(dir, "src/b.rs"), out: path.join(dir, "target/out") }
+  }
+
+  it("gives every path of a tree it never saw a time later than every file of the target", () => {
+    const { a, b, first, out } = once()
+    expect({ status: first.status, aLater: mtime(a) > mtime(out), same: mtime(a) === mtime(b) })
+      .toEqual({ status: 0, aLater: true, same: true })
+  })
+
+  it("keeps the time of a file whose content it holds, whatever time the copy carries", () => {
+    const { a, b, dir } = once()
+    const given = mtime(a)
+    aged(a, b)
+    expect({ status: step(dir).status, a: mtime(a), b: mtime(b) }).toEqual({ status: 0, a: given, b: given })
+  })
+
+  it("gives a changed file older on disk than the last build a time later than that build", () => {
+    const { a, b, dir } = once()
+    const given = mtime(a)
+    fs.writeFileSync(b, "b changed\n")
+    lay(dir, { "target/rebuilt": "built again\n" })
+    aged(a, b)
+    expect(step(dir).status).toBe(0)
+    expect({ a: mtime(a), bLater: mtime(b) > mtime(path.join(dir, "target/rebuilt")) }).toEqual({ a: given, bLater: true })
+  })
+
+  it("gives a content it built before, then replaced, a new time: the target holds the last build only", () => {
+    const { b, dir } = once()
+    fs.writeFileSync(b, "b changed\n")
+    step(dir)
+    const changed = mtime(b)
+    fs.writeFileSync(b, "b\n")
+    aged(b)
+    expect({ status: step(dir).status, later: mtime(b) > changed }).toEqual({ status: 0, later: true })
+  })
+
+  it("gives a directory a new time when an entry goes, and leaves the target's files as they are", () => {
+    const { a, dir, out } = once()
+    const directory = path.join(dir, "src")
+    const given = mtime(directory)
+    const output = mtime(out)
+    fs.rmSync(a)
+    aged(directory)
+    expect({ status: step(dir).status, later: mtime(directory) > given, output: mtime(out) })
+      .toEqual({ status: 0, later: true, output })
+  })
+
+  it("refuses a tree that is no directory, exit 2", () => {
+    const out = spawnSync(STEP, ["/nonexistent/tree", "/nonexistent/target"], { encoding: "utf8" })
+    expect({ status: out.status, named: out.stderr.includes("/nonexistent/tree") }).toEqual({ status: 2, named: true })
+  })
+})
+
+describe("cargo over two trees copied in turn to one path, the second older on disk", () => {
+  /** The tree at `dir` made a crate whose binary prints `said`, its files dated `OLD`. */
+  const crate = (dir: string, said: string) => {
+    fs.rmSync(path.join(dir, "src"), { recursive: true, force: true })
+    lay(dir, {
+      "Cargo.toml": "[package]\nname = \"said\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+      "src/lib.rs": `pub fn said() -> &'static str {\n    "${said}"\n}\n`,
+      "src/main.rs": "fn main() {\n    println!(\"{}\", said::said());\n}\n"
+    })
+    aged(path.join(dir, "Cargo.toml"), path.join(dir, "src/lib.rs"), path.join(dir, "src/main.rs"))
+  }
+
+  /** The crate at `dir` built into `dir/target`, the step first where `withStep`; what its binary prints. */
+  const built = (dir: string, withStep: boolean): string => {
+    if (withStep) expect(step(dir).status).toBe(0)
+    const build = spawnSync("cargo", ["build", "--quiet", "--offline", "--target-dir", path.join(dir, "target")], {
+      cwd: dir,
+      encoding: "utf8"
+    })
+    if (build.status !== 0) throw new Error(`cargo build: ${build.stderr}`)
+    return spawnSync(path.join(dir, "target/debug/said"), { encoding: "utf8" }).stdout.trim()
+  }
+
+  it("without the step, takes the first tree's build for the second's", () => {
+    const dir = tree()
+    crate(dir, "first")
+    built(dir, false)
+    crate(dir, "second")
+    expect(built(dir, false)).toBe("first")
+  }, 120_000)
+
+  it("with the step, builds the second tree's crate, then the first's again", () => {
+    const dir = tree()
+    crate(dir, "first")
+    const first = built(dir, true)
+    crate(dir, "second")
+    const second = built(dir, true)
+    crate(dir, "first")
+    expect([first, second, built(dir, true)]).toEqual(["first", "second", "first"])
+  }, 120_000)
+})

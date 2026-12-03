@@ -171,4 +171,41 @@ describe("kit pack builds", () => {
     expect(stamp).toContain("BRANCH=it's-x")
     expect(stamp).toContain("DIR=/opt/siprig/pack")
   })
+
+  it("labels the pack's image with its checkout's commit, dirty flag and diff digest, those of its stamp", () => {
+    const { context, docker, dir } = built()
+    const stamp = fs.readFileSync(path.join(context, "stamp", "sample.env"), "utf8")
+    const diff = /^DIFF=([0-9a-f]{64})$/m.exec(stamp)?.[1]
+    const build = docker.calls().find((call) => call.startsWith("build ")) ?? ""
+    expect({
+      commit: build.includes(`--label org.siprig.pack.commit=${git(dir, "rev-parse", "HEAD").trim()} `),
+      dirty: build.includes("--label org.siprig.pack.dirty=1 "),
+      diff: diff !== undefined && build.includes(`--label org.siprig.pack.diff=${diff} `)
+    }).toEqual({ commit: true, dirty: true, diff: true })
+  })
+})
+
+describe("kit stamp", () => {
+  it("prints the commit, dirty flag and diff digest of the checkout holding the directory, as the pack's labels state them", () => {
+    const docker = fakeDocker()
+    const dir = checkout("main", { "pack.toml": manifest(), "tracked.txt": "tracked\n" })
+    const clean = kit(docker, "stamp", dir)
+    fs.writeFileSync(path.join(dir, "tracked.txt"), "changed\n")
+    const dirty = kit(docker, "stamp", dir)
+    kitPack(dir, docker)
+    const build = docker.calls().find((call) => call.startsWith("build ")) ?? ""
+    const labels = build.match(/org\.siprig\.pack\.(commit|dirty|diff)=\S*/g)
+    const digest = /^DIFF=([0-9a-f]{64})$/m.exec(dirty.stdout)?.[1] ?? "none"
+    const sha = git(dir, "rev-parse", "HEAD").trim()
+    expect({ clean: clean.stdout, dirty: dirty.stdout, labels }).toEqual({
+      clean: `SHA=${sha}\nDIRTY=0\nDIFF=\n`,
+      dirty: `SHA=${sha}\nDIRTY=1\nDIFF=${digest}\n`,
+      labels: [`org.siprig.pack.commit=${sha}`, "org.siprig.pack.dirty=1", `org.siprig.pack.diff=${digest}`]
+    })
+  })
+
+  it("refuses a directory in no checkout, exit 2", () => {
+    const out = kit(fakeDocker(), "stamp", tree())
+    expect({ status: out.status, said: out.stderr.includes("in no git checkout") }).toEqual({ status: 2, said: true })
+  })
 })

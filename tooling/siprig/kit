@@ -7,13 +7,17 @@
 #   kit tar <dir> [--tag T] [--base IMAGE] [--out DIR]
 #                                                   pack, then DIR/<name>-rig-<T>.tar.zst and DIR/<wrapper>, the wrapper
 #                                                   naming that image (default DIR target/siprig-kit/out)
+#   kit stamp <dir>                                 the provenance of the checkout holding <dir>, as the labels state it
 #
 # A pack manifest the kit cannot honour is refused before any build, exit 2,
 # naming the key, the pack's tree checked as staged for the image (what its
 # checkout holds, ignored files left out); the binaries are copied with every
 # link followed. Each image's provenance is read off git here, since no image
 # ships a repository: SHA, BRANCH, DIRTY and DIFF (a digest of the diff and the
-# untracked files) in <component>.env, which the image's `git` answers from.
+# untracked files) in <component>.env, which the image's `git` answers from,
+# and SHA, DIRTY and DIFF as the labels org.siprig.base.{commit,dirty,diff} of
+# the base image (which a pack's image inherits) and org.siprig.pack.{…} of a
+# pack's image; `kit stamp` prints them for a checkout, `KEY=value` lines.
 # The base's Rust stage runs with 4 jobs under a memory cap
 # (SIPRIG_IMAGE_BUILD_MEMORY, default 12g), its target dir a BuildKit cache.
 set -euo pipefail
@@ -24,7 +28,7 @@ TSX="$ROOT/ts/siprig/node_modules/.bin/tsx"
 BUILD_MEMORY="${SIPRIG_IMAGE_BUILD_MEMORY:-12g}"
 TAG_FORM='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
 
-usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "kit: $*" >&2; exit 2; }
 
 # One checkout's stamp: SHA, BRANCH, DIRTY (0|1), DIFF (the digest of its diff and untracked files), DIR (where the image holds it).
@@ -37,6 +41,20 @@ stamp_of() {
     diff="$({ git -C "$dir" diff HEAD; git -C "$dir" ls-files --others --exclude-standard -z | (cd "$dir" && xargs -0 -r sha256sum); } | sha256sum | cut -d' ' -f1)"
   fi
   printf 'SHA=%s\nBRANCH=%s\nDIRTY=%s\nDIFF=%s\nDIR=%s\n' "$sha" "$branch" "$dirty" "$diff" "$at"
+}
+
+# The SHA, DIRTY and DIFF of the stamp file <file> as the docker build flags of the labels
+# org.siprig.<role>.commit, .dirty and .diff, in LABELS.
+label_flags() {
+  local role=$1 file=$2 key value
+  LABELS=()
+  while IFS='=' read -r key value; do
+    case "$key" in
+      SHA) LABELS+=(--label "org.siprig.$role.commit=$value") ;;
+      DIRTY) LABELS+=(--label "org.siprig.$role.dirty=$value") ;;
+      DIFF) LABELS+=(--label "org.siprig.$role.diff=$value") ;;
+    esac
+  done < "$file"
 }
 
 # The short sha of the checkout holding <dir>, `-dirty` for a dirty tree.
@@ -72,7 +90,7 @@ value_of() {
 verb="${1:-}"; [ -n "$verb" ] || usage; shift
 dir=""
 case "$verb" in
-  pack | tar) dir="${1:-}"; [ -n "$dir" ] || usage; shift ;;
+  pack | tar | stamp) dir="${1:-}"; [ -n "$dir" ] || usage; shift ;;
   base) ;;
   -h | --help) usage ;;
   *) echo "kit: unknown verb $verb" >&2; usage ;;
@@ -95,11 +113,13 @@ build_base() {
   [ -n "$tag" ] || tag="$commit"
   mkdir -p "$WORK/base-stamp"
   stamp_of "$ROOT" /opt/siprig > "$WORK/base-stamp/siprig.env"
+  label_flags base "$WORK/base-stamp/siprig.env"
   echo "kit: building siprig:$tag" >&2
   docker build -f "$KIT/Dockerfile" \
     --build-context "stamp=$WORK/base-stamp" \
     --build-arg "SIPRIG_BUILD_COMMIT=$commit" \
     --resource "memory=$BUILD_MEMORY" \
+    "${LABELS[@]}" \
     -t "siprig:$tag" "$ROOT"
 }
 
@@ -144,8 +164,10 @@ build_pack() {
   staging=""
   mkdir -p "$stage/stamp" "$stage/binaries"
   [ -z "$BINARIES" ] || cp -RL --preserve=mode,timestamps "$BINARIES/." "$stage/binaries/"
+  LABELS=()
   if git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     stamp_of "$dir" /opt/siprig/pack > "$stage/stamp/$COMPONENT.env"
+    label_flags pack "$stage/stamp/$COMPONENT.env"
   fi
   "$KIT/render-wrapper" "$WRAPPER" "$IMAGE:$tag" > "$stage/wrapper"
   chmod +x "$stage/wrapper"
@@ -157,12 +179,20 @@ build_pack() {
     --build-arg "NAME=$NAME" \
     --build-arg "WRAPPER=$WRAPPER" \
     --build-arg "COMPONENT=$COMPONENT" \
+    "${LABELS[@]}" \
     -t "$IMAGE:$tag" "$stage"
+}
+
+# The SHA, DIRTY and DIFF lines of the checkout holding $dir, the values an image built from it labels.
+print_stamp() {
+  git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$dir is in no git checkout"
+  stamp_of "$dir" "" | grep -E '^(SHA|DIRTY|DIFF)='
 }
 
 case "$verb" in
   base) build_base ;;
   pack) build_pack ;;
+  stamp) print_stamp ;;
   tar)
     build_pack
     mkdir -p "$out"

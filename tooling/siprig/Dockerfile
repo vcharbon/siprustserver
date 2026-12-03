@@ -19,7 +19,12 @@ ARG RUST_IMAGE=rust:1.98.1-slim-trixie
 # ── Rust release binaries ──────────────────────────────────────────────────
 # One cargo per binary, at most 4 rustc jobs; the caller caps the build's
 # memory. The target dir and the registry are cache mounts, so a rebuild
-# compiles only what moved. The plain replay binary ships as `replay`.
+# compiles only what moved. Every checkout built here is copied to /src, so
+# the target dir is one for all of them, held by one build at a time, and
+# `content-mtimes` gives each source the time its content was first built at:
+# cargo then rebuilds a crate whose content differs from the one it holds,
+# whatever time the checkout's copy carries. Every build into that cache runs
+# it. The plain replay binary ships as `replay`.
 FROM ${RUST_IMAGE} AS rust
 ENV CARGO_BUILD_JOBS=4 RUSTUP_TOOLCHAIN=1.98.1
 RUN rm -f /etc/apt/apt.conf.d/docker-clean
@@ -30,8 +35,9 @@ WORKDIR /src
 COPY . /src
 RUN --mount=type=cache,id=siprig-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=siprig-cargo-git,target=/usr/local/cargo/git \
-    --mount=type=cache,id=siprig-target,target=/src/target \
-    cargo build --release -p sip-pcap --bin sipflow \
+    --mount=type=cache,id=siprig-target-by-content,target=/src/target,sharing=locked \
+    tooling/siprig/content-mtimes /src /src/target \
+ && cargo build --release -p sip-pcap --bin sipflow \
  && cargo build --release -p pivot-schema --bin pivot-schema \
  && cargo build --release -p pivot-replay --bin pivot-replay \
  && mkdir -p /out \
