@@ -2,7 +2,9 @@
  * A cell judged on a lane that classifies its differences (`deltas.ts`), read
  * back as the store holds it: each verdict failure whose probes at its place
  * the lane accepts is stated as their rule, with its ruling and the list, so a
- * cell whose every failure is stated passes with stated differences; a failure
+ * cell whose every failure is stated passes with stated differences, a
+ * datagram no step claimed by the probes of its own leg and CSeq, and a failure
+ * the lane's table states stays the table's; a failure
  * a probe the lane does not accept answers, or no probe answers, a gating RFC
  * charge, and a bundle that does not read keep it failing; a probe at a step
  * with no failure changes no verdict and shows on an informative line; a lane
@@ -19,7 +21,7 @@ import * as path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { caseResultOf } from "../src/case-result.js"
 import type { Cell, CellResult } from "../src/cell.js"
-import { type Deltas, DELTAS as DELTAS_LINE } from "../src/deltas.js"
+import { type Classified, type Deltas, DELTAS as DELTAS_LINE, deltaStatedOf } from "../src/deltas.js"
 import { judge, type Typer } from "../src/judge.js"
 
 const made: Array<string> = []
@@ -227,6 +229,19 @@ describe("a cell judged on a lane that classifies its differences", () => {
     expect([result.status, storedStatusOf(result), statedOf(result)]).toEqual(["failure", "fail", []])
   })
 
+  it("states a datagram no step claimed by the probes of its own leg and CSeq alone", async () => {
+    const strayAt = (cseq: number) => ({ failure: "unexpected-datagram", leg: "B", arrived: { kind: "request", method: "OPTIONS", cseq } })
+    const byCseq: Deltas = {
+      ...DELTAS,
+      classifierFor: () => (probe) =>
+        probe.kind === "shape" && probe.stray?.cseq === 7
+          ? { class: "accepted", rule: RULE, ticket: "" }
+          : { class: "unlisted", rule: "another-row", ticket: "" }
+    }
+    const result = await judged({ failures: [strayAt(7), strayAt(8)] }, byCseq)
+    expect([result.status, statedOf(result)]).toEqual(["failure", [[`unexpected-datagram * (stated: ${RULE})`, WHY]]])
+  })
+
   it("fails on a failure no probe answers, and on a header check the lane judges", async () => {
     const result = await judged({ failures: [turned200, headerCheck] })
     expect([result.status, storedStatusOf(result)]).toEqual(["failure", "fail"])
@@ -260,6 +275,15 @@ describe("a cell judged on a lane that classifies its differences", () => {
   it("states nothing where the bundle's document does not read", async () => {
     const result = await judged({ failures: [turned200], pivot: "{ not a document" })
     expect([result.status, statedOf(result)]).toEqual(["failure", []])
+  })
+
+  it("leaves a failure the lane's table states to the table, an accepted probe at its step notwithstanding", () => {
+    const accepted = (step: string): Classified => ({
+      probe: { kind: "shape", step, shapeKind: { shape: "missing-message", method: "BYE" }, scope: undefined },
+      classification: { class: "accepted", rule: RULE, ticket: "" }
+    })
+    const stated = deltaStatedOf(DELTAS, [missingBye, { ...missingBye, step: "s25" }], [accepted("s23"), accepted("s25")], new Set([0]))
+    expect([...stated]).toEqual([[1, { difference: RULE, reason: WHY }]])
   })
 
   it("judges the same bundle as before on a lane that classifies nothing", async () => {
