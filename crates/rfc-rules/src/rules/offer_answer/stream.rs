@@ -52,19 +52,21 @@ pub(super) struct SessionStream {
 /// One agent's session streams on one call.
 ///
 /// A description on a message with no To tag (an initial INVITE, a retry after
-/// a challenge) continues the TAGLESS stream. The first description the agent
-/// sends on a dialog opens that dialog's stream; where the agent holds the
-/// tagless request's own tag there — it is that dialog's caller — the tagless
-/// descriptions sent so far are its prior: an INVITE's description is the prior
-/// of every dialog its forks create. The dialog's later descriptions continue
-/// it alone. A tagless description sent after a dialog's stream opened is no
-/// step of that dialog, and a response an agent forwards on a dialog it is not
-/// the caller of continues no request of its own.
+/// a challenge) continues the TAGLESS stream of its From tag: a retry keeps
+/// the From tag of the request it retries (RFC 3261 §8.1.3.5), and two From
+/// tags on one Call-ID are two dialog-creating requests (§12), each with a
+/// stream of its own. The first description the agent sends on a dialog opens
+/// that dialog's stream; where the agent's own tag there is a tagless stream's
+/// From tag — it is that dialog's caller — that stream's descriptions sent so
+/// far are its prior: an INVITE's description is the prior of every dialog
+/// its forks create. The dialog's later descriptions continue it alone. A
+/// tagless description sent after a dialog's stream opened is no step of that
+/// dialog, and a response an agent forwards on a dialog it is not the caller
+/// of continues no request of its own.
 #[derive(Default)]
 pub(super) struct SessionStreams<'a> {
-    tagless: Vec<usize>,
-    /// The From tag of the agent's tagless requests.
-    tagless_tag: Option<&'a str>,
+    /// The agent's tagless descriptions, by the From tag they were sent under.
+    tagless: BTreeMap<&'a str, Vec<usize>>,
     dialogs: BTreeMap<(&'a str, &'a str), SessionStream>,
 }
 
@@ -72,11 +74,12 @@ impl<'a> SessionStreams<'a> {
     /// Record a description the agent sent that steps the session.
     pub(super) fn push(&mut self, msg: &'a Msg, mi: usize) {
         let Some(dialog) = dialog_of(msg) else {
-            self.tagless.push(mi);
-            self.tagless_tag = self.tagless_tag.or(msg.from_tag.as_deref());
+            let from = msg.from_tag.as_deref().unwrap_or_default();
+            self.tagless.entry(from).or_default().push(mi);
             return;
         };
-        let prior = if local_tag(msg) == self.tagless_tag { self.tagless.as_slice() } else { &[] };
+        let prior = local_tag(msg).and_then(|tag| self.tagless.get(tag));
+        let prior = prior.map_or(&[][..], Vec::as_slice);
         self.dialogs
             .entry(dialog)
             .or_insert_with(|| SessionStream { msgs: prior.to_vec(), own_from: prior.len() })
@@ -84,13 +87,10 @@ impl<'a> SessionStreams<'a> {
             .push(mi);
     }
 
-    /// Every stream that holds a step of its own: the tagless one, then one per
-    /// dialog.
+    /// Every stream that holds a step of its own: the tagless ones, then one
+    /// per dialog.
     pub(super) fn into_streams(self) -> Vec<SessionStream> {
-        let tagless = SessionStream { msgs: self.tagless, own_from: 0 };
-        std::iter::once(tagless)
-            .chain(self.dialogs.into_values())
-            .filter(|s| s.msgs.len() > s.own_from)
-            .collect()
+        let tagless = self.tagless.into_values().map(|msgs| SessionStream { msgs, own_from: 0 });
+        tagless.chain(self.dialogs.into_values()).filter(|s| s.msgs.len() > s.own_from).collect()
     }
 }
