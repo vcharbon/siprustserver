@@ -15,8 +15,8 @@
 //!   an answer at the unspecified address states no new address, its
 //!   direction receiving nothing;
 //! - its answer is in force narrowed by its own `P-Early-Media`; once no
-//!   live dialog that answered is left, the last one in force holds
-//!   `inactive`: no early media crosses;
+//!   live dialog that answered is left, nothing is: the last one's party
+//!   states no address, `inactive`;
 //! - every other live dialog that answered stands aside, its own answer
 //!   narrowed by its own `P-Early-Media`.
 
@@ -96,7 +96,8 @@ impl Early {
         }
     }
 
-    /// Dialog `tag` ended: a 199 ended it (RFC 6228).
+    /// Dialog `tag` ended: its 199 (RFC 6228) or a failure final to the
+    /// INVITE (RFC 3261 §12.3) ended it.
     pub(crate) fn ends(&mut self, tag: &str) {
         self.dialogs.remove(tag);
     }
@@ -106,12 +107,22 @@ impl Early {
         self.dialogs.keys().cloned().collect()
     }
 
+    /// The tag of the attached dialog; `None` while no live dialog
+    /// answered.
+    pub(crate) fn attached_tag(&self) -> Option<String> {
+        self.attached().map(|(tag, _, _)| tag.to_string())
+    }
+
     /// The answer in force now, as its dialog stated it, narrowed by its
-    /// early media; `None` before any dialog answered.
+    /// early media; once no live dialog that answered is left, the last
+    /// one's party stating no address, `inactive`; `None` before any dialog
+    /// answered.
     pub(crate) fn in_force(&mut self) -> Option<Description> {
         let Some((_, dialog, answer)) = self.attached() else {
             let last = self.last_in_force.clone()?;
-            return Some(Description { direction: Direction::Inactive, ..last });
+            let nothing =
+                Description { rtp: None, rtcp: None, direction: Direction::Inactive, ..last };
+            return Some(nothing);
         };
         let in_force = narrowed(dialog, answer.clone());
         self.last_in_force = Some(answer.clone());
