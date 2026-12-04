@@ -514,7 +514,7 @@ fn leg_figures(trace: &MediaTrace, run: &LegRun, sent_ssrcs: &BTreeSet<u32>) -> 
                 | Start::Ended { .. } => None,
             })
             .collect(),
-        heard_events: events::heard_events(&run.heard_events, sent_ssrcs),
+        heard_events: run.heard_events.clone(),
     }
 }
 

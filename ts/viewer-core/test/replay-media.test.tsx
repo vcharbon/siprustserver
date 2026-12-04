@@ -78,7 +78,7 @@ describe("a cell's media.json, read", () => {
     }
     const value = replayReport([stated, AUTHORED])
     const legs = value.figures.legs.map((one, index) =>
-      index === 0 ? { ...one, heard_events: [{ digit: 1, ended: true }, { ended: false }] } : one
+      index === 0 ? { ...one, heard_events: [{ digit: 1, ended: true }, { ended: false, unexpected: true }] } : one
     )
     const { media, warnings } = report({ ...value, figures: { ...value.figures, legs } })
     expect(warnings).toEqual([])
@@ -90,7 +90,10 @@ describe("a cell's media.json, read", () => {
         { afterDueMs: 900, packets: 3, heardPackets: 3, digit: undefined }
       ]
     })
-    expect(media?.legs[0]?.heardEvents).toEqual([{ digit: 1, ended: true }, { digit: undefined, ended: false }])
+    expect(media?.legs[0]?.heardEvents).toEqual([
+      { digit: 1, ended: true, unexpected: false },
+      { digit: undefined, ended: false, unexpected: true }
+    ])
   })
 
   it("reads a report stating none of those as one without them, every key absent", () => {

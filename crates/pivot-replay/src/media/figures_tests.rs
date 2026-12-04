@@ -426,7 +426,8 @@ pub(crate) fn heard_code(ssrc: u32, event: u8, ended: bool) -> HeardEvent {
 /// `runs` with leg `leg`'s endpoint having heard `heard`, as the director
 /// hands it on.
 pub(crate) fn hearing(runs: &mut [LegRun], leg: usize, heard: Vec<HeardEvent>) {
-    runs[leg].heard_events = heard;
+    let played = events::played_digits(runs.iter().map(|run| (&run.plan, run.starts.as_slice())));
+    runs[leg].heard_events = events::heard_events(heard, &played);
 }
 
 /// The events leg `leg` of `runs` heard, as `media.json` states them.

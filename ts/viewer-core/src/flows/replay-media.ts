@@ -82,10 +82,15 @@ export interface ReplayEvent {
   readonly digit: number | undefined
 }
 
-/** One telephone event a leg's endpoint heard: its digit where its source is the replay's own, and whether its end arrived. */
+/**
+ * One telephone event a leg's endpoint heard: the digit its source's script
+ * played where it heard that one, whether its end arrived, and whether it is
+ * none its source's script played (no digit stated then).
+ */
 export interface ReplayHeardEvent {
   readonly digit: number | undefined
   readonly ended: boolean
+  readonly unexpected: boolean
 }
 
 /** The DTMF symbols of RFC 4733 §3.2's event codes 0 to 15. */
@@ -243,7 +248,7 @@ const eventOf = (value: unknown): ReplayEvent[] => {
 const heardEventOf = (value: unknown): ReplayHeardEvent[] => {
   const entry = record(value)
   const ended = bool(entry?.["ended"])
-  return ended === undefined ? [] : [{ digit: whole(entry?.["digit"]), ended }]
+  return ended === undefined ? [] : [{ digit: whole(entry?.["digit"]), ended, unexpected: entry?.["unexpected"] === true }]
 }
 
 /** What `list` holds that `read` reads, absent where that is nothing. */

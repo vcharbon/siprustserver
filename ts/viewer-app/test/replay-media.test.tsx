@@ -381,7 +381,7 @@ describe("a replay with no capture", () => {
     const stated = {
       ...media,
       figures: {
-        legs: [leg("A"), leg("B", { heard_events: [{ digit: 1, ended: true }, { ended: false }] })],
+        legs: [leg("A"), leg("B", { heard_events: [{ digit: 1, ended: true }, { ended: false, unexpected: true }] })],
         streams: [
           figures({
             heard: 38,
@@ -398,7 +398,7 @@ describe("a replay with no capture", () => {
     expect(page).toContain(`lost after 240 ms <span class="tag media-band extra">degraded</span> (longest gap 120 ms)`)
     expect(page).toContain("<span>payload types 0, 101</span>")
     expect(page).toContain("<span>DTMF 1 at 200 ms: 8 sent, 8 heard</span>")
-    expect(page).toContain("the system&#x27;s · heard DTMF 1, RFC 4733 event (no end)")
+    expect(page).toContain("the system&#x27;s · heard DTMF 1, an event not played (no end)")
     for (const absent of ["longest gap", "payload types", "DTMF", "RFC 4733"]) expect(alone).not.toContain(absent)
   })
 

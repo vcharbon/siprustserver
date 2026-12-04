@@ -46,20 +46,43 @@ fn the_payload_types_are_those_sent_in_the_order_first_sent() {
 }
 
 #[test]
-fn a_heard_event_states_its_digit_only_from_a_source_an_endpoint_sent() {
-    let event = |ssrc: u32, ended| HeardEvent {
+fn a_heard_event_states_a_digit_only_where_it_is_one_its_source_s_script_played() {
+    let event = |ssrc: u32, code: u8, ended| HeardEvent {
         ssrc: Ssrc::new(ssrc),
-        event: 5,
+        event: code,
         volume: 10,
         duration: 800,
         ended,
     };
-    let sent: BTreeSet<u32> = [0xA].into();
+    let played: PlayedDigits = [(0xA, vec![1, 4]), (0xB, Vec::new())].into();
+    let heard =
+        vec![event(0xA, 4, true), event(0xA, 7, true), event(0xB, 1, false), event(0xF, 1, true)];
+    let flagged = |ended| HeardEventFigures { digit: None, ended, unexpected: true };
     assert_eq!(
-        heard_events(&[event(0xA, true), event(0xF, false)], &sent),
+        heard_events(heard, &played),
         [
-            HeardEventFigures { digit: Some(5), ended: true },
-            HeardEventFigures { digit: None, ended: false }
-        ]
+            HeardEventFigures { digit: Some(4), ended: true, unexpected: false },
+            flagged(true),
+            flagged(false),
+            flagged(true)
+        ],
+        "played 4 on 0xA; 7 never; nothing on 0xB; no endpoint played 0xF"
     );
+}
+
+#[test]
+fn the_digits_played_are_those_of_each_play_s_script_under_the_source_its_player_gave_it() {
+    let mut run = crate::media::figures::tests::runs_with_an_event().remove(0);
+    let waited = Start::Waited { index: 0, due_ms: 0 };
+    let unsourced = Start::Played {
+        index: 0,
+        due_ms: 0,
+        waited_ms: 0,
+        replaced: None,
+        ssrc: None,
+        withheld: 0,
+    };
+    run.starts.extend([waited, unsourced]);
+    let played = played_digits([(&run.plan, run.starts.as_slice())]);
+    assert_eq!(played, [(0xA, vec![script::EVENT_DIGIT])].into());
 }

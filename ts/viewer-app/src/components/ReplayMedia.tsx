@@ -120,9 +120,13 @@ export const ReplayPicker = (
     </label>
   )
 
-/** The telephone events a leg's endpoint heard, each by its digit, one whose end never arrived said so. */
+/** The telephone events a leg's endpoint heard, each by its digit, one none of the scripts played and one whose end never arrived said so. */
 const heardEventsText = (events: readonly ReplayHeardEvent[]): string =>
-  `heard ${events.map((event) => `${eventName(event)}${event.ended ? "" : " (no end)"}`).join(", ")}`
+  `heard ${
+    events.map((event) =>
+      `${event.unexpected ? "an event not played" : eventName(event)}${event.ended ? "" : " (no end)"}`
+    ).join(", ")
+  }`
 
 const LegsTable = ({ legs }: { readonly legs: readonly ReplayLeg[] }): JSX.Element => (
   <table className="listing media-streams replay-legs">
