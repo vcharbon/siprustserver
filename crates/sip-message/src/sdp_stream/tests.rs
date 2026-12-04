@@ -56,6 +56,13 @@ fn the_stream_states_its_place_among_the_media_lines() {
 }
 
 #[test]
+fn an_audio_stream_on_port_0_gives_way_to_the_next_with_a_port() {
+    let refused_first = OFFER.replace("m=audio", "m=audio 0 RTP/AVP 0\r\nm=audio");
+    let stream = first_audio_stream(refused_first.as_bytes()).unwrap();
+    assert_eq!((stream.media_line, stream.rtp), (1, at("192.0.2.10:49170")));
+}
+
+#[test]
 fn a_body_with_no_audio_stream_states_none() {
     let video = OFFER.replace("m=audio", "m=video");
     assert_eq!(first_audio_stream(video.as_bytes()), None);
