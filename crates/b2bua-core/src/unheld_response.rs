@@ -61,9 +61,8 @@ impl UnheldAnswer {
     }
 }
 
-/// What this node owes `resp`, a response to a request of ours whose call it
-/// does not hold, received from `src` at `now_ms` on the first home; `None`
-/// when it owes nothing. `ids` draws the branches.
+/// [`answer_unheld_response_on`] for a response received on the first home.
+#[cfg(any(test, feature = "testkit"))]
 pub fn answer_unheld_response(
     config: &B2buaConfig,
     resp: &SipResponse,
@@ -74,8 +73,10 @@ pub fn answer_unheld_response(
     answer_unheld_response_on((config, None), resp, src, ids, now_ms)
 }
 
-/// [`answer_unheld_response`] for a response received on the home `home`
-/// names, whose address what it owes states (ADR-0077).
+/// What this node owes `resp`, a response to a request of ours whose call it
+/// does not hold, received from `src` at `now_ms` on the home `home` names;
+/// `None` when it owes nothing. `ids` draws the branches; what it owes states
+/// that home's address (ADR-0077).
 pub fn answer_unheld_response_on(
     (config, home): (&B2buaConfig, Option<&str>),
     resp: &SipResponse,

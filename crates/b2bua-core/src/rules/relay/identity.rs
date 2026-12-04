@@ -74,6 +74,7 @@ impl<'a> CallMarks<'a> {
 }
 
 /// [`leg_via_on`] for a leg on the first home.
+#[cfg(test)]
 pub fn leg_via(
     config: &B2buaConfig,
     marks: CallMarks,
@@ -125,6 +126,7 @@ pub fn dialling_via_on(
 }
 
 /// [`allocate_leg_contact_on`] for a leg on the first home.
+#[cfg(test)]
 pub fn allocate_leg_contact(config: &B2buaConfig, marks: ContactMarks, leg_id: &str) -> String {
     allocate_leg_contact_on((config, None), marks, leg_id)
 }

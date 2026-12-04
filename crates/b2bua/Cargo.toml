@@ -19,7 +19,7 @@ workspace = true
 # Test support: the scripted decision engine (`decision::test_adapter`) the
 # harnesses and the reference runner route with. No production binary turns it
 # on (ADR-0051 §1).
-testkit = []
+testkit = ["b2bua-core/testkit"]
 # The media relay a host may give the worker (`anchor`,
 # `B2buaCore::spawn_anchored`). Off by default: a build that does not turn it
 # on compiles none of it and its public API has none of it

@@ -6,7 +6,7 @@
 //! spaces and Contacts are the B2BUA's own), which is the whole point of a
 //! B2BUA. One module per concern:
 //!
-//! - `originate` — [`build_b_leg`], the single mint point for every leg the
+//! - `originate` — [`build_b_leg_on`], the single mint point for every leg the
 //!   B2BUA originates (the callee leg and the REFER transfer leg)
 //! - `a_leg_response` — the UAS response minted on the a-leg's INVITE
 //! - `ack` — the ACK-for-2xx on a b-leg dialog
@@ -80,7 +80,9 @@ pub(crate) use ack::{acked_invite, acked_invite_carries_offer, acked_invite_cseq
 pub use cancelled_final::cancelled_final;
 pub(crate) use dialled_head::{head_bound, held_to_first_ingress};
 pub(crate) use option_tags::{apply_withheld_option_tags, offers_100rel};
-pub use originate::{build_b_leg, build_b_leg_on};
+#[cfg(any(test, feature = "testkit"))]
+pub use originate::build_b_leg;
+pub use originate::build_b_leg_on;
 pub(crate) use originate::{decided_sets, dialling_invite};
 pub(crate) use owed_answer::{
     ack_answer_on_leg, bare_ack_owed, invite_carried_offer, offer_deferred_to_ack, offer_of_2xx,
@@ -136,7 +138,8 @@ pub use failure_ext::{
 
 // The B2BUA's own per-leg identity.
 pub use home::{dialled_home, leg_home, UnknownHome};
+#[cfg(test)]
+pub use identity::{allocate_leg_contact, leg_via};
 pub use identity::{
-    allocate_leg_contact, allocate_leg_contact_on, leg_contact, leg_via, leg_via_on, CallMarks,
-    ContactMarks, RequestFacts,
+    allocate_leg_contact_on, leg_contact, leg_via_on, CallMarks, ContactMarks, RequestFacts,
 };

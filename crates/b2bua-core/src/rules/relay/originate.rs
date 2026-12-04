@@ -1,4 +1,4 @@
-//! [`build_b_leg`] — the single mint point for every leg the B2BUA originates:
+//! [`build_b_leg_on`] — the single mint point for every leg the B2BUA originates:
 //! the callee b-leg, and the REFER transfer leg (fed the caller's rehydrated
 //! INVITE via [`super::rebuild_a_leg_invite`]). The originated leg's tags, CSeq
 //! space and Contact are minted fresh; its Call-ID derives from the
@@ -191,6 +191,7 @@ pub(crate) fn dialling_invite(leg: &Leg) -> Option<SipRequest> {
 /// stated. Every entity header is the minted body's, never a decision's.
 ///
 /// The leg lives on the first home; [`build_b_leg_on`] dials one on another.
+#[cfg(any(test, feature = "testkit"))]
 #[allow(clippy::too_many_arguments)]
 pub fn build_b_leg(
     marks: CallMarks,

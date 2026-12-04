@@ -32,6 +32,7 @@ use crate::rules::relay;
 use b2bua_sdk::event::CallEvent;
 
 /// [`build_initial_call_on`] for an INVITE that arrived on the first home.
+#[cfg(any(test, feature = "testkit"))]
 pub fn build_initial_call(
     invite: &SipRequest,
     src: SocketAddr,
