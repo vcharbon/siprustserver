@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::header_update::SipHeaderUpdates;
 use crate::message_kind::{Face, MessageKind, SentMessage};
 
+mod written;
+
 /// Platform-mandatory keepalive activation, as the decision states it. The call
 /// carries it and the runtime acts on neither field: the worker's
 /// `B2buaConfig::keepalive_interval_sec` paces the in-dialog OPTIONS, and one
@@ -235,7 +237,10 @@ pub struct ChargingVectorFeature {
 }
 
 /// Closed feature-activation union: mandatory `platform` + optional arms.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The media features at its end are left off what it writes while they and
+/// every one after them are absent, and written as nil before a stated one:
+/// the record reads it by position (ADR-0008).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct FeatureActivations {
     pub platform: PlatformActivations,
     pub refer: Option<ReferFeature>,
@@ -282,13 +287,13 @@ pub struct FeatureActivations {
     /// How a media relay that anchors the call knows each side's media
     /// source ([`MediaSources`]). Each decision's own: a later route's
     /// features replace it. `None`: both sides [`MediaSource::Stated`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub media_sources: Option<MediaSources>,
     /// Which way media may cross before the answer through a media relay
     /// that anchors the call ([`MediaBeforeAnswer`]). Each decision's own: a
     /// later route's features replace it. `None`: both ways
     /// [`Crossing::Allowed`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub media_before_answer: Option<MediaBeforeAnswer>,
 }
 
