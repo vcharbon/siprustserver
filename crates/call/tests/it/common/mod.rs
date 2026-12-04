@@ -335,6 +335,7 @@ pub fn representative_call() -> Call {
             withhold_on_relayed_provisionals: Some(vec!["P-Asserted-Identity".into()]),
             media_sources: None,
             media_before_answer: None,
+            media_interfaces: None,
         }),
         policy_update_headers: None,
         policy_update_body: None,
@@ -539,6 +540,7 @@ fn arb_features() -> impl Strategy<Value = FeatureActivations> {
                 withhold_on_relayed_provisionals: withheld,
                 media_sources: None,
                 media_before_answer: None,
+                media_interfaces: None,
             }
         })
 }

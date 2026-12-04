@@ -8,7 +8,8 @@ use serde::{Serialize, Serializer};
 
 use super::{
     AdvertiseCapabilitiesFeature, ChargingVectorFeature, FeatureActivations, MediaBeforeAnswer,
-    MediaSources, PlatformActivations, ReferFeature, RelayFirst18xTo180Feature, StatedHeaders,
+    MediaInterfaces, MediaSources, PlatformActivations, ReferFeature, RelayFirst18xTo180Feature,
+    StatedHeaders,
 };
 
 /// [`FeatureActivations`] in the order it is written; an outer `None` is a
@@ -30,6 +31,8 @@ struct Written<'a> {
     media_sources: Option<&'a Option<MediaSources>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     media_before_answer: Option<&'a Option<MediaBeforeAnswer>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    media_interfaces: Option<&'a Option<MediaInterfaces>>,
 }
 
 impl Serialize for FeatureActivations {
@@ -47,8 +50,10 @@ impl Serialize for FeatureActivations {
             withhold_on_relayed_provisionals,
             media_sources,
             media_before_answer,
+            media_interfaces,
         } = self;
-        let before_answer_written = media_before_answer.is_some();
+        let interfaces_written = media_interfaces.is_some();
+        let before_answer_written = interfaces_written || media_before_answer.is_some();
         let sources_written = before_answer_written || media_sources.is_some();
         Written {
             platform,
@@ -63,6 +68,7 @@ impl Serialize for FeatureActivations {
             withhold_on_relayed_provisionals,
             media_sources: sources_written.then_some(media_sources),
             media_before_answer: before_answer_written.then_some(media_before_answer),
+            media_interfaces: interfaces_written.then_some(media_interfaces),
         }
         .serialize(serializer)
     }

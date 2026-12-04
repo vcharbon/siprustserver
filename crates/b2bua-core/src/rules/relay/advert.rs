@@ -495,6 +495,7 @@ Content-Length: 0\r\n\r\n";
             withhold_on_relayed_provisionals: None,
             media_sources: None,
             media_before_answer: None,
+            media_interfaces: None,
             advertise_capabilities: Some(call::features::AdvertiseCapabilitiesFeature {
                 toward_originator: None,
                 toward_originated: Some(call::features::AdvertisedCapabilities {

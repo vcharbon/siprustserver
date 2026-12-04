@@ -42,8 +42,8 @@ mod relay;
 pub use b2bua_core::anchor::{
     anchor_of, carry_anchor, session_name, session_owed, AnchorCommand, AnchorObligation,
     AnchorSide, AnchorSideId, CallAnchor, Crossing, Direction, Far, HeldOffer, MediaBeforeAnswer,
-    MediaSource, MediaSources, NoticeAddress, PartyAddress, Release, Statement, Told, Unaddressed,
-    Unbuilt, ANCHOR_EXT, EARLY_DIALOGS_TRACKED, FOREIGN_FAMILY_REASON,
+    MediaInterfaces, MediaSource, MediaSources, NoticeAddress, PartyAddress, Release, Statement,
+    Told, Unaddressed, Unbuilt, ANCHOR_EXT, EARLY_DIALOGS_TRACKED, FOREIGN_FAMILY_REASON,
 };
 pub use gone::{session_gone, GoneOutcome, GoneSource, SessionsGone};
 pub use notices::{notice_channel, NoticeDropped, NoticeInbox, NoticeSender};

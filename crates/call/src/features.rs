@@ -295,6 +295,21 @@ pub struct FeatureActivations {
     /// [`Crossing::Allowed`].
     #[serde(default)]
     pub media_before_answer: Option<MediaBeforeAnswer>,
+    /// The relay interface each side of the call's relay session opens on
+    /// ([`MediaInterfaces`]), read where the session opens. Each decision's
+    /// own: a later route's features replace it, and the session keeps the
+    /// interfaces it opened on. `None`: each side on the relay's choice.
+    #[serde(default)]
+    pub media_interfaces: Option<MediaInterfaces>,
+}
+
+/// The relay interface each side of a call a relay anchors opens on: the
+/// side facing the caller, and the side facing every leg the call dials.
+/// `None` for a side: the relay's choice there.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaInterfaces {
+    pub caller: Option<String>,
+    pub callee: Option<String>,
 }
 
 /// Whether media crosses one way through a media relay.
@@ -470,6 +485,7 @@ mod tests {
             withhold_on_relayed_provisionals: None,
             media_sources: None,
             media_before_answer: None,
+            media_interfaces: None,
         }
     }
 

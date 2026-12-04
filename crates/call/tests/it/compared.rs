@@ -123,6 +123,22 @@ fn a_legs_home_is_compared() {
     assert!(!same_state(&homed, &moved), "another home");
 }
 
+/// The relay interfaces a route states are compared: two copies differing
+/// only in them, stated on one side or naming another interface, are not the
+/// same state.
+#[test]
+fn a_routes_relay_interfaces_are_compared() {
+    let before = call();
+    let mut stated = before.clone();
+    let interfaces = call::features::MediaInterfaces { caller: Some("inner".into()), callee: None };
+    stated.features.as_mut().expect("features").media_interfaces = Some(interfaces);
+    assert!(!same_state(&before, &stated), "interfaces stated");
+    let mut other = stated.clone();
+    let features = other.features.as_mut().expect("features");
+    features.media_interfaces.as_mut().expect("stated").callee = Some("outer".into());
+    assert!(!same_state(&stated, &other), "another interface");
+}
+
 /// A retired dialog's records are compared as a live dialog's: its keepalive
 /// is exempt, any other record compared.
 #[test]
