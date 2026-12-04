@@ -34,7 +34,8 @@ use super::via_marks::{extract_via_custom_params, ViaMarks};
 impl Owner {
     /// Send `msg` from `home` to `dest`, opening its client transaction on
     /// `home`; a CANCEL parked on a live client INVITE transaction leaves from
-    /// that transaction's home instead (RFC 3261 §9.1).
+    /// that transaction's home instead (RFC 3261 §9.1), and so does the TU's
+    /// ACK of the 2xx an Accepted INVITE client transaction took (§13.2.2.4).
     pub(super) async fn do_send_request(
         &mut self,
         (homes, home): (&Homes, HomeId),
@@ -136,10 +137,16 @@ impl Owner {
                             }
                         }
                     }
+                    let acknowledged = (msg.method() == Method::Ack)
+                        .then(|| self.acknowledged_by_tu(&msg))
+                        .flatten();
+                    if let Some(t) = acknowledged.as_deref().and_then(|b| self.clients.get(b)) {
+                        leaves_from = t.home;
+                    }
                     self.send_buffer((homes, leaves_from), msg.call_id().as_str(), &buf, dest)
                         .await;
-                    if msg.method() == Method::Ack {
-                        self.note_tu_ack(&msg, &buf, dest);
+                    if let Some(branch) = acknowledged {
+                        self.note_tu_ack(&branch, &msg, (&buf, dest));
                     }
                     if let Some(branch) = arm {
                         self.arm_cancel_timers(&branch);
