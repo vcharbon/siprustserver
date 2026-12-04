@@ -90,6 +90,11 @@ impl Early {
         self.dialogs.remove(tag);
     }
 
+    /// The tags of the live dialogs.
+    pub(crate) fn tags(&self) -> Vec<String> {
+        self.dialogs.keys().cloned().collect()
+    }
+
     /// The answer in force now, as its dialog stated it, narrowed by its
     /// early media; `None` before any dialog answered.
     pub(crate) fn in_force(&mut self) -> Option<Description> {

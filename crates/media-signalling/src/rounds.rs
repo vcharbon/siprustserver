@@ -15,13 +15,16 @@
 //! UPDATE, and the callee's own UPDATE once a 2xx answers it); a later
 //! message with none keeps it (§8). Another early dialog that answered
 //! speaks under its own answer, so narrowed: an exchange of the same offer
-//! that holds that dialog alone, read again when that answer changes. The
-//! 2xx ends it: a 2xx that repeats no description puts its own dialog's
-//! last answer in force again, in its description's own direction.
+//! that holds that dialog alone, read again when that answer changes. An
+//! early dialog's 199 (RFC 6228) and a failure final to the INVITE (§12.3)
+//! end it: its last answer, an exchange that holds it alone and states its
+//! dialog's end. The 2xx ends the early phase: a 2xx that repeats no
+//! description puts its own dialog's last answer in force again, in its
+//! description's own direction.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rtp_rules::{Description, Exchange, Opening, Outcome, Session};
+use rtp_rules::{Description, Ending, Exchange, Opening, Outcome, Session};
 use sip_message::sdp_doc::SdpDirection;
 use sip_message::sniff;
 
@@ -172,6 +175,22 @@ impl Rounds {
         self.session.exchanges.push(aside);
     }
 
+    /// The early dialog `tag` of the `index`th offer ended at `message`,
+    /// sent by `by` (its own 199, RFC 6228; a failure final to the INVITE,
+    /// RFC 3261 §12.3): its answer as last held, an exchange that holds
+    /// `tag` alone and states its dialog's end, so that `tag` leaves the
+    /// session then. Nothing where `tag` never answered.
+    fn dialog_ends(&mut self, index: usize, tag: &str, by: &str, message: &Message<'_>) {
+        let Some(answer) = self.held.remove(&(index, tag.to_string())) else { return };
+        let Some(offer) = self.session.exchanges.get(index).map(|e| e.offer.clone()) else {
+            return;
+        };
+        let outcome = Outcome::Answered(at_message(answer, message));
+        let opening = Opening::Unfollowed;
+        let dialog_ended = Some(Ending { by: by.to_string(), at: message.at });
+        self.session.exchanges.push(Exchange { offer, outcome, opening, dialog_ended });
+    }
+
     /// The `index`th offer's attached early dialog's answer put in force,
     /// from `message` on.
     fn put_in_force(&mut self, index: usize, message: &Message<'_>) {
@@ -243,6 +262,13 @@ impl Rounds {
                         self.refused_by.insert(index, to_tag.to_string());
                     }
                 }
+                let live = self.early.get(&index).map(Early::tags).unwrap_or_default();
+                for tag in live {
+                    if let Some(early) = self.early.get_mut(&index) {
+                        early.ends(&tag);
+                    }
+                    self.dialog_ends(index, &tag, to_tag, message);
+                }
             }
             (Some(index), _) if status < 200 && self.answered.contains(&index) => {}
             (Some(index), answer) if status < 200 && self.early.contains_key(&index) => {
@@ -259,6 +285,9 @@ impl Rounds {
                     }
                 }
                 self.stated(index, to_tag, message);
+                if status == 199 {
+                    self.dialog_ends(index, to_tag, to_tag, message);
+                }
             }
             (Some(index), Some(answer))
                 if binding || (status > 100 && self.opening.contains_key(&index)) =>
