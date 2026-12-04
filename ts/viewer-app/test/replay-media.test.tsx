@@ -377,6 +377,31 @@ describe("a replay with no capture", () => {
     expect(alone).not.toContain("<code>call</code>")
   })
 
+  it("states the longest gap, the payload types, the events sent and heard where the report states them, and none where not", () => {
+    const stated = {
+      ...media,
+      figures: {
+        legs: [leg("A"), leg("B", { heard_events: [{ digit: 1, ended: true }, { ended: false }] })],
+        streams: [
+          figures({
+            heard: 38,
+            lost_ms: 240,
+            lost: "degraded",
+            longest_lost_ms: 120,
+            payload_types: [0, 101],
+            events: [{ after_due_ms: 200, packets: 8, heard_packets: 8, digit: 1 }]
+          })
+        ]
+      }
+    }
+    const page = renderToStaticMarkup(<ReplayMedia read={readReplay(replay({ media: stated }))} />)
+    expect(page).toContain(`lost after 240 ms <span class="tag media-band extra">degraded</span> (longest gap 120 ms)`)
+    expect(page).toContain("<span>payload types 0, 101</span>")
+    expect(page).toContain("<span>DTMF 1 at 200 ms: 8 sent, 8 heard</span>")
+    expect(page).toContain("the system&#x27;s · heard DTMF 1, RFC 4733 event (no end)")
+    for (const absent of ["longest gap", "payload types", "DTMF", "RFC 4733"]) expect(alone).not.toContain(absent)
+  })
+
   it("leaves out a report of another shape, saying why", () => {
     const odd = readReplay(replay({ media: { mode: "shape" } }))
     expect(odd.media).toBeUndefined()

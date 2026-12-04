@@ -16,6 +16,7 @@ import {
   type ReplayThresholds,
   type StreamDifference
 } from "@sip/viewer-core"
+import type { MediaSummary } from "@sip/contracts/media-summary"
 import type { CaseReplay, VerificationLine } from "./api.ts"
 
 /** A bundle's media as written: its report, its document's media, and why either did not read; null or absent where it holds none. */
@@ -97,6 +98,25 @@ export const bandChip = (band: ReplayBand | "unheard"): { readonly label: string
   label: band,
   tone: BAND_TONE[band]
 })
+
+/**
+ * A cell's media summary as a chip: the most missed at a start and the worst
+ * loss, `unheard` before them where a listener heard a stream of none, toned
+ * by the summary's band; its tooltip the summary in words.
+ */
+export const summaryChip = (
+  summary: MediaSummary
+): { readonly label: string; readonly tone: string; readonly title: string } => {
+  const figures = `cut ${summary.worstStartMs} · lost ${summary.worstLostMs}`
+  const streams = `${summary.streams} stream${summary.streams === 1 ? "" : "s"}`
+  return {
+    label: summary.unheard > 0 ? `unheard ${summary.unheard} · ${figures}` : figures,
+    tone: BAND_TONE[summary.band],
+    title: `media ${summary.band}: over ${streams}, at most ${summary.worstStartMs} ms missed at a start, ` +
+      `${summary.worstLostMs} ms lost after it` +
+      (summary.unheard > 0 ? `, ${summary.unheard} heard by none` : "")
+  }
+}
 
 /** The thresholds a band is read against, as the report states them; undefined where it states none. */
 export const thresholdsText = (thresholds: ReplayThresholds | undefined): string | undefined =>

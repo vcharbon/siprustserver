@@ -275,3 +275,65 @@ describe("the status and line facets of a run", () => {
     expect(of({})).toEqual([["fam-a/one", "fail"], ["fam-b/three", "unverified"]])
   })
 })
+
+describe("the media facets of a run", () => {
+  const media = (answer: VerificationLine["answer"], band: string | undefined, extra: Record<string, unknown> = {}): VerificationLine => ({
+    name: "media",
+    source: "interpreter",
+    answer,
+    message: null,
+    detail: band === undefined
+      ? null
+      : { media: { worst_start_ms: 40, worst_lost_ms: 0, band, streams: 2, unheard: 0, ...extra } },
+    informative: false,
+    waived: false
+  })
+  const view: Campaign = {
+    ...VIEW,
+    lanes: ["lane-x", "lane-y"],
+    runs: [
+      run(1, {
+        "lane-x": [
+          { ...ok("fam-a/one"), status: "pass", lines: [media("pass", "normal")] },
+          { ...failed("fam-a/two", check("media", "stream 0", "cut 600 ms")), status: "fail", lines: [media("fail", "failing")] },
+          { ...ok("fam-b/three"), status: "pass", lines: [media("pass", "degraded")] },
+          { ...ok("fam-b/four"), status: "pass", lines: [media("pass", undefined)] }
+        ],
+        "lane-y": [
+          { ...ok("fam-a/one"), status: "pass", lines: [media("pass", "degraded")] },
+          { ...ok("fam-b/four"), status: "pass", lines: [media("pass", "normal", { band: "great" })] }
+        ]
+      })
+    ]
+  }
+  const of = (selection: Partial<Selection>, lanes: readonly string[] = []) =>
+    facets(view, 1, undefined, { ...ALL_FILTERS, lanes }, { ...NO_SELECTION, ...selection }).matching.map((m) => m.caseId)
+
+  it("count a call under each band its media lines sum up to on the lanes read, best first", () => {
+    expect(facets(view, 1, undefined, ALL_FILTERS, NO_SELECTION).media).toEqual([
+      { band: "normal", calls: 1 },
+      { band: "degraded", calls: 2 },
+      { band: "failing", calls: 1 }
+    ])
+    expect(facets(view, 1, undefined, { ...ALL_FILTERS, lanes: ["lane-y"] }, NO_SELECTION).media).toEqual([
+      { band: "degraded", calls: 1 }
+    ])
+  })
+
+  it("narrow by OR to the calls of a selected band, passing calls among them, as the statuses do", () => {
+    expect(of({ media: ["degraded"] })).toEqual(["fam-a/one", "fam-b/three"])
+    expect(of({ media: ["normal", "failing"] })).toEqual(["fam-a/one", "fam-a/two"])
+    expect(of({ media: ["degraded"] }, ["lane-x"])).toEqual(["fam-b/three"])
+    expect(of({ media: ["degraded"], statuses: ["fail"] })).toEqual([])
+    expect(of({ media: ["failing"], statuses: ["fail"] })).toEqual(["fam-a/two"])
+  })
+
+  it("count no band for a run stored before media summaries, nor for one that does not read", () => {
+    const before: Campaign = {
+      ...VIEW,
+      runs: [run(1, { "lane-x": [{ ...ok("fam-a/one"), status: "pass", lines: [media("pass", undefined)] }, ok("fam-b/four")] })]
+    }
+    expect(facets(before, 1, undefined, ALL_FILTERS, NO_SELECTION).media).toEqual([])
+    expect(facets(before, 1, undefined, ALL_FILTERS, { ...NO_SELECTION, media: ["normal"] }).matching).toEqual([])
+  })
+})

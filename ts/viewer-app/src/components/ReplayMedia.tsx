@@ -1,14 +1,19 @@
 /**
  * A replay's media beside the capture's: which replay of the case is on
  * screen, each stream's outcome and figures (each figure in ms beside its
- * band's chip, the thresholds in the head), the legs' endpoints, what the
+ * band's chip, the thresholds in the head; the longest gap, the payload types
+ * and the telephone events where the report states them), the legs'
+ * endpoints and the events they heard, what the
  * system forwarded per hop, the media rules' findings, and the cell's media
  * lines in full. A stream the capture's table above already shows is not
  * listed again; every other one is, with why the table does not show it.
  */
 import {
+  eventName,
+  eventText,
   type PlacedApart,
   type ReplayedStream,
+  type ReplayHeardEvent,
   type ReplayPlacement,
   type ReplayLeg,
   type ReplayMedia as Report,
@@ -68,8 +73,13 @@ export const ReplayFigures = (
             missed at start {startMs(figures)} ms <BandChip band={figures.cut} />
             {figures.unheard && <> <BandChip band="unheard" /></>} (wait {figures.waitedMs} ms · cut {figures.cutMs} ms)
           </span>
-          <span>lost after {figures.lostMs} ms <BandChip band={figures.lost} /></span>
+          <span>
+            lost after {figures.lostMs} ms <BandChip band={figures.lost} />
+            {figures.longestLostMs !== undefined && <> (longest gap {figures.longestLostMs} ms)</>}
+          </span>
           <span>withheld {figures.withheld}</span>
+          {figures.payloadTypes !== undefined && <span>payload types {figures.payloadTypes.join(", ")}</span>}
+          {(figures.events ?? []).map((event, at) => <span key={at}>{eventText(event)}</span>)}
           <span title="the legs' RTCP ports: the sender's sent, the listener's heard">
             RTCP sent {legOf(media, figures.fromLeg)?.rtcpSent ?? 0} · heard {legOf(media, figures.toLeg)?.rtcpHeard ?? 0}
           </span>
@@ -110,6 +120,10 @@ export const ReplayPicker = (
     </label>
   )
 
+/** The telephone events a leg's endpoint heard, each by its digit, one whose end never arrived said so. */
+const heardEventsText = (events: readonly ReplayHeardEvent[]): string =>
+  `heard ${events.map((event) => `${eventName(event)}${event.ended ? "" : " (no end)"}`).join(", ")}`
+
 const LegsTable = ({ legs }: { readonly legs: readonly ReplayLeg[] }): JSX.Element => (
   <table className="listing media-streams replay-legs">
     <thead>
@@ -128,7 +142,10 @@ const LegsTable = ({ legs }: { readonly legs: readonly ReplayLeg[] }): JSX.Eleme
         <tr key={leg.leg} title={leg.local}>
           <td>leg {leg.leg}</td>
           <td>{leg.sent} pkt</td>
-          <td>{leg.heard} pkt · {leg.heardStreams} src · {leg.heardForeign} the system's</td>
+          <td>
+            {leg.heard} pkt · {leg.heardStreams} src · {leg.heardForeign} the system's
+            {leg.heardEvents !== undefined && <> · {heardEventsText(leg.heardEvents)}</>}
+          </td>
           <td>sent {leg.rtcpSent} · heard {leg.rtcpHeard}</td>
           <td className="mono">{leg.stated.length === 0 ? "none" : leg.stated.join(", ")}</td>
           <td>{leg.referenceStreams} streams · {leg.referencePackets} pkt</td>

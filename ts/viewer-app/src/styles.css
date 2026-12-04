@@ -838,6 +838,27 @@ h3 {
   border-color: var(--nok);
 }
 
+/* A media band as a facet to pick, edged in its tone as the band's tag is. */
+.cp-chip.media-band.matched {
+  border-color: var(--ok);
+}
+
+.cp-chip.media-band.extra {
+  border-color: var(--warn);
+}
+
+.cp-chip.media-band.missing {
+  border-color: var(--nok);
+}
+
+/* A cell's media summary beside its dot. */
+.tag.media-band.cp-media {
+  margin-left: 4px;
+  padding: 0 6px;
+  font-size: 11px;
+  text-wrap-mode: nowrap;
+}
+
 .replay-media h4 {
   border-left: 3px solid var(--cat-5);
   padding-left: 6px;

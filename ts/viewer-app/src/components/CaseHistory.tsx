@@ -4,7 +4,7 @@
  * description, what it uses, each linked to its page where there is one, and
  * the file it was compiled from, folded), every check it makes marked per
  * lane (folded),
- * its verdict per run and lane, what changed between runs, the flip table, the
+ * its verdict per run and lane with its media chip where the cell sums its media up, what changed between runs, the flip table, the
  * runs with their status, waived and stated lines and deltas and, for a cell replayed more than once, its attempts,
  * over the latest runs the case ran in unless every one is asked for.
  */
@@ -15,6 +15,7 @@ import { attemptLines } from "../campaign-attempts.ts"
 import { checkList } from "../campaign-checks.ts"
 import { exclusionsOf } from "../campaign-tags.ts"
 import { CaseReplay } from "./CampaignLaunch.tsx"
+import { MediaChip } from "./MediaChip.tsx"
 import { history, type Verdict, verdictOf } from "../campaign-history.ts"
 import { sourceLines } from "../source-lines.ts"
 
@@ -126,6 +127,7 @@ export const CaseHistory = ({ view, caseId, lanes, onClose, onDelta }: {
                     >
                       {MARK[verdict]}
                     </button>
+                    <MediaChip lines={resultOf(view.runs.find((r) => r.id === h.runs[at]), lane, caseId)?.lines} />
                   </td>
                 ))}
               </tr>
