@@ -66,7 +66,9 @@ flight); a leg whose INVITE took a non-2xx final, or whose dialog a BYE ended, i
   or ended, or a mark naming no leg of the call) is answered 481 from that home (RFC 3261
   §12.2.2), an ACK dropped, and counted (`b2bua_wrong_home_requests_total`).
 - Such a response no client transaction of its arrival home owns is dropped and counted
-  (`b2bua_wrong_home_responses_total`); a 2xx among them is owed no ACK (RFC 6026 §7.2).
+  (`b2bua_wrong_home_responses_total`); a 2xx among them is owed no ACK (RFC 6026 §7.2), as
+  the dialog gate of a live call drops one whose round ended. Once the call is released, a
+  failed leg's late 2xx is ACKed and BYEd from the home it arrived on (§3).
 - A new INVITE on a resident call's identity that no live leg on its arrival home holds is
   refused 500 with a Retry-After from that home, as an identity in use; the caller's setup
   CANCEL stays marked.

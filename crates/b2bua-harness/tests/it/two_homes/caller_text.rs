@@ -3,7 +3,8 @@
 //! To naming that home, and the dialled leg on the south home carries that To
 //! to bob, and her Request-URI too where the route keeps it. Everything the
 //! stack itself writes on that leg states the south home, and the leak check
-//! excuses the north address in exactly those two places.
+//! excuses the north address in those two places and in the From of a
+//! response, which echoes bob's statement of alice's To.
 
 use super::{ANSWER_SDP, OFFER_SDP};
 use b2bua_harness::{stated, HomeRoutes};

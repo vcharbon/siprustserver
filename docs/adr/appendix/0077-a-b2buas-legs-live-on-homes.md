@@ -45,6 +45,7 @@ writer's own level with the leg on the second home (`b2bua-core`).
 | an ACK in such a dialog | dropped, counted | `two_homes::wrong_home` |
 | a response of a leg of the other home | dropped, counted | `two_homes::repeats` |
 | a request or response of a failed leg | 481 or dropped, counted | `two_homes::live_leg` |
+| a failed leg's late 2xx once its call is released | ACKed and BYEd from its home | `two_homes::live_leg` |
 | a mark naming no leg of the call | 481 or dropped, counted | `two_homes::live_leg` |
 | a new INVITE on a live call's identity | 500 identity in use | `two_homes::identity` |
 | the same after the caller's setup CANCEL | 500, the CANCEL stands | `two_homes::cancelled_setup` |
