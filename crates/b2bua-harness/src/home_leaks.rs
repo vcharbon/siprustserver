@@ -10,10 +10,10 @@
 //! - **address**: no other home's address, in its one canonical text (an
 //!   IPv4 address as such, an IPv6 one compressed, unbracketed: the text a
 //!   leg of that home states), or name, each matched case-sensitive and in
-//!   that spelling alone, at a token boundary, in any header or
-//!   body, read with every percent-escape decoded (RFC 3261 §25.1), but what
-//!   a party of the call wrote, relayed as written (ADR-0077 §2), by its
-//!   provenance alone ([`written`]): a header line's value up to its
+//!   that spelling alone, at a token boundary, in any header or body, read
+//!   with every percent-escape decoded (RFC 3261 §25.1), but what a party of
+//!   the call wrote, relayed as written (ADR-0077 §2), by its provenance
+//!   alone (the `written` module): a header line's value up to its
 //!   parameters where a party of the same call sent the node a line of that
 //!   name with that value, and a request line's URI where it equals a
 //!   party's Request-URI or Refer-To URI exactly;
