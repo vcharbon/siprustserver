@@ -4,7 +4,9 @@
 //! through its call mark naming a leg it does not hold. Each request is
 //! answered 481 from the south home, each response dropped, and none ends,
 //! refreshes or spends anything of the call: its lifetime cap, its idle
-//! window and its Call-ID's budget trip are what they are without them.
+//! window and its Call-ID's budget trip are what they are without them. A
+//! failed leg's late 2xx to its INVITE is owed its ACK and BYE from the south
+//! home, as on a node of one home.
 
 use std::time::Duration;
 
@@ -288,18 +290,18 @@ async fn a_failed_legs_stray_response_keeps_no_idle_call_alive() {
     run.finish().await;
 }
 
-/// bob's 200 to the INVITE he refused 503, under the 503's tag, Via and CSeq,
-/// answering alice's offer: a callee answering after its own final.
+/// bob's 200 to the INVITE he rang and refused, under his 180's tag, Via and
+/// CSeq, answering alice's offer: a callee answering after its own final.
 fn bobs_late_invite_200(run: &TwoHomes) -> Vec<u8> {
     let south = run.sut.home_addr(SOUTH);
-    let refusal = run
+    let ringing = run
         .h
         .wire_entries()
         .into_iter()
-        .find(|e| e.from == run.bob.addr() && e.to == south && e.raw.starts_with(b"SIP/2.0 503 "))
-        .expect("bob's 503");
-    let text = String::from_utf8_lossy(&refusal.raw).to_string();
-    let (head, _) = text.split_once("\r\n\r\n").expect("the 503's head");
+        .find(|e| e.from == run.bob.addr() && e.to == south && e.raw.starts_with(b"SIP/2.0 180 "))
+        .expect("bob's 180");
+    let text = String::from_utf8_lossy(&ringing.raw).to_string();
+    let (head, _) = text.split_once("\r\n\r\n").expect("the 180's head");
     let lines: Vec<&str> = head
         .split("\r\n")
         .skip(1)
@@ -313,16 +315,26 @@ fn bobs_late_invite_200(run: &TwoHomes) -> Vec<u8> {
     .into_bytes()
 }
 
-/// bob, his INVITE refused 503 and the call re-routed to dave, answers that
-/// INVITE 200 after all: the dialog it confirms at bob is owed an ACK and a
-/// BYE (RFC 3261 §13.2.2.4, §15), each from the south home, as on a node of
-/// one home, and alice's call with dave lives on.
+/// bob on the south home rings, refuses alice's INVITE 486, which ends her
+/// call, then answers it 200 inside Timer D: the dialog it confirms at bob is
+/// owed an ACK and a BYE (RFC 3261 §13.2.2.4, §15), each from the south home,
+/// as on a node of one home.
 #[tokio::test(start_paused = true)]
 async fn a_failed_legs_late_2xx_is_acked_and_byed_from_its_home() {
-    let run = TwoHomes::start("two-homes-failed-leg-late-2xx", rerouted_routes).await;
-    let why = "bob answers 200 the INVITE he refused 503: the late 2xx this test ends";
+    let run = TwoHomes::start("two-homes-failed-leg-late-2xx", |p| {
+        HomeRoutes::new(NORTH).route(NORTH, p.bob, SOUTH)
+    })
+    .await;
+    let why = "bob answers 200 the INVITE he refused 486: the late 2xx this test ends";
     run.h.waive(WaiverScope::rule("single-final-per-server-txn", why).on_party("bob"));
-    let (_, mut dialog) = rerouted(&run).await;
+    let (alice, bob) = (&run.alice, &run.bob);
+    let mut call = alice.invite(bob).with_sdp(OFFER_SDP).through(run.sut.addr).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    uas.respond(486, "Busy Here").await;
+    call.expect(486).await;
+    bob.receive("ACK").await;
     let south = run.sut.home_addr(SOUTH);
     let late = bobs_late_invite_200(&run);
     run.bob.try_send_datagram(&late, south).await.expect("the late 200 leaves");
@@ -333,7 +345,6 @@ async fn a_failed_legs_late_2xx_is_acked_and_byed_from_its_home() {
     let entries = run.h.snapshot_report().entries();
     let to_bob: Vec<_> = entries.iter().filter(|e| e.to == run.bob.addr()).collect();
     assert!(to_bob.iter().all(|e| e.from == south), "each leaves from the south home");
-    hang_up(&run, &mut dialog).await;
     run.finish().await;
 }
 
