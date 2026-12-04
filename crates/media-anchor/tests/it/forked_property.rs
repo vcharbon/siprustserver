@@ -649,12 +649,12 @@ async fn run(
         let at = player.local_addr();
         by_forks.push((at, player.stop().await));
     }
-    streams.assert_heard(&by_alice, &by_forks);
     if let Some(mut dialog) = answered {
         forked.anchored.scene.hangup(&mut dialog).await;
     }
     forked.anchored.scene.h.advance(HOP).await;
     check(&forked, &model, &case, "at the call's end");
+    streams.assert_heard(&by_alice, &by_forks);
     let report = forked.anchored.finish().await;
     let returned = streams.waived(&report);
     eprintln!("forked property {label}: waived returned {returned}");
