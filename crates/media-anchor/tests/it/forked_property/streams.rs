@@ -1,12 +1,10 @@
 //! The streams the property's parties play. A fork plays a new stream (a
 //! new SSRC, RFC 3550 §8) each time it goes from attached to not attached or
 //! back, so its packets sent while it is not attached, before the answer,
-//! carry SSRCs of their own. Those streams alone are waived, for two shapes
-//! of the media rules on a fork that is not attached: the rules hold no
-//! exchange of that fork's own answer, so its packets are charged to it
-//! `before` an exchange or `unstated`; and the rules owe the forwarding of
-//! whatever reaches the relay's port, so the relay that drops them is
-//! charged `not-forwarded`.
+//! carry SSRCs of their own: the relay forwards none of them, and its
+//! copies of an attached fork's stream skip nothing it kept. Those streams
+//! are gated: the fork speaks under its own answer, and the relay owes
+//! nothing of them.
 //!
 //! A dialog the cap dropped that comes back is a new dialog to the core,
 //! with no `P-Early-Media` of its own, while the media rules keep the one it
@@ -35,14 +33,6 @@ use std::net::SocketAddr;
 use media_harness::player::{Player, Script, Sent, Verb};
 use scenario_harness::{Harness, RunReport, WaiverScope};
 use tokio::task::JoinHandle;
-
-/// The fork-charged shapes waived on a stream of a fork not attached: the
-/// rule and the finding's kind.
-const FORK_SHAPES: [(&str, &str); 2] =
-    [("media-lifetime", "before"), ("media-address", "unstated")];
-
-/// The relay-charged shape waived on such a stream.
-const RELAY_SHAPE: (&str, &str) = ("media-pass-through", "not-forwarded");
 
 /// The rule waived on a stream played while a dialog the cap dropped earlier
 /// is attached before the answer.
@@ -114,11 +104,9 @@ pub struct Streams {
     caller_answered: BTreeSet<u32>,
 }
 
-/// The waived findings of a run, by whom they charge or the stream's shape.
+/// The waived findings of a run, by the stream's shape.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Waived {
-    pub fork: u64,
-    pub relay: u64,
     pub returned: u64,
     pub rerouted: u64,
     pub sequence: u64,
@@ -145,8 +133,8 @@ fn played(
 impl Streams {
     /// Fork `fork`, the party `party` on `player`, plays `samples` to `to`,
     /// `attached` or not, a returned dialog where `returned`: a new stream
-    /// when that differs from its last play, and the stream's shapes waived
-    /// when it is not attached or returned.
+    /// when that differs from its last play, and the stream's shape waived
+    /// when it is attached and returned.
     pub fn play(
         &mut self,
         h: &Harness,
@@ -174,9 +162,7 @@ impl Streams {
                 self.attached.insert(ssrc);
             }
             (false, _) => {
-                if self.detached.insert(ssrc) {
-                    waive(h, party, ssrc);
-                }
+                self.detached.insert(ssrc);
             }
         }
         play
@@ -243,49 +229,22 @@ impl Streams {
         );
     }
 
-    /// The findings of `report` its waivers covered, by whom they charge or
-    /// the stream's shape.
+    /// The findings of `report` its waivers covered, by the stream's shape.
     pub fn waived(&self, report: &RunReport) -> Waived {
         let mut waived = Waived::default();
         for f in report.media_findings().iter().filter(|f| f.gates()) {
             let Some(ssrc) = f.ssrc.map(|s| s.get()) else { continue };
-            let shape = (f.rule().token(), f.kind.name());
-            if self.caller_early.contains(&ssrc) && shape.0 == SEQUENCE_RULE {
+            let rule = f.rule().token();
+            if self.caller_early.contains(&ssrc) && rule == SEQUENCE_RULE {
                 waived.sequence += 1;
-            } else if self.returned.contains(&ssrc) && shape.0 == RETURNED_RULE {
+            } else if self.returned.contains(&ssrc) && rule == RETURNED_RULE {
                 waived.returned += 1;
-            } else if self.rerouted.contains(&ssrc) && shape.0 == REROUTED_RULE {
+            } else if self.rerouted.contains(&ssrc) && rule == REROUTED_RULE {
                 waived.rerouted += 1;
-            } else if !self.detached.contains(&ssrc) {
-                continue;
-            } else if FORK_SHAPES.contains(&shape) {
-                waived.fork += 1;
-            } else if shape == RELAY_SHAPE {
-                waived.relay += 1;
             }
         }
         waived
     }
-}
-
-/// The waivers of the stream `ssrc` of `party`, a fork not attached.
-fn waive(h: &Harness, party: &str, ssrc: u32) {
-    for (rule, kind) in FORK_SHAPES {
-        let why = "the media rules hold no exchange of a fork that is not attached";
-        h.waive(
-            WaiverScope::rule(rule, why)
-                .on_party(party)
-                .of_kind(kind)
-                .on_stream(ssrc)
-                .conditional(),
-        );
-    }
-    let (rule, kind) = RELAY_SHAPE;
-    let why =
-        "the media rules owe the forwarding of a fork that is not attached, which the relay drops";
-    h.waive(
-        WaiverScope::rule(rule, why).on_party(RELAY).of_kind(kind).on_stream(ssrc).conditional(),
-    );
 }
 
 /// The waiver of the stream `ssrc` of `party`, played while a dialog the cap

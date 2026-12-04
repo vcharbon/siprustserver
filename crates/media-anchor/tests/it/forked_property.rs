@@ -593,12 +593,11 @@ async fn run_case(seed: u64) {
     forked.anchored.scene.h.advance(HOP).await;
     check(&forked, &model, &case, "at the call's end");
     let report = forked.anchored.finish().await;
-    let Waived { fork, relay, returned, rerouted, sequence } = streams.waived(&report);
+    let Waived { returned, rerouted, sequence } = streams.waived(&report);
     let armed = model.rerouted_past_narrowing;
     eprintln!(
-        "forked property seed {seed}: waived fork-charged {fork}, relay-charged {relay}, \
-         returned {returned}, rerouted {rerouted}, sequence {sequence}; \
-         re-routed past a narrowing {armed}"
+        "forked property seed {seed}: waived returned {returned}, rerouted {rerouted}, \
+         sequence {sequence}; re-routed past a narrowing {armed}"
     );
 }
 

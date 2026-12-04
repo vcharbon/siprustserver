@@ -6,7 +6,7 @@
 //! from the 200 on both ways cross. Where the header closes a way, the
 //! packets sent that way break the media rules' direction, on purpose. A
 //! way the route alone withholds is no statement on the wire, so the media
-//! rules may charge the relay `not-forwarded` on that party's stream: that
+//! rules charge the relay `not-forwarded` on that party's stream: that
 //! shape is waived on that stream alone, and what crosses after the 200 is
 //! asserted by what each party hears.
 
@@ -85,8 +85,7 @@ fn withheld(party: &Player) -> WaiverScope {
 /// The waivers of the relay's `not-forwarded` on the streams of `alice`
 /// and `bob` whose way `policy` withholds and a `P-Early-Media` stating
 /// `early_media` lets (RFC 5009): a way the header closes is charged to
-/// the party that sends on it. Where the header lets one way alone, the
-/// waiver is conditional: the media rules may charge nothing on that way.
+/// the party that sends on it, and the relay owes nothing on it.
 fn waive_withheld_by(
     anchored: &Anchored,
     (policy, early_media): (MediaBeforeAnswer, Option<&str>),
@@ -94,16 +93,11 @@ fn waive_withheld_by(
 ) {
     let toward_bob = matches!(early_media, None | Some("sendrecv" | "recvonly"));
     let toward_alice = matches!(early_media, None | Some("sendrecv" | "sendonly"));
-    let one_way = toward_bob != toward_alice;
-    let waive = |party| {
-        let waiver = withheld(party);
-        anchored.scene.h.waive(if one_way { waiver.conditional() } else { waiver });
-    };
     if policy.from_caller == WITHHELD && toward_bob {
-        waive(alice);
+        anchored.scene.h.waive(withheld(alice));
     }
     if policy.from_callee == WITHHELD && toward_alice {
-        waive(bob);
+        anchored.scene.h.waive(withheld(bob));
     }
 }
 
