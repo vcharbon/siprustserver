@@ -6,9 +6,10 @@
 //! from the 200 on both ways cross. Where the header closes a way, the
 //! packets sent that way break the media rules' direction, on purpose. A
 //! way the route alone withholds is no statement on the wire, so the media
-//! rules charge the relay `not-forwarded` on that party's stream: that
-//! shape is waived on that stream alone, and what crosses after the 200 is
-//! asserted by what each party hears.
+//! measure counts what the relay withholds as a cut at the start of that
+//! party's stream, past its window, charged to the relay as `not-forwarded`:
+//! that shape is waived on that stream alone, and what crosses after the
+//! 200 is asserted by what each party hears.
 
 use std::sync::Arc;
 
@@ -73,9 +74,9 @@ fn waive_early_media(anchored: &Anchored, early_media: Option<&str>) {
 }
 
 /// The waiver of the relay's `not-forwarded` on `party`'s stream, whose
-/// way the route withholds before the answer. It covers the whole call, so
-/// a drop after the 200 is held by what each party hears then, never by the
-/// media rules.
+/// way the route withholds before the answer: the measure fails the cut it
+/// makes at the stream's start. It covers the whole call, so a drop after
+/// the 200 is held by what each party hears then, never by the measure.
 fn withheld(party: &Player) -> WaiverScope {
     let why = "the route withholds this party's media before the answer, unstated on the wire";
     let waiver = WaiverScope::rule("media-pass-through", why).on_party("relay");

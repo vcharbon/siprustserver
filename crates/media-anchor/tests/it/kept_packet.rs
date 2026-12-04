@@ -199,7 +199,8 @@ async fn a_relay_that_keeps_owed_early_media_before_a_2xx_that_answers_otherwise
 /// Where nothing past the anchored call's first packet may be lost, a
 /// waiver on the relay covers the measure the packet it kept fails, and one
 /// on bob the listener judgement; the gap the relay's copies show is a loss
-/// that needs none, and the report keeps the finding.
+/// that needs none, and the report keeps the finding and the measure's,
+/// marked waived as the listener judgement's is.
 #[tokio::test(start_paused = true)]
 async fn a_waiver_on_the_relay_covers_the_packet_it_kept() {
     let report = talk_through_the_test_relay("anchored-kept-packet-waived", |h| {
@@ -220,4 +221,9 @@ async fn a_waiver_on_the_relay_covers_the_packet_it_kept() {
         .map(|f| (f.rule().token(), f.count))
         .collect();
     assert_eq!(kept, [("media-pass-through", 1)]);
+    let measured: Vec<&RfcFinding> =
+        report.rfc_findings().iter().filter(|f| f.rule == "media-pass-through").collect();
+    assert_eq!(measured.len(), 1, "{measured:?}");
+    assert!(measured[0].advisory, "{measured:?}");
+    assert!(measured[0].detail.starts_with("waived: not-forwarded: "), "{measured:?}");
 }

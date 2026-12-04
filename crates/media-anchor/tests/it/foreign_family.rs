@@ -130,7 +130,9 @@ async fn reinvited(
 /// refuse: the callee side is closed, the closing counted, and the call
 /// goes on. Alice's media reaches no one on the closed side, a stream of
 /// its own; bob's next answer at an IPv4 address opens it, both media ways,
-/// hers a new stream.
+/// hers a new stream. The media rules hold bob's IPv6 answer in force, so
+/// the measure counts the 2 s the relay keeps of that stream, past its
+/// window, charged to the relay as `not-forwarded`: waived on that stream.
 #[tokio::test(start_paused = true)]
 async fn an_ipv6_answer_toward_an_ipv4_side_closes_it_and_the_call_goes_on() {
     let anchored = Anchored::new("anchored-ipv6-answer-closes", 8).await;

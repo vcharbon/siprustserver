@@ -76,8 +76,9 @@ async fn speak(
 
 /// The three speak on the closed side and none hears anything. The media
 /// rules hold the winner's answer in force on a side the core closed, so
-/// the relay that drops alice's and the winner's streams is charged
-/// `not-forwarded`: that shape is waived on these two streams alone, and
+/// the measure counts what the relay keeps of alice's and the winner's
+/// streams, past its thresholds, charged to the relay as `not-forwarded`:
+/// that shape is waived on these two streams alone, and
 /// every stream after the side opens again is gated. The fork attached
 /// last is in force no more, and the relay owes nothing of its stream.
 async fn nothing_crosses(forked: &Forked, players: [&Player; 3]) {

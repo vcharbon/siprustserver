@@ -54,7 +54,7 @@ impl MediaGate {
     }
 
     /// The lines the run named `name` prints of the flows the measure
-    /// passes: a figure per flow, a degradation marked.
+    /// passes: a figure per flow, a degradation or a waiver marked.
     pub(super) fn passing_lines(&self, name: &str) -> Vec<String> {
         let passing = self.measured.iter().filter(|f| f.advisory);
         passing.map(|f| format!("[{name}] media measure: {}", f.detail)).collect()
@@ -146,6 +146,8 @@ pub(super) fn media_gate(
     let measured: Vec<RfcFinding> = judged.iter().map(|j| j.finding.clone()).collect();
     let measured_shapes: Vec<MediaShape> = judged.iter().map(Judged::shape).collect();
     let measure_waived = apply_media_waivers(&measured, &measured_shapes, waivers, &names, &sut);
+    let failing: Vec<&RfcFinding> = measure_waived.gating.iter().map(|(f, _)| f).collect();
+    let measured = measured.iter().map(|f| marked_waived(f, &failing)).collect();
     let mut waived_sut = waived.sut;
     for (rule, n) in measure_waived.sut {
         let count = waived_sut.entry(rule).or_default();
@@ -160,6 +162,17 @@ pub(super) fn media_gate(
         measure_failing: measure_waived.gating,
         waived_sut,
     })
+}
+
+/// The measure's `finding`, marked waived and advisory where it fails the
+/// measure and is not among the `failing` no waiver covers, as the listener
+/// judgement marks a waived failure.
+fn marked_waived(finding: &RfcFinding, failing: &[&RfcFinding]) -> RfcFinding {
+    if finding.advisory || failing.contains(&finding) {
+        return finding.clone();
+    }
+    let detail = format!("waived: {}", finding.detail);
+    RfcFinding { advisory: true, detail, ..finding.clone() }
 }
 
 /// `finding` in the form a SIP finding takes: charged to the address it
