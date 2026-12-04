@@ -77,7 +77,9 @@ pub(crate) type SentPacket = (u64, Numbered, u8);
 /// The events among `packets` (in send order) of payload type `event_type`,
 /// each a run of one RTP timestamp, in the order they began: their instants
 /// after `due_ms`, their packets and those `heard` takes; the n-th the n-th
-/// of `digits` where there are as many events as digits.
+/// of `digits` where there are as many events as digits. An event past
+/// 65535 ticks goes out in segments of new timestamps (RFC 4733 §2.5.1.3),
+/// several events here, so none of that stream's states a digit.
 pub(crate) fn sent_events(
     packets: &[SentPacket],
     event_type: u8,

@@ -213,7 +213,7 @@ fn a_planned_stream_with_no_outcome_fails_the_media_line_with_its_own_text() {
 
 /// The `media` line's text of `media`, which failed nothing.
 fn passing(media: &MediaReport) -> String {
-    let line = deciding(media, &RunVerdict::ok("c", "sbc-media"));
+    let line = deciding(media, &RunVerdict::ok("c", "shape"));
     assert_eq!(line.answer, Answer::Pass);
     line.message.unwrap_or_default()
 }
@@ -269,7 +269,7 @@ fn the_media_line_sums_the_media_up_on_a_pass() {
     let (media, failures) = judged(&heard[2..], &runs(10_000));
     assert_eq!(failures, []);
     assert_eq!(
-        summed(&media, &RunVerdict::ok("c", "sbc-media")),
+        summed(&media, &RunVerdict::ok("c", "shape")),
         (
             Answer::Pass,
             serde_json::json!({"media": {
@@ -283,7 +283,7 @@ fn the_media_line_sums_the_media_up_on_a_pass() {
 #[test]
 fn the_media_line_sums_the_media_up_on_a_failure_beside_the_failures_charged() {
     let (media, failures) = judged(&[], &runs(10_000));
-    let mut verdict = RunVerdict::ok("c", "sbc-media");
+    let mut verdict = RunVerdict::ok("c", "shape");
     verdict.failures = failures;
     assert_eq!(
         summed(&media, &verdict),
@@ -338,7 +338,7 @@ fn a_heard_code_other_than_the_one_played_is_nowhere_in_the_report_nor_its_line(
 #[test]
 fn the_media_line_of_a_cell_no_stream_was_judged_in_has_no_detail() {
     let (media, _) = shaped(&trace(&[]), &[runs(10_000).remove(1)]);
-    assert_eq!(deciding(&media, &RunVerdict::ok("c", "sbc-media")).detail, None);
+    assert_eq!(deciding(&media, &RunVerdict::ok("c", "shape")).detail, None);
 }
 
 #[test]
