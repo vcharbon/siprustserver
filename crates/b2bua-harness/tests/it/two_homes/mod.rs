@@ -3,6 +3,7 @@
 //! Every scenario ends on the leak check ([`b2bua_harness::home_leaks`]).
 
 mod across;
+mod boundary;
 mod in_dialog;
 mod setup;
 mod sides;
