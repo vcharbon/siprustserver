@@ -12,6 +12,8 @@
 //!   its address, its direction or its RTCP multiplexing, not in its
 //!   payload types) and on a new claim (from claiming nothing to claiming)
 //!   alone: a repeat, a withdrawal, `recvonly` and `inactive` raise nothing;
+//!   an answer at the unspecified address states no new address, its
+//!   direction receiving nothing;
 //! - its answer is in force narrowed by its own `P-Early-Media`; once no
 //!   live dialog that answered is left, the last one in force holds
 //!   `inactive`: no early media crosses;
@@ -19,16 +21,23 @@
 //!   narrowed by its own `P-Early-Media`.
 
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 
 use rtp_rules::{Description, Direction};
 use sip_message::sdp_doc::SdpDirection;
 
 use crate::described::narrowed_by;
 
-/// One early dialog as its messages state it.
+/// What an answer states of its stream, as the order of the dialogs reads
+/// it: its RTP and RTCP addresses and its direction.
+type Stated = (Option<SocketAddr>, Option<SocketAddr>, Direction);
+
+/// One early dialog as its messages state it: its last answer, and what its
+/// answers stated so far ([`restated`]).
 #[derive(Debug, Default)]
 struct Dialog {
     answer: Option<Description>,
+    stated: Option<Stated>,
     early_media: Option<SdpDirection>,
     rank: u64,
 }
@@ -73,7 +82,9 @@ impl Early {
         let claimed = dialog.claims();
         let mut raised = false;
         if let Some(answer) = answer {
-            raised = dialog.answer.as_ref().is_none_or(|last| differs(last, &answer));
+            let stated = restated(dialog.stated, &answer);
+            raised = dialog.stated != Some(stated);
+            dialog.stated = Some(stated);
             dialog.answer = Some(answer);
         }
         if let Some(early_media) = early_media {
@@ -132,8 +143,28 @@ fn narrowed(dialog: &Dialog, answer: Description) -> Description {
     }
 }
 
+/// What `answer` states after `before`: its addresses and direction, but
+/// that an answer at no address of its own (the unspecified address, RFC
+/// 3264 §8.4) states no new address: it keeps the one stated before, and
+/// receives nothing, since nothing can be sent to it.
+fn restated(before: Option<Stated>, answer: &Description) -> Stated {
+    match (answer.rtp, before) {
+        (Some(_), _) => (answer.rtp, answer.rtcp, answer.direction),
+        (None, Some((rtp, rtcp, _))) => (rtp, rtcp, unreceiving(answer.direction)),
+        (None, None) => (None, None, unreceiving(answer.direction)),
+    }
+}
+
+/// `direction` with no receiving.
+fn unreceiving(direction: Direction) -> Direction {
+    match direction.sends() {
+        true => Direction::SendOnly,
+        false => Direction::Inactive,
+    }
+}
+
 /// Whether an early dialog's `next` answer differs from its `last` one, so
-/// that it raises the dialog's rank, or is read again aside: in its RTP or
+/// that it is read again aside: in its RTP or
 /// RTCP address (the RTP one where it multiplexes, RFC 5761) or its
 /// direction. Another payload type alone is the same stream to the dialogs'
 /// order.
