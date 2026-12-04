@@ -109,10 +109,10 @@ pub(super) async fn on_event(
     // Out-of-dialog OPTIONS keepalive: self-report readiness (ADR-0011 X6) on
     // its two axes (ADR-0050 §2), read by the front proxy's health probe, and
     // take the proxy's dead verdicts it carries (ADR-0050 §3).
-    if let CallEvent::Sip { message, src, .. } = &event {
+    if let CallEvent::Sip { message, src, home, .. } = &event {
         if let SipMessage::Request(req) = message.as_ref() {
             if req.method() == "OPTIONS" && req.to().tag().is_none() {
-                answer_keepalive(ctx, req, *src).await;
+                answer_keepalive(ctx, req, (*src, *home)).await;
                 return;
             }
         }
@@ -275,11 +275,12 @@ async fn attach_arrival(ctx: &RouterCtx, event: &CallEvent, call_ref: &str) {
     }
 }
 
-/// Answer `req`, an out-of-dialog OPTIONS from `src`, with this node's health
-/// report, then take the proxy's dead verdicts it carries. One requiring an
-/// option tag this stack does not understand is answered 420 naming those
-/// tags (RFC 3261 §8.2.2.3), and its verdicts are not taken.
-async fn answer_keepalive(ctx: &Arc<RouterCtx>, req: &SipRequest, src: SocketAddr) {
+/// Answer `req`, an out-of-dialog OPTIONS from `src` on the home at place
+/// `home`, from that home, with this node's health report, then take the
+/// proxy's dead verdicts it carries. One requiring an option tag this stack
+/// does not understand is answered 420 naming those tags (RFC 3261
+/// §8.2.2.3), and its verdicts are not taken.
+async fn answer_keepalive(ctx: &Arc<RouterCtx>, req: &SipRequest, (src, home): (SocketAddr, u8)) {
     let refused = sip_message::option_tags::not_understood(req);
     let resp = match &refused {
         Some(unsupported) => {
@@ -294,7 +295,8 @@ async fn answer_keepalive(ctx: &Arc<RouterCtx>, req: &SipRequest, src: SocketAdd
         ),
     };
     if let Ok(resp) = resp {
-        let _ = ctx.txn.send_response(resp, super::reply_to::reply_to(req, src)).await;
+        let dest = super::reply_to::reply_to(req, src);
+        let _ = ctx.txn.send_response_on(resp, dest, sip_txn::HomeId::new(home)).await;
     }
     if refused.is_none() {
         super::dead_verdict::on_options(ctx, req);
