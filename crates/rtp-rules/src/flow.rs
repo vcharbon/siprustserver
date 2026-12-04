@@ -2,6 +2,7 @@
 //! numbers, its timestamps against its send instants, its markers, and its
 //! telephone events.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -77,9 +78,10 @@ pub(crate) struct FlowState {
     audio: Option<Sample>,
     step: Option<i64>,
     event: Option<EventRun>,
-    /// The latest audio packet time, in microseconds: the timestamp step
-    /// between two audio packets numbered in a row, at their clock rate.
-    packet_time_us: Option<u64>,
+    /// Per audio packet time, in microseconds, how many pairs of audio
+    /// packets numbered in a row stated it: the timestamp step at their
+    /// clock rate, a pair whose second packet opens a talkspurt left out.
+    packet_times_us: BTreeMap<u64, u64>,
 }
 
 impl FlowState {
@@ -93,7 +95,7 @@ impl FlowState {
             audio: None,
             step: None,
             event: None,
-            packet_time_us: None,
+            packet_times_us: BTreeMap::new(),
         }
     }
 
@@ -102,10 +104,13 @@ impl FlowState {
         self.packets
     }
 
-    /// The flow's audio packet time, from its latest two audio packets
-    /// numbered in a row; `None` before two such packets.
+    /// The flow's audio packet time: the one most of its pairs of audio
+    /// packets numbered in a row state, the shorter of two as common, a
+    /// pair opening a talkspurt left out (RFC 3551 §4.1); `None` before
+    /// such a pair.
     pub(crate) fn packet_time(&self) -> Option<Duration> {
-        self.packet_time_us.map(Duration::from_micros)
+        let commonest = self.packet_times_us.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)));
+        commonest.map(|(us, _)| Duration::from_micros(*us))
     }
 
     /// The flow's next packet `rtp`, of `record`, checked.
@@ -144,7 +149,10 @@ impl FlowState {
         if let (Some(before), false) = (self.audio, first) {
             timing(record, before, sample, cx.tolerance, findings);
             self.marker(record, rtp, before, findings);
-            self.packet_time_us = packet_time_us(before, sample).or(self.packet_time_us);
+            if let Some(us) = packet_time_us(before, sample).filter(|_| !rtp.marker) {
+                let pairs = self.packet_times_us.entry(us).or_default();
+                *pairs = pairs.saturating_add(1);
+            }
         }
         self.audio = Some(sample);
         self.after_silence = false;

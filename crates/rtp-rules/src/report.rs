@@ -54,9 +54,10 @@ impl Report {
         Self { findings, packets, packet_times, forwarding, kept }
     }
 
-    /// The audio packet time of `flow`, from its latest two audio packets
-    /// numbered in a row: their timestamp step at their clock rate; `None`
-    /// for a flow that sent no two such packets.
+    /// The audio packet time of `flow`: the timestamp step at their clock
+    /// rate that most of its pairs of audio packets numbered in a row state,
+    /// a pair opening a talkspurt left out; `None` for a flow that sent no
+    /// such pair.
     pub fn packet_time(&self, flow: &Flow) -> Option<Duration> {
         self.packet_times.get(flow).copied()
     }

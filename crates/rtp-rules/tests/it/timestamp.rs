@@ -82,3 +82,31 @@ fn a_flows_packet_time_is_its_timestamp_step_at_its_clock_rate() {
     let other = Flow { ssrc: Ssrc::new(0x4444), ..flow };
     assert_eq!(report.packet_time(&other), None);
 }
+
+/// A 20 ms stream whose last packet opens a talkspurt after 1 s of silence
+/// (RFC 3551 §4.1: marker set, numbered in a row, its timestamp past the
+/// silence): the pair the talkspurt opens states no packet time.
+#[test]
+fn a_talkspurt_after_a_silence_leaves_the_flows_packet_time_at_its_step() {
+    let mut sent = talk(0x3333, 4, 0);
+    let last = Rtp { timestamp: 8000 + 160 * 3 + 8000, marker: true, ..Rtp::pcmu(0x3333, 4) };
+    sent.push(hand(60 + 1000, ALICE, BOB, last, 0xd5));
+    let report = asserted(sent);
+    let flow = Flow { from: addr(ALICE), to: addr(BOB), ssrc: Ssrc::new(0x3333) };
+    assert_eq!(report.packet_time(&flow), Some(ms(20)));
+}
+
+/// A stream of 20 ms packets with one pair stepping 40 ms, unmarked: the
+/// flow's packet time is the step most of its pairs state.
+#[test]
+fn a_flows_packet_time_is_the_step_most_of_its_pairs_state() {
+    let mut sent = talk(0x3333, 6, 0);
+    for (k, s) in sent.iter_mut().enumerate().skip(5) {
+        let k = u16::try_from(k).unwrap();
+        let late = Rtp { timestamp: 8000 + 160 * u32::from(k) + 160, ..Rtp::pcmu(0x3333, k) };
+        *s = hand(20 * u64::from(k) + 20, ALICE, BOB, late, 0xd5);
+    }
+    let report = asserted(sent);
+    let flow = Flow { from: addr(ALICE), to: addr(BOB), ssrc: Ssrc::new(0x3333) };
+    assert_eq!(report.packet_time(&flow), Some(ms(20)));
+}
