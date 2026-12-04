@@ -13,7 +13,8 @@
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use b2bua::anchor::{Crossing, MediaBeforeAnswer, MediaSource, MediaSources};
 use b2bua::decision::test_adapter::route_to;
@@ -23,7 +24,8 @@ use media_harness::player::Player;
 use media_harness::ClipName;
 use media_relay_core::{Direction, Side};
 use scenario_harness::{expect_failure, ListenerQuality, RunReport, WaiverScope};
-use sip_net::SignalingNetwork;
+use sip_net::{SignalingNetwork, UdpPacket};
+use tokio::time::Instant;
 
 use crate::learned_source::translated;
 use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER, RELAY_IP, SIDE_A};
@@ -244,11 +246,52 @@ impl Fault for KeepsFirst {
     }
 }
 
+/// The instant the callee's 200 reaches the B2BUA, once it is sent: what
+/// a fault reads to act from the opening on.
+#[derive(Default)]
+struct Opened(Mutex<Option<Instant>>);
+
+impl Opened {
+    fn at(&self) -> Option<Instant> {
+        *self.0.lock().unwrap()
+    }
+}
+
+/// The relay never reads the datagrams from `from` that reach it within
+/// `span` of the 200 reaching the B2BUA.
+struct ReadsLate {
+    from: SocketAddr,
+    span: Duration,
+    opened: Arc<Opened>,
+}
+
+impl Fault for ReadsLate {
+    fn read(&self, packet: UdpPacket) -> Option<UdpPacket> {
+        let now = Instant::now();
+        let late = self.opened.at().is_some_and(|at| now >= at && now < at + self.span);
+        (!(late && packet.src == self.from)).then_some(packet)
+    }
+}
+
+/// The time alice talks before bob sends his 200: one packet of hers
+/// reaches the relay 1 ms after the 200 reaches the B2BUA, both a media
+/// and a signalling transit after they are sent.
+const TALKED_BEFORE_THE_200: Duration = Duration::from_millis(999);
+
 /// The route withholds alice's media before the answer, the cut it makes
-/// at her stream's start waived up to the 200 reaching the B2BUA; from the
-/// 200 the relay sends what it owes bob through `fault`. The run's report,
-/// under the product's quality where `product`, else the suite's.
-async fn withheld_then(name: &str, fault: Arc<dyn Fault>, product: bool) -> RunReport {
+/// at her stream's start waived up to the 200 reaching the B2BUA; alice
+/// talks across the 200, one packet of hers reaching the relay 1 ms after
+/// the 200 reaches the B2BUA ([`TALKED_BEFORE_THE_200`]); the relay reads
+/// and sends what it owes bob through the fault `faulted` builds on the
+/// instant the 200 reaches the B2BUA. The run's report, under the
+/// product's quality where `product`, else the suite's.
+async fn withheld_then(
+    name: &str,
+    faulted: impl FnOnce(Arc<Opened>) -> Arc<dyn Fault>,
+    product: bool,
+) -> RunReport {
+    let opened = Arc::new(Opened::default());
+    let fault = faulted(opened.clone());
     let caller = policy(WITHHELD, ALLOWED);
     let network = move |recorded| -> Arc<dyn SignalingNetwork> { faulty(recorded, fault) };
     let anchored = Anchored::on_network(
@@ -272,13 +315,16 @@ async fn withheld_then(name: &str, fault: Arc<dyn Fault>, product: bool) -> RunR
     uas.respond(183, "Session Progress").with_sdp(ANSWER).await;
     call.expect(183).await;
     scene.h.advance(HOP).await;
-    assert_eq!(anchored.exchange(&alice, &bob).await, TOWARD_ALICE, "before the 200");
+    let talking = alice.say(media_harness::reference_clip(ClipName::Alice), anchored.at(SIDE_A));
+    scene.h.advance(TALKED_BEFORE_THE_200).await;
     uas.respond(200, "OK").with_sdp(ANSWER).await;
+    *opened.0.lock().unwrap() = Some(Instant::now() + HOP);
     call.expect(200).await;
     waive_withheld_by(&anchored, (caller, None), (&alice, &bob));
     let mut dialog = call.ack().await;
     scene.bob.receive("ACK").await;
-    scene.h.advance(HOP).await;
+    talking.await.unwrap();
+    scene.h.advance(HOP * 2).await;
     assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "after the 200");
     alice.stop().await;
     bob.stop().await;
@@ -291,7 +337,44 @@ async fn withheld_then(name: &str, fault: Arc<dyn Fault>, product: bool) -> RunR
 /// it owes bob from the 200.
 async fn withheld_then_kept(name: &str, n: usize, product: bool) -> RunReport {
     let to = BOB_MEDIA.parse().unwrap();
-    withheld_then(name, Arc::new(KeepsFirst { to, n, sent: AtomicUsize::new(0) }), product).await
+    let keeps =
+        move |_| -> Arc<dyn Fault> { Arc::new(KeepsFirst { to, n, sent: AtomicUsize::new(0) }) };
+    withheld_then(name, keeps, product).await
+}
+
+/// [`withheld_then`], the relay reading none of alice's packets that reach
+/// it within `span` of the 200 reaching the B2BUA.
+async fn withheld_then_read_late(name: &str, span: Duration) -> RunReport {
+    let from = ALICE_MEDIA.parse().unwrap();
+    let late = move |opened| -> Arc<dyn Fault> { Arc::new(ReadsLate { from, span, opened }) };
+    withheld_then(name, late, false).await
+}
+
+/// Alice talks across the 200 and the relay reads her from the 200 on:
+/// every packet it kept reached it by the 200 reaching the B2BUA, inside
+/// the waiver, and the run passes under the suite's strict quality.
+#[tokio::test(start_paused = true)]
+async fn a_relay_reading_the_caller_from_the_200_passes_her_withheld_start() {
+    let report = withheld_then_read_late("before-answer-read-from-the-200", Duration::ZERO).await;
+    let cut = report.rfc_findings().iter().find(|f| f.detail.contains("cut-at-start: "));
+    assert!(cut.is_some_and(|f| f.detail.starts_with("waived: ")), "{cut:?}");
+}
+
+/// Alice talks across the 200 and the relay reads none of her packets
+/// reaching it in the one media transit after the 200 reaches the B2BUA:
+/// they reached it after the bound of the waiver, which does not cover
+/// them, though she sent them before it, and the run fails.
+#[tokio::test(start_paused = true)]
+async fn a_relay_reading_the_caller_one_transit_late_fails_past_her_withheld_start() {
+    let failed = expect_failure(async {
+        let transit = Duration::from_millis(scenario_harness::SIMULATED_TRANSIT_DELAY_MS);
+        withheld_then_read_late("before-answer-read-one-transit-late", transit).await;
+    })
+    .await;
+    let head =
+        "red because the media measure failed: media-pass-through measured (charged to relay)";
+    assert!(failed.digest().starts_with(head), "{}", failed.panic);
+    assert!(failed.panic.contains("kept 5 owed sent after "), "{}", failed.panic);
 }
 
 /// The panic of a run [`withheld_then_kept`] fails, `n` kept.
@@ -359,7 +442,9 @@ async fn fifty_or_seventy_five_packets_kept_after_the_200_fail_the_run() {
 async fn a_waiver_of_the_withheld_start_leaves_a_loss_after_the_200_to_the_measure() {
     let failed = expect_failure(async {
         let to = BOB_MEDIA.parse().unwrap();
-        let fault = Arc::new(KeepsEachFourth { to, sent: AtomicUsize::new(0) });
+        let fault = move |_| -> Arc<dyn Fault> {
+            Arc::new(KeepsEachFourth { to, sent: AtomicUsize::new(0) })
+        };
         withheld_then("before-answer-kept-after-the-200", fault, true).await;
     })
     .await;
@@ -368,7 +453,7 @@ async fn a_waiver_of_the_withheld_start_leaves_a_loss_after_the_200_to_the_measu
     assert!(failed.digest().starts_with(head), "{}", failed.panic);
     let middle = format!("lost-in-middle: {ALICE_MEDIA} → {RELAY_IP}:{SIDE_A} SSRC ");
     assert!(failed.panic.contains(&middle), "{}", failed.panic);
-    let by_ratio = "25.0 % of what it owed lost in the middle, past the 5.0 % the measure accepts";
+    let by_ratio = "24.7 % of what it owed lost in the middle, past the 5.0 % the measure accepts";
     assert!(failed.panic.contains(by_ratio), "{}", failed.panic);
     assert!(!failed.panic.contains("cut-at-start: "), "{}", failed.panic);
 }
