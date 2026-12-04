@@ -122,6 +122,23 @@ pub enum Level {
     Advisory,
 }
 
+/// Declares [`Kind`] and [`Kind::ALL`] from the one list of its variants:
+/// the list holds every kind, in the order of its declaration.
+macro_rules! kinds {
+    ($(#[$attr:meta])* pub enum Kind { $($(#[$doc:meta])* $variant:ident,)* }) => {
+        $(#[$attr])*
+        pub enum Kind {
+            $($(#[$doc])* $variant,)*
+        }
+
+        impl Kind {
+            /// Every kind, in the order of its declaration.
+            pub const ALL: &'static [Kind] = &[$(Kind::$variant),*];
+        }
+    };
+}
+
+kinds! {
 /// The kind of a finding: one fact one rule states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
@@ -221,6 +238,7 @@ pub enum Kind {
     /// A packet reaching an element's port that two live sessions state at
     /// once as their own end's: the element granted it twice.
     PassThroughShared,
+}
 }
 
 impl Kind {
