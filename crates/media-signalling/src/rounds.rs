@@ -13,9 +13,11 @@
 //! dialog's messages toward the caller state (RFC 5009 Table 1: a
 //! provisional, with or without a description, the 2xx to her PRACK or
 //! UPDATE, and the callee's own UPDATE once a 2xx answers it); a later
-//! message with none keeps it (§8). The 2xx ends it: a 2xx that repeats no
-//! description puts its own dialog's last answer in force again, in its
-//! description's own direction.
+//! message with none keeps it (§8). Another early dialog that answered
+//! speaks under its own answer, so narrowed: an exchange of the same offer
+//! that holds that dialog alone, read again when that answer changes. The
+//! 2xx ends it: a 2xx that repeats no description puts its own dialog's
+//! last answer in force again, in its description's own direction.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -72,6 +74,9 @@ pub(crate) struct Rounds {
     updates: BTreeMap<Transaction, SdpDirection>,
     /// The exchange each offer's latest answer is in.
     latest: BTreeMap<usize, usize>,
+    /// Each early dialog's answer as an exchange last held it for that
+    /// dialog, in force or aside, narrowed by its early media.
+    held: BTreeMap<Answering, Description>,
 }
 
 impl Rounds {
@@ -129,19 +134,38 @@ impl Rounds {
         let Some((index, dialog, stated)) = stated else { return };
         if let Some(early) = self.early.get_mut(&index) {
             early.states(dialog, None, Some(stated), false);
-            self.put_in_force(index, message);
+            self.stated(index, dialog, message);
         }
+    }
+
+    /// The early dialog `tag` of the `index`th offer stated what `message`
+    /// carries: the attached dialog's answer put in force, and `tag`'s own,
+    /// where it stands aside and differs from the one last held for it, an
+    /// exchange that holds `tag` alone (RFC 3261 §13.2.1), from `message`
+    /// on.
+    fn stated(&mut self, index: usize, tag: &str, message: &Message<'_>) {
+        self.put_in_force(index, message);
+        let Some(aside) = self.early.get(&index).and_then(|e| e.aside(tag)) else { return };
+        let dialog = (index, tag.to_string());
+        if self.held.get(&dialog).is_some_and(|last| same_stream(last, &aside)) {
+            return;
+        }
+        let Some(offer) = self.session.exchanges.get(index).map(|e| e.offer.clone()) else {
+            return;
+        };
+        let answer = at_message(aside, message);
+        self.held.insert(dialog, answer.clone());
+        let outcome = Outcome::Answered(answer);
+        self.session.exchanges.push(Exchange { offer, outcome, opening: Opening::Unfollowed });
     }
 
     /// The `index`th offer's attached early dialog's answer put in force,
     /// from `message` on.
     fn put_in_force(&mut self, index: usize, message: &Message<'_>) {
         let Some(answer) = self.early.get_mut(&index).and_then(Early::in_force) else { return };
-        let at = message.at;
-        self.answer(
-            index,
-            Description { sent_ms: at.sent_ms, delivered_ms: at.delivered_ms, ..answer },
-        );
+        let answer = at_message(answer, message);
+        self.held.insert((index, answer.party.clone()), answer.clone());
+        self.answer(index, answer);
     }
 
     /// A request's `description`: the answer an ACK or a PRACK (its `rack`
@@ -220,7 +244,7 @@ impl Rounds {
                         _ => early.states(to_tag, answer, early_media(message.raw), opens),
                     }
                 }
-                self.put_in_force(index, message);
+                self.stated(index, to_tag, message);
             }
             (Some(index), Some(answer))
                 if binding || (status > 100 && self.opening.contains(&index)) =>
@@ -235,13 +259,7 @@ impl Rounds {
                 let answering = (index, to_tag.to_string());
                 self.close_early(index);
                 if let Some(own) = self.own.get(&answering) {
-                    let at = message.at;
-                    let again = Description {
-                        sent_ms: at.sent_ms,
-                        delivered_ms: at.delivered_ms,
-                        ..own.clone()
-                    };
-                    self.answer(index, again);
+                    self.answer(index, at_message(own.clone(), message));
                 }
             }
             (None, Some(offer)) if binding && transaction.2 == "INVITE" => {
@@ -289,4 +307,11 @@ impl Rounds {
             (Outcome::Answered(_) | Outcome::Refused(_), _) => {}
         }
     }
+}
+
+/// `description` as `message` states it: sent and delivered at its
+/// instants.
+fn at_message(description: Description, message: &Message<'_>) -> Description {
+    let at = message.at;
+    Description { sent_ms: at.sent_ms, delivered_ms: at.delivered_ms, ..description }
 }

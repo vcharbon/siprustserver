@@ -38,13 +38,15 @@ struct Hop<'a> {
 }
 
 impl<'a> Hop<'a> {
-    /// Its answered exchanges, each with the instant its answer was sent,
-    /// in that order.
+    /// Its answered exchanges that hold both its ends, each with the
+    /// instant its answer was sent, in that order: an element relays the
+    /// dialog its offerer follows.
     fn held(self) -> Vec<(u64, &'a Exchange)> {
         let mut held: Vec<(u64, &Exchange)> = self
             .session
             .exchanges
             .iter()
+            .filter(|e| e.holds_offerer())
             .filter_map(|e| e.answer().map(|a| (a.sent_ms, e)))
             .collect();
         held.sort_by_key(|(at, _)| *at);

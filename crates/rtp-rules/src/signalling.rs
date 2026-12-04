@@ -102,8 +102,9 @@ pub enum Outcome {
     Pending,
 }
 
-/// What opens an exchange, which sets when it is under way: from the
-/// message that opens it to its outcome known by both ends (RFC 3264 §4).
+/// What opens an exchange, which sets whom it holds and when it is under
+/// way: from the message that opens it to its outcome known by both ends
+/// (RFC 3264 §4).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Opening {
     /// Its offer, at the offer's send.
@@ -113,6 +114,11 @@ pub enum Opening {
     /// send: the offer was settled before it (in SIP, the early dialog in
     /// force changed, or a 2xx answered otherwise than the early answer).
     Answer,
+    /// The answer of a dialog the offerer does not follow (in SIP, an early
+    /// dialog of a forked offer not in force, RFC 3261 §13.2.1): it holds
+    /// its answerer alone, and is never under way, the offerer's side
+    /// following the dialog in force.
+    Unfollowed,
 }
 
 /// One offer and what became of it.
@@ -138,12 +144,19 @@ impl Exchange {
     }
 
     /// When it is under way from: its offer's send, or, opened by a later
-    /// answer, that answer's.
-    pub fn opened_ms(&self) -> u64 {
+    /// answer, that answer's; `None` for an answer the offerer does not
+    /// follow.
+    pub fn under_way_from_ms(&self) -> Option<u64> {
         match (self.opening, self.answer()) {
-            (Opening::Answer, Some(answer)) => answer.sent_ms,
-            (Opening::Offer | Opening::Answer, _) => self.offer.sent_ms,
+            (Opening::Unfollowed, _) => None,
+            (Opening::Answer, Some(answer)) => Some(answer.sent_ms),
+            (Opening::Offer | Opening::Answer, _) => Some(self.offer.sent_ms),
         }
+    }
+
+    /// Whether it holds its offerer once answered.
+    pub fn holds_offerer(&self) -> bool {
+        self.opening != Opening::Unfollowed
     }
 }
 

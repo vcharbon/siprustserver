@@ -13,7 +13,9 @@
 //!   withdrawal, `recvonly` and `inactive` raise nothing;
 //! - its answer is in force narrowed by its own `P-Early-Media`; once no
 //!   live dialog that answered is left, the last one in force holds
-//!   `inactive`: no early media crosses.
+//!   `inactive`: no early media crosses;
+//! - every other live dialog that answered stands aside, its own answer
+//!   narrowed by its own `P-Early-Media`.
 
 use std::collections::BTreeMap;
 
@@ -90,20 +92,37 @@ impl Early {
     /// The answer in force now, as its dialog stated it, narrowed by its
     /// early media; `None` before any dialog answered.
     pub(crate) fn in_force(&mut self) -> Option<Description> {
-        let attached = self
-            .dialogs
-            .values()
-            .filter_map(|d| Some((d, d.answer.as_ref()?)))
-            .max_by_key(|(d, _)| (d.claims(), d.rank));
-        let Some((dialog, answer)) = attached else {
+        let Some((_, dialog, answer)) = self.attached() else {
             let last = self.last_in_force.clone()?;
             return Some(Description { direction: Direction::Inactive, ..last });
         };
+        let in_force = narrowed(dialog, answer.clone());
         self.last_in_force = Some(answer.clone());
-        Some(match dialog.early_media {
-            Some(by) => narrowed_by(answer.clone(), by),
-            None => answer.clone(),
-        })
+        Some(in_force)
+    }
+
+    /// Dialog `tag`'s own answer narrowed by its early media, when it is a
+    /// live dialog that answered and is not the one attached.
+    pub(crate) fn aside(&self, tag: &str) -> Option<Description> {
+        let (attached, _, _) = self.attached()?;
+        let dialog = self.dialogs.get(tag).filter(|_| attached != tag)?;
+        Some(narrowed(dialog, dialog.answer.clone()?))
+    }
+
+    /// The attached dialog, its tag and its answer.
+    fn attached(&self) -> Option<(&str, &Dialog, &Description)> {
+        self.dialogs
+            .iter()
+            .filter_map(|(tag, d)| Some((tag.as_str(), d, d.answer.as_ref()?)))
+            .max_by_key(|(_, d, _)| (d.claims(), d.rank))
+    }
+}
+
+/// `answer`, `dialog`'s, narrowed by its early media.
+fn narrowed(dialog: &Dialog, answer: Description) -> Description {
+    match dialog.early_media {
+        Some(by) => narrowed_by(answer, by),
+        None => answer,
     }
 }
 

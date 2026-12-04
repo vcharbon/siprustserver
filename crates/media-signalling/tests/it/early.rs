@@ -7,7 +7,7 @@
 use std::net::SocketAddr;
 
 use media_signalling::{Message, Reading};
-use rtp_rules::{Description, Direction, Instants};
+use rtp_rules::{Description, Direction, Exchange, Instants};
 
 /// A description received at `port` of 198.51.100.20, PCMU, `sendrecv`.
 fn sdp(port: u16) -> String {
@@ -66,16 +66,32 @@ fn provisional(code: u16, tag: &str, rseq: u32, lines: &[&str], port: Option<u16
     message(&start, (ALICE, &callee(tag)), "1 INVITE", &lines, port.map(sdp))
 }
 
-/// The answer in force last, once `raws` were read in turn, 10 ms apart.
-fn in_force(raws: &[Vec<u8>]) -> Description {
+/// The exchanges of the session `raws` are read into, in turn, 10 ms
+/// apart.
+fn exchanges(raws: &[Vec<u8>]) -> Vec<Exchange> {
     let mut reading: Reading<u8> = Reading::new();
     for (n, raw) in raws.iter().enumerate() {
         let at = Instants { sent_ms: 10 * n as u64, delivered_ms: None };
         reading.feed(0, &Message { raw, at });
     }
-    let (signalling, _) = reading.finish().unwrap();
-    let last = signalling.sessions[0].exchanges.last().unwrap();
+    let (mut signalling, _) = reading.finish().unwrap();
+    signalling.sessions.remove(0).exchanges
+}
+
+/// The answer in force last, once `raws` were read: the latest exchange
+/// that holds the caller.
+fn in_force(raws: &[Vec<u8>]) -> Description {
+    let exchanges = exchanges(raws);
+    let last = exchanges.into_iter().rev().find(Exchange::holds_offerer).unwrap();
     last.answer().expect("answered").clone()
+}
+
+/// Each exchange of a dialog that stands aside, once `raws` were read: who
+/// answers, at which port, in which direction, and from when.
+fn aside(raws: &[Vec<u8>]) -> Vec<(String, Option<SocketAddr>, Direction, u64)> {
+    let exchanges = exchanges(raws);
+    let answers = exchanges.iter().filter(|e| !e.holds_offerer()).filter_map(Exchange::answer);
+    answers.map(|a| (a.party.clone(), a.rtp, a.direction, a.sent_ms)).collect()
 }
 
 fn at(port: u16) -> Option<SocketAddr> {
@@ -168,4 +184,38 @@ fn a_repeat_states_nothing_new_and_an_end_puts_the_next_dialog_in_force() {
     let ended = message(start, (ALICE, &callee("fork-b")), "1 INVITE", &[], None);
     let raws = [raws, vec![ended]].concat();
     assert_eq!(held(&in_force(&raws)), ("fork-a", at(5004), Direction::SendRecv));
+}
+
+/// Fork A claims early media; fork B answers at 20, stands aside, and its
+/// 180 at 30 narrows its own answer to `recvonly`; its repeat at 40 changes
+/// nothing. Fork B's answer is read at 20 and again at 30, each holding it
+/// alone, while fork A's stays in force.
+#[test]
+fn a_dialog_aside_is_read_its_own_answer_each_time_that_answer_changes() {
+    let raws = [
+        invite(),
+        provisional(183, "fork-a", 1, &["P-Early-Media: sendonly"], Some(5004)),
+        provisional(183, "fork-b", 1, &[], Some(5006)),
+        provisional(180, "fork-b", 2, &["P-Early-Media: recvonly"], None),
+        provisional(183, "fork-b", 3, &[], Some(5006)),
+    ];
+    let fork_b = |direction, sent_ms| ("fork-b".to_string(), at(5006), direction, sent_ms);
+    assert_eq!(aside(&raws), [fork_b(Direction::SendRecv, 20), fork_b(Direction::RecvOnly, 30)]);
+    assert_eq!(held(&in_force(&raws)), ("fork-a", at(5004), Direction::SendOnly));
+}
+
+/// Fork A's answer is in force until fork B's displaces it at 20; fork A
+/// is then held to its answer in force before, until its 180 at 30 states
+/// `P-Early-Media: inactive`, read as its own answer aside.
+#[test]
+fn a_displaced_dialog_is_read_aside_once_its_answer_changes() {
+    let raws = [
+        invite(),
+        provisional(183, "fork-a", 1, &[], Some(5004)),
+        provisional(183, "fork-b", 1, &[], Some(5006)),
+        provisional(180, "fork-a", 2, &["P-Early-Media: inactive"], None),
+    ];
+    assert_eq!(aside(&raws), [("fork-a".to_string(), at(5004), Direction::Inactive, 30)]);
+    assert_eq!(held(&in_force(&raws)), ("fork-b", at(5006), Direction::SendRecv));
+    assert_eq!(aside(&raws[..3]), []);
 }

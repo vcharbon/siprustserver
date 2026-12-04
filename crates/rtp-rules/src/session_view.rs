@@ -1,7 +1,8 @@
 //! One session as each of its ends knows it over time (RFC 3264 §4 to §8):
-//! an answered exchange holds for the answerer from its answer's send and
-//! for the offerer from the answer's delivery; a refused or unanswered one
-//! changes nothing. An address is in force for an end over windows: those
+//! an answered exchange holds for the answerer from its answer's send and,
+//! but for the answer of a dialog the offerer does not follow, for the
+//! offerer from the answer's delivery; a refused or unanswered one changes
+//! nothing. An address is in force for an end over windows: those
 //! of each exchange that held for it, until the next one held plus the
 //! grace, and those its offers state while they wait for their outcome
 //! (§8.3.1: the offerer listens on a new address from its offer's send).
@@ -154,7 +155,8 @@ impl SessionView {
     /// Whether every exchange opened by `at_ms` was known answered or
     /// refused by both its ends, `grace_ms` before it: none is under way.
     pub(crate) fn settled_at(&self, at_ms: u64, grace_ms: u64) -> bool {
-        self.session.exchanges.iter().filter(|x| x.opened_ms() <= at_ms).all(|x| {
+        let opened = |x: &&Exchange| x.under_way_from_ms().is_some_and(|from| from <= at_ms);
+        self.session.exchanges.iter().filter(opened).all(|x| {
             let known = match &x.outcome {
                 Outcome::Answered(answer) => answer.known_ms(),
                 Outcome::Refused(at) => at.known_ms(),
@@ -178,7 +180,8 @@ impl SessionView {
 
 /// `exchange`, the `index`th of its session, in its ends' views: each
 /// address its offer states while it waits for its outcome, and, answered,
-/// the exchange holding for each end from the instant it knew the answer.
+/// the exchange holding for each end it holds from the instant that end
+/// knew the answer.
 fn hold(ends: &mut [End], index: usize, exchange: &Exchange, grace_ms: u64) {
     let offer = &exchange.offer;
     let Some(offerer) = ends.iter().position(|e| e.name == offer.party) else { return };
@@ -190,7 +193,7 @@ fn hold(ends: &mut [End], index: usize, exchange: &Exchange, grace_ms: u64) {
     let (offerer_closes, answerer_closes) = match &exchange.outcome {
         Outcome::Answered(answer) => {
             let held = |offerer, from_ms| Epoch { from_ms, exchange: index, offerer };
-            if let Some(e) = ends.get_mut(offerer) {
+            if let Some(e) = ends.get_mut(offerer).filter(|_| exchange.holds_offerer()) {
                 e.epochs.push(held(true, answer.known_ms()));
             }
             if let Some(e) = ends.get_mut(answerer) {

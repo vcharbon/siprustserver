@@ -7,8 +7,8 @@
 //! their sender, a hold and its resume.
 
 use rtp_rules::{
-    check, Description, Direction, Ending, Exchange, Instants, Kind, Level, Options, Outcome,
-    Session, Signalling, Tolerance,
+    check, Description, Direction, Ending, Exchange, Instants, Kind, Level, Opening, Options,
+    Outcome, Session, Signalling, Tolerance,
 };
 use rtp_trace::MediaTrace;
 use rtp_wire::PayloadType;
@@ -130,6 +130,31 @@ fn early_media_after_a_provisional_answer_trips_no_rule() {
     };
     let sent = spurt(BOB, ALICE, 0xb, 0, 10, 150);
     assert_eq!(kinds(&checked(sent, signalling)), []);
+}
+
+/// Carol answers alice's offer too, at 300, in a dialog alice does not
+/// follow: carol's media under her own answer trips nothing, nor does
+/// alice's toward bob, whose answer alice still holds; alice's toward
+/// carol is between two ends no exchange held for alice pairs.
+#[test]
+fn an_answer_its_offerer_does_not_follow_holds_its_answerer_alone() {
+    let unfollowed = Exchange {
+        opening: Opening::Unfollowed,
+        ..answered(
+            described(ALICE_END, ALICE, 0, Direction::SendRecv),
+            described("carol-tag", CAROL, 300, Direction::SendRecv),
+        )
+    };
+    let sent = [
+        spurt(CAROL, ALICE, 0xc, 0, 5, 500),
+        spurt(ALICE, BOB, 0xa, 0, 5, 500),
+        spurt(ALICE, CAROL, 0xd, 0, 5, 500),
+    ]
+    .concat();
+    let report = checked(sent, call(None, vec![unfollowed]));
+    let failing: Vec<(Kind, std::net::SocketAddr)> =
+        report.failing().map(|f| (f.kind, f.charged())).collect();
+    assert_eq!(failing, [(Kind::AddressUnpaired, addr(ALICE))], "{:#?}", report.findings());
 }
 
 /// Alice's BYE leaves at 1000 and reaches bob at 1100: bob sends until

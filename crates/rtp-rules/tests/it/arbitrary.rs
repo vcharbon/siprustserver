@@ -86,7 +86,8 @@ fn exchange() -> impl Strategy<Value = Exchange> {
         1 => instants().prop_map(Outcome::Refused),
         1 => Just(Outcome::Pending),
     ];
-    let opening = prop_oneof![Just(Opening::Offer), Just(Opening::Answer)];
+    let opening =
+        prop_oneof![Just(Opening::Offer), Just(Opening::Answer), Just(Opening::Unfollowed)];
     (description(), outcome, opening).prop_map(|(offer, outcome, opening)| Exchange {
         offer,
         outcome,
