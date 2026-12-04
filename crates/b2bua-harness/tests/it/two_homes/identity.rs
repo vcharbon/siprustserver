@@ -2,8 +2,8 @@
 //! the Call-ID and From-tag of alice's live call, which no leg on the south
 //! home holds: each is refused 500 as an identity in use, from the south
 //! home, and acts on nothing of the call. It refreshes no liveness the reaper
-//! reads and spends nothing of the call's lifetime cap (RFC 3261 §8.2.2.2,
-//! ADR-0077).
+//! reads, spends nothing of the call's lifetime cap and passes no rewrite
+//! point (RFC 3261 §8.2.2.2, ADR-0077).
 
 use std::time::Duration;
 
@@ -103,6 +103,48 @@ async fn invites_under_a_live_calls_identity_on_the_other_home_spend_nothing_of_
     assert!(run.bob.take_queued().await.is_none(), "nothing reaches bob");
     assert_eq!(statuses, vec![500; 30], "each is refused as an identity in use");
     run.h.advance(Duration::from_millis(500)).await;
+    hang_up(&run, &mut dialog).await;
+    run.finish().await;
+}
+
+/// A rewrite point that writes on each message it is handed the leg and the
+/// caller's Call-ID of the call it was handed it for.
+fn naming_point(out: &b2bua::rewrite::Outbound<'_>) -> b2bua::rewrite::Rewrite {
+    let line = format!("leg={} caller-call-id={}", out.leg.leg_id, out.call.a_leg.call_id);
+    b2bua::rewrite::Rewrite {
+        edits: vec![b2bua::rewrite::Edit::set("X-Handed", vec![line])],
+        notes: Vec::new(),
+    }
+}
+
+/// carol's INVITE under alice's identity on the south home is refused bare:
+/// the 500 passes no rewrite point, so nothing of alice's call on the north
+/// home is handed to the embedder for a message to the south network.
+#[tokio::test(start_paused = true)]
+async fn an_identity_refused_on_the_other_home_passes_no_rewrite_point() {
+    let run = TwoHomes::start_with("two-homes-identity-bare", routes, |sut| {
+        sut.tune(|c| c.outbound_rewrite = Some(naming_point))
+    })
+    .await;
+    waive_writing(&run, "carol");
+    let (stated, mut dialog) = answered(&run).await;
+    let (south, target) = (run.sut.home_addr(SOUTH), target(&run));
+    let invite = stated.initial_invite(&target, &run.carol, 7, "identity-bare-7");
+    run.carol.try_send_datagram(&invite, south).await.expect("carol's INVITE leaves");
+    run.h.advance(Duration::from_millis(500)).await;
+    let mut finals: Vec<SipResponse> = Vec::new();
+    while let Some(message) = run.carol.take_queued().await {
+        match message {
+            SipMessage::Response(resp) if resp.status() >= 200 => finals.push(resp),
+            SipMessage::Response(_) => {}
+            SipMessage::Request(req) => panic!("carol got a {} request", req.method()),
+        }
+    }
+    assert_eq!(finals.iter().map(SipResponse::status).collect::<Vec<_>>(), vec![500]);
+    let handed = b2bua_harness::stated_by_response(&finals[0], "X-Handed");
+    assert_eq!(handed, None, "the refusal passes no rewrite point");
+    let ack = stated.ack_of(&target, &run.carol, &finals[0], "identity-bare-7");
+    run.carol.try_send_datagram(&ack, south).await.expect("carol's ACK leaves");
     hang_up(&run, &mut dialog).await;
     run.finish().await;
 }
