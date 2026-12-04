@@ -16,11 +16,20 @@ pub struct MediaSummary {
     pub worst_start_ms: u64,
     /// The most a stream lost after its start.
     pub worst_lost_ms: u64,
-    /// The worst band of the streams' starts and losses.
+    /// The worst band of the streams' starts and losses on a passing line;
+    /// failing on a failing one, whatever the figures ([`Self::failed`]).
     pub band: Band,
     pub streams: u64,
     /// The streams whose listener heard none of them.
     pub unheard: u64,
+}
+
+impl MediaSummary {
+    /// This summary on a failing line: its figures kept, its band failing.
+    #[must_use]
+    pub fn failed(self) -> Self {
+        Self { band: Band::Failing, ..self }
+    }
 }
 
 /// The summary of `figures`; `None` where no stream of them has a leg of

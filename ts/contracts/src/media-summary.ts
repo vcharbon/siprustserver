@@ -54,14 +54,18 @@ export const readMediaSummary = (detail: unknown): MediaSummary | undefined => {
   return { worstStartMs, worstLostMs, band, streams, unheard }
 }
 
-/** The summary the `media` line of `lines` states; undefined where none states one that reads. */
+/**
+ * The summary the `media` line of `lines` states, its band failing where
+ * that line fails whatever the detail states, so that it never contradicts
+ * the line; undefined where none states one that reads.
+ */
 export const mediaSummaryOf = (
-  lines: ReadonlyArray<{ readonly name: string; readonly detail?: unknown }>
+  lines: ReadonlyArray<{ readonly name: string; readonly detail?: unknown; readonly answer?: string }>
 ): MediaSummary | undefined => {
   for (const line of lines) {
     if (line.name !== MEDIA_LINE) continue
     const summary = readMediaSummary(line.detail)
-    if (summary !== undefined) return summary
+    if (summary !== undefined) return line.answer === "fail" ? { ...summary, band: "failing" } : summary
   }
   return undefined
 }

@@ -28,7 +28,7 @@ use super::director::LegRun;
 use super::figures::{figures, peers, Band, Figures, StreamFigures};
 use super::keep::AudioKept;
 use super::said;
-use super::summary::summary;
+use super::summary::{summary, MediaSummary};
 use super::voice::Voice;
 use crate::spec::MediaReplay;
 use crate::verifications::{Answer, Detail, Line};
@@ -327,7 +327,8 @@ pub fn is_media(failure: &Finding) -> bool {
 /// The `media` line: failing where the verdict holds a media failure
 /// ([`is_media`]), naming the first and how many more; else a pass saying
 /// the worst figures and each degradation. Its detail sums the media up
-/// ([`summary`]) on either answer, where a stream had a leg to hear it.
+/// ([`summary`]) on either answer, where a stream had a leg to hear it, the
+/// band failing on a failing line.
 fn deciding(media: &MediaReport, verdict: &RunVerdict) -> Line {
     let summed = summary(&media.figures);
     let lost: Vec<(usize, &Finding)> =
@@ -339,7 +340,7 @@ fn deciding(media: &MediaReport, verdict: &RunVerdict) -> Line {
         };
         let detail = Detail {
             failures: lost.iter().map(|(at, _)| *at).collect(),
-            media: summed,
+            media: summed.map(MediaSummary::failed),
             ..Default::default()
         };
         return Line {
