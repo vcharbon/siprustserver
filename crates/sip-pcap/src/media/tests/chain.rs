@@ -286,6 +286,16 @@ fn relay_pairs(datagrams: &[Datagram]) -> Elements {
     pairs::elements(&hops, &chain(&flows.legs, group))
 }
 
+/// The relay's pairs one branch alone gives: [`SIDE_A`] with [`SIDE_B`],
+/// and the RTCP ports above them, from its offer at 1 002 ms.
+fn one_branchs_pairs() -> Elements {
+    Elements::none().with_pair(at(SIDE_A), at(SIDE_B), 1_002).with_pair(
+        at("203.0.113.1:30001"),
+        at("203.0.113.1:30003"),
+        1_002,
+    )
+}
+
 /// The forking hop reads carol's early dialog aside, so the relay's pairs
 /// are those one branch alone gives, and each stream of alice and bob is
 /// judged alike; carol's, under her own answer and dropped by the relay,
@@ -293,11 +303,7 @@ fn relay_pairs(datagrams: &[Datagram]) -> Elements {
 #[test]
 fn a_fork_behind_the_relay_leaves_its_pairs_as_one_branch_alone_gives_them() {
     let (forked, alone) = (forked_behind_the_relay(true), forked_behind_the_relay(false));
-    let expected = Elements::none().with_pair(at(SIDE_A), at(SIDE_B), 1_002).with_pair(
-        at("203.0.113.1:30001"),
-        at("203.0.113.1:30003"),
-        1_002,
-    );
+    let expected = one_branchs_pairs();
     assert_eq!(relay_pairs(&alone), expected);
     assert_eq!(relay_pairs(&forked), expected);
     let (_, alone_verdicts, alone_signalled) = screened(&alone);
@@ -313,4 +319,26 @@ fn a_fork_behind_the_relay_leaves_its_pairs_as_one_branch_alone_gives_them() {
     let [(_, carol)] = &carols[..] else { panic!("carol's one stream: {carols:?}") };
     assert_eq!(carol.counts, BTreeMap::from([(Kind::PassThroughDropped, 4)]));
     assert_eq!(carol.fitness, Fitness::FitWithNotes);
+}
+
+/// The relay of the test before also relays carol's 183 to alice, at 1 010
+/// ms, stating a port of its own for that early dialog (30004): bob's
+/// claim keeps his dialog the one alice follows, and carol's stands aside
+/// on her hop too. An answer the caller does not follow pairs nothing, so
+/// the relay's pairs are still those one branch alone gives.
+#[test]
+fn an_early_dialog_aside_toward_the_caller_at_a_port_of_its_own_pairs_nothing() {
+    let mut forked = forked_behind_the_relay(true);
+    let carols_toward_alice = rewritten(
+        &response(
+            "forked-behind",
+            1,
+            "SIP/2.0 183 Session Progress",
+            &sdp("element", "203.0.113.1", 30004),
+        ),
+        &[("tag=callee", "tag=carol")],
+    );
+    forked.push(dg(1_010_000, ELEMENT_SIP, ALICE_SIP, &carols_toward_alice));
+    forked.sort_by_key(|d| d.ts_us);
+    assert_eq!(relay_pairs(&forked), one_branchs_pairs());
 }
