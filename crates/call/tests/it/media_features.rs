@@ -96,8 +96,10 @@ fn each_record_decodes_to_the_media_features_it_names_and_encodes_to_its_own_byt
 }
 
 /// The features' JSON, one a line: the shape and the media features as in
-/// [`RECORDS`], `before` naming what crosses before the answer alone, the
-/// JSON.
+/// [`RECORDS`] (`rep`: the representative call's other features,
+/// `full-noaccept-reverts-none`: `full`'s with no accepted type advertised
+/// and no earlier statements; `before`: what crosses before the answer
+/// alone), the JSON.
 const FEATURES_JSON: &str = include_str!("media_features/features.jsonl");
 
 /// Each JSON reads back to the media features its line names and writes
