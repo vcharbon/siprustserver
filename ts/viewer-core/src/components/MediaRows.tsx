@@ -1,7 +1,8 @@
 /**
  * The streams on a ladder: each bar the layout places beside a lane,
  * coloured by its stream's tone (a captured stream's fitness, a replayed
- * one's band), and one arrow per event of it, sender to taker. Each set takes
+ * one's band), hollow where it is the time a listener heard it, and one arrow
+ * per event of it, sender to taker, its full figures its tooltip. Each set takes
  * a class of its own (`fv-media-set-<key>`), so a second set reads apart from
  * the capture's.
  */
@@ -53,6 +54,7 @@ const MediaRow = (
       <text x={midX} y={row.y - 4} className="fv-arrow-label">{row.label}</text>
       <text x={midX} y={row.y + 11} className="fv-arrow-sub">{row.sublabel}</text>
       <text x={12} y={row.y + 4} className="fv-datagram-time">{`${row.atMs.toFixed(1)}ms`}</text>
+      {row.title !== undefined && <title>{row.title}</title>}
     </g>
   )
 }
@@ -87,7 +89,7 @@ export const MediaRows = ({ media, top, height, selected, onSelect }: MediaRowsP
           width={MEDIA_BAR.width}
           height={bar.y2 - bar.y1}
           rx={2}
-          className={`fv-media-bar ${mediaClasses(bar, selected)}`}
+          className={`fv-media-bar${bar.heard === true ? " fv-media-heard" : ""} ${mediaClasses(bar, selected)}`}
           onClick={onSelect === undefined ? undefined : () => onSelect(bar.streamId)}
         />
       ))}

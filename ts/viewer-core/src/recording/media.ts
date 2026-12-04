@@ -1,18 +1,20 @@
 /**
  * A run's streams on its recording ladder, on the run's own clock: each
- * stream an endpoint played, its report's figures joined to the document's
- * stream, between its sender's lane and the system's, then between the
- * system's and its listener's.
+ * stream an endpoint was to play, its report's figures joined to the
+ * document's stream, between its sender's lane and the system's, then between
+ * the system's and its listener's.
  *
- * A stream's due instant is the recorded row of its start step plus its
+ * A stream's due instant is the first recorded row of its start step plus its
  * start's offset (a negative one falling due at the step); the report's
- * instants count from it. Its rows: `RTP start` and `RTP stop` from the
- * sender to the system, `first heard` and `last heard` from the system to the
- * listener, or `never played` at its due instant. Its bars: one beside the
- * sender's lane from its start to its stop, one beside the listener's lane
- * from its first heard to its last heard, else to its stop. A row the report
- * states no instant for is not drawn, nor any of a stream whose start step
- * has no recorded row: nothing is guessed.
+ * instants count from it. A stream that played: `RTP start` and `RTP stop`
+ * from the sender to the system, `first heard` and `last heard` from the
+ * system to the listener; one that sent nothing (never played, every packet
+ * withheld, set aside by its plan, its leg ended before it was due): one row
+ * at its due instant saying which. Its bars: a filled one beside the sender's
+ * lane from its start to its stop, a hollow one beside the listener's from
+ * its first heard to its last heard. A row the report states no instant for is
+ * not drawn, nor a bar to it, nor any of a stream whose start step has no
+ * recorded row: nothing is guessed.
  */
 import {
   type FlowsMediaBar,
@@ -27,6 +29,9 @@ import type { RecordedMessage } from "./parse.ts"
 
 /** The key a run's streams are drawn by (`fv-media-set-run`). */
 export const RUN_MEDIA_SET = "run"
+
+/** The characters a sublabel holds at most: a lane's width of the ladder's small type. */
+export const RUN_MEDIA_SUBLABEL_CHARS = 52
 
 /** Where the run's lanes stand. */
 export interface RunMediaLanes {
@@ -47,6 +52,8 @@ export interface RunMediaEvent {
   readonly label: string
   readonly sublabel: string
   readonly tone: ReplayBand
+  /** The stream's figures in full. */
+  readonly title: string
 }
 
 /** A stream's time beside one lane, from one of its events to another (their indices in the plan's events). */
@@ -58,21 +65,23 @@ export interface RunMediaSpan {
   readonly from: number
   readonly to: number
   readonly tone: ReplayBand
+  /** The time its listener heard it; else the time it was sent. */
+  readonly heard: boolean
 }
 
 export interface RunMediaPlan {
-  /** By instant, then start, never played, first heard, stop, last heard, then by stream. */
+  /** By instant; at one instant a stop before a start, so a stream handing over to another reads in order. */
   readonly events: readonly RunMediaEvent[]
   readonly spans: readonly RunMediaSpan[]
   readonly warnings: readonly string[]
 }
 
 const KIND_ORDER: Readonly<Partial<Record<FlowsMediaRowKind, number>>> = {
-  start: 0,
-  unplayed: 1,
-  "first-heard": 2,
-  stop: 3,
-  "last-heard": 4
+  stop: 0,
+  "last-heard": 1,
+  start: 2,
+  unplayed: 3,
+  "first-heard": 4
 }
 
 /** The instant each step was first recorded at. */
@@ -91,98 +100,149 @@ interface Lane {
 
 interface Drafted {
   readonly events: readonly RunMediaEvent[]
-  readonly spans: ReadonlyArray<{ readonly lane: Lane; readonly from: RunMediaEvent; readonly to: RunMediaEvent }>
+  readonly spans: ReadonlyArray<
+    { readonly lane: Lane; readonly from: RunMediaEvent; readonly to: RunMediaEvent; readonly heard: boolean }
+  >
 }
 
+const NO_DRAFT: Drafted = { events: [], spans: [] }
+
+const joined = (parts: ReadonlyArray<string | undefined>): string =>
+  parts.filter((part) => part !== undefined).join(" · ")
+
+/** A band's word, said only where it is not normal: the colour says normal. */
+const bandWord = (band: ReplayBand): string | undefined => (band === "normal" ? undefined : band)
+
+/** `text` cut to `chars`, an ellipsis ending what was cut. */
+const fitted = (text: string, chars: number): string =>
+  text.length <= chars ? text : `${text.slice(0, Math.max(chars - 1, 0))}…`
+
 const listenerText = (figures: ReplayStream): string =>
-  figures.toLeg !== undefined ? figures.toLeg : figures.listened ? "heard by none" : "no listener"
+  figures.toLeg !== undefined ? `leg ${figures.toLeg}` : figures.listened ? "heard by none" : "no listener"
 
-const heardText = (figures: ReplayStream): string =>
+/** The stream's figures in full, as the report states them. */
+const fullText = (figures: ReplayStream, step: string): string =>
   [
-    `${figures.heard} of ${figures.counted} heard`,
-    figures.unheard ? "unheard" : undefined,
-    `lost ${figures.lostMs} ms`,
-    figures.lost
-  ].filter((part) => part !== undefined).join(" · ")
+    `stream ${figures.stream}, leg ${figures.fromLeg} to ${listenerText(figures)}`,
+    `due at ${step}`,
+    figures.played ? undefined : "never played",
+    `${figures.sent} sent, ${figures.counted} counted, ${figures.heard} heard, ${figures.withheld} withheld`,
+    `waited ${figures.waitedMs} ms, cut ${figures.cutMs} ms, missed at start ${startMs(figures)} ms (${figures.cut})`,
+    `lost ${figures.lostMs} ms (${figures.lost})`
+  ].filter((part) => part !== undefined).join("; ")
 
-/** The rows and bars of one judged stream, due at `dueAtUs`, from `sender`'s lane through `sutX` to `listener`'s. */
-const drafted = (figures: ReplayStream, dueAtUs: number, sender: Lane, listener: Lane | undefined, sutX: number): Drafted => {
-  const streamId = `${RUN_MEDIA_SET}:s${figures.stream}`
-  const tone = replayTone(figures)
-  const row = (
-    kind: FlowsMediaRowKind,
-    ms: number | undefined,
-    toListener: boolean,
-    label: string,
-    sublabel: string
-  ): RunMediaEvent | undefined => {
-    if (ms === undefined || (toListener && listener === undefined)) return undefined
-    const x1 = toListener ? sutX : sender.x
-    const x2 = toListener ? listener?.x ?? sutX : sutX
-    return { streamId, stream: figures.stream, kind, atUs: dueAtUs + ms * 1000, x1, x2, label, sublabel, tone }
+interface Drafting {
+  readonly streamId: string
+  readonly stream: number
+  readonly dueAtUs: number
+  readonly sender: Lane
+  readonly sutX: number
+  readonly tone: ReplayBand
+  readonly title: string
+}
+
+/** One row of the stream `on` drafts, `ms` after its due instant, from its sender to the system or the system to `listener`. */
+const rowOf = (
+  on: Drafting,
+  kind: FlowsMediaRowKind,
+  ms: number | undefined,
+  listener: Lane | undefined | false,
+  label: string,
+  sublabel: string
+): RunMediaEvent | undefined => {
+  if (ms === undefined || listener === undefined) return undefined
+  const x1 = listener === false ? on.sender.x : on.sutX
+  const x2 = listener === false ? on.sutX : listener.x
+  return {
+    streamId: on.streamId,
+    stream: on.stream,
+    kind,
+    atUs: on.dueAtUs + ms * 1000,
+    x1,
+    x2,
+    label,
+    sublabel: fitted(sublabel, RUN_MEDIA_SUBLABEL_CHARS),
+    tone: on.tone,
+    title: on.title
   }
+}
+
+/** The one row of a stream that sent nothing, at its due instant. */
+const nothingSent = (on: Drafting, label: string, sublabel: string): Drafted => {
+  const row = rowOf(on, "unplayed", 0, false, `${label} · stream ${on.stream}`, sublabel)
+  return row === undefined ? NO_DRAFT : { events: [row], spans: [] }
+}
+
+/** The rows and bars of one judged stream, drafted `on` its due instant, its start step `step`, toward `listener`. */
+const judgedDraft = (figures: ReplayStream, on: Drafting, step: string, listener: Lane | undefined): Drafted => {
+  const withheld = figures.withheld > 0 ? `withheld ${figures.withheld}` : undefined
   if (!figures.played) {
-    const never = row(
-      "unplayed",
-      0,
-      false,
-      "never played",
-      `stream ${figures.stream} · leg ${figures.fromLeg} · owed ${figures.waitedMs} ms · ${figures.cut}`
-    )
-    return { events: never === undefined ? [] : [never], spans: [] }
+    return nothingSent(on, "never played", joined([`leg ${figures.fromLeg}`, `owed ${figures.waitedMs} ms`, bandWord(figures.cut)]))
   }
-  const start = row(
+  if (figures.sent === 0) {
+    return nothingSent(on, "nothing sent", joined([`leg ${figures.fromLeg}`, withheld ?? `${figures.sent} sent`]))
+  }
+  const late = figures.firstSentMs !== undefined && figures.firstSentMs > figures.ptimeMs
+  const start = rowOf(
+    on,
     "start",
     figures.firstSentMs,
     false,
-    "RTP start",
-    [
-      `stream ${figures.stream}`,
-      `leg ${figures.fromLeg} → ${listenerText(figures)}`,
+    `RTP start · stream ${figures.stream}`,
+    joined([
+      figures.toLeg === undefined ? `leg ${figures.fromLeg}` : `leg ${figures.fromLeg} → ${figures.toLeg}`,
+      late ? `due at ${step}` : undefined,
       figures.waitedMs > 0 ? `waited ${figures.waitedMs} ms` : undefined,
-      `${figures.sent} pkt sent`
-    ].filter((part) => part !== undefined).join(" · ")
+      withheld
+    ])
   )
-  const firstHeard = row(
+  const firstHeard = rowOf(
+    on,
     "first-heard",
     figures.firstHeardMs,
-    true,
-    "first heard",
-    `cut ${figures.cutMs} ms · missed ${startMs(figures)} ms · ${figures.cut}`
+    listener,
+    joined(["first heard", bandWord(figures.cut)]),
+    joined([`cut ${figures.cutMs} ms`, startMs(figures) === figures.cutMs ? undefined : `missed ${startMs(figures)} ms`])
   )
-  const stop = row(
+  const heard = figures.toLeg === undefined ? listenerText(figures) : `${figures.heard} heard · lost ${figures.lostMs} ms`
+  const stop = rowOf(
+    on,
     "stop",
     figures.lastSentMs === figures.firstSentMs ? undefined : figures.lastSentMs,
     false,
-    "RTP stop",
-    `${figures.sent} pkt sent · ${heardText(figures)}`
+    joined(["RTP stop", figures.unheard ? "unheard" : bandWord(figures.lost)]),
+    joined([`${figures.sent} sent`, heard, withheld])
   )
-  const lastHeard = row(
+  const lastHeard = rowOf(
+    on,
     "last-heard",
     figures.lastHeardMs === figures.firstHeardMs ? undefined : figures.lastHeardMs,
-    true,
-    "last heard",
-    heardText(figures)
+    listener,
+    joined(["last heard", bandWord(figures.lost)]),
+    heard
   )
   const sentFrom = start ?? stop
   const sentTo = stop ?? start
-  const heardTo = lastHeard ?? (stop !== undefined && firstHeard !== undefined && stop.atUs > firstHeard.atUs ? stop : firstHeard)
+  const heardTo = figures.lastHeardMs === undefined ? undefined : lastHeard ?? firstHeard
   return {
     events: [start, firstHeard, stop, lastHeard].filter((event) => event !== undefined),
     spans: [
-      ...(sentFrom === undefined || sentTo === undefined ? [] : [{ lane: sender, from: sentFrom, to: sentTo }]),
+      ...(sentFrom === undefined || sentTo === undefined
+        ? []
+        : [{ lane: on.sender, from: sentFrom, to: sentTo, heard: false }]),
       ...(firstHeard === undefined || heardTo === undefined || listener === undefined
         ? []
-        : [{ lane: listener, from: firstHeard, to: heardTo }])
+        : [{ lane: listener, from: firstHeard, to: heardTo, heard: true }])
     ]
   }
 }
 
 /**
  * The rows and bars of `streams` (the document's streams joined to the
- * report) against `messages` (the recording, in arrival order): a judged
- * stream of a peer whose sender has a lane and whose start step a row
- * records. A stream left out for its lane or its step says so in a warning.
+ * report) against `messages` (the recording, in arrival order): each stream
+ * of a peer whose sender has a lane and whose start step a row records. A
+ * stream left out for its lane, its step or the report's silence on it says
+ * so in a warning.
  */
 export const runMediaPlan = (
   messages: readonly RecordedMessage[],
@@ -196,23 +256,51 @@ export const runMediaPlan = (
     return x === undefined ? undefined : { x, side: x < lanes.sutX ? "left" : "right" }
   }
   const drafts = streams.flatMap((one): Drafted[] => {
-    if (one.sender !== "peer" || one.outcome.kind !== "judged") return []
-    const figures = one.outcome.figures
+    if (one.sender !== "peer") return []
+    const { outcome } = one
+    if (outcome.kind === "none" || outcome.kind === "unaccounted") {
+      const outcomes = outcome.kind === "none" ? "no outcome" : `${outcome.outcomes} outcomes`
+      warnings.push(`stream ${one.index}: the report states ${outcomes} of it, not drawn`)
+      return []
+    }
     const stepUs = one.startStep === undefined ? undefined : instants.get(one.startStep)
-    if (stepUs === undefined) {
+    if (one.startStep === undefined || stepUs === undefined) {
       warnings.push(`stream ${one.index}: no recorded row of its start step ${one.startStep ?? "(none stated)"}, not drawn`)
       return []
     }
-    const sender = laneOf(figures.fromLeg)
+    const fromLeg = outcome.kind === "judged" ? outcome.figures.fromLeg : one.leg
+    const sender = laneOf(fromLeg)
     if (sender === undefined) {
-      warnings.push(`stream ${one.index}: leg ${figures.fromLeg} has no lane, not drawn`)
+      warnings.push(`stream ${one.index}: leg ${fromLeg} has no lane, not drawn`)
       return []
     }
+    const dueAtUs = dueAfterStepUs(stepUs, one)
+    const streamId = `${RUN_MEDIA_SET}:s${one.index}`
+    if (outcome.kind !== "judged") {
+      const why = outcome.kind === "not-played"
+        ? outcome.why
+        : outcome.kind === "ended-before-due"
+        ? "leg ended before it was due"
+        : "a reference stream of the system"
+      const title = `stream ${one.index}, leg ${one.leg}: due at ${one.startStep}; not played: ${why}`
+      const on = { streamId, stream: one.index, dueAtUs, sender, sutX: lanes.sutX, tone: "normal" as const, title }
+      return [nothingSent(on, "not played", joined([`leg ${one.leg}`, why]))]
+    }
+    const figures = outcome.figures
     const listener = figures.toLeg === undefined ? undefined : laneOf(figures.toLeg)
     if (figures.toLeg !== undefined && listener === undefined) {
       warnings.push(`stream ${one.index}: its listener's leg ${figures.toLeg} has no lane, its hearing not drawn`)
     }
-    return [drafted(figures, dueAfterStepUs(stepUs, one), sender, listener, lanes.sutX)]
+    const on: Drafting = {
+      streamId,
+      stream: figures.stream,
+      dueAtUs,
+      sender,
+      sutX: lanes.sutX,
+      tone: replayTone(figures),
+      title: fullText(figures, one.startStep)
+    }
+    return [judgedDraft(figures, on, one.startStep, listener)]
   })
   const events = drafts
     .flatMap((draft) => draft.events)
@@ -226,7 +314,8 @@ export const runMediaPlan = (
       side: span.lane.side,
       from: events.indexOf(span.from),
       to: events.indexOf(span.to),
-      tone: span.from.tone
+      tone: span.from.tone,
+      heard: span.heard
     }))
   )
   return { events, spans, warnings }
@@ -249,7 +338,8 @@ export const drawRunMedia = (plan: RunMediaPlan, yOfEvent: (index: number) => nu
     atMs: event.atUs / 1000,
     label: event.label,
     sublabel: event.sublabel,
-    tone: event.tone
+    tone: event.tone,
+    title: event.title
   }))
   const placed = plan.spans
     .map((span) => ({
@@ -275,7 +365,8 @@ export const drawRunMedia = (plan: RunMediaPlan, yOfEvent: (index: number) => nu
         : span.laneX - 4 - MEDIA_BAR.width - column * step,
       y1,
       y2,
-      tone: span.tone
+      tone: span.tone,
+      heard: span.heard
     }
   })
   return { rows, bars, placements: [], unplacedX: undefined }

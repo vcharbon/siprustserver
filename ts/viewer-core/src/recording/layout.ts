@@ -10,7 +10,7 @@
 import type { PivotV3 } from "../generated/pivot-v3.ts"
 import { callBands } from "../layout/calls.ts"
 import { dialogTags, type TagOwner } from "../layout/dialogs.ts"
-import { rootFrame } from "../layout/frames.ts"
+import { lifelineXOf, rootFrame } from "../layout/frames.ts"
 import { buildLifelines, sutLifelineId } from "../layout/lifelines.ts"
 import {
   defaultLayoutOptions,
@@ -90,11 +90,11 @@ export const buildRecordingLayout = (
   const sut = sutLifelineId(lifelines)
   const legActor = new Map((doc?.legs ?? []).map((leg) => [leg.id, leg.actor]))
   const frame = rootFrame(lifelines, options)
-  const sutX = frame.lifelineX[sut] ?? frame.x1
+  const sutX = lifelineXOf(frame, sut) ?? frame.x1
   const mediaPlan = input.media === undefined
     ? undefined
     : runMediaPlan(recording.messages, input.media, {
-      ofLeg: (leg) => frame.lifelineX[legActor.get(leg) ?? leg],
+      ofLeg: (leg) => lifelineXOf(frame, legActor.get(leg) ?? leg),
       sutX
     })
   warnings.push(...(mediaPlan?.warnings ?? []))
@@ -110,7 +110,7 @@ export const buildRecordingLayout = (
   const borrowed = new Set<string>()
   const events: LadderEvent[] = recording.messages.map((message, row) => {
     const actorId = legActor.get(message.leg) ?? message.leg
-    const actorX = frame.lifelineX[actorId]
+    const actorX = lifelineXOf(frame, actorId)
     if (actorX === undefined) warnings.push(`recorded leg "${message.leg}" has no lifeline`)
     const ax = actorX ?? frame.x0
     const fromActor = message.dir === "out"

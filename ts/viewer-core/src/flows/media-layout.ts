@@ -112,6 +112,8 @@ export interface FlowsMediaRow {
   readonly label: string
   readonly sublabel: string
   readonly tone: MediaTone
+  /** Its stream's figures in full, the row's tooltip, where the label holds only some. */
+  readonly title?: string | undefined
 }
 
 export interface FlowsMediaBar {
@@ -121,6 +123,8 @@ export interface FlowsMediaBar {
   readonly y1: number
   readonly y2: number
   readonly tone: MediaTone
+  /** The time a listener heard the stream, drawn hollow; else the time it was sent. */
+  readonly heard?: boolean | undefined
 }
 
 export interface FlowsMediaLayout {

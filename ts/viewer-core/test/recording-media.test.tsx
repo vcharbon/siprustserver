@@ -107,19 +107,21 @@ describe("a run's streams on its ladder", () => {
     expect(ladderToText(layout)).toBe(ladderToText(plain))
   })
 
-  it("labels each row with the stream's figures", () => {
+  it("labels each row with the stream's figures, a band's word only where it is not normal, the figures in full its tooltip", () => {
     const row = (id: string) => layout.media?.rows.find((one) => one.id === id)
-    expect(row("run:s0:start")).toMatchObject({ label: "RTP start", sublabel: "stream 0 · leg A → B · 30 pkt sent" })
-    expect(row("run:s0:first-heard")).toMatchObject({ label: "first heard", sublabel: "cut 0 ms · missed 0 ms · normal" })
-    expect(row("run:s0:stop")).toMatchObject({
-      label: "RTP stop",
-      sublabel: "30 pkt sent · 28 of 30 heard · lost 40 ms · normal"
-    })
-    expect(row("run:s2:first-heard")?.sublabel).toBe("cut 220 ms · missed 220 ms · degraded")
+    expect(row("run:s0:start")).toMatchObject({ label: "RTP start · stream 0", sublabel: "leg A → B" })
+    expect(row("run:s0:first-heard")).toMatchObject({ label: "first heard", sublabel: "cut 0 ms" })
+    expect(row("run:s0:stop")).toMatchObject({ label: "RTP stop", sublabel: "30 sent · 28 heard · lost 40 ms" })
+    expect(row("run:s2:first-heard")).toMatchObject({ label: "first heard · degraded", sublabel: "cut 220 ms" })
     expect(row("run:s3:unplayed")).toMatchObject({
-      label: "never played",
-      sublabel: "stream 3 · leg B · owed 300 ms · failing"
+      label: "never played · stream 3",
+      sublabel: "leg B · owed 300 ms · failing"
     })
+    expect(row("run:s0:stop")?.title).toBe(
+      "stream 0, leg A to leg B; due at s4; 30 sent, 30 counted, 28 heard, 0 withheld; " +
+        "waited 0 ms, cut 0 ms, missed at start 0 ms (normal); lost 40 ms (normal)"
+    )
+    expect(row("run:s3:unplayed")?.title).toContain("never played")
   })
 
   it("tones a stream's rows and bars by the worse of its bands", () => {
@@ -128,20 +130,26 @@ describe("a run's streams on its ladder", () => {
     expect(layout.media?.bars.every((bar) => bar.tone === tones.get(bar.streamId))).toBe(true)
   })
 
-  it("bars the time a stream is sent beside its sender's lane and heard beside its listener's, away from the system's lane", () => {
-    const [alice, , bob] = layout.lifelines.map((lifeline) => lifeline.x ?? 0)
-    const rowY = (id: string) => layout.media?.rows.find((one) => one.id === id)?.y ?? Number.NaN
-    const bars = (layout.media?.bars ?? []).map((bar) => ({
+  it("bars the time a stream is sent beside its sender's lane and heard, hollow, beside its listener's, away from the system's lane", () => {
+    const heard = layoutOf(streams(runReport([
+      { ...ALICE_TALKS, last_heard_ms: 584 },
+      { ...BOB_TALKS, last_heard_ms: 583 },
+      BOB_NEVER
+    ])))
+    const [alice, , bob] = heard.lifelines.map((lifeline) => lifeline.x ?? 0)
+    const rowY = (id: string) => heard.media?.rows.find((one) => one.id === id)?.y ?? Number.NaN
+    const bars = (heard.media?.bars ?? []).map((bar) => ({
       stream: bar.streamId,
       x: bar.x,
       from: bar.y1 + 6,
-      to: bar.y2 - 6
+      to: bar.y2 - 6,
+      heard: bar.heard
     }))
     expect(bars).toEqual(expect.arrayContaining([
-      { stream: "run:s0", x: alice! - 10, from: rowY("run:s0:start"), to: rowY("run:s0:stop") },
-      { stream: "run:s0", x: bob! + 4 + 8, from: rowY("run:s0:first-heard"), to: rowY("run:s0:stop") },
-      { stream: "run:s2", x: bob! + 4, from: rowY("run:s2:start"), to: rowY("run:s2:stop") },
-      { stream: "run:s2", x: alice! - 10 - 8, from: rowY("run:s2:first-heard"), to: rowY("run:s2:stop") }
+      { stream: "run:s0", x: alice! - 10, from: rowY("run:s0:start"), to: rowY("run:s0:stop"), heard: false },
+      { stream: "run:s0", x: bob! + 4 + 8, from: rowY("run:s0:first-heard"), to: rowY("run:s0:last-heard"), heard: true },
+      { stream: "run:s2", x: bob! + 4, from: rowY("run:s2:start"), to: rowY("run:s2:stop"), heard: false },
+      { stream: "run:s2", x: alice! - 10 - 8, from: rowY("run:s2:first-heard"), to: rowY("run:s2:last-heard"), heard: true }
     ]))
     expect(bars).toHaveLength(4)
   })
@@ -168,18 +176,19 @@ describe("a run's streams on its ladder", () => {
     const unheard = runStream({ stream: 2, from_leg: "B", to_leg: undefined, heard: 0, unheard: true, first_heard_ms: undefined })
     const drawn = layoutOf(streams(runReport([bare, unheard])))
     expect(drawn.media?.rows.map((row) => row.id)).toEqual(["run:s0:start", "run:s2:start", "run:s2:stop"])
-    expect(drawn.media?.rows.find((row) => row.id === "run:s2:start")?.sublabel).toBe("stream 2 · leg B → heard by none · 30 pkt sent")
-    expect(drawn.media?.rows.find((row) => row.id === "run:s2:stop")?.sublabel).toBe(
-      "30 pkt sent · 0 of 30 heard · unheard · lost 40 ms · normal"
-    )
+    expect(drawn.media?.rows.find((row) => row.id === "run:s2:start")?.sublabel).toBe("leg B")
+    expect(drawn.media?.rows.find((row) => row.id === "run:s2:stop")).toMatchObject({
+      label: "RTP stop · unheard",
+      sublabel: "30 sent · heard by none"
+    })
     expect(drawn.media?.bars.map((bar) => bar.streamId)).toEqual(["run:s0", "run:s2"])
-    expect(drawn.warnings).toEqual([])
+    expect(drawn.warnings).toEqual(["stream 3: the report states no outcome of it, not drawn"])
   })
 
   it("ends a stream's hearing at its last heard where the report states it", () => {
     const drawn = layoutOf(streams(runReport([{ ...ALICE_TALKS, last_heard_ms: 590 }, BOB_TALKS, BOB_NEVER])))
     const last = drawn.media?.rows.find((row) => row.id === "run:s0:last-heard")
-    expect(last).toMatchObject({ label: "last heard", atMs: 631, sublabel: "28 of 30 heard · lost 40 ms · normal" })
+    expect(last).toMatchObject({ label: "last heard", atMs: 631, sublabel: "28 heard · lost 40 ms" })
     const [, , bob] = drawn.lifelines.map((lifeline) => lifeline.x)
     expect([last?.x1, last?.x2]).toEqual([drawn.lifelines[1]?.x, bob])
     const heard = drawn.media?.bars.find((bar) => bar.streamId === "run:s0" && bar.x > (bob ?? 0))
@@ -202,11 +211,14 @@ describe("a run's streams on its ladder", () => {
     ])
   })
 
-  it("renders the rows and the bars toned by band under the arrows", () => {
-    const markup = renderToStaticMarkup(<Ladder layout={layout} />)
+  it("renders the rows with their tooltips and the bars toned by band, the heard ones hollow, under the arrows", () => {
+    const heard = layoutOf(streams(runReport([{ ...ALICE_TALKS, last_heard_ms: 584 }, BOB_TALKS, BOB_NEVER])))
+    const markup = renderToStaticMarkup(<Ladder layout={heard} />)
     expect(markup).toContain("fv-media-row fv-media-start fv-media fv-media-set-run fv-media-normal")
     expect(markup).toContain("fv-media-bar fv-media fv-media-set-run fv-media-degraded")
-    expect(markup).toContain("28 of 30 heard · lost 40 ms · normal")
+    expect(markup).toContain("fv-media-bar fv-media-heard fv-media fv-media-set-run fv-media-normal")
+    expect(markup).toContain("30 sent · 28 heard · lost 40 ms")
+    expect(markup).toContain("<title>stream 0, leg A to leg B; due at s4;")
     expect(markup).toContain(">623.0ms<")
     expect(markup.indexOf("fv-media-plane")).toBeLessThan(markup.indexOf("fv-arrow fv-arrow-toSut"))
   })
@@ -248,6 +260,189 @@ describe("a stream's hearing", () => {
       [rowY("run:s0:first-heard"), rowY("run:s0:last-heard")]
     ])
     expect(rowY("run:s0:last-heard")).toBeLessThan(messageAt(drawn, "s8").y)
+  })
+})
+
+describe("a stream that sent nothing", () => {
+  const row = (drawn: LadderLayout, id: string) => drawn.media?.rows.find((one) => one.id === id)
+
+  it("stands at its due instant saying every packet was withheld", () => {
+    const withheld = runStream({
+      withheld: 30,
+      sent: 0,
+      counted: 0,
+      heard: 0,
+      unheard: true,
+      cut: "failing",
+      lost_ms: 0,
+      first_sent_ms: undefined,
+      first_heard_ms: undefined,
+      last_sent_ms: undefined
+    })
+    const drawn = layoutOf(streams(runReport([withheld, BOB_TALKS, BOB_NEVER])))
+    expect(drawn.media?.rows.filter((one) => one.streamId === "run:s0")).toEqual([
+      expect.objectContaining({ id: "run:s0:unplayed", atMs: 41, label: "nothing sent · stream 0", sublabel: "leg A · withheld 30" })
+    ])
+    expect(drawn.media?.bars.some((bar) => bar.streamId === "run:s0")).toBe(false)
+  })
+
+  it("stands at its due instant saying why its plan set it aside, or that its leg ended before it", () => {
+    const report = {
+      ...runReport([]),
+      figures: {
+        streams: [],
+        legs: [
+          { leg: "A", unplayed: [[0, "payload type 8 not negotiated"]], ended_before: [] },
+          { leg: "B", unplayed: [], ended_before: [2] }
+        ]
+      }
+    }
+    const drawn = layoutOf(streams(report))
+    expect(row(drawn, "run:s0:unplayed")).toMatchObject({
+      atMs: 41,
+      label: "not played · stream 0",
+      sublabel: "leg A · payload type 8 not negotiated"
+    })
+    expect(row(drawn, "run:s2:unplayed")).toMatchObject({
+      atMs: 42,
+      label: "not played · stream 2",
+      sublabel: "leg B · leg ended before it was due"
+    })
+    expect(drawn.warnings).toEqual(["stream 3: the report states no outcome of it, not drawn"])
+  })
+
+  it("cuts a long reason to the lane's width, the reason whole in its tooltip", () => {
+    const why = "its offer stated no payload type the endpoint plays, nor any the answer allowed"
+    const report = { ...runReport([]), figures: { streams: [], legs: [{ leg: "A", unplayed: [[0, why]], ended_before: [] }] } }
+    const drawn = row(layoutOf(streams(report)), "run:s0:unplayed")
+    expect(drawn?.sublabel).toHaveLength(52)
+    expect(drawn?.sublabel.endsWith("…")).toBe(true)
+    expect(drawn?.title).toContain(why)
+  })
+})
+
+describe("a stream that waited or withheld", () => {
+  const row = (drawn: LadderLayout, id: string) => drawn.media?.rows.find((one) => one.id === id)
+
+  it("says its packets withheld on its start and its stop, and its due step where its first packet left a packet time late", () => {
+    const early = runStream({ withheld: 24, first_sent_ms: 480, first_heard_ms: 482, last_sent_ms: 1060 })
+    const drawn = layoutOf(streams(runReport([early, BOB_TALKS, BOB_NEVER])))
+    expect(row(drawn, "run:s0:start")?.sublabel).toBe("leg A → B · due at s4 · withheld 24")
+    expect(row(drawn, "run:s0:stop")?.sublabel).toBe("30 sent · 28 heard · lost 40 ms · withheld 24")
+  })
+
+  it("says how long it waited for an address, and what its listener missed past the cut", () => {
+    const waited = runStream({ waited_ms: 120, first_sent_ms: 120, first_heard_ms: 122 })
+    const drawn = layoutOf(streams(runReport([waited, BOB_TALKS, BOB_NEVER])))
+    expect(row(drawn, "run:s0:start")?.sublabel).toBe("leg A → B · due at s4 · waited 120 ms")
+    expect(row(drawn, "run:s0:first-heard")?.sublabel).toBe("cut 0 ms · missed 120 ms")
+  })
+
+  it("says no due step where its first packet left within a packet time", () => {
+    const prompt = runStream({ first_sent_ms: 20 })
+    expect(row(layoutOf(streams(runReport([prompt, BOB_TALKS, BOB_NEVER]))), "run:s0:start")?.sublabel).toBe("leg A → B")
+  })
+})
+
+describe("a stream's anchor", () => {
+  it("is the first recorded row of its start step, a retransmission of it later moving nothing", () => {
+    const at = (seq: number, dir: "in" | "out", atUs: number, step: string, msg: Record<string, unknown>) =>
+      JSON.stringify({ seq, dir, at_us: atUs, step, msg })
+    const ok = { status: 200, reason: "OK", "cseq-method": "INVITE" }
+    const retransmitted = {
+      ...runRecording(),
+      A: [
+        at(1, "out", 0, "s1", { method: "INVITE" }),
+        at(2, "in", 21_000, "s4", ok),
+        at(3, "out", 21_500, "s5", { method: "ACK" }),
+        at(4, "in", 400_000, "s4", ok),
+        at(5, "out", 700_000, "s7", { method: "BYE" }),
+        at(6, "in", 702_000, "s10", { status: 200, reason: "OK", "cseq-method": "BYE" })
+      ].join("\n")
+    }
+    const drawn = layoutOf(streams(), retransmitted)
+    expect(drawn.media?.rows.filter((row) => row.streamId === "run:s0").map((row) => row.atMs)).toEqual([42, 44, 623])
+  })
+})
+
+describe("two streams of one leg handing over at one instant", () => {
+  it("stops the first before the second starts, the second's bar in the first's column", () => {
+    const pivot = runPivotMedia()
+    const handover = {
+      streams: pivot.streams.map((one, index) =>
+        index === 3 ? { leg: "A", sender: "peer", start: { step: "s4", after_us: 320_000 } } : one
+      )
+    }
+    const first = runStream({ last_sent_ms: 300 })
+    const second = runStream({ stream: 3, first_sent_ms: 0, first_heard_ms: 2, last_sent_ms: 200 })
+    const drawn = layoutOf(streams(runReport([first, BOB_TALKS, second]), handover))
+    const ids = (drawn.media?.rows ?? []).map((row) => row.id)
+    expect(ids.indexOf("run:s0:stop")).toBe(ids.indexOf("run:s3:start") - 1)
+    expect(drawn.media?.rows.find((row) => row.id === "run:s0:stop")?.atMs).toBe(341)
+    expect(drawn.media?.rows.find((row) => row.id === "run:s3:start")?.atMs).toBe(341)
+    const [alice] = drawn.lifelines.map((lifeline) => lifeline.x ?? 0)
+    expect(drawn.media?.bars.filter((bar) => bar.x < (alice ?? 0)).map((bar) => [bar.streamId, bar.x])).toEqual(
+      expect.arrayContaining([["run:s0", alice! - 10], ["run:s3", alice! - 10]])
+    )
+  })
+})
+
+describe("a stream's labels on a long call", () => {
+  /** The small type's widest plausible advance, a little over what a browser draws for these labels. */
+  const SMALL_CHAR_PX = 4.2
+  const LABEL_CHAR_PX = 7
+
+  it("fit between the lanes they join, the longest plausible figures included", () => {
+    const pivot = runPivotMedia()
+    const atTen = { streams: pivot.streams.map((one, index) => (index === 0 ? { ...one, start: { step: "s10", after_us: 0 } } : one)) }
+    const long = runStream({
+      sent: 9000,
+      counted: 9000,
+      heard: 8990,
+      withheld: 250,
+      waited_ms: 120,
+      cut_ms: 1200,
+      cut: "failing",
+      lost_ms: 1200,
+      lost: "degraded",
+      first_sent_ms: 120,
+      first_heard_ms: 1322,
+      last_heard_ms: 179_970,
+      last_sent_ms: 179_980
+    })
+    const unheard = runStream({
+      stream: 2,
+      from_leg: "B",
+      to_leg: undefined,
+      sent: 9000,
+      counted: 9000,
+      heard: 0,
+      unheard: true,
+      withheld: 250,
+      cut: "failing",
+      first_heard_ms: undefined,
+      last_sent_ms: 179_980
+    })
+    const drawn = layoutOf(streams(runReport([long, unheard, BOB_NEVER]), atTen))
+    const rows = drawn.media?.rows ?? []
+    expect(rows.length).toBeGreaterThan(5)
+    for (const row of rows) {
+      const room = Math.abs(row.x2 - row.x1)
+      expect(row.sublabel.length * SMALL_CHAR_PX, `${row.id}: ${row.sublabel}`).toBeLessThanOrEqual(room)
+      expect(row.label.length * LABEL_CHAR_PX, `${row.id}: ${row.label}`).toBeLessThanOrEqual(room)
+    }
+  })
+})
+
+describe("a leg named as an object's own key", () => {
+  it("has no lane, its stream not drawn and said so, nothing drawn at no number", () => {
+    const strange = runStream({ from_leg: "constructor", to_leg: "toString" })
+    const pivot = runPivotMedia()
+    const onStrange = { streams: pivot.streams.map((one, index) => (index === 0 ? { ...one, leg: "constructor" } : one)) }
+    const drawn = layoutOf(streams(runReport([strange, BOB_TALKS, BOB_NEVER]), onStrange))
+    expect(drawn.media?.rows.some((row) => row.streamId === "run:s0")).toBe(false)
+    expect(drawn.warnings).toContain("stream 0: leg constructor has no lane, not drawn")
+    expect(renderToStaticMarkup(<Ladder layout={drawn} />)).not.toContain("NaN")
   })
 })
 

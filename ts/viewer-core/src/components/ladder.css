@@ -567,6 +567,40 @@
   fill: var(--fv-missing);
 }
 
+/* The time a listener heard a run's stream: the bar hollow, outlined in its
+   band's colour, beside the filled bar of the time it was sent. */
+.fv-media-bar.fv-media-heard {
+  fill: var(--fv-bg);
+  stroke-width: 1.5;
+  opacity: 0.9;
+}
+
+.fv-media-bar.fv-media-heard.fv-media-normal {
+  stroke: var(--fv-matched);
+}
+
+.fv-media-bar.fv-media-heard.fv-media-degraded {
+  stroke: var(--fv-extra);
+}
+
+.fv-media-bar.fv-media-heard.fv-media-failing {
+  stroke: var(--fv-missing);
+}
+
+.fv-media-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: center;
+  margin: 6px 0;
+  font-size: 12px;
+  color: var(--fv-muted);
+}
+
+.fv-media-swatch {
+  vertical-align: -2px;
+}
+
 .fv-media-bar.fv-media-selected {
   opacity: 1;
   stroke: var(--fv-select);

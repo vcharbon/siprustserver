@@ -22,6 +22,10 @@ export const rootFrame = (lifelines: readonly Lifeline[], options: LayoutOptions
   }
 }
 
+/** The x of `frame`'s lifeline `id`; undefined where it has none, whatever name an object inherits. */
+export const lifelineXOf = (frame: Frame, id: string): number | undefined =>
+  Object.hasOwn(frame.lifelineX, id) ? frame.lifelineX[id] : undefined
+
 /**
  * One full-width frame per branch. They share the root's lifeline positions,
  * which is what lets a branch arrow be drawn exactly like a shared-prefix one.
