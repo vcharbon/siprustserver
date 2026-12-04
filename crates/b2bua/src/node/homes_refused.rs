@@ -16,6 +16,12 @@ pub enum HomesRefused {
     },
     /// The transaction layer refused the homes, nothing spawned.
     Layer(sip_txn::SpawnError),
+    /// Several homes on a worker whose replication is wired: a seed names no
+    /// home (ADR-0077), so homes serve a standalone node.
+    Replicated {
+        /// The homes the configuration states.
+        stated: usize,
+    },
 }
 
 impl std::fmt::Display for HomesRefused {
@@ -26,8 +32,17 @@ impl std::fmt::Display for HomesRefused {
                 write!(f, "{stated} homes stated and {given} endpoints given: one per home")
             }
             Self::Layer(refused) => write!(f, "the transaction layer refused the homes: {refused}"),
+            Self::Replicated { stated } => write!(
+                f,
+                "{stated} homes on a replicated worker: a seed names no home, so several homes \
+                 serve a standalone node only"
+            ),
         }
     }
 }
 
 impl std::error::Error for HomesRefused {}
+
+#[cfg(test)]
+#[path = "homes_refused_tests.rs"]
+mod tests;

@@ -168,8 +168,9 @@ impl B2buaCore {
     /// Like [`spawn_with_overload`](Self::spawn_with_overload), the worker
     /// serving each of `config.homes` on the endpoint `endpoints` holds at its
     /// place (ADR-0077). Refused, nothing spawned, when the homes fail
-    /// [`B2buaConfig::validate_homes`](crate::config::B2buaConfig::validate_homes)
-    /// or `endpoints` does not hold one endpoint per home. Every other spawn
+    /// [`B2buaConfig::validate_homes`](crate::config::B2buaConfig::validate_homes),
+    /// when `deps` wires replication to a worker of several homes, or when
+    /// `endpoints` does not hold one endpoint per home. Every other spawn
     /// serves the first home alone: a route naming another fails at its send.
     pub fn spawn_homed(
         endpoints: Vec<Box<dyn UdpEndpoint>>,
@@ -209,6 +210,9 @@ impl B2buaCore {
     ) -> Result<Self, HomesRefused> {
         deps.config.validate_homes().map_err(HomesRefused::Config)?;
         let stated = deps.config.home_count();
+        if stated > 1 && deps.replication.is_some() {
+            return Err(HomesRefused::Replicated { stated });
+        }
         let mut endpoints = endpoints.into_iter();
         let (Some(first), others) = (endpoints.next(), endpoints.collect::<Vec<_>>()) else {
             return Err(HomesRefused::Endpoints { stated, given: 0 });
