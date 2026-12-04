@@ -4,38 +4,43 @@
  * for a campaign cell, `GET /api/runs/<id>/audio/<stream>` for a run.
  *
  * The route is the last guard between a bundle and a browser, and serves
- * nothing it does not establish itself: a stream index of digits; the
- * bundle's own `media.json`, a regular file, stating the shape mode and the
- * synthetic audio; the one entry of `figures.streams` of that index naming its
- * file as `media/stream-<index>.wav`; that file a regular one whose real path
- * is that name under the bundle's real directory, so that neither a linked
- * `media/` nor a linked file is followed. Every other request, a file the
- * report names and the bundle no longer holds included, is a 404 with no
- * body. A file is revalidated by its validator, never held as immutable: a
- * run's page names the latest replay of its case.
+ * nothing it does not establish itself: a stream index of digits with no
+ * leading zero; a campaign cell reached from the session tree through no link
+ * (a run through its run root's own link only); the bundle's own
+ * `media.json`, read as the bundle's own file (`./own-file.ts`) and stating
+ * the shape mode and the synthetic audio; the one entry of `figures.streams`
+ * of that index naming its file as `media/stream-<index>.wav`; that file
+ * opened as the bundle's own and served from the handle checked. Every other
+ * request, a file the report names and the bundle no longer holds included,
+ * is a 404 with no body. A file is revalidated by its validator, never held as
+ * immutable: a run's page names the latest replay of its case.
  */
 import { Effect, Layer } from "effect"
 import { FileSystem } from "effect/FileSystem"
-import { Etag, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
+import { Path } from "effect/Path"
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import * as path from "node:path"
 import { MEDIA_FILE } from "./bundle-media.ts"
 import { Catalog } from "./catalog.ts"
+import { ViewerConfig } from "./config.ts"
+import * as OwnFile from "./own-file.ts"
+import * as RunDirs from "./run-dirs.ts"
 import { TriageCatalog } from "./triage.ts"
 
 /** The bundle's directory of kept audio. */
 export const AUDIO_DIR = "media"
 
 /** The bytes of a report read at most. */
-const REPORT_MAX_BYTES = 64 * 1024 * 1024
+export const REPORT_MAX_BYTES = 64 * 1024 * 1024
 
 const notFound = HttpServerResponse.empty({ status: 404 })
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 
-/** The stream index `text` states: digits alone, a safe integer; undefined for anything else. */
+/** The stream index `text` states: `0`, or digits with no leading zero, nine at most; undefined for anything else. */
 export const streamIndexOf = (text: string | undefined): number | undefined => {
-  if (text === undefined || !/^\d{1,9}$/.test(text)) return undefined
+  if (text === undefined || !/^(0|[1-9]\d{0,8})$/.test(text)) return undefined
   return Number(text)
 }
 
@@ -57,51 +62,55 @@ export const namedFile = (report: unknown, index: number): string | undefined =>
   return file === expected ? expected : undefined
 }
 
-/** `at`'s real path where it resolves and is a regular file; undefined otherwise. */
-const regularFile = (at: string) =>
+/** The file the report of the bundle whose real directory is `bundle` names for stream `index`, as a path under it. */
+const reportedFile = (bundle: string, index: number) =>
   Effect.gen(function*() {
-    const fs = yield* FileSystem
-    const real = yield* fs.realPath(at)
-    const info = yield* fs.stat(real)
-    return info.type === "File" ? { real, info } : undefined
-  }).pipe(Effect.orElseSucceed(() => undefined))
+    const report = yield* OwnFile.openOwn(path.join(bundle, MEDIA_FILE))
+    if (report === undefined) return undefined
+    const text = yield* OwnFile.readText(report, REPORT_MAX_BYTES).pipe(Effect.ensuring(OwnFile.close(report)))
+    if (text === undefined) return undefined
+    const parsed = yield* Effect.try(() => JSON.parse(text) as unknown).pipe(Effect.orElseSucceed(() => undefined))
+    const name = namedFile(parsed, index)
+    return name === undefined ? undefined : path.join(bundle, name)
+  })
 
 /** The response serving stream `streamText`'s kept file of the bundle at `dir`; a bare 404 where any guard fails. */
 export const serveStreamAudio = (dir: string, streamText: string | undefined) =>
   Effect.gen(function*() {
     const index = streamIndexOf(streamText)
     if (index === undefined) return notFound
-    const fs = yield* FileSystem
-    const bundle = yield* fs.realPath(dir).pipe(Effect.orElseSucceed(() => undefined))
+    const bundle = yield* (yield* FileSystem).realPath(dir).pipe(Effect.orElseSucceed(() => undefined))
     if (bundle === undefined) return notFound
-    const reportAt = path.join(bundle, MEDIA_FILE)
-    const report = yield* regularFile(reportAt)
-    if (report === undefined || report.real !== reportAt || Number(report.info.size) > REPORT_MAX_BYTES) return notFound
-    const text = yield* fs.readFileString(report.real).pipe(Effect.orElseSucceed(() => undefined))
-    if (text === undefined) return notFound
-    const parsed = yield* Effect.try(() => JSON.parse(text) as unknown).pipe(Effect.orElseSucceed(() => undefined))
-    const name = namedFile(parsed, index)
-    if (name === undefined) return notFound
-    const wanted = path.join(bundle, name)
-    const file = yield* regularFile(wanted)
-    if (file === undefined || file.real !== wanted || path.dirname(file.real) !== path.join(bundle, AUDIO_DIR)) return notFound
-    const etag = Etag.toString(yield* (yield* Etag.Generator).fromFileInfo(file.info))
-    const headers = { "content-type": "audio/wav", "cache-control": "no-cache", etag }
+    const wanted = yield* reportedFile(bundle, index)
+    if (wanted === undefined) return notFound
     const asked = (yield* HttpServerRequest.HttpServerRequest).headers["if-none-match"]
-    if (asked === etag) return HttpServerResponse.empty({ status: 304, headers })
-    return yield* HttpServerResponse.file(file.real, { headers }).pipe(Effect.orElseSucceed(() => notFound))
-  }).pipe(Effect.provide(Etag.layer), Effect.catchCause(() => Effect.succeed(notFound)))
+    return yield* Effect.uninterruptible(Effect.gen(function*() {
+      const file = yield* OwnFile.openOwn(wanted)
+      if (file === undefined) return notFound
+      const etag = `"${file.size.toString(16)}-${file.mtimeMs.toString(16)}"`
+      const headers = { "content-type": "audio/wav", "cache-control": "no-cache", etag }
+      if (asked === etag) {
+        yield* OwnFile.close(file)
+        return HttpServerResponse.empty({ status: 304, headers })
+      }
+      return HttpServerResponse.raw(OwnFile.bodyOf(file), { headers: { ...headers, "content-length": String(file.size) } })
+    }))
+  }).pipe(Effect.catchCause(() => Effect.succeed(notFound)))
 
 export const layer = Layer.unwrap(
   Effect.gen(function*() {
     const triage = yield* TriageCatalog.Service
     const catalog = yield* Catalog.Service
+    const config = yield* ViewerConfig.Service
     const fs = yield* FileSystem
+    const paths = yield* Path
     const ofCell = Effect.gen(function*() {
       const { capture, session, cell, stream } = yield* HttpRouter.params
-      if (capture === undefined || session === undefined || cell === undefined) return notFound
+      const sessions = config.triage?.sessions
+      if (capture === undefined || session === undefined || cell === undefined || sessions === undefined) return notFound
       const dir = yield* triage.cellDir(capture, session, cell).pipe(Effect.orElseSucceed(() => undefined))
-      return dir === undefined ? notFound : yield* serveStreamAudio(dir, stream)
+      if (dir === undefined || !(yield* RunDirs.reachedThroughNoLink(sessions, dir))) return notFound
+      return yield* serveStreamAudio(dir, stream)
     })
     const ofRun = Effect.gen(function*() {
       const { id, stream } = yield* HttpRouter.params
@@ -110,7 +119,11 @@ export const layer = Layer.unwrap(
       return dir === undefined ? notFound : yield* serveStreamAudio(dir, stream)
     })
     const provided = <A, E, R>(serve: Effect.Effect<A, E, R>) =>
-      serve.pipe(Effect.provideService(FileSystem, fs), Effect.catchCause(() => Effect.succeed(notFound)))
+      serve.pipe(
+        Effect.provideService(FileSystem, fs),
+        Effect.provideService(Path, paths),
+        Effect.catchCause(() => Effect.succeed(notFound))
+      )
     return Layer.mergeAll(
       HttpRouter.add("GET", "/api/triage/:capture/cells/:session/:cell/audio/:stream", provided(ofCell)),
       HttpRouter.add("GET", "/api/runs/:id/audio/:stream", provided(ofRun))

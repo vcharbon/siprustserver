@@ -86,3 +86,16 @@ export const cellDirIn = (sessions: string, stem: string, run: string, cell: str
     if (inside === "" || path.isAbsolute(inside) || inside.split(path.sep)[0] === "..") return undefined
     return (yield* fs.stat(real)).type === "Directory" ? dir : undefined
   }).pipe(Effect.orElseSucceed(() => undefined))
+
+/**
+ * Whether `dir`, a path under the session tree `sessions`, is reached from the
+ * tree through no link: its real path is the tree's real path joined with its
+ * path inside the tree.
+ */
+export const reachedThroughNoLink = (sessions: string, dir: string) =>
+  Effect.gen(function*() {
+    const fs = yield* FileSystem
+    const path = yield* Path
+    const expected = path.join(yield* fs.realPath(sessions), path.relative(sessions, dir))
+    return (yield* fs.realPath(dir)) === expected
+  }).pipe(Effect.orElseSucceed(() => false))
