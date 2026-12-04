@@ -331,10 +331,8 @@ impl Owner {
     /// from it and the TU's own answer to the CANCEL is dropped.
     fn settle_cancel_txn(&mut self, req: &SipRequest, home: HomeId, ok: &Bytes) {
         let Some(id) = ServerTxnId::of_request(req) else { return };
-        if !self.server_on(id, home).is_some_and(|t| t.state.is_active()) {
-            return;
-        }
-        let Some(txn) = self.server_mut(id) else { return };
+        let unanswered = |t: &&mut Transaction| t.home == home && t.state.is_active();
+        let Some(txn) = self.server_mut(id).filter(unanswered) else { return };
         txn.state = TxnState::Completed;
         txn.last_response = Some(ok.clone());
         txn.last_response_status = Some(200);
