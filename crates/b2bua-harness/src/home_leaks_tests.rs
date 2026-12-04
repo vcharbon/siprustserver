@@ -116,6 +116,18 @@ fn what_a_party_sends_and_its_own_answer_are_judged_on_the_socket_alone() {
 }
 
 #[test]
+fn an_answer_to_a_partys_own_request_still_leaks_a_caller_it_did_not_state() {
+    let own = invite(BOB, "z9hG4bKbob4", "", "b1@198.51.100.10", "tag-bob", "");
+    let answer = refusal("z9hG4bKbob4", "b1@198.51.100.10", "tag-alice");
+    let trace = [caller_invite(), (at(BOB), at(HOME_B), own), (at(HOME_B), at(BOB), answer)];
+    let leaks = check().leaks(&trace);
+    assert!(
+        leaks.contains(&Leak::Caller { at: 2, what: "From or To tag", value: "tag-alice".into() }),
+        "bob's request stated his own tag, not alice's: {leaks:?}"
+    );
+}
+
+#[test]
 fn a_callers_identifiers_cross_only_inside_the_call_mark_and_its_branch_never() {
     let marked = b_leg(";cr=w0%7Cc1%40192.0.2.1%7Ctag-alice", "b1@x", "");
     let trace = [caller_invite(), (at(HOME_B), at(BOB), marked)];

@@ -16,8 +16,9 @@
 //!   `callRef` parameter values, the Call-ID also as the tail of a dialled
 //!   leg's own, `<n>-<caller's>` (ADR-0059), and the branch nowhere; a
 //!   response to a request the party sent that home, on the request's top
-//!   Via branch, echoes what that request stated (RFC 3261 §8.2.6.2) and is
-//!   not judged on this clause.
+//!   Via branch, echoes what that request stated (RFC 3261 §8.2.6.2): an
+//!   identifier the request itself carried is no leak in it, and every
+//!   other one is.
 
 use std::net::SocketAddr;
 
@@ -103,11 +104,13 @@ impl HomeLeaks {
             }
             let text = String::from_utf8_lossy(raw);
             leaks.extend(self.addresses(at, network, &text));
-            if answers_own_request(&trace[..at], (*from, *to), raw) {
-                continue;
-            }
+            let asked = asking_request(&trace[..at], (*from, *to), raw);
+            let unasked = |leak: &Leak| match (leak, &asked) {
+                (Leak::Caller { value, .. }, Some(asked)) => !asked.contains(value.as_str()),
+                _ => true,
+            };
             for caller in callers.iter().filter(|caller| caller.network != network) {
-                leaks.extend(caller_leaks(at, caller, raw, &text));
+                leaks.extend(caller_leaks(at, caller, raw, &text).into_iter().filter(unasked));
             }
         }
         leaks
@@ -164,18 +167,23 @@ impl HomeLeaks {
     }
 }
 
-/// Whether `raw`, sent from a home to a party (`lane`), is a response on the
-/// top Via branch of a request that party sent that home in `earlier`.
-fn answers_own_request(
+/// The request `raw`, sent from a home to a party, answers, as that party
+/// wrote it: the request the party sent that home in `earlier` on the top
+/// Via branch of `raw`, when `raw` is a response; else `None`.
+fn asking_request(
     earlier: &[(SocketAddr, SocketAddr, Vec<u8>)],
     (home, party): (SocketAddr, SocketAddr),
     raw: &[u8],
-) -> bool {
-    let Ok(SipMessage::Response(resp)) = CustomParser::built().parse(raw) else { return false };
-    let Some(branch) = resp.top_via().branch() else { return false };
-    earlier.iter().filter(|(from, to, _)| (*from, *to) == (party, home)).any(|(_, _, sent)| {
-        matches!(CustomParser::built().parse(sent),
-            Ok(SipMessage::Request(req)) if req.top_via().branch() == Some(branch))
+) -> Option<String> {
+    let Ok(SipMessage::Response(resp)) = CustomParser::built().parse(raw) else { return None };
+    let branch = resp.top_via().branch()?;
+    earlier.iter().filter(|(from, to, _)| (*from, *to) == (party, home)).find_map(|(_, _, sent)| {
+        match CustomParser::built().parse(sent) {
+            Ok(SipMessage::Request(req)) if req.top_via().branch() == Some(branch) => {
+                Some(String::from_utf8_lossy(sent).into_owned())
+            }
+            _ => None,
+        }
     })
 }
 
