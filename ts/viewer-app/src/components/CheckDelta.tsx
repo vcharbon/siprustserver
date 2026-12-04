@@ -4,7 +4,7 @@
  * with its decision line and the attachment it was read from beside it, the
  * cell's attachments, the on-demand collectors its lane offers, and its records compared with the case's other
  * sub-cases or lanes, then the ladder of what the run produced (its streams among the messages
- * where the bundle holds a media report), the report's tables and the HTTP exchanges, the
+ * where the bundle holds a media report, its player where the bundle keeps their audio), the report's tables and the HTTP exchanges, the
  * selected message above the ladder. A check's anchor (the datagram it names
  * where one arrived, else its step's message) and an exchange's preceding
  * message select a ladder message; the header copies the modal's own link.
@@ -21,6 +21,7 @@ import {
   type CampaignResult,
   useAsync
 } from "../api.ts"
+import { callAudioPlan, cellAudioHref, legsOf, sidesOf } from "../call-audio.ts"
 import { arrivedMessages } from "../campaign-arrived-message.ts"
 import { caseLink } from "../campaign-case-link.ts"
 import { checkMessages } from "../campaign-check-message.ts"
@@ -31,6 +32,7 @@ import { exchangesAfter } from "../exchange-after.ts"
 import { useLinkOrigin } from "../server-config.ts"
 import { useCopy } from "../use-copy.ts"
 import { AttachmentList } from "./attachments/AttachmentList.tsx"
+import { useCallPlayer } from "./CallPlayer.tsx"
 import { collectCellOf, CollectOnDemand } from "./attachments/CollectOnDemand.tsx"
 import { CheckCard } from "./CheckCard.tsx"
 import { Exchange } from "./Exchange.tsx"
@@ -86,6 +88,20 @@ const CallDetails = ({ view, laneRun, result, caseId, run, lane }: {
   const recording = ladder?.recording
   const layout = ladder?.layout
   const media = ladder?.media
+  const plan = useMemo(
+    () =>
+      ladder === undefined || cell === null
+        ? undefined
+        : callAudioPlan(
+          ladder.layout,
+          ladder.recording.messages,
+          ladder.media,
+          sidesOf(legsOf(value?.pivot), ladder.recording.legs),
+          (stream) => cellAudioHref(capture, session, cell, stream)
+        ),
+    [ladder, value, cell, capture, session]
+  )
+  const player = useCallPlayer(layout, plan)
   const http = value?.http ?? NO_HTTP_EXCHANGES
   const targets = useMemo(() => {
     const arrived = arrivedMessages(result.checks, value?.verdict, recording?.messages ?? [])
@@ -151,9 +167,14 @@ const CallDetails = ({ view, laneRun, result, caseId, run, lane }: {
               layout={layout}
               heading="Ladder"
               selectedId={selected}
-              onSelect={(event) => setSelected(event.id)}
+              onSelect={(event) => {
+                setSelected(event.id)
+                player?.seek(event)
+              }}
               legend={false}
               detail={picked === undefined ? undefined : <SipMessageView record={picked.source} label={picked.id} />}
+              controls={player?.controls}
+              overlay={player?.overlay}
             />
           </div>
           {media !== undefined && (

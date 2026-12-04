@@ -30,6 +30,9 @@ import type { RecordedMessage } from "./parse.ts"
 /** The key a run's streams are drawn by (`fv-media-set-run`). */
 export const RUN_MEDIA_SET = "run"
 
+/** The id the rows and bars of the run's stream `index` are drawn by; a row's id is it, a colon and the row's kind. */
+export const runStreamId = (index: number): string => `${RUN_MEDIA_SET}:s${index}`
+
 /** The characters a sublabel holds at most: a lane's width of the ladder's small type. */
 export const RUN_MEDIA_SUBLABEL_CHARS = 52
 
@@ -85,12 +88,25 @@ const KIND_ORDER: Readonly<Partial<Record<FlowsMediaRowKind, number>>> = {
 }
 
 /** The instant each step was first recorded at. */
-const stepInstants = (messages: readonly RecordedMessage[]): ReadonlyMap<string, number> => {
+export const stepInstants = (messages: readonly RecordedMessage[]): ReadonlyMap<string, number> => {
   const instants = new Map<string, number>()
   for (const message of messages) {
     if (message.stepId !== undefined && !instants.has(message.stepId)) instants.set(message.stepId, message.atUs)
   }
   return instants
+}
+
+/**
+ * `stream`'s due instant on the run's clock: the first recorded row of its
+ * start step (`instants`, as {@link stepInstants} reads them) plus its
+ * start's offset; undefined where no row records that step.
+ */
+export const runDueUs = (
+  instants: ReadonlyMap<string, number>,
+  stream: Pick<ReplayedStream, "startStep" | "afterUs">
+): number | undefined => {
+  const stepUs = stream.startStep === undefined ? undefined : instants.get(stream.startStep)
+  return stepUs === undefined ? undefined : dueAfterStepUs(stepUs, stream)
 }
 
 interface Lane {
@@ -263,8 +279,8 @@ export const runMediaPlan = (
       warnings.push(`stream ${one.index}: the report states ${outcomes} of it, not drawn`)
       return []
     }
-    const stepUs = one.startStep === undefined ? undefined : instants.get(one.startStep)
-    if (one.startStep === undefined || stepUs === undefined) {
+    const dueAtUs = runDueUs(instants, one)
+    if (one.startStep === undefined || dueAtUs === undefined) {
       warnings.push(`stream ${one.index}: no recorded row of its start step ${one.startStep ?? "(none stated)"}, not drawn`)
       return []
     }
@@ -274,8 +290,7 @@ export const runMediaPlan = (
       warnings.push(`stream ${one.index}: leg ${fromLeg} has no lane, not drawn`)
       return []
     }
-    const dueAtUs = dueAfterStepUs(stepUs, one)
-    const streamId = `${RUN_MEDIA_SET}:s${one.index}`
+    const streamId = runStreamId(one.index)
     if (outcome.kind !== "judged") {
       const why = outcome.kind === "not-played"
         ? outcome.why

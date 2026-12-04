@@ -345,6 +345,62 @@ h3 {
   max-height: calc(100vh - 210px);
 }
 
+.ladder-stage {
+  position: relative;
+  width: fit-content;
+}
+
+.ladder-stage > svg {
+  display: block;
+}
+
+.call-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.call-stream {
+  position: absolute;
+  pointer-events: auto;
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--acc);
+  cursor: pointer;
+}
+
+.call-stream.on {
+  background: var(--acc-bg);
+  border-color: var(--acc);
+}
+
+.call-stream:disabled {
+  color: var(--mute);
+  cursor: default;
+}
+
+.call-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 0;
+  border-top: 2px solid var(--sel);
+  will-change: transform;
+}
+
+.call-player {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
 .warnings {
   margin: 6px 0;
   padding-left: 18px;

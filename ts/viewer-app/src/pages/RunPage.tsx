@@ -1,13 +1,16 @@
 /**
  * One run bundle: what actually crossed the wire, its streams among the
- * messages where the bundle holds a media report, plus the verdict beside it,
+ * messages where the bundle holds a media report and its player where the
+ * bundle keeps their audio, plus the verdict beside it,
  * and under the ladder the replayed media of this bundle, where the store
  * holds it as a replay of its case.
  */
-import type { LadderEvent } from "@sip/viewer-core"
+import { type LadderEvent, parseRecording } from "@sip/viewer-core"
 import type { JSX } from "react"
 import { useMemo, useState } from "react"
 import { api, useAsync } from "../api.ts"
+import { callAudioPlan, legsOf, runAudioHref, sidesOf } from "../call-audio.ts"
+import { useCallPlayer } from "../components/CallPlayer.tsx"
 import { JsonView } from "../components/JsonView.tsx"
 import { LadderPane } from "../components/LadderPane.tsx"
 import { Link } from "../components/Link.tsx"
@@ -15,6 +18,7 @@ import { CaseOfRun } from "../components/Related.tsx"
 import { ReplaysOfCase } from "../components/ReplaysOfCase.tsx"
 import { SipMessageView } from "../components/SipMessageView.tsx"
 import { VerdictPane } from "../components/VerdictPane.tsx"
+import { readDetailMedia } from "../replay-media.ts"
 import { href, navigate } from "../router.ts"
 import { loadSide } from "../side.ts"
 
@@ -29,6 +33,19 @@ export const RunPage = ({ id }: { id: string }): JSX.Element => {
     () => (detail && "recording" in detail ? detail : undefined),
     [detail]
   )
+  const layout = side.state === "ok" ? side.value.layout : undefined
+  const plan = useMemo(() => {
+    if (run === undefined || layout === undefined) return undefined
+    const recording = parseRecording(run.recording)
+    return callAudioPlan(
+      layout,
+      recording.messages,
+      readDetailMedia(run),
+      sidesOf(legsOf(run.pivot), recording.legs),
+      (stream) => runAudioHref(id, stream)
+    )
+  }, [run, layout, id])
+  const player = useCallPlayer(layout, plan)
 
   if (side.state === "loading") return <p className="page muted">loading {id}…</p>
   if (side.state === "error") return <p className="page error">{side.message}</p>
@@ -76,7 +93,12 @@ export const RunPage = ({ id }: { id: string }): JSX.Element => {
             <LadderPane
               layout={side.value.layout}
               selectedId={selected?.id}
-              onSelect={(event) => setSelected(event)}
+              onSelect={(event) => {
+                setSelected(event)
+                player?.seek(event)
+              }}
+              controls={player?.controls}
+              overlay={player?.overlay}
             />
           )}
           {tab === "ladder" && run !== undefined && run.caseKey !== "" && (

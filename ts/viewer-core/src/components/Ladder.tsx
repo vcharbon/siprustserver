@@ -8,7 +8,7 @@ import { callSlotClass } from "../layout/calls.ts"
 import type { DialogTag } from "../layout/dialogs.ts"
 import type { Block, BlockBranch, LadderLayout, LadderEvent, Lifeline, MessageEvent } from "../layout/model.ts"
 import { isMessageEvent } from "../layout/model.ts"
-import { MEDIA_BAR } from "../flows/media-layout.ts"
+import { besideX } from "../layout/beside.ts"
 import { decorationBadges } from "./decoration-text.ts"
 import { MediaRows } from "./MediaRows.tsx"
 
@@ -282,15 +282,6 @@ const DialogBeads = ({ event }: { event: MessageEvent }): JSX.Element | null => 
     </>
   )
 }
-
-/** The x of the text right of a message whose rightmost end is `x`: past the stream bars beside that lane, where any stand. */
-const besideX = (layout: LadderLayout, x: number): number =>
-  Math.max(
-    x + 12,
-    ...(layout.media?.bars ?? [])
-      .filter((bar) => bar.x > x && bar.x < x + layout.options.laneWidth / 2)
-      .map((bar) => bar.x + MEDIA_BAR.width + 6)
-  )
 
 /**
  * A ruling, banded across the row it was made at and named in the gutter.

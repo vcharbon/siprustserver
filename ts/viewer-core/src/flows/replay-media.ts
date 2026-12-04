@@ -57,6 +57,20 @@ export interface ReplayStream {
   readonly lastSentMs: number | undefined
   /** The latest arrival at its listener of a counted packet, in ms after its due instant; undefined where the report states none. */
   readonly lastHeardMs: number | undefined
+  /** The file keeping what its listener heard; absent where the report names none. */
+  readonly audio?: ReplayAudio | undefined
+}
+
+/**
+ * A stream's kept file (`pivot-replay` `media::keep::StreamAudio`): its path
+ * in the bundle, the instant of its first sample in ms after the stream's
+ * due instant, and its samples at `rate` a second.
+ */
+export interface ReplayAudio {
+  readonly file: string
+  readonly startsAfterDueMs: number
+  readonly samples: number
+  readonly rate: number
 }
 
 /** A stream of a leg's actor its endpoint did not play, and why. */
@@ -156,6 +170,17 @@ const missingField = (entry: Record<string, unknown>): string | undefined => {
   return required.find(([field, read]) => read(entry[field]) === undefined)?.[0]
 }
 
+/** A stream's `audio`, where it states a file, a start, and a positive count of samples and rate. */
+const audioOf = (value: unknown): ReplayAudio | undefined => {
+  const entry = record(value)
+  const file = str(entry?.["file"])
+  const startsAfterDueMs = int(entry?.["starts_after_due_ms"])
+  const samples = int(entry?.["samples"])
+  const rate = int(entry?.["rate"])
+  if (file === undefined || startsAfterDueMs === undefined || samples === undefined || rate === undefined) return undefined
+  return samples > 0 && rate > 0 ? { file, startsAfterDueMs, samples, rate } : undefined
+}
+
 const stream = (value: unknown, index: number, warnings: string[]): ReplayStream[] => {
   const entry = record(value)
   if (entry === undefined) {
@@ -167,6 +192,7 @@ const stream = (value: unknown, index: number, warnings: string[]): ReplayStream
     warnings.push(`media.json stream ${index}: no ${missing}`)
     return []
   }
+  const audio = audioOf(entry["audio"])
   return [{
     stream: entry["stream"] as number,
     fromLeg: entry["from_leg"] as string,
@@ -188,7 +214,8 @@ const stream = (value: unknown, index: number, warnings: string[]): ReplayStream
     firstSentMs: int(entry["first_sent_ms"]),
     firstHeardMs: int(entry["first_heard_ms"]),
     lastSentMs: int(entry["last_sent_ms"]),
-    lastHeardMs: int(entry["last_heard_ms"])
+    lastHeardMs: int(entry["last_heard_ms"]),
+    ...(audio === undefined ? {} : { audio })
   }]
 }
 

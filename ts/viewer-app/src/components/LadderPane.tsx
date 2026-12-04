@@ -3,7 +3,8 @@
  *
  * Three slots, in order, each its own element so a host can line them up
  * across panes: `.pane-controls` (copy, legends, warnings, the caller's own
- * controls), `.pane-detail` (the selected message) and `.ladder-scroll`; under
+ * controls), `.pane-detail` (the selected message) and `.ladder-scroll`, where
+ * a host's layer (a player's controls and cursor) stands over the ladder; under
  * them the line reading the run's streams, where the ladder draws any.
  */
 import {
@@ -42,15 +43,30 @@ export interface LadderPaneProps {
    * where nothing is selected and the host asks for no placeholder.
    */
   readonly detail?: ReactNode | undefined
+  /** A layer over the ladder, on its coordinates, scrolling with it; absent, the ladder stands alone. */
+  readonly overlay?: ReactNode | undefined
 }
 
 export const LadderPane = (
-  { layout, heading, selectedId, onSelect, statusById, marksById, legend, copy, compact, controls, detail }: LadderPaneProps
+  { layout, heading, selectedId, onSelect, statusById, marksById, legend, copy, compact, controls, detail, overlay }:
+    LadderPaneProps
 ): JSX.Element => {
   const selected = layout.events.find((event) => event.id === selectedId)
   const scroll = useScrollToRow(
     selected?.y,
     selected !== undefined && selected.kind === "message" ? [selected.x1, selected.x2] : undefined
+  )
+  const ladder = (
+    <Ladder
+      layout={layout}
+      selectedId={selectedId}
+      onSelect={(event) => {
+        scroll.anchorAt(event.y)
+        onSelect(event)
+      }}
+      statusById={statusById}
+      marksById={marksById}
+    />
   )
   return (
     <section className="ladder-pane">
@@ -86,16 +102,12 @@ export const LadderPane = (
       </div>
       {detail !== undefined && <div className="pane-detail">{detail}</div>}
       <div className="ladder-scroll" ref={scroll.ref}>
-        <Ladder
-          layout={layout}
-          selectedId={selectedId}
-          onSelect={(event) => {
-            scroll.anchorAt(event.y)
-            onSelect(event)
-          }}
-          statusById={statusById}
-          marksById={marksById}
-        />
+        {overlay === undefined ? ladder : (
+          <div className="ladder-stage">
+            {ladder}
+            {overlay}
+          </div>
+        )}
       </div>
       <RunMediaLegend layout={layout} />
     </section>
