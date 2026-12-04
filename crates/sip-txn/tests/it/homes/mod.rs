@@ -17,6 +17,7 @@ mod fairness;
 mod held;
 mod late;
 mod rare;
+mod retired;
 mod server;
 mod spawn;
 mod unserved;
