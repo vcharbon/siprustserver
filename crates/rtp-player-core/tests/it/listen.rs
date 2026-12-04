@@ -268,3 +268,12 @@ fn a_report_block_states_the_loss_and_the_last_sr_heard() {
     assert_eq!(block.delay_since_last_sr, 0x8000, "half a second in 1/65536 s");
     assert!(listener.report_blocks(ms(2000)).is_empty(), "nothing heard since");
 }
+
+#[test]
+fn a_heard_event_s_debug_states_all_but_its_code() {
+    let heard =
+        HeardEvent { ssrc: Ssrc::new(7), event: 233, volume: 10, duration: 800, ended: true };
+    let shown = format!("{heard:?}");
+    assert!(!shown.contains("233") && !shown.contains("event"), "{shown}");
+    assert!(shown.contains("duration: 800") && shown.contains("ended: true"), "{shown}");
+}
