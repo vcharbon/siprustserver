@@ -34,7 +34,7 @@ use sip_message::generators::InDialogMethod;
 use crate::forked::{answer, Forked, FORK_A, FORK_B};
 use crate::scene::{ALICE_MEDIA, HOP, SIDE_A, SIDE_B};
 use model::{narrowed, toward_caller, Held, Model};
-use streams::{CallerUnder, Streams, Waived};
+use streams::{Streams, Waived};
 
 /// The cases one run draws by default.
 const CASES: u64 = 48;
@@ -360,8 +360,7 @@ impl Voices {
 /// forks, whose streams are counted from `base`. A fork's stream is new at
 /// each change of its attachment and once it is a dialog the cap dropped
 /// earlier, and the caller's at each change of the dialog attached and at
-/// the answer, also while such a dialog is attached, and from a re-route
-/// past a narrowing to the answer ([`Streams`]).
+/// the answer ([`Streams`]).
 async fn speak(
     forked: &Forked,
     (model, forks): (&Model, &[Fork]),
@@ -371,15 +370,12 @@ async fn speak(
 ) {
     let Some(Held::At(at, callee_direction)) = model.callee.held else { return };
     let Some(attached) = forks.iter().take(3).position(|f| f.addr() == at) else { return };
-    let returned = !model.answered
-        && forks.get(attached).and_then(|f| model.dialog(f.tag)).is_some_and(|d| d.returned);
     let clips = [ClipName::Bob, ClipName::Charlie, ClipName::Bob];
     let h = &forked.anchored.scene.h;
     let mut plays = Vec::new();
     if sends(toward_caller(Some(callee_direction))) {
         let said = (reference_clip(ClipName::Alice), forked.anchored.at(SIDE_A));
-        let under = CallerUnder::of(returned, model.rerouted_past_narrowing && !model.answered);
-        plays.push(streams.caller(h, alice, (under, (at, model.answered)), said));
+        plays.push(streams.caller(h, alice, (at, model.answered), said));
     }
     for (i, fork) in forks.iter().take(3).enumerate() {
         let own = model.dialog(fork.tag).map(|d| d.early_media);
@@ -595,12 +591,11 @@ async fn run_case(seed: u64) {
     forked.anchored.scene.h.advance(HOP).await;
     check(&forked, &model, &case, "at the call's end");
     let report = forked.anchored.finish().await;
-    let Waived { returned, returned_caller, rerouted, sequence } = streams.waived(&report);
+    let Waived { returned, sequence } = streams.waived(&report);
     let armed = model.rerouted_past_narrowing;
     eprintln!(
-        "forked property seed {seed}: waived returned {returned}, returned caller \
-         {returned_caller}, rerouted {rerouted}, sequence {sequence}; re-routed past a \
-         narrowing {armed}"
+        "forked property seed {seed}: waived returned {returned}, sequence {sequence}; \
+         re-routed past a narrowing {armed}"
     );
 }
 
