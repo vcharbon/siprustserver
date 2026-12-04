@@ -78,6 +78,14 @@ impl AgentMedia {
         self.voice().local
     }
 
+    /// The SSRC the agent's stream carries now: what a media waiver names
+    /// to cover a shape of that stream alone
+    /// ([`WaiverScope::on_stream`](crate::WaiverScope::on_stream)).
+    #[track_caller]
+    pub fn ssrc(&self) -> u32 {
+        self.voice().player.ssrc()
+    }
+
     /// Its descriptions state `stated` from now in place of the address
     /// it receives RTP at: a party behind an address translator states its
     /// private address while its packets leave from and arrive at

@@ -230,6 +230,31 @@ async fn the_hold_test_fails_on_a_relay_keeping_one_of_the_callers_packets() {
     assert!(failed.panic.contains("lost-in-middle: "), "{}", failed.panic);
 }
 
+/// The hold test on a relay keeping alice's 50th packet it owes bob, the
+/// measure of the packet kept waived on her stream: [`HOLD`] is alice's
+/// alone, and bob, who misses 20 ms of her, fails the suite's listener
+/// judgement.
+#[tokio::test(start_paused = true)]
+async fn the_hold_tests_listener_allowance_is_the_callers_alone() {
+    let failed = expect_failure(async {
+        let armed = Arc::new(AtomicBool::new(true));
+        let anchored =
+            keeping("anchored-media-variant-hold-callee-misses", BOB_VOICE, 50, armed).await;
+        let scene = &anchored.scene;
+        scene.alice.media().bind().await;
+        let alices = scene.alice.media().ssrc();
+        let why = "the test relay keeps alice's 50th packet it owes bob";
+        let kept = WaiverScope::rule("media-pass-through", why).on_party("relay");
+        scene.h.waive(kept.of_kind("lost-in-middle").on_stream(alices));
+        held_and_resumed(anchored, &AtomicBool::new(false)).await;
+    })
+    .await;
+    let bob = failed.panic.find("bob heard alice's clip in its call 1: ");
+    let bob = bob.and_then(|at| failed.panic.get(at..)).unwrap_or_default();
+    let longest = "longest silence 20 ms, longest silence past the 0 ms the measure accepts";
+    assert!(bob.contains(longest), "{}", failed.panic);
+}
+
 /// The hold test on a relay keeping bob's first packet it forwards after
 /// the resume, beside the one it drops before the resume is stated on his
 /// side, the gap and the measure of the packet kept waived: alice's silence
