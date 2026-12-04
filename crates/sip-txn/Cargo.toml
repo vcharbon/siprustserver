@@ -47,6 +47,8 @@ tokio = { workspace = true, features = ["test-util"] }
 # A test endpoint double implements the `UdpEndpoint` async trait.
 async-trait = { workspace = true }
 sip-net-testkit = { path = "../sip-net-testkit" }
+# The recorded fabric and its RFC gate, for the scenarios of a layer on several homes.
+scenario-harness = { path = "../scenario-harness" }
 # The no-panic property lane: its runner and the shared structured mutations.
 proptest.workspace = true
 wire-mutations = { path = "../wire-mutations" }

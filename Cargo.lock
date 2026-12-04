@@ -4923,6 +4923,7 @@ dependencies = [
  "metric-catalogue",
  "metric-values",
  "proptest",
+ "scenario-harness",
  "sip-clock",
  "sip-ids",
  "sip-message",
