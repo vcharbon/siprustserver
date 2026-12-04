@@ -255,8 +255,9 @@ pub struct TransactionMetrics {
     events_tx: mpsc::Sender<TransactionEvent>,
     /// The entry stamps of the events in that queue.
     ages: Arc<EventAges>,
-    /// The endpoint of each home the owner reads, for its inbound queue's
-    /// wait. Weak: the owner alone keeps them, and they close with it.
+    /// The endpoint of each home the owner reads, one per home since each
+    /// holds its own inbound queue, for that queue's wait. Weak: the owner
+    /// alone keeps them, so aborting it closes them.
     inbound: Vec<Weak<dyn UdpEndpoint>>,
     /// The node's shared refusals the layer answers from, which count the
     /// copies of refused INVITEs they absorb.

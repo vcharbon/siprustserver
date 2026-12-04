@@ -20,7 +20,9 @@ pub enum TransactionEvent {
         src: SocketAddr,
         /// The home the message arrived on: the local address a request's
         /// answers leave from, the one a response's request left from
-        /// (ADR-0076). [`HomeId::FIRST`] for a datagram handed back
+        /// (ADR-0076). A datagram handed back keeps the home its re-offer
+        /// names ([`TransactionLayer::reoffer_on`](crate::TransactionLayer::reoffer_on)),
+        /// [`HomeId::FIRST`] when re-offered with none
         /// ([`TransactionLayer::reoffer`](crate::TransactionLayer::reoffer)).
         home: HomeId,
         /// A response: whether it matched a client transaction at dispatch — one

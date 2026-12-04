@@ -1,7 +1,8 @@
 //! The owner's inbound packet dispatch: a datagram's parse — the one its
 //! receive path made, else one made here with a parser panic contained to it
 //! ([`sip_net::parse_guard`]) — a refused one answered or dropped
-//! (`parse_refusal`), a message under a muted Call-ID dropped (`budget_gate`),
+//! (`parse_refusal`), a response arriving off its transaction's home dropped,
+//! a message under a muted Call-ID dropped (`budget_gate`),
 //! and the message handed to the server or the client side with the home it
 //! arrived on.
 
@@ -33,7 +34,7 @@ impl Owner {
                 return;
             }
         };
-        if !self.admits_inbound(&parsed, home) {
+        if self.response_off_home(homes, &parsed, home) || !self.admits_inbound(&parsed, home) {
             return;
         }
 

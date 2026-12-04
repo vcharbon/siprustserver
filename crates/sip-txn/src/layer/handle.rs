@@ -216,13 +216,13 @@ impl TransactionLayer {
         self.request_from(msg, dest, txn_type, HomeId::FIRST).await
     }
 
-    /// [`send_request`](Self::send_request) from `home`: the request leaves
-    /// from it, and so does everything its client transaction sends after —
-    /// its retransmissions, its CANCEL, the ACK of its non-2xx final. A CANCEL
-    /// on the branch of a live client INVITE transaction leaves from that
-    /// transaction's home, whatever `home` says. A home the layer does not
-    /// serve is refused ([`HomeSendError::Unserved`]): nothing leaves and no
-    /// transaction opens.
+    /// [`send_request`](Self::send_request) from `home`. A home the layer
+    /// does not serve is refused first ([`HomeSendError::Unserved`]), whatever
+    /// the request: nothing leaves and no transaction opens. Otherwise the
+    /// request leaves from `home`, and so does everything its client
+    /// transaction sends after — its retransmissions, its CANCEL, the ACK of
+    /// its non-2xx final. A CANCEL on the branch of a live client INVITE
+    /// transaction leaves from that transaction's home, whatever `home` says.
     pub async fn send_request_on(
         &self,
         msg: SipRequest,

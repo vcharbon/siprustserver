@@ -18,7 +18,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use bytes::Bytes;
 use call::{TxnKind, TxnTimeoutKind};
 use sip_message::serializer::{render, write_request_line};
-use sip_message::{Method, SipRequest, SipResponse};
+use sip_message::{Method, SipMessage, SipRequest, SipResponse};
 
 use crate::event::{ClientTransactionHandle, TransactionEvent};
 use crate::metrics::method_slot;
@@ -140,12 +140,12 @@ impl Owner {
                     let acknowledged = (msg.method() == Method::Ack)
                         .then(|| self.acknowledged_by_tu(&msg))
                         .flatten();
-                    if let Some(t) = acknowledged.as_deref().and_then(|b| self.clients.get(b)) {
-                        leaves_from = t.home;
+                    if let Some((_, acked_on)) = &acknowledged {
+                        leaves_from = *acked_on;
                     }
                     self.send_buffer((homes, leaves_from), msg.call_id().as_str(), &buf, dest)
                         .await;
-                    if let Some(branch) = acknowledged {
+                    if let Some((branch, _)) = acknowledged {
                         self.note_tu_ack(&branch, &msg, (&buf, dest));
                     }
                     if let Some(branch) = arm {
@@ -362,9 +362,6 @@ impl Owner {
     ) -> bool {
         let top_via = resp.top_via();
         let branch = top_via.branch().unwrap_or_default();
-        if !reoffer && homes.count() > 1 && self.arrived_off_home(branch, arrival.1) {
-            return false;
-        }
 
         // 100 Trying: absorb after nudging the matching client txn's state. An
         // INVITE client stops retransmitting on a provisional (§17.1.1.2); a
@@ -519,13 +516,24 @@ impl Owner {
         matched_client_txn
     }
 
-    /// Whether a response on `branch` arrived on another home than its client
-    /// transaction's, counted when it did; asked only of a layer of several
-    /// homes, so one of a single home looks nothing up. Such a response is dropped: its
-    /// request left from that transaction's home, the address its top Via
-    /// names (RFC 3261 §18.1.1), so one arriving elsewhere does not match the
-    /// sent-by it would carry (§18.1.2).
-    fn arrived_off_home(&self, branch: &str, home: HomeId) -> bool {
+    /// Whether `message` is a response that arrived on `home`, another home
+    /// than its client transaction's, counted when it is; asked only of a
+    /// layer of several homes, so one of a single home looks nothing up. Such
+    /// a response is dropped before it counts under its Call-ID: its request
+    /// left from that transaction's home, the address its top Via names (RFC
+    /// 3261 §18.1.1), so one arriving elsewhere does not match the sent-by it
+    /// would carry (§18.1.2).
+    pub(super) fn response_off_home(
+        &self,
+        homes: &Homes,
+        message: &SipMessage,
+        home: HomeId,
+    ) -> bool {
+        let SipMessage::Response(resp) = message else { return false };
+        if homes.count() < 2 {
+            return false;
+        }
+        let branch = resp.top_via().branch().unwrap_or_default();
         let off = self.clients.get(branch).is_some_and(|t| t.home != home);
         if off {
             self.metrics.responses_off_home.fetch_add(1, Relaxed);
