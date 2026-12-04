@@ -14,8 +14,8 @@ const TSX = path.join(PACKAGE, "node_modules/.bin/tsx")
 
 /**
  * `siprig-campaign run <flags…>` with no pack and no workspace in the
- * environment: its exit status and the first line of its stderr, the
- * runtime's own warnings after it.
+ * environment: its exit status and its stderr line of the verb's own, among
+ * the runtime's warnings.
  */
 const run = (...flags: ReadonlyArray<string>) => {
   const env: NodeJS.ProcessEnv = { ...process.env }
@@ -25,7 +25,7 @@ const run = (...flags: ReadonlyArray<string>) => {
     encoding: "utf8",
     env
   })
-  return { status: out.status, said: out.stderr.split("\n")[0] }
+  return { status: out.status, said: out.stderr.split("\n").find((line) => line.startsWith("siprig-campaign run:")) }
 }
 
 describe("siprig-campaign run --audio", () => {

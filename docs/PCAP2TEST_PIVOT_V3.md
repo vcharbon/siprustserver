@@ -772,7 +772,7 @@ for it plays one PCMU stream each way.
   past an endpoint's tape bound, silent in the files). A file that cannot be written ends
   the keeping and fails the cell: it is removed, the files before it stay named, and
   `audio_kept` is stated. The keeping owns the `stream-<index>.wav` files of a `media/` that
-  is a directory of the bundle's own: it writes through no link, and a cell clears only
+  is a directory of the bundle's own: a `media/` that is a link is refused, and a cell clears only
   those files, then `media/` where that leaves it empty. Under `failing` the campaign
   removes the files of a cell whose final status, as its stored lines read it, passes (with
   stated differences or none), following no link, and leaves `media.json` as written: a

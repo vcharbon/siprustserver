@@ -171,15 +171,17 @@ fn the_bound_holds_for_the_cell_s_files_together() {
 
 #[test]
 fn a_cell_a_leg_of_which_said_audio_of_no_stated_source_keeps_none_and_says_why() {
-    let out = Bundle::new("refused");
-    let (trace, mut runs, _) = judged(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    runs[1].voice = Voice::Unstated;
-    let (mut report, _) = judge(MediaReplay::Shape, &trace, &runs, None, &document());
-    assert_eq!(report.audio, Voice::Unstated, "the report says what its legs said");
-    let refused = keep(&out.0, &mut report, &trace, &runs, keeping(DEFAULT_AUDIO_MAX_BYTES));
-    assert!(refused.is_err_and(|why| why.contains("leg B") && why.contains("no stated source")));
-    assert!(!out.media().exists());
-    assert_eq!((named(&report), report.audio_kept.clone()), (vec![None], None));
+    for (at, leg) in [(0, "leg A"), (1, "leg B")] {
+        let out = Bundle::new("refused");
+        let (trace, mut runs, _) = judged(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        runs[at].voice = Voice::Unstated;
+        let (mut report, _) = judge(MediaReplay::Shape, &trace, &runs, None, &document());
+        assert_eq!(report.audio, Voice::Unstated, "the report says what its legs said");
+        let refused = keep(&out.0, &mut report, &trace, &runs, keeping(DEFAULT_AUDIO_MAX_BYTES));
+        assert!(refused.is_err_and(|why| why.contains(leg) && why.contains("no stated source")));
+        assert!(!out.media().exists(), "{leg}");
+        assert_eq!((named(&report), report.audio_kept.clone()), (vec![None], None), "{leg}");
+    }
 }
 
 #[test]
