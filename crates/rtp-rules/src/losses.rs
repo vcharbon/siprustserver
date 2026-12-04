@@ -3,6 +3,7 @@
 //! shows.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 
 use rtp_wire::{Seq, Ssrc};
 
@@ -42,15 +43,31 @@ impl Losses {
     }
 
     /// Whether every one of the `skipped` numbers after `highest` was
-    /// recorded lost or refused for `ssrc`.
-    pub(crate) fn explain(&self, ssrc: Ssrc, highest: Seq, skipped: u16) -> bool {
-        let Some(numbers) = self.by_source.get(&ssrc) else { return skipped == 0 };
-        let (first, last) = (highest.advanced_by(1).get(), highest.advanced_by(skipped).get());
-        let found = if first <= last {
-            numbers.range(first..=last).count()
-        } else {
-            numbers.range(first..).count().saturating_add(numbers.range(..=last).count())
-        };
-        found == usize::from(skipped)
+    /// recorded lost or refused for `ssrc`, or is one of `held`.
+    pub(crate) fn explain(
+        &self,
+        ssrc: Ssrc,
+        (highest, skipped): (Seq, u16),
+        held: &BTreeSet<u16>,
+    ) -> bool {
+        let recorded = self.by_source.get(&ssrc);
+        let found: BTreeSet<u16> = after(highest, skipped)
+            .into_iter()
+            .flat_map(|range| recorded.into_iter().flat_map(move |n| n.range(range.clone())))
+            .copied()
+            .chain(held.iter().copied())
+            .collect();
+        found.len() == usize::from(skipped)
+    }
+}
+
+/// The `skipped` numbers after `highest`: none, one range or, where the
+/// sequence space wraps, two; each range from its first to its last.
+pub(crate) fn after(highest: Seq, skipped: u16) -> Vec<RangeInclusive<u16>> {
+    let (first, last) = (highest.advanced_by(1).get(), highest.advanced_by(skipped).get());
+    match (skipped, first <= last) {
+        (0, _) => Vec::new(),
+        (_, true) => vec![first..=last],
+        (_, false) => vec![first..=u16::MAX, 0..=last],
     }
 }

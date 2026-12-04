@@ -151,10 +151,12 @@ impl Checker {
         match &record.seen.packet {
             Packet::Rtp(rtp) => {
                 let flow = rtp_trace::Flow { from: record.from, to: record.to, ssrc: rtp.ssrc };
+                let measures = self.options.purpose == Purpose::Measure;
                 let cx = Context {
                     formats: &self.options.formats,
                     tolerance: self.options.tolerance,
                     losses: &self.losses,
+                    held: self.pass_through.as_ref().filter(|_| measures),
                 };
                 let state = self.flows.entry(flow).or_insert_with(|| FlowState::starting(rtp));
                 state.feed(record, rtp, &cx, &mut self.findings);
@@ -176,15 +178,15 @@ impl Checker {
             state.close(flow, &mut self.findings);
         }
         self.rtcp.close(&mut self.findings);
-        let forwarding = match &mut self.pass_through {
+        let (forwarding, kept) = match &mut self.pass_through {
             Some(pass_through) => {
                 pass_through.close(&mut self.findings);
-                pass_through.hops()
+                (pass_through.hops(), pass_through.kept())
             }
-            None => Vec::new(),
+            None => (Vec::new(), Vec::new()),
         };
         let packets = self.flows.iter().map(|(flow, state)| (*flow, state.packets())).collect();
-        Report::new(self.findings.into_vec(), packets, forwarding)
+        Report::new(self.findings.into_vec(), packets, (forwarding, kept))
     }
 }
 

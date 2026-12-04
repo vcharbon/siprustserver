@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use rtp_trace::Flow;
 
 use crate::finding::Finding;
+use crate::kept::KeptFlow;
 use crate::pass_through::Hop;
 use crate::rule::{Kind, Level};
 
@@ -38,16 +39,23 @@ pub struct Report {
     findings: Vec<Finding>,
     packets: BTreeMap<Flow, u64>,
     forwarding: Vec<Hop>,
+    kept: Vec<KeptFlow>,
 }
 
 impl Report {
     pub(crate) fn new(
         mut findings: Vec<Finding>,
         packets: BTreeMap<Flow, u64>,
-        forwarding: Vec<Hop>,
+        (forwarding, kept): (Vec<Hop>, Vec<KeptFlow>),
     ) -> Self {
         findings.sort_by_key(|f| (f.stamp, f.kind));
-        Self { findings, packets, forwarding }
+        Self { findings, packets, forwarding, kept }
+    }
+
+    /// The measure's figures of each flow into an element whose element
+    /// kept a packet it owed (ADR-0072 §11), ordered by flow.
+    pub fn kept(&self) -> &[KeptFlow] {
+        &self.kept
     }
 
     /// What became of the packets sent to each element that does not touch

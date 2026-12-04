@@ -8,7 +8,7 @@
 
 use rtp_rules::{
     check, Description, Direction, Ending, Exchange, Instants, Kind, Level, Opening, Options,
-    Outcome, Session, Signalling, Tolerance,
+    Outcome, Purpose, Session, Signalling, Tolerance,
 };
 use rtp_trace::MediaTrace;
 use rtp_wire::PayloadType;
@@ -229,6 +229,26 @@ fn media_before_its_senders_description_fails_a_test() {
         before.fact,
         "sent at 100 ms, before the exchange that holds for its sender from 200 ms"
     );
+}
+
+/// A test that measures its quality counts media before its sender's
+/// description in the measure: a note here, the same finding and count.
+#[test]
+fn media_before_its_senders_description_is_a_note_where_the_test_measures() {
+    let sent = spurt(BOB, ALICE, 0xb, 0, 10, 100);
+    let options = Options {
+        purpose: Purpose::Measure,
+        formats: formats(),
+        signalling: Some(call(None, vec![])),
+        ..Options::assert_exact()
+    };
+    let report = check(&MediaTrace::new(records(sent)), options);
+    let before = only(&report);
+    assert_eq!(
+        (before.kind, before.level, before.count),
+        (Kind::BeforeDescription, Level::Advisory, 5)
+    );
+    assert_eq!(report.failing().count(), 0);
 }
 
 #[test]

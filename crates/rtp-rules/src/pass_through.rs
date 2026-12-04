@@ -5,14 +5,17 @@
 //! what the element did not forward is counted, by cause where the trace
 //! shows it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::SocketAddr;
 
 use rtp_trace::{Fate, MediaRecord};
+use rtp_wire::{Seq, Ssrc};
 
 use crate::copy_key::Key;
 use crate::elements::Elements;
 use crate::finding::{Facts, Findings};
+use crate::kept::{FlowIn, KeptFlow, Orders, Outcome};
+use crate::losses;
 use crate::rule::Kind;
 
 /// How long past the delay bound a packet in waits for its copy out: a
@@ -33,6 +36,15 @@ struct Waiting {
     /// Whether the trace saw it reach the element, and the signalling
     /// entitled it to be forwarded.
     owed: bool,
+    /// The source it names, and its place in its flow's order.
+    ssrc: Option<Ssrc>,
+    place: u64,
+}
+
+impl Waiting {
+    fn flow(&self) -> FlowIn {
+        (self.hop.0, self.hop.1, self.ssrc)
+    }
 }
 
 /// What became of the packets sent to an element on one hop in: its source
@@ -76,6 +88,11 @@ pub(crate) struct PassThrough {
     /// instant it showed it: it sent to the port, or the port forwarded it
     /// a copy.
     parties: BTreeMap<SocketAddr, BTreeMap<SocketAddr, u64>>,
+    /// Per RTP source and the port its copies leave by, the sequence
+    /// numbers of the packets waiting that the element owes, each with how
+    /// many wait.
+    held: BTreeMap<(u32, SocketAddr), BTreeMap<u16, u64>>,
+    orders: Orders,
 }
 
 impl PassThrough {
@@ -88,7 +105,30 @@ impl PassThrough {
             deadlines: BTreeMap::new(),
             hops: BTreeMap::new(),
             parties: BTreeMap::new(),
+            held: BTreeMap::new(),
+            orders: Orders::default(),
         }
+    }
+
+    /// Of the `skipped` numbers after `highest` of `ssrc`, those of packets
+    /// waiting that the element owes and whose copies leave by `out`: a gap
+    /// they make on its copies is the element's keeping, which the measure
+    /// counts.
+    pub(crate) fn held(
+        &self,
+        ssrc: Ssrc,
+        out: SocketAddr,
+        (highest, skipped): (Seq, u16),
+    ) -> BTreeSet<u16> {
+        let Some(numbers) = self.held.get(&(ssrc.get(), out)) else { return BTreeSet::new() };
+        let ranges = losses::after(highest, skipped).into_iter();
+        ranges.flat_map(|range| numbers.range(range).map(|(n, _)| *n)).collect()
+    }
+
+    /// The measure's figures of each flow into an element whose element
+    /// kept a packet it owed.
+    pub(crate) fn kept(&self) -> Vec<KeptFlow> {
+        self.orders.flows()
     }
 
     /// `record` as it leaves: the packets in waiting past the horizon not
@@ -161,14 +201,16 @@ impl PassThrough {
         };
         let key = Key::of(record);
         let pair = self.elements.paired(record.to, ready_ms);
-        self.waiting.entry(key).or_default().push_back(Waiting {
-            stamp: record.stamp,
-            ready_ms,
-            hop,
-            pair,
-            raised,
-            owed: matches!(record.fate, Fate::Delivered { .. }) && owed(ready_ms, pair),
-        });
+        let owed = matches!(record.fate, Fate::Delivered { .. }) && owed(ready_ms, pair);
+        let ssrc = key.ssrc();
+        let place = self.orders.arrived((hop.0, hop.1, ssrc));
+        let waiting =
+            Waiting { stamp: record.stamp, ready_ms, hop, pair, raised, owed, ssrc, place };
+        if let Some(held) = held_under(key, &waiting) {
+            let n = self.held.entry(held.0).or_default().entry(held.1).or_default();
+            *n = n.saturating_add(1);
+        }
+        self.waiting.entry(key).or_default().push_back(waiting);
         if let Some(number) = key.number() {
             let n = self.numbers.entry(number).or_default().entry(record.to).or_default();
             *n = n.saturating_add(1);
@@ -248,6 +290,7 @@ impl PassThrough {
         if let Some(counts) = self.hops.get_mut(&waiting.hop) {
             counts.forwarded = counts.forwarded.saturating_add(1);
         }
+        self.orders.ended(waiting.flow(), waiting.place, Outcome::Forwarded);
         self.shows_party(record.to, record.from, record.at_ms);
         let held = record.at_ms.saturating_sub(waiting.ready_ms);
         if held > self.delay_ms {
@@ -307,6 +350,19 @@ impl PassThrough {
         let deadline =
             waiting.ready_ms.saturating_add(self.delay_ms).saturating_add(LATE_HORIZON_MS);
         self.deadlines.remove(&(deadline, waiting.stamp));
+        if let Some((at, seq)) = held_under(key, waiting) {
+            if let Some(numbers) = self.held.get_mut(&at) {
+                match numbers.get_mut(&seq) {
+                    Some(n) if *n > 1 => *n = n.saturating_sub(1),
+                    _ => {
+                        numbers.remove(&seq);
+                    }
+                }
+                if numbers.is_empty() {
+                    self.held.remove(&at);
+                }
+            }
+        }
         let Some(number) = key.number() else { return };
         let Some(ports) = self.numbers.get_mut(&number) else { return };
         match ports.get_mut(&waiting.hop.1) {
@@ -339,12 +395,24 @@ impl PassThrough {
                 counts.not_forwarded = counts.not_forwarded.saturating_add(1);
             }
             let (from, to) = waiting.hop;
-            let (kind, fact) = if waiting.owed {
-                (Kind::PassThroughNotForwarded, format!("reached {to} and never left it"))
+            let (kind, fact, outcome) = if waiting.owed {
+                let fact = format!("reached {to} and never left it");
+                (Kind::PassThroughNotForwarded, fact, Outcome::Kept)
             } else {
-                (Kind::PassThroughDropped, format!("sent to {to}, which owed it nothing"))
+                let fact = format!("sent to {to}, which owed it nothing");
+                (Kind::PassThroughDropped, fact, Outcome::Dropped)
             };
+            self.orders.ended(waiting.flow(), waiting.place, outcome);
             findings.note_on(kind, stamp, waiting.ready_ms, (from, to, key.ssrc()), || fact);
         }
     }
+}
+
+/// Where `waiting`, equal to `key`, is indexed among the packets the
+/// element owes and holds: its RTP source and the port its copies leave
+/// by, and its sequence number; `None` for a packet not owed, not RTP or
+/// reaching a port paired with none.
+fn held_under(key: Key, waiting: &Waiting) -> Option<((u32, SocketAddr), u16)> {
+    let (ssrc, seq) = key.number().filter(|_| waiting.owed)?;
+    Some(((ssrc, waiting.pair?), seq))
 }

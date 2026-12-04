@@ -10,11 +10,11 @@
 use std::net::SocketAddr;
 
 use rtp_rules::{
-    check, Description, Direction, Elements, Ending, Exchange, Finding, Instants, Kind, Opening,
-    Options, Outcome, Report, Rule, Session, Signalling, Tolerance,
+    check, Description, Direction, Elements, Ending, Exchange, Finding, Instants, Kept, Kind,
+    Opening, Options, Outcome, Purpose, Report, Rule, Session, Signalling, Tolerance,
 };
 use rtp_trace::{Fate, MediaTrace};
-use rtp_wire::PayloadType;
+use rtp_wire::{PayloadType, Ssrc};
 
 use crate::records::{addr, formats, hand, records, Rtp, Sent, ALICE, BOB};
 
@@ -420,6 +420,88 @@ fn a_gap_a_relay_leaves_keeping_what_it_owes_fails_a_test() {
         "{:?}",
         report.findings()
     );
+}
+
+/// [`checked`] as a test that measures its quality checks.
+fn measured(sent: Vec<Sent>, signalling: Signalling) -> Report {
+    let options = Options {
+        purpose: Purpose::Measure,
+        formats: formats(),
+        signalling: Some(signalling),
+        elements: Elements::none().with_pair(addr(SIDE_A), addr(SIDE_B), 0),
+        ..Options::assert_exact()
+    };
+    check(&MediaTrace::new(records(sent)), options)
+}
+
+/// [`a_gap_a_relay_leaves_keeping_what_it_owes_fails_a_test`] where the
+/// test measures its quality: what the relay kept is a note, the gap its
+/// copies show a loss the kept packets explain, and the measure's figures
+/// hold the three packets kept in the middle of bob's 15.
+#[test]
+fn what_a_relay_keeps_of_what_it_owes_is_measured_where_the_test_measures() {
+    let bob = spurt(BOB, SIDE_B, 0xb, 500, 800);
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |s| !(600..660).contains(&s.at_ms));
+    let report = measured([bob, to_alice].concat(), anchored(false, false));
+    assert_eq!(report.failing().count(), 0, "{:#?}", report.findings());
+    let kinds: Vec<Kind> = report.findings().iter().map(|f| f.kind).collect();
+    assert_eq!(kinds, [Kind::PassThroughNotForwarded, Kind::SequenceLoss], "{kinds:?}");
+    let figures = Kept { at_start: 0, in_middle: 3, past_start: 15, longest: 3 };
+    assert_eq!(report.kept(), [((addr(BOB), addr(SIDE_B), Some(Ssrc::new(0xb))), figures)]);
+}
+
+/// A relay that keeps every packet of bob's it owes: all is cut at the
+/// start, nothing owed past it.
+#[test]
+fn a_relay_that_keeps_a_whole_stream_measures_it_as_cut_at_the_start() {
+    let bob = spurt(BOB, SIDE_B, 0xb, 500, 800);
+    let report = measured(bob, anchored(false, false));
+    assert_eq!(report.failing().count(), 0, "{:#?}", report.findings());
+    let figures = Kept { at_start: 15, ..Kept::default() };
+    assert_eq!(report.kept(), [((addr(BOB), addr(SIDE_B), Some(Ssrc::new(0xb))), figures)]);
+}
+
+/// Two runs of kept packets, one then two, apart: the longest is two.
+#[test]
+fn the_longest_run_a_relay_keeps_is_the_longest_silence_it_made() {
+    let bob = spurt(BOB, SIDE_B, 0xb, 500, 800);
+    let kept = |s: &Sent| s.at_ms == 560 || (640..680).contains(&s.at_ms);
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |s| !kept(s));
+    let report = measured([bob, to_alice].concat(), anchored(false, false));
+    let figures = Kept { at_start: 0, in_middle: 3, past_start: 15, longest: 2 };
+    assert_eq!(report.kept(), [((addr(BOB), addr(SIDE_B), Some(Ssrc::new(0xb))), figures)]);
+}
+
+/// Bob skips two numbers himself, and the relay forwards all he sends:
+/// where the test measures, his own gap still gates, charged to him; the
+/// relay's faithful copies raise nothing.
+#[test]
+fn a_senders_own_gap_through_a_relay_gates_where_the_test_measures() {
+    let mut bob = spurt(BOB, SIDE_B, 0xb, 500, 800);
+    bob.drain(5..7);
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |_| true);
+    let report = measured([bob, to_alice].concat(), anchored(false, false));
+    assert_eq!(failing(&report), [(Rule::Sequence, addr(BOB), 1)], "{:#?}", report.findings());
+    assert_eq!(report.kept(), []);
+}
+
+/// [`a_gap_a_relay_leaves_during_a_reoffer_that_closes_nothing_fails_a_test`]
+/// where the test measures: the relay owed nothing of what it kept, so
+/// nothing explains the gap, and it still gates.
+#[test]
+fn a_gap_a_relay_leaves_keeping_what_it_did_not_owe_gates_where_the_test_measures() {
+    let bob = spurt(BOB, SIDE_B, 0xb, 500, 1400);
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |s| !(1020..=1100).contains(&s.at_ms));
+    let options = Options {
+        purpose: Purpose::Measure,
+        formats: formats(),
+        signalling: Some(refreshed()),
+        elements: Elements::none().with_pair(addr(SIDE_A), addr(SIDE_B), 0),
+        ..Options::assert_exact()
+    };
+    let report = check(&MediaTrace::new(records([bob, to_alice].concat())), options);
+    assert_eq!(failing(&report), [(Rule::Sequence, addr(SIDE_A), 1)], "{:#?}", report.findings());
+    assert_eq!(report.kept(), []);
 }
 
 /// [`held_and_resumed`]'s exchanges with every direction `sendrecv`: two

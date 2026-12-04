@@ -10,6 +10,7 @@ use rtp_wire::{Arrival, Seq, SeqLimits, SeqTracker, Ssrc, Timestamp};
 use crate::finding::Findings;
 use crate::formats::{Carried, Format, Formats};
 use crate::losses::Losses;
+use crate::pass_through::PassThrough;
 use crate::rule::Kind;
 use crate::tolerance::Tolerance;
 
@@ -20,12 +21,25 @@ const SEGMENT_TICKS: u32 = 0xffff;
 /// The times RFC 4733 §2.5.1.4 asks an event's final packet to be sent.
 const FINAL_SENDS: u32 = 3;
 
-/// What a flow's checks read of a check: its formats, tolerance and the
-/// losses recorded so far.
+/// What a flow's checks read of a check: its formats, tolerance, the
+/// losses recorded so far and, where the check measures what elements keep
+/// ([`Purpose::Measure`](crate::Purpose::Measure)), the packets they hold.
 pub(crate) struct Context<'a> {
     pub formats: &'a Formats,
     pub tolerance: Tolerance,
     pub losses: &'a Losses,
+    pub held: Option<&'a PassThrough>,
+}
+
+impl Context<'_> {
+    /// Whether the `skipped` numbers after `highest` on `record`'s flow,
+    /// of `ssrc`, are each recorded lost or refused, or, out of an
+    /// element's port, each owed by the element and held by it.
+    fn explains(&self, record: &MediaRecord, ssrc: Ssrc, highest: Seq, skipped: u16) -> bool {
+        let numbers = (highest, skipped);
+        let held = self.held.map(|p| p.held(ssrc, record.from, numbers)).unwrap_or_default();
+        self.losses.explain(ssrc, numbers, &held)
+    }
 }
 
 /// An audio packet of the flow, as the next one is compared with it.
@@ -93,7 +107,7 @@ impl FlowState {
     ) {
         let first = self.packets == 0;
         self.packets = self.packets.saturating_add(1);
-        let in_order = first || self.sequence(record, rtp, cx.losses, findings);
+        let in_order = first || self.sequence(record, rtp, cx, findings);
         let format = cx.formats.of(rtp.payload_type);
         match format.map(|f| f.carried) {
             Some(Carried::TelephoneEvent) => {
@@ -136,7 +150,7 @@ impl FlowState {
         &mut self,
         record: &MediaRecord,
         rtp: &RtpFields,
-        losses: &Losses,
+        cx: &Context<'_>,
         findings: &mut Findings,
     ) -> bool {
         let highest = self.tracker.highest().seq();
@@ -146,7 +160,7 @@ impl FlowState {
         match self.tracker.observe(rtp.seq) {
             Arrival::InOrder { skipped: 0, .. } => true,
             Arrival::InOrder { skipped, .. } => {
-                let kind = if losses.explain(rtp.ssrc, highest, skipped) {
+                let kind = if cx.explains(record, rtp.ssrc, highest, skipped) {
                     Kind::SequenceLoss
                 } else {
                     Kind::SequenceGap

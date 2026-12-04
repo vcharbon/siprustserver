@@ -4,15 +4,15 @@
 //! by its fate and every finding stands at a record's stamp; any script the
 //! player plays is checked with no gating finding.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use proptest::collection::vec;
 use proptest::prelude::*;
 use rtp_player_core::{Script, ToneEvent, Verb};
 use rtp_rules::{
-    check, Checker, Description, Direction, Elements, Ending, Exchange, Instants, Opening, Options,
-    Outcome, Purpose, Session, Signalling,
+    check, Checker, Description, Direction, Elements, Ending, Exchange, FlowIn, Instants, Kind,
+    Opening, Options, Outcome, Purpose, Session, Signalling,
 };
 use rtp_trace::{Fate, MediaRecord, MediaTrace, Seen};
 use rtp_wire::PayloadType;
@@ -131,7 +131,7 @@ proptest! {
     #[test]
     fn any_records_are_checked_and_counted(
         raw in vec(record(), 0..200),
-        screen in any::<bool>(),
+        purpose in prop_oneof![Just(Purpose::Screen), Just(Purpose::Assert), Just(Purpose::Measure)],
         signalling in proptest::option::of(signalling()),
         elements in elements(),
     ) {
@@ -147,8 +147,7 @@ proptest! {
                 fate,
             })
             .collect();
-        let purpose = if screen { Purpose::Screen } else { Purpose::Assert };
-        let options = Options { purpose, formats: formats(), signalling, elements: elements.clone(), ..Options::assert_exact() };
+        let options =Options { purpose, formats: formats(), signalling, elements: elements.clone(), ..Options::assert_exact() };
         let report = check(&MediaTrace::new(records.clone()), options.clone());
 
         let rtp = records.iter().filter(|r| r.seen.rtp().is_some()).count();
@@ -161,6 +160,15 @@ proptest! {
         prop_assert_eq!(sent, u64::try_from(to_elements).unwrap());
         for (hop, f) in report.forwarding() {
             prop_assert_eq!(f.sent, f.lost + f.refused + f.forwarded + f.not_forwarded, "{:?}", hop);
+        }
+        let not_forwarded = report.findings().iter().filter(|f| f.kind == Kind::PassThroughNotForwarded);
+        let owed_and_kept: BTreeMap<FlowIn, u64> =
+            not_forwarded.map(|f| ((f.from, f.to, f.ssrc), f.count)).collect();
+        let measured: BTreeMap<FlowIn, u64> =
+            report.kept().iter().map(|(flow, k)| (*flow, k.at_start + k.in_middle)).collect();
+        prop_assert_eq!(owed_and_kept, measured);
+        for (flow, k) in report.kept() {
+            prop_assert!(k.longest <= k.in_middle && k.in_middle <= k.past_start, "{:?} {:?}", flow, k);
         }
 
         let mut fed = Checker::new(options);

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3f3cda2dd5b58670fce7d5bac17b0eeec1e3f9605227700432bc6d8ea041d514 # shrinks to raw = [(0, [128, 0, 69, 223, 0, 0, 0, 0, 0, 0, 0, 0], 192.0.2.1:5000, 192.0.2.1:5000, Lost), (0, [128, 0, 69, 225, 0, 0, 0, 0, 0, 0, 0, 0], 192.0.2.1:5000, 192.0.2.1:5000, InFlight)], screen = false, signalling = None, elements = Elements { ports: {}, pairs: {} }

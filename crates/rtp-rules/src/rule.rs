@@ -106,6 +106,11 @@ pub enum Purpose {
     Screen,
     /// A test's verdict: a gating finding fails it.
     Assert,
+    /// A test's verdict with its media's quality measured (ADR-0072 §11): as
+    /// [`Assert`](Purpose::Assert), but a [measured](Kind::measured) kind is
+    /// a note the measure counts, and a gap on an element's copies that the
+    /// packets it owes and holds explain is a loss.
+    Measure,
 }
 
 /// What a finding weighs.
@@ -302,11 +307,27 @@ impl Kind {
         }
     }
 
+    /// Whether a test that measures its media's quality counts it in the
+    /// measure rather than gate on it: a packet an element owed and kept,
+    /// and a sender's media before an exchange held for it. Each is a time
+    /// of a stream its taker did not get, the kept packet's in the cut at
+    /// the start or the loss in the middle of its flow, the early one's in
+    /// the cut.
+    pub const fn measured(self) -> bool {
+        matches!(self, Kind::PassThroughNotForwarded | Kind::BeforeDescription)
+    }
+
     /// The kind's level when checking for `purpose`. A kind the network
     /// before a capture point causes (loss, reordering, a copy, jitter
     /// moving an instant) is a note when screening; in a test, every hop is
-    /// recorded, so it gates there.
+    /// recorded, so it gates there. A test that measures its quality holds
+    /// a [measured](Self::measured) kind to the measure: a note here.
     pub const fn level(self, purpose: Purpose) -> Level {
+        let purpose = match purpose {
+            Purpose::Measure if self.measured() => return Level::Advisory,
+            Purpose::Measure | Purpose::Assert => Purpose::Assert,
+            Purpose::Screen => Purpose::Screen,
+        };
         match (self, purpose) {
             (
                 Kind::SequenceGap
@@ -360,7 +381,7 @@ impl Kind {
                 | Kind::PassThroughUnpaired
                 | Kind::PassThroughNotForwarded
                 | Kind::PassThroughShared,
-                Purpose::Assert,
+                Purpose::Assert | Purpose::Measure,
             ) => Level::Gate,
         }
     }
