@@ -2,7 +2,8 @@
  * A call's player on its ladder: "play call" with pause, resume and stop
  * among the ladder's controls; on each stream's start row that has a file, a
  * control playing that stream alone; a cursor across the ladder at the
- * instant playing, moved on animation frames from the audio clock. A row
+ * instant playing, moved on animation frames from the audio clock, the
+ * ladder's box scrolled after it while it plays. A row
  * clicked while something plays or is paused moves the playback there. A
  * stream whose file does not fetch says `no file` and is disabled. The player
  * exposes what plays (`data-play`), the audio context's state
@@ -24,6 +25,12 @@ export interface CallPlayer {
 const SIDE_LETTER: Readonly<Record<Side, string>> = { left: "L", right: "R", centre: "C" }
 
 const seconds = (us: number): string => (us / 1_000_000).toFixed(1)
+
+/** The ladder's box scrolled to bring height `y` a third of the way down it, where `y` has left its view. */
+const keepInView = (box: HTMLElement | null, y: number): void => {
+  if (box === null || (y >= box.scrollTop && y <= box.scrollTop + box.clientHeight - 24)) return
+  box.scrollTop = Math.max(y - box.clientHeight / 3, 0)
+}
 
 const streamTitle = (one: CallStream): string =>
   `stream ${one.stream} alone · heard by ${one.toLeg === undefined ? "none" : `leg ${one.toLeg}`} · ${one.side}`
@@ -54,6 +61,7 @@ export const useCallPlayer = (
       if (line !== null && y !== undefined) {
         line.style.transform = `translateY(${y}px)`
         line.dataset["y"] = y.toFixed(1)
+        if (playback.state.kind === "playing") keepInView(line.closest<HTMLElement>(".ladder-scroll"), y)
       }
       const shown = playback.state
       if (clock.current !== null && at !== undefined && shown.kind !== "stopped") {
