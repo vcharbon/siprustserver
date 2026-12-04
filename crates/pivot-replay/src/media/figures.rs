@@ -22,6 +22,7 @@ use media_harness::player::Codec;
 
 use super::director::LegRun;
 use super::fold::Start;
+use super::keep::StreamAudio;
 use super::plan::Reference;
 
 /// Where a figure in milliseconds stands against the listener quality.
@@ -105,6 +106,9 @@ pub struct StreamFigures {
     pub last_heard_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_sent_ms: Option<u64>,
+    /// The file that keeps what its listener heard, where the cell kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<StreamAudio>,
 }
 
 impl StreamFigures {
@@ -168,9 +172,10 @@ pub struct Unaccounted {
 }
 
 /// An RTP packet's numbering: what a relay that does not touch RTP keeps.
-type Numbered = (u32, u16, u32);
+pub(crate) type Numbered = (u32, u16, u32);
 
-fn numbered(record: &MediaRecord) -> Option<Numbered> {
+/// The numbering of `record`'s RTP packet; `None` for any other datagram.
+pub(crate) fn numbered(record: &MediaRecord) -> Option<Numbered> {
     let rtp = record.seen.rtp()?;
     Some((rtp.ssrc.get(), rtp.seq.get(), rtp.timestamp.get()))
 }
@@ -249,15 +254,31 @@ enum Began {
     Waited { due_ms: u64, lasts_ms: u64 },
 }
 
-/// The streams `run`'s endpoint was to send and fell due: each play with
-/// the packets of the source its player gave it, each stream that waited
-/// with none.
-fn sent_streams<'r>(trace: &MediaTrace, run: &'r LegRun) -> Vec<Sent<'r>> {
-    let mut packets: BTreeMap<u32, Vec<(u64, Numbered)>> = BTreeMap::new();
+/// The RTP packets `run`'s endpoint sent for each of its starts, in the
+/// starts' order: for a play, the records of the source its player gave it,
+/// in send order, a source given to two plays the first's; none for any
+/// other start.
+pub(crate) fn sent_records<'t>(trace: &'t MediaTrace, run: &LegRun) -> Vec<Vec<&'t MediaRecord>> {
+    let mut by_source: BTreeMap<u32, Vec<&MediaRecord>> = BTreeMap::new();
     for record in trace.records().iter().filter(|r| r.from == run.local) {
         let Some(n) = numbered(record) else { continue };
-        packets.entry(n.0).or_default().push((record.at_ms, n));
+        by_source.entry(n.0).or_default().push(record);
     }
+    run.starts
+        .iter()
+        .map(|start| match *start {
+            Start::Played { ssrc, .. } => {
+                ssrc.and_then(|ssrc| by_source.remove(&ssrc)).unwrap_or_default()
+            }
+            Start::Waited { .. } | Start::Unplayed { .. } | Start::Ended { .. } => Vec::new(),
+        })
+        .collect()
+}
+
+/// The streams `run`'s endpoint was to send and fell due: each play with
+/// the packets of the source its player gave it ([`sent_records`]), each
+/// stream that waited with none.
+fn sent_streams<'r>(trace: &MediaTrace, run: &'r LegRun) -> Vec<Sent<'r>> {
     let sent = |index: usize, start: Began, packets: Vec<(u64, Numbered)>| {
         let played = run.plan.plays.iter().find(|p| p.index == index);
         let ptime_ms = played.map_or(super::plan::DEFAULT_PTIME_MS, |p| p.ptime_ms);
@@ -266,9 +287,13 @@ fn sent_streams<'r>(trace: &MediaTrace, run: &'r LegRun) -> Vec<Sent<'r>> {
     };
     run.starts
         .iter()
-        .filter_map(|start| match *start {
-            Start::Played { index, due_ms, waited_ms, ssrc, withheld, .. } => {
-                let sent_packets = ssrc.and_then(|ssrc| packets.remove(&ssrc)).unwrap_or_default();
+        .zip(sent_records(trace, run))
+        .filter_map(|(start, records)| match *start {
+            Start::Played { index, due_ms, waited_ms, withheld, .. } => {
+                let sent_packets = records
+                    .iter()
+                    .filter_map(|record| numbered(record).map(|n| (record.at_ms, n)))
+                    .collect();
                 Some(sent(index, Began::Played { due_ms, waited_ms, withheld }, sent_packets))
             }
             Start::Waited { index, due_ms } => {
@@ -378,6 +403,7 @@ fn judged(
         first_heard_ms,
         last_heard_ms,
         last_sent_ms: sent.last().map(|(at_ms, _)| after_due(*at_ms)),
+        audio: None,
     }
 }
 

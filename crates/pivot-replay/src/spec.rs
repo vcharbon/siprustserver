@@ -86,6 +86,46 @@ impl MediaReplay {
     }
 }
 
+/// Which cells of a shape-mode lane keep what each listener heard, one WAV
+/// per stream in the bundle (`crate::media::keep`): `none` (the default),
+/// `failing` (every cell writes them, and the campaign that knows a cell's
+/// final status removes those of a cell that passes), or `all`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeepAudio {
+    #[default]
+    None,
+    Failing,
+    All,
+}
+
+impl KeepAudio {
+    /// Whether no audio is kept.
+    pub fn is_none(&self) -> bool {
+        matches!(self, KeepAudio::None)
+    }
+}
+
+/// The bytes of WAV files a cell keeps at most, where its lane states no
+/// bound: 8 MiB, about four minutes of one stream.
+pub const DEFAULT_AUDIO_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+fn default_audio_max_bytes() -> u64 {
+    DEFAULT_AUDIO_MAX_BYTES
+}
+
+fn is_default_audio_max_bytes(bytes: &u64) -> bool {
+    *bytes == DEFAULT_AUDIO_MAX_BYTES
+}
+
+/// What a cell keeps of what its listeners heard: at `level`, files of
+/// `max_bytes` together at most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioKeeping {
+    pub level: KeepAudio,
+    pub max_bytes: u64,
+}
+
 /// The port book's base a lane rebooks RTP ports from under
 /// [`SdpPlane::Rewrite`], where the lane states none.
 pub const DEFAULT_RTP_BASE: u16 = 40_000;
@@ -159,6 +199,23 @@ pub struct HostedBlock {
     /// `verbatim` plane.
     #[serde(default, skip_serializing_if = "MediaReplay::is_none")]
     pub media: MediaReplay,
+    /// Which cells keep what each listener heard; read only under the
+    /// `shape` media.
+    #[serde(default, skip_serializing_if = "KeepAudio::is_none")]
+    pub keep_audio: KeepAudio,
+    /// The bytes of the WAV files one cell keeps at most.
+    #[serde(
+        default = "default_audio_max_bytes",
+        skip_serializing_if = "is_default_audio_max_bytes"
+    )]
+    pub audio_max_bytes: u64,
+}
+
+impl HostedBlock {
+    /// What the block's cells keep of what their listeners heard.
+    pub fn audio(&self) -> AudioKeeping {
+        AudioKeeping { level: self.keep_audio, max_bytes: self.audio_max_bytes }
+    }
 }
 
 /// The simulated lane's knobs.

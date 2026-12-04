@@ -745,6 +745,25 @@ for it plays one PCMU stream each way.
   test would gate on them). The rig's `planes` line says the mode, the streams judged and
   those never played, those not played and those due after their leg's media ended, where the
   bundle holds `media.json`.
+- **The audio kept**, where the lane block states `"keep_audio": "failing"` or `"all"` (default
+  `none`, which writes nothing and states nothing): each endpoint keeps a tape of the G.711
+  packets it hears, and each stream judged that played, that a leg of its call has an
+  endpoint to hear, and that is not opaque is written as one WAV file (16-bit PCM, mono,
+  8 kHz) in the bundle, `media/stream-<index>.wav` by its index in `media.streams`. The file
+  runs from the stream's first packet sent to the end of its last; each packet its listener
+  heard stands at its timestamp less the first packet's, every other sample is silent, so
+  that the cut at the start and every loss are heard as silence. Only what the stream's own
+  endpoint sent is placed: a packet whose SSRC, sequence number and timestamp are one it sent,
+  every copy the listener took with the payload it was sent with; the system's own sources,
+  anything renumbered or rewritten, and opaque frames are never kept, and a report whose mode
+  is not `shape` or whose audio is not `synthetic` is refused. In `media.json` each stream
+  written states `audio` (`file`, `starts_after_due_ms`: its first sample's instant after
+  the stream's due instant, its `first_sent_ms`; `samples`; `rate`), and the report states
+  `audio_kept` (`level`, `max_bytes`, `dropped_streams`: the streams not written because
+  their file would pass `audio_max_bytes`, 8 MiB a cell by default; `untaped`, where not 0:
+  packets heard past an endpoint's tape bound, silent in the files). Under `failing` the
+  campaign removes the files of a cell whose final status passes and leaves `media.json` as
+  written: a reader takes a file it names and does not find as removed.
 
 ## 13. Validation
 

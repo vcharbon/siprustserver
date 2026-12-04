@@ -15,6 +15,10 @@
 //!   heard, the cut at the start and the loss after it, banded.
 //! - `report`: the media rules over the trace, `media.json` in the bundle,
 //!   and the cell's media lines; `said` puts its figures in words.
+//! - `tape`: what a stream's listener heard, placed on the stream's media
+//!   clock, only what its own player sent; pure. `wave`: the WAV file of
+//!   such samples; pure. `keep`: those files written into the bundle, where
+//!   the lane asks for them, under its bound.
 //!
 //! The audio is synthetic (a reference voice of `media-harness`); no
 //! payload of a capture is read.
@@ -23,7 +27,10 @@ pub mod dialog;
 pub mod director;
 pub mod figures;
 pub mod fold;
+pub mod keep;
 pub mod plan;
 pub mod report;
 mod said;
 pub mod script;
+pub mod tape;
+pub mod wave;

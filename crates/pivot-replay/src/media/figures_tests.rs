@@ -85,6 +85,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
                 withheld: 0,
             }],
             ended_ms: 10_000,
+            tape: Default::default(),
         },
         LegRun {
             plan: plan("B", Vec::new()),
@@ -92,6 +93,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             stated: stated(RELAY_B),
             starts: Vec::new(),
             ended_ms: bob_ended_ms,
+            tape: Default::default(),
         },
     ]
 }

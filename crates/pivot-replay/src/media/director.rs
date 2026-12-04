@@ -11,15 +11,15 @@
 //! The endpoint sends RTCP reports as the first played stream that had RTCP
 //! did, at most as many, never closer than RFC 3550 §6.2's 5 s.
 //! [`Director::finish`] ends every leg's media and hands back what was
-//! played; the players go with it, sending nothing more, no RTCP BYE among
-//! it.
+//! played, and what each endpoint taped where it taped; the players go with
+//! it, sending nothing more, no RTCP BYE among it.
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use media_harness::player::{Player, PlayerConfig, Script, Sent, Verb};
+use media_harness::player::{Player, PlayerConfig, Script, Sent, Tape, Verb};
 use media_harness::{reference_clip, ClipName};
 use pivot_interpreter::{Booking, Dir, LegTap};
 use scenario_harness::AgentBinder;
@@ -54,6 +54,9 @@ pub struct LegRun {
     pub starts: Vec<Start>,
     /// The recording's instant the leg's dialog ended at, or the run's end.
     pub ended_ms: u64,
+    /// The G.711 packets its endpoint heard, where the director taped them;
+    /// empty otherwise.
+    pub tape: Tape,
 }
 
 /// A leg's endpoint while the run goes on.
@@ -111,6 +114,8 @@ impl Leg {
 struct Inner {
     clock: Clock,
     legs: BTreeMap<String, Arc<Leg>>,
+    /// Whether each leg's endpoint tapes what it hears.
+    taping: bool,
 }
 
 impl Inner {
@@ -129,14 +134,16 @@ pub struct Director {
 impl Director {
     /// One endpoint per leg of `plans`, bound through `binder` on the IP
     /// `ip_of` names for the leg, at a pair from `rtp_base`; `clock` is the
-    /// binder's recording clock. Refused where a leg names no endpoint IP;
-    /// an environment failure where no pair binds.
+    /// binder's recording clock; each endpoint tapes what it hears where
+    /// `taping`. Refused where a leg names no endpoint IP; an environment
+    /// failure where no pair binds.
     pub async fn bind(
         binder: &AgentBinder,
         plans: Vec<LegPlan>,
         ip_of: &BTreeMap<String, IpAddr>,
         rtp_base: u16,
         clock: Clock,
+        taping: bool,
     ) -> Result<Director, Failure> {
         let mut legs = BTreeMap::new();
         let mut next_port = rtp_base;
@@ -144,7 +151,7 @@ impl Director {
             let ip = *ip_of.get(&plan.leg).ok_or_else(|| {
                 Failure::Refused(format!("leg {} carries media on no bound endpoint", plan.leg))
             })?;
-            let (player, local) = bound(binder, &plan, ip, next_port).await?;
+            let (player, local) = bound(binder, &plan, ip, next_port, taping).await?;
             next_port = local.port().saturating_add(2);
             let name = plan.leg.clone();
             let leg = Leg {
@@ -156,7 +163,7 @@ impl Director {
             };
             legs.insert(name, Arc::new(leg));
         }
-        Ok(Director { inner: Arc::new(Inner { clock, legs }), next_port })
+        Ok(Director { inner: Arc::new(Inner { clock, legs, taping }), next_port })
     }
 
     /// The booking at `addr` with each leg's descriptions at its endpoint's
@@ -174,12 +181,18 @@ impl Director {
     }
 
     /// Every leg's media ended now, its endpoint gone, and what each did,
-    /// each play's withheld packets counted once it is over.
+    /// each play's withheld packets counted once it is over, what it taped
+    /// taken as it went.
     pub async fn finish(self) -> Vec<LegRun> {
         let now = self.inner.now_ms();
         let mut runs = Vec::new();
         for leg in self.inner.legs.values() {
-            drop(leg.player().take());
+            let player = leg.player().take();
+            let tape = match &player {
+                Some(player) if self.inner.taping => player.heard().tape,
+                Some(_) | None => Tape::default(),
+            };
+            drop(player);
             let plays =
                 std::mem::take(&mut *leg.plays.lock().unwrap_or_else(PoisonError::into_inner));
             let mut withheld: BTreeMap<usize, u64> = BTreeMap::new();
@@ -202,6 +215,7 @@ impl Director {
                 stated: fold.stated().to_vec(),
                 starts,
                 ended_ms,
+                tape,
             });
         }
         runs
@@ -215,6 +229,7 @@ async fn bound(
     plan: &LegPlan,
     ip: IpAddr,
     from: u16,
+    taping: bool,
 ) -> Result<(Player, SocketAddr), Failure> {
     for pair in 0..PAIRS_TRIED {
         let Some(port) = from.checked_add(pair.saturating_mul(2)) else { break };
@@ -222,7 +237,7 @@ async fn bound(
         let Ok(rtp) = binder.media_bind(SocketAddr::new(ip, port)).await else { continue };
         let Ok(rtcp) = binder.media_bind(SocketAddr::new(ip, above)).await else { continue };
         let local = SocketAddr::new(ip, port);
-        let player = Player::with_rtcp(rtp, rtcp, config(plan, local))
+        let player = Player::with_rtcp(rtp, rtcp, config(plan, local, taping))
             .map_err(|e| Failure::Environment(format!("leg {}'s player: {e}", plan.leg)))?;
         return Ok((player, local));
     }
@@ -236,9 +251,11 @@ async fn bound(
 /// first played stream; where a played stream had RTCP, the first such
 /// one's reports, as many as its capture shows at most (none where it
 /// shows none), each its span over that count apart and never under
-/// [`MIN_REPORT_INTERVAL`].
-fn config(plan: &LegPlan, local: SocketAddr) -> PlayerConfig {
+/// [`MIN_REPORT_INTERVAL`]; its listener taping what it hears where
+/// `taping`.
+fn config(plan: &LegPlan, local: SocketAddr, taping: bool) -> PlayerConfig {
     let mut config = PlayerConfig::for_address(local);
+    config.listen.tape = taping;
     config.stream.codec = plan.codec();
     config.stream.ptime_ms = plan.ptime_ms();
     let reported =

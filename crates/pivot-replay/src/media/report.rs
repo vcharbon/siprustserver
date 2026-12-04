@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use super::director::LegRun;
 use super::figures::{figures, peers, Band, Figures, StreamFigures};
+use super::keep::AudioKept;
 use super::said;
 use crate::verifications::{Answer, Line};
 use crate::Failure;
@@ -97,6 +98,10 @@ pub struct MediaReport {
     pub figures: Figures,
     pub findings: Vec<KindCount>,
     pub hops: Vec<HopCount>,
+    /// What the cell kept of what its listeners heard, where its lane asked
+    /// for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_kept: Option<AudioKept>,
 }
 
 /// The media of `runs` off `trace`, judged against `negotiated` (the
@@ -142,6 +147,7 @@ pub fn judge(
                 refused: f.refused,
             })
             .collect(),
+        audio_kept: None,
     };
     (media, failures)
 }

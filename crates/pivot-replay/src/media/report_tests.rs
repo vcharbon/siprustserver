@@ -80,6 +80,7 @@ fn folded(mut fold: LegFold, now_ms: u64) -> Vec<LegRun> {
         stated: fold.stated().to_vec(),
         starts: fold.starts().to_vec(),
         ended_ms,
+        tape: Default::default(),
     };
     let bob = runs(10_000).remove(1);
     vec![alice, bob]

@@ -6,7 +6,10 @@
 //! callee's address forwards nothing, and the cell's `media` line fails; the
 //! same call on a lane that replays no media leaves no media file and no
 //! media line, and a lane that asks for media under the `verbatim` plane is
-//! refused.
+//! refused. A lane that keeps audio leaves one WAV per stream of G.711, the
+//! stream's whole length, the voice where it was heard and silence where
+//! the relay dropped it; none of opaque frames; a lane that keeps none
+//! leaves none and says nothing of it.
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
@@ -235,9 +238,37 @@ fn shape_lane() -> serde_json::Value {
     serde_json::json!({ "sdp": "rewrite", "media": "shape" })
 }
 
-/// The media cell on a lane in shape mode.
+/// A lane in shape mode that keeps every cell's audio.
+fn keeping_lane() -> serde_json::Value {
+    serde_json::json!({ "sdp": "rewrite", "media": "shape", "keep_audio": "all" })
+}
+
+/// The media cell on a lane in shape mode that keeps its audio.
 fn shape() -> Cell {
-    (fixture(CELL), shape_lane())
+    (fixture(CELL), keeping_lane())
+}
+
+/// The samples of the WAV file `stream` names in the bundle at `out`.
+fn kept(out: &Path, stream: &serde_json::Value) -> Vec<i16> {
+    let file = stream["audio"]["file"].as_str().unwrap_or_else(|| panic!("a file: {stream}"));
+    let bytes = std::fs::read(out.join(file)).expect("the file it names");
+    assert_eq!(&bytes[..4], b"RIFF", "{file}");
+    bytes[44..].chunks(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])).collect()
+}
+
+/// Each 20 ms of `samples`: `.` where every sample is silent, `v` else.
+fn frames(samples: &[i16]) -> String {
+    samples.chunks(160).map(|f| if f.iter().all(|s| *s == 0) { '.' } else { 'v' }).collect()
+}
+
+/// That the bundle at `out` keeps no audio and its `media.json` says none.
+fn keeps_none(out: &Path) {
+    assert!(!out.join("media").exists(), "no kept audio under {}", out.display());
+    let media = media(out);
+    assert!(media.get("audio_kept").is_none(), "{media}");
+    for stream in media["figures"]["streams"].as_array().expect("its streams") {
+        assert!(stream.get("audio").is_none(), "{stream}");
+    }
 }
 
 /// The media cell, alice's stream due 20 ms after her INVITE, long before
@@ -299,6 +330,18 @@ fn each_endpoint_hears_the_other_through_the_relay_and_its_figures_are_the_relay
     for hop in media["hops"].as_array().expect("its hops") {
         assert_eq!(hop["forwarded"], hop["sent"], "{hop}");
     }
+    assert_eq!(
+        media["audio_kept"],
+        serde_json::json!({"level": "all", "max_bytes": 8 << 20, "dropped_streams": 0})
+    );
+    for s in streams {
+        let samples = kept(&bundles[0], s);
+        assert_eq!(s["audio"]["samples"].as_u64(), Some(30 * 160), "its 30 packets: {s}");
+        assert_eq!((samples.len(), &s["audio"]["rate"]), (30 * 160, &8000.into()), "{s}");
+        assert_eq!(s["audio"]["starts_after_due_ms"], s["first_sent_ms"], "{s}");
+        let heard = frames(&samples);
+        assert_eq!(heard.matches('v').count(), 30, "every packet heard is the voice: {heard}");
+    }
 }
 
 #[test]
@@ -324,6 +367,12 @@ fn a_relay_never_told_the_callee_s_address_cuts_both_streams_and_fails_the_media
         })
         .collect();
     assert_eq!(lost, [(0, true, true), (1, true, true)], "{verdict:#}");
+    let media = media(&bundles[0]);
+    for s in media["figures"]["streams"].as_array().expect("its streams") {
+        let samples = kept(&bundles[0], s);
+        assert_eq!(samples.len(), 30 * 160, "the stream's whole length: {s}");
+        assert_eq!(frames(&samples), ".".repeat(30), "what the relay dropped is silent: {s}");
+    }
 }
 
 #[test]
@@ -339,6 +388,7 @@ fn a_stream_due_before_the_system_stated_an_address_waits_for_it_and_is_heard_wh
         (&0.into(), &0.into(), &30.into()),
         "{alice}"
     );
+    keeps_none(&bundles[0]);
 }
 
 /// The media cell with both parties on G.729 (payload type 18, RFC 3551
@@ -368,7 +418,7 @@ fn on_g729(run: &str) -> PathBuf {
 #[test]
 fn a_g729_stream_crosses_the_relay_as_opaque_frames_of_its_size_and_timing() {
     let (cells, bundles, released) =
-        anchored_batch("g729", false, &[(on_g729("g729"), shape_lane())]);
+        anchored_batch("g729", false, &[(on_g729("g729"), keeping_lane())]);
     assert_eq!(cells[0]["exit"], 0, "{cells:?}");
     let media = media(&bundles[0]);
     let streams = media["figures"]["streams"].as_array().expect("its streams");
@@ -389,6 +439,9 @@ fn a_g729_stream_crosses_the_relay_as_opaque_frames_of_its_size_and_timing() {
     let mode = lines.iter().find(|l| l["name"] == "media-mode").expect("a media-mode line");
     let said = mode["message"].as_str().expect("its message");
     assert!(said.contains("; 2 stream(s) of G.729 carry opaque frames"), "{said}");
+    assert!(!bundles[0].join("media").exists(), "opaque frames are never kept");
+    assert_eq!(media["audio_kept"]["dropped_streams"], 0, "{media:#}");
+    assert!(streams.iter().all(|s| s.get("audio").is_none()), "{media:#}");
 }
 
 #[test]

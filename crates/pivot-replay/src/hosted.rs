@@ -34,7 +34,7 @@ use crate::lanes::preflight::carries_full_datagrams;
 use crate::lanes::{actors_on_endpoints, booking, panic_text, seed, Ran};
 use crate::media::director::Director;
 use crate::numbers::lane_numbers;
-use crate::spec::{MediaReplay, RunOverlay, SdpPlane};
+use crate::spec::{AudioKeeping, MediaReplay, RunOverlay, SdpPlane};
 use crate::sut::HostedSut;
 use crate::{audit, cancellation, run_config, sut_join, Case, Failure, RunSummary};
 
@@ -69,6 +69,9 @@ pub struct HostedLane<'a> {
     pub rtp_base: u16,
     /// What the endpoints do with media (`crate::media`).
     pub media_replay: MediaReplay,
+    /// What a shape-mode cell keeps of what its listeners heard
+    /// (`crate::media::keep`).
+    pub audio: AudioKeeping,
     /// The domain and trunk a tier-2 position composes into a URI with.
     pub domain: &'a str,
     pub trunk: &'a str,
@@ -203,6 +206,7 @@ fn body(
     let egress = bound.egress_addr(lane.egress_endpoint, case.no_dial())?;
     let agents = actors_on_endpoints(case, &bound.agents)?;
     crate::media::report::clear(lane.out_dir)?;
+    crate::media::keep::clear(lane.out_dir)?;
     let director = match lane.media_replay {
         MediaReplay::None => None,
         MediaReplay::Shape => {
@@ -260,7 +264,7 @@ fn body(
     if let Some(director) = director {
         let runs = rt.block_on(director.finish());
         if let Ok(Ok(outcome)) = &mut ran {
-            judge_media(lane.out_dir, &binder, &runs, case, &mut outcome.verdict);
+            judge_media(lane, &binder, &runs, case, &mut outcome.verdict);
         }
     }
     let wire = Wire { binder: &binder, case, addrs: &bound.addrs };
@@ -296,22 +300,33 @@ async fn shape_endpoints(
         })
         .collect();
     let plans = crate::media::plan::legs(document);
-    Director::bind(binder, plans, &ip_of, lane.rtp_base, clock).await
+    let taping = !lane.audio.level.is_none();
+    Director::bind(binder, plans, &ip_of, lane.rtp_base, clock, taping).await
 }
 
-/// The cell's media judged off `binder`'s recording: `media.json` written
-/// into `out_dir`, each stream cut or lost past the failing threshold a
-/// failure of `verdict`, and a `media.json` that cannot be written one too.
+/// The cell's media judged off `binder`'s recording: where the lane keeps
+/// audio, what each listener heard written into the lane's bundle and named
+/// in the report; `media.json` written there; each stream cut or lost past
+/// the failing threshold a failure of `verdict`, and a file that cannot be
+/// written one too.
 fn judge_media(
-    out_dir: &Path,
+    lane: &HostedLane<'_>,
     binder: &AgentBinder,
     runs: &[crate::media::director::LegRun],
     case: &Case,
     verdict: &mut pivot_interpreter::RunVerdict,
 ) {
+    let out_dir = lane.out_dir;
     let trace = binder.media_trace();
-    let (report, failures) =
+    let (mut report, failures) =
         crate::media::report::judge(&trace, runs, binder.negotiated_media(), &case.document);
+    if !lane.audio.level.is_none() {
+        if let Err(detail) =
+            crate::media::keep::keep(out_dir, &mut report, &trace, runs, lane.audio)
+        {
+            verdict.fail(pivot_interpreter::Failure::RecordingFailed { detail });
+        }
+    }
     if let Err(detail) = crate::media::report::write(out_dir, &report) {
         verdict.fail(pivot_interpreter::Failure::RecordingFailed { detail });
     }

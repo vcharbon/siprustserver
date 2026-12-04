@@ -154,6 +154,7 @@ impl Registered for PlainBatch {
             sdp: block.sdp,
             rtp_base: block.rtp_base,
             media_replay: block.media,
+            audio: block.audio(),
             domain: DOMAIN,
             trunk: "",
         };

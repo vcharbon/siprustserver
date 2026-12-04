@@ -21,12 +21,36 @@ fn reporting(span_ms: u64, reports: u64, p50_ms: u64) -> LegPlan {
 
 fn interval_of(plan: &LegPlan) -> Option<Duration> {
     let local: SocketAddr = "127.0.0.2:40000".parse().unwrap();
-    config(plan, local).stream.reports.map(|reports| reports.interval)
+    config(plan, local, false).stream.reports.map(|reports| reports.interval)
 }
 
 fn limit_of(plan: &LegPlan) -> Option<u64> {
     let local: SocketAddr = "127.0.0.2:40000".parse().unwrap();
-    config(plan, local).stream.reports.and_then(|reports| reports.limit)
+    config(plan, local, false).stream.reports.and_then(|reports| reports.limit)
+}
+
+/// A director of one leg, A, whose endpoint is bound at `local` on `net`,
+/// taping what it hears where `taping`.
+async fn director_at(
+    net: &sip_net_testkit::SimulatedSignalingNetwork,
+    local: SocketAddr,
+    taping: bool,
+) -> Director {
+    use sip_net::{BindUdpOpts, SignalingNetwork};
+
+    let plan = crate::media::fold::tests::fold(0).plan().clone();
+    let rtp = net.bind_udp(BindUdpOpts::new(local, 1024)).await.unwrap();
+    let player = Player::new(rtp, config(&plan, local, taping)).unwrap();
+    let leg = Leg {
+        local,
+        player: Mutex::new(Some(player)),
+        voice: reference_clip(ClipName::Alice),
+        fold: Mutex::new(LegFold::new(plan)),
+        plays: Mutex::default(),
+    };
+    let legs = BTreeMap::from([("A".into(), Arc::new(leg))]);
+    let inner = Inner { clock: Clock::test_at(0), legs, taping };
+    Director { inner: Arc::new(inner), next_port: 0 }
 }
 
 #[test]
@@ -48,24 +72,11 @@ fn an_endpoint_sends_at_most_the_reports_its_stream_s_capture_shows() {
 
 #[tokio::test(start_paused = true)]
 async fn finish_counts_the_packets_each_play_withheld_through_its_fold_s_acts() {
-    use crate::media::fold::tests::{fold, invite, message, sdp};
-    use sip_net::{BindUdpOpts, SignalingNetwork};
+    use crate::media::fold::tests::{invite, message, sdp};
 
     let net = sip_net_testkit::SimulatedSignalingNetwork::new(1);
     let local: SocketAddr = "192.0.2.10:40000".parse().unwrap();
-    let plan = fold(0).plan().clone();
-    let rtp = net.bind_udp(BindUdpOpts::new(local, 1024)).await.unwrap();
-    let player = Player::new(rtp, config(&plan, local)).unwrap();
-    let leg = Leg {
-        local,
-        player: Mutex::new(Some(player)),
-        voice: reference_clip(ClipName::Alice),
-        fold: Mutex::new(LegFold::new(plan)),
-        plays: Mutex::default(),
-    };
-    let inner =
-        Inner { clock: Clock::test_at(0), legs: BTreeMap::from([("A".into(), Arc::new(leg))]) };
-    let director = Director { inner: Arc::new(inner), next_port: 0 };
+    let director = director_at(&net, local, false).await;
     let tap = director.tap();
     let pause = |ms| tokio::time::sleep(Duration::from_millis(ms));
 
@@ -89,6 +100,52 @@ async fn finish_counts_the_packets_each_play_withheld_through_its_fold_s_acts() 
         })
         .collect();
     assert_eq!(withheld, [10], "200 ms closed at a 20 ms packet time");
+}
+
+/// The PCMU packet `seq` of source 7 at timestamp `160 * seq`, its payload
+/// 160 octets of `octet`.
+fn pcmu(seq: u16, octet: u8) -> Vec<u8> {
+    use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
+
+    let header = RtpHeader {
+        marker: false,
+        payload_type: PayloadType::new(0).unwrap(),
+        seq: Seq::new(seq),
+        timestamp: Timestamp::new(160 * u32::from(seq)),
+        ssrc: Ssrc::new(7),
+        csrcs: &[],
+        extension: None,
+        padding: 0,
+    };
+    let mut buf = vec![0; 12 + 160];
+    header.write(&[octet; 160], &mut buf).unwrap();
+    buf
+}
+
+#[tokio::test(start_paused = true)]
+async fn finish_hands_back_what_an_endpoint_heard_where_it_tapes_and_nothing_where_it_does_not() {
+    use sip_net::{BindUdpOpts, SignalingNetwork};
+
+    for taping in [true, false] {
+        let net = sip_net_testkit::SimulatedSignalingNetwork::new(1);
+        let local: SocketAddr = "192.0.2.10:40000".parse().unwrap();
+        let director = director_at(&net, local, taping).await;
+        let far = net.bind_udp(BindUdpOpts::new("192.0.2.1:30000".parse().unwrap(), 1024));
+        let far = far.await.unwrap();
+        for seq in [1, 2] {
+            far.send_to(&pcmu(seq, 0x80), local).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let runs = director.finish().await;
+        let taped: Vec<(u32, u16, u32, usize)> = runs[0]
+            .tape
+            .packets
+            .iter()
+            .map(|p| (p.ssrc.get(), p.seq.get(), p.timestamp.get(), p.samples.len()))
+            .collect();
+        let want = if taping { vec![(7, 1, 160, 160), (7, 2, 320, 160)] } else { Vec::new() };
+        assert_eq!(taped, want, "taping: {taping}");
+    }
 }
 
 #[test]
