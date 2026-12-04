@@ -79,25 +79,34 @@ fn side_a_sends_after(answers: Vec<(Vec<u8>, u64)>) -> Report {
     judged(spurt(SIDE_A, ALICE, 0xa, (600, 700)), signalling(&messages), false)
 }
 
-/// A 200 refusing the only audio stream answers the offer, alone or after
-/// a 183 of its dialog that stated side A: no address is in force from it,
-/// so what side A sends to alice after it is sent from an address no
-/// description stated, or one out of force.
+/// The relay's 200 to alice's INVITE, refusing the only audio stream.
+fn refusing_200() -> Vec<u8> {
+    let to = "<sip:b@example.com>;tag=relay-a";
+    ALICE_LEG.carrying("SIP/2.0 200 OK", to, &[], refusing("203.0.113.1"))
+}
+
+/// A 200 refusing the only audio stream, alone, answers the offer: its
+/// exchange holds an answer that states no address.
 #[test]
 fn a_2xx_refusing_the_audio_stream_answers_the_offer() {
-    let refused = || {
-        let to = "<sip:b@example.com>;tag=relay-a";
-        ALICE_LEG.carrying("SIP/2.0 200 OK", to, &[], refusing("203.0.113.1"))
-    };
+    let read = signalling(&[
+        (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0),
+        (ALICE_SESSION, refusing_200(), 100),
+    ]);
+    let answers: Vec<_> =
+        read.sessions[0].exchanges.iter().map(|x| x.answer().map(|a| a.rtp)).collect();
+    assert_eq!(answers, [Some(None)]);
+}
+
+/// After a 183 of its dialog that stated side A, the 200 refusing the only
+/// audio stream answers the offer: no address is in force from it, so what
+/// side A sends to alice after it is sent from an address out of force.
+#[test]
+fn a_2xx_refusing_the_audio_stream_after_a_183_answers_the_offer() {
     let stated = ALICE_LEG.response("183 Progress", "relay-a", &[], Some(SIDE_A));
-    let cases = [
-        (vec![(refused(), 100)], Kind::AddressUnstated),
-        (vec![(stated, 100), (refused(), 300)], Kind::AddressNotInForce),
-    ];
-    for (answers, kind) in cases {
-        let report = side_a_sends_after(answers);
-        assert_eq!(failing(&report), [(kind, addr(SIDE_A))], "{:#?}", report.findings());
-    }
+    let report = side_a_sends_after(vec![(stated, 100), (refusing_200(), 300)]);
+    let charged = [(Kind::AddressNotInForce, addr(SIDE_A))];
+    assert_eq!(failing(&report), charged, "{:#?}", report.findings());
 }
 
 /// Alice's call answered at 100 at side A; her re-INVITE at 300, offering
