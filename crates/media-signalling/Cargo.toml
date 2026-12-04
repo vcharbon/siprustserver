@@ -19,3 +19,6 @@ workspace = true
 rtp-rules = { path = "../rtp-rules" }
 rtp-wire = { path = "../rtp-wire" }
 sip-message = { path = "../sip-message", features = ["sniff"] }
+
+[dev-dependencies]
+rtp-trace = { path = "../rtp-trace" }

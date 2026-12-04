@@ -2878,6 +2878,7 @@ name = "media-signalling"
 version = "0.1.0"
 dependencies = [
  "rtp-rules",
+ "rtp-trace",
  "rtp-wire",
  "sip-message",
 ]

@@ -1,6 +1,8 @@
 //! The integration tests of `media-signalling`: a session's offers and
 //! answers, a refused re-offer, its end, sessions kept apart by their key,
-//! and the early dialogs of a forked INVITE.
+//! the early dialogs of a forked INVITE, and a call's packets judged
+//! against what its SIP negotiated.
 
 mod early;
+mod judged;
 mod sessions;

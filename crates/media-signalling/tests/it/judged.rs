@@ -1,0 +1,308 @@
+//! A call's SIP read into its signalling, and its packets judged against it
+//! by the media rules: alice's leg with a relay's side A, and the relay's
+//! leg from its side B to the callee, which forks it into early dialogs
+//! (RFC 3261 §13.2.1). Before the 2xx one early dialog at most is in force
+//! for side B: the relay owes the forwarding of its party's packets alone,
+//! where the answer in force lets them cross, from the instant that answer
+//! is known. A fork not in force speaks under its own answer (RFC 3264 §6),
+//! charged only what that answer closes.
+
+use std::net::SocketAddr;
+
+use media_signalling::{Message, Reading};
+use rtp_rules::{check, Elements, Formats, Instants, Kind, Options, Report, Signalling};
+use rtp_trace::{Fate, MediaRecord, MediaTrace, Seen};
+use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
+
+const ALICE: &str = "192.0.2.10:49170";
+const SIDE_A: &str = "203.0.113.1:30000";
+const SIDE_B: &str = "203.0.113.1:30002";
+const FORK_A: &str = "198.51.100.20:5004";
+const FORK_B: &str = "198.51.100.30:5006";
+const BOB: &str = "198.51.100.40:5008";
+
+fn addr(text: &str) -> SocketAddr {
+    text.parse().unwrap()
+}
+
+/// A description received at `at`, PCMU, `sendrecv`.
+fn sdp(at: &str) -> String {
+    let at = addr(at);
+    let (ip, port) = (at.ip(), at.port());
+    format!(
+        "v=0\r\no=- 1 1 IN IP4 {ip}\r\ns=-\r\nc=IN IP4 {ip}\r\nt=0 0\r\nm=audio {port} RTP/AVP 0\r\n"
+    )
+}
+
+/// One leg's messages: its Call-ID and its caller's From value.
+#[derive(Clone, Copy)]
+struct Leg {
+    call_id: &'static str,
+    caller: &'static str,
+}
+
+/// Alice's leg, toward the relay's side A.
+const ALICE_LEG: Leg = Leg { call_id: "leg-a", caller: "<sip:a@example.com>;tag=alice" };
+
+/// The relay's leg from its side B, toward the callee.
+const RELAY_LEG: Leg = Leg { call_id: "leg-b", caller: "<sip:a@example.com>;tag=relay-b" };
+
+impl Leg {
+    /// A message: `start` its start line, `to` its To value, `lines` its
+    /// other header lines, a description received at `described` where
+    /// given.
+    fn message(self, start: &str, to: &str, lines: &[&str], described: Option<&str>) -> Vec<u8> {
+        let body = described.map(sdp).unwrap_or_default();
+        let content_type = if body.is_empty() {
+            String::new()
+        } else {
+            "Content-Type: application/sdp\r\n".into()
+        };
+        let lines: String = lines.iter().map(|l| format!("{l}\r\n")).collect();
+        format!(
+            "{start}\r\nVia: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK1\r\nFrom: {}\r\n\
+             To: {to}\r\nCall-ID: {}\r\nCSeq: 1 INVITE\r\n{lines}{content_type}\
+             Content-Length: {}\r\n\r\n{body}",
+            self.caller,
+            self.call_id,
+            body.len()
+        )
+        .into_bytes()
+    }
+
+    /// The initial INVITE, offering a stream received at `offer`.
+    fn invite(self, offer: &str) -> Vec<u8> {
+        self.message("INVITE sip:b@example.com SIP/2.0", "<sip:b@example.com>", &[], Some(offer))
+    }
+
+    /// The response `status` of the dialog `tag` to the INVITE, with
+    /// `lines`, answering with a stream received at `answer` where given.
+    fn response(self, status: &str, tag: &str, lines: &[&str], answer: Option<&str>) -> Vec<u8> {
+        let to = format!("<sip:b@example.com>;tag={tag}");
+        self.message(&format!("SIP/2.0 {status}"), &to, lines, answer)
+    }
+}
+
+/// The session alice's leg is read into.
+const ALICE_SESSION: u8 = 0;
+
+/// The session the relay's leg is read into.
+const RELAY_SESSION: u8 = 1;
+
+/// The signalling of `messages`, each read into the session its key names,
+/// sent at its instant and delivered 100 ms later.
+fn signalling(messages: &[(u8, Vec<u8>, u64)]) -> Signalling {
+    let mut reading: Reading<u8> = Reading::new();
+    for (session, raw, sent_ms) in messages {
+        let at = Instants { sent_ms: *sent_ms, delivered_ms: Some(sent_ms + 100) };
+        reading.feed(*session, &Message { raw, at });
+    }
+    reading.finish().unwrap().0
+}
+
+/// One packet on the wire.
+#[derive(Debug, Clone)]
+struct Sent {
+    at_ms: u64,
+    from: SocketAddr,
+    to: SocketAddr,
+    bytes: Vec<u8>,
+}
+
+/// `from`'s PCMU packets to `to`, of `ssrc`, every 20 ms from `start_ms`
+/// before `until_ms`, the first marked.
+fn spurt(from: &str, to: &str, ssrc: u32, (start_ms, until_ms): (u64, u64)) -> Vec<Sent> {
+    (start_ms..until_ms)
+        .step_by(20)
+        .enumerate()
+        .map(|(i, at_ms)| {
+            let header = RtpHeader {
+                marker: i == 0,
+                payload_type: PayloadType::new(0).unwrap(),
+                seq: Seq::new(1000 + u16::try_from(i).unwrap()),
+                timestamp: Timestamp::new(8000 + 8 * u32::try_from(at_ms).unwrap()),
+                ssrc: Ssrc::new(ssrc),
+                csrcs: &[],
+                extension: None,
+                padding: 0,
+            };
+            let mut buf = [0u8; 1500];
+            let len = header.write(&[0xd5; 160], &mut buf).unwrap();
+            Sent { at_ms, from: addr(from), to: addr(to), bytes: buf[..len].to_vec() }
+        })
+        .collect()
+}
+
+/// The relay's copy of each of `sent` out of `port` toward `to`, a
+/// millisecond after its send.
+fn relayed(sent: &[Sent], port: &str, to: &str) -> Vec<Sent> {
+    let copy = |s: &Sent| Sent { at_ms: s.at_ms + 1, from: addr(port), to: addr(to), ..s.clone() };
+    sent.iter().map(copy).collect()
+}
+
+/// `sent` judged against `signalling` on the paused clock, through the
+/// relay's two sides paired from the start when `through_relay`.
+fn judged(mut sent: Vec<Sent>, signalling: Signalling, through_relay: bool) -> Report {
+    sent.sort_by_key(|s| s.at_ms);
+    let records = sent.iter().enumerate().map(|(i, s)| {
+        let stamp = 2 * u64::try_from(i).unwrap();
+        MediaRecord {
+            stamp,
+            at_ms: s.at_ms,
+            from: s.from,
+            to: s.to,
+            seen: Seen::read(&s.bytes).unwrap(),
+            fate: Fate::Delivered { stamp: stamp + 1, at_ms: s.at_ms + 1 },
+        }
+    });
+    let elements = match through_relay {
+        true => Elements::none().with_pair(addr(SIDE_A), addr(SIDE_B), 0),
+        false => Elements::none(),
+    };
+    let options = Options {
+        formats: Formats::rfc3551(),
+        signalling: Some(signalling),
+        elements,
+        ..Options::assert_exact()
+    };
+    check(&MediaTrace::new(records.collect()), options)
+}
+
+/// The gating findings of `report`: kind and the address charged, sorted.
+fn failing(report: &Report) -> Vec<(Kind, SocketAddr)> {
+    let mut failing: Vec<(Kind, SocketAddr)> =
+        report.failing().map(|f| (f.kind, f.charged())).collect();
+    failing.sort();
+    failing
+}
+
+/// What the relay kept of the packets that reached it: kind, source and
+/// count.
+fn kept(report: &Report) -> Vec<(Kind, SocketAddr, u64)> {
+    let kept =
+        |kind: &Kind| matches!(kind, Kind::PassThroughNotForwarded | Kind::PassThroughDropped);
+    report.findings().iter().filter(|f| kept(&f.kind)).map(|f| (f.kind, f.from, f.count)).collect()
+}
+
+/// The relay's leg offered at 0 and forked: fork A's 183 claims early media
+/// at 100, fork B's answers at 200 with `fork_b_lines` and claims nothing,
+/// so fork A's stays in force.
+fn fork_a_in_force(fork_b_lines: &[&str]) -> Vec<(u8, Vec<u8>, u64)> {
+    let claims = ["P-Early-Media: sendrecv"];
+    vec![
+        (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 0),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &claims, Some(FORK_A)), 100),
+        (
+            RELAY_SESSION,
+            RELAY_LEG.response("183 Progress", "fork-b", fork_b_lines, Some(FORK_B)),
+            200,
+        ),
+    ]
+}
+
+/// Fork B, never in force, sends early media under its own answer: it is
+/// charged nothing, and side B is still held to fork A's, the one in force.
+#[test]
+fn a_fork_not_in_force_is_charged_nothing_for_speaking_under_its_own_answer() {
+    let sent = [
+        spurt(FORK_B, SIDE_B, 0xb, (400, 500)),
+        spurt(FORK_A, SIDE_B, 0xa, (400, 500)),
+        spurt(SIDE_B, FORK_A, 0xc, (400, 500)),
+    ]
+    .concat();
+    let report = judged(sent, signalling(&fork_a_in_force(&[])), false);
+    assert_eq!(failing(&report), [], "{:#?}", report.findings());
+}
+
+/// Fork B's own `P-Early-Media: recvonly` closes its sending: what it
+/// sends is charged to it, as to any party.
+#[test]
+fn a_fork_not_in_force_is_charged_what_its_own_answer_closes() {
+    let sent = spurt(FORK_B, SIDE_B, 0xb, (400, 500));
+    let messages = fork_a_in_force(&["P-Early-Media: recvonly"]);
+    let report = judged(sent, signalling(&messages), false);
+    assert_eq!(failing(&report), [(Kind::DirectionClosed, addr(FORK_B))]);
+}
+
+/// Fork B sends under its own answer from 400 to 500, then claims early
+/// media at 600 and comes in force: what it sent before is charged
+/// nothing.
+#[test]
+fn a_fork_that_speaks_before_it_comes_in_force_is_charged_nothing() {
+    let claims = ["P-Early-Media: sendrecv"];
+    let mut messages = fork_a_in_force(&[]);
+    messages.push((RELAY_SESSION, RELAY_LEG.response("180 Ringing", "fork-b", &claims, None), 600));
+    let sent = spurt(FORK_B, SIDE_B, 0xb, (400, 500));
+    let report = judged(sent, signalling(&messages), false);
+    assert_eq!(failing(&report), [], "{:#?}", report.findings());
+}
+
+/// Alice's leg answered by the relay's 183 at 150; the relay's leg forked:
+/// fork B answers first at 100, then fork A claims early media at 200 and
+/// comes in force for side B, known there at 300.
+fn fork_b_displaced() -> Signalling {
+    let claims = ["P-Early-Media: sendrecv"];
+    signalling(&[
+        (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0),
+        (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 1),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-b", &[], Some(FORK_B)), 100),
+        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a", &[], Some(SIDE_A)), 150),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &claims, Some(FORK_A)), 200),
+    ])
+}
+
+/// Fork B, displaced, still sends; the relay forwards fork A's media alone
+/// and drops fork B's. The relay owed it nothing: a note.
+#[test]
+fn a_fork_not_in_force_that_the_relay_drops_charges_the_relay_nothing() {
+    let fork_a = spurt(FORK_A, SIDE_B, 0xa, (600, 700));
+    let to_alice = relayed(&fork_a, SIDE_A, ALICE);
+    let fork_b = spurt(FORK_B, SIDE_B, 0xb, (600, 700));
+    let report = judged([fork_a, to_alice, fork_b].concat(), fork_b_displaced(), true);
+    assert_eq!(failing(&report), [], "{:#?}", report.findings());
+    assert_eq!(kept(&report), [(Kind::PassThroughDropped, addr(FORK_B), 5)]);
+}
+
+/// Fork B, displaced, still sends, and the relay forwards it to alice in
+/// place of fork A, silent: an element's copies are judged by their
+/// addresses (ADR-0072 §7), and side A toward alice is in force, so no one
+/// is charged.
+#[test]
+fn a_fork_not_in_force_that_the_relay_forwards_charges_no_one() {
+    let fork_b = spurt(FORK_B, SIDE_B, 0xb, (600, 700));
+    let to_alice = relayed(&fork_b, SIDE_A, ALICE);
+    let report = judged([fork_b, to_alice].concat(), fork_b_displaced(), true);
+    assert_eq!(failing(&report), [], "{:#?}", report.findings());
+    assert_eq!(kept(&report), []);
+}
+
+/// Bob's 183 at 302 states `P-Early-Media: recvonly`, which the relay's 183
+/// to alice repeats, and his 200 at 2802 answers `sendrecv`. From the 183's
+/// delivery at 402 alice's media toward bob is owed: the relay that drops
+/// it at 602 is charged `not-forwarded` on side A. Bob's own media toward
+/// alice the header closes: bob is charged for sending it, and the relay
+/// owed it nothing.
+#[test]
+fn early_media_the_answer_in_force_lets_cross_is_owed_before_a_2xx_that_answers_otherwise() {
+    let recvonly = ["P-Early-Media: recvonly"];
+    let signalling = signalling(&[
+        (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0),
+        (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 1),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "bob", &recvonly, Some(BOB)), 302),
+        (
+            ALICE_SESSION,
+            ALICE_LEG.response("183 Progress", "relay-a", &recvonly, Some(SIDE_A)),
+            302,
+        ),
+        (RELAY_SESSION, RELAY_LEG.response("200 OK", "bob", &[], Some(BOB)), 2802),
+        (ALICE_SESSION, ALICE_LEG.response("200 OK", "relay-a", &[], Some(SIDE_A)), 2802),
+    ]);
+    let alice = spurt(ALICE, SIDE_A, 0xa, (602, 702));
+    let bob = spurt(BOB, SIDE_B, 0xb, (602, 702));
+    let report = judged([alice, bob].concat(), signalling, true);
+    let charged =
+        [(Kind::DirectionClosed, addr(BOB)), (Kind::PassThroughNotForwarded, addr(SIDE_A))];
+    assert_eq!(failing(&report), charged, "{:#?}", report.findings());
+    let kept_bob = (Kind::PassThroughDropped, addr(BOB), 5);
+    assert_eq!(kept(&report), [(Kind::PassThroughNotForwarded, addr(ALICE), 5), kept_bob]);
+}
