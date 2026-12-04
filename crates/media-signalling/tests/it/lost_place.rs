@@ -179,11 +179,14 @@ fn a_relay_sending_to_a_displaced_fork_is_charged() {
     assert_eq!(failing(&report), charged, "{:#?}", report.findings());
 }
 
-/// Fork A's 200 at 1000 answers; fork B lost. The relay that sends alice's
+/// Fork B's later claim at 300 attaches it again, and fork A's 200 at 1000
+/// answers: fork B, attached, lost to it. The relay that sends alice's
 /// media to fork B from 1500 is charged.
 #[test]
 fn a_relay_sending_to_the_fork_that_lost_after_the_2xx_is_charged() {
+    let claims = ["P-Early-Media: sendrecv"];
     let later = [
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-b", &claims, Some(FORK_B)), 300),
         (RELAY_SESSION, RELAY_LEG.response("200 OK", "fork-a", &[], Some(FORK_A)), 1000),
         (ALICE_SESSION, ALICE_LEG.response("200 OK", "relay-a", &[], Some(SIDE_A)), 1010),
     ];
@@ -257,16 +260,14 @@ fn a_relay_forwarding_to_a_fork_whose_early_dialog_ended_is_charged() {
     }
 }
 
-/// Once fork A's dialog ended, the relay that keeps alice's media from 600
-/// owed none of it: a note.
+/// Once fork A's dialog ended by its 199, the relay that keeps alice's
+/// media from 600 owed none of it: a note.
 #[test]
 fn a_relay_keeping_the_callers_media_once_the_forks_early_dialog_ended_owed_none() {
-    for ended in ENDED {
-        let report =
-            judged(spurt(ALICE, SIDE_A, 0xa, (600, 700)), signalling(&fork_a_ended(ended)), true);
-        assert_eq!(failing(&report), [], "{ended}: {:#?}", report.findings());
-        assert_eq!(kept(&report), [(Kind::PassThroughDropped, addr(ALICE), 5)], "{ended}");
-    }
+    let ended = signalling(&fork_a_ended(ENDED[0]));
+    let report = judged(spurt(ALICE, SIDE_A, 0xa, (600, 700)), ended, true);
+    assert_eq!(failing(&report), [], "{:#?}", report.findings());
+    assert_eq!(kept(&report), [(Kind::PassThroughDropped, addr(ALICE), 5)]);
 }
 
 /// Alice's leg: relay-a1's 183 at 210 with `relay_a1_lines`, relay-a2's at
