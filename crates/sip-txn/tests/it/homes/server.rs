@@ -63,6 +63,28 @@ async fn a_cancel_on_the_second_home_is_answered_200_and_487_from_it() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_stateless_answer_to_an_invite_on_the_second_home_leaves_from_it() {
+    let mut node = Node::spawn("homes-stateless-answer").await;
+    let call = ("z9hG4bK-in-stateless", "in-stateless@198.51.100.10");
+    node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
+    elapse_ms(20).await;
+    node.request_on_second();
+
+    let busy = node_response(486, "Busy Here", call);
+    node.txn.send_stateless_response(busy, addr(PEER)).await.unwrap();
+    elapse_ms(20).await;
+    let out = node.received();
+    assert_eq!(wire_of(&out), ["486 INVITE"], "named no home, it leaves from the request's");
+    assert_all_from_second(&out);
+
+    node.send(SECOND, &peer_request("ACK", SECOND, call, Some("node"))).await;
+    elapse_ms(50).await;
+    let _ = node.handed_up();
+    assert!(node.received().is_empty());
+    node.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_malformed_request_on_the_second_home_is_refused_from_it_naming_it() {
     let mut node = Node::spawn("homes-parse-refusal").await;
     node.harness.waive(

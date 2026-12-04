@@ -10,6 +10,7 @@
 
 mod boundary;
 mod client;
+mod held;
 mod server;
 mod unserved;
 
@@ -48,6 +49,14 @@ pub struct Node {
 /// The layer's configuration in these scenarios: nothing held.
 pub fn config() -> TransactionConfig {
     TransactionConfig::new(Arc::new(IdGen::seeded(0x5EC0)))
+}
+
+/// The configuration of a consumer that releases what it holds, at the
+/// B2BUA's bounds: the ACK of a non-2xx final and a CANCEL's answers held
+/// up to the §17.2.1 bound each.
+pub fn held() -> TransactionConfig {
+    let bound = sip_txn::timers::TRYING_BOUND;
+    TransactionConfig { ack_bound_ms: bound, cancel_bound_ms: bound, ..config() }
 }
 
 impl Node {
