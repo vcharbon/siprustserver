@@ -5,6 +5,7 @@
 mod across;
 mod boundary;
 mod budget;
+mod identity;
 mod in_dialog;
 mod no_call;
 mod prack;

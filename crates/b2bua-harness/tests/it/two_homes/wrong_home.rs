@@ -73,6 +73,62 @@ impl Stated {
         self.request("INFO", target, from, cseq, branch)
     }
 
+    /// An initial INVITE `from` sends under alice's Call-ID and From-tag at
+    /// `cseq` on `branch`, to `target`: its To bears no tag.
+    pub(super) fn initial_invite(
+        &self,
+        target: &str,
+        from: &Agent,
+        cseq: u32,
+        branch: &str,
+    ) -> Vec<u8> {
+        let to = self.to.split(";tag=").next().unwrap_or(&self.to);
+        format!(
+            "INVITE {target} SIP/2.0\r\n\
+             Via: SIP/2.0/UDP {via};branch=z9hG4bK-{branch}\r\n\
+             Max-Forwards: 70\r\n\
+             From: {from_header}\r\n\
+             To: {to}\r\n\
+             Call-ID: {call_id}\r\n\
+             CSeq: {cseq} INVITE\r\n\
+             Contact: <sip:{name}@{via}>\r\n\
+             Content-Length: 0\r\n\r\n",
+            via = from.addr(),
+            name = from.name(),
+            from_header = self.from,
+            call_id = self.call_id,
+        )
+        .into_bytes()
+    }
+
+    /// The ACK `from` owes the non-2xx final `answer` to its INVITE
+    /// [`initial_invite`](Self::initial_invite) sent to `target` on `branch`
+    /// (RFC 3261 §17.1.1.3).
+    pub(super) fn ack_of(
+        &self,
+        target: &str,
+        from: &Agent,
+        answer: &SipResponse,
+        branch: &str,
+    ) -> Vec<u8> {
+        format!(
+            "ACK {target} SIP/2.0\r\n\
+             Via: SIP/2.0/UDP {via};branch=z9hG4bK-{branch}\r\n\
+             Max-Forwards: 70\r\n\
+             From: {from_header}\r\n\
+             To: {to}\r\n\
+             Call-ID: {call_id}\r\n\
+             CSeq: {cseq} ACK\r\n\
+             Content-Length: 0\r\n\r\n",
+            via = from.addr(),
+            from_header = self.from,
+            to = stated_by_response(answer, "To").expect("the final's To"),
+            call_id = self.call_id,
+            cseq = answer.cseq().seq(),
+        )
+        .into_bytes()
+    }
+
     fn request(
         &self,
         method: &str,
