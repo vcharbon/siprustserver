@@ -121,23 +121,39 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
     within the tolerance plus the millisecond a trace's instants are rounded to.
 11. **What breaks a rule gates; what loses time is measured.** The harness checks with
     `Purpose::Measure`. A packet an element owed and kept and a sender's media before its
-    description are notes there, each counted the packet time its flow's timestamps state (20 ms
-    when they state none) in the measure of its flow: early, or kept before the first packet of
-    its flow the element forwarded, in the cut at the start; kept after it, in the loss in the
-    middle. Each figure is judged by its own thresholds in the run's `ListenerQuality`
-    (`Harness::listener_quality`), the listener judgement's, and the verdict is the worst: the cut
-    against the start window (200 ms reported, a degradation to 500 ms, failing past); the
-    longest silence in the middle, one hole, against 200 ms reported and 500 ms failing; the
-    total lost in the middle by its ratio alone to what the flow owed (1 % reported, 5 % fails),
-    and only past the 200 ms floor, its milliseconds shown and never judged. The cut and the loss
-    in the middle of a flow are two findings of its rule, `cut-at-start` and `lost-in-middle`, so
-    a waiver of one never covers the other; a failing message names each figure past its
-    threshold. No packet leaves the gate without entering the measure, whether or not a party
-    listens on its flow (appendix). A finding the measure fails is charged and waived as its rule
-    is, failing the run after the gating findings and before the listener judgement; one it
-    passes is shown. A test whose subject is that nothing is lost sets
-    `ListenerQuality::NOTHING_LOST`; the suites whose relay is simulated hold
-    `ListenerQuality::SIMULATED_RELAY` (nothing in the middle, one packet at the start).
+    description are notes there, each counted the packet time of its flow, the step most of its
+    timestamp pairs state, a pair that opens a talkspurt (marker set) left out (20 ms, the
+    player's, when none states one), in the measure of its flow: early, or kept before the first
+    packet of its flow the element forwarded, in the cut at the start; kept after it, in the loss
+    in the middle. Each figure is judged by its own thresholds in the run's measure quality
+    (`Harness::measure_quality`), and the verdict is the worst: the cut against the start window
+    (200 ms reported, a degradation to 500 ms, failing past); the longest silence in the middle,
+    one hole, against 200 ms reported and 500 ms failing; the total lost in the middle by its
+    ratio to what the flow owed (1 % reported, 5 % fails), only past the 200 ms floor. The total's
+    milliseconds are shown and judged only where the frames cannot be placed in order (a path
+    that renumbers them): there the total stands as the longest silence, the conservative
+    reading. The cut and the loss in the middle of a flow are two findings of its rule,
+    `cut-at-start` and `lost-in-middle`, so a waiver of one never covers the other, and a waiver
+    naming no kind covers neither; a failing message names each figure past its threshold. No
+    packet leaves the gate without entering the measure, whether or not a party listens on its
+    flow (appendix). A finding the measure fails is charged and waived as its rule is, failing
+    the run after the gating findings and before the listener judgement; one it passes is shown.
+12. **Every allowance states what justifies it and is bounded by exactly that.** One packet, or
+    one frame, beyond the bound fails a test; the appendix's allowance table names each with its
+    justification, its bound and that test. A cut waiver is bounded in time
+    (`WaiverScope::cut_until`, a required argument): it covers the packets sent up to the instant
+    that justifies the cut, inclusive, the answer (or the message that opens the side) reaching
+    the system, read off the wire; a packet sent after it is owed and judged as any other. The
+    listener judgement's longest silence is the longest span in the middle in which the listener
+    was owed audio and got none, whatever the cause: frames sent and not taken, time its side was
+    closed against the scenario's wish, windows heard silent or unclear; causes apart by less than
+    a frame make one span, and a hold or a closing the scenario asked for is not silence. The
+    suites whose relay is simulated hold `Harness::simulated_relay`: their measure allows nothing
+    (`ListenerQuality::NOTHING_LOST`), and their listener judgement (`SIMULATED_RELAY`) allows one
+    20 ms frame at the start, the callee's first packet, which reaches the relay before its side
+    is stated and which the rules do not count owed. A test widens the listener judgement alone
+    (`Harness::listener_quality`) or the measure alone, each widening named with its reason. A test
+    whose subject is that nothing is lost sets `ListenerQuality::NOTHING_LOST` on both.
 
 ## Consequences
 

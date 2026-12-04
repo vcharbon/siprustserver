@@ -294,9 +294,12 @@ silence. Each is judged on its own, the worst the verdict: the cut up to
 500 ms (the start window), the longest silence up to 500 ms, and the total in
 the middle by its ratio alone, up to 5 %, once past 200 ms, pass; up to 200 ms
 (and 1 %) `finish` prints the figure, beyond it prints it marked `degraded`; a
-failure names each figure past its threshold. `h.listener_quality(..)` sets other thresholds
+failure names each figure past its threshold. The longest silence is the
+longest span of the middle in which the listener got nothing it was owed,
+whatever the cause, causes apart by less than a frame one span.
+`h.listener_quality(..)` sets other thresholds
 (`ListenerQuality { reported_up_to, fails_past, start_window, .. }`,
-`ListenerQuality::NOTHING_LOST`). The same thresholds judge the media
+`ListenerQuality::NOTHING_LOST`), and `h.measure_quality(..)` those of the media
 measure: per flow, what a relay owed and kept and a party's media before its
 description, whether or not anybody listens there (ADR-0072 §11); a flow it
 fails fails the run after the media rules' gating findings and before the

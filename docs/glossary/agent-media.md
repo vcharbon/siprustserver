@@ -54,26 +54,35 @@ bound. Its figure is reported under rule `listener-heard` and waived by that rul
 listener's name. The windows a listener heard in a call run to the start of its next.
 
 **Listener quality**:
-What the listener judgement and the media measure accept, `scenario_harness::ListenerQuality`.
+What the listener judgement or the media measure accepts, `scenario_harness::ListenerQuality`.
 What was lost splits into the cut at the start (lost before the first frame taken) and the loss in
 the middle (the rest), and the figure shows both, the middle's ratio to what was owed past the
-cut, and the longest silence one loss made. Three judgements, the worst the verdict: the cut,
-reported up to 200 ms, degraded to its start window (500 ms), failing past; the longest silence,
-one hole, reported up to 200 ms, degraded to 500 ms, failing past; the total lost in the middle by
-its ratio alone, once past the 200 ms floor (reported to 1 %, degraded to 5 %, failing past), its
-milliseconds shown and never judged. A reported figure passes, printed and in the report; a
-degraded one passes advisory, under rule `listener-degraded` (`finish_collecting` returns it,
-and `collected_finding_gates` says it does not gate); a failure names each figure past its
-threshold. A run sets its own with `Harness::listener_quality`; `ListenerQuality::NOTHING_LOST`
-is for a test whose subject is that nothing is lost, `ListenerQuality::SIMULATED_RELAY` for the
-suites whose relay is simulated (nothing in the middle, one packet at the start).
+cut, and the longest silence: the longest span in the middle in which the listener was owed audio
+and got none, whatever the cause (frames not taken, time closed against the scenario's wish,
+windows heard silent or unclear), causes apart by less than a frame one span, a hold or a closing
+the scenario asked for no silence. Three judgements, the worst the verdict: the cut, reported up
+to 200 ms, degraded to its start window (500 ms), failing past; the longest silence, one hole,
+reported up to 200 ms, degraded to 500 ms, failing past; the total lost in the middle by its ratio
+alone, once past the 200 ms floor (reported to 1 %, degraded to 5 %, failing past). The total's
+milliseconds are judged only on a path that renumbers the frames, where they stand as the
+longest silence. A reported figure passes, printed and in the report; a degraded one passes
+advisory, under rule `listener-degraded` (`finish_collecting` returns it, and
+`collected_finding_gates` says it does not gate); a failure names each figure past its
+threshold. A run sets the listener judgement's with `Harness::listener_quality` and the media
+measure's with `Harness::measure_quality`, each widening named with its reason (ADR-0072 §12);
+`ListenerQuality::NOTHING_LOST` is for a test whose subject is that nothing is lost. The suites
+whose relay is simulated hold `Harness::simulated_relay`: the measure accepts nothing, the
+listener judgement (`ListenerQuality::SIMULATED_RELAY`) one 20 ms frame at the start, the
+callee's first packet, which reaches the relay before its side is stated.
 
 **Media measure**:
 What the media rules count rather than gate in a run (ADR-0072 §11): per flow, the packets an
 element owed and kept and a sender's media before its description, the flow's own packet time
-each, judged against the run's listener quality, whether or not a party listens on that flow. A
-flow's cut at the start (`cut-at-start`) and its loss in the middle (`lost-in-middle`, with its
-longest silence) are two findings, so a waiver of one never covers the other. One it fails fails
+each, judged against the run's measure quality (`Harness::measure_quality`), whether or not a
+party listens on that flow. A flow's cut at the start (`cut-at-start`) and its loss in the middle
+(`lost-in-middle`, with its longest silence) are two findings, so a waiver of one never covers
+the other, and one naming no kind covers neither. A cut is waived only up to the instant that
+justifies it (`WaiverScope::cut_until`): a packet sent after it is judged as any owed. One it fails fails
 the run after the media rules' gating findings and before the listener judgement, charged and
 waived as its rule (`media-pass-through`, `media-lifetime`) is; one it passes is printed
 (`media measure:`) and in the report.

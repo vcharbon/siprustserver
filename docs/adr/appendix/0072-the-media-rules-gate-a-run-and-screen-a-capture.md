@@ -34,14 +34,17 @@ named `<rule token>` and its name (`media-sequence` / `gap`). "Screen" is a capt
 | | dropped | note | note | note | |
 
 "Measured" is a note the measure counts (ADR §11), its flow's packet time each
-(`Report::packet_time`, the timestamp step of two audio packets numbered in a row at their clock
-rate; 20 ms for a flow that states none), judged per flow against the run's `ListenerQuality`.
-Early media is a cut at the start of its sender's flow, a `cut-at-start` finding. A
-not-forwarded packet counts on the flow into the element (`Report::kept`): kept before the
-first packet of the flow the element forwarded, a cut at the start (`cut-at-start`); kept after
-it, a loss in the middle (`lost-in-middle`), its longest run the longest silence, what reached
-the element past the cut what the flow owed. The two are findings of their own, each its shape
-for a waiver. Where the test measures, a gap on an element's copies that the packets it owes and still
+(`Report::packet_time`, the timestamp step most of the flow's pairs of audio packets numbered
+in a row state at their clock rate, a pair whose second packet opens a talkspurt left out; 20 ms
+for a flow that states none), judged per flow against the run's measure quality. Early media is
+a cut at the start of its sender's flow, a `cut-at-start` finding. A not-forwarded packet counts
+on the flow into the element (`Report::kept`, the trace's send instant of each packet of the
+cut kept): kept before the first packet of the flow the element forwarded, a cut at the start
+(`cut-at-start`); kept after it, a loss in the middle (`lost-in-middle`), its longest run the
+longest silence, what reached the element past the cut what the flow owed. The two are findings
+of their own, each its shape for a waiver. A flow's cut is split at the bound of the latest cut
+waiver on its stream: the packets sent by the bound are one finding, which the waiver covers,
+those sent after it another, judged as owed. Where the test measures, a gap on an element's copies that the packets it owes and still
 holds explain is a loss, a note: the kept packets count once, in the measure. A dropped packet
 is the element's right and counts in neither.
 
@@ -55,6 +58,24 @@ Where a party listens, the listener judgement holds what reached it to the same 
 Not-forwarded, dropped and shared are charged to the element's port the packet reached
 (`Finding::charged`); the finding stays on the packet's flow. Every other kind is charged to the
 packet's source.
+
+## The allowance table
+
+Every waiver, window, widening and fallback the measure and the listener judgement hold (ADR
+§12), with what justifies it, what bounds it, and the test that fails at one packet or one frame
+past the bound.
+
+| allowance | justified by | bounded by | fails at one more |
+| --- | --- | --- | --- |
+| cut waiver (`WaiverScope::cut_until`) | a route that withholds, or a side closed, until a message opens the way | packets sent up to the instant the B2BUA received that message, inclusive | `before_answer::one_packet_kept_after_the_200_is_outside_the_waiver_of_the_withheld_start`; `waiver::tests::a_cut_waiver_covers_the_cut_sent_by_its_bound_and_nothing_after` (1 ms after) |
+| start window, product quality (`DEFAULT`, 500 ms) | a late start a listener hears as degraded, not lost (provisional) | 500 ms, 25 packets | `before_answer::under_the_product_quality_a_cut_after_the_200_is_judged_by_its_window` (25 pass, 26 fail) |
+| the listener's start packet, simulated relay (`SIMULATED_RELAY`, 20 ms) | the callee's first packet reaches the relay before its side is stated; the rules do not count it owed, so the measure allows nothing | one 20 ms frame, the listener judgement only | `media_variant::the_suites_listener_fails_one_frame_past_the_callees_first_packet`; `quality::tests::the_simulated_relays_listener_passes_one_frame_at_the_start_and_nothing_more`; the measure: `media_variant::the_variant_fails_on_a_relay_keeping_the_callers_first_owed_packet` |
+| the hold test's packet (`media_variant::HOLD`) | the callee's first packet after its answer to the resume reaches the relay before the resume is stated on its side | one 20 ms frame of longest silence, the listener judgement only | `media_variant::the_hold_test_fails_its_listener_one_packet_past_the_resume`; the measure: `media_variant::the_hold_test_fails_on_a_relay_keeping_one_of_the_callers_packets` |
+| the ratio's floor (`reported_up_to`, 200 ms) | a total in the middle that passes unnoticed is not judged by its share of a short call | 200 ms in all, 10 packets | `kept_packet::a_relay_that_keeps_ten_owed_packets_in_a_row_passes_with_its_ratio_shown` against `…_eleven_…_fails_by_the_ratio`; `quality::tests::a_loss_within_the_floor_is_never_judged_by_its_ratio` |
+| the packet-time fallback (20 ms) | a flow whose pairs state no step is counted at the harness player's packet time | `PTIME`, and only where no pair states a step | `media_measure::tests::a_flow_that_states_no_step_counts_the_players_packet_time`; `timestamp::a_talkspurt_after_a_silence_leaves_the_flows_packet_time_at_its_step` |
+| the renumbered-path rule | frames a path renumbers cannot be placed in order | the whole loss in the middle stands as the longest silence | `quality::tests::a_path_that_renumbers_its_frames_holds_its_whole_loss_for_its_longest_silence` (500 ms degraded, 520 ms fails) |
+| the product's quality in a strict suite (`altered_path`, `kept_packet`, `before_answer`, `media_rules`) | the test's own fault, whose figure the product's thresholds judge | `ListenerQuality::DEFAULT`, never wider | `altered_path::a_window_heard_silent_and_the_loss_beside_it_are_one_silence` (520 ms); the rows above |
+| `lost-in-middle` waivers of a test's own fault (`kept_packet`, `altered_path`, `media_variant`) | the test relay keeps or alters a stated number of packets | the test asserts that number, or the figure the listener judges | `kept_packet::a_waiver_on_the_relay_covers_the_packet_it_kept` (one counted) |
 
 ## Limits
 
