@@ -576,11 +576,11 @@ async fn play(
         }
         Step::Fails { rerouted: false } => {
             forked.fails(false).await;
-            model.fails(false);
+            model.fails();
         }
         Step::Fails { rerouted: true } => {
             forked.fails_consulted().await;
-            model.fails(true);
+            model.fails();
         }
     }
     None
@@ -657,10 +657,7 @@ async fn run(
     check(&forked, &model, &case, "at the call's end");
     let report = forked.anchored.finish().await;
     let returned = streams.waived(&report);
-    let armed = model.rerouted_past_narrowing;
-    eprintln!(
-        "forked property {label}: waived returned {returned}; re-routed past a narrowing {armed}"
-    );
+    eprintln!("forked property {label}: waived returned {returned}");
     returned
 }
 
