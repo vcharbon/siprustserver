@@ -29,7 +29,7 @@ use call::TxnKind;
 use super::home::{HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::owner::Owner;
-use super::txn::{Timer, TxnRef, UnsentCancel};
+use super::txn::{HeldAs, Timer, TxnRef, UnsentCancel};
 use crate::timers::ms;
 
 /// What the release of a CANCEL's held answers does with the cancelled INVITE
@@ -150,12 +150,13 @@ impl Owner {
         }
     }
 
-    /// Send the answers held for the INVITE `held_as` names, of `_home`, the
-    /// INVITE left open ending as `invite` says; `true` when they left.
+    /// Send the answers held for the INVITE `held_as` names, of the home it
+    /// names and no other, the INVITE left open ending as `invite` says;
+    /// `true` when they left.
     pub(super) async fn release_held_cancel(
         &mut self,
         homes: &Homes,
-        (held_as, _home): (&(String, String, u32), HomeId),
+        held_as: &HeldAs,
         invite: CancelledInvite,
     ) -> bool {
         let Some(key) = self.held_cancels.get(held_as).cloned() else { return false };

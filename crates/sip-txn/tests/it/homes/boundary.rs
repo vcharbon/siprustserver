@@ -139,7 +139,8 @@ async fn a_cancel_from_the_other_network_while_the_answers_are_held_is_a_stray_t
     elapse_ms(20).await;
     assert_481_from(FIRST, &node.other_received());
 
-    let released = node.txn.release_cancel(call.1, "peer", 1, CancelledInvite::End).await;
+    let release = node.txn.release_cancel_on(call.1, "peer", 1, CancelledInvite::End, ON_SECOND);
+    let released = release.await;
     assert_eq!(released, Ok(true));
     elapse_ms(20).await;
     let out = node.received();

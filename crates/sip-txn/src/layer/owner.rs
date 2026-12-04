@@ -32,7 +32,7 @@ use super::parse_refusal::ParseRefusals;
 use super::refusals::InviteRefusals;
 use super::self_release::SelfReleaseWatch;
 use super::shrink::{shrink_idle, SHRINK_MIN_CAPACITY};
-use super::txn::{CancelWire, Timer, Transaction, TxnId, TxnRef, TxnRole};
+use super::txn::{CancelWire, HeldAs, Timer, Transaction, TxnId, TxnRef, TxnRole};
 use super::unattributed::Unattributed;
 
 /// What a transaction leaving the map leaves of its copy records (ADR-0063
@@ -137,8 +137,9 @@ pub(super) struct Owner {
     /// [`TransactionConfig::first_hop`].
     pub(super) first_hop: Option<SocketAddr>,
     /// The INVITE server transactions holding the answers to a CANCEL, by the
-    /// INVITE's Call-ID, From-tag and CSeq number (`layer::held_cancel`).
-    pub(super) held_cancels: HashMap<(String, String, u32), ServerTxnKey>,
+    /// INVITE's Call-ID, From-tag and CSeq number and the transaction's home
+    /// (`layer::held_cancel`).
+    pub(super) held_cancels: HashMap<HeldAs, ServerTxnKey>,
     /// Held answers to a CANCEL whose transaction left the map this turn,
     /// sent at its end (`layer::held_cancel`), each with its Call-ID and the
     /// home it leaves from.

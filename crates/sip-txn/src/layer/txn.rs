@@ -160,13 +160,17 @@ pub(super) enum CancelWire {
     Sent,
 }
 
+/// What held answers to a CANCEL are released by: the INVITE's Call-ID,
+/// From-tag and CSeq number, and the home of its transaction.
+pub(super) type HeldAs = (String, String, u32, HomeId);
+
 /// The answers to a CANCEL an INVITE server transaction holds: the CANCEL's
 /// 200 and the INVITE's 487, each as it leaves and where.
 pub(super) struct UnsentCancel {
     pub(super) cancel_ok: Option<(Bytes, SocketAddr)>,
     pub(super) terminated: Option<(Bytes, SocketAddr)>,
     /// The key the transaction is held under in `Owner::held_cancels`.
-    pub(super) held_as: (String, String, u32),
+    pub(super) held_as: HeldAs,
     /// The INVITE is still active, its 487 not yet its final: the release
     /// says whether it ends with it
     /// ([`TransactionConfig::consumer_ends_cancelled_reinvite`](crate::TransactionConfig)).

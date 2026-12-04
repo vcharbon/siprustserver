@@ -63,7 +63,8 @@ async fn held_cancel_answers(scenario: &str, leaving: Leaving) {
 
     match leaving {
         Leaving::Released => {
-            let released = node.txn.release_cancel(call.1, "peer", 1, CancelledInvite::End).await;
+            let end = CancelledInvite::End;
+            let released = node.txn.release_cancel_on(call.1, "peer", 1, end, ON_SECOND).await;
             assert_eq!(released, Ok(true));
             elapse_ms(20).await;
         }
