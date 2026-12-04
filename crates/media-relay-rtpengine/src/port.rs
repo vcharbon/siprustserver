@@ -60,7 +60,7 @@ struct Cookies {
 /// receives the callee side, then an `answer` of a placeholder, whose
 /// reply's port is where it receives the caller side. The offer also lists
 /// every dynamic payload number, so the relay counts no party's packet as an
-/// error for its type alone ([`description::DYNAMIC_PAYLOAD_TYPES`]); each address is the
+/// error for a dynamic type ([`description::DYNAMIC_PAYLOAD_TYPES`]); each address is the
 /// media address of the side's interface, from the settings: the relay
 /// serves an interface name it does not know on its default interface and
 /// says nothing, so a name the settings give must be one the relay has. An
