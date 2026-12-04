@@ -34,7 +34,8 @@ pub struct CallIdBudget {
     /// The datagrams one Call-ID may carry, received and sent together; the
     /// one past it trips the budget. At least 1.
     pub messages: u64,
-    /// The Call-IDs counted at once. A datagram of a Call-ID new to a full
+    /// The Call-IDs counted at once on each home: a layer of several homes
+    /// counts up to this many on each (ADR-0076). A datagram of a Call-ID new to a full
     /// map takes the place of an idle entry (no resident transaction, not
     /// muted), the one whose last message is oldest among those idle before
     /// it, and goes uncounted when none is idle. A

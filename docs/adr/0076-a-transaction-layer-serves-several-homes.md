@@ -35,8 +35,9 @@ home's name.
 
 The owner's loop takes the next datagram of any home, the homes polled in turn from a rotating
 start so a busy home starves none. With one home it awaits that endpoint's receive alone: nothing
-is allocated or copied per packet beyond what that receive does, and no home is looked up (§4
-runs on a layer of several homes alone). A closed endpoint of any home ends the owner. Every
+is allocated or copied per packet beyond what that receive does. The off-home drops of §4 run on
+a layer of several homes alone; the per-home budget's compare with the first home and the home in
+the held answers' key run on one home too, at the cost of a compare. A closed endpoint of any home ends the owner. Every
 `TransactionEvent::Message` carries the `home` its datagram arrived on. `Cancelled` carries the
 home of its INVITE's transaction, and the release of its held answers names it
 (`release_cancel_on`; `release_cancel` names the first).
@@ -78,12 +79,25 @@ by the home it arrived on:
 - A response is held to a tag only by a transaction, or a tag remembered past one, of the home it
   answers on: its own transaction's, else the one its command names.
 
-Three lookups stay unbounded, each harmless to a call of another home:
+These lookups stay unbounded; each says what another network can do through it:
 
-- The node's shared refusals: another network's INVITE of a refused identity draws the same
-  refusal toward its own sender from its own home, and its ACK ends there.
-- The unattributed index: another network's in-dialog request on a shared Call-ID holds a call's
-  self-release watch for its transaction's life at most (ADR-0014), and ends or answers nothing.
+- The shared refusal memo, keyed by branch, Call-ID and From-tag, no sent-by and no home. It is
+  shared with the socket hook that refuses before the layer, one per socket, and takes the home
+  with that hook when the hook is made per home. Until then a sender knowing the branch, Call-ID
+  and From-tag of an INVITE refused in the last 64·T1 spends that refusal's copy schedule, on one
+  home as on two: a retransmission of the refused INVITE draws no second copy of its refusal, and
+  its sender waits for Timer B if the first was lost. A node relaying neither its caller's branch
+  nor its From-tag gives another network none of the three but the Call-ID.
+- The memo's holds: an identity a live server transaction holds spares an INVITE of it, from any
+  sender and home, the hook's refusal, and the layer judges that INVITE as any other. A refusal
+  of another sender's INVITE stating a live identity is recorded beside its hold.
+- The call index a request's `callRef` reaches, a mark this node gives its call's peers: a
+  request bearing it opens a transaction of that call, which holds the call's self-release watch
+  for its life (ADR-0014); an in-dialog one raises the CSeq the dialog's BYE numbers above.
+- The parse-refusal cap and tagger, one per layer: malformed datagrams on one home spend the cap
+  every home's 400s draw from; an ACK to a 400 ends on whichever home it arrives.
+- The unattributed index: an in-dialog request on a shared Call-ID holds a call's self-release
+  watch for its transaction's life at most, and ends or answers nothing.
 - A re-offered request that is no CANCEL: one matching a transaction of another home is reported
   `Matched` and dropped, nothing sent and nothing spent.
 
@@ -104,7 +118,7 @@ response: its consumer already holds it.
 
 ## Consequences
 
-- A layer of one home looks up no home on any path.
+- A layer of one home looks up no transaction's home on any path.
 - A consumer that answers on a second home names it (`send_response_on`, `send_raw_on`,
   `release_cancel_on`); one that names none acts on the first.
 - `responses_off_home` and `copies_off_home` are read from `TransactionMetrics`; their exports
