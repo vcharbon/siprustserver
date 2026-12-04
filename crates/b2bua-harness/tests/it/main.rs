@@ -168,6 +168,7 @@ mod own_reinvite_reliable_provisionals;
 mod own_reinvite_timeout;
 mod own_request_timeout_rule;
 mod own_timer_past_bounds;
+mod parse_refusal_warning;
 mod peer_cseq_across_confirmation;
 mod peer_dialog_ending;
 mod pending_relay_at_bye;
