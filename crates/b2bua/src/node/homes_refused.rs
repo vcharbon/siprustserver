@@ -1,5 +1,6 @@
-//! Why a worker of several homes was not spawned
-//! ([`B2buaCore::spawn_homed`](super::B2buaCore::spawn_homed)).
+//! Why a worker was not spawned on the homes its configuration states
+//! ([`B2buaCore::spawn_homed`](super::B2buaCore::spawn_homed),
+//! [`B2buaCore::spawn`](super::B2buaCore::spawn)).
 
 use std::net::{IpAddr, SocketAddr};
 
@@ -17,6 +18,13 @@ pub enum HomesRefused {
         stated: usize,
         /// The endpoints given.
         given: usize,
+    },
+    /// A spawn of one endpoint given a configuration of several homes: one
+    /// endpoint serves the first home alone, so a leg on another would never
+    /// leave.
+    OneEndpoint {
+        /// The homes the configuration states.
+        stated: usize,
     },
     /// The transaction layer refused the homes, nothing spawned.
     Layer(sip_txn::SpawnError),
@@ -36,6 +44,14 @@ pub enum HomesRefused {
         /// The endpoint's local address.
         bound: SocketAddr,
     },
+}
+
+/// `config` states one home at most, all a worker of one endpoint serves.
+pub(super) fn check_one_endpoint(config: &B2buaConfig) -> Result<(), HomesRefused> {
+    match config.home_count() {
+        1 => Ok(()),
+        stated => Err(HomesRefused::OneEndpoint { stated }),
+    }
 }
 
 /// Each of `bound`, the local addresses of a worker's endpoints in their
@@ -63,6 +79,11 @@ impl std::fmt::Display for HomesRefused {
             Self::Endpoints { stated, given } => {
                 write!(f, "{stated} homes stated and {given} endpoints given: one per home")
             }
+            Self::OneEndpoint { stated } => write!(
+                f,
+                "{stated} homes stated to a spawn of one endpoint, which serves the first home \
+                 alone: a worker of several homes is spawned on one endpoint per home"
+            ),
             Self::Layer(refused) => write!(f, "the transaction layer refused the homes: {refused}"),
             Self::Replicated { stated } => write!(
                 f,

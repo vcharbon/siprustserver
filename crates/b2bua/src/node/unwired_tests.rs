@@ -58,7 +58,7 @@ pub(super) async fn unwired_core(ordinal: &str) -> B2buaCore {
         generations: None,
         rewrite_notes: None,
     };
-    B2buaCore::spawn(endpoint, deps)
+    B2buaCore::spawn(endpoint, deps).expect("one home")
 }
 
 /// With replication not wired, none of the replication parts exists.

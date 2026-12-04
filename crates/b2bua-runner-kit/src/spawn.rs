@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use b2bua::rules::ServiceDef;
-use b2bua::{B2buaCore, B2buaDeps};
+use b2bua::{B2buaCore, B2buaDeps, HomesRefused};
 use sip_net::UdpEndpoint;
 
 use crate::{ConfigCheck, RunnerBase};
@@ -16,8 +16,8 @@ impl RunnerBase {
     /// ([`ConfigCheck`]) — then spawn the core over one boxed clone of the
     /// shared endpoint, composing `services` (ADR-0016) above the defaults,
     /// and start the poll watchdog over it. `Err` is the boot refusal naming
-    /// every violated relation, or a thread's CPU time that does not read;
-    /// nothing is served then.
+    /// every violated relation, a configuration of several homes, or a
+    /// thread's CPU time that does not read; nothing is served then.
     pub fn spawn(
         &self,
         deps: B2buaDeps,
@@ -48,16 +48,18 @@ impl RunnerBase {
 
     /// The core `start` spawns over one boxed clone of the shared endpoint,
     /// once `check` and the generic relations hold, under the poll watchdog.
+    /// A configuration of several homes is refused: the runner binds one
+    /// endpoint, which serves the first home alone.
     fn spawn_checked(
         &self,
         deps: B2buaDeps,
         mut check: ConfigCheck,
-        start: impl FnOnce(Box<dyn UdpEndpoint>, B2buaDeps) -> B2buaCore,
+        start: impl FnOnce(Box<dyn UdpEndpoint>, B2buaDeps) -> Result<B2buaCore, HomesRefused>,
     ) -> Result<Arc<B2buaCore>, String> {
         check.generic(&self.env, &deps);
         check.into_result()?;
         let endpoint: Box<dyn UdpEndpoint> = Box::new(self.endpoint.clone());
-        let core = Arc::new(start(endpoint, deps));
+        let core = Arc::new(start(endpoint, deps).map_err(|refused| refused.to_string())?);
         let watchdog = poll_watchdog::Watchdog::process();
         crate::shutdown::stuck::watch_core(
             watchdog,

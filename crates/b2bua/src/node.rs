@@ -99,8 +99,10 @@ type LayerSpawned<E> = Result<(TransactionLayer, TransactionEvents), E>;
 impl B2buaCore {
     /// Build over an already-bound endpoint and spawn the router loop with no
     /// callflow services registered (the composed rule list is exactly
-    /// `default_rules()`).
-    pub fn spawn(endpoint: Box<dyn UdpEndpoint>, deps: B2buaDeps) -> Self {
+    /// `default_rules()`). Refused, nothing spawned, when the configuration
+    /// states several homes ([`HomesRefused::OneEndpoint`]): one endpoint
+    /// serves the first home alone.
+    pub fn spawn(endpoint: Box<dyn UdpEndpoint>, deps: B2buaDeps) -> Result<Self, HomesRefused> {
         Self::spawn_with_services(endpoint, deps, Vec::new())
     }
 
@@ -113,7 +115,7 @@ impl B2buaCore {
         endpoint: Box<dyn UdpEndpoint>,
         deps: B2buaDeps,
         services: Vec<ServiceDef>,
-    ) -> Self {
+    ) -> Result<Self, HomesRefused> {
         Self::spawn_with_overload(endpoint, deps, services, None)
     }
 
@@ -139,7 +141,7 @@ impl B2buaCore {
         deps: B2buaDeps,
         services: Vec<ServiceDef>,
         overload: Option<OverloadSignal>,
-    ) -> Self {
+    ) -> Result<Self, HomesRefused> {
         Self::spawn_given(
             endpoint,
             deps,
@@ -161,7 +163,7 @@ impl B2buaCore {
         services: Vec<ServiceDef>,
         overload: Option<OverloadSignal>,
         anchor: Option<crate::anchor::MediaRelay>,
-    ) -> Self {
+    ) -> Result<Self, HomesRefused> {
         Self::spawn_given(endpoint, deps, services, overload, anchor)
     }
 
@@ -173,8 +175,8 @@ impl B2buaCore {
     /// `endpoints` does not hold one endpoint per home, or, with several
     /// homes, when an endpoint is bound to another port than its home's or
     /// to another IP address than its home's but a wildcard, which names no
-    /// address to compare. Every other spawn serves the first home alone: a
-    /// route naming another fails at its send.
+    /// address to compare. The spawns of one endpoint refuse several homes,
+    /// so every home a spawned worker's configuration states is served.
     pub fn spawn_homed(
         endpoints: Vec<Box<dyn UdpEndpoint>>,
         deps: B2buaDeps,
@@ -248,29 +250,27 @@ impl B2buaCore {
     }
 
     /// The worker [`spawn_with_overload`](Self::spawn_with_overload) spawns,
-    /// given, with the `media` feature, the media relay `anchor`.
+    /// given, with the `media` feature, the media relay `anchor`: refused,
+    /// nothing spawned, when `deps`' configuration states several homes.
     pub(crate) fn spawn_given(
         endpoint: Box<dyn UdpEndpoint>,
         deps: B2buaDeps,
         services: Vec<ServiceDef>,
         overload: Option<OverloadSignal>,
         #[cfg(feature = "media")] anchor: Option<crate::anchor::MediaRelay>,
-    ) -> Self {
+    ) -> Result<Self, HomesRefused> {
+        homes_refused::check_one_endpoint(&deps.config)?;
         let layer = |_: &B2buaConfig, home, parser, txn_config| {
-            Ok::<_, std::convert::Infallible>(TransactionLayer::spawn_on(home, parser, txn_config))
+            Ok(TransactionLayer::spawn_on(home, parser, txn_config))
         };
-        let spawned = Self::spawn_over(
+        Self::spawn_over(
             (endpoint, layer),
             deps,
             services,
             overload,
             #[cfg(feature = "media")]
             anchor,
-        );
-        match spawned {
-            Ok(core) => core,
-            Err(never) => match never {},
-        }
+        )
     }
 
     /// [`spawn_given`](Self::spawn_given) over its first home's endpoint, its

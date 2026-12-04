@@ -167,7 +167,7 @@ async fn spawn_reclaimer_core(
         replication: Some(setup),
         ..crate::node::test_deps::test_deps(config, clock.clone(), 0xB2B1)
     };
-    (B2buaCore::spawn(endpoint, deps), store)
+    (B2buaCore::spawn(endpoint, deps).expect("one home"), store)
 }
 
 /// Poll `f` until it returns `true` or the real-time budget elapses. Yields a

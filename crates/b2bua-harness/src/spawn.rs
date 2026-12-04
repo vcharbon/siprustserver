@@ -227,12 +227,13 @@ fn spawned(
             None => relay,
         }
     });
-    if others.is_empty() {
-        return B2buaCore::spawn_anchored(endpoint, deps, services, overload, given);
-    }
-    let endpoints = std::iter::once(endpoint).chain(others).collect();
-    B2buaCore::spawn_homed_anchored(endpoints, deps, services, overload, given)
-        .unwrap_or_else(|refused| panic!("a test's homes: {refused}"))
+    let spawned = if others.is_empty() {
+        B2buaCore::spawn_anchored(endpoint, deps, services, overload, given)
+    } else {
+        let endpoints = std::iter::once(endpoint).chain(others).collect();
+        B2buaCore::spawn_homed_anchored(endpoints, deps, services, overload, given)
+    };
+    spawned.unwrap_or_else(|refused| panic!("a test's homes: {refused}"))
 }
 
 /// The worker on `endpoints`; no relay is given.
@@ -244,10 +245,11 @@ fn spawned(
     overload: Option<OverloadSignal>,
     _anchored: (Relay, SocketAddr),
 ) -> B2buaCore {
-    if others.is_empty() {
-        return B2buaCore::spawn_with_overload(endpoint, deps, services, overload);
-    }
-    let endpoints = std::iter::once(endpoint).chain(others).collect();
-    B2buaCore::spawn_homed(endpoints, deps, services, overload)
-        .unwrap_or_else(|refused| panic!("a test's homes: {refused}"))
+    let spawned = if others.is_empty() {
+        B2buaCore::spawn_with_overload(endpoint, deps, services, overload)
+    } else {
+        let endpoints = std::iter::once(endpoint).chain(others).collect();
+        B2buaCore::spawn_homed(endpoints, deps, services, overload)
+    };
+    spawned.unwrap_or_else(|refused| panic!("a test's homes: {refused}"))
 }

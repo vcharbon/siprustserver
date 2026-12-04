@@ -231,7 +231,8 @@ async fn node_given(
             anchor.map(|port| {
                 crate::anchor::MediaRelay::new(port, crate::anchor::NoticeAddress::new(ordinal))
             }),
-        ),
+        )
+        .expect("one home"),
         membership: view,
         store,
         cdr,

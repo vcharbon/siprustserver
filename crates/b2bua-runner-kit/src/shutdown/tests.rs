@@ -299,7 +299,7 @@ async fn worker_on(
     };
     let parked = Arc::new(AtomicBool::new(false));
     let endpoint = Closable { inner, closed, parked: parked.clone() };
-    let core = B2buaCore::spawn(Box::new(endpoint), deps);
+    let core = B2buaCore::spawn(Box::new(endpoint), deps).expect("one home");
     membership.add(Peer::new("w0", "w0").with_identity(OWN_IDENTITY));
     tokio::time::sleep(Duration::from_millis(100)).await;
     Worker { core, close, parked, membership, caller, _callee }

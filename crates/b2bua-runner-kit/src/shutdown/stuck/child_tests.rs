@@ -482,6 +482,7 @@ impl Parts<'_> {
             generations: None,
             rewrite_notes: None,
         };
-        (B2buaCore::spawn_with_services(endpoint, deps, vec![spin_service()]), store)
+        let core = B2buaCore::spawn_with_services(endpoint, deps, vec![spin_service()]);
+        (core.expect("one home"), store)
     }
 }

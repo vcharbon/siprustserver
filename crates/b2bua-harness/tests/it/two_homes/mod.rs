@@ -21,7 +21,6 @@ mod setup;
 mod sides;
 mod straggler;
 mod transfer;
-mod unserved;
 mod wrong_home;
 
 use std::net::SocketAddr;

@@ -30,3 +30,7 @@ pub(super) fn home_of(
         None => None,
     }
 }
+
+#[cfg(test)]
+#[path = "send_home_tests.rs"]
+mod tests;

@@ -1,5 +1,6 @@
 //! A worker of several homes is refused before anything is spawned: with
-//! replication wired, since a seed names no home (ADR-0077).
+//! replication wired, since a seed names no home (ADR-0077), with an endpoint
+//! bound elsewhere than its home, and on one endpoint.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -95,6 +96,46 @@ async fn an_endpoint_bound_elsewhere_than_its_home_is_refused() {
         let refused = HomesRefused::Bound { home: "south".into(), stated, bound };
         assert_eq!(spawned.err(), Some(refused));
     }
+}
+
+/// Each spawn of one endpoint given two homes, with replication wired and
+/// without: refused, naming the two homes.
+#[tokio::test(start_paused = true)]
+async fn several_homes_on_one_endpoint_are_refused_by_every_spawn_of_one() {
+    let clock = Clock::test_at(0);
+    for wired in [false, true] {
+        let deps = || async {
+            let mut deps = test_deps(config(), clock.clone(), 1);
+            if wired {
+                deps.replication = Some(replication(&clock).await);
+            }
+            deps
+        };
+        let one = || async { endpoints(&[NORTH]).await.remove(0) };
+        let refused = Some(HomesRefused::OneEndpoint { stated: 2 });
+        assert_eq!(B2buaCore::spawn(one().await, deps().await).err(), refused, "spawn");
+        let spawned = B2buaCore::spawn_with_services(one().await, deps().await, Vec::new());
+        assert_eq!(spawned.err(), refused, "spawn_with_services");
+        let spawned = B2buaCore::spawn_with_overload(one().await, deps().await, Vec::new(), None);
+        assert_eq!(spawned.err(), refused, "spawn_with_overload");
+        #[cfg(feature = "media")]
+        {
+            let spawned =
+                B2buaCore::spawn_anchored(one().await, deps().await, Vec::new(), None, None);
+            assert_eq!(spawned.err(), refused, "spawn_anchored");
+        }
+    }
+}
+
+/// A spawn of one endpoint given a configuration that states its one home
+/// spawns.
+#[tokio::test(start_paused = true)]
+async fn one_stated_home_on_one_endpoint_spawns() {
+    let mut config = config();
+    config.homes.truncate(1);
+    let deps = test_deps(config, Clock::test_at(0), 1);
+    let spawned = B2buaCore::spawn(endpoints(&[NORTH]).await.remove(0), deps);
+    assert!(spawned.is_ok(), "one home on one endpoint");
 }
 
 #[test]
