@@ -120,7 +120,7 @@ export const ReplayPicker = (
     </label>
   )
 
-/** The telephone events a leg's endpoint heard, each by its digit, one none of the scripts played and one whose end never arrived said so. */
+/** The telephone events a leg's endpoint heard, each by its digit, one no event sent answers and one whose end never arrived said so. */
 const heardEventsText = (events: readonly ReplayHeardEvent[]): string =>
   `heard ${
     events.map((event) =>

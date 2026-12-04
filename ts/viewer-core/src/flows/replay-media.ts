@@ -83,9 +83,9 @@ export interface ReplayEvent {
 }
 
 /**
- * One telephone event a leg's endpoint heard: the digit its source's script
- * played where it heard that one, whether its end arrived, and whether it is
- * none its source's script played (no digit stated then).
+ * One telephone event a leg's endpoint heard: the digit of the event its
+ * source sent that answers it, one heard for one sent, whether its end
+ * arrived, and whether no event sent answers it (no digit stated then).
  */
 export interface ReplayHeardEvent {
   readonly digit: number | undefined
