@@ -355,7 +355,7 @@ impl Owner {
     ) -> bool {
         let top_via = resp.top_via();
         let branch = top_via.branch().unwrap_or_default();
-        if !reoffer && self.arrived_off_home(branch, arrival.1) {
+        if !reoffer && homes.count() > 1 && self.arrived_off_home(branch, arrival.1) {
             return false;
         }
 
@@ -513,7 +513,8 @@ impl Owner {
     }
 
     /// Whether a response on `branch` arrived on another home than its client
-    /// transaction's, counted when it did. Such a response is dropped: its
+    /// transaction's, counted when it did; asked only of a layer of several
+    /// homes, so one of a single home looks nothing up. Such a response is dropped: its
     /// request left from that transaction's home, the address its top Via
     /// names (RFC 3261 §18.1.1), so one arriving elsewhere does not match the
     /// sent-by it would carry (§18.1.2).
