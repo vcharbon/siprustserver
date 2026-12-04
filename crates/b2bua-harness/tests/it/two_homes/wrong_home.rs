@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use b2bua_harness::{stated, stated_by_response, HomeRoutes};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
-use scenario_harness::{Agent, Dialog, ServerTxn};
+use scenario_harness::{Agent, Dialog, ServerTxn, WaiverScope};
 use sip_message::{SipMessage, SipResponse};
 
 use super::{TwoHomes, NORTH, SOUTH};
@@ -113,6 +113,15 @@ async fn hang_up(run: &TwoHomes, dialog: &mut Dialog) {
     bye.expect(200).await;
 }
 
+/// carol writes in alice's dialog and sends it to the home her own network
+/// faces, not to the target the dialog names: the deviation under test.
+fn waive_carols_writing(run: &TwoHomes) {
+    let why = "carol sends a request of alice's dialog to the south home: the deviation under test";
+    for rule in ["mid-dialog-wire-destination", "mid-dialog-tags"] {
+        run.h.waive(WaiverScope::rule(rule, why).on_party("carol").conditional());
+    }
+}
+
 fn routes(p: &super::Parties) -> HomeRoutes {
     HomeRoutes::new(NORTH).route(NORTH, p.bob, SOUTH)
 }
@@ -122,10 +131,7 @@ fn routes(p: &super::Parties) -> HomeRoutes {
 #[tokio::test(start_paused = true)]
 async fn a_bye_in_a_dialog_of_the_other_home_ends_nothing() {
     let run = TwoHomes::start("two-homes-wrong-home-bye", routes).await;
-    run.h.allow_violation(
-        "mid-dialog-tags",
-        "carol writes in alice's dialog: the deviation under test",
-    );
+    waive_carols_writing(&run);
     let (stated, mut dialog) = answered(&run).await;
     let south: SocketAddr = run.sut.home_addr(SOUTH);
     let cseq = dialog.local_cseq() + 1;
@@ -134,14 +140,16 @@ async fn a_bye_in_a_dialog_of_the_other_home_ends_nothing() {
     run.h.advance(Duration::from_millis(500)).await;
     assert_eq!(answers(&run.carol).await, vec![481], "the south home holds no leg of that dialog");
     assert!(run.bob.take_queued().await.is_none(), "no BYE reaches bob");
+    assert_eq!(run.sut.metrics().wrong_home_requests_total(), 1, "counted");
     hang_up(&run, &mut dialog).await;
     run.finish().await;
 }
 
 /// The reaper ends a call whose parties went silent one idle window after
 /// their last message (ADR-0020). carol's INFOs in alice's dialog, on the
-/// south home every 20 s, refresh nothing: the call is reaped when it would
-/// be without them, and each party answers the reaper's BYE.
+/// south home every 20 s, refresh nothing: the call is reaped at the sweep
+/// that would reap it without them, as a call of SIP-dead parties, its CDR
+/// naming the reap.
 #[tokio::test(start_paused = true)]
 async fn requests_on_the_other_home_keep_no_idle_call_alive() {
     let run = TwoHomes::start_with("two-homes-wrong-home-idle", routes, |sut| {
@@ -152,10 +160,7 @@ async fn requests_on_the_other_home_keep_no_idle_call_alive() {
         })
     })
     .await;
-    run.h.allow_violation(
-        "mid-dialog-tags",
-        "carol writes in alice's dialog: the deviation under test",
-    );
+    waive_carols_writing(&run);
     let (stated, dialog) = answered(&run).await;
     let south = run.sut.home_addr(SOUTH);
     let mut cseq = dialog.local_cseq();
@@ -169,8 +174,8 @@ async fn requests_on_the_other_home_keep_no_idle_call_alive() {
     assert_eq!(answers(&run.carol).await, vec![481; 4], "each is answered 481");
     let reaped = run.sut.cdr_records();
     assert_eq!(reaped.len(), 1, "the call is reaped at the sweep 60 s past its last message");
-    run.alice.receive("BYE").await.respond(200, "OK").await;
-    run.bob.receive("BYE").await.respond(200, "OK").await;
+    let reasons = reaped[0].events.iter().filter_map(|e| e.reason.as_deref()).collect::<Vec<_>>();
+    assert!(reasons.contains(&"reaper-stale"), "the CDR names the reap: {reasons:?}");
     run.finish().await;
 }
 
@@ -187,10 +192,7 @@ async fn requests_on_the_other_home_spend_nothing_of_the_lifetime_cap() {
         })
     })
     .await;
-    run.h.allow_violation(
-        "mid-dialog-tags",
-        "carol writes in alice's dialog: the deviation under test",
-    );
+    waive_carols_writing(&run);
     let (stated, mut dialog) = answered(&run).await;
     let south = run.sut.home_addr(SOUTH);
     let base = dialog.local_cseq();
@@ -203,6 +205,7 @@ async fn requests_on_the_other_home_spend_nothing_of_the_lifetime_cap() {
     assert_eq!(answers(&run.carol).await, vec![481; 30], "each is answered 481");
     assert_eq!(run.sut.metrics().message_cap_lifetime_crossed_total(), 0, "the cap is not crossed");
     assert!(run.bob.take_queued().await.is_none(), "nothing reaches bob");
+    assert_eq!(run.sut.metrics().wrong_home_requests_total(), 30, "each is counted");
     hang_up(&run, &mut dialog).await;
     run.finish().await;
 }

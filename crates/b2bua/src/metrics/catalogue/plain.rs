@@ -52,6 +52,10 @@ plain_counters! {
         "b2bua_late_2xx_dropped_total",
         "2xx responses the dialog gate dropped unread and unanswered, the dialog untouched: each answers an INVITE whose round on its dialog ended with no 2xx taken (rejected, or past its Timer B) and that no client transaction holds any more, so it is owed no ACK (RFC 6026 section 7.2). The peer repeats it to 64*T1 and then ends the dialog with a BYE; the transaction layer counts those its transactions absorbed on b2bua_txn_late_2xx_dropped_total",
     ) => late_2xx_dropped, bump_late_2xx_dropped, late_2xx_dropped_total;
+    WRONG_HOME_REQUESTS = (
+        "b2bua_wrong_home_requests_total",
+        "in-dialog requests that arrived on another home than the one their dialog's leg lives on (ADR-0077): each answered 481 from the home it reached, an ACK dropped, its call untouched. Zero on a node of one home; a party writing in a dialog of another network otherwise",
+    ) => wrong_home_requests, bump_wrong_home_request, wrong_home_requests_total;
     MESSAGE_CAP_LIFETIME_CROSSED = (
         "b2bua_message_cap_lifetime_crossed_total",
         "calls that crossed max_messages_per_call_lifetime: more events offered over the call's life than any healthy call sees, counted at dispatch until the call's release is queued; each is sent one verdict that ends it",
