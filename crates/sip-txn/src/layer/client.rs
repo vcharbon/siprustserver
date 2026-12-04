@@ -247,7 +247,7 @@ impl Owner {
     }
 
     pub(super) async fn fire_retransmit(&mut self, homes: &Homes, branch: &str) {
-        let (buf, dest, proceeding, paced_by, call_id) = match self.clients.get(branch) {
+        let (buf, dest, proceeding, paced_by, (call_id, home)) = match self.clients.get(branch) {
             Some(t) if t.state.is_active() => match (&t.retransmit_buf, t.destination) {
                 (Some(buf), Some(dest)) => (
                     buf.clone(),
@@ -264,7 +264,6 @@ impl Owner {
             _ => return, // completed/terminated/gone — stop retransmitting
         };
 
-        let (call_id, home) = call_id;
         self.send_buffer((homes, home), &call_id, &buf, dest).await;
         // Counted under the class that paced THIS rung: the first fire to land
         // in Proceeding was armed by the Trying ladder, and only the next is

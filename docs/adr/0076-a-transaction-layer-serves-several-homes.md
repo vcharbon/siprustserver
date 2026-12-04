@@ -63,7 +63,11 @@ Transactions stay keyed as RFC 3261 §17.1.3 and §17.2.3 key them, with no home
 is minted unique by this node (§8.1.1.7). A server key holds the sender's branch and sent-by,
 which that sender keeps unique across every address it sends to; a copy of a request arriving on
 another home is the same request, a retransmission, and is absorbed and answered from the
-transaction's home.
+transaction's home. Two senders on two networks stating the same sent-by and branch break the
+uniqueness §8.1.1.7 requires of every branch across space and time: the later request is taken as
+a copy of the first and answered toward the first sender from its home, as two such senders are
+on one address. A key holding the home would admit both, at the cost of every key lookup carrying
+the home and a copy arriving on the other home opening a second transaction for one request.
 
 ### 6. Seeds and re-offers
 
