@@ -1,17 +1,14 @@
 //! A route's media features through the positional codec (ADR-0008): every
 //! combination of the media sources, what crosses before the answer and the
 //! relay interfaces survives encode→decode, whichever of them a route leaves
-//! out, and a route that states none, or states the sources alone, writes the
-//! bytes it wrote before the features after them existed.
+//! out, and each record of `media_features/records.hex` decodes to the
+//! features its line names and encodes to its own bytes.
 
 use crate::common::representative_call;
 use call::features::{
-    AdvertiseCapabilitiesFeature, ChargingVectorFeature, Crossing, FeatureActivations,
-    MediaBeforeAnswer, MediaInterfaces, MediaSource, MediaSources, PlatformActivations,
-    ReferFeature, RelayFirst18xTo180Feature, StatedHeaders,
+    Crossing, FeatureActivations, MediaBeforeAnswer, MediaInterfaces, MediaSource, MediaSources,
 };
 use call::{CallBodyCodec, MsgpackCodec};
-use serde::Serialize;
 
 /// Each combination of the media sources, what crosses before the answer and
 /// the relay interfaces, stated or not, decodes to the call encoded.
@@ -72,59 +69,46 @@ fn the_interfaces_are_each_routes_own_and_absent_when_unstated() {
     assert_eq!(later.media_interfaces, None);
 }
 
-/// The features as a build wrote them before any media feature but the
-/// sources existed: the sources the last field, left off when absent.
-#[derive(Serialize)]
-struct SourcesLast<'a> {
-    platform: &'a PlatformActivations,
-    refer: &'a Option<ReferFeature>,
-    relay_first_18x_to_180: &'a Option<RelayFirst18xTo180Feature>,
-    no_answer_ms: &'a Option<i64>,
-    advertise_capabilities: &'a Option<AdvertiseCapabilitiesFeature>,
-    charging_vector: &'a Option<ChargingVectorFeature>,
-    withhold_option_tags: &'a Option<Vec<String>>,
-    stated_headers: &'a Option<StatedHeaders>,
-    uncharged_media_legs: &'a bool,
-    withhold_on_relayed_provisionals: &'a Option<Vec<String>>,
-    #[serde(skip_serializing_if = "unstated")]
-    media_sources: &'a Option<MediaSources>,
-}
+/// Call records, one a line: the shape of the call's other features
+/// (`minimal`: none stated, `full`: each stated), the media features its
+/// route states (`none`, `sources`, `sources-before`), the record in hex.
+const RECORDS: &str = include_str!("media_features/records.hex");
 
-fn unstated(sources: &&Option<MediaSources>) -> bool {
-    sources.is_none()
-}
-
-impl<'a> SourcesLast<'a> {
-    fn of(f: &'a FeatureActivations) -> Self {
-        Self {
-            platform: &f.platform,
-            refer: &f.refer,
-            relay_first_18x_to_180: &f.relay_first_18x_to_180,
-            no_answer_ms: &f.no_answer_ms,
-            advertise_capabilities: &f.advertise_capabilities,
-            charging_vector: &f.charging_vector,
-            withhold_option_tags: &f.withhold_option_tags,
-            stated_headers: &f.stated_headers,
-            uncharged_media_legs: &f.uncharged_media_legs,
-            withhold_on_relayed_provisionals: &f.withhold_on_relayed_provisionals,
-            media_sources: &f.media_sources,
-        }
+/// Each record decodes to the media features its line names and encodes
+/// back to its own bytes.
+#[test]
+fn each_record_decodes_to_the_media_features_it_names_and_encodes_to_its_own_bytes() {
+    let codec = MsgpackCodec::new();
+    for line in RECORDS.lines() {
+        let (shape, kind, hexed) = fields(line);
+        let bytes = unhex(hexed);
+        let call = codec.decode(&bytes).unwrap_or_else(|e| panic!("{shape} {kind}: {e}"));
+        let features = call.features.as_ref().expect("each record has features");
+        assert_eq!(media_kind(features), kind, "{shape}");
+        assert!(codec.encode(&call).unwrap() == bytes, "{shape} {kind}: other bytes");
     }
 }
 
-/// A route stating no media feature, or the sources alone, writes the
-/// features' bytes as a build where the sources were the last field wrote
-/// them.
-#[test]
-fn a_route_stating_no_media_feature_or_the_sources_alone_writes_the_bytes_it_wrote_before() {
-    let sources = MediaSources { caller: MediaSource::Stated, callee: MediaSource::Learned };
-    for stated in [None, Some(sources)] {
-        let mut features = representative_call().features.expect("features");
-        features.media_sources = stated;
-        features.media_before_answer = None;
-        features.media_interfaces = None;
-        let written = rmp_serde::to_vec(&features).unwrap();
-        let before = rmp_serde::to_vec(&SourcesLast::of(&features)).unwrap();
-        assert_eq!(written, before, "sources {stated:?}");
+/// A fixture line's shape, media features and value.
+fn fields(line: &str) -> (&str, &str, &str) {
+    let mut parts = line.splitn(3, ' ');
+    let mut next = || parts.next().expect("a line holds a shape, a kind and a value");
+    (next(), next(), next())
+}
+
+fn unhex(hexed: &str) -> Vec<u8> {
+    let pair = |at: usize| u8::from_str_radix(&hexed[at..at + 2], 16).expect("hex");
+    (0..hexed.len()).step_by(2).map(pair).collect()
+}
+
+/// The media features `features` states, named as a fixture line names them.
+fn media_kind(features: &FeatureActivations) -> &'static str {
+    let FeatureActivations { media_sources, media_before_answer, media_interfaces, .. } = features;
+    match (media_sources.is_some(), media_before_answer.is_some(), media_interfaces.is_some()) {
+        (false, false, false) => "none",
+        (true, false, false) => "sources",
+        (false, true, false) => "before",
+        (true, true, false) => "sources-before",
+        (_, _, true) => "interfaces",
     }
 }
