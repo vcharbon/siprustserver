@@ -280,12 +280,14 @@ impl Negotiated {
     }
 
     /// Rule 9: the sender's exchange in force sends from it and receives at
-    /// its peer, at the send or the grace before it, the grace never under
-    /// the millisecond a trace's instants are rounded to: a packet in the
-    /// millisecond of the answer that closes its direction may precede it,
-    /// as one in the BYE's millisecond precedes the end, when an exchange
-    /// that opened the direction is in force the grace before; whether it
-    /// does.
+    /// its peer, or, the sender its offerer, an answer to that offer it does
+    /// not follow lets it send to the record's destination
+    /// ([`SessionView::aside_lets`]), at the send or the grace before it,
+    /// the grace never under the millisecond a trace's instants are rounded
+    /// to: a packet in the millisecond of the answer that closes its
+    /// direction may precede it, as one in the BYE's millisecond precedes
+    /// the end, when an exchange that opened the direction is in force the
+    /// grace before; whether it does.
     fn direction(
         &self,
         record: &MediaRecord,
@@ -295,19 +297,15 @@ impl Negotiated {
     ) -> bool {
         let closed = |at: u64| -> Option<Option<String>> {
             let (own, peer) = view.in_force(end, at)?;
-            if !own.direction.sends() {
-                return Some(Some(format!(
-                    "its source's description is {}",
-                    own.direction.token()
-                )));
-            }
-            if peer.rtp.is_none() {
-                return Some(Some("its taker's description states no address".to_string()));
-            }
-            Some(
+            let why = if !own.direction.sends() {
+                Some(format!("its source's description is {}", own.direction.token()))
+            } else if peer.rtp.is_none() {
+                Some("its taker's description states no address".to_string())
+            } else {
                 (!peer.direction.receives())
-                    .then(|| format!("its taker's description is {}", peer.direction.token())),
-            )
+                    .then(|| format!("its taker's description is {}", peer.direction.token()))
+            };
+            Some(why.filter(|_| !view.aside_lets(end, at, record.to)))
         };
         let earlier = record.at_ms.saturating_sub(self.grace_ms.max(ROUNDED_MS));
         let opened_before = matches!(closed(earlier), Some(None));

@@ -89,12 +89,14 @@ fn exchange() -> impl Strategy<Value = Exchange> {
     let opening =
         prop_oneof![Just(Opening::Offer), Just(Opening::Answer), Just(Opening::Unfollowed)];
     let ending = (0u8..3, instants()).prop_map(|(by, at)| Ending { by: format!("end-{by}"), at });
-    (description(), outcome, opening, proptest::option::of(ending)).prop_map(
-        |(offer, outcome, opening, dialog_ended)| Exchange {
+    let answered = proptest::option::of(instants());
+    (description(), outcome, opening, proptest::option::of(ending), answered).prop_map(
+        |(offer, outcome, opening, dialog_ended, offer_answered)| Exchange {
             offer,
             outcome,
             opening,
             dialog_ended,
+            offer_answered,
         },
     )
 }

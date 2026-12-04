@@ -15,12 +15,15 @@
 //! UPDATE, and the callee's own UPDATE once a 2xx answers it); a later
 //! message with none keeps it (§8). Another early dialog that answered
 //! speaks under its own answer, so narrowed: an exchange of the same offer
-//! that holds that dialog alone, read again when that answer changes. An
-//! early dialog's 199 (RFC 6228) and a failure final to the INVITE (§12.3)
-//! end it: its last answer, an exchange that holds it alone and states its
-//! dialog's end. The 2xx ends the early phase: a 2xx that repeats no
-//! description puts its own dialog's last answer in force again, in its
-//! description's own direction.
+//! that holds that dialog alone, read when another dialog displaces it and
+//! again when that answer changes; until the 2xx the caller, who cannot
+//! tell which dialog is attached, may send where it lets her. An early
+//! dialog's 199 (RFC 6228) and a failure final to the INVITE (§12.3) end
+//! it: its last answer, an exchange that holds it alone and states its
+//! dialog's end. The 2xx ends the early phase: each answer aside states
+//! the offer finally answered, and a 2xx that repeats no description puts
+//! its own dialog's last answer in force again, in its description's own
+//! direction.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -82,6 +85,9 @@ pub(crate) struct Rounds {
     /// Each early dialog's answer as an exchange last held it for that
     /// dialog, in force or aside, narrowed by its early media.
     held: BTreeMap<Answering, Description>,
+    /// The To tag of the early dialog whose answer each initial INVITE's
+    /// offer put in force last, by the offer's index.
+    attached: BTreeMap<usize, String>,
 }
 
 impl Rounds {
@@ -164,15 +170,16 @@ impl Rounds {
         if self.held.get(&dialog).is_some_and(|last| !differs(last, &aside)) {
             return;
         }
-        let Some(offer) = self.session.exchanges.get(index).map(|e| e.offer.clone()) else {
-            return;
-        };
-        let answer = at_message(aside, message);
-        self.held.insert(dialog, answer.clone());
-        let outcome = Outcome::Answered(answer);
-        let opening = Opening::Unfollowed;
-        let aside = Exchange { offer, outcome, opening, dialog_ended: None };
-        self.session.exchanges.push(aside);
+        self.set_aside(index, aside, message);
+    }
+
+    /// `answer`, an early dialog's of the `index`th offer, standing aside
+    /// from `message` on: an exchange that holds that dialog alone (RFC 3261
+    /// §13.2.1), the answer last held for it.
+    fn set_aside(&mut self, index: usize, answer: Description, message: &Message<'_>) {
+        let answer = at_message(answer, message);
+        self.held.insert((index, answer.party.clone()), answer.clone());
+        self.push_unfollowed(index, answer, None);
     }
 
     /// The early dialog `tag` of the `index`th offer ended at `message`,
@@ -182,22 +189,39 @@ impl Rounds {
     /// session then. Nothing where `tag` never answered.
     fn dialog_ends(&mut self, index: usize, tag: &str, by: &str, message: &Message<'_>) {
         let Some(answer) = self.held.remove(&(index, tag.to_string())) else { return };
+        let ended = Ending { by: by.to_string(), at: message.at };
+        self.push_unfollowed(index, at_message(answer, message), Some(ended));
+    }
+
+    /// An exchange of the `index`th offer that holds `answer`'s author
+    /// alone, its dialog ended where `dialog_ended` says so.
+    fn push_unfollowed(&mut self, index: usize, answer: Description, dialog_ended: Option<Ending>) {
         let Some(offer) = self.session.exchanges.get(index).map(|e| e.offer.clone()) else {
             return;
         };
-        let outcome = Outcome::Answered(at_message(answer, message));
-        let opening = Opening::Unfollowed;
-        let dialog_ended = Some(Ending { by: by.to_string(), at: message.at });
-        self.session.exchanges.push(Exchange { offer, outcome, opening, dialog_ended });
+        self.session.exchanges.push(Exchange {
+            offer,
+            outcome: Outcome::Answered(answer),
+            opening: Opening::Unfollowed,
+            dialog_ended,
+            offer_answered: None,
+        });
     }
 
     /// The `index`th offer's attached early dialog's answer put in force,
-    /// from `message` on.
+    /// from `message` on; the dialog it displaces, where one is live and
+    /// answered, standing aside from then.
     fn put_in_force(&mut self, index: usize, message: &Message<'_>) {
         let Some(answer) = self.early.get_mut(&index).and_then(Early::in_force) else { return };
         let answer = at_message(answer, message);
-        self.held.insert((index, answer.party.clone()), answer.clone());
+        let party = answer.party.clone();
+        let displaced = self.attached.insert(index, party.clone()).filter(|was| *was != party);
+        self.held.insert((index, party), answer.clone());
         self.answer(index, answer);
+        let Some(displaced) = displaced else { return };
+        if let Some(aside) = self.early.get(&index).and_then(|e| e.aside(&displaced)) {
+            self.set_aside(index, aside, message);
+        }
     }
 
     /// A request's description, `described` with its audio stream's media
@@ -294,13 +318,13 @@ impl Rounds {
             {
                 self.own.insert((index, to_tag.to_string()), answer.clone());
                 if status >= 200 {
-                    self.close_early(index);
+                    self.close_early(index, message);
                 }
                 self.answer(index, answer);
             }
             (Some(index), None) if (200..300).contains(&status) && transaction.2 == "INVITE" => {
                 let answering = (index, to_tag.to_string());
-                self.close_early(index);
+                self.close_early(index, message);
                 if let Some(own) = self.own.get(&answering) {
                     self.answer(index, at_message(own.clone(), message));
                 }
@@ -316,10 +340,20 @@ impl Rounds {
         }
     }
 
-    /// The `index`th offer's early dialogs closed by a 2xx to its INVITE.
-    fn close_early(&mut self, index: usize) {
-        if self.early.remove(&index).is_some() {
-            self.answered.insert(index);
+    /// The `index`th offer's early dialogs closed by `message`, a 2xx to its
+    /// INVITE: every answer of a dialog the offerer does not follow states
+    /// the offer finally answered then.
+    fn close_early(&mut self, index: usize, message: &Message<'_>) {
+        if self.early.remove(&index).is_none() {
+            return;
+        }
+        self.answered.insert(index);
+        let Some(offer) = self.session.exchanges.get(index).map(|e| e.offer.clone()) else {
+            return;
+        };
+        let aside = |x: &&mut Exchange| !x.holds_offerer() && x.offer == offer;
+        for x in self.session.exchanges.iter_mut().filter(aside) {
+            x.offer_answered = Some(message.at);
         }
     }
 
@@ -345,8 +379,13 @@ impl Rounds {
                 let offer = exchange.offer.clone();
                 let outcome = Outcome::Answered(answer);
                 self.latest.insert(index, self.session.exchanges.len());
-                let (opening, dialog_ended) = (Opening::Answer, None);
-                self.session.exchanges.push(Exchange { offer, outcome, opening, dialog_ended });
+                self.session.exchanges.push(Exchange {
+                    offer,
+                    outcome,
+                    opening: Opening::Answer,
+                    dialog_ended: None,
+                    offer_answered: None,
+                });
             }
             (Outcome::Answered(_) | Outcome::Refused(_), _) => {}
         }

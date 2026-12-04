@@ -271,18 +271,19 @@ fn a_dialog_aside_is_read_its_own_answer_each_time_that_answer_changes() {
     assert_eq!(held(&in_force(&raws)), ("fork-a", at(5004), Direction::SendOnly));
 }
 
-/// Fork A's answer is in force until fork B's displaces it at 20; fork A
-/// is then held to its answer in force before, until its 180 at 30 states
-/// `P-Early-Media: inactive`, read as its own answer aside.
+/// Fork A's answer is in force until fork B's displaces it at 20; from
+/// then fork A's own answer stands aside, read again when its 180 at 30
+/// states `P-Early-Media: inactive`.
 #[test]
-fn a_displaced_dialog_is_read_aside_once_its_answer_changes() {
+fn a_displaced_dialog_is_read_aside_from_its_displacement() {
     let raws = [
         invite(),
         provisional(183, "fork-a", 1, &[], Some(5004)),
         provisional(183, "fork-b", 1, &[], Some(5006)),
         provisional(180, "fork-a", 2, &["P-Early-Media: inactive"], None),
     ];
-    assert_eq!(aside(&raws), [("fork-a".to_string(), at(5004), Direction::Inactive, 30)]);
+    let fork_a = |direction, sent_ms| ("fork-a".to_string(), at(5004), direction, sent_ms);
+    assert_eq!(aside(&raws), [fork_a(Direction::SendRecv, 20), fork_a(Direction::Inactive, 30)]);
     assert_eq!(held(&in_force(&raws)), ("fork-b", at(5006), Direction::SendRecv));
-    assert_eq!(aside(&raws[..3]), []);
+    assert_eq!(aside(&raws[..3]), [fork_a(Direction::SendRecv, 20)]);
 }

@@ -98,16 +98,19 @@ pub struct Streams {
     detached: BTreeSet<u32>,
     attached: BTreeSet<u32>,
     returned: BTreeSet<u32>,
+    caller_returned: BTreeSet<u32>,
     rerouted: BTreeSet<u32>,
     caller_gated: BTreeSet<u32>,
     caller_early: BTreeSet<u32>,
     caller_answered: BTreeSet<u32>,
 }
 
-/// The waived findings of a run, by the stream's shape.
+/// The waived findings of a run, by the stream's shape: a returned dialog's
+/// own apart from the caller's while one is attached.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Waived {
     pub returned: u64,
+    pub returned_caller: u64,
     pub rerouted: u64,
     pub sequence: u64,
 }
@@ -193,6 +196,7 @@ impl Streams {
         }
         match under {
             CallerUnder::Returned => {
+                self.caller_returned.insert(ssrc);
                 if self.returned.insert(ssrc) {
                     waive_returned(h, CALLER, ssrc);
                 }
@@ -236,6 +240,8 @@ impl Streams {
             let rule = f.rule().token();
             if self.caller_early.contains(&ssrc) && rule == SEQUENCE_RULE {
                 waived.sequence += 1;
+            } else if self.caller_returned.contains(&ssrc) && rule == RETURNED_RULE {
+                waived.returned_caller += 1;
             } else if self.returned.contains(&ssrc) && rule == RETURNED_RULE {
                 waived.returned += 1;
             } else if self.rerouted.contains(&ssrc) && rule == REROUTED_RULE {

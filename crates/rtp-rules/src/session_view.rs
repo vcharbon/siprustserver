@@ -7,6 +7,7 @@
 //! grace, and those its offers state while they wait for their outcome
 //! (§8.3.1: the offerer listens on a new address from its offer's send).
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
 use crate::signalling::{Description, Exchange, Outcome, Session};
@@ -190,6 +191,39 @@ impl SessionView {
     pub(crate) fn in_force(&self, end: &End, at_ms: u64) -> Option<(&Description, &Description)> {
         pair_of(&self.session, end.epoch_index_at(at_ms)?)
     }
+
+    /// Whether `end`, the offerer of the exchange in force for it at
+    /// `at_ms`, may send to `to` then under an answer to that offer it does
+    /// not follow: the latest answer of some answerer it knew by then is
+    /// given aside and lets it ([`lets_aside`]). In SIP, before the 2xx the
+    /// caller of a forked INVITE cannot tell which early dialog is attached,
+    /// so any live one lets her send.
+    pub(crate) fn aside_lets(&self, end: &End, at_ms: u64, to: SocketAddr) -> bool {
+        let Some(epoch) = end.epoch_index_at(at_ms).filter(|e| e.offerer) else { return false };
+        let Some(offer) = self.session.exchanges.get(epoch.exchange).map(|x| &x.offer) else {
+            return false;
+        };
+        let mut latest: BTreeMap<&str, &Exchange> = BTreeMap::new();
+        for x in self.session.exchanges.iter().filter(|x| x.offer == *offer) {
+            if let Some(answer) = x.answer().filter(|a| a.known_ms() <= at_ms) {
+                latest.insert(answer.party.as_str(), x);
+            }
+        }
+        latest.values().any(|x| lets_aside(x, &end.name, to, at_ms))
+    }
+}
+
+/// Whether `x`, an answer the offerer `offerer` does not follow, lets her
+/// send to `to` at `at_ms`: its dialog not ended and its offer not finally
+/// answered for her then ([`Exchange::dialog_ended`],
+/// [`Exchange::offer_answered`]), her offer sending, the answer receiving
+/// at `to`.
+fn lets_aside(x: &Exchange, offerer: &str, to: SocketAddr, at_ms: u64) -> bool {
+    let Some(answer) = x.answer().filter(|_| !x.holds_offerer()) else { return false };
+    let live = x.dialog_ended.as_ref().is_none_or(|e| at_ms < e.for_party(offerer));
+    let early = x.offer_answered.is_none_or(|a| at_ms < a.known_ms());
+    let open = x.offer.direction.sends() && answer.direction.receives();
+    live && early && open && answer.rtp == Some(to)
 }
 
 /// `exchange`, the `index`th of its session, in its ends' views: each

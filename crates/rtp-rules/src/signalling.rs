@@ -136,12 +136,19 @@ pub struct Exchange {
     /// held for it. `None` while the dialog lasts, and for every other
     /// exchange.
     pub dialog_ended: Option<Ending>,
+    /// For an answer the offerer does not follow, the final answer to its
+    /// offer (in SIP, the 2xx to the INVITE, of any dialog): until the
+    /// offerer knew it, this answer lets the offerer send where it lets
+    /// her, since she cannot tell which answer is followed; from then the
+    /// answer she follows alone does. `None` while the offer has no final
+    /// answer, and for every other exchange.
+    pub offer_answered: Option<Instants>,
 }
 
 impl Exchange {
     /// An exchange its offer opens.
     pub fn offered(offer: Description, outcome: Outcome) -> Self {
-        Self { offer, outcome, opening: Opening::Offer, dialog_ended: None }
+        Self { offer, outcome, opening: Opening::Offer, dialog_ended: None, offer_answered: None }
     }
 
     /// The answer, when the offer was answered.
