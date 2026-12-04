@@ -14,6 +14,9 @@ pub struct StatedStream {
     /// Its place among the description's media lines, from 0: the place a
     /// `P-Early-Media` direction of the stream takes (RFC 5009 §8).
     pub media_line: usize,
+    /// Whether its `m=` line is on port 0: the stream refused, in an answer,
+    /// or offered and not to be used, in an offer (RFC 3264 §5.1, §6).
+    pub refused: bool,
     /// Where its author receives RTP: the stream's connection address and
     /// port. `None` for a stream on port 0 (RFC 3264 §6), at the
     /// unspecified address (a hold, RFC 3264 §8.4), or at an address that
@@ -56,6 +59,7 @@ pub fn first_audio_stream(body: &[u8]) -> Option<StatedStream> {
         .collect();
     Some(StatedStream {
         media_line,
+        refused: media.port == Some(0),
         rtp,
         rtcp: rtp.and_then(|at| rtcp_received_at(media, at)),
         rtcp_mux: multiplexes(media),

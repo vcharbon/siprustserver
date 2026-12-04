@@ -47,6 +47,17 @@ fn a_held_or_rejected_stream_states_no_address() {
     assert_eq!((stream.rtp, stream.rtcp), (None, None));
 }
 
+/// A stream on port 0 is refused (RFC 3264 §6); a held one, at the
+/// unspecified address, states no address and is not.
+#[test]
+fn a_stream_on_port_0_states_it_is_refused() {
+    let refused = OFFER.replace("m=audio 49170", "m=audio 0");
+    assert!(first_audio_stream(refused.as_bytes()).unwrap().refused);
+    let held = OFFER.replace("c=IN IP4 192.0.2.10", "c=IN IP4 0.0.0.0");
+    assert!(!first_audio_stream(held.as_bytes()).unwrap().refused);
+    assert!(!first_audio_stream(OFFER.as_bytes()).unwrap().refused);
+}
+
 #[test]
 fn the_stream_states_its_place_among_the_media_lines() {
     assert_eq!(first_audio_stream(OFFER.as_bytes()).unwrap().media_line, 0);
@@ -63,6 +74,7 @@ fn the_first_audio_line_is_read_on_port_0_too() {
     let refused_first = OFFER.replace("m=audio", "m=audio 0 RTP/AVP 0\r\nm=audio");
     let stream = first_audio_stream(refused_first.as_bytes()).unwrap();
     assert_eq!((stream.media_line, stream.rtp, stream.payload_types), (0, None, vec![0]));
+    assert!(stream.refused);
 }
 
 #[test]
