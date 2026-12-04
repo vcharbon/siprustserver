@@ -66,7 +66,7 @@ fn a_datagram_between_a_party_and_another_networks_home_is_a_socket_leak() {
 }
 
 #[test]
-fn another_homes_address_or_name_is_an_address_leak_but_in_an_origin_line() {
+fn another_homes_address_or_name_is_an_address_leak_wherever_it_stands() {
     let named = |body: &str| (at(HOME_B), at(BOB), b_leg(";received=192.0.2.10", "b1@x", body));
     let leaks = check().leaks(&[named("")]);
     assert_eq!(
@@ -74,8 +74,10 @@ fn another_homes_address_or_name_is_an_address_leak_but_in_an_origin_line() {
         vec![Leak::Address { at: 0, home: "north".into(), stated: "192.0.2.10".into() }]
     );
     let origin = "v=0\r\no=- 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 198.51.100.1\r\nt=0 0\r\n";
-    let clean = (at(HOME_B), at(BOB), b_leg("", "b1@x", origin));
-    assert_eq!(check().leaks(&[clean]), vec![], "the o= line's address is the one exception");
+    let in_origin = (at(HOME_B), at(BOB), b_leg("", "b1@x", origin));
+    assert_eq!(check().leaks(&[in_origin]).len(), 1, "an o= line states a leg's home");
+    let encoded = (at(HOME_B), at(BOB), b_leg(";x=abc%40192.0.2.10%3A5060", "b1@x", ""));
+    assert_eq!(check().leaks(&[encoded]).len(), 1, "percent-encoded in a parameter");
     let longer = (at(HOME_B), at(BOB), b_leg(";x=192.0.2.100", "b1@x", ""));
     assert_eq!(check().leaks(&[longer]), vec![], "a longer address is not the home's");
     let by_name = (at(HOME_B), at(BOB), b_leg(";x=north", "b1@x", ""));
@@ -182,6 +184,22 @@ fn what_a_caller_wrote_of_the_node_crosses_in_its_to_and_request_uri_alone() {
     let leaks = check().leaks(&[caller.clone(), contact]);
     assert_eq!(leaks.len(), 1, "a Contact naming the north home is the stack's: {leaks:?}");
     let rewritten = relay(("sip:1555@198.51.100.1", "<sip:1555@192.0.2.10>"), HOME_B);
-    let leaks = check().leaks(&[caller, rewritten]);
+    let leaks = check().leaks(&[caller.clone(), rewritten]);
     assert_eq!(leaks.len(), 1, "a To other than hers is the stack's: {leaks:?}");
+    let from_her_to = |status_line: &str| {
+        let raw = format!(
+            "{status_line}\r\n\
+             Via: SIP/2.0/UDP {BOB};branch=z9hG4bKbye2\r\n\
+             From: {to};tag=tag-bob\r\n\
+             To: <sip:5552000@example.invalid>;tag=tag-minted\r\n\
+             Call-ID: 1-minted@example.invalid\r\n\
+             CSeq: 2 BYE\r\n\
+             Content-Length: 0\r\n\r\n"
+        );
+        (at(HOME_B), at(BOB), raw.into_bytes())
+    };
+    let echoed = from_her_to("SIP/2.0 200 OK");
+    assert_eq!(check().leaks(&[caller.clone(), echoed]), vec![], "a response echoes bob's From");
+    let stated = from_her_to(&format!("BYE sip:{BOB} SIP/2.0"));
+    assert_eq!(check().leaks(&[caller, stated]).len(), 1, "a request's From is the stack's");
 }

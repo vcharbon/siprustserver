@@ -8,11 +8,10 @@
 //! that party chose, on the socket alone:
 //! - **socket**: the home it left from or reached is that network's;
 //! - **address**: no other home's address or name in any header or body,
-//!   but the address field of a description's `o=` line, which states the
-//!   description's originator and no route (RFC 4566 §5.2), and what a
+//!   read with every percent-escape decoded (RFC 3261 §25.1), but what a
 //!   caller of another network wrote, relayed as written (ADR-0077 §2): its
-//!   INVITE's To at the head of a To value, and its Request-URI on a request
-//!   line stating exactly it;
+//!   INVITE's To at the head of a To value or of a response's From, and its
+//!   Request-URI on a request line stating exactly it;
 //! - **caller**: the Call-ID, From-tag and top Via branch of each caller's
 //!   initial INVITE, on any other network than the caller's, appear only
 //!   inside this stack's call mark, the Via's `cr` and the Contact's
@@ -22,11 +21,14 @@
 //!   Via branch, echoes what that request stated (RFC 3261 §8.2.6.2): an
 //!   identifier the request itself carried is no leak in it, and every
 //!   other one is.
+//!
+//! It does not judge a datagram between a home and an address of no
+//! network, a port, nor a party address of another network.
 
 use std::net::SocketAddr;
 
 use scenario_harness::RunReport;
-use sip_message::param_codec::encode_param;
+use sip_message::param_codec::{decode_param, encode_param};
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser};
 
@@ -142,7 +144,7 @@ impl HomeLeaks {
 
     /// The address leaks of the datagram `text`, judged on `network`.
     fn addresses(&self, at: usize, network: usize, text: &str) -> Vec<Leak> {
-        let text = without_origin_addresses(text);
+        let text = decode_param(text);
         let others = self.networks.iter().enumerate().filter(|(i, _)| *i != network);
         let mut leaks = Vec::new();
         for (_, other) in others {
@@ -271,12 +273,15 @@ fn header_values<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = &'a s
 
 /// `text` without what `caller` wrote that this stack relays as written
 /// (ADR-0077 §2): its Request-URI on a request line stating exactly it, and
-/// its To at the head of a To header's value; the rest of each line, and
-/// every other line, kept.
+/// its To at the head of a To header's value, or of a response's From, which
+/// echoes the From of the request it answers, the far party's statement of
+/// that To (RFC 3261 §12.1.1, §8.2.6.2); the rest of each line, and every
+/// other line, kept.
 fn without_callers_text(text: &str, caller: &Caller) -> String {
     let (head, body) = text.split_once("\r\n\r\n").unwrap_or((text, ""));
     let mut lines = head.split("\r\n");
     let mut kept = Vec::new();
+    let response = head.starts_with("SIP/2.0 ");
     if let Some(first) = lines.next() {
         let mut parts = first.splitn(3, ' ');
         match (parts.next(), parts.next(), parts.next()) {
@@ -292,8 +297,10 @@ fn without_callers_text(text: &str, caller: &Caller) -> String {
         let relayed = line.split_once(':').and_then(|(name, value)| {
             let named = name.trim();
             let is_to = named.eq_ignore_ascii_case("to") || named == "t";
+            let is_from = named.eq_ignore_ascii_case("from") || named == "f";
             let rest = value.trim_start().strip_prefix(caller.to.as_str())?;
-            (is_to && !caller.to.is_empty()).then(|| format!("{name}:{rest}"))
+            let relays = is_to || (response && is_from);
+            (relays && !caller.to.is_empty()).then(|| format!("{name}:{rest}"))
         });
         kept.push(relayed.unwrap_or_else(|| line.to_string()));
     }
@@ -316,20 +323,6 @@ fn without_mark(text: &str) -> String {
         out = kept;
     }
     out
-}
-
-/// `text` with the address field of every `o=` line removed: the last of its
-/// six fields (RFC 4566 §5.2).
-fn without_origin_addresses(text: &str) -> String {
-    text.split_inclusive('\n')
-        .map(|line| match line.strip_prefix("o=") {
-            Some(origin) => {
-                let fields = origin.trim_end().rsplit_once(' ').map_or(origin, |(head, _)| head);
-                format!("o={fields}\r\n")
-            }
-            None => line.to_string(),
-        })
-        .collect()
 }
 
 /// Whether `text` holds `token` with no letter, digit, `.` or `-` on either

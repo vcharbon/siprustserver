@@ -11,9 +11,14 @@ use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use super::{via_at, TwoHomes, HOME_NORTH, HOME_SOUTH, NORTH, SOUTH};
 
 /// alice calls `1555` at the north home, the route dialling bob on the south
-/// home, keeping her Request-URI when `keep_ruri`; bob answers and alice
-/// hangs up. What bob's INVITE stated: its Request-URI and its To.
-async fn addressed_to_the_node(name: &str, keep_ruri: bool) -> (String, String) {
+/// home, keeping her Request-URI when `keep_ruri`; bob answers and hangs up,
+/// his BYE's From her To and the node's 200 echoing it, when `bob_hangs_up`,
+/// else alice does. What bob's INVITE stated: its Request-URI and its To.
+async fn addressed_to_the_node(
+    name: &str,
+    keep_ruri: bool,
+    bob_hangs_up: bool,
+) -> (String, String) {
     let run = TwoHomes::start(name, |p| {
         let routes = HomeRoutes::new(NORTH).route(NORTH, p.bob, SOUTH);
         if keep_ruri {
@@ -36,18 +41,24 @@ async fn addressed_to_the_node(name: &str, keep_ruri: bool) -> (String, String) 
     call.expect(200).await;
     let mut dialog = call.ack().await;
     bob.receive("ACK").await;
-    let mut bye = dialog.bye().await;
-    bob.receive("BYE").await.respond(200, "OK").await;
-    bye.expect(200).await;
+    if bob_hangs_up {
+        let mut bye = uas.dialog().bye().await;
+        alice.receive("BYE").await.respond(200, "OK").await;
+        bye.expect(200).await;
+    } else {
+        let mut bye = dialog.bye().await;
+        bob.receive("BYE").await.respond(200, "OK").await;
+        bye.expect(200).await;
+    }
     run.finish().await;
     (at_bob.request_uri().to_string(), stated(&at_bob, "To").expect("a To"))
 }
 
 /// The route names bob's own Request-URI: only alice's To reaches bob
-/// naming the north home.
+/// naming the north home, and bob's hang-up states it back.
 #[tokio::test(start_paused = true)]
 async fn the_callers_to_naming_the_node_is_relayed_as_written() {
-    let (ruri, to) = addressed_to_the_node("two-homes-caller-text-to", false).await;
+    let (ruri, to) = addressed_to_the_node("two-homes-caller-text-to", false, true).await;
     assert_eq!(to, format!("<sip:1555@{HOME_NORTH}>"), "alice's To, as she wrote it");
     assert!(!ruri.contains(HOME_NORTH), "the route's Request-URI: {ruri}");
 }
@@ -56,7 +67,7 @@ async fn the_callers_to_naming_the_node_is_relayed_as_written() {
 /// beside her To.
 #[tokio::test(start_paused = true)]
 async fn the_callers_request_uri_a_route_keeps_is_relayed_as_written() {
-    let (ruri, to) = addressed_to_the_node("two-homes-caller-text-ruri", true).await;
+    let (ruri, to) = addressed_to_the_node("two-homes-caller-text-ruri", true, false).await;
     assert_eq!(ruri, format!("sip:1555@{HOME_NORTH}"), "alice's Request-URI, as she wrote it");
     assert_eq!(to, format!("<sip:1555@{HOME_NORTH}>"), "alice's To, as she wrote it");
 }
