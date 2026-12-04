@@ -11,6 +11,7 @@
 //! transaction of its home, and each home keeps its own budgets.
 
 mod boundary;
+mod budget;
 mod client;
 mod collision;
 mod fairness;
@@ -351,10 +352,10 @@ pub fn peer_response_in(
     (method, cseq): (&str, u32),
     (branch, call_id): (&str, &str),
 ) -> String {
-    let contact = if method == "INVITE" && status < 300 {
-        format!("Contact: <sip:1555@{PEER}>\n")
-    } else {
-        String::new()
+    let contact = match method {
+        "INVITE" if status < 300 => format!("Contact: <sip:1555@{PEER}>\n"),
+        "OPTIONS" if status < 300 => "Allow: INVITE, ACK, CANCEL, BYE, OPTIONS\n".to_string(),
+        _ => String::new(),
     };
     format!(
         "SIP/2.0 {status} {reason}\n\
