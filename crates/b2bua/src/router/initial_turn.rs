@@ -129,6 +129,7 @@ pub(super) async fn initial_invite_turn(
     // identity, so the caller is told to retry once it is gone (§14.2).
     if resident {
         refuse_identity_in_use(ctx, call_ref, req, (src, home), &mut turn.ids).await;
+        ctx.state.clear_setup_cancelled(call_ref, cseq);
         return Turn::Consumed;
     }
 
@@ -334,8 +335,9 @@ async fn arm_the_fallback_100(ctx: &RouterCtx, invite: &SipRequest) {
 /// Refuse `req`, a new INVITE on the identity of the live call `call_ref`,
 /// from `src` on the home at place `home`: one call per identity, so the
 /// caller is told to retry once it is gone (RFC 3261 §14.2), with a 500 and a
-/// jittered Retry-After drawn from `ids`. The call's setup-CANCEL mark under
-/// its CSeq is cleared: the live call's own turn has read its own.
+/// jittered Retry-After drawn from `ids`, and counted. It answers and counts
+/// and touches nothing of the live call: an initial INVITE's own turn clears
+/// the setup-CANCEL mark under that INVITE's CSeq itself.
 pub(super) async fn refuse_identity_in_use(
     ctx: &RouterCtx,
     call_ref: &str,
@@ -349,7 +351,6 @@ pub(super) async fn refuse_identity_in_use(
         let _ = ctx.txn.send_response_on(resp, reply_to(req, src), HomeId::new(home)).await;
     }
     ctx.metrics.new_calls().reject(Refusal::IdentityInUse, class_of(req));
-    ctx.state.clear_setup_cancelled(call_ref, req.cseq().seq());
 }
 
 /// [`refused_unavailable`] from the pre-handler call ([`discarded_turn`]), so
