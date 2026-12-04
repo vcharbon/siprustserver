@@ -300,6 +300,52 @@ fn a_fork_answering_aside_leaves_what_the_relay_owes_unchanged() {
     assert_eq!(failing(&report), [(Kind::PassThroughNotForwarded, addr(SIDE_B))]);
 }
 
+/// Fork B, never in force, ends its early dialog with a 199 at 300 (RFC
+/// 6228) and still sends at 600: it speaks after its dialog ended.
+#[test]
+fn a_fork_aside_that_a_199_ended_is_charged_for_speaking_after_it() {
+    let mut messages = fork_a_in_force(&[]);
+    let ended = RELAY_LEG.response("199 Early Dialog Terminated", "fork-b", &[], None);
+    messages.push((RELAY_SESSION, ended, 300));
+    let sent = spurt(FORK_B, SIDE_B, 0xb, (600, 700));
+    let report = judged(sent, signalling(&messages), false);
+    assert_eq!(failing(&report), [(Kind::AfterEnd, addr(FORK_B))], "{:#?}", report.findings());
+}
+
+/// Fork A's claim puts it in force at 100, fork B's later claim displaces
+/// it at 200, and fork A's 199 at 300 ends its dialog: what fork A sends at
+/// 600 is sent after its dialog ended.
+#[test]
+fn a_displaced_fork_that_a_199_ended_is_charged_for_speaking_after_it() {
+    let claims = ["P-Early-Media: sendrecv"];
+    let messages = [
+        (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 0),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &claims, Some(FORK_A)), 100),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-b", &claims, Some(FORK_B)), 200),
+        (
+            RELAY_SESSION,
+            RELAY_LEG.response("199 Early Dialog Terminated", "fork-a", &[], None),
+            300,
+        ),
+    ];
+    let sent = spurt(FORK_A, SIDE_B, 0xa, (600, 700));
+    let report = judged(sent, signalling(&messages), false);
+    assert_eq!(failing(&report), [(Kind::AfterEnd, addr(FORK_A))], "{:#?}", report.findings());
+}
+
+/// Fork A in force, fork B aside: fork A's 199 at 300 ends its dialog and
+/// puts fork B's in force; fork A still sends at 600, after its dialog
+/// ended, and fork B, in force, is charged nothing.
+#[test]
+fn the_fork_in_force_that_a_199_ended_is_charged_for_speaking_after_it() {
+    let mut messages = fork_a_in_force(&[]);
+    let ended = RELAY_LEG.response("199 Early Dialog Terminated", "fork-a", &[], None);
+    messages.push((RELAY_SESSION, ended, 300));
+    let sent = [spurt(FORK_A, SIDE_B, 0xa, (600, 700)), spurt(FORK_B, SIDE_B, 0xb, (600, 700))];
+    let report = judged(sent.concat(), signalling(&messages), false);
+    assert_eq!(failing(&report), [(Kind::AfterEnd, addr(FORK_A))], "{:#?}", report.findings());
+}
+
 /// Alice's leg answered by the relay's 183 at 150; the relay's leg forked:
 /// fork B answers first at 100, then fork A claims early media at 200 and
 /// comes in force for side B, known there at 300.
