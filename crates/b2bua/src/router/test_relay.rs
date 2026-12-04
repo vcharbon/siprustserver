@@ -1,6 +1,7 @@
 //! A media relay for the router's tests: it grants every allocation the same
-//! two sides, on the relay pair [`PAIR`], and keeps the name of every
-//! session it granted and of every release it was handed.
+//! two sides, on the relay pair [`PAIR`], and keeps every opening it was
+//! asked, the name of every session it granted and of every release it was
+//! handed.
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -79,11 +80,17 @@ fn at(port: u16) -> SocketAddr {
 /// The test relay.
 #[derive(Default)]
 pub(crate) struct Relay {
+    opened: Mutex<Vec<Open>>,
     granted: Mutex<Vec<String>>,
     released: Mutex<Vec<String>>,
 }
 
 impl Relay {
+    /// Every opening asked so far, as it was asked.
+    pub(crate) fn opened(&self) -> Vec<Open> {
+        self.opened.lock().unwrap().clone()
+    }
+
     /// The names of the sessions granted so far, once per allocation.
     pub(crate) fn granted(&self) -> Vec<String> {
         self.granted.lock().unwrap().clone()
@@ -102,6 +109,7 @@ impl AnchorPort for Relay {
     }
 
     async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
+        self.opened.lock().unwrap().push(open.clone());
         self.granted.lock().unwrap().push(open.session.clone());
         Ok(AnchorGrant { caller: at(30000), callee: at(30002) })
     }

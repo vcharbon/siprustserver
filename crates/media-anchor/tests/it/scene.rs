@@ -65,11 +65,19 @@ pub struct Anchored {
     inbox: Arc<Mutex<Option<NoticeSender>>>,
 }
 
-/// The port the scene's B2BUA drives, keeping the name of each session it
-/// allocated.
+/// The port the scene's B2BUA drives, keeping each opening it asked, in
+/// order.
 struct Named {
     port: Arc<dyn AnchorPort>,
-    names: Mutex<Vec<String>>,
+    opened: Mutex<Vec<Open>>,
+}
+
+impl Named {
+    /// The name of the session the B2BUA last asked to open.
+    fn last(&self) -> String {
+        let opened = self.opened.lock().unwrap();
+        opened.last().expect("the B2BUA allocated the call's session").session.clone()
+    }
 }
 
 #[async_trait]
@@ -79,7 +87,7 @@ impl AnchorPort for Named {
     }
 
     async fn open(&self, open: &Open) -> Result<AnchorGrant, AnchorRefused> {
-        self.names.lock().unwrap().push(open.session.clone());
+        self.opened.lock().unwrap().push(open.clone());
         self.port.open(open).await
     }
 
@@ -172,7 +180,7 @@ impl Anchored {
         let inbox = Arc::new(Mutex::new(None));
         let source = inbox_source(&forwarder, &inbox, bound);
         let anchor = RelayAnchor::new(relay.clone(), RELAY_IP, PAIR);
-        let named = Arc::new(Named { port: port(anchor.clone()), names: Mutex::default() });
+        let named = Arc::new(Named { port: port(anchor.clone()), opened: Mutex::default() });
         let port: Arc<dyn AnchorPort> = Arc::new(Pairing { inner: named.clone(), element });
         let anchored = |bob_port| build(bob_port).anchor(port).relay_notices(source);
         let scene = B2buaScene::on_harness(h, anchored).await;
@@ -237,19 +245,23 @@ impl Anchored {
 
     /// The name of the session the B2BUA last allocated, the call's.
     pub fn session_name(&self) -> String {
-        let names = self.named.names.lock().unwrap();
-        names.last().expect("the B2BUA allocated the call's session").clone()
+        self.named.last()
     }
 
     /// The sessions the B2BUA allocated on the relay so far.
     pub fn sessions_allocated(&self) -> usize {
-        self.named.names.lock().unwrap().len()
+        self.named.opened.lock().unwrap().len()
+    }
+
+    /// Every opening the B2BUA asked of the relay so far, in order, as it
+    /// asked it.
+    pub fn openings(&self) -> Vec<Open> {
+        self.named.opened.lock().unwrap().clone()
     }
 
     /// The relay's id of the session the B2BUA last allocated, the call's.
     pub fn session(&self) -> SessionId {
-        let names = self.named.names.lock().unwrap();
-        RelayAnchor::relay_session(names.last().expect("the B2BUA allocated the call's session"))
+        RelayAnchor::relay_session(&self.named.last())
     }
 
     /// The relay's address of local port `port`.

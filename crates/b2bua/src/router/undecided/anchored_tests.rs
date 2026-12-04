@@ -3,7 +3,8 @@
 //! the record the call ends from owes the release of the session by the one
 //! name every owner allocates it under, whether the re-ask's route trips a
 //! per-call cap or its decision ends the call unrouted. A record born with
-//! no slot owes the session from the re-ask's own allocation.
+//! no slot owes the session from the re-ask's own allocation. The re-ask's
+//! opening names the relay interfaces its own route states.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
@@ -15,11 +16,11 @@ use call::{Call, CallModelState};
 
 use crate::anchor::{
     session_name, session_owed, AnchorCommand, AnchorGrant, AnchorPort, AnchorRefused, Answer,
-    CallAnchor, Open, Probe, Unreachable,
+    CallAnchor, MediaInterfaces, Open, Probe, Unreachable,
 };
 use crate::config::{AgeCap, B2buaConfig, Cap};
-use crate::decision::test_adapter::reject;
-use crate::decision::ScriptedDecisionEngine;
+use crate::decision::test_adapter::{reject, route_to};
+use crate::decision::{NewCallResponse, ScriptedDecisionEngine};
 use crate::effects::{FireAndForgetEffect, HandlerEffects};
 use crate::router::test_relay::{born, born_with_no_relay, node, node_on, Relay, PAIR};
 use crate::setup_budget::SetupBudget;
@@ -64,6 +65,36 @@ async fn a_reask_past_a_cap_on_a_record_holding_a_session_leaves_every_session_o
     for session in relay.granted() {
         assert!(released.contains(&session), "{session} is released at the end: {released:?}");
     }
+}
+
+/// A re-ask whose route states the relay interface of each side asks the
+/// opening its route states, each interface on its own side, as the
+/// consult of the turn the call was born in asks it.
+#[tokio::test(start_paused = true)]
+async fn a_reask_opens_each_side_on_the_interface_its_route_states() {
+    let decision = ScriptedDecisionEngine::builder()
+        .fallback(|_| {
+            let mut route = route_to("127.0.0.2", 9);
+            let interfaces =
+                MediaInterfaces { caller: Some("inner".into()), callee: Some("outer".into()) };
+            route.features.media_interfaces = Some(interfaces);
+            NewCallResponse::Route(route)
+        })
+        .build();
+    let relay = Arc::new(Relay::default());
+    let node = node(Arc::new(decision), |_| {}, &relay).await;
+    let ctx = node.core.router_ctx().clone();
+    let call = born();
+    let call_ref = call.call_ref.clone();
+    ctx.state.create(call, None);
+
+    super::reask_turn(&ctx, &call_ref, budget()).await;
+    let opened = relay.opened();
+    let sides: Vec<(Option<&str>, Option<&str>)> = opened
+        .iter()
+        .map(|open| (open.caller.interface.as_deref(), open.callee.interface.as_deref()))
+        .collect();
+    assert_eq!(sides, [(Some("inner"), Some("outer"))]);
 }
 
 /// The earlier owner may have allocated before it stopped: a re-ask whose
