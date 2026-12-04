@@ -37,13 +37,18 @@ its figures.
 
 ## Copies and the sessions
 
-An exchange a hop copies from the hop before it (§6) is read once, in the near hop's session,
+An exchange a hop copies from the hop it was dialled from (§6) is read once, in that hop's session,
 at the earliest capture instant of each of its messages: the caller's offer as the near hop saw
 it, the callee's answer as the far hop did. Tests hold each half
 (`crates/sip-pcap/src/media/tests/`): a callee sending 2 ms after its answer, which a proxy
 forwards in 7 ms, is fit; a proxy between the caller and a relay copies the relay's port,
 which, read on both hops, two live sessions would state at once (`pass-through/shared`); an
-element that copies the first exchange and relays the next is paired from the second.
+element that copies the first exchange and relays the next is paired from the second. A proxy
+behind a relay that forks dials each branch from the hop it took the INVITE on: the later
+branch's hop copies that forking hop, where its early dialog not in force stands aside, not the
+earlier branch's hop; read as a session of its own, it would state the relay's port beside the
+forking hop's (`pass-through/shared` on the winning branch's stream), and the relay's pairs
+are those one branch alone gives.
 
 Copies are matched in order between consecutive hops by their offered stream and their
 outcome. Two hops that state the same addresses for two exchanges that are not the same (a

@@ -38,16 +38,22 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    payload types. An exchange is atomic (§4): an answer puts both descriptions in force, for the
    answerer at its send and for the offerer at its delivery (§6.1, §8.3.2); the addresses it
    replaces stay heard for the grace. A dialog's answer the offerer does not follow holds the
-   answerer alone. A refused or pending offer changes nothing; while it waits, its offerer may
+   answerer alone, until that dialog ends: where it is the last exchange that held for its
+   answerer, the answerer leaves the session then (`Exchange::dialog_ended`). A refused or pending offer changes nothing; while it waits, its offerer may
    already receive at its new address and the answerer send there. The session ends for the BYE's
    sender at its send (RFC 3261 §15.1.1) and for the other end at its delivery.
 5. **The harness pairs offers with answers.** One session per Call-ID; the first audio stream of
-   each SDP body; every copy of one message (a proxy's forward, a retransmission) folded into
-   one, sent at its author's send and delivered at its taker's first receipt, so a proxy states
-   nothing. An offer is answered by a 2xx, a reliable 1xx (RFC 3262) or the ACK or PRACK of an
+   each SDP body, and the `P-Early-Media` direction of its media line (RFC 5009 §8: by the
+   message's own description, else by the initial offer's); every copy of one message (a proxy's
+   forward, a retransmission of its author's latest message in the dialog) folded into one, sent
+   at its author's send and delivered at its taker's first receipt, so a proxy states nothing.
+   An offer is answered by a 2xx, a reliable 1xx (RFC 3262) or the ACK or PRACK of an
    offerless INVITE; refused by a failure final, for its dialog only (§13.2.1: another fork's
    answer still answers it). Before the 2xx the early dialog in force answers it, the others each
-   for itself alone; a later answer changing it opens an exchange at its send. A failure final
+   for itself alone; a later answer changing it opens an exchange at its send. The dialog in
+   force is a claiming one first, then the one ranked last: a dialog's rank rises on an answer
+   that differs from its last in address, direction or RTCP multiplexing (not in payload types;
+   the B2BUA's anchor compares the same, written apart) and on a new claim. A failure final
    before any 2xx ends the session until an initial INVITE retries the Call-ID (RFC 3261
    §8.1.3.5, §22.2); an answered call ends at its BYE. Once an offerless INVITE's exchange
    completed, a response's description in that dialog offers nothing (§13.3.1.4).

@@ -56,9 +56,10 @@ has no bind. Its only statement of where media flows is its own signalling.
    - *The signalling.* Each hop of the call is read into a session of its own, every message
      seen there known at its capture instant (`media/sessions.rs`). An element that relays
      the media may keep the Call-ID and the tags, so a session per Call-ID would merge its
-     two sides. An exchange the far hop of a step copies from the near hop (the same offer
-     and outcome stating the same addresses: a proxy, or an element that re-originates the
-     call with its descriptions untouched) is the near hop's exchange, read once, at the
+     two sides. An exchange a hop copies from the hop it was dialled from, the latest earlier
+     hop of the chain one of whose exchanges it copies (the same offer and outcome stating the
+     same addresses: a proxy, each branch of one that forks, or an element that re-originates
+     the call with its descriptions untouched), is that hop's exchange, read once, at the
      earliest instant the capture saw each of its messages. Copy or relay is decided per
      exchange; every other exchange stays in its hop's session. `media-signalling` holds the
      reading of offers, answers and endings for the harness and the capture.
