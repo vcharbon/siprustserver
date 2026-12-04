@@ -134,13 +134,6 @@ pub struct TransactionConfig {
     /// its Route or Request-URI says: the front proxy's, for an element behind
     /// one. `None`, the default: such a request goes to its own next hop.
     pub first_hop: Option<SocketAddr>,
-    /// The `hostport` this element is advertised as, which names it as the
-    /// warn-agent of the 400 answering a refused request (RFC 3261 §20.43).
-    /// `None` — the default — names it by the address the 400 leaves from.
-    /// Read by [`TransactionLayer::spawn`](crate::TransactionLayer::spawn)
-    /// for its one home; a layer of several homes reads each
-    /// [`Home::advertised`](crate::Home::advertised) instead.
-    pub advertised: Option<String>,
     /// The message budget of each Call-ID (ADR-0063 §3, [`CallIdBudget`]):
     /// every datagram received that matches a transaction or draws an
     /// answer, and every datagram sent, raw sends included, counts under its
@@ -164,7 +157,7 @@ impl TransactionConfig {
     /// The defaults, identifiers drawn from `id_gen`: a 256-datagram receive
     /// queue, the RFC 3261 INVITE bounds and first-provisional bound, strict To-tag binding, no deferred
     /// bound, no shared refusals, no new-call gate, a transaction per OPTIONS, no keepalive
-    /// lane, no unattributed lane, no first hop, no advertised address, no Call-ID budget.
+    /// lane, no unattributed lane, no first hop, no Call-ID budget.
     pub fn new(id_gen: Arc<IdGen>) -> Self {
         Self {
             udp_queue_max: 256,
@@ -185,7 +178,6 @@ impl TransactionConfig {
             keepalive_lane: None,
             unattributed_lane: None,
             first_hop: None,
-            advertised: None,
             call_id_budget: None,
         }
     }

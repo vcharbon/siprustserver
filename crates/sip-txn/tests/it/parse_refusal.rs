@@ -9,7 +9,6 @@ use crate::common;
 use common::*;
 use sip_message::{CustomParser, HeaderName, SipMessage, SipParser, SipResponse};
 use sip_txn::parse_refusal::PARSE_REFUSAL_BURST;
-use sip_txn::TransactionConfig;
 
 const TRANSIT: u64 = 5;
 
@@ -106,9 +105,7 @@ async fn a_malformed_invite_is_answered_400_each_copy_and_its_ack_draws_nothing(
 /// Via records the packet's source (RFC 3581 §4).
 #[tokio::test(start_paused = true)]
 async fn the_400_names_the_advertised_address_and_stamps_the_source() {
-    let config =
-        TransactionConfig { advertised: Some("b2bua.example.com:5070".to_string()), ..config() };
-    let stack = Stack::build_with_config(TRANSIT, 64, config).await;
+    let stack = Stack::build_advertised(TRANSIT, 64, config(), "b2bua.example.com:5070").await;
     let invite = String::from_utf8(malformed_invite("z9hG4bK-adv", FROM))
         .unwrap()
         .replace(";branch=z9hG4bK-adv", ";branch=z9hG4bK-adv;rport");

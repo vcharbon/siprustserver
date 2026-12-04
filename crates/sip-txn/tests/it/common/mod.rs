@@ -86,6 +86,27 @@ impl Stack {
         config: TransactionConfig,
         parser: CustomParser,
     ) -> Stack {
+        Self::build_on(transit_ms, b2bua_queue, config, (parser, None)).await
+    }
+
+    /// [`build_with_config`](Self::build_with_config), its one home
+    /// advertised as `advertised`.
+    pub async fn build_advertised(
+        transit_ms: u64,
+        b2bua_queue: usize,
+        config: TransactionConfig,
+        advertised: &str,
+    ) -> Stack {
+        let reading = (CustomParser::new(), Some(advertised.to_string()));
+        Self::build_on(transit_ms, b2bua_queue, config, reading).await
+    }
+
+    async fn build_on(
+        transit_ms: u64,
+        b2bua_queue: usize,
+        config: TransactionConfig,
+        (parser, advertised): (CustomParser, Option<String>),
+    ) -> Stack {
         let net = SimulatedSignalingNetwork::new(transit_ms);
         let b2bua_ep =
             net.bind_udp(BindUdpOpts::new(addr(B2BUA), b2bua_queue)).await.expect("bind b2bua");
@@ -94,7 +115,8 @@ impl Stack {
         let parser = Arc::new(parser);
         // Deterministic ids (the `build` default seeds 0xC0FFEE) so any
         // tag/branch fabrication is stable.
-        let (txn, events) = TransactionLayer::spawn(b2bua_ep, parser, config);
+        let home = sip_txn::Home { endpoint: b2bua_ep, advertised };
+        let (txn, events) = TransactionLayer::spawn_homed(vec![home], parser, config);
 
         Stack { txn, events, peer, net }
     }

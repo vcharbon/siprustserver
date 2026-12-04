@@ -8,7 +8,7 @@ use std::sync::Arc;
 use observe::{spawn_keeping_node, NodeScope};
 use sip_message::SipParser;
 use sip_net::UdpEndpoint;
-use sip_txn::TransactionLayer;
+use sip_txn::{Home, TransactionLayer};
 
 use crate::admission::Refusals;
 use crate::capacity::CapacityGate;
@@ -201,7 +201,8 @@ impl B2buaCore {
         let (verdict_bounds, path) = ReplicationSetup::bounds_of(replication.as_ref());
         let (txn_config, switch) =
             txn_config(&config, &id_gen, &refusals, deferred_ceilings, &path, &turn_probe);
-        let (txn, txn_rx) = TransactionLayer::spawn(endpoint, parser, txn_config);
+        let home = Home { endpoint, advertised: Some(txn_config::advertised(&config)) };
+        let (txn, txn_rx) = TransactionLayer::spawn_homed(vec![home], parser, txn_config);
         let (timers, timer_rx) = TimerService::spawn_with_metrics(clock.clone(), metrics.clone());
 
         let mut state = CallState::new(store, config.self_ordinal.clone(), metrics.clone())

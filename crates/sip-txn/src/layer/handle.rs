@@ -67,7 +67,7 @@ pub struct TransactionLayer {
 
 impl TransactionLayer {
     /// Spawn the owner task over an already-bound endpoint, its one home,
-    /// advertised as [`TransactionConfig::advertised`] says. Returns the handle
+    /// advertised by no name ([`Home::advertised`] `None`). Returns the handle
     /// and the consumer's end of the bounded `events` queue and of the
     /// keepalive lane, when configured (the consumer — the proxy/B2BUA router —
     /// drains them). The task lives until both the returned handle (all
@@ -79,14 +79,13 @@ impl TransactionLayer {
         parser: Arc<dyn SipParser + Send + Sync>,
         config: TransactionConfig,
     ) -> (Self, TransactionEvents) {
-        let advertised = config.advertised.clone();
-        Self::spawn_homed(vec![Home { endpoint, advertised }], parser, config)
+        Self::spawn_homed(vec![Home { endpoint, advertised: None }], parser, config)
     }
 
-    /// [`spawn`](Self::spawn) over several local addresses, each a home
-    /// (ADR-0076): the `i`-th of `homes` is [`HomeId::new`]`(i)`, the first
-    /// [`HomeId::FIRST`], each advertised as its own [`Home::advertised`]
-    /// says ([`TransactionConfig::advertised`] is not read). Every datagram
+    /// [`spawn`](Self::spawn) over one or several local addresses, each a
+    /// home (ADR-0076): the `i`-th of `homes` is [`HomeId::new`]`(i)`, the
+    /// first [`HomeId::FIRST`], each advertised as its own
+    /// [`Home::advertised`] says, the one source of that name. Every datagram
     /// is handed up with the home it arrived on; a server transaction answers
     /// from the home its request arrived on, a client transaction sends from
     /// the home its request was sent on. The task ends when the endpoint of
