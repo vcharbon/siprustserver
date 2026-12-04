@@ -76,14 +76,16 @@ async fn speak(
 
 /// The three speak on the closed side and none hears anything. The media
 /// rules hold the winner's answer in force on a side the core closed, so
-/// the relay that drops these streams is charged `not-forwarded`: that
-/// shape is waived on these streams alone, and every stream after the
-/// side opens again is gated.
+/// the relay that drops alice's and the winner's streams is charged
+/// `not-forwarded`: that shape is waived on these two streams alone, and
+/// every stream after the side opens again is gated. The fork attached
+/// last is in force no more, and the relay owes nothing of its stream.
 async fn nothing_crosses(forked: &Forked, players: [&Player; 3]) {
     let heard = speak(forked, players, [true; 3]).await;
     assert_eq!(heard, [None, None, None], "closed: nothing crosses either way");
     let why = "the media rules hold the winner's answer in force on a side the core closed";
-    for player in players {
+    let [alice, winner, _] = players;
+    for player in [alice, winner] {
         let waiver = WaiverScope::rule("media-pass-through", why).on_party("relay");
         forked.anchored.scene.h.waive(waiver.of_kind("not-forwarded").on_stream(player.ssrc()));
     }
