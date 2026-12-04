@@ -43,6 +43,8 @@ export interface ReplayedStream {
   readonly observed: ObservedAt | undefined
   /** Its start's offset from its start step, in microseconds. */
   readonly afterUs: number
+  /** The step its start counts from; undefined where the document states none. */
+  readonly startStep: string | undefined
   readonly outcome: ReplayOutcome
 }
 
@@ -87,15 +89,20 @@ const reportedLegs = (media: ReplayMedia): ReadonlyMap<number, string> => {
   return legs
 }
 
-const documented = (index: number, leg: string, sender: "peer" | "sut", entry: Record<string, unknown> | undefined, media: ReplayMedia): ReplayedStream => ({
-  index,
-  leg,
-  sender,
-  inDocument: true,
-  observed: observedOf(entry?.["observed"]),
-  afterUs: int(record(entry?.["start"])?.["after_us"]) ?? 0,
-  outcome: outcomeOf(index, sender, media)
-})
+const documented = (index: number, leg: string, sender: "peer" | "sut", entry: Record<string, unknown> | undefined, media: ReplayMedia): ReplayedStream => {
+  const start = record(entry?.["start"])
+  const step = start?.["step"]
+  return {
+    index,
+    leg,
+    sender,
+    inDocument: true,
+    observed: observedOf(entry?.["observed"]),
+    afterUs: int(start?.["after_us"]) ?? 0,
+    startStep: typeof step === "string" ? step : undefined,
+    outcome: outcomeOf(index, sender, media)
+  }
+}
 
 /**
  * Each stream of `pivot`'s media (the replayed document) with its outcome in
@@ -132,6 +139,7 @@ export const replayedStreams = (pivot: unknown, media: ReplayMedia, warnings: st
     inDocument: false,
     observed: undefined,
     afterUs: 0,
+    startStep: undefined,
     outcome: outcomeOf(index, "peer", media)
   }))
   return [...kept, ...orphans].sort((a, b) => a.index - b.index)
@@ -197,13 +205,17 @@ export const replayPlacement = (
   return { above, apart }
 }
 
+/** A stream's due instant on the clock of `stepUs`, its start step's instant: the step plus the offset, a negative one falling due at the step. */
+export const dueAfterStepUs = (stepUs: number, replayed: Pick<ReplayedStream, "afterUs">): number =>
+  stepUs + Math.max(replayed.afterUs, 0)
+
 /**
  * A stream's due instant on the capture's clock, in microseconds after its
  * group's `t0_us`: its start step's instant (its first packet less its
  * offset) plus the offset, a negative one falling due at the step.
  */
 export const dueUs = (captured: Pick<FlowsMediaStream, "firstUs">, replayed: Pick<ReplayedStream, "afterUs">): number =>
-  captured.firstUs - replayed.afterUs + Math.max(replayed.afterUs, 0)
+  dueAfterStepUs(captured.firstUs - replayed.afterUs, replayed)
 
 /** A stream's captured figures against its replayed ones; `missing` names the side it is absent from. */
 export interface StreamDifference {

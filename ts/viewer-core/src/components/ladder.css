@@ -554,6 +554,19 @@
   fill: var(--fv-missing);
 }
 
+/* A run's streams on its own ladder: a bar filled in its band's colour. */
+.fv-media-bar.fv-media-normal {
+  fill: var(--fv-matched);
+}
+
+.fv-media-bar.fv-media-degraded {
+  fill: var(--fv-extra);
+}
+
+.fv-media-bar.fv-media-failing {
+  fill: var(--fv-missing);
+}
+
 .fv-media-bar.fv-media-selected {
   opacity: 1;
   stroke: var(--fv-select);

@@ -1,8 +1,8 @@
 /**
- * The streams on the source ladder: one bar per stream beside its sender's
- * lane, coloured by its tone (a captured stream's fitness, a replayed one's
- * band), and one arrow per event of it, sender to taker. Each set takes a
- * class of its own (`fv-media-set-<key>`), so a second set reads apart from
+ * The streams on a ladder: each bar the layout places beside a lane,
+ * coloured by its stream's tone (a captured stream's fitness, a replayed
+ * one's band), and one arrow per event of it, sender to taker. Each set takes
+ * a class of its own (`fv-media-set-<key>`), so a second set reads apart from
  * the capture's.
  */
 import type { JSX } from "react"
@@ -79,9 +79,9 @@ export const MediaRows = ({ media, top, height, selected, onSelect }: MediaRowsP
           </text>
         </g>
       )}
-      {media.bars.map((bar) => (
+      {media.bars.map((bar, index) => (
         <rect
-          key={bar.streamId}
+          key={`${bar.streamId}:${index}`}
           x={bar.x}
           y={bar.y1}
           width={MEDIA_BAR.width}

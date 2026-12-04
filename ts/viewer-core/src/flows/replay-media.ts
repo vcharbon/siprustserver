@@ -55,6 +55,8 @@ export interface ReplayStream {
   readonly firstSentMs: number | undefined
   readonly firstHeardMs: number | undefined
   readonly lastSentMs: number | undefined
+  /** The latest arrival at its listener of a counted packet, in ms after its due instant; undefined where the report states none. */
+  readonly lastHeardMs: number | undefined
 }
 
 /** A stream of a leg's actor its endpoint did not play, and why. */
@@ -185,7 +187,8 @@ const stream = (value: unknown, index: number, warnings: string[]): ReplayStream
     lost: entry["lost"] as ReplayBand,
     firstSentMs: int(entry["first_sent_ms"]),
     firstHeardMs: int(entry["first_heard_ms"]),
-    lastSentMs: int(entry["last_sent_ms"])
+    lastSentMs: int(entry["last_sent_ms"]),
+    lastHeardMs: int(entry["last_heard_ms"])
   }]
 }
 

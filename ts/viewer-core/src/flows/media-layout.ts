@@ -89,7 +89,15 @@ export interface FlowsMediaPlacement {
   readonly tone: MediaTone
 }
 
-export type FlowsMediaRowKind = "start" | "payload-type" | "event" | "gap" | "first-heard" | "unplayed" | "stop"
+export type FlowsMediaRowKind =
+  | "start"
+  | "payload-type"
+  | "event"
+  | "gap"
+  | "first-heard"
+  | "unplayed"
+  | "stop"
+  | "last-heard"
 
 export interface FlowsMediaRow {
   readonly id: string
@@ -193,7 +201,8 @@ const KIND_ORDER: Readonly<Record<FlowsMediaRowKind, number>> = {
   event: 3,
   gap: 4,
   "first-heard": 5,
-  stop: 6
+  stop: 6,
+  "last-heard": 7
 }
 
 const startSublabel = (setKey: string, stream: FlowsMediaStream): string =>
