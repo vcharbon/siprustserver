@@ -313,8 +313,10 @@ impl Rounds {
     /// A response of `status` to `transaction`, in the dialog `to_tag`
     /// names, carrying `described` when it carries a description. A
     /// provisional to an initial INVITE whose audio line is refused states
-    /// nothing of its early dialog's stream, as one with no description: a
-    /// final answer refusing it answers its offer.
+    /// nothing to the order of its early dialogs, as one with no
+    /// description, and stays its dialog's own answer, which a 2xx
+    /// repeating no description puts in force; a final answer refusing it
+    /// answers its offer.
     fn response(
         &mut self,
         message: &Message<'_>,
@@ -343,7 +345,7 @@ impl Rounds {
             (Some(index), _) if status < 200 && self.answered.contains(&index) => {}
             (Some(index), answer) if status < 200 && self.early.contains_key(&index) => {
                 let opens = status > 100;
-                let answer = answer.filter(|_| opens && !refused);
+                let answer = answer.filter(|_| opens);
                 if let Some(answer) = &answer {
                     self.own.insert((index, to_tag.to_string()), answer.clone());
                 }
@@ -352,8 +354,9 @@ impl Rounds {
                     return;
                 }
                 let early_media = self.early_media(message.raw, index);
+                let stream = answer.filter(|_| !refused);
                 if let Some(early) = self.early.get_mut(&index) {
-                    early.states(to_tag, answer, early_media, opens);
+                    early.states(to_tag, stream, early_media, opens);
                 }
                 self.stated(index, to_tag, message);
             }
