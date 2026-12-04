@@ -17,13 +17,14 @@
 //! speaks under its own answer, so narrowed: an exchange of the same offer
 //! that holds that dialog alone, read when another dialog displaces it and
 //! again when that answer changes; until the 2xx the caller, who cannot
-//! tell which dialog is attached, may send where it lets her. An early
-//! dialog's 199 (RFC 6228) and a failure final to the INVITE (§12.3) end
-//! it: its last answer, an exchange that holds it alone and states its
-//! dialog's end. The 2xx ends the early phase: each answer aside states
-//! the offer finally answered, and a 2xx that repeats no description puts
-//! its own dialog's last answer in force again, in its description's own
-//! direction.
+//! tell which dialog is attached, may send where it lets her. A dialog
+//! loses its place one way ([`Rounds::lose_place`]): displaced, ended by
+//! its 199 (RFC 6228) or a failure final to the INVITE (§12.3), or
+//! outanswered by another dialog's 2xx; its last answer then stands aside,
+//! stating its dialog's end or the offer finally answered, and once no
+//! dialog is left nothing is in force. A 2xx that repeats no description
+//! puts its own dialog's last answer in force again, in its description's
+//! own direction.
 
 use std::collections::{BTreeMap, BTreeSet};
 

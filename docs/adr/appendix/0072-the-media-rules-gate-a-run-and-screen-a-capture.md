@@ -80,6 +80,16 @@ packet's source.
   the caller is in force. Only beside the fork in force does the forwarding show, as two sources
   interleaved on the caller's path (`media-ssrc`). A test that must see either this or the limit
   above reads what its own players heard.
+- **A dialog attached in turn, faster than a hop.** Each change of the dialog attached opens an
+  exchange under way from its message's send to its delivery plus the grace: a run of changes
+  closer together than that owes nothing between them.
+- **A fork that lost, after the 2xx.** Its end by the answer to the CANCEL or BYE the B2BUA
+  sends it is not read: what it sends while the call lasts is charged nothing.
+- **A message never delivered** is known to its taker from its send: in a lossy trace an
+  element is held to a provisional it never received, a charge on a correct element.
+- **An address that is no IP literal** (a domain name, RFC 4566 §5.7) states no address the
+  rules read: the dialog keeps the one it stated before, where the B2BUA's anchor takes the
+  answer as a new one.
 - **A sender's session.** A packet belongs to the session live for its sender at its send: of
   the sessions whose ends state its two addresses, one holding both in force then and not ended
   past the grace, before an ended one. A later call from the addresses an ended call stated is

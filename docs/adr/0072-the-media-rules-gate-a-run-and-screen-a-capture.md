@@ -55,8 +55,12 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    An offer is answered by a 2xx, a reliable 1xx (RFC 3262) or the ACK or PRACK of an
    offerless INVITE; refused by a failure final, for its dialog only (§13.2.1: another fork's
    answer still answers it). Before the 2xx the early dialog in force answers it, the others each
-   for itself alone, a displaced one from the instant another takes its place; a later answer
-   changing it, or the dialog that gives it, opens an exchange at its send. The dialog in
+   for itself alone; a later answer changing it, or the dialog that gives it, opens an exchange
+   at its send. A dialog loses its place one way, whichever takes it: another dialog attached in
+   its place, its 199, a failure final to the INVITE, another dialog's 2xx. From then it answers
+   for itself alone: what an element owes or withholds on its port no longer follows it, and the
+   caller sends under it only while it is displaced and live; once no dialog is left nothing is
+   in force, its address out of force past the grace, toward either end. The dialog in
    force is a claiming one first, then the one ranked last: a dialog's rank rises on an answer
    that differs from its last in address, direction or RTCP multiplexing (not in payload types;
    an answer at the unspecified address states no new address and receives nothing; the

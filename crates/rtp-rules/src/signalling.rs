@@ -130,11 +130,9 @@ pub struct Exchange {
     /// For an answer the offerer does not follow
     /// ([`Opening::Unfollowed`]), how its dialog ended before the session
     /// did (in SIP, an early dialog ended by its 199 or by a failure final
-    /// to the INVITE, or a fork's that lost, ended by the answer to the
-    /// CANCEL or BYE its peer sent it): its
-    /// answerer leaves the session then, if this is the last exchange that
-    /// held for it. `None` while the dialog lasts, and for every other
-    /// exchange.
+    /// to the INVITE): its answerer leaves the session then, if this is the
+    /// last exchange that held for it. `None` while the dialog lasts, and
+    /// for every other exchange.
     pub dialog_ended: Option<Ending>,
     /// For an answer the offerer does not follow, the final answer to its
     /// offer (in SIP, the 2xx to the INVITE, of any dialog): until the
