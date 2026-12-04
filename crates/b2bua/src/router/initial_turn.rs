@@ -128,15 +128,7 @@ pub(super) async fn initial_invite_turn(
     // A new request on the identity of a call still here: one call per
     // identity, so the caller is told to retry once it is gone (§14.2).
     if resident {
-        let retry_after = super::owed::OwedAnswer::of(ctx).jittered_retry_after_in(&mut turn.ids);
-        let resp = build_retry_later_500(req, Some(turn.ids.new_tag()), retry_after);
-        if let Ok(mut resp) = resp {
-            ctx.rewrite_resident_answer(call_ref, req, src, &mut resp);
-            let _ = ctx.txn.send_response_on(resp, reply_to(req, src), HomeId::new(home)).await;
-        }
-        ctx.metrics.new_calls().reject(Refusal::IdentityInUse, class);
-        // Its mark, unread, is its own: a copy's would be the live call's.
-        ctx.state.clear_setup_cancelled(call_ref, cseq);
+        refuse_identity_in_use(ctx, call_ref, req, (src, home), &mut turn.ids).await;
         return Turn::Consumed;
     }
 
@@ -337,6 +329,27 @@ async fn trying_behind_the_creation_write(
 /// first. The command is queued, never awaiting the layer's turn.
 async fn arm_the_fallback_100(ctx: &RouterCtx, invite: &SipRequest) {
     let _ = ctx.txn.arm_trying(invite).await;
+}
+
+/// Refuse `req`, a new INVITE on the identity of the live call `call_ref`,
+/// from `src` on the home at place `home`: one call per identity, so the
+/// caller is told to retry once it is gone (RFC 3261 §14.2), with a 500 and a
+/// jittered Retry-After drawn from `ids`. The call's setup-CANCEL mark under
+/// its CSeq is cleared: the live call's own turn has read its own.
+pub(super) async fn refuse_identity_in_use(
+    ctx: &RouterCtx,
+    call_ref: &str,
+    req: &SipRequest,
+    (src, home): (SocketAddr, u8),
+    ids: &mut sip_ids::TurnIds,
+) {
+    let retry_after = super::owed::OwedAnswer::of(ctx).jittered_retry_after_in(ids);
+    if let Ok(mut resp) = build_retry_later_500(req, Some(ids.new_tag()), retry_after) {
+        ctx.rewrite_resident_answer(call_ref, req, src, &mut resp);
+        let _ = ctx.txn.send_response_on(resp, reply_to(req, src), HomeId::new(home)).await;
+    }
+    ctx.metrics.new_calls().reject(Refusal::IdentityInUse, class_of(req));
+    ctx.state.clear_setup_cancelled(call_ref, req.cseq().seq());
 }
 
 /// [`refused_unavailable`] from the pre-handler call ([`discarded_turn`]), so

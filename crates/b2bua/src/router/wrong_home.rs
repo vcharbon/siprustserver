@@ -2,15 +2,18 @@
 //! several homes, an in-dialog request whose leg lives on another home than
 //! the one it arrived on acts on nothing of its call, whatever call mark its
 //! Request-URI bears, and neither does a response no client transaction of
-//! its arrival home owns whose leg lives elsewhere. Each is judged at
+//! its arrival home owns whose leg lives elsewhere, nor a new INVITE on the
+//! call's identity that no leg on its arrival home holds. Each is judged at
 //! ingress, before its call is touched, any cap counts it or its
 //! transaction is attributed: a request answered 481 from the home it
-//! reached (RFC 3261 §12.2.2), an ACK and a response dropped, and counted.
+//! reached (RFC 3261 §12.2.2), the new INVITE 500 as an identity in use, an
+//! ACK and a response dropped, and counted.
 
 use call::{Call, Leg};
 use sip_message::{Method, SipMessage, SipRequest};
 use sip_txn::HomeId;
 
+use super::initial_turn::refuse_identity_in_use;
 use super::reply_to::reply_to;
 use super::resolve::Resolution;
 use super::responses::build_481;
@@ -58,7 +61,9 @@ pub(super) fn is_off_home(
 /// arrived on ([`is_off_home`]), the leg its mark names being the one `res`
 /// states unless the SIP index found the call; whether it was. A response
 /// that answered a client transaction, `matched_client_txn`, is its home's.
-/// A node of one home, an initial INVITE and a call not resident here are
+/// An initial INVITE on the identity of the resident call, arriving on a
+/// home where no leg holding its Call-ID lives, is refused as an identity in
+/// use from that home. A node of one home and a call not resident here are
 /// never judged.
 pub(super) async fn refused(
     ctx: &RouterCtx,
@@ -66,11 +71,20 @@ pub(super) async fn refused(
     res: &Resolution,
     call_ref: &str,
 ) -> bool {
-    if ctx.config.home_count() == 1 || res.initial_invite {
+    if ctx.config.home_count() == 1 {
         return false;
     }
     let CallEvent::Sip { message, src, home, .. } = event else { return false };
     let Some(call) = ctx.state.resident(call_ref) else { return false };
+    if res.initial_invite {
+        let SipMessage::Request(req) = message.as_ref() else { return false };
+        if !is_off_home(&ctx.config, &call, req.call_id().as_str(), None, *home) {
+            return false;
+        }
+        let mut ids = ctx.id_gen.turn();
+        refuse_identity_in_use(ctx, call_ref, req, (*src, *home), &mut ids).await;
+        return true;
+    }
     let marked = res.indexed.is_none().then_some(res.source_leg_id.as_str());
     let req = match message.as_ref() {
         SipMessage::Request(req) => req,
