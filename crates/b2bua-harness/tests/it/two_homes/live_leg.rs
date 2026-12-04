@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use b2bua_harness::{stated, stated_by_response, HomeRoutes};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
-use scenario_harness::{Agent, Dialog, ServerTxn};
+use scenario_harness::{Agent, Dialog, ServerTxn, WaiverScope};
 use sip_message::SipMessage;
 
 use super::wrong_home::{answers, waive_writing};
@@ -111,20 +111,19 @@ fn bobs_info(refused: &ServerTxn, bob: &Agent, cseq: u32) -> Vec<u8> {
     .into_bytes()
 }
 
-/// bob's 2xx `n` to the INVITE `refused`, on a dialog of its own.
-fn bobs_2xx(refused: &ServerTxn, bob: &Agent, n: u32) -> Vec<u8> {
+/// bob's 200 `n` to an INFO the node never sent on the leg of the INVITE
+/// `refused`: its Via, mark and Call-ID that INVITE's.
+fn bobs_200(refused: &ServerTxn, n: u32) -> Vec<u8> {
     let req = refused.request();
     let field = |name: &str| stated(req, name).expect(name);
     format!(
-        "SIP/2.0 200 OK\r\nVia: {via}\r\nFrom: {from}\r\nTo: {to};tag=bob-late-{n}\r\n\
-         Call-ID: {call_id}\r\nCSeq: {cseq}\r\nContact: <sip:bob@{at}>\r\n\
-         Content-Length: 0\r\n\r\n",
+        "SIP/2.0 200 OK\r\nVia: {via}\r\nFrom: {from}\r\nTo: {to};tag=bob-late\r\n\
+         Call-ID: {call_id}\r\nCSeq: {cseq} INFO\r\nContent-Length: 0\r\n\r\n",
         via = field("Via"),
         from = field("From"),
         to = field("To"),
         call_id = field("Call-ID"),
-        cseq = field("CSeq"),
-        at = bob.addr(),
+        cseq = n + 1,
     )
     .into_bytes()
 }
@@ -244,6 +243,9 @@ async fn a_trip_under_a_failed_legs_call_id_ends_nothing() {
     })
     .await;
     waive_writing(&run, "bob");
+    let why = "the south home's count of the Call-ID passes its budget and the transaction layer \
+               mutes it there (ADR-0063 §4): the flood's tail is answered nothing";
+    run.h.waive(WaiverScope::rule("unknown-dialog-481", why).on_party("b2bua/south"));
     let (refused, mut dialog) = rerouted(&run).await;
     let south = run.sut.home_addr(SOUTH);
     for cseq in 1..=40 {
@@ -259,15 +261,27 @@ async fn a_trip_under_a_failed_legs_call_id_ends_nothing() {
     run.finish().await;
 }
 
-/// bob repeats a 2xx to the INVITE he refused, every 20 s, which no client
-/// transaction holds: each is dropped and counted, draws nothing, and
+/// The parties' 2xx under test answer INVITEs that are no live leg's: each
+/// stays unACKed by design.
+fn waive_unacked(run: &TwoHomes, party: &str) {
+    let why = "a 2xx to an INVITE that is no live leg's draws nothing: the deviation under test";
+    run.h.waive(WaiverScope::rule("unacked-2xx-not-cleared", why).on_party(party).conditional());
+}
+
+/// bob answers 200, every 20 s, an INFO the node never sent on his failed
+/// leg, the Via bearing that leg's mark: no client transaction holds it, so
+/// each is dropped and counted (RFC 3261 §18.1.2), draws nothing, and
 /// refreshes nothing of the idle call.
 #[tokio::test(start_paused = true)]
-async fn a_failed_legs_late_2xx_keeps_no_idle_call_alive() {
-    let run = reaping("two-homes-failed-leg-2xx", rerouted_routes).await;
+async fn a_failed_legs_stray_response_keeps_no_idle_call_alive() {
+    let run = reaping("two-homes-failed-leg-response", rerouted_routes).await;
     waive_writing(&run, "bob");
+    let why = "bob answers a request the node never sent: the stray response under test";
+    run.h.waive(
+        WaiverScope::rule("response-cseq-matches-transaction", why).on_party("bob").conditional(),
+    );
     let (refused, _dialog) = rerouted(&run).await;
-    every_20_s(&run, |n| bobs_2xx(&refused, &run.bob, n), &run.bob).await;
+    every_20_s(&run, |n| bobs_200(&refused, n), &run.bob).await;
     assert!(requests(&run.bob).await.is_empty(), "nothing is sent bob");
     assert_eq!(run.sut.metrics().wrong_home_responses_total(), 4, "each is counted");
     assert_reaped_on_time(&run);
@@ -318,6 +332,7 @@ async fn a_mark_naming_no_leg_keeps_no_idle_call_alive() {
 async fn a_via_naming_no_leg_keeps_no_idle_call_alive() {
     let run = reaping("two-homes-no-leg-2xx", north_routes).await;
     waive_writing(&run, "carol");
+    waive_unacked(&run, "carol");
     let (target, _dialog) = north_call(&run).await;
     let mark = target
         .split(';')

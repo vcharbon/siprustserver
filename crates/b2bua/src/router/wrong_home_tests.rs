@@ -1,6 +1,7 @@
 //! Which home a message under a Call-ID, or bearing a call mark, belongs to
 //! on a node of two homes: a request or a response the SIP index found by
-//! its Call-ID alone, one whose mark names a leg, and a Call-ID no leg holds.
+//! its Call-ID alone, one whose mark names a leg, a Call-ID no leg holds, a
+//! mark naming no leg, and a leg no longer live.
 
 use call::Call;
 use sip_message::generators::OutOfDialogMethod;
@@ -90,13 +91,40 @@ fn a_mark_naming_a_leg_of_another_home_is_off_home_whatever_its_call_id() {
     assert!(!is_off_home(&config, &call, "alice-1555", Some("a"), NORTH));
 }
 
-/// A Call-ID no leg holds, with no mark, names no leg: nothing judges it
-/// off home.
+/// A Call-ID no leg holds, with no mark, names no leg: it is off every home.
+/// With a mark it is the home's of the live leg the mark names.
 #[test]
-fn a_call_id_no_leg_holds_is_judged_on_nothing() {
+fn a_call_id_no_leg_holds_is_off_home_unless_a_mark_names_a_live_leg_of_it() {
     let (config, call) = (config(), call());
-    assert!(!is_off_home(&config, &call, "forged-1555", None, NORTH));
-    assert!(!is_off_home(&config, &call, "forged-1555", None, SOUTH));
+    assert!(is_off_home(&config, &call, "forged-1555", None, NORTH));
+    assert!(is_off_home(&config, &call, "forged-1555", None, SOUTH));
+    assert!(!is_off_home(&config, &call, "forged-1555", Some("b-1"), SOUTH));
+}
+
+/// A mark naming a leg the call does not hold is off every home, whatever
+/// Call-ID the message bears.
+#[test]
+fn a_mark_naming_no_leg_of_the_call_is_off_every_home() {
+    let (config, call) = (config(), call());
+    assert!(is_off_home(&config, &call, "alice-1555", Some("zz"), NORTH));
+    assert!(is_off_home(&config, &call, "1-alice-1555", Some("zz"), SOUTH));
+    assert!(is_off_home(&config, &call, "forged-1555", Some("zz"), SOUTH));
+}
+
+/// A leg whose INVITE took a non-2xx final is no longer live: a message
+/// naming it, by its mark or its Call-ID, is off its own home too, and a trip
+/// under its Call-ID there finds no live holder.
+#[test]
+fn a_failed_leg_lives_on_no_home() {
+    let config = config();
+    let mut call = call();
+    assert!(is_live(&call.b_legs[0]));
+    *call.b_legs[0].invite_final_sent_mut() = Some(503);
+    assert!(!is_live(&call.b_legs[0]));
+    assert!(is_off_home(&config, &call, "1-alice-1555", None, SOUTH));
+    assert!(is_off_home(&config, &call, "1-alice-1555", Some("b-1"), SOUTH));
+    assert!(!live_holder_on_home(&config, &call, "1-alice-1555", SOUTH));
+    assert!(!is_off_home(&config, &call, "alice-1555", Some("a"), NORTH));
 }
 
 /// A Call-ID two legs hold, one on each home, is either home's.
@@ -107,5 +135,5 @@ fn a_call_id_held_on_both_homes_is_either_homes() {
     call.b_legs[0].call_id = "alice-1555".into();
     assert!(!is_off_home(&config, &call, "alice-1555", None, NORTH));
     assert!(!is_off_home(&config, &call, "alice-1555", None, SOUTH));
-    assert!(holds_on_home(&config, &call, "alice-1555", SOUTH));
+    assert!(live_holder_on_home(&config, &call, "alice-1555", SOUTH));
 }
