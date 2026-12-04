@@ -3,10 +3,11 @@
 //! media binds on the recording's outside view, so what it exchanges with a
 //! party no bind of the run holds is on the media plane and none of it SIP,
 //! and an agent's media binds on a clock that is not paused. The fabric is
-//! the simulated one under the wall clock: the relay is a bare bind on it.
+//! the simulated one, the relay a bare bind on it; the binds on a clock that
+//! is not paused run under the wall clock.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use layer_harness::TransportKind;
 use rtp_trace::Fate;
@@ -47,10 +48,16 @@ fn wall_clock_run(name: &str, fabric: Arc<SimulatedSignalingNetwork>) -> Harness
     )
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_player_of_an_outside_run_records_what_it_exchanges_with_a_relay_outside_it() {
     let fabric = Arc::new(SimulatedSignalingNetwork::new(1));
-    let h = wall_clock_run("media-outside-player", fabric.clone());
+    let h = Harness::with_network_and_clock(
+        "media-outside-player",
+        fabric.clone(),
+        Clock::test_at(0),
+        TransportKind::Fake,
+        Duration::from_secs(1),
+    );
     h.media_outside();
     let relay = fabric.bind_udp(BindUdpOpts::new(RELAY.parse().unwrap(), 16)).await.unwrap();
     let carol = h.media_player("carol", CAROL).await;
@@ -58,11 +65,8 @@ async fn a_player_of_an_outside_run_records_what_it_exchanges_with_a_relay_outsi
     let taken = relay.recv().await.unwrap();
     assert_eq!(taken.src, carol.local_addr());
     relay.send_to(&rtp(1), carol.local_addr()).await.unwrap();
-    let started = Instant::now();
-    while carol.packets_heard() == 0 {
-        assert!(started.elapsed() < Duration::from_secs(1), "carol hears the relay");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    h.advance(Duration::from_millis(10)).await;
+    assert_eq!(carol.packets_heard(), 1, "carol hears the relay");
     assert!(h.wire_entries().is_empty(), "no SIP: {:?}", h.wire_entries().len());
     drop(carol);
     let report = h.finish().await;
