@@ -7,11 +7,14 @@
 //! what a home sends on every clause, what a party sends, which states what
 //! that party chose, on the socket alone:
 //! - **socket**: the home it left from or reached is that network's;
-//! - **address**: no other home's address or name in any header or body,
-//!   read with every percent-escape decoded (RFC 3261 §25.1), but what a
-//!   caller of another network wrote, relayed as written (ADR-0077 §2): its
-//!   INVITE's To at the head of a To value or of a response's From, and its
-//!   Request-URI on a request line stating exactly it;
+//! - **address**: no other home's address (each home's as the run states
+//!   it) or name, case-sensitive, at a token boundary, in any header or
+//!   body, read with every percent-escape decoded (RFC 3261 §25.1), but what
+//!   a party of the call wrote, relayed as written (ADR-0077 §2), by its
+//!   provenance alone ([`written`]): a header line's value up to its
+//!   parameters where a party of the same call sent the node a line of that
+//!   name with that value, and a request line's URI where it equals a
+//!   party's Request-URI or Refer-To URI exactly;
 //! - **caller**: the Call-ID, From-tag and top Via branch of each caller's
 //!   initial INVITE, on any other network than the caller's, appear only
 //!   inside this stack's call mark, the Via's `cr` and the Contact's
@@ -25,6 +28,8 @@
 //! It does not judge a datagram between a home and an address of no
 //! network, a port, nor a party address of another network.
 
+mod written;
+
 use std::net::SocketAddr;
 
 use scenario_harness::RunReport;
@@ -32,9 +37,7 @@ use sip_message::param_codec::{decode_param, encode_param};
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser};
 
-/// The parameters whose values carry this stack's call mark: the Via's `cr`
-/// and the Contact URI's `callRef`.
-const MARK_PARAMS: [&str; 2] = [";cr=", ";callRef="];
+use written::{is_dialled_call_id, Calls, Written, MARK_PARAMS};
 
 /// One home and the parties of the network it faces.
 #[derive(Clone, Debug)]
@@ -62,17 +65,13 @@ pub enum Leak {
     Caller { at: usize, what: &'static str, value: String },
 }
 
-/// A caller's identifiers: what its initial INVITE minted, what it wrote of
-/// the party it called, and the network it lives on.
+/// A caller's identifiers, what its initial INVITE minted, and the network
+/// it lives on.
 struct Caller {
     network: usize,
     call_id: String,
     from_tag: Option<String>,
     branch: Option<String>,
-    /// The INVITE's To value, as written.
-    to: String,
-    /// The INVITE's Request-URI, as written.
-    request_uri: String,
 }
 
 impl HomeLeaks {
@@ -102,6 +101,9 @@ impl HomeLeaks {
     /// its bytes, in send order.
     pub fn leaks(&self, trace: &[(SocketAddr, SocketAddr, Vec<u8>)]) -> Vec<Leak> {
         let callers = self.callers(trace);
+        let caller_ids: Vec<&str> = callers.iter().map(|c| c.call_id.as_str()).collect();
+        let calls = Calls::of(trace, &caller_ids);
+        let written = Written::of(trace, |addr| self.is_home(addr), &calls);
         let mut leaks = Vec::new();
         for (at, (from, to, raw)) in trace.iter().enumerate() {
             let Some((network, home)) = self.judged(*from, *to) else { continue };
@@ -112,10 +114,8 @@ impl HomeLeaks {
                 continue;
             }
             let text = String::from_utf8_lossy(raw);
-            let relayed = callers
-                .iter()
-                .filter(|caller| caller.network != network)
-                .fold(text.to_string(), |text, caller| without_callers_text(&text, caller));
+            let call = calls.of_datagram(&text);
+            let relayed = written.without_party_text(at, call.as_deref(), &text);
             leaks.extend(self.addresses(at, network, &relayed));
             let asked = asking_request(&trace[..at], (*from, *to), raw);
             let unasked = |leak: &Leak| match (leak, &asked) {
@@ -133,13 +133,17 @@ impl HomeLeaks {
     /// party's, and the home it left from or reached; `None` for one no home
     /// sent or took, or whose party is of no network.
     fn judged(&self, from: SocketAddr, to: SocketAddr) -> Option<(usize, SocketAddr)> {
-        let is_home = |addr| self.networks.iter().any(|n| n.home == addr);
-        let (home, party) = if is_home(from) { (from, to) } else { (to, from) };
-        if !is_home(home) {
+        let (home, party) = if self.is_home(from) { (from, to) } else { (to, from) };
+        if !self.is_home(home) {
             return None;
         }
         let network = self.networks.iter().position(|n| n.parties.contains(&party))?;
         Some((network, home))
+    }
+
+    /// Whether `addr` is a home of the run.
+    fn is_home(&self, addr: SocketAddr) -> bool {
+        self.networks.iter().any(|n| n.home == addr)
     }
 
     /// The address leaks of the datagram `text`, judged on `network`.
@@ -162,21 +166,18 @@ impl HomeLeaks {
         let mut callers = Vec::new();
         for (from, to, raw) in trace {
             let Some((network, _)) = self.judged(*from, *to) else { continue };
-            if self.networks.iter().any(|n| n.home == *from) {
+            if self.is_home(*from) {
                 continue;
             }
             let Ok(SipMessage::Request(req)) = CustomParser::built().parse(raw) else { continue };
             if *req.method() != sip_message::Method::Invite || req.to().tag().is_some() {
                 continue;
             }
-            let text = String::from_utf8_lossy(raw);
             callers.push(Caller {
                 network,
                 call_id: req.call_id().as_str().to_string(),
                 from_tag: req.from().tag().map(str::to_string),
                 branch: req.top_via().branch().map(str::to_string),
-                to: header_values(&text, "to").next().unwrap_or_default().to_string(),
-                request_uri: text.split(' ').nth(1).unwrap_or_default().to_string(),
             });
         }
         callers
@@ -239,15 +240,6 @@ fn caller_leaks(at: usize, caller: &Caller, raw: &[u8], text: &str) -> Vec<Leak>
     leaks
 }
 
-/// Whether `call_id` is the Call-ID a dialled leg takes from its caller's
-/// `caller`: `<n>-<caller>`, `n` the leg's number (ADR-0059).
-fn is_dialled_call_id(call_id: &str, caller: &str) -> bool {
-    call_id
-        .strip_suffix(caller)
-        .and_then(|head| head.strip_suffix('-'))
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-}
-
 /// `text` without its Call-ID header line when that line states the Call-ID
 /// a dialled leg takes from its caller's `caller` ([`is_dialled_call_id`]).
 fn without_dialled_call_id(text: &str, caller: &str) -> String {
@@ -258,53 +250,6 @@ fn without_dialled_call_id(text: &str, caller: &str) -> String {
             !(named && is_dialled_call_id(value.trim(), caller))
         })
         .collect()
-}
-
-/// The value of each header line of `text` named `name` (any case, or its
-/// compact form for `to`), trimmed, in order; the body is not read.
-fn header_values<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
-    let compact = (name == "to").then_some("t");
-    text.split("\r\n").skip(1).take_while(|line| !line.is_empty()).filter_map(move |line| {
-        let (named, value) = line.split_once(':')?;
-        let named = named.trim();
-        (named.eq_ignore_ascii_case(name) || Some(named) == compact).then_some(value.trim())
-    })
-}
-
-/// `text` without what `caller` wrote that this stack relays as written
-/// (ADR-0077 §2): its Request-URI on a request line stating exactly it, and
-/// its To at the head of a To header's value, or of a response's From, which
-/// echoes the From of the request it answers, the far party's statement of
-/// that To (RFC 3261 §12.1.1, §8.2.6.2); the rest of each line, and every
-/// other line, kept.
-fn without_callers_text(text: &str, caller: &Caller) -> String {
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((text, ""));
-    let mut lines = head.split("\r\n");
-    let mut kept = Vec::new();
-    let response = head.starts_with("SIP/2.0 ");
-    if let Some(first) = lines.next() {
-        let mut parts = first.splitn(3, ' ');
-        match (parts.next(), parts.next(), parts.next()) {
-            (Some(method), Some(uri), Some(version))
-                if !caller.request_uri.is_empty() && uri == caller.request_uri =>
-            {
-                kept.push(format!("{method} {version}"));
-            }
-            _ => kept.push(first.to_string()),
-        }
-    }
-    for line in lines {
-        let relayed = line.split_once(':').and_then(|(name, value)| {
-            let named = name.trim();
-            let is_to = named.eq_ignore_ascii_case("to") || named == "t";
-            let is_from = named.eq_ignore_ascii_case("from") || named == "f";
-            let rest = value.trim_start().strip_prefix(caller.to.as_str())?;
-            let relays = is_to || (response && is_from);
-            (relays && !caller.to.is_empty()).then(|| format!("{name}:{rest}"))
-        });
-        kept.push(relayed.unwrap_or_else(|| line.to_string()));
-    }
-    format!("{}\r\n\r\n{body}", kept.join("\r\n"))
 }
 
 /// `text` with the value of every call-mark parameter removed.
