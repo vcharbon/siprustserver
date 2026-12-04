@@ -24,6 +24,7 @@ pub(crate) struct RunVoices {
     quality: Mutex<ListenerQuality>,
     quiet: AtomicBool,
     judged: OnceLock<Vec<(Level, RfcFinding)>>,
+    outside: AtomicBool,
 }
 
 impl RunVoices {
@@ -37,6 +38,7 @@ impl RunVoices {
             quality: Mutex::new(ListenerQuality::DEFAULT),
             quiet: AtomicBool::new(false),
             judged: OnceLock::new(),
+            outside: AtomicBool::new(false),
         }
     }
 
@@ -47,7 +49,26 @@ impl RunVoices {
 
     /// The run's voices, built now if they were not.
     pub(crate) fn built(&self) -> &Voices {
-        self.built.get_or_init(|| Voices::new(self.recording.clone(), self.recorder.clone()))
+        self.built.get_or_init(|| {
+            Voices::new(self.recording.clone(), self.recorder.clone(), self.outside())
+        })
+    }
+
+    /// The run's media binds reach their far parties outside the recording
+    /// from now: refused once a voice or a player is bound.
+    #[track_caller]
+    pub(crate) fn go_outside(&self) {
+        assert!(
+            self.get().is_none(),
+            "the run's media goes outside the recording only before its first media bind"
+        );
+        self.outside.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether the run's media binds reach their far parties outside the
+    /// recording.
+    pub(crate) fn outside(&self) -> bool {
+        self.outside.load(Ordering::SeqCst)
     }
 
     /// The listener judgement accepts `quality` from now.

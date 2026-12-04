@@ -28,6 +28,7 @@ mod media_call;
 mod media_call_end;
 mod media_exchanges;
 mod media_judgement;
+mod media_outside_run;
 mod media_plane;
 mod media_player;
 mod media_quality;

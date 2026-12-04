@@ -51,11 +51,17 @@ pub(crate) struct Voices {
     bound: Mutex<Vec<Arc<Voice>>>,
     hears: Mutex<Vec<Hearing>>,
     sends: SendLedger,
+    outside: bool,
 }
 
 impl Voices {
-    /// The voices of the run `recording` records on `recorder`.
-    pub(super) fn new(recording: RecordingSignalingNetwork, recorder: Recorder) -> Self {
+    /// The voices of the run `recording` records on `recorder`, bound on
+    /// its outside media view where `outside`.
+    pub(super) fn new(
+        recording: RecordingSignalingNetwork,
+        recorder: Recorder,
+        outside: bool,
+    ) -> Self {
         Self {
             recording,
             recorder,
@@ -63,18 +69,22 @@ impl Voices {
             bound: Mutex::default(),
             hears: Mutex::default(),
             sends: SendLedger::default(),
+            outside,
         }
     }
 
     /// Bind the voice of `agent` on `ip`: a player at the next RTP port, on a
     /// media bind of the recording laned `<agent>-media`, watched by the
     /// run's ledger, saying the clip of its name when no voice says it yet,
-    /// else the first clip no voice of the run says.
+    /// else the first clip no voice of the run says. A run whose media is
+    /// inside the recording binds on the paused clock only; one whose media
+    /// goes outside it binds on its outside view, on any clock.
     pub(super) async fn bind(&self, agent: &str, ip: std::net::IpAddr) -> Arc<Voice> {
         assert!(
-            clock_paused(),
+            self.outside || clock_paused(),
             "{agent} binds media on a clock that is not paused: an agent's media runs on the \
-             paused clock only (#[tokio::test(start_paused = true)])"
+             paused clock only (#[tokio::test(start_paused = true)]), unless the run's media \
+             goes outside the recording (Harness::media_outside)"
         );
         let clip = {
             let bound = lock(&self.bound);
@@ -95,7 +105,11 @@ impl Voices {
         self.recorder.register_lane(at, lane.clone(), NetworkTag::Ext);
         let roles = HashSet::from([sip_net::UaRole::Uac, sip_net::UaRole::Uas]);
         let opts = BindUdpOpts::new(at, QUEUE_MAX).with_roles(roles);
-        let network = ParanoidSignalingNetwork::new(Arc::new(self.recording.media_view()));
+        let view = match self.outside {
+            true => self.recording.media_view_outside(),
+            false => self.recording.media_view(),
+        };
+        let network = ParanoidSignalingNetwork::new(Arc::new(view));
         let endpoint = network
             .bind_udp(opts)
             .await
@@ -136,8 +150,10 @@ impl Voices {
     /// Let the run's calls go on, a packet time at a time, until each
     /// listener whose speaker talks now has heard one clip's packets in its
     /// current call or its speaker said its clip twice the length the
-    /// judgement asks: a call hung up sooner may be too short to judge.
+    /// judgement asks: a call hung up sooner may be too short to judge. A
+    /// packet time is advanced on the paused clock and waited on any other.
     pub(crate) async fn let_talk(&self) {
+        let paused = clock_paused();
         let owing: Vec<(Arc<Voice>, Arc<Voice>, u64)> = lock(&self.hears)
             .iter()
             .filter(|h| h.listener.current_call() == Some(h.listener_call))
@@ -157,7 +173,10 @@ impl Voices {
             if !owed {
                 return;
             }
-            sip_clock::testkit::advance_settled(PTIME).await;
+            match paused {
+                true => sip_clock::testkit::advance_settled(PTIME).await,
+                false => tokio::time::sleep(PTIME).await,
+            }
         }
     }
 

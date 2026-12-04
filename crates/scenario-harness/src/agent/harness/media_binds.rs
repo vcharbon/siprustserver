@@ -33,9 +33,26 @@ impl Harness {
         MediaElement::new(name.into(), ports, self.media_view_network(), self.recorder.clone())
     }
 
-    /// The recording's media view under the paranoid decorator.
+    /// The run's media endpoints reach their far parties outside the
+    /// recording (a relay in another process, over real sockets): from now
+    /// each agent's media, each player and each media bind is made on the
+    /// recording's outside media view, so every datagram it sends or takes
+    /// is a media record, its sends in flight for good, and an agent's
+    /// media binds on any clock. Called before the run's first media bind;
+    /// refused once an agent's media or a player is bound.
+    #[track_caller]
+    pub fn media_outside(&self) {
+        self.voices().go_outside();
+    }
+
+    /// The recording's media view under the paranoid decorator, its outside
+    /// view on a run whose media goes outside the recording.
     fn media_view_network(&self) -> Arc<dyn SignalingNetwork> {
-        Arc::new(ParanoidSignalingNetwork::new(Arc::new(self.recording.media_view())))
+        let view = match self.voices().outside() {
+            true => self.recording.media_view_outside(),
+            false => self.recording.media_view(),
+        };
+        Arc::new(ParanoidSignalingNetwork::new(Arc::new(view)))
     }
 
     /// Bind a raw media endpoint for a SIMULATED party (an RTP player) at

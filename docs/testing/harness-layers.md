@@ -249,7 +249,15 @@ states: the callee from its answer's send, the caller from the answer's
 receipt (RFC 3264 §8.3.2). An answer that closes its direction stops its
 sender at `answer()`, before the 200 leaves. Media runs on the paused clock
 only: a bind on a clock that is not paused is refused with a message that says
-so. `hangup` first lets the call go on until each listener heard one clip of
+so, unless the run's media goes outside the recording. A run whose relay is
+another process on real sockets calls `Harness::media_outside()` before its
+first media bind: each agent's media and each player then binds on the
+recording's outside view, every datagram it sends or takes is a media record
+(its sends in flight for good, the relay's copies arrivals of their own), and
+an agent's media binds on the wall clock, with `media_tolerance(Tolerance::CAPTURE)`.
+The media rules judge each party's sends and arrivals against the recorded
+signalling there; the relay is no element of the run, so what it forwards is
+not judged (ADR-0072 §7, §8). `hangup` first lets the call go on until each listener heard one clip of
 its speaker, then sends the BYE: each party stops talking where the BYE is
 sighted, whatever verb takes it, its sender at the send and its taker at the
 receipt. A BYE ends a party's media only when it names the party's own
