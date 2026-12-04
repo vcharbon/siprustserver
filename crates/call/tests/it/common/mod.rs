@@ -172,6 +172,7 @@ fn representative_a_leg() -> Leg {
                 digest: 0x5eed_d16e_5700_0002,
             }),
         },
+        home: None,
     };
     a_leg.dialogs.confirmed_mut().expect("the answered dialog").fronts =
         vec![PeerDialog { leg_id: "b-1".into(), peer_tag: "bob-to-tag-007".into() }];
@@ -223,6 +224,7 @@ fn representative_b_leg() -> Leg {
         in_session_timer: None,
         messages: Default::default(),
         sdp_session: LegSdpSession::default(),
+        home: None,
     };
     let b_dialog = b_leg.dialogs.confirmed_mut().expect("the confirmed dialog");
     let mut b_invite =

@@ -114,6 +114,7 @@ pub fn dialled_leg(leg_id: &str, our_tag: &str) -> Leg {
         ring: crate::model::Ring::Silent,
         messages: Default::default(),
         sdp_session: Default::default(),
+        home: None,
     }
 }
 

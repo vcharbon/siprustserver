@@ -114,6 +114,7 @@ fn b_leg(state: LegState, handle: Option<call::SentRequest>) -> Leg {
         in_session_timer: None,
         messages: Default::default(),
         sdp_session: Default::default(),
+        home: None,
     };
     let dialog_state = match state {
         LegState::Confirmed => DialogState::Confirmed,

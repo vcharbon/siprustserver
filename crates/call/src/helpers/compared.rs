@@ -152,6 +152,7 @@ fn same_leg(a: &Leg, b: &Leg) -> bool {
         adopted,
         messages: _,
         sdp_session,
+        home,
     } = a;
     *leg_id == b.leg_id
         && *call_id == b.call_id
@@ -171,6 +172,7 @@ fn same_leg(a: &Leg, b: &Leg) -> bool {
         && *in_session_timer == b.in_session_timer
         && *adopted == b.adopted
         && *sdp_session == b.sdp_session
+        && *home == b.home
 }
 
 fn same_dialog(a: &Dialog, b: &Dialog) -> bool {

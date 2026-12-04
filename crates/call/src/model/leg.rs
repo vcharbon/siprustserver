@@ -105,4 +105,10 @@ pub struct Leg {
     /// author's description continues the session its peer holds (RFC 3264
     /// §8). Written only by the stack's description seam.
     pub sdp_session: LegSdpSession,
+    /// The name of the node's local signalling address the leg lives on, a
+    /// name rather than an address so it holds on every node serving the
+    /// call; `None` is the node's first. A body without this slot decodes it
+    /// as `None`.
+    #[serde(default)]
+    pub home: Option<String>,
 }

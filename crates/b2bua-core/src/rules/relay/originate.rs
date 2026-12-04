@@ -469,6 +469,7 @@ pub fn build_b_leg(
         ring: call::Ring::Silent,
         messages: Default::default(),
         sdp_session: Default::default(),
+        home: None,
     };
 
     let effect = OutboundSipEffect {

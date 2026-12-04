@@ -264,6 +264,7 @@ mod tests {
             in_session_timer: None,
             messages: Default::default(),
             sdp_session: Default::default(),
+            home: None,
         }
     }
 

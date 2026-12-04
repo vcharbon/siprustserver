@@ -110,6 +110,19 @@ fn a_relay_or_a_dialog_state_is_compared() {
     assert!(!same_state(&before, &ending), "a dialog ending");
 }
 
+/// A leg's home is compared: two copies differing only in the home of one
+/// leg, set on one side or named apart, are not the same state.
+#[test]
+fn a_legs_home_is_compared() {
+    let before = call();
+    let mut homed = before.clone();
+    homed.b_legs[0].home = Some("north".into());
+    assert!(!same_state(&before, &homed), "a home set");
+    let mut moved = homed.clone();
+    moved.b_legs[0].home = Some("south".into());
+    assert!(!same_state(&homed, &moved), "another home");
+}
+
 /// A retired dialog's records are compared as a live dialog's: its keepalive
 /// is exempt, any other record compared.
 #[test]

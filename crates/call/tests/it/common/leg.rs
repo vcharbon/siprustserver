@@ -46,7 +46,11 @@ pub(super) fn arb_leg() -> BoxedStrategy<Leg> {
         ),
         arb_message_ring(),
         arb_sdp_session(),
-        (proptest::option::of((0usize..4).prop_map(AttemptId)), arb_ring()),
+        (
+            proptest::option::of((0usize..4).prop_map(AttemptId)),
+            arb_ring(),
+            proptest::option::of("[a-z][a-z0-9-]{0,11}"),
+        ),
     )
         .prop_map(
             |(
@@ -59,7 +63,7 @@ pub(super) fn arb_leg() -> BoxedStrategy<Leg> {
                 (ext, kind, adopted, in_session_timer),
                 messages,
                 sdp_session,
-                (attempt, ring),
+                (attempt, ring, home),
             )| Leg {
                 leg_id,
                 call_id,
@@ -79,6 +83,7 @@ pub(super) fn arb_leg() -> BoxedStrategy<Leg> {
                 ring,
                 messages,
                 sdp_session,
+                home,
             },
         )
         .boxed()
