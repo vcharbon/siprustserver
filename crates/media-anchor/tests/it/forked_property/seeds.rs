@@ -7,6 +7,8 @@
 //! - 572: a dialog the cap dropped comes back and, not attached, plays under
 //!   its own answer, its earlier `P-Early-Media` kept by the media rules: the
 //!   returned waiver matches.
+//! - 899: a dialog the cap dropped comes back before a fork answers on
+//!   hold: the returned waiver matches.
 //! - 911: a 183 repeats an earlier one byte for byte after another message of
 //!   its dialog withdrew its claim: read again, not folded.
 
@@ -59,6 +61,24 @@ async fn seed_572_a_dialog_the_cap_dropped_returns_aside() {
     ];
     let waived = replays(572, steps).await;
     assert!(waived > 0, "the returned dialog's waiver matches on seed 572");
+}
+
+#[tokio::test(start_paused = true)]
+async fn seed_899_a_dialog_the_cap_dropped_returns_before_an_answer_on_hold() {
+    let steps = vec![
+        Step::Reliable { fork: 0, described: false, early_media: Some(Inactive), on_prack: None },
+        Step::Reliable { fork: 2, described: false, early_media: Some(SendOnly), on_prack: None },
+        Step::Crowd,
+        Step::Unreliable { fork: 1, described: true, early_media: None, moves: false },
+        Step::Unreliable { fork: 0, described: true, early_media: None, moves: false },
+        Step::Unreliable { fork: 2, described: false, early_media: Some(SendOnly), moves: false },
+        Step::Reliable { fork: 0, described: false, early_media: Some(Inactive), on_prack: None },
+        Step::Ends { fork: 2 },
+        Step::Unreliable { fork: 0, described: false, early_media: Some(Inactive), moves: false },
+        Step::Answers { fork: 1, sdp: Answer::Hold },
+    ];
+    let waived = replays(899, steps).await;
+    assert!(waived > 0, "the returned dialog's waiver matches on seed 899");
 }
 
 #[tokio::test(start_paused = true)]
