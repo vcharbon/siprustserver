@@ -295,6 +295,37 @@ fn a_fork_not_in_force_that_the_relay_forwards_charges_no_one() {
     assert_eq!(kept(&report), []);
 }
 
+/// Fork B, never in force, sends while fork A's early media is in force
+/// and silent, and the relay forwards it to alice: no one is charged, as
+/// for a fork displaced.
+#[test]
+fn a_fork_never_in_force_that_the_relay_forwards_charges_no_one() {
+    let mut messages = vec![
+        (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0),
+        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a", &[], Some(SIDE_A)), 150),
+    ];
+    messages.extend(fork_a_in_force(&[]));
+    let fork_b = spurt(FORK_B, SIDE_B, 0xb, (600, 700));
+    let to_alice = relayed(&fork_b, SIDE_A, ALICE);
+    let report = judged([fork_b, to_alice].concat(), signalling(&messages), true);
+    assert_eq!(failing(&report), [], "{:#?}", report.findings());
+}
+
+/// Fork A, in force, and fork B, displaced, both send, and the relay
+/// forwards both to alice: its copies interleave two sources on her path,
+/// which gates, charged to the relay's side A.
+#[test]
+fn a_fork_not_in_force_forwarded_beside_the_fork_in_force_interleaves_on_the_callers_path() {
+    let fork_a = spurt(FORK_A, SIDE_B, 0xa, (600, 700));
+    let a_to_alice = relayed(&fork_a, SIDE_A, ALICE);
+    let fork_b = spurt(FORK_B, SIDE_B, 0xb, (600, 700));
+    let b_to_alice = relayed(&fork_b, SIDE_A, ALICE);
+    let sent = [fork_a, a_to_alice, fork_b, b_to_alice].concat();
+    let report = judged(sent, fork_b_displaced(), true);
+    let interleaved = (Kind::SsrcInterleaved, addr(SIDE_A));
+    assert_eq!(failing(&report), [interleaved, interleaved], "{:#?}", report.findings());
+}
+
 /// Bob's 183 at 302 states `P-Early-Media: recvonly`, which the relay's 183
 /// to alice repeats, and his 200 at 2802 answers `sendrecv`. From the 183's
 /// delivery at 402 alice's media toward bob is owed: the relay that drops

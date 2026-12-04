@@ -116,8 +116,10 @@ packet's source.
   relay's side toward the forks: that side follows it, and the relay owes its party's packets
   alone. Another fork speaks under its own answer, narrowed by its own `P-Early-Media`: charged
   only what that answer closes, it holds no epoch of the offerer, and the relay that keeps its
-  packets drops them, a note. A relay that forwards them is charged nothing either: its copies
-  are judged by their addresses, and the relay's side toward the caller is in force.
+  packets drops them, a note. A relay that forwards them is charged nothing for it: its copies
+  are judged by their addresses, and the relay's side toward the caller is in force. Forwarded
+  beside the fork in force, they interleave two sources on the caller's path: `media-ssrc` /
+  interleaved, charged to the relay.
 - **A 2xx that answers otherwise than the early answer** (a `P-Early-Media` other than
   `sendrecv`, another dialog winning, another description): the 2xx opens an exchange at its
   own send. Until then the early answer in force holds, settled from its delivery plus the
