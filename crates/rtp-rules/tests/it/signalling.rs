@@ -37,7 +37,7 @@ fn described(party: &str, rtp: &str, sent_ms: u64, direction: Direction) -> Desc
 
 /// `offer`, answered by `answer`.
 fn answered(offer: Description, answer: Description) -> Exchange {
-    Exchange { offer, outcome: Outcome::Answered(answer) }
+    Exchange::offered(offer, Outcome::Answered(answer))
 }
 
 /// Alice's offer at 0 and bob's answer at 200, then `more`; alice's BYE
@@ -106,7 +106,7 @@ fn media_before_what_the_trace_shows_of_a_session_whose_opening_it_misses_is_not
     let finding = only(&report);
     assert_eq!((finding.kind, finding.count, finding.at_ms), (Kind::AddressUnstated, 5, 1200));
 
-    let pending = Exchange { offer, outcome: Outcome::Pending };
+    let pending = Exchange::offered(offer, Outcome::Pending);
     let unanswered = Session { exchanges: vec![pending], ended: None, opening_unseen: true };
     let sent = spurt(ALICE, MALLORY, 0xa, 0, 50, 500);
     let unjudged = Signalling { sessions: vec![unanswered.clone()] };

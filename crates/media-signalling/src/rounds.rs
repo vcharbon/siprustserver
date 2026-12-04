@@ -19,7 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rtp_rules::{Description, Exchange, Outcome, Session};
+use rtp_rules::{Description, Exchange, Opening, Outcome, Session};
 use sip_message::sdp_doc::SdpDirection;
 use sip_message::sniff;
 
@@ -181,7 +181,7 @@ impl Rounds {
             self.early.insert(index, Early::default());
         }
         self.offered.insert(transaction, index);
-        self.session.exchanges.push(Exchange { offer: description, outcome: Outcome::Pending });
+        self.session.exchanges.push(Exchange::offered(description, Outcome::Pending));
     }
 
     /// A response of `status` to `transaction`, in the dialog `to_tag`
@@ -248,7 +248,7 @@ impl Rounds {
                 let dialog = (transaction.0, transaction.1, to_tag.to_string());
                 if !self.made.contains_key(&dialog) && !self.completed.contains(&dialog) {
                     self.made.insert(dialog, self.session.exchanges.len());
-                    self.session.exchanges.push(Exchange { offer, outcome: Outcome::Pending });
+                    self.session.exchanges.push(Exchange::offered(offer, Outcome::Pending));
                 }
             }
             _ => {}
@@ -264,7 +264,8 @@ impl Rounds {
 
     /// `answer` to the `index`th offer: its outcome when it has none or
     /// another dialog's failure refused it, a later exchange of the same
-    /// offer when it changes the offer's latest answer.
+    /// offer, opened by this answer, when it changes the offer's latest
+    /// answer.
     fn answer(&mut self, index: usize, answer: Description) {
         let latest = self.latest.get(&index).copied().unwrap_or(index);
         let earlier = self.session.exchanges.get(latest).and_then(|e| match &e.outcome {
@@ -283,7 +284,7 @@ impl Rounds {
                 let offer = exchange.offer.clone();
                 let outcome = Outcome::Answered(answer);
                 self.latest.insert(index, self.session.exchanges.len());
-                self.session.exchanges.push(Exchange { offer, outcome });
+                self.session.exchanges.push(Exchange { offer, outcome, opening: Opening::Answer });
             }
             (Outcome::Answered(_) | Outcome::Refused(_), _) => {}
         }

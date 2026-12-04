@@ -11,8 +11,8 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use rtp_player_core::{Script, ToneEvent, Verb};
 use rtp_rules::{
-    check, Checker, Description, Direction, Elements, Ending, Exchange, Instants, Options, Outcome,
-    Purpose, Session, Signalling,
+    check, Checker, Description, Direction, Elements, Ending, Exchange, Instants, Opening, Options,
+    Outcome, Purpose, Session, Signalling,
 };
 use rtp_trace::{Fate, MediaRecord, MediaTrace, Seen};
 use rtp_wire::PayloadType;
@@ -86,7 +86,12 @@ fn exchange() -> impl Strategy<Value = Exchange> {
         1 => instants().prop_map(Outcome::Refused),
         1 => Just(Outcome::Pending),
     ];
-    (description(), outcome).prop_map(|(offer, outcome)| Exchange { offer, outcome })
+    let opening = prop_oneof![Just(Opening::Offer), Just(Opening::Answer)];
+    (description(), outcome, opening).prop_map(|(offer, outcome, opening)| Exchange {
+        offer,
+        outcome,
+        opening,
+    })
 }
 
 /// A few sessions over the same few addresses the records use.

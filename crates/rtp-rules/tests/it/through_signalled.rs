@@ -10,8 +10,8 @@
 use std::net::SocketAddr;
 
 use rtp_rules::{
-    check, Description, Direction, Elements, Ending, Exchange, Finding, Instants, Kind, Options,
-    Outcome, Report, Rule, Session, Signalling, Tolerance,
+    check, Description, Direction, Elements, Ending, Exchange, Finding, Instants, Kind, Opening,
+    Options, Outcome, Report, Rule, Session, Signalling, Tolerance,
 };
 use rtp_trace::{Fate, MediaTrace};
 use rtp_wire::PayloadType;
@@ -39,7 +39,7 @@ fn described(party: &str, rtp: &str, sent_ms: u64, direction: Direction) -> Desc
 }
 
 fn answered(offer: Description, answer: Description) -> Exchange {
-    Exchange { offer, outcome: Outcome::Answered(answer) }
+    Exchange::offered(offer, Outcome::Answered(answer))
 }
 
 /// Alice's offer at 0 reaches the relay, which offers bob at 100; bob
@@ -511,6 +511,36 @@ fn a_partys_payload_type_through_a_relay_is_charged_to_her_once() {
     let to_bob = relayed(&alice, SIDE_B, BOB, |_| true);
     let report = checked([alice, to_bob].concat(), anchored(false, false));
     assert_eq!(failing(&report), [(Rule::PayloadType, addr(ALICE), 5)]);
+}
+
+/// As [`anchored`], bob's answer at 200 `recvonly`, and a later answer to
+/// the same offer at 2000, `sendrecv`, which opens an exchange of its own.
+fn answered_again() -> Signalling {
+    let mut signalling = anchored(false, false);
+    let offer = described("relay-b", SIDE_B, 100, Direction::SendRecv);
+    let early = described("bob", BOB, 200, Direction::RecvOnly);
+    let again = Exchange {
+        opening: Opening::Answer,
+        ..answered(offer.clone(), described("bob", BOB, 2000, Direction::SendRecv))
+    };
+    signalling.sessions[1].exchanges = vec![answered(offer, early), again];
+    signalling
+}
+
+/// Alice's packets reach the relay from 600 to 700, after bob's first
+/// answer is known, and from 2000 to 2100, while the later answer is under
+/// way; the relay keeps them all. The first were owed: a later answer opens
+/// its exchange at its own send, not at its offer's.
+#[test]
+fn a_later_answer_to_an_offer_is_under_way_from_its_own_send() {
+    let alice = talkspurts(ALICE, SIDE_A, 0xa, &[(600, 700), (2000, 2100)]);
+    let report = checked(alice, answered_again());
+    assert_eq!(failing(&report), [(Rule::PassThrough, addr(SIDE_A), 5)]);
+    let owed_then_not = [
+        (Kind::PassThroughNotForwarded, addr(ALICE), 5),
+        (Kind::PassThroughDropped, addr(ALICE), 5),
+    ];
+    assert_eq!(kept(&report), owed_then_not);
 }
 
 /// Call 1 as [`anchored`] has it, and call 2: carol's leg with the relay's

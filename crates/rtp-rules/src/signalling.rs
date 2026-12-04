@@ -102,19 +102,47 @@ pub enum Outcome {
     Pending,
 }
 
+/// What opens an exchange, which sets when it is under way: from the
+/// message that opens it to its outcome known by both ends (RFC 3264 §4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Opening {
+    /// Its offer, at the offer's send.
+    #[default]
+    Offer,
+    /// A later answer to the offer of an earlier exchange, at that answer's
+    /// send: the offer was settled before it (in SIP, the early dialog in
+    /// force changed, or a 2xx answered otherwise than the early answer).
+    Answer,
+}
+
 /// One offer and what became of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exchange {
     pub offer: Description,
     pub outcome: Outcome,
+    pub opening: Opening,
 }
 
 impl Exchange {
+    /// An exchange its offer opens.
+    pub fn offered(offer: Description, outcome: Outcome) -> Self {
+        Self { offer, outcome, opening: Opening::Offer }
+    }
+
     /// The answer, when the offer was answered.
     pub fn answer(&self) -> Option<&Description> {
         match &self.outcome {
             Outcome::Answered(answer) => Some(answer),
             Outcome::Refused(_) | Outcome::Pending => None,
+        }
+    }
+
+    /// When it is under way from: its offer's send, or, opened by a later
+    /// answer, that answer's.
+    pub fn opened_ms(&self) -> u64 {
+        match (self.opening, self.answer()) {
+            (Opening::Answer, Some(answer)) => answer.sent_ms,
+            (Opening::Offer | Opening::Answer, _) => self.offer.sent_ms,
         }
     }
 }

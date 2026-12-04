@@ -103,10 +103,10 @@ fn rtcp_to_a_stated_rtcp_port_is_well_formed() {
         direction: Direction::SendRecv,
         payload_types: Vec::new(),
     };
-    let exchange = Exchange {
-        offer: described("alice", ALICE, ALICE_RTCP, 0),
-        outcome: Outcome::Answered(described("bob", BOB, "198.51.100.20:6000", 1)),
-    };
+    let exchange = Exchange::offered(
+        described("alice", ALICE, ALICE_RTCP, 0),
+        Outcome::Answered(described("bob", BOB, "198.51.100.20:6000", 1)),
+    );
     let signalling = Signalling {
         sessions: vec![Session { exchanges: vec![exchange], ended: None, opening_unseen: false }],
     };

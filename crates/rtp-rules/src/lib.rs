@@ -64,6 +64,6 @@ pub use pass_through::{Forwarding, Hop};
 pub use report::{Fitness, Report, Screened};
 pub use rule::{Kind, Level, Purpose, Rule};
 pub use signalling::{
-    Description, Direction, Ending, Exchange, Instants, Outcome, Session, Signalling,
+    Description, Direction, Ending, Exchange, Instants, Opening, Outcome, Session, Signalling,
 };
 pub use tolerance::Tolerance;

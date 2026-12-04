@@ -44,11 +44,11 @@ fn described(
 /// Alice's offer at 0 answered by bob at 200, then alice's re-offer at
 /// 1000, its outcome `outcome`.
 fn reoffered(reoffer: Description, outcome: Outcome) -> Signalling {
-    let first = Exchange {
-        offer: described(ALICE_END, ALICE, 0, Direction::SendRecv, &[0]),
-        outcome: Outcome::Answered(described(BOB_END, BOB, 200, Direction::SendRecv, &[0])),
-    };
-    let second = Exchange { offer: reoffer, outcome };
+    let first = Exchange::offered(
+        described(ALICE_END, ALICE, 0, Direction::SendRecv, &[0]),
+        Outcome::Answered(described(BOB_END, BOB, 200, Direction::SendRecv, &[0])),
+    );
+    let second = Exchange::offered(reoffer, outcome);
     Signalling {
         sessions: vec![Session {
             exchanges: vec![first, second],
