@@ -113,15 +113,19 @@ export const attachedResultOf = (own: CheckLines.Own, result: CellResult) =>
       attachments
     }))
 
-/** A cell's outcome as its stored case result reads back (`Results.outcomeOf` over its lines). */
-export const storedOutcomeOf = (own: CheckLines.Own, result: CellResult): Results.Outcome => {
+/** A cell's stored case result as its status and outcome read it. */
+const storedOf = (own: CheckLines.Own, result: CellResult) => {
   const stored = caseResultOf(own, result)
-  return Results.outcomeOf({
-    skipped: stored.skipped,
-    errorKind: stored.mainError?.kind ?? null,
-    verifications: stored.verifications ?? []
-  })
+  return { skipped: stored.skipped, errorKind: stored.mainError?.kind ?? null, verifications: stored.verifications ?? [] }
 }
+
+/** A cell's outcome as its stored case result reads back (`Results.outcomeOf` over its lines). */
+export const storedOutcomeOf = (own: CheckLines.Own, result: CellResult): Results.Outcome =>
+  Results.outcomeOf(storedOf(own, result))
+
+/** A cell's final status as its stored case result reads back (`Results.statusOf` over its lines). */
+export const storedStatusOf = (own: CheckLines.Own, result: CellResult): Verification.CellStatus =>
+  Results.statusOf(storedOf(own, result))
 
 /** A ref no case file covers, skipped. */
 export const notPortedOf = (ref: string): Model.CaseResult => ({

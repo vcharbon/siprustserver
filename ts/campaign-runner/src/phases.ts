@@ -227,7 +227,7 @@ export const phases = <C extends Cell, L extends LaneView.View, X extends Result
         JobScope.around(campaign, job, cells, replays),
         ({ leftChanged, results }) =>
           Effect.andThen(
-            KeptAudio.prune(options.audio, results),
+            KeptAudio.prune(options.audio, campaign.own, results),
             leftChanged.length === 0 ? Effect.void : leftOnRecord(JobScope.leftChangedOf(leftChanged))
           )
       ),
