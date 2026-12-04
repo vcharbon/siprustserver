@@ -55,8 +55,8 @@ pub struct HostedLane<'a> {
     /// Where the bundle is written.
     pub out_dir: &'a Path,
     pub overlay: &'a RunOverlay,
-    /// Where the SUT takes SIP: on this host, or on another the lane only
-    /// sends calls to.
+    /// Where the SUT takes SIP: on this host, or on another host, which the
+    /// lane exchanges calls with but does not run.
     pub ingress: SocketAddr,
     /// Where the SUT publishes Prometheus text, where it publishes any: a
     /// document's observables are read there.
