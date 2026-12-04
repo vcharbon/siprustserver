@@ -216,6 +216,17 @@ pub fn party_request(
     from: &str,
     method: &str,
     home: &str,
+    call: (&str, &str),
+    to_tag: Option<&str>,
+) -> String {
+    party_request_at(from, (method, 1), home, call, to_tag)
+}
+
+/// [`party_request`] of CSeq number `cseq`.
+pub fn party_request_at(
+    from: &str,
+    (method, cseq): (&str, u32),
+    home: &str,
     (branch, call_id): (&str, &str),
     to_tag: Option<&str>,
 ) -> String {
@@ -229,7 +240,7 @@ pub fn party_request(
          From: <sip:1555@198.51.100.10>;tag=peer\n\
          To: <sip:555@192.0.2.2>{to_tag}\n\
          Call-ID: {call_id}\n\
-         CSeq: 1 {method}\n\
+         CSeq: {cseq} {method}\n\
          {contact}\
          Content-Length: 0\n\n"
     )
@@ -237,16 +248,34 @@ pub fn party_request(
 
 /// The node's response to the peer's INVITE on the branch and Call-ID
 /// given, under the To-tag `node`.
-pub fn node_response(status: u16, reason: &str, (branch, call_id): (&str, &str)) -> SipResponse {
-    let contact =
-        if status < 300 { format!("Contact: <sip:555@{SECOND}>\n") } else { String::new() };
+pub fn node_response(status: u16, reason: &str, call: (&str, &str)) -> SipResponse {
+    node_response_to(PEER, status, reason, call)
+}
+
+/// [`node_response`] to the INVITE of the party at `from`.
+pub fn node_response_to(from: &str, status: u16, reason: &str, call: (&str, &str)) -> SipResponse {
+    node_response_at(from, (status, reason), ("INVITE", 1), call)
+}
+
+/// [`node_response_to`] the request of CSeq `cseq` and `method`.
+pub fn node_response_at(
+    from: &str,
+    (status, reason): (u16, &str),
+    (method, cseq): (&str, u32),
+    (branch, call_id): (&str, &str),
+) -> SipResponse {
+    let contact = if method == "INVITE" && status < 300 {
+        format!("Contact: <sip:555@{SECOND}>\n")
+    } else {
+        String::new()
+    };
     let raw = format!(
         "SIP/2.0 {status} {reason}\n\
-         Via: SIP/2.0/UDP {PEER};branch={branch}\n\
+         Via: SIP/2.0/UDP {from};branch={branch}\n\
          From: <sip:1555@198.51.100.10>;tag=peer\n\
          To: <sip:555@192.0.2.2>;tag=node\n\
          Call-ID: {call_id}\n\
-         CSeq: 1 INVITE\n\
+         CSeq: {cseq} {method}\n\
          {contact}\
          Content-Length: 0\n\n"
     );
