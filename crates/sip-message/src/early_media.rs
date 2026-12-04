@@ -28,12 +28,13 @@ pub fn early_media_of_request(req: &SipRequest, media_line: usize) -> Option<Sdp
     nth_direction(req.raw(HeaderName::PEarlyMedia), media_line)
 }
 
-/// [`early_media`] of the first media line, read from the raw datagram
-/// `raw`, for the tooling that reads a capture.
+/// [`early_media`] of the media line `media_line`, read from the raw
+/// datagram `raw` of a response or a request, for the tooling that reads a
+/// capture.
 #[cfg(feature = "sniff")]
-pub fn early_media_in(raw: &[u8]) -> Option<SdpDirection> {
+pub fn early_media_in(raw: &[u8], media_line: usize) -> Option<SdpDirection> {
     let lines = crate::sniff::header_values(raw, HeaderName::PEarlyMedia.as_wire_str());
-    nth_direction(lines.iter().map(String::as_str), 0)
+    nth_direction(lines.iter().map(String::as_str), media_line)
 }
 
 /// The `n`th direction the `em-param` lists `lines` state, every line one

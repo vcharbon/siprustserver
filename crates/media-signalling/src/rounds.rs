@@ -56,9 +56,11 @@ pub(crate) struct Rounds {
     /// a later response to that INVITE in that dialog offers nothing (RFC
     /// 3261 §13.3.1.4).
     completed: BTreeSet<InviteDialog>,
-    /// The offers an initial INVITE carried: an unreliable provisional's
-    /// description answers one.
-    opening: BTreeSet<usize>,
+    /// The offers an initial INVITE carried, by their index, with the media
+    /// line of the audio stream each describes: an unreliable provisional's
+    /// description answers one, and a message of its early dialogs with no
+    /// description states its `P-Early-Media` on that line (RFC 5009 §8).
+    opening: BTreeMap<usize, usize>,
     /// Each dialog's last answer to an offer, in its description's own
     /// direction.
     own: BTreeMap<Answering, Description>,
@@ -80,8 +82,9 @@ pub(crate) struct Rounds {
 }
 
 impl Rounds {
-    /// `message`, carrying `description` when it carries one.
-    pub(crate) fn feed(&mut self, message: &Message<'_>, description: Option<Description>) {
+    /// `message`, carrying `described` when it carries a description: the
+    /// media line of its audio stream and what it states of it.
+    pub(crate) fn feed(&mut self, message: &Message<'_>, described: Option<(usize, Description)>) {
         let raw = message.raw;
         let Some(cseq) = sniff::cseq_number(raw) else { return };
         let Some(method) = sniff::cseq_method_token(raw) else { return };
@@ -92,18 +95,26 @@ impl Rounds {
             None => {
                 let initial = transaction.2 == "INVITE" && to_tag.is_empty();
                 let rack = sniff::rack_cseq(raw);
-                if transaction.2 == "UPDATE" && self.callers.contains_key(&to_tag) {
-                    if let Some(stated) = early_media(raw) {
+                let callers = self.callers.get(&to_tag).copied();
+                if let Some(index) = callers.filter(|_| transaction.2 == "UPDATE") {
+                    if let Some(stated) = self.early_media(raw, index) {
                         self.updates.insert(transaction.clone(), stated);
                     }
                 }
-                self.request(transaction, &to_tag, initial, rack, description)
+                self.request(transaction, &to_tag, initial, rack, described)
             }
             Some(status) => {
+                let description = described.map(|(_, description)| description);
                 self.inside(message, &transaction, &to_tag, status);
                 self.response(message, transaction, &to_tag, status, description)
             }
         }
+    }
+
+    /// The direction `raw`'s `P-Early-Media` states for the audio stream of
+    /// the `index`th offer, an initial INVITE's.
+    fn early_media(&self, raw: &[u8], index: usize) -> Option<SdpDirection> {
+        early_media(raw, self.opening.get(&index).copied())
     }
 
     /// A response of `status` to `transaction`, a PRACK or an UPDATE, in
@@ -127,7 +138,7 @@ impl Rounds {
             return;
         }
         let stated = match (self.callers.get(from_tag), self.callers.get(to_tag)) {
-            (Some(index), _) => early_media(message.raw).map(|s| (*index, to_tag, s)),
+            (Some(index), _) => self.early_media(message.raw, *index).map(|s| (*index, to_tag, s)),
             (None, Some(index)) => pending.map(|s| (*index, from_tag.as_str(), s)),
             (None, None) => None,
         };
@@ -168,19 +179,19 @@ impl Rounds {
         self.answer(index, answer);
     }
 
-    /// A request's `description`: the answer an ACK or a PRACK (its `rack`
-    /// naming the INVITE's CSeq) gives an offer a response made in the
-    /// dialog `to_tag` names, else an offer, `initial` when an initial
-    /// INVITE carries it.
+    /// A request's description, `described` with its audio stream's media
+    /// line: the answer an ACK or a PRACK (its `rack` naming the INVITE's
+    /// CSeq) gives an offer a response made in the dialog `to_tag` names,
+    /// else an offer, `initial` when an initial INVITE carries it.
     fn request(
         &mut self,
         transaction: Transaction,
         to_tag: &str,
         initial: bool,
         rack: Option<u32>,
-        description: Option<Description>,
+        described: Option<(usize, Description)>,
     ) {
-        let Some(description) = description else { return };
+        let Some((media_line, description)) = described else { return };
         let (tag, cseq, method) = &transaction;
         let answers = match method.as_str() {
             "ACK" => Some(*cseq),
@@ -200,7 +211,7 @@ impl Rounds {
         }
         let index = self.session.exchanges.len();
         if initial {
-            self.opening.insert(index);
+            self.opening.insert(index, media_line);
             self.callers.insert(tag.clone(), index);
             self.early.insert(index, Early::default());
         }
@@ -238,16 +249,17 @@ impl Rounds {
                 if let Some(answer) = &answer {
                     self.own.insert((index, to_tag.to_string()), answer.clone());
                 }
+                let early_media = self.early_media(message.raw, index);
                 if let Some(early) = self.early.get_mut(&index) {
                     match status {
                         199 => early.ends(to_tag),
-                        _ => early.states(to_tag, answer, early_media(message.raw), opens),
+                        _ => early.states(to_tag, answer, early_media, opens),
                     }
                 }
                 self.stated(index, to_tag, message);
             }
             (Some(index), Some(answer))
-                if binding || (status > 100 && self.opening.contains(&index)) =>
+                if binding || (status > 100 && self.opening.contains_key(&index)) =>
             {
                 self.own.insert((index, to_tag.to_string()), answer.clone());
                 if status >= 200 {

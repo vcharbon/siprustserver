@@ -45,10 +45,13 @@ pub fn description(message: &Message<'_>, stream: StatedStream) -> Description {
     }
 }
 
-/// The direction `raw`'s `P-Early-Media` states (RFC 5009), where it
-/// states one.
-pub(crate) fn early_media(raw: &[u8]) -> Option<SdpDirection> {
-    early_media_in(raw)
+/// The direction `raw`'s `P-Early-Media` states (RFC 5009 §8) for the
+/// audio stream the rules read, where it states one: on the media line of
+/// `raw`'s own description where it carries one, else on `offered`, the
+/// line of the offer it belongs to, else on the first.
+pub(crate) fn early_media(raw: &[u8], offered: Option<usize>) -> Option<SdpDirection> {
+    let line = stated(raw).map(|s| s.media_line).or(offered).unwrap_or(0);
+    early_media_in(raw, line)
 }
 
 /// `description` sending and receiving only where `by`, from its author's

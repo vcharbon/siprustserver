@@ -91,7 +91,7 @@ impl<K: Ord> Reading<K> {
             self.formats = bound(std::mem::take(&mut self.formats), stream);
             self.described = true;
         }
-        read.rounds.feed(message, stream.map(|s| description(message, s)));
+        read.rounds.feed(message, stream.map(|s| (s.media_line, description(message, s))));
         read.ending.feed(message);
     }
 

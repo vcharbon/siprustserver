@@ -48,6 +48,14 @@ fn a_held_or_rejected_stream_states_no_address() {
 }
 
 #[test]
+fn the_stream_states_its_place_among_the_media_lines() {
+    assert_eq!(first_audio_stream(OFFER.as_bytes()).unwrap().media_line, 0);
+    let video_first = OFFER.replace("m=audio", "m=video 5010 RTP/AVP 96\r\nm=audio");
+    let stream = first_audio_stream(video_first.as_bytes()).unwrap();
+    assert_eq!((stream.media_line, stream.rtp), (1, at("192.0.2.10:49170")));
+}
+
+#[test]
 fn a_body_with_no_audio_stream_states_none() {
     let video = OFFER.replace("m=audio", "m=video");
     assert_eq!(first_audio_stream(video.as_bytes()), None);

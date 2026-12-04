@@ -65,9 +65,11 @@ fn an_update_states_it_as_a_response_does() {
 #[test]
 fn the_raw_reader_reads_as_the_parsed_one() {
     let raw = b"SIP/2.0 183 Session Progress\r\nP-Early-Media: gated\r\n\
-                P-Early-Media: SENDONLY\r\nContent-Length: 0\r\n\r\n";
-    assert_eq!(super::early_media_in(raw), Some(SdpDirection::SendOnly));
-    assert_eq!(super::early_media_in(b"SIP/2.0 183 OK\r\nContent-Length: 0\r\n\r\n"), None);
+                P-Early-Media: SENDONLY, inactive\r\nContent-Length: 0\r\n\r\n";
+    assert_eq!(super::early_media_in(raw, 0), Some(SdpDirection::SendOnly));
+    assert_eq!(super::early_media_in(raw, 1), Some(SdpDirection::Inactive));
+    assert_eq!(super::early_media_in(raw, 2), None);
+    assert_eq!(super::early_media_in(b"SIP/2.0 183 OK\r\nContent-Length: 0\r\n\r\n", 0), None);
 }
 
 #[test]

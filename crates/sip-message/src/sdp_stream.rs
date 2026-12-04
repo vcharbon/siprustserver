@@ -11,6 +11,9 @@ use crate::sdp_doc::{extract_direction, extract_rtpmaps, parse_sdp_body, MediaLi
 /// What a description states of its first audio stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatedStream {
+    /// Its place among the description's media lines, from 0: the place a
+    /// `P-Early-Media` direction of the stream takes (RFC 5009 §8).
+    pub media_line: usize,
     /// Where its author receives RTP: the stream's connection address and
     /// port. `None` for a stream on port 0 (RFC 3264 §6), at the
     /// unspecified address (a hold, RFC 3264 §8.4), or at an address that
@@ -36,7 +39,8 @@ pub struct StatedStream {
 /// description or describes no audio stream.
 pub fn first_audio_stream(body: &[u8]) -> Option<StatedStream> {
     let doc = parse_sdp_body(body)?;
-    let media = doc.media.iter().find(|m| m.r#type.eq_ignore_ascii_case("audio"))?;
+    let (media_line, media) =
+        doc.media.iter().enumerate().find(|(_, m)| m.r#type.eq_ignore_ascii_case("audio"))?;
     let rtp = rtp_address(media, doc.c_line.as_deref());
     let payload_types: Vec<u8> =
         media.formats.iter().filter_map(|f| f.parse::<u8>().ok()).filter(|pt| *pt <= 127).collect();
@@ -51,6 +55,7 @@ pub fn first_audio_stream(body: &[u8]) -> Option<StatedStream> {
         })
         .collect();
     Some(StatedStream {
+        media_line,
         rtp,
         rtcp: rtp.and_then(|at| rtcp_received_at(media, at)),
         rtcp_mux: multiplexes(media),
