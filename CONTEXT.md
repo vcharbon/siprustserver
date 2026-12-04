@@ -378,7 +378,8 @@ Full definitions: [docs/glossary/agent-media.md](docs/glossary/agent-media.md).
 - **Own clip**: the reference clip an agent's media says unless told otherwise: the clip of its name, else the first no other agent of the run says.
 - **Media variant**: the canonical call with media (`callflow::Call::with_media`): both parties say their own clips from the answer to the BYE, and `finish` judges what each heard. Avoid: media call.
 - **Listener judgement**: the run's end check of what a listener heard of its speaker (`AgentMedia::hears`): no window of another clip, and the milliseconds lost measured against the listener quality.
-- **Listener quality**: what the listener judgement accepts (`ListenerQuality`): 200 ms lost passes, 500 ms passes degraded, more fails; `Harness::listener_quality` sets another.
+- **Listener quality**: what the listener judgement and the media measure accept (`ListenerQuality`): a cut at the start within 500 ms, a loss in the middle within 500 ms and, past 200 ms, 5 % of what was owed; past 200 ms or 1 % degraded; `Harness::listener_quality` sets another.
+- **Media measure**: what the media rules count rather than gate, per flow (an element's kept owed packets, a sender's early media), judged against the listener quality whether or not a party listens (ADR-0072 §11).
 
 ## Media trace vocabulary
 
@@ -410,5 +411,5 @@ Full definitions: [docs/glossary/rtp-rules.md](docs/glossary/rtp-rules.md).
 - **Exchange (of the media rules)**: an offer and its outcome, answered, refused or pending; an answer puts both descriptions in force, for the answerer at its send, for the offerer at its delivery (`Exchange`).
 - **Element (of the media rules)**: a named set of ports that forwards media untouched (a relay), with timed pairs; each copy out of a port must equal a packet that reached its pair at that packet's arrival, and its hops in are counted (`Elements`, `Forwarding`).
 - **Party of a port**: an address that sent to an element's port, or that the port forwarded a copy to, since the port's latest pair was stated; a copy toward another port's party is crossed.
-- **Owed packet**: a packet in an element must forward: seen to reach it, passing the rules against the signalling, from the peer in force for the port it reached, both of the element's legs settled on the end each leg's offerer follows, not ended and open toward the far party at its arrival; kept, it is not-forwarded, charged to the element.
+- **Owed packet**: a packet in an element must forward: seen to reach it, passing the rules against the signalling, from the peer in force for the port it reached, both of the element's legs settled on the end each leg's offerer follows, not ended and open toward the far party at its arrival; kept, it is not-forwarded, charged to the element, gated by a test that asserts and measured by one that measures.
 - **Tolerance**: the slack of the rules that compare instants; exact on the paused clock, a few milliseconds on a capture.

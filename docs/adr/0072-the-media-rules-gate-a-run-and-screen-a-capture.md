@@ -30,7 +30,8 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    this project's and say so: one source per path at a time, media only between the addresses
    one session's two ends hold in force, none on a closed direction (RFC 3264 §8.4 states no MUST
    NOT; RTCP is exempt, §5.1), none before an exchange holds for its sender or after the session
-   ended for it, past a grace.
+   ended for it, past a grace. Where a test measures its quality, media before an exchange holds
+   for its sender is measured, not gated (§11).
 4. **The signalling is an input: exchanges, each judged from its sender's view** (RFC 3264). The
    crate reads no SIP or SDP: a caller states each session's exchanges (an offer and its outcome:
    answered, refused, pending) and its end (who ended it, sent and delivered). A description names
@@ -102,7 +103,9 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    not ended for it past the grace and has no exchange under way (from its offer's send, or the
    later answer's that opens it, until both ends know its outcome, plus the grace), the paired
    port's exchange in force sending to a peer that receives. Kept, an owed packet is
-   not-forwarded, the element's, which gates a test. Any other kept packet is dropped, a note: an
+   not-forwarded, the element's, which gates a test that asserts and is measured in one that
+   measures (§11), where the gap its copies show while the element holds it is a loss. Any other
+   kept packet is dropped, a note: an
    element may drop by its own rules (a strict source, a fork not in force), apply a hold at its
    offer, or stop at a BYE before it ends the far leg. Early media before the first answer is
    known is never owed.
@@ -116,6 +119,19 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    talkspurt.
 10. **Instants are whole milliseconds.** The timestamp step is compared with the send interval
     within the tolerance plus the millisecond a trace's instants are rounded to.
+11. **What breaks a rule gates; what loses time is measured.** The harness checks with
+    `Purpose::Measure`. A packet an element owed and kept and a sender's media before its
+    description are notes there, each counted a packet time (20 ms) in the measure of its flow:
+    early, or kept before the first packet of its flow the element forwarded, in the cut at the
+    start; kept after it, in the loss in the middle. Each flow is judged against the run's
+    `ListenerQuality` (`Harness::listener_quality`), the listener judgement's thresholds: the cut
+    against a start window (500 ms), the loss in ms (200 ms reported, past 500 ms fails) and,
+    past the 200 ms floor, by its ratio to what the flow owed (1 % reported, 5 % fails). No packet
+    leaves the gate without entering the measure, whether or not a party listens on its flow
+    (appendix). A flow the measure fails is a finding of its rule, charged and waived as its rule
+    is, failing the run after the gating findings and before the listener judgement; one it
+    passes is shown. A test whose subject is that nothing is lost sets
+    `ListenerQuality::NOTHING_LOST`.
 
 ## Consequences
 

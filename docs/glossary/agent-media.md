@@ -54,8 +54,21 @@ bound. Its figure is reported under rule `listener-heard` and waived by that rul
 listener's name. The windows a listener heard in a call run to the start of its next.
 
 **Listener quality**:
-What the listener judgement accepts, `scenario_harness::ListenerQuality`: up to 200 ms lost the run
-passes, its figure printed and in the report; up to 500 ms it passes with a degradation reported,
-advisory, under rule `listener-degraded` (`finish_collecting` returns it, and
-`collected_finding_gates` says it does not gate); past 500 ms it fails with the figure and the
-threshold. A run sets its own with `Harness::listener_quality`.
+What the listener judgement and the media measure accept, `scenario_harness::ListenerQuality`.
+What was lost splits into the cut at the start (lost before the first frame taken) and the loss in
+the middle (the rest), and the figure shows both, the middle's ratio to what was owed past the
+cut, and the longest silence one loss made. The cut fails past its start window (500 ms); the
+loss in the middle fails past 500 ms and, past the 200 ms floor, past 5 % of what was owed. Up to
+200 ms, and 1 % past the floor, the run passes, its figure printed and in the report; beyond, it
+passes with a degradation reported, advisory, under rule `listener-degraded`
+(`finish_collecting` returns it, and `collected_finding_gates` says it does not gate); a failure
+gives the figure and the threshold. A run sets its own with `Harness::listener_quality`;
+`ListenerQuality::NOTHING_LOST` is for a test whose subject is that nothing is lost.
+
+**Media measure**:
+What the media rules count rather than gate in a run (ADR-0072 §11): per flow, the packets an
+element owed and kept and a sender's media before its description, a packet time (20 ms) each,
+judged against the run's listener quality, whether or not a party listens on that flow. A flow
+it fails fails the run after the media rules' gating findings and before the listener judgement,
+charged and waived as its rule (`media-pass-through`, `media-lifetime`) is; one it passes is
+printed (`media measure:`) and in the report.

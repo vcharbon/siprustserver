@@ -288,10 +288,18 @@ frames the speaker sent and the listener never took, both read off the media
 trace (a telephone event's packets are no audio frame, a frame taken twice
 counts once), the windows heard silent or unclear, and the time the
 descriptions closed the speaker against the test's wish, the figure naming
-what closed it. Up to 200 ms the run passes and `finish` prints the
-figure; up to 500 ms it passes and prints the figure marked `degraded`; past
-500 ms it fails with the figure and the threshold. `h.listener_quality(..)`
-sets other thresholds (`ListenerQuality { reported_up_to, fails_past }`). A
+what closed it. The figure splits it into the cut at the start and the loss
+in the middle, with the middle's ratio to what was owed and the longest
+silence. A cut up to 500 ms (the start window) and a loss in the middle up to
+500 ms and, past 200 ms, 5 % pass; up to 200 ms (and 1 %) `finish` prints the
+figure, beyond it prints it marked `degraded`; a failure gives the figure and
+the threshold. `h.listener_quality(..)` sets other thresholds
+(`ListenerQuality { reported_up_to, fails_past, start_window, .. }`,
+`ListenerQuality::NOTHING_LOST`). The same thresholds judge the media
+measure: per flow, what a relay owed and kept and a party's media before its
+description, whether or not anybody listens there (ADR-0072 §11); a flow it
+fails fails the run after the media rules' gating findings and before the
+listener judgement, one it passes is printed (`media measure:`). A
 speaker that owed under 2 s in its call is too short to judge, which fails
 unless the test declared it (`AgentMedia::expect_no_judgement`); one the
 descriptions in force never let send fails with what they state, unless it

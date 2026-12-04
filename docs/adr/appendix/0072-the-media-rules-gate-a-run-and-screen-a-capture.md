@@ -2,34 +2,52 @@
 
 Appendix to [ADR-0072](../0072-the-media-rules-gate-a-run-and-screen-a-capture.md). A kind is
 named `<rule token>` and its name (`media-sequence` / `gap`). "Screen" is a capture's screening,
-"assert" a test's verdict; `crates/rtp-rules/src/rule.rs` (`Kind::level`) holds the table.
+"assert" a test's verdict, "measure" a test's verdict with its quality measured (the harness's,
+§11); `crates/rtp-rules/src/rule.rs` (`Kind::level`, `Kind::measured`) holds the table.
 
-| rule | kind | screen | assert | reference |
-| --- | --- | --- | --- | --- |
-| `media-sequence` | gap | note | gate | RFC 3550 §5.1, appendix A.1 |
-| | loss (a gap the trace explains) | note | note | |
-| | reordered, duplicate | note | gate | |
-| | jump | gate | gate | |
-| `media-timestamp` | step | note | gate | RFC 3550 §5.1; RFC 3551 §4.1, §6 |
-| `media-marker` | missing, inside-talkspurt | note | note | RFC 3551 §4.1 (SHOULD) |
-| `media-ssrc` | change, continues | note | note | RFC 3550 §5.1, §8 |
-| | interleaved | note | gate | this project's rule |
-| `media-telephone-event` | marker-missing | note | gate | RFC 4733 §2.5.1.2 |
-| | start-unseen | note | note | |
-| | marker-repeated | gate | gate | §2.5.1.2, §2.5.1.3 |
-| | final-not-repeated | note | note | §2.5.1.4 (SHOULD) |
-| `media-rtcp` | sender-silent | gate | gate | RFC 3550 §6.4.1 |
-| | port | note | note | RFC 3550 §11; RFC 3605 §2.1; RFC 5761 §5.1 |
-| `media-payload-type` | outside | gate | gate | RFC 3264 §5.1, §6.1 |
-| `media-address` | unstated, unpaired | gate | gate | this project's rule |
-| | not-in-force | gate | gate | RFC 3264 §4, §8.3.1 |
-| `media-direction` | closed | gate | gate | this project's rule on RFC 3264 §5.1, §8.4 |
-| `media-lifetime` | before, after-end | gate | gate | this project's rule; RFC 3261 §15.1.1 |
-| `media-pass-through` | invented, altered, late, echoed, crossed | gate | gate | this project's rule |
-| | not-forwarded | note | gate | |
-| | unpaired | note | gate | |
-| | shared | note | gate | |
-| | dropped | note | note | |
+| rule | kind | screen | assert | measure | reference |
+| --- | --- | --- | --- | --- | --- |
+| `media-sequence` | gap | note | gate | gate | RFC 3550 §5.1, appendix A.1 |
+| | loss (a gap the trace explains) | note | note | note | |
+| | reordered, duplicate | note | gate | gate | |
+| | jump | gate | gate | gate | |
+| `media-timestamp` | step | note | gate | gate | RFC 3550 §5.1; RFC 3551 §4.1, §6 |
+| `media-marker` | missing, inside-talkspurt | note | note | note | RFC 3551 §4.1 (SHOULD) |
+| `media-ssrc` | change, continues | note | note | note | RFC 3550 §5.1, §8 |
+| | interleaved | note | gate | gate | this project's rule |
+| `media-telephone-event` | marker-missing | note | gate | gate | RFC 4733 §2.5.1.2 |
+| | start-unseen | note | note | note | |
+| | marker-repeated | gate | gate | gate | §2.5.1.2, §2.5.1.3 |
+| | final-not-repeated | note | note | note | §2.5.1.4 (SHOULD) |
+| `media-rtcp` | sender-silent | gate | gate | gate | RFC 3550 §6.4.1 |
+| | port | note | note | note | RFC 3550 §11; RFC 3605 §2.1; RFC 5761 §5.1 |
+| `media-payload-type` | outside | gate | gate | gate | RFC 3264 §5.1, §6.1 |
+| `media-address` | unstated, unpaired | gate | gate | gate | this project's rule |
+| | not-in-force | gate | gate | gate | RFC 3264 §4, §8.3.1 |
+| `media-direction` | closed | gate | gate | gate | this project's rule on RFC 3264 §5.1, §8.4 |
+| `media-lifetime` | before | gate | gate | measured | this project's rule |
+| | after-end | gate | gate | gate | RFC 3261 §15.1.1 |
+| `media-pass-through` | invented, altered, late, echoed, crossed | gate | gate | gate | this project's rule |
+| | not-forwarded | note | gate | measured | |
+| | unpaired | note | gate | gate | |
+| | shared | note | gate | gate | |
+| | dropped | note | note | note | |
+
+"Measured" is a note the measure counts (ADR §11), a packet time (20 ms) each, judged per flow
+against the run's `ListenerQuality`. Early media is a cut at the start of its sender's flow. A
+not-forwarded packet counts on the flow into the element (`Report::kept`): kept before the
+first packet of the flow the element forwarded, a cut at the start; kept after it, a loss in the
+middle, its longest run the longest silence, what reached the element past the cut what the flow
+owed. Where the test measures, a gap on an element's copies that the packets it owes and still
+holds explain is a loss, a note: the kept packets count once, in the measure. A dropped packet
+is the element's right and counts in neither.
+
+**Invariant: no packet leaves the gate without entering the measure.** Each kind the measure
+purpose turns from gate to note is `Kind::measured`, and the harness's measure
+(`media_measure.rs`) counts each, whether or not a party listens on its flow: a flow with no
+listener is judged by the measure alone, its finding charged as its rule charges it (the
+element's port, or the sender) and covered by a waiver of that rule as a gating finding is.
+Where a party listens, the listener judgement holds what reached it to the same thresholds.
 
 Not-forwarded, dropped and shared are charged to the element's port the packet reached
 (`Finding::charged`); the finding stays on the packet's flow. Every other kind is charged to the
