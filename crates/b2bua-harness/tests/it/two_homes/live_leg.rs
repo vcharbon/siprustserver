@@ -288,6 +288,55 @@ async fn a_failed_legs_stray_response_keeps_no_idle_call_alive() {
     run.finish().await;
 }
 
+/// bob's 200 to the INVITE he refused 503, under the 503's tag, Via and CSeq,
+/// answering alice's offer: a callee answering after its own final.
+fn bobs_late_invite_200(run: &TwoHomes) -> Vec<u8> {
+    let south = run.sut.home_addr(SOUTH);
+    let refusal = run
+        .h
+        .wire_entries()
+        .into_iter()
+        .find(|e| e.from == run.bob.addr() && e.to == south && e.raw.starts_with(b"SIP/2.0 503 "))
+        .expect("bob's 503");
+    let text = String::from_utf8_lossy(&refusal.raw).to_string();
+    let (head, _) = text.split_once("\r\n\r\n").expect("the 503's head");
+    let lines: Vec<&str> = head
+        .split("\r\n")
+        .skip(1)
+        .filter(|l| !l.to_ascii_lowercase().starts_with("content-"))
+        .collect();
+    format!(
+        "SIP/2.0 200 OK\r\n{}\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{ANSWER_SDP}",
+        lines.join("\r\n"),
+        ANSWER_SDP.len()
+    )
+    .into_bytes()
+}
+
+/// bob, his INVITE refused 503 and the call re-routed to dave, answers that
+/// INVITE 200 after all: the dialog it confirms at bob is owed an ACK and a
+/// BYE (RFC 3261 §13.2.2.4, §15), each from the south home, as on a node of
+/// one home, and alice's call with dave lives on.
+#[tokio::test(start_paused = true)]
+async fn a_failed_legs_late_2xx_is_acked_and_byed_from_its_home() {
+    let run = TwoHomes::start("two-homes-failed-leg-late-2xx", rerouted_routes).await;
+    let why = "bob answers 200 the INVITE he refused 503: the late 2xx this test ends";
+    run.h.waive(WaiverScope::rule("single-final-per-server-txn", why).on_party("bob"));
+    let (_, mut dialog) = rerouted(&run).await;
+    let south = run.sut.home_addr(SOUTH);
+    let late = bobs_late_invite_200(&run);
+    run.bob.try_send_datagram(&late, south).await.expect("the late 200 leaves");
+    let ack = run.bob.receive("ACK").await;
+    let mut bye = run.bob.receive("BYE").await;
+    assert_eq!(bye.request().to().tag(), ack.request().to().tag(), "the BYE ends that dialog");
+    bye.respond(200, "OK").await;
+    let entries = run.h.snapshot_report().entries();
+    let to_bob: Vec<_> = entries.iter().filter(|e| e.to == run.bob.addr()).collect();
+    assert!(to_bob.iter().all(|e| e.from == south), "each leaves from the south home");
+    hang_up(&run, &mut dialog).await;
+    run.finish().await;
+}
+
 /// carol floods the south home past the lifetime cap of a call on the north
 /// home alone, her INFOs bearing its call mark with a leg it does not hold:
 /// each is answered 481 from the south home and counted, none crosses the
