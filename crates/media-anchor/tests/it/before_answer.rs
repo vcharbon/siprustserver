@@ -73,19 +73,20 @@ fn waive_early_media(anchored: &Anchored, early_media: Option<&str>) {
 }
 
 /// The waiver of the relay's `not-forwarded` on `party`'s stream, whose
-/// way the route withholds before the answer, conditional: the media rules
-/// may charge none. It covers the whole call, so a drop after the 200 is
-/// held by what each party hears then, never by the media rules.
-fn waive_withheld(anchored: &Anchored, party: &Player) {
+/// way the route withholds before the answer. It covers the whole call, so
+/// a drop after the 200 is held by what each party hears then, never by the
+/// media rules.
+fn withheld(party: &Player) -> WaiverScope {
     let why = "the route withholds this party's media before the answer, unstated on the wire";
     let waiver = WaiverScope::rule("media-pass-through", why).on_party("relay");
-    anchored.scene.h.waive(waiver.of_kind("not-forwarded").on_stream(party.ssrc()).conditional());
+    waiver.of_kind("not-forwarded").on_stream(party.ssrc())
 }
 
 /// The waivers of the relay's `not-forwarded` on the streams of `alice`
 /// and `bob` whose way `policy` withholds and a `P-Early-Media` stating
 /// `early_media` lets (RFC 5009): a way the header closes is charged to
-/// the party that sends on it.
+/// the party that sends on it. Where the header lets one way alone, the
+/// waiver is conditional: the media rules may charge nothing on that way.
 fn waive_withheld_by(
     anchored: &Anchored,
     (policy, early_media): (MediaBeforeAnswer, Option<&str>),
@@ -93,11 +94,16 @@ fn waive_withheld_by(
 ) {
     let toward_bob = matches!(early_media, None | Some("sendrecv" | "recvonly"));
     let toward_alice = matches!(early_media, None | Some("sendrecv" | "sendonly"));
+    let one_way = toward_bob != toward_alice;
+    let waive = |party| {
+        let waiver = withheld(party);
+        anchored.scene.h.waive(if one_way { waiver.conditional() } else { waiver });
+    };
     if policy.from_caller == WITHHELD && toward_bob {
-        waive_withheld(anchored, alice);
+        waive(alice);
     }
     if policy.from_callee == WITHHELD && toward_alice {
-        waive_withheld(anchored, bob);
+        waive(bob);
     }
 }
 
@@ -322,7 +328,7 @@ async fn a_reroute_replaces_the_policy_with_its_own() {
     let alice = anchored.player("alice-media", ALICE_MEDIA).await;
     let bob = anchored.player("bob-media", BOB_MEDIA).await;
     let carol_media = anchored.player("carol-media", CAROL_MEDIA).await;
-    waive_withheld(&anchored, &alice);
+    scene.h.waive(withheld(&alice));
     let mut call =
         scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
     let mut first = scene.bob.receive("INVITE").await;
