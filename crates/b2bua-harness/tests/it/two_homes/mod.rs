@@ -5,6 +5,7 @@
 mod across;
 mod boundary;
 mod budget;
+mod caller_text;
 mod cancelled_setup;
 mod identity;
 mod in_dialog;

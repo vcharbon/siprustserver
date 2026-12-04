@@ -29,6 +29,7 @@ pub struct HomeRoutes {
     plans: Vec<(String, Vec<(SocketAddr, String)>)>,
     max_duration_ms: Option<i64>,
     transfers: bool,
+    keep_ruri: bool,
 }
 
 impl HomeRoutes {
@@ -39,6 +40,7 @@ impl HomeRoutes {
             plans: Vec::new(),
             max_duration_ms: None,
             transfers: false,
+            keep_ruri: false,
         }
     }
 
@@ -47,6 +49,13 @@ impl HomeRoutes {
     /// [`default_call_refer`] reads it.
     pub fn transfers(mut self) -> Self {
         self.transfers = true;
+        self
+    }
+
+    /// Every route keeps the caller's Request-URI on the dialled leg: it
+    /// names no new one.
+    pub fn keeping_ruri(mut self) -> Self {
+        self.keep_ruri = true;
         self
     }
 
@@ -82,6 +91,9 @@ impl HomeRoutes {
         }
         if self.transfers {
             route.features.refer = Some(call::features::ReferFeature::default());
+        }
+        if self.keep_ruri {
+            route.new_ruri = None;
         }
         Some(route)
     }
