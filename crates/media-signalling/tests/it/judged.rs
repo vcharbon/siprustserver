@@ -237,6 +237,25 @@ fn a_fork_that_speaks_before_it_comes_in_force_is_charged_nothing() {
     assert_eq!(failing(&report), [], "{:#?}", report.findings());
 }
 
+/// Fork A's early media is in force for side B from 200; fork B answers
+/// at 600, aside, which changes nothing the relay was told. The relay
+/// drops fork A's media from 600 to 700: it owed it, fork B's answer
+/// opening no exchange under way for side B.
+#[test]
+fn a_fork_answering_aside_leaves_what_the_relay_owes_unchanged() {
+    let claims = ["P-Early-Media: sendrecv"];
+    let signalling = signalling(&[
+        (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0),
+        (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 1),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &claims, Some(FORK_A)), 100),
+        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a", &[], Some(SIDE_A)), 150),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-b", &[], Some(FORK_B)), 600),
+    ]);
+    let fork_a = spurt(FORK_A, SIDE_B, 0xa, (600, 700));
+    let report = judged(fork_a, signalling, true);
+    assert_eq!(failing(&report), [(Kind::PassThroughNotForwarded, addr(SIDE_B))]);
+}
+
 /// Alice's leg answered by the relay's 183 at 150; the relay's leg forked:
 /// fork B answers first at 100, then fork A claims early media at 200 and
 /// comes in force for side B, known there at 300.
