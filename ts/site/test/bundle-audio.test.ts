@@ -203,6 +203,21 @@ describe("a campaign cell's kept audio", () => {
     refused(await audio("a-directory", "0"))
   })
 
+  it.skipIf(!fs.existsSync("/proc/self/fd"))("leaves no file open, whether it serves, revalidates or refuses", async () => {
+    const open = () => fs.readdirSync("/proc/self/fd").length
+    await audio("kept", "0")
+    const before = open()
+    const etag = (await audio("kept", "0")).headers["etag"] ?? ""
+    for (let round = 0; round < 10; round++) {
+      await audio("kept", "0")
+      await audio("kept", "0", { "if-none-match": etag })
+      await audio("another-name", "0")
+      await audio("second-name", "0")
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(open()).toBeLessThanOrEqual(before)
+  })
+
   it("names each file by one stream index only, and refuses a cell the study does not name", async () => {
     for (const stream of ["x", "-1", "1e0", "0x0", "0.0", " 0", "00", "01", "000000000", "1234567890"]) {
       refused(await audio("kept", stream))
