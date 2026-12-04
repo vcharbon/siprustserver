@@ -522,6 +522,128 @@ fn a_fork_not_in_force_forwarded_beside_the_fork_in_force_interleaves_on_the_cal
     assert_eq!(failing(&report), [interleaved, interleaved], "{:#?}", report.findings());
 }
 
+/// Fork A claims early media at 100 and comes in force for side B, fork B
+/// answers `inactive` at 150, aside; toward alice the relay's dialog
+/// relay-a1 states fork A's claim at 210 and, where `aside_tag`, relay-a2
+/// fork B's `inactive` at 260, aside. Fork A's 180 at 1000 narrows it to
+/// `sendonly`, which relay-a1's 180 states toward alice at 1110. Fork A
+/// sends from 600 to 1400; the relay keeps what fork A sends while its 180
+/// is under way, from 1000 to its delivery at 1100, and forwards the rest
+/// to alice.
+fn kept_while_fork_a_narrows(aside_tag: bool) -> Report {
+    let claims = ["P-Early-Media: sendrecv"];
+    let sendonly = ["P-Early-Media: sendonly"];
+    let inactive = ["P-Early-Media: inactive"];
+    let mut messages = vec![
+        (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0),
+        (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 1),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &claims, Some(FORK_A)), 100),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-b", &inactive, Some(FORK_B)), 150),
+        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a1", &claims, Some(SIDE_A)), 210),
+        (RELAY_SESSION, RELAY_LEG.response("180 Ringing", "fork-a", &sendonly, None), 1000),
+        (ALICE_SESSION, ALICE_LEG.response("180 Ringing", "relay-a1", &sendonly, None), 1110),
+    ];
+    if aside_tag {
+        let relay_a2 = ALICE_LEG.response("183 Progress", "relay-a2", &inactive, Some(SIDE_A));
+        messages.push((ALICE_SESSION, relay_a2, 260));
+    }
+    messages.sort_by_key(|m| m.2);
+    let fork_a = spurt(FORK_A, SIDE_B, 0xa, (600, 1400));
+    let forwarded: Vec<Sent> =
+        fork_a.iter().filter(|s| !(1000..1100).contains(&s.at_ms)).cloned().collect();
+    let to_alice = relayed(&forwarded, SIDE_A, ALICE);
+    judged([fork_a, to_alice].concat(), signalling(&messages), true)
+}
+
+/// What the relay withholds toward alice follows the dialog attached on
+/// her leg, relay-a1, which lets fork A's media cross: the gap in its
+/// copies is charged to side A, whether or not fork B's `inactive` stands
+/// aside on her leg as relay-a2.
+#[test]
+fn a_dialog_aside_on_the_callers_leg_withholds_nothing_for_the_relay() {
+    let gap = [(Kind::SequenceGap, addr(SIDE_A))];
+    for aside_tag in [false, true] {
+        let report = kept_while_fork_a_narrows(aside_tag);
+        assert_eq!(failing(&report), gap, "aside {aside_tag}: {:#?}", report.findings());
+    }
+}
+
+/// Fork A alone answers the relay's leg, in force for side B from 100.
+/// Alice's leg, read on its own, holds two of the relay's dialogs at side
+/// A: relay-a1 at 210, then relay-a2 at 260, `P-Early-Media: recvonly`,
+/// in force by its rank, which closes side A's way toward alice. The relay
+/// drops fork A's media from 600: it owed none, relay-a1's answer being
+/// displaced.
+#[test]
+fn a_displaced_dialog_on_the_callers_leg_owes_nothing_of_the_relay() {
+    let recvonly = ["P-Early-Media: recvonly"];
+    let signalling = signalling(&[
+        (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0),
+        (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 1),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &[], Some(FORK_A)), 100),
+        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a1", &[], Some(SIDE_A)), 210),
+        (
+            ALICE_SESSION,
+            ALICE_LEG.response("183 Progress", "relay-a2", &recvonly, Some(SIDE_A)),
+            260,
+        ),
+    ]);
+    let report = judged(spurt(FORK_A, SIDE_B, 0xa, (600, 700)), signalling, true);
+    assert_eq!(failing(&report), [], "{:#?}", report.findings());
+    assert_eq!(kept(&report), [(Kind::PassThroughDropped, addr(FORK_A), 5)]);
+}
+
+/// Fork A's media address once its unreliable 183 moves it.
+const FORK_A_MOVED: &str = "198.51.100.22:5010";
+
+/// Fork A answers at 100 and fork B at 300, `P-Early-Media: inactive`,
+/// which puts fork B in force for side B by its rank; fork A's unreliable
+/// 183 at 600 restates its answer at a new address, which puts fork A in
+/// force again. Toward alice each relayed 183 states side A: relay-a1's at
+/// 210 and again at 710, relay-a2's `inactive` at 410, which her leg,
+/// read on its own, keeps in force.
+fn fork_a_moved_in_force() -> Signalling {
+    let inactive = ["P-Early-Media: inactive"];
+    let relay_a1 = || ALICE_LEG.response("183 Progress", "relay-a1", &[], Some(SIDE_A));
+    signalling(&[
+        (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0),
+        (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 1),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &[], Some(FORK_A)), 100),
+        (ALICE_SESSION, relay_a1(), 210),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-b", &inactive, Some(FORK_B)), 300),
+        (
+            ALICE_SESSION,
+            ALICE_LEG.response("183 Progress", "relay-a2", &inactive, Some(SIDE_A)),
+            410,
+        ),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &[], Some(FORK_A_MOVED)), 600),
+        (ALICE_SESSION, relay_a1(), 710),
+    ])
+}
+
+/// Fork A, in force for side B again, sends from 1000; the relay keeps all
+/// of it. The dialog attached toward alice is read from her leg alone,
+/// where relay-a2's `inactive` stays in force: the relay is charged
+/// nothing (ADR-0072's appendix, Limits).
+#[test]
+fn on_the_callers_side_the_dialog_attached_is_read_from_that_leg_alone() {
+    let report =
+        judged(spurt(FORK_A_MOVED, SIDE_B, 0xa, (1000, 1200)), fork_a_moved_in_force(), true);
+    assert_eq!(failing(&report), [], "{:#?}", report.findings());
+    assert_eq!(kept(&report), [(Kind::PassThroughDropped, addr(FORK_A_MOVED), 10)]);
+}
+
+/// Fork A, in force for side B again, sends from 1000 and the relay
+/// forwards all of it to alice: no one is charged.
+#[test]
+fn a_fork_moved_in_force_that_the_relay_forwards_to_the_caller_charges_no_one() {
+    let fork_a = spurt(FORK_A_MOVED, SIDE_B, 0xa, (1000, 1200));
+    let to_alice = relayed(&fork_a, SIDE_A, ALICE);
+    let report = judged([fork_a, to_alice].concat(), fork_a_moved_in_force(), true);
+    assert_eq!(failing(&report), [], "{:#?}", report.findings());
+    assert_eq!(kept(&report), []);
+}
+
 /// Bob's 183 at 302 states `P-Early-Media: recvonly`, which the relay's 183
 /// to alice repeats, and his 200 at 2802 answers `sendrecv`. From the 183's
 /// delivery at 402 alice's media toward bob is owed: the relay that drops
