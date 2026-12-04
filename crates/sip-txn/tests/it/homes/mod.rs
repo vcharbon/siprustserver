@@ -10,7 +10,9 @@
 
 mod boundary;
 mod client;
+mod fairness;
 mod held;
+mod rare;
 mod server;
 mod unserved;
 
@@ -65,9 +67,20 @@ impl Node {
     }
 
     pub async fn spawn_with(scenario: &str, config: TransactionConfig) -> Node {
+        Self::spawn_over(scenario, config, |first| first).await
+    }
+
+    /// [`spawn_with`](Self::spawn_with), the first home's endpoint as `over`
+    /// wraps it.
+    pub async fn spawn_over(
+        scenario: &str,
+        config: TransactionConfig,
+        over: impl FnOnce(Box<dyn UdpEndpoint>) -> Box<dyn UdpEndpoint>,
+    ) -> Node {
         let harness = Harness::with_transit_delay(scenario, TRANSIT);
         let roles = HashSet::from([UaRole::Uac, UaRole::Uas]);
         let (first, _) = harness.bind_sut_with_roles("first-home", FIRST, roles.clone()).await;
+        let first = over(first);
         let (second, _) = harness.bind_sut_with_roles("second-home", SECOND, roles).await;
         let (peer, _) = harness.bind_peer("peer", PEER).await;
         let (other, _) = harness.bind_peer("other", OTHER).await;
