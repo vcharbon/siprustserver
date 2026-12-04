@@ -520,3 +520,38 @@ async fn nothing_unchanged_is_stated_again() {
     forked.anchored.scene.hangup(&mut dialog).await;
     forked.anchored.finish().await;
 }
+
+/// Fork B's description: its only audio stream refused (port 0, RFC 3264
+/// §6).
+fn refused_by(tag: &str) -> String {
+    format!(
+        "v=0\r\no={tag} 2808844564 2808844564 IN IP4 198.51.100.21\r\ns=-\r\n\
+         c=IN IP4 198.51.100.21\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\n"
+    )
+}
+
+/// Fork A's 183 states its stream, then fork B's refuses the only audio
+/// stream: fork B states no stream, so the relay stays attached to fork A,
+/// the caller hears fork A and her media reaches it alone, and the run's
+/// media rules hold every party to fork A's answer.
+#[tokio::test(start_paused = true)]
+async fn a_fork_refusing_the_audio_stream_is_never_attached() {
+    let mut forked = Forked::ringing("anchored-forked-refusing").await;
+    let (alice, fork_a, fork_b) = players(&forked.anchored).await;
+    let forks = [&fork_a, &fork_b];
+    forked.says(183, "fork-a", 1, Some(&answer("fork-a", FORK_A)), &[]).await;
+    forked.says(183, "fork-b", 1, Some(&refused_by("fork-b")), &[]).await;
+    assert_eq!(forked.callee_side().await, Some(FORK_A.parse().unwrap()));
+    let heard = forked.exchange(&alice, forks, [true, false]).await;
+    assert_eq!(heard, [Some(ClipName::Bob), Some(ClipName::Alice), None]);
+
+    let mut dialog = forked.answers("fork-a", None).await;
+    let alice_side = (AnchorSideId::Caller, ALICE_MEDIA.parse().unwrap(), Direction::SendRecv);
+    let fork_a_side = (AnchorSideId::Callee, FORK_A.parse().unwrap(), Direction::SendRecv);
+    assert_eq!(forked.told(), [alice_side, fork_a_side]);
+    for player in [alice, fork_a, fork_b] {
+        player.stop().await;
+    }
+    forked.anchored.scene.hangup(&mut dialog).await;
+    forked.anchored.finish().await;
+}
