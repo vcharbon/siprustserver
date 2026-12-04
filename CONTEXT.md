@@ -41,7 +41,7 @@ Full definitions: [docs/glossary/retransmission.md](docs/glossary/retransmission
 - **Termination record**: who ended the call and why (cause, by leg, cut), written once by the first termination. Avoid: reason.
 - **Message budget**: a Call-ID's datagram cap, then a mute. ADR-0063.
 - **Home**: one local address a transaction layer serves; a transaction sends from its home and takes responses on it alone. ADR-0076.
-- **Leg's home**: the home a call's leg lives on, the caller's arrival home or the one its route names; every Via, Contact and send of the leg states and leaves from it. ADR-0077.
+- **Leg's home**: the home a call's leg lives on, the caller's arrival home, the one its route or transfer decision names, else its caller's or its REFER's leg's; every Via, Contact and send of the leg states and leaves from it, and a message names it only while the leg is live. ADR-0077.
 - **Snooze**: a timer fire a rule puts off by one short step (`RuleAction::SnoozeTimer`), counted per key. Avoid: defer, hold.
 - **Admission ladder**: the ordered rungs that may refuse a new INVITE, ending at the CPS bucket; a refusal draws one 503. ADR-0037.
 - **Copy** (of a new INVITE): an initial INVITE matching a live call's Call-ID, From-tag and CSeq on another branch; answered 482.- **Capacity gate**: the worker's normal and emergency ceilings on calls, transactions and RSS, and the backup ceilings. ADR-0037.

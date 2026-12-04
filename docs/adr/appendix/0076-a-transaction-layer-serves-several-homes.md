@@ -30,11 +30,13 @@ a party of another home can do through it.
   home as on two: a retransmission of the refused INVITE draws no second copy of its refusal, and
   its sender waits for Timer B if the first was lost. The B2BUA relays no caller's branch to
   another network; its call mark and its dialled leg's Call-ID carry the caller's Call-ID and
-  From-tag there (ADR-0077). An INVITE the hook or the layer refuses has no call and no dialled
-  leg, so nothing of it crosses.
-- The memo's holds: an identity a live server transaction holds spares an INVITE of it, from any
-  sender and home, the hook's refusal, and the layer judges that INVITE as any other. A refusal
-  of another sender's INVITE stating a live identity is recorded beside its hold.
+  From-tag there (ADR-0077). An INVITE the hook or the layer refuses opens no call and dials no
+  leg.
+- The memo over a live identity: an identity a live server transaction holds spares an INVITE of
+  it, from any sender and home, the hook's refusal, and the layer judges that INVITE as any
+  other. A refusal of another sender's INVITE stating that identity is remembered over it, and
+  the brake answers the holder's own retransmission of its INVITE from that refusal. This is a
+  limit of the layer, shown on one home as on two.
 - The call index a request's `callRef` reaches, a mark this node gives its call's peers: a
   request bearing it opens a transaction of that call, which holds the call's self-release watch
   for its life (ADR-0014); an in-dialog one raises the CSeq the dialog's BYE numbers above.
