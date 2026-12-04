@@ -85,7 +85,9 @@ pub(super) async fn process(
             _ => return false,
         };
         if res.deferred_copy {
-            match super::deferred_copy::judge(ctx, &call_ref, &req, src, event, &mut turn).await {
+            let arrival = (src, home);
+            match super::deferred_copy::judge(ctx, &call_ref, &req, arrival, event, &mut turn).await
+            {
                 super::deferred_copy::Judged::Parked => {}
                 super::deferred_copy::Judged::Absorbed => return false,
                 super::deferred_copy::Judged::Gone => {

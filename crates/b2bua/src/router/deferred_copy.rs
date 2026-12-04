@@ -30,15 +30,16 @@ pub(super) enum Judged {
     Gone,
 }
 
-/// Judge the copy `req` from `src`, which `event` carries, of `call_ref`'s
-/// initial INVITE, the copy's identifiers drawn from `turn`. Boxed: a copy of
-/// a deferred call is rare, and the turn body that runs every event stays
-/// small.
+/// Judge the copy `req` from `src` on the home at place `home`, which `event`
+/// carries, of `call_ref`'s initial INVITE, the copy's identifiers drawn from
+/// `turn`; an armed call's transactions take it as arrived on that home.
+/// Boxed: a copy of a deferred call is rare, and the turn body that runs
+/// every event stays small.
 pub(super) fn judge<'a>(
     ctx: &'a Arc<RouterCtx>,
     call_ref: &'a str,
     req: &'a SipRequest,
-    src: SocketAddr,
+    (src, home): (SocketAddr, u8),
     event: &'a CallEvent,
     turn: &'a mut TurnScope,
 ) -> Pin<Box<dyn Future<Output = Judged> + Send + 'a>> {
@@ -51,7 +52,8 @@ pub(super) fn judge<'a>(
         if ctx.state.is_parked(call_ref) {
             return Judged::Parked;
         }
-        let _ = ctx.txn.reoffer(SipMessage::Request(req.clone()), src).await;
+        let copy = SipMessage::Request(req.clone());
+        let _ = ctx.txn.reoffer_on(copy, src, sip_txn::HomeId::new(home)).await;
         Judged::Absorbed
     })
 }
