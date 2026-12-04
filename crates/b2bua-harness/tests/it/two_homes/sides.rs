@@ -95,3 +95,24 @@ async fn a_route_naming_a_home_the_node_does_not_serve_dials_no_leg() {
     assert_eq!(dialled.count(), 0, "no INVITE leaves on any home");
     run.finish().await;
 }
+
+/// The failure consult after bob's 503 re-routes the call onto a home no
+/// home of the node bears: no leg is dialled, and alice takes bob's 503.
+#[tokio::test(start_paused = true)]
+async fn a_reroute_naming_a_home_the_node_does_not_serve_dials_no_leg() {
+    let run = TwoHomes::start("two-homes-unknown-home-reroute", |p| {
+        HomeRoutes::new(NORTH).route(NORTH, p.bob, SOUTH).route(NORTH, p.carol, "west")
+    })
+    .await;
+    let (alice, bob, carol) = (&run.alice, &run.bob, &run.carol);
+    let mut call = alice.invite(bob).with_sdp(OFFER_SDP).through(run.sut.addr).send().await;
+    bob.receive("INVITE").await.respond(503, "Service Unavailable").await;
+    bob.receive("ACK").await;
+    call.expect(503).await;
+    run.h.advance(Duration::from_secs(1)).await;
+    assert!(carol.take_queued().await.is_none(), "no INVITE reaches carol");
+    let entries = run.h.snapshot_report().entries();
+    let dialled = entries.iter().filter(|e| e.opens_with("INVITE") && e.to != run.sut.addr);
+    assert_eq!(dialled.count(), 1, "bob's INVITE alone leaves");
+    run.finish().await;
+}

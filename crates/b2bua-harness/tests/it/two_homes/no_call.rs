@@ -7,10 +7,12 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use super::OFFER_SDP;
-use scenario_harness::Agent;
+use scenario_harness::{Agent, WaiverScope};
+use sip_message::header::HeaderName;
+use sip_message::SipMessage;
 
 use super::wrong_home::{answered, answers, hang_up, routes, waive_writing};
-use super::{TwoHomes, SOUTH};
+use super::{TwoHomes, HOME_SOUTH, SOUTH};
 
 /// A request `from` writes for a dialog and an INVITE no node holds, under
 /// the Call-ID `call_id`: `method` in that dialog, or the INVITE's CANCEL.
@@ -113,5 +115,42 @@ async fn a_new_call_refused_at_admission_on_the_second_home_is_answered_from_it(
         "the refusal leaves from the south home"
     );
     hang_up(&run, &mut dialog).await;
+    run.finish().await;
+}
+
+/// carol sends the south home an OPTIONS whose Max-Forwards no parser reads:
+/// the layer refuses it 400 from the south home, its Warning naming that
+/// home (RFC 3261 §20.43).
+#[tokio::test(start_paused = true)]
+async fn a_request_no_parser_reads_on_the_second_home_is_refused_naming_it() {
+    let run = TwoHomes::start("two-homes-parse-refusal", routes).await;
+    let why = "the malformed request is the one refused";
+    run.h.waive(WaiverScope::rule("max-forwards", why).on_party("carol"));
+    let (south, via) = (run.sut.home_addr(SOUTH), run.carol.addr());
+    let bad = format!(
+        "OPTIONS sip:1555@{HOME_SOUTH} SIP/2.0\r\n\
+         Via: SIP/2.0/UDP {via};branch=z9hG4bK-malformed-1555\r\n\
+         Max-Forwards: abc\r\n\
+         From: <sip:carol@{via}>;tag=carol-1555\r\n\
+         To: <sip:1555@{HOME_SOUTH}>\r\n\
+         Call-ID: malformed-1555\r\n\
+         CSeq: 1 OPTIONS\r\n\
+         Content-Length: 0\r\n\r\n"
+    );
+    run.carol.try_send_datagram(bad.as_bytes(), south).await.expect("carol's OPTIONS leaves");
+    run.h.advance(Duration::from_millis(500)).await;
+    let mut refusals = Vec::new();
+    while let Some(SipMessage::Response(resp)) = run.carol.take_queued().await {
+        let warnings =
+            resp.raw_text(HeaderName::Warning).map(|w| w.to_string()).collect::<Vec<_>>();
+        refusals.push((resp.status(), warnings));
+    }
+    let warning = format!("399 {HOME_SOUTH} ");
+    assert_eq!(refusals.len(), 1, "one refusal: {refusals:?}");
+    let (status, warnings) = &refusals[0];
+    assert_eq!(*status, 400, "{refusals:?}");
+    assert!(!warnings.is_empty(), "a Warning: {refusals:?}");
+    assert!(warnings.iter().all(|w| w.starts_with(&warning)), "{warnings:?}");
+    assert_eq!(sent_from(&run, via, south), 1, "the refusal leaves from the south home");
     run.finish().await;
 }
