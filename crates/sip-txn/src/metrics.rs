@@ -164,6 +164,9 @@ pub(crate) struct MetricsInner {
     /// Responses dropped because they arrived on another home than the one
     /// their client transaction sent its request from (counter).
     pub responses_off_home: AtomicU64,
+    /// Copies of a request dropped because they arrived on another home than
+    /// the one their server transaction's request arrived on (counter).
+    pub copies_off_home: AtomicU64,
     /// Call-IDs that passed their message budget and were muted (counter).
     pub message_budget_trips: AtomicU64,
     /// Datagrams of a new Call-ID a full map with no idle Call-ID left
@@ -220,6 +223,7 @@ impl MetricsInner {
             call_attach_refused: AtomicU64::new(0),
             send_errors: AtomicU64::new(0),
             responses_off_home: AtomicU64::new(0),
+            copies_off_home: AtomicU64::new(0),
             message_budget_trips: AtomicU64::new(0),
             message_budget_uncounted: AtomicU64::new(0),
             muted_in: AtomicU64::new(0),
@@ -512,6 +516,14 @@ impl TransactionMetrics {
     /// top Via names (RFC 3261 §18.1.2), the home the request left from.
     pub fn responses_off_home(&self) -> u64 {
         self.inner.responses_off_home.load(Ordering::Relaxed)
+    }
+
+    /// Copies of a request dropped because they arrived on another home than
+    /// their server transaction's (counter): a copy from another network is
+    /// not answered, nor does it spend its transaction's copy schedule
+    /// (ADR-0076).
+    pub fn copies_off_home(&self) -> u64 {
+        self.inner.copies_off_home.load(Ordering::Relaxed)
     }
 }
 

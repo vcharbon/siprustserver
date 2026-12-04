@@ -127,6 +127,7 @@ async fn a_copy_of_an_invite_on_the_other_home_is_dropped_and_draws_nothing() {
     node.send(FIRST, &peer_request("INVITE", SECOND, call, None)).await;
     elapse_ms(50).await;
     assert!(node.handed_up().is_empty(), "the copy is dropped, never handed up");
+    assert_eq!(node.txn.metrics().copies_off_home(), 1, "and counted");
     node.txn.send_response(node_response(486, "Busy Here", call), addr(PEER)).await.unwrap();
     elapse_ms(50).await;
     let out = node.received();

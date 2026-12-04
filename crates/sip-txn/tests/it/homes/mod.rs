@@ -4,9 +4,11 @@
 //! cancels and ACKs from the home its request was sent on; a response that
 //! arrives on another home than its client transaction's is dropped and
 //! counted (RFC 3261 §18.1.2); a request the parser refuses is answered from
-//! the home it arrived on, naming that home. A copy of a request on the other
-//! home is a retransmission: the transaction key holds no home, but a CANCEL
-//! or an ACK matches only a transaction of the home it arrived on.
+//! the home it arrived on, naming that home. A message arriving on one home
+//! never acts on, is never answered from, and spends nothing of, a
+//! transaction or a held state of the other: a copy of a request arriving on
+//! the other home is dropped and counted, a CANCEL or an ACK matches only a
+//! transaction of its home, and each home keeps its own budgets.
 
 mod boundary;
 mod client;

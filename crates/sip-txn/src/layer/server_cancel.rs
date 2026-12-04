@@ -73,7 +73,7 @@ impl Owner {
             return true;
         }
         if self.cancel_answered_in_own_txn(&req, home) {
-            self.replay_cached(homes, &req, src).await;
+            self.replay_cached(homes, &req, (src, home)).await;
             return true;
         }
         let is_cancel_target = |t: &Transaction| {
@@ -268,7 +268,7 @@ impl Owner {
         (src, home): Arrival,
         datagram: Bytes,
     ) {
-        if self.replay_cached(homes, &req, src).await {
+        if self.replay_cached(homes, &req, (src, home)).await {
             return;
         }
         let retired = self.retired_copy(&req, home);

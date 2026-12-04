@@ -248,7 +248,7 @@ impl Owner {
         }
 
         // ── Duplicate detection for other requests ─────────────────────────────
-        if self.replay_cached(homes, &req, src).await {
+        if self.replay_cached(homes, &req, (src, home)).await {
             return;
         }
 
@@ -417,18 +417,23 @@ impl Owner {
     /// A copy the event queue drops, or the consumer discards before handling
     /// it ([`TransactionLayer::forget_unanswered`](crate::TransactionLayer::forget_unanswered)),
     /// leaves no transaction behind. What it sends leaves from the
-    /// transaction's home, whichever home the copy arrived on, to the
-    /// destination the transaction holds, else to the copy's response target
-    /// (§18.2.2).
-    /// `true` when a transaction absorbed the request, `false` when none
-    /// matches it or the branch is empty.
+    /// transaction's home to the destination the transaction holds, else to
+    /// the copy's response target (§18.2.2). A copy arriving on another home
+    /// than its transaction's is dropped and counted, answered never and
+    /// spending nothing of the copy schedule (ADR-0076).
+    /// `true` when a transaction absorbed or dropped the request, `false`
+    /// when none matches it or the branch is empty.
     pub(super) async fn replay_cached(
         &mut self,
         homes: &Homes,
         req: &SipRequest,
-        src: SocketAddr,
+        (src, home): Arrival,
     ) -> bool {
         let Some(id) = ServerTxnId::of_request(req) else { return false };
+        if homes.count() > 1 && self.server(id).is_some_and(|t| t.home != home) {
+            self.metrics.copies_off_home.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return true;
+        }
         // A copy of an INVITE whose CANCEL's answers are still held: they
         // answer it.
         if self.holds_cancel(id) {

@@ -279,6 +279,7 @@ async fn a_copy_of_a_stray_cancel_from_the_other_network_draws_nothing() {
     assert!(node.received().is_empty(), "the copy draws no 481 toward the peer");
     assert!(node.other_received().is_empty(), "nor toward the other party");
     assert!(node.handed_up().is_empty(), "nor is it handed up");
+    assert_eq!(node.txn.metrics().copies_off_home(), 1, "it is dropped and counted");
     node.finish().await;
 }
 
