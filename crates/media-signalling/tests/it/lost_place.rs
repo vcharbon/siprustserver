@@ -151,6 +151,47 @@ fn after_a_failure_final_no_early_dialog_lets_the_caller_send() {
     }
 }
 
+/// The relay's leg with `later` after fork B's 183 at 100 and fork A's
+/// claiming one at 200, which displaces it; alice's leg answered early by
+/// the relay at 150. The relay sends alice's media from `spoken` to fork B.
+fn sent_to_fork_b(later: &[(u8, Vec<u8>, u64)], spoken: (u64, u64)) -> Report {
+    let claims = ["P-Early-Media: sendrecv"];
+    let mut messages = vec![
+        (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0),
+        (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 1),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-b", &[], Some(FORK_B)), 100),
+        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a", &[], Some(SIDE_A)), 150),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &claims, Some(FORK_A)), 200),
+    ];
+    messages.extend(later.iter().cloned());
+    let alice = spurt(ALICE, SIDE_A, 0xa, spoken);
+    let to_fork_b = relayed(&alice, SIDE_B, FORK_B);
+    judged([alice, to_fork_b].concat(), signalling(&messages), true)
+}
+
+/// Fork B, displaced at 200, lives on: the relay that sends alice's media to
+/// it from 600 sends to an address not in force for side B, and is
+/// charged.
+#[test]
+fn a_relay_sending_to_a_displaced_fork_is_charged() {
+    let report = sent_to_fork_b(&[], (600, 700));
+    let charged = [(Kind::AddressNotInForce, addr(SIDE_B))];
+    assert_eq!(failing(&report), charged, "{:#?}", report.findings());
+}
+
+/// Fork A's 200 at 1000 answers; fork B lost. The relay that sends alice's
+/// media to fork B from 1500 is charged.
+#[test]
+fn a_relay_sending_to_the_fork_that_lost_after_the_2xx_is_charged() {
+    let later = [
+        (RELAY_SESSION, RELAY_LEG.response("200 OK", "fork-a", &[], Some(FORK_A)), 1000),
+        (ALICE_SESSION, ALICE_LEG.response("200 OK", "relay-a", &[], Some(SIDE_A)), 1010),
+    ];
+    let report = sent_to_fork_b(&later, (1500, 1600));
+    let charged = [(Kind::AddressNotInForce, addr(SIDE_B))];
+    assert_eq!(failing(&report), charged, "{:#?}", report.findings());
+}
+
 /// Alice's leg: relay-a1's 183 at 100, then its early dialog ended at 200
 /// by `ended`, a 199 or a 401 followed by alice's retry at 300, left
 /// pending. Fork A alone answers the relay's leg at 1.
