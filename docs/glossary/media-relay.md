@@ -34,11 +34,12 @@ on the other. The opening of the session names it for each side
 (`b2bua::anchor::OpenSide`); a side it leaves unnamed opens on the relay's
 choice. A route states it for each side, in its features
 (`call::features::MediaInterfaces`), read once, at the opening the route's
-consult asks; a route that states none asks the opening as before and
-leaves the call's record as it was without it. A side's interface is fixed
-for the session's life: a failover route asks no second opening, and a
-re-ask of an undecided call opens on what its own route states. The
-simulated relay has one address, whatever the interface.
+consult asks; a route that states none asks an opening naming no side and
+writes no interface in the call's record. A side's interface is fixed for
+the session's life: a failover route asks no second opening. A re-ask of
+an undecided call opens the session on the interfaces its own route
+states, whatever an earlier owner's opening of it named.
+The simulated relay has one address, whatever the interface.
 
 **Port pair**:
 A relay side's local ports: RTP on an even port, RTCP on the odd port above it

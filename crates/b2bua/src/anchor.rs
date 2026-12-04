@@ -82,11 +82,11 @@ impl<'a> Anchoring<'a> {
         ctx.anchor.as_ref().map(|relay| Self { relay, birth: false })
     }
 
-    /// `call`, routed, holding its session, opened within `budget`, each
-    /// side on the relay interface `interfaces` names for it, the relay's
-    /// choice where they name none. The call owes the session's release
-    /// whatever the relay answers; a birth consult refused before the relay
-    /// was asked owes none, since no consult asked for the session.
+    /// `call`, routed, holding its session, opened within `budget` with each
+    /// side on the interface `interfaces` names, else on the relay's choice.
+    /// The call owes the release whatever the relay answers; a birth consult
+    /// refused before the relay was asked owes none. A resumed consult opens on
+    /// the interfaces its own route states, whatever an earlier owner's named.
     pub(crate) async fn allocate(
         self,
         call: &mut Call,
@@ -127,12 +127,12 @@ fn opening(session: &str, pair: &str, interfaces: Option<&MediaInterfaces>) -> O
 /// `treated`, the treatment of the call whose caller's INVITE is
 /// `a_invite`, once `anchor`, the relay the worker was given, granted a
 /// routed call its session within `budget`, on the relay interfaces its
-/// route states, so the INVITE the route dials names the relay. A route the relay grants no session is refused
-/// ([`refused`]), its session still owed unless the birth turn's opening was
-/// refused before the relay was asked. A final the call's birth turn treats
-/// it with owes no session; a final of a later consult still owes the one an
-/// earlier consult may have allocated. Any treatment of a worker given no
-/// relay stands as it is.
+/// route states, so the INVITE the route dials names the relay. A route the
+/// relay grants no session is refused ([`refused`]), its session still owed
+/// unless the birth turn's opening was refused before the relay was asked. A
+/// final the call's birth turn treats it with owes no session; a final of a
+/// later consult still owes the one an earlier consult may have allocated.
+/// Any treatment of a worker given no relay stands as it is.
 pub(crate) async fn allocated(
     anchor: Option<Anchoring<'_>>,
     treated: Initial,

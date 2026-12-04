@@ -96,8 +96,8 @@ async fn a_route_stating_the_callees_interface_alone_leaves_the_callers_side_to_
     assert_eq!(sides(&openings), [(None, Some("outer"))]);
 }
 
-/// A route stating no interface asks the opening a call asked before the
-/// route could state one: its session and pair, no side named.
+/// A route stating no interface asks the bare opening: its session and pair,
+/// no side named.
 #[tokio::test(start_paused = true)]
 async fn a_route_stating_no_interface_asks_the_bare_opening() {
     let openings = opened_with("anchored-interfaces-none", None).await;

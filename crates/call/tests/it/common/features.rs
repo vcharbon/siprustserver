@@ -82,10 +82,12 @@ pub(super) fn arb_features() -> impl Strategy<Value = FeatureActivations> {
         )
 }
 
+/// A route's media sources, what crosses before the answer and relay
+/// interfaces.
+type MediaFeatures = (Option<MediaSources>, Option<MediaBeforeAnswer>, Option<MediaInterfaces>);
+
 /// The media features of a route, each stated or absent on its own.
-fn arb_media_features(
-) -> impl Strategy<Value = (Option<MediaSources>, Option<MediaBeforeAnswer>, Option<MediaInterfaces>)>
-{
+fn arb_media_features() -> impl Strategy<Value = MediaFeatures> {
     let source = prop_oneof![Just(MediaSource::Stated), Just(MediaSource::Learned)];
     let crossing = prop_oneof![Just(Crossing::Allowed), Just(Crossing::Withheld)];
     let interface = proptest::option::of("[a-z]{1,8}");
