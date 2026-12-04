@@ -68,8 +68,8 @@ pub(super) fn is_off_home(
 /// answered a client transaction, `matched_client_txn`, is its home's. An
 /// initial INVITE on the identity of the resident call, arriving on a home
 /// where no leg holding its Call-ID lives, is refused as an identity in use
-/// from that home. A node of one home and a call not resident here are
-/// never judged.
+/// from that home, bare: no rewrite point is handed the call for it. A node
+/// of one home and a call not resident here are never judged.
 pub(super) async fn refused(
     ctx: &RouterCtx,
     (event, matched_client_txn): (&CallEvent, bool),
@@ -87,7 +87,7 @@ pub(super) async fn refused(
             return false;
         }
         let mut ids = ctx.id_gen.turn();
-        refuse_identity_in_use(ctx, call_ref, req, (*src, *home), &mut ids).await;
+        refuse_identity_in_use(ctx, None, req, (*src, *home), &mut ids).await;
         return true;
     }
     let marked = res.indexed.is_none().then_some(res.source_leg_id.as_str());

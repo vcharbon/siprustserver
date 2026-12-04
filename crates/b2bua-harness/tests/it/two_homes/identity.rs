@@ -107,10 +107,10 @@ async fn invites_under_a_live_calls_identity_on_the_other_home_spend_nothing_of_
     run.finish().await;
 }
 
-/// A rewrite point that writes on each message it is handed the leg and the
-/// caller's Call-ID of the call it was handed it for.
+/// A rewrite point that writes on each message it is handed the leg of the
+/// call it was handed it for.
 fn naming_point(out: &b2bua::rewrite::Outbound<'_>) -> b2bua::rewrite::Rewrite {
-    let line = format!("leg={} caller-call-id={}", out.leg.leg_id, out.call.a_leg.call_id);
+    let line = format!("leg={}", out.leg.leg_id);
     b2bua::rewrite::Rewrite {
         edits: vec![b2bua::rewrite::Edit::set("X-Handed", vec![line])],
         notes: Vec::new(),
