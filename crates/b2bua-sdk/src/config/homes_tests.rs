@@ -61,6 +61,36 @@ fn two_homes_of_one_name_or_one_address_are_refused() {
 }
 
 #[test]
+fn home_addresses_are_compared_as_addresses() {
+    let mut config = two_homes();
+    config.sip_local_ip = "2001:db8::10".to_string();
+    config.homes[0].ip = "[2001:db8:0::10]".to_string();
+    config.homes.push(home("third", "2001:0db8::10", 5060));
+    let refused = config.validate_homes().expect_err("one address written twice");
+    assert!(!refused.contains("is the first home"), "the first home's address: {refused}");
+    assert!(refused.contains("homes \"inner\" and \"third\" share the address"), "{refused}");
+    assert_eq!(config.home_at("[2001:db8::10]", 5060), Some(0));
+    assert_eq!(config.home_at("2001:db8:0:0::10", 5060), Some(0));
+}
+
+#[test]
+fn a_home_is_named_and_states_an_ip_address_no_wildcard() {
+    let mut config = two_homes();
+    config.homes.push(home("", "203.0.113.10", 5060));
+    config.homes.push(home("any", "0.0.0.0", 5060));
+    config.homes.push(home("any6", "::", 5062));
+    config.homes.push(home("named", "sbc.example.invalid", 5060));
+    let refused = config.validate_homes().expect_err("four findings");
+    assert!(refused.contains("the home at 203.0.113.10:5060 has an empty name"), "{refused}");
+    assert!(refused.contains("home \"any\" at 0.0.0.0 is a wildcard"), "{refused}");
+    assert!(refused.contains("home \"any6\" at :: is a wildcard"), "{refused}");
+    assert!(
+        refused.contains("home \"named\" at \"sbc.example.invalid\" states no IP"),
+        "{refused}"
+    );
+}
+
+#[test]
 fn homes_beyond_the_first_serve_a_node_alone() {
     let mut config = two_homes();
     config.front = Front::single_face("192.0.2.1", 5060);

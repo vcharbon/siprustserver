@@ -2,6 +2,8 @@
 //! lives, what it states of the node and where its messages leave from
 //! (ADR-0077).
 
+use std::net::IpAddr;
+
 use super::{B2buaConfig, Front};
 
 /// One local signalling address of the node, named so a call record and a
@@ -63,33 +65,49 @@ impl B2buaConfig {
     /// A request whose top Via states it leaves from that home (RFC 3261
     /// §18.1.1).
     pub fn home_at(&self, host: &str, port: u16) -> Option<u8> {
-        if (host, port) == (self.sip_local_ip.as_str(), self.sip_local_port) {
+        if port == self.sip_local_port && same_address(host, &self.sip_local_ip) {
             return Some(0);
         }
         let place =
-            self.homes.iter().position(|home| (host, port) == (home.ip.as_str(), home.port));
+            self.homes.iter().position(|home| port == home.port && same_address(host, &home.ip));
         place.and_then(|place| u8::try_from(place).ok())
     }
 
     /// Each check [`Self::homes`] fails, `out` taking one line per finding:
-    /// the first home is the node's own address, the names are unique, the
-    /// addresses distinct, and homes beyond the first serve a node alone,
-    /// never one behind the front proxy, whose Contact names the proxy.
+    /// each home is named and states an IP address no wildcard, the first is
+    /// the node's own address, the names are unique, the addresses distinct,
+    /// each compared as an address, and homes beyond the first serve a node
+    /// alone, never one behind the front proxy, whose Contact names the proxy.
     pub(super) fn check_homes(&self, out: &mut Vec<String>) {
         let Some(first) = self.homes.first() else { return };
-        if (first.ip.as_str(), first.port) != (self.sip_local_ip.as_str(), self.sip_local_port) {
+        let own = (self.sip_local_ip.as_str(), self.sip_local_port);
+        if first.port != own.1 || !same_address(&first.ip, own.0) {
             out.push(format!(
                 "home {:?} at {}:{} is the first home, so it is the node's own address {}:{}",
                 first.name, first.ip, first.port, self.sip_local_ip, self.sip_local_port
             ));
         }
         for (index, home) in self.homes.iter().enumerate() {
+            if home.name.is_empty() {
+                out.push(format!("the home at {}:{} has an empty name", home.ip, home.port));
+            }
+            match address_of(&home.ip) {
+                None => {
+                    out.push(format!("home {:?} at {:?} states no IP address", home.name, home.ip))
+                }
+                Some(ip) if ip.is_unspecified() => out.push(format!(
+                    "home {:?} at {} is a wildcard: a home is the one address its legs state",
+                    home.name, home.ip
+                )),
+                Some(_) => {}
+            }
             let earlier = self.homes.iter().take(index);
             if let Some(twin) = earlier.clone().find(|other| other.name == home.name) {
                 out.push(format!("home name {:?} names two homes", twin.name));
             }
-            if let Some(twin) =
-                earlier.clone().find(|other| (&other.ip, other.port) == (&home.ip, home.port))
+            if let Some(twin) = earlier
+                .clone()
+                .find(|other| other.port == home.port && same_address(&other.ip, &home.ip))
             {
                 out.push(format!(
                     "homes {:?} and {:?} share the address {}:{}: a home is one local address",
@@ -120,6 +138,21 @@ impl B2buaConfig {
         } else {
             Err(out.join("; "))
         }
+    }
+}
+
+/// The IP address `host` states, an IPv6 reference with or without its
+/// brackets (RFC 3261 §25.1); `None` for a name.
+fn address_of(host: &str) -> Option<IpAddr> {
+    host.trim_start_matches('[').trim_end_matches(']').parse().ok()
+}
+
+/// Whether the hosts `a` and `b` state one address: equal IP addresses
+/// however written, else the same name, case aside.
+fn same_address(a: &str, b: &str) -> bool {
+    match (address_of(a), address_of(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a.eq_ignore_ascii_case(b),
     }
 }
 

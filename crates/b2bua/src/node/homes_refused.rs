@@ -1,6 +1,10 @@
 //! Why a worker of several homes was not spawned
 //! ([`B2buaCore::spawn_homed`](super::B2buaCore::spawn_homed)).
 
+use std::net::{IpAddr, SocketAddr};
+
+use crate::config::B2buaConfig;
+
 /// Why the homes a worker was given were refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HomesRefused {
@@ -22,6 +26,34 @@ pub enum HomesRefused {
         /// The homes the configuration states.
         stated: usize,
     },
+    /// The endpoint at a home's place is bound to another address than the
+    /// home states.
+    Bound {
+        /// The home's name.
+        home: String,
+        /// The address the home states, `ip:port`.
+        stated: String,
+        /// The endpoint's local address.
+        bound: SocketAddr,
+    },
+}
+
+/// Each of `bound`, the local addresses of a worker's endpoints in their
+/// homes' order, is its home's under `config`: the home's port, and its IP
+/// address unless bound to a wildcard, which names no address to compare.
+pub(super) fn check_bound(
+    config: &B2buaConfig,
+    bound: impl Iterator<Item = SocketAddr>,
+) -> Result<(), HomesRefused> {
+    for (home, bound) in config.homes.iter().zip(bound) {
+        let ip = home.ip.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>().ok();
+        let same_ip = bound.ip().is_unspecified() || ip == Some(bound.ip());
+        if bound.port() != home.port || !same_ip {
+            let stated = format!("{}:{}", home.ip, home.port);
+            return Err(HomesRefused::Bound { home: home.name.clone(), stated, bound });
+        }
+    }
+    Ok(())
 }
 
 impl std::fmt::Display for HomesRefused {
@@ -37,6 +69,9 @@ impl std::fmt::Display for HomesRefused {
                 "{stated} homes on a replicated worker: a seed names no home, so several homes \
                  serve a standalone node only"
             ),
+            Self::Bound { home, stated, bound } => {
+                write!(f, "home {home:?} states {stated} and its endpoint is bound to {bound}")
+            }
         }
     }
 }

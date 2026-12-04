@@ -81,3 +81,25 @@ async fn several_homes_on_a_replicated_worker_are_refused() {
     let spawned = B2buaCore::spawn_homed(endpoints(&[NORTH, SOUTH]).await, deps, Vec::new(), None);
     assert_eq!(spawned.err(), Some(HomesRefused::Replicated { stated: 2 }));
 }
+
+/// The south home's endpoint bound to another port, then to another address:
+/// refused, naming the home and the bound address.
+#[tokio::test(start_paused = true)]
+async fn an_endpoint_bound_elsewhere_than_its_home_is_refused() {
+    for elsewhere in [([198, 51, 100, 10], 5080), ([198, 51, 100, 11], 5060)] {
+        let deps = test_deps(config(), Clock::test_at(0), 1);
+        let given = endpoints(&[NORTH, elsewhere]).await;
+        let spawned = B2buaCore::spawn_homed(given, deps, Vec::new(), None);
+        let bound = SocketAddr::from(elsewhere);
+        let stated = "198.51.100.10:5060".to_string();
+        let refused = HomesRefused::Bound { home: "south".into(), stated, bound };
+        assert_eq!(spawned.err(), Some(refused));
+    }
+}
+
+#[test]
+fn an_endpoint_bound_to_a_wildcard_on_its_homes_port_is_its_homes() {
+    let wildcard = SocketAddr::from(([0, 0, 0, 0], 5060));
+    let bound = [SocketAddr::from(NORTH), wildcard];
+    assert_eq!(super::check_bound(&config(), bound.into_iter()), Ok(()));
+}

@@ -169,9 +169,12 @@ impl B2buaCore {
     /// serving each of `config.homes` on the endpoint `endpoints` holds at its
     /// place (ADR-0077). Refused, nothing spawned, when the homes fail
     /// [`B2buaConfig::validate_homes`](crate::config::B2buaConfig::validate_homes),
-    /// when `deps` wires replication to a worker of several homes, or when
-    /// `endpoints` does not hold one endpoint per home. Every other spawn
-    /// serves the first home alone: a route naming another fails at its send.
+    /// when `deps` wires replication to a worker of several homes, when
+    /// `endpoints` does not hold one endpoint per home, or, with several
+    /// homes, when an endpoint is bound to another port than its home's or
+    /// to another IP address than its home's but a wildcard, which names no
+    /// address to compare. Every other spawn serves the first home alone: a
+    /// route naming another fails at its send.
     pub fn spawn_homed(
         endpoints: Vec<Box<dyn UdpEndpoint>>,
         deps: B2buaDeps,
@@ -219,6 +222,10 @@ impl B2buaCore {
         };
         if others.len() + 1 != stated {
             return Err(HomesRefused::Endpoints { stated, given: others.len() + 1 });
+        }
+        if stated > 1 {
+            let bound = std::iter::once(&first).chain(&others).map(|e| e.local_addr());
+            homes_refused::check_bound(&deps.config, bound)?;
         }
         let layer = move |config: &B2buaConfig, first: Home, parser, txn_config| {
             let others = others.into_iter().enumerate().map(|(place, endpoint)| Home {
