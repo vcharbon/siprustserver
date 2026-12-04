@@ -14,7 +14,7 @@ use rtp_trace::StreamOptions;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::{ParanoidSignalingNetwork, SignalingNetworkEvent};
 
-use super::super::media_gate::{media_gate, render_media_panic, MediaGate};
+use super::super::media_gate::{media_gate, MediaGate};
 use super::super::voice::{AgentVoice, ListenerQuality};
 use super::super::waiver::WaiverState;
 use super::element_binds::MediaElement;
@@ -140,9 +140,10 @@ impl Harness {
         self.voices().built().declare_refused_as(name, count);
     }
 
-    /// Judge what each listener heard with `quality` instead of
+    /// Judge what each listener heard, and measure what the media rules
+    /// count rather than gate, with `quality` instead of
     /// [`ListenerQuality::DEFAULT`]: the one place a test tightens or widens
-    /// what the listener judgement accepts.
+    /// what the media measure accepts.
     pub fn listener_quality(&self, quality: ListenerQuality) {
         self.voices().set_quality(quality);
     }
@@ -162,25 +163,27 @@ impl Harness {
     }
 
     /// The media rules over the run so far, its SIP `events` read for its
-    /// signalling, `waivers` applied; `None` for a run with no media plane.
+    /// signalling, measured with the run's quality, `waivers` applied;
+    /// `None` for a run with no media plane.
     pub(in crate::agent) fn media_gate(
         &self,
         events: &[Stamped<SignalingNetworkEvent>],
         waivers: &[WaiverState],
     ) -> Option<MediaGate> {
-        media_gate(&self.recorder, events, self.media.checked(), waivers)
+        let checked = (self.media.checked(), self.voices().quality());
+        media_gate(&self.recorder, events, checked, waivers)
     }
 
     /// The failure the media rules find over the run so far, its waivers
-    /// applied, else the listener judgement's: what a wrapper that disarmed
-    /// the Drop gate ([`disarm_cseq_gate`](Self::disarm_cseq_gate)) raises at
-    /// its own close. `None` when nothing gates or the run has no media
-    /// plane. The run's refused sends are checked when its voices drop.
+    /// applied, else the media measure's, else the listener judgement's:
+    /// what a wrapper that disarmed the Drop gate
+    /// ([`disarm_cseq_gate`](Self::disarm_cseq_gate)) raises at its own
+    /// close. `None` when nothing fails or the run has no media plane. The
+    /// run's refused sends are checked when its voices drop.
     pub fn media_gate_failure(&self) -> Option<String> {
         let events = self.recording.channel().snapshot();
-        let rules = self.media_gate(&events, &self.waivers.borrow()).and_then(|gate| {
-            (!gate.gating.is_empty()).then(|| render_media_panic(&self.name, &gate.gating))
-        });
+        let gate = self.media_gate(&events, &self.waivers.borrow());
+        let rules = gate.and_then(|gate| gate.failure(&self.name));
         rules.or_else(|| self.voices().misheard_failure(&self.name, &self.waivers.borrow()))
     }
 }

@@ -15,6 +15,7 @@ impl Harness {
     /// The returned findings are exactly the set `finish` would have panicked
     /// on: non-advisory, subject-applicable to the originating bind's declared
     /// roles, and not waived via a scoped waiver / [`allow_violation`](Self::allow_violation),
+    /// then one per flow the media measure fails that no waiver covers,
     /// then one per player that refused sends it did not declare
     /// ([`declare_refused`](Self::declare_refused)), then one per listener
     /// judgement that fails the run
@@ -53,8 +54,11 @@ impl Harness {
         }
         let mut gating = as_findings(verdicts);
         gating.extend(gate.gating.into_iter().map(|g| g.finding));
+        let mut measured = Vec::new();
         let media = media.map(|m| {
             gating.extend(m.gating.into_iter().map(|(finding, _)| finding));
+            gating.extend(m.measure_failing.into_iter().map(|(finding, _)| finding));
+            measured = m.measured;
             (m.trace, m.findings, m.forwarding)
         });
         let refused = self.voices().refused_findings();
@@ -76,7 +80,7 @@ impl Harness {
             anchors,
         )
         .reading_streams_with(self.stream_options.get());
-        report.seed_rfc_findings([rfc_findings, refused, listened].concat());
+        report.seed_rfc_findings([rfc_findings, refused, measured, listened].concat());
         report.seed_waived_sut_findings(gate.waived_sut);
         if let Some((trace, findings, forwarding)) = media {
             report.seed_media(trace, findings, forwarding);

@@ -97,6 +97,94 @@ async fn call(name: &str, media: Media, prepare: impl FnOnce(&Harness)) -> RunRe
     h.finish().await
 }
 
+/// A call between alice and bob in which bob sends `early` packets to
+/// alice's media address before his answer describes his own, then alice
+/// ten to his once it does, mallory ten of her own to bob's where
+/// `intrude`; hung up, finished.
+async fn early_call(name: &str, early: u16, intrude: bool) -> RunReport {
+    let h = Harness::new(name);
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let (alice_rtp, _) = h.bind_media_peer("alice-rtp", ALICE_RTP).await;
+    let (bob_rtp, _) = h.bind_media_peer("bob-rtp", BOB_RTP).await;
+    let (mallory_rtp, _) = h.bind_media_peer("mallory", MALLORY_RTP).await;
+    let mut call = alice.invite(&bob).with_sdp(SDP_OFFER).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    for seq in 0..early {
+        bob_rtp.send_to(&rtp(0xb, seq), alice_rtp.local_addr()).await.unwrap();
+        h.advance(PTIME).await;
+    }
+    uas.respond(200, "OK").with_sdp(SDP_ANSWER).send().await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+    for seq in 0..10 {
+        alice_rtp.send_to(&rtp(0xa, seq), bob_rtp.local_addr()).await.unwrap();
+        if intrude {
+            mallory_rtp.send_to(&rtp(0xbad, seq), bob_rtp.local_addr()).await.unwrap();
+        }
+        h.advance(PTIME).await;
+    }
+    h.advance(Duration::from_millis(200)).await;
+    while bob_rtp.try_recv().is_some() {}
+    while alice_rtp.try_recv().is_some() {}
+    let mut bye = dialog.bye().await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+    drop((alice_rtp, bob_rtp, mallory_rtp));
+    h.finish().await
+}
+
+/// Bob sends five packets before his answer describes his media: the run
+/// passes, the measure showing a 100 ms cut at the start of his stream.
+#[tokio::test(start_paused = true)]
+async fn media_before_its_senders_description_passes_with_its_cut_shown() {
+    let report = early_call("media-rules-early-short", 5, false).await;
+    let early: Vec<_> =
+        report.rfc_findings().iter().filter(|f| f.rule == "media-lifetime").collect();
+    assert_eq!(early.len(), 1, "{:?}", report.rfc_findings());
+    assert!(early[0].advisory, "{early:?}");
+    assert_eq!(early[0].charged.as_deref(), Some(BOB_RTP), "{early:?}");
+    assert!(early[0].detail.contains("(×5)"), "{early:?}");
+    assert!(
+        early[0].detail.contains("; cut at the start 100 ms, lost in the middle 0 ms"),
+        "{early:?}"
+    );
+}
+
+/// Bob sends 2 s before his answer describes his media: the measure fails
+/// the run, the cut past its start window, charged to him.
+#[tokio::test(start_paused = true)]
+async fn media_two_seconds_before_its_senders_description_fails_the_run_by_the_measure() {
+    let failed = expect_failure(async {
+        early_call("media-rules-early-long", 100, false).await;
+    })
+    .await;
+    assert_eq!(
+        failed.digest(),
+        "red because the media measure failed: media-lifetime measured (charged to bob-rtp)"
+    );
+    let figure = "cut at the start 2000 ms, lost in the middle 0 ms";
+    assert!(failed.panic.contains(figure), "{}", failed.panic);
+    assert!(failed.panic.contains("past the 500 ms start window"), "{}", failed.panic);
+}
+
+/// A run both the gate and the measure fail: the gate's finding comes
+/// first, the intruder's packet failing at once.
+#[tokio::test(start_paused = true)]
+async fn a_run_the_gate_and_the_measure_fail_reads_the_gate_first() {
+    let failed = expect_failure(async {
+        early_call("media-rules-early-intruded", 100, true).await;
+    })
+    .await;
+    assert!(
+        failed.digest().starts_with("red because media rule media-address fired"),
+        "{}",
+        failed.panic
+    );
+    assert!(failed.digest().contains("(charged to mallory)"), "{}", failed.panic);
+}
+
 /// Alice sent the BYE: the session ended for her at its send (RFC 3261
 /// §15.1.1), 200 ms before her late packet.
 #[tokio::test(start_paused = true)]

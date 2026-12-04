@@ -67,7 +67,7 @@ pub(crate) fn after(highest: Seq, skipped: u16) -> Vec<RangeInclusive<u16>> {
     let (first, last) = (highest.advanced_by(1).get(), highest.advanced_by(skipped).get());
     match (skipped, first <= last) {
         (0, _) => Vec::new(),
-        (_, true) => vec![first..=last],
+        (_, true) => std::iter::once(first..=last).collect(),
         (_, false) => vec![first..=u16::MAX, 0..=last],
     }
 }

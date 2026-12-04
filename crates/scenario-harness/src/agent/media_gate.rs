@@ -1,7 +1,9 @@
 //! The media rules at a run's end: the run's media trace checked against
 //! the rules inside each flow and, where its SIP negotiated its media,
 //! against that signalling; the gating findings join the RFC audit's waiver
-//! set and fail the run as its findings do. A run with no media plane reads
+//! set and fail the run as its findings do. What the rules count rather
+//! than gate is measured (`media_measure`), and a flow the measure fails
+//! fails the run after the gating findings. A run with no media plane reads
 //! no SIP for it and checks nothing.
 
 use std::cell::Cell;
@@ -15,8 +17,10 @@ use rtp_trace::{MediaTrace, StreamOptions};
 use sip_net_testkit::{RfcFinding, SignalingNetworkEvent};
 
 use super::harness::element_binds::SharedElementPorts;
+use super::media_measure::{measure, render_measure_panic, Judged};
 use super::media_signalling::negotiated;
 use super::run_guards::{addr_names, sut_names};
+use super::voice::ListenerQuality;
 use super::waiver::{apply_media_waivers, MediaShape, WaiverState};
 
 /// The media rules' outcome over one run.
@@ -28,8 +32,33 @@ pub(super) struct MediaGate {
     pub forwarding: Vec<Hop>,
     /// The gating findings no waiver covers, each with the party it charges.
     pub gating: Vec<(RfcFinding, Option<String>)>,
+    /// The measure of each flow the rules count rather than gate, one
+    /// finding per flow, advisory unless the measure fails it.
+    pub measured: Vec<RfcFinding>,
+    /// The flows the measure fails that no waiver covers, each with the
+    /// party it charges.
+    pub measure_failing: Vec<(RfcFinding, Option<String>)>,
     /// Per rule, the findings charged to the SUT a waiver covered.
     pub waived_sut: BTreeMap<String, usize>,
+}
+
+impl MediaGate {
+    /// The failure of the run named `name`: the gating findings first, then
+    /// the flows the measure fails; `None` when neither fails it.
+    pub(super) fn failure(&self, name: &str) -> Option<String> {
+        if !self.gating.is_empty() {
+            return Some(render_media_panic(name, &self.gating));
+        }
+        (!self.measure_failing.is_empty())
+            .then(|| render_measure_panic(name, &self.measure_failing))
+    }
+
+    /// The lines the run named `name` prints of the flows the measure
+    /// passes: a figure per flow, a degradation marked.
+    pub(super) fn passing_lines(&self, name: &str) -> Vec<String> {
+        let passing = self.measured.iter().filter(|f| f.advisory);
+        passing.map(|f| format!("[{name}] media measure: {}", f.detail)).collect()
+    }
 }
 
 /// What a run's media is checked with as the run sets it, shared by the
@@ -73,13 +102,15 @@ pub(super) struct Checked {
 }
 
 /// The media rules over the run `recorder` recorded, its SIP `events`
-/// read for the signalling, as `checked` says; `None` for a run that
-/// recorded no media. A finding on an element's copy alone is charged to
-/// the element by its name, which a waiver names to cover it.
+/// read for the signalling, as `checked` says, measuring what they count
+/// rather than gate against `quality`; `None` for a run that recorded no
+/// media. A finding on an element's copy alone is charged to the element
+/// by its name, which a waiver names to cover it; so is a flow the measure
+/// fails.
 pub(super) fn media_gate(
     recorder: &Recorder,
     events: &[Stamped<SignalingNetworkEvent>],
-    checked: Checked,
+    (checked, quality): (Checked, ListenerQuality),
     waivers: &[WaiverState],
 ) -> Option<MediaGate> {
     let Checked { tolerance, streams, elements, element_names } = checked;
@@ -95,8 +126,9 @@ pub(super) fn media_gate(
         Some(pt) => formats.with_telephone_event(pt, 8000),
         None => formats,
     };
-    let options = Options { purpose: Purpose::Assert, tolerance, formats, signalling, elements };
+    let options = Options { purpose: Purpose::Measure, tolerance, formats, signalling, elements };
     let report = check(&trace, options);
+    let judged = measure(&report, &quality);
     let findings = report.findings().to_vec();
     let forwarding = report.forwarding().to_vec();
     let as_rfc: Vec<RfcFinding> = findings.iter().map(rfc_finding).collect();
@@ -111,7 +143,23 @@ pub(super) fn media_gate(
         .map(|f| MediaShape { kind: f.kind.name(), ssrc: f.ssrc.map(|s| s.get()) })
         .collect();
     let waived = apply_media_waivers(&as_rfc, &shapes, waivers, &names, &sut);
-    Some(MediaGate { trace, findings, forwarding, gating: waived.gating, waived_sut: waived.sut })
+    let measured: Vec<RfcFinding> = judged.iter().map(|j| j.finding.clone()).collect();
+    let measured_shapes: Vec<MediaShape> = judged.iter().map(Judged::shape).collect();
+    let measure_waived = apply_media_waivers(&measured, &measured_shapes, waivers, &names, &sut);
+    let mut waived_sut = waived.sut;
+    for (rule, n) in measure_waived.sut {
+        let count = waived_sut.entry(rule).or_default();
+        *count = count.saturating_add(n);
+    }
+    Some(MediaGate {
+        trace,
+        findings,
+        forwarding,
+        gating: waived.gating,
+        measured,
+        measure_failing: measure_waived.gating,
+        waived_sut,
+    })
 }
 
 /// `finding` in the form a SIP finding takes: charged to the address it

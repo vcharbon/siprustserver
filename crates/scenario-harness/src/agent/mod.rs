@@ -92,6 +92,7 @@ mod ladder;
 mod log_dump;
 mod media_dump;
 mod media_gate;
+mod media_measure;
 mod media_messages;
 pub(crate) mod media_signalling;
 mod out_of_dialog;

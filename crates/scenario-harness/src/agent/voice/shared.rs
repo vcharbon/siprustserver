@@ -81,9 +81,15 @@ impl RunVoices {
         self.outside.load(Ordering::SeqCst)
     }
 
-    /// The listener judgement accepts `quality` from now.
+    /// The listener judgement and the media measure accept `quality` from
+    /// now.
     pub(crate) fn set_quality(&self, quality: ListenerQuality) {
         *lock(&self.quality) = quality;
+    }
+
+    /// What the listener judgement and the media measure accept.
+    pub(crate) fn quality(&self) -> ListenerQuality {
+        *lock(&self.quality)
     }
 
     /// Every voice stops sending, for good: the run ends; nothing when none

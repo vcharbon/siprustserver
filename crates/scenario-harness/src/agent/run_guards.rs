@@ -14,7 +14,7 @@ use sip_net_testkit::{audit_wire_entries, RfcFinding, SignalingNetworkEvent};
 
 use super::dialog_gate::{render_dialog_panic, surviving_verdicts};
 use super::failure_dump::Judges;
-use super::media_gate::{media_gate, render_media_panic, MediaSetup};
+use super::media_gate::{media_gate, MediaSetup};
 use super::run_shared::RunShared;
 use super::waiver::{apply_waivers, WaiverState};
 use crate::report::wire::facets;
@@ -235,14 +235,14 @@ impl Drop for CseqGate {
             let waivers = self.waivers.borrow();
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let events = self.channel.snapshot();
-                media_gate(&self.recorder, &events, self.media.checked(), &waivers)
-                    .map(|m| m.gating)
-                    .unwrap_or_default()
+                let checked = (self.media.checked(), self.shared.voices().quality());
+                media_gate(&self.recorder, &events, checked, &waivers)
+                    .and_then(|m| m.failure(&self.name))
             }))
             .unwrap_or_default()
         };
-        if !media.is_empty() {
-            panic!("{}", render_media_panic(&self.name, &media));
+        if let Some(failure) = media {
+            panic!("{failure}");
         }
         let misheard = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.shared.voices().misheard_failure(&self.name, &self.waivers.borrow())

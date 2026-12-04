@@ -23,7 +23,7 @@ use super::artifact_dump::ArtifactDump;
 use super::dialog_gate::{render_dialog_panic, surviving_verdicts};
 use super::failure_dump::{first_cause, FailureDump, FailureView, FailureViews, Judges};
 use super::ids::Ids;
-use super::media_gate::{render_media_panic, MediaSetup};
+use super::media_gate::MediaSetup;
 use super::party::Party;
 use super::rr_fold::decide_rr_fold;
 use super::rule_coverage::{self, WaivedFindings};
@@ -687,10 +687,13 @@ impl Harness {
                 panic!("{}", render_rfc_panic(&self.name, &gate.gating));
             }
             media = self.media_gate(&events, &waivers);
-            if let Some(m) = media.as_ref().filter(|m| !m.gating.is_empty()) {
+            if let Some(failure) = media.as_ref().and_then(|m| m.failure(&self.name)) {
                 if !std::thread::panicking() {
-                    panic!("{}", render_media_panic(&self.name, &m.gating));
+                    panic!("{failure}");
                 }
+            }
+            for line in media.iter().flat_map(|m| m.passing_lines(&self.name)) {
+                eprintln!("{line}");
             }
             self.judge_voices(&waivers);
             gate.waived_sut.extend(waived_dialog);
@@ -735,7 +738,8 @@ impl Harness {
             anchors,
         )
         .reading_streams_with(self.stream_options.get());
-        report.seed_rfc_findings([rfc_findings, listened].concat());
+        let measured = media.iter().flat_map(|m| m.measured.clone()).collect();
+        report.seed_rfc_findings([rfc_findings, measured, listened].concat());
         report.seed_waived_sut_findings(waived_sut);
         if let Some(media) = media {
             report.seed_media(media.trace, media.findings, media.forwarding);

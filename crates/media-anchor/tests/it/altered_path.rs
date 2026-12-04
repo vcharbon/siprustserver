@@ -226,19 +226,17 @@ async fn windows_a_path_silences_are_charged_as_heard_silent() {
 
 /// The relay sends five of bob's packets twice and loses five others:
 /// alice took each of the first five once, so she never heard the 100 ms
-/// lost, beside what the relay dropped before bob's side was stated.
+/// lost, beside what the relay dropped before bob's side was stated. The
+/// copies sent twice are waived; the five lost enter the measure, which
+/// passes them, and the gap they leave on the copies is a loss.
 #[tokio::test(start_paused = true)]
 async fn duplicates_on_the_path_do_not_offset_what_the_path_lost() {
     let (alice, not_stated) =
         alice_through("anchored-duplicates-and-losses", duplicating(100..105, 200..205), |h| {
-            h.waive(
-                WaiverScope::rule("media-pass-through", "the test relay loses five")
-                    .on_party("relay"),
-            );
-            h.waive(
-                WaiverScope::rule("media-sequence", "its copies repeat five and skip five")
-                    .on_party("relay"),
-            );
+            let twice = WaiverScope::rule("media-pass-through", "the test relay sends five twice");
+            h.waive(twice.on_party("relay").of_kind("invented"));
+            let repeated = WaiverScope::rule("media-sequence", "its copies repeat five");
+            h.waive(repeated.on_party("relay").of_kind("duplicate"));
         })
         .await;
     let never = (PTIME * (5 + not_stated)).as_millis();
