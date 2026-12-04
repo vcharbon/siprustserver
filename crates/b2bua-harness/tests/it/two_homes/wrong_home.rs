@@ -24,6 +24,7 @@ struct Stated {
     to: String,
     alices_target: String,
     bobs_target: String,
+    bobs_call_id: String,
 }
 
 /// The URI inside `contact`'s angle brackets.
@@ -45,6 +46,19 @@ impl Stated {
             to: field("To"),
             alices_target: uri_of(&field("Contact")),
             bobs_target: uri_of(&bobs_contact),
+            bobs_call_id: stated(at_bob.request(), "Call-ID").expect("bob's INVITE's Call-ID"),
+        }
+    }
+
+    /// alice's dialog stated under bob's leg's Call-ID instead of hers.
+    fn under_bobs_call_id(&self) -> Self {
+        Self {
+            call_id: self.bobs_call_id.clone(),
+            from: self.from.clone(),
+            to: self.to.clone(),
+            alices_target: self.alices_target.clone(),
+            bobs_target: self.bobs_target.clone(),
+            bobs_call_id: self.bobs_call_id.clone(),
         }
     }
 
@@ -141,6 +155,27 @@ async fn a_bye_in_a_dialog_of_the_other_home_ends_nothing() {
     assert_eq!(answers(&run.carol).await, vec![481], "the south home holds no leg of that dialog");
     assert!(run.bob.take_queued().await.is_none(), "no BYE reaches bob");
     assert_eq!(run.sut.metrics().wrong_home_requests_total(), 1, "counted");
+    hang_up(&run, &mut dialog).await;
+    run.finish().await;
+}
+
+/// carol sends the south home a BYE whose Request-URI bears the call mark of
+/// alice's leg and whose tags are alice's dialog's, under the Call-ID of
+/// bob's leg, which lives on the south home: the leg its mark names lives
+/// on the north home, so it ends nothing and draws 481 from the south home.
+#[tokio::test(start_paused = true)]
+async fn a_bye_bearing_the_mark_of_a_leg_of_the_other_home_ends_nothing() {
+    let run = TwoHomes::start("two-homes-wrong-home-mark", routes).await;
+    waive_carols_writing(&run);
+    let (stated, mut dialog) = answered(&run).await;
+    let south = run.sut.home_addr(SOUTH);
+    let cseq = dialog.local_cseq() + 1;
+    let forged = stated.under_bobs_call_id();
+    let bye = forged.request("BYE", &stated.alices_target, &run.carol, cseq, "marked-bye");
+    run.carol.try_send_datagram(&bye, south).await.expect("carol's BYE leaves");
+    run.h.advance(Duration::from_millis(500)).await;
+    assert_eq!(answers(&run.carol).await, vec![481], "its mark names a leg of the north home");
+    assert!(run.bob.take_queued().await.is_none(), "no BYE reaches bob");
     hang_up(&run, &mut dialog).await;
     run.finish().await;
 }
