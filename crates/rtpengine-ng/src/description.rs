@@ -1,19 +1,24 @@
 //! The session description a media port writes for the relay (RFC 8866): one
 //! audio stream of [`PAYLOAD_TYPES`], at a party's address, or the
 //! placeholder an opening states before any party is known, the unspecified
-//! address on port 9.
+//! address on port 9; the opening's offer lists [`DYNAMIC_PAYLOAD_TYPES`] too.
 
 use std::net::{IpAddr, SocketAddr};
+use std::ops::RangeInclusive;
 
 /// The port of the placeholder's stream.
 pub const PLACEHOLDER_PORT: u16 = 9;
 
 /// The payload types every description lists: each static audio type of the
 /// RTP/AVP profile (RFC 3551 §6), mapped by the profile, so no `a=rtpmap`.
-/// The relay forwards a packet of a type no description lists, and counts it
-/// among the receiving stream's errors (rtpengine 26.3.1.5); a dynamic type
-/// (96 to 127) is such a type, its encoding unknown to the port.
 pub const PAYLOAD_TYPES: &str = "0 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18";
+
+/// The dynamic payload numbers of the RTP/AVP profile (RFC 3551 §3). The
+/// opening's offer lists each, the number alone: the relay counts a packet
+/// of a type no offer of the call listed among the sender's errors, and
+/// takes no type from an `answer` (rtpengine 26.3.1.5), so the far
+/// addresses, each an `answer`, need no party's map.
+pub const DYNAMIC_PAYLOAD_TYPES: RangeInclusive<u8> = 96..=127;
 
 /// Which way a party's stream flows, as the party states it (RFC 3264 §6.1).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -49,7 +54,7 @@ pub struct Stream {
 /// stated, naming the RTCP IP when it differs from the RTP one.
 pub fn of_stream(stream: &Stream) -> String {
     let ip = stream.rtp.ip();
-    let mut sdp = head(ip, stream.rtp.port());
+    let mut sdp = head(ip, stream.rtp.port(), PAYLOAD_TYPES);
     if let Some(rtcp) = stream.rtcp {
         if rtcp.ip() == ip {
             sdp.push_str(&format!("a=rtcp:{}\r\n", rtcp.port()));
@@ -64,12 +69,20 @@ pub fn of_stream(stream: &Stream) -> String {
 /// The placeholder description of an opening: the unspecified IPv4 address,
 /// port [`PLACEHOLDER_PORT`].
 pub fn placeholder() -> String {
-    head(IpAddr::from([0, 0, 0, 0]), PLACEHOLDER_PORT)
+    head(IpAddr::from([0, 0, 0, 0]), PLACEHOLDER_PORT, PAYLOAD_TYPES)
 }
 
-fn head(ip: IpAddr, port: u16) -> String {
+/// The description of an opening's offer: the [`placeholder`] listing each
+/// of [`DYNAMIC_PAYLOAD_TYPES`] after [`PAYLOAD_TYPES`], with no `a=rtpmap`.
+pub fn opening_offer() -> String {
+    let dynamic: Vec<String> = DYNAMIC_PAYLOAD_TYPES.map(|number| number.to_string()).collect();
+    let types = format!("{PAYLOAD_TYPES} {}", dynamic.join(" "));
+    head(IpAddr::from([0, 0, 0, 0]), PLACEHOLDER_PORT, &types)
+}
+
+fn head(ip: IpAddr, port: u16, types: &str) -> String {
     let at = connection(ip);
-    format!("v=0\r\no=- 1 1 {at}\r\ns=-\r\nc={at}\r\nt=0 0\r\nm=audio {port} RTP/AVP {PAYLOAD_TYPES}\r\n")
+    format!("v=0\r\no=- 1 1 {at}\r\ns=-\r\nc={at}\r\nt=0 0\r\nm=audio {port} RTP/AVP {types}\r\n")
 }
 
 fn connection(ip: IpAddr) -> String {

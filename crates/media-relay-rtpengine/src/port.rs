@@ -58,7 +58,9 @@ struct Cookies {
 /// A session is one relay call named by the session's name. An opening is
 /// an `offer` of a placeholder, whose reply's port is where the relay
 /// receives the callee side, then an `answer` of a placeholder, whose
-/// reply's port is where it receives the caller side; each address is the
+/// reply's port is where it receives the caller side. The offer also lists
+/// every dynamic payload number, so the relay counts no party's packet as an
+/// error for its type alone ([`description::DYNAMIC_PAYLOAD_TYPES`]); each address is the
 /// media address of the side's interface, from the settings: the relay
 /// serves an interface name it does not know on its default interface and
 /// says nothing, so a name the settings give must be one the relay has. An
@@ -365,11 +367,11 @@ impl AnchorPort for RtpenginePort {
         let (callee_interface, callee_ip) = self.interface(open.callee.interface.as_deref())?;
         let named = open.caller.interface.is_some() || open.callee.interface.is_some();
         let interfaces = named.then_some([caller_interface, callee_interface]);
-        let placeholder = description::placeholder();
         self.forget(&open.session);
-        let offer = Request::offer(&open.session, &placeholder, interfaces, true);
+        let offer = Request::offer(&open.session, &description::opening_offer(), interfaces, true);
         let callee_port = self.opening(self.calling_back(offer)).await?;
-        let answer = Request::answer(&open.session, Side::Callee, &placeholder, true);
+        let answer =
+            Request::answer(&open.session, Side::Callee, &description::placeholder(), true);
         let caller_port = self.opening(self.calling_back(answer)).await?;
         self.forget(&open.session);
         if LOCKS.mutex(&self.grants, "rtpengine_grants").grant(&open.session) {

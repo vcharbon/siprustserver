@@ -14,7 +14,8 @@
 //!
 //! A session is one relay call: its `call-id` is the session's name, its
 //! two sides two fixed tags. An opening is an `offer` then an `answer`, both
-//! of a placeholder; each side's party is stated by an `answer`, the caller
+//! of a placeholder, the offer's listing every dynamic payload number too;
+//! each side's party is stated by an `answer`, the caller
 //! side's with the tags swapped, which the relay refuses for a call it does
 //! not hold and so never creates a session; a release is a `delete` by the
 //! caller tag, at once.
