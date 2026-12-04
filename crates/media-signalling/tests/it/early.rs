@@ -237,6 +237,53 @@ fn another_payload_type_alone_states_the_same_stream() {
     assert_eq!(held(&in_force(&raws)), ("fork-a", at(5040), Direction::SendRecv));
 }
 
+/// Fork A's 183 at `body`, unreliable.
+fn fork_a_states(body: String) -> Vec<u8> {
+    message("SIP/2.0 183 Progress", (ALICE, &callee("fork-a")), "1 INVITE", &[], Some(body))
+}
+
+/// Fork A answers `sendonly`, then fork B. A restates its description at
+/// the unspecified address (RFC 3264 §8.4) in `sendrecv`: nothing can be
+/// sent to it, so it states `sendonly` and no new address, the one it had
+/// kept; then it repeats its first answer. Neither raises A: B's answer
+/// stays in force.
+#[test]
+fn an_answer_at_the_unspecified_address_states_no_new_address() {
+    let sendonly = format!("{}a=sendonly\r\n", sdp(5004));
+    let held_at_nowhere = sdp(5004).replace("c=IN IP4 198.51.100.20", "c=IN IP4 0.0.0.0");
+    let raws = vec![
+        invite(),
+        fork_a_states(sendonly.clone()),
+        provisional(183, "fork-b", 1, &[], Some(5006)),
+        fork_a_states(held_at_nowhere),
+    ];
+    assert_eq!(held(&in_force(&raws)), ("fork-b", at(5006), Direction::SendRecv));
+    let raws = [raws, vec![fork_a_states(sendonly)]].concat();
+    assert_eq!(held(&in_force(&raws)), ("fork-b", at(5006), Direction::SendRecv));
+}
+
+/// `description` with a refused audio stream (port 0, RFC 3264 §6) before
+/// its own.
+fn refused_first(description: String) -> String {
+    description.replace("m=audio", "m=audio 0 RTP/AVP 0\r\nm=audio")
+}
+
+/// An offer whose first audio stream is on port 0, and a 183 that refuses
+/// it and answers the second at 5004, its `P-Early-Media` stating
+/// `sendonly` for the second media line: the stream read is the first
+/// audio stream with a port.
+#[test]
+fn a_stream_on_port_0_is_refused_and_the_next_audio_stream_is_read() {
+    let offer = refused_first(sdp(49170).replace("198.51.100.20", "192.0.2.10"));
+    let start = "INVITE sip:b@example.com SIP/2.0";
+    let invite = message(start, (ALICE, &callee("")), "1 INVITE", &[], Some(offer));
+    let lines = ["Require: 100rel", "RSeq: 1", "P-Early-Media: inactive, sendonly"];
+    let start = "SIP/2.0 183 Progress";
+    let answer = refused_first(sdp(5004));
+    let progress = message(start, (ALICE, &callee("fork-a")), "1 INVITE", &lines, Some(answer));
+    assert_eq!(held(&in_force(&[invite, progress])), ("fork-a", at(5004), Direction::SendOnly));
+}
+
 /// Fork A claims early media; fork B answers at 20 and stands aside, then
 /// restates its answer at 30 with another payload type at the same port:
 /// the same stream, so its answer is read aside once.
