@@ -55,8 +55,20 @@ impl B2buaConfig {
     /// Whether `(host, port)` is the address of one of the node's homes: a
     /// top Via naming it is one this node stated.
     pub fn is_home_address(&self, host: &str, port: u16) -> bool {
-        (host, port) == (self.sip_local_ip.as_str(), self.sip_local_port)
-            || self.homes.iter().any(|home| (host, port) == (home.ip.as_str(), home.port))
+        self.home_at(host, port).is_some()
+    }
+
+    /// The place among the node's homes of the one at `(host, port)`: the
+    /// first for the node's own address, `None` for an address no home has.
+    /// A request whose top Via states it leaves from that home (RFC 3261
+    /// §18.1.1).
+    pub fn home_at(&self, host: &str, port: u16) -> Option<u8> {
+        if (host, port) == (self.sip_local_ip.as_str(), self.sip_local_port) {
+            return Some(0);
+        }
+        let place =
+            self.homes.iter().position(|home| (host, port) == (home.ip.as_str(), home.port));
+        place.and_then(|place| u8::try_from(place).ok())
     }
 
     /// Each check [`Self::homes`] fails, `out` taking one line per finding:

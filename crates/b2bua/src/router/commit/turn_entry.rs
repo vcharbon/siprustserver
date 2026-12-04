@@ -2,15 +2,16 @@
 //! node, run in one go when the call's outbox releases it. It runs the turn's
 //! first provisional of a re-INVITE, the ACK of the non-2xx final it took, the
 //! answers to the CANCEL it took, then the transactions it relinquishes, its
-//! SIP in emission order, its limiter releases and its requests to outside
-//! services, and marks the turn [`Left`](TurnPoint::Left) last.
+//! SIP in emission order, each message from its home ([`super::send_home`]),
+//! its limiter releases and its requests to outside services, and marks the
+//! turn [`Left`](TurnPoint::Left) last.
 
 use std::sync::Arc;
 
 use call::{Call, TxnKind};
 use sip_message::header::Via;
 use sip_message::{Method, SipRequest};
-use sip_txn::ServerTxnKey;
+use sip_txn::{HomeId, HomeSendError, ServerTxnKey};
 
 use super::held::HeldCancel;
 use crate::effects::{FireAndForgetEffect, OutboundBody, OutboundSipEffect, OutboundTxnMode};
@@ -190,6 +191,13 @@ async fn emit(ctx: &RouterCtx, call_ref: &str, call: &Call, eff: &OutboundSipEff
         cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::TooLong);
         return;
     }
+    let Some(home) = super::send_home::home_of(&ctx.config, call, eff) else {
+        cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::UnservedHome);
+        return;
+    };
+    let unserved = || {
+        cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::UnservedHome);
+    };
     // Meter outbound requests we originate/relay (the in-dialog keepalive
     // OPTIONS lands here) — pairs with inbound responses_total{OPTIONS,200} to
     // isolate the keepalive round-trip (sent vs answered) on the b2bua itself.
@@ -222,7 +230,10 @@ async fn emit(ctx: &RouterCtx, call_ref: &str, call: &Call, eff: &OutboundSipEff
                 repeated.code(),
             );
             let (wire, _) = emission.wire();
-            let _ = ctx.txn.send_raw(repeat_call_id(call, eff), wire.to_vec(), dest).await;
+            let sent = ctx.txn.send_raw_on(repeat_call_id(call, eff), wire.to_vec(), dest, home);
+            if let Err(HomeSendError::Unserved(_)) = sent.await {
+                unserved();
+            }
         }
         // A response goes through its server transaction, whatever the mode
         // says: `Raw` is for requests, and the only raw path for response
@@ -238,16 +249,22 @@ async fn emit(ctx: &RouterCtx, call_ref: &str, call: &Call, eff: &OutboundSipEff
             // The layer holds the To-tag to the bound one; a rule that
             // retained this image for a repeat must have composed it
             // right, or the repeat and the wire disagree.
-            if let Ok(sent) = ctx.txn.send_response(resp.clone(), dest).await {
-                debug_assert!(
+            match ctx.txn.send_response_on(resp.clone(), dest, home).await {
+                Ok(sent) => debug_assert!(
                     sent == *resp.image(),
                     "{}: the response left re-rendered under the bound To-tag",
                     eff.label
-                );
+                ),
+                Err(HomeSendError::Unserved(_)) => unserved(),
+                Err(HomeSendError::Closed) => {}
             }
         }
         (OutboundBody::Request(req), OutboundTxnMode::NewClient(kind)) => {
-            let _ = ctx.txn.send_request(req.clone(), dest, *kind).await;
+            if let Err(HomeSendError::Unserved(_)) =
+                ctx.txn.send_request_on(req.clone(), dest, *kind, home).await
+            {
+                unserved();
+            }
         }
         (OutboundBody::Request(req), OutboundTxnMode::Raw) => {
             // A CANCEL reuses its INVITE's branch, and the INVITE client txn
@@ -257,17 +274,32 @@ async fn emit(ctx: &RouterCtx, call_ref: &str, call: &Call, eff: &OutboundSipEff
             // txn allows it. An ACK goes through it too, raw: the Accepted
             // INVITE client txn of its 2xx keeps it, and replays it to a
             // repeat of that 2xx once this call is released (RFC 6026 §7.2).
-            if matches!(*req.method(), Method::Ack | Method::Cancel) {
-                let _ = ctx.txn.send_request(req.clone(), dest, TxnKind::Invite).await;
+            let sent = if matches!(*req.method(), Method::Ack | Method::Cancel) {
+                ctx.txn.send_request_on(req.clone(), dest, TxnKind::Invite, home).await.map(drop)
             } else {
-                let _ = ctx.txn.send_raw(req.call_id().as_str(), req.image().to_vec(), dest).await;
+                send_raw_request(ctx, req, dest, home).await
+            };
+            if let Err(HomeSendError::Unserved(_)) = sent {
+                unserved();
             }
         }
         (OutboundBody::Request(req), OutboundTxnMode::ServerResponse) => {
             // A request tagged ServerResponse is a misuse; send raw as a fallback.
-            let _ = ctx.txn.send_raw(req.call_id().as_str(), req.image().to_vec(), dest).await;
+            if let Err(HomeSendError::Unserved(_)) = send_raw_request(ctx, req, dest, home).await {
+                unserved();
+            }
         }
     }
+}
+
+/// Send `req` raw to `dest` from `home`, counted under its own Call-ID.
+async fn send_raw_request(
+    ctx: &RouterCtx,
+    req: &SipRequest,
+    dest: std::net::SocketAddr,
+    home: HomeId,
+) -> Result<(), HomeSendError> {
+    ctx.txn.send_raw_on(req.call_id().as_str(), req.image().to_vec(), dest, home).await
 }
 
 /// The Call-ID the repeat `eff` of a retained emission counts under: its

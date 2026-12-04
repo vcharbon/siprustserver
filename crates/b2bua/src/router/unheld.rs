@@ -15,6 +15,7 @@ use std::net::SocketAddr;
 use b2bua_sdk::event::CallEvent;
 use sip_ids::TurnIds;
 use sip_message::{Method, SipMessage, SipResponse};
+use sip_txn::HomeId;
 
 use super::RouterCtx;
 use crate::effects::{OutboundBody, OutboundTxnMode};
@@ -46,12 +47,14 @@ pub(super) async fn answer(
         };
         let OutboundBody::Request(req) = &eff.body else { continue };
         ctx.metrics.record_request_out(req.method().as_str());
+        let home = HomeId::new(home);
         match eff.mode {
             OutboundTxnMode::NewClient(kind) => {
-                let _ = ctx.txn.send_request(req.clone(), dest, kind).await;
+                let _ = ctx.txn.send_request_on(req.clone(), dest, kind, home).await;
             }
             _ => {
-                let _ = ctx.txn.send_raw(req.call_id().as_str(), req.image().to_vec(), dest).await;
+                let (call_id, image) = (req.call_id().as_str(), req.image().to_vec());
+                let _ = ctx.txn.send_raw_on(call_id, image, dest, home).await;
             }
         }
     }
