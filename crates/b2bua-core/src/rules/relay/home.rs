@@ -28,3 +28,19 @@ pub fn dialled_home(
         config.home_index(named).ok_or_else(|| UnknownHome(named.unwrap_or_default().into()))?;
     Ok(config.home_name(index).map(str::to_string))
 }
+
+/// The home a transfer target is dialled on, as a route names it: the one
+/// its REFER decision's destination states, `stated`, else `referrer`'s, the
+/// home of the leg the REFER arrived on (`None` the first); the first home by
+/// its name, so it holds whatever home the caller's leg lives on (`None` on a
+/// node that names no home).
+pub fn transfer_home(
+    config: &B2buaConfig,
+    stated: Option<&str>,
+    referrer: Option<&str>,
+) -> Result<Option<String>, UnknownHome> {
+    let named = stated.or(referrer);
+    let index =
+        config.home_index(named).ok_or_else(|| UnknownHome(named.unwrap_or_default().into()))?;
+    Ok(config.homes.get(usize::from(index)).map(|home| home.name.clone()))
+}

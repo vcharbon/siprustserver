@@ -16,6 +16,9 @@ struct ReferDestinationPayload {
     // but the wire shape is pinned by the e2e refer tests.
     port: Option<u16>,
     transport: Option<String>,
+    /// The home the decision names for the target (ADR-0077 §1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    home: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -55,6 +58,7 @@ pub(super) fn refer_result(
                     host: destination.host,
                     port: destination.port,
                     transport: destination.transport,
+                    home: destination.home,
                 },
                 new_refer_to,
                 update_headers,

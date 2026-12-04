@@ -389,7 +389,8 @@ fn failure_from_context(req: &CallFailureRequest) -> CallFailureResponse {
 ///   - `refer-reject-403` → reject 403/Forbidden (or payload code/reason)
 ///   - `refer-http-500`   → `Error` (→ router maps to outcome `error`/500)
 ///   - `refer-http-timeout` → `Hang` (HTTP never resolves; sub-expiry fires)
-///   - `refer-allow-c`    → allow to `destination` (default 127.0.0.1:5667)
+///   - `refer-allow-c`    → allow to `destination` (default 127.0.0.1:5667),
+///     on the home its `home` names, if any
 ///   - default / missing  → reject 603/Declined
 pub fn default_call_refer(req: &CallReferRequest) -> ReferOutcome {
     let raw = match req.sip_header("X-Api-Call") {
@@ -441,8 +442,11 @@ pub fn default_call_refer(req: &CallReferRequest) -> ReferOutcome {
             let callback_context =
                 instruction.get("callback_context").and_then(|v| v.as_str()).map(str::to_string);
             let update_headers = parse_update_headers(instruction.get("update_headers"));
+            let mut destination = SipDestination::new(host, port);
+            destination.home =
+                dest.and_then(|d| d.get("home")).and_then(|v| v.as_str()).map(str::to_string);
             ReferOutcome::Allow(CallReferResponse::Allow {
-                destination: SipDestination::new(host, port),
+                destination,
                 new_refer_to,
                 update_headers,
                 no_answer_ms,

@@ -83,8 +83,9 @@ pub struct SipDestination {
     pub transport: Option<String>,
     /// The name of the node's home the leg dialled toward this peer lives on
     /// (ADR-0077): its Via and Contact state that home's address and its
-    /// messages leave from it. `None` is the caller's leg's home. A name no
-    /// home of the node bears refuses the route.
+    /// messages leave from it. `None` is the caller's leg's home on a route,
+    /// and on a REFER decision the home of the leg the REFER arrived on. A
+    /// name no home of the node bears refuses the route or the transfer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub home: Option<String>,
 }
