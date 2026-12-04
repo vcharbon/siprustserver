@@ -26,6 +26,16 @@ pub fn stated(raw: &[u8]) -> Option<StatedStream> {
     first_audio_stream(sniff::body(raw)?)
 }
 
+/// What a message's description states as the offers and answers read it:
+/// the media line of its audio stream, whether that line is refused (port
+/// 0, RFC 3264 §6), and the [`Description`] its author states by it.
+#[derive(Debug, Clone)]
+pub(crate) struct Described {
+    pub(crate) media_line: usize,
+    pub(crate) refused: bool,
+    pub(crate) description: Description,
+}
+
 /// The description `message` carries in `stream`, its author the dialog
 /// end that sent it: a request's From tag, a response's To tag. A stream
 /// stating `a=rtcp-mux` (RFC 5761) takes its RTCP on its RTP address.
@@ -47,10 +57,12 @@ pub fn description(message: &Message<'_>, stream: StatedStream) -> Description {
 
 /// The direction `raw`'s `P-Early-Media` states (RFC 5009 §8) for the
 /// audio stream the rules read, where it states one: on the media line of
-/// `raw`'s own description where it carries one, else on `offered`, the
-/// line of the offer it belongs to, else on the first.
+/// `raw`'s own description where it carries one that does not refuse it,
+/// else on `offered`, the line of the offer it belongs to, else on the
+/// first.
 pub(crate) fn early_media(raw: &[u8], offered: Option<usize>) -> Option<SdpDirection> {
-    let line = stated(raw).map(|s| s.media_line).or(offered).unwrap_or(0);
+    let own = stated(raw).filter(|s| !s.refused).map(|s| s.media_line);
+    let line = own.or(offered).unwrap_or(0);
     early_media_in(raw, line)
 }
 

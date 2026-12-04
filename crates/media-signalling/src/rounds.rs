@@ -32,7 +32,7 @@ use rtp_rules::{Description, Ending, Exchange, Instants, Opening, Outcome, Sessi
 use sip_message::sdp_doc::SdpDirection;
 use sip_message::sniff;
 
-use crate::described::early_media;
+use crate::described::{early_media, Described};
 use crate::early::{differs, same_stream, Early};
 use crate::Message;
 
@@ -104,9 +104,8 @@ pub(crate) struct Rounds {
 }
 
 impl Rounds {
-    /// `message`, carrying `described` when it carries a description: the
-    /// media line of its audio stream and what it states of it.
-    pub(crate) fn feed(&mut self, message: &Message<'_>, described: Option<(usize, Description)>) {
+    /// `message`, carrying `described` when it carries a description.
+    pub(crate) fn feed(&mut self, message: &Message<'_>, described: Option<Described>) {
         let raw = message.raw;
         let Some(cseq) = sniff::cseq_number(raw) else { return };
         let Some(method) = sniff::cseq_method_token(raw) else { return };
@@ -126,9 +125,8 @@ impl Rounds {
                 self.request(transaction, &to_tag, initial, rack, described)
             }
             Some(status) => {
-                let description = described.map(|(_, description)| description);
                 self.inside(message, &transaction, &to_tag, status);
-                self.response(message, transaction, &to_tag, status, description)
+                self.response(message, transaction, &to_tag, status, described)
             }
         }
     }
@@ -272,19 +270,19 @@ impl Rounds {
         displaced
     }
 
-    /// A request's description, `described` with its audio stream's media
-    /// line: the answer an ACK or a PRACK (its `rack` naming the INVITE's
-    /// CSeq) gives an offer a response made in the dialog `to_tag` names,
-    /// else an offer, `initial` when an initial INVITE carries it.
+    /// A request's description, `described`: the answer an ACK or a PRACK
+    /// (its `rack` naming the INVITE's CSeq) gives an offer a response made
+    /// in the dialog `to_tag` names, else an offer, `initial` when an
+    /// initial INVITE carries it.
     fn request(
         &mut self,
         transaction: Transaction,
         to_tag: &str,
         initial: bool,
         rack: Option<u32>,
-        described: Option<(usize, Description)>,
+        described: Option<Described>,
     ) {
-        let Some((media_line, description)) = described else { return };
+        let Some(Described { media_line, description, .. }) = described else { return };
         let (tag, cseq, method) = &transaction;
         let answers = match method.as_str() {
             "ACK" => Some(*cseq),
@@ -313,15 +311,20 @@ impl Rounds {
     }
 
     /// A response of `status` to `transaction`, in the dialog `to_tag`
-    /// names, carrying `description` when it carries one.
+    /// names, carrying `described` when it carries a description. A
+    /// provisional to an initial INVITE whose audio line is refused states
+    /// nothing of its early dialog's stream, as one with no description: a
+    /// final answer refusing it answers its offer.
     fn response(
         &mut self,
         message: &Message<'_>,
         transaction: Transaction,
         to_tag: &str,
         status: u16,
-        description: Option<Description>,
+        described: Option<Described>,
     ) {
+        let refused = described.as_ref().is_some_and(|d| d.refused);
+        let description = described.map(|d| d.description);
         let offered = self.offered.get(&transaction).copied();
         let reliable = sniff::identity(message.raw).reliable;
         let binding = (200..300).contains(&status) || ((101..200).contains(&status) && reliable);
@@ -340,7 +343,7 @@ impl Rounds {
             (Some(index), _) if status < 200 && self.answered.contains(&index) => {}
             (Some(index), answer) if status < 200 && self.early.contains_key(&index) => {
                 let opens = status > 100;
-                let answer = answer.filter(|_| opens);
+                let answer = answer.filter(|_| opens && !refused);
                 if let Some(answer) = &answer {
                     self.own.insert((index, to_tag.to_string()), answer.clone());
                 }

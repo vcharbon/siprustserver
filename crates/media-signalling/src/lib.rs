@@ -43,6 +43,7 @@ use rtp_rules::{Formats, Instants, Session, Signalling};
 
 pub use described::{bound, description, stated};
 
+use described::Described;
 use ending::Ending;
 use rounds::Rounds;
 
@@ -91,7 +92,12 @@ impl<K: Ord> Reading<K> {
             self.formats = bound(std::mem::take(&mut self.formats), stream);
             self.described = true;
         }
-        read.rounds.feed(message, stream.map(|s| (s.media_line, description(message, s))));
+        let described = stream.map(|s| Described {
+            media_line: s.media_line,
+            refused: s.refused,
+            description: description(message, s),
+        });
+        read.rounds.feed(message, described);
         read.ending.feed(message);
     }
 
