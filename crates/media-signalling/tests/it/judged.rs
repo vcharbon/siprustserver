@@ -321,7 +321,7 @@ fn a_fork_answering_aside_leaves_what_the_relay_owes_unchanged() {
         (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0),
         (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 1),
         (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &claims, Some(FORK_A)), 100),
-        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a", &[], Some(SIDE_A)), 150),
+        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a", &[], Some(SIDE_A)), 210),
         (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-b", &[], Some(FORK_B)), 600),
     ]);
     let fork_a = spurt(FORK_A, SIDE_B, 0xa, (600, 700));
@@ -462,7 +462,7 @@ fn from_the_answer_on_the_answering_dialog_alone_lets_the_caller_send() {
     assert_eq!(closed(&report, ALICE), 5, "{:#?}", report.findings());
 }
 
-/// Alice's leg answered by the relay's 183 at 150; the relay's leg forked:
+/// Alice's leg answered by the relay's 183 at 210; the relay's leg forked:
 /// fork B answers first at 100, then fork A claims early media at 200 and
 /// comes in force for side B, known there at 300.
 fn fork_b_displaced() -> Signalling {
@@ -471,7 +471,7 @@ fn fork_b_displaced() -> Signalling {
         (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0),
         (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 1),
         (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-b", &[], Some(FORK_B)), 100),
-        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a", &[], Some(SIDE_A)), 150),
+        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a", &[], Some(SIDE_A)), 210),
         (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &claims, Some(FORK_A)), 200),
     ])
 }
@@ -508,7 +508,7 @@ fn a_fork_not_in_force_that_the_relay_forwards_charges_no_one() {
 fn a_fork_never_in_force_that_the_relay_forwards_charges_no_one() {
     let mut messages = vec![
         (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0),
-        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a", &[], Some(SIDE_A)), 150),
+        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a", &[], Some(SIDE_A)), 210),
     ];
     messages.extend(fork_a_in_force(&[]));
     let fork_b = spurt(FORK_B, SIDE_B, 0xb, (600, 700));
@@ -720,11 +720,12 @@ fn a_fork_moved_in_force_that_the_relay_forwards_to_the_caller_charges_no_one() 
 }
 
 /// Bob's 183 at 302 states `P-Early-Media: recvonly`, which the relay's 183
-/// to alice repeats, and his 200 at 2802 answers `sendrecv`. From the 183's
-/// delivery at 402 alice's media toward bob is owed: the relay that drops
-/// it at 602 is charged `not-forwarded` on side A. Bob's own media toward
-/// alice the header closes: bob is charged for sending it, and the relay
-/// owed it nothing.
+/// to alice repeats at 403, once it received his, and his 200 at 2802
+/// answers `sendrecv`, which the relay's 200 to alice repeats at 2903. From
+/// the relay's 183's delivery to alice at 503 her media toward bob is owed:
+/// the relay that drops it at 602 is charged `not-forwarded` on side A.
+/// Bob's own media toward alice the header closes: bob is charged for
+/// sending it, and the relay owed it nothing.
 #[test]
 fn early_media_the_answer_in_force_lets_cross_is_owed_before_a_2xx_that_answers_otherwise() {
     let recvonly = ["P-Early-Media: recvonly"];
@@ -735,10 +736,10 @@ fn early_media_the_answer_in_force_lets_cross_is_owed_before_a_2xx_that_answers_
         (
             ALICE_SESSION,
             ALICE_LEG.response("183 Progress", "relay-a", &recvonly, Some(SIDE_A)),
-            302,
+            403,
         ),
         (RELAY_SESSION, RELAY_LEG.response("200 OK", "bob", &[], Some(BOB)), 2802),
-        (ALICE_SESSION, ALICE_LEG.response("200 OK", "relay-a", &[], Some(SIDE_A)), 2802),
+        (ALICE_SESSION, ALICE_LEG.response("200 OK", "relay-a", &[], Some(SIDE_A)), 2903),
     ]);
     let alice = spurt(ALICE, SIDE_A, 0xa, (602, 702));
     let bob = spurt(BOB, SIDE_B, 0xb, (602, 702));

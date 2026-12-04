@@ -70,6 +70,10 @@ packet's source.
   keeps what such a fork sends toward the caller is then charged nothing, and one that forwards
   it is charged nothing either. Under an origin the relay owns, its copy of the moving
   provisional repeats the earlier one byte for byte, and the run folds it as a retransmission.
+- **The early dialogs of an offerless forked INVITE** are not read through the attachment rule:
+  each fork's reliable provisional makes an offer of its own, answered by the caller's PRACK, so
+  each fork's exchange holds both its ends, while a relay attaches one of them only. What
+  the relay keeps of a fork it did not attach may then be charged `not-forwarded`.
 - **A sender not in force, forwarded alone.** A fork not in force speaks under its own answer,
   the fork in force is silent, and the relay forwards the first one's packets toward the caller:
   no rule charges anyone. The relay's copies are judged by their addresses, and its side toward
