@@ -62,8 +62,9 @@ export const legsOf = (pivot: unknown): readonly CallLeg[] => {
 /**
  * The side each leg's listener hears on: the actor of the first leg it
  * dials out on is the caller, of the first it is dialled in on the callee;
- * with no document, the first leg the recording holds is the caller's and the
- * second the callee's.
+ * with no document, the first of `recorded` (the recording's legs, which it
+ * lists by name and the ladder draws as the caller's and the callee's in that
+ * order) is the caller's and the second the callee's.
  */
 export const sidesOf = (legs: readonly CallLeg[], recorded: readonly string[]): (leg: string | undefined) => Side => {
   if (legs.length === 0) {
