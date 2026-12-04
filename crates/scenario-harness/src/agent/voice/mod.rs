@@ -111,6 +111,9 @@ pub(crate) struct Voice {
     agent: String,
     clip: ClipName,
     local: SocketAddr,
+    /// The address its descriptions state: `local` unless an address
+    /// translator stands before it ([`AgentMedia::state_address`]).
+    stated_at: Mutex<SocketAddr>,
     player: Arc<Player>,
     talk: Talk,
     recorder: Recorder,
@@ -134,6 +137,7 @@ impl Voice {
             agent,
             clip,
             local,
+            stated_at: Mutex::new(local),
             talk: Talk::new(player.clone()),
             player,
             recorder,
@@ -370,12 +374,18 @@ impl Voice {
     /// The description stating `direction`, its version moved on whenever
     /// what it states changes (RFC 3264 §8).
     fn write(&self, state: &mut State, direction: SdpDirection) -> String {
-        let unversioned = description::write(&self.agent, self.local, 0, direction);
+        let at = *self.stated_at.lock().unwrap_or_else(PoisonError::into_inner);
+        let unversioned = description::write(&self.agent, at, 0, direction);
         if state.written.as_ref() != Some(&unversioned) {
             state.version = state.version.saturating_add(1);
             state.written = Some(unversioned);
         }
         state.stated = direction;
-        description::write(&self.agent, self.local, state.version, direction)
+        description::write(&self.agent, at, state.version, direction)
+    }
+
+    /// Its descriptions state `stated` from now.
+    fn state_at(&self, stated: SocketAddr) {
+        *self.stated_at.lock().unwrap_or_else(PoisonError::into_inner) = stated;
     }
 }

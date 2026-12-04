@@ -76,6 +76,15 @@ impl AgentMedia {
         self.voice().local
     }
 
+    /// Its descriptions state `stated` from now in place of the address
+    /// it receives RTP at: a party behind an address translator states its
+    /// private address while its packets leave from and arrive at
+    /// [`addr`](Self::addr), the translator's.
+    #[track_caller]
+    pub fn state_address(&self, stated: SocketAddr) {
+        self.voice().state_at(stated);
+    }
+
     /// The agent's own clip.
     #[track_caller]
     pub fn clip(&self) -> ClipName {
