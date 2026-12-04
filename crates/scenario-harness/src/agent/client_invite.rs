@@ -107,6 +107,12 @@ impl ClientInvite {
         self.original_invite.call_id().to_string()
     }
 
+    /// The INVITE as it left, byte for byte: what another party copies to
+    /// state its identity.
+    pub fn wire(&self) -> &[u8] {
+        &self.invite_wire
+    }
+
     /// Send the INVITE again, byte for byte, as Timer A does while no response
     /// has arrived (RFC 3261 §17.1.1.2): the same transaction, not a new
     /// request. A retransmission belongs before the final is read.
