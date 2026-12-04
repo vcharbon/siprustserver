@@ -5,13 +5,13 @@
 //! call held from its first offer.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use media_harness::ClipName;
 use scenario_harness::callflow::{self, Call};
-use scenario_harness::{expect_failure, Agent, FailedRun, Harness};
+use scenario_harness::{expect_failure, Agent, Dialog, FailedRun, Harness};
 use sip_net_testkit::{Fate, SendFate};
 
 /// One clip of the reference set.
@@ -437,4 +437,100 @@ async fn a_speaker_past_the_sources_its_listeners_player_keeps_fails_naming_the_
     assert!(failed.panic.contains(limit), "{}", failed.panic);
     assert!(failed.panic.contains("past the 16 sources it keeps"), "{}", failed.panic);
     assert!(!failed.panic.contains("bob heard alice's clip"), "{}", failed.panic);
+}
+
+/// Alice's re-offer reaches bob as `offer` and the exchange completes as
+/// the RFC puts it in force for each (RFC 3264 §8).
+async fn reoffered(dialog: &mut Dialog, alice: &Agent, bob: &Agent, offer: &str) {
+    let mut reinvite = dialog.reinvite(Some(offer)).await;
+    let mut uas = bob.receive("INVITE").await;
+    bob.media().take_offer(uas.request());
+    let answer = bob.media().answer();
+    uas.respond(200, "OK").with_sdp(&answer).await;
+    bob.media().answered();
+    let ok = reinvite.expect(200).await;
+    alice.media().take_answer(&ok);
+    dialog.ack(None).await;
+    bob.receive("ACK").await;
+}
+
+/// A fabric that loses every media datagram bob sends alice while `losing`
+/// holds.
+fn losing_bob_while(losing: Arc<AtomicBool>) -> SendFate {
+    let (bob, alice): (SocketAddr, SocketAddr) =
+        (BOB_MEDIA.parse().unwrap(), ALICE_MEDIA.parse().unwrap());
+    Arc::new(move |from, to, _| {
+        if from == bob && to == alice && losing.load(Ordering::SeqCst) {
+            Fate::Lose
+        } else {
+            Fate::Deliver
+        }
+    })
+}
+
+/// Both talk for `before`; the fabric loses what bob sends alice for
+/// `lost`; then alice's re-offer reaches bob send-only, rewritten on the
+/// path, the fabric losing nothing more, and he is closed for `closed`;
+/// her next re-offer reaches him send-receive, and he talks `after` more.
+/// One hole in what alice heard of bob, its two causes adjoining. The
+/// failure of the run.
+async fn hole(name: &'static str, [before, lost, closed, after]: [Duration; 4]) -> FailedRun {
+    expect_failure(async move {
+        let losing = Arc::new(AtomicBool::new(false));
+        let h =
+            Harness::with_transit_delay_and_send_fate(name, 1, losing_bob_while(losing.clone()));
+        let (alice, bob) = parties(&h).await;
+        let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+        h.advance(before).await;
+        losing.store(true, Ordering::SeqCst);
+        h.advance(lost).await;
+        let offer = alice.media().offer();
+        let closing = offer.replace("a=sendrecv", "a=sendonly").replace(" 1 IN IP4", " 2 IN IP4");
+        reoffered(&mut dialog, &alice, &bob, &closing).await;
+        losing.store(false, Ordering::SeqCst);
+        h.advance(closed).await;
+        let reopening = alice.media().offer().replace(" 1 IN IP4", " 3 IN IP4");
+        reoffered(&mut dialog, &alice, &bob, &reopening).await;
+        h.advance(after).await;
+        callflow::hangup(&mut dialog, &bob).await;
+        h.finish().await;
+    })
+    .await
+}
+
+/// The text of alice's judgement in `failed`, from its figure to its end.
+fn alices(failed: &FailedRun) -> &str {
+    let from = failed.panic.find("alice heard bob's clip in its call 1: ");
+    from.and_then(|from| failed.panic.get(from..)).unwrap_or(&failed.panic)
+}
+
+/// Bob closed 2 s in the middle of a minute: under 5 % of what he owed,
+/// but one silence of 2 s, past the 500 ms the measure accepts.
+#[tokio::test(start_paused = true)]
+async fn a_speaker_closed_2_s_in_the_middle_of_a_minute_fails_by_its_longest_silence() {
+    let [s, zero] = [Duration::from_secs(1), Duration::ZERO];
+    let failed = hole("media-judged-closed-2-s-of-60", [s * 40, zero, s * 2, s * 18]).await;
+    let longest = "longest silence past the 500 ms the measure accepts";
+    assert!(alices(&failed).contains(longest), "{}", failed.panic);
+    assert!(!alices(&failed).contains("% the measure accepts"), "{}", failed.panic);
+}
+
+/// Bob closed 1 s in the middle of 30 s: one silence past 500 ms.
+#[tokio::test(start_paused = true)]
+async fn a_speaker_closed_1_s_in_the_middle_of_30_s_fails_by_its_longest_silence() {
+    let [s, zero] = [Duration::from_secs(1), Duration::ZERO];
+    let failed = hole("media-judged-closed-1-s-of-30", [s * 20, zero, s, s * 9]).await;
+    let longest = "longest silence past the 500 ms the measure accepts";
+    assert!(alices(&failed).contains(longest), "{}", failed.panic);
+}
+
+/// 300 ms the fabric lost and 300 ms the descriptions closed bob, the one
+/// straight after the other, are one silence of over 600 ms: past the 500
+/// ms the measure accepts, though neither cause alone is.
+#[tokio::test(start_paused = true)]
+async fn a_loss_and_a_closing_that_adjoin_are_one_silence() {
+    let (s, ms) = (Duration::from_secs(1), Duration::from_millis(300));
+    let failed = hole("media-judged-lost-then-closed", [s * 20, ms, ms, s * 19]).await;
+    let longest = "longest silence past the 500 ms the measure accepts";
+    assert!(alices(&failed).contains(longest), "{}", failed.panic);
 }

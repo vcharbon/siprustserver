@@ -5,7 +5,7 @@
 
 use std::net::SocketAddr;
 use std::ops::Range;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use b2bua_harness::B2buaSut;
 use media_harness::player::PTIME;
 use media_relay_core::Side;
-use scenario_harness::{Harness, ListenerQuality, WaiverScope};
+use scenario_harness::{expect_failure, Harness, ListenerQuality, RunReport, WaiverScope};
 use sip_net::{
     BindError, BindUdpOpts, RecvTap, SendError, SendTap, SignalingNetwork, SocketBuffers,
     UdpEndpoint, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
@@ -138,11 +138,17 @@ fn is_rtp(datagram: &[u8]) -> bool {
 }
 
 /// Alice and bob talk 10 s through an anchored call whose relay sends its
-/// datagrams toward alice as `alter` says, judged with thresholds wide
-/// enough that the run passes whatever the figure, the relay's alterations
-/// waived as `waive` says; alice's figure, and the packets of bob the relay
-/// dropped before his side was stated.
-async fn alice_through(name: &str, alter: Alter, waive: impl FnOnce(&Harness)) -> (String, u32) {
+/// datagrams toward alice as `alter` says, judged and measured with the
+/// product's quality ([`ListenerQuality::DEFAULT`]): the alterations are
+/// the test's own, of a relay whose losses the product's thresholds judge,
+/// waived as `waive` says. The packets of bob the relay dropped before his
+/// side was stated are written to `not_stated`; the run's report.
+async fn talk_through(
+    name: &str,
+    alter: Alter,
+    waive: impl FnOnce(&Harness),
+    not_stated: &AtomicU64,
+) -> RunReport {
     let to = ALICE_VOICE.parse().unwrap();
     let anchored = Anchored::on_network(
         name,
@@ -153,23 +159,26 @@ async fn alice_through(name: &str, alter: Alter, waive: impl FnOnce(&Harness)) -
     )
     .await;
     let h = &anchored.scene.h;
-    h.listener_quality(ListenerQuality {
-        fails_past: Duration::from_secs(60),
-        start_window: Duration::from_secs(60),
-        ratio_fails_past: 1000,
-        ..ListenerQuality::DEFAULT
-    });
+    h.listener_quality(ListenerQuality::DEFAULT);
+    h.measure_quality(ListenerQuality::DEFAULT);
     waive(h);
     let mut dialog = anchored.call().establish().await;
     let session = anchored.relay.query(anchored.session()).await.unwrap().unwrap();
-    let not_stated = session.side(Side::B).unwrap().counters.dropped_not_stated;
+    not_stated.store(session.side(Side::B).unwrap().counters.dropped_not_stated, Ordering::SeqCst);
     anchored.scene.h.advance(Duration::from_secs(10)).await;
     anchored.scene.hangup(&mut dialog).await;
-    let report = anchored.finish().await;
+    anchored.finish().await
+}
+
+/// [`talk_through`] for a run that passes: alice's figure, and the packets
+/// of bob the relay dropped before his side was stated.
+async fn alice_through(name: &str, alter: Alter, waive: impl FnOnce(&Harness)) -> (String, u64) {
+    let not_stated = AtomicU64::new(0);
+    let report = talk_through(name, alter, waive, &not_stated).await;
     let listened = report.rfc_findings().iter().filter(|f| f.rule.starts_with("listener-"));
     let alice = listened.clone().find(|f| f.lane == "alice-media");
     let alice = alice.unwrap_or_else(|| panic!("{:?}", listened.collect::<Vec<_>>()));
-    (alice.detail.clone(), u32::try_from(not_stated).unwrap())
+    (alice.detail.clone(), not_stated.load(Ordering::SeqCst))
 }
 
 /// The relay sends `twice` of its RTP datagrams toward alice twice and
@@ -208,20 +217,66 @@ fn silencing(silenced: Range<usize>) -> Alter {
 /// of 20, since what she heard begins with its first and it loses none:
 /// the 5th and the 6th windows are silent, 800 ms heard silent or unclear,
 /// and nothing more is never heard than what the relay dropped before
-/// bob's side was stated.
+/// bob's side was stated. The two windows adjoin: one silence of 800 ms,
+/// past the 500 ms the product accepts, which fails alice's judgement.
 #[tokio::test(start_paused = true)]
 async fn windows_a_path_silences_are_charged_as_heard_silent() {
-    let (alice, not_stated) =
-        alice_through("anchored-silenced-windows", silencing(100..140), |h| {
-            h.waive(
-                WaiverScope::rule("media-pass-through", "the test relay silences 40 payloads")
-                    .on_party("relay"),
-            );
-        })
-        .await;
-    let never = (PTIME * not_stated).as_millis();
+    let not_stated = Arc::new(AtomicU64::new(0));
+    let counted = not_stated.clone();
+    let failed = expect_failure(async move {
+        let waive = |h: &Harness| waive_the_relays_alterations(h, "the test relay silences 40");
+        talk_through("anchored-silenced-windows", silencing(100..140), waive, &counted).await;
+    })
+    .await;
+    let never = (PTIME * u32::try_from(not_stated.load(Ordering::SeqCst)).unwrap()).as_millis();
+    let alice = alices(&failed.panic);
     let figure = format!("({never} ms never heard, 800 ms heard silent or unclear)");
-    assert!(alice.contains(&figure), "{alice}");
+    assert!(alice.contains(&figure), "{}", failed.panic);
+    let longest = "longest silence 800 ms, longest silence past the 500 ms the measure accepts";
+    assert!(alice.contains(longest), "{}", failed.panic);
+}
+
+/// The relay silences one window of bob's packets, its 100th to its 119th
+/// toward alice, and keeps the 120th to the 125th: 400 ms heard silent and
+/// 120 ms never heard adjoin, one silence of 520 ms, past the 500 ms the
+/// product accepts though neither is alone.
+#[tokio::test(start_paused = true)]
+async fn a_window_heard_silent_and_the_loss_beside_it_are_one_silence() {
+    let failed = expect_failure(async {
+        let alter = silencing_then_losing(100..120, 120..126);
+        let waive = |h: &Harness| waive_the_relays_alterations(h, "the test relay silences 20");
+        talk_through("anchored-silenced-then-lost", alter, waive, &AtomicU64::new(0)).await;
+    })
+    .await;
+    let longest = "longest silence 520 ms, longest silence past the 500 ms the measure accepts";
+    assert!(alices(&failed.panic).contains(longest), "{}", failed.panic);
+}
+
+/// The waivers of what the test relay alters, stated `why`: its findings
+/// on the payloads it changed, and the measure of what it never forwarded
+/// unaltered; what alice heard stays judged.
+fn waive_the_relays_alterations(h: &Harness, why: &str) {
+    let altered = WaiverScope::rule("media-pass-through", why).on_party("relay");
+    h.waive(altered.clone());
+    h.waive(altered.of_kind("lost-in-middle"));
+}
+
+/// Alice's judgement in `panic`, from its figure on.
+fn alices(panic: &str) -> &str {
+    let from = panic.find("alice heard bob's clip in its call 1: ");
+    from.and_then(|from| panic.get(from..)).unwrap_or_default()
+}
+
+/// The relay replaces the payload of `silenced` of its RTP datagrams
+/// toward alice with silence and sends none of `lost`, counted from zero.
+fn silencing_then_losing(silenced: Range<usize>, lost: Range<usize>) -> Alter {
+    let silencing = silencing(silenced);
+    Arc::new(move |n, datagram| {
+        if is_rtp(datagram) && lost.contains(&n) {
+            return Vec::new();
+        }
+        silencing(n, datagram)
+    })
 }
 
 /// The relay sends five of bob's packets twice and loses five others:
@@ -239,6 +294,6 @@ async fn duplicates_on_the_path_do_not_offset_what_the_path_lost() {
             h.waive(repeated.on_party("relay").of_kind("duplicate"));
         })
         .await;
-    let never = (PTIME * (5 + not_stated)).as_millis();
+    let never = (PTIME * (5 + u32::try_from(not_stated).unwrap())).as_millis();
     assert!(alice.contains(&format!("({never} ms never heard, 0 ms heard silent")), "{alice}");
 }

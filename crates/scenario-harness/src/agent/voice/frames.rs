@@ -85,7 +85,25 @@ fn taken(
 
 /// An audio frame as a listener tells it from another: its SSRC, sequence
 /// number and RTP timestamp (RFC 3550 §5.1).
-type Frame = (Ssrc, Seq, Timestamp);
+pub(super) type Frame = (Ssrc, Seq, Timestamp);
+
+/// The audio frames delivered to the bind `taking` names over its call's
+/// stamps, in the order they were delivered, repeats included, each with
+/// the samples its payload decodes to (one an octet, G.711): what the
+/// listener's samples are made of, in their order.
+pub(super) fn took_in_order(trace: &MediaTrace, taking: &Taking) -> Vec<(Frame, usize)> {
+    let Taking { to, from_stamp, until_stamp, .. } = *taking;
+    let mut took: Vec<(u64, Frame, usize)> = Vec::new();
+    for record in trace.records().iter().filter(|r| r.to == to) {
+        let Fate::Delivered { stamp, .. } = record.fate else { continue };
+        let Some(rtp) = audio(record) else { continue };
+        if stamp > from_stamp && until_stamp.is_none_or(|until| stamp <= until) {
+            took.push((stamp, frame(rtp), usize::from(rtp.payload_len)));
+        }
+    }
+    took.sort_unstable_by_key(|(stamp, _, _)| *stamp);
+    took.into_iter().map(|(_, frame, samples)| (frame, samples)).collect()
+}
 
 /// The frame `rtp` carries.
 fn frame(rtp: &RtpFields) -> Frame {
@@ -103,6 +121,7 @@ pub(super) struct Sending<'a> {
 
 /// Where a listener takes frames: its bind, the stamps its call runs over,
 /// and the instant past which nothing it took counts.
+#[derive(Debug, Clone, Copy)]
 pub(super) struct Taking {
     pub(super) to: SocketAddr,
     pub(super) from_stamp: u64,
@@ -112,35 +131,36 @@ pub(super) struct Taking {
 
 /// The frames of its clip a speaker sent, in the order it sent them, as
 /// its listener took them: the time of those before the first it took (the
-/// cut at the start), and of the longest run after it that it never took
-/// (the longest silence a loss made). All is cut when it took none; `None`
-/// when it took frames but none of those, a path that renumbers them.
+/// cut at the start), and the span of each frame after it, from its send
+/// instant and one packet time long, that it never took or took into a
+/// window heard silent or unclear (`unclear`). All is cut when it took
+/// none; `None` when it took frames but none of those, a path that
+/// renumbers them.
 pub(super) fn order(
     trace: &MediaTrace,
     sending: &Sending<'_>,
     taking: &Taking,
-) -> Option<(Duration, Duration)> {
+    unclear: &HashSet<Frame>,
+) -> Option<(Duration, Vec<(u64, u64)>)> {
     let Taking { to, from_stamp, until_stamp, cut_ms } = *taking;
     let took = taken(trace, to, from_stamp, until_stamp, cut_ms);
     let own = |stamp: u64| sending.spans.iter().any(|s| s.clip == sending.clip && s.holds(stamp));
     let sent = trace.records().iter().filter(|r| r.from == sending.from);
     let sent = sent.filter(|r| sending.cut_ms.is_none_or(|cut| r.at_ms <= cut) && own(r.stamp));
+    let frame_ms = u64::try_from(PTIME.as_millis()).unwrap_or(20);
     let mut before_first = 0usize;
-    let (mut run, mut longest) = (0usize, 0usize);
+    let mut silent = Vec::new();
     let mut first_taken = false;
-    for rtp in sent.filter_map(audio) {
+    for (at_ms, rtp) in sent.filter_map(|r| audio(r).map(|rtp| (r.at_ms, rtp))) {
         let took_it = took.contains(&frame(rtp));
         first_taken |= took_it;
         if !first_taken {
             before_first = before_first.saturating_add(1);
-        } else if took_it {
-            run = 0;
-        } else {
-            run = run.saturating_add(1);
-            longest = longest.max(run);
+        } else if !took_it || unclear.contains(&frame(rtp)) {
+            silent.push((at_ms, at_ms.saturating_add(frame_ms)));
         }
     }
-    (first_taken || took.is_empty()).then(|| (frames(before_first), frames(longest)))
+    (first_taken || took.is_empty()).then(|| (frames(before_first), silent))
 }
 
 #[cfg(test)]

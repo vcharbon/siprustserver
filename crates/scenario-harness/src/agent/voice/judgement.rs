@@ -22,17 +22,17 @@
 //! past the bounds it keeps, cannot be judged, which fails the run naming
 //! the bound.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use media_harness::player::Limits;
+use media_harness::player::{Limits, PTIME};
 use media_harness::{classify, Classification, ClassifyOptions, ClipName, CLIP_SAMPLE_RATE};
 use rtp_trace::MediaTrace;
 
 use super::quality::{Level, ListenerQuality, Measured};
 use super::state::{CallSpan, Mark, Moment};
-use super::timeline::uncovered;
+use super::timeline::{longest_joined, uncovered, uncovered_spans};
 use super::{frames, FarStated, Voice};
 
 /// The length of one window of the judgement: the classifier tells each
@@ -76,11 +76,12 @@ fn stated(far: FarStated) -> String {
 }
 
 /// The time the descriptions closed a speaker against the test's wish and
-/// its listener did not hold the call, and what the description that
-/// closed it longest states.
-#[derive(Debug, Clone, Copy)]
+/// its listener did not hold the call, the spans of it, from and until in
+/// milliseconds, and what the description that closed it longest states.
+#[derive(Debug, Clone)]
 struct Closed {
     time: Duration,
+    spans: Vec<(u64, u64)>,
     why: FarStated,
 }
 
@@ -129,12 +130,12 @@ impl Hearing {
         let said = frames::said(trace, self.speaker.local, &speaking.said, reachable);
         let closed = closed(&speaking, &listening.call, reachable.unwrap_or(now_ms), now_ms);
         if said.is_empty() {
-            return self.silent(&speaking, &listening, closed).map(Judged::fails);
+            return self.silent(&speaking, &listening, closed.as_ref()).map(Judged::fails);
         }
         let spoken: Duration = said.iter().map(|(_, length)| *length).sum();
-        let owed = spoken.saturating_add(closed.map_or(Duration::ZERO, |c| c.time));
+        let owed = spoken.saturating_add(closed.as_ref().map_or(Duration::ZERO, |c| c.time));
         if owed < JUDGED_FROM {
-            let closing = closed.map_or(String::new(), |c| {
+            let closing = closed.as_ref().map_or(String::new(), |c| {
                 format!(" and the descriptions closed it {} ms", c.time.as_millis())
             });
             return Some(Judged::fails(format!(
@@ -154,7 +155,7 @@ impl Hearing {
             clip: self.speaker.clip,
             cut_ms: reachable,
         };
-        Some(self.measured((said_own, &sending), closed, &listening, trace, quality))
+        Some(self.measured((said_own, &sending), closed.as_ref(), &listening, trace, quality))
     }
 
     /// The listener's call, counted from one.
@@ -212,7 +213,7 @@ impl Hearing {
         &self,
         speaking: &CallSpan,
         listening: &Listening,
-        closed: Option<Closed>,
+        closed: Option<&Closed>,
     ) -> Option<String> {
         let (listener, speaker) = (&self.listener, &self.speaker);
         let unstated = speaking.far.is_none() && speaking.lets_speak;
@@ -249,11 +250,11 @@ impl Hearing {
     /// time `closed`, measured against `quality`: the cut at the start (the
     /// frames sent before the first the listener took, within what it never
     /// heard), the loss in the middle (the rest of what it lost), its ratio
-    /// to what was owed past the cut, and the longest silence one loss made.
+    /// to what was owed past the cut, and its longest silence.
     fn measured(
         &self,
         (said_own, sending): (Duration, &frames::Sending<'_>),
-        closed: Option<Closed>,
+        closed: Option<&Closed>,
         listening: &Listening,
         trace: &MediaTrace,
         quality: &ListenerQuality,
@@ -290,8 +291,12 @@ impl Hearing {
             until_stamp: until,
             cut_ms: hung_up_ms,
         };
-        let order = frames::order(trace, sending, &taking);
-        let measure = lost.measured(said_own, order);
+        let judged = by_hang_up / window_samples();
+        let took = frames::took_in_order(trace, &frames::Taking { cut_ms: None, ..taking });
+        let unclear = windows.unclear(judged, speaker.clip, &took);
+        let order = frames::order(trace, sending, &taking, &unclear);
+        let closed_spans = closed.map_or(&[][..], |c| c.spans.as_slice());
+        let measure = lost.measured(said_own, order, closed_spans);
         let lost_of = match closed {
             None => format!(
                 "{} ms lost of the {} ms {} said in time to be heard ({} ms never heard, {} ms heard silent or unclear)",
@@ -337,7 +342,8 @@ fn closed(speaking: &CallSpan, listening: &CallSpan, cut_ms: u64, now_ms: u64) -
     });
     let total: u64 = each.clone().map(|(time, _)| time).sum();
     let (_, why) = each.max_by_key(|(time, _)| *time)?;
-    (total > 0).then(|| Closed { time: Duration::from_millis(total), why })
+    let spans = uncovered_spans(speaking.closed.spans(), holding, cut_ms, now_ms);
+    (total > 0).then(|| Closed { time: Duration::from_millis(total), spans, why })
 }
 
 /// What a listener lost of what its speaker owed it: the time of the audio
@@ -358,7 +364,7 @@ impl Lost {
         by_hang_up: usize,
         windows: &Windows,
         clip: ClipName,
-        closed: Option<Closed>,
+        closed: Option<&Closed>,
     ) -> Self {
         let never_heard = said.saturating_sub(heard);
         let judged = by_hang_up / window_samples();
@@ -376,13 +382,25 @@ impl Lost {
     /// What was lost, as the measure splits it, of the `said_own` the
     /// speaker sent and the time it was closed, the frames' `order` read
     /// off the trace: the cut at the start is what was never heard before
-    /// the first frame heard, the rest the loss in the middle; where the
-    /// order is not known, all is the middle's.
-    fn measured(&self, said_own: Duration, order: Option<(Duration, Duration)>) -> Measured {
-        let cut = order.map_or(Duration::ZERO, |(cut, _)| cut.min(self.never_heard));
+    /// the first frame heard, the rest the loss in the middle; its longest
+    /// silence the longest span the frames lost or heard unclear and the
+    /// `closed` spans make where they adjoin, apart by less than a frame.
+    /// Where the order is not known, all is the middle's, and so is its
+    /// longest silence.
+    fn measured(
+        &self,
+        said_own: Duration,
+        order: Option<(Duration, Vec<(u64, u64)>)>,
+        closed: &[(u64, u64)],
+    ) -> Measured {
+        let cut = order.as_ref().map_or(Duration::ZERO, |(cut, _)| (*cut).min(self.never_heard));
         let middle = self.total().saturating_sub(cut);
         let owed = said_own.saturating_add(self.closed).saturating_sub(cut);
-        let longest = order.map(|(_, longest)| longest.min(middle));
+        let frame_ms = u64::try_from(PTIME.as_millis()).unwrap_or(20);
+        let longest = order.map(|(_, silent)| {
+            let spans = silent.into_iter().chain(closed.iter().copied()).collect();
+            Duration::from_millis(longest_joined(spans, frame_ms)).min(middle)
+        });
         Measured { cut, middle, owed, longest }
     }
 }
@@ -400,6 +418,28 @@ impl Windows {
             .map(|window| classify(window, &ClassifyOptions::default()).matched)
             .collect();
         Self { verdicts }
+    }
+
+    /// The frames of `took`, in the order their samples were heard, whose
+    /// first sample lies in one of the first `windows` that is not `clip`'s:
+    /// the frames heard silent or unclear.
+    fn unclear(
+        &self,
+        windows: usize,
+        clip: ClipName,
+        took: &[(frames::Frame, usize)],
+    ) -> HashSet<frames::Frame> {
+        let mut offset = 0usize;
+        let mut unclear = HashSet::new();
+        for (frame, samples) in took {
+            let window = offset / window_samples();
+            let verdict = self.verdicts.get(window).copied().flatten();
+            if window < windows && verdict != Some(clip) {
+                unclear.insert(*frame);
+            }
+            offset = offset.saturating_add(*samples);
+        }
+        unclear
     }
 
     /// How many of the first `windows` each clip was matched in.
