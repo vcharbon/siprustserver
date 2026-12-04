@@ -8,6 +8,7 @@ mod in_dialog;
 mod setup;
 mod sides;
 mod unserved;
+mod wrong_home;
 
 use std::net::SocketAddr;
 
