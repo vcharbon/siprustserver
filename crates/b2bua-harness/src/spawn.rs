@@ -231,7 +231,7 @@ fn spawned(
         return B2buaCore::spawn_anchored(endpoint, deps, services, overload, given);
     }
     let endpoints = std::iter::once(endpoint).chain(others).collect();
-    B2buaCore::spawn_homed(endpoints, deps, services, overload, given)
+    B2buaCore::spawn_homed_anchored(endpoints, deps, services, overload, given)
         .unwrap_or_else(|refused| panic!("a test's homes: {refused}"))
 }
 

@@ -165,14 +165,42 @@ impl B2buaCore {
         Self::spawn_given(endpoint, deps, services, overload, anchor)
     }
 
-    /// Like [`spawn_with_overload`](Self::spawn_with_overload) (with the
-    /// `media` feature, `spawn_anchored`), the worker
+    /// Like [`spawn_with_overload`](Self::spawn_with_overload), the worker
     /// serving each of `config.homes` on the endpoint `endpoints` holds at its
     /// place (ADR-0077). Refused, nothing spawned, when the homes fail
     /// [`B2buaConfig::validate_homes`](crate::config::B2buaConfig::validate_homes)
     /// or `endpoints` does not hold one endpoint per home. Every other spawn
     /// serves the first home alone: a route naming another fails at its send.
     pub fn spawn_homed(
+        endpoints: Vec<Box<dyn UdpEndpoint>>,
+        deps: B2buaDeps,
+        services: Vec<ServiceDef>,
+        overload: Option<OverloadSignal>,
+    ) -> Result<Self, HomesRefused> {
+        Self::spawn_homes(
+            endpoints,
+            deps,
+            services,
+            overload,
+            #[cfg(feature = "media")]
+            None,
+        )
+    }
+
+    /// Like [`spawn_homed`](Self::spawn_homed), the worker given the media
+    /// relay `anchor`, as [`spawn_anchored`](Self::spawn_anchored) gives it.
+    #[cfg(feature = "media")]
+    pub fn spawn_homed_anchored(
+        endpoints: Vec<Box<dyn UdpEndpoint>>,
+        deps: B2buaDeps,
+        services: Vec<ServiceDef>,
+        overload: Option<OverloadSignal>,
+        anchor: Option<crate::anchor::MediaRelay>,
+    ) -> Result<Self, HomesRefused> {
+        Self::spawn_homes(endpoints, deps, services, overload, anchor)
+    }
+
+    fn spawn_homes(
         endpoints: Vec<Box<dyn UdpEndpoint>>,
         deps: B2buaDeps,
         services: Vec<ServiceDef>,
