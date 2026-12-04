@@ -14,9 +14,10 @@ use super::{via_at, TwoHomes, HOME_NORTH, NORTH, SOUTH};
 
 const REOFFER: &str = "v=0\r\no=bob 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30001 RTP/AVP 0\r\n";
 
-/// The longest bob waits for the 200 to his CANCEL: its turn's round trip,
-/// far below the 64·T1 bound the layer would send it at unreleased.
-const RELEASED_WITHIN: Duration = Duration::from_secs(1);
+/// The longest bob waits for the 200 to his CANCEL: its round trip of two
+/// 100 ms hops, the turn releasing it as the CANCEL arrives, below the
+/// 200 ms more of the §17.2.1 bound the layer would hold it to unreleased.
+const RELEASED_WITHIN: Duration = Duration::from_millis(300);
 
 /// bob, on the south home, re-INVITEs alice and CANCELs it before her
 /// final: his 200 comes at once from the south home, alice's CANCEL from the
