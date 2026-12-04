@@ -17,6 +17,7 @@ use sip_retransmit::Class;
 
 mod dialog;
 mod emission;
+mod features;
 mod kinds;
 mod leg;
 mod provisional;
@@ -24,6 +25,7 @@ mod request_record;
 mod sdp_session;
 mod subscription;
 use emission::arb_retained_emission;
+use features::arb_features;
 use leg::arb_leg;
 use provisional::arb_provisional;
 
@@ -496,55 +498,6 @@ fn arb_limiter() -> impl Strategy<Value = CallLimiterState> {
 fn arb_active_rule() -> impl Strategy<Value = ActiveRule> {
     (arb_tag(), any::<bool>()).prop_map(|(id, active)| ActiveRule { id, active })
 }
-fn arb_features() -> impl Strategy<Value = FeatureActivations> {
-    let platform = (any::<i64>(), any::<i64>(), any::<i64>()).prop_map(
-        |(max_duration_ms, interval_sec, max_missed)| PlatformActivations {
-            max_duration_ms,
-            max_duration_anchor: Default::default(),
-            keepalive: KeepaliveActivation { interval_sec, max_missed },
-        },
-    );
-    let strat = prop_oneof![
-        Just(RelayFirst18xStrategy::DropSdp),
-        Just(RelayFirst18xStrategy::KeepSdp),
-        Just(RelayFirst18xStrategy::FakePrack),
-        Just(RelayFirst18xStrategy::PromotePemTo200),
-    ];
-    let messages = prop_oneof![
-        Just(call::features::Relay18xMessages::All),
-        Just(call::features::Relay18xMessages::First),
-        Just(call::features::Relay18xMessages::OnePerValue),
-    ];
-    (
-        platform,
-        proptest::option::of(proptest::option::of(any::<i64>())),
-        proptest::option::of((strat, messages)),
-        proptest::option::of(any::<i64>()),
-        proptest::option::of(arb_stated_headers()),
-        proptest::option::of(proptest::collection::vec("[A-Za-z][A-Za-z-]{0,15}", 0..3)),
-        proptest::option::of(kinds::arb_advertisement()),
-    )
-        .prop_map(|(platform, refer_depth, strategy, no_answer, stated, withheld, advert)| {
-            FeatureActivations {
-                platform,
-                refer: refer_depth
-                    .map(|max_chain_depth| call::features::ReferFeature { max_chain_depth }),
-                relay_first_18x_to_180: strategy
-                    .map(|(strategy, messages)| RelayFirst18xTo180Feature { strategy, messages }),
-                no_answer_ms: no_answer,
-                advertise_capabilities: advert,
-                charging_vector: None,
-                withhold_option_tags: None,
-                stated_headers: stated,
-                uncharged_media_legs: false,
-                withhold_on_relayed_provisionals: withheld,
-                media_sources: None,
-                media_before_answer: None,
-                media_interfaces: None,
-            }
-        })
-}
-
 /// One statement of each kind in each scope.
 pub fn representative_stated_headers() -> call::features::StatedHeaders {
     use call::header_update::HeaderUpdate;
