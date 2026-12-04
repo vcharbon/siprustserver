@@ -30,6 +30,34 @@ impl HomeId {
     }
 }
 
+/// Why a send naming a home was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HomeSendError {
+    /// The owner task is no longer running
+    /// ([`TransactionLayerClosed`](crate::TransactionLayerClosed)).
+    Closed,
+    /// The layer was not spawned on this home: nothing was sent and no
+    /// transaction opened.
+    Unserved(HomeId),
+}
+
+impl From<crate::TransactionLayerClosed> for HomeSendError {
+    fn from(_: crate::TransactionLayerClosed) -> Self {
+        Self::Closed
+    }
+}
+
+impl std::fmt::Display for HomeSendError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Closed => crate::TransactionLayerClosed.fmt(f),
+            Self::Unserved(home) => write!(f, "the layer serves no home {}", home.index()),
+        }
+    }
+}
+
+impl std::error::Error for HomeSendError {}
+
 /// Where a received datagram came from, and the home it arrived on.
 pub(super) type Arrival = (std::net::SocketAddr, HomeId);
 
@@ -102,6 +130,11 @@ impl Homes {
     /// The home `home` names; `None` for one the layer was not spawned on.
     pub(super) fn get(&self, home: HomeId) -> Option<&Served> {
         self.served.get(usize::from(home.0))
+    }
+
+    /// How many homes the layer serves.
+    pub(super) fn count(&self) -> usize {
+        self.served.len()
     }
 
     /// Each home's endpoint, held weakly: what reads the inbound queues

@@ -62,8 +62,8 @@ pub mod timers;
 // the deferred-backlog ceiling on new calls and the node's shared refusals,
 // the per-Call-ID message budget.
 pub use layer::{
-    BoundPassed, CallIdBudget, CancelledInvite, DeferredBound, Home, HomeId, InviteRefusals,
-    NewCallGate, NewCallRefusal, OnBound, OrphanOrigin, RefusedCopy, ServerTxnKey,
+    BoundPassed, CallIdBudget, CancelledInvite, DeferredBound, Home, HomeId, HomeSendError,
+    InviteRefusals, NewCallGate, NewCallRefusal, OnBound, OrphanOrigin, RefusedCopy, ServerTxnKey,
     TransactionConfig, TransactionEvents, TransactionLayer, TransactionLayerClosed, Verdict,
     REFUSED_MEMO_MAX,
 };

@@ -109,7 +109,7 @@ pub use config::OnBound;
 pub(crate) use event_age::EventAges;
 pub use handle::{TransactionConfig, TransactionEvents, TransactionLayer, TransactionLayerClosed};
 pub use held_cancel::CancelledInvite;
-pub use home::{Home, HomeId};
+pub use home::{Home, HomeId, HomeSendError};
 pub use key::ServerTxnKey;
 pub use new_call_gate::NewCallGate;
 pub use orphan::OrphanOrigin;
