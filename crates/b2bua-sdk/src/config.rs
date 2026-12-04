@@ -14,6 +14,7 @@ mod defaults;
 mod event_queue_gate;
 mod front;
 mod generation_values;
+mod homes;
 mod relayed_options;
 mod retry_after;
 mod validate;
@@ -23,6 +24,7 @@ pub use cdr::CdrConfig;
 pub use event_queue_gate::{EventQueueGateConfig, GateBound, GateViolation, EVENT_QUEUE_CAPACITY};
 pub use front::Front;
 pub use generation_values::GenerationValues;
+pub use homes::Home;
 pub use relayed_options::RelayedOptionsAdvertisement;
 pub use retry_after::RetryAfterRange;
 
@@ -47,6 +49,11 @@ pub struct B2buaConfig {
     pub sip_local_ip: String,
     /// Local signaling port stamped into Via, and into Contact standalone.
     pub sip_local_port: u16,
+    /// The node's local signalling addresses, each a home a leg lives on
+    /// (ADR-0077), in the order the transaction layer serves them: the first
+    /// is [`Self::sip_local_ip`] / [`Self::sip_local_port`]. Empty: the node's
+    /// own address is its one home.
+    pub homes: Vec<Home>,
     /// The deployment mode: standalone, or behind the SIP front proxy.
     pub front: Front,
     /// Global cap on concurrently-running handlers across all calls.

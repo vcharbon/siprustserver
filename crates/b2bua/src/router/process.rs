@@ -77,9 +77,9 @@ pub(super) async fn process(
 
     let mut probe_failed = false;
     let handled = if res.initial_invite {
-        let (req, src, datagram) = match event {
-            CallEvent::Sip { message, src, datagram } => match message.as_ref() {
-                SipMessage::Request(r) => (r.clone(), *src, datagram),
+        let (req, src, datagram, home) = match event {
+            CallEvent::Sip { message, src, datagram, home } => match message.as_ref() {
+                SipMessage::Request(r) => (r.clone(), *src, datagram, *home),
                 _ => return false,
             },
             _ => return false,
@@ -96,7 +96,14 @@ pub(super) async fn process(
             }
         }
         let initial = super::initial_turn::initial_invite_turn(
-            ctx, &call_ref, &req, src, datagram, now_ms, admitted, &mut turn,
+            ctx,
+            &call_ref,
+            &req,
+            (src, home),
+            datagram,
+            now_ms,
+            admitted,
+            &mut turn,
         );
         match initial.await {
             super::initial_turn::Turn::Consumed => return false,

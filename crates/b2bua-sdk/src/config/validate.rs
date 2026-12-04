@@ -51,6 +51,7 @@ impl B2buaConfig {
             }
         }
         self.check_leg_origin(out);
+        self.check_homes(out);
         if !(1..=100).contains(&self.new_call_permit_share_percent) {
             out.push(format!(
                 "B2BUA_NEW_CALL_PERMIT_SHARE_PCT={} outside 1..=100: new calls need at least \

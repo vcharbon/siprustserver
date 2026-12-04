@@ -139,8 +139,9 @@ impl ActionExecutor<'_> {
     ) {
         let cseq = i64::from(resp.cseq().seq());
         if (200..300).contains(&resp.status()) {
+            let home = relay::leg_home(call, leg_id);
             let options = sip_message::BuildHeldSdpOptions {
-                local_ip: self.config.sip_local_ip.clone(),
+                local_ip: self.config.home_address(home).0.to_string(),
                 now_ms: self.now_ms,
             };
             // In the session this stack stated on the dialog (§8).
@@ -191,10 +192,10 @@ impl ActionExecutor<'_> {
         resp: &SipResponse,
         leg_id: &str,
     ) {
-        let CallEvent::Sip { src, .. } = ctx.event else { return };
+        let CallEvent::Sip { src, home, .. } = ctx.event else { return };
         let from = (src.ip().to_string(), src.port());
-        let answer = crate::unheld_response::answer_unheld_response(
-            self.config,
+        let answer = crate::unheld_response::answer_unheld_response_on(
+            (self.config, self.config.home_name(*home)),
             resp,
             from,
             &mut self.turn.ids,

@@ -23,16 +23,19 @@ impl ActionExecutor<'_> {
     /// a `Reject` CDR records the cause, the call ends by
     /// [`Self::begin_termination`] (every confirmed leg BYEd, every ringing one
     /// CANCELled) and `Break` stops the rule's remaining actions, which
-    /// presumed the leg. An admitted leg is recorded with its `InviteSent` as
-    /// its INVITE leaves, under the decision current at this turn. A leg
-    /// dialled for an attempt opens it and joins it.
+    /// presumed the leg. A leg naming a home the node does not serve is
+    /// refused alike, its `Reject` CDR at 503 naming the home. An admitted leg
+    /// lives on the home it names, the caller's leg's when it names none
+    /// (ADR-0077), and is recorded with its `InviteSent` as its INVITE leaves,
+    /// under the decision current at this turn. A leg dialled for an attempt
+    /// opens it and joins it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn create_leg(
         &mut self,
         call: &mut Call,
         fx: &mut HandlerEffects,
         ctx: &RuleContext,
-        destination: &(String, u16),
+        (home, destination): (Option<&str>, &(String, u16)),
         new_ruri: Option<&str>,
         new_from: Option<&str>,
         new_to: Option<&str>,
@@ -61,6 +64,23 @@ impl ActionExecutor<'_> {
             );
             return self.refuse_leg(call, fx, ctx);
         }
+        let home = match relay::dialled_home(self.config, call, home) {
+            Ok(home) => home,
+            Err(relay::UnknownHome(name)) => {
+                add_cdr_event(
+                    call,
+                    CdrEvent {
+                        event_type: call::CdrEventType::Reject,
+                        timestamp: self.now_ms,
+                        leg_id: ctx.source_leg_id.to_string(),
+                        status_code: Some(503),
+                        reason: Some(format!("unknown_home home={name}")),
+                        decision_ordinal: 0,
+                    },
+                );
+                return self.refuse_leg(call, fx, ctx);
+            }
+        };
         let leg_id = call::helpers::next_b_leg_id(call);
         let Some(a_invite) = self.caller_invite(call) else { return ControlFlow::Break(()) };
         let offers_sdp = relay::mints_offer(&a_invite, body_override);
@@ -86,7 +106,7 @@ impl ActionExecutor<'_> {
         // a fabricated target would dial an address the decision never stated.
         // A stated line the wire cannot carry whole is left off and reported.
         let mut skipped = Vec::new();
-        let (mut leg, mut effect) = match relay::build_b_leg(
+        let (mut leg, mut effect) = match relay::build_b_leg_on(
             self.marks(call),
             &leg_id,
             &a_invite,
@@ -94,7 +114,7 @@ impl ActionExecutor<'_> {
             new_ruri,
             new_from,
             new_to,
-            self.config,
+            (self.config, home.as_deref()),
             &mut self.turn.ids,
             body_override,
             header_updates,

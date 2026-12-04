@@ -195,7 +195,11 @@ pub(super) fn http_allow() -> RuleDefinition {
                 sip_message::build_held_sdp_from_profile(
                     &profile,
                     &sip_message::BuildHeldSdpOptions {
-                        local_ip: ctx.config.sip_local_ip.clone(),
+                        local_ip: ctx
+                            .config
+                            .home_address(ctx.call.a_leg().home.as_deref())
+                            .0
+                            .to_string(),
                         now_ms: ctx.now_ms,
                     },
                 )
@@ -227,6 +231,7 @@ pub(super) fn http_allow() -> RuleDefinition {
 
             ok(vec![
                 RuleAction::CreateLeg {
+                    home: None,
                     destination: (host, port),
                     new_ruri: Some(effective),
                     new_from: None,

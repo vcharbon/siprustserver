@@ -84,7 +84,9 @@ impl ActionExecutor<'_> {
                 clear_owed_offer(call, &id);
                 continue;
             }
-            let answer = owed_offer(call, &id).and_then(|offer| self.rejecting_answer(&offer));
+            let home = relay::leg_home(call, &id.leg);
+            let answer =
+                owed_offer(call, &id).and_then(|offer| self.rejecting_answer(home, &offer));
             self.send_prack_to_leg(call, fx, &id, answer);
         }
     }
@@ -108,7 +110,8 @@ impl ActionExecutor<'_> {
                 && p.responder == ResponderAck::DeferredToAck
         });
         let Some(id) = id.map(|p| p.id.clone()) else { return };
-        let body = answer.or_else(|| self.rejecting_answer(&offer));
+        let home = relay::leg_home(call, leg_id);
+        let body = answer.or_else(|| self.rejecting_answer(home, &offer));
         self.send_prack_to_leg(call, fx, &id, body);
     }
 
@@ -159,8 +162,8 @@ impl ActionExecutor<'_> {
         let branch = self.turn.ids.new_branch();
         let marks = self.marks(call);
         let opts = GenerateInDialogRequestOpts {
-            via: Some(relay::leg_via(
-                self.config,
+            via: Some(relay::leg_via_on(
+                (self.config, leg.home.as_deref()),
                 marks,
                 &id.leg,
                 Some(relay::RequestFacts {

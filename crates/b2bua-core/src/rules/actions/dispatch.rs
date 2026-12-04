@@ -51,6 +51,7 @@ impl ActionExecutor<'_> {
         fx: &mut HandlerEffects,
     ) -> ControlFlow<()> {
         let RuleAction::CreateLeg {
+            home,
             destination,
             new_ruri,
             new_from,
@@ -69,7 +70,7 @@ impl ActionExecutor<'_> {
             call,
             fx,
             ctx,
-            destination,
+            (home.as_deref(), destination),
             new_ruri.as_deref(),
             new_from.as_deref(),
             new_to.as_deref(),

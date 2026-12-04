@@ -27,7 +27,8 @@ fn the_origin_states_the_packets_source_through_the_record() {
     let mut call = received_from(src);
     pin(&mut call, ConfigGenerationId(7));
 
-    let expected = NewCallOrigin { generation: Some(ConfigGenerationId(7)), source: Some(src) };
+    let expected =
+        NewCallOrigin { generation: Some(ConfigGenerationId(7)), source: Some(src), home: None };
     assert_eq!(NewCallOrigin::of(&call), expected);
     assert_eq!(NewCallOrigin::of(&through_the_codec(&call)), expected, "read on another node");
 }

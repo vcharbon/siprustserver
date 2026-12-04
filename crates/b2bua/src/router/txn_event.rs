@@ -31,13 +31,14 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
         TransactionEvent::Message {
             message,
             src,
-            home: _,
+            home,
             matched_client_txn,
             datagram,
             opened_at,
         } => {
             let arrival = Arrival { matched_client_txn, opened_at };
-            return Work::Event(CallEvent::Sip { message, src, datagram }, arrival);
+            let home = home.index();
+            return Work::Event(CallEvent::Sip { message, src, datagram, home }, arrival);
         }
         TransactionEvent::CallIdBudgetTripped(trip) => return Work::BudgetTripped(trip),
         TransactionEvent::Cancelled {

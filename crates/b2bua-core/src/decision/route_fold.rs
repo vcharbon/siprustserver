@@ -58,6 +58,9 @@ pub struct AdmittingRoute {
     /// The chained limiter-reject failovers behind this route (0 for the
     /// initial one).
     pub depth: u32,
+    /// The home the leg the route dials lives on, as its record states it
+    /// (ADR-0077).
+    pub home: Option<String>,
 }
 
 /// Apply `route` to `call` (which already carries the a-leg) up to its admit.
@@ -69,7 +72,8 @@ pub struct AdmittingRoute {
 /// host from call-control, a cluster name with no live pod) is refused with a
 /// `503`, To-tag, terminate effects and a Reject CDR before any b-leg state or
 /// limiter hold exists: the send path would otherwise block on name
-/// resolution, and a refused target never acquires a hold.
+/// resolution, and a refused target never acquires a hold. A route naming a
+/// home the node does not serve is refused alike (ADR-0077).
 pub fn up_to_admit(
     mut call: Call,
     mut route: RouteDecision,
@@ -138,10 +142,12 @@ pub fn up_to_admit(
     // Seed per-service ext slices (service-layer activation gate).
     call = super::apply_reject::seed_service_ext(call, std::mem::take(&mut route.service_ext));
 
+    let home = relay::dialled_home(config, &call, route.destination.home.as_deref());
     // ── Destination allow-list: reject non-IP non-allow-listed destinations early ──
-    if classify_admission(&route.destination.host, &config.worker_allowed_target_suffixes)
-        == AdmissionVerdict::Reject
-    {
+    let admitted =
+        classify_admission(&route.destination.host, &config.worker_allowed_target_suffixes)
+            != AdmissionVerdict::Reject;
+    let Some(home) = home.ok().filter(|_| admitted) else {
         let mut refused = crate::initial_invite::reject_call(
             call,
             a_invite,
@@ -155,10 +161,10 @@ pub fn up_to_admit(
         );
         refused.effects.buffered.extend(kinds_left_out);
         return Admitting::Final(Box::new(refused));
-    }
+    };
     let mut fx = HandlerEffects::new();
     fx.buffered.extend(kinds_left_out);
-    Admitting::Admit(Box::new(AdmittingRoute { call, fx, route, answer, cause, ring, depth }))
+    Admitting::Admit(Box::new(AdmittingRoute { call, fx, route, answer, cause, ring, depth, home }))
 }
 
 /// Apply the answer to the admit of the route's whole limiter set
@@ -230,7 +236,7 @@ pub fn admitted(
     now_ms: i64,
     sent_ms: i64,
 ) -> Routed {
-    let AdmittingRoute { mut call, mut fx, route, answer, cause, ring, depth } = route;
+    let AdmittingRoute { mut call, mut fx, route, answer, cause, ring, depth, home } = route;
     // The route is admitted: it is what the call is handled under from here
     // on, and the leg it dials, or the service that dials for it, is stamped
     // under this mark. A route the hop budget, the destination allow-list or the
@@ -299,7 +305,7 @@ pub fn admitted(
     // field; the malformed text itself stays off the wire. A stated line the
     // wire cannot carry whole is left off the INVITE and reported.
     let mut skipped = Vec::new();
-    let (mut leg, mut effect) = match relay::build_b_leg(
+    let (mut leg, mut effect) = match relay::build_b_leg_on(
         relay::CallMarks::of(&call, owners),
         leg_id,
         a_invite,
@@ -307,7 +313,7 @@ pub fn admitted(
         route.new_ruri.as_deref(),
         route.new_from.as_deref(),
         route.new_to.as_deref(),
-        config,
+        (config, home.as_deref()),
         ids,
         body_override.as_ref(),
         &header_updates,

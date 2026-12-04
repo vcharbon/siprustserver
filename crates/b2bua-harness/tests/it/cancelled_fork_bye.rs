@@ -62,6 +62,7 @@ mod retarget {
                 Some(RuleHandleResult::new(vec![
                     RuleAction::CancelLeg { leg_id: "b-1".into() },
                     RuleAction::CreateLeg {
+                        home: None,
                         destination: ("127.0.0.1".into(), super::RETARGET_PORT),
                         new_ruri: None,
                         new_from: None,

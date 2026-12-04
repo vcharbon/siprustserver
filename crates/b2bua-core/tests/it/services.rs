@@ -65,6 +65,7 @@ pub(crate) fn early_media() -> [RuleDefinition; 2] {
         Match::internal_event().topic(MEDIA),
         |_| {
             Some(RuleHandleResult::new(vec![RuleAction::CreateLeg {
+                home: None,
                 destination: ("127.0.0.1".into(), 5072),
                 new_ruri: Some("sip:media@127.0.0.1:5072".into()),
                 new_from: None,

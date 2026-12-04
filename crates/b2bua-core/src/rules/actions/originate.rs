@@ -46,8 +46,8 @@ impl ActionExecutor<'_> {
         let gen_dialog = relay::to_gen_dialog(leg, &dialog);
         let branch = self.turn.ids.new_branch();
         let opts = GenerateInDialogRequestOpts {
-            via: Some(relay::leg_via(
-                self.config,
+            via: Some(relay::leg_via_on(
+                (self.config, relay::leg_home(call, leg_id)),
                 self.marks(call),
                 leg_id,
                 Some(relay::RequestFacts {
@@ -197,8 +197,8 @@ impl ActionExecutor<'_> {
             .then(|| content_type.and_then(relay::media_type).unwrap_or_else(relay::sdp));
         let description = relay::description_in(body, content_type.as_ref(), &extra);
         let opts = GenerateInDialogRequestOpts {
-            via: Some(relay::leg_via(
-                self.config,
+            via: Some(relay::leg_via_on(
+                (self.config, relay::leg_home(call, leg_id)),
                 self.marks(call),
                 leg_id,
                 Some(relay::RequestFacts {
@@ -371,8 +371,8 @@ impl ActionExecutor<'_> {
         let gen_dialog = relay::to_gen_dialog(leg, &dialog);
         let description = relay::description_in(body, content_type.as_ref(), &extra_headers);
         let opts = GenerateInDialogRequestOpts {
-            via: Some(relay::leg_via(
-                self.config,
+            via: Some(relay::leg_via_on(
+                (self.config, relay::leg_home(call, leg_id)),
                 self.marks(call),
                 leg_id,
                 Some(relay::RequestFacts {
@@ -432,12 +432,12 @@ impl ActionExecutor<'_> {
 
     /// The answer to `offer` rejecting every stream (RFC 3264 §6, port 0) —
     /// the least a dialog about to end, or a party that gave no answer, can
-    /// commit to.
-    pub(super) fn rejecting_answer(&mut self, offer: &[u8]) -> Option<Vec<u8>> {
+    /// commit to, stating the address of the home `home` names.
+    pub(super) fn rejecting_answer(&mut self, home: Option<&str>, offer: &[u8]) -> Option<Vec<u8>> {
         sip_message::sdp_answer::reject_offer(
             offer,
             &sip_message::BuildHeldSdpOptions {
-                local_ip: self.config.sip_local_ip.clone(),
+                local_ip: self.config.home_address(home).0.to_string(),
                 now_ms: self.now_ms,
             },
         )

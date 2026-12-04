@@ -150,8 +150,8 @@ impl ActionExecutor<'_> {
         // this dialog's `our_cseq + 1`, the next sequence number within THIS
         // dialog (a forked sibling's CSeq is irrelevant — distinct dialog).
         let opts = GenerateInDialogRequestOpts {
-            via: Some(relay::leg_via(
-                self.config,
+            via: Some(relay::leg_via_on(
+                (self.config, leg.home.as_deref()),
                 marks,
                 leg_id,
                 Some(relay::RequestFacts {

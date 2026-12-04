@@ -93,7 +93,7 @@ pub use ::b2bua_core::{
 pub use node::replica::ReplicaConfig;
 pub use node::stuck::StuckDischarge;
 pub use node::txn_config::EVENT_QUEUE_CAPACITY;
-pub use node::{B2buaCore, B2buaDeps, ReplicationSetup, RewriteNotes};
+pub use node::{B2buaCore, B2buaDeps, HomesRefused, ReplicationSetup, RewriteNotes};
 pub use router::AdaptationHttpPort;
 
 pub use b2bua_sdk::event::CallEvent;

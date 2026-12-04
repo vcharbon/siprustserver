@@ -34,6 +34,9 @@ pub fn parse_header_updates(payload: &serde_json::Value) -> Vec<(String, Option<
 /// The decoded fields of a route-shaped payload.
 pub struct RouteFold {
     pub destination: (String, u16),
+    /// The home `destination.home` names (ADR-0077); `None`, the caller's
+    /// leg's.
+    pub home: Option<String>,
     pub new_ruri: Option<String>,
     pub new_from: Option<String>,
     pub new_to: Option<String>,
@@ -76,8 +79,10 @@ pub fn parse_route_fold(payload: &serde_json::Value) -> Option<RouteFold> {
         crate::decision::read_stated_port(payload.get("destination").and_then(|d| d.get("port")))?;
     let features: Option<call::features::FeatureActivations> =
         payload.get("features").and_then(|v| serde_json::from_value(v.clone()).ok());
+    let home = payload.get("destination").and_then(|d| d.get("home")).and_then(|v| v.as_str());
     Some(RouteFold {
         destination: (host, port),
+        home: home.map(str::to_string),
         new_ruri: payload.get("new_ruri").and_then(|v| v.as_str()).map(str::to_string),
         new_from: payload.get("new_from").and_then(|v| v.as_str()).map(str::to_string),
         new_to: payload.get("new_to").and_then(|v| v.as_str()).map(str::to_string),

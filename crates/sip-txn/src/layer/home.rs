@@ -136,6 +136,20 @@ impl Homes {
         Self { served: vec![first], first_polled: 0 }
     }
 
+    /// `first`, then the homes of `others` in order, the first 255 of them:
+    /// a home past the 256th is not served.
+    pub(super) fn first_and(first: Home, others: Vec<Home>) -> Self {
+        let mut homes = Self::one(first);
+        homes.served.extend(others.into_iter().zip(1..=u8::MAX).map(
+            |(Home { endpoint, advertised }, index)| Served {
+                home: HomeId(index),
+                endpoint: Arc::from(endpoint),
+                advertised,
+            },
+        ));
+        homes
+    }
+
     /// The homes of `homes`, in order; refused when there are none or more
     /// than a [`HomeId`] names.
     pub(super) fn new(homes: Vec<Home>) -> Result<Self, SpawnError> {

@@ -95,6 +95,7 @@ fn failover_create_leg() -> RuleDefinition {
             let leg_body = fold.leg_body(ctx);
             actions.push(RuleAction::CreateLeg {
                 attempt: Some(fold.attempt(call::AttemptCause::Failover, payload)),
+                home: fold.home,
                 destination: fold.destination,
                 new_ruri: fold.new_ruri,
                 new_from: fold.new_from,

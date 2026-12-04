@@ -257,7 +257,7 @@ impl ActionExecutor<'_> {
         let Some(leg) = call::helpers::find_leg(call, leg_id) else { return };
         let origin = leg.dialogs.confirmed().and_then(|d| relay::next_origin_on(leg, d));
         let options = sip_message::BuildHeldSdpOptions {
-            local_ip: self.config.sip_local_ip.clone(),
+            local_ip: self.config.home_address(leg.home.as_deref()).0.to_string(),
             now_ms: self.now_ms,
         };
         let answer = sip_message::sdp_answer::reject_offer(offer, &options)
@@ -334,7 +334,7 @@ impl ActionExecutor<'_> {
             return Some((answer, true));
         }
         let options = sip_message::BuildHeldSdpOptions {
-            local_ip: self.config.sip_local_ip.clone(),
+            local_ip: self.config.home_address(leg.home.as_deref()).0.to_string(),
             now_ms: self.now_ms,
         };
         let rejected = sip_message::sdp_answer::reject_offer(&offer, &options)?;

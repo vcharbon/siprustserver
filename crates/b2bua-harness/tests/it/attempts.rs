@@ -578,6 +578,7 @@ mod dialer {
             handle: |_ctx: &RuleContext| {
                 Some(RuleHandleResult::new(vec![
                     RuleAction::CreateLeg {
+                        home: None,
                         destination: ("127.0.0.1".into(), 5071),
                         new_ruri: None,
                         new_from: None,

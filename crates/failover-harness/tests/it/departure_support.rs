@@ -78,7 +78,7 @@ impl CallDecisionEngine for CountedDecision {
         origin: NewCallOrigin,
         req: NewCallRequest,
     ) -> Result<NewCallResponse, CallDecisionError> {
-        self.origins.lock().unwrap().push(origin);
+        self.origins.lock().unwrap().push(origin.clone());
         self.counted().await;
         self.inner.new_call_under(origin, req).await
     }

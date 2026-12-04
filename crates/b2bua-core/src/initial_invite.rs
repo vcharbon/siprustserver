@@ -31,10 +31,7 @@ use crate::effects::{BufferedObservabilityEffect, HandlerEffects, HandlerResult}
 use crate::rules::relay;
 use b2bua_sdk::event::CallEvent;
 
-/// Build the initial [`Call`] (a-leg only) from an inbound INVITE, its
-/// incarnation mark and its caller-facing tag seed drawn from `ids`, created
-/// and received at `now_ms`; a turn that holds the INVITE's earlier receipt
-/// states it in [`Call::received_at`]. Pure.
+/// [`build_initial_call_on`] for an INVITE that arrived on the first home.
 pub fn build_initial_call(
     invite: &SipRequest,
     src: SocketAddr,
@@ -42,6 +39,23 @@ pub fn build_initial_call(
     ids: &mut TurnIds,
     now_ms: i64,
 ) -> Call {
+    build_initial_call_on(invite, src, (config, 0), ids, now_ms)
+}
+
+/// Build the initial [`Call`] (a-leg only) from an inbound INVITE that
+/// arrived on the home at place `home` among the node's, its incarnation mark
+/// and its caller-facing tag seed drawn from `ids`, created and received at
+/// `now_ms`; a turn that holds the INVITE's earlier receipt states it in
+/// [`Call::received_at`]. The caller's leg lives on that home and its Contact
+/// names it (ADR-0077). Pure.
+pub fn build_initial_call_on(
+    invite: &SipRequest,
+    src: SocketAddr,
+    (config, home): (&B2buaConfig, u8),
+    ids: &mut TurnIds,
+    now_ms: i64,
+) -> Call {
+    let home = config.home_name(home);
     let call_ref = call::derive_call_ref(
         &config.self_ordinal,
         invite.call_id().as_str(),
@@ -54,8 +68,8 @@ pub fn build_initial_call(
     let tag_seed = ids.draw();
     let (local_addr, remote_addr) = relay::uas_addresses(invite);
     let emergency = is_emergency_request(invite).then_some(true);
-    let contact = relay::allocate_leg_contact(
-        config,
+    let contact = relay::allocate_leg_contact_on(
+        (config, home),
         relay::ContactMarks {
             call_ref: &call_ref,
             incarnation_mark: call::incarnation_mark(limiter.key()),
@@ -83,7 +97,7 @@ pub fn build_initial_call(
         in_session_timer: None,
         messages: Default::default(),
         sdp_session: Default::default(),
-        home: None,
+        home: home.map(str::to_string),
     };
     let a_leg_invite = ALegInviteSnapshot {
         uri: invite.request_uri().to_string(),

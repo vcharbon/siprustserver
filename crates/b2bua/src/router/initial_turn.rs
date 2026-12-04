@@ -19,7 +19,7 @@ use crate::admission::{class_of, Class};
 use crate::caps::{Checked, Gauge, Tripped};
 use crate::effects::{HandlerEffects, HandlerResult};
 use crate::initial_consult::{cancelled_setup, handle_initial_invite, Consulted};
-use crate::initial_invite::build_initial_call;
+use crate::initial_invite::build_initial_call_on;
 use crate::new_calls::Refusal;
 use crate::repl::ReadinessState;
 use crate::rules::lifecycle_delivery::{close_turn, TurnStart};
@@ -62,7 +62,8 @@ pub(super) enum Turn {
 /// `admitted` is the hold and the setup budget of a new call, `None` for a
 /// copy, whose budget only ends its wait for its permits: it asks nothing and
 /// answers at once. Every identifier the turn mints is drawn from `turn`; `datagram` is
-/// the INVITE as it arrived, what a trace activation backfills its `sip.in`
+/// the INVITE as it arrived on the home at place `home`, where the caller's
+/// leg lives (ADR-0077), what a trace activation backfills its `sip.in`
 /// from. The turn closes at the clock's reading after its consult, so a
 /// lifecycle handler's deadline runs from the attempt the consult opened.
 #[allow(clippy::too_many_arguments)]
@@ -70,7 +71,7 @@ pub(super) async fn initial_invite_turn(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     req: &sip_message::SipRequest,
-    src: SocketAddr,
+    (src, home): (SocketAddr, u8),
     datagram: &sip_message::Bytes,
     now_ms: i64,
     admitted: Option<(UnbornCall, SetupBudget)>,
@@ -138,7 +139,7 @@ pub(super) async fn initial_invite_turn(
         return Turn::Consumed;
     }
 
-    let mut call = build_initial_call(req, src, &ctx.config, &mut turn.ids, now_ms);
+    let mut call = build_initial_call_on(req, src, (&ctx.config, home), &mut turn.ids, now_ms);
     call.received_at = budget.received_ms(&ctx.clock).map_or(now_ms, |at| at.min(now_ms));
     crate::generation_source::pin_at_creation(ctx.generations.as_ref(), &mut call);
     let (config, missing) = match ctx.config_of(&call) {

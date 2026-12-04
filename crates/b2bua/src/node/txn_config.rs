@@ -125,10 +125,17 @@ fn bound_report(probe: &crate::turn_probe::TurnProbes, node: &str) -> OnBound {
     })
 }
 
-/// The `hostport` the worker's one home is advertised as: its SIP identity,
+/// The `hostport` the worker's first home is advertised as: its SIP identity,
 /// which names it in a Warning, never a wildcard bind address.
 pub(super) fn advertised(config: &B2buaConfig) -> String {
     hostport(&config.sip_local_ip, config.sip_local_port)
+}
+
+/// The `hostport` the worker's home at `index` is advertised as: the address
+/// its legs state, the first home's [`advertised`].
+pub(super) fn advertised_on(config: &B2buaConfig, index: u8) -> String {
+    let (host, port) = config.home_address(config.home_name(index));
+    hostport(host, port)
 }
 
 /// `host:port`, an IPv6 literal host in brackets (RFC 3261 §25.1 `hostport`).

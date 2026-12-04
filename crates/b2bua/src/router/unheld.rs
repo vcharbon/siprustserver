@@ -19,22 +19,24 @@ use sip_message::{Method, SipMessage, SipResponse};
 use super::RouterCtx;
 use crate::effects::{OutboundBody, OutboundTxnMode};
 
-/// Send what `resp`, received from `src`, is owed with no call to hold it.
-/// `ids` draws the branches.
+/// Send what `resp`, received from `src` on the home at place `home`, is owed
+/// with no call to hold it, from that home (ADR-0077). `ids` draws the
+/// branches.
 pub(super) async fn answer(
     ctx: &RouterCtx,
     resp: &SipResponse,
-    src: SocketAddr,
+    (src, home): (SocketAddr, u8),
     ids: &mut TurnIds,
 ) {
-    let local = (ctx.config.sip_local_ip.as_str(), ctx.config.sip_local_port);
-    if resp.top_via().host_port() == local {
+    let (host, port) = resp.top_via().host_port();
+    if ctx.config.is_home_address(host, port) {
         return;
     }
     let from = (src.ip().to_string(), src.port());
     let now_ms = ctx.clock.now_ms();
+    let arrived_on = (&ctx.config, ctx.config.home_name(home));
     let Some(answer) =
-        b2bua_core::unheld_response::answer_unheld_response(&ctx.config, resp, from, ids, now_ms)
+        b2bua_core::unheld_response::answer_unheld_response_on(arrived_on, resp, from, ids, now_ms)
     else {
         return;
     };
@@ -68,10 +70,10 @@ pub(super) async fn answer_unheld_final(
     matched_client_txn: bool,
     ids: &mut TurnIds,
 ) {
-    let CallEvent::Sip { message, src, .. } = event else { return };
+    let CallEvent::Sip { message, src, home, .. } = event else { return };
     let SipMessage::Response(resp) = message.as_ref() else { return };
     if matched_client_txn || resp.status() < 200 || resp.cseq().method() != Method::Invite {
         return;
     }
-    answer(ctx, resp, *src, ids).await;
+    answer(ctx, resp, (*src, *home), ids).await;
 }

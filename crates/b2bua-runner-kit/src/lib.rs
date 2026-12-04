@@ -317,6 +317,7 @@ impl RunnerEnv {
             cluster_key: self.cluster_key.clone(),
             sip_local_ip: advertise_ip,
             sip_local_port: advertise_port,
+            homes: Vec::new(),
             front: self.addresses.front.clone(),
             event_dispatch_concurrency: self.concurrency,
             per_call_queue_cap: self.call_cap,

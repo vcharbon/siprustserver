@@ -219,8 +219,8 @@ impl ActionExecutor<'_> {
         };
         let gen_dialog = relay::to_gen_dialog(target, &target_dialog);
         let opts = GenerateInDialogRequestOpts {
-            via: Some(relay::leg_via(
-                self.config,
+            via: Some(relay::leg_via_on(
+                (self.config, target.home.as_deref()),
                 self.marks(call),
                 target_leg,
                 Some(relay::RequestFacts {

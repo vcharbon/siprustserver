@@ -38,6 +38,7 @@ mod dialled_head;
 mod dialog;
 mod egress;
 mod failure_ext;
+mod home;
 mod identity;
 mod identity_line;
 mod option_tags;
@@ -77,7 +78,7 @@ pub(crate) use ack::{acked_invite, acked_invite_carries_offer, acked_invite_cseq
 pub use cancelled_final::cancelled_final;
 pub(crate) use dialled_head::{head_bound, held_to_first_ingress};
 pub(crate) use option_tags::{apply_withheld_option_tags, offers_100rel};
-pub use originate::build_b_leg;
+pub use originate::{build_b_leg, build_b_leg_on};
 pub(crate) use originate::{decided_sets, dialling_invite};
 pub(crate) use owed_answer::{
     ack_answer_on_leg, bare_ack_owed, invite_carried_offer, offer_deferred_to_ack, offer_of_2xx,
@@ -132,6 +133,8 @@ pub use failure_ext::{
 };
 
 // The B2BUA's own per-leg identity.
+pub use home::{dialled_home, leg_home, UnknownHome};
 pub use identity::{
-    allocate_leg_contact, leg_contact, leg_via, CallMarks, ContactMarks, RequestFacts,
+    allocate_leg_contact, allocate_leg_contact_on, leg_contact, leg_via, leg_via_on, CallMarks,
+    ContactMarks, RequestFacts,
 };

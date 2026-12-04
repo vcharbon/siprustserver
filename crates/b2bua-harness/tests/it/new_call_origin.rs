@@ -100,7 +100,7 @@ async fn the_consult_is_handed_the_packets_source_not_the_vias_host() {
     let [(origin, via)] = consults.as_slice() else { panic!("one consult: {consults:?}") };
     let via = via.as_deref().unwrap_or_default();
     assert!(via.contains(&format!(" {ELSEWHERE}:")), "the Via names another host: {via}");
-    let expected = NewCallOrigin { generation: None, source: Some(s.alice.addr()) };
+    let expected = NewCallOrigin { generation: None, source: Some(s.alice.addr()), home: None };
     assert_eq!(*origin, expected, "handed alice's socket");
     let _report = s.finish().await;
 }

@@ -109,6 +109,17 @@ impl TransactionLayer {
         Ok(Self::spawn_over(Homes::new(homes)?, parser, config))
     }
 
+    /// [`spawn_homed`](Self::spawn_homed) over `first`, then `others` in
+    /// order, never refused: a home past the 256th is not served.
+    pub fn spawn_on_each(
+        first: Home,
+        others: Vec<Home>,
+        parser: Arc<dyn SipParser + Send + Sync>,
+        config: TransactionConfig,
+    ) -> (Self, TransactionEvents) {
+        Self::spawn_over(Homes::first_and(first, others), parser, config)
+    }
+
     fn spawn_over(
         homes: Homes,
         parser: Arc<dyn SipParser + Send + Sync>,

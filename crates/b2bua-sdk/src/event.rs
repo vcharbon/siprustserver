@@ -15,8 +15,9 @@ pub enum CallEvent {
     /// A SIP request/response that survived the transaction layer. A
     /// request's `message` carries the top Via the server transport stamped
     /// on receipt (RFC 3261 §18.2.1); `datagram` is the message as it arrived,
-    /// byte for byte, what a trace records (ADR-0026).
-    Sip { message: Box<SipMessage>, src: SocketAddr, datagram: Bytes },
+    /// byte for byte, what a trace records (ADR-0026); `home` the place among
+    /// the node's homes of the one it arrived on, 0 the first (ADR-0076).
+    Sip { message: Box<SipMessage>, src: SocketAddr, datagram: Bytes, home: u8 },
     /// A B2BUA timer fired (keepalive, no-answer, max-duration, …): its key
     /// and the generation it was armed under. The router delivers it only
     /// while the call's ledger holds that key under that generation.
@@ -105,8 +106,22 @@ pub const HOP_ALIVE_TOPIC: &str = "hop-alive";
 impl CallEvent {
     /// `message`, received from `src` as the datagram it is.
     pub fn sip(message: SipMessage, src: SocketAddr) -> Self {
+        Self::sip_on(message, src, 0)
+    }
+
+    /// [`sip`](Self::sip), arrived on the node's home at `home`.
+    pub fn sip_on(message: SipMessage, src: SocketAddr, home: u8) -> Self {
         let datagram = message.image().clone();
-        CallEvent::Sip { message: Box::new(message), src, datagram }
+        CallEvent::Sip { message: Box::new(message), src, datagram, home }
+    }
+
+    /// The place among the node's homes of the one a SIP message arrived on;
+    /// `None` for any other event.
+    pub fn home(&self) -> Option<u8> {
+        match self {
+            CallEvent::Sip { home, .. } => Some(*home),
+            _ => None,
+        }
     }
 
     /// The incarnation of the call this event belongs to

@@ -24,7 +24,7 @@ use crate::effects::{OutboundBody, OutboundSipEffect, OutboundTxnMode, Provenanc
 
 use super::dialog::{target_dest, to_gen_dialog};
 use super::egress::apply_b_leg_egress;
-use super::identity::{leg_via, CallMarks};
+use super::identity::{leg_via_on, CallMarks};
 
 /// Build an ACK-for-2xx on a b-leg dialog (toward bob), sent raw, at `acked`,
 /// the number of the INVITE it acknowledges, when the caller states it, else
@@ -78,7 +78,13 @@ pub fn ack_b_leg(
         .or_else(|| acked_invite_cseq(leg, dialog))
         .unwrap_or_else(|| super::wire_cseq(dialog.our_cseq));
     let opts = GenerateAckFor2xxOpts {
-        via: Some(leg_via(config, marks, &leg.leg_id, None, branch.clone())),
+        via: Some(leg_via_on(
+            (config, leg.home.as_deref()),
+            marks,
+            &leg.leg_id,
+            None,
+            branch.clone(),
+        )),
         cseq: Some(ack_cseq),
         body,
         content_type,

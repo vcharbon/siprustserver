@@ -81,6 +81,12 @@ pub struct SipDestination {
     pub host: String,
     pub port: Option<u16>,
     pub transport: Option<String>,
+    /// The name of the node's home the leg dialled toward this peer lives on
+    /// (ADR-0077): its Via and Contact state that home's address and its
+    /// messages leave from it. `None` is the caller's leg's home. A name no
+    /// home of the node bears refuses the route.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
 }
 
 impl SipDestination {
@@ -88,7 +94,13 @@ impl SipDestination {
     pub const DEFAULT_PORT: u16 = 5060;
 
     pub fn new(host: impl Into<String>, port: u16) -> Self {
-        Self { host: host.into(), port: Some(port), transport: None }
+        Self { host: host.into(), port: Some(port), transport: None, home: None }
+    }
+
+    /// This destination, dialled from the node's home `name`.
+    pub fn on_home(mut self, name: impl Into<String>) -> Self {
+        self.home = Some(name.into());
+        self
     }
     pub fn port(&self) -> u16 {
         self.port.unwrap_or(Self::DEFAULT_PORT)

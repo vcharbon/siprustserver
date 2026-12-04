@@ -67,6 +67,7 @@ fn originate(
     let event = CallEvent::sip(SipMessage::Request(invite()), src);
     let ctx = context(&call, &event, "a", config);
     let leg = RuleAction::CreateLeg {
+        home: None,
         destination: ("127.0.0.1".into(), 5090),
         new_ruri: None,
         new_from: None,
