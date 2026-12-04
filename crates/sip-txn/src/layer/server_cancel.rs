@@ -29,7 +29,7 @@ use super::unattributed_lane::Lane;
 impl Owner {
     /// RFC 3261 §9.2 at this layer: a CANCEL matching an active INVITE server
     /// transaction of the home it arrived on, never one of another home
-    /// (ADR-0076 §5), is answered 200 and its INVITE 487, the 487 of a re-INVITE
+    /// (ADR-0076 §4), is answered 200 and its INVITE 487, the 487 of a re-INVITE
     /// left to the consumer instead (`consumer_ends_cancelled_reinvite`), and
     /// `Cancelled` is emitted; `true`. Its copies, once the INVITE took its
     /// final or while a re-INVITE left open awaits it, draw the 200 again on

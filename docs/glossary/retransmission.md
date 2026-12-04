@@ -188,8 +188,8 @@ _Avoid_: "message cap" (the per-call caps the call layer counts); "rate limit"
 One local address a transaction layer serves, among the endpoints it was
 spawned on. A server transaction's home is the one its request arrived on, a
 client transaction's the one its request was sent from; everything the
-transaction sends leaves from its home, and a response arriving on another is
-dropped. Every message the layer hands up names the home it arrived on.
+transaction sends leaves from its home, and a response or a copy of its request
+arriving on another is dropped. Every message the layer hands up names the home it arrived on.
 _Avoid_: "interface" (a host's network device, which may carry several
 addresses); "listener" (the bound socket alone, with no transactions tied to it).
 

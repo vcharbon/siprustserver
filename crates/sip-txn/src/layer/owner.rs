@@ -254,7 +254,7 @@ impl Owner {
     }
 
     /// The server transaction a CANCEL or an ACK naming `id` that arrived on
-    /// `home` changes: one of that home alone (ADR-0076 §5).
+    /// `home` changes: one of that home alone (ADR-0076 §4).
     pub(super) fn server_on(&self, id: ServerTxnId<'_>, home: HomeId) -> Option<&Transaction> {
         self.server(id).filter(|t| t.home == home)
     }
