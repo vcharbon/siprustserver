@@ -116,7 +116,7 @@ impl Checker {
             let mut withheld = false;
             pass_through.judged(record, raised, |ready_ms, pair| {
                 let Some(negotiated) = negotiated.as_ref() else { return false };
-                let owed = entitled && negotiated.owes(record.to, pair, ready_ms);
+                let owed = entitled && negotiated.owes(record.from, record.to, pair, ready_ms);
                 withheld = !owed && negotiated.withholds(record.to, pair, ready_ms);
                 owed
             });

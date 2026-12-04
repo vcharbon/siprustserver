@@ -543,6 +543,34 @@ fn a_later_answer_to_an_offer_is_under_way_from_its_own_send() {
     assert_eq!(kept(&report), owed_then_not);
 }
 
+/// As [`anchored`], carol answering the relay's offer on bob's leg first,
+/// at 150, and bob later, at 200: bob's answer is the one in force for the
+/// relay's side B from its delivery at 300.
+fn answered_by_two() -> Signalling {
+    let mut signalling = anchored(false, false);
+    let offer = described("relay-b", SIDE_B, 100, Direction::SendRecv);
+    let first = answered(offer.clone(), described("carol", CAROL, 150, Direction::SendRecv));
+    let later = Exchange {
+        opening: Opening::Answer,
+        ..answered(offer, described("bob", BOB, 200, Direction::SendRecv))
+    };
+    signalling.sessions[1].exchanges = vec![first, later];
+    signalling
+}
+
+/// Carol still sends once bob's answer is in force for side B; the relay
+/// forwards bob's media and keeps hers. It owed hers nothing: her packets
+/// reach side B from a peer not in force for it.
+#[test]
+fn a_packet_from_a_peer_not_in_force_for_the_relays_end_is_not_owed() {
+    let bob = spurt(BOB, SIDE_B, 0xb, 600, 700);
+    let to_alice = relayed(&bob, SIDE_A, ALICE, |_| true);
+    let carol = spurt(CAROL, SIDE_B, 0xc, 600, 700);
+    let report = checked([bob, to_alice, carol].concat(), answered_by_two());
+    assert_eq!(failing(&report), [], "{:#?}", report.findings());
+    assert_eq!(kept(&report), [(Kind::PassThroughDropped, addr(CAROL), 5)]);
+}
+
 /// Call 1 as [`anchored`] has it, and call 2: carol's leg with the relay's
 /// side A2 from 900, and the relay's leg toward dave, on side B again, from
 /// 1000.

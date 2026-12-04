@@ -113,26 +113,32 @@ impl Negotiated {
         open
     }
 
-    /// Whether an element owes forwarding a packet that reached its `port`
-    /// at `at_ms`, out of `pair`: both are its own ends of sessions that
-    /// hold for them then, with no exchange under way and not ended past
-    /// the grace, and `pair`'s exchange in force sends to a peer that
+    /// Whether an element owes forwarding a packet `from` its sender that
+    /// reached its `port` at `at_ms`, out of `pair`: both are its own ends
+    /// of sessions that hold for them then, with no exchange under way and
+    /// not ended past the grace, the sender is the peer in force for
+    /// `port`'s end, and `pair`'s exchange in force sends to a peer that
     /// receives.
-    pub(crate) fn owes(&self, port: SocketAddr, pair: Option<SocketAddr>, at_ms: u64) -> bool {
+    pub(crate) fn owes(
+        &self,
+        from: SocketAddr,
+        port: SocketAddr,
+        pair: Option<SocketAddr>,
+        at_ms: u64,
+    ) -> bool {
         let Some(pair) = pair else { return false };
-        let holds = |at: SocketAddr, sends: bool| {
+        let holds = |at: SocketAddr, in_force: &dyn Fn(&Description, &Description) -> bool| {
             self.ends_of(at).any(|(view, end)| {
-                let open = || {
-                    view.in_force(end, at_ms).is_some_and(|(own, peer)| {
-                        own.direction.sends() && peer.rtp.is_some() && peer.direction.receives()
-                    })
-                };
                 self.live(view, end, at_ms)
                     && view.settled_at(at_ms, self.grace_ms)
-                    && (!sends || open())
+                    && view.in_force(end, at_ms).is_some_and(|(own, peer)| in_force(own, peer))
             })
         };
-        holds(port, false) && holds(pair, true)
+        let takes_from_sender = |_: &Description, peer: &Description| peer.states(from);
+        let sends = |own: &Description, peer: &Description| {
+            own.direction.sends() && peer.rtp.is_some() && peer.direction.receives()
+        };
+        holds(port, &takes_from_sender) && holds(pair, &sends)
     }
 
     /// Whether a packet that reached the element's `port` at `at_ms`, out of
