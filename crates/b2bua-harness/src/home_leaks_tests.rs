@@ -151,3 +151,37 @@ fn a_callers_identifiers_cross_only_inside_the_call_mark_and_its_branch_never() 
     let leaks = check().leaks(&[caller_invite(), (at(HOME_B), at(BOB), tag_in_body)]);
     assert!(leaks.iter().any(|l| matches!(l, Leak::Caller { what: "From-tag", .. })));
 }
+
+/// An INVITE from `via_host` to `ruri`, its To `to` and its Contact
+/// `contact`, its Call-ID, From-tag and branch minted from `id`.
+fn addressed(id: &str, via_host: &str, (ruri, to): (&str, &str), contact: &str) -> Vec<u8> {
+    format!(
+        "INVITE {ruri} SIP/2.0\r\n\
+         Via: SIP/2.0/UDP {via_host};branch=z9hG4bK{id}\r\n\
+         Max-Forwards: 70\r\n\
+         From: <sip:5552000@example.invalid>;tag=tag-{id}\r\n\
+         To: {to}\r\n\
+         Call-ID: {id}@example.invalid\r\n\
+         CSeq: 1 INVITE\r\n\
+         Contact: <sip:{contact}>\r\n\
+         Content-Length: 0\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+#[test]
+fn what_a_caller_wrote_of_the_node_crosses_in_its_to_and_request_uri_alone() {
+    let (ruri, to) = (format!("sip:1555@{HOME_A}"), format!("<sip:1555@{HOME_A}>"));
+    let caller = (at(ALICE), at(HOME_A), addressed("caller", ALICE, (&ruri, &to), ALICE));
+    let relay = |target: (&str, &str), contact| {
+        (at(HOME_B), at(BOB), addressed("minted", HOME_B, target, contact))
+    };
+    let trace = [caller.clone(), relay((&ruri, &to), HOME_B)];
+    assert_eq!(check().leaks(&trace), vec![], "her To and Request-URI, as she wrote them");
+    let contact = relay(("sip:1555@198.51.100.1", &to), HOME_A);
+    let leaks = check().leaks(&[caller.clone(), contact]);
+    assert_eq!(leaks.len(), 1, "a Contact naming the north home is the stack's: {leaks:?}");
+    let rewritten = relay(("sip:1555@198.51.100.1", "<sip:1555@192.0.2.10>"), HOME_B);
+    let leaks = check().leaks(&[caller, rewritten]);
+    assert_eq!(leaks.len(), 1, "a To other than hers is the stack's: {leaks:?}");
+}

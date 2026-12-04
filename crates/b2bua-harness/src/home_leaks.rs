@@ -9,7 +9,10 @@
 //! - **socket**: the home it left from or reached is that network's;
 //! - **address**: no other home's address or name in any header or body,
 //!   but the address field of a description's `o=` line, which states the
-//!   description's originator and no route (RFC 4566 §5.2);
+//!   description's originator and no route (RFC 4566 §5.2), and what a
+//!   caller of another network wrote, relayed as written (ADR-0077 §2): its
+//!   INVITE's To at the head of a To value, and its Request-URI on a request
+//!   line stating exactly it;
 //! - **caller**: the Call-ID, From-tag and top Via branch of each caller's
 //!   initial INVITE, on any other network than the caller's, appear only
 //!   inside this stack's call mark, the Via's `cr` and the Contact's
@@ -57,13 +60,17 @@ pub enum Leak {
     Caller { at: usize, what: &'static str, value: String },
 }
 
-/// A caller's identifiers: what its initial INVITE minted, and the network
-/// it lives on.
+/// A caller's identifiers: what its initial INVITE minted, what it wrote of
+/// the party it called, and the network it lives on.
 struct Caller {
     network: usize,
     call_id: String,
     from_tag: Option<String>,
     branch: Option<String>,
+    /// The INVITE's To value, as written.
+    to: String,
+    /// The INVITE's Request-URI, as written.
+    request_uri: String,
 }
 
 impl HomeLeaks {
@@ -103,7 +110,11 @@ impl HomeLeaks {
                 continue;
             }
             let text = String::from_utf8_lossy(raw);
-            leaks.extend(self.addresses(at, network, &text));
+            let relayed = callers
+                .iter()
+                .filter(|caller| caller.network != network)
+                .fold(text.to_string(), |text, caller| without_callers_text(&text, caller));
+            leaks.extend(self.addresses(at, network, &relayed));
             let asked = asking_request(&trace[..at], (*from, *to), raw);
             let unasked = |leak: &Leak| match (leak, &asked) {
                 (Leak::Caller { value, .. }, Some(asked)) => !asked.contains(value.as_str()),
@@ -156,11 +167,14 @@ impl HomeLeaks {
             if *req.method() != sip_message::Method::Invite || req.to().tag().is_some() {
                 continue;
             }
+            let text = String::from_utf8_lossy(raw);
             callers.push(Caller {
                 network,
                 call_id: req.call_id().as_str().to_string(),
                 from_tag: req.from().tag().map(str::to_string),
                 branch: req.top_via().branch().map(str::to_string),
+                to: header_values(&text, "to").next().unwrap_or_default().to_string(),
+                request_uri: text.split(' ').nth(1).unwrap_or_default().to_string(),
             });
         }
         callers
@@ -242,6 +256,48 @@ fn without_dialled_call_id(text: &str, caller: &str) -> String {
             !(named && is_dialled_call_id(value.trim(), caller))
         })
         .collect()
+}
+
+/// The value of each header line of `text` named `name` (any case, or its
+/// compact form for `to`), trimmed, in order; the body is not read.
+fn header_values<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+    let compact = (name == "to").then_some("t");
+    text.split("\r\n").skip(1).take_while(|line| !line.is_empty()).filter_map(move |line| {
+        let (named, value) = line.split_once(':')?;
+        let named = named.trim();
+        (named.eq_ignore_ascii_case(name) || Some(named) == compact).then_some(value.trim())
+    })
+}
+
+/// `text` without what `caller` wrote that this stack relays as written
+/// (ADR-0077 §2): its Request-URI on a request line stating exactly it, and
+/// its To at the head of a To header's value; the rest of each line, and
+/// every other line, kept.
+fn without_callers_text(text: &str, caller: &Caller) -> String {
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((text, ""));
+    let mut lines = head.split("\r\n");
+    let mut kept = Vec::new();
+    if let Some(first) = lines.next() {
+        let mut parts = first.splitn(3, ' ');
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(method), Some(uri), Some(version))
+                if !caller.request_uri.is_empty() && uri == caller.request_uri =>
+            {
+                kept.push(format!("{method} {version}"));
+            }
+            _ => kept.push(first.to_string()),
+        }
+    }
+    for line in lines {
+        let relayed = line.split_once(':').and_then(|(name, value)| {
+            let named = name.trim();
+            let is_to = named.eq_ignore_ascii_case("to") || named == "t";
+            let rest = value.trim_start().strip_prefix(caller.to.as_str())?;
+            (is_to && !caller.to.is_empty()).then(|| format!("{name}:{rest}"))
+        });
+        kept.push(relayed.unwrap_or_else(|| line.to_string()));
+    }
+    format!("{}\r\n\r\n{body}", kept.join("\r\n"))
 }
 
 /// `text` with the value of every call-mark parameter removed.
