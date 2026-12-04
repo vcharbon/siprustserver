@@ -87,6 +87,24 @@ fn a_bare_caller_ack_of_an_outer_offer_is_answered_from_its_address() {
     assert_eq!(connections(&ack), vec![OUTER.to_string()]);
 }
 
+/// alice made no offer and supports 100rel; bob's reliable 183 offers and his
+/// 2xx confirms the dialog before alice's PRACK, so his offer is left to the
+/// ACK; alice ACKs
+/// with no answer: the PRACK owed to bob answers his offer rejecting every
+/// stream, from the outer home (RFC 3262 §5, RFC 3264 §6).
+#[test]
+fn a_prack_left_to_a_bare_ack_on_the_outer_home_answers_from_its_address() {
+    let caller =
+        Driver::new().with_offerless_caller().with_caller_lines(&[("Supported", "100rel")]);
+    let driver = bob_on_outer(caller);
+    let mut call = ringing(&driver);
+    call.run([Step::AnswersReliably("b-1", 183), Step::Answers("b-1", 200)]);
+    let turn = call.turned(Step::AliceAcks);
+    let prack = turn.request_to("b-1", "PRACK").expect("the PRACK owed to bob");
+    assert!(String::from_utf8_lossy(prack.body()).contains("m=audio 0 "), "every stream rejected");
+    assert_eq!(connections(&prack), vec![OUTER.to_string()]);
+}
+
 /// The `/call/refer` consult allowing bob's transfer to carol.
 fn allowed() -> Step {
     let target = serde_json::json!({"destination": {"host": "127.0.0.1", "port": 5071}});
