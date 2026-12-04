@@ -248,3 +248,32 @@ async fn a_re_invite_left_open_takes_its_487_at_the_release_naming_its_home() {
     let _ = node.events();
     end_both(node, Invites::Reinvite).await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_re_invite_left_open_on_the_second_home_takes_its_200_alone_from_it_at_the_bound() {
+    let open = TransactionConfig { consumer_ends_cancelled_reinvite: true, ..held() };
+    let mut node =
+        both_cancelled("homes-collision-reinvite-second", open, Invites::Reinvite, First::Other)
+            .await;
+    let release = node.txn.release_cancel(SHARED, "peer", 2, CancelledInvite::End);
+    assert_eq!(release.await, Ok(true));
+    elapse_ms(10).await;
+    let other = node.other_received();
+    assert_eq!(wire_of(&other), ["200 CANCEL", "487 INVITE"], "the 487 at the release");
+    assert_all_from(FIRST, &other);
+    assert!(node.received().is_empty());
+
+    elapse_ms(200).await;
+    let peer_ok = node.received();
+    assert_eq!(wire_of(&peer_ok), ["200 CANCEL"], "the peer's 200 alone at the bound");
+    assert_all_from_second(&peer_ok);
+    let release = node.txn.release_cancel_on(SHARED, "peer", 2, CancelledInvite::End, ON_SECOND);
+    assert_eq!(release.await, Ok(true));
+    elapse_ms(10).await;
+    let peer = node.received();
+    assert_eq!(wire_of(&peer), ["487 INVITE"], "the peer's 487 at its own release");
+    assert_all_from_second(&peer);
+    assert!(node.other_received().is_empty());
+    let _ = node.events();
+    end_both(node, Invites::Reinvite).await;
+}

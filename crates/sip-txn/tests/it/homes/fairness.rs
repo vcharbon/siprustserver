@@ -1,6 +1,7 @@
 //! A flood that holds the first home's inbound queue non-empty never starves
-//! the second: the layer takes the homes in turn, so a request arriving on
-//! the second home while the flood lasts is taken within a few datagrams.
+//! the second: a request arriving on the second home while the flood lasts is
+//! taken before the flood ends, and before the first home has yielded more
+//! than [`COOP_BUDGET`] of the flood's datagrams past its arrival.
 //!
 //! The flood holds the paused runtime busy, so the clock moves only where the
 //! test advances it, and the test waits by yielding: each yield lets the
