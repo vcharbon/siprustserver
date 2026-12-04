@@ -48,6 +48,14 @@ describe("a media line's summary", () => {
     expect(readMediaSummary([{ media: STATED }])).toBeUndefined()
   })
 
+  it("is failing where its line fails, whatever band the detail states, and the figures' band where it passes", () => {
+    const normal = { ...STATED, band: "normal" }
+    const answered = (summed: unknown, answer: string) => ({ ...media({ media: summed }), answer })
+    expect(mediaSummaryOf([answered(normal, "fail")])?.band).toBe("failing")
+    expect(mediaSummaryOf([answered(normal, "pass")])?.band).toBe("normal")
+    expect(mediaSummaryOf([answered(STATED, "pass")])?.band).toBe("degraded")
+  })
+
   it("is read off the line named media alone, the first that reads", () => {
     expect(mediaSummaryOf([media({ media: STATED }, "relay")])).toBeUndefined()
     const failing = { ...STATED, band: "failing" }

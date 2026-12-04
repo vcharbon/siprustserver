@@ -328,6 +328,15 @@ describe("the media facets of a run", () => {
     expect(of({ media: ["failing"], statuses: ["fail"] })).toEqual(["fam-a/two"])
   })
 
+  it("count a call whose media line fails under failing, whatever band its detail states", () => {
+    const stored: Campaign = {
+      ...VIEW,
+      runs: [run(1, { "lane-x": [{ ...failed("fam-a/one", check("media", "stream 0", "2 outcomes")), status: "fail", lines: [media("fail", "normal")] }] })]
+    }
+    expect(facets(stored, 1, undefined, ALL_FILTERS, NO_SELECTION).media).toEqual([{ band: "failing", calls: 1 }])
+    expect(facets(stored, 1, undefined, ALL_FILTERS, { ...NO_SELECTION, media: ["normal"] }).matching).toEqual([])
+  })
+
   it("count no band for a run stored before media summaries, nor for one that does not read", () => {
     const before: Campaign = {
       ...VIEW,

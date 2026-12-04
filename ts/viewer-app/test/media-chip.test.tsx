@@ -96,6 +96,14 @@ describe("a cell's media chip", () => {
     })
   })
 
+  it("is toned failing beside a failing line, whatever band its detail states", () => {
+    const failing: VerificationLine = { ...mediaLine({ failures: [0], media: SUMMED }), answer: "fail" }
+    const markup = renderToStaticMarkup(<MediaChip lines={[failing]} />)
+    expect(markup).toContain('class="tag media-band cp-media missing"')
+    expect(markup).not.toContain("matched")
+    expect(markup).toContain('title="media failing:')
+  })
+
   it("renders nothing for a cell with no line, no detail or a summary that does not read", () => {
     for (const lines of [undefined, [], [mediaLine(null)], [mediaLine({ media: { ...SUMMED, streams: "2" } })]]) {
       expect(renderToStaticMarkup(<MediaChip lines={lines} />)).toBe("")

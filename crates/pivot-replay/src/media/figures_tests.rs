@@ -388,7 +388,7 @@ fn with_an_event(lost: &[u16]) -> MediaTrace {
 }
 
 /// [`runs`], Alice's stream scripted with one event of 8 packets at 200 ms.
-fn runs_with_an_event() -> Vec<LegRun> {
+pub(crate) fn runs_with_an_event() -> Vec<LegRun> {
     let mut runs = runs(10_000);
     runs[0].plan.plays[0].stream.telephone_events =
         vec![pivot_schema::media::StreamEvent { at_us: 200_000, packets: 8 }];
@@ -417,27 +417,69 @@ fn an_event_the_script_did_not_play_states_no_digit() {
     );
 }
 
+/// The event of code `event` that a listener heard from source `ssrc`, its
+/// end arrived where `ended`.
+pub(crate) fn heard_code(ssrc: u32, event: u8, ended: bool) -> HeardEvent {
+    HeardEvent { ssrc: rtp_wire::Ssrc::new(ssrc), event, volume: 10, duration: 800, ended }
+}
+
+/// `runs` with leg `leg`'s endpoint having heard `heard`, as the director
+/// hands it on.
+pub(crate) fn hearing(runs: &mut [LegRun], leg: usize, heard: Vec<HeardEvent>) {
+    runs[leg].heard_events = heard;
+}
+
+/// The events leg `leg` of `runs` heard, as `media.json` states them.
+fn heard_by(runs: &[LegRun], leg: usize) -> serde_json::Value {
+    let figures = figures_of(&trace(&sent_and_relayed(10, &heard_but(10, &[]))), runs);
+    serde_json::to_value(&figures.legs[leg]).unwrap()["heard_events"].clone()
+}
+
 #[test]
-fn a_leg_hearing_an_event_states_its_digit_where_an_endpoint_sent_it() {
+fn a_heard_event_states_the_digit_its_source_s_script_played_where_it_heard_that_one() {
+    let mut runs = runs_with_an_event();
+    hearing(&mut runs, 1, vec![heard_code(0xA, script::EVENT_DIGIT, true)]);
+    assert_eq!(heard_by(&runs, 1), serde_json::json!([{"digit": 1, "ended": true}]));
+    assert_eq!(heard_by(&runs, 0), serde_json::Value::Null, "Alice heard none");
+}
+
+#[test]
+fn a_heard_event_other_than_the_one_its_source_s_script_played_states_no_digit_and_says_so() {
+    let mut runs = runs_with_an_event();
+    hearing(&mut runs, 1, vec![heard_code(0xA, 7, true)]);
+    assert_eq!(heard_by(&runs, 1), serde_json::json!([{"ended": true, "unexpected": true}]));
+}
+
+#[test]
+fn a_heard_event_on_a_stream_whose_script_played_none_states_no_digit_and_says_so() {
     let mut runs = runs(10_000);
-    let heard = |ssrc: u32, event: u8, ended: bool| HeardEvent {
-        ssrc: rtp_wire::Ssrc::new(ssrc),
-        event,
-        volume: 10,
-        duration: 800,
-        ended,
-    };
-    runs[1].heard_events = vec![heard(0xA, 1, true), heard(0xF, 9, false)];
-    let figures = figures_of(&trace(&sent_and_relayed(10, &heard_but(10, &[]))), &runs);
-    assert_eq!(
-        figures.legs[1].heard_events,
-        [
-            HeardEventFigures { digit: Some(1), ended: true },
-            HeardEventFigures { digit: None, ended: false }
-        ],
-        "Alice's endpoint sent 0xA; no endpoint sent 0xF"
-    );
-    assert_eq!(figures.legs[0].heard_events, []);
+    hearing(&mut runs, 1, vec![heard_code(0xA, 9, true)]);
+    assert_eq!(heard_by(&runs, 1), serde_json::json!([{"ended": true, "unexpected": true}]));
+}
+
+#[test]
+fn a_heard_event_from_a_source_no_endpoint_sent_states_no_digit_and_says_so() {
+    let mut runs = runs_with_an_event();
+    hearing(&mut runs, 1, vec![heard_code(0xF, script::EVENT_DIGIT, false)]);
+    assert_eq!(heard_by(&runs, 1), serde_json::json!([{"ended": false, "unexpected": true}]));
+}
+
+#[test]
+fn the_longest_run_lost_is_broken_where_the_sender_itself_paused() {
+    let sent = (0..20u16).map(|seq| {
+        let at = if seq < 10 { u64::from(seq) * 20 } else { 2_000 + u64::from(seq - 10) * 20 };
+        (ALICE, RELAY_A, 0xA, seq, at)
+    });
+    let lost = [7u16, 8, 9, 10, 11, 12];
+    let relayed: Vec<_> = sent
+        .clone()
+        .filter(|r| !lost.contains(&r.3))
+        .map(|(_, _, ssrc, seq, at)| (RELAY_B, BOB, ssrc, seq, at + 1))
+        .collect();
+    let mut records: Vec<_> = sent.chain(relayed).collect();
+    records.sort_by_key(|r| r.4);
+    let s = figures_of(&trace(&records), &runs(10_000)).streams.remove(0);
+    assert_eq!((s.lost_ms, s.longest_lost_ms), (120, 60), "3 lost before 180 ms, 3 after 2000 ms");
 }
 
 #[test]
