@@ -57,7 +57,9 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    answer still answers it). Before the 2xx the early dialog in force answers it, the others each
    for itself alone; a later answer changing it, or the dialog that gives it, opens an exchange
    at its send. A dialog loses its place one way, whichever takes it: another dialog attached in
-   its place, its 199, a failure final to the INVITE, another dialog's 2xx. From then it answers
+   its place; its end, by its 199 (RFC 6228) or by a failure final to the INVITE, the INVITE's
+   one final on the leg, which ends every live early dialog (RFC 3261 §12.3, §13.2.2.3); another
+   dialog's 2xx. From then it answers
    for itself alone: what an element owes or withholds on its port no longer follows it, and the
    caller sends under it only while it is displaced and live; once no dialog is left nothing is
    in force, its address out of force past the grace, toward either end: a packet sent to
@@ -68,9 +70,8 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    B2BUA's anchor compares the same, written apart) and on a new claim. A provisional whose
    audio line is refused (port 0) states nothing to the order of the early dialogs, as one
    with no description, and stays its dialog's own answer, which that dialog's 2xx repeating
-   no description puts in force; a final answer refusing it answers its offer. An early dialog ends
-   at its 199 (RFC 6228) and at a failure final to the INVITE (RFC 3261 §12.3); such a final,
-   before any 2xx, also ends the session until an initial INVITE retries the Call-ID (§8.1.3.5,
+   no description puts in force; a final answer refusing it answers its offer. A failure final
+   before any 2xx also ends the session until an initial INVITE retries the Call-ID (§8.1.3.5,
    §22.2); an answered call ends at its BYE. Once an offerless INVITE's exchange completed, a
    response's description in that dialog offers nothing (§13.3.1.4).
 6. **The gate is the RFC audit's.** At `finish`, and in the Drop backstop of a run that never

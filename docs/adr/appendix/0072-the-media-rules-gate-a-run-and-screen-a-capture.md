@@ -85,6 +85,16 @@ packet's source.
   closer together than that owes nothing between them.
 - **A fork that lost, after the 2xx.** Its end by the answer to the CANCEL or BYE the B2BUA
   sends it is not read: what it sends while the call lasts is charged nothing.
+- **A branch's failure final a forking proxy absorbs.** A session that holds the hop behind a
+  forking proxy (one session per Call-ID, §5) reads a branch's failure final the proxy keeps
+  (RFC 3261 §16.7) as the INVITE's failure: every live early dialog ends there, and a caller
+  who goes on with the branch that is left is charged `media-address`.
+- **A provisional reordered after its INVITE's failure final** states its dialog again: read
+  after the final, it puts that dialog's answer in force as before it, and a relay that goes on
+  sending to that dialog is charged nothing.
+- **An offer answered inside an early dialog that is not attached** (an UPDATE, RFC 3311) is
+  read as an exchange both its ends follow: what an element owes and withholds on its port then
+  follows that dialog's answer, where the B2BUA's anchor keeps the dialog it attached.
 - **A message never delivered** is known to its taker from its send: in a lossy trace an
   element is held to a provisional it never received, a charge on a correct element.
 - **An address that is no IP literal** (a domain name, RFC 4566 §5.7) states no address the
@@ -141,10 +151,11 @@ packet's source.
 - **A party's breach through a relay.** A copy equal to its packet does not raise again a fact the
   packet raised: the breach is charged once, to the party; a fact only the copy shows (a gap the
   relay made beside the party's own) is charged to the element by name.
-- **A forked call.** One branch fails with a 486 its proxy absorbs, another answers: the failure
-  refuses the offer for its own dialog, the 2xx answers it, and the call ends at its BYE. A
-  branch that answered with early media and then failed keeps its answer in force, and a forked
-  offer is known at its first delivery, to whichever branch.
+- **A forked call.** One branch fails with a 486 its proxy absorbs before any branch answered
+  early, another answers: the failure refuses the offer for its own dialog, the 2xx answers it,
+  and the call ends at its BYE. A failure final read once a branch answered early ends every
+  live early dialog (§5): nothing is in force until a later answer, the absorbed final being a
+  limit (above). A forked offer is known at its first delivery, to whichever branch.
 - **Early dialogs through a relay.** Before the 2xx one early dialog at most is in force for the
   relay's side toward the forks: that side follows it, and the relay owes its party's packets
   alone. Another fork speaks under its own answer, narrowed by its own `P-Early-Media`: charged
