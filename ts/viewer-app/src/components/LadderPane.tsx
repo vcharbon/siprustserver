@@ -3,7 +3,8 @@
  *
  * Three slots, in order, each its own element so a host can line them up
  * across panes: `.pane-controls` (copy, legends, warnings, the caller's own
- * controls), `.pane-detail` (the selected message) and `.ladder-scroll`.
+ * controls), `.pane-detail` (the selected message) and `.ladder-scroll`; under
+ * them the line reading the run's streams, where the ladder draws any.
  */
 import {
   CallLegend,
@@ -12,7 +13,8 @@ import {
   LadderLegend,
   type LadderEvent,
   type LadderLayout,
-  type LadderMark
+  type LadderMark,
+  RunMediaLegend
 } from "@sip/viewer-core"
 import type { JSX, ReactNode } from "react"
 import { CopyText } from "./CopyText.tsx"
@@ -95,6 +97,7 @@ export const LadderPane = (
           marksById={marksById}
         />
       </div>
+      <RunMediaLegend layout={layout} />
     </section>
   )
 }

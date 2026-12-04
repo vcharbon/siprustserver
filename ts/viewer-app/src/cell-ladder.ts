@@ -32,7 +32,7 @@ export const cellLadder = (
     subtitle: [
       `${recording.legs.length} legs`,
       `${recording.messages.length} messages`,
-      judged === undefined ? undefined : `${judged} streams`
+      judged === undefined ? undefined : `${judged} ${judged === 1 ? "stream" : "streams"}`
     ].filter((part) => part !== undefined).join(" · "),
     media: media?.media === undefined ? undefined : media.streams
   })

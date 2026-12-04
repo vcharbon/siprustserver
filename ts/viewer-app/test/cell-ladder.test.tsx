@@ -8,6 +8,7 @@ import { buildRecordingLayout, parseRecording } from "@sip/viewer-core"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { cellLadder } from "../src/cell-ladder.ts"
+import { LadderPane } from "../src/components/LadderPane.tsx"
 import { ReplayMedia } from "../src/components/ReplayMedia.tsx"
 import { loadSide } from "../src/side.ts"
 
@@ -59,7 +60,9 @@ const plain = () =>
 describe("a campaign cell's ladder", () => {
   it("stands the streams of its bundle's report among the messages, counting them in its head", () => {
     const { layout, media } = cellLadder(detail({ media: REPORT }), "cell-1")
-    expect(layout.subtitle).toBe("2 legs · 4 messages · 1 streams")
+    expect(layout.subtitle).toBe("2 legs · 4 messages · 1 stream")
+    expect(cellLadder(detail({ media: { ...REPORT, figures: { legs: [], streams: [] } } }), "cell-1").layout.subtitle)
+      .toBe("2 legs · 4 messages · 0 streams")
     expect(layout.media?.rows.map((row) => [row.id, row.atMs])).toEqual([
       ["run:s0:start", 51],
       ["run:s0:first-heard", 52],
@@ -104,6 +107,25 @@ describe("the report's tables in the call details", () => {
     expect(markup).not.toContain("<h4>")
     expect(markup).not.toContain("bundle")
     expect(markup).not.toContain("media-lines")
+  })
+})
+
+describe("the ladder's pane", () => {
+  const pane = (media: Record<string, unknown>) =>
+    renderToStaticMarkup(
+      <LadderPane layout={cellLadder(detail(media), "cell-1").layout} selectedId={undefined} onSelect={() => undefined} />
+    )
+
+  it("reads the streams' bars in one line under a ladder that draws them", () => {
+    const markup = pane({ media: REPORT })
+    expect(markup).toContain("fv-media-legend")
+    expect(markup.indexOf("fv-media-legend")).toBeGreaterThan(markup.indexOf("ladder-scroll"))
+    expect(markup).toContain("> sent<")
+    expect(markup).toContain("> heard<")
+  })
+
+  it("has no such line under a ladder with no stream", () => {
+    expect(pane({})).not.toContain("fv-media-legend")
   })
 })
 
