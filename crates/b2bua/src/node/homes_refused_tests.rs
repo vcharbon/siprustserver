@@ -138,6 +138,15 @@ async fn one_stated_home_on_one_endpoint_spawns() {
     assert!(spawned.is_ok(), "one home on one endpoint");
 }
 
+/// The south home's endpoint bound to the IPv4-mapped IPv6 spelling of the
+/// south address, on a dual-stack socket: its home's.
+#[test]
+fn an_endpoint_bound_to_its_homes_mapped_address_is_its_homes() {
+    let mapped = SocketAddr::from((std::net::Ipv4Addr::from(SOUTH.0).to_ipv6_mapped(), SOUTH.1));
+    let bound = [SocketAddr::from(NORTH), mapped];
+    assert_eq!(super::check_bound(&config(), bound.into_iter()), Ok(()));
+}
+
 #[test]
 fn an_endpoint_bound_to_a_wildcard_on_its_homes_port_is_its_homes() {
     let wildcard = SocketAddr::from(([0, 0, 0, 0], 5060));
