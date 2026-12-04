@@ -648,8 +648,8 @@ fn the_dialog_attached_on_the_callers_leg_holds_the_relay_to_the_answer_it_repea
 /// stream. The exchange that change opens is under way from that message's
 /// send to its delivery at `delivered_ms`, else its send, plus the grace,
 /// 0 here. The newly attached dialog's party (fork B, or fork A still)
-/// sends from 410 to 700, past that message's own millisecond, and the
-/// relay keeps all of it.
+/// sends from 400, that message's own millisecond, to 700, and the relay
+/// keeps all of it.
 fn attached_changes_and_is_kept(callers_leg: bool, delivered_ms: Option<u64>) -> Report {
     let at = |sent_ms: u64| Instants { sent_ms, delivered_ms: Some(sent_ms + 100) };
     let (session, change, sender) = match callers_leg {
@@ -671,7 +671,7 @@ fn attached_changes_and_is_kept(callers_leg: bool, delivered_ms: Option<u64>) ->
         (ALICE_SESSION, relay_a1, at(210)),
         (session, change, Instants { sent_ms: 400, delivered_ms }),
     ]);
-    judged(spurt(sender, SIDE_B, 0xb, (410, 700)), signalling, true)
+    judged(spurt(sender, SIDE_B, 0xb, (400, 700)), signalling, true)
 }
 
 /// The exchange a change of the dialog attached opens closes at its own
@@ -679,7 +679,9 @@ fn attached_changes_and_is_kept(callers_leg: bool, delivered_ms: Option<u64>) ->
 /// message, on either leg: what of its party's reaches the relay inside
 /// that window (each packet a millisecond after its send) the relay owed
 /// nothing, a note; what reaches it after, the relay owed. Delivered at
-/// 500, the five sent from 410 to 490 are inside; never delivered, none is.
+/// 500, the five sent from 400 to 480 are inside. Never delivered, the
+/// window closes at 400 and none is: the one sent at 400 reaches the relay
+/// at 401, past it.
 #[test]
 fn a_change_of_the_dialog_attached_is_under_way_until_its_message_is_known() {
     let legs = [false, true];
