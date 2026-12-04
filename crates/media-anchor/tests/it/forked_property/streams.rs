@@ -25,11 +25,18 @@
 //!
 //! Every other stream, and every stream after the answer, stays gated; the
 //! sets of streams never meet.
+//!
+//! The players' own records judge the relay apart from the media rules,
+//! which read the caller's leg from its own signalling alone (ADR-0072's
+//! appendix, Limits): the caller hears no stream a fork played while not
+//! attached, and every packet of each stream a fork played while attached,
+//! which the table lets cross; a fork hears no stream of the caller's but
+//! those she played toward its own address.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 
-use media_harness::player::{Player, Script, Sent, Verb};
+use media_harness::player::{Heard, Player, Script, Sent, Verb};
 use scenario_harness::{Harness, RunReport, WaiverScope};
 use tokio::task::JoinHandle;
 
@@ -48,7 +55,10 @@ pub type Toward = (SocketAddr, bool);
 /// Each party's last play, by the player's index (the caller's apart), and
 /// the SSRCs of every stream played while not attached, while attached, by
 /// a returned dialog, by the caller, and by the caller before the answer
-/// and after it.
+/// and after it. Apart from those sets: every fork stream played while not
+/// attached, returned or not (`aside`), every one played while attached
+/// (`owed`), each caller's stream with the callee side's address she played
+/// it toward, and the packets each stream sent.
 #[derive(Debug, Default)]
 pub struct Streams {
     last: Vec<Option<Under>>,
@@ -59,7 +69,14 @@ pub struct Streams {
     caller: BTreeSet<u32>,
     caller_early: BTreeSet<u32>,
     caller_answered: BTreeSet<u32>,
+    aside: BTreeSet<u32>,
+    owed: BTreeSet<u32>,
+    toward: BTreeMap<u32, SocketAddr>,
+    sent: BTreeMap<u32, u64>,
 }
+
+/// A play under way, and the SSRC of its stream.
+pub type Play = (JoinHandle<Sent>, u32);
 
 /// `player`'s play of `samples` to `to`, a new stream (its SSRC then) when
 /// `restart`.
@@ -91,7 +108,7 @@ impl Streams {
         player: &Player,
         under: Under,
         said: (Vec<i16>, SocketAddr),
-    ) -> JoinHandle<Sent> {
+    ) -> Play {
         if self.last.len() <= fork {
             self.last.resize(fork + 1, None);
         }
@@ -100,6 +117,10 @@ impl Streams {
         if let Some(slot) = self.last.get_mut(fork) {
             *slot = Some(under);
         }
+        match under.0 {
+            true => self.owed.insert(ssrc),
+            false => self.aside.insert(ssrc),
+        };
         match under {
             (_, true) => {
                 if self.returned.insert(ssrc) {
@@ -113,7 +134,7 @@ impl Streams {
                 self.detached.insert(ssrc);
             }
         }
-        play
+        (play, ssrc)
     }
 
     /// The caller, on `player`, plays `samples` to `to`, `toward` the callee
@@ -124,16 +145,62 @@ impl Streams {
         player: &Player,
         toward: Toward,
         said: (Vec<i16>, SocketAddr),
-    ) -> JoinHandle<Sent> {
+    ) -> Play {
         let restart = self.caller_last.is_some_and(|was| was != toward);
         let (play, ssrc) = played(player, restart, said);
         self.caller_last = Some(toward);
         self.caller.insert(ssrc);
+        self.toward.insert(ssrc, toward.0);
         match toward.1 {
             true => self.caller_answered.insert(ssrc),
             false => self.caller_early.insert(ssrc),
         };
-        play
+        (play, ssrc)
+    }
+
+    /// The stream `ssrc` sent `sent` in one more play.
+    pub fn sent(&mut self, ssrc: u32, sent: Sent) {
+        *self.sent.entry(ssrc).or_default() += sent.packets;
+    }
+
+    /// What the players heard against what was played: the caller, as
+    /// `alice`, no stream a fork played while not attached and every packet
+    /// of each it played while attached; each fork's player, as its address
+    /// and what it heard in `forks`, no stream of the caller's she played
+    /// toward another address; no player more sources than it keeps.
+    pub fn assert_heard(&self, alice: &Heard, forks: &[(SocketAddr, Heard)]) {
+        assert_eq!(alice.refused_sources, 0, "the caller heard more sources than she keeps");
+        for (at, h) in forks {
+            assert_eq!(h.refused_sources, 0, "the fork at {at} heard more sources than it keeps");
+        }
+        let heard = |h: &Heard| -> BTreeMap<u32, u64> {
+            h.streams.iter().map(|s| (s.ssrc.get(), s.packets)).collect()
+        };
+        let by_alice = heard(alice);
+        for (ssrc, packets) in &by_alice {
+            assert!(
+                !self.aside.contains(ssrc),
+                "the caller heard a stream of a fork not attached: SSRC {ssrc:#x}, {packets} packets"
+            );
+        }
+        for ssrc in &self.owed {
+            let (got, sent) = (by_alice.get(ssrc).copied(), self.sent.get(ssrc).copied());
+            assert_eq!(
+                got.unwrap_or_default(),
+                sent.unwrap_or_default(),
+                "the caller heard of an attached fork's stream SSRC {ssrc:#x} other than it sent"
+            );
+        }
+        for (at, by_fork) in forks {
+            for ssrc in heard(by_fork).keys() {
+                let toward = self.toward.get(ssrc);
+                assert!(
+                    toward.is_none_or(|toward| toward == at),
+                    "a fork heard the caller's stream played toward {toward:?}: the fork at {at}, \
+                     SSRC {ssrc:#x}"
+                );
+            }
+        }
     }
 
     /// The streams waived never carry a packet played under another set, and

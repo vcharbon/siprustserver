@@ -15,8 +15,9 @@
 //! change and never else, and that the dialogs the table drops and each
 //! closing of the callee side are counted. The parties speak as their
 //! directions allow while one of the forks is attached, so the media rules
-//! judge every relay decision. Each case runs a full call, terminated and
-//! reaped, the RFC audit on.
+//! judge the relay's decisions, and the players' own records judge what
+//! crossed where the rules cannot see it ([`streams`], [`faults`]). Each
+//! case runs a full call, terminated and reaped, the RFC audit on.
 //!
 //! `FORKED_PROPERTY_SEED=n` runs case `n` alone; else the cases
 //! `0..FORKED_PROPERTY_CASES` (default [`CASES`]) run in turn.
@@ -443,8 +444,8 @@ async fn speak(
         }
     }
     forked.anchored.scene.h.advance(std::time::Duration::from_secs(2)).await;
-    for play in plays {
-        play.await.unwrap();
+    for (play, ssrc) in plays {
+        streams.sent(ssrc, play.await.unwrap());
     }
     forked.anchored.scene.h.advance(HOP * 2).await;
 }
@@ -640,9 +641,13 @@ async fn run(
     }
     eprintln!("forked property {label}: {:?}", case.steps);
     streams.assert_apart();
-    for player in std::iter::once(alice).chain(retired).chain(voices.0) {
-        player.stop().await;
+    let by_alice = alice.stop().await;
+    let mut by_forks = Vec::new();
+    for player in retired.into_iter().chain(voices.0) {
+        let at = player.local_addr();
+        by_forks.push((at, player.stop().await));
     }
+    streams.assert_heard(&by_alice, &by_forks);
     if let Some(mut dialog) = answered {
         forked.anchored.scene.hangup(&mut dialog).await;
     }
