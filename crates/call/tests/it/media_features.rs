@@ -2,7 +2,9 @@
 //! combination of the media sources, what crosses before the answer and the
 //! relay interfaces survives encode→decode, whichever of them a route leaves
 //! out, and each record of `media_features/records.hex` decodes to the
-//! features its line names and encodes to its own bytes.
+//! features its line names and encodes to its own bytes. In JSON a route's
+//! features name their fields: each of `media_features/features.jsonl`
+//! reads back and writes again to itself.
 
 use crate::common::representative_call;
 use call::features::{
@@ -52,8 +54,9 @@ fn interfaces_stated_for_one_side_decode_on_that_side_alone() {
     }
 }
 
-/// The interfaces are each route's own and named on the wire by side; a
-/// route stating none writes nothing of them.
+/// The interfaces are each route's own and named in JSON by side; a route
+/// stating none writes nothing of them, and one stating them alone writes
+/// no other media field.
 #[test]
 fn the_interfaces_are_each_routes_own_and_absent_when_unstated() {
     let mut standing = representative_call().features.expect("features");
@@ -64,6 +67,9 @@ fn the_interfaces_are_each_routes_own_and_absent_when_unstated() {
     let stated = serde_json::to_string(&standing).unwrap();
     let wire = r#""media_interfaces":{"caller":"inner","callee":null}"#;
     assert!(stated.contains(wire), "{stated}");
+    for absent in ["media_sources", "media_before_answer"] {
+        assert!(!stated.contains(absent), "{absent}: {stated}");
+    }
     let mut later = representative_call().features.expect("features");
     later.latch_call_lifetime(Some(&standing));
     assert_eq!(later.media_interfaces, None);
@@ -86,6 +92,24 @@ fn each_record_decodes_to_the_media_features_it_names_and_encodes_to_its_own_byt
         let features = call.features.as_ref().expect("each record has features");
         assert_eq!(media_kind(features), kind, "{shape}");
         assert!(codec.encode(&call).unwrap() == bytes, "{shape} {kind}: other bytes");
+    }
+}
+
+/// The features' JSON, one a line: the shape and the media features as in
+/// [`RECORDS`], `before` naming what crosses before the answer alone, the
+/// JSON.
+const FEATURES_JSON: &str = include_str!("media_features/features.jsonl");
+
+/// Each JSON reads back to the media features its line names and writes
+/// again to itself: an absent media field is left out, whichever follows.
+#[test]
+fn each_features_json_reads_to_the_media_features_it_names_and_writes_to_itself() {
+    for line in FEATURES_JSON.lines() {
+        let (shape, kind, json) = fields(line);
+        let features: FeatureActivations =
+            serde_json::from_str(json).unwrap_or_else(|e| panic!("{shape} {kind}: {e}"));
+        assert_eq!(media_kind(&features), kind, "{shape}");
+        assert_eq!(serde_json::to_string(&features).unwrap(), json, "{shape} {kind}");
     }
 }
 
