@@ -47,6 +47,7 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
             in_dialog,
             headers,
             to_tag,
+            home: _,
         } => CallEvent::Cancelled {
             call_id,
             from_tag,

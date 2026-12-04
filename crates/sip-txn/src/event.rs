@@ -65,6 +65,10 @@ pub enum TransactionEvent {
         /// the 487 to the INVITE alike: the tag the INVITE's UAS transaction
         /// had bound, or pinned for it here. `None` only when none could be.
         to_tag: Option<String>,
+        /// The home of the INVITE's transaction, the one its CANCEL arrived
+        /// on: the release of held answers names it
+        /// ([`TransactionLayer::release_cancel_on`](crate::TransactionLayer::release_cancel_on)).
+        home: HomeId,
     },
     /// A client transaction's Timer B/F (or the configured out-of-dialog
     /// INVITE bound, default 158 s) fired with no final response — the

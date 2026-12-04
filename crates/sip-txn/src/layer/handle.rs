@@ -572,6 +572,7 @@ impl TransactionLayer {
     /// ending as `invite` says
     /// ([`TransactionConfig::consumer_ends_cancelled_reinvite`](crate::TransactionConfig)).
     /// `true` when they left; `false` when none are held for that INVITE.
+    /// It names an INVITE of the first home.
     pub async fn release_cancel(
         &self,
         call_id: &str,
@@ -579,9 +580,34 @@ impl TransactionLayer {
         cseq: u32,
         invite: CancelledInvite,
     ) -> Result<bool, TransactionLayerClosed> {
+        self.release_cancel_from((call_id, from_tag, cseq), invite, HomeId::FIRST).await
+    }
+
+    /// [`release_cancel`](Self::release_cancel) of the INVITE of `home`, the
+    /// home its `Cancelled` event names; refused with nothing released when
+    /// the layer does not serve `home`.
+    pub async fn release_cancel_on(
+        &self,
+        call_id: &str,
+        from_tag: &str,
+        cseq: u32,
+        invite: CancelledInvite,
+        home: HomeId,
+    ) -> Result<bool, HomeSendError> {
+        self.serving(home)?;
+        Ok(self.release_cancel_from((call_id, from_tag, cseq), invite, home).await?)
+    }
+
+    async fn release_cancel_from(
+        &self,
+        (call_id, from_tag, cseq): (&str, &str, u32),
+        invite: CancelledInvite,
+        home: HomeId,
+    ) -> Result<bool, TransactionLayerClosed> {
         let (call_id, from_tag) = (call_id.to_string(), from_tag.to_string());
-        self.roundtrip(|reply| Command::ReleaseCancel { call_id, from_tag, cseq, invite, reply })
-            .await
+        let release =
+            |reply| Command::ReleaseCancel { call_id, from_tag, cseq, invite, home, reply };
+        self.roundtrip(release).await
     }
 
     /// Ask to be notified (via [`TransactionEvent::CallQuiesced`]) when the last

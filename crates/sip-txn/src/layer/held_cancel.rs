@@ -150,12 +150,12 @@ impl Owner {
         }
     }
 
-    /// Send the answers held for the INVITE `held_as` names, the INVITE left
-    /// open ending as `invite` says; `true` when they left.
+    /// Send the answers held for the INVITE `held_as` names, of `_home`, the
+    /// INVITE left open ending as `invite` says; `true` when they left.
     pub(super) async fn release_held_cancel(
         &mut self,
         homes: &Homes,
-        held_as: &(String, String, u32),
+        (held_as, _home): (&(String, String, u32), HomeId),
         invite: CancelledInvite,
     ) -> bool {
         let Some(key) = self.held_cancels.get(held_as).cloned() else { return false };
