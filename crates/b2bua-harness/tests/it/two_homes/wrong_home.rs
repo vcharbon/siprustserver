@@ -23,7 +23,7 @@ pub(super) struct Stated {
     from: String,
     to: String,
     pub(super) alices_target: String,
-    bobs_target: String,
+    pub(super) bobs_target: String,
     pub(super) bobs_call_id: String,
 }
 
@@ -189,6 +189,26 @@ async fn a_bye_bearing_the_mark_of_a_leg_of_the_other_home_ends_nothing() {
     run.h.advance(Duration::from_millis(500)).await;
     assert_eq!(answers(&run.carol).await, vec![481], "its mark names a leg of the north home");
     assert!(run.bob.take_queued().await.is_none(), "no BYE reaches bob");
+    hang_up(&run, &mut dialog).await;
+    run.finish().await;
+}
+
+/// carol sends the south home an ACK in alice's dialog: no ACK is ever
+/// answered (RFC 3261 §17.1.1.3), so it is dropped, counted, and nothing
+/// reaches bob.
+#[tokio::test(start_paused = true)]
+async fn an_ack_in_a_dialog_of_the_other_home_is_dropped() {
+    let run = TwoHomes::start("two-homes-wrong-home-ack", routes).await;
+    waive_carols_writing(&run);
+    let (stated, mut dialog) = answered(&run).await;
+    let south = run.sut.home_addr(SOUTH);
+    let cseq = dialog.local_cseq();
+    let ack = stated.request("ACK", &stated.alices_target, &run.carol, cseq, "wrong-home-ack");
+    run.carol.try_send_datagram(&ack, south).await.expect("carol's ACK leaves");
+    run.h.advance(Duration::from_millis(500)).await;
+    assert!(answers(&run.carol).await.is_empty(), "an ACK draws no answer");
+    assert!(run.bob.take_queued().await.is_none(), "no ACK reaches bob");
+    assert_eq!(run.sut.metrics().wrong_home_requests_total(), 1, "counted");
     hang_up(&run, &mut dialog).await;
     run.finish().await;
 }

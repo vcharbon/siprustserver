@@ -24,6 +24,7 @@ use std::net::SocketAddr;
 
 use sip_ids::TurnIds;
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
+use sip_txn::HomeId;
 
 use super::reply_to::reply_to;
 use super::responses::{build_405, build_481, build_unborn_503};
@@ -56,13 +57,13 @@ const RELEASED_TXN_REASON: &str = "txn-released-from-call";
 /// whether the lookups that found none all answered.
 pub(super) async fn on_unroutable(ctx: &RouterCtx, event: &CallEvent, lookup: Lookup) {
     match event {
-        CallEvent::Sip { message, src, .. } => match message.as_ref() {
+        CallEvent::Sip { message, src, home, .. } => match message.as_ref() {
             SipMessage::Request(req) => {
                 let probe = ctx.store_faults.check(StoreFaultPoint::LiveInDialog);
                 if lookup == Lookup::Failed || probe.is_err() {
-                    refuse_on_store_fault(ctx, req, *src, None).await;
+                    refuse_on_store_fault(ctx, req, (*src, *home), None).await;
                 } else {
-                    on_request(ctx, req, *src).await;
+                    on_request(ctx, req, (*src, *home)).await;
                 }
             }
             SipMessage::Response(resp) => {
@@ -106,16 +107,27 @@ pub(super) async fn on_unroutable(ctx: &RouterCtx, event: &CallEvent, lookup: Lo
 
 /// A copy of the caller's initial INVITE of a call whose bulk park was
 /// deferred, the call gone by the copy's turn, draws the bare 503 of a caller
-/// never answered (ADR-0022 X2/X3) on the transaction the copy kept, its
-/// To-tag `minted`: a request with no To-tag is in no dialog (RFC 3261
-/// §12.2.2).
+/// never answered (ADR-0022 X2/X3) on the transaction the copy kept, from
+/// the home it arrived on, its To-tag `minted`: a request with no To-tag is
+/// in no dialog (RFC 3261 §12.2.2).
 pub(super) async fn answer_gone_copy(ctx: &RouterCtx, event: &CallEvent, minted: String) {
-    let CallEvent::Sip { message, src, .. } = event else { return };
+    let CallEvent::Sip { message, src, home, .. } = event else { return };
     let SipMessage::Request(req) = message.as_ref() else { return };
     let advertisement = &ctx.config.minted_final_advertisement;
     if let Ok(answer) = build_unborn_503(req, minted, advertisement) {
-        let _ = ctx.txn.send_response(answer, reply_to(req, *src)).await;
+        answer_from(ctx, answer, req, (*src, *home)).await;
     }
+}
+
+/// Send `answer` to `req`, from `src` on the home at place `home`, through
+/// its server transaction, from that home.
+async fn answer_from(
+    ctx: &RouterCtx,
+    answer: SipResponse,
+    req: &SipRequest,
+    (src, home): (SocketAddr, u8),
+) {
+    let _ = ctx.txn.send_response_on(answer, reply_to(req, src), HomeId::new(home)).await;
 }
 
 /// A request for a vanished call draws the 200 of a PRACK its released call
@@ -130,7 +142,7 @@ pub(super) async fn answer_vanished(ctx: &RouterCtx, event: &CallEvent, ids: &mu
                 let answer = super::late_prack::answer(ctx, req)
                     .or_else(|| refusal(ctx, req, || ids.new_tag()));
                 if let Some(answer) = answer {
-                    let _ = ctx.txn.send_response(answer, reply_to(req, *src)).await;
+                    answer_from(ctx, answer, req, (*src, *home)).await;
                 }
             }
             SipMessage::Response(resp) => {
@@ -152,20 +164,21 @@ pub(super) async fn answer_no_call(ctx: &RouterCtx, event: &CallEvent, ids: &mut
     match message.as_ref() {
         SipMessage::Request(req) => {
             if let Some(answer) = super::late_prack::answer(ctx, req) {
-                let _ = ctx.txn.send_response(answer, reply_to(req, *src)).await;
+                answer_from(ctx, answer, req, (*src, *home)).await;
             } else if let Some(answer) = refusal(ctx, req, || stateless_tag(ctx, req)) {
-                send_no_call_answer(ctx, req, answer, *src).await;
+                send_no_call_answer(ctx, req, answer, (*src, *home)).await;
             }
         }
         SipMessage::Response(resp) => super::unheld::answer(ctx, resp, (*src, *home), ids).await,
     }
 }
 
-/// Send `answer` to `req`, from `src`, a request naming no call here, as a
-/// stateless UAS sends it (RFC 3261 §8.2.7): the request's transaction leaves
-/// with no trace, so neither it nor a copy of it holds state or counts
-/// against new-call admission, and each copy draws `answer` again. A tagged
-/// INVITE keeps its transaction while a takeover may be in progress here
+/// Send `answer` to `req`, from `src` on the home at place `home`, a request
+/// naming no call here, from that home, as a stateless UAS sends it (RFC
+/// 3261 §8.2.7): the request's transaction leaves with no trace, so neither
+/// it nor a copy of it holds state or counts against new-call admission, and
+/// each copy draws `answer` again. A tagged INVITE keeps its transaction
+/// while a takeover may be in progress here
 /// ([`TakeoverWindow`](super::takeover_window::TakeoverWindow)): a copy of
 /// it may yet resolve to a replica the takeover serves, and the caller would
 /// hold two finals.
@@ -173,14 +186,14 @@ async fn send_no_call_answer(
     ctx: &RouterCtx,
     req: &SipRequest,
     answer: SipResponse,
-    src: SocketAddr,
+    (src, home): (SocketAddr, u8),
 ) {
-    let dest = reply_to(req, src);
     let reinvite = req.method() == Method::Invite && req.to().tag().is_some();
     if reinvite && ctx.takeover_window.open() {
-        let _ = ctx.txn.send_response(answer, dest).await;
+        answer_from(ctx, answer, req, (src, home)).await;
     } else {
-        let _ = ctx.txn.send_stateless_response(answer, dest).await;
+        let dest = reply_to(req, src);
+        let _ = ctx.txn.send_stateless_response_on(answer, dest, HomeId::new(home)).await;
     }
 }
 
@@ -190,9 +203,11 @@ fn stateless_tag(ctx: &RouterCtx, req: &SipRequest) -> String {
     ctx.stateless_tagger.for_request(req).0
 }
 
-async fn on_request(ctx: &RouterCtx, req: &SipRequest, src: SocketAddr) {
+/// Answer and count `req`, from `src` on the home at place `home`, a request
+/// naming no call here, from that home.
+async fn on_request(ctx: &RouterCtx, req: &SipRequest, (src, home): (SocketAddr, u8)) {
     if let Some(answer) = super::late_prack::answer(ctx, req) {
-        let _ = ctx.txn.send_response(answer, reply_to(req, src)).await;
+        answer_from(ctx, answer, req, (src, home)).await;
         return;
     }
     let method = req.method().as_str();
@@ -201,7 +216,7 @@ async fn on_request(ctx: &RouterCtx, req: &SipRequest, src: SocketAddr) {
     match refusal(ctx, req, || stateless_tag(ctx, req)) {
         Some(answer) => {
             let code = answer.status();
-            send_no_call_answer(ctx, req, answer, src).await;
+            send_no_call_answer(ctx, req, answer, (src, home)).await;
             ctx.metrics.record_unroutable_refused(method, code);
             ctx.unroutable_waves.record(&format!("wire:{class}:{code}"), REQUEST_REASON, sample);
         }

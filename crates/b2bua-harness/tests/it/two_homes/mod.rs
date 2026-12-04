@@ -6,6 +6,7 @@ mod across;
 mod boundary;
 mod budget;
 mod in_dialog;
+mod no_call;
 mod repeats;
 mod setup;
 mod sides;

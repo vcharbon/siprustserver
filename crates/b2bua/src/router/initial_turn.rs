@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use call::{Call, TerminationCause};
 use sip_message::SipRequest;
+use sip_txn::HomeId;
 
 use super::admit::UnbornCall;
 use super::cancel_in_consult::consult_writing_its_cancel;
@@ -92,7 +93,7 @@ pub(super) async fn initial_invite_turn(
         let resp = build_unborn_500(&mut turn.ids, req, &ctx.config.minted_final_advertisement);
         if let Ok(mut resp) = resp {
             ctx.rewrite_resident_answer(call_ref, req, src, &mut resp);
-            let _ = ctx.txn.send_response(resp, reply_to(req, src)).await;
+            let _ = ctx.txn.send_response_on(resp, reply_to(req, src), HomeId::new(home)).await;
         }
         ctx.metrics.bump_store_fault_rejected();
         if copy {
@@ -119,7 +120,7 @@ pub(super) async fn initial_invite_turn(
         let merged = build_merged_482(&mut turn.ids, req, &ctx.config.minted_final_advertisement);
         if let Ok(mut merged) = merged {
             ctx.rewrite_resident_answer(call_ref, req, src, &mut merged);
-            let _ = ctx.txn.send_response(merged, reply_to(req, src)).await;
+            let _ = ctx.txn.send_response_on(merged, reply_to(req, src), HomeId::new(home)).await;
         }
         ctx.metrics.new_calls().refuse_copy();
         return if resident { Turn::Consumed } else { Turn::Shed };
@@ -131,7 +132,7 @@ pub(super) async fn initial_invite_turn(
         let resp = build_retry_later_500(req, Some(turn.ids.new_tag()), retry_after);
         if let Ok(mut resp) = resp {
             ctx.rewrite_resident_answer(call_ref, req, src, &mut resp);
-            let _ = ctx.txn.send_response(resp, reply_to(req, src)).await;
+            let _ = ctx.txn.send_response_on(resp, reply_to(req, src), HomeId::new(home)).await;
         }
         ctx.metrics.new_calls().reject(Refusal::IdentityInUse, class);
         // Its mark, unread, is its own: a copy's would be the live call's.
@@ -152,7 +153,7 @@ pub(super) async fn initial_invite_turn(
     let Ok(caller) = crate::rules::relay::rebuild_a_leg_invite(&call.a_leg_invite) else {
         let resp = build_unborn_500(&mut turn.ids, req, &ctx.config.minted_final_advertisement);
         if let Ok(resp) = resp {
-            let _ = ctx.txn.send_response(resp, reply_to(req, src)).await;
+            let _ = ctx.txn.send_response_on(resp, reply_to(req, src), HomeId::new(home)).await;
         }
         ctx.metrics.new_calls().reject(Refusal::Unrecoverable, class);
         ctx.state.clear_setup_cancelled(call_ref, cseq);

@@ -172,24 +172,25 @@ pub(super) async fn absorbs_retransmission(
     true
 }
 
-/// Judge the new INVITE `req` of `call_ref` offered as `dispatch`: refused
-/// on the identity of a call a peer discharged ([`super::discharged`]), then
-/// on the router rungs. Refused, it is answered and counted here and `None`
-/// is returned; admitted, the returned hold counts it until its call is born.
+/// Judge the new INVITE `req` of `call_ref`, from `src` on the home at place
+/// `home`, offered as `dispatch`: refused on the identity of a call a peer
+/// discharged ([`super::discharged`]), then on the router rungs. Refused, it
+/// is answered from that home and counted here and `None` is returned;
+/// admitted, the returned hold counts it until its call is born.
 pub(super) async fn admit(
     ctx: &RouterCtx,
     call_ref: &str,
     req: &SipRequest,
-    src: SocketAddr,
+    (src, home): (SocketAddr, u8),
     dispatch: DispatchClass,
 ) -> Option<UnbornCall> {
     if super::discharged::refuses(ctx, req) {
-        super::discharged::refuse(ctx, req, src).await;
+        super::discharged::refuse(ctx, req, (src, home)).await;
         return None;
     }
     match judge(ctx, call_ref, req, dispatch) {
         Some(refused) => {
-            answer(&ctx.txn, &ctx.refusals, req, src, refused).await;
+            answer(&ctx.txn, &ctx.refusals, req, (src, home), refused).await;
             ctx.metrics.new_calls().reject(refused.reason, class_of(req));
             None
         }
@@ -251,30 +252,32 @@ pub(super) fn queued(ctx: &RouterCtx) {
     ctx.overload.spend_token();
 }
 
-/// Answer the new INVITE `req` from `src`, refused for `refused`, through its
-/// server transaction ([`reply_to`](super::reply_to::reply_to)). The caller
-/// counts it. A request whose lines no
-/// response can echo is left to its transaction's lifetime.
+/// Answer the new INVITE `req` from `src` on the home at place `home`,
+/// refused for `refused`, through its server transaction
+/// ([`reply_to`](super::reply_to::reply_to)). The caller counts it. A request
+/// whose lines no response can echo is left to its transaction's lifetime.
 pub(super) async fn answer(
     txn: &TransactionLayer,
     refusals: &Refusals,
     req: &SipRequest,
-    src: SocketAddr,
+    arrival: (SocketAddr, u8),
     refused: Refused,
 ) {
     let Ok(resp) = refusals.answer(req, refused) else { return };
-    send(txn, resp, req, src).await;
+    send(txn, resp, req, arrival).await;
 }
 
-/// Send `resp`, the final refusing the new INVITE `req` from `src`, through
-/// its server transaction ([`reply_to`](super::reply_to::reply_to)).
+/// Send `resp`, the final refusing the new INVITE `req` from `src` on the
+/// home at place `home`, through its server transaction
+/// ([`reply_to`](super::reply_to::reply_to)), from that home.
 pub(super) async fn send(
     txn: &TransactionLayer,
     resp: SipResponse,
     req: &SipRequest,
-    src: SocketAddr,
+    (src, home): (SocketAddr, u8),
 ) {
-    let _ = txn.send_response(resp, super::reply_to::reply_to(req, src)).await;
+    let dest = super::reply_to::reply_to(req, src);
+    let _ = txn.send_response_on(resp, dest, sip_txn::HomeId::new(home)).await;
 }
 
 #[cfg(test)]
