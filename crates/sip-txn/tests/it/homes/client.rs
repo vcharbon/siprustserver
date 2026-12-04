@@ -1,0 +1,85 @@
+//! Client transactions on the second home: the request, its
+//! retransmissions, its CANCEL and the ACK of its non-2xx final leave from
+//! it, and a response arriving on the first home is dropped and counted.
+
+use call::TxnKind;
+
+use super::*;
+use crate::common::{addr, elapse_ms};
+
+#[tokio::test(start_paused = true)]
+async fn an_invite_sent_on_the_second_home_retransmits_and_acks_its_486_from_it() {
+    let mut node = Node::spawn("homes-client-invite").await;
+    let call = ("z9hG4bK-out-busy", "out-busy@192.0.2.2");
+    let invite = node_request("INVITE", call);
+    node.txn.send_request_on(invite, addr(PEER), TxnKind::Invite, ON_SECOND).await.unwrap();
+    elapse_ms(1_600).await;
+    let out = node.received();
+    assert_eq!(wire_of(&out), ["INVITE", "INVITE", "INVITE"], "Timer A's two copies");
+    assert_all_from_second(&out);
+
+    node.send(SECOND, &peer_response(486, "Busy Here", "INVITE", call)).await;
+    elapse_ms(50).await;
+    let out = node.received();
+    assert_eq!(wire_of(&out), ["ACK"], "the 486 is ACKed hop by hop (§17.1.1.3)");
+    assert_all_from_second(&out);
+    let handed_up = node.handed_up();
+    assert!(
+        matches!(handed_up.as_slice(), [(home, SipMessage::Response(r))] if *home == ON_SECOND && r.status() == 486),
+        "the 486 handed up with the second home: {handed_up:?}"
+    );
+    node.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_of_an_invite_sent_on_the_second_home_and_its_ack_leave_from_it() {
+    let node = Node::spawn("homes-client-cancel").await;
+    let call = ("z9hG4bK-out-cancel", "out-cancel@192.0.2.2");
+    let invite = node_request("INVITE", call);
+    node.txn.send_request_on(invite, addr(PEER), TxnKind::Invite, ON_SECOND).await.unwrap();
+    elapse_ms(50).await;
+    node.send(SECOND, &peer_response(180, "Ringing", "INVITE", call)).await;
+    elapse_ms(50).await;
+
+    let cancel = node_request("CANCEL", call);
+    node.txn.send_request(cancel, addr(PEER), TxnKind::Invite).await.unwrap();
+    elapse_ms(50).await;
+    node.send(SECOND, &peer_response(200, "OK", "CANCEL", call)).await;
+    node.send(SECOND, &peer_response(487, "Request Terminated", "INVITE", call)).await;
+    elapse_ms(50).await;
+    let out = node.received();
+    assert_eq!(
+        wire_of(&out),
+        ["INVITE", "CANCEL", "ACK"],
+        "a CANCEL leaves from its INVITE's home whatever its command names (§9.1)"
+    );
+    assert_all_from_second(&out);
+    node.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_response_on_another_home_than_its_transaction_is_dropped_and_counted() {
+    let mut node = Node::spawn("homes-response-off-home").await;
+    let call = ("z9hG4bK-out-off-home", "out-off-home@192.0.2.2");
+    let invite = node_request("INVITE", call);
+    node.txn.send_request_on(invite, addr(PEER), TxnKind::Invite, ON_SECOND).await.unwrap();
+    elapse_ms(50).await;
+    let _ = node.received();
+
+    node.send(FIRST, &peer_response(486, "Busy Here", "INVITE", call)).await;
+    elapse_ms(50).await;
+    assert_eq!(node.txn.metrics().responses_off_home(), 1, "dropped and counted (§18.1.2)");
+    assert!(node.received().is_empty(), "no ACK: the transaction took nothing");
+    assert!(node.handed_up().is_empty(), "nothing handed up");
+    elapse_ms(500).await;
+    assert_eq!(wire_of(&node.received()), ["INVITE"], "the transaction still waits, on Timer A");
+
+    node.send(SECOND, &peer_response(486, "Busy Here", "INVITE", call)).await;
+    elapse_ms(50).await;
+    let out = node.received();
+    assert_eq!(wire_of(&out), ["ACK"], "the same 486 on the right home completes it");
+    assert_all_from_second(&out);
+    assert_eq!(node.handed_up().len(), 1, "the 486 handed up once");
+    assert_eq!(node.txn.metrics().responses_off_home(), 1);
+    node.finish().await;
+}

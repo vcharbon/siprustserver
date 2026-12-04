@@ -1,0 +1,272 @@
+//! A layer spawned on two homes, two local addresses (ADR-0076), over the
+//! recorded fabric and its RFC gate. A server transaction answers from the
+//! home its request arrived on; a client transaction sends, retransmits,
+//! cancels and ACKs from the home its request was sent on; a response that
+//! arrives on another home than its client transaction's is dropped and
+//! counted (RFC 3261 §18.1.2); a request the parser refuses is answered from
+//! the home it arrived on, naming that home. A copy of a request on the other
+//! home is a retransmission: the transaction key holds no home, but a CANCEL
+//! or an ACK matches only a transaction of the home it arrived on.
+
+mod boundary;
+mod client;
+mod server;
+
+use std::collections::HashSet;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use scenario_harness::Harness;
+use sip_message::{CustomParser, SipMessage, SipParser, SipRequest, SipResponse};
+use sip_net::{UaRole, UdpEndpoint};
+use sip_txn::{
+    Home, HomeId, IdGen, TransactionConfig, TransactionEvent, TransactionEvents, TransactionLayer,
+};
+
+use crate::common::addr;
+
+pub const FIRST: &str = "192.0.2.1:5060";
+pub const SECOND: &str = "192.0.2.2:5060";
+/// The party whose calls the scenarios run.
+pub const PEER: &str = "198.51.100.10:5060";
+/// A party of another network than the one the peer's call is on.
+pub const OTHER: &str = "198.51.100.20:5060";
+pub const ON_SECOND: HomeId = HomeId::new(1);
+const TRANSIT: u64 = 5;
+
+/// A layer on the homes `FIRST` and `SECOND`, each advertised by its own
+/// name, the peer and the other party.
+pub struct Node {
+    pub harness: Harness,
+    pub txn: TransactionLayer,
+    pub events: TransactionEvents,
+    pub peer: Box<dyn UdpEndpoint>,
+    pub other: Box<dyn UdpEndpoint>,
+}
+
+/// The layer's configuration in these scenarios: nothing held.
+pub fn config() -> TransactionConfig {
+    TransactionConfig::new(Arc::new(IdGen::seeded(0x5EC0)))
+}
+
+impl Node {
+    pub async fn spawn(scenario: &str) -> Node {
+        Self::spawn_with(scenario, config()).await
+    }
+
+    pub async fn spawn_with(scenario: &str, config: TransactionConfig) -> Node {
+        let harness = Harness::with_transit_delay(scenario, TRANSIT);
+        let roles = HashSet::from([UaRole::Uac, UaRole::Uas]);
+        let (first, _) = harness.bind_sut_with_roles("first-home", FIRST, roles.clone()).await;
+        let (second, _) = harness.bind_sut_with_roles("second-home", SECOND, roles).await;
+        let (peer, _) = harness.bind_peer("peer", PEER).await;
+        let (other, _) = harness.bind_peer("other", OTHER).await;
+        let homes = vec![
+            Home { endpoint: first, advertised: Some("first.example.com".to_string()) },
+            Home { endpoint: second, advertised: Some("second.example.com".to_string()) },
+        ];
+        let parser = Arc::new(CustomParser::new());
+        let (txn, events) = TransactionLayer::spawn_homed(homes, parser, config);
+        Node { harness, txn, events, peer, other }
+    }
+
+    /// The peer sends `raw`, its lines ended CRLF, to `home`.
+    pub async fn send(&self, home: &str, raw: &str) {
+        send_from(self.peer.as_ref(), home, raw).await;
+    }
+
+    /// The other party sends `raw`, its lines ended CRLF, to `home`.
+    pub async fn send_as_other(&self, home: &str, raw: &str) {
+        send_from(self.other.as_ref(), home, raw).await;
+    }
+
+    /// Every datagram the peer received since the last call, with the
+    /// address it left from.
+    pub fn received(&self) -> Vec<(SocketAddr, SipMessage)> {
+        arrivals(self.peer.as_ref())
+    }
+
+    /// Every datagram the other party received since the last call, with
+    /// the address it left from.
+    pub fn other_received(&self) -> Vec<(SocketAddr, SipMessage)> {
+        arrivals(self.other.as_ref())
+    }
+
+    /// Every event the layer gave since the last call.
+    pub fn events(&mut self) -> Vec<TransactionEvent> {
+        std::iter::from_fn(|| self.events.try_recv().ok()).collect()
+    }
+
+    /// Every message handed up since the last call, with its home.
+    pub fn handed_up(&mut self) -> Vec<(HomeId, SipMessage)> {
+        messages(self.events())
+    }
+
+    /// The one request handed up since the last call, which arrived on the
+    /// second home.
+    pub fn request_on_second(&mut self) -> SipRequest {
+        match self.handed_up().as_slice() {
+            [(home, SipMessage::Request(req))] => {
+                assert_eq!(*home, ON_SECOND, "handed up with the home it arrived on");
+                req.clone()
+            }
+            other => panic!("one request handed up: {other:?}"),
+        }
+    }
+
+    pub async fn finish(self) {
+        let Node { harness, txn, events, peer, other } = self;
+        drop((txn, events, peer, other));
+        let _ = harness.finish().await;
+    }
+}
+
+async fn send_from(from: &dyn UdpEndpoint, home: &str, raw: &str) {
+    let wire = raw.replace('\n', "\r\n");
+    from.send_to(wire.as_bytes(), addr(home)).await.expect("the party sends");
+}
+
+fn arrivals(at: &dyn UdpEndpoint) -> Vec<(SocketAddr, SipMessage)> {
+    std::iter::from_fn(|| at.try_recv())
+        .map(|p| (p.src, CustomParser::new().parse(&p.raw).expect("the node sends SIP")))
+        .collect()
+}
+
+/// The messages among `events`, each with the home it arrived on.
+pub fn messages(events: Vec<TransactionEvent>) -> Vec<(HomeId, SipMessage)> {
+    events
+        .into_iter()
+        .filter_map(|event| match event {
+            TransactionEvent::Message { message, home, .. } => Some((home, *message)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every datagram of `out` left from `home`.
+pub fn assert_all_from(home: &str, out: &[(SocketAddr, SipMessage)]) {
+    let sources: Vec<_> = out.iter().map(|(src, m)| format!("{} from {src}", line_of(m))).collect();
+    assert!(
+        out.iter().all(|(src, _)| *src == addr(home)),
+        "nothing leaves from another home than {home}: {sources:?}"
+    );
+}
+
+/// Every datagram of `out` left from the second home.
+pub fn assert_all_from_second(out: &[(SocketAddr, SipMessage)]) {
+    assert_all_from(SECOND, out);
+}
+
+/// The status and CSeq method of a response, the method of a request.
+pub fn line_of(message: &SipMessage) -> String {
+    match message {
+        SipMessage::Response(r) => format!("{} {}", r.status(), r.cseq().method()),
+        SipMessage::Request(r) => r.method().to_string(),
+    }
+}
+
+/// The [`line_of`] each datagram of `out`.
+pub fn wire_of(out: &[(SocketAddr, SipMessage)]) -> Vec<String> {
+    out.iter().map(|(_, m)| line_of(m)).collect()
+}
+
+/// The response of `out` of `status`.
+pub fn response_of(out: &[(SocketAddr, SipMessage)], status: u16) -> SipResponse {
+    out.iter()
+        .find_map(|(_, m)| match m {
+            SipMessage::Response(r) if r.status() == status => Some(r.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("a {status} among {:?}", wire_of(out)))
+}
+
+/// A request of the peer toward `home`, on the branch and Call-ID given; its
+/// To carries `to_tag` when there is one.
+pub fn peer_request(
+    method: &str,
+    home: &str,
+    (branch, call_id): (&str, &str),
+    to_tag: Option<&str>,
+) -> String {
+    let to_tag = to_tag.map(|tag| format!(";tag={tag}")).unwrap_or_default();
+    let contact =
+        if method == "INVITE" { format!("Contact: <sip:1555@{PEER}>\n") } else { String::new() };
+    format!(
+        "{method} sip:555@{home} SIP/2.0\n\
+         Via: SIP/2.0/UDP {PEER};branch={branch}\n\
+         Max-Forwards: 70\n\
+         From: <sip:1555@198.51.100.10>;tag=peer\n\
+         To: <sip:555@192.0.2.2>{to_tag}\n\
+         Call-ID: {call_id}\n\
+         CSeq: 1 {method}\n\
+         {contact}\
+         Content-Length: 0\n\n"
+    )
+}
+
+/// The node's response to the peer's INVITE on the branch and Call-ID
+/// given, under the To-tag `node`.
+pub fn node_response(status: u16, reason: &str, (branch, call_id): (&str, &str)) -> SipResponse {
+    let contact =
+        if status < 300 { format!("Contact: <sip:555@{SECOND}>\n") } else { String::new() };
+    let raw = format!(
+        "SIP/2.0 {status} {reason}\n\
+         Via: SIP/2.0/UDP {PEER};branch={branch}\n\
+         From: <sip:1555@198.51.100.10>;tag=peer\n\
+         To: <sip:555@192.0.2.2>;tag=node\n\
+         Call-ID: {call_id}\n\
+         CSeq: 1 INVITE\n\
+         {contact}\
+         Content-Length: 0\n\n"
+    );
+    match CustomParser::new().parse(raw.replace('\n', "\r\n").as_bytes()) {
+        Ok(SipMessage::Response(resp)) => resp,
+        other => panic!("a response: {other:?}"),
+    }
+}
+
+/// A request of the node toward the peer, sent by the second home.
+pub fn node_request(method: &str, (branch, call_id): (&str, &str)) -> SipRequest {
+    let contact =
+        if method == "INVITE" { format!("Contact: <sip:555@{SECOND}>\n") } else { String::new() };
+    let raw = format!(
+        "{method} sip:1555@{PEER} SIP/2.0\n\
+         Via: SIP/2.0/UDP {SECOND};branch={branch}\n\
+         Max-Forwards: 70\n\
+         From: <sip:555@192.0.2.2>;tag=node\n\
+         To: <sip:1555@198.51.100.10>\n\
+         Call-ID: {call_id}\n\
+         CSeq: 1 {method}\n\
+         {contact}\
+         Content-Length: 0\n\n"
+    );
+    match CustomParser::new().parse(raw.replace('\n', "\r\n").as_bytes()) {
+        Ok(SipMessage::Request(req)) => req,
+        other => panic!("a request: {other:?}"),
+    }
+}
+
+/// The peer's response to the node's request of `method` on the branch and
+/// Call-ID given.
+pub fn peer_response(
+    status: u16,
+    reason: &str,
+    method: &str,
+    (branch, call_id): (&str, &str),
+) -> String {
+    let contact = if method == "INVITE" && status < 300 {
+        format!("Contact: <sip:1555@{PEER}>\n")
+    } else {
+        String::new()
+    };
+    format!(
+        "SIP/2.0 {status} {reason}\n\
+         Via: SIP/2.0/UDP {SECOND};branch={branch}\n\
+         From: <sip:555@192.0.2.2>;tag=node\n\
+         To: <sip:1555@198.51.100.10>;tag=peer\n\
+         Call-ID: {call_id}\n\
+         CSeq: 1 {method}\n\
+         {contact}\
+         Content-Length: 0\n\n"
+    )
+}
