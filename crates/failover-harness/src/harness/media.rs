@@ -6,7 +6,7 @@
 
 use std::net::SocketAddr;
 
-use scenario_harness::{Harness, MediaElement};
+use scenario_harness::{Harness, ListenerQuality, MediaElement};
 
 use super::{FailoverHarness, HarnessHandle};
 
@@ -25,6 +25,12 @@ impl FailoverHarness {
     /// view ([`Harness::media_element`]).
     pub fn media_element(&self, name: &str) -> MediaElement {
         self.harness.with(|h| h.media_element(name))
+    }
+
+    /// What the run's media measure accepts
+    /// ([`Harness::listener_quality`]).
+    pub fn listener_quality(&self, quality: ListenerQuality) {
+        self.harness.with(|h| h.listener_quality(quality));
     }
 
     /// A simulated party's RTP endpoint named `name`, bound at `addr` on the

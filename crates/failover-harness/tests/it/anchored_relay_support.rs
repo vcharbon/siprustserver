@@ -22,7 +22,7 @@ use media_harness::player::{Player, PlayerConfig};
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName, SendLedger};
 use media_relay::RelayHandle;
 use media_relay_core::{RelayConfig, SessionId, Side};
-use scenario_harness::MediaElement;
+use scenario_harness::{ListenerQuality, MediaElement};
 
 pub(crate) const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
 const FIRST_PORT: u16 = 30000;
@@ -64,9 +64,12 @@ pub(crate) struct ForwardingRelay {
 /// A harness named `name` over workers `b1` and `b2`, every worker it spawns
 /// given one forwarding relay of eight pairs, whose notices reach the worker
 /// each names by its notice address, and that relay. The notices' source is
-/// given the harness before the relay: the harness keeps it either way.
+/// given the harness before the relay: the harness keeps it either way. Its
+/// run holds the strict measure of a simulated relay,
+/// [`ListenerQuality::SIMULATED_RELAY`].
 pub(crate) fn forwarding(name: &str) -> (FailoverHarness, ForwardingRelay) {
     let fh = FailoverHarness::new(name, &["b1", "b2"]);
+    fh.listener_quality(ListenerQuality::SIMULATED_RELAY);
     let element = fh.media_element("relay");
     let config = RelayConfig::new(RELAY_IP, FIRST_PORT, 8, Duration::from_secs(30)).unwrap();
     let (relay, notices) = media_relay::spawn(element.network(), config);

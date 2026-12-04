@@ -22,7 +22,7 @@ use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay::RelayHandle;
 use media_relay_core::{RelayConfig, SessionId, Side};
 use scenario_harness::run::RunReport;
-use scenario_harness::{Harness, MediaElement};
+use scenario_harness::{Harness, ListenerQuality, MediaElement};
 use sip_net::SignalingNetwork;
 
 pub const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
@@ -51,7 +51,9 @@ pub const BOB_VOICE: &str = "127.0.0.1:16386";
 
 /// A call is the canonical call's media variant ([`call`](Self::call)); a
 /// test that drives the handshake by hand plays its parties' media through
-/// [`player`](Self::player)s, watched by the run's ledger.
+/// [`player`](Self::player)s, watched by the run's ledger. Its run holds
+/// the strict measure of a simulated relay,
+/// [`ListenerQuality::SIMULATED_RELAY`], unless the test states its own.
 pub struct Anchored {
     pub scene: B2buaScene,
     pub relay: RelayHandle,
@@ -160,6 +162,7 @@ impl Anchored {
         port: impl FnOnce(RelayAnchor) -> Arc<dyn AnchorPort>,
         build: impl FnOnce(u16) -> B2buaSutBuilder,
     ) -> Self {
+        h.listener_quality(ListenerQuality::SIMULATED_RELAY);
         let element = h.media_element("relay");
         let recorded: Arc<dyn SignalingNetwork> = network(element.network());
         let config =

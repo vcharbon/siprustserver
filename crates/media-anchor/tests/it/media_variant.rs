@@ -12,7 +12,7 @@ use media_harness::player::PTIME;
 use media_harness::ClipName;
 use media_relay_core::Side;
 use rtp_trace::Fate;
-use scenario_harness::callflow;
+use scenario_harness::{callflow, ListenerQuality};
 
 use crate::scene::{Anchored, ALICE_VOICE, BOB_VOICE, SIDE_A, SIDE_B};
 
@@ -68,10 +68,18 @@ async fn the_media_variant_through_the_anchored_b2bua_crosses_the_relay_both_way
 /// Alice holds the call and resumes it, each a re-INVITE through the B2BUA:
 /// bob falls silent at his answer to the hold and talks again at his answer
 /// to the resume; alice talks throughout; the relay forwards what it owes.
+/// Bob's first packet after his answer to the resume reaches the relay
+/// before the resume is stated on his side, and the relay drops it, as it
+/// drops his first packet of the call: alice's one silence of 20 ms is
+/// what the measure accepts, nothing more.
 #[tokio::test(start_paused = true)]
 async fn a_hold_through_the_anchored_b2bua_silences_bob_until_the_resume() {
     let anchored = Anchored::new("anchored-media-variant-hold", 8).await;
     let scene = &anchored.scene;
+    scene.h.listener_quality(ListenerQuality {
+        fails_past: PTIME,
+        ..ListenerQuality::SIMULATED_RELAY
+    });
     let mut dialog = anchored.call().establish().await;
     scene.h.advance(CLIP).await;
     scene.alice.media().expect_heard(ClipName::Bob);
