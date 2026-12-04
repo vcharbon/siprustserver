@@ -17,7 +17,9 @@ use sip_net::{
     UdpEndpoint, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
 };
 
-use crate::scene::{Anchored, BOB_VOICE};
+use media_harness::{reference_clip, ClipName};
+
+use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, BOB_VOICE, HOP, OFFER, SIDE_A};
 
 /// The datagram toward bob the test relay keeps, counted from one: one in
 /// the middle of alice's clip.
@@ -152,6 +154,58 @@ async fn a_relay_that_keeps_an_owed_packet_fails_the_run_charged_to_the_relay() 
     .await;
     let head = "red because media rule media-pass-through fired (charged to relay)";
     assert!(failed.digest().starts_with(head), "{}", failed.panic);
+    assert!(failed.panic.contains("not-forwarded: reached 203.0.113.1:30000"), "{}", failed.panic);
+}
+
+/// The test relay's network, keeping one datagram toward bob's player at
+/// [`BOB_MEDIA`].
+fn keeping_one_toward_bobs_player(
+    recorded: Arc<dyn SignalingNetwork>,
+) -> Arc<dyn SignalingNetwork> {
+    let to = BOB_MEDIA.parse().unwrap();
+    Arc::new(Keeping { inner: recorded, to, sent: Arc::default() })
+}
+
+/// Bob's 183 states `P-Early-Media: recvonly`, which lets alice's early
+/// media cross toward him, and his 200 answers `sendrecv`, otherwise than
+/// the early answer. The test relay keeps one of alice's packets toward bob
+/// before the 200: the run fails on rule 11, charged to the relay.
+#[tokio::test(start_paused = true)]
+async fn a_relay_that_keeps_owed_early_media_before_a_2xx_that_answers_otherwise_fails_the_run() {
+    let failed = expect_failure(async {
+        let anchored = Anchored::on_network(
+            "anchored-kept-early-media",
+            8,
+            keeping_one_toward_bobs_player,
+            |anchor| Arc::new(anchor),
+            |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port),
+        )
+        .await;
+        let scene = &anchored.scene;
+        let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+        let bob = anchored.player("bob-media", BOB_MEDIA).await;
+        let mut call =
+            scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
+        let mut uas = scene.bob.receive("INVITE").await;
+        let progress =
+            uas.respond(183, "Session Progress").with_header("P-Early-Media", "recvonly");
+        progress.with_sdp(ANSWER).await;
+        call.expect(183).await;
+        scene.h.advance(HOP).await;
+        let plays = alice.say(reference_clip(ClipName::Alice), anchored.at(SIDE_A));
+        scene.h.advance(Duration::from_secs(2)).await;
+        plays.await.unwrap();
+        uas.respond(200, "OK").with_sdp(ANSWER).await;
+        call.expect(200).await;
+        let mut dialog = call.ack().await;
+        scene.bob.receive("ACK").await;
+        scene.h.advance(HOP).await;
+        alice.stop().await;
+        bob.stop().await;
+        scene.hangup(&mut dialog).await;
+        anchored.finish().await;
+    })
+    .await;
     assert!(failed.panic.contains("not-forwarded: reached 203.0.113.1:30000"), "{}", failed.panic);
 }
 

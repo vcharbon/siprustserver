@@ -61,10 +61,12 @@ crossed.
 
 **Owed packet**:
 A packet in an element that the element must forward: the trace saw it reach the element, it
-passed the rules against the signalling, and at its arrival both of the element's legs (the
-port it reached, the port paired with it) hold, with no exchange under way and not ended past
-the grace, the far leg open toward its peer. Kept, it is not-forwarded, charged to the element,
-and gates a test; any other kept packet is dropped, a note.
+passed the rules against the signalling, and at its arrival its sender is the peer in force for
+the port it reached and both of the element's legs (that port, the port paired with it) hold,
+with no exchange under way and not ended past the grace, the far leg open toward its peer. An
+exchange is under way from its offer's send, or from the send of the later answer that opens
+it, until both ends know its outcome, plus the grace. Kept, it is not-forwarded, charged to the
+element, and gates a test; any other kept packet is dropped, a note.
 
 **Tolerance**:
 The slack of the rules that compare instants: the send interval against the timestamp step, the
