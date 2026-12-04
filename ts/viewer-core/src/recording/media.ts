@@ -308,15 +308,21 @@ export const runMediaPlan = (
       left.atUs - right.atUs || (KIND_ORDER[left.kind] ?? 0) - (KIND_ORDER[right.kind] ?? 0) || left.stream - right.stream
     )
   const spans = drafts.flatMap((draft) =>
-    draft.spans.map((span): RunMediaSpan => ({
-      streamId: span.from.streamId,
-      laneX: span.lane.x,
-      side: span.lane.side,
-      from: events.indexOf(span.from),
-      to: events.indexOf(span.to),
-      tone: span.from.tone,
-      heard: span.heard
-    }))
+    draft.spans.flatMap((span): RunMediaSpan[] => {
+      if (span.to.atUs < span.from.atUs) {
+        warnings.push(`stream ${span.from.stream}: its ${span.to.kind} precedes its ${span.from.kind}, that bar not drawn`)
+        return []
+      }
+      return [{
+        streamId: span.from.streamId,
+        laneX: span.lane.x,
+        side: span.lane.side,
+        from: events.indexOf(span.from),
+        to: events.indexOf(span.to),
+        tone: span.from.tone,
+        heard: span.heard
+      }]
+    })
   )
   return { events, spans, warnings }
 }

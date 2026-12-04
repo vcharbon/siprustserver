@@ -263,6 +263,19 @@ describe("a stream's hearing", () => {
   })
 })
 
+describe("a report whose instants contradict each other", () => {
+  it("draws no bar from an instant to an earlier one, and says so", () => {
+    const backwards = { ...BOB_TALKS, last_heard_ms: 100, last_sent_ms: 1 }
+    const drawn = layoutOf(streams(runReport([ALICE_TALKS, backwards, BOB_NEVER])))
+    expect(drawn.media?.bars.some((bar) => bar.streamId === "run:s2")).toBe(false)
+    expect(drawn.media?.bars.every((bar) => bar.y2 > bar.y1)).toBe(true)
+    expect(drawn.warnings).toEqual([
+      "stream 2: its stop precedes its start, that bar not drawn",
+      "stream 2: its last-heard precedes its first-heard, that bar not drawn"
+    ])
+  })
+})
+
 describe("a stream that sent nothing", () => {
   const row = (drawn: LadderLayout, id: string) => drawn.media?.rows.find((one) => one.id === id)
 
