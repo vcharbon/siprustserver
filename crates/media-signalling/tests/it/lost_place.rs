@@ -151,6 +151,37 @@ fn after_a_failure_final_no_early_dialog_lets_the_caller_send() {
     }
 }
 
+/// Alice's leg: relay-a1's 183 at 100, then its early dialog ended at 200
+/// by `ended`, a 199 or a 401 followed by alice's retry at 300, left
+/// pending. Fork A alone answers the relay's leg at 1.
+fn relay_a1_ended(ended: &str) -> Vec<(u8, Vec<u8>, u64)> {
+    let mut messages = vec![
+        (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0),
+        (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 0),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &[], Some(FORK_A)), 1),
+        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a1", &[], Some(SIDE_A)), 100),
+        (ALICE_SESSION, ALICE_LEG.response(ended, "relay-a1", &[], None), 200),
+    ];
+    if !ended.starts_with("199") {
+        messages.push((ALICE_SESSION, ALICE_LEG.retry(ALICE), 300));
+    }
+    messages
+}
+
+/// Once relay-a1, alice's only early dialog, ended, nothing is in force
+/// for side A: the relay that still forwards fork A's media to alice from
+/// 600 is charged.
+#[test]
+fn a_relay_forwarding_to_the_caller_once_her_only_early_dialog_ended_is_charged() {
+    for ended in ENDED {
+        let fork_a = spurt(FORK_A, SIDE_B, 0xa, (600, 700));
+        let to_alice = relayed(&fork_a, SIDE_A, ALICE);
+        let report = judged([fork_a, to_alice].concat(), signalling(&relay_a1_ended(ended)), true);
+        let charged = [(Kind::AddressNotInForce, addr(SIDE_A))];
+        assert_eq!(failing(&report), charged, "{ended}: {:#?}", report.findings());
+    }
+}
+
 /// The relay's leg: fork A alone answers at 100, then ends its early
 /// dialog by `ended` at 200, a 199 or a 401 followed by the relay's retry
 /// at 300, left pending. Alice's leg is answered early by the relay at 150.
