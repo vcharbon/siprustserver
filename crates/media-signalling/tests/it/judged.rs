@@ -14,19 +14,19 @@ use rtp_rules::{check, Elements, Formats, Instants, Kind, Options, Report, Signa
 use rtp_trace::{Fate, MediaRecord, MediaTrace, Seen};
 use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
 
-const ALICE: &str = "192.0.2.10:49170";
-const SIDE_A: &str = "203.0.113.1:30000";
-const SIDE_B: &str = "203.0.113.1:30002";
-const FORK_A: &str = "198.51.100.20:5004";
-const FORK_B: &str = "198.51.100.30:5006";
+pub(crate) const ALICE: &str = "192.0.2.10:49170";
+pub(crate) const SIDE_A: &str = "203.0.113.1:30000";
+pub(crate) const SIDE_B: &str = "203.0.113.1:30002";
+pub(crate) const FORK_A: &str = "198.51.100.20:5004";
+pub(crate) const FORK_B: &str = "198.51.100.30:5006";
 const BOB: &str = "198.51.100.40:5008";
 
-fn addr(text: &str) -> SocketAddr {
+pub(crate) fn addr(text: &str) -> SocketAddr {
     text.parse().unwrap()
 }
 
 /// A description received at `at`, PCMU, `sendrecv`.
-fn sdp(at: &str) -> String {
+pub(crate) fn sdp(at: &str) -> String {
     sdp_of(at, "0")
 }
 
@@ -49,16 +49,17 @@ fn sdp_sendonly(at: &str) -> String {
 
 /// One leg's messages: its Call-ID and its caller's From value.
 #[derive(Clone, Copy)]
-struct Leg {
+pub(crate) struct Leg {
     call_id: &'static str,
     caller: &'static str,
 }
 
 /// Alice's leg, toward the relay's side A.
-const ALICE_LEG: Leg = Leg { call_id: "leg-a", caller: "<sip:a@example.com>;tag=alice" };
+pub(crate) const ALICE_LEG: Leg = Leg { call_id: "leg-a", caller: "<sip:a@example.com>;tag=alice" };
 
 /// The relay's leg from its side B, toward the callee.
-const RELAY_LEG: Leg = Leg { call_id: "leg-b", caller: "<sip:a@example.com>;tag=relay-b" };
+pub(crate) const RELAY_LEG: Leg =
+    Leg { call_id: "leg-b", caller: "<sip:a@example.com>;tag=relay-b" };
 
 impl Leg {
     /// A message: `start` its start line, `to` its To value, `lines` its
@@ -69,13 +70,20 @@ impl Leg {
     }
 
     /// A message as [`Leg::message`] writes it, carrying `body`.
-    fn carrying(self, start: &str, to: &str, lines: &[&str], body: String) -> Vec<u8> {
+    pub(crate) fn carrying(self, start: &str, to: &str, lines: &[&str], body: String) -> Vec<u8> {
         self.numbered(1, start, to, lines, body)
     }
 
     /// A message as [`Leg::carrying`] writes it, of the INVITE numbered
     /// `cseq`.
-    fn numbered(self, cseq: u32, start: &str, to: &str, lines: &[&str], body: String) -> Vec<u8> {
+    pub(crate) fn numbered(
+        self,
+        cseq: u32,
+        start: &str,
+        to: &str,
+        lines: &[&str],
+        body: String,
+    ) -> Vec<u8> {
         let content_type = if body.is_empty() {
             String::new()
         } else {
@@ -94,34 +102,40 @@ impl Leg {
     }
 
     /// The initial INVITE, offering a stream received at `offer`.
-    fn invite(self, offer: &str) -> Vec<u8> {
+    pub(crate) fn invite(self, offer: &str) -> Vec<u8> {
         self.message("INVITE sip:b@example.com SIP/2.0", "<sip:b@example.com>", &[], Some(offer))
     }
 
     /// The initial INVITE retried (RFC 3261 §8.1.3.5), numbered 2, offering
     /// a stream received at `offer`.
-    fn retry(self, offer: &str) -> Vec<u8> {
+    pub(crate) fn retry(self, offer: &str) -> Vec<u8> {
         let (start, to) = ("INVITE sip:b@example.com SIP/2.0", "<sip:b@example.com>");
         self.numbered(2, start, to, &[], sdp(offer))
     }
 
     /// The response `status` of the dialog `tag` to the INVITE, with
     /// `lines`, answering with a stream received at `answer` where given.
-    fn response(self, status: &str, tag: &str, lines: &[&str], answer: Option<&str>) -> Vec<u8> {
+    pub(crate) fn response(
+        self,
+        status: &str,
+        tag: &str,
+        lines: &[&str],
+        answer: Option<&str>,
+    ) -> Vec<u8> {
         let to = format!("<sip:b@example.com>;tag={tag}");
         self.message(&format!("SIP/2.0 {status}"), &to, lines, answer)
     }
 }
 
 /// The session alice's leg is read into.
-const ALICE_SESSION: u8 = 0;
+pub(crate) const ALICE_SESSION: u8 = 0;
 
 /// The session the relay's leg is read into.
-const RELAY_SESSION: u8 = 1;
+pub(crate) const RELAY_SESSION: u8 = 1;
 
 /// The signalling of `messages`, each read into the session its key names,
 /// sent at its instant and delivered 100 ms later.
-fn signalling(messages: &[(u8, Vec<u8>, u64)]) -> Signalling {
+pub(crate) fn signalling(messages: &[(u8, Vec<u8>, u64)]) -> Signalling {
     let delivered = |sent_ms: u64| Instants { sent_ms, delivered_ms: Some(sent_ms + 100) };
     let at: Vec<(u8, Vec<u8>, Instants)> = messages
         .iter()
@@ -142,8 +156,8 @@ fn signalling_at(messages: &[(u8, Vec<u8>, Instants)]) -> Signalling {
 
 /// One packet on the wire.
 #[derive(Debug, Clone)]
-struct Sent {
-    at_ms: u64,
+pub(crate) struct Sent {
+    pub(crate) at_ms: u64,
     from: SocketAddr,
     to: SocketAddr,
     bytes: Vec<u8>,
@@ -151,7 +165,12 @@ struct Sent {
 
 /// `from`'s PCMU packets to `to`, of `ssrc`, every 20 ms from `start_ms`
 /// before `until_ms`, the first marked.
-fn spurt(from: &str, to: &str, ssrc: u32, (start_ms, until_ms): (u64, u64)) -> Vec<Sent> {
+pub(crate) fn spurt(
+    from: &str,
+    to: &str,
+    ssrc: u32,
+    (start_ms, until_ms): (u64, u64),
+) -> Vec<Sent> {
     (start_ms..until_ms)
         .step_by(20)
         .enumerate()
@@ -175,14 +194,14 @@ fn spurt(from: &str, to: &str, ssrc: u32, (start_ms, until_ms): (u64, u64)) -> V
 
 /// The relay's copy of each of `sent` out of `port` toward `to`, a
 /// millisecond after its send.
-fn relayed(sent: &[Sent], port: &str, to: &str) -> Vec<Sent> {
+pub(crate) fn relayed(sent: &[Sent], port: &str, to: &str) -> Vec<Sent> {
     let copy = |s: &Sent| Sent { at_ms: s.at_ms + 1, from: addr(port), to: addr(to), ..s.clone() };
     sent.iter().map(copy).collect()
 }
 
 /// `sent` judged against `signalling` on the paused clock, through the
 /// relay's two sides paired from the start when `through_relay`.
-fn judged(mut sent: Vec<Sent>, signalling: Signalling, through_relay: bool) -> Report {
+pub(crate) fn judged(mut sent: Vec<Sent>, signalling: Signalling, through_relay: bool) -> Report {
     sent.sort_by_key(|s| s.at_ms);
     let records = sent.iter().enumerate().map(|(i, s)| {
         let stamp = 2 * u64::try_from(i).unwrap();
@@ -209,7 +228,7 @@ fn judged(mut sent: Vec<Sent>, signalling: Signalling, through_relay: bool) -> R
 }
 
 /// The gating findings of `report`: kind and the address charged, sorted.
-fn failing(report: &Report) -> Vec<(Kind, SocketAddr)> {
+pub(crate) fn failing(report: &Report) -> Vec<(Kind, SocketAddr)> {
     let mut failing: Vec<(Kind, SocketAddr)> =
         report.failing().map(|f| (f.kind, f.charged())).collect();
     failing.sort();
@@ -218,7 +237,7 @@ fn failing(report: &Report) -> Vec<(Kind, SocketAddr)> {
 
 /// What the relay kept of the packets that reached it: kind, source and
 /// count.
-fn kept(report: &Report) -> Vec<(Kind, SocketAddr, u64)> {
+pub(crate) fn kept(report: &Report) -> Vec<(Kind, SocketAddr, u64)> {
     let kept =
         |kind: &Kind| matches!(kind, Kind::PassThroughNotForwarded | Kind::PassThroughDropped);
     report.findings().iter().filter(|f| kept(&f.kind)).map(|f| (f.kind, f.from, f.count)).collect()
@@ -227,7 +246,7 @@ fn kept(report: &Report) -> Vec<(Kind, SocketAddr, u64)> {
 /// The relay's leg offered at 0 and forked: fork A's 183 claims early media
 /// at 100, fork B's answers at 200 with `fork_b_lines` and claims nothing,
 /// so fork A's stays in force.
-fn fork_a_in_force(fork_b_lines: &[&str]) -> Vec<(u8, Vec<u8>, u64)> {
+pub(crate) fn fork_a_in_force(fork_b_lines: &[&str]) -> Vec<(u8, Vec<u8>, u64)> {
     let claims = ["P-Early-Media: sendrecv"];
     vec![
         (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 0),
@@ -405,7 +424,7 @@ fn toward_alice(relay_a1_lines: &[&str], later: &[(Vec<u8>, u64)]) -> Signalling
 
 /// The relay's 183 of its early dialog relay-a2 toward alice, stating side
 /// A with `P-Early-Media: inactive`.
-fn relay_a2_inactive() -> Vec<u8> {
+pub(crate) fn relay_a2_inactive() -> Vec<u8> {
     ALICE_LEG.response("183 Progress", "relay-a2", &["P-Early-Media: inactive"], Some(SIDE_A))
 }
 

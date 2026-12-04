@@ -5,4 +5,5 @@
 
 mod early;
 mod judged;
+mod lost_place;
 mod sessions;
