@@ -1,5 +1,6 @@
-//! A send naming a home the layer does not serve is refused at once: nothing
-//! leaves, no transaction opens, and the caller is told by the send's error.
+//! A send or a re-offer naming a home the layer does not serve is refused at
+//! once: nothing leaves, no transaction opens, and the caller is told by the
+//! call's error.
 
 use call::TxnKind;
 use sip_txn::{HomeId, HomeSendError};
@@ -27,6 +28,9 @@ async fn a_send_on_a_home_the_layer_does_not_serve_is_refused_and_opens_nothing(
     assert_eq!(stateless.err(), refused, "a stateless response is refused");
     let raw = node.txn.send_raw_on(call.1, b"\r\n\r\n".to_vec(), addr(PEER), UNSERVED).await;
     assert_eq!(raw.err(), refused, "a raw send is refused");
+    let invite = sip_message::SipMessage::Request(node_request("INVITE", call));
+    let reoffered = node.txn.reoffer_on(invite, addr(PEER), UNSERVED).await;
+    assert_eq!(reoffered.err(), refused, "a re-offer is refused");
 
     elapse_ms(33_000).await;
     assert!(node.received().is_empty(), "nothing left, no retransmission");

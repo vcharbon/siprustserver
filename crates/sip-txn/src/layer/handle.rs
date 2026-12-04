@@ -376,12 +376,23 @@ impl TransactionLayer {
         message: SipMessage,
         src: SocketAddr,
     ) -> Result<Reoffer, TransactionLayerClosed> {
-        self.reoffer_on(message, src, HomeId::FIRST).await
+        self.reoffer_from(message, src, HomeId::FIRST).await
     }
 
     /// [`reoffer`](Self::reoffer), the datagram taken as arrived on `home`,
-    /// the one the event that carried it named.
+    /// the one the event that carried it named; refused with nothing taken
+    /// when the layer does not serve `home`.
     pub async fn reoffer_on(
+        &self,
+        message: SipMessage,
+        src: SocketAddr,
+        home: HomeId,
+    ) -> Result<Reoffer, HomeSendError> {
+        self.serving(home)?;
+        Ok(self.reoffer_from(message, src, home).await?)
+    }
+
+    async fn reoffer_from(
         &self,
         message: SipMessage,
         src: SocketAddr,
