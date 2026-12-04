@@ -284,7 +284,8 @@ const TALKED_BEFORE_THE_200: Duration = Duration::from_millis(999);
 /// the 200 reaches the B2BUA ([`TALKED_BEFORE_THE_200`]); the relay reads
 /// and sends what it owes bob through the fault `faulted` builds on the
 /// instant the 200 reaches the B2BUA. The run's report, under the
-/// product's quality where `product`, else the suite's.
+/// product's quality where `product`, its listener judgement and its
+/// measure, over every flow and listener of the run, else the suite's.
 async fn withheld_then(
     name: &str,
     faulted: impl FnOnce(Arc<Opened>) -> Arc<dyn Fault>,
@@ -424,8 +425,8 @@ async fn under_the_product_quality_a_cut_after_the_200_is_judged_by_its_window()
     assert!(panic.contains("cut at the start 520 ms, cut at the start past the 500 ms"), "{panic}");
 }
 
-/// The reviewer's figures under the product's quality: 50 and 75 packets
-/// kept after the 200, 1 s and 1.5 s, fail the run.
+/// Under the product's quality, 50 and 75 packets kept after the 200, 1 s
+/// and 1.5 s, fail the run.
 #[tokio::test(start_paused = true)]
 async fn fifty_or_seventy_five_packets_kept_after_the_200_fail_the_run() {
     for n in [50, 75] {

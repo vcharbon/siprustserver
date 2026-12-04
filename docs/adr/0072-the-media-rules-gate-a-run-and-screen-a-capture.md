@@ -140,10 +140,12 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
     the run after the gating findings and before the listener judgement; one it passes is shown.
 12. **Every allowance states what justifies it and is bounded by exactly that.** One packet, or
     one frame, beyond the bound fails a test; the appendix's allowance table names each with its
-    justification, its bound and that test. A cut waiver is bounded in time
-    (`WaiverScope::cut_until`, a required argument): it covers the packets sent up to the instant
-    that justifies the cut, inclusive, the answer (or the message that opens the side) reaching
-    the system, read off the wire; a packet sent after it is owed and judged as any other. The
+    justification, its bound and that test. A cut waiver is bounded in time: the test names the
+    transaction whose final response opens the way (`WaiverScope::cut_until_answered`, a required
+    argument), and the harness derives the bound as it registers the waiver, the instant that
+    response first reached the system, read off the wire. It covers the packets that reached the
+    element that kept them up to that instant, inclusive; one that reached it after is owed and
+    judged as any other, though it was sent before. The
     listener judgement's longest silence is the longest span in the middle in which the listener
     was owed audio and got none, whatever the cause: frames sent and not taken, time its side was
     closed against the scenario's wish, windows heard silent or unclear; causes apart by less than
@@ -151,8 +153,12 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
     suites whose relay is simulated hold `Harness::simulated_relay`: their measure allows nothing
     (`ListenerQuality::NOTHING_LOST`), and their listener judgement (`SIMULATED_RELAY`) allows one
     20 ms frame at the start, the callee's first packet, which reaches the relay before its side
-    is stated and which the rules do not count owed. A test widens the listener judgement alone
-    (`Harness::listener_quality`) or the measure alone, each widening named with its reason. A test
+    is stated and which the rules do not count owed. Such a packet, and one an element drops while
+    an exchange is under way, is not owed, so the measure never counts it: the sequence-gap gate
+    holds it where packets follow it on its stream, else the listener judgement alone. A test
+    widens the listener judgement alone (`Harness::listener_quality`, or
+    `Harness::listener_quality_of` for the one listener the widening is justified for) or the
+    measure alone, each widening named with its reason and scope. A test
     whose subject is that nothing is lost sets `ListenerQuality::NOTHING_LOST` on both.
 
 ## Consequences

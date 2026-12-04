@@ -68,8 +68,9 @@ milliseconds are judged only on a path that renumbers the frames, where they sta
 longest silence. A reported figure passes, printed and in the report; a degraded one passes
 advisory, under rule `listener-degraded` (`finish_collecting` returns it, and
 `collected_finding_gates` says it does not gate); a failure names each figure past its
-threshold. A run sets the listener judgement's with `Harness::listener_quality` and the media
-measure's with `Harness::measure_quality`, each widening named with its reason (ADR-0072 §12);
+threshold. A run sets the listener judgement's with `Harness::listener_quality` (one
+listener's with `Harness::listener_quality_of`) and the media measure's with
+`Harness::measure_quality`, each widening named with its reason and scope (ADR-0072 §12);
 `ListenerQuality::NOTHING_LOST` is for a test whose subject is that nothing is lost. The suites
 whose relay is simulated hold `Harness::simulated_relay`: the measure accepts nothing, the
 listener judgement (`ListenerQuality::SIMULATED_RELAY`) one 20 ms frame at the start, the
@@ -82,7 +83,9 @@ each, judged against the run's measure quality (`Harness::measure_quality`), whe
 party listens on that flow. A flow's cut at the start (`cut-at-start`) and its loss in the middle
 (`lost-in-middle`, with its longest silence) are two findings, so a waiver of one never covers
 the other, and one naming no kind covers neither. A cut is waived only up to the instant that
-justifies it (`WaiverScope::cut_until`): a packet sent after it is judged as any owed. One it fails fails
+justifies it, the first final response of the transaction the test names reaching the system
+(`WaiverScope::cut_until_answered`, the harness deriving the instant): a packet that reached
+the element after it is judged as any owed. One it fails fails
 the run after the media rules' gating findings and before the listener judgement, charged and
 waived as its rule (`media-pass-through`, `media-lifetime`) is; one it passes is printed
 (`media measure:`) and in the report.
