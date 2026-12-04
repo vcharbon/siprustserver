@@ -287,6 +287,8 @@ pub const TXN: &[Family] = &[
     txn::RETRANSMIT_BUF_BYTES,
     txn::SERVER_FINAL_UNSEEN_BRANCH,
     txn::LATE_2XX_DROPPED,
+    txn::RESPONSES_OFF_HOME,
+    txn::COPIES_OFF_HOME,
     txn::VIA_STAMPS_UNWRITTEN,
     txn::PARSE_ERRORS,
     txn::PARSE_REFUSALS_ANSWERED,
