@@ -147,6 +147,13 @@ impl Harness {
         self.voices().set_quality(quality);
     }
 
+    /// Judge what `listener` heard with `quality`, whatever the run's
+    /// listener judgement accepts of the others: an allowance justified for
+    /// one listener held to that listener.
+    pub fn listener_quality_of(&self, listener: &super::super::Agent, quality: ListenerQuality) {
+        self.voices().set_quality_of(&listener.name, quality);
+    }
+
     /// Measure what the media rules count rather than gate with `quality`
     /// instead of [`ListenerQuality::DEFAULT`]: the one place a test
     /// tightens or widens what the media measure accepts.

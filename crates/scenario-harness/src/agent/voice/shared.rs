@@ -1,9 +1,11 @@
 //! The run's voices as a harness and its agents share them, built at the
 //! run's first media bind or player, and the listener judgement's findings
-//! as the run's end reads them: judged once, with the run's
-//! [`ListenerQuality`], each that fails the run waived by a waiver of its
-//! rule, `listener-heard`, for its listener or for any party.
+//! as the run's end reads them: judged once, each listener with the
+//! [`ListenerQuality`] set for it, else the run's, each that fails the run
+//! waived by a waiver of its rule, `listener-heard`, for its listener or
+//! for any party.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -22,6 +24,7 @@ pub(crate) struct RunVoices {
     recording: RecordingSignalingNetwork,
     recorder: Recorder,
     quality: Mutex<ListenerQuality>,
+    by_listener: Mutex<BTreeMap<String, ListenerQuality>>,
     measure: Mutex<ListenerQuality>,
     quiet: AtomicBool,
     judged: OnceLock<Vec<(Level, RfcFinding)>>,
@@ -38,6 +41,7 @@ impl RunVoices {
             recording,
             recorder,
             quality: Mutex::new(ListenerQuality::DEFAULT),
+            by_listener: Mutex::new(BTreeMap::new()),
             measure: Mutex::new(ListenerQuality::DEFAULT),
             quiet: AtomicBool::new(false),
             judged: OnceLock::new(),
@@ -88,6 +92,12 @@ impl RunVoices {
         *lock(&self.quality) = quality;
     }
 
+    /// The listener judgement accepts `quality` of the agent named
+    /// `listener` from now, whatever it accepts of the others.
+    pub(crate) fn set_quality_of(&self, listener: &str, quality: ListenerQuality) {
+        lock(&self.by_listener).insert(listener.to_string(), quality);
+    }
+
     /// The media measure accepts `quality` from now.
     pub(crate) fn set_measure_quality(&self, quality: ListenerQuality) {
         *lock(&self.measure) = quality;
@@ -133,7 +143,9 @@ impl RunVoices {
     fn findings(&self, waivers: &[WaiverState]) -> Vec<(Level, RfcFinding)> {
         let judge = || {
             let quality = *lock(&self.quality);
-            self.get().map(|voices| voices.judgements(&quality)).unwrap_or_default()
+            let by_listener = lock(&self.by_listener).clone();
+            let of = |listener: &str| by_listener.get(listener).copied().unwrap_or(quality);
+            self.get().map(|voices| voices.judgements(&of)).unwrap_or_default()
         };
         let fresh;
         let judged = if self.quiet.load(Ordering::SeqCst) {

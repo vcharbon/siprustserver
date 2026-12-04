@@ -69,21 +69,21 @@ async fn the_media_variant_through_the_anchored_b2bua_crosses_the_relay_both_way
     assert!(heard[1].starts_with("bob heard alice's clip in its call 1: 0 ms lost"), "{heard:?}");
 }
 
-/// The listener judgement of the hold test: the suite's, but for one
+/// Alice's listener judgement in the hold test: the suite's, but for one
 /// silence of one packet at most, bob's first packet after his answer to
 /// the resume, which reaches the relay before the resume is stated on his
-/// side. The media measure stays the suite's, which accepts nothing.
+/// side. Bob's listener judgement and the media measure stay the suite's.
 const HOLD: ListenerQuality = ListenerQuality { fails_past: PTIME, ..SIMULATED_RELAY };
 
 /// The suite's listener judgement.
 const SIMULATED_RELAY: ListenerQuality = ListenerQuality::SIMULATED_RELAY;
 
 /// Alice holds the call and resumes it, each a re-INVITE through the B2BUA,
-/// on `anchored`, its listener judgement [`HOLD`]; `resuming` is set as
-/// the resume starts. The run's report.
+/// on `anchored`, alice's listener judgement [`HOLD`]; `resuming` is set
+/// as the resume starts. The run's report.
 async fn held_and_resumed(anchored: Anchored, resuming: &AtomicBool) -> RunReport {
     let scene = &anchored.scene;
-    scene.h.listener_quality(HOLD);
+    scene.h.listener_quality_of(&scene.alice, HOLD);
     let mut dialog = anchored.call().establish().await;
     scene.h.advance(CLIP).await;
     scene.alice.media().expect_heard(ClipName::Bob);
@@ -257,19 +257,23 @@ async fn the_hold_tests_listener_allowance_is_the_callers_alone() {
 
 /// The hold test on a relay keeping bob's first packet it forwards after
 /// the resume, beside the one it drops before the resume is stated on his
-/// side, the gap and the measure of the packet kept waived: alice's silence
-/// is 40 ms, one packet past what [`HOLD`] accepts.
+/// side, the sequence gap it makes on bob's stream waived: alice's silence
+/// is 40 ms, one packet past what [`HOLD`] accepts. The rules owe neither
+/// packet while the resume's exchange is under way, so the gap gate, not
+/// the media measure, holds them.
 #[tokio::test(start_paused = true)]
 async fn the_hold_test_fails_its_listener_one_packet_past_the_resume() {
     let failed = expect_failure(async {
         let armed = Arc::new(AtomicBool::new(false));
         let anchored =
             keeping("anchored-media-variant-hold-resume-kept", ALICE_VOICE, 1, armed.clone()).await;
+        let scene = &anchored.scene;
+        scene.alice.media().bind().await;
+        scene.bob.media().bind().await;
+        let bobs = scene.bob.media().ssrc();
         let why = "the test relay keeps bob's first packet it forwards after the resume";
         let gap = WaiverScope::rule("media-sequence", why).on_party("relay").of_kind("gap");
-        anchored.scene.h.waive(gap);
-        let kept = WaiverScope::rule("media-pass-through", why).on_party("relay");
-        anchored.scene.h.waive(kept.of_kind("lost-in-middle"));
+        scene.h.waive(gap.on_stream(bobs));
         held_and_resumed(anchored, &armed).await;
     })
     .await;
