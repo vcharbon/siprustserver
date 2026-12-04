@@ -227,17 +227,43 @@ pub fn node_response(status: u16, reason: &str, (branch, call_id): (&str, &str))
 }
 
 /// A request of the node toward the peer, sent by the second home.
-pub fn node_request(method: &str, (branch, call_id): (&str, &str)) -> SipRequest {
+pub fn node_request(method: &str, call: (&str, &str)) -> SipRequest {
+    node_request_in(method, call, Dialog::default())
+}
+
+/// Where a request of the node stands: the call its top Via files it under
+/// (`cr`), the peer's To-tag once a dialog is up, its CSeq number.
+#[derive(Clone, Copy)]
+pub struct Dialog<'a> {
+    pub call_ref: Option<&'a str>,
+    pub to_tag: Option<&'a str>,
+    pub cseq: u32,
+}
+
+impl Default for Dialog<'_> {
+    fn default() -> Self {
+        Dialog { call_ref: None, to_tag: None, cseq: 1 }
+    }
+}
+
+/// [`node_request`] standing where `dialog` says.
+pub fn node_request_in(
+    method: &str,
+    (branch, call_id): (&str, &str),
+    Dialog { call_ref, to_tag, cseq }: Dialog<'_>,
+) -> SipRequest {
     let contact =
         if method == "INVITE" { format!("Contact: <sip:555@{SECOND}>\n") } else { String::new() };
+    let call_ref = call_ref.map(|cr| format!(";cr={cr}")).unwrap_or_default();
+    let to_tag = to_tag.map(|tag| format!(";tag={tag}")).unwrap_or_default();
     let raw = format!(
         "{method} sip:1555@{PEER} SIP/2.0\n\
-         Via: SIP/2.0/UDP {SECOND};branch={branch}\n\
+         Via: SIP/2.0/UDP {SECOND};branch={branch}{call_ref}\n\
          Max-Forwards: 70\n\
          From: <sip:555@192.0.2.2>;tag=node\n\
-         To: <sip:1555@198.51.100.10>\n\
+         To: <sip:1555@198.51.100.10>{to_tag}\n\
          Call-ID: {call_id}\n\
-         CSeq: 1 {method}\n\
+         CSeq: {cseq} {method}\n\
          {contact}\
          Content-Length: 0\n\n"
     );
@@ -249,10 +275,15 @@ pub fn node_request(method: &str, (branch, call_id): (&str, &str)) -> SipRequest
 
 /// The peer's response to the node's request of `method` on the branch and
 /// Call-ID given.
-pub fn peer_response(
+pub fn peer_response(status: u16, reason: &str, method: &str, call: (&str, &str)) -> String {
+    peer_response_in(status, reason, (method, 1), call)
+}
+
+/// [`peer_response`] to the request of CSeq `cseq` and `method`.
+pub fn peer_response_in(
     status: u16,
     reason: &str,
-    method: &str,
+    (method, cseq): (&str, u32),
     (branch, call_id): (&str, &str),
 ) -> String {
     let contact = if method == "INVITE" && status < 300 {
@@ -266,7 +297,7 @@ pub fn peer_response(
          From: <sip:555@192.0.2.2>;tag=node\n\
          To: <sip:1555@198.51.100.10>;tag=peer\n\
          Call-ID: {call_id}\n\
-         CSeq: 1 {method}\n\
+         CSeq: {cseq} {method}\n\
          {contact}\
          Content-Length: 0\n\n"
     )

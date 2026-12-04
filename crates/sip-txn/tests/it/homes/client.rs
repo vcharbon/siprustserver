@@ -58,6 +58,36 @@ async fn a_cancel_of_an_invite_sent_on_the_second_home_and_its_ack_leave_from_it
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_tus_ack_of_a_2xx_leaves_from_its_invites_home_whatever_its_command_names() {
+    let mut node = Node::spawn("homes-client-2xx-ack").await;
+    let call = ("z9hG4bK-out-2xx", "out-2xx@192.0.2.2");
+    let of_call = Dialog { call_ref: Some("call-2xx"), ..Dialog::default() };
+    let invite = node_request_in("INVITE", call, of_call);
+    node.txn.send_request_on(invite, addr(PEER), TxnKind::Invite, ON_SECOND).await.unwrap();
+    elapse_ms(50).await;
+    node.send(SECOND, &peer_response(200, "OK", "INVITE", call)).await;
+    elapse_ms(50).await;
+    assert_eq!(node.handed_up().len(), 1, "the 2xx handed up to the TU");
+
+    let in_dialog = Dialog { to_tag: Some("peer"), ..of_call };
+    let ack = node_request_in("ACK", ("z9hG4bK-out-2xx-ack", call.1), in_dialog);
+    node.txn.send_request(ack, addr(PEER), TxnKind::Invite).await.unwrap();
+    elapse_ms(50).await;
+    let out = node.received();
+    assert_eq!(wire_of(&out), ["INVITE", "ACK"]);
+    assert_all_from_second(&out);
+
+    let bye_call = ("z9hG4bK-out-2xx-bye", call.1);
+    let bye = node_request_in("BYE", bye_call, Dialog { cseq: 2, ..in_dialog });
+    node.txn.send_request_on(bye, addr(PEER), TxnKind::NonInvite, ON_SECOND).await.unwrap();
+    elapse_ms(50).await;
+    node.send(SECOND, &peer_response_in(200, "OK", ("BYE", 2), bye_call)).await;
+    elapse_ms(50).await;
+    assert_eq!(wire_of(&node.received()), ["BYE"]);
+    node.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_response_on_another_home_than_its_transaction_is_dropped_and_counted() {
     let mut node = Node::spawn("homes-response-off-home").await;
     let call = ("z9hG4bK-out-off-home", "out-off-home@192.0.2.2");
