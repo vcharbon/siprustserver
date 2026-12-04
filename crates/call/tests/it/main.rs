@@ -22,6 +22,7 @@ mod invite_glare;
 mod leg_home;
 mod leg_ids;
 mod lifecycle;
+mod media_features;
 mod model_helpers;
 mod request_records;
 mod sequence;
