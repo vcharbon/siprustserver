@@ -139,8 +139,8 @@ interface Fake {
   readonly clock: { now: number; state: string }
 }
 
-/** A context whose clock the test moves, and a site serving `served` alone. */
-const fake = (served: ReadonlySet<string>): Fake => {
+/** A context whose clock the test moves, its suspends landing once `suspended` resolves, and a site serving `served` alone. */
+const fake = (served: ReadonlySet<string>, suspended: Promise<void> = Promise.resolve()): Fake => {
   const started: Fake["started"] = []
   const fetched: string[] = []
   const calls: string[] = []
@@ -172,6 +172,7 @@ const fake = (served: ReadonlySet<string>): Fake => {
     decodeAudioData: async (bytes) => ({ duration: bytes.byteLength }),
     suspend: async () => {
       calls.push("suspend")
+      await suspended
       clock.state = "suspended"
     },
     resume: async () => {
@@ -265,6 +266,38 @@ describe("a call's playback", () => {
     await silent.play()
     expect(silent.state.kind).toBe("stopped")
     expect(none.started).toEqual([])
+  })
+
+  it("stops by suspending the context, and plays again by resuming it, after a pause as after a play", async () => {
+    for (const paused of [false, true]) {
+      const site = fake(new Set([ALICE, BOB]))
+      const playback = new CallPlayback(PLAN, site.deps, () => undefined)
+      await playback.play()
+      if (paused) await playback.pause()
+      playback.stop()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(site.clock.state).toBe("suspended")
+      await playback.play()
+      expect(site.clock.state).toBe("running")
+      expect(site.calls.filter((call) => call !== "stop")).toEqual(paused ? ["suspend", "suspend", "resume"] : ["suspend", "resume"])
+      expect(playback.state.kind).toBe("playing")
+    }
+  })
+
+  it("plays again at once after a stop whose suspend lands late, the context running", async () => {
+    let land!: () => void
+    const site = fake(new Set([ALICE, BOB]), new Promise<void>((resolve) => {
+      land = resolve
+    }))
+    const playback = new CallPlayback(PLAN, site.deps, () => undefined)
+    await playback.play()
+    playback.stop()
+    const again = playback.play()
+    land()
+    await again
+    expect(site.clock.state).toBe("running")
+    expect(site.calls.filter((call) => call !== "stop")).toEqual(["suspend", "resume"])
+    expect(playback.state.kind).toBe("playing")
   })
 
   it("lets the context go when closed", async () => {
