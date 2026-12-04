@@ -1,10 +1,11 @@
 use super::*;
 
 use crate::media::figures::tests::{
-    document, heard_code, hearing, runs, runs_with_an_event, sent_and_relayed, trace,
+    document, heard_code, hearing, runs, runs_with_an_event, sent_and_relayed, trace, with_an_event,
 };
 use crate::media::fold::tests::{answer, bye, fold, invite, sdp, told, Event};
 use crate::media::fold::{LegFold, Start};
+use crate::media::script;
 
 /// Alice's 600 ms, of which the relay forwarded the packets `heard`.
 fn judged(heard: &[u16], runs: &[LegRun]) -> (MediaReport, Vec<Finding>) {
@@ -324,7 +325,8 @@ fn a_heard_code_other_than_the_one_played_is_nowhere_in_the_report_nor_its_line(
     const NEVER_PLAYED: u8 = 233;
     let mut runs = runs_with_an_event();
     hearing(&mut runs, 1, vec![heard_code(0xA, NEVER_PLAYED, true)]);
-    let (media, failures) = judged(&[0, 1, 2, 9, 10], &runs);
+    let (media, failures) = shaped(&with_an_event(&[]), &runs);
+    assert_eq!(media.figures.streams[0].events[0].digit, Some(script::EVENT_DIGIT), "sent 1");
     let mut verdict = RunVerdict::ok("c", "shape");
     verdict.failures = failures;
     let report = serde_json::to_string(&media).unwrap();

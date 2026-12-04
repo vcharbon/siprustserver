@@ -373,7 +373,7 @@ fn the_longest_run_lost_is_one_hole_s_where_twenty_scattered_losses_lose_as_much
 
 /// Alice's 10 PCMU packets, an event of 8 packets on payload type 101 at
 /// 200 ms, 2 more PCMU packets, and Bob's hearing of all but `lost`.
-fn with_an_event(lost: &[u16]) -> MediaTrace {
+pub(crate) fn with_an_event(lost: &[u16]) -> MediaTrace {
     let kind = |seq: u16| match seq {
         10..18 => packet(0xA, seq, 101, 1600),
         _ => rtp(0xA, seq),
@@ -444,39 +444,132 @@ pub(crate) fn hearing(runs: &mut [LegRun], leg: usize, heard: Vec<HeardEvent>) {
     runs[leg].heard_events = events::heard_events(heard, &played);
 }
 
-/// The events leg `leg` of `runs` heard, as `media.json` states them.
-fn heard_by(runs: &[LegRun], leg: usize) -> serde_json::Value {
-    let figures = figures_of(&trace(&sent_and_relayed(10, &heard_but(10, &[]))), runs);
+/// The events leg `leg` of `runs` heard off `trace`, as `media.json` states
+/// them.
+fn heard_by(trace: &MediaTrace, runs: &[LegRun], leg: usize) -> serde_json::Value {
+    let figures = figures_of(trace, runs);
     serde_json::to_value(&figures.legs[leg]).unwrap()["heard_events"].clone()
+}
+
+/// Alice's 10 PCMU packets and no event, all relayed to Bob.
+fn no_event_sent() -> MediaTrace {
+    trace(&sent_and_relayed(10, &heard_but(10, &[])))
 }
 
 #[test]
 fn a_heard_event_states_the_digit_its_source_s_script_played_where_it_heard_that_one() {
     let mut runs = runs_with_an_event();
     hearing(&mut runs, 1, vec![heard_code(0xA, script::EVENT_DIGIT, true)]);
-    assert_eq!(heard_by(&runs, 1), serde_json::json!([{"digit": 1, "ended": true}]));
-    assert_eq!(heard_by(&runs, 0), serde_json::Value::Null, "Alice heard none");
+    let sent = with_an_event(&[]);
+    assert_eq!(heard_by(&sent, &runs, 1), serde_json::json!([{"digit": 1, "ended": true}]));
+    assert_eq!(heard_by(&sent, &runs, 0), serde_json::Value::Null, "Alice heard none");
 }
 
 #[test]
 fn a_heard_event_other_than_the_one_its_source_s_script_played_states_no_digit_and_says_so() {
     let mut runs = runs_with_an_event();
     hearing(&mut runs, 1, vec![heard_code(0xA, 7, true)]);
-    assert_eq!(heard_by(&runs, 1), serde_json::json!([{"ended": true, "unexpected": true}]));
+    let flagged = serde_json::json!([{"ended": true, "unexpected": true}]);
+    assert_eq!(heard_by(&with_an_event(&[]), &runs, 1), flagged);
 }
 
 #[test]
 fn a_heard_event_on_a_stream_whose_script_played_none_states_no_digit_and_says_so() {
     let mut runs = runs(10_000);
     hearing(&mut runs, 1, vec![heard_code(0xA, 9, true)]);
-    assert_eq!(heard_by(&runs, 1), serde_json::json!([{"ended": true, "unexpected": true}]));
+    let flagged = serde_json::json!([{"ended": true, "unexpected": true}]);
+    assert_eq!(heard_by(&no_event_sent(), &runs, 1), flagged, "none sent");
+    assert_eq!(heard_by(&with_an_event(&[]), &runs, 1), flagged, "one sent, none scripted");
 }
 
 #[test]
 fn a_heard_event_from_a_source_no_endpoint_sent_states_no_digit_and_says_so() {
     let mut runs = runs_with_an_event();
     hearing(&mut runs, 1, vec![heard_code(0xF, script::EVENT_DIGIT, false)]);
-    assert_eq!(heard_by(&runs, 1), serde_json::json!([{"ended": false, "unexpected": true}]));
+    let flagged = serde_json::json!([{"ended": false, "unexpected": true}]);
+    assert_eq!(heard_by(&with_an_event(&[]), &runs, 1), flagged);
+}
+
+#[test]
+fn a_heard_event_the_script_planned_but_that_was_never_sent_states_no_digit_and_says_so() {
+    let mut runs = runs_with_an_event();
+    hearing(&mut runs, 1, vec![heard_code(0xA, script::EVENT_DIGIT, true)]);
+    let ended_before_it = trace(&sent_and_relayed(5, &heard_but(5, &[])));
+    let figures = figures_of(&ended_before_it, &runs);
+    assert_eq!(figures.streams[0].events, [], "the stream ended at 80 ms, its event due at 200");
+    let flagged = serde_json::json!([{"ended": true, "unexpected": true}]);
+    assert_eq!(heard_by(&ended_before_it, &runs, 1), flagged);
+}
+
+#[test]
+fn each_event_sent_answers_one_heard_the_others_heard_with_its_code_say_so() {
+    let mut runs = runs_with_an_event();
+    let one = || heard_code(0xA, script::EVENT_DIGIT, true);
+    hearing(&mut runs, 1, vec![one(), one(), one()]);
+    let flagged = serde_json::json!({"ended": true, "unexpected": true});
+    assert_eq!(
+        heard_by(&with_an_event(&[]), &runs, 1),
+        serde_json::json!([{"digit": 1, "ended": true}, flagged, flagged]),
+        "one sent, three heard"
+    );
+}
+
+/// Alice's play of stream 0 on source 0xA, its event of digit 1 cut at
+/// 270 ms by her play of stream 1, whose player is recorded under 0xA, the
+/// source its restart had not yet replaced: 0xA's event ends with three
+/// finals, then 0xB sends 5 PCMU packets, an event of 8 packets and 2 more.
+/// Bob hears every packet, and the event of each source.
+fn cut_mid_event() -> (MediaTrace, Vec<LegRun>) {
+    let event = |at_us| pivot_schema::media::StreamEvent { at_us, packets: 8 };
+    let mut runs = runs(10_000);
+    runs[0].plan.plays[0].stream.telephone_events = vec![event(200_000)];
+    let mut second = runs[0].plan.plays[0].clone();
+    second.index = 1;
+    second.stream.telephone_events = vec![event(100_000)];
+    runs[0].plan.plays.push(second);
+    runs[0].starts.push(Start::Played {
+        index: 1,
+        due_ms: 270,
+        waited_ms: 0,
+        replaced: Some(0),
+        ssrc: Some(0xA),
+        withheld: 0,
+    });
+    hearing(&mut runs, 1, vec![heard_code(0xA, 1, true), heard_code(0xB, 1, true)]);
+    let first = (0..17u16).map(|seq| {
+        let kind = if seq < 10 { rtp(0xA, seq) } else { packet(0xA, seq, 101, 1600) };
+        (kind, u64::from(seq) * 20)
+    });
+    let after = (0..15u16).map(|seq| {
+        let kind = match seq {
+            5..13 => packet(0xB, seq, 101, 800),
+            _ => packet(0xB, seq, 0, 160 * u32::from(seq)),
+        };
+        (kind, 340 + u64::from(seq) * 20)
+    });
+    let sent: Vec<(Seen, u64)> = first.chain(after).collect();
+    let relayed = sent.iter().map(|(seen, at)| (RELAY_B, BOB, seen.clone(), at + 1));
+    let mut records: Vec<_> =
+        sent.iter().map(|(seen, at)| (ALICE, RELAY_A, seen.clone(), *at)).chain(relayed).collect();
+    records.sort_by_key(|(_, _, _, at)| *at);
+    (trace_of(records.into_iter()), runs)
+}
+
+#[test]
+fn a_play_is_the_source_its_packets_carry_where_it_cut_the_play_before_mid_event() {
+    let (trace, runs) = cut_mid_event();
+    let figures = figures_of(&trace, &runs);
+    let second = &figures.streams[1];
+    assert_eq!((second.sent, second.heard), (15, 15), "0xB's packets are stream 1's");
+    assert_eq!(
+        second.events,
+        [SentEvent { after_due_ms: 170, packets: 8, heard_packets: 8, digit: Some(1) }]
+    );
+    assert_eq!((figures.streams[0].sent, figures.streams[0].events.len()), (17, 1));
+    assert_eq!(
+        heard_by(&trace, &runs, 1),
+        serde_json::json!([{"digit": 1, "ended": true}, {"digit": 1, "ended": true}])
+    );
 }
 
 #[test]
@@ -523,6 +616,53 @@ fn a_hole_at_the_very_end_is_the_longest_and_a_stream_never_heard_states_none() 
     assert_eq!((s.streams[0].lost_ms, s.streams[0].longest_lost_ms), (400, 400));
     let s = figures_of(&trace(&sent_and_relayed(10, &[])), &runs(10_000)).streams.remove(0);
     assert_eq!((s.cut_ms, s.lost_ms, s.longest_lost_ms), (200, 0, 0));
+}
+
+/// Alice's `packets` packets `spacing` ms apart at packet time `ptime`,
+/// those from `late_at` on sent `late_ms` late, Bob losing `lost`: the cut,
+/// the loss and the longest run lost, in ms.
+fn gaps(ptime: u16, spacing: u64, late: (u16, u64), lost: &[u16], packets: u16) -> (u64, u64, u64) {
+    let (late_at, late_ms) = late;
+    let at = |seq: u16| u64::from(seq) * spacing + if seq >= late_at { late_ms } else { 0 };
+    let sent = (0..packets).map(|seq| (ALICE, RELAY_A, 0xA, seq, at(seq)));
+    let relayed =
+        heard_but(packets, lost).into_iter().map(|seq| (RELAY_B, BOB, 0xA, seq, at(seq) + 1));
+    let mut records: Vec<_> = sent.chain(relayed).collect();
+    records.sort_by_key(|r| r.4);
+    let mut runs = runs(100_000);
+    runs[0].plan.plays[0].ptime_ms = ptime;
+    let s = figures_of(&trace(&records), &runs).streams.remove(0);
+    (s.cut_ms, s.lost_ms, s.longest_lost_ms)
+}
+
+const HOLE: [u16; 6] = [7, 8, 9, 10, 11, 12];
+
+#[test]
+fn the_pause_is_a_send_gap_past_two_of_the_stream_s_own_packet_times() {
+    assert_eq!(gaps(40, 40, (10, 0), &HOLE, 20), (0, 240, 240), "no late send");
+    assert_eq!(gaps(40, 40, (10, 40), &HOLE, 20), (0, 240, 240), "gap 80 ms at 40 ms: late");
+    assert_eq!(gaps(40, 40, (10, 41), &HOLE, 20), (0, 240, 120), "gap 81 ms at 40 ms: pause");
+    assert_eq!(gaps(10, 10, (10, 10), &HOLE, 20), (0, 60, 60), "gap 20 ms at 10 ms: late");
+    assert_eq!(gaps(10, 10, (10, 11), &HOLE, 20), (0, 60, 30), "gap 21 ms at 10 ms: pause");
+    assert_eq!(gaps(30, 30, (10, 30), &HOLE, 20), (0, 180, 180), "gap 60 ms at 30 ms: late");
+    assert_eq!(gaps(30, 30, (10, 31), &HOLE, 20), (0, 180, 90), "gap 61 ms at 30 ms: pause");
+    assert_eq!(
+        gaps(20, 20, (10, 21), &HOLE, 20),
+        (0, 120, 60),
+        "a late send inside a hole splits it"
+    );
+}
+
+#[test]
+fn a_hole_ending_at_a_pause_keeps_its_length_and_a_cut_runs_across_one() {
+    let lost: Vec<u16> = (5..11).collect();
+    assert_eq!(gaps(20, 20, (10, 2_000), &lost, 20), (0, 120, 100), "5..9 before it, 10 after");
+    let lost: Vec<u16> = (1..10).collect();
+    assert_eq!(gaps(20, 20, (10, 2_000), &lost, 20), (0, 180, 180), "1..9 up to the pause");
+    let cut = |to: u16| gaps(20, 20, (10, 2_000), &(0..to).collect::<Vec<_>>(), 20);
+    assert_eq!(cut(5), (100, 0, 0));
+    assert_eq!(cut(10), (200, 0, 0));
+    assert_eq!(cut(12), (240, 0, 0), "the cut runs across the pause");
 }
 
 #[test]
