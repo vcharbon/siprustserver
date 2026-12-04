@@ -144,11 +144,11 @@ pub(super) struct Owner {
     /// home it leaves from.
     pub(super) owed_sends: Vec<(String, Bytes, SocketAddr, HomeId)>,
     /// The To-tag this node bound to a dialog it answered as UAS, by
-    /// (Call-ID, From-tag), kept for Timer L past the transaction so a
-    /// CANCEL or a stray answered after the transaction is gone still carries
-    /// it (RFC 3261 §9.2, §12.1.1). Purged on the sweep tick
-    /// (`forget_expired_uas_tags`).
-    pub(super) recent_uas_tags: HashMap<(String, String), (String, tokio::time::Instant)>,
+    /// (Call-ID, From-tag), with when and the home of the transaction that
+    /// bound it, kept for Timer L past the transaction so a CANCEL or a stray
+    /// answered after the transaction is gone still carries it (RFC 3261
+    /// §9.2, §12.1.1). Purged on the sweep tick (`forget_expired_uas_tags`).
+    pub(super) recent_uas_tags: HashMap<(String, String), (String, tokio::time::Instant, HomeId)>,
     /// [`TransactionConfig::strict_to_tag`](crate::TransactionConfig).
     pub(super) strict_to_tag: bool,
     /// [`TransactionConfig::stateless_options`](crate::TransactionConfig).
@@ -249,6 +249,12 @@ impl Owner {
     /// The server transaction a message naming `id` belongs to (§17.2.3).
     pub(super) fn server(&self, id: ServerTxnId<'_>) -> Option<&Transaction> {
         self.txn(TxnRef::Server(id))
+    }
+
+    /// The server transaction a CANCEL or an ACK naming `id` that arrived on
+    /// `home` changes: one of that home alone (ADR-0076 §5).
+    pub(super) fn server_on(&self, id: ServerTxnId<'_>, home: HomeId) -> Option<&Transaction> {
+        self.server(id).filter(|t| t.home == home)
     }
 
     /// [`server`](Self::server), mutable.
@@ -379,7 +385,7 @@ impl Owner {
                 self.budgets.closed(&t.call_id);
                 if t.role() == TxnRole::Server {
                     if let Some(tag) = t.bound_to_tag() {
-                        self.remember_uas_tag(&t.call_id, &t.from_tag, tag);
+                        self.remember_uas_tag((&t.call_id, &t.from_tag), tag, t.home);
                     }
                 }
                 if let Some(held) = t.unsent_cancel.take() {

@@ -5,7 +5,9 @@
 //! Via branch and sent-by, Call-ID and From-tag) on the other home: its
 //! CANCEL is a stray, handed up there and answered 481 from there, and its
 //! ACK confirms nothing; the peer's INVITE goes on untouched and ends as the
-//! peer and the TU end it.
+//! peer and the TU end it. The other party's requests name a transaction it
+//! never opened, but each is well formed and answered as one matching
+//! nothing is (§9.2), so the RFC gate finds nothing to waive.
 
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::SipMessage;
@@ -13,15 +15,6 @@ use sip_txn::{CallIdBudget, CancelledInvite, HomeId, Reoffer, TransactionEvent};
 
 use super::*;
 use crate::common::{addr, elapse_ms};
-
-/// The other party's request states an INVITE it never sent: the
-/// non-compliance each scenario here is about, waived on that party alone.
-fn waive_the_other_party(node: &Node) {
-    let stated = "the other party states the identity of the peer's INVITE";
-    for rule in ["cancel-request-uri"] {
-        node.harness.waive(scenario_harness::WaiverScope::rule(rule, stated).on_party("other"));
-    }
-}
 
 /// How many `Cancelled` events are among `events`.
 fn cancelled(events: &[TransactionEvent]) -> usize {
@@ -58,7 +51,6 @@ fn assert_481_from(home: &str, out: &[(SocketAddr, SipMessage)]) {
 #[tokio::test(start_paused = true)]
 async fn a_cancel_from_the_other_network_is_a_stray_there_and_the_invite_lives_on() {
     let mut node = Node::spawn("homes-foreign-cancel").await;
-    waive_the_other_party(&node);
     let call = ("z9hG4bK-in-foreign-cancel", "in-foreign-cancel@198.51.100.10");
     node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
     elapse_ms(50).await;
@@ -103,7 +95,6 @@ async fn a_cancel_from_the_other_network_is_a_stray_there_and_the_invite_lives_o
 #[tokio::test(start_paused = true)]
 async fn a_cancel_from_the_other_network_after_the_final_is_a_stray_there() {
     let mut node = Node::spawn("homes-foreign-cancel-after-final").await;
-    waive_the_other_party(&node);
     let call = ("z9hG4bK-in-foreign-late", "in-foreign-late@198.51.100.10");
     node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
     elapse_ms(50).await;
@@ -130,7 +121,6 @@ async fn a_cancel_from_the_other_network_after_the_final_is_a_stray_there() {
 async fn a_cancel_from_the_other_network_while_the_answers_are_held_is_a_stray_there() {
     let held = TransactionConfig { cancel_bound_ms: 200, ..config() };
     let mut node = Node::spawn_with("homes-foreign-cancel-held", held).await;
-    waive_the_other_party(&node);
     let call = ("z9hG4bK-in-foreign-held", "in-foreign-held@198.51.100.10");
     node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
     elapse_ms(50).await;
@@ -219,7 +209,6 @@ async fn an_ack_from_the_other_network_counts_under_no_transaction_of_its_call_i
 #[tokio::test(start_paused = true)]
 async fn a_stray_cancel_reoffered_on_its_home_matches_no_invite_of_the_other() {
     let mut node = Node::spawn("homes-foreign-cancel-reoffered").await;
-    waive_the_other_party(&node);
     let call = ("z9hG4bK-in-foreign-reoffer", "in-foreign-reoffer@198.51.100.10");
     node.send(FIRST, &peer_request("INVITE", FIRST, call, None)).await;
     elapse_ms(50).await;

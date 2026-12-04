@@ -25,16 +25,17 @@ pub(super) enum Direction {
 }
 
 impl Owner {
-    /// Whether `message`, just received, may be dispatched: nothing under a
-    /// muted Call-ID is. It counts under its Call-ID when it matches a
+    /// Whether `message`, just received on `home`, may be dispatched: nothing
+    /// under a muted Call-ID is. It counts under its Call-ID when it matches a
     /// transaction or draws an answer: every request but an ACK no server
-    /// transaction holds and an out-of-dialog OPTIONS on the keepalive lane,
-    /// and a response a client transaction holds. What the consumer sends
-    /// for a message counted on neither side counts as it leaves.
-    pub(super) fn admits_inbound(&mut self, message: &SipMessage) -> bool {
+    /// transaction of `home` holds and an out-of-dialog OPTIONS on the
+    /// keepalive lane, and a response a client transaction holds. What the
+    /// consumer sends for a message counted on neither side counts as it
+    /// leaves.
+    pub(super) fn admits_inbound(&mut self, message: &SipMessage, home: HomeId) -> bool {
         let counted = match message {
             SipMessage::Request(req) if *req.method() == Method::Ack => {
-                ServerTxnId::of_request(req).is_some_and(|id| self.server(id).is_some())
+                ServerTxnId::of_request(req).is_some_and(|id| self.server_on(id, home).is_some())
             }
             SipMessage::Request(req) => {
                 !self.on_keepalive_lane(req.method(), req.to().tag().is_none())

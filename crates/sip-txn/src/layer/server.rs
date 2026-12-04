@@ -204,7 +204,7 @@ impl Owner {
 
         // ── ACK ──────────────────────────────────────────────────────────────
         if req.method() == Method::Ack {
-            if let Some(existing) = self.server(id) {
+            if let Some(existing) = self.server_on(id, home) {
                 if existing.kind == TxnKind::Invite {
                     match (existing.state, existing.last_response_status) {
                         // A retransmitted ACK in Confirmed — absorbed (§17.2.1).
