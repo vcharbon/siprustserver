@@ -2,10 +2,15 @@
 //! and keeps the Call-ID and the tags, its pair dated from the earlier of
 //! its two statements; a proxy's hop, whose exchanges copy the hop before
 //! it, read into no session of its own, before a relay as alone; a fork
-//! whose one branch states a description, paired with that branch only.
+//! whose one branch states a description, paired with that branch only; a
+//! proxy behind the relay that forks, its early dialog not in force read
+//! aside on the forking hop, which leaves the relay's pairs as one branch
+//! alone gives them.
 
-use rtp_rules::{Fitness, Kind};
+use rtp_rules::{Elements, Fitness, Kind};
 
+use super::super::chain::chain;
+use super::super::{pairs, sessions};
 use super::*;
 
 /// An element that keeps the Call-ID and both tags offers bob [`SIDE_B`]
@@ -186,4 +191,123 @@ fn a_fork_whose_one_branch_states_a_description_pairs_the_element_with_that_bran
         assert_eq!(verdict.fitness, Fitness::Fit, "{flow:?}: {:?}", verdict.counts);
         assert!(verdict.pass_through, "the element's pair toward bob names {flow:?}");
     }
+}
+
+const PROXY_IN: &str = "203.0.113.5:5060";
+const PROXY_OUT: &str = "203.0.113.5:5070";
+const CAROL_SIP: &str = "198.51.100.30:5060";
+const CAROL_RTP: &str = "198.51.100.30:5006";
+const CAROL_SSRC: u32 = 0x0ca2_0100;
+
+/// `message` with a `P-Early-Media: sendrecv` header.
+fn claiming(message: &[u8]) -> Vec<u8> {
+    let typed = "Content-Type: application/sdp\r\n";
+    rewritten(message, &[(typed, &format!("P-Early-Media: sendrecv\r\n{typed}"))])
+}
+
+/// The relay at 203.0.113.1 keeps the Call-ID and the tags and offers
+/// [`SIDE_B`] to a proxy at 203.0.113.5, which forwards the INVITE
+/// unchanged to bob and, `with_carol`, to carol. Bob's 183 claims early
+/// media; carol's, later, claims nothing: on the forking hop it stands
+/// aside. Bob speaks to [`SIDE_B`], which the relay forwards to alice, and
+/// alice to [`SIDE_A`], forwarded to bob; carol speaks under her own answer
+/// and the relay drops it. Bob's 200 ends it.
+fn forked_behind_the_relay(with_carol: bool) -> Vec<Datagram> {
+    let offer = invite("forked-behind", &sdp("element", "203.0.113.1", 30002));
+    let bobs = claiming(&response(
+        "forked-behind",
+        1,
+        "SIP/2.0 183 Session Progress",
+        &sdp("bob", "198.51.100.20", 5004),
+    ));
+    let to_alice = claiming(&response(
+        "forked-behind",
+        1,
+        "SIP/2.0 183 Session Progress",
+        &sdp("element", "203.0.113.1", 30000),
+    ));
+    let mut datagrams = vec![
+        dg(
+            1_000_000,
+            ALICE_SIP,
+            ELEMENT_SIP,
+            &invite("forked-behind", &sdp("alice", "192.0.2.10", 49170)),
+        ),
+        dg(1_002_000, ELEMENT_OUT, PROXY_IN, &offer),
+        dg(1_003_000, PROXY_OUT, BOB_SIP, &offer),
+        dg(1_005_000, BOB_SIP, PROXY_OUT, &bobs),
+        dg(1_006_000, PROXY_IN, ELEMENT_OUT, &bobs),
+        dg(1_007_000, ELEMENT_SIP, ALICE_SIP, &to_alice),
+    ];
+    if with_carol {
+        let carols = rewritten(
+            &response(
+                "forked-behind",
+                1,
+                "SIP/2.0 183 Session Progress",
+                &sdp("carol", "198.51.100.30", 5006),
+            ),
+            &[("tag=callee", "tag=carol")],
+        );
+        datagrams.push(dg(1_004_000, PROXY_OUT, CAROL_SIP, &offer));
+        datagrams.push(dg(1_008_000, CAROL_SIP, PROXY_OUT, &carols));
+        datagrams.push(dg(1_009_000, PROXY_IN, ELEMENT_OUT, &carols));
+        datagrams.extend(talk(1_020_000, CAROL_RTP, SIDE_B, CAROL_SSRC, 4));
+    }
+    for seq in 1..=4u16 {
+        let t_us = 1_020_000 + 20_000 * u64::from(seq - 1);
+        datagrams.push(packet(t_us + 100, BOB_RTP, SIDE_B, BOB_SSRC, seq));
+        datagrams.push(packet(t_us + 1_000, SIDE_A, ALICE_RTP, BOB_SSRC, seq));
+        datagrams.push(packet(t_us + 2_000, ALICE_RTP, SIDE_A, ALICE_SSRC, seq));
+        datagrams.push(packet(t_us + 3_000, SIDE_B, BOB_RTP, ALICE_SSRC, seq));
+    }
+    let bobs_ok = ok("forked-behind", &sdp("bob", "198.51.100.20", 5004));
+    datagrams.extend([
+        dg(1_200_000, BOB_SIP, PROXY_OUT, &bobs_ok),
+        dg(1_201_000, PROXY_IN, ELEMENT_OUT, &bobs_ok),
+        dg(
+            1_202_000,
+            ELEMENT_SIP,
+            ALICE_SIP,
+            &ok("forked-behind", &sdp("element", "203.0.113.1", 30000)),
+        ),
+    ]);
+    datagrams.sort_by_key(|d| d.ts_us);
+    datagrams
+}
+
+/// The relay's pairs `datagrams` show.
+fn relay_pairs(datagrams: &[Datagram]) -> Elements {
+    let flows = read(datagrams);
+    let [group] = &flows.groups[..] else { panic!("one call: {:?}", flows.groups) };
+    let hops = sessions::read(&flows.legs, group).unwrap();
+    pairs::elements(&hops, &chain(&flows.legs, group))
+}
+
+/// The forking hop reads carol's early dialog aside, so the relay's pairs
+/// are those one branch alone gives, and each stream of alice and bob is
+/// judged alike; carol's, under her own answer and dropped by the relay,
+/// gates nothing.
+#[test]
+fn a_fork_behind_the_relay_leaves_its_pairs_as_one_branch_alone_gives_them() {
+    let (forked, alone) = (forked_behind_the_relay(true), forked_behind_the_relay(false));
+    let expected = Elements::none().with_pair(at(SIDE_A), at(SIDE_B), 1_002).with_pair(
+        at("203.0.113.1:30001"),
+        at("203.0.113.1:30003"),
+        1_002,
+    );
+    assert_eq!(relay_pairs(&alone), expected);
+    assert_eq!(relay_pairs(&forked), expected);
+    let (_, alone_verdicts, alone_signalled) = screened(&alone);
+    let (_, forked_verdicts, forked_signalled) = screened(&forked);
+    assert_eq!((alone_signalled, forked_signalled), (Signalled::Read, Signalled::Read));
+    let (carols, others): (Vec<_>, Vec<_>) =
+        forked_verdicts.into_iter().partition(|(flow, _)| flow.ssrc == Ssrc::new(CAROL_SSRC));
+    assert_eq!(others, alone_verdicts);
+    assert_eq!(alone_verdicts.len(), 4, "{alone_verdicts:?}");
+    for (flow, verdict) in &alone_verdicts {
+        assert_eq!(verdict.fitness, Fitness::Fit, "{flow:?}: {:?}", verdict.counts);
+    }
+    let [(_, carol)] = &carols[..] else { panic!("carol's one stream: {carols:?}") };
+    assert_ne!(carol.fitness, Fitness::Unfit, "{:?}", carol.counts);
 }
