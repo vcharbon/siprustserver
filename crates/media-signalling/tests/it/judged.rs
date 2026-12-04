@@ -27,10 +27,17 @@ fn addr(text: &str) -> SocketAddr {
 
 /// A description received at `at`, PCMU, `sendrecv`.
 fn sdp(at: &str) -> String {
+    sdp_of(at, "0")
+}
+
+/// A description received at `at`, of the payload types `formats`,
+/// `sendrecv`.
+fn sdp_of(at: &str, formats: &str) -> String {
     let at = addr(at);
     let (ip, port) = (at.ip(), at.port());
     format!(
-        "v=0\r\no=- 1 1 IN IP4 {ip}\r\ns=-\r\nc=IN IP4 {ip}\r\nt=0 0\r\nm=audio {port} RTP/AVP 0\r\n"
+        "v=0\r\no=- 1 1 IN IP4 {ip}\r\ns=-\r\nc=IN IP4 {ip}\r\nt=0 0\r\n\
+         m=audio {port} RTP/AVP {formats}\r\n"
     )
 }
 
@@ -52,7 +59,11 @@ impl Leg {
     /// other header lines, a description received at `described` where
     /// given.
     fn message(self, start: &str, to: &str, lines: &[&str], described: Option<&str>) -> Vec<u8> {
-        let body = described.map(sdp).unwrap_or_default();
+        self.carrying(start, to, lines, described.map(sdp).unwrap_or_default())
+    }
+
+    /// A message as [`Leg::message`] writes it, carrying `body`.
+    fn carrying(self, start: &str, to: &str, lines: &[&str], body: String) -> Vec<u8> {
         let content_type = if body.is_empty() {
             String::new()
         } else {
@@ -211,6 +222,38 @@ fn a_fork_not_in_force_is_charged_nothing_for_speaking_under_its_own_answer() {
     ]
     .concat();
     let report = judged(sent, signalling(&fork_a_in_force(&[])), false);
+    assert_eq!(failing(&report), [], "{:#?}", report.findings());
+}
+
+/// `sent` carrying payload type `pt`, each its marker kept.
+fn of_payload_type(sent: Vec<Sent>, pt: u8) -> Vec<Sent> {
+    let retyped = |mut s: Sent| {
+        s.bytes[1] = (s.bytes[1] & 0x80) | pt;
+        s
+    };
+    sent.into_iter().map(retyped).collect()
+}
+
+/// The relay offers PCMU and PCMA; fork A claims early media and fork B
+/// answers PCMU, then restates its answer at 300 with PCMA alone, at the
+/// same address: fork A's stays in force, and fork B speaks PCMA under its
+/// own latest answer, charged nothing.
+#[test]
+fn a_fork_not_in_force_speaks_the_payload_type_its_latest_answer_states() {
+    let mut messages = fork_a_in_force(&[]);
+    let offer = sdp_of(SIDE_B, "0 8");
+    let to = "<sip:b@example.com>";
+    let invite = RELAY_LEG.carrying("INVITE sip:b@example.com SIP/2.0", to, &[], offer);
+    messages[0] = (RELAY_SESSION, invite, 0);
+    let to = "<sip:b@example.com>;tag=fork-b";
+    let pcma = RELAY_LEG.carrying("SIP/2.0 183 Progress", to, &[], sdp_of(FORK_B, "8"));
+    messages.push((RELAY_SESSION, pcma, 300));
+    let sent = [
+        of_payload_type(spurt(FORK_B, SIDE_B, 0xb, (500, 600)), 8),
+        spurt(FORK_A, SIDE_B, 0xa, (500, 600)),
+    ]
+    .concat();
+    let report = judged(sent, signalling(&messages), false);
     assert_eq!(failing(&report), [], "{:#?}", report.findings());
 }
 

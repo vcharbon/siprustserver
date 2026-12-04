@@ -8,9 +8,10 @@
 //! - among the live dialogs that answered, a dialog that claims early media
 //!   toward the caller (its latest `P-Early-Media` states `sendrecv` or
 //!   `sendonly`) first, then the dialog of highest rank;
-//! - a dialog's rank rises on an answer that differs from its last one and
-//!   on a new claim (from claiming nothing to claiming) alone: a repeat, a
-//!   withdrawal, `recvonly` and `inactive` raise nothing;
+//! - a dialog's rank rises on an answer that differs from its last one (in
+//!   its address, its direction or its RTCP multiplexing, not in its
+//!   payload types) and on a new claim (from claiming nothing to claiming)
+//!   alone: a repeat, a withdrawal, `recvonly` and `inactive` raise nothing;
 //! - its answer is in force narrowed by its own `P-Early-Media`; once no
 //!   live dialog that answered is left, the last one in force holds
 //!   `inactive`: no early media crosses;
@@ -72,7 +73,7 @@ impl Early {
         let claimed = dialog.claims();
         let mut raised = false;
         if let Some(answer) = answer {
-            raised = dialog.answer.as_ref().is_none_or(|last| !same_stream(last, &answer));
+            raised = dialog.answer.as_ref().is_none_or(|last| differs(last, &answer));
             dialog.answer = Some(answer);
         }
         if let Some(early_media) = early_media {
@@ -126,7 +127,17 @@ fn narrowed(dialog: &Dialog, answer: Description) -> Description {
     }
 }
 
-/// Whether `a` and `b` state the same stream, whatever their instants.
+/// Whether an early dialog's `next` answer differs from its `last` one, so
+/// that it raises the dialog's rank, or is read again aside: in its RTP or
+/// RTCP address (the RTP one where it multiplexes, RFC 5761) or its
+/// direction. Another payload type alone is the same stream to the dialogs'
+/// order.
+pub(crate) fn differs(last: &Description, next: &Description) -> bool {
+    (last.rtp, last.rtcp, last.direction) != (next.rtp, next.rtcp, next.direction)
+}
+
+/// Whether `a` and `b` state the same stream, payload types included,
+/// whatever their instants.
 pub(crate) fn same_stream(a: &Description, b: &Description) -> bool {
     (a.rtp, a.rtcp, a.direction, &a.payload_types) == (b.rtp, b.rtcp, b.direction, &b.payload_types)
 }

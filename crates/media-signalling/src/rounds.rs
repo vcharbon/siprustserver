@@ -26,7 +26,7 @@ use sip_message::sdp_doc::SdpDirection;
 use sip_message::sniff;
 
 use crate::described::early_media;
-use crate::early::{same_stream, Early};
+use crate::early::{differs, same_stream, Early};
 use crate::Message;
 
 /// An offer's answer in one dialog: the offer's index and the dialog's To
@@ -158,7 +158,7 @@ impl Rounds {
         self.put_in_force(index, message);
         let Some(aside) = self.early.get(&index).and_then(|e| e.aside(tag)) else { return };
         let dialog = (index, tag.to_string());
-        if self.held.get(&dialog).is_some_and(|last| same_stream(last, &aside)) {
+        if self.held.get(&dialog).is_some_and(|last| !differs(last, &aside)) {
             return;
         }
         let Some(offer) = self.session.exchanges.get(index).map(|e| e.offer.clone()) else {
