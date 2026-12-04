@@ -18,13 +18,13 @@ use super::{TwoHomes, NORTH, SOUTH};
 /// What alice's dialog states, as her 2xx showed it, and the Request-URI
 /// each leg's Contact gave its peer: an in-dialog request written by hand,
 /// sent by any party.
-struct Stated {
+pub(super) struct Stated {
     call_id: String,
     from: String,
     to: String,
-    alices_target: String,
+    pub(super) alices_target: String,
     bobs_target: String,
-    bobs_call_id: String,
+    pub(super) bobs_call_id: String,
 }
 
 /// The URI inside `contact`'s angle brackets.
@@ -52,8 +52,13 @@ impl Stated {
 
     /// alice's dialog stated under bob's leg's Call-ID instead of hers.
     fn under_bobs_call_id(&self) -> Self {
+        self.under_call_id(&self.bobs_call_id)
+    }
+
+    /// alice's dialog stated under the Call-ID `call_id` instead of hers.
+    pub(super) fn under_call_id(&self, call_id: &str) -> Self {
         Self {
-            call_id: self.bobs_call_id.clone(),
+            call_id: call_id.to_string(),
             from: self.from.clone(),
             to: self.to.clone(),
             alices_target: self.alices_target.clone(),
@@ -64,7 +69,7 @@ impl Stated {
 
     /// An INFO `from` writes in alice's dialog at `cseq` on `branch`, to
     /// `target`.
-    fn info(&self, target: &str, from: &Agent, cseq: u32, branch: &str) -> Vec<u8> {
+    pub(super) fn info(&self, target: &str, from: &Agent, cseq: u32, branch: &str) -> Vec<u8> {
         self.request("INFO", target, from, cseq, branch)
     }
 
@@ -96,7 +101,7 @@ impl Stated {
 
 /// The statuses of the responses queued at `agent`; a request queued there
 /// fails the test.
-async fn answers(agent: &Agent) -> Vec<u16> {
+pub(super) async fn answers(agent: &Agent) -> Vec<u16> {
     let mut statuses = Vec::new();
     while let Some(message) = agent.take_queued().await {
         match message {
@@ -109,7 +114,7 @@ async fn answers(agent: &Agent) -> Vec<u16> {
 
 /// alice calls bob across the homes and the call is answered: her dialog
 /// as stated, and hers to end.
-async fn answered(run: &TwoHomes) -> (Stated, Dialog) {
+pub(super) async fn answered(run: &TwoHomes) -> (Stated, Dialog) {
     let (alice, bob) = (&run.alice, &run.bob);
     let mut call = alice.invite(bob).with_sdp(OFFER_SDP).through(run.sut.addr).send().await;
     let mut uas = bob.receive("INVITE").await;
@@ -121,7 +126,7 @@ async fn answered(run: &TwoHomes) -> (Stated, Dialog) {
 }
 
 /// alice hangs up her call through the node, bob answering.
-async fn hang_up(run: &TwoHomes, dialog: &mut Dialog) {
+pub(super) async fn hang_up(run: &TwoHomes, dialog: &mut Dialog) {
     let mut bye = dialog.bye().await;
     run.bob.receive("BYE").await.respond(200, "OK").await;
     bye.expect(200).await;
@@ -130,13 +135,21 @@ async fn hang_up(run: &TwoHomes, dialog: &mut Dialog) {
 /// carol writes in alice's dialog and sends it to the home her own network
 /// faces, not to the target the dialog names: the deviation under test.
 fn waive_carols_writing(run: &TwoHomes) {
-    let why = "carol sends a request of alice's dialog to the south home: the deviation under test";
+    waive_writing(run, "carol");
+}
+
+/// `party` writes in a dialog it is no party to and sends it to the home its
+/// own network faces, not to the target the dialog names: the deviation
+/// under test.
+pub(super) fn waive_writing(run: &TwoHomes, party: &str) {
+    let why =
+        "a party sends a request of another's dialog to its own home: the deviation under test";
     for rule in ["mid-dialog-wire-destination", "mid-dialog-tags"] {
-        run.h.waive(WaiverScope::rule(rule, why).on_party("carol").conditional());
+        run.h.waive(WaiverScope::rule(rule, why).on_party(party).conditional());
     }
 }
 
-fn routes(p: &super::Parties) -> HomeRoutes {
+pub(super) fn routes(p: &super::Parties) -> HomeRoutes {
     HomeRoutes::new(NORTH).route(NORTH, p.bob, SOUTH)
 }
 

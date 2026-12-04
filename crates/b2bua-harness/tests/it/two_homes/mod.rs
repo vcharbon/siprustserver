@@ -4,7 +4,9 @@
 
 mod across;
 mod boundary;
+mod budget;
 mod in_dialog;
+mod repeats;
 mod setup;
 mod sides;
 mod unserved;
