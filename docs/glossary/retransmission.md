@@ -184,6 +184,15 @@ zero. Node-local and never replicated: an ownership move counts from zero.
 _Avoid_: "message cap" (the per-call caps the call layer counts); "rate limit"
 (it counts one window of activity, however long, with no refill).
 
+**Home** (ADR-0076, `sip_txn::HomeId`):
+One local address a transaction layer serves, among the endpoints it was
+spawned on. A server transaction's home is the one its request arrived on, a
+client transaction's the one its request was sent from; everything the
+transaction sends leaves from its home, and a response arriving on another is
+dropped. Every message the layer hands up names the home it arrived on.
+_Avoid_: "interface" (a host's network device, which may carry several
+addresses); "listener" (the bound socket alone, with no transactions tied to it).
+
 **Snooze** (`RuleAction::SnoozeTimer`):
 A timer fire that a rule puts off by one short step instead of acting on, so the
 same timer fires again. The call's timer ledger counts the snoozes of a key, and
