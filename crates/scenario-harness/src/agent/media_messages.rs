@@ -76,3 +76,6 @@ pub(super) fn messages(entries: &[RecordedSipEntry]) -> Vec<Message<'_>> {
 fn another_send(copies: &[&RecordedSipEntry], entry: &RecordedSipEntry) -> bool {
     copies.iter().any(|copy| copy.from == entry.from && copy.raw != entry.raw)
 }
+
+#[cfg(test)]
+mod tests;
