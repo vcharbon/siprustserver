@@ -505,17 +505,20 @@ fn record_refusal(
 }
 
 /// Send `answer`, the router's answer to `event`'s request, behind the write
-/// that recorded it.
+/// that recorded it, from the home the request arrived on.
 pub(super) async fn answer_after_the_write(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     event: &CallEvent,
     answer: Option<Box<sip_message::SipResponse>>,
 ) {
-    let (Some(answer), CallEvent::Sip { message, src, .. }) = (answer, event) else { return };
+    let (Some(answer), CallEvent::Sip { message, src, home, .. }) = (answer, event) else {
+        return;
+    };
     let dest = match message.as_ref() {
         SipMessage::Request(req) => super::reply_to::reply_to(req, *src),
         SipMessage::Response(_) => *src,
     };
-    behind_the_write(ctx, call_ref, Rider::Answer(answer, dest)).await;
+    let home = sip_txn::HomeId::new(*home);
+    behind_the_write(ctx, call_ref, Rider::Answer(answer, dest, home)).await;
 }

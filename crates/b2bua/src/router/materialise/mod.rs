@@ -80,7 +80,7 @@ use std::sync::Arc;
 
 use call::{Call, CallModelState};
 use sip_message::{Method, SipMessage};
-use sip_txn::Reoffer;
+use sip_txn::{HomeId, Reoffer};
 
 use super::reclaim::format_pb;
 use super::restore_hygiene::{
@@ -343,7 +343,9 @@ pub(super) async fn arm(
 }
 
 /// Re-offer `event` — a datagram the layer emitted with no transaction to
-/// match it — against the transactions `call`'s materialisation seeded. A
+/// match it — against the transactions `call`'s materialisation seeded, as
+/// arrived on the home it arrived on: it meets that home's alone (ADR-0076
+/// §4). A
 /// response no client transaction matched and a CANCEL are always re-offered:
 /// a seeded client INVITE ACKs the final it was waiting for, a seeded server
 /// INVITE answers the CANCEL 200 + 487. An INVITE is re-offered only when the
@@ -368,7 +370,7 @@ pub(super) async fn reoffer_trigger(
     event: &CallEvent,
     matched_client_txn: bool,
 ) -> Offered {
-    let CallEvent::Sip { message, src, .. } = event else {
+    let CallEvent::Sip { message, src, home, .. } = event else {
         return Offered::Turn(Box::new(call));
     };
     let offer = match message.as_ref() {
@@ -406,7 +408,8 @@ pub(super) async fn reoffer_trigger(
     if !offer {
         return Offered::Turn(Box::new(call));
     }
-    match ctx.txn.reoffer((**message).clone(), *src).await.unwrap_or(Reoffer::Unmatched) {
+    let offered = ctx.txn.reoffer_on((**message).clone(), *src, HomeId::new(*home)).await;
+    match offered.unwrap_or(Reoffer::Unmatched) {
         Reoffer::Matched | Reoffer::Muted => Offered::Absorbed,
         Reoffer::Unmatched => Offered::Turn(Box::new(call)),
     }

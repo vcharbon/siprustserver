@@ -82,6 +82,39 @@ fn another_homes_address_or_name_is_an_address_leak_but_in_an_origin_line() {
     assert_eq!(check().leaks(&[by_name]).len(), 1, "the home's name");
 }
 
+/// A 481 on `branch`, `call_id` and From-tag `from_tag`, as a home answers
+/// a request.
+fn refusal(branch: &str, call_id: &str, from_tag: &str) -> Vec<u8> {
+    format!(
+        "SIP/2.0 481 Call/Transaction Does Not Exist\r\n\
+         Via: SIP/2.0/UDP {BOB};branch={branch}\r\n\
+         From: <sip:5552000@example.invalid>;tag={from_tag}\r\n\
+         To: <sip:5551000@example.invalid>;tag=t481\r\n\
+         Call-ID: {call_id}\r\n\
+         CSeq: 1 CANCEL\r\n\
+         Content-Length: 0\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+#[test]
+fn what_a_party_sends_and_its_own_answer_are_judged_on_the_socket_alone() {
+    let stating = invite(BOB, "z9hG4bKcaller7", ";x=192.0.2.10", "c1@192.0.2.1", "tag-alice", "");
+    let trace = [caller_invite(), (at(BOB), at(HOME_B), stating.clone())];
+    assert_eq!(check().leaks(&trace), vec![], "bob states what he chose");
+    let wrong = [caller_invite(), (at(BOB), at(HOME_A), stating.clone())];
+    assert_eq!(check().leaks(&wrong), vec![Leak::Socket { at: 1, from: at(BOB), to: at(HOME_A) }]);
+    let answer = refusal("z9hG4bKcaller7", "c1@192.0.2.1", "tag-alice");
+    let trace = [caller_invite(), (at(BOB), at(HOME_B), stating), (at(HOME_B), at(BOB), answer)];
+    assert_eq!(check().leaks(&trace), vec![], "the answer echoes bob's own request");
+    let unasked = refusal("z9hG4bKother3", "c1@192.0.2.1", "tag-alice");
+    let leaks = check().leaks(&[caller_invite(), (at(HOME_B), at(BOB), unasked)]);
+    assert!(
+        leaks.iter().any(|l| matches!(l, Leak::Caller { what: "Call-ID header", .. })),
+        "a response to no request of bob's: {leaks:?}"
+    );
+}
+
 #[test]
 fn a_callers_identifiers_cross_only_inside_the_call_mark_and_its_branch_never() {
     let marked = b_leg(";cr=w0%7Cc1%40192.0.2.1%7Ctag-alice", "b1@x", "");

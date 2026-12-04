@@ -3,7 +3,9 @@
 //! from, reaches, or names another network's home, nor carries a caller's
 //! identifiers to another network.
 //!
-//! Each datagram between a home and a party is judged on the party's network:
+//! Each datagram between a home and a party is judged on the party's network,
+//! what a home sends on every clause, what a party sends, which states what
+//! that party chose, on the socket alone:
 //! - **socket**: the home it left from or reached is that network's;
 //! - **address**: no other home's address or name in any header or body,
 //!   but the address field of a description's `o=` line, which states the
@@ -12,7 +14,10 @@
 //!   initial INVITE, on any other network than the caller's, appear only
 //!   inside this stack's call mark, the Via's `cr` and the Contact's
 //!   `callRef` parameter values, the Call-ID also as the tail of a dialled
-//!   leg's own, `<n>-<caller's>` (ADR-0059), and the branch nowhere.
+//!   leg's own, `<n>-<caller's>` (ADR-0059), and the branch nowhere; a
+//!   response to a request the party sent that home, on the request's top
+//!   Via branch, echoes what that request stated (RFC 3261 §8.2.6.2) and is
+//!   not judged on this clause.
 
 use std::net::SocketAddr;
 
@@ -93,8 +98,14 @@ impl HomeLeaks {
             if self.networks[network].home != home {
                 leaks.push(Leak::Socket { at, from: *from, to: *to });
             }
+            if home != *from {
+                continue;
+            }
             let text = String::from_utf8_lossy(raw);
             leaks.extend(self.addresses(at, network, &text));
+            if answers_own_request(&trace[..at], (*from, *to), raw) {
+                continue;
+            }
             for caller in callers.iter().filter(|caller| caller.network != network) {
                 leaks.extend(caller_leaks(at, caller, raw, &text));
             }
@@ -151,6 +162,21 @@ impl HomeLeaks {
         }
         callers
     }
+}
+
+/// Whether `raw`, sent from a home to a party (`lane`), is a response on the
+/// top Via branch of a request that party sent that home in `earlier`.
+fn answers_own_request(
+    earlier: &[(SocketAddr, SocketAddr, Vec<u8>)],
+    (home, party): (SocketAddr, SocketAddr),
+    raw: &[u8],
+) -> bool {
+    let Ok(SipMessage::Response(resp)) = CustomParser::built().parse(raw) else { return false };
+    let Some(branch) = resp.top_via().branch() else { return false };
+    earlier.iter().filter(|(from, to, _)| (*from, *to) == (party, home)).any(|(_, _, sent)| {
+        matches!(CustomParser::built().parse(sent),
+            Ok(SipMessage::Request(req)) if req.top_via().branch() == Some(branch))
+    })
 }
 
 /// The caller leaks of one datagram, `raw` as sent and `text` as read: the
