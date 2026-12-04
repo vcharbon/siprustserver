@@ -55,7 +55,8 @@ pub struct HostedLane<'a> {
     /// Where the bundle is written.
     pub out_dir: &'a Path,
     pub overlay: &'a RunOverlay,
-    /// Where the SUT takes SIP.
+    /// Where the SUT takes SIP: on this host, or on another the lane only
+    /// sends calls to.
     pub ingress: SocketAddr,
     /// Where the SUT publishes Prometheus text, where it publishes any: a
     /// document's observables are read there.
@@ -187,7 +188,7 @@ fn body(
     ordinal: u64,
     system: &dyn HostedSystem,
 ) -> Result<RunSummary, Failure> {
-    carries_full_datagrams(case, &[lane.ingress.ip()])?;
+    carries_full_datagrams(&case.endpoint_addrs, lane.ingress.ip())?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
