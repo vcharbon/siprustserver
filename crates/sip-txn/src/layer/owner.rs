@@ -12,7 +12,6 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use sip_message::SipParser;
-use sip_net::UdpEndpoint;
 use tokio::sync::mpsc;
 use tokio_util::time::{delay_queue::Key, DelayQueue};
 
@@ -26,6 +25,7 @@ use super::call_txns::CallTxns;
 use super::client_key::ClientMap;
 use super::event_age::EventAges;
 use super::handle::TransactionConfig;
+use super::home::Homes;
 use super::key::{ServerTxnId, ServerTxnIdentity, ServerTxnKey};
 use super::new_call_gate::NewCallGate;
 use super::parse_refusal::ParseRefusals;
@@ -196,7 +196,7 @@ impl Owner {
             keepalive_tx,
             unattributed_tx,
             metrics,
-            parse_refusals: ParseRefusals::new(&config.id_gen, config.advertised),
+            parse_refusals: ParseRefusals::new(&config.id_gen),
             id_gen: config.id_gen,
             self_release_watch: SelfReleaseWatch::default(),
             txn_index: HashMap::new(),
@@ -454,7 +454,7 @@ impl Owner {
 
     // ── timer firing ─────────────────────────────────────────────────────────
 
-    pub(super) async fn fire_timer(&mut self, endpoint: &dyn UdpEndpoint, timer: Timer) {
+    pub(super) async fn fire_timer(&mut self, homes: &Homes, timer: Timer) {
         // A fired entry has already left the `DelayQueue` (`poll_expired` freed its
         // slab slot), so the `Key` we still hold for it is now STALE — the next
         // `insert` reuses that exact slot and yields the SAME `Key`. Null the field
@@ -467,13 +467,13 @@ impl Owner {
                 if let Some(t) = self.clients.get_mut(&branch) {
                     t.retransmit_key = None;
                 }
-                self.fire_retransmit(endpoint, &branch).await
+                self.fire_retransmit(homes, &branch).await
             }
             Timer::ServerRetransmit(key) => {
                 if let Some(t) = self.server_mut(key.id()) {
                     t.retransmit_key = None;
                 }
-                self.fire_server_retransmit(endpoint, key.id()).await
+                self.fire_server_retransmit(homes, key.id()).await
             }
             Timer::ClientTimeout(branch) => {
                 if let Some(t) = self.clients.get_mut(&branch) {
@@ -482,9 +482,9 @@ impl Owner {
                 self.fire_timeout(&branch)
             }
             Timer::FirstResponse(branch) => self.fire_first_response(&branch),
-            Timer::Trying(key, opened) => self.fire_trying(endpoint, &key, opened).await,
-            Timer::AckBound(branch, opened) => self.fire_ack_bound(endpoint, &branch, opened).await,
-            Timer::CancelBound(key, opened) => self.fire_cancel_bound(endpoint, &key, opened).await,
+            Timer::Trying(key, opened) => self.fire_trying(homes, &key, opened).await,
+            Timer::AckBound(branch, opened) => self.fire_ack_bound(homes, &branch, opened).await,
+            Timer::CancelBound(key, opened) => self.fire_cancel_bound(homes, &key, opened).await,
             Timer::Cleanup(id) => {
                 if let Some(t) = self.txn_mut(id.as_ref()) {
                     t.cleanup_key = None;
@@ -495,7 +495,7 @@ impl Owner {
                 if let Some(t) = self.clients.get_mut(&branch) {
                     t.cancel_retransmit_key = None;
                 }
-                self.fire_cancel_retransmit(endpoint, &branch).await;
+                self.fire_cancel_retransmit(homes, &branch).await;
             }
             Timer::EventRetry => {
                 self.event_retry_armed = false;

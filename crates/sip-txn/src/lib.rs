@@ -62,9 +62,10 @@ pub mod timers;
 // the deferred-backlog ceiling on new calls and the node's shared refusals,
 // the per-Call-ID message budget.
 pub use layer::{
-    BoundPassed, CallIdBudget, CancelledInvite, DeferredBound, InviteRefusals, NewCallGate,
-    NewCallRefusal, OnBound, OrphanOrigin, RefusedCopy, ServerTxnKey, TransactionConfig,
-    TransactionEvents, TransactionLayer, TransactionLayerClosed, Verdict, REFUSED_MEMO_MAX,
+    BoundPassed, CallIdBudget, CancelledInvite, DeferredBound, Home, HomeId, InviteRefusals,
+    NewCallGate, NewCallRefusal, OnBound, OrphanOrigin, RefusedCopy, ServerTxnKey,
+    TransactionConfig, TransactionEvents, TransactionLayer, TransactionLayerClosed, Verdict,
+    REFUSED_MEMO_MAX,
 };
 // The class a new INVITE is judged in, read off the parsed request.
 pub use invite_class::{class_of, InviteClass};

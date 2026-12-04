@@ -1,0 +1,148 @@
+//! The local addresses a layer serves, each a home: the endpoints it receives
+//! on, each datagram tagged with the home it arrived on, and the endpoint a
+//! send leaves from (ADR-0076).
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Weak};
+use std::task::Poll;
+
+use sip_net::{UdpEndpoint, UdpPacket};
+
+/// A local address the layer serves, by its place among the [`Home`]s the
+/// layer was spawned on: [`HomeId::FIRST`] is the first, and the one home of
+/// a layer spawned on one endpoint.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct HomeId(u8);
+
+impl HomeId {
+    /// The first home: every send that names none leaves from it.
+    pub const FIRST: HomeId = HomeId(0);
+
+    /// The home at `index` among the [`Home`]s the layer was spawned on.
+    pub const fn new(index: u8) -> Self {
+        Self(index)
+    }
+
+    /// Its place among the [`Home`]s the layer was spawned on.
+    pub const fn index(self) -> u8 {
+        self.0
+    }
+}
+
+/// Where a received datagram came from, and the home it arrived on.
+pub(super) type Arrival = (std::net::SocketAddr, HomeId);
+
+/// One local address a layer is spawned on
+/// ([`TransactionLayer::spawn_homed`](crate::TransactionLayer::spawn_homed)).
+pub struct Home {
+    /// The endpoint bound to the address.
+    pub endpoint: Box<dyn UdpEndpoint>,
+    /// The `hostport` the home is advertised as, which names it as the
+    /// warn-agent of the 400 answering a request refused there (RFC 3261
+    /// §20.43). `None` names it by the address the 400 leaves from.
+    pub advertised: Option<String>,
+}
+
+/// One home as the owner holds it.
+pub(super) struct Served {
+    home: HomeId,
+    endpoint: Arc<dyn UdpEndpoint>,
+    advertised: Option<String>,
+}
+
+impl Served {
+    /// The endpoint every datagram of this home leaves from.
+    pub(super) fn endpoint(&self) -> &dyn UdpEndpoint {
+        self.endpoint.as_ref()
+    }
+
+    /// The `hostport` that names this home in a datagram toward `toward`:
+    /// its advertised one, else the address the datagram leaves from.
+    pub(super) fn agent(&self, toward: std::net::SocketAddr) -> String {
+        match &self.advertised {
+            Some(advertised) => advertised.clone(),
+            None => self.endpoint.egress_local_addr(toward).to_string(),
+        }
+    }
+}
+
+/// The homes of a layer, in the order it was spawned on them, at most 256:
+/// a home past the 256th is not served. Receiving takes the next datagram of
+/// any home, the homes taken in turn so none starves another.
+pub(super) struct Homes {
+    served: Vec<Served>,
+    first_polled: usize,
+}
+
+/// The future of one home's next datagram.
+type NextDatagram<'a> = Pin<Box<dyn Future<Output = Option<UdpPacket>> + Send + 'a>>;
+
+impl Homes {
+    /// The homes of `homes`, in order, the first 256 of them.
+    pub(super) fn new(homes: Vec<Home>) -> Self {
+        if homes.len() > usize::from(u8::MAX) + 1 {
+            tracing::warn!(
+                homes = homes.len(),
+                "a layer serves 256 homes: the rest are not served"
+            );
+        }
+        let served = homes
+            .into_iter()
+            .zip(0..=u8::MAX)
+            .map(|(Home { endpoint, advertised }, index)| Served {
+                home: HomeId(index),
+                endpoint: Arc::from(endpoint),
+                advertised,
+            })
+            .collect();
+        Self { served, first_polled: 0 }
+    }
+
+    /// The home `home` names; `None` for one the layer was not spawned on.
+    pub(super) fn get(&self, home: HomeId) -> Option<&Served> {
+        self.served.get(usize::from(home.0))
+    }
+
+    /// Each home's endpoint, held weakly: what reads the inbound queues
+    /// without keeping an endpoint open.
+    pub(super) fn inbound(&self) -> Vec<Weak<dyn UdpEndpoint>> {
+        self.served.iter().map(|s| Arc::downgrade(&s.endpoint)).collect()
+    }
+
+    /// The next datagram, with the home it arrived on; `None` once a home's
+    /// endpoint is closed, or when there is no home. One home is read as
+    /// its endpoint alone.
+    pub(super) async fn recv(&mut self) -> Option<(UdpPacket, HomeId)> {
+        match self.served.as_slice() {
+            [] => None,
+            [only] => only.endpoint.recv().await.map(|packet| (packet, HomeId::FIRST)),
+            _ => self.recv_any().await,
+        }
+    }
+
+    /// The next datagram of any home, each poll starting at the home after
+    /// the one the previous call started at.
+    async fn recv_any(&mut self) -> Option<(UdpPacket, HomeId)> {
+        let count = self.served.len();
+        let start = self.first_polled.checked_rem(count).unwrap_or_default();
+        self.first_polled = start + 1;
+        let mut next: Vec<(HomeId, NextDatagram<'_>)> = self
+            .served
+            .iter()
+            .cycle()
+            .skip(start)
+            .take(count)
+            .map(|s| (s.home, s.endpoint.recv()))
+            .collect();
+        std::future::poll_fn(|cx| {
+            for (home, datagram) in &mut next {
+                if let Poll::Ready(packet) = datagram.as_mut().poll(cx) {
+                    return Poll::Ready(packet.map(|p| (p, *home)));
+                }
+            }
+            Poll::Pending
+        })
+        .await
+    }
+}

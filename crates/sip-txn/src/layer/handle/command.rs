@@ -13,19 +13,23 @@ use crate::seed::{Reoffer, TxnSeed};
 use call::TxnKind;
 
 use super::super::held_cancel::CancelledInvite;
+use super::super::home::HomeId;
 use super::super::key::ServerTxnKey;
 use super::super::orphan::OrphanOrigin;
 
+/// Every send names the home it leaves from where no transaction decides it.
 pub(in crate::layer) enum Command {
     SendRequest {
         msg: Box<SipRequest>,
         dest: SocketAddr,
+        home: HomeId,
         txn_type: TxnKind,
         reply: oneshot::Sender<ClientTransactionHandle>,
     },
     SendResponse {
         msg: Box<SipResponse>,
         dest: SocketAddr,
+        home: HomeId,
         reply: oneshot::Sender<Bytes>,
     },
     /// Send a final as a stateless UAS, its request's server transaction
@@ -33,12 +37,14 @@ pub(in crate::layer) enum Command {
     SendStatelessResponse {
         msg: Box<SipResponse>,
         dest: SocketAddr,
+        home: HomeId,
         reply: oneshot::Sender<Bytes>,
     },
     SendRaw {
         call_id: String,
         buf: Vec<u8>,
         dest: SocketAddr,
+        home: HomeId,
         reply: oneshot::Sender<()>,
     },
     /// Rebuild the in-flight INVITE transactions a materialised call names

@@ -21,6 +21,7 @@ pub use super::config::TransactionConfig;
 use super::event_age::EventAges;
 pub use super::event_receiver::TransactionEvents;
 use super::held_cancel::CancelledInvite;
+use super::home::{Home, HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::orphan::OrphanOrigin;
 use super::owner::Owner;
@@ -62,7 +63,8 @@ pub struct TransactionLayer {
 }
 
 impl TransactionLayer {
-    /// Spawn the owner task over an already-bound endpoint. Returns the handle
+    /// Spawn the owner task over an already-bound endpoint, its one home,
+    /// advertised as [`TransactionConfig::advertised`] says. Returns the handle
     /// and the consumer's end of the bounded `events` queue and of the
     /// keepalive lane, when configured (the consumer — the proxy/B2BUA router —
     /// drains them). The task lives until both the returned handle (all
@@ -71,6 +73,23 @@ impl TransactionLayer {
     /// queue through a weak handle, so aborting the owner drops the endpoint.
     pub fn spawn(
         endpoint: Box<dyn UdpEndpoint>,
+        parser: Arc<dyn SipParser + Send + Sync>,
+        config: TransactionConfig,
+    ) -> (Self, TransactionEvents) {
+        let advertised = config.advertised.clone();
+        Self::spawn_homed(vec![Home { endpoint, advertised }], parser, config)
+    }
+
+    /// [`spawn`](Self::spawn) over several local addresses, each a home
+    /// (ADR-0076): the `i`-th of `homes` is [`HomeId::new`]`(i)`, the first
+    /// [`HomeId::FIRST`], each advertised as its own [`Home::advertised`]
+    /// says ([`TransactionConfig::advertised`] is not read). Every datagram
+    /// is handed up with the home it arrived on; a server transaction answers
+    /// from the home its request arrived on, a client transaction sends from
+    /// the home its request was sent on. The task ends when the endpoint of
+    /// any home closes; with no home it ends at once.
+    pub fn spawn_homed(
+        homes: Vec<Home>,
         parser: Arc<dyn SipParser + Send + Sync>,
         config: TransactionConfig,
     ) -> (Self, TransactionEvents) {
@@ -92,11 +111,11 @@ impl TransactionLayer {
         let (forget_tx, forget_rx) = mpsc::unbounded_channel::<Forget>();
 
         let metrics_inner = Arc::new(MetricsInner::new());
-        let endpoint: Arc<dyn UdpEndpoint> = Arc::from(endpoint);
+        let homes = Homes::new(homes);
         let metrics = TransactionMetrics::new(
             metrics_inner.clone(),
             events_tx.clone(),
-            (ages.clone(), Arc::downgrade(&endpoint)),
+            (ages.clone(), homes.inbound()),
             config.invite_refusals.clone(),
         );
         let events =
@@ -106,8 +125,7 @@ impl TransactionLayer {
         let owner = Owner::new(parser, (events_tx, ages), lanes, metrics_inner, config);
         let owner_pulse = Arc::new(LoopPulse::new());
         let owner_abort =
-            tokio::spawn(run(owner, endpoint, cmd_rx, forget_rx, owner_pulse.clone()))
-                .abort_handle();
+            tokio::spawn(run(owner, homes, cmd_rx, forget_rx, owner_pulse.clone())).abort_handle();
 
         (Self { cmd_tx, forget_tx, metrics, owner_abort, owner_pulse }, events)
     }
@@ -165,8 +183,24 @@ impl TransactionLayer {
         dest: SocketAddr,
         txn_type: TxnKind,
     ) -> Result<ClientTransactionHandle, TransactionLayerClosed> {
-        self.roundtrip(|reply| Command::SendRequest { msg: Box::new(msg), dest, txn_type, reply })
-            .await
+        self.send_request_on(msg, dest, txn_type, HomeId::FIRST).await
+    }
+
+    /// [`send_request`](Self::send_request) from `home`: the request leaves
+    /// from it, and so does everything its client transaction sends after —
+    /// its retransmissions, its CANCEL, the ACK of its non-2xx final. A CANCEL
+    /// on the branch of a live client INVITE transaction leaves from that
+    /// transaction's home, whatever `home` says. A home the layer does not
+    /// serve sends nothing ([`send_errors`](crate::TransactionMetrics::send_errors)).
+    pub async fn send_request_on(
+        &self,
+        msg: SipRequest,
+        dest: SocketAddr,
+        txn_type: TxnKind,
+        home: HomeId,
+    ) -> Result<ClientTransactionHandle, TransactionLayerClosed> {
+        let msg = Box::new(msg);
+        self.roundtrip(|reply| Command::SendRequest { msg, dest, home, txn_type, reply }).await
     }
 
     /// Send an outbound SIP response through its server transaction and
@@ -175,13 +209,26 @@ impl TransactionLayer {
     /// so a TU that retains an image for a repeat retains what is returned
     /// here (ADR-0032 X3). A response a server transaction here holds leaves
     /// to that transaction's destination, its request's response target
-    /// (RFC 3261 §18.2.2); `dest` addresses any other.
+    /// (RFC 3261 §18.2.2), from the home its request arrived on; `dest`
+    /// addresses any other, which leaves from the first home.
     pub async fn send_response(
         &self,
         msg: SipResponse,
         dest: SocketAddr,
     ) -> Result<Bytes, TransactionLayerClosed> {
-        self.roundtrip(|reply| Command::SendResponse { msg: Box::new(msg), dest, reply }).await
+        self.send_response_on(msg, dest, HomeId::FIRST).await
+    }
+
+    /// [`send_response`](Self::send_response), a response no server
+    /// transaction here holds leaving from `home`.
+    pub async fn send_response_on(
+        &self,
+        msg: SipResponse,
+        dest: SocketAddr,
+        home: HomeId,
+    ) -> Result<Bytes, TransactionLayerClosed> {
+        let msg = Box::new(msg);
+        self.roundtrip(|reply| Command::SendResponse { msg, dest, home, reply }).await
     }
 
     /// Send `msg`, the final to a request the consumer found no call for, as
@@ -194,28 +241,51 @@ impl TransactionLayer {
     /// (§18.2.2), else to `dest`. A provisional, and a transaction that already
     /// sent a response or holds a CANCEL's answers, go through the transaction
     /// as [`send_response`](Self::send_response) sends them: an INVITE whose
-    /// 100 left owes its final Timer G (§17.2.1).
+    /// 100 left owes its final Timer G (§17.2.1). It leaves from the home its
+    /// request arrived on, else from the first home.
     pub async fn send_stateless_response(
         &self,
         msg: SipResponse,
         dest: SocketAddr,
     ) -> Result<Bytes, TransactionLayerClosed> {
-        self.roundtrip(|reply| Command::SendStatelessResponse { msg: Box::new(msg), dest, reply })
-            .await
+        self.send_stateless_response_on(msg, dest, HomeId::FIRST).await
     }
 
-    /// Send a raw buffer directly, bypassing transaction management, counted
-    /// under `call_id`, the message's Call-ID, against its budget
-    /// ([`TransactionConfig::call_id_budget`]): nothing leaves under a muted
-    /// one.
+    /// [`send_stateless_response`](Self::send_stateless_response), a response
+    /// no server transaction here holds leaving from `home`.
+    pub async fn send_stateless_response_on(
+        &self,
+        msg: SipResponse,
+        dest: SocketAddr,
+        home: HomeId,
+    ) -> Result<Bytes, TransactionLayerClosed> {
+        let msg = Box::new(msg);
+        self.roundtrip(|reply| Command::SendStatelessResponse { msg, dest, home, reply }).await
+    }
+
+    /// Send a raw buffer directly from the first home, bypassing transaction
+    /// management, counted under `call_id`, the message's Call-ID, against
+    /// its budget ([`TransactionConfig::call_id_budget`]): nothing leaves
+    /// under a muted one.
     pub async fn send_raw(
         &self,
         call_id: &str,
         buf: Vec<u8>,
         dest: SocketAddr,
     ) -> Result<(), TransactionLayerClosed> {
+        self.send_raw_on(call_id, buf, dest, HomeId::FIRST).await
+    }
+
+    /// [`send_raw`](Self::send_raw) from `home`.
+    pub async fn send_raw_on(
+        &self,
+        call_id: &str,
+        buf: Vec<u8>,
+        dest: SocketAddr,
+        home: HomeId,
+    ) -> Result<(), TransactionLayerClosed> {
         let call_id = call_id.to_string();
-        self.roundtrip(|reply| Command::SendRaw { call_id, buf, dest, reply }).await
+        self.roundtrip(|reply| Command::SendRaw { call_id, buf, dest, home, reply }).await
     }
 
     /// Rebuild the in-flight INVITE transactions a call materialised from a

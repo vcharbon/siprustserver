@@ -7,12 +7,12 @@ use std::net::SocketAddr;
 
 use sip_message::received::response_destination;
 use sip_message::{Method, SipRequest, SipResponse};
-use sip_net::UdpEndpoint;
 
 use call::TxnKind;
 
 use crate::timers::ms;
 
+use super::super::home::Homes;
 use super::super::key::{ServerTxnId, ServerTxnKey};
 use super::super::lifetime::Hold;
 use super::super::owner::Owner;
@@ -29,7 +29,7 @@ impl Owner {
     /// transaction holds it.
     pub(super) async fn seed_client_non_invite(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         call_ref: &str,
         request: SipRequest,
         dest: SocketAddr,
@@ -62,7 +62,7 @@ impl Owner {
             destination: Some(dest),
         });
         self.start_client_retransmit(&branch, buf.clone(), dest, max_ms, timeout_kind);
-        self.send_buffer(endpoint, request.call_id().as_str(), &buf, dest).await;
+        self.send_buffer(homes, request.call_id().as_str(), &buf, dest).await;
         true
     }
 
@@ -113,7 +113,7 @@ impl Owner {
     /// transaction that has sent its final.
     pub(super) async fn seed_answered_non_invite(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         call_ref: &str,
         (response, dest, bound_ms, leg_id): (SipResponse, SocketAddr, u64, Option<String>),
     ) -> bool {
@@ -157,7 +157,7 @@ impl Owner {
             txn.original_request = None;
         }
         self.hold_for(TxnRef::Server(key.id()), Hold::TimerJ, ms(bound_ms));
-        self.send_buffer(endpoint, response.call_id().as_str(), response.image(), to).await;
+        self.send_buffer(homes, response.call_id().as_str(), response.image(), to).await;
         true
     }
 }

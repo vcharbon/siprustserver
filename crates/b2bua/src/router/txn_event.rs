@@ -28,7 +28,14 @@ pub(crate) struct Arrival {
 /// `now_ms`, the instant its event reached the run loop.
 pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
     let event = match event {
-        TransactionEvent::Message { message, src, matched_client_txn, datagram, opened_at } => {
+        TransactionEvent::Message {
+            message,
+            src,
+            home: _,
+            matched_client_txn,
+            datagram,
+            opened_at,
+        } => {
             let arrival = Arrival { matched_client_txn, opened_at };
             return Work::Event(CallEvent::Sip { message, src, datagram }, arrival);
         }

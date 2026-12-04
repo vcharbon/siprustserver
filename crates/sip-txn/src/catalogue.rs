@@ -105,7 +105,7 @@ pub const POISONED_LOCK_RECOVERIES: Family = Family::counter(
 pub const SEND_ERRORS: Family = Family::counter(
     "b2bua_txn_send_errors_total",
     Labels::None,
-    "Outbound datagrams the socket refused for a reason other than a full send buffer (that one is b2bua_udp_send_would_block_total): ENOBUFS, a filter's EPERM, an unreachable peer.",
+    "Outbound datagrams the socket refused for a reason other than a full send buffer (that one is b2bua_udp_send_would_block_total): ENOBUFS, a filter's EPERM, an unreachable peer; and datagrams never sent because their send named a home the transaction layer does not serve.",
 );
 
 pub const EVENT_QUEUE_DEPTH: Family = Family::gauge(

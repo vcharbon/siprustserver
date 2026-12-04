@@ -25,6 +25,8 @@
 //! `copies` (a peer's copies of a trigger answered on the RFC schedule,
 //! ADR-0063 §1) · `copy_gate` (where a copy's record is read and kept) ·
 //! `via_marks` (the call attribution a sent request's Via carries) ·
+//! `home` (the local addresses the layer serves: each datagram tagged with
+//! the one it arrived on, each send leaving from one, ADR-0076) ·
 //! `ingress` (an inbound datagram parsed, a parser panic contained to it) · `client` (RFC 3261 §17.1 UAC FSM) ·
 //! `client_cancel` (a client INVITE's CANCEL: held to the first provisional,
 //! then its Timer-E ladder) ·
@@ -75,6 +77,7 @@ mod events;
 mod handle;
 mod held_ack;
 mod held_cancel;
+mod home;
 mod ingress;
 mod key;
 mod lifetime;
@@ -106,6 +109,7 @@ pub use config::OnBound;
 pub(crate) use event_age::EventAges;
 pub use handle::{TransactionConfig, TransactionEvents, TransactionLayer, TransactionLayerClosed};
 pub use held_cancel::CancelledInvite;
+pub use home::{Home, HomeId};
 pub use key::ServerTxnKey;
 pub use new_call_gate::NewCallGate;
 pub use orphan::OrphanOrigin;

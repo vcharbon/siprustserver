@@ -22,11 +22,11 @@
 //! [`TransactionLayer::release_cancel`]: crate::TransactionLayer::release_cancel
 
 use sip_clock::{deadline, delay_queue};
-use sip_net::UdpEndpoint;
 use tokio::time::Instant;
 
 use call::TxnKind;
 
+use super::home::Homes;
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::owner::Owner;
 use super::txn::{Timer, TxnRef, UnsentCancel};
@@ -84,18 +84,18 @@ impl Owner {
     /// waits for the release to 64·T1 past the CANCEL.
     pub(super) async fn fire_cancel_bound(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         key: &ServerTxnKey,
         opened: Instant,
     ) {
         if !self.server(key.id()).is_some_and(|t| t.created_at == opened) {
             return;
         }
-        if self.send_cancel_ok_alone(endpoint, key, opened).await {
+        if self.send_cancel_ok_alone(homes, key, opened).await {
             self.told_bound(TxnRef::Server(key.id()));
             return;
         }
-        if self.send_held_cancel(endpoint, key, CancelledInvite::End).await {
+        if self.send_held_cancel(homes, key, CancelledInvite::End).await {
             self.told_bound(TxnRef::Server(key.id()));
         }
     }
@@ -106,7 +106,7 @@ impl Owner {
     /// INVITE is not left open or its 200 already left.
     async fn send_cancel_ok_alone(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         key: &ServerTxnKey,
         opened: Instant,
     ) -> bool {
@@ -118,7 +118,7 @@ impl Owner {
         }
         let Some((buf, dest)) = held.cancel_ok.take() else { return false };
         let call_id = held.held_as.0.clone();
-        self.send_buffer(endpoint, &call_id, &buf, dest).await;
+        self.send_buffer(homes, &call_id, &buf, dest).await;
         let rest = crate::timers::TIMER_B.saturating_sub(self.answers_bound());
         let at = deadline::after(Instant::now(), ms(rest));
         delay_queue::insert_at(&mut self.timers, Timer::CancelBound(key.clone(), opened), at);
@@ -144,9 +144,9 @@ impl Owner {
     }
 
     /// Send what transactions that left the map this turn owed.
-    pub(super) async fn flush_owed_sends(&mut self, endpoint: &dyn UdpEndpoint) {
+    pub(super) async fn flush_owed_sends(&mut self, homes: &Homes) {
         for (call_id, buf, dest) in std::mem::take(&mut self.owed_sends) {
-            self.send_buffer(endpoint, &call_id, &buf, dest).await;
+            self.send_buffer(homes, &call_id, &buf, dest).await;
         }
     }
 
@@ -154,12 +154,12 @@ impl Owner {
     /// open ending as `invite` says; `true` when they left.
     pub(super) async fn release_held_cancel(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         held_as: &(String, String, u32),
         invite: CancelledInvite,
     ) -> bool {
         let Some(key) = self.held_cancels.get(held_as).cloned() else { return false };
-        self.send_held_cancel(endpoint, &key, invite).await
+        self.send_held_cancel(homes, &key, invite).await
     }
 
     /// Send the answers the transaction `key` names holds, then start the
@@ -169,7 +169,7 @@ impl Owner {
     /// [`CancelledInvite::Keep`].
     pub(super) async fn send_held_cancel(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         key: &ServerTxnKey,
         invite: CancelledInvite,
     ) -> bool {
@@ -179,7 +179,7 @@ impl Owner {
         self.held_cancels.remove(&held.held_as);
         let UnsentCancel { cancel_ok, terminated, held_as: (call_id, ..), invite_open } = *held;
         if let Some((buf, dest)) = cancel_ok {
-            self.send_buffer(endpoint, &call_id, &buf, dest).await;
+            self.send_buffer(homes, &call_id, &buf, dest).await;
         }
         let ends = !invite_open
             || (invite == CancelledInvite::End
@@ -188,7 +188,7 @@ impl Owner {
             if invite_open {
                 self.complete_with_487(key.id(), buf.clone());
             }
-            self.send_buffer(endpoint, &call_id, &buf, dest).await;
+            self.send_buffer(homes, &call_id, &buf, dest).await;
             self.arm_final_hold(key.id(), TxnKind::Invite, 487);
         }
         true

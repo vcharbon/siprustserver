@@ -8,12 +8,12 @@ use std::net::SocketAddr;
 use std::sync::atomic::Ordering::Relaxed;
 
 use sip_message::{Method, SipMessage};
-use sip_net::UdpEndpoint;
 use tokio::time::Instant;
 
 use crate::event::TransactionEvent;
 
 use super::call_id_budget::Admission;
+use super::home::{HomeId, Homes};
 use super::key::ServerTxnId;
 use super::owner::Owner;
 
@@ -62,25 +62,25 @@ impl Owner {
     /// muted Call-ID.
     pub(super) async fn send_buffer(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         call_id: &str,
         buf: &[u8],
         dest: SocketAddr,
     ) {
         if self.within_budget(call_id, Direction::Out) {
-            self.send_uncounted(endpoint, buf, dest).await;
+            self.send_uncounted(homes, buf, dest).await;
         }
     }
 
     /// Send `buf` to `dest` outside every budget: the 400 refusing a parse,
-    /// an answer on the keepalive lane.
-    pub(super) async fn send_uncounted(
-        &self,
-        endpoint: &dyn UdpEndpoint,
-        buf: &[u8],
-        dest: SocketAddr,
-    ) {
-        self.metrics.count_send(endpoint.send_to(buf, dest).await);
+    /// an answer on the keepalive lane. A home the layer does not serve sends
+    /// nothing and counts a send error.
+    pub(super) async fn send_uncounted(&self, homes: &Homes, buf: &[u8], dest: SocketAddr) {
+        let home = HomeId::FIRST;
+        match homes.get(home) {
+            Some(served) => self.metrics.count_send(served.endpoint().send_to(buf, dest).await),
+            None => self.metrics.count_unserved_send(),
+        }
     }
 
     /// Count one datagram under `call_id` going `direction`; `false` when a

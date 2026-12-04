@@ -10,10 +10,10 @@ use std::net::SocketAddr;
 use std::sync::atomic::Ordering::Relaxed;
 
 use sip_message::SipRequest;
-use sip_net::UdpEndpoint;
 
 use crate::invite_class::InviteClass;
 
+use super::home::Homes;
 use super::owner::Owner;
 use super::refusals::{Admission, RefusedCopy};
 
@@ -74,7 +74,7 @@ impl Owner {
     /// 100 Trying.
     pub(super) async fn judge_new_invite(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         req: &SipRequest,
         dest: SocketAddr,
     ) -> NewInvite {
@@ -100,7 +100,7 @@ impl Owner {
         }
         match refusals.answer(req) {
             Ok(refusal) => {
-                self.send_buffer(endpoint, req.call_id().as_str(), refusal.image(), dest).await
+                self.send_buffer(homes, req.call_id().as_str(), refusal.image(), dest).await
             }
             Err(e) => tracing::warn!(error = %e, "INVITE refusal not sent: its lines make none"),
         }

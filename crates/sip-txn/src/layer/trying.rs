@@ -14,11 +14,11 @@
 use sip_clock::{deadline, delay_queue};
 use sip_message::generators::{delayed_trying_timestamp, generate_response, GenerateResponseOpts};
 use sip_message::SipRequest;
-use sip_net::UdpEndpoint;
 use tokio::time::Instant;
 
 use call::TxnKind;
 
+use super::home::Homes;
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::owner::Owner;
 use super::txn::{Timer, TxnState};
@@ -56,15 +56,10 @@ impl Owner {
     /// The bound of the transaction `key` opened at `opened` passed: its 100
     /// leaves unless a response already left. A transaction opened since on the
     /// same key keeps its own bound.
-    pub(super) async fn fire_trying(
-        &mut self,
-        endpoint: &dyn UdpEndpoint,
-        key: &ServerTxnKey,
-        opened: Instant,
-    ) {
+    pub(super) async fn fire_trying(&mut self, homes: &Homes, key: &ServerTxnKey, opened: Instant) {
         let same = self.server(key.id()).is_some_and(|t| t.created_at == opened);
         if same {
-            self.send_first_trying(endpoint, key.id()).await;
+            self.send_first_trying(homes, key.id()).await;
         }
     }
 
@@ -72,11 +67,7 @@ impl Owner {
     /// nothing: still `Trying`, or seeded `Proceeding` with no provisional
     /// cached. It then stands `Proceeding` with the 100 cached for a
     /// retransmitted INVITE (§17.2.1). `true` when the 100 left.
-    pub(super) async fn send_first_trying(
-        &mut self,
-        endpoint: &dyn UdpEndpoint,
-        id: ServerTxnId<'_>,
-    ) -> bool {
+    pub(super) async fn send_first_trying(&mut self, homes: &Homes, id: ServerTxnId<'_>) -> bool {
         let Some(txn) = self.server(id) else { return false };
         let silent = match txn.state {
             TxnState::Trying => true,
@@ -101,7 +92,7 @@ impl Owner {
         // An INVITE whose lines no response can echo draws no 100.
         let Ok(trying) = generate_response(request, 100, "Trying", &opts) else { return false };
         let image = trying.image().clone();
-        self.send_buffer(endpoint, trying.call_id().as_str(), &image, dest).await;
+        self.send_buffer(homes, trying.call_id().as_str(), &image, dest).await;
         if let Some(txn) = self.server_mut(id) {
             txn.state = TxnState::Proceeding;
             txn.last_response = Some(image);

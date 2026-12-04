@@ -14,13 +14,13 @@ use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::header::Via;
 use sip_message::received::stamped_destination;
 use sip_message::{Method, SipMessage, SipRequest};
-use sip_net::UdpEndpoint;
 
 use crate::event::TransactionEvent;
 use call::TxnKind;
 
 use super::call_id_budget::Retired;
 use super::copy_gate::opening_copies;
+use super::home::{Arrival, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::owner::Owner;
 use super::txn::{NewTransaction, Transaction, TxnId, TxnState, UnsentCancel};
@@ -54,9 +54,9 @@ impl Owner {
     /// INVITE.
     pub(super) async fn handle_cancel(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         req: SipRequest,
-        src: SocketAddr,
+        (src, home): Arrival,
         datagram: Option<Bytes>,
     ) -> bool {
         let cancel_dest = stamped_destination(req.top_via(), src);
@@ -72,7 +72,7 @@ impl Owner {
             return true;
         }
         if self.cancel_answered_in_own_txn(&req) {
-            self.replay_cached(endpoint, &req, src).await;
+            self.replay_cached(homes, &req, src).await;
             return true;
         }
         let is_cancel_target = |t: &Transaction| {
@@ -107,8 +107,7 @@ impl Owner {
                 let opts = GenerateResponseOpts { to_tag, ..Default::default() };
                 if let Ok(cancel_ok) = generate_response(&req, 200, "OK", &opts) {
                     self.settle_cancel_txn(&req, cancel_ok.image());
-                    self.send_buffer(endpoint, call_id.as_str(), cancel_ok.image(), cancel_dest)
-                        .await;
+                    self.send_buffer(homes, call_id.as_str(), cancel_ok.image(), cancel_dest).await;
                 }
                 return true;
             }
@@ -121,7 +120,7 @@ impl Owner {
             Some(key) => key,
             None => {
                 if let Some(datagram) = datagram {
-                    self.take_stray_cancel(endpoint, req, src, datagram).await;
+                    self.take_stray_cancel(homes, req, (src, home), datagram).await;
                 }
                 return false;
             }
@@ -139,7 +138,7 @@ impl Owner {
             .map(|r| (Some(r.cseq().seq()), r.to().tag().is_some()))
             .unwrap_or((None, false));
         if self.server(id).is_some_and(|t| t.cancel_copies.is_some()) {
-            return self.answer_cancel_copy(endpoint, &req, id, cancel_dest).await;
+            return self.answer_cancel_copy(homes, &req, id, cancel_dest).await;
         }
         let lane = if datagram.is_some() { self.cancelled_lane(id) } else { Lane::Events };
         if !self.lane_has_room(lane) {
@@ -164,7 +163,7 @@ impl Owner {
             self.settle_cancel_txn(&req, buf);
         }
         if let Some((buf, dest)) = cancel_ok.as_ref().filter(|_| !hold) {
-            self.send_buffer(endpoint, call_id.as_str(), buf, *dest).await;
+            self.send_buffer(homes, call_id.as_str(), buf, *dest).await;
         }
 
         // 487 Request Terminated on the matched INVITE.
@@ -178,7 +177,7 @@ impl Owner {
             if hold {
                 held_487 = Some((terminated_buf.clone(), invite_dest));
             } else {
-                self.send_buffer(endpoint, call_id.as_str(), &terminated_buf, invite_dest).await;
+                self.send_buffer(homes, call_id.as_str(), &terminated_buf, invite_dest).await;
             }
             self.record_uas_tag(id, &terminated);
             if !invite_open {
@@ -222,7 +221,7 @@ impl Owner {
     /// `true`.
     async fn answer_cancel_copy(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         req: &SipRequest,
         id: ServerTxnId<'_>,
         dest: SocketAddr,
@@ -233,7 +232,7 @@ impl Owner {
         let to_tag = self.uas_to_tag_of(id);
         let opts = GenerateResponseOpts { to_tag, ..Default::default() };
         if let Ok(ok) = generate_response(req, 200, "OK", &opts) {
-            self.send_buffer(endpoint, req.call_id().as_str(), ok.image(), dest).await;
+            self.send_buffer(homes, req.call_id().as_str(), ok.image(), dest).await;
         }
         true
     }
@@ -259,12 +258,12 @@ impl Owner {
     /// transaction behind.
     async fn take_stray_cancel(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         req: SipRequest,
-        src: SocketAddr,
+        (src, home): Arrival,
         datagram: Bytes,
     ) {
-        if self.replay_cached(endpoint, &req, src).await {
+        if self.replay_cached(homes, &req, src).await {
             return;
         }
         let retired = self.retired_copy(&req);
@@ -292,6 +291,7 @@ impl Owner {
         let event = TransactionEvent::Message {
             message: Box::new(SipMessage::Request(req)),
             src,
+            home,
             matched_client_txn: false,
             datagram,
             opened_at: None,

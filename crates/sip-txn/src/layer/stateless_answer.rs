@@ -7,8 +7,8 @@ use std::net::SocketAddr;
 
 use bytes::Bytes;
 use sip_message::SipResponse;
-use sip_net::UdpEndpoint;
 
+use super::home::Homes;
 use super::key::ServerTxnId;
 use super::owner::Owner;
 use super::txn::{Transaction, TxnState};
@@ -24,7 +24,7 @@ impl Owner {
     /// [`do_send_response`](Self::do_send_response).
     pub(super) async fn do_send_stateless_response(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         msg: SipResponse,
         dest: SocketAddr,
     ) -> Bytes {
@@ -32,7 +32,7 @@ impl Owner {
         let holder = key.as_ref().and_then(|key| self.server(key.id()));
         let unsent = holder.is_none_or(has_sent_nothing);
         if msg.status() < 200 || !unsent {
-            return self.do_send_response(endpoint, msg, dest).await;
+            return self.do_send_response(homes, msg, dest).await;
         }
         let dest = holder.and_then(|txn| txn.destination).unwrap_or(dest);
         let msg = self.bind_to_tag(msg);
@@ -40,7 +40,7 @@ impl Owner {
             self.forsake_server(key.id());
         }
         let buf = msg.image().clone();
-        self.send_buffer(endpoint, msg.call_id().as_str(), &buf, dest).await;
+        self.send_buffer(homes, msg.call_id().as_str(), &buf, dest).await;
         buf
     }
 }

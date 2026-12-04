@@ -2,17 +2,19 @@
 //! receive path made, else one made here with a parser panic contained to it
 //! ([`sip_net::parse_guard`]) — a refused one answered or dropped
 //! (`parse_refusal`), a message under a muted Call-ID dropped (`budget_gate`),
-//! and the message handed to the server or the client side.
+//! and the message handed to the server or the client side with the home it
+//! arrived on.
 
 use std::sync::atomic::Ordering::Relaxed;
 
 use sip_message::SipMessage;
-use sip_net::{parse_datagram, ParserPanicked, UdpEndpoint, UdpPacket};
+use sip_net::{parse_datagram, ParserPanicked, UdpPacket};
 
+use super::home::{HomeId, Homes};
 use super::owner::Owner;
 
 impl Owner {
-    pub(super) async fn handle_packet(&mut self, endpoint: &dyn UdpEndpoint, packet: UdpPacket) {
+    pub(super) async fn handle_packet(&mut self, homes: &Homes, packet: UdpPacket, home: HomeId) {
         let UdpPacket { raw, src, parsed, .. } = packet;
         // The receive buffer is handed to the parser, not lent: the message's
         // `raw`/`body` then share it and no packet byte is copied.
@@ -23,7 +25,7 @@ impl Owner {
         let parsed = match parsed {
             Ok(Ok(m)) => m,
             Ok(Err(error)) => {
-                self.refuse_unparsed(endpoint, &error, src).await;
+                self.refuse_unparsed(homes, &error, src).await;
                 return;
             }
             Err(ParserPanicked) => {
@@ -36,8 +38,10 @@ impl Owner {
         }
 
         match parsed {
-            SipMessage::Request(req) => self.handle_inbound_request(endpoint, req, src).await,
-            SipMessage::Response(resp) => self.handle_inbound_response(endpoint, resp, src).await,
+            SipMessage::Request(req) => self.handle_inbound_request(homes, req, (src, home)).await,
+            SipMessage::Response(resp) => {
+                self.handle_inbound_response(homes, resp, (src, home)).await
+            }
         }
     }
 }

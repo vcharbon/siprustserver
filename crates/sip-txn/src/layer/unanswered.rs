@@ -8,10 +8,10 @@ use std::net::SocketAddr;
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::received::response_destination;
 use sip_message::SipRequest;
-use sip_net::UdpEndpoint;
 
 use call::TxnKind;
 
+use super::home::Homes;
 use super::key::ServerTxnKey;
 use super::owner::Owner;
 use super::txn::{TxnRef, TxnState};
@@ -64,7 +64,7 @@ impl Owner {
     /// response target (RFC 3261 §18.2.2). Counted; returns how many.
     pub(super) async fn answer_unanswered_invites_of_call(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         call_ref: &str,
         status: u16,
         reason: &str,
@@ -92,7 +92,7 @@ impl Owner {
             let to_tag = self.uas_to_tag_of(key.id());
             let opts = GenerateResponseOpts { to_tag, ..Default::default() };
             let Ok(resp) = generate_response(&req, status, reason, &opts) else { continue };
-            self.do_send_response(endpoint, resp, dest).await;
+            self.do_send_response(homes, resp, dest).await;
             answered += 1;
         }
         self.metrics

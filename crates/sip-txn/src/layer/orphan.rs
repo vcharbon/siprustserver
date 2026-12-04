@@ -12,10 +12,10 @@ use sip_message::under_origin;
 use std::net::SocketAddr;
 
 use sip_message::{BuildHeldSdpOptions, Method, SipRequest, SipResponse};
-use sip_net::UdpEndpoint;
 
 use call::TxnKind;
 
+use super::home::Homes;
 use super::owner::Owner;
 use super::txn::TxnRef;
 
@@ -35,12 +35,12 @@ impl Owner {
     /// ([`Owner::release_2xx`]).
     pub(super) async fn accept_orphaned_2xx(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         branch: &str,
         resp: &SipResponse,
     ) {
         self.accept_2xx(branch, resp);
-        self.release_2xx(endpoint, branch, resp).await;
+        self.release_2xx(homes, branch, resp).await;
     }
 
     /// A 2xx on an orphaned Accepted INVITE client txn, the layer standing in
@@ -52,26 +52,21 @@ impl Owner {
     /// when an initial INVITE opened it and no BYE left on it yet
     /// ([`Owner::bye_unheld_dialog`]). A new dialog past the remembered ones
     /// draws a built ACK and no BYE.
-    pub(super) async fn release_2xx(
-        &mut self,
-        endpoint: &dyn UdpEndpoint,
-        branch: &str,
-        resp: &SipResponse,
-    ) {
+    pub(super) async fn release_2xx(&mut self, homes: &Homes, branch: &str, resp: &SipResponse) {
         let Some(t) = self.clients.get_mut(branch) else { return };
         let known = t.dialog(resp.to().tag()).map(|d| (d.ack.clone(), d.byed));
         if let Some((Some((ack, dest)), _)) = known {
-            return self.send_buffer(endpoint, resp.call_id().as_str(), &ack, dest).await;
+            return self.send_buffer(homes, resp.call_id().as_str(), &ack, dest).await;
         }
         let Some(invite) = self.accepted_invite(branch) else { return };
         let Some((ack, dest)) = self.orphan_ack(branch, &invite, resp) else { return };
-        self.send_buffer(endpoint, resp.call_id().as_str(), &ack, dest).await;
+        self.send_buffer(homes, resp.call_id().as_str(), &ack, dest).await;
         let Some((_, byed)) = known else { return };
         if let Some(dialog) = self.clients.get_mut(branch).and_then(|t| t.dialog(resp.to().tag())) {
             dialog.ack = Some((ack, dest));
         }
         if !byed {
-            self.bye_unheld_dialog(endpoint, branch, &invite, resp).await;
+            self.bye_unheld_dialog(homes, branch, &invite, resp).await;
         }
     }
 
@@ -103,7 +98,7 @@ impl Owner {
     /// to a re-INVITE belongs to a dialog its call ended.
     async fn bye_unheld_dialog(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         branch: &str,
         invite: &SipRequest,
         resp: &SipResponse,
@@ -122,7 +117,7 @@ impl Owner {
         });
         let Some((bye, dest)) = built else { return };
         let bye_branch = bye.top_via().branch().unwrap_or_default().to_string();
-        Box::pin(self.do_send_request(endpoint, bye, dest, TxnKind::NonInvite)).await;
+        Box::pin(self.do_send_request(homes, bye, dest, TxnKind::NonInvite)).await;
         if let Some(t) = self.clients.get_mut(bye_branch.as_str()) {
             t.orphaned = true;
             self.detach_from_call(TxnRef::Client(&bye_branch));

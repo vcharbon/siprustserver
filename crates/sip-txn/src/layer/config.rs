@@ -137,6 +137,9 @@ pub struct TransactionConfig {
     /// The `hostport` this element is advertised as, which names it as the
     /// warn-agent of the 400 answering a refused request (RFC 3261 §20.43).
     /// `None` — the default — names it by the address the 400 leaves from.
+    /// Read by [`TransactionLayer::spawn`](crate::TransactionLayer::spawn)
+    /// for its one home; a layer of several homes reads each
+    /// [`Home::advertised`](crate::Home::advertised) instead.
     pub advertised: Option<String>,
     /// The message budget of each Call-ID (ADR-0063 §3, [`CallIdBudget`]):
     /// every datagram received that matches a transaction or draws an

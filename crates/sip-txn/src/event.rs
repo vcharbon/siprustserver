@@ -8,6 +8,8 @@ use call::TxnTimeoutKind;
 use sip_message::{Method, SipHeader, SipMessage};
 use tokio::time::Instant;
 
+use crate::layer::HomeId;
+
 /// A deduplicated/processed event for the upstream router. The peer address is
 /// a `SocketAddr` (sip-net's everywhere-`SocketAddr` convention, ADR-0005).
 #[derive(Debug, Clone)]
@@ -16,6 +18,11 @@ pub enum TransactionEvent {
     Message {
         message: Box<SipMessage>,
         src: SocketAddr,
+        /// The home the message arrived on: the local address a request's
+        /// answers leave from, the one a response's request left from
+        /// (ADR-0076). [`HomeId::FIRST`] for a datagram handed back
+        /// ([`TransactionLayer::reoffer`](crate::TransactionLayer::reoffer)).
+        home: HomeId,
         /// A response: whether it matched a client transaction at dispatch — one
         /// this node sent and this layer answers for, ACKing a non-2xx INVITE
         /// final itself (RFC 3261 §17.1.1.3). A CANCEL response never matches
@@ -131,16 +138,18 @@ pub struct CallIdBudgetTrip {
 }
 
 impl TransactionEvent {
-    /// The response `resp` received from `src`, its datagram its own image.
+    /// The response `resp` received from `src` on `home`, its datagram its
+    /// own image.
     pub(crate) fn response(
         resp: sip_message::SipResponse,
-        src: SocketAddr,
+        (src, home): (SocketAddr, HomeId),
         matched_client_txn: bool,
     ) -> Self {
         let datagram = resp.image().clone();
         TransactionEvent::Message {
             message: Box::new(SipMessage::Response(resp)),
             src,
+            home,
             matched_client_txn,
             datagram,
             opened_at: None,

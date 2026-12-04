@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use sip_net::{UdpEndpoint, UdpPacket};
+use sip_net::UdpPacket;
 use tokio::sync::mpsc;
 use tokio_util::time::DelayQueue;
 
@@ -12,6 +12,7 @@ use crate::pulse::LoopPulse;
 use crate::timers::{ms, TXN_SWEEP_INTERVAL};
 
 use super::handle::{Command, Forget};
+use super::home::{HomeId, Homes};
 use super::owner::Owner;
 use super::txn::Timer;
 
@@ -29,24 +30,23 @@ enum Work {
     Command(Command),
     Timer(Timer),
     Sweep,
-    Packet(UdpPacket),
+    Packet(UdpPacket, HomeId),
 }
 
-/// Run the owner until every handle drops or the endpoint closes. Each turn
-/// polls in order (`biased`): a forget, so a retransmission read after it meets
+/// Run the owner until every handle drops or the endpoint of a home closes.
+/// Each turn polls in order (`biased`): a forget, so a retransmission read after it meets
 /// no transaction, then commands, due timers and the sweep, packets last. Every
 /// arm spends a unit of the cooperative budget per item, so a packet flood ends
 /// the poll every 128 items and never starves the arms above it.
 /// A backlog of N due timers, which only packets refill, delays a packet read by ⌈N/128⌉ polls.
-/// ADR-0057 §6.
+/// ADR-0057 §6. A packet is handled tagged with the home it arrived on.
 pub(super) async fn run(
     mut owner: Owner,
-    endpoint: Arc<dyn UdpEndpoint>,
+    mut homes: Homes,
     mut cmd_rx: mpsc::Receiver<Command>,
     mut forget_rx: mpsc::UnboundedReceiver<Forget>,
     pulse: Arc<LoopPulse>,
 ) {
-    let endpoint: &dyn UdpEndpoint = endpoint.as_ref();
     #[expect(clippy::disallowed_methods, reason = "TXN_SWEEP_INTERVAL is not zero")]
     let mut sweep = tokio::time::interval(ms(TXN_SWEEP_INTERVAL));
     // Coalesce missed ticks: after any owner stall the catch-up must be a single
@@ -68,23 +68,23 @@ pub(super) async fn run(
                 Work::Timer(timer)
             }
             _ = sweep.tick() => Work::Sweep,
-            packet = endpoint.recv() => match packet {
-                Some(p) => Work::Packet(p),
+            packet = homes.recv() => match packet {
+                Some((p, home)) => Work::Packet(p, home),
                 None => break, // endpoint closed
             },
         };
         pulse.turning();
         match work {
             Work::Forget(f) => owner.forget_unanswered(&f.key, &f.call_id, &f.from_tag),
-            Work::Command(c) => owner.handle_command(endpoint, c).await,
-            Work::Timer(t) => owner.fire_timer(endpoint, t).await,
+            Work::Command(c) => owner.handle_command(&homes, c).await,
+            Work::Timer(t) => owner.fire_timer(&homes, t).await,
             Work::Sweep => owner.sweep(),
-            Work::Packet(p) => owner.handle_packet(endpoint, p).await,
+            Work::Packet(p, home) => owner.handle_packet(&homes, p, home).await,
         }
         // End-of-turn: emit deferred CallQuiesced notices AFTER this turn's
         // protocol events, so the router never self-releases a takeover copy ahead
         // of the ACK/Timeout that cleared the call's last txn (ADR-0014 ordering).
-        owner.flush_owed_sends(endpoint).await;
+        owner.flush_owed_sends(&homes).await;
         owner.flush_pending_quiesce();
         // Sample the DelayQueue depth (O(1)) so a timer/slab leak is visible even
         // when active_transactions is flat (the no-chaos RSS-climb localisation).

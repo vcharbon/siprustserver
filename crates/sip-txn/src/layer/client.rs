@@ -18,13 +18,13 @@ use bytes::Bytes;
 use call::{TxnKind, TxnTimeoutKind};
 use sip_message::serializer::{render, write_request_line};
 use sip_message::{Method, SipRequest, SipResponse};
-use sip_net::UdpEndpoint;
 
 use crate::event::{ClientTransactionHandle, TransactionEvent};
 use crate::metrics::method_slot;
 use crate::timers::{ms, TIMER_B};
 use sip_retransmit::{Class, Ladder, Schedule};
 
+use super::home::{Arrival, Homes};
 use super::lifetime::Hold;
 use super::owner::Owner;
 use super::txn::{CancelWire, HeldCancel, NewTransaction, Timer, TxnId, TxnRef, TxnState};
@@ -33,7 +33,7 @@ use super::via_marks::{extract_via_custom_params, ViaMarks};
 impl Owner {
     pub(super) async fn do_send_request(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         msg: SipRequest,
         dest: SocketAddr,
         txn_type: TxnKind,
@@ -130,7 +130,7 @@ impl Owner {
                             }
                         }
                     }
-                    self.send_buffer(endpoint, msg.call_id().as_str(), &buf, dest).await;
+                    self.send_buffer(homes, msg.call_id().as_str(), &buf, dest).await;
                     if msg.method() == Method::Ack {
                         self.note_tu_ack(&msg, &buf, dest);
                     }
@@ -167,7 +167,7 @@ impl Owner {
         self.note_dialog_cseq(call_ref.as_deref(), &msg);
 
         // Opened after the send, so `created_at` (the bound's origin) follows it.
-        self.send_buffer(endpoint, msg.call_id().as_str(), &buf, dest).await;
+        self.send_buffer(homes, msg.call_id().as_str(), &buf, dest).await;
         self.open_txn(NewTransaction {
             id: TxnId::Client(branch.clone()),
             kind: txn_type,
@@ -238,7 +238,7 @@ impl Owner {
         }
     }
 
-    pub(super) async fn fire_retransmit(&mut self, endpoint: &dyn UdpEndpoint, branch: &str) {
+    pub(super) async fn fire_retransmit(&mut self, homes: &Homes, branch: &str) {
         let (buf, dest, proceeding, paced_by, call_id) = match self.clients.get(branch) {
             Some(t) if t.state.is_active() => match (&t.retransmit_buf, t.destination) {
                 (Some(buf), Some(dest)) => (
@@ -256,7 +256,7 @@ impl Owner {
             _ => return, // completed/terminated/gone — stop retransmitting
         };
 
-        self.send_buffer(endpoint, &call_id, &buf, dest).await;
+        self.send_buffer(homes, &call_id, &buf, dest).await;
         // Counted under the class that paced THIS rung: the first fire to land
         // in Proceeding was armed by the Trying ladder, and only the next is
         // the flat-T2 class's.
@@ -326,11 +326,11 @@ impl Owner {
 
     pub(super) async fn handle_inbound_response(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         resp: SipResponse,
-        src: SocketAddr,
+        arrival: Arrival,
     ) {
-        self.inbound_response(endpoint, resp, src, false).await;
+        self.inbound_response(homes, resp, arrival, false).await;
     }
 
     /// The inbound-response FSM step. Returns whether a client transaction
@@ -340,9 +340,9 @@ impl Owner {
     /// consumer keeps the copy it has.
     pub(super) async fn inbound_response(
         &mut self,
-        endpoint: &dyn UdpEndpoint,
+        homes: &Homes,
         resp: SipResponse,
-        src: SocketAddr,
+        arrival: Arrival,
         reoffer: bool,
     ) -> bool {
         let top_via = resp.top_via();
@@ -374,7 +374,7 @@ impl Owner {
                 if flush {
                     matched = true;
                     self.rearm_invite_bound(branch);
-                    self.flush_cancel_on_provisional(endpoint, branch).await;
+                    self.flush_cancel_on_provisional(homes, branch).await;
                 }
             }
             return matched;
@@ -403,7 +403,7 @@ impl Owner {
                 };
                 self.cancel_timer(key);
                 if !reoffer {
-                    self.emit(TransactionEvent::response(resp, src, false));
+                    self.emit(TransactionEvent::response(resp, arrival, false));
                 }
                 return false;
             }
@@ -427,7 +427,7 @@ impl Owner {
             if let Some((kind, state, original_request, destination, orphaned)) = client_match {
                 if state == TxnState::Accepted {
                     if is_2xx && self.final_copy_owed(branch, resp.to().tag(), resp.status()) {
-                        self.release_2xx(endpoint, branch, &resp).await;
+                        self.release_2xx(homes, branch, &resp).await;
                     }
                     if orphaned || !super::accepted::is_reliable_provisional(&resp) {
                         return true;
@@ -455,24 +455,24 @@ impl Owner {
                             self.note_reliable_offer(branch, &resp);
                         }
                         self.rearm_invite_bound(branch);
-                        self.flush_cancel_on_provisional(endpoint, branch).await;
+                        self.flush_cancel_on_provisional(homes, branch).await;
                     }
                 } else if kind == TxnKind::Invite && resp.status() >= 300 {
                     let txn = (state, orphaned, original_request, destination);
                     let branch = branch.to_string();
-                    self.take_non_2xx_final(endpoint, &branch, resp, src, txn).await;
+                    self.take_non_2xx_final(homes, &branch, resp, arrival, txn).await;
                     return true;
                 } else if kind == TxnKind::Invite {
                     // A 2xx INVITE final: Accepted until Timer M (RFC 6026
                     // §7.2). The TU ACKs it end to end; to an orphaned INVITE,
                     // whose UAC core is gone (§13.2.2.4), the layer does.
                     if orphaned {
-                        self.accept_orphaned_2xx(endpoint, branch, &resp).await;
+                        self.accept_orphaned_2xx(homes, branch, &resp).await;
                         return true;
                     }
                     self.accept_2xx(branch, &resp);
                     // Critical: the transaction's only delivery of its final.
-                    self.emit_critical(TransactionEvent::response(resp, src, true));
+                    self.emit_critical(TransactionEvent::response(resp, arrival, true));
                     return true;
                 } else {
                     // Any non-INVITE final: terminate the client txn; an
@@ -481,7 +481,7 @@ impl Owner {
                     if orphaned {
                         return true;
                     }
-                    self.emit_critical(TransactionEvent::response(resp, src, true));
+                    self.emit_critical(TransactionEvent::response(resp, arrival, true));
                     return true;
                 }
             }
@@ -493,7 +493,7 @@ impl Owner {
         // transaction's provisional has no consumer at all.
         let orphaned = self.clients.get(branch).is_some_and(|t| t.orphaned);
         if (matched_client_txn && !orphaned) || !reoffer {
-            self.emit(TransactionEvent::response(resp, src, matched_client_txn));
+            self.emit(TransactionEvent::response(resp, arrival, matched_client_txn));
         }
         matched_client_txn
     }
