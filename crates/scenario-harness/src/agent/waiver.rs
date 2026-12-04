@@ -70,7 +70,8 @@ pub struct WaiverScope {
     /// subscription (a NOTIFY stating `terminated`).
     pub terminating: bool,
     /// A media waiver's finding kind, as the media report names it
-    /// (`not-forwarded`); `None` = any kind. A waiver naming a kind or a
+    /// (`unstated`), or a figure of the media measure (`cut-at-start`,
+    /// `lost-in-middle`); `None` = any kind. A waiver naming a kind or a
     /// stream covers media findings alone.
     pub kind: Option<String>,
     /// A media waiver's stream: the SSRC the packets of the finding's flow
@@ -100,7 +101,8 @@ impl WaiverScope {
     }
 
     /// Narrow a media waiver to the findings of `kind`, its name in the
-    /// media report (`before`, `unstated`, `not-forwarded`).
+    /// media report (`unstated`, `invented`), or a figure of the media
+    /// measure (`cut-at-start`, `lost-in-middle`).
     pub fn of_kind(mut self, kind: impl Into<String>) -> Self {
         self.kind = Some(kind.into());
         self

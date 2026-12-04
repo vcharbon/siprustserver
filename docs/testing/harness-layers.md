@@ -290,10 +290,11 @@ counts once), the windows heard silent or unclear, and the time the
 descriptions closed the speaker against the test's wish, the figure naming
 what closed it. The figure splits it into the cut at the start and the loss
 in the middle, with the middle's ratio to what was owed and the longest
-silence. A cut up to 500 ms (the start window) and a loss in the middle up to
-500 ms and, past 200 ms, 5 % pass; up to 200 ms (and 1 %) `finish` prints the
-figure, beyond it prints it marked `degraded`; a failure gives the figure and
-the threshold. `h.listener_quality(..)` sets other thresholds
+silence. Each is judged on its own, the worst the verdict: the cut up to
+500 ms (the start window), the longest silence up to 500 ms, and the total in
+the middle by its ratio alone, up to 5 %, once past 200 ms, pass; up to 200 ms
+(and 1 %) `finish` prints the figure, beyond it prints it marked `degraded`; a
+failure names each figure past its threshold. `h.listener_quality(..)` sets other thresholds
 (`ListenerQuality { reported_up_to, fails_past, start_window, .. }`,
 `ListenerQuality::NOTHING_LOST`). The same thresholds judge the media
 measure: per flow, what a relay owed and kept and a party's media before its

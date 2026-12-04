@@ -7,10 +7,12 @@
 //! packets sent that way break the media rules' direction, on purpose. A
 //! way the route alone withholds is no statement on the wire, so the media
 //! measure counts what the relay withholds as a cut at the start of that
-//! party's stream, past its window, charged to the relay as `not-forwarded`:
-//! that shape is waived on that stream alone, and what crosses after the
-//! 200 is asserted by what each party hears.
+//! party's stream, past its window, charged to the relay as `cut-at-start`:
+//! that shape is waived on that stream alone, and what the relay keeps of
+//! it after the 200 is a loss in the middle the measure judges.
 
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use b2bua::anchor::{Crossing, MediaBeforeAnswer, MediaSource, MediaSources};
@@ -20,10 +22,12 @@ use b2bua_harness::{B2buaSut, B2buaSutBuilder};
 use media_harness::player::Player;
 use media_harness::ClipName;
 use media_relay_core::{Direction, Side};
-use scenario_harness::WaiverScope;
+use scenario_harness::{expect_failure, ListenerQuality, WaiverScope};
+use sip_net::SignalingNetwork;
 
+use crate::faulty_relay::{faulty, Fault};
 use crate::learned_source::translated;
-use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER};
+use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER, RELAY_IP, SIDE_A};
 
 /// What each party hears, alice first.
 type Heard = (Option<ClipName>, Option<ClipName>);
@@ -73,17 +77,18 @@ fn waive_early_media(anchored: &Anchored, early_media: Option<&str>) {
     }
 }
 
-/// The waiver of the relay's `not-forwarded` on `party`'s stream, whose
-/// way the route withholds before the answer: the measure fails the cut it
-/// makes at the stream's start. It covers the whole call, so a drop after
-/// the 200 is held by what each party hears then, never by the measure.
+/// The waiver of the relay's `cut-at-start` on `party`'s stream, whose way
+/// the route withholds before the answer: the measure fails the cut it
+/// makes at the stream's start. What the relay keeps of the stream after
+/// the 200 is a loss in the middle, a shape of its own the waiver leaves
+/// to the measure.
 fn withheld(party: &Player) -> WaiverScope {
     let why = "the route withholds this party's media before the answer, unstated on the wire";
     let waiver = WaiverScope::rule("media-pass-through", why).on_party("relay");
-    waiver.of_kind("not-forwarded").on_stream(party.ssrc())
+    waiver.of_kind("cut-at-start").on_stream(party.ssrc())
 }
 
-/// The waivers of the relay's `not-forwarded` on the streams of `alice`
+/// The waivers of the relay's `cut-at-start` on the streams of `alice`
 /// and `bob` whose way `policy` withholds and a `P-Early-Media` stating
 /// `early_media` lets (RFC 5009): a way the header closes is charged to
 /// the party that sends on it, and the relay owes nothing on it.
@@ -203,6 +208,76 @@ async fn early_media_that_allows_more_than_the_route_does_not_widen_it() {
     let name = "before-answer-neither-sendrecv";
     let both = policy(WITHHELD, WITHHELD);
     crossing_before_the_answer(name, both, Some("sendrecv"), NEITHER_WAY).await;
+}
+
+/// Every datagram the relay's ports send passes but each fourth toward
+/// `to`.
+struct KeepsEachFourth {
+    to: SocketAddr,
+    sent: AtomicUsize,
+}
+
+impl Fault for KeepsEachFourth {
+    fn send(&self, dst: SocketAddr) -> Option<SocketAddr> {
+        let fourth = dst == self.to && self.sent.fetch_add(1, Ordering::SeqCst) % 4 == 3;
+        (!fourth).then_some(dst)
+    }
+}
+
+/// The route withholds alice's media before the answer, the cut it makes
+/// at her stream's start waived; after the 200 the relay keeps each fourth
+/// packet of her stream it owes bob: a loss in the middle the waiver does
+/// not cover, so the run fails by the measure, under the product's own,
+/// naming the figure and the threshold.
+#[tokio::test(start_paused = true)]
+async fn a_waiver_of_the_withheld_start_leaves_a_loss_after_the_200_to_the_measure() {
+    let failed = expect_failure(async {
+        let caller = policy(WITHHELD, ALLOWED);
+        let network = |recorded| -> Arc<dyn SignalingNetwork> {
+            let to = BOB_MEDIA.parse().unwrap();
+            faulty(recorded, Arc::new(KeepsEachFourth { to, sent: AtomicUsize::new(0) }))
+        };
+        let anchored = Anchored::on_network(
+            "before-answer-kept-after-the-200",
+            8,
+            network,
+            |anchor| Arc::new(anchor),
+            |port| routed(port, caller),
+        )
+        .await;
+        let scene = &anchored.scene;
+        scene.h.listener_quality(ListenerQuality::DEFAULT);
+        let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+        let bob = anchored.player("bob-media", BOB_MEDIA).await;
+        waive_withheld_by(&anchored, (caller, None), (&alice, &bob));
+        let mut call =
+            scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
+        let mut uas = scene.bob.receive("INVITE").await;
+        uas.respond(183, "Session Progress").with_sdp(ANSWER).await;
+        call.expect(183).await;
+        scene.h.advance(HOP).await;
+        assert_eq!(anchored.exchange(&alice, &bob).await, TOWARD_ALICE, "before the 200");
+        uas.respond(200, "OK").with_sdp(ANSWER).await;
+        call.expect(200).await;
+        let mut dialog = call.ack().await;
+        scene.bob.receive("ACK").await;
+        scene.h.advance(HOP).await;
+        assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "after the 200");
+        alice.stop().await;
+        bob.stop().await;
+        scene.hangup(&mut dialog).await;
+        scene.h.advance(HOP).await;
+        anchored.finish().await;
+    })
+    .await;
+    let head =
+        "red because the media measure failed: media-pass-through measured (charged to relay)";
+    assert!(failed.digest().starts_with(head), "{}", failed.panic);
+    let middle = format!("lost-in-middle: {ALICE_MEDIA} → {RELAY_IP}:{SIDE_A} SSRC ");
+    assert!(failed.panic.contains(&middle), "{}", failed.panic);
+    let by_ratio = "25.0 % of what it owed lost in the middle, past the 5.0 % the measure accepts";
+    assert!(failed.panic.contains(by_ratio), "{}", failed.panic);
+    assert!(!failed.panic.contains("cut-at-start: "), "{}", failed.panic);
 }
 
 /// Both ways withheld: each side is told `inactive` at its party's own

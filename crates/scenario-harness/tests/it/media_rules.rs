@@ -10,7 +10,7 @@ use std::time::Duration;
 use rtp_rules::Kind;
 use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
 use scenario_harness::run::RunReport;
-use scenario_harness::{expect_failure, Harness, WaiverScope};
+use scenario_harness::{expect_failure, Harness, ListenerQuality, WaiverScope};
 use sip_net::BindUdpOpts;
 
 const SDP_OFFER: &str = "v=0\r\no=alice 2890 2890 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
@@ -100,9 +100,17 @@ async fn call(name: &str, media: Media, prepare: impl FnOnce(&Harness)) -> RunRe
 /// A call between alice and bob in which bob sends `early` packets to
 /// alice's media address before his answer describes his own, then alice
 /// ten to his once it does, mallory ten of her own to bob's where
-/// `intrude`; hung up, finished.
+/// `intrude`; hung up, finished, under the product's measure.
 async fn early_call(name: &str, early: u16, intrude: bool) -> RunReport {
+    early_call_at(name, (early, PTIME), intrude).await
+}
+
+/// [`early_call`], bob's `early` packets of `ptime` each, their timestamps
+/// stepping by `ptime` at 8000 Hz.
+async fn early_call_at(name: &str, (early, ptime): (u16, Duration), intrude: bool) -> RunReport {
+    let ticks = u32::try_from(ptime.as_millis() * 8).unwrap();
     let h = Harness::new(name);
+    h.listener_quality(ListenerQuality::DEFAULT);
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let bob = h.agent("bob", "127.0.0.1:5070").await;
     let (alice_rtp, _) = h.bind_media_peer("alice-rtp", ALICE_RTP).await;
@@ -111,8 +119,9 @@ async fn early_call(name: &str, early: u16, intrude: bool) -> RunReport {
     let mut call = alice.invite(&bob).with_sdp(SDP_OFFER).send().await;
     let mut uas = bob.receive("INVITE").await;
     for seq in 0..early {
-        bob_rtp.send_to(&rtp(0xb, seq), alice_rtp.local_addr()).await.unwrap();
-        h.advance(PTIME).await;
+        let packet = rtp_at(0xb, seq, ticks * u32::from(seq));
+        bob_rtp.send_to(&packet, alice_rtp.local_addr()).await.unwrap();
+        h.advance(ptime).await;
     }
     uas.respond(200, "OK").with_sdp(SDP_ANSWER).send().await;
     call.expect(200).await;
@@ -146,10 +155,21 @@ async fn media_before_its_senders_description_passes_with_its_cut_shown() {
     assert!(early[0].advisory, "{early:?}");
     assert_eq!(early[0].charged.as_deref(), Some(BOB_RTP), "{early:?}");
     assert!(early[0].detail.contains("(×5)"), "{early:?}");
-    assert!(
-        early[0].detail.contains("; cut at the start 100 ms, lost in the middle 0 ms"),
-        "{early:?}"
-    );
+    let figure = format!("cut-at-start: {BOB_RTP} → {ALICE_RTP} SSRC 0x0000000b: ");
+    assert!(early[0].detail.starts_with(&figure), "{early:?}");
+    assert!(early[0].detail.contains("(×5); cut at the start 100 ms ("), "{early:?}");
+}
+
+/// Bob's packets before his answer are of 30 ms: the measure counts his
+/// cut by his stream's own packet time, 5 packets 150 ms.
+#[tokio::test(start_paused = true)]
+async fn media_before_its_senders_description_is_cut_by_its_own_packet_time() {
+    let early = (5, Duration::from_millis(30));
+    let report = early_call_at("media-rules-early-30-ms", early, false).await;
+    let early: Vec<_> =
+        report.rfc_findings().iter().filter(|f| f.rule == "media-lifetime").collect();
+    assert_eq!(early.len(), 1, "{:?}", report.rfc_findings());
+    assert!(early[0].detail.contains("(×5); cut at the start 150 ms ("), "{early:?}");
 }
 
 /// Bob sends 2 s before his answer describes his media: the measure fails
@@ -164,9 +184,8 @@ async fn media_two_seconds_before_its_senders_description_fails_the_run_by_the_m
         failed.digest(),
         "red because the media measure failed: media-lifetime measured (charged to bob-rtp)"
     );
-    let figure = "cut at the start 2000 ms, lost in the middle 0 ms";
+    let figure = "cut at the start 2000 ms, cut at the start past the 500 ms start window";
     assert!(failed.panic.contains(figure), "{}", failed.panic);
-    assert!(failed.panic.contains("past the 500 ms start window"), "{}", failed.panic);
 }
 
 /// A run both the gate and the measure fail: the gate's finding comes

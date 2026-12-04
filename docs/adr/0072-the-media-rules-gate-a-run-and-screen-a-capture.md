@@ -121,17 +121,23 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
     within the tolerance plus the millisecond a trace's instants are rounded to.
 11. **What breaks a rule gates; what loses time is measured.** The harness checks with
     `Purpose::Measure`. A packet an element owed and kept and a sender's media before its
-    description are notes there, each counted a packet time (20 ms) in the measure of its flow:
-    early, or kept before the first packet of its flow the element forwarded, in the cut at the
-    start; kept after it, in the loss in the middle. Each flow is judged against the run's
-    `ListenerQuality` (`Harness::listener_quality`), the listener judgement's thresholds: the cut
-    against a start window (500 ms), the loss in ms (200 ms reported, past 500 ms fails) and,
-    past the 200 ms floor, by its ratio to what the flow owed (1 % reported, 5 % fails). No packet
-    leaves the gate without entering the measure, whether or not a party listens on its flow
-    (appendix). A flow the measure fails is a finding of its rule, charged and waived as its rule
+    description are notes there, each counted the packet time its flow's timestamps state (20 ms
+    when they state none) in the measure of its flow: early, or kept before the first packet of
+    its flow the element forwarded, in the cut at the start; kept after it, in the loss in the
+    middle. Each figure is judged by its own thresholds in the run's `ListenerQuality`
+    (`Harness::listener_quality`), the listener judgement's, and the verdict is the worst: the cut
+    against the start window (200 ms reported, a degradation to 500 ms, failing past); the
+    longest silence in the middle, one hole, against 200 ms reported and 500 ms failing; the
+    total lost in the middle by its ratio alone to what the flow owed (1 % reported, 5 % fails),
+    and only past the 200 ms floor, its milliseconds shown and never judged. The cut and the loss
+    in the middle of a flow are two findings of its rule, `cut-at-start` and `lost-in-middle`, so
+    a waiver of one never covers the other; a failing message names each figure past its
+    threshold. No packet leaves the gate without entering the measure, whether or not a party
+    listens on its flow (appendix). A finding the measure fails is charged and waived as its rule
     is, failing the run after the gating findings and before the listener judgement; one it
     passes is shown. A test whose subject is that nothing is lost sets
-    `ListenerQuality::NOTHING_LOST`.
+    `ListenerQuality::NOTHING_LOST`; the suites whose relay is simulated hold
+    `ListenerQuality::SIMULATED_RELAY` (nothing in the middle, one packet at the start).
 
 ## Consequences
 

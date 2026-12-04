@@ -205,7 +205,8 @@ async fn a_listener_that_lost_300_ms_passes_degraded_and_the_collecting_finish_r
     assert!(findings.iter().all(|f| f.advisory), "{findings:?}");
     let heard = alice_heard(&report);
     assert!(heard.detail.contains("(300 ms never heard"), "{heard:?}");
-    assert!(heard.detail.ends_with("past the 200 ms that pass unnoticed"), "{heard:?}");
+    let by_hole = "longest silence past the 200 ms that pass unnoticed";
+    assert!(heard.detail.contains(by_hole), "{heard:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -218,7 +219,8 @@ async fn a_listener_that_lost_600_ms_fails_the_run_with_the_figure_and_the_thres
     .await;
     assert!(failed.panic.contains("the listener judgement failed"), "{}", failed.panic);
     assert!(failed.panic.contains("(600 ms never heard"), "{}", failed.panic);
-    assert!(failed.panic.contains("past the 500 ms the judgement accepts"), "{}", failed.panic);
+    let by_hole = "longest silence past the 500 ms the measure accepts";
+    assert!(failed.panic.contains(by_hole), "{}", failed.panic);
     assert!(!failed.panic.contains("bob heard"), "{}", failed.panic);
 }
 
@@ -236,7 +238,8 @@ async fn a_run_that_tightens_the_thresholds_fails_a_listener_that_lost_100_ms() 
     })
     .await;
     assert!(failed.panic.contains("(100 ms never heard"), "{}", failed.panic);
-    assert!(failed.panic.contains("past the 80 ms the judgement accepts"), "{}", failed.panic);
+    let by_hole = "longest silence past the 80 ms the measure accepts";
+    assert!(failed.panic.contains(by_hole), "{}", failed.panic);
 }
 
 #[tokio::test(start_paused = true)]
@@ -354,16 +357,93 @@ async fn a_loss_of_300_ms_in_a_short_call_fails_by_its_ratio() {
     );
 }
 
-/// A loss of about 2 % over a long call, past the floor, is a degradation:
-/// 400 ms of about 20 s.
+/// One packet in each `every` of bob's to alice whose place in it is in
+/// `places`, from the `every`th on, up to the 3000th: a loss scattered
+/// over a minute's call.
+fn scattered(every: usize, places: &[usize]) -> Vec<Range<usize>> {
+    let lost = (every..3000).filter(|n| places.contains(&(n % every)));
+    lost.map(|n| n..n + 1).collect()
+}
+
+/// A minute's call whose fabric loses `lost` of bob's packets to alice:
+/// what she heard, the run passing.
+async fn a_minute_losing(name: &str, lost: Vec<Range<usize>>) -> RfcFinding {
+    let h = harness_losing(name, lost, None);
+    talking(&h, Duration::from_secs(60)).await;
+    alice_heard(&h.finish().await)
+}
+
+/// A loss of 2 % over a long call, scattered one packet at a time past the
+/// floor, is a degradation by its ratio alone: 400 ms of about 20 s.
 #[tokio::test(start_paused = true)]
 async fn a_loss_of_2_percent_over_a_long_call_passes_degraded_with_its_ratio() {
-    let h = harness("media-quality-ratio-degraded", 100..120, None);
+    let lost = (1..=20).map(|n| n * 50..n * 50 + 1).collect();
+    let h = harness_losing("media-quality-ratio-degraded", lost, None);
     talking(&h, Duration::from_secs(20)).await;
     let heard = alice_heard(&h.finish().await);
     assert!(heard.detail.starts_with("degraded: "), "{heard:?}");
     assert!(
-        heard.detail.contains("lost in the middle 400 ms (2.0 % of what it owed)"),
+        heard
+            .detail
+            .contains("lost in the middle 400 ms (2.0 % of what it owed), longest silence 20 ms"),
         "{heard:?}"
     );
+    assert!(heard.detail.ends_with("past the 1.0 % the measure accepts"), "{heard:?}");
+}
+
+/// One packet in a hundred lost over a minute, scattered: 580 ms in all,
+/// past the 500 ms one hole may last, but a ratio of 1.0 % and a longest
+/// silence of 20 ms: the run passes, the figure shown.
+#[tokio::test(start_paused = true)]
+async fn one_packet_in_a_hundred_lost_over_a_minute_passes_with_its_figure() {
+    let heard = a_minute_losing("media-quality-one-percent", scattered(100, &[0])).await;
+    assert!(heard.advisory, "{heard:?}");
+    assert!(!heard.detail.starts_with("degraded: "), "{heard:?}");
+    assert!(
+        heard
+            .detail
+            .contains("lost in the middle 580 ms (1.0 % of what it owed), longest silence 20 ms"),
+        "{heard:?}"
+    );
+}
+
+/// Six packets in a hundred lost over a minute, scattered: the run fails by
+/// the ratio, the message giving the figure and the threshold.
+#[tokio::test(start_paused = true)]
+async fn six_packets_in_a_hundred_lost_over_a_minute_fail_by_the_ratio() {
+    let failed = expect_failure(async {
+        a_minute_losing("media-quality-six-percent", scattered(50, &[0, 17, 34])).await;
+    })
+    .await;
+    assert!(failed.panic.contains("longest silence 20 ms, "), "{}", failed.panic);
+    let by_ratio = "5.9 % of what it owed lost in the middle, past the 5.0 % the measure accepts";
+    assert!(failed.panic.contains(by_ratio), "{}", failed.panic);
+    assert!(!failed.panic.contains("longest silence past"), "{}", failed.panic);
+}
+
+/// One hole of 300 ms in a minute's call is a degradation by the longest
+/// silence, its ratio within 1 %.
+#[tokio::test(start_paused = true)]
+async fn one_hole_of_300_ms_in_a_minute_is_degraded_by_the_longest_silence() {
+    let heard = a_minute_losing("media-quality-hole-300-ms", vec![1000..1015]).await;
+    assert!(heard.detail.starts_with("degraded: "), "{heard:?}");
+    assert!(heard.detail.contains("longest silence 300 ms, "), "{heard:?}");
+    assert!(
+        heard.detail.ends_with("longest silence past the 200 ms that pass unnoticed"),
+        "{heard:?}"
+    );
+}
+
+/// One hole of 600 ms in a minute's call fails by the longest silence, its
+/// ratio 1.0 %.
+#[tokio::test(start_paused = true)]
+async fn one_hole_of_600_ms_in_a_minute_fails_by_the_longest_silence() {
+    let failed = expect_failure(async {
+        a_minute_losing("media-quality-hole-600-ms", vec![1000..1030]).await;
+    })
+    .await;
+    assert!(failed.panic.contains("longest silence 600 ms, "), "{}", failed.panic);
+    let by_hole = "longest silence past the 500 ms the measure accepts";
+    assert!(failed.panic.contains(by_hole), "{}", failed.panic);
+    assert!(!failed.panic.contains("the measure accepts;"), "{}", failed.panic);
 }

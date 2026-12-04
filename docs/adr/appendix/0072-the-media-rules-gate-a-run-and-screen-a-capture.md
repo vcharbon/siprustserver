@@ -33,12 +33,15 @@ named `<rule token>` and its name (`media-sequence` / `gap`). "Screen" is a capt
 | | shared | note | gate | gate | |
 | | dropped | note | note | note | |
 
-"Measured" is a note the measure counts (ADR §11), a packet time (20 ms) each, judged per flow
-against the run's `ListenerQuality`. Early media is a cut at the start of its sender's flow. A
+"Measured" is a note the measure counts (ADR §11), its flow's packet time each
+(`Report::packet_time`, the timestamp step of two audio packets numbered in a row at their clock
+rate; 20 ms for a flow that states none), judged per flow against the run's `ListenerQuality`.
+Early media is a cut at the start of its sender's flow, a `cut-at-start` finding. A
 not-forwarded packet counts on the flow into the element (`Report::kept`): kept before the
-first packet of the flow the element forwarded, a cut at the start; kept after it, a loss in the
-middle, its longest run the longest silence, what reached the element past the cut what the flow
-owed. Where the test measures, a gap on an element's copies that the packets it owes and still
+first packet of the flow the element forwarded, a cut at the start (`cut-at-start`); kept after
+it, a loss in the middle (`lost-in-middle`), its longest run the longest silence, what reached
+the element past the cut what the flow owed. The two are findings of their own, each its shape
+for a waiver. Where the test measures, a gap on an element's copies that the packets it owes and still
 holds explain is a loss, a note: the kept packets count once, in the measure. A dropped packet
 is the element's right and counts in neither.
 

@@ -299,7 +299,8 @@ async fn a_speaker_the_network_cuts_300_ms_into_a_10_s_call_fails_its_listener()
     let cut = "alice heard bob's clip in its call 1: 9820 ms lost of the 10120 ms bob said in \
                time to be heard (9820 ms never heard, 0 ms heard silent or unclear); cut at the \
                start 0 ms, lost in the middle 9820 ms (97.0 % of what it owed), longest silence \
-               9820 ms, past the 500 ms the judgement accepts";
+               9820 ms, longest silence past the 500 ms the measure accepts; 97.0 % of what it \
+               owed lost in the middle, past the 5.0 % the measure accepts";
     assert!(failed.panic.contains(cut), "{}", failed.panic);
     assert!(!failed.panic.contains("bob heard"), "{}", failed.panic);
 }

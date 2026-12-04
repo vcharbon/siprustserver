@@ -1,19 +1,21 @@
 //! What the media measure accepts of one direction of a call, and how a
 //! measure is judged against it: the cut at the start of a stream against
-//! its own window, the loss in the middle in milliseconds, and that loss's
-//! share of what was owed past the cut, judged only past the milliseconds
-//! that pass unnoticed (ADR-0072 §11).
+//! its own window, the longest silence in the middle as one hole, and the
+//! loss in the middle by its share of what was owed past the cut, judged
+//! only past the milliseconds that pass unnoticed (ADR-0072 §11).
 
 use std::time::Duration;
 
-/// What the measure accepts. A cut at the start up to `reported_up_to`
+/// What the measure accepts; each figure is judged by its own thresholds
+/// and the verdict is the worst. A cut at the start up to `reported_up_to`
 /// passes, its figure reported; up to `start_window` it is a degradation;
-/// past it the run fails. A loss in the middle up to `reported_up_to`
-/// passes; up to `fails_past` it is a degradation; past it the run fails.
-/// A loss in the middle past `reported_up_to` is judged by its ratio too, in
-/// thousandths of what was owed past the cut: up to `ratio_reported_up_to`
-/// it is reported, up to `ratio_fails_past` a degradation, past it the run
-/// fails. A run sets its own with
+/// past it the run fails. The longest silence in the middle up to
+/// `reported_up_to` passes; up to `fails_past` it is a degradation; past it
+/// the run fails. The total lost in the middle is shown in milliseconds and
+/// judged by its ratio alone, in thousandths of what was owed past the cut,
+/// once it is past `reported_up_to`: up to `ratio_reported_up_to` it is
+/// reported, up to `ratio_fails_past` a degradation, past it the run fails.
+/// A run sets its own with
 /// [`Harness::listener_quality`](crate::Harness::listener_quality), the one
 /// place a test tightens or widens what the measure accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,10 +28,10 @@ pub struct ListenerQuality {
 }
 
 impl ListenerQuality {
-    /// 200 ms cut or lost passes unnoticed, as a listener hears it; a cut up
-    /// to 500 ms, or a loss up to 500 ms and 5 % of what was owed, is a
-    /// degradation; more fails. A loss past 200 ms and up to 1 % is
-    /// reported. Provisional figures.
+    /// A 200 ms cut or hole passes unnoticed, as a listener hears it; a cut
+    /// or a hole up to 500 ms is a degradation, more fails. A loss in the
+    /// middle past 200 ms in all is reported up to 1 % of what was owed, a
+    /// degradation up to 5 %, a failure past. Provisional figures.
     pub const DEFAULT: ListenerQuality = ListenerQuality {
         reported_up_to: Duration::from_millis(200),
         fails_past: Duration::from_millis(500),
@@ -48,21 +50,50 @@ impl ListenerQuality {
         ratio_fails_past: 0,
     };
 
-    /// The level of `measured`, and why when it is not heard: the reason of
-    /// the cut first, then of the loss in milliseconds, then of its ratio.
+    /// The suites whose relay is simulated on a lossless fabric: nothing
+    /// lost in the middle, any silence there failing, a ratio of zero, and a
+    /// cut at the start of one 20 ms packet at most, which passes: the
+    /// anchored call's relay drops the callee's first packet, which reaches
+    /// it before its side is stated.
+    pub const SIMULATED_RELAY: ListenerQuality = ListenerQuality {
+        reported_up_to: Duration::from_millis(20),
+        start_window: Duration::from_millis(20),
+        ..Self::NOTHING_LOST
+    };
+
+    /// The level of `measured` and every reason at that level: the worse of
+    /// [`judge_cut`](Self::judge_cut) and [`judge_middle`](Self::judge_middle).
     pub(crate) fn judge(&self, measured: &Measured) -> Verdict {
-        let unnoticed = || format!("past the {} ms that pass unnoticed", ms(self.reported_up_to));
-        let cut = if measured.cut > self.start_window {
-            Verdict::fails(format!("past the {} ms start window", ms(self.start_window)))
-        } else if measured.cut > self.reported_up_to {
-            Verdict::degraded(unnoticed())
+        self.judge_cut(measured).worse(self.judge_middle(measured))
+    }
+
+    /// The cut at the start against the start window: reported up to
+    /// `reported_up_to`, a degradation up to `start_window`, a failure past.
+    pub(crate) fn judge_cut(&self, measured: &Measured) -> Verdict {
+        let cut = measured.cut;
+        if cut > self.start_window {
+            Verdict::fails(format!(
+                "cut at the start past the {} ms start window",
+                ms(self.start_window)
+            ))
+        } else if cut > self.reported_up_to {
+            Verdict::degraded(format!("cut at the start {}", self.unnoticed()))
         } else {
             Verdict::HEARD
-        };
-        let loss = if measured.middle > self.fails_past {
-            Verdict::fails(format!("past the {} ms the judgement accepts", ms(self.fails_past)))
-        } else if measured.middle > self.reported_up_to {
-            Verdict::degraded(unnoticed())
+        }
+    }
+
+    /// The loss in the middle: its longest silence, one hole, against
+    /// `reported_up_to` and `fails_past`; its total by its ratio to what was
+    /// owed alone, and only past `reported_up_to`. A path whose frames cannot
+    /// be told apart in order holds its whole loss for its longest silence.
+    pub(crate) fn judge_middle(&self, measured: &Measured) -> Verdict {
+        let longest = measured.longest.unwrap_or(measured.middle);
+        let hole = if longest > self.fails_past {
+            let accepted = ms(self.fails_past);
+            Verdict::fails(format!("longest silence past the {accepted} ms the measure accepts"))
+        } else if longest > self.reported_up_to {
+            Verdict::degraded(format!("longest silence {}", self.unnoticed()))
         } else {
             Verdict::HEARD
         };
@@ -75,7 +106,12 @@ impl ListenerQuality {
         let by_ratio = ratio(self.ratio_fails_past, Level::Fails)
             .or_else(|| ratio(self.ratio_reported_up_to, Level::Degraded))
             .unwrap_or(Verdict::HEARD);
-        [cut, loss, by_ratio].into_iter().fold(Verdict::HEARD, Verdict::worse)
+        hole.worse(by_ratio)
+    }
+
+    /// `past the N ms that pass unnoticed`.
+    fn unnoticed(&self) -> String {
+        format!("past the {} ms that pass unnoticed", ms(self.reported_up_to))
     }
 }
 
@@ -114,17 +150,30 @@ impl Verdict {
         Self { level: Level::Degraded, why: Some(why) }
     }
 
-    /// The worse of `self` and `other`, the earlier on a tie.
-    fn worse(self, other: Verdict) -> Verdict {
-        if other.level > self.level {
-            other
-        } else {
-            self
+    /// The worse of `self` and `other`; on a tie past heard, both reasons,
+    /// `self`'s first.
+    pub(crate) fn worse(self, other: Verdict) -> Verdict {
+        match other.level.cmp(&self.level) {
+            std::cmp::Ordering::Greater => other,
+            std::cmp::Ordering::Less => self,
+            std::cmp::Ordering::Equal => {
+                let why = match (self.why, other.why) {
+                    (Some(first), Some(second)) => Some(format!("{first}; {second}")),
+                    (first, second) => first.or(second),
+                };
+                Verdict { level: self.level, why }
+            }
         }
     }
 
+    /// The verdict, and `figure` as it states it ([`detail`](Self::detail)).
+    pub(crate) fn detail_of(self, figure: String) -> (Verdict, String) {
+        let detail = self.detail(figure);
+        (self, detail)
+    }
+
     /// `figure` as the verdict states it: marked `degraded:` and followed by
-    /// the threshold passed, or followed by the threshold that fails it.
+    /// the thresholds passed, or followed by the thresholds that fail it.
     pub(crate) fn detail(&self, figure: String) -> String {
         match (&self.level, &self.why) {
             (Level::Heard, _) | (_, None) => figure,
@@ -163,13 +212,23 @@ impl Measured {
 
     /// The figures, in the words a report line gives them.
     pub(crate) fn figures(&self) -> String {
+        format!("{}, {}", self.cut_figure(), self.middle_figures())
+    }
+
+    /// The cut at the start, in the words a report line gives it.
+    pub(crate) fn cut_figure(&self) -> String {
+        format!("cut at the start {} ms", ms(self.cut))
+    }
+
+    /// The loss in the middle, its ratio and its longest silence, in the
+    /// words a report line gives them.
+    pub(crate) fn middle_figures(&self) -> String {
         let longest = match self.longest {
             Some(longest) => format!("{} ms", ms(longest)),
             None => "not known, the path renumbers the frames".to_string(),
         };
         format!(
-            "cut at the start {} ms, lost in the middle {} ms ({} of what it owed), longest silence {longest}",
-            ms(self.cut),
+            "lost in the middle {} ms ({} of what it owed), longest silence {longest}",
             ms(self.middle),
             percent(self.ratio())
         )
@@ -200,6 +259,12 @@ mod tests {
         }
     }
 
+    /// [`measured`] whose loss in the middle is scattered: its longest
+    /// silence `longest`.
+    fn scattered(middle: u64, owed: u64, longest: u64) -> Measured {
+        Measured { longest: Some(Duration::from_millis(longest)), ..measured(0, middle, owed) }
+    }
+
     #[test]
     fn a_loss_within_the_floor_is_never_judged_by_its_ratio() {
         let one_packet_of_600_ms = measured(0, 20, 600);
@@ -209,12 +274,47 @@ mod tests {
     #[test]
     fn a_loss_past_the_floor_fails_past_its_ratio_and_not_at_it() {
         let quality = ListenerQuality::DEFAULT;
-        assert_eq!(quality.judge(&measured(0, 300, 6000)).level, Level::Degraded);
-        let failed = quality.judge(&measured(0, 300, 5999));
+        assert_eq!(quality.judge(&scattered(300, 6000, 20)).level, Level::Degraded);
+        let failed = quality.judge(&scattered(300, 5999, 20));
         assert_eq!(failed.level, Level::Fails);
         assert_eq!(
             failed.why.as_deref(),
             Some("5.0 % of what it owed lost in the middle, past the 5.0 % the measure accepts")
+        );
+    }
+
+    #[test]
+    fn a_scattered_loss_is_judged_by_its_ratio_and_never_by_its_total() {
+        let quality = ListenerQuality::DEFAULT;
+        assert_eq!(quality.judge(&scattered(580, 58_000, 20)).level, Level::Heard);
+        assert_eq!(quality.judge(&scattered(600, 58_000, 20)).level, Level::Degraded);
+    }
+
+    #[test]
+    fn the_longest_silence_is_judged_as_one_hole_and_not_at_its_bounds() {
+        let quality = ListenerQuality::DEFAULT;
+        assert_eq!(quality.judge(&scattered(200, 60_000, 200)).level, Level::Heard);
+        assert_eq!(quality.judge(&scattered(220, 60_000, 220)).level, Level::Degraded);
+        assert_eq!(quality.judge(&scattered(500, 60_000, 500)).level, Level::Degraded);
+        let failed = quality.judge(&scattered(520, 60_000, 520));
+        assert_eq!(failed.level, Level::Fails);
+        assert_eq!(
+            failed.why.as_deref(),
+            Some("longest silence past the 500 ms the measure accepts")
+        );
+    }
+
+    #[test]
+    fn every_figure_that_fails_is_named_with_its_threshold() {
+        let failed = ListenerQuality::DEFAULT
+            .judge(&Measured { cut: Duration::from_millis(600), ..scattered(600, 1000, 600) });
+        assert_eq!(
+            failed.why.as_deref(),
+            Some(
+                "cut at the start past the 500 ms start window; longest silence past the 500 ms \
+                 the measure accepts; 60.0 % of what it owed lost in the middle, past the 5.0 % \
+                 the measure accepts"
+            )
         );
     }
 
@@ -224,7 +324,7 @@ mod tests {
             ListenerQuality { start_window: Duration::from_secs(1), ..ListenerQuality::DEFAULT };
         assert_eq!(wide.judge(&measured(600, 0, 10_000)).level, Level::Degraded);
         let failed = ListenerQuality::DEFAULT.judge(&measured(600, 0, 10_000));
-        assert_eq!(failed.why.as_deref(), Some("past the 500 ms start window"));
+        assert_eq!(failed.why.as_deref(), Some("cut at the start past the 500 ms start window"));
     }
 
     #[test]

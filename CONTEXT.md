@@ -378,8 +378,8 @@ Full definitions: [docs/glossary/agent-media.md](docs/glossary/agent-media.md).
 - **Own clip**: the reference clip an agent's media says unless told otherwise: the clip of its name, else the first no other agent of the run says.
 - **Media variant**: the canonical call with media (`callflow::Call::with_media`): both parties say their own clips from the answer to the BYE, and `finish` judges what each heard. Avoid: media call.
 - **Listener judgement**: the run's end check of what a listener heard of its speaker (`AgentMedia::hears`): no window of another clip, and the milliseconds lost measured against the listener quality.
-- **Listener quality**: what the listener judgement and the media measure accept (`ListenerQuality`): a cut at the start within 500 ms, a loss in the middle within 500 ms and, past 200 ms, 5 % of what was owed; past 200 ms or 1 % degraded; `Harness::listener_quality` sets another.
-- **Media measure**: what the media rules count rather than gate, per flow (an element's kept owed packets, a sender's early media), judged against the listener quality whether or not a party listens (ADR-0072 §11).
+- **Listener quality**: what the listener judgement and the media measure accept (`ListenerQuality`), three judgements, the worst the verdict: the cut at the start within its 500 ms window, the longest silence in the middle within 500 ms, the total in the middle by its ratio alone, within 5 % of what was owed once past 200 ms; past 200 ms or 1 % degraded; `Harness::listener_quality` sets another.
+- **Media measure**: what the media rules count rather than gate, per flow (an element's kept owed packets, a sender's early media), at the flow's own packet time, judged against the listener quality whether or not a party listens; a flow's `cut-at-start` and `lost-in-middle` are two findings (ADR-0072 §11).
 
 ## Media trace vocabulary
 

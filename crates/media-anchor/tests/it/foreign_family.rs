@@ -132,7 +132,8 @@ async fn reinvited(
 /// its own; bob's next answer at an IPv4 address opens it, both media ways,
 /// hers a new stream. The media rules hold bob's IPv6 answer in force, so
 /// the measure counts the 2 s the relay keeps of that stream, past its
-/// window, charged to the relay as `not-forwarded`: waived on that stream.
+/// window, charged to the relay as `cut-at-start`, none of it forwarded:
+/// waived on that stream.
 #[tokio::test(start_paused = true)]
 async fn an_ipv6_answer_toward_an_ipv4_side_closes_it_and_the_call_goes_on() {
     let anchored = Anchored::new("anchored-ipv6-answer-closes", 8).await;
@@ -161,7 +162,7 @@ async fn an_ipv6_answer_toward_an_ipv4_side_closes_it_and_the_call_goes_on() {
     assert_eq!(bob.heard().pcm.len(), heard_before, "nothing crosses the closed side");
     let why = "the media rules hold bob's IPv6 answer in force on a side the core closed";
     let waiver = WaiverScope::rule("media-pass-through", why).on_party("relay");
-    scene.h.waive(waiver.of_kind("not-forwarded").on_stream(alice.ssrc()));
+    scene.h.waive(waiver.of_kind("cut-at-start").on_stream(alice.ssrc()));
 
     reinvited(&anchored, &mut dialog, REOFFER_AT_HOME, BOB_ANSWER_AT_HOME).await;
     alice.play(Script::new().then(Verb::Restart), anchored.at(SIDE_A)).await.unwrap();
