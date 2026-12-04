@@ -21,7 +21,7 @@ has no bind. Its only statement of where media flows is its own signalling.
 
 1. **Media is what the signalling states.** A datagram the SIP filter passes over is media
    when its source or its destination is an address a description of the capture states: the
-   first audio stream's RTP address, or its RTCP address (the `a=rtcp`, the RTP address under
+   RTP address of its first audio stream on a port other than 0, or its RTCP address (the `a=rtcp`, the RTP address under
    `a=rtcp-mux`, else the port above; `sip_message::sdp_stream`). The address is media for the
    whole capture, whenever it was stated. `rtp_trace::Seen::of` keeps what `rtp-wire` reads of
    it, else its length and hash as an unreadable record. Every other datagram stays `non_sip`,

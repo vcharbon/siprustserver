@@ -390,7 +390,7 @@ Full definitions: [docs/glossary/rtp-trace.md](docs/glossary/rtp-trace.md).
 - **Flow**: one direction of media for one source: source, destination, SSRC; what a trace is queried by.
 - **Stream**: the RTP packets of one flow, viewed as one span with its counts, payload types and events (`StreamView`); a ladder draws it as one bar. Avoid: call leg.
 - **Stream event**: what happened in a stream at one packet: start, an SSRC change (the stream takes over a path every earlier stream left), a marker, an RFC 4733 event, a gap (a silence of the sender), stop.
-- **Media statement**: one description's first audio stream as one message of a capture's leg carried it, at its hop, by its author; the addresses it states make a capture's datagrams media (`sip_pcap::media::Statement`). ADR-0074.
+- **Media statement**: one description's first audio stream on a port other than 0 as one message of a capture's leg carried it, at its hop, by its author; the addresses it states make a capture's datagrams media (`sip_pcap::media::Statement`). ADR-0074.
 - **Attachment**: the statement a capture's flow belongs to, the one of its destination in force at its first packet, else of its source, and which ends were stated (`Attachment`, `AnnouncedBy`). ADR-0074.
 - **Start unseen**: a hop of a captured call with no initial INVITE in the capture; its session's media is judged against the signalling only from its first answered exchange the capture shows (`Session::opening_unseen`, `Signalled::StartUnseen`). ADR-0074.
 - **Capture copy**: one packet a capture wrote twice, identical and within the dedup window by any probe once aligned; counted on its flow, not kept. ADR-0074.
