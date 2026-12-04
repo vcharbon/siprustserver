@@ -52,7 +52,7 @@ fn the_report_states_the_thresholds_its_bands_are_cut_at_and_a_report_stating_no
     let mut older = text;
     older.as_object_mut().unwrap().remove("thresholds");
     for stream in older["figures"]["streams"].as_array_mut().unwrap() {
-        for field in ["first_sent_ms", "first_heard_ms", "last_sent_ms"] {
+        for field in ["first_sent_ms", "first_heard_ms", "last_heard_ms", "last_sent_ms"] {
             stream.as_object_mut().unwrap().remove(field);
         }
     }

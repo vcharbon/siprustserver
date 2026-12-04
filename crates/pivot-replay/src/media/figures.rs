@@ -93,13 +93,16 @@ pub struct StreamFigures {
     pub unheard: bool,
     pub lost_ms: u64,
     pub lost: Band,
-    /// Its first packet sent, the earliest arrival at its listener of a
-    /// counted packet, and its last sent, each in ms after its due instant:
-    /// its start step met, plus the step's offset. Absent where there is none.
+    /// Its first packet sent, the earliest and the latest arrival at its
+    /// listener of a counted packet, and its last sent, each in ms after its
+    /// due instant: its start step met, plus the step's offset. Absent where
+    /// there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_sent_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_heard_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_heard_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_sent_ms: Option<u64>,
 }
@@ -341,11 +344,10 @@ fn judged(
     let got = listener.and_then(|l| heard.get(l.plan.leg.as_str()));
     let was_heard = |n: &Numbered| got.is_some_and(|got| got.contains_key(n));
     let after_due = |at_ms: u64| at_ms.saturating_sub(due_ms);
-    let first_heard_ms = counted
-        .iter()
-        .filter_map(|n| got.and_then(|got| got.get(*n)))
-        .min()
-        .map(|at_ms| after_due(*at_ms));
+    let arrivals: Vec<u64> =
+        counted.iter().filter_map(|n| got.and_then(|got| got.get(*n))).copied().collect();
+    let first_heard_ms = arrivals.iter().min().map(|at_ms| after_due(*at_ms));
+    let last_heard_ms = arrivals.iter().max().map(|at_ms| after_due(*at_ms));
     let cut_packets = counted.iter().position(|n| was_heard(n)).unwrap_or(counted.len());
     let heard_count = counted.iter().filter(|n| was_heard(n)).count();
     let lost_packets = counted.len().saturating_sub(cut_packets).saturating_sub(heard_count);
@@ -374,6 +376,7 @@ fn judged(
         lost: Band::of(lost_ms, quality),
         first_sent_ms: sent.first().map(|(at_ms, _)| after_due(*at_ms)),
         first_heard_ms,
+        last_heard_ms,
         last_sent_ms: sent.last().map(|(at_ms, _)| after_due(*at_ms)),
     }
 }
