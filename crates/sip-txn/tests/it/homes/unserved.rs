@@ -1,4 +1,4 @@
-//! A send or a re-offer naming a home the layer does not serve is refused at
+//! A send, a re-offer or a release naming a home the layer does not serve is refused at
 //! once: nothing leaves, no transaction opens, and the caller is told by the
 //! call's error.
 
@@ -31,6 +31,9 @@ async fn a_send_on_a_home_the_layer_does_not_serve_is_refused_and_opens_nothing(
     let invite = sip_message::SipMessage::Request(node_request("INVITE", call));
     let reoffered = node.txn.reoffer_on(invite, addr(PEER), UNSERVED).await;
     assert_eq!(reoffered.err(), refused, "a re-offer is refused");
+    let end = sip_txn::CancelledInvite::End;
+    let released = node.txn.release_cancel_on(call.1, "peer", 1, end, UNSERVED).await;
+    assert_eq!(released.err(), refused, "a release of held answers is refused");
 
     elapse_ms(33_000).await;
     assert!(node.received().is_empty(), "nothing left, no retransmission");

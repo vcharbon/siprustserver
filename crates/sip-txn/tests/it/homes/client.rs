@@ -113,3 +113,34 @@ async fn a_response_on_another_home_than_its_transaction_is_dropped_and_counted(
     assert_eq!(node.txn.metrics().responses_off_home(), 1);
     node.finish().await;
 }
+
+/// The off-home copies of a response spend no budget: the five dropped on
+/// the first home would trip a budget of four there were they counted.
+#[tokio::test(start_paused = true)]
+async fn a_response_dropped_off_its_home_counts_under_no_call_id() {
+    let budget = sip_txn::CallIdBudget { messages: 4, entries: 16 };
+    let counted = sip_txn::TransactionConfig { call_id_budget: Some(budget), ..config() };
+    let mut node = Node::spawn_with("homes-response-off-home-uncounted", counted).await;
+    let call = ("z9hG4bK-out-off-home-uncounted", "out-off-home-uncounted@192.0.2.2");
+    let invite = node_request("INVITE", call);
+    node.txn.send_request_on(invite, addr(PEER), TxnKind::Invite, ON_SECOND).await.unwrap();
+    elapse_ms(20).await;
+    let _ = node.received();
+
+    for _ in 0..5 {
+        node.send(FIRST, &peer_response(486, "Busy Here", "INVITE", call)).await;
+    }
+    elapse_ms(20).await;
+    let metrics = node.txn.metrics();
+    assert_eq!(metrics.responses_off_home(), 5, "each is dropped and counted (§18.1.2)");
+    assert_eq!(metrics.message_budget_trips(), 0, "none counts under its Call-ID");
+    assert!(node.events().is_empty(), "no trip told, nothing handed up");
+
+    node.send(SECOND, &peer_response(486, "Busy Here", "INVITE", call)).await;
+    elapse_ms(20).await;
+    let out = node.received();
+    assert_eq!(wire_of(&out), ["ACK"]);
+    assert_all_from_second(&out);
+    assert_eq!(node.handed_up().len(), 1, "the 486 handed up once");
+    node.finish().await;
+}
