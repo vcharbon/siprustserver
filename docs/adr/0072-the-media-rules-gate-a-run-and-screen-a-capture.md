@@ -37,18 +37,20 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    its author (its dialog end), sent and delivered instants, RTP and RTCP addresses, direction and
    payload types. An exchange is atomic (§4): an answer puts both descriptions in force, for the
    answerer at its send and for the offerer at its delivery (§6.1, §8.3.2); the addresses it
-   replaces stay heard for the grace. A refused or pending offer changes nothing; while it waits,
-   its offerer may already receive at its new address and the answerer send there. The session
-   ends for the BYE's sender at its send (RFC 3261 §15.1.1) and for the other end at its delivery.
+   replaces stay heard for the grace. A dialog's answer the offerer does not follow holds the
+   answerer alone. A refused or pending offer changes nothing; while it waits, its offerer may
+   already receive at its new address and the answerer send there. The session ends for the BYE's
+   sender at its send (RFC 3261 §15.1.1) and for the other end at its delivery.
 5. **The harness pairs offers with answers.** One session per Call-ID; the first audio stream of
    each SDP body; every copy of one message (a proxy's forward, a retransmission) folded into
    one, sent at its author's send and delivered at its taker's first receipt, so a proxy states
    nothing. An offer is answered by a 2xx, a reliable 1xx (RFC 3262) or the ACK or PRACK of an
    offerless INVITE; refused by a failure final, for its dialog only (§13.2.1: another fork's
-   answer still answers it). A failure final before any 2xx ends the session until an initial
-   INVITE retries the Call-ID (RFC 3261 §8.1.3.5, §22.2); an answered call ends at its BYE. Once
-   an offerless INVITE's exchange completed, a response's description in that dialog offers
-   nothing (§13.3.1.4).
+   answer still answers it). Before the 2xx the early dialog in force answers it, the others each
+   for itself alone; a later answer changing it opens an exchange at its send. A failure final
+   before any 2xx ends the session until an initial INVITE retries the Call-ID (RFC 3261
+   §8.1.3.5, §22.2); an answered call ends at its BYE. Once an offerless INVITE's exchange
+   completed, a response's description in that dialog offers nothing (§13.3.1.4).
 6. **The gate is the RFC audit's.** At `finish`, and in the Drop backstop of a run that never
    reaches it, a run that recorded media is checked, exact on the paused clock
    (`Harness::media_tolerance` for another); each gating finding becomes an `RfcFinding` charged
@@ -71,13 +73,14 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    known, a packet reaching a port two live sessions state at once is shared (appendix).
 8. **What an element owes, judged on both legs.** A packet in is owed when the trace saw it reach
    the element, it passed rules 8 to 10 (a stated source, an open direction, inside the session),
-   and, at its arrival, the port it reached and the port paired with it are each the element's own
-   end of a session that has not ended for it past the grace and has no exchange under way
-   (offered, and not yet known answered or refused by both ends, plus the grace), the paired
-   port's exchange in force sending to a peer that receives. Kept, an owed packet is
-   not-forwarded, the element's, which gates a test. Any other kept packet is dropped, a note: an
-   element may drop by its own rules (a strict source), apply a hold at its offer, or stop at a
-   BYE before it ends the far leg. Early media before the first answer is known is never owed.
+   and, at its arrival, its sender is the peer in force for the port it reached, that port and the
+   port paired with it are each the element's own end of a session that has not ended for it past
+   the grace and has no exchange under way (from its offer's send, or the later answer's that
+   opens it, until both ends know its outcome, plus the grace), the paired port's exchange in force
+   sending to a peer that receives. Kept, an owed packet is not-forwarded, the element's, which
+   gates a test. Any other kept packet is dropped, a note: an element may drop by its own rules (a
+   strict source, a fork not in force), apply a hold at its offer, or stop at a BYE before it ends
+   the far leg. Early media before the first answer is known is never owed.
 9. **Events as far as a record reads them.** A record keeps no payload, so an event's duration
    and end bit are not read: its packets are those of one timestamp, its first must carry the
    marker (a long event's next segment, at the previous timestamp plus 65535, must not), and its
@@ -94,8 +97,5 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
 - A simulated party that breaks a rule on purpose waives it on that party, as a SIP fixture does.
 - A description's formats apply run-wide: a payload type bound by one session's `rtpmap` is read
   so in every flow. `a=ptime` is not read; the timestamp-against-time check covers a wrong one.
-- A record keeps neither CSRCs nor header extensions: no rule reads them.
-- Losses are kept per source within a quarter of the sequence space of the latest one; a path's
-  earlier sources per path, eight at most (a source past them is new again).
-- What a checker cannot see ahead is bounded by a named pace, and pairs are judged without the
-  calls they belong to: the limits are in the appendix.
+- What a checker cannot see ahead, what a record keeps, and pairs judged without their calls:
+  the limits are in the appendix.

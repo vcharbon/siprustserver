@@ -37,6 +37,9 @@ packet's source.
 
 ## Limits
 
+- **What a record keeps.** Neither CSRCs nor header extensions: no rule reads them. Losses are
+  kept per source within a quarter of the sequence space of the latest one; a path's earlier
+  sources per path, eight at most (a source past them is new again).
 - **A source back on a path.** An earlier source sending again is interleaved while the one it
   displaced still sends: that one's latest packet is no further back than its own pace (the
   time between its two latest packets on the path), else the returning source's, plus the
@@ -109,5 +112,15 @@ packet's source.
   refuses the offer for its own dialog, the 2xx answers it, and the call ends at its BYE. A
   branch that answered with early media and then failed keeps its answer in force, and a forked
   offer is known at its first delivery, to whichever branch.
+- **Early dialogs through a relay.** Before the 2xx one early dialog at most is in force for the
+  relay's side toward the forks: that side follows it, and the relay owes its party's packets
+  alone. Another fork speaks under its own answer, narrowed by its own `P-Early-Media`: charged
+  only what that answer closes, it holds no epoch of the offerer, and the relay that keeps its
+  packets drops them, a note. A relay that forwards them is charged nothing either: its copies
+  are judged by their addresses, and the relay's side toward the caller is in force.
+- **A 2xx that answers otherwise than the early answer** (a `P-Early-Media` other than
+  `sendrecv`, another dialog winning, another description): the 2xx opens an exchange at its
+  own send. Until then the early answer in force holds, settled from its delivery plus the
+  grace, and what it lets cross is owed: a relay that keeps it is not-forwarded.
 - **An event seen from its middle** (a capture started mid-event, or its first packet lost before
   a relay): start-unseen, a note; an event whose first packet the flow saw unmarked: marker-missing.
