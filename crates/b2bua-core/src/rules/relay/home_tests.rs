@@ -50,6 +50,65 @@ fn a_dialled_leg_lives_on_the_home_its_route_names_else_the_callers() {
     );
 }
 
+/// The INVITE dialling `leg_id` on the outer home, the charging vector
+/// armed, from a caller's INVITE that carries none.
+fn dialled_on_outer(leg_id: &str) -> sip_message::SipRequest {
+    let config = two_homes();
+    let marks = super::CallMarks {
+        call_ref: "w0|call-ref|xyz",
+        incarnation_mark: "k",
+        is_emergency: false,
+        owners: crate::owners::Owners::none(),
+    };
+    let (_leg, effect) = super::build_b_leg_on(
+        marks,
+        leg_id,
+        &super::advert::advertisement_tests::a_leg_invite_carrying(&[]),
+        ("198.51.100.1".to_string(), 5060),
+        None,
+        None,
+        None,
+        (&config, Some("outer")),
+        &mut sip_ids::TurnIds::fixed(0xCAB),
+        None,
+        &[],
+        &sip_message::generators::CapabilitySet::default(),
+        Some(&call::features::ChargingVectorFeature::default()),
+        &[],
+        &[],
+        None,
+        true,
+        0,
+        &mut Vec::new(),
+    )
+    .expect("no identity rewrites, so nothing to refuse");
+    match effect.body {
+        crate::effects::OutboundBody::Request(invite) => invite,
+        _ => panic!("a dialled leg's effect carries its INVITE"),
+    }
+}
+
+/// A leg whose id carries no number takes a Call-ID minted by this node,
+/// its host the address of the home the leg lives on.
+#[test]
+fn a_call_id_minted_for_a_leg_names_its_home() {
+    let invite = dialled_on_outer("transfer");
+    let call_id = invite.call_id().as_str();
+    assert!(call_id.ends_with("@198.51.100.10"), "the minted Call-ID's host: {call_id}");
+}
+
+/// The charging vector a dialled leg generates names the address of the home
+/// the leg lives on as the element that generated it (RFC 7315 §5.6).
+#[test]
+fn a_charging_vector_minted_for_a_leg_is_generated_at_its_home() {
+    use sip_message::header::{ChargingVector, HeaderValue};
+    let invite = dialled_on_outer("b-1");
+    let name = ChargingVector::header_name();
+    let line = invite.headers().iter().find(|h| name.matches(&h.name)).expect("a vector");
+    let vector = ChargingVector::parse(&line.value).expect("RFC 7315 §5.6 form");
+    assert_eq!(vector.icid_generated_at(), Some("198.51.100.10"));
+}
+
 #[test]
 fn a_route_naming_no_home_of_the_node_is_refused() {
     let config = two_homes();
