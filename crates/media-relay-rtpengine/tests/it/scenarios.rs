@@ -146,6 +146,31 @@ async fn an_opening_naming_interfaces_states_both_and_grants_each_sides_address(
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_opening_naming_an_interface_on_each_side_states_each_on_its_side_and_grants_each_sides_address(
+) {
+    let settings = Settings::new("pair-1", at(CONTROL), at(BIND), "node-a", "main", MEDIA)
+        .with_interface("inner", "192.0.2.66".parse().unwrap())
+        .with_interface("outer", "192.0.2.77".parse().unwrap());
+    let bench = Bench::with(settings).await;
+    let port = bench.port.clone();
+    let open = tokio::spawn(async move {
+        let mut open = Open::new(SESSION, "pair-1");
+        open.caller.interface = Some("inner".into());
+        open.callee.interface = Some("outer".into());
+        port.open(&open).await
+    });
+    let offer = bench.next().await;
+    assert_eq!(offer.texts("direction"), Some(vec!["inner".into(), "outer".into()]));
+    bench.reply(&offer, &described(41234)).await;
+    let answer = bench.next().await;
+    assert_eq!(answer.texts("direction"), None, "the answer states no interface");
+    bench.reply(&answer, &described(43210)).await;
+    let grant = open.await.unwrap().unwrap();
+    assert_eq!(grant.caller, at("192.0.2.66:43210"));
+    assert_eq!(grant.callee, at("192.0.2.77:41234"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_opening_naming_an_interface_with_no_media_address_is_refused_unsent() {
     let bench = Bench::new().await;
     let mut open = Open::new(SESSION, "pair-1");
