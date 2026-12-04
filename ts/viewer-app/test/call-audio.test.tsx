@@ -5,8 +5,10 @@
  * suspending the context, moved on a seek, stopped at its span's end; a
  * file the site does not serve marks its stream `no file` and the call plays
  * without it. A report with no kept file has no player, and its ladder's pane
- * is the one it always was.
+ * is the one the viewer drew before it played audio (`golden/pane-*.html`,
+ * rendered by the viewer of that commit from this file's call).
  */
+import * as fs from "node:fs"
 import type { LadderLayout } from "@sip/viewer-core"
 import type { JSX } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -224,11 +226,10 @@ describe("the ladder's pane with a player", () => {
     expect(markup).toContain('class="call-cursor" hidden=""')
   })
 
-  it("is the pane it always was where the bundle keeps no audio", () => {
-    const { layout } = planOf(report({}, false))
-    const plain = renderToStaticMarkup(<LadderPane layout={layout} selectedId={undefined} onSelect={() => undefined} />)
-    expect(renderToStaticMarkup(<Pane media={report({}, false)} />)).toBe(plain)
-    expect(plain).not.toContain("call-")
-    expect(plain).not.toContain("ladder-stage")
+  it("is the pane the viewer drew before it played audio where the bundle keeps none, states no report, or keeps captured audio", () => {
+    for (const [name, media] of [["no-audio-kept", report({}, false)], ["no-report", undefined], ["captured-audio", report({ audio: "captured" })]] as const) {
+      const before = fs.readFileSync(new URL(`./golden/pane-${name}.html`, import.meta.url), "utf8")
+      expect(`${renderToStaticMarkup(<Pane media={media} />)}\n`).toBe(before)
+    }
   })
 })
