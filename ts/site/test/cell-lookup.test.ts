@@ -9,8 +9,10 @@
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
+import { NodeServices } from "@effect/platform-node"
 import { Effect } from "effect"
 import { afterAll, describe, expect, it } from "vitest"
+import * as RunDirs from "../src/run-dirs.ts"
 import { values } from "./fixture-pack.ts"
 import { fetchBytes, get } from "./server.ts"
 
@@ -94,6 +96,17 @@ describe("the cell a route addresses", () => {
     expect(await answers(config, "linkedcap", "run1", "c")).toEqual(REFUSED)
     expect(await answers(config, "smoke", "run13", "c")).toEqual(REFUSED)
     expect(await answers(config, "smoke", "run12", "linked-cell")).toEqual(REFUSED)
+  })
+})
+
+describe("the lookup of a cell's directory", () => {
+  it("takes the cell's name as one segment only", async () => {
+    const sessions = tree().triage?.sessions ?? ""
+    const dirOf = (cell: string) =>
+      Effect.runPromise(RunDirs.cellDirIn(sessions, "smoke", "run12", cell).pipe(Effect.provide(NodeServices.layer)))
+    expect(await dirOf("kept")).toBe(path.join(sessions, "smoke", "run12", "kept"))
+    expect(await dirOf("..")).toBeUndefined()
+    expect(await dirOf(".")).toBeUndefined()
   })
 })
 

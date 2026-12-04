@@ -130,9 +130,16 @@ describe("a campaign cell's kept audio", () => {
     "a-directory": { file: "dir" },
     "linked-report": { linkedReport: "soft" },
     "second-name-report": { linkedReport: "hard" },
-    "heavy-report": { padded: 64 * 1024 * 1024 }
+    "heavy-report": { padded: 64 * 1024 * 1024 },
+    "ten-digits": {
+      report: {
+        ...report(),
+        figures: { legs: [], streams: [{ stream: 1234567890, audio: { file: "media/stream-1234567890.wav", starts_after_due_ms: 0, samples: 8, rate: 8000 } }] }
+      }
+    }
   })
   const run = path.join(sessions, "smoke", "run12")
+  fs.writeFileSync(path.join(run, "ten-digits", "media", "stream-1234567890.wav"), WAV)
   fs.symlinkSync(path.join(run, "kept"), path.join(run, "linked-cell"))
   fs.symlinkSync(run, path.join(sessions, "smoke", "run14"))
   fs.symlinkSync(path.join(sessions, "smoke"), path.join(sessions, "linked-capture"))
@@ -222,6 +229,7 @@ describe("a campaign cell's kept audio", () => {
     for (const stream of ["x", "-1", "1e0", "0x0", "0.0", " 0", "00", "01", "000000000", "1234567890"]) {
       refused(await audio("kept", stream))
     }
+    refused(await audio("ten-digits", "1234567890"))
     refused(await audio("nowhere", "0"))
   })
 })
