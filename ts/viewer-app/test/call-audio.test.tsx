@@ -11,80 +11,11 @@ import type { LadderLayout } from "@sip/viewer-core"
 import type { JSX } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
-import { type CallAudioPlan, callAudioPlan, cellAudioHref, runAudioHref, schedule, sidesOf } from "../src/call-audio.ts"
-import { CallPlayback, type ContextLike, type PlaybackDeps } from "../src/call-playback.ts"
-import { cellLadder } from "../src/cell-ladder.ts"
+import { type CallAudioPlan, runAudioHref, schedule, sidesOf } from "../src/call-audio.ts"
+import { CallPlayback, type PlaybackDeps } from "../src/call-playback.ts"
 import { useCallPlayer } from "../src/components/CallPlayer.tsx"
 import { LadderPane } from "../src/components/LadderPane.tsx"
-
-const line = (seq: number, dir: "in" | "out", atUs: number, step: string, msg: Record<string, unknown>): string =>
-  JSON.stringify({ seq, dir, at_us: atUs, step, msg })
-
-/** Alice's leg A gets its 200 at 30 ms (s2); Bob's leg B sends it at 29 ms (s4). */
-const RECORDING = {
-  A: [line(1, "out", 0, "s1", { method: "INVITE" }), line(2, "in", 30_000, "s2", { status: 200, reason: "OK", "cseq-method": "INVITE" })].join("\n"),
-  B: [line(1, "in", 1_000, "s3", { method: "INVITE" }), line(2, "out", 29_000, "s4", { status: 200, reason: "OK", "cseq-method": "INVITE" })].join("\n")
-}
-
-/** Alice's stream due 20 ms after her 200, Bob's 10 ms after his. */
-const PIVOT = {
-  media: {
-    streams: [
-      { leg: "A", sender: "peer", start: { step: "s2", after_us: 20_000 } },
-      { leg: "B", sender: "peer", start: { step: "s4", after_us: 10_000 } }
-    ]
-  }
-}
-
-const figures = (stream: number, from: string, to: string, audio?: Record<string, unknown>) => ({
-  stream,
-  from_leg: from,
-  to_leg: to,
-  played: true,
-  sent: 30,
-  counted: 30,
-  heard: 30,
-  waited_ms: 0,
-  cut_ms: 0,
-  cut: "normal",
-  lost_ms: 0,
-  lost: "normal",
-  first_sent_ms: 1,
-  first_heard_ms: 2,
-  last_sent_ms: 582,
-  ...(audio === undefined ? {} : { audio })
-})
-
-const kept = (stream: number, samples: number) => ({
-  file: `media/stream-${stream}.wav`,
-  starts_after_due_ms: 1,
-  samples,
-  rate: 8000
-})
-
-/** Alice's stream kept for 1 s, Bob's for 0.5 s. */
-const report = (overrides: Record<string, unknown> = {}, audio = true) => ({
-  mode: "shape",
-  audio: "synthetic",
-  figures: {
-    legs: [],
-    streams: [
-      figures(0, "A", "B", audio ? kept(0, 8000) : undefined),
-      figures(1, "B", "A", audio ? kept(1, 4000) : undefined)
-    ]
-  },
-  findings: [],
-  hops: [],
-  ...overrides
-})
-
-/** The legs as the document states them: Alice dials out on A, Bob is dialled in on B. */
-const LEGS = [{ id: "A", actor: "alice", dir: "out" as const }, { id: "B", actor: "bob", dir: "in" as const }]
-
-const planOf = (media: unknown, href = (stream: number) => cellAudioHref("cap.pcap", "run12", "cell 1", stream)) => {
-  const ladder = cellLadder({ recording: RECORDING, pivot: PIVOT, media }, "cell-1")
-  return { layout: ladder.layout, plan: callAudioPlan(ladder.layout, ladder.recording.messages, ladder.media, sidesOf(LEGS, []), href) }
-}
+import { fake, LEGS, planOf, report } from "./call-audio-fixture.ts"
 
 describe("a call's player", () => {
   it("plays each stream with a kept file at its due instant plus its offset, heard by the caller left and the callee right", () => {
@@ -111,7 +42,7 @@ describe("a call's player", () => {
       .toBe("/api/runs/replays~basic%20call/audio/1")
   })
 
-  it("hears a party neither the caller nor the callee in the centre, and with no document reads the recording's legs in order", () => {
+  it("hears a party neither the caller nor the callee in the centre, and with no document reads the recording's legs in the order it lists them", () => {
     const three = sidesOf([...LEGS, { id: "C", actor: "carol", dir: "in" }], [])
     expect(["A", "B", "C", undefined].map(three)).toEqual(["left", "right", "centre", "centre"])
     expect(["A", "B", "C"].map(sidesOf([], ["A", "B", "C"]))).toEqual(["left", "right", "centre"])
@@ -130,73 +61,6 @@ describe("a stream's schedule", () => {
     expect(schedule(streams, 2_000_000)).toEqual([])
   })
 })
-
-interface Fake {
-  readonly deps: PlaybackDeps
-  readonly started: Array<{ readonly when: number; readonly offset: number; readonly pan: number; readonly duration: number }>
-  readonly fetched: string[]
-  readonly calls: string[]
-  readonly clock: { now: number; state: string }
-}
-
-/** A context whose clock the test moves, its suspends landing once `suspended` resolves, and a site serving `served` alone. */
-const fake = (served: ReadonlySet<string>, suspended: Promise<void> = Promise.resolve()): Fake => {
-  const started: Fake["started"] = []
-  const fetched: string[] = []
-  const calls: string[] = []
-  const clock = { now: 10, state: "running" }
-  const context: ContextLike = {
-    get currentTime() {
-      return clock.now
-    },
-    get state() {
-      return clock.state
-    },
-    destination: {},
-    createStereoPanner: () => ({ pan: { value: 0 }, connect: () => undefined, disconnect: () => undefined }),
-    createBufferSource: () => {
-      let pannedBy: { pan: { value: number } } | undefined
-      const source = {
-        buffer: null as { duration: number } | null,
-        connect: (node: { pan: { value: number } }) => {
-          pannedBy = node
-        },
-        start: (when: number, offset: number) => {
-          started.push({ when, offset, pan: pannedBy?.pan.value ?? Number.NaN, duration: source.buffer?.duration ?? 0 })
-        },
-        stop: () => calls.push("stop"),
-        disconnect: () => undefined
-      }
-      return source
-    },
-    decodeAudioData: async (bytes) => ({ duration: bytes.byteLength }),
-    suspend: async () => {
-      calls.push("suspend")
-      await suspended
-      clock.state = "suspended"
-    },
-    resume: async () => {
-      calls.push("resume")
-      clock.state = "running"
-    },
-    close: async () => {
-      calls.push("close")
-    }
-  }
-  return {
-    deps: {
-      context: () => context,
-      bytes: async (href) => {
-        fetched.push(href)
-        return served.has(href) ? new ArrayBuffer(href.endsWith("/0") ? 3 : 2) : undefined
-      }
-    },
-    started,
-    fetched,
-    calls,
-    clock
-  }
-}
 
 const PLAN = planOf(report()).plan as CallAudioPlan
 const [ALICE, BOB] = PLAN.streams.map((one) => one.href) as [string, string]
@@ -298,6 +162,30 @@ describe("a call's playback", () => {
     expect(site.clock.state).toBe("running")
     expect(site.calls.filter((call) => call !== "stop")).toEqual(["suspend", "resume"])
     expect(playback.state.kind).toBe("playing")
+  })
+
+  it("holds its position at the end of the span played while the clock runs past it", async () => {
+    const site = fake(new Set([ALICE, BOB]))
+    const playback = new CallPlayback(PLAN, site.deps, () => undefined)
+    await playback.play()
+    site.clock.now = 100
+    expect(playback.positionUs()).toBe(PLAN.toUs)
+  })
+
+  it("starts nothing when closed while its files still load", async () => {
+    let open!: () => void
+    const loaded = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    const site = fake(new Set([ALICE, BOB]))
+    const slow: PlaybackDeps = { ...site.deps, bytes: async (href) => loaded.then(() => site.deps.bytes(href)) }
+    const playback = new CallPlayback(PLAN, slow, () => undefined)
+    const playing = playback.play()
+    playback.close()
+    open()
+    await playing
+    expect(site.started).toEqual([])
+    expect(playback.state.kind).toBe("stopped")
   })
 
   it("lets the context go when closed", async () => {
