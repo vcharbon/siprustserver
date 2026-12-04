@@ -28,9 +28,10 @@ use super::director::LegRun;
 use super::figures::{figures, peers, Band, Figures, StreamFigures};
 use super::keep::AudioKept;
 use super::said;
+use super::summary::summary;
 use super::voice::Voice;
 use crate::spec::MediaReplay;
-use crate::verifications::{Answer, Line};
+use crate::verifications::{Answer, Detail, Line};
 use crate::Failure;
 
 /// The bundle file holding a cell's media.
@@ -325,8 +326,10 @@ pub fn is_media(failure: &Finding) -> bool {
 
 /// The `media` line: failing where the verdict holds a media failure
 /// ([`is_media`]), naming the first and how many more; else a pass saying
-/// the worst figures and each degradation.
+/// the worst figures and each degradation. Its detail sums the media up
+/// ([`summary`]) on either answer, where a stream had a leg to hear it.
 fn deciding(media: &MediaReport, verdict: &RunVerdict) -> Line {
+    let summed = summary(&media.figures);
     let lost: Vec<(usize, &Finding)> =
         verdict.failures.iter().enumerate().filter(|(_, f)| is_media(f)).collect();
     if let Some((_, first)) = lost.first() {
@@ -334,8 +337,9 @@ fn deciding(media: &MediaReport, verdict: &RunVerdict) -> Line {
             1 => String::new(),
             n => format!(" (and {} more)", n - 1),
         };
-        let detail = crate::verifications::Detail {
+        let detail = Detail {
             failures: lost.iter().map(|(at, _)| *at).collect(),
+            media: summed,
             ..Default::default()
         };
         return Line {
@@ -343,7 +347,10 @@ fn deciding(media: &MediaReport, verdict: &RunVerdict) -> Line {
             ..line(MEDIA, Answer::Fail, format!("{first}{more}"))
         };
     }
-    line(MEDIA, Answer::Pass, said::passed(&media.figures))
+    Line {
+        detail: summed.map(|media| Detail { media: Some(media), ..Default::default() }),
+        ..line(MEDIA, Answer::Pass, said::passed(&media.figures))
+    }
 }
 
 #[cfg(test)]

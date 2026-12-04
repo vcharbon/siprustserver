@@ -11,7 +11,8 @@
 //! The endpoint sends RTCP reports as the first played stream that had RTCP
 //! did, at most as many, never closer than RFC 3550 §6.2's 5 s.
 //! [`Director::finish`] ends every leg's media and hands back what was
-//! played, and what each endpoint taped where it taped; the players go with
+//! played, the events each endpoint heard, and what it taped where it
+//! taped, each read while the director still holds its player; the players go with
 //! it, sending nothing more, no RTCP BYE among it.
 
 use std::collections::BTreeMap;
@@ -19,7 +20,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use media_harness::player::{Player, PlayerConfig, Script, Sent, Tape, Verb};
+use media_harness::player::{HeardEvent, Player, PlayerConfig, Script, Sent, Tape, Verb};
 use pivot_interpreter::{Booking, Dir, LegTap};
 use scenario_harness::AgentBinder;
 use sip_clock::Clock;
@@ -27,7 +28,7 @@ use tokio::task::JoinHandle;
 
 use super::fold::{Act, LegFold, Start, Stated};
 use super::plan::LegPlan;
-use super::script::script;
+use super::script::{script, EVENT_PAYLOAD_TYPE};
 use super::voice::{self, Voice};
 use crate::Failure;
 
@@ -56,6 +57,9 @@ pub struct LegRun {
     /// The G.711 packets its endpoint heard, where the director taped them;
     /// empty otherwise.
     pub tape: Tape,
+    /// The telephone events its endpoint's listener heard, in the order
+    /// first heard.
+    pub heard_events: Vec<HeardEvent>,
 }
 
 /// A leg's endpoint while the run goes on.
@@ -184,7 +188,7 @@ impl Director {
 
     /// Every leg's media ended now, its endpoint gone, and what each did,
     /// each play's withheld packets counted once it is over, what it taped
-    /// taken as it went.
+    /// and the events it heard taken as it went.
     pub async fn finish(self) -> Vec<LegRun> {
         let now = self.inner.now_ms();
         let mut runs = Vec::new();
@@ -194,6 +198,7 @@ impl Director {
                 Some(player) if self.inner.taping => player.take_tape(),
                 Some(_) | None => Tape::default(),
             };
+            let heard_events = player.as_ref().map(Player::heard_events).unwrap_or_default();
             drop(player);
             let plays =
                 std::mem::take(&mut *leg.plays.lock().unwrap_or_else(PoisonError::into_inner));
@@ -219,6 +224,7 @@ impl Director {
                 starts,
                 ended_ms,
                 tape,
+                heard_events,
             });
         }
         runs
@@ -261,6 +267,7 @@ fn config(plan: &LegPlan, local: SocketAddr, taping: bool) -> PlayerConfig {
     config.listen.tape = taping;
     config.stream.codec = plan.codec();
     config.stream.ptime_ms = plan.ptime_ms();
+    config.stream.event_payload_number = EVENT_PAYLOAD_TYPE;
     let reported =
         plan.plays.iter().find_map(|played| played.stream.rtcp.map(|rtcp| (played, rtcp)));
     match reported {

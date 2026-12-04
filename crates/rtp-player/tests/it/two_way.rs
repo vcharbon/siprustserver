@@ -43,6 +43,7 @@ async fn two_players_hear_each_others_clip_event_reports_and_goodbye() {
     let five =
         HeardEvent { ssrc: from_alice.ssrc, event: 5, volume: 10, duration: 800, ended: true };
     assert_eq!(bob.heard().events, [five]);
+    assert_eq!(bob.heard_events(), [five]);
 
     alice.stop().await;
     advance(HOP).await;

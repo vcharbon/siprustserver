@@ -5,8 +5,10 @@
 //! SSRC, sequence number and timestamp: a relay that does not touch RTP
 //! keeps all three), the cut at the start (the packets sent before the
 //! first one heard) and the loss after it, each in milliseconds at the
-//! stream's packet time and banded by the listener quality's thresholds;
-//! per leg, what its endpoint heard from the system. Only what was sent up
+//! stream's packet time and banded by the listener quality's thresholds, the
+//! longest run lost after the first heard, the payload types and the
+//! telephone events it sent ([`super::events`]); per leg, what its endpoint
+//! heard from the system, its telephone events included. Only what was sent up
 //! to the listener's dialog end is counted: what the far side sent while
 //! the BYE crossed is no loss. Pure.
 
@@ -21,9 +23,11 @@ use serde::{Deserialize, Serialize};
 use media_harness::player::Codec;
 
 use super::director::LegRun;
+use super::events::{self, HeardEventFigures, SentEvent, SentPacket};
 use super::fold::Start;
 use super::keep::StreamAudio;
 use super::plan::Reference;
+use super::script::{self, EVENT_PAYLOAD_TYPE};
 
 /// Where a figure in milliseconds stands against the listener quality.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -94,6 +98,16 @@ pub struct StreamFigures {
     pub unheard: bool,
     pub lost_ms: u64,
     pub lost: Band,
+    /// The longest run of consecutive counted packets its listener did not
+    /// hear after the first it heard, in ms; absent where none was lost.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub longest_lost_ms: u64,
+    /// The payload types it sent, in the order each was first sent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub payload_types: Vec<u8>,
+    /// The telephone events it sent, in the order they began.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<SentEvent>,
     /// Its first packet sent, the earliest and the latest arrival at its
     /// listener of a counted packet, and its last sent, each in ms after its
     /// due instant: its start step met, plus the step's offset. Absent where
@@ -149,6 +163,13 @@ pub struct LegFigures {
     /// Each stream it played that replaced one still playing: (the later,
     /// the earlier).
     pub replaced: Vec<(usize, usize)>,
+    /// The telephone events its endpoint heard, in the order first heard.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heard_events: Vec<HeardEventFigures>,
+}
+
+fn is_zero(ms: &u64) -> bool {
+    *ms == 0
 }
 
 /// The figures of a cell's media.
@@ -236,8 +257,11 @@ struct Sent<'r> {
     ptime_ms: u16,
     opaque: bool,
     start: Began,
-    /// Its packets in send order, with the instant each left.
-    packets: Vec<(u64, Numbered)>,
+    /// Its packets in send order, with the instant each left and its
+    /// payload type.
+    packets: Vec<SentPacket>,
+    /// The digit of each event its script played, in order.
+    digits: Vec<u8>,
 }
 
 /// The packets a leg's endpoint took, each with the instant it first
@@ -279,11 +303,12 @@ pub(crate) fn sent_records<'t>(trace: &'t MediaTrace, run: &LegRun) -> Vec<Vec<&
 /// the packets of the source its player gave it ([`sent_records`]), each
 /// stream that waited with none.
 fn sent_streams<'r>(trace: &MediaTrace, run: &'r LegRun) -> Vec<Sent<'r>> {
-    let sent = |index: usize, start: Began, packets: Vec<(u64, Numbered)>| {
+    let sent = |index: usize, start: Began, packets: Vec<SentPacket>| {
         let played = run.plan.plays.iter().find(|p| p.index == index);
         let ptime_ms = played.map_or(super::plan::DEFAULT_PTIME_MS, |p| p.ptime_ms);
         let opaque = played.is_some_and(|p| p.codec == Codec::G729Opaque);
-        Sent { run, stream: index, ptime_ms, opaque, start, packets }
+        let digits = played.map(|p| script::digits(&p.stream, p.ptime_ms)).unwrap_or_default();
+        Sent { run, stream: index, ptime_ms, opaque, start, packets, digits }
     };
     run.starts
         .iter()
@@ -292,7 +317,10 @@ fn sent_streams<'r>(trace: &MediaTrace, run: &'r LegRun) -> Vec<Sent<'r>> {
             Start::Played { index, due_ms, waited_ms, withheld, .. } => {
                 let sent_packets = records
                     .iter()
-                    .filter_map(|record| numbered(record).map(|n| (record.at_ms, n)))
+                    .filter_map(|record| {
+                        let payload_type = record.seen.rtp()?.payload_type.get();
+                        numbered(record).map(|n| (record.at_ms, n, payload_type))
+                    })
                     .collect();
                 Some(sent(index, Began::Played { due_ms, waited_ms, withheld }, sent_packets))
             }
@@ -340,10 +368,10 @@ fn judged(
     heard: &BTreeMap<&str, Heard>,
     quality: ListenerQuality,
 ) -> StreamFigures {
-    let Sent { run, stream, ptime_ms, opaque, start, packets: ref sent } = *sent;
+    let Sent { run, stream, ptime_ms, opaque, start, packets: ref sent, ref digits } = *sent;
     let took = |other: &LegRun| {
         let got = heard.get(other.plan.leg.as_str());
-        sent.iter().filter(|(_, n)| got.is_some_and(|got| got.contains_key(n))).count()
+        sent.iter().filter(|(_, n, _)| got.is_some_and(|got| got.contains_key(n))).count()
     };
     let may_hear = peers.get(&run.plan.leg);
     let candidates: Vec<&LegRun> = runs
@@ -365,7 +393,7 @@ fn judged(
         }
     };
     let counted: Vec<&Numbered> =
-        sent.iter().filter(|(at, _)| *at <= until_ms).map(|(_, n)| n).collect();
+        sent.iter().filter(|(at, _, _)| *at <= until_ms).map(|(_, n, _)| n).collect();
     let got = listener.and_then(|l| heard.get(l.plan.leg.as_str()));
     let was_heard = |n: &Numbered| got.is_some_and(|got| got.contains_key(n));
     let after_due = |at_ms: u64| at_ms.saturating_sub(due_ms);
@@ -378,6 +406,10 @@ fn judged(
     let lost_packets = counted.len().saturating_sub(cut_packets).saturating_sub(heard_count);
     let ms = |packets: usize| count(packets).saturating_mul(u64::from(ptime_ms));
     let (cut_ms, lost_ms) = (ms(cut_packets), ms(lost_packets));
+    let longest_lost_ms = ms(longest_unheard(counted.get(cut_packets..).unwrap_or(&[]), was_heard));
+    let events = events::sent_events(sent, EVENT_PAYLOAD_TYPE, digits, due_ms, |at_ms, n| {
+        at_ms <= until_ms && was_heard(n)
+    });
     let start_ms = waited_ms.saturating_add(cut_ms);
     let unheard = !candidates.is_empty() && heard_count == 0 && start_ms > 0;
     let cut = Band::of(start_ms, quality);
@@ -399,12 +431,27 @@ fn judged(
         unheard,
         lost_ms,
         lost: Band::of(lost_ms, quality),
-        first_sent_ms: sent.first().map(|(at_ms, _)| after_due(*at_ms)),
+        longest_lost_ms,
+        payload_types: events::payload_types(sent),
+        events,
+        first_sent_ms: sent.first().map(|(at_ms, _, _)| after_due(*at_ms)),
         first_heard_ms,
         last_heard_ms,
-        last_sent_ms: sent.last().map(|(at_ms, _)| after_due(*at_ms)),
+        last_sent_ms: sent.last().map(|(at_ms, _, _)| after_due(*at_ms)),
         audio: None,
     }
+}
+
+/// The longest run of consecutive packets of `counted` that `was_heard`
+/// refuses.
+fn longest_unheard(counted: &[&Numbered], was_heard: impl Fn(&Numbered) -> bool) -> usize {
+    let mut longest = 0;
+    let mut run = 0usize;
+    for n in counted {
+        run = if was_heard(n) { 0 } else { run.saturating_add(1) };
+        longest = longest.max(run);
+    }
+    longest
 }
 
 /// The streams of `run`'s actor its endpoint did not play, and why: those
@@ -467,6 +514,7 @@ fn leg_figures(trace: &MediaTrace, run: &LegRun, sent_ssrcs: &BTreeSet<u32>) -> 
                 | Start::Ended { .. } => None,
             })
             .collect(),
+        heard_events: events::heard_events(&run.heard_events, sent_ssrcs),
     }
 }
 

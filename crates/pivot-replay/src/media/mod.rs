@@ -13,9 +13,12 @@
 //!   each leg's fold and does what it answers. `voice`: what each endpoint
 //!   says and where that audio comes from.
 //! - `figures`: what came out, per leg and direction, off the trace: sent,
-//!   heard, the cut at the start and the loss after it, banded.
+//!   heard, the cut at the start and the loss after it, banded, the
+//!   longest run lost and the payload types sent; `events`: the telephone
+//!   events each stream sent and each leg heard; pure.
 //! - `report`: the media rules over the trace, `media.json` in the bundle,
-//!   and the cell's media lines; `said` puts its figures in words.
+//!   and the cell's media lines; `said` puts its figures in words, and
+//!   `summary` sums them up on the deciding line.
 //! - `tape`: what a stream's listener heard, placed on the stream's media
 //!   clock, only what its own player sent; pure. `wave`: the WAV file of
 //!   such samples; pure. `keep`: those files written into the bundle, where
@@ -26,6 +29,7 @@
 
 pub mod dialog;
 pub mod director;
+pub mod events;
 pub mod figures;
 pub mod fold;
 pub mod keep;
@@ -33,6 +37,7 @@ pub mod plan;
 pub mod report;
 mod said;
 pub mod script;
+pub mod summary;
 pub mod tape;
 pub mod voice;
 pub mod wave;

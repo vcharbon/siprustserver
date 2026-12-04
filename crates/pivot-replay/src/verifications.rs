@@ -20,7 +20,8 @@
 //!   then its informative figures.
 //!
 //! A failing line's detail names the verdict failures charged to it
-//! (`failures`, their indices in `verdict.json`). The file is rewritten from
+//! (`failures`, their indices in `verdict.json`); the `media` line's, on a
+//! pass as on a failure, sums the cell's media up (`media`). The file is rewritten from
 //! the verdict on every [`crate::verdict::write`], so it never states a
 //! failure the verdict lost nor misses one it gained; how the lane stands on
 //! each gate is read back off the lines the file already holds.
@@ -31,6 +32,7 @@ use std::path::Path;
 use pivot_schema::bundle::{ArrivalClaim, Failure as Finding, RunVerdict, VerdictStatus};
 use serde::{Deserialize, Serialize};
 
+use crate::media::summary::MediaSummary;
 use crate::Failure;
 
 /// The bundle file holding a cell's lines.
@@ -144,6 +146,9 @@ pub struct Detail {
     /// The indices in `verdict.json`'s `failures` of the failures charged to the line.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failures: Vec<usize>,
+    /// The cell's media summed up, on its deciding `media` line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaSummary>,
 }
 
 /// One verification line, as `@sip/contracts` `Verification` reads it.
@@ -206,6 +211,7 @@ impl Writer<'_> {
             seen,
             side,
             failures: at.into_iter().collect(),
+            media: None,
         }
     }
 

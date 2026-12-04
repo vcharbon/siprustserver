@@ -1,6 +1,6 @@
 use super::*;
 
-use media_harness::player::Codec;
+use media_harness::player::{Codec, HeardEvent};
 use rtp_trace::{Fate, Seen};
 use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
 
@@ -19,11 +19,17 @@ fn addr(text: &str) -> SocketAddr {
 
 /// The PCMU packet `seq` of source `ssrc`.
 fn rtp(ssrc: u32, seq: u16) -> Seen {
+    packet(ssrc, seq, 0, 160 * u32::from(seq))
+}
+
+/// The packet `seq` of source `ssrc`, of payload type `pt` at RTP
+/// timestamp `timestamp`.
+fn packet(ssrc: u32, seq: u16, pt: u8, timestamp: u32) -> Seen {
     let header = RtpHeader {
         marker: seq == 0,
-        payload_type: PayloadType::new(0).unwrap(),
+        payload_type: PayloadType::new(pt).unwrap(),
         seq: Seq::new(seq),
-        timestamp: Timestamp::new(160 * u32::from(seq)),
+        timestamp: Timestamp::new(timestamp),
         ssrc: Ssrc::new(ssrc),
         csrcs: &[],
         extension: None,
@@ -36,15 +42,20 @@ fn rtp(ssrc: u32, seq: u16) -> Seen {
 
 /// A trace of `records`: (from, to, ssrc, seq, at_ms), stamped in order.
 pub(crate) fn trace(records: &[(&str, &str, u32, u16, u64)]) -> MediaTrace {
+    trace_of(records.iter().map(|&(from, to, ssrc, seq, at_ms)| (from, to, rtp(ssrc, seq), at_ms)))
+}
+
+/// A trace of `records`: (from, to, what was seen, at_ms), stamped in
+/// order.
+fn trace_of<'a>(records: impl Iterator<Item = (&'a str, &'a str, Seen, u64)>) -> MediaTrace {
     let records = records
-        .iter()
         .zip(1u64..)
-        .map(|(&(from, to, ssrc, seq, at_ms), stamp)| MediaRecord {
+        .map(|((from, to, seen, at_ms), stamp)| MediaRecord {
             stamp,
             at_ms,
             from: addr(from),
             to: addr(to),
-            seen: rtp(ssrc, seq),
+            seen,
             fate: Fate::InFlight,
         })
         .collect();
@@ -88,6 +99,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             }],
             ended_ms: 10_000,
             tape: Default::default(),
+            heard_events: Vec::new(),
         },
         LegRun {
             plan: plan("B", Vec::new()),
@@ -97,6 +109,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             starts: Vec::new(),
             ended_ms: bob_ended_ms,
             tape: Default::default(),
+            heard_events: Vec::new(),
         },
     ]
 }
@@ -335,4 +348,105 @@ fn packets_withheld_through_a_closed_direction_are_shown_and_are_no_loss() {
     let figures = figures_of(&trace(&sent_and_relayed(7, &[0, 1, 2, 3, 4, 5, 6])), &runs);
     let s = &figures.streams[0];
     assert_eq!((s.sent, s.heard, s.withheld, s.lost_ms, s.lost), (7, 7, 3, 0, Band::Normal));
+}
+
+/// Bob's hearing of Alice's `packets` but those `lost`.
+fn heard_but(packets: u16, lost: &[u16]) -> Vec<u16> {
+    (0..packets).filter(|seq| !lost.contains(seq)).collect()
+}
+
+#[test]
+fn the_longest_run_lost_is_one_hole_s_where_twenty_scattered_losses_lose_as_much() {
+    let longest = |lost: &[u16]| {
+        let records = sent_and_relayed(80, &heard_but(80, lost));
+        let s = figures_of(&trace(&records), &runs(10_000)).streams.remove(0);
+        (s.cut_ms, s.lost_ms, s.longest_lost_ms)
+    };
+    let hole: Vec<u16> = (10..30).collect();
+    let scattered: Vec<u16> = (0..20).map(|i| 5 + i * 3).collect();
+    assert_eq!(longest(&hole), (0, 400, 400), "one hole of 20 packets");
+    assert_eq!(longest(&scattered), (0, 400, 20), "20 single packets");
+    let both: Vec<u16> = hole.iter().copied().chain([40, 50, 60]).collect();
+    assert_eq!(longest(&both), (0, 460, 400), "the hole and three single packets");
+    assert_eq!(longest(&[0, 1, 2, 3, 4, 20, 21, 22]), (100, 60, 60), "the cut is no part of it");
+}
+
+/// Alice's 10 PCMU packets, an event of 8 packets on payload type 101 at
+/// 200 ms, 2 more PCMU packets, and Bob's hearing of all but `lost`.
+fn with_an_event(lost: &[u16]) -> MediaTrace {
+    let kind = |seq: u16| match seq {
+        10..18 => packet(0xA, seq, 101, 1600),
+        _ => rtp(0xA, seq),
+    };
+    let sent = (0..20).map(|seq| (ALICE, RELAY_A, kind(seq), u64::from(seq) * 20));
+    let relayed = heard_but(20, lost)
+        .into_iter()
+        .map(|seq| (RELAY_B, BOB, kind(seq), u64::from(seq) * 20 + 1));
+    let mut records: Vec<_> = sent.chain(relayed).collect();
+    records.sort_by_key(|(_, _, _, at_ms)| *at_ms);
+    trace_of(records.into_iter())
+}
+
+/// [`runs`], Alice's stream scripted with one event of 8 packets at 200 ms.
+fn runs_with_an_event() -> Vec<LegRun> {
+    let mut runs = runs(10_000);
+    runs[0].plan.plays[0].stream.telephone_events =
+        vec![pivot_schema::media::StreamEvent { at_us: 200_000, packets: 8 }];
+    runs
+}
+
+#[test]
+fn an_event_sent_in_eight_packets_states_the_five_heard_and_the_digit_its_script_played() {
+    let figures = figures_of(&with_an_event(&[11, 13, 15]), &runs_with_an_event());
+    let s = &figures.streams[0];
+    assert_eq!(
+        s.events,
+        [SentEvent { after_due_ms: 200, packets: 8, heard_packets: 5, digit: Some(1) }]
+    );
+    assert_eq!(s.payload_types, [0, 101], "PCMU, then the event's");
+    assert_eq!((s.sent, s.heard, s.lost_ms, s.longest_lost_ms), (20, 17, 60, 20));
+}
+
+#[test]
+fn an_event_the_script_did_not_play_states_no_digit() {
+    let figures = figures_of(&with_an_event(&[]), &runs(10_000));
+    let s = &figures.streams[0];
+    assert_eq!(
+        s.events,
+        [SentEvent { after_due_ms: 200, packets: 8, heard_packets: 8, digit: None }]
+    );
+}
+
+#[test]
+fn a_leg_hearing_an_event_states_its_digit_where_an_endpoint_sent_it() {
+    let mut runs = runs(10_000);
+    let heard = |ssrc: u32, event: u8, ended: bool| HeardEvent {
+        ssrc: rtp_wire::Ssrc::new(ssrc),
+        event,
+        volume: 10,
+        duration: 800,
+        ended,
+    };
+    runs[1].heard_events = vec![heard(0xA, 1, true), heard(0xF, 9, false)];
+    let figures = figures_of(&trace(&sent_and_relayed(10, &heard_but(10, &[]))), &runs);
+    assert_eq!(
+        figures.legs[1].heard_events,
+        [
+            HeardEventFigures { digit: Some(1), ended: true },
+            HeardEventFigures { digit: None, ended: false }
+        ],
+        "Alice's endpoint sent 0xA; no endpoint sent 0xF"
+    );
+    assert_eq!(figures.legs[0].heard_events, []);
+}
+
+#[test]
+fn a_stream_that_lost_nothing_and_sent_no_event_writes_neither_and_a_leg_hearing_none_no_events() {
+    let figures = figures_of(&trace(&sent_and_relayed(10, &heard_but(10, &[]))), &runs(10_000));
+    let stream = serde_json::to_value(&figures.streams[0]).unwrap();
+    let fields: Vec<&str> = stream.as_object().unwrap().keys().map(String::as_str).collect();
+    assert!(!fields.contains(&"longest_lost_ms") && !fields.contains(&"events"), "{fields:?}");
+    assert_eq!(stream["payload_types"], serde_json::json!([0]));
+    let leg = serde_json::to_value(&figures.legs[1]).unwrap();
+    assert!(leg.get("heard_events").is_none(), "{leg}");
 }

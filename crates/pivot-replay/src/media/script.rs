@@ -14,6 +14,10 @@ use pivot_schema::media::{MediaStream, StreamEvent};
 /// The digit every event of a shape plays (RFC 4733 §3.2).
 pub const EVENT_DIGIT: u8 = 1;
 
+/// The payload type every endpoint sends its events on, whatever the
+/// descriptions bind.
+pub const EVENT_PAYLOAD_TYPE: u8 = media_harness::player::EVENT_PAYLOAD_NUMBER;
+
 /// The volume every event of a shape plays at: −10 dBm0 (RFC 4733 §2.3.4).
 pub const EVENT_VOLUME: u8 = 10;
 
@@ -41,6 +45,19 @@ pub fn script(stream: &MediaStream, ptime_ms: u16, voice: &[i16]) -> Script {
         writer.event(event);
     }
     writer.script
+}
+
+/// The digit of each event the script of `stream` at `ptime_ms` plays, in
+/// the order it plays them: what the rig generated, never read off a packet.
+pub fn digits(stream: &MediaStream, ptime_ms: u16) -> Vec<u8> {
+    script(stream, ptime_ms, &[])
+        .verbs()
+        .iter()
+        .filter_map(|verb| match verb {
+            Verb::Event(tone) => Some(tone.event()),
+            Verb::Say(_) | Verb::Silence(_) | Verb::Hold | Verb::Restart => None,
+        })
+        .collect()
 }
 
 /// The script as it is written, up to its instant `at_us` after the

@@ -87,6 +87,7 @@ fn folded(mut fold: LegFold, now_ms: u64) -> Vec<LegRun> {
         starts: fold.starts().to_vec(),
         ended_ms,
         tape: Default::default(),
+        heard_events: Vec::new(),
     };
     let bob = runs(10_000).remove(1);
     vec![alice, bob]
@@ -250,5 +251,85 @@ fn the_media_line_names_the_packets_withheld_while_a_direction_was_closed() {
         passing(&media),
         "1 stream(s) judged; the most missed at a start 0 ms, the worst loss after it 0 ms; 5 \
          packet(s) withheld while a direction was closed, owed to no one"
+    );
+}
+
+/// The detail's `media` of the `media` line of `media` under `verdict`.
+fn summed(media: &MediaReport, verdict: &RunVerdict) -> (Answer, serde_json::Value) {
+    let line = deciding(media, verdict);
+    let detail = serde_json::to_value(&line.detail).unwrap();
+    (line.answer, detail)
+}
+
+#[test]
+fn the_media_line_sums_the_media_up_on_a_pass() {
+    let heard: Vec<u16> = (0..30).filter(|seq| !(5..17).contains(seq)).collect();
+    let (media, failures) = judged(&heard[2..], &runs(10_000));
+    assert_eq!(failures, []);
+    assert_eq!(
+        summed(&media, &RunVerdict::ok("c", "sbc-media")),
+        (
+            Answer::Pass,
+            serde_json::json!({"media": {
+                "worst_start_ms": 40, "worst_lost_ms": 240, "band": "degraded", "streams": 1,
+                "unheard": 0
+            }})
+        )
+    );
+}
+
+#[test]
+fn the_media_line_sums_the_media_up_on_a_failure_beside_the_failures_charged() {
+    let (media, failures) = judged(&[], &runs(10_000));
+    let mut verdict = RunVerdict::ok("c", "sbc-media");
+    verdict.failures = failures;
+    assert_eq!(
+        summed(&media, &verdict),
+        (
+            Answer::Fail,
+            serde_json::json!({"failures": [0], "media": {
+                "worst_start_ms": 600, "worst_lost_ms": 0, "band": "failing", "streams": 1,
+                "unheard": 1
+            }})
+        )
+    );
+}
+
+#[test]
+fn the_media_line_of_a_cell_no_stream_was_judged_in_has_no_detail() {
+    let (media, _) = shaped(&trace(&[]), &[runs(10_000).remove(1)]);
+    assert_eq!(deciding(&media, &RunVerdict::ok("c", "sbc-media")).detail, None);
+}
+
+#[test]
+fn a_report_stating_none_of_the_longest_run_lost_payload_types_and_events_reads() {
+    let mut runs = runs(10_000);
+    runs[1].heard_events = vec![media_harness::player::HeardEvent {
+        ssrc: rtp_wire::Ssrc::new(0xA),
+        event: 1,
+        volume: 10,
+        duration: 800,
+        ended: true,
+    }];
+    let (media, _) = judged(&[0, 1, 2, 9, 10], &runs);
+    let mut older = serde_json::to_value(&media).unwrap();
+    let stream = older["figures"]["streams"][0].as_object_mut().unwrap();
+    assert!(stream.remove("longest_lost_ms").is_some() && stream.remove("payload_types").is_some());
+    assert!(older["figures"]["legs"][1].as_object_mut().unwrap().remove("heard_events").is_some());
+    let read: MediaReport = serde_json::from_value(older).unwrap();
+    let s = &read.figures.streams[0];
+    assert_eq!((s.longest_lost_ms, s.payload_types.len(), s.events.len()), (0, 0, 0));
+    assert_eq!(read.figures.legs[1].heard_events, []);
+}
+
+#[test]
+fn a_cell_whose_stream_never_played_writes_the_report_it_wrote_before_these_figures() {
+    let mut runs = runs(10_000);
+    runs[0].starts = vec![Start::Waited { index: 0, due_ms: 500 }];
+    let (media, _) = shaped(&trace(&[]), &runs);
+    assert_eq!(
+        serde_json::to_string_pretty(&media).unwrap() + "\n",
+        include_str!("../../tests/fixtures/media/never-played.json"),
+        "the text `write` puts in the bundle, as the code before these figures wrote it"
     );
 }

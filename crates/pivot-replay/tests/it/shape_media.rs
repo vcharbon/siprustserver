@@ -9,7 +9,8 @@
 //! refused. A lane that keeps audio leaves one WAV per stream of G.711, the
 //! stream's whole length, the voice where it was heard and silence where
 //! the relay dropped it; none of opaque frames; a lane that keeps none
-//! leaves none and says nothing of it.
+//! leaves none and says nothing of it. A telephone event each way is sent
+//! and heard whole, its digit the one its script played.
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
@@ -47,7 +48,7 @@ const RELAY_FIRST_PORT: u16 = 31_000;
 const RELAY_PAIRS: u16 = 8;
 
 /// The runs of this file's tests.
-const RUNS: [&str; 5] = ["shape", "withheld", "early", "g729", "no-media"];
+const RUNS: [&str; 6] = ["shape", "withheld", "early", "g729", "no-media", "events"];
 const CELL: &str = "alice-calls-bob-with-media";
 
 /// [`RelayAnchor`], keeping what the relay answered each release; where
@@ -442,6 +443,62 @@ fn a_g729_stream_crosses_the_relay_as_opaque_frames_of_its_size_and_timing() {
     assert!(!bundles[0].join("media").exists(), "opaque frames are never kept");
     assert_eq!(media["audio_kept"]["dropped_streams"], 0, "{media:#}");
     assert!(streams.iter().all(|s| s.get("audio").is_none()), "{media:#}");
+}
+
+/// The media cell, each stream with a telephone event of 8 packets 200 ms
+/// after its first packet: its copy under `run`'s scratch directory.
+fn with_events(run: &str) -> PathBuf {
+    let case = scratch(&format!("{run}-case"));
+    std::fs::create_dir_all(case.join("resources")).expect("its resources directory");
+    for resource in ["offer.sdp", "answer.sdp"] {
+        let at = |dir: &Path| dir.join("resources").join(resource);
+        std::fs::copy(at(&fixture(CELL)), at(&case)).expect("a resource");
+    }
+    let text = std::fs::read_to_string(fixture(CELL).join("scenario.json")).expect("the case");
+    let mut document: serde_json::Value = serde_json::from_str(&text).expect("it reads");
+    for stream in document["media"]["streams"].as_array_mut().expect("its streams") {
+        stream["telephone_events"] = serde_json::json!([{"at_us": 200_000, "packets": 8}]);
+    }
+    let text = serde_json::to_string_pretty(&document).expect("it writes") + "\n";
+    std::fs::write(case.join("scenario.json"), text).expect("the case with events");
+    case
+}
+
+#[test]
+fn each_endpoint_hears_the_other_s_event_its_digit_the_one_its_script_played() {
+    let (cells, bundles, _) =
+        anchored_batch("events", false, &[(with_events("events"), shape_lane())]);
+    assert_eq!(cells[0]["exit"], 0, "{cells:?}");
+    let media = media(&bundles[0]);
+    let streams = media["figures"]["streams"].as_array().expect("its streams");
+    assert_eq!(streams.len(), 2, "{media:#}");
+    for s in streams {
+        let [event] = s["events"].as_array().expect("its events").as_slice() else {
+            panic!("one event: {s}")
+        };
+        assert_eq!(
+            (&event["digit"], &event["packets"]),
+            (&1.into(), &event["heard_packets"]),
+            "{s}"
+        );
+        assert!(event["packets"].as_u64().unwrap() > 0, "{s}");
+        let after = event["after_due_ms"].as_u64().unwrap() - s["first_sent_ms"].as_u64().unwrap();
+        assert!((200..240).contains(&after), "200 ms after its first packet: {s}");
+        assert_eq!(s["payload_types"], serde_json::json!([0, 101]), "{s}");
+        assert!(s.get("longest_lost_ms").is_none(), "nothing lost: {s}");
+    }
+    for leg in media["figures"]["legs"].as_array().expect("its legs") {
+        assert_eq!(leg["heard_events"], serde_json::json!([{"digit": 1, "ended": true}]), "{leg}");
+    }
+    let text = std::fs::read_to_string(bundles[0].join("verifications.json")).expect("its lines");
+    let lines: Vec<serde_json::Value> = serde_json::from_str(&text).expect("a list of lines");
+    let deciding = lines.iter().find(|l| l["name"] == "media").expect("the media line");
+    let summed = &deciding["detail"]["media"];
+    assert_eq!(
+        (&deciding["answer"], &summed["band"], &summed["streams"], &summed["unheard"]),
+        (&"pass".into(), &"normal".into(), &2.into(), &0.into()),
+        "{deciding}"
+    );
 }
 
 #[test]

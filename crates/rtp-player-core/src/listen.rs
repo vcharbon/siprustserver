@@ -18,7 +18,7 @@ use rtp_wire::rtcp::{self, ReportBlock, RtcpView};
 use rtp_wire::{demux, Demux, RtpPacket, Ssrc, TelephoneEvent};
 
 use crate::codec::Codec;
-use crate::heard::{Flow, Heard, Limits, ListenConfig};
+use crate::heard::{Flow, Heard, HeardEvent, Limits, ListenConfig};
 use crate::source::Source;
 use crate::tape::Tape;
 
@@ -69,6 +69,12 @@ impl Listener {
     /// counts them.
     pub const fn packets(&self) -> u64 {
         self.heard.packets
+    }
+
+    /// The events heard so far, as [`Heard::events`] holds them, without the
+    /// copy of the rest.
+    pub fn events(&self) -> Vec<HeardEvent> {
+        self.heard.events.clone()
     }
 
     /// What was heard so far.
