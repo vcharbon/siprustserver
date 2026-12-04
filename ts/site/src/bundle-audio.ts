@@ -84,7 +84,7 @@ export const serveStreamAudio = (dir: string, streamText: string | undefined) =>
     if (name === undefined) return notFound
     const wanted = path.join(bundle, name)
     const file = yield* regularFile(wanted)
-    if (file === undefined || file.real !== wanted) return notFound
+    if (file === undefined || file.real !== wanted || path.dirname(file.real) !== path.join(bundle, AUDIO_DIR)) return notFound
     const etag = Etag.toString(yield* (yield* Etag.Generator).fromFileInfo(file.info))
     const headers = { "content-type": "audio/wav", "cache-control": "no-cache", etag }
     const asked = (yield* HttpServerRequest.HttpServerRequest).headers["if-none-match"]

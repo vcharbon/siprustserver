@@ -42,6 +42,8 @@ const report = (overrides: Record<string, unknown> = {}, file: unknown = "media/
 
 interface Bundle {
   readonly report?: unknown
+  /** The file stream 0's entry names, from the bundle's directory and `outside`'s file, in place of the report's own. */
+  readonly names?: (dir: string, outsideFile: string) => string
   /** What stands at `media/`: the bundle's own directory (default), a link to `outside`'s, or nothing. */
   readonly media?: "own" | "linked" | "none"
   /** What stands at `media/stream-0.wav`: the file (default), a link to `outside`'s, a directory, or nothing. */
@@ -57,24 +59,29 @@ const tree = (cells: Readonly<Record<string, Bundle>>) => {
   fs.mkdirSync(path.join(outside, "media"))
   fs.writeFileSync(path.join(outside, "media", "stream-0.wav"), WAV)
   fs.writeFileSync(path.join(outside, "media.json"), JSON.stringify(report()))
+  const outsideFile = path.join(outside, "media", "stream-0.wav")
+  const named = new Map<string, string>()
   for (const [name, bundle] of Object.entries(cells)) {
     const dir = path.join(sessions, "smoke", "run12", name)
     fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(path.join(dir, "pivot.json"), JSON.stringify({ case: { id: name } }))
+    const file = bundle.names?.(dir, outsideFile)
+    if (file !== undefined) named.set(name, path.resolve(dir, file))
+    const stated = file === undefined ? bundle.report ?? report() : report({}, file)
     if (bundle.linkedReport === true) fs.symlinkSync(path.join(outside, "media.json"), path.join(dir, "media.json"))
-    else fs.writeFileSync(path.join(dir, "media.json"), JSON.stringify(bundle.report ?? report()))
+    else fs.writeFileSync(path.join(dir, "media.json"), JSON.stringify(stated))
     const media = bundle.media ?? "own"
     if (media === "linked") fs.symlinkSync(path.join(outside, "media"), path.join(dir, "media"))
     if (media !== "own") continue
     fs.mkdirSync(path.join(dir, "media"))
     fs.writeFileSync(path.join(dir, "media", "stream-1.wav"), WAV)
     const at = path.join(dir, "media", "stream-0.wav")
-    const file = bundle.file ?? "file"
-    if (file === "file") fs.writeFileSync(at, WAV)
-    if (file === "linked") fs.symlinkSync(path.join(outside, "media", "stream-0.wav"), at)
-    if (file === "dir") fs.mkdirSync(at)
+    const standing = bundle.file ?? "file"
+    if (standing === "file") fs.writeFileSync(at, WAV)
+    if (standing === "linked") fs.symlinkSync(outsideFile, at)
+    if (standing === "dir") fs.mkdirSync(at)
   }
-  return { sessions, outside }
+  return { sessions, outsideFile, named }
 }
 
 const refused = (answer: { readonly status: number; readonly bytes: Uint8Array }) => {
@@ -83,13 +90,13 @@ const refused = (answer: { readonly status: number; readonly bytes: Uint8Array }
 }
 
 describe("a campaign cell's kept audio", () => {
-  const { sessions, outside } = tree({
+  const { sessions, outsideFile, named } = tree({
     kept: {},
     "not-synthetic": { report: report({ audio: "captured" }) },
     "no-audio-stated": { report: { ...report(), audio: undefined } },
     "not-shape": { report: report({ mode: "exact" }) },
-    "leaving-the-bundle": { report: report({}, "media/../../../../outside/media/stream-0.wav") },
-    absolute: { report: report({}, "/etc/hostname") },
+    "leaving-the-bundle": { names: (dir, outside) => `media/../${path.relative(dir, outside)}` },
+    absolute: { names: (_dir, outside) => outside },
     "another-name": { report: report({}, "media/stream-1.wav") },
     "stream-twice": {
       report: {
@@ -133,7 +140,9 @@ describe("a campaign cell's kept audio", () => {
   })
 
   it("refuses a named path leaving the bundle's media directory, the file at its end on disk", async () => {
-    expect(fs.existsSync(path.join(outside, "media", "stream-0.wav"))).toBe(true)
+    expect(named.get("leaving-the-bundle")).toBe(outsideFile)
+    expect(named.get("absolute")).toBe(outsideFile)
+    expect(fs.existsSync(outsideFile)).toBe(true)
     refused(await audio("leaving-the-bundle", "0"))
     refused(await audio("absolute", "0"))
   })
