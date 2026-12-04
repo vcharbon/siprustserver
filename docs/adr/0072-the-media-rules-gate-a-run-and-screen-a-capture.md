@@ -60,11 +60,14 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    its place, its 199, a failure final to the INVITE, another dialog's 2xx. From then it answers
    for itself alone: what an element owes or withholds on its port no longer follows it, and the
    caller sends under it only while it is displaced and live; once no dialog is left nothing is
-   in force, its address out of force past the grace, toward either end. The dialog in
+   in force, its address out of force past the grace, toward either end: what either end
+   sends to it then is `media-address`, the address rule judging it before the direction. The dialog in
    force is a claiming one first, then the one ranked last: a dialog's rank rises on an answer
    that differs from its last in address, direction or RTCP multiplexing (not in payload types;
    an answer at the unspecified address states no new address and receives nothing; the
-   B2BUA's anchor compares the same, written apart) and on a new claim. An early dialog ends
+   B2BUA's anchor compares the same, written apart) and on a new claim. A provisional whose
+   audio line is refused (port 0) states nothing of its dialog's stream, as one with no
+   description; a final answer refusing it answers its offer. An early dialog ends
    at its 199 (RFC 6228) and at a failure final to the INVITE (RFC 3261 §12.3); such a final,
    before any 2xx, also ends the session until an initial INVITE retries the Call-ID (§8.1.3.5,
    §22.2); an answered call ends at its BYE. Once an offerless INVITE's exchange completed, a
