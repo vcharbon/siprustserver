@@ -127,6 +127,26 @@ fn a_failed_leg_lives_on_no_home() {
     assert!(!is_off_home(&config, &call, "alice-1555", Some("a"), NORTH));
 }
 
+/// A leg this stack is ending lives on its home while an answer is still
+/// owed to it: its CANCEL in flight, until its INVITE's final.
+#[test]
+fn a_leg_being_cancelled_lives_on_its_home_until_its_final() {
+    let config = config();
+    let mut call = call();
+    let mut dialled = call::OutboundInvite::new("btag", 0);
+    dialled.cancel_sent = true;
+    let record = call.b_legs[0].invite.as_mut().expect("bob's INVITE record");
+    record.invite.as_mut().expect("its INVITE exchange").dialled = Some(dialled);
+    assert_eq!(call.b_legs[0].state(), LegState::Terminated);
+    assert!(is_live(&call.b_legs[0]));
+    assert!(!is_off_home(&config, &call, "1-alice-1555", Some("b-1"), SOUTH));
+    assert!(live_holder_on_home(&config, &call, "1-alice-1555", SOUTH));
+    let invite = call.b_legs[0].outbound_invite_mut().expect("bob's dialled INVITE");
+    invite.final_received = Some(487);
+    assert!(!is_live(&call.b_legs[0]));
+    assert!(is_off_home(&config, &call, "1-alice-1555", Some("b-1"), SOUTH));
+}
+
 /// A Call-ID two legs hold, one on each home, is either home's.
 #[test]
 fn a_call_id_held_on_both_homes_is_either_homes() {
