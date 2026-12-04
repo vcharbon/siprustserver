@@ -10,6 +10,7 @@
 
 mod boundary;
 mod client;
+mod collision;
 mod fairness;
 mod held;
 mod rare;
@@ -205,7 +206,14 @@ pub fn response_of(out: &[(SocketAddr, SipMessage)], status: u16) -> SipResponse
 
 /// A request of the peer toward `home`, on the branch and Call-ID given; its
 /// To carries `to_tag` when there is one.
-pub fn peer_request(
+pub fn peer_request(method: &str, home: &str, call: (&str, &str), to_tag: Option<&str>) -> String {
+    party_request(PEER, method, home, call, to_tag)
+}
+
+/// [`peer_request`] sent by the party at `from`, which its Via and Contact
+/// name.
+pub fn party_request(
+    from: &str,
     method: &str,
     home: &str,
     (branch, call_id): (&str, &str),
@@ -213,10 +221,10 @@ pub fn peer_request(
 ) -> String {
     let to_tag = to_tag.map(|tag| format!(";tag={tag}")).unwrap_or_default();
     let contact =
-        if method == "INVITE" { format!("Contact: <sip:1555@{PEER}>\n") } else { String::new() };
+        if method == "INVITE" { format!("Contact: <sip:1555@{from}>\n") } else { String::new() };
     format!(
         "{method} sip:555@{home} SIP/2.0\n\
-         Via: SIP/2.0/UDP {PEER};branch={branch}\n\
+         Via: SIP/2.0/UDP {from};branch={branch}\n\
          Max-Forwards: 70\n\
          From: <sip:1555@198.51.100.10>;tag=peer\n\
          To: <sip:555@192.0.2.2>{to_tag}\n\

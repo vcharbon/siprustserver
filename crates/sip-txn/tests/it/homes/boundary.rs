@@ -207,6 +207,76 @@ async fn an_ack_from_the_other_network_counts_under_no_transaction_of_its_call_i
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_other_networks_requests_on_a_call_id_spend_no_budget_of_the_peers_call() {
+    let budget = CallIdBudget { messages: 8, entries: 16 };
+    let counted = TransactionConfig { call_id_budget: Some(budget), ..config() };
+    let mut node = Node::spawn_with("homes-foreign-budget", counted).await;
+    let call = ("z9hG4bK-in-budget", "in-budget@198.51.100.10");
+    node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
+    elapse_ms(20).await;
+    node.request_on_second();
+    node.txn.send_response(node_response(180, "Ringing", call), addr(PEER)).await.unwrap();
+    elapse_ms(20).await;
+
+    let mut trips = Vec::new();
+    for i in 0..5 {
+        let branch = format!("z9hG4bK-other-options-{i}");
+        let options = party_request(OTHER, "OPTIONS", FIRST, (&branch, call.1), None);
+        node.send_as_other(FIRST, &options).await;
+        elapse_ms(10).await;
+        let (tripped, rest) = node
+            .events()
+            .into_iter()
+            .partition(|e| matches!(e, TransactionEvent::CallIdBudgetTripped(_)));
+        trips.extend::<Vec<_>>(tripped);
+        if let [(_, SipMessage::Request(req))] = messages(rest).as_slice() {
+            let opts =
+                GenerateResponseOpts { to_tag: Some("node".to_string()), ..Default::default() };
+            let ok = generate_response(req, 200, "OK", &opts).expect("a 200");
+            node.txn.send_response(ok, addr(OTHER)).await.unwrap();
+            elapse_ms(10).await;
+        }
+    }
+    trips.extend(
+        node.events().into_iter().filter(|e| matches!(e, TransactionEvent::CallIdBudgetTripped(_))),
+    );
+    assert_eq!(trips.len(), 1, "the other network's ninth datagram trips a budget");
+    assert_eq!(wire_of(&node.other_received()), ["200 OPTIONS"; 4], "then it is muted");
+
+    node.txn.send_response(node_response(486, "Busy Here", call), addr(PEER)).await.unwrap();
+    elapse_ms(20).await;
+    let out = node.received();
+    assert_eq!(wire_of(&out), ["180 INVITE", "486 INVITE"], "the peer's call is not muted");
+    assert_all_from_second(&out);
+    node.send(SECOND, &peer_request("ACK", SECOND, call, Some("node"))).await;
+    elapse_ms(33_000).await;
+    assert!(node.received().is_empty(), "the ACK ends Timer G");
+    let _ = node.events();
+    node.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_copy_of_a_stray_cancel_from_the_other_network_draws_nothing() {
+    let mut node = Node::spawn("homes-foreign-stray-copy").await;
+    let call = ("z9hG4bK-in-stray-copy", "in-stray-copy@198.51.100.10");
+    node.send(SECOND, &peer_request("CANCEL", SECOND, call, None)).await;
+    elapse_ms(20).await;
+    let stray = one_request(node.events(), "CANCEL", ON_SECOND);
+    node.txn.send_response(no_such_transaction(&stray), addr(PEER)).await.unwrap();
+    elapse_ms(20).await;
+    let out = node.received();
+    assert_eq!(wire_of(&out), ["481 CANCEL"]);
+    assert_all_from_second(&out);
+
+    node.send_as_other(FIRST, &peer_request("CANCEL", SECOND, call, None)).await;
+    elapse_ms(20).await;
+    assert!(node.received().is_empty(), "the copy draws no 481 toward the peer");
+    assert!(node.other_received().is_empty(), "nor toward the other party");
+    assert!(node.handed_up().is_empty(), "nor is it handed up");
+    node.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_stray_cancel_reoffered_on_its_home_matches_no_invite_of_the_other() {
     let mut node = Node::spawn("homes-foreign-cancel-reoffered").await;
     let call = ("z9hG4bK-in-foreign-reoffer", "in-foreign-reoffer@198.51.100.10");

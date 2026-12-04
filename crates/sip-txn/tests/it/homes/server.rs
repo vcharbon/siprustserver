@@ -115,7 +115,7 @@ async fn a_malformed_request_on_the_second_home_is_refused_from_it_naming_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_copy_of_an_invite_on_the_other_home_is_a_retransmission_answered_from_its_home() {
+async fn a_copy_of_an_invite_on_the_other_home_is_dropped_and_draws_nothing() {
     let mut node = Node::spawn("homes-copy-on-other-home").await;
     let call = ("z9hG4bK-in-copy", "in-copy@198.51.100.10");
     node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
@@ -126,15 +126,11 @@ async fn a_copy_of_an_invite_on_the_other_home_is_a_retransmission_answered_from
 
     node.send(FIRST, &peer_request("INVITE", SECOND, call, None)).await;
     elapse_ms(50).await;
-    assert!(node.handed_up().is_empty(), "the copy is absorbed (§17.2.3), never handed up");
+    assert!(node.handed_up().is_empty(), "the copy is dropped, never handed up");
     node.txn.send_response(node_response(486, "Busy Here", call), addr(PEER)).await.unwrap();
     elapse_ms(50).await;
     let out = node.received();
-    assert_eq!(
-        wire_of(&out),
-        ["180 INVITE", "180 INVITE", "486 INVITE"],
-        "the copy draws the 180 again (§17.2.1)"
-    );
+    assert_eq!(wire_of(&out), ["180 INVITE", "486 INVITE"], "the copy draws no 180 again");
     assert_all_from_second(&out);
 
     node.send(SECOND, &peer_request("ACK", SECOND, call, Some("node"))).await;
