@@ -28,8 +28,10 @@ a party of another home can do through it.
   with that hook when the hook is made per home. Until then a sender knowing the branch, Call-ID
   and From-tag of an INVITE refused in the last 64·T1 spends that refusal's copy schedule, on one
   home as on two: a retransmission of the refused INVITE draws no second copy of its refusal, and
-  its sender waits for Timer B if the first was lost. A node relaying neither its caller's branch
-  nor its From-tag gives another network none of the three but the Call-ID.
+  its sender waits for Timer B if the first was lost. The B2BUA relays no caller's branch to
+  another network; its call mark and its dialled leg's Call-ID carry the caller's Call-ID and
+  From-tag there (ADR-0077). An INVITE the hook or the layer refuses has no call and no dialled
+  leg, so nothing of it crosses.
 - The memo's holds: an identity a live server transaction holds spares an INVITE of it, from any
   sender and home, the hook's refusal, and the layer judges that INVITE as any other. A refusal
   of another sender's INVITE stating a live identity is recorded beside its hold.

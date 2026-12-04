@@ -88,9 +88,9 @@ response: its consumer already holds it.
 - A layer of one home looks up no transaction's home on any path.
 - A consumer that answers on a second home names it (`send_response_on`, `send_raw_on`,
   `release_cancel_on`); one that names none acts on the first.
-- `responses_off_home` and `copies_off_home` are read from `TransactionMetrics`; their exports
-  join the metric catalogue as `b2bua_txn_responses_off_home_total` and
-  `b2bua_txn_copies_off_home_total` when a consumer spawns a layer on several homes.
+- `responses_off_home` and `copies_off_home` are read from `TransactionMetrics` and exported in
+  the metric catalogue as `b2bua_txn_responses_off_home_total` and
+  `b2bua_txn_copies_off_home_total`.
 - A consumer ending calls on a budget trip reads the trip's home to end only that home's calls.
-- The B2BUA, its router and its seeds stay on the first home until a consumer of several homes
-  states which home each leg uses.
+- The B2BUA states the home each leg lives on and sends from it (ADR-0077); its seeds name no
+  home and open on the first.
