@@ -6,7 +6,7 @@
 //! from the 200 on both ways cross. Where the header closes a way, the
 //! packets sent that way break the media rules' direction, on purpose. A
 //! way the route alone withholds is no statement on the wire, so the media
-//! rules charge the relay `not-forwarded` on that party's stream: that
+//! rules may charge the relay `not-forwarded` on that party's stream: that
 //! shape is waived on that stream alone, and what crosses after the 200 is
 //! asserted by what each party hears.
 
@@ -73,11 +73,13 @@ fn waive_early_media(anchored: &Anchored, early_media: Option<&str>) {
 }
 
 /// The waiver of the relay's `not-forwarded` on `party`'s stream, whose
-/// way the route withholds before the answer.
+/// way the route withholds before the answer, conditional: the media rules
+/// may charge none. It covers the whole call, so a drop after the 200 is
+/// held by what each party hears then, never by the media rules.
 fn waive_withheld(anchored: &Anchored, party: &Player) {
     let why = "the route withholds this party's media before the answer, unstated on the wire";
     let waiver = WaiverScope::rule("media-pass-through", why).on_party("relay");
-    anchored.scene.h.waive(waiver.of_kind("not-forwarded").on_stream(party.ssrc()));
+    anchored.scene.h.waive(waiver.of_kind("not-forwarded").on_stream(party.ssrc()).conditional());
 }
 
 /// The waivers of the relay's `not-forwarded` on the streams of `alice`
@@ -169,16 +171,22 @@ async fn both_ways_withheld_carry_nothing_until_the_200() {
     crossing_before_the_answer("before-answer-neither", both, None, NEITHER_WAY).await;
 }
 
-/// `P-Early-Media: inactive` closes the way each route leaves open:
-/// nothing crosses.
+/// `P-Early-Media: recvonly` lets only alice's media toward bob, which the
+/// route withholds: nothing crosses.
 #[tokio::test(start_paused = true)]
-async fn early_media_that_allows_less_than_the_route_narrows_it_further() {
+async fn recvonly_early_media_on_a_route_that_withholds_the_callers_media_carries_nothing() {
     let caller = policy(WITHHELD, ALLOWED);
-    let name = "before-answer-from-caller-inactive";
-    crossing_before_the_answer(name, caller, Some("inactive"), NEITHER_WAY).await;
+    let name = "before-answer-from-caller-recvonly";
+    crossing_before_the_answer(name, caller, Some("recvonly"), NEITHER_WAY).await;
+}
+
+/// `P-Early-Media: sendonly` lets only bob's media toward alice, which the
+/// route withholds: nothing crosses.
+#[tokio::test(start_paused = true)]
+async fn sendonly_early_media_on_a_route_that_withholds_the_callees_media_carries_nothing() {
     let callee = policy(ALLOWED, WITHHELD);
-    let name = "before-answer-from-callee-inactive";
-    crossing_before_the_answer(name, callee, Some("inactive"), NEITHER_WAY).await;
+    let name = "before-answer-from-callee-sendonly";
+    crossing_before_the_answer(name, callee, Some("sendonly"), NEITHER_WAY).await;
 }
 
 /// `P-Early-Media: sendrecv` lets both ways; the route still withholds
