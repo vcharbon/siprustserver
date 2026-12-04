@@ -122,10 +122,20 @@ const RELAY_SESSION: u8 = 1;
 /// The signalling of `messages`, each read into the session its key names,
 /// sent at its instant and delivered 100 ms later.
 fn signalling(messages: &[(u8, Vec<u8>, u64)]) -> Signalling {
+    let delivered = |sent_ms: u64| Instants { sent_ms, delivered_ms: Some(sent_ms + 100) };
+    let at: Vec<(u8, Vec<u8>, Instants)> = messages
+        .iter()
+        .map(|(session, raw, sent_ms)| (*session, raw.clone(), delivered(*sent_ms)))
+        .collect();
+    signalling_at(&at)
+}
+
+/// The signalling of `messages`, each read into the session its key names,
+/// at its instants.
+fn signalling_at(messages: &[(u8, Vec<u8>, Instants)]) -> Signalling {
     let mut reading: Reading<u8> = Reading::new();
-    for (session, raw, sent_ms) in messages {
-        let at = Instants { sent_ms: *sent_ms, delivered_ms: Some(sent_ms + 100) };
-        reading.feed(*session, &Message { raw, at });
+    for (session, raw, at) in messages {
+        reading.feed(*session, &Message { raw, at: *at });
     }
     reading.finish().unwrap().0
 }
@@ -609,6 +619,53 @@ fn the_dialog_attached_on_the_callers_leg_holds_the_relay_to_the_answer_it_repea
     ]);
     let report = judged(spurt(FORK_A, SIDE_B, 0xa, (600, 700)), signalling, true);
     assert_eq!(failing(&report), [(Kind::PassThroughNotForwarded, addr(SIDE_B))]);
+}
+
+/// Fork A answers the relay's leg at 100 and is in force for side B; the
+/// relay's 183 toward alice at 210 lets fork A's media cross. Fork B's 183
+/// at 300, its last message, claims early media and puts fork B in force:
+/// an exchange that change opens, under way from that 183's send to its
+/// delivery at `delivered_ms`, else its send, plus the grace, 0 here.
+/// Fork B sends from 310 to 600, past that 183's own millisecond, and the
+/// relay keeps all of it.
+fn fork_b_comes_in_force_and_is_kept(delivered_ms: Option<u64>) -> Report {
+    let claims = ["P-Early-Media: sendrecv"];
+    let at = |sent_ms: u64| Instants { sent_ms, delivered_ms: Some(sent_ms + 100) };
+    let fork_b = RELAY_LEG.response("183 Progress", "fork-b", &claims, Some(FORK_B));
+    let signalling = signalling_at(&[
+        (ALICE_SESSION, ALICE_LEG.invite(ALICE), at(0)),
+        (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), at(1)),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &[], Some(FORK_A)), at(100)),
+        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a", &[], Some(SIDE_A)), at(210)),
+        (RELAY_SESSION, fork_b, Instants { sent_ms: 300, delivered_ms }),
+    ]);
+    judged(spurt(FORK_B, SIDE_B, 0xb, (310, 600)), signalling, true)
+}
+
+/// The exchange a change of the dialog attached opens closes at its own
+/// message's delivery, or at its send where none was seen, with no later
+/// message: what of fork B's reaches the relay inside that window (each
+/// packet a millisecond after its send) the relay owed nothing, a note;
+/// what reaches it after, the relay owed. Delivered at 400, the five sent
+/// from 310 to 390 are inside; never delivered, none is.
+#[test]
+fn a_change_of_the_dialog_attached_is_under_way_until_its_message_is_known() {
+    for (delivered_ms, inside, after) in [(Some(400), 5, 10), (None, 0, 15)] {
+        let report = fork_b_comes_in_force_and_is_kept(delivered_ms);
+        let what = format!("delivered {delivered_ms:?}: {:#?}", report.findings());
+        assert_eq!(failing(&report), [(Kind::PassThroughNotForwarded, addr(SIDE_B))], "{what}");
+        let mut kept = kept(&report);
+        kept.sort();
+        let fork_b = addr(FORK_B);
+        let expected: Vec<(Kind, SocketAddr, u64)> = [
+            (Kind::PassThroughNotForwarded, fork_b, after),
+            (Kind::PassThroughDropped, fork_b, inside),
+        ]
+        .into_iter()
+        .filter(|k| k.2 > 0)
+        .collect();
+        assert_eq!(kept, expected, "{what}");
+    }
 }
 
 /// Fork A's media address once its unreliable 183 moves it.
