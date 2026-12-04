@@ -271,7 +271,7 @@ fn refused_first(description: String) -> String {
 /// An offer whose first audio stream is on port 0, and a 183 that refuses
 /// it and answers the second at 5004, its `P-Early-Media` stating
 /// `sendonly` for the second media line: the stream read is the first
-/// audio line of each, refused, whose answer states no address; the second
+/// audio line of each, refused, so no address is in force; the second
 /// stream answers another offered stream (RFC 3264 §6) and is not read.
 #[test]
 fn the_first_audio_line_is_read_where_it_is_refused() {
