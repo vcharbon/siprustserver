@@ -425,7 +425,8 @@ async fn six_packets_in_a_hundred_lost_over_a_minute_fail_by_the_ratio() {
 /// silence, its ratio within 1 %.
 #[tokio::test(start_paused = true)]
 async fn one_hole_of_300_ms_in_a_minute_is_degraded_by_the_longest_silence() {
-    let heard = a_minute_losing("media-quality-hole-300-ms", vec![1000..1015]).await;
+    let hole = std::iter::once(1000..1015).collect();
+    let heard = a_minute_losing("media-quality-hole-300-ms", hole).await;
     assert!(heard.detail.starts_with("degraded: "), "{heard:?}");
     assert!(heard.detail.contains("longest silence 300 ms, "), "{heard:?}");
     assert!(
@@ -439,7 +440,8 @@ async fn one_hole_of_300_ms_in_a_minute_is_degraded_by_the_longest_silence() {
 #[tokio::test(start_paused = true)]
 async fn one_hole_of_600_ms_in_a_minute_fails_by_the_longest_silence() {
     let failed = expect_failure(async {
-        a_minute_losing("media-quality-hole-600-ms", vec![1000..1030]).await;
+        let hole = std::iter::once(1000..1030).collect();
+        a_minute_losing("media-quality-hole-600-ms", hole).await;
     })
     .await;
     assert!(failed.panic.contains("longest silence 600 ms, "), "{}", failed.panic);
