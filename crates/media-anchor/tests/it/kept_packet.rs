@@ -8,122 +8,44 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use b2bua_harness::B2buaSut;
 use scenario_harness::run::RunReport;
 use scenario_harness::{expect_failure, Harness, WaiverScope};
-use sip_net::{
-    BindError, BindUdpOpts, RecvTap, SendError, SendTap, SignalingNetwork, SocketBuffers,
-    UdpEndpoint, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
-};
+use sip_net::SignalingNetwork;
 
 use media_harness::{reference_clip, ClipName};
 
+use crate::faulty_relay::{faulty, Fault};
 use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, BOB_VOICE, HOP, OFFER, SIDE_A};
 
 /// The datagram toward bob the test relay keeps, counted from one: one in
 /// the middle of alice's clip.
 const KEPT: usize = 10;
 
-/// The relay's network: every datagram its ports send passes but the
-/// [`KEPT`]th toward `to`, which no port sends, so no record shows it.
-struct Keeping {
-    inner: Arc<dyn SignalingNetwork>,
+/// Every datagram the relay's ports send passes but the [`KEPT`]th toward
+/// `to`, which no port sends, so no record shows it.
+struct KeepsOne {
     to: SocketAddr,
-    sent: Arc<AtomicUsize>,
+    sent: AtomicUsize,
 }
 
-#[async_trait]
-impl SignalingNetwork for Keeping {
-    async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
-        let inner = self.inner.bind_udp(opts).await?;
-        Ok(Box::new(KeepingEndpoint { inner, to: self.to, sent: self.sent.clone() }))
-    }
-
-    async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {
-        self.inner.drain_undeliverable().await
-    }
-
-    fn transit_delay_ms(&self) -> Option<u64> {
-        self.inner.transit_delay_ms()
-    }
-
-    fn in_flight(&self) -> i64 {
-        self.inner.in_flight()
-    }
-
-    fn bump_in_flight(&self, delta: i64) {
-        self.inner.bump_in_flight(delta)
-    }
-
-    fn queue_depths(&self) -> Vec<(SocketAddr, usize)> {
-        self.inner.queue_depths()
-    }
-
-    async fn await_in_flight(&self, timeout: Duration) {
-        self.inner.await_in_flight(timeout).await
+impl Fault for KeepsOne {
+    fn send(&self, dst: SocketAddr) -> Option<SocketAddr> {
+        let kept = dst == self.to && self.sent.fetch_add(1, Ordering::SeqCst) + 1 == KEPT;
+        (!kept).then_some(dst)
     }
 }
 
-/// One port of the test relay: its sends toward `to` counted, the
-/// [`KEPT`]th kept.
-struct KeepingEndpoint {
-    inner: Box<dyn UdpEndpoint>,
-    to: SocketAddr,
-    sent: Arc<AtomicUsize>,
-}
-
-#[async_trait]
-impl UdpEndpoint for KeepingEndpoint {
-    async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
-        if dst == self.to && self.sent.fetch_add(1, Ordering::SeqCst) + 1 == KEPT {
-            return Ok(());
-        }
-        self.inner.send_to(buf, dst).await
-    }
-    async fn recv(&self) -> Option<UdpPacket> {
-        self.inner.recv().await
-    }
-    fn peek_queued(&self) -> Vec<UdpPacket> {
-        self.inner.peek_queued()
-    }
-    fn try_recv(&self) -> Option<UdpPacket> {
-        self.inner.try_recv()
-    }
-    fn local_addr(&self) -> SocketAddr {
-        self.inner.local_addr()
-    }
-    fn egress_local_addr(&self, dst: SocketAddr) -> SocketAddr {
-        self.inner.egress_local_addr(dst)
-    }
-    fn queue_depth(&self) -> usize {
-        self.inner.queue_depth()
-    }
-    fn queue_wait(&self) -> Duration {
-        self.inner.queue_wait()
-    }
-    fn queue_max(&self) -> usize {
-        self.inner.queue_max()
-    }
-    fn counters(&self) -> UdpEndpointCounters {
-        self.inner.counters()
-    }
-    fn socket_buffers(&self) -> Option<SocketBuffers> {
-        self.inner.socket_buffers()
-    }
-    fn install_recv_tap(&self, tap: RecvTap) -> bool {
-        self.inner.install_recv_tap(tap)
-    }
-    fn install_send_tap(&self, tap: SendTap) -> bool {
-        self.inner.install_send_tap(tap)
-    }
+/// The recorded network `recorded` as the test relay binds through it,
+/// keeping one datagram toward `to`.
+fn keeping_one_toward(recorded: Arc<dyn SignalingNetwork>, to: &str) -> Arc<dyn SignalingNetwork> {
+    faulty(recorded, Arc::new(KeepsOne { to: to.parse().unwrap(), sent: AtomicUsize::new(0) }))
 }
 
 /// The recorded network `recorded` as the test relay binds through it,
 /// keeping one datagram toward bob's media.
 fn keeping_one_toward_bob(recorded: Arc<dyn SignalingNetwork>) -> Arc<dyn SignalingNetwork> {
-    let to = BOB_VOICE.parse().unwrap();
-    Arc::new(Keeping { inner: recorded, to, sent: Arc::default() })
+    keeping_one_toward(recorded, BOB_VOICE)
 }
 
 /// Alice and bob talk through an anchored call with media on the test
@@ -162,8 +84,7 @@ async fn a_relay_that_keeps_an_owed_packet_fails_the_run_charged_to_the_relay() 
 fn keeping_one_toward_bobs_player(
     recorded: Arc<dyn SignalingNetwork>,
 ) -> Arc<dyn SignalingNetwork> {
-    let to = BOB_MEDIA.parse().unwrap();
-    Arc::new(Keeping { inner: recorded, to, sent: Arc::default() })
+    keeping_one_toward(recorded, BOB_MEDIA)
 }
 
 /// Bob's 183 states `P-Early-Media: recvonly`, which lets alice's early

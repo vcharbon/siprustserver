@@ -30,6 +30,7 @@ use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay_core::Side;
 use scenario_harness::{ClientInvite, Dialog, Party, ServerTxn, WaiverScope};
 use sip_message::generators::InDialogMethod;
+use sip_net::SignalingNetwork;
 use tokio::sync::Notify;
 
 use crate::scene::{Anchored, ALICE_MEDIA, HOP, OFFER, SIDE_A, SIDE_B};
@@ -177,6 +178,15 @@ impl Forked {
     /// consult routes the call to bob again where [`fails`](Self::fails)
     /// asks it, else lets the failure stand.
     pub async fn consulting(name: &str) -> Self {
+        Self::consulting_on(name, |recorded| recorded).await
+    }
+
+    /// [`consulting`](Self::consulting), the relay binding its ports through
+    /// the network `network` makes of the recorded one: a test relay.
+    pub async fn consulting_on(
+        name: &str,
+        network: impl FnOnce(Arc<dyn SignalingNetwork>) -> Arc<dyn SignalingNetwork>,
+    ) -> Self {
         let consult = Consult::default();
         let asked = consult.reroute.clone();
         let (hold, answer) = (consult.hold.clone(), consult.answer.clone());
@@ -190,19 +200,31 @@ impl Forked {
                 .build();
             B2buaSut::builder(Arc::new(Holding { inner, hold, answer }))
         };
-        Self::dialled(name, OFFER, consult, route).await
+        Self::dialled_on(name, (OFFER, network), consult, route).await
     }
 
     async fn dialled(
         name: &str,
         offer: &str,
+        consult: Consult,
+        route: impl FnOnce(u16) -> B2buaSutBuilder,
+    ) -> Self {
+        Self::dialled_on(name, (offer, |recorded| recorded), consult, route).await
+    }
+
+    async fn dialled_on(
+        name: &str,
+        (offer, network): (
+            &str,
+            impl FnOnce(Arc<dyn SignalingNetwork>) -> Arc<dyn SignalingNetwork>,
+        ),
         Consult { reroute, hold, answer }: Consult,
         route: impl FnOnce(u16) -> B2buaSutBuilder,
     ) -> Self {
         let told = Arc::new(Mutex::new(Vec::new()));
         let kept = told.clone();
         let port = move |anchor| Arc::new(Recording { anchor, told: kept }) as Arc<dyn AnchorPort>;
-        let anchored = Anchored::through(name, 8, port, route).await;
+        let anchored = Anchored::on_network(name, 8, network, port, route).await;
         let scene = &anchored.scene;
         let call = scene
             .alice

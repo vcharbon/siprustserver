@@ -10,6 +10,7 @@ mod core_slot;
 mod discarded_turn;
 mod early_media;
 mod failover;
+mod faulty_relay;
 mod flows_fixture;
 mod foreign_family;
 mod forked;

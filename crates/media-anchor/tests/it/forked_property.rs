@@ -21,15 +21,18 @@
 //! `FORKED_PROPERTY_SEED=n` runs case `n` alone; else the cases
 //! `0..FORKED_PROPERTY_CASES` (default [`CASES`]) run in turn.
 
+mod faults;
 mod model;
 mod streams;
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use b2bua::anchor::{AnchorSideId, Direction};
 use media_harness::player::Player;
 use media_harness::{reference_clip, ClipName};
 use sip_message::generators::InDialogMethod;
+use sip_net::SignalingNetwork;
 
 use crate::forked::{answer, Forked, FORK_A, FORK_B};
 use crate::scene::{ALICE_MEDIA, HOP, SIDE_A, SIDE_B};
@@ -301,17 +304,61 @@ fn told(forked: &Forked, side: AnchorSideId) -> Vec<Held> {
     forked.told().into_iter().filter(|t| t.0 == side).map(|t| as_held(t.1, t.2)).collect()
 }
 
+/// Where a case's steps come from: drawn from a seed's stream, or written
+/// out.
+enum Steps {
+    /// `planned` and `crowd` as [`draw_step`] reads them.
+    Drawn {
+        draw: Draw,
+        planned: bool,
+        crowd: bool,
+    },
+    Written(std::vec::IntoIter<Step>),
+}
+
+impl Steps {
+    /// The steps seed `seed` draws: its first draw plans the crowd or not.
+    fn drawn(seed: u64) -> Self {
+        let mut draw = Draw(seed);
+        let planned = draw.chance(1, 3);
+        Self::Drawn { draw, planned, crowd: planned }
+    }
+
+    /// The steps `steps`, played in turn; the last is the call's final.
+    fn written(steps: Vec<Step>) -> Self {
+        Self::Written(steps.into_iter())
+    }
+
+    /// The next step given the forks as they stand, the step's number in its
+    /// attempt and whether the attempt is the first.
+    fn next(&mut self, forks: &[Fork], at: (u64, bool)) -> Option<Step> {
+        match self {
+            Self::Drawn { draw, planned, crowd } => {
+                Some(draw_step(draw, forks, (*planned, crowd), at))
+            }
+            Self::Written(steps) => steps.next(),
+        }
+    }
+
+    /// The call dials again: a drawn attempt after the first plans no crowd.
+    fn dials(&mut self) {
+        if let Self::Drawn { planned, crowd, .. } = self {
+            (*planned, *crowd) = (false, false);
+        }
+    }
+}
+
 /// The case's record, printed with every failure.
 struct Case {
-    seed: u64,
+    label: String,
     steps: Vec<Step>,
 }
 
 impl Case {
     fn fail(&self, what: &str) -> String {
         format!(
-            "forked property seed {} after step {} {:?}: {what}; steps {:?}",
-            self.seed,
+            "forked property {} after step {} {:?}: {what}; steps {:?}",
+            self.label,
             self.steps.len(),
             self.steps.last(),
             self.steps
@@ -540,21 +587,31 @@ async fn play(
 /// Case `seed`: its draws, played and checked step by step, then the call
 /// ended, checked once more, and the run's verdicts.
 async fn run_case(seed: u64) {
-    let mut draw = Draw(seed);
-    let mut forked = Forked::consulting(&format!("anchored-forked-property-{seed}")).await;
+    let name = format!("anchored-forked-property-{seed}");
+    run((&name, &format!("seed {seed}")), Steps::drawn(seed), |recorded| recorded).await;
+}
+
+/// The case `label` of `steps`, its harness named `name` and its relay
+/// binding its ports through the network `network` makes of the recorded
+/// one: played and checked step by step, then the call ended, checked once
+/// more, and the run's verdicts.
+async fn run(
+    (name, label): (&str, &str),
+    mut steps: Steps,
+    network: impl FnOnce(Arc<dyn SignalingNetwork>) -> Arc<dyn SignalingNetwork>,
+) {
+    let mut forked = Forked::consulting_on(name, network).await;
     let alice = forked.anchored.player("alice-media", ALICE_MEDIA).await;
     let (mut forks, mut voices) = attempt(&forked, 0).await;
     let mut retired = Vec::new();
     let mut model = Model::new(ALICE_MEDIA.parse().unwrap());
-    let mut planned = draw.chance(1, 3);
-    let mut crowd = planned;
-    let mut case = Case { seed, steps: Vec::new() };
+    let mut case = Case { label: label.to_string(), steps: Vec::new() };
     check(&forked, &model, &case, "at the INVITE");
     let mut streams = Streams::default();
     let mut answered;
     let (mut n, mut tried) = (0, 0);
     loop {
-        let step = draw_step(&mut draw, &forks, (planned, &mut crowd), (n, tried == 0));
+        let step = steps.next(&forks, (n, tried == 0)).expect("a written case ends on its final");
         case.steps.push(step.clone());
         answered = play((&mut forked, &mut model), &mut forks, (&step, &case)).await;
         check(&forked, &model, &case, "after the step");
@@ -565,7 +622,8 @@ async fn run_case(seed: u64) {
                 model.dials();
                 check(&forked, &model, &case, "at the next dial");
                 tried += 1;
-                (n, planned, crowd) = (0, false, false);
+                n = 0;
+                steps.dials();
                 let (next, spoken) = attempt(&forked, tried).await;
                 forks = next;
                 retired.extend(std::mem::replace(&mut voices, spoken).0);
@@ -580,7 +638,7 @@ async fn run_case(seed: u64) {
         }
         n += 1;
     }
-    eprintln!("forked property seed {seed}: {:?}", case.steps);
+    eprintln!("forked property {label}: {:?}", case.steps);
     streams.assert_apart();
     for player in std::iter::once(alice).chain(retired).chain(voices.0) {
         player.stop().await;
@@ -594,8 +652,7 @@ async fn run_case(seed: u64) {
     let returned = streams.waived(&report);
     let armed = model.rerouted_past_narrowing;
     eprintln!(
-        "forked property seed {seed}: waived returned {returned}; re-routed past a narrowing \
-         {armed}"
+        "forked property {label}: waived returned {returned}; re-routed past a narrowing {armed}"
     );
 }
 
