@@ -26,6 +26,20 @@ same component. Its counters are per direction: what it received from its far
 party, what it sent to it, and what it dropped, by reason.
 _Avoid_: "leg" (the call model's), "peer" (an HA node).
 
+**Relay interface**:
+The network interface of the relay a relay side opens on, so its port pair
+faces the network of its far party: a call between two networks has the
+side facing the caller on one and the side facing every leg the call dials
+on the other. The opening of the session names it for each side
+(`b2bua::anchor::OpenSide`); a side it leaves unnamed opens on the relay's
+choice. A route states it for each side, in its features
+(`call::features::MediaInterfaces`), read once, at the opening the route's
+consult asks; a route that states none asks the opening as before and
+leaves the call's record as it was without it. A side's interface is fixed
+for the session's life: a failover route asks no second opening, and a
+re-ask of an undecided call opens on what its own route states. The
+simulated relay has one address, whatever the interface.
+
 **Port pair**:
 A relay side's local ports: RTP on an even port, RTCP on the odd port above it
 (RFC 3550 §11). The relay hands out the lowest pair of its configured range
