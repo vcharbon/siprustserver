@@ -11,6 +11,7 @@
 mod boundary;
 mod client;
 mod server;
+mod unserved;
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
