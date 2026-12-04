@@ -5,7 +5,8 @@
 **Owner:** `crates/sip-txn/src/layer/home.rs` (`Home`, `HomeId`, the owner's `Homes`);
 `TransactionLayer::spawn_homed` and the `_on` sends in `crates/sip-txn/src/layer/handle.rs`;
 `Transaction::home` in `crates/sip-txn/src/layer/txn.rs`; the off-home drop in
-`crates/sip-txn/src/layer/client.rs` (`arrived_off_home`).
+`crates/sip-txn/src/layer/client.rs` (`arrived_off_home`); the home boundary of a CANCEL and an
+ACK, `server_on` in `crates/sip-txn/src/layer/owner.rs`.
 
 Amends ADR-0007 (the owner task sits on one endpoint): it sits on one or several.
 
@@ -24,16 +25,18 @@ owner's single-writer turn across tasks a call spans.
 
 A layer is spawned on a list of `Home`s, each an endpoint and the `hostport` it is advertised as.
 `HomeId::new(i)` names the `i`-th, at most 256; `HomeId::FIRST` names the first.
-`TransactionLayer::spawn(endpoint, ..)` is `spawn_homed` on one home advertised as
-`TransactionConfig::advertised` says.
+`TransactionLayer::spawn(endpoint, ..)` is `spawn_homed` on one home advertised by no name:
+`Home::advertised` is the one source of a home's name.
 
 ### 2. Receiving
 
 The owner's loop takes the next datagram of any home, the homes polled in turn from a rotating
 start so a busy home starves none. With one home it awaits that endpoint's receive alone, as
-before: nothing is allocated or copied per packet beyond what that receive does. A closed endpoint of any home ends the owner,
-as the one endpoint closing did. Every `TransactionEvent::Message` carries the `home` its datagram
-arrived on.
+before: nothing is allocated or copied per packet beyond what that receive does, and a response
+is asked no home of its transaction (§4 runs on a layer of several homes alone). A closed endpoint
+of any home ends the owner, as the one endpoint closing did. Every `TransactionEvent::Message`
+carries the `home` its datagram arrived on; `TransactionEvent::Cancelled` carries none: the
+consumer answers through the INVITE's transaction, which holds its home.
 
 ### 3. Where each send leaves from
 
@@ -42,13 +45,15 @@ client transaction's the one its command named (`send_request_on`). Everything a
 sends leaves from its home: a server's provisionals, finals, Timer G copies, replays to a copy of
 its request, the layer's 100 and its answers to a CANCEL; a client's request, Timer A and E
 copies, its CANCEL and the CANCEL's ladder, the ACK of a non-2xx final, and an orphan's ACK and
-BYE. A CANCEL is answered from its INVITE's home, and a CANCEL the TU sends on a live client
-INVITE leaves from that INVITE's home whatever its command names (§9.1: a CANCEL goes where its
-INVITE went). A send no transaction holds leaves from the home its command names: a raw send, a
-TU's ACK, a response to no transaction. A refusal with no transaction (a parse refusal, a refused
-INVITE) leaves from the home its request arrived on, and a parse refusal's Warning names that
-home's advertised address (§20.43). A home the layer does not serve sends nothing and counts a
-send error.
+BYE. A CANCEL is answered from its INVITE's home. A CANCEL the TU sends on a live client INVITE,
+and the TU's ACK of a 2xx an Accepted client INVITE took, leave from that INVITE's home whatever
+their command names (§9.1, §13.2.2.4: they go where the INVITE went). A send no transaction holds
+leaves from the home its command names: a raw send, an ACK of no known INVITE, a response to no
+transaction. A refusal with no transaction (a parse refusal, a refused INVITE) leaves from the
+home its request arrived on, and a parse refusal's Warning names that home's advertised address
+(§20.43). A send or a re-offer naming a home the layer does not serve is refused at once with
+`HomeSendError::Unserved`, nothing sent and no transaction opened: the caller named a wrong home,
+and only its call can tell it.
 
 ### 4. A response on another home is dropped
 
@@ -69,11 +74,18 @@ a copy of the first and answered toward the first sender from its home, as two s
 on one address. A key holding the home would admit both, at the cost of every key lookup carrying
 the home and a copy arriving on the other home opening a second transaction for one request.
 
+A CANCEL or an ACK matches a server transaction of the home it arrived on alone: one arriving on
+another home is another network's, ends nothing and confirms nothing here. A CANCEL matching
+none is handed up as a stray with its home, which its 481 leaves from; an ACK, with its home. The
+per-Call-ID budget (ADR-0063) stays keyed on the Call-ID: a party on another network sending on a
+Call-ID counts under it.
+
 ### 6. Seeds and re-offers
 
 A seed names no home: a seeded transaction opens on the first home, and an occupant taking a
-seed's final answers from its own. A re-offered datagram is taken as arrived on the first home
-and skips the off-home drop: its consumer already holds it.
+seed's final answers from its own. A re-offered datagram is taken as arrived on the home its
+re-offer names (`reoffer_on`; `reoffer` names the first) and skips the off-home drop: its
+consumer already holds it.
 
 ## Consequences
 
