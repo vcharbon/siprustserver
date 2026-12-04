@@ -127,12 +127,20 @@ pub struct Exchange {
     pub offer: Description,
     pub outcome: Outcome,
     pub opening: Opening,
+    /// For an answer the offerer does not follow
+    /// ([`Opening::Unfollowed`]), how its dialog ended before the session
+    /// did (in SIP, the early dialog of a fork that lost, ended by the
+    /// answer to the CANCEL or BYE its peer sent it, or by a 199): its
+    /// answerer leaves the session then, if this is the last exchange that
+    /// held for it. `None` while the dialog lasts, and for every other
+    /// exchange.
+    pub dialog_ended: Option<Ending>,
 }
 
 impl Exchange {
     /// An exchange its offer opens.
     pub fn offered(offer: Description, outcome: Outcome) -> Self {
-        Self { offer, outcome, opening: Opening::Offer }
+        Self { offer, outcome, opening: Opening::Offer, dialog_ended: None }
     }
 
     /// The answer, when the offer was answered.

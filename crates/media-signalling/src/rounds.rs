@@ -167,7 +167,9 @@ impl Rounds {
         let answer = at_message(aside, message);
         self.held.insert(dialog, answer.clone());
         let outcome = Outcome::Answered(answer);
-        self.session.exchanges.push(Exchange { offer, outcome, opening: Opening::Unfollowed });
+        let opening = Opening::Unfollowed;
+        let aside = Exchange { offer, outcome, opening, dialog_ended: None };
+        self.session.exchanges.push(aside);
     }
 
     /// The `index`th offer's attached early dialog's answer put in force,
@@ -314,7 +316,8 @@ impl Rounds {
                 let offer = exchange.offer.clone();
                 let outcome = Outcome::Answered(answer);
                 self.latest.insert(index, self.session.exchanges.len());
-                self.session.exchanges.push(Exchange { offer, outcome, opening: Opening::Answer });
+                let (opening, dialog_ended) = (Opening::Answer, None);
+                self.session.exchanges.push(Exchange { offer, outcome, opening, dialog_ended });
             }
             (Outcome::Answered(_) | Outcome::Refused(_), _) => {}
         }

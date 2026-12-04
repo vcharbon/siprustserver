@@ -88,11 +88,15 @@ fn exchange() -> impl Strategy<Value = Exchange> {
     ];
     let opening =
         prop_oneof![Just(Opening::Offer), Just(Opening::Answer), Just(Opening::Unfollowed)];
-    (description(), outcome, opening).prop_map(|(offer, outcome, opening)| Exchange {
-        offer,
-        outcome,
-        opening,
-    })
+    let ending = (0u8..3, instants()).prop_map(|(by, at)| Ending { by: format!("end-{by}"), at });
+    (description(), outcome, opening, proptest::option::of(ending)).prop_map(
+        |(offer, outcome, opening, dialog_ended)| Exchange {
+            offer,
+            outcome,
+            opening,
+            dialog_ended,
+        },
+    )
 }
 
 /// A few sessions over the same few addresses the records use.

@@ -166,9 +166,23 @@ impl SessionView {
         })
     }
 
-    /// When the session ended for `end`, if it did.
+    /// When the session ended for `end`, if it did: at the session's end,
+    /// or earlier where `end` left it ([`SessionView::left_for`]).
     pub(crate) fn ended_for(&self, end: &End) -> Option<u64> {
-        self.session.ended.as_ref().map(|e| e.for_party(&end.name))
+        let ended = self.session.ended.as_ref().map(|e| e.for_party(&end.name));
+        match (ended, self.left_for(end)) {
+            (Some(ended), Some(left)) => Some(ended.min(left)),
+            (ended, left) => ended.or(left),
+        }
+    }
+
+    /// When `end` left the session before it ended: the last exchange that
+    /// held for it is an answer the offerer does not follow, whose dialog
+    /// ended ([`Exchange::dialog_ended`]).
+    pub(crate) fn left_for(&self, end: &End) -> Option<u64> {
+        let last = self.session.exchanges.get(end.epochs.last()?.exchange)?;
+        let ended = last.dialog_ended.as_ref().filter(|_| !last.holds_offerer())?;
+        Some(ended.for_party(&end.name))
     }
 
     /// The descriptions in force for `end` at `at_ms`: its own and its

@@ -157,6 +157,37 @@ fn an_answer_its_offerer_does_not_follow_holds_its_answerer_alone() {
     assert_eq!(failing, [(Kind::AddressUnpaired, addr(ALICE))], "{:#?}", report.findings());
 }
 
+/// Bob answered at 200; carol's answer at 300 stands aside, and her dialog
+/// ends by her own final at 1000 (her answer to the CANCEL alice's side
+/// sent her). Her media under her own answer before it trips nothing; from
+/// 1020 it is after her dialog ended, while the session goes on for alice
+/// and bob.
+#[test]
+fn an_answer_its_offerer_does_not_follow_ends_with_its_dialog() {
+    let left = Ending {
+        by: "carol-tag".to_string(),
+        at: Instants { sent_ms: 1000, delivered_ms: Some(1100) },
+    };
+    let unfollowed = Exchange {
+        opening: Opening::Unfollowed,
+        dialog_ended: Some(left),
+        ..answered(
+            described(ALICE_END, ALICE, 0, Direction::SendRecv),
+            described("carol-tag", CAROL, 300, Direction::SendRecv),
+        )
+    };
+    let sent = [
+        spurt(CAROL, ALICE, 0xc, 0, 5, 500),
+        spurt(CAROL, ALICE, 0xc, 5, 3, 1020),
+        spurt(ALICE, BOB, 0xa, 0, 10, 900),
+    ]
+    .concat();
+    let report = checked(sent, call(None, vec![unfollowed]));
+    let after = only(&report);
+    assert_eq!((after.kind, after.count, after.charged()), (Kind::AfterEnd, 3, addr(CAROL)));
+    assert_eq!(after.fact, "sent 20 ms after its dialog ended");
+}
+
 /// Alice's BYE leaves at 1000 and reaches bob at 1100: bob sends until
 /// then, and nothing after.
 #[test]

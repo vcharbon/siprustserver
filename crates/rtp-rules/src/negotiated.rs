@@ -254,8 +254,8 @@ impl Negotiated {
             return true;
         };
         let after = at.saturating_sub(ended);
-        findings
-            .note(Kind::AfterEnd, record, || format!("sent {after} ms after the session ended"));
+        let what = if view.left_for(end) == Some(ended) { "its dialog" } else { "the session" };
+        findings.note(Kind::AfterEnd, record, || format!("sent {after} ms after {what} ended"));
         false
     }
 
