@@ -85,6 +85,21 @@ async fn a_2xx_naming_the_south_home_after_release_draws_no_bye() {
     run.finish().await;
 }
 
+/// bob repeats his 2xx to the south home once the call is gone and its
+/// INVITE's transaction left: its Via names the south home, a home of this
+/// node, whose own dial no unheld answer is owed for, so nothing reaches bob.
+#[tokio::test(start_paused = true)]
+async fn a_2xx_naming_the_south_home_past_its_transaction_draws_nothing() {
+    let run = signing("two-homes-2xx-past-its-transaction").await;
+    let mut dialog = answered_offerless(&run).await;
+    released(&run, &mut dialog).await;
+    run.h.advance(PAST_TIMER_M).await;
+    let copy = bobs_2xx(&run);
+    run.bob.try_send_datagram(&copy, run.sut.home_addr(SOUTH)).await.expect("bob's copy leaves");
+    bob_hears_nothing_more(&run.h, &run).await;
+    run.finish().await;
+}
+
 /// A 2xx of bob's network to a dial another owner of the cluster sent on
 /// this call's dialled leg, reaching the south home once the call is gone
 /// and its INVITE's transaction left: its Via names that owner, its
