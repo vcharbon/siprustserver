@@ -239,7 +239,8 @@ pub struct ChargingVectorFeature {
 /// Closed feature-activation union: mandatory `platform` + optional arms.
 /// The media features at its end are left off what it writes while they and
 /// every one after them are absent, and written as nil before a stated one:
-/// the record reads it by position (ADR-0008).
+/// the record reads it by position (ADR-0008). A human-readable format leaves
+/// every absent one out.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct FeatureActivations {
     pub platform: PlatformActivations,

@@ -1,8 +1,8 @@
 //! How [`FeatureActivations`] is written. The record reads it by position
-//! (ADR-0008), so a field left off shifts every field after it: the trailing
-//! media features are left off only while every one after them is absent too,
-//! and an absent one that precedes a stated one is written as nil. A route
-//! that states none of them writes what it wrote before they existed.
+//! (ADR-0008), so a field left off shifts every field after it: there the
+//! trailing media features are left off only while every one after them is
+//! absent too, and an absent one that precedes a stated one is written as nil.
+//! A human-readable format names its fields: every absent one is left out.
 
 use serde::{Serialize, Serializer};
 
@@ -13,7 +13,7 @@ use super::{
 };
 
 /// [`FeatureActivations`] in the order it is written; an outer `None` is a
-/// trailing field left off.
+/// field left off.
 #[derive(Serialize)]
 #[serde(rename = "FeatureActivations")]
 struct Written<'a> {
@@ -52,9 +52,11 @@ impl Serialize for FeatureActivations {
             media_before_answer,
             media_interfaces,
         } = self;
+        let positional = !serializer.is_human_readable();
         let interfaces_written = media_interfaces.is_some();
-        let before_answer_written = interfaces_written || media_before_answer.is_some();
-        let sources_written = before_answer_written || media_sources.is_some();
+        let before_answer_written =
+            media_before_answer.is_some() || (positional && interfaces_written);
+        let sources_written = media_sources.is_some() || (positional && before_answer_written);
         Written {
             platform,
             refer,
