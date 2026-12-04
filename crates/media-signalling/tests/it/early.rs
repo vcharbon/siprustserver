@@ -116,6 +116,36 @@ fn a_provisional_with_no_description_narrows_its_dialogs_answer() {
     assert_eq!(held(&in_force(&raws)), ("fork-a", at(5004), Direction::SendOnly));
 }
 
+/// `description` with a video stream on port 5010 before its audio stream.
+fn video_first(description: String) -> String {
+    description.replace("m=audio", "m=video 5010 RTP/AVP 96\r\nm=audio")
+}
+
+/// An offer and a 183 each with a video stream before the audio one: the
+/// 183's `P-Early-Media` states one direction a media line (RFC 5009 §8),
+/// the audio stream's the second. So does a later 180 with no description,
+/// by its offer's media lines.
+#[test]
+fn early_media_is_read_for_the_audio_streams_media_line() {
+    let offer = video_first(sdp(49170).replace("198.51.100.20", "192.0.2.10"));
+    let invite = message(
+        "INVITE sip:b@example.com SIP/2.0",
+        (ALICE, &callee("")),
+        "1 INVITE",
+        &[],
+        Some(offer),
+    );
+    let lines = ["Require: 100rel", "RSeq: 1", "P-Early-Media: sendrecv, recvonly"];
+    let answer = video_first(sdp(5004));
+    let start = "SIP/2.0 183 Progress";
+    let progress = message(start, (ALICE, &callee("fork-a")), "1 INVITE", &lines, Some(answer));
+    let raws = [invite, progress];
+    assert_eq!(held(&in_force(&raws)), ("fork-a", at(5004), Direction::RecvOnly));
+    let ringing = provisional(180, "fork-a", 2, &["P-Early-Media: inactive, sendonly"], None);
+    let raws = [raws.to_vec(), vec![ringing]].concat();
+    assert_eq!(held(&in_force(&raws)), ("fork-a", at(5004), Direction::SendOnly));
+}
+
 /// The 200 to the caller's PRACK and the 200 to her UPDATE state their
 /// dialog's early media (RFC 5009 Table 1).
 #[test]
