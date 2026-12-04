@@ -148,7 +148,7 @@ describe("a cell's media chip", () => {
     expect(html).not.toContain("<h2>Media</h2>")
   })
 
-  it("stands beside each verdict on a case's history", () => {
+  it("stands beside each run's verdict on a case's history", () => {
     const html = renderToStaticMarkup(
       <CaseHistory view={VIEW} caseId="fam/one" lanes={VIEW.lanes} onClose={() => {}} onDelta={() => {}} />
     )

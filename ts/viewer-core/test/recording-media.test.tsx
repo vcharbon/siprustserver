@@ -118,6 +118,18 @@ describe("a run's streams on its ladder", () => {
       .toBe(lines.findIndex((line) => line.startsWith("  m9 ")) - 1)
   })
 
+  it("times each stream's row from the first message, as the message lines are, on a recording that starts late", () => {
+    const late = Object.fromEntries(
+      Object.entries(runRecording()).map(([leg, text]) => [
+        leg,
+        text.replace(/"at_us":(\d+)/g, (_, us: string) => `"at_us":${Number(us) + 3_000_000}`)
+      ])
+    )
+    const shifted = layoutOf(streams(), late)
+    expect(shifted.media?.rows.find((row) => row.id === "run:s0:start")?.atMs).toBe(3042)
+    expect(ladderToText(shifted)).toBe(ladderToText(layout))
+  })
+
   it("labels each row with the stream's figures, a band's word only where it is not normal, the figures in full its tooltip", () => {
     const row = (id: string) => layout.media?.rows.find((one) => one.id === id)
     expect(row("run:s0:start")).toMatchObject({ label: "RTP start · stream 0", sublabel: "leg A → B" })
