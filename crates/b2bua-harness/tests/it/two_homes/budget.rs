@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use scenario_harness::Agent;
 
-use super::wrong_home::{answered, answers, hang_up, routes, waive_writing, Stated};
+use super::wrong_home::{answered, answers, hang_up, routes, waive_writing};
 use super::{TwoHomes, HOME_NORTH, NORTH, SOUTH};
 
 /// The Call-ID budget each scenario runs under: far above what the call's

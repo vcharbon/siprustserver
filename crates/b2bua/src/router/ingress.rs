@@ -4,8 +4,9 @@
 //! deferred included, [`DeferredParks`]; an event resolving to no call goes
 //! to [`super::unroutable`]; another primary's copy of an initial INVITE is
 //! dropped, or answered the bare 503 on the identity of a call a peer
-//! discharged, [`super::discharged`]; a request on another home than its
-//! dialog's leg is refused, its call untouched, [`super::wrong_home`]), a
+//! discharged, [`super::discharged`]; a request or an unmatched response on
+//! another home than its dialog's leg is refused, its call untouched,
+//! [`super::wrong_home`]), a
 //! new INVITE's router rungs of the admission ladder ([`super::admit`]), then
 //! the offer of the event's [`Turn`] to its call's queue under its dispatch
 //! class ([`crate::dispatch::class`]). The router acts on the offer: an
@@ -162,7 +163,7 @@ pub(super) async fn on_event(
             return;
         }
     };
-    if super::wrong_home::refused(ctx, &event, &res, &call_ref).await {
+    if super::wrong_home::refused(ctx, (&event, matched_client_txn), &res, &call_ref).await {
         return;
     }
     attach_arrival(ctx, &event, &call_ref).await;

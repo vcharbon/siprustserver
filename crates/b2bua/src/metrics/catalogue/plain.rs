@@ -56,6 +56,10 @@ plain_counters! {
         "b2bua_wrong_home_requests_total",
         "in-dialog requests that arrived on another home than the one their dialog's leg lives on (ADR-0077): each answered 481 from the home it reached, an ACK dropped, its call untouched. Zero on a node of one home; a party writing in a dialog of another network otherwise",
     ) => wrong_home_requests, bump_wrong_home_request, wrong_home_requests_total;
+    WRONG_HOME_RESPONSES = (
+        "b2bua_wrong_home_responses_total",
+        "responses that no client transaction of the home they arrived on owned, bearing the call mark or the Call-ID of a leg living on another home (ADR-0077): each dropped unread, its call untouched. Zero on a node of one home; a party of one network sending the node a response of a dialog of another network, a repeat of a 2xx after its transaction left included, otherwise",
+    ) => wrong_home_responses, bump_wrong_home_response, wrong_home_responses_total;
     MESSAGE_CAP_LIFETIME_CROSSED = (
         "b2bua_message_cap_lifetime_crossed_total",
         "calls that crossed max_messages_per_call_lifetime: more events offered over the call's life than any healthy call sees, counted at dispatch until the call's release is queued; each is sent one verdict that ends it",

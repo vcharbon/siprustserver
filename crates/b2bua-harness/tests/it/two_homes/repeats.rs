@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use scenario_harness::Agent;
+use scenario_harness::{Agent, WaiverScope};
 use sip_message::parser::custom::CustomParser;
 use sip_message::{Method, SipMessage, SipParser};
 
@@ -74,6 +74,8 @@ async fn a_2xx_repeated_after_its_transaction_left_is_acked_from_its_legs_home()
 #[tokio::test(start_paused = true)]
 async fn a_2xx_copy_on_the_other_home_acts_on_nothing() {
     let run = start("two-homes-2xx-copy-other-home").await;
+    let why = "dave sends the north home a copy of bob's 2xx: the deviation under test";
+    run.h.waive(WaiverScope::rule("unacked-2xx-not-cleared", why).on_party("dave"));
     let (_, mut dialog) = answered(&run).await;
     let copy = bobs_2xx(&run);
     run.h.advance(PAST_TIMER_M).await;
@@ -82,6 +84,7 @@ async fn a_2xx_copy_on_the_other_home_acts_on_nothing() {
     assert!(requests(&run.bob).await.is_empty(), "no ACK reaches bob for dave's copy");
     assert!(run.dave.take_queued().await.is_none(), "nothing answers dave");
     assert!(run.alice.take_queued().await.is_none(), "nothing reaches alice");
+    assert_eq!(run.sut.metrics().wrong_home_responses_total(), 1, "counted");
 
     run.bob.try_send_datagram(&copy, run.sut.home_addr(SOUTH)).await.expect("bob's copy leaves");
     run.h.advance(Duration::from_millis(500)).await;
