@@ -53,12 +53,27 @@ fn assert_notify(txn: &ServerTxn, home: &str) {
     assert_eq!(via_at(req.top_via()), home, "the NOTIFY at the referrer");
 }
 
-/// `t`'s caller calls its referrer through the home at `t.through`, the
-/// referrer REFERs her to `t.target` and is told the REFER is under way by
-/// a NOTIFY from `referrer_home`: the caller's dialog, the referrer's.
+/// The Refer-To of a REFER naming `target` at its own address.
+fn refer_to(target: &Agent) -> String {
+    format!("<sip:target@{}>", target.addr())
+}
+
+/// [`referred_as`] naming `t.target` at its own address.
 async fn referred(
     t: &Transfer<'_>,
     referrer_home: &str,
+) -> (scenario_harness::Dialog, scenario_harness::Dialog) {
+    referred_as(t, referrer_home, &refer_to(&t.target)).await
+}
+
+/// `t`'s caller calls its referrer through the home at `t.through`, the
+/// referrer REFERs her to `t.target` under the Refer-To `refer_to` and is
+/// told the REFER is under way by a NOTIFY from `referrer_home`: the
+/// caller's dialog, the referrer's.
+async fn referred_as(
+    t: &Transfer<'_>,
+    referrer_home: &str,
+    refer_to: &str,
 ) -> (scenario_harness::Dialog, scenario_harness::Dialog) {
     let through = super::home(t.through);
     let mut call = t.caller.invite(t.referrer).with_sdp(OFFER).through(through).send().await;
@@ -69,10 +84,9 @@ async fn referred(
     t.referrer.receive("ACK").await;
     let mut referrer_dialog = uas.dialog();
 
-    let refer_to = format!("<sip:target@{}>", t.target.addr());
     let mut refer = referrer_dialog
         .send_request(InDialogMethod::Refer)
-        .with_header("Refer-To", &refer_to)
+        .with_header("Refer-To", refer_to)
         .with_header("X-Api-Call", &allow(&t.target, t.named))
         .send()
         .await;
@@ -83,12 +97,23 @@ async fn referred(
     (caller_dialog, referrer_dialog)
 }
 
-/// `t`'s transfer, [`referred`], completed and the call ended with the
-/// caller's hang-up; each request the stack originates is checked against
-/// the home of the leg it leaves on: `referrer_home` for the referrer's,
-/// `caller_home` for the caller's, `target_home` for the target's.
-async fn transfer(t: Transfer<'_>, (caller_home, referrer_home, target_home): (&str, &str, &str)) {
-    let (mut caller_dialog, _referrer_dialog) = referred(&t, referrer_home).await;
+/// [`transfer_as`] naming `t.target` at its own address.
+async fn transfer(t: Transfer<'_>, homes: (&str, &str, &str)) {
+    let refer_to = refer_to(&t.target);
+    transfer_as(t, homes, &refer_to).await;
+}
+
+/// `t`'s transfer, [`referred_as`] under `refer_to`, completed and the call
+/// ended with the caller's hang-up; each request the stack originates is
+/// checked against the home of the leg it leaves on: `referrer_home` for the
+/// referrer's, `caller_home` for the caller's, `target_home` for the
+/// target's. The INVITE the target got.
+async fn transfer_as(
+    t: Transfer<'_>,
+    (caller_home, referrer_home, target_home): (&str, &str, &str),
+    refer_to: &str,
+) -> sip_message::SipRequest {
+    let (mut caller_dialog, _referrer_dialog) = referred_as(&t, referrer_home, refer_to).await;
     let mut dialled = t.target.receive("INVITE").await;
     let invite = dialled.request().clone();
     assert_eq!(via_at(invite.top_via()), target_home, "the target's INVITE");
@@ -115,6 +140,7 @@ async fn transfer(t: Transfer<'_>, (caller_home, referrer_home, target_home): (&
     let mut bye = caller_dialog.bye().await;
     t.target.receive("BYE").await.respond(200, "OK").await;
     bye.expect(200).await;
+    invite
 }
 
 /// A node of two homes where alice calls bob, dialled on the south home,
@@ -172,6 +198,26 @@ async fn a_transfer_target_no_decision_places_is_dialled_on_the_referrers_home()
     let (caller, referrer) = (&run.alice, &run.bob);
     let parties = Transfer { caller, through: HOME_NORTH, referrer, target, named: None };
     transfer(parties, (HOME_NORTH, HOME_SOUTH, HOME_SOUTH)).await;
+    run.finish().await;
+}
+
+/// bob, on the south home, REFERs alice to a URI naming that home, and the
+/// decision puts the target, dave, on the north home with no Request-URI of
+/// its own: dave's INVITE is addressed to the Refer-To URI as bob wrote it
+/// (RFC 3515 §2.4.2), what a party wrote crossing as written (ADR-0077 §2).
+#[tokio::test(start_paused = true)]
+async fn a_refer_to_naming_the_referrers_home_addresses_the_target_as_written() {
+    let run = alice_to_bob("two-homes-transfer-refer-to-as-written").await;
+    let target = run.dave.clone().transfer_target();
+    let (caller, referrer, named) = (&run.alice, &run.bob, Some(NORTH));
+    let parties = Transfer { caller, through: HOME_NORTH, referrer, target, named };
+    let homes = (HOME_NORTH, HOME_SOUTH, HOME_NORTH);
+    let invite = transfer_as(parties, homes, &format!("<sip:1555@{HOME_SOUTH}>")).await;
+    assert_eq!(
+        invite.request_uri().to_string(),
+        format!("sip:1555@{HOME_SOUTH}"),
+        "as bob wrote it"
+    );
     run.finish().await;
 }
 

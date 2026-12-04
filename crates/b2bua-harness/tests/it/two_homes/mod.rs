@@ -5,7 +5,6 @@
 mod across;
 mod boundary;
 mod budget;
-mod caller_text;
 mod cancelled_setup;
 mod identity;
 mod in_dialog;
@@ -13,6 +12,7 @@ mod no_call;
 mod no_leg;
 mod own_home;
 mod owned_origin;
+mod party_text;
 mod prack;
 mod reinvite_cancel;
 mod released;
