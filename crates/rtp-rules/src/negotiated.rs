@@ -115,8 +115,9 @@ impl Negotiated {
 
     /// Whether an element owes forwarding a packet `from` its sender that
     /// reached its `port` at `at_ms`, out of `pair`: both are its own ends
-    /// of sessions that hold for them then, with no exchange under way and
-    /// not ended past the grace, the sender is the peer in force for
+    /// of sessions that hold for them then, each by an exchange its offerer
+    /// follows ([`Negotiated::followed_ends_of`]), with no exchange under
+    /// way and not ended past the grace, the sender is the peer in force for
     /// `port`'s end, and `pair`'s exchange in force sends to a peer that
     /// receives.
     pub(crate) fn owes(
@@ -128,7 +129,7 @@ impl Negotiated {
     ) -> bool {
         let Some(pair) = pair else { return false };
         let holds = |at: SocketAddr, in_force: &dyn Fn(&Description, &Description) -> bool| {
-            self.ends_of(at).any(|(view, end)| {
+            self.followed_ends_of(at, at_ms).any(|(view, end)| {
                 self.live(view, end, at_ms)
                     && view.settled_at(at_ms, self.grace_ms)
                     && view.in_force(end, at_ms).is_some_and(|(own, peer)| in_force(own, peer))
@@ -143,17 +144,21 @@ impl Negotiated {
 
     /// Whether a packet that reached the element's `port` at `at_ms`, out of
     /// `pair`, reached it toward a closed direction: both ends live, and
-    /// `pair`'s exchange in force then, or `ROUNDED_MS` before, does not
+    /// `pair`'s exchange in force then, or `ROUNDED_MS` before, one its
+    /// offerer follows then ([`Negotiated::followed_ends_of`]), does not
     /// send to a peer that receives. ADR-0072 appendix, "A relay withholds
     /// toward a closed direction".
     pub(crate) fn withholds(&self, port: SocketAddr, pair: Option<SocketAddr>, at_ms: u64) -> bool {
         let Some(pair) = pair else { return false };
         let earlier = at_ms.saturating_sub(ROUNDED_MS);
         let closed = |view: &SessionView, end: &End, at: u64| {
-            view.in_force(end, at)
-                .is_some_and(|(own, peer)| !(own.direction.sends() && peer.direction.receives()))
+            view.followed(end, at)
+                && view.in_force(end, at).is_some_and(|(own, peer)| {
+                    !(own.direction.sends() && peer.direction.receives())
+                })
         };
-        let live = self.ends_of(port).any(|(view, end)| self.live(view, end, at_ms));
+        let live =
+            self.followed_ends_of(port, at_ms).any(|(view, end)| self.live(view, end, at_ms));
         live && self.ends_of(pair).any(|(view, end)| {
             self.live(view, end, at_ms) && (closed(view, end, at_ms) || closed(view, end, earlier))
         })
@@ -177,6 +182,18 @@ impl Negotiated {
             let view = self.views.get(s.session)?;
             Some((view, view.ends().get(s.end)?))
         })
+    }
+
+    /// The ends that state `at` as their own and hold at `at_ms` by an
+    /// exchange their offerer follows, each with its session: on a port an
+    /// element's duties follow the dialog attached then, never one whose
+    /// answer stands aside or was displaced (ADR-0072 §5).
+    fn followed_ends_of(
+        &self,
+        at: SocketAddr,
+        at_ms: u64,
+    ) -> impl Iterator<Item = (&SessionView, &End)> + '_ {
+        self.ends_of(at).filter(move |(view, end)| view.followed(end, at_ms))
     }
 
     /// Whether the session `view` has not ended for `end` past the grace at

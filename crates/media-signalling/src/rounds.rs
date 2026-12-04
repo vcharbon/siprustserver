@@ -360,11 +360,13 @@ impl Rounds {
     /// `answer` to the `index`th offer: its outcome when it has none or
     /// another dialog's failure refused it, a later exchange of the same
     /// offer, opened by this answer, when it changes the offer's latest
-    /// answer.
+    /// answer or its author (in SIP, the early dialog attached).
     fn answer(&mut self, index: usize, answer: Description) {
         let latest = self.latest.get(&index).copied().unwrap_or(index);
         let earlier = self.session.exchanges.get(latest).and_then(|e| match &e.outcome {
-            Outcome::Answered(earlier) => Some(same_stream(earlier, &answer)),
+            Outcome::Answered(earlier) => {
+                Some(earlier.party == answer.party && same_stream(earlier, &answer))
+            }
             Outcome::Pending | Outcome::Refused(_) => None,
         });
         let Some(exchange) = self.session.exchanges.get_mut(index) else { return };

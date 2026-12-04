@@ -211,6 +211,14 @@ impl SessionView {
         }
         latest.values().any(|x| lets_aside(x, &end.name, to, at_ms))
     }
+
+    /// Whether the exchange that holds for `end` at `at_ms` is one its
+    /// offerer follows: not an answer given aside, as a dialog's answer is
+    /// from the instant another displaces it ([`Exchange::holds_offerer`]).
+    pub(crate) fn followed(&self, end: &End, at_ms: u64) -> bool {
+        let Some(epoch) = end.epoch_index_at(at_ms) else { return false };
+        self.session.exchanges.get(epoch.exchange).is_some_and(Exchange::holds_offerer)
+    }
 }
 
 /// Whether `x`, an answer the offerer `offerer` does not follow, lets her

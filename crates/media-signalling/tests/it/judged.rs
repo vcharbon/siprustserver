@@ -593,6 +593,24 @@ fn a_displaced_dialog_on_the_callers_leg_owes_nothing_of_the_relay() {
     assert_eq!(kept(&report), [(Kind::PassThroughDropped, addr(FORK_A), 5)]);
 }
 
+/// Fork A alone answers the relay's leg, in force for side B from 100.
+/// Alice's leg holds two of the relay's dialogs stating side A alike:
+/// relay-a1 at 210, then relay-a2 at 260, attached by its rank. The relay
+/// drops fork A's media from 600: it owed it, by relay-a2's answer, which
+/// lets it cross.
+#[test]
+fn the_dialog_attached_on_the_callers_leg_holds_the_relay_to_the_answer_it_repeats() {
+    let signalling = signalling(&[
+        (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0),
+        (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 1),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &[], Some(FORK_A)), 100),
+        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a1", &[], Some(SIDE_A)), 210),
+        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a2", &[], Some(SIDE_A)), 260),
+    ]);
+    let report = judged(spurt(FORK_A, SIDE_B, 0xa, (600, 700)), signalling, true);
+    assert_eq!(failing(&report), [(Kind::PassThroughNotForwarded, addr(SIDE_B))]);
+}
+
 /// Fork A's media address once its unreliable 183 moves it.
 const FORK_A_MOVED: &str = "198.51.100.22:5010";
 
