@@ -8,7 +8,9 @@ use std::sync::Arc;
 use observe::{spawn_keeping_node, NodeScope};
 use sip_message::SipParser;
 use sip_net::UdpEndpoint;
-use sip_txn::{Home, TransactionLayer};
+use sip_txn::{Home, TransactionConfig, TransactionEvents, TransactionLayer};
+
+use crate::config::B2buaConfig;
 
 use crate::admission::Refusals;
 use crate::capacity::CapacityGate;
@@ -87,6 +89,12 @@ pub struct B2buaCore {
     /// The node this core serves: the scope it was spawned under.
     node: NodeScope,
 }
+
+/// The message reader a worker's transaction layer parses its datagrams with.
+type SharedParser = Arc<dyn SipParser + Send + Sync>;
+
+/// A worker's transaction layer and its events, or why it was refused.
+type LayerSpawned<E> = Result<(TransactionLayer, TransactionEvents), E>;
 
 impl B2buaCore {
     /// Build over an already-bound endpoint and spawn the router loop with no
@@ -180,14 +188,24 @@ impl B2buaCore {
         if others.len() + 1 != stated {
             return Err(HomesRefused::Endpoints { stated, given: others.len() + 1 });
         }
-        Ok(Self::spawn_over(
-            (first, others),
+        let layer = move |config: &B2buaConfig, first: Home, parser, txn_config| {
+            let others = others.into_iter().enumerate().map(|(place, endpoint)| Home {
+                endpoint,
+                advertised: u8::try_from(place + 1)
+                    .ok()
+                    .map(|index| txn_config::advertised_on(config, index)),
+            });
+            let homes = std::iter::once(first).chain(others).collect();
+            TransactionLayer::spawn_homed(homes, parser, txn_config).map_err(HomesRefused::Layer)
+        };
+        Self::spawn_over(
+            (first, layer),
             deps,
             services,
             overload,
             #[cfg(feature = "media")]
             anchor,
-        ))
+        )
     }
 
     /// The worker [`spawn_with_overload`](Self::spawn_with_overload) spawns,
@@ -199,25 +217,36 @@ impl B2buaCore {
         overload: Option<OverloadSignal>,
         #[cfg(feature = "media")] anchor: Option<crate::anchor::MediaRelay>,
     ) -> Self {
-        Self::spawn_over(
-            (endpoint, Vec::new()),
+        let layer = |_: &B2buaConfig, home, parser, txn_config| {
+            Ok::<_, std::convert::Infallible>(TransactionLayer::spawn_on(home, parser, txn_config))
+        };
+        let spawned = Self::spawn_over(
+            (endpoint, layer),
             deps,
             services,
             overload,
             #[cfg(feature = "media")]
             anchor,
-        )
+        );
+        match spawned {
+            Ok(core) => core,
+            Err(never) => match never {},
+        }
     }
 
-    /// [`spawn_given`](Self::spawn_given) over its first home's endpoint and
-    /// its other homes' in order.
-    fn spawn_over(
-        (endpoint, others): (Box<dyn UdpEndpoint>, Vec<Box<dyn UdpEndpoint>>),
+    /// [`spawn_given`](Self::spawn_given) over its first home's endpoint, its
+    /// transaction layer spawned by `layer` on that home: refused, nothing
+    /// spawned, as `layer` refuses.
+    fn spawn_over<E>(
+        (endpoint, layer): (
+            Box<dyn UdpEndpoint>,
+            impl FnOnce(&B2buaConfig, Home, SharedParser, TransactionConfig) -> LayerSpawned<E>,
+        ),
         deps: B2buaDeps,
         services: Vec<ServiceDef>,
         overload: Option<OverloadSignal>,
         #[cfg(feature = "media")] anchor: Option<crate::anchor::MediaRelay>,
-    ) -> Self {
+    ) -> Result<Self, E> {
         let B2buaDeps {
             config,
             identity,
@@ -256,18 +285,7 @@ impl B2buaCore {
         let (txn_config, switch) =
             txn_config(&config, &id_gen, &refusals, deferred_ceilings, &path, &turn_probe);
         let home = Home { endpoint, advertised: Some(txn_config::advertised(&config)) };
-        let (txn, txn_rx) = if others.is_empty() {
-            TransactionLayer::spawn_on(home, parser, txn_config)
-        } else {
-            let others = (1..=u8::MAX)
-                .zip(others)
-                .map(|(index, endpoint)| Home {
-                    endpoint,
-                    advertised: Some(txn_config::advertised_on(&config, index)),
-                })
-                .collect();
-            TransactionLayer::spawn_on_each(home, others, parser, txn_config)
-        };
+        let (txn, txn_rx) = layer(&config, home, parser, txn_config)?;
         let (timers, timer_rx) = TimerService::spawn_with_metrics(clock.clone(), metrics.clone());
 
         let mut state = CallState::new(store, config.self_ordinal.clone(), metrics.clone())
@@ -586,7 +604,7 @@ impl B2buaCore {
         });
         tasks.push(spawn_keeping_node(fence.clone().on_superseded()));
 
-        Self {
+        Ok(Self {
             ctx,
             metrics,
             cdr,
@@ -600,7 +618,7 @@ impl B2buaCore {
             loops,
             _repl_tx: repl_tx,
             node,
-        }
+        })
     }
 
     /// The replicating call store, when replication is wired (`None` on an

@@ -1,0 +1,261 @@
+//! The leak check of a SUT of several homes (ADR-0077): each home faces a
+//! network of its own, and nothing the SUT exchanges with one network leaves
+//! from, reaches, or names another network's home, nor carries a caller's
+//! identifiers to another network.
+//!
+//! Each datagram between a home and a party is judged on the party's network:
+//! - **socket**: the home it left from or reached is that network's;
+//! - **address**: no other home's address or name in any header or body,
+//!   but the address field of a description's `o=` line, which states the
+//!   description's originator and no route (RFC 4566 §5.2);
+//! - **caller**: the Call-ID, From-tag and top Via branch of each caller's
+//!   initial INVITE, on any other network than the caller's, appear only
+//!   inside this stack's call mark, the Via's `cr` and the Contact's
+//!   `callRef` parameter values, the Call-ID also as the tail of a dialled
+//!   leg's own, `<n>-<caller's>` (ADR-0059), and the branch nowhere.
+
+use std::net::SocketAddr;
+
+use scenario_harness::RunReport;
+use sip_message::param_codec::encode_param;
+use sip_message::parser::custom::CustomParser;
+use sip_message::{SipMessage, SipParser};
+
+/// The parameters whose values carry this stack's call mark: the Via's `cr`
+/// and the Contact URI's `callRef`.
+const MARK_PARAMS: [&str; 2] = [";cr=", ";callRef="];
+
+/// One home and the parties of the network it faces.
+#[derive(Clone, Debug)]
+struct Network {
+    name: String,
+    home: SocketAddr,
+    parties: Vec<SocketAddr>,
+}
+
+/// The homes of a run and the parties each faces.
+#[derive(Clone, Debug, Default)]
+pub struct HomeLeaks {
+    networks: Vec<Network>,
+}
+
+/// What a datagram of the run carried across networks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Leak {
+    /// The datagram between a party and a home that is not its network's.
+    Socket { at: usize, from: SocketAddr, to: SocketAddr },
+    /// The datagram names the home `home` of another network.
+    Address { at: usize, home: String, stated: String },
+    /// The datagram carries `what` of a caller of another network outside
+    /// the call mark.
+    Caller { at: usize, what: &'static str, value: String },
+}
+
+/// A caller's identifiers: what its initial INVITE minted, and the network
+/// it lives on.
+struct Caller {
+    network: usize,
+    call_id: String,
+    from_tag: Option<String>,
+    branch: Option<String>,
+}
+
+impl HomeLeaks {
+    /// No home yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The home `name` at `home` faces the parties at `parties`.
+    pub fn network(mut self, name: &str, home: SocketAddr, parties: &[SocketAddr]) -> Self {
+        self.networks.push(Network { name: name.to_string(), home, parties: parties.to_vec() });
+        self
+    }
+
+    /// Fail on every leak of `report`'s wire trace, each named.
+    pub fn assert_clean(&self, report: &RunReport) {
+        let trace: Vec<_> = report.entries().into_iter().map(|e| (e.from, e.to, e.raw)).collect();
+        let leaks = self.leaks(&trace);
+        assert!(
+            leaks.is_empty(),
+            "{} leak(s) between the homes' networks: {leaks:#?}",
+            leaks.len()
+        );
+    }
+
+    /// Every leak of `trace`, each datagram its sender, its destination and
+    /// its bytes, in send order.
+    pub fn leaks(&self, trace: &[(SocketAddr, SocketAddr, Vec<u8>)]) -> Vec<Leak> {
+        let callers = self.callers(trace);
+        let mut leaks = Vec::new();
+        for (at, (from, to, raw)) in trace.iter().enumerate() {
+            let Some((network, home)) = self.judged(*from, *to) else { continue };
+            if self.networks[network].home != home {
+                leaks.push(Leak::Socket { at, from: *from, to: *to });
+            }
+            let text = String::from_utf8_lossy(raw);
+            leaks.extend(self.addresses(at, network, &text));
+            for caller in callers.iter().filter(|caller| caller.network != network) {
+                leaks.extend(caller_leaks(at, caller, raw, &text));
+            }
+        }
+        leaks
+    }
+
+    /// The network a datagram between `from` and `to` is judged on, its
+    /// party's, and the home it left from or reached; `None` for one no home
+    /// sent or took, or whose party is of no network.
+    fn judged(&self, from: SocketAddr, to: SocketAddr) -> Option<(usize, SocketAddr)> {
+        let is_home = |addr| self.networks.iter().any(|n| n.home == addr);
+        let (home, party) = if is_home(from) { (from, to) } else { (to, from) };
+        if !is_home(home) {
+            return None;
+        }
+        let network = self.networks.iter().position(|n| n.parties.contains(&party))?;
+        Some((network, home))
+    }
+
+    /// The address leaks of the datagram `text`, judged on `network`.
+    fn addresses(&self, at: usize, network: usize, text: &str) -> Vec<Leak> {
+        let text = without_origin_addresses(text);
+        let others = self.networks.iter().enumerate().filter(|(i, _)| *i != network);
+        let mut leaks = Vec::new();
+        for (_, other) in others {
+            for stated in [other.home.ip().to_string(), other.name.clone()] {
+                if contains_token(&text, &stated) {
+                    leaks.push(Leak::Address { at, home: other.name.clone(), stated });
+                }
+            }
+        }
+        leaks
+    }
+
+    /// Each caller of `trace`: a party's INVITE to a home with no To-tag.
+    fn callers(&self, trace: &[(SocketAddr, SocketAddr, Vec<u8>)]) -> Vec<Caller> {
+        let mut callers = Vec::new();
+        for (from, to, raw) in trace {
+            let Some((network, _)) = self.judged(*from, *to) else { continue };
+            if self.networks.iter().any(|n| n.home == *from) {
+                continue;
+            }
+            let Ok(SipMessage::Request(req)) = CustomParser::built().parse(raw) else { continue };
+            if *req.method() != sip_message::Method::Invite || req.to().tag().is_some() {
+                continue;
+            }
+            callers.push(Caller {
+                network,
+                call_id: req.call_id().as_str().to_string(),
+                from_tag: req.from().tag().map(str::to_string),
+                branch: req.top_via().branch().map(str::to_string),
+            });
+        }
+        callers
+    }
+}
+
+/// The caller leaks of one datagram, `raw` as sent and `text` as read: the
+/// caller's identifiers as a header's own value, or anywhere outside the
+/// mark's parameter values, and its branch anywhere.
+fn caller_leaks(at: usize, caller: &Caller, raw: &[u8], text: &str) -> Vec<Leak> {
+    let mut leaks = Vec::new();
+    let mut leak = |what, value: &str| leaks.push(Leak::Caller { at, what, value: value.into() });
+    if let Ok(message) = CustomParser::built().parse(raw) {
+        let call_id = message.call_id().as_str();
+        if call_id.contains(&caller.call_id) && !is_dialled_call_id(call_id, &caller.call_id) {
+            leak("Call-ID header", &caller.call_id);
+        }
+        let tags = [message.from().tag(), message.to().tag()];
+        if let Some(tag) = caller.from_tag.as_deref().filter(|t| tags.contains(&Some(*t))) {
+            leak("From or To tag", tag);
+        }
+        let branches = message.via().iter().filter_map(|via| via.branch()).collect::<Vec<_>>();
+        if let Some(branch) = caller.branch.as_deref().filter(|b| branches.contains(b)) {
+            leak("Via branch", branch);
+        }
+    }
+    if let Some(branch) = caller.branch.as_deref().filter(|b| text.contains(*b)) {
+        leak("branch in the text", branch);
+    }
+    let unmarked = without_dialled_call_id(&without_mark(text), &caller.call_id);
+    let encoded = encode_param(&caller.call_id);
+    if unmarked.contains(&caller.call_id) || unmarked.contains(&encoded) {
+        leak("Call-ID", &caller.call_id);
+    }
+    if let Some(tag) = caller.from_tag.as_deref() {
+        if contains_token(&unmarked, tag) || contains_token(&unmarked, &encode_param(tag)) {
+            leak("From-tag", tag);
+        }
+    }
+    leaks
+}
+
+/// Whether `call_id` is the Call-ID a dialled leg takes from its caller's
+/// `caller`: `<n>-<caller>`, `n` the leg's number (ADR-0059).
+fn is_dialled_call_id(call_id: &str, caller: &str) -> bool {
+    call_id
+        .strip_suffix(caller)
+        .and_then(|head| head.strip_suffix('-'))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// `text` without its Call-ID header line when that line states the Call-ID
+/// a dialled leg takes from its caller's `caller` ([`is_dialled_call_id`]).
+fn without_dialled_call_id(text: &str, caller: &str) -> String {
+    text.split_inclusive('\n')
+        .filter(|line| {
+            let Some((name, value)) = line.split_once(':') else { return true };
+            let named = name.trim().eq_ignore_ascii_case("call-id") || name.trim() == "i";
+            !(named && is_dialled_call_id(value.trim(), caller))
+        })
+        .collect()
+}
+
+/// `text` with the value of every call-mark parameter removed.
+fn without_mark(text: &str) -> String {
+    let mut out = text.to_string();
+    for param in MARK_PARAMS {
+        let mut kept = String::with_capacity(out.len());
+        let mut rest = out.as_str();
+        while let Some(start) = rest.find(param) {
+            let value = &rest[start + param.len()..];
+            let end = value.find([';', '>', ',', ' ', '\r', '\n', '?']).unwrap_or(value.len());
+            kept.push_str(&rest[..start + param.len()]);
+            rest = &value[end..];
+        }
+        kept.push_str(rest);
+        out = kept;
+    }
+    out
+}
+
+/// `text` with the address field of every `o=` line removed: the last of its
+/// six fields (RFC 4566 §5.2).
+fn without_origin_addresses(text: &str) -> String {
+    text.split_inclusive('\n')
+        .map(|line| match line.strip_prefix("o=") {
+            Some(origin) => {
+                let fields = origin.trim_end().rsplit_once(' ').map_or(origin, |(head, _)| head);
+                format!("o={fields}\r\n")
+            }
+            None => line.to_string(),
+        })
+        .collect()
+}
+
+/// Whether `text` holds `token` with no letter, digit, `.` or `-` on either
+/// side: an address or a name, never the part of a longer one.
+fn contains_token(text: &str, token: &str) -> bool {
+    if token.is_empty() {
+        return false;
+    }
+    let joins = |c: char| c.is_ascii_alphanumeric() || c == '.' || c == '-';
+    text.match_indices(token).any(|(start, _)| {
+        let before = text[..start].chars().next_back();
+        let after = text[start + token.len()..].chars().next();
+        !before.is_some_and(joins) && !after.is_some_and(joins)
+    })
+}
+
+#[cfg(test)]
+#[path = "home_leaks_tests.rs"]
+mod tests;

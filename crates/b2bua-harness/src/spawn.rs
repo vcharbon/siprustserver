@@ -32,7 +32,7 @@ pub fn spawn_b2bua_core(
     params: B2buaSpawnParams,
     tune: impl FnOnce(&mut B2buaConfig),
 ) -> B2buaCore {
-    spawn_core(endpoint, params, None, tune)
+    spawn_core((endpoint, Vec::new()), params, None, tune)
 }
 
 /// [`spawn_b2bua_core`], the worker given the media relay `relay`
@@ -45,8 +45,12 @@ pub fn spawn_anchored_b2bua_core(
     relay: RelayGiven,
     tune: impl FnOnce(&mut B2buaConfig),
 ) -> B2buaCore {
-    spawn_core(endpoint, params, Some(relay), tune)
+    spawn_core((endpoint, Vec::new()), params, Some(relay), tune)
 }
+
+/// A worker's endpoints: its first home's, then its other homes' in the order
+/// its configuration states them.
+pub(crate) type Endpoints = (Box<dyn UdpEndpoint>, Vec<Box<dyn UdpEndpoint>>);
 
 /// Where a worker's relay notices come from: given the notice address the
 /// worker states to the relay, the inbox it reads them from. It is asked at
@@ -101,10 +105,12 @@ pub(crate) type Relay = Option<std::convert::Infallible>;
 #[cfg(not(feature = "media"))]
 pub(crate) type RelayPort = Relay;
 
-/// [`spawn_b2bua_core`], the worker anchored on the media relay `anchor`
-/// (`B2buaCore::spawn_anchored`); `None` anchors no call.
+/// [`spawn_b2bua_core`] on `endpoints`, the worker anchored on the media relay
+/// `anchor` (`B2buaCore::spawn_anchored`); `None` anchors no call. A worker
+/// given more than its first home's endpoint serves each home the tuned
+/// configuration states (`B2buaCore::spawn_homed`).
 pub(crate) fn spawn_core(
-    endpoint: Box<dyn UdpEndpoint>,
+    endpoints: Endpoints,
     params: B2buaSpawnParams,
     anchor: Relay,
     tune: impl FnOnce(&mut B2buaConfig),
@@ -190,16 +196,16 @@ pub(crate) fn spawn_core(
         rewrite_notes,
     };
     let anchored = (anchor, sip_addr);
-    observe::NodeScope::named(node).enter(|| spawned(endpoint, deps, services, overload, anchored))
+    observe::NodeScope::named(node).enter(|| spawned(endpoints, deps, services, overload, anchored))
 }
 
-/// The worker on `endpoint`, given the media relay `anchor` of the pair
+/// The worker on `endpoints`, given the media relay `anchor` of the pair
 /// `(anchor, sip_addr)`, the relay sending its notices to the worker's SIP
 /// address, the worker reading those its source delivers and writing its
 /// media records to its sink.
 #[cfg(feature = "media")]
 fn spawned(
-    endpoint: Box<dyn UdpEndpoint>,
+    (endpoint, others): Endpoints,
     deps: B2buaDeps,
     services: Vec<ServiceDef>,
     overload: Option<OverloadSignal>,
@@ -221,17 +227,27 @@ fn spawned(
             None => relay,
         }
     });
-    B2buaCore::spawn_anchored(endpoint, deps, services, overload, given)
+    if others.is_empty() {
+        return B2buaCore::spawn_anchored(endpoint, deps, services, overload, given);
+    }
+    let endpoints = std::iter::once(endpoint).chain(others).collect();
+    B2buaCore::spawn_homed(endpoints, deps, services, overload, given)
+        .unwrap_or_else(|refused| panic!("a test's homes: {refused}"))
 }
 
-/// The worker on `endpoint`; no relay is given.
+/// The worker on `endpoints`; no relay is given.
 #[cfg(not(feature = "media"))]
 fn spawned(
-    endpoint: Box<dyn UdpEndpoint>,
+    (endpoint, others): Endpoints,
     deps: B2buaDeps,
     services: Vec<ServiceDef>,
     overload: Option<OverloadSignal>,
     _anchored: (Relay, SocketAddr),
 ) -> B2buaCore {
-    B2buaCore::spawn_with_overload(endpoint, deps, services, overload)
+    if others.is_empty() {
+        return B2buaCore::spawn_with_overload(endpoint, deps, services, overload);
+    }
+    let endpoints = std::iter::once(endpoint).chain(others).collect();
+    B2buaCore::spawn_homed(endpoints, deps, services, overload)
+        .unwrap_or_else(|refused| panic!("a test's homes: {refused}"))
 }

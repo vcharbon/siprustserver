@@ -14,6 +14,8 @@ pub enum HomesRefused {
         /// The endpoints given.
         given: usize,
     },
+    /// The transaction layer refused the homes, nothing spawned.
+    Layer(sip_txn::SpawnError),
 }
 
 impl std::fmt::Display for HomesRefused {
@@ -23,6 +25,7 @@ impl std::fmt::Display for HomesRefused {
             Self::Endpoints { stated, given } => {
                 write!(f, "{stated} homes stated and {given} endpoints given: one per home")
             }
+            Self::Layer(refused) => write!(f, "the transaction layer refused the homes: {refused}"),
         }
     }
 }

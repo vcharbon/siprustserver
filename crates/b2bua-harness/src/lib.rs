@@ -29,6 +29,9 @@ pub mod backlog;
 mod builder_seams;
 mod catalogued_counts;
 pub mod failure_view;
+pub mod home_leaks;
+mod home_routes;
+mod homes;
 mod inbound_pace;
 pub mod limiter;
 mod live;
@@ -49,6 +52,7 @@ mod wire_reads;
 pub mod witness;
 
 pub use backlog::{drop_backlog_answers, send_backlog, send_strays, BurstAnswers, BACKLOG_METHOD};
+pub use home_routes::HomeRoutes;
 pub use inbound_pace::{InboundPace, PacedInbound};
 pub use limiter::{LimiterCount, LimiterLeak, LimiterProbe, DEFAULT_LIMITER_ID};
 pub use proxy_core::{spawn_proxy_core, spawn_proxy_reading, ExternalProxyFace, ProxyCoreParts};
@@ -85,6 +89,9 @@ pub struct B2buaSut {
     since: model_gate::Since,
     /// The shell faults the run met ([`reaped::ShellFaults`]).
     shell: reaped::ShellFaults,
+    /// Each home's name and address, the first first; none for a SUT of one
+    /// unnamed home.
+    homes: homes::BoundHomes,
     _core: B2buaCore,
 }
 
@@ -125,6 +132,7 @@ pub struct B2buaSutBuilder {
     relay: spawn::RelayOptions,
     generations: Option<Arc<dyn b2bua::generation_source::ConfigGenerationSource>>,
     rewrite_notes: Option<b2bua::RewriteNotes>,
+    homes: homes::HomeBinds,
 }
 
 impl B2buaSutBuilder {
@@ -335,6 +343,7 @@ impl B2buaSutBuilder {
             relay,
             generations,
             rewrite_notes,
+            homes,
         } = self;
         #[cfg(feature = "media")]
         let anchor = anchor.map(|port| spawn::RelayGiven {
@@ -390,6 +399,9 @@ impl B2buaSutBuilder {
             Some(pace) => Box::new(PacedInbound::new(endpoint, pace)),
             None => endpoint,
         };
+        let (others, endpoints): (Vec<_>, Vec<_>) =
+            homes.bind(h, name).await.into_iter().map(|(home, at, ep)| ((home, at), ep)).unzip();
+        let homes = homes.bound(sa, &others);
         let cdr = if keep_terminated_calls {
             TerminatedCallsWriter::new(TerminatedCalls::default())
         } else {
@@ -425,7 +437,8 @@ impl B2buaSutBuilder {
             generations,
             rewrite_notes,
         };
-        let core = spawn::spawn_core(endpoint, params, anchor, |config| {
+        let core = spawn::spawn_core((endpoint, endpoints), params, anchor, |config| {
+            homes::configure(config, &homes);
             // Production default is 300 s; the paused-clock keepalive tests advance
             // in 30 s steps, so the baseline is 30 s. A scenario overrides via `tune`.
             config.keepalive_interval_sec = 30;
@@ -466,6 +479,7 @@ impl B2buaSutBuilder {
             brake,
             since,
             shell,
+            homes,
             _core: core,
         }
     }
@@ -510,6 +524,7 @@ impl B2buaSut {
             relay: spawn::RelayOptions::default(),
             generations: None,
             rewrite_notes: None,
+            homes: homes::HomeBinds::default(),
         }
     }
 

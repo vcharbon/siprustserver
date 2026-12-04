@@ -1,0 +1,108 @@
+//! Each clause of the leak check finds what it names on a hand-built trace,
+//! and passes the datagram that keeps to its network.
+
+use std::net::SocketAddr;
+
+use super::{HomeLeaks, Leak};
+
+const HOME_A: &str = "192.0.2.10:5060";
+const ALICE: &str = "192.0.2.1:5060";
+const HOME_B: &str = "198.51.100.10:5060";
+const BOB: &str = "198.51.100.1:5060";
+
+fn at(addr: &str) -> SocketAddr {
+    addr.parse().expect("an address")
+}
+
+fn check() -> HomeLeaks {
+    HomeLeaks::new().network("north", at(HOME_A), &[at(ALICE)]).network(
+        "south",
+        at(HOME_B),
+        &[at(BOB)],
+    )
+}
+
+/// An INVITE from `via_host`, its top Via on `branch` with the trailing
+/// parameters `via_params`, on `call_id` and From-tag `from_tag`, its body
+/// `body`.
+fn invite(
+    via_host: &str,
+    branch: &str,
+    via_params: &str,
+    call_id: &str,
+    from_tag: &str,
+    body: &str,
+) -> Vec<u8> {
+    format!(
+        "INVITE sip:5551000@example.invalid SIP/2.0\r\n\
+         Via: SIP/2.0/UDP {via_host};branch={branch}{via_params}\r\n\
+         Max-Forwards: 70\r\n\
+         From: <sip:5552000@example.invalid>;tag={from_tag}\r\n\
+         To: <sip:5551000@example.invalid>\r\n\
+         Call-ID: {call_id}\r\n\
+         CSeq: 1 INVITE\r\n\
+         Contact: <sip:{via_host}>\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
+}
+
+fn caller_invite() -> (SocketAddr, SocketAddr, Vec<u8>) {
+    (at(ALICE), at(HOME_A), invite(ALICE, "z9hG4bKcaller7", "", "c1@192.0.2.1", "tag-alice", ""))
+}
+
+fn b_leg(via_params: &str, call_id: &str, body: &str) -> Vec<u8> {
+    invite(HOME_B, "z9hG4bKminted9", via_params, call_id, "tag-minted", body)
+}
+
+#[test]
+fn a_datagram_between_a_party_and_another_networks_home_is_a_socket_leak() {
+    let sent_from_a = (at(HOME_A), at(BOB), b_leg("", "b1@198.51.100.10", ""));
+    let leaks = check().leaks(&[caller_invite(), sent_from_a]);
+    assert!(leaks.contains(&Leak::Socket { at: 1, from: at(HOME_A), to: at(BOB) }), "{leaks:?}");
+    let sent_from_b = (at(HOME_B), at(BOB), b_leg("", "b1@198.51.100.10", ""));
+    assert_eq!(check().leaks(&[caller_invite(), sent_from_b]), vec![]);
+}
+
+#[test]
+fn another_homes_address_or_name_is_an_address_leak_but_in_an_origin_line() {
+    let named = |body: &str| (at(HOME_B), at(BOB), b_leg(";received=192.0.2.10", "b1@x", body));
+    let leaks = check().leaks(&[named("")]);
+    assert_eq!(
+        leaks,
+        vec![Leak::Address { at: 0, home: "north".into(), stated: "192.0.2.10".into() }]
+    );
+    let origin = "v=0\r\no=- 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 198.51.100.1\r\nt=0 0\r\n";
+    let clean = (at(HOME_B), at(BOB), b_leg("", "b1@x", origin));
+    assert_eq!(check().leaks(&[clean]), vec![], "the o= line's address is the one exception");
+    let longer = (at(HOME_B), at(BOB), b_leg(";x=192.0.2.100", "b1@x", ""));
+    assert_eq!(check().leaks(&[longer]), vec![], "a longer address is not the home's");
+    let by_name = (at(HOME_B), at(BOB), b_leg(";x=north", "b1@x", ""));
+    assert_eq!(check().leaks(&[by_name]).len(), 1, "the home's name");
+}
+
+#[test]
+fn a_callers_identifiers_cross_only_inside_the_call_mark_and_its_branch_never() {
+    let marked = b_leg(";cr=w0%7Cc1%40192.0.2.1%7Ctag-alice", "b1@x", "");
+    let trace = [caller_invite(), (at(HOME_B), at(BOB), marked)];
+    assert_eq!(check().leaks(&trace), vec![], "the mark carries them");
+    let dialled = b_leg("", "1-c1@192.0.2.1", "");
+    let trace = [caller_invite(), (at(HOME_B), at(BOB), dialled)];
+    assert_eq!(check().leaks(&trace), vec![], "a dialled leg's own Call-ID, ADR-0059");
+    let prefixed = b_leg("", "x-c1@192.0.2.1", "");
+    let leaks = check().leaks(&[caller_invite(), (at(HOME_B), at(BOB), prefixed)]);
+    assert!(leaks.iter().any(|l| matches!(l, Leak::Caller { what: "Call-ID header", .. })));
+    let relayed_call_id = b_leg("", "c1@192.0.2.1", "");
+    let leaks = check().leaks(&[caller_invite(), (at(HOME_B), at(BOB), relayed_call_id)]);
+    assert!(
+        leaks.iter().any(|l| matches!(l, Leak::Caller { what: "Call-ID header", .. })),
+        "{leaks:?}"
+    );
+    let relayed_branch = b_leg(";x=z9hG4bKcaller7", "b1@x", "");
+    let leaks = check().leaks(&[caller_invite(), (at(HOME_B), at(BOB), relayed_branch)]);
+    assert!(leaks.iter().any(|l| matches!(l, Leak::Caller { what: "branch in the text", .. })));
+    let tag_in_body = b_leg("", "b1@x", "tag-alice");
+    let leaks = check().leaks(&[caller_invite(), (at(HOME_B), at(BOB), tag_in_body)]);
+    assert!(leaks.iter().any(|l| matches!(l, Leak::Caller { what: "From-tag", .. })));
+}
