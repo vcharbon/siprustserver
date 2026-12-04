@@ -3,7 +3,6 @@
 //! transaction, so every copy of the request is answered again; or nothing.
 //! Each outcome is counted. The ACK to such a 400 ends here.
 
-use std::net::SocketAddr;
 use std::sync::atomic::Ordering::Relaxed;
 
 use sip_message::received::response_destination;
@@ -14,7 +13,7 @@ use crate::parse_refusal::{refuse, ParseRefusal, ParseRefusalCap};
 use crate::rng::IdGen;
 use crate::StatelessTagger;
 
-use super::home::{HomeId, Homes};
+use super::home::{Arrival, Homes};
 use super::owner::Owner;
 
 /// The owner's cap on its 400s, on a timeline starting at `origin`; and the
@@ -38,14 +37,14 @@ impl ParseRefusals {
 
 impl Owner {
     /// Answer the datagram from `src` the parser refused with `error`, or drop
-    /// it, and count which. The 400's Warning names the home it leaves from.
+    /// it, and count which. The 400 leaves from `home`, the one the datagram
+    /// arrived on, and its Warning names that home.
     pub(super) async fn refuse_unparsed(
         &mut self,
         homes: &Homes,
         error: &SipParseError,
-        src: SocketAddr,
+        (src, home): Arrival,
     ) {
-        let home = HomeId::FIRST;
         let Some(served) = homes.get(home) else { return };
         let refusals = &mut self.parse_refusals;
         let now = refusals.origin.elapsed();
@@ -55,7 +54,7 @@ impl Owner {
             ParseRefusal::Answer(response) => {
                 // §18.2.2: the stamped top Via's response target.
                 let dest = response_destination(response.top_via()).unwrap_or(src);
-                self.send_uncounted(homes, response.image(), dest).await;
+                self.send_uncounted((homes, home), response.image(), dest).await;
                 self.metrics.parse_refusals_answered.fetch_add(1, Relaxed);
             }
             ParseRefusal::Capped => {

@@ -38,6 +38,8 @@ impl Owner {
     /// backstop is an active INVITE's, measured from now, so a taken-over
     /// INVITE lives at most one bound longer than it would have on the node
     /// that sent or admitted it; an Accepted seed is held for Timer L from now.
+    /// A seed names no home: every seed opens on the first home and sends
+    /// from it, and an occupant taking a seed's final sends from its own.
     pub(super) async fn do_seed(
         &mut self,
         homes: &Homes,
@@ -53,7 +55,7 @@ impl Owner {
                     let went_in =
                         self.seed_client_invite(call_ref, invite, dest, provisional, cancel);
                     if let Some((ack, to)) = ack_ahead.filter(|_| went_in && !provisional) {
-                        self.send_buffer(homes, &call_id, &ack, to).await;
+                        self.send_buffer((homes, HomeId::FIRST), &call_id, &ack, to).await;
                     }
                     went_in
                 }
@@ -126,6 +128,7 @@ impl Owner {
             incarnation_mark: None,
             state: TxnState::Proceeding,
             destination,
+            home: HomeId::FIRST,
         };
         self.open_txn_with(head, |txn| {
             txn.uas_to_tag = to_tag.filter(|t| !t.is_empty());
@@ -138,7 +141,8 @@ impl Owner {
             txn.last_response_status = Some(provisional.status());
         }
         if let Some(dest) = destination {
-            self.send_buffer(homes, provisional.call_id().as_str(), provisional.image(), dest)
+            let homed = (homes, HomeId::FIRST);
+            self.send_buffer(homed, provisional.call_id().as_str(), provisional.image(), dest)
                 .await;
         }
         true
@@ -167,12 +171,13 @@ impl Owner {
                 return false;
             }
             let dest = occupant.destination.filter(|_| !occupant.seeded);
+            let homed = (homes, occupant.home);
             self.attribute_server(key.id(), call_ref);
             self.accept(key.id(), &response);
             match dest {
                 Some(dest) => {
                     let call_id = response.call_id().as_str();
-                    self.send_buffer(homes, call_id, response.image(), dest).await;
+                    self.send_buffer(homed, call_id, response.image(), dest).await;
                 }
                 None => self.owe_seeded_2xx(key.id()),
             }
@@ -191,6 +196,7 @@ impl Owner {
             incarnation_mark: None,
             state: TxnState::Accepted,
             destination: response_destination(response.top_via()),
+            home: HomeId::FIRST,
         });
         self.hold_seeded_identity(TxnRef::Server(key.id()));
         self.accept(key.id(), &response);
@@ -226,7 +232,7 @@ impl Owner {
         let occupant = match self.server(key.id()) {
             Some(occupant) if !occupant.state.is_active() => return false,
             Some(occupant) => {
-                let source = occupant.destination.unwrap_or(dest);
+                let source = (occupant.destination.unwrap_or(dest), occupant.home);
                 self.attribute_server(key.id(), call_ref);
                 Some(source)
             }
@@ -245,6 +251,7 @@ impl Owner {
                     incarnation_mark: None,
                     state: TxnState::Completed,
                     destination: Some(dest),
+                    home: HomeId::FIRST,
                 });
                 self.hold_seeded_identity(TxnRef::Server(key.id()));
                 None
@@ -257,15 +264,16 @@ impl Owner {
             txn.last_response_status = Some(response.status());
             txn.original_request = None;
         }
-        if let (Some(source), Some(txn)) = (occupant, self.server_mut(key.id())) {
+        if let (Some((source, _)), Some(txn)) = (occupant, self.server_mut(key.id())) {
             txn.destination = Some(source);
         }
         self.arm_final_hold(key.id(), TxnKind::Invite, response.status());
         if let Some(left) = bound_ms {
             self.hold_for(TxnRef::Server(key.id()), Hold::TimerH, ms(left));
         }
-        if let Some(source) = occupant {
-            self.send_buffer(homes, response.call_id().as_str(), response.image(), source).await;
+        if let Some((source, home)) = occupant {
+            let call_id = response.call_id().as_str();
+            self.send_buffer((homes, home), call_id, response.image(), source).await;
         }
         true
     }
@@ -342,6 +350,7 @@ impl Owner {
             incarnation_mark,
             state: if provisional { TxnState::Proceeding } else { TxnState::Trying },
             destination: Some(dest),
+            home: HomeId::FIRST,
         };
         self.open_txn_with(head, |txn| {
             txn.timeout_kind = TxnTimeoutKind::Transaction;
@@ -389,6 +398,7 @@ impl Owner {
             incarnation_mark,
             state: TxnState::Completed,
             destination: Some(dest),
+            home: HomeId::FIRST,
         });
         self.hold_for(TxnRef::Client(&branch), Hold::TimerD, ms(bound_ms));
         true

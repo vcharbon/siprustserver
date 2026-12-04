@@ -26,17 +26,17 @@ impl Owner {
             Some(t) => match t.held_cancel.as_mut() {
                 Some(h) if h.wire == CancelWire::Held => {
                     h.wire = CancelWire::Sent;
-                    Some((h.buf.clone(), h.dest, t.lifetime.gave_up(), t.call_id.clone()))
+                    Some((h.buf.clone(), h.dest, t.lifetime.gave_up(), t.call_id.clone(), t.home))
                 }
                 _ => None,
             },
             None => None,
         };
-        if let Some((buf, dest, on_given_up, call_id)) = send {
+        if let Some((buf, dest, on_given_up, call_id, home)) = send {
             if on_given_up {
                 self.hold(TxnRef::Client(branch), Hold::GaveUp);
             }
-            self.send_buffer(homes, &call_id, &buf, dest).await;
+            self.send_buffer((homes, home), &call_id, &buf, dest).await;
             self.metrics.held_cancels_flushed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.arm_cancel_timers(branch);
         }
@@ -77,14 +77,14 @@ impl Owner {
             Some(t) if t.state.is_active() => match t.held_cancel.as_mut() {
                 Some(h) if h.wire != CancelWire::Held => {
                     let rearm = h.ladder.as_mut().and_then(Ladder::advance);
-                    Some((h.buf.clone(), h.dest, rearm, t.call_id.clone()))
+                    Some((h.buf.clone(), h.dest, rearm, t.call_id.clone(), t.home))
                 }
                 _ => None,
             },
             _ => None,
         };
-        let Some((buf, dest, rearm, call_id)) = send else { return };
-        self.send_buffer(homes, &call_id, &buf, dest).await;
+        let Some((buf, dest, rearm, call_id, home)) = send else { return };
+        self.send_buffer((homes, home), &call_id, &buf, dest).await;
         self.metrics.retransmits.record_request(Class::CancelClient, method_slot(&Method::Cancel));
         if let Some(interval) = rearm {
             let key = self.arm(Timer::CancelRetransmit(branch.to_string()), interval);

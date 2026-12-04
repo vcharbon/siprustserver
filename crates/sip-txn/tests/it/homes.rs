@@ -12,7 +12,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use call::TxnKind;
-use scenario_harness::Harness;
+use scenario_harness::{Harness, WaiverScope};
 use sip_message::{CustomParser, HeaderName, SipMessage, SipParser, SipRequest, SipResponse};
 use sip_net::{UaRole, UdpEndpoint};
 use sip_txn::{
@@ -354,6 +354,10 @@ async fn a_response_on_another_home_than_its_transaction_is_dropped_and_counted(
 #[tokio::test(start_paused = true)]
 async fn a_malformed_request_on_the_second_home_is_refused_from_it_naming_it() {
     let mut node = Node::spawn("homes-parse-refusal").await;
+    node.harness.waive(
+        WaiverScope::rule("max-forwards", "the malformed INVITE is the request refused")
+            .on_party("peer"),
+    );
     let call = ("z9hG4bK-in-malformed", "in-malformed@198.51.100.10");
     let malformed =
         peer_request("INVITE", SECOND, call, None).replace("Max-Forwards: 70", "Max-Forwards: abc");

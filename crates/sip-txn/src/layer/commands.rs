@@ -9,20 +9,20 @@ use super::owner::Owner;
 impl Owner {
     pub(super) async fn handle_command(&mut self, homes: &Homes, cmd: Command) {
         match cmd {
-            Command::SendRequest { msg, dest, home: _, txn_type, reply } => {
-                let handle = self.do_send_request(homes, *msg, dest, txn_type).await;
+            Command::SendRequest { msg, dest, home, txn_type, reply } => {
+                let handle = self.do_send_request((homes, home), *msg, dest, txn_type).await;
                 let _ = reply.send(handle);
             }
-            Command::SendResponse { msg, dest, home: _, reply } => {
-                let sent = self.do_send_response(homes, *msg, dest).await;
+            Command::SendResponse { msg, dest, home, reply } => {
+                let sent = self.do_send_response((homes, home), *msg, dest).await;
                 let _ = reply.send(sent);
             }
-            Command::SendStatelessResponse { msg, dest, home: _, reply } => {
-                let sent = self.do_send_stateless_response(homes, *msg, dest).await;
+            Command::SendStatelessResponse { msg, dest, home, reply } => {
+                let sent = self.do_send_stateless_response((homes, home), *msg, dest).await;
                 let _ = reply.send(sent);
             }
-            Command::SendRaw { call_id, buf, dest, home: _, reply } => {
-                self.send_buffer(homes, &call_id, &buf, dest).await;
+            Command::SendRaw { call_id, buf, dest, home, reply } => {
+                self.send_buffer((homes, home), &call_id, &buf, dest).await;
                 let _ = reply.send(());
             }
             Command::Seed { call_ref, seeds, reply } => {

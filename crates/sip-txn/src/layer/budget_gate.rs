@@ -58,25 +58,29 @@ impl Owner {
         self.stateless_options && *method == Method::Options && tagless
     }
 
-    /// Send `buf` to `dest`, counted under `call_id`; nothing leaves under a
-    /// muted Call-ID.
+    /// Send `buf` from `home` to `dest`, counted under `call_id`; nothing
+    /// leaves under a muted Call-ID.
     pub(super) async fn send_buffer(
         &mut self,
-        homes: &Homes,
+        (homes, home): (&Homes, HomeId),
         call_id: &str,
         buf: &[u8],
         dest: SocketAddr,
     ) {
         if self.within_budget(call_id, Direction::Out) {
-            self.send_uncounted(homes, buf, dest).await;
+            self.send_uncounted((homes, home), buf, dest).await;
         }
     }
 
-    /// Send `buf` to `dest` outside every budget: the 400 refusing a parse,
-    /// an answer on the keepalive lane. A home the layer does not serve sends
-    /// nothing and counts a send error.
-    pub(super) async fn send_uncounted(&self, homes: &Homes, buf: &[u8], dest: SocketAddr) {
-        let home = HomeId::FIRST;
+    /// Send `buf` from `home` to `dest` outside every budget: the 400
+    /// refusing a parse, an answer on the keepalive lane. A home the layer
+    /// does not serve sends nothing and counts a send error.
+    pub(super) async fn send_uncounted(
+        &self,
+        (homes, home): (&Homes, HomeId),
+        buf: &[u8],
+        dest: SocketAddr,
+    ) {
         match homes.get(home) {
             Some(served) => self.metrics.count_send(served.endpoint().send_to(buf, dest).await),
             None => self.metrics.count_unserved_send(),

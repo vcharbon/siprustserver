@@ -13,6 +13,7 @@
 //! rebuilt from a record is `layer::seed`'s.
 
 use std::net::SocketAddr;
+use std::sync::atomic::Ordering::Relaxed;
 
 use bytes::Bytes;
 use call::{TxnKind, TxnTimeoutKind};
@@ -24,16 +25,19 @@ use crate::metrics::method_slot;
 use crate::timers::{ms, TIMER_B};
 use sip_retransmit::{Class, Ladder, Schedule};
 
-use super::home::{Arrival, Homes};
+use super::home::{Arrival, HomeId, Homes};
 use super::lifetime::Hold;
 use super::owner::Owner;
 use super::txn::{CancelWire, HeldCancel, NewTransaction, Timer, TxnId, TxnRef, TxnState};
 use super::via_marks::{extract_via_custom_params, ViaMarks};
 
 impl Owner {
+    /// Send `msg` from `home` to `dest`, opening its client transaction on
+    /// `home`; a CANCEL parked on a live client INVITE transaction leaves from
+    /// that transaction's home instead (RFC 3261 §9.1).
     pub(super) async fn do_send_request(
         &mut self,
-        homes: &Homes,
+        (homes, home): (&Homes, HomeId),
         msg: SipRequest,
         dest: SocketAddr,
         txn_type: TxnKind,
@@ -116,7 +120,9 @@ impl Owner {
                     };
                     let arm = park.map(str::to_string);
                     let mut first_on_given_up = false;
+                    let mut leaves_from = home;
                     if let Some(t) = park.and_then(|b| self.clients.get_mut(b)) {
+                        leaves_from = t.home;
                         first_on_given_up = t.lifetime.gave_up()
                             && t.held_cancel.as_ref().is_none_or(|h| h.wire == CancelWire::Held);
                         match t.held_cancel.as_mut() {
@@ -130,7 +136,8 @@ impl Owner {
                             }
                         }
                     }
-                    self.send_buffer(homes, msg.call_id().as_str(), &buf, dest).await;
+                    self.send_buffer((homes, leaves_from), msg.call_id().as_str(), &buf, dest)
+                        .await;
                     if msg.method() == Method::Ack {
                         self.note_tu_ack(&msg, &buf, dest);
                     }
@@ -167,7 +174,7 @@ impl Owner {
         self.note_dialog_cseq(call_ref.as_deref(), &msg);
 
         // Opened after the send, so `created_at` (the bound's origin) follows it.
-        self.send_buffer(homes, msg.call_id().as_str(), &buf, dest).await;
+        self.send_buffer((homes, home), msg.call_id().as_str(), &buf, dest).await;
         self.open_txn(NewTransaction {
             id: TxnId::Client(branch.clone()),
             kind: txn_type,
@@ -181,6 +188,7 @@ impl Owner {
             incarnation_mark,
             state: TxnState::Trying,
             destination: Some(dest),
+            home,
         });
         let (max_ms, timeout_kind) = self.client_timeout(txn_type, &msg);
         self.start_client_retransmit(&branch, buf, dest, max_ms, timeout_kind);
@@ -249,14 +257,15 @@ impl Owner {
                         .as_ref()
                         .and_then(Ladder::class)
                         .map(|class| (class, method_slot(&t.method))),
-                    t.call_id.clone(),
+                    (t.call_id.clone(), t.home),
                 ),
                 _ => return,
             },
             _ => return, // completed/terminated/gone — stop retransmitting
         };
 
-        self.send_buffer(homes, &call_id, &buf, dest).await;
+        let (call_id, home) = call_id;
+        self.send_buffer((homes, home), &call_id, &buf, dest).await;
         // Counted under the class that paced THIS rung: the first fire to land
         // in Proceeding was armed by the Trying ladder, and only the next is
         // the flat-T2 class's.
@@ -347,6 +356,9 @@ impl Owner {
     ) -> bool {
         let top_via = resp.top_via();
         let branch = top_via.branch().unwrap_or_default();
+        if !reoffer && self.arrived_off_home(branch, arrival.1) {
+            return false;
+        }
 
         // 100 Trying: absorb after nudging the matching client txn's state. An
         // INVITE client stops retransmitting on a provisional (§17.1.1.2); a
@@ -421,7 +433,10 @@ impl Owner {
                 .get(branch)
                 .filter(|t| t.method == *resp.cseq().method())
                 .filter(|t| t.state != TxnState::Accepted || t.orphaned || !is_2xx)
-                .map(|t| (t.kind, t.state, t.original_request.clone(), t.destination, t.orphaned));
+                .map(|t| {
+                    let to = (t.destination, t.home);
+                    (t.kind, t.state, t.original_request.clone(), to, t.orphaned)
+                });
             matched_client_txn = client_match.is_some();
 
             if let Some((kind, state, original_request, destination, orphaned)) = client_match {
@@ -496,5 +511,18 @@ impl Owner {
             self.emit(TransactionEvent::response(resp, arrival, matched_client_txn));
         }
         matched_client_txn
+    }
+
+    /// Whether a response on `branch` arrived on another home than its client
+    /// transaction's, counted when it did. Such a response is dropped: its
+    /// request left from that transaction's home, the address its top Via
+    /// names (RFC 3261 §18.1.1), so one arriving elsewhere does not match the
+    /// sent-by it would carry (§18.1.2).
+    fn arrived_off_home(&self, branch: &str, home: HomeId) -> bool {
+        let off = self.clients.get(branch).is_some_and(|t| t.home != home);
+        if off {
+            self.metrics.responses_off_home.fetch_add(1, Relaxed);
+        }
+        off
     }
 }

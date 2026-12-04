@@ -13,6 +13,7 @@ use call::{TxnKind, TxnTimeoutKind};
 use sip_retransmit::Ladder;
 
 use super::copies::{Copies, FinalCopies};
+use super::home::HomeId;
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Lifetime;
 
@@ -227,6 +228,7 @@ pub(super) struct NewTransaction {
     pub(super) incarnation_mark: Option<String>,
     pub(super) state: TxnState,
     pub(super) destination: Option<SocketAddr>,
+    pub(super) home: HomeId,
 }
 
 impl Transaction {
@@ -249,6 +251,7 @@ impl Transaction {
             incarnation_mark: head.incarnation_mark,
             state: head.state,
             destination: head.destination,
+            home: head.home,
             created_at: tokio::time::Instant::now(),
             uas_to_tag: None,
             final_to_tag: None,
@@ -381,6 +384,10 @@ pub(super) struct Transaction {
     /// server transaction, its request's response target (RFC 3261 §18.2.2)
     /// fixed when it opened.
     pub(super) destination: Option<SocketAddr>,
+    /// The home everything it sends leaves from: a server transaction's, the
+    /// one its request arrived on; a client transaction's, the one its request
+    /// was sent on (ADR-0076). It does not key the transaction.
+    pub(super) home: HomeId,
     /// The instant this transaction entered the map — its first send, its
     /// admission or its seed: the origin the client INVITE bound is measured
     /// from (`rearm_invite_bound`). When the transaction leaves is its

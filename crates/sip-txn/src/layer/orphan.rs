@@ -54,13 +54,14 @@ impl Owner {
     /// draws a built ACK and no BYE.
     pub(super) async fn release_2xx(&mut self, homes: &Homes, branch: &str, resp: &SipResponse) {
         let Some(t) = self.clients.get_mut(branch) else { return };
+        let home = t.home;
         let known = t.dialog(resp.to().tag()).map(|d| (d.ack.clone(), d.byed));
         if let Some((Some((ack, dest)), _)) = known {
-            return self.send_buffer(homes, resp.call_id().as_str(), &ack, dest).await;
+            return self.send_buffer((homes, home), resp.call_id().as_str(), &ack, dest).await;
         }
         let Some(invite) = self.accepted_invite(branch) else { return };
         let Some((ack, dest)) = self.orphan_ack(branch, &invite, resp) else { return };
-        self.send_buffer(homes, resp.call_id().as_str(), &ack, dest).await;
+        self.send_buffer((homes, home), resp.call_id().as_str(), &ack, dest).await;
         let Some((_, byed)) = known else { return };
         if let Some(dialog) = self.clients.get_mut(branch).and_then(|t| t.dialog(resp.to().tag())) {
             dialog.ack = Some((ack, dest));
@@ -92,9 +93,9 @@ impl Owner {
 
     /// End with a BYE (§15.1.1) the dialog `resp`, a 2xx to `invite`, the
     /// orphaned initial INVITE at `branch`, created: numbered above every
-    /// request this layer sent on that dialog, sent where
-    /// [`first_hop_of`](Self::first_hop_of) says, on an orphaned non-INVITE
-    /// transaction of its own. A 2xx
+    /// request this layer sent on that dialog, sent from that INVITE's home
+    /// where [`first_hop_of`](Self::first_hop_of) says, on an orphaned
+    /// non-INVITE transaction of its own. A 2xx
     /// to a re-INVITE belongs to a dialog its call ended.
     async fn bye_unheld_dialog(
         &mut self,
@@ -113,11 +114,11 @@ impl Owner {
                 .inspect_err(|e| unbuilt(branch, "BYE", e))
                 .ok()?;
             let dest = self.first_hop_of(&bye).or_else(|| unaddressed(branch, "BYE"))?;
-            Some((bye, dest))
+            Some((bye, dest, t.home))
         });
-        let Some((bye, dest)) = built else { return };
+        let Some((bye, dest, home)) = built else { return };
         let bye_branch = bye.top_via().branch().unwrap_or_default().to_string();
-        Box::pin(self.do_send_request(homes, bye, dest, TxnKind::NonInvite)).await;
+        Box::pin(self.do_send_request((homes, home), bye, dest, TxnKind::NonInvite)).await;
         if let Some(t) = self.clients.get_mut(bye_branch.as_str()) {
             t.orphaned = true;
             self.detach_from_call(TxnRef::Client(&bye_branch));

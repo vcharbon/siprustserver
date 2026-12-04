@@ -21,11 +21,11 @@ impl Owner {
     /// Non-INVITE (Timer J) and 2xx (TU-owned §13.3.1.4 retransmit) are excluded at
     /// the arming site in `do_send_response`.
     pub(super) async fn fire_server_retransmit(&mut self, homes: &Homes, id: ServerTxnId<'_>) {
-        let (buf, dest, status, call_id) = match self.server(id) {
+        let (buf, dest, status, (call_id, home)) = match self.server(id) {
             Some(t) if t.kind == TxnKind::Invite && t.state == TxnState::Completed => {
                 match (&t.last_response, t.destination, t.last_response_status) {
                     (Some(buf), Some(dest), Some(status)) => {
-                        (buf.clone(), dest, status, t.call_id.clone())
+                        (buf.clone(), dest, status, (t.call_id.clone(), t.home))
                     }
                     _ => return, // no cached final / destination — nothing to resend
                 }
@@ -33,7 +33,7 @@ impl Owner {
             _ => return, // ACKed (Confirmed), Timer-H'd, or no longer a completed INVITE server txn
         };
 
-        self.send_buffer(homes, &call_id, &buf, dest).await;
+        self.send_buffer((homes, home), &call_id, &buf, dest).await;
         self.metrics.retransmits.record_final(status);
 
         let rearm = match self.server_mut(id).and_then(|t| t.ladder.as_mut()) {

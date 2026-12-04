@@ -13,7 +13,7 @@ use sip_message::SipRequest;
 
 use crate::invite_class::InviteClass;
 
-use super::home::Homes;
+use super::home::{HomeId, Homes};
 use super::owner::Owner;
 use super::refusals::{Admission, RefusedCopy};
 
@@ -69,12 +69,12 @@ impl Owner {
     /// this copy, and a call admitted behind it would ring for no one; past its
     /// class's ceiling, or while the consumer's new-call gate refuses its class
     /// ([`NewCallGate`](super::NewCallGate)), it is refused now, counted once
-    /// under the stage that refused it. A refusal goes to
-    /// `dest`, the INVITE's response target (RFC 3261 §18.2.2), before any
-    /// 100 Trying.
+    /// under the stage that refused it. A refusal leaves from `home`, the one
+    /// the INVITE arrived on, to `dest`, its response target (RFC 3261
+    /// §18.2.2), before any 100 Trying.
     pub(super) async fn judge_new_invite(
         &mut self,
-        homes: &Homes,
+        (homes, home): (&Homes, HomeId),
         req: &SipRequest,
         dest: SocketAddr,
     ) -> NewInvite {
@@ -100,7 +100,8 @@ impl Owner {
         }
         match refusals.answer(req) {
             Ok(refusal) => {
-                self.send_buffer(homes, req.call_id().as_str(), refusal.image(), dest).await
+                let homed = (homes, home);
+                self.send_buffer(homed, req.call_id().as_str(), refusal.image(), dest).await
             }
             Err(e) => tracing::warn!(error = %e, "INVITE refusal not sent: its lines make none"),
         }

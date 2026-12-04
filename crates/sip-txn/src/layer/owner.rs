@@ -25,7 +25,7 @@ use super::call_txns::CallTxns;
 use super::client_key::ClientMap;
 use super::event_age::EventAges;
 use super::handle::TransactionConfig;
-use super::home::Homes;
+use super::home::{HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnIdentity, ServerTxnKey};
 use super::new_call_gate::NewCallGate;
 use super::parse_refusal::ParseRefusals;
@@ -140,8 +140,9 @@ pub(super) struct Owner {
     /// INVITE's Call-ID, From-tag and CSeq number (`layer::held_cancel`).
     pub(super) held_cancels: HashMap<(String, String, u32), ServerTxnKey>,
     /// Held answers to a CANCEL whose transaction left the map this turn,
-    /// sent at its end (`layer::held_cancel`), each with its Call-ID.
-    pub(super) owed_sends: Vec<(String, Bytes, SocketAddr)>,
+    /// sent at its end (`layer::held_cancel`), each with its Call-ID and the
+    /// home it leaves from.
+    pub(super) owed_sends: Vec<(String, Bytes, SocketAddr, HomeId)>,
     /// The To-tag this node bound to a dialog it answered as UAS, by
     /// (Call-ID, From-tag), kept for Timer L past the transaction so a
     /// CANCEL or a stray answered after the transaction is gone still carries
@@ -382,7 +383,7 @@ impl Owner {
                     }
                 }
                 if let Some(held) = t.unsent_cancel.take() {
-                    self.owe_held_cancel(*held);
+                    self.owe_held_cancel(*held, t.home);
                 }
                 self.cancel_timer(t.retransmit_key);
                 self.cancel_timer(t.timeout_key);

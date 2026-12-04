@@ -75,6 +75,7 @@ impl Owner {
             _ => false,
         };
         let owed = txn.kind == TxnKind::Invite && silent;
+        let home = txn.home;
         let (Some(request), Some(dest)) = (txn.original_request.as_deref(), txn.destination) else {
             return false;
         };
@@ -92,7 +93,7 @@ impl Owner {
         // An INVITE whose lines no response can echo draws no 100.
         let Ok(trying) = generate_response(request, 100, "Trying", &opts) else { return false };
         let image = trying.image().clone();
-        self.send_buffer(homes, trying.call_id().as_str(), &image, dest).await;
+        self.send_buffer((homes, home), trying.call_id().as_str(), &image, dest).await;
         if let Some(txn) = self.server_mut(id) {
             txn.state = TxnState::Proceeding;
             txn.last_response = Some(image);

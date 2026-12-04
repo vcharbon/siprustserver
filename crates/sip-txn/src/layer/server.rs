@@ -24,7 +24,7 @@ use sip_retransmit::{Class, Ladder, Schedule};
 use super::backlog::NewInvite;
 use super::call_id_budget::Retired;
 use super::copy_gate::opening_copies;
-use super::home::{Arrival, Homes};
+use super::home::{Arrival, HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Hold;
 use super::owner::Owner;
@@ -46,10 +46,12 @@ impl Owner {
     /// only retransmits the stored one (§17.2.1): any response the TU sends it
     /// after is dropped — a 200 racing the layer's own 487, a duplicate
     /// relayed final — so no second final leaves under another To-tag. The TU
-    /// repeats its own 2xx raw (§13.3.1.4).
+    /// repeats its own 2xx raw (§13.3.1.4). A response a transaction holds
+    /// leaves from that transaction's home, the one its request arrived on;
+    /// any other from `home`.
     pub(super) async fn do_send_response(
         &mut self,
-        homes: &Homes,
+        (homes, home): (&Homes, HomeId),
         msg: SipResponse,
         dest: SocketAddr,
     ) -> Bytes {
@@ -69,16 +71,18 @@ impl Owner {
         let buf: Bytes = msg.image().clone();
 
         if cancel_unheld {
-            self.send_buffer(homes, msg.call_id().as_str(), &buf, dest).await;
+            self.send_buffer((homes, home), msg.call_id().as_str(), &buf, dest).await;
             return buf;
         }
 
         let mut dest = dest;
+        let mut home = home;
         let mut in_txn = false;
         if let Some(id) = ServerTxnId::of_response(&msg) {
-            if let Some(held) = self.server(id).map(|t| t.destination) {
+            if let Some((held, held_home)) = self.server(id).map(|t| (t.destination, t.home)) {
                 in_txn = true;
                 dest = held.unwrap_or(dest);
+                home = held_home;
                 self.record_uas_tag(id, &msg);
                 if let Some(txn) = self.server_mut(id) {
                     let is_final = status >= 200;
@@ -114,9 +118,9 @@ impl Owner {
         }
 
         if !in_txn && self.on_keepalive_lane(&cseq_method, true) {
-            self.send_uncounted(homes, &buf, dest).await;
+            self.send_uncounted((homes, home), &buf, dest).await;
         } else {
-            self.send_buffer(homes, msg.call_id().as_str(), &buf, dest).await;
+            self.send_buffer((homes, home), msg.call_id().as_str(), &buf, dest).await;
         }
         buf
     }
@@ -282,7 +286,7 @@ impl Owner {
         let continued = matches!(retired, Retired::Reopens(_));
         let copies = opening_copies(req.method(), retired);
         let held = if is_invite {
-            match self.judge_new_invite(homes, &req, destination).await {
+            match self.judge_new_invite((homes, home), &req, destination).await {
                 NewInvite::Refused => return,
                 NewInvite::Admitted { held } => held,
             }
@@ -311,6 +315,7 @@ impl Owner {
             incarnation_mark: None,
             state: TxnState::Trying,
             destination: Some(destination),
+            home,
         };
         self.open_txn_with(head, |txn| {
             txn.held = held;
@@ -411,8 +416,10 @@ impl Owner {
     /// nothing: its request is the consumer's to answer.
     /// A copy the event queue drops, or the consumer discards before handling
     /// it ([`TransactionLayer::forget_unanswered`](crate::TransactionLayer::forget_unanswered)),
-    /// leaves no transaction behind. What it sends goes to the destination
-    /// the transaction holds, else to the copy's response target (§18.2.2).
+    /// leaves no transaction behind. What it sends leaves from the
+    /// transaction's home, whichever home the copy arrived on, to the
+    /// destination the transaction holds, else to the copy's response target
+    /// (§18.2.2).
     /// `true` when a transaction absorbed the request, `false` when none
     /// matches it or the branch is empty.
     pub(super) async fn replay_cached(
@@ -445,9 +452,10 @@ impl Owner {
         let owes_trying =
             existing.kind == TxnKind::Invite && existing.state == TxnState::Proceeding;
         let dest = existing.destination.unwrap_or_else(|| stamped_destination(req.top_via(), src));
+        let homed = (homes, existing.home);
         match replay {
             Some((cached, status, method)) => {
-                self.send_buffer(homes, req.call_id().as_str(), &cached, dest).await;
+                self.send_buffer(homed, req.call_id().as_str(), &cached, dest).await;
                 self.metrics.retransmits.record_trigger(&method, status);
             }
             None if owes_trying => {
@@ -459,7 +467,7 @@ impl Owner {
                     return true;
                 };
                 let trying_buf = trying.image().clone();
-                self.send_buffer(homes, req.call_id().as_str(), &trying_buf, dest).await;
+                self.send_buffer(homed, req.call_id().as_str(), &trying_buf, dest).await;
                 if let Some(txn) = self.server_mut(id) {
                     txn.last_response = Some(trying_buf);
                     txn.last_response_status = Some(100);
