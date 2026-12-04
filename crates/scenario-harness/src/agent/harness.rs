@@ -28,7 +28,7 @@ use super::party::Party;
 use super::rr_fold::decide_rr_fold;
 use super::rule_coverage::{self, WaivedFindings};
 use super::run_guards::{
-    render_rfc_panic, rfc_hard_gate_findings, waived_sut_line, CseqGate, HardGate,
+    render_rfc_panic, rfc_hard_gate_findings, sut_addrs, waived_sut_line, CseqGate, HardGate,
 };
 use super::run_shared::RunShared;
 use super::step::StepCounter;
@@ -347,8 +347,13 @@ impl Harness {
     /// finding (and the SAME rule on any other party) stays gated. A declared
     /// waiver that filters nothing is an error at [`finish`](Self::finish)
     /// unless it is [`conditional`](WaiverScope::conditional). The `justification`
-    /// is logged.
+    /// is logged. A cut waiver's bound is derived here from the transaction it
+    /// names ([`WaiverScope::cut_until_answered`]).
     pub fn waive(&self, scope: WaiverScope) {
+        let scope = match scope.opened_by {
+            Some(_) => scope.bounded(&self.wire_entries(), &sut_addrs(&self.recorder)),
+            None => scope,
+        };
         eprintln!(
             "[harness] waive '{}'{}{} on '{}': {}",
             scope.rule,

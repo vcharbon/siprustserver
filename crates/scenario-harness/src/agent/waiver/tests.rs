@@ -260,7 +260,34 @@ fn a_cut_waiver_covers_the_cut_arrived_by_its_bound_and_nothing_after() {
 
 /// A cut at the start is never waived without its bound.
 #[test]
-#[should_panic(expected = "WaiverScope::cut_until")]
+#[should_panic(expected = "WaiverScope::cut_until_answered")]
 fn a_cut_waiver_without_its_bound_cannot_be_written() {
     let _ = WaiverScope::rule("media-pass-through", "unbounded").of_kind(CUT_AT_START);
+}
+
+/// A cut waiver naming a transaction whose bound the harness has not
+/// derived covers no cut, whenever its packets reached the element.
+#[test]
+fn a_cut_waiver_whose_bound_is_not_derived_covers_no_cut() {
+    let mut map = HashMap::new();
+    map.insert("203.0.113.1:30002".parse().unwrap(), "relay".to_string());
+    let sut = HashSet::from(["relay".to_string()]);
+    let rule = "media-pass-through";
+    let cut = MediaShape { kind: CUT_AT_START, ssrc: Some(0x1234), arrived_until_ms: Some(0) };
+    let opening = Transaction::new("b-leg", 1, "INVITE");
+    let named = WaiverScope::rule(rule, "withheld until the answer").on_party("relay");
+    let waivers = [WaiverState::new(named.cut_until_answered(opening).on_stream(0x1234))];
+    let found = [media_finding(rule, "203.0.113.1:30002")];
+    let out = apply_media_waivers(&found, &[cut], &waivers, &map, &sut);
+    assert_eq!(out.gating.len(), 1, "no bound, no cut covered");
+}
+
+/// The harness derives a cut waiver's bound as it registers it, and
+/// refuses one whose transaction no final response answers yet.
+#[test]
+#[should_panic(expected = "no final response reaching the system under test answers yet")]
+fn a_cut_waiver_given_before_its_answer_is_refused() {
+    let opening = Transaction::new("b-leg", 1, "INVITE");
+    let named = WaiverScope::rule("media-pass-through", "withheld until the answer");
+    let _ = named.cut_until_answered(opening).bounded(&[], &HashSet::new());
 }

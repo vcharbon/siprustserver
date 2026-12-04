@@ -133,7 +133,7 @@ pub use step::StepError;
 pub use ua::{Agent, Inbound};
 pub use voice::{collected_finding_gates, AgentMedia, ListenerQuality};
 pub(crate) use voice::{AgentVoice, RunVoices};
-pub use waiver::WaiverScope;
+pub use waiver::{Transaction, WaiverScope};
 
 // Crate-internal seams: the Send agent factory (`loadbind`) and the shared-
 // socket callee group construct `Agent`s directly; the reactive actor

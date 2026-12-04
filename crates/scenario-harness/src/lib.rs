@@ -46,7 +46,7 @@ pub use agent::{
     request_next_hop, response_next_hop, Agent, AgentMedia, CancelHandle, ClientInvite,
     ClientReinvite, Dialog, DumpSection, FailedRun, FailureView, Harness, InDialogRequest,
     InDialogTxn, Inbound, Invite, ListenerQuality, MediaElement, OutOfDialogRequest, Party, Proxy,
-    Respond, ServerTxn, StepError, WaiverScope,
+    Respond, ServerTxn, StepError, Transaction, WaiverScope,
 };
 // Captured-message replay vocabulary (`sip_template` + matching), re-exported
 // so a `send_template`/`expect_template` caller reaches the harness and its

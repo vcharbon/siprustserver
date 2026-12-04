@@ -11,7 +11,7 @@ use std::time::Duration;
 use media_harness::player::{Script, Verb};
 use media_harness::ClipName;
 use media_relay_core::Side;
-use scenario_harness::{callflow, WaiverScope};
+use scenario_harness::{callflow, Transaction, WaiverScope};
 use sip_message::generators::InDialogMethod;
 
 use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER, SIDE_A};
@@ -109,13 +109,14 @@ async fn an_ipv6_update_toward_an_ipv4_side_is_refused_488_and_the_dialog_goes_o
     alices_ipv6_reoffer_is_refused("anchored-ipv6-update-refused", InDialogMethod::Update).await;
 }
 
-/// Alice's re-INVITE of `offer`, answered 200 by bob with `answer`, ACKed.
+/// Alice's re-INVITE of `offer`, answered 200 by bob with `answer`, ACKed:
+/// the transaction of the B2BUA's re-INVITE bob answered.
 async fn reinvited(
     anchored: &Anchored,
     dialog: &mut scenario_harness::Dialog,
     offer: &str,
     answer: &str,
-) {
+) -> Transaction {
     let scene = &anchored.scene;
     let mut reinvite = dialog.reinvite(Some(offer)).await;
     let mut uas = scene.bob.receive("INVITE").await;
@@ -124,6 +125,7 @@ async fn reinvited(
     dialog.ack(None).await;
     scene.bob.receive("ACK").await;
     scene.h.advance(HOP).await;
+    uas.transaction()
 }
 
 /// An answer at an IPv6 address toward an IPv4 relay side is no offer to
@@ -162,11 +164,10 @@ async fn an_ipv6_answer_toward_an_ipv4_side_closes_it_and_the_call_goes_on() {
     scene.h.advance(HOP * 2).await;
     assert_eq!(bob.heard().pcm.len(), heard_before, "nothing crosses the closed side");
 
-    reinvited(&anchored, &mut dialog, REOFFER_AT_HOME, BOB_ANSWER_AT_HOME).await;
+    let opening = reinvited(&anchored, &mut dialog, REOFFER_AT_HOME, BOB_ANSWER_AT_HOME).await;
     let why = "the media rules hold bob's IPv6 answer in force on a side the core closed";
     let waiver = WaiverScope::rule("media-pass-through", why).on_party("relay");
-    let opened = anchored.received_by_the_b2bua("SIP/2.0 200");
-    scene.h.waive(waiver.cut_until(opened).on_stream(alice.ssrc()));
+    scene.h.waive(waiver.cut_until_answered(opening).on_stream(alice.ssrc()));
     alice.play(Script::new().then(Verb::Restart), anchored.at(SIDE_A)).await.unwrap();
     assert_eq!(anchored.stated(Side::B).await, Some(BOB_MEDIA.parse().unwrap()), "opened");
     assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "after the opening");

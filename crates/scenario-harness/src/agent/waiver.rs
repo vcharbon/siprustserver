@@ -44,46 +44,52 @@ use sip_net_testkit::{audit_wire_entries, RecordedSipEntry, RfcFinding, Signalin
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaiverScope {
     /// The audit rule id waived (e.g. `"cseq-in-dialog-order"`).
-    pub rule: String,
+    pub(crate) rule: String,
     /// The EMITTING party (a bind/lane name) whose non-compliance is waived;
     /// `None` = any simulated party (never the SUT). A finding emitted by a
     /// different party is never filtered by this waiver.
-    pub party: Option<String>,
+    pub(crate) party: Option<String>,
     /// The 1-based wire-entry index of the OFFENDING message (into the audit
     /// view, `Harness::wire_entries()`); `None` = any message. Scopes a waiver to
     /// one occurrence so a second one elsewhere still gates. Matched against the
     /// finding's `offending` index, so it pins the exact offender — a compliant
     /// neighbour's position does NOT cover a violation.
-    pub position: Option<usize>,
+    pub(crate) position: Option<usize>,
     /// When `true`, a waiver that filters nothing is NOT an error at `finish()`
     /// (a legitimately conditional shape). Default `false` (unused ⇒ loud).
-    pub conditional: bool,
+    pub(crate) conditional: bool,
     /// A dialog-verdict waiver's method: only verdicts on requests of it are
     /// covered. `None` = any method.
-    pub method: Option<String>,
+    pub(crate) method: Option<String>,
     /// A dialog-verdict waiver's start: only verdicts recorded from this
     /// instant on are covered. Set by a live run, never by a scenario file.
-    pub since: Option<tokio::time::Instant>,
+    pub(crate) since: Option<tokio::time::Instant>,
     /// A dialog-verdict waiver that covers at most one verdict per dialog.
-    pub once_per_dialog: bool,
+    pub(crate) once_per_dialog: bool,
     /// A dialog-verdict waiver that covers only a request ending its
     /// subscription (a NOTIFY stating `terminated`).
-    pub terminating: bool,
+    pub(crate) terminating: bool,
     /// A media waiver's finding kind, as the media report names it
     /// (`unstated`), or a figure of the media measure (`cut-at-start`,
     /// `lost-in-middle`); `None` = any kind. A waiver naming a kind or a
     /// stream covers media findings alone.
-    pub kind: Option<String>,
+    pub(crate) kind: Option<String>,
     /// A media waiver's stream: the SSRC the packets of the finding's flow
     /// carry; `None` = any stream.
-    pub ssrc: Option<u32>,
+    pub(crate) ssrc: Option<u32>,
+    /// A cut waiver's transaction, whose final response opens the way the
+    /// system under test was right to withhold until
+    /// ([`cut_until_answered`](Self::cut_until_answered)); `None` for any
+    /// other waiver.
+    pub(crate) opened_by: Option<Transaction>,
     /// A cut waiver's bound: the trace's instant, in milliseconds, up to
     /// which, inclusive, the packets of a cut at the start it covers reached
-    /// the element that kept them ([`cut_until`](Self::cut_until)); `None`
-    /// for any other waiver.
-    pub cut_until_ms: Option<u64>,
+    /// the element that kept them, derived by the harness from `opened_by`
+    /// as it registers the waiver; `None` until then, and a cut waiver
+    /// without it covers no cut.
+    pub(crate) cut_until_ms: Option<u64>,
     /// Human-readable reason (surfaced on registration / in the report).
-    pub justification: String,
+    pub(crate) justification: String,
 }
 
 impl WaiverScope {
@@ -101,35 +107,85 @@ impl WaiverScope {
             terminating: false,
             kind: None,
             ssrc: None,
+            opened_by: None,
             cut_until_ms: None,
             justification: justification.into(),
         }
     }
 
+    /// The audit rule id it waives.
+    pub fn rule_id(&self) -> &str {
+        &self.rule
+    }
+
+    /// Why it waives what it covers.
+    pub fn justification(&self) -> &str {
+        &self.justification
+    }
+
+    /// Whether filtering nothing is no error at the run's end
+    /// ([`conditional`](Self::conditional)).
+    pub fn is_conditional(&self) -> bool {
+        self.conditional
+    }
+
     /// Narrow a media waiver to the findings of `kind`, its name in the
     /// media report (`unstated`, `invented`), or the media measure's loss in
     /// the middle (`lost-in-middle`). A cut at the start is waived by
-    /// [`cut_until`](Self::cut_until) alone, so a cut waiver always has its
-    /// bound.
+    /// [`cut_until_answered`](Self::cut_until_answered) alone, so a cut
+    /// waiver always has its bound.
     pub fn of_kind(mut self, kind: impl Into<String>) -> Self {
         let kind = kind.into();
         assert!(
             kind != CUT_AT_START,
-            "a cut at the start is waived up to the instant that justifies it: WaiverScope::cut_until"
+            "a cut at the start is waived up to the answer that opens the way: \
+             WaiverScope::cut_until_answered"
         );
         self.kind = Some(kind);
         self
     }
 
     /// Narrow a media waiver to the media measure's cut at the start, of the
-    /// packets that reached the element that kept them up to `until_ms`,
-    /// the trace's instant, inclusive: the instant the test sees on the wire
-    /// up to which the system under test is right to withhold, such as the
-    /// answer reaching it. A packet that reached the element after it is
-    /// outside the waiver and is judged as any packet owed.
-    pub fn cut_until(mut self, until_ms: u64) -> Self {
+    /// packets that reached the element that kept them up to the instant,
+    /// inclusive, the first final response of `transaction` reached the
+    /// system under test: the answer that opens the way it was right to
+    /// withhold until. The harness derives that instant from the run's wire
+    /// as the waiver is registered, which is once that response has reached
+    /// it. A packet that reached the element after it is outside the waiver
+    /// and is judged as any packet owed.
+    pub fn cut_until_answered(mut self, transaction: Transaction) -> Self {
+        self.kind = Some(CUT_AT_START.to_string());
+        self.opened_by = Some(transaction);
+        self
+    }
+
+    /// [`cut_until_answered`](Self::cut_until_answered) with its bound given
+    /// as the trace's instant `until_ms`.
+    #[cfg(test)]
+    pub(crate) fn cut_until(mut self, until_ms: u64) -> Self {
         self.kind = Some(CUT_AT_START.to_string());
         self.cut_until_ms = Some(until_ms);
+        self
+    }
+
+    /// This waiver with its cut's bound derived from the run's wire
+    /// `entries`, the system under test receiving at the addresses `sut`:
+    /// unchanged for a waiver of no transaction.
+    pub(crate) fn bounded(
+        mut self,
+        entries: &[RecordedSipEntry],
+        sut: &HashSet<SocketAddr>,
+    ) -> Self {
+        if let Some(transaction) = &self.opened_by {
+            let Some(at_ms) = transaction.answered_ms(entries, sut) else {
+                panic!(
+                    "the cut waiver of {:?} names {transaction}, which no final response \
+                     reaching the system under test answers yet: give the waiver once one has",
+                    self.rule
+                );
+            };
+            self.cut_until_ms = Some(at_ms);
+        }
         self
     }
 
@@ -487,3 +543,6 @@ pub(super) fn unused_waivers(waivers: &[WaiverState]) -> Vec<&WaiverScope> {
 
 #[cfg(test)]
 mod tests;
+mod transaction;
+
+pub use transaction::Transaction;

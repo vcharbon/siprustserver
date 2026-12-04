@@ -193,7 +193,9 @@ impl Reporter {
         g.waivers
             .iter()
             .flat_map(|(id, cw)| {
-                cw.unused().into_iter().map(move |w| (*id, w.rule.clone(), w.justification.clone()))
+                cw.unused()
+                    .into_iter()
+                    .map(move |w| (*id, w.rule_id().to_string(), w.justification().to_string()))
             })
             .collect()
     }

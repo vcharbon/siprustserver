@@ -5,7 +5,7 @@
 
 use media_harness::player::{Player, Script, Verb};
 use media_harness::{reference_clip, ClipName};
-use scenario_harness::{Dialog, WaiverScope};
+use scenario_harness::{Dialog, ServerTxn, WaiverScope};
 
 use b2bua::anchor::EARLY_DIALOGS_TRACKED;
 
@@ -89,14 +89,15 @@ async fn nothing_crosses(forked: &Forked, players: [&Player; 3]) {
 }
 
 /// The waivers of the cut [`nothing_crosses`] counts on the streams of
-/// alice and the winner, of what they sent up to the 200 that opens the
-/// side reaching the B2BUA, given once it has.
-fn waive_until_opened(forked: &Forked, [alice, winner, _]: [&Player; 3]) {
+/// alice and the winner, of what reached the relay up to the 200 to
+/// `opening`, the B2BUA's re-INVITE that opens the side, reaching the
+/// B2BUA, given once it has.
+fn waive_until_opened(forked: &Forked, [alice, winner, _]: [&Player; 3], opening: &ServerTxn) {
     let why = "the media rules hold the winner's answer in force on a side the core closed";
-    let opened = forked.anchored.received_by_the_b2bua("SIP/2.0 200");
     for player in [alice, winner] {
         let waiver = WaiverScope::rule("media-pass-through", why).on_party("relay");
-        forked.anchored.scene.h.waive(waiver.cut_until(opened).on_stream(player.ssrc()));
+        let waiver = waiver.cut_until_answered(opening.transaction());
+        forked.anchored.scene.h.waive(waiver.on_stream(player.ssrc()));
     }
 }
 
@@ -123,7 +124,7 @@ async fn a_closed_side_carries_nothing_until_the_callers_re_offer_opens_it() {
     reinvite.expect(200).await;
     dialog.ack(None).await;
     scene.bob.receive("ACK").await;
-    waive_until_opened(&forked, [&alice, &winner, &last]);
+    waive_until_opened(&forked, [&alice, &winner, &last], &uas);
     scene.h.advance(HOP).await;
     let heard = speak(&forked, [&alice, &winner, &last], [true, true, false]).await;
     assert_eq!(heard, [Some(ClipName::Bob), Some(ClipName::Alice), None], "open at the winner");
@@ -148,7 +149,7 @@ async fn a_closed_side_is_opened_by_the_callees_re_offer() {
     reinvite.expect(200).await;
     bobs.ack(None).await;
     scene.alice.receive("ACK").await;
-    waive_until_opened(&forked, [&alice, &winner, &last]);
+    waive_until_opened(&forked, [&alice, &winner, &last], &alices);
     scene.h.advance(HOP).await;
     let heard = speak(&forked, [&alice, &winner, &last], [true, true, false]).await;
     assert_eq!(heard, [Some(ClipName::Bob), Some(ClipName::Alice), None], "open at the winner");

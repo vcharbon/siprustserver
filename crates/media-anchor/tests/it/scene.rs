@@ -246,20 +246,6 @@ impl Anchored {
         self.named.names.lock().unwrap().len()
     }
 
-    /// The trace's instant, in milliseconds, the B2BUA received the latest
-    /// message whose first line starts with `first_line` so far: the bound
-    /// of a cut waiver ([`WaiverScope::cut_until`]) where that message
-    /// opens the way the B2BUA was right to withhold until.
-    ///
-    /// [`WaiverScope::cut_until`]: scenario_harness::WaiverScope::cut_until
-    pub fn received_by_the_b2bua(&self, first_line: &str) -> u64 {
-        let to_b2bua =
-            self.scene.h.wire_entries().into_iter().filter(|e| e.to == self.scene.b2bua.addr);
-        let matching = to_b2bua.filter(|e| e.raw.starts_with(first_line.as_bytes()));
-        let received = matching.filter_map(|e| e.received_ms).max();
-        received.unwrap_or_else(|| panic!("the B2BUA received no {first_line:?}"))
-    }
-
     /// The relay's id of the session the B2BUA last allocated, the call's.
     pub fn session(&self) -> SessionId {
         let names = self.named.names.lock().unwrap();

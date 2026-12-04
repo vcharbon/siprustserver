@@ -84,6 +84,12 @@ impl ServerTxn {
         &self.request
     }
 
+    /// The transaction the received request opened, as a cut waiver names
+    /// it ([`WaiverScope::cut_until_answered`](crate::WaiverScope::cut_until_answered)).
+    pub fn transaction(&self) -> crate::Transaction {
+        crate::Transaction::of(&self.request)
+    }
+
     /// Assert this received request matches `tmpl` under the tiered match model
     /// ([`MessageTemplate::match_inbound`]): tier-1 fields structural-only,
     /// remote-target headers compared by params modulo `opts.ignore_params`,

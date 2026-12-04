@@ -23,7 +23,9 @@ use b2bua_harness::{B2buaSut, B2buaSutBuilder};
 use media_harness::player::Player;
 use media_harness::ClipName;
 use media_relay_core::{Direction, Side};
-use scenario_harness::{expect_failure, ListenerQuality, RunReport, WaiverScope};
+use scenario_harness::{
+    expect_failure, ListenerQuality, RunReport, ServerTxn, Transaction, WaiverScope,
+};
 use sip_net::{SignalingNetwork, UdpPacket};
 use tokio::time::Instant;
 
@@ -80,39 +82,37 @@ fn waive_early_media(anchored: &Anchored, early_media: Option<&str>) {
 }
 
 /// The waiver of the relay's `cut-at-start` on `party`'s stream, whose way
-/// the route withholds before the answer, of the packets sent up to the
-/// instant the B2BUA received `opening`, the message that ends the
-/// withholding: the measure fails the cut it makes at the stream's start.
-/// A packet sent after it is owed, judged as any other.
-fn withheld(anchored: &Anchored, party: &Player, opening: &str) -> WaiverScope {
+/// the route withholds before the answer, of the packets that reached the
+/// relay up to the final response of `opening`, the B2BUA's INVITE toward
+/// the callee, reaching the B2BUA: the answer that ends the withholding.
+/// The measure fails the cut the relay makes at the stream's start; a
+/// packet that reached it after is owed, judged as any other.
+fn withheld(party: &Player, opening: Transaction) -> WaiverScope {
     let why = "the route withholds this party's media before the answer, unstated on the wire";
     let waiver = WaiverScope::rule("media-pass-through", why).on_party("relay");
-    waiver.cut_until(anchored.received_by_the_b2bua(opening)).on_stream(party.ssrc())
+    waiver.cut_until_answered(opening).on_stream(party.ssrc())
 }
 
 /// The waivers of the relay's `cut-at-start` on the streams of `alice`
 /// and `bob` whose way `policy` withholds and a `P-Early-Media` stating
-/// `early_media` lets (RFC 5009), each up to the 200 reaching the B2BUA,
-/// given once it has: a way the header closes is charged to the party that
-/// sends on it, and the relay owes nothing on it.
+/// `early_media` lets (RFC 5009), each up to the 200 to `invite` reaching
+/// the B2BUA, given once it has: a way the header closes is charged to the
+/// party that sends on it, and the relay owes nothing on it.
 fn waive_withheld_by(
     anchored: &Anchored,
     (policy, early_media): (MediaBeforeAnswer, Option<&str>),
     (alice, bob): (&Player, &Player),
+    invite: &ServerTxn,
 ) {
     let toward_bob = matches!(early_media, None | Some("sendrecv" | "recvonly"));
     let toward_alice = matches!(early_media, None | Some("sendrecv" | "sendonly"));
     if policy.from_caller == WITHHELD && toward_bob {
-        anchored.scene.h.waive(withheld(anchored, alice, ANSWERED));
+        anchored.scene.h.waive(withheld(alice, invite.transaction()));
     }
     if policy.from_callee == WITHHELD && toward_alice {
-        anchored.scene.h.waive(withheld(anchored, bob, ANSWERED));
+        anchored.scene.h.waive(withheld(bob, invite.transaction()));
     }
 }
-
-/// The first line of the callee's 200 to the INVITE: the answer that ends
-/// what a route withholds before it.
-const ANSWERED: &str = "SIP/2.0 200";
 
 /// A call routed under `policy`, bob's 183 stating `early_media`: before
 /// the 200 alice and bob hear `early`, and the relay counts as withheld
@@ -147,7 +147,7 @@ async fn crossing_before_the_answer(
 
     uas.respond(200, "OK").with_sdp(ANSWER).await;
     call.expect(200).await;
-    waive_withheld_by(&anchored, (policy, early_media), (&alice, &bob));
+    waive_withheld_by(&anchored, (policy, early_media), (&alice, &bob), &uas);
     let mut dialog = call.ack().await;
     scene.bob.receive("ACK").await;
     scene.h.advance(HOP).await;
@@ -320,7 +320,7 @@ async fn withheld_then(
     uas.respond(200, "OK").with_sdp(ANSWER).await;
     *opened.0.lock().unwrap() = Some(Instant::now() + HOP);
     call.expect(200).await;
-    waive_withheld_by(&anchored, (caller, None), (&alice, &bob));
+    waive_withheld_by(&anchored, (caller, None), (&alice, &bob), &uas);
     let mut dialog = call.ack().await;
     scene.bob.receive("ACK").await;
     talking.await.unwrap();
@@ -586,7 +586,7 @@ async fn a_reroute_replaces_the_policy_with_its_own() {
     assert_eq!(anchored.exchange(&alice, &bob).await, TOWARD_ALICE, "bob's attempt");
     first.respond(486, "Busy Here").await;
     scene.bob.receive("ACK").await;
-    scene.h.waive(withheld(&anchored, &alice, "SIP/2.0 486"));
+    scene.h.waive(withheld(&alice, first.transaction()));
 
     let mut second = carol.receive("INVITE").await;
     second.respond(183, "Session Progress").with_sdp(CAROL_ANSWER).await;
