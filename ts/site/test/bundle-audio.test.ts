@@ -1,9 +1,10 @@
 /**
  * A bundle's kept audio over the site: a stream's file the bundle's own
- * report names, of the shape mode and the synthetic audio, a regular file
- * under the bundle's own `media/`, served whole as `audio/wav`; every request
- * one guard refuses, a bare 404. Each refused bundle differs from the served
- * one in the one thing its guard reads, its file standing on disk.
+ * report names, of the shape mode and the synthetic audio, a regular file of
+ * one name under the bundle's own `media/`, reached through no link, served
+ * whole as `audio/wav`; every request one guard refuses, a bare 404. Each
+ * refused bundle differs from the served one in the one thing its guard
+ * reads, its file standing on disk.
  */
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -46,11 +47,20 @@ interface Bundle {
   readonly names?: (dir: string, outsideFile: string) => string
   /** What stands at `media/`: the bundle's own directory (default), a link to `outside`'s, or nothing. */
   readonly media?: "own" | "linked" | "none"
-  /** What stands at `media/stream-0.wav`: the file (default), a link to `outside`'s, a directory, or nothing. */
-  readonly file?: "file" | "linked" | "dir" | "none"
-  /** The report a link to `outside`'s. */
-  readonly linkedReport?: boolean
+  /**
+   * What stands at `media/stream-0.wav`: the file (default), a link to
+   * `outside`'s, a link to its sibling `stream-1.wav`, a second name of a file
+   * outside the bundle (a hard link), a directory, or nothing.
+   */
+  readonly file?: "file" | "linked" | "sibling" | "hard" | "dir" | "none"
+  /** The report a link to `outside`'s, or a second name of it. */
+  readonly linkedReport?: "soft" | "hard"
+  /** Spaces appended to the report, past what a report may weigh. */
+  readonly padded?: number
 }
+
+/** What a file outside every bundle holds, that a second name inside one may reach. */
+const ELSEWHERE = new TextEncoder().encode("not the kept audio")
 
 /** A session tree under `smoke`'s run 12, one cell per entry of `cells`, and a directory beside it holding the same files. */
 const tree = (cells: Readonly<Record<string, Bundle>>) => {
@@ -68,8 +78,10 @@ const tree = (cells: Readonly<Record<string, Bundle>>) => {
     const file = bundle.names?.(dir, outsideFile)
     if (file !== undefined) named.set(name, path.resolve(dir, file))
     const stated = file === undefined ? bundle.report ?? report() : report({}, file)
-    if (bundle.linkedReport === true) fs.symlinkSync(path.join(outside, "media.json"), path.join(dir, "media.json"))
-    else fs.writeFileSync(path.join(dir, "media.json"), JSON.stringify(stated))
+    const reportAt = path.join(dir, "media.json")
+    if (bundle.linkedReport === "soft") fs.symlinkSync(path.join(outside, "media.json"), reportAt)
+    else if (bundle.linkedReport === "hard") fs.linkSync(path.join(outside, "media.json"), reportAt)
+    else fs.writeFileSync(reportAt, JSON.stringify(stated) + " ".repeat(bundle.padded ?? 0))
     const media = bundle.media ?? "own"
     if (media === "linked") fs.symlinkSync(path.join(outside, "media"), path.join(dir, "media"))
     if (media !== "own") continue
@@ -79,7 +91,13 @@ const tree = (cells: Readonly<Record<string, Bundle>>) => {
     const standing = bundle.file ?? "file"
     if (standing === "file") fs.writeFileSync(at, WAV)
     if (standing === "linked") fs.symlinkSync(outsideFile, at)
+    if (standing === "sibling") fs.symlinkSync("stream-1.wav", at)
     if (standing === "dir") fs.mkdirSync(at)
+    if (standing === "hard") {
+      const elsewhere = path.join(outside, `${name}.bin`)
+      fs.writeFileSync(elsewhere, ELSEWHERE)
+      fs.linkSync(elsewhere, at)
+    }
   }
   return { sessions, outsideFile, named }
 }
@@ -107,9 +125,17 @@ describe("a campaign cell's kept audio", () => {
     removed: { file: "none" },
     "linked-media": { media: "linked" },
     "linked-file": { file: "linked" },
+    "linked-sibling": { file: "sibling" },
+    "second-name": { file: "hard" },
     "a-directory": { file: "dir" },
-    "linked-report": { linkedReport: true }
+    "linked-report": { linkedReport: "soft" },
+    "second-name-report": { linkedReport: "hard" },
+    "heavy-report": { padded: 64 * 1024 * 1024 }
   })
+  const run = path.join(sessions, "smoke", "run12")
+  fs.symlinkSync(path.join(run, "kept"), path.join(run, "linked-cell"))
+  fs.symlinkSync(run, path.join(sessions, "smoke", "run14"))
+  fs.symlinkSync(path.join(sessions, "smoke"), path.join(sessions, "linked-capture"))
   const config = values({ sessions })
   const audio = (cell: string, stream: string, headers?: Record<string, string>) =>
     fetchBytes(config, `/api/triage/smoke/cells/run12/${cell}/audio/${stream}`, headers)
@@ -124,6 +150,9 @@ describe("a campaign cell's kept audio", () => {
     const again = await audio("kept", "0", { "if-none-match": answer.headers["etag"] ?? "" })
     expect(again.status).toBe(304)
     expect(again.bytes.length).toBe(0)
+    const stale = await audio("kept", "0", { "if-none-match": "\"0-0\"" })
+    expect(stale.status).toBe(200)
+    expect([...stale.bytes]).toEqual([...WAV])
   })
 
   it("refuses a stream the report names no file of, its file on disk all the same", async () => {
@@ -147,10 +176,26 @@ describe("a campaign cell's kept audio", () => {
     refused(await audio("absolute", "0"))
   })
 
-  it("follows no link: neither a linked media directory, a linked file nor a linked report", async () => {
+  it("follows no link: neither a linked media directory, a linked file, one linked to its sibling, nor a linked report", async () => {
     refused(await audio("linked-media", "0"))
     refused(await audio("linked-file", "0"))
+    refused(await audio("linked-sibling", "0"))
     refused(await audio("linked-report", "0"))
+  })
+
+  it("reaches the cell through no link: neither a linked cell, a linked run nor a linked capture of the tree", async () => {
+    refused(await fetchBytes(config, "/api/triage/smoke/cells/run12/linked-cell/audio/0"))
+    refused(await fetchBytes(config, "/api/triage/smoke/cells/run14/kept/audio/0"))
+    refused(await fetchBytes(config, "/api/triage/linked-capture/cells/run12/kept/audio/0"))
+  })
+
+  it("serves no file or report of a second name, whose other name may stand outside the bundle", async () => {
+    refused(await audio("second-name", "0"))
+    refused(await audio("second-name-report", "0"))
+  })
+
+  it("refuses a report past what a report may weigh, whole and valid all the same", async () => {
+    refused(await audio("heavy-report", "0"))
   })
 
   it("refuses a named file the bundle no longer holds, and a directory at its name", async () => {
@@ -158,17 +203,25 @@ describe("a campaign cell's kept audio", () => {
     refused(await audio("a-directory", "0"))
   })
 
-  it("refuses a stream that is not digits, and a cell the study does not name", async () => {
-    for (const stream of ["x", "-1", "1e0", "0x0", "0.0", " 0", "1234567890"]) refused(await audio("kept", stream))
+  it("names each file by one stream index only, and refuses a cell the study does not name", async () => {
+    for (const stream of ["x", "-1", "1e0", "0x0", "0.0", " 0", "00", "01", "000000000", "1234567890"]) {
+      refused(await audio("kept", stream))
+    }
     refused(await audio("nowhere", "0"))
   })
 })
 
 describe("a run's kept audio", () => {
   it("serves a run bundle's file through the run root's link to the bundle, and refuses what a cell's would", async () => {
-    const { sessions } = tree({ kept: {}, "not-synthetic": { report: report({ audio: "captured" }) }, removed: { file: "none" } })
+    const { sessions } = tree({
+      kept: {},
+      "not-synthetic": { report: report({ audio: "captured" }) },
+      removed: { file: "none" },
+      "linked-media": { media: "linked" },
+      "second-name": { file: "hard" }
+    })
     const linked = scratch()
-    for (const name of ["kept", "not-synthetic", "removed"]) {
+    for (const name of ["kept", "not-synthetic", "removed", "linked-media", "second-name"]) {
       fs.symlinkSync(path.join(sessions, "smoke", "run12", name), path.join(linked, name))
     }
     const config = { ...values(), runRoots: [{ id: "replays", label: "Replays", path: linked }] }
@@ -180,6 +233,8 @@ describe("a run's kept audio", () => {
     refused(await audio("kept", "1"))
     refused(await audio("not-synthetic", "0"))
     refused(await audio("removed", "0"))
+    refused(await audio("linked-media", "0"))
+    refused(await audio("second-name", "0"))
     refused(await audio("nowhere", "0"))
   })
 })
