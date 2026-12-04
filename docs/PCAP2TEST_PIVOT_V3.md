@@ -780,8 +780,10 @@ for it plays one PCMU stream each way.
 - **The audio heard**: the site serves stream `<index>`'s file at
   `/api/triage/<capture>/cells/<run>/<cell>/audio/<index>` and `/api/runs/<id>/audio/<index>`,
   only where the bundle's own `media.json` states `shape` and `synthetic` and names
-  `media/stream-<index>.wav` on that stream, a regular file reached through no link; anything
-  else is a bare 404. The call's ladder plays them: `play call` starts each file at the
+  `media/stream-<index>.wav` on that stream, a regular file of one name reached through no
+  link, served from the handle the route checked; a campaign cell is found under its capture's
+  session tree only and reached through no link, a run through its run root's own link only;
+  anything else is a bare 404. The call's ladder plays them: `play call` starts each file at the
   stream's due instant plus `starts_after_due_ms`, what the caller hears on the left and the
   callee on the right, a control on each stream's start row plays it alone, a cursor follows
   the playback, and a row clicked while it plays moves it there.
