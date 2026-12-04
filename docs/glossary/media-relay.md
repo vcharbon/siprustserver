@@ -493,10 +493,11 @@ rtpengine 26.3.1.5.
   blocks its packets is learned from them all the same. Kernel forwarding
   and a translator that rebinds during the call were not measured.
 - **Payload types**: every description lists each static audio payload type
-  of RTP/AVP (RFC 3551 §6). The relay forwards a packet of a type the
-  descriptions do not list, a dynamic one (96 to 127) among them, and counts
-  it among the receiving stream's errors, beside the datagrams strict source
-  drops.
+  of RTP/AVP (RFC 3551 §6), and the opening's offer each dynamic number too
+  (96 to 127, RFC 3551 §3), the number alone. The relay takes a type as
+  known to the call once an offer lists it and takes none from an answer;
+  it forwards every packet as sent and counts a packet of a type no offer
+  listed among the sender's errors, beside the datagrams strict source drops.
 - **Release**: a `delete` by the caller tag, at once. Its statistics are the
   session's report: a side received what the relay received from its party
   (its tag's `stats`), and sent what the relay sent to it (`stats_out`).
