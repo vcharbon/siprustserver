@@ -2,8 +2,9 @@
  * A call's playback on Web Audio: each stream's file fetched and decoded on
  * the first play that needs it, then started at its place on the run's
  * clock through a stereo panner of its side; the whole call or one stream
- * alone, paused (the context suspended), resumed, stopped, sought. The
- * position is read off the context's clock. A file that does not fetch or
+ * alone, paused and stopped (the context suspended, a play or a resume
+ * waiting for that suspend before it resumes the context), resumed, sought.
+ * The position is read off the context's clock. A file that does not fetch or
  * decode marks its stream missing and plays without it; nothing is thrown.
  * The context is made on the first play, so nothing sounds before a click.
  */
@@ -74,10 +75,11 @@ export class CallPlayback {
   private readonly buffers = new Map<number, BufferLike>()
   private readonly files = new Map<number, FileState>()
   private started: Started[] = []
-  private current: PlayState ={ kind: "stopped" }
+  private current: PlayState = { kind: "stopped" }
   private anchorUs = 0
   private anchorSec = 0
   private generation = 0
+  private suspending: Promise<void> = Promise.resolve()
 
   constructor(plan: CallAudioPlan, deps: PlaybackDeps, onChange: () => void) {
     this.plan = plan
@@ -131,6 +133,8 @@ export class CallPlayback {
       this.onChange()
       return
     }
+    await this.suspending
+    if (generation !== this.generation) return
     if (context.state === "suspended") await context.resume().catch(() => undefined)
     if (generation !== this.generation) return
     this.current = { kind: "playing", solo, ...span }
@@ -143,16 +147,18 @@ export class CallPlayback {
     const play = this.current
     if (play.kind !== "playing" || this.context === undefined) return
     this.current = { ...play, kind: "paused" }
-    await this.context.suspend().catch(() => undefined)
+    await this.suspend(this.context)
     this.onChange()
   }
 
   /** Resumes what was paused from where it was. */
   async resume(): Promise<void> {
     const play = this.current
-    if (play.kind !== "paused" || this.context === undefined) return
+    const context = this.context
+    if (play.kind !== "paused" || context === undefined) return
     this.current = { ...play, kind: "playing" }
-    await this.context.resume().catch(() => undefined)
+    await this.suspending
+    await context.resume().catch(() => undefined)
     this.onChange()
   }
 
@@ -169,9 +175,10 @@ export class CallPlayback {
     this.onChange()
   }
 
-  /** Stops what plays; the files stay decoded. */
+  /** Stops what plays and suspends the context, which the next play resumes; the files stay decoded. */
   stop(): void {
     this.halt()
+    if (this.context !== undefined) void this.suspend(this.context)
     this.onChange()
   }
 
@@ -197,6 +204,11 @@ export class CallPlayback {
     this.generation++
     this.stopSources()
     this.current = { kind: "stopped" }
+  }
+
+  private suspend(context: ContextLike): Promise<void> {
+    this.suspending = context.suspend().catch(() => undefined)
+    return this.suspending
   }
 
   private ensureContext(): ContextLike {
