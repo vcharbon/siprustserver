@@ -74,7 +74,11 @@ impl HomeBinds {
 pub(crate) fn configure(config: &mut B2buaConfig, homes: &BoundHomes) {
     config.homes = homes
         .iter()
-        .map(|(name, at)| Home { name: name.clone(), ip: at.ip().to_string(), port: at.port() })
+        .map(|(name, at)| {
+            let ip =
+                at.ip().try_into().unwrap_or_else(|refused| panic!("a test's home: {refused}"));
+            Home { name: name.clone(), ip, port: at.port() }
+        })
         .collect();
 }
 

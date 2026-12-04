@@ -19,6 +19,7 @@ mod released;
 mod repeats;
 mod setup;
 mod sides;
+mod spelling;
 mod straggler;
 mod transfer;
 mod wrong_home;

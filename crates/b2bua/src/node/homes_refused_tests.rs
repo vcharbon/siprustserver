@@ -26,7 +26,7 @@ const SOUTH: ([u8; 4], u16) = ([198, 51, 100, 10], 5060);
 fn config() -> B2buaConfig {
     let home = |name: &str, (ip, port): ([u8; 4], u16)| Home {
         name: name.into(),
-        ip: SocketAddr::from((ip, port)).ip().to_string(),
+        ip: SocketAddr::from((ip, port)).ip().try_into().expect("a home address"),
         port,
     };
     B2buaConfig {

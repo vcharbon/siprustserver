@@ -15,8 +15,16 @@ fn two_homes() -> B2buaConfig {
         sip_local_ip: "192.0.2.10".into(),
         sip_local_port: 5060,
         homes: vec![
-            Home { name: "inner".into(), ip: "192.0.2.10".into(), port: 5060 },
-            Home { name: "outer".into(), ip: "198.51.100.10".into(), port: 5080 },
+            Home {
+                name: "inner".into(),
+                ip: "192.0.2.10".parse().expect("an address"),
+                port: 5060,
+            },
+            Home {
+                name: "outer".into(),
+                ip: "198.51.100.10".parse().expect("an address"),
+                port: 5080,
+            },
         ],
         ..B2buaConfig::default()
     }

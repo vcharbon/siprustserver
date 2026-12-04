@@ -150,9 +150,12 @@ const OUTER: (&str, u16) = ("198.51.100.10", 5080);
 /// The turn of a node of two homes on the callee's 487 sent from `sender`,
 /// arriving on its second home, unmatched by the layer.
 fn turn_on_the_outer_home(sender: (&str, u16)) -> HandlerResult {
-    let outer = b2bua_sdk::config::Home { name: "outer".into(), ip: OUTER.0.into(), port: OUTER.1 };
-    let inner =
-        b2bua_sdk::config::Home { name: "inner".into(), ip: "127.0.0.1".into(), port: 5091 };
+    let home = |name: &str, ip: &str, port| b2bua_sdk::config::Home {
+        name: name.into(),
+        ip: ip.parse().expect("an address"),
+        port,
+    };
+    let (outer, inner) = (home("outer", OUTER.0, OUTER.1), home("inner", "127.0.0.1", 5091));
     let config = B2buaConfig { homes: vec![inner, outer], ..config() };
     let rules = default_rules();
     let obligations = ObligationSet::core();

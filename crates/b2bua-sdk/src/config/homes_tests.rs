@@ -1,7 +1,11 @@
 use super::*;
 
+fn address(text: &str) -> HomeAddress {
+    text.parse().unwrap_or_else(|refused| panic!("{text}: {refused}"))
+}
+
 fn home(name: &str, ip: &str, port: u16) -> Home {
-    Home { name: name.to_string(), ip: ip.to_string(), port }
+    Home { name: name.to_string(), ip: address(ip), port }
 }
 
 fn two_homes() -> B2buaConfig {
@@ -50,11 +54,73 @@ fn the_first_home_is_the_nodes_own_address() {
     assert!(refused.contains("\"outer\" at 198.51.100.10:5080 is the first home"), "{refused}");
 }
 
+/// The first home named states the node's own address as the node writes
+/// it, whatever spelling the home was read from: a node of one home's bytes.
 #[test]
-fn two_homes_of_one_name_or_one_address_are_refused() {
+fn the_first_home_by_its_name_states_the_nodes_own_address() {
+    let mut config = two_homes();
+    config.sip_local_ip = "2001:0db8::10".to_string();
+    config.homes[0] = home("inner", "[2001:db8:0::10]", 5060);
+    assert!(config.validate_homes().is_ok(), "one address in two spellings");
+    assert_eq!(config.home_address(Some("inner")), ("2001:0db8::10", 5060));
+    assert_eq!(config.home_address(None), ("2001:0db8::10", 5060));
+}
+
+#[test]
+fn a_home_address_is_read_once_to_its_canonical_text() {
+    for (text, canonical) in [
+        ("198.51.100.10", "198.51.100.10"),
+        ("::ffff:198.51.100.10", "198.51.100.10"),
+        ("[::ffff:198.51.100.10]", "198.51.100.10"),
+        ("2001:0db8:0::10", "2001:db8::10"),
+        ("[2001:db8::10]", "2001:db8::10"),
+    ] {
+        let read = address(text);
+        assert_eq!(read.as_str(), canonical, "{text}");
+        assert_eq!(read.ip(), canonical.parse::<IpAddr>().expect("canonical"), "{text}");
+    }
+    let mut config = two_homes();
+    config.homes[1] = home("outer", "::ffff:198.51.100.10", 5080);
+    assert_eq!(config.home_address(Some("outer")), ("198.51.100.10", 5080), "one spelling stated");
+}
+
+#[test]
+fn a_name_unbalanced_brackets_or_a_bracketed_ipv4_address_is_no_home_address() {
+    for (text, why) in [
+        ("sbc.example.invalid", "states no IP address"),
+        ("[2001:db8::10", "unbalanced brackets"),
+        ("2001:db8::10]", "unbalanced brackets"),
+        ("[]", "states no IP address"),
+        ("[192.0.2.10]", "brackets an IPv4 address"),
+    ] {
+        let refused = text.parse::<HomeAddress>().expect_err(text);
+        assert!(refused.contains(why), "{text}: {refused}");
+    }
+}
+
+#[test]
+fn a_wildcard_multicast_or_broadcast_address_in_any_spelling_is_no_home_address() {
+    for (text, why) in [
+        ("0.0.0.0", "a wildcard"),
+        ("::", "a wildcard"),
+        ("[::]", "a wildcard"),
+        ("::ffff:0.0.0.0", "a wildcard"),
+        ("224.0.0.1", "a group address"),
+        ("ff02::1", "a group address"),
+        ("::ffff:239.1.2.3", "a group address"),
+        ("255.255.255.255", "a group address"),
+        ("::ffff:255.255.255.255", "a group address"),
+    ] {
+        let refused = text.parse::<HomeAddress>().expect_err(text);
+        assert!(refused.contains(why), "{text}: {refused}");
+    }
+}
+
+#[test]
+fn two_homes_of_one_name_or_one_address_in_any_spelling_are_refused() {
     let mut config = two_homes();
     config.homes.push(home("outer", "203.0.113.10", 5060));
-    config.homes.push(home("third", "198.51.100.10", 5080));
+    config.homes.push(home("third", "::ffff:198.51.100.10", 5080));
     let refused = config.validate_homes().expect_err("a name and an address twice");
     assert!(refused.contains("home name \"outer\" names two homes"), "{refused}");
     assert!(refused.contains("homes \"outer\" and \"third\" share the address"), "{refused}");
@@ -64,7 +130,7 @@ fn two_homes_of_one_name_or_one_address_are_refused() {
 fn home_addresses_are_compared_as_addresses() {
     let mut config = two_homes();
     config.sip_local_ip = "2001:db8::10".to_string();
-    config.homes[0].ip = "[2001:db8:0::10]".to_string();
+    config.homes[0] = home("inner", "[2001:db8:0::10]", 5060);
     config.homes.push(home("third", "2001:0db8::10", 5060));
     let refused = config.validate_homes().expect_err("one address written twice");
     assert!(!refused.contains("is the first home"), "the first home's address: {refused}");
@@ -73,21 +139,26 @@ fn home_addresses_are_compared_as_addresses() {
     assert_eq!(config.home_at("2001:db8:0:0::10", 5060), Some(0));
 }
 
+/// A host read off a message that is a home's address in another spelling,
+/// IPv4-mapped included, is that home's; the node's own address so written
+/// is the first home's.
 #[test]
-fn a_home_is_named_and_states_an_ip_address_no_wildcard() {
+fn a_host_naming_a_home_in_another_spelling_is_that_homes() {
+    let config = two_homes();
+    assert_eq!(config.home_at("::ffff:198.51.100.10", 5080), Some(1));
+    assert_eq!(config.home_at("[::ffff:198.51.100.10]", 5080), Some(1));
+    assert_eq!(config.home_at("::ffff:192.0.2.10", 5060), Some(0));
+    assert_eq!(config.home_at("::ffff:198.51.100.11", 5080), None);
+}
+
+#[test]
+fn a_home_is_named_and_has_a_port() {
     let mut config = two_homes();
     config.homes.push(home("", "203.0.113.10", 5060));
-    config.homes.push(home("any", "0.0.0.0", 5060));
-    config.homes.push(home("any6", "::", 5062));
-    config.homes.push(home("named", "sbc.example.invalid", 5060));
-    let refused = config.validate_homes().expect_err("four findings");
+    config.homes.push(home("portless", "203.0.113.11", 0));
+    let refused = config.validate_homes().expect_err("two findings");
     assert!(refused.contains("the home at 203.0.113.10:5060 has an empty name"), "{refused}");
-    assert!(refused.contains("home \"any\" at 0.0.0.0 is a wildcard"), "{refused}");
-    assert!(refused.contains("home \"any6\" at :: is a wildcard"), "{refused}");
-    assert!(
-        refused.contains("home \"named\" at \"sbc.example.invalid\" states no IP"),
-        "{refused}"
-    );
+    assert!(refused.contains("home \"portless\" at 203.0.113.11 states port 0"), "{refused}");
 }
 
 #[test]

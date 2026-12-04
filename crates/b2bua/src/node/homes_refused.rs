@@ -2,7 +2,7 @@
 //! ([`B2buaCore::spawn_homed`](super::B2buaCore::spawn_homed),
 //! [`B2buaCore::spawn`](super::B2buaCore::spawn)).
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 
 use crate::config::B2buaConfig;
 
@@ -56,16 +56,17 @@ pub(super) fn check_one_endpoint(config: &B2buaConfig) -> Result<(), HomesRefuse
 
 /// Each of `bound`, the local addresses of a worker's endpoints in their
 /// homes' order, is its home's under `config`: the home's port, and its IP
-/// address unless bound to a wildcard, which names no address to compare.
+/// address unless bound to a wildcard, which names no address to compare;
+/// an IPv4-mapped IPv6 address is the IPv4 one.
 pub(super) fn check_bound(
     config: &B2buaConfig,
     bound: impl Iterator<Item = SocketAddr>,
 ) -> Result<(), HomesRefused> {
     for (home, bound) in config.homes.iter().zip(bound) {
-        let ip = home.ip.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>().ok();
-        let same_ip = bound.ip().is_unspecified() || ip == Some(bound.ip());
+        let ip = bound.ip().to_canonical();
+        let same_ip = ip.is_unspecified() || ip == home.ip.ip();
         if bound.port() != home.port || !same_ip {
-            let stated = format!("{}:{}", home.ip, home.port);
+            let stated = SocketAddr::new(home.ip.ip(), home.port).to_string();
             return Err(HomesRefused::Bound { home: home.name.clone(), stated, bound });
         }
     }

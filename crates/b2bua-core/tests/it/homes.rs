@@ -19,9 +19,13 @@ const OUTER: &str = "198.51.100.10";
 /// `config` serving its own address as the inner home and [`OUTER`] as the
 /// outer one.
 fn two_homes(config: &mut B2buaConfig) {
-    let inner =
-        Home { name: "inner".into(), ip: config.sip_local_ip.clone(), port: config.sip_local_port };
-    config.homes = vec![inner, Home { name: "outer".into(), ip: OUTER.into(), port: 5080 }];
+    let home = |name: &str, ip: &str, port| Home {
+        name: name.into(),
+        ip: ip.parse().expect("an address"),
+        port,
+    };
+    let inner = home("inner", &config.sip_local_ip, config.sip_local_port);
+    config.homes = vec![inner, home("outer", OUTER, 5080)];
 }
 
 /// `driver` on a node of two homes, bob's leg dialled on the outer one.

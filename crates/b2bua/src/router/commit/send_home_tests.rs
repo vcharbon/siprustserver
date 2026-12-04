@@ -17,7 +17,11 @@ use crate::initial_invite::build_initial_call;
 /// A node whose first home is north, at its own address, and whose second
 /// is south.
 fn two_homes() -> B2buaConfig {
-    let home = |name: &str, ip: &str| Home { name: name.into(), ip: ip.into(), port: 5060 };
+    let home = |name: &str, ip: &str| Home {
+        name: name.into(),
+        ip: ip.parse().expect("an address"),
+        port: 5060,
+    };
     B2buaConfig {
         sip_local_ip: "192.0.2.10".into(),
         sip_local_port: 5060,
