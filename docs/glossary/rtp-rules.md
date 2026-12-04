@@ -63,6 +63,7 @@ crossed.
 A packet in an element that the element must forward: the trace saw it reach the element, it
 passed the rules against the signalling, and at its arrival its sender is the peer in force for
 the port it reached and both of the element's legs (that port, the port paired with it) hold,
+each by the end its leg's offerer follows then (never an answer given aside or displaced),
 with no exchange under way and not ended past the grace, the far leg open toward its peer. An
 exchange is under way from its offer's send, or from the send of the later answer that opens
 it, until both ends know its outcome, plus the grace. Kept, it is not-forwarded, charged to the

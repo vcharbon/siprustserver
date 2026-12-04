@@ -61,6 +61,15 @@ packet's source.
   test, and is a note when screening, where a capture may miss a session's end. It is judged on
   the packets reaching the port; a session with an offer never answered nor refused, and no end,
   stays live and would make a later session on its port shared.
+- **The dialog attached on a relay's caller side** is read from that leg's signalling alone. A
+  relay that anchors a forked call states its own address to the caller in every early dialog it
+  relays, so a fork that comes in force on the callee's leg by a new address (a provisional that
+  moves it) changes nothing the caller's leg shows: read on its own, that leg may keep another
+  dialog in force, a fork's `inactive` among them. What the relay owes and withholds toward the
+  caller follows that leg's own reading (the two legs share no header, as below): a relay that
+  keeps what such a fork sends toward the caller is then charged nothing, and one that forwards
+  it is charged nothing either. Under an origin the relay owns, its copy of the moving
+  provisional repeats the earlier one byte for byte, and the run folds it as a retransmission.
 - **A sender's session.** A packet belongs to the session live for its sender at its send: of
   the sessions whose ends state its two addresses, one holding both in force then and not ended
   past the grace, before an ended one. A later call from the addresses an ended call stated is
@@ -92,8 +101,8 @@ packet's source.
 - **A strict relay keeps an unstated source's packet.** The packet is not entitled: dropped, a
   note; the unstated source itself is `media-address` / unstated, charged to its sender.
 - **A relay withholds toward a closed direction.** A packet reaches the relay while the
-  exchange in force for the relay's end toward its taker, at its arrival or the millisecond
-  before, does not send to a taker that receives (a hold, at the instant the relay is told of
+  exchange in force for the relay's end toward its taker, one its offerer follows, at its
+  arrival or the millisecond before, does not send to a taker that receives (a hold, at the instant the relay is told of
   it or of the resume): the relay keeps it, and the gap its later copies show is a loss, a
   note. The tolerance's grace does not widen that window. A packet the relay keeps while an
   exchange is under way, or within the grace after it, is not owed: no `not-forwarded`; kept
@@ -119,7 +128,17 @@ packet's source.
   packets drops them, a note. A relay that forwards them is charged nothing for it: its copies
   are judged by their addresses, and the relay's side toward the caller is in force. Forwarded
   beside the fork in force, they interleave two sources on the caller's path: `media-ssrc` /
-  interleaved, charged to the relay.
+  interleaved, charged to the relay. A dialog displaced stands aside from that instant, and one
+  ended by its 199 or by a failure final to the INVITE leaves the session: what its fork sends
+  after is `media-lifetime` / after-end.
+- **The caller of a forked INVITE before the 2xx.** The relay states one early dialog of its own
+  to her for each fork, each at its side toward her; which one the relay attached she cannot
+  see. She is charged `media-direction` only where no live early dialog of her leg lets her
+  send, each by its own answer narrowed by its own `P-Early-Media` (a dialog that a 199 ended no
+  longer lets her); from the 2xx's delivery the answering dialog alone does. What the relay owes
+  and withholds on its side toward her follows the dialog attached on her leg: one aside there
+  (`inactive`, say) withholds nothing, so a gap in the relay's copies toward her gates, and one
+  displaced owes nothing.
 - **A 2xx that answers otherwise than the early answer** (a `P-Early-Media` other than
   `sendrecv`, another dialog winning, another description): the 2xx opens an exchange at its
   own send. Until then the early answer in force holds, settled from its delivery plus the
