@@ -42,6 +42,7 @@ import {
 import { Api } from "@sip/site/api"
 import { AttachmentFile } from "@sip/site/attachment-file"
 import { AttachmentReads } from "@sip/site/attachments"
+import { BundleAudio } from "@sip/site/bundle-audio"
 import { Campaign } from "@sip/site/campaign"
 import { CampaignCases } from "@sip/site/campaign-cases"
 import { Catalog } from "@sip/site/catalog"
@@ -89,9 +90,10 @@ const ServerLayer = Layer.unwrap(
   Effect.gen(function*() {
     const config = yield* ViewerConfig.Service
     yield* Effect.logInfo(`site on ${config.publicUrl} (bound to ${config.bind} port ${config.port}) · config ${config.configPath}`)
-    return HttpRouter.serve(Layer.mergeAll(ApiRoutes, AttachmentFile.layer, LlmsRoute, ShellRoutes, StaticRoutes, Compression), {
-      routerConfig
-    }).pipe(Layer.provide(NodeHttpServer.layer(createServer, { port: config.port, host: config.bind })))
+    return HttpRouter.serve(
+      Layer.mergeAll(ApiRoutes, AttachmentFile.layer, BundleAudio.layer, LlmsRoute, ShellRoutes, StaticRoutes, Compression),
+      { routerConfig }
+    ).pipe(Layer.provide(NodeHttpServer.layer(createServer, { port: config.port, host: config.bind })))
   })
 )
 

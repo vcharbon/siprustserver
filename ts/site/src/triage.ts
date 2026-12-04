@@ -395,6 +395,12 @@ export interface Interface {
     session: string,
     cell: string
   ) => Effect.Effect<StudyCellDetail, NotFound>
+  /** The bundle directory of the cell {@link Interface.cell} reads, addressed the same way; nothing of it read. */
+  readonly cellDir: (
+    capture: string,
+    session: string,
+    cell: string
+  ) => Effect.Effect<string, NotFound>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@sip/site/Triage") {}
@@ -1122,7 +1128,7 @@ export const layer = Layer.effect(
      * study listed, never paths (`./segment.ts`), so a bundle outside this
      * capture's workdir cannot be addressed.
      */
-    const cell = Effect.fn("Triage.cell")(function*(capture: string, session: string, name: string) {
+    const cellDir = Effect.fn("Triage.cellDir")(function*(capture: string, session: string, name: string) {
       const triage = config.triage
       if (triage === undefined || !areSegments(capture, session, name)) {
         return yield* new NotFound({ id: `${capture}/${session}/${name}`, accepted: triageForms.cell })
@@ -1133,11 +1139,16 @@ export const layer = Layer.effect(
       )
       const dir = path.join(runDir, name)
       if (!(yield* isDir(dir))) return yield* new NotFound({ id: `${capture}/${session}/${name}`, accepted: triageForms.cell })
+      return dir
+    })
+
+    const cell = Effect.fn("Triage.cell")(function*(capture: string, session: string, name: string) {
+      const dir = yield* cellDir(capture, session, name)
       const detail = yield* readCellDetail(dir, name)
       return { ...detail, verifications: yield* verificationsOf(session, detail.verdict) } satisfies StudyCellDetail
     })
 
-    return Service.of({ queue, study, flowsEnvelope, flowsLegs, cell })
+    return Service.of({ queue, study, flowsEnvelope, flowsLegs, cell, cellDir })
   })
 )
 

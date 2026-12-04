@@ -157,6 +157,8 @@ export interface Interface {
   ) => Effect.Effect<CaseSourceWindow, NotFound>
   readonly listRuns: Effect.Effect<readonly RunSummary[]>
   readonly readRun: (id: string) => Effect.Effect<RunDetail, NotFound>
+  /** The bundle directory of the run {@link Interface.readRun} reads by `id`; nothing of it read. */
+  readonly runDir: (id: string) => Effect.Effect<string, NotFound>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@sip/site/Catalog") {}
@@ -622,12 +624,19 @@ export const layer = Layer.effect(
         }))
     })
 
-    const readRun = Effect.fn("Catalog.readRun")(function*(id: string) {
+    const locateRun = Effect.fn("Catalog.locateRun")(function*(id: string) {
       const locations = yield* locateRuns()
       const location = locations.find(
         (entry) => `${entry.rootId}${ID_SEPARATOR}${entry.runId}` === id
       )
       if (location === undefined) return yield* new NotFound({ id })
+      return location
+    })
+
+    const runDir = (id: string) => Effect.map(locateRun(id), (location) => location.dir)
+
+    const readRun = Effect.fn("Catalog.readRun")(function*(id: string) {
+      const location = yield* locateRun(id)
       const files = yield* legFiles(location.dir)
       const recording: Record<string, string> = {}
       for (const file of files) {
@@ -653,7 +662,7 @@ export const layer = Layer.effect(
       } satisfies RunDetail
     })
 
-    return Service.of({ listCases, readCase, readCaseSource, readCaseSourceLegs, listRuns, readRun })
+    return Service.of({ listCases, readCase, readCaseSource, readCaseSourceLegs, listRuns, readRun, runDir })
   })
 )
 
