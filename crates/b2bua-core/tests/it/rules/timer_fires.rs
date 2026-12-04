@@ -91,6 +91,7 @@ fn no_answer_fire_on_own_pending_leg_fires_despite_other_leg_confirmed() {
 /// The executor applying `actions` to `call` on a caller-side event.
 fn executed(call: &call::Call, actions: &[RuleAction]) -> HandlerResult {
     let event = CallEvent::Cancelled {
+        home: 0,
         call_id: call.a_leg.call_id.clone(),
         from_tag: call.a_leg_invite.from_tag.clone(),
         invite_cseq: None,
@@ -192,6 +193,7 @@ fn begin_termination_scrubs_per_leg_no_answer_entries() {
     let no_answer = TimerKey::leg(TimerType::NoAnswer, "b-1");
     call::helpers::arm_timer(&mut call, no_answer.clone(), 5_000);
     let event = CallEvent::Cancelled {
+        home: 0,
         call_id: call.a_leg.call_id.clone(),
         from_tag: call.a_leg_invite.from_tag.clone(),
         invite_cseq: None,

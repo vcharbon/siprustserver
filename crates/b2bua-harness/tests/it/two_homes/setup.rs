@@ -32,6 +32,32 @@ async fn a_cancel_before_the_answer_reaches_the_dialled_leg_on_its_home() {
     run.finish().await;
 }
 
+/// The layer holds the answers to the caller's CANCEL until the turn that
+/// takes it releases them, on the home her INVITE arrived on: a caller of
+/// the second home gets her 200 and 487 from it.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_of_a_caller_on_the_second_home_is_answered_from_it() {
+    let run = TwoHomes::start("two-homes-cancel-on-the-second", |p| {
+        HomeRoutes::new(NORTH).route(SOUTH, p.alice, NORTH)
+    })
+    .await;
+    let (alice, bob) = (&run.alice, &run.bob);
+    let through = run.sut.home_addr(SOUTH);
+    let mut call = bob.invite(alice).with_sdp(OFFER_SDP).through(through).send().await;
+    let mut uas = alice.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    let mut cancel = call.cancel().await;
+    cancel.expect(200).await;
+    let mut at_alice = alice.receive("CANCEL").await;
+    assert_eq!(via_at(at_alice.request().top_via()), HOME_NORTH, "the CANCEL at alice");
+    at_alice.respond(200, "OK").await;
+    uas.respond(487, "Request Terminated").await;
+    alice.receive("ACK").await;
+    call.expect(487).await;
+    run.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_2xx_crossing_the_cancel_is_acked_and_ended_from_the_dialled_legs_home() {
     let run = TwoHomes::start("two-homes-2xx-crossing-cancel", |p| {

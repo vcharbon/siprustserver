@@ -109,6 +109,7 @@ pub(super) fn execute_with(
     actions: &[RuleAction],
 ) -> HandlerResult {
     let event = CallEvent::Cancelled {
+        home: 0,
         call_id: call.a_leg.call_id.clone(),
         from_tag: call.a_leg_invite.from_tag.clone(),
         invite_cseq: None,

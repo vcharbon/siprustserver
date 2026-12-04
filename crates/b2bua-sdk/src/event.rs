@@ -48,6 +48,9 @@ pub enum CallEvent {
         /// records them at, however long the event waits behind the call's
         /// running turn.
         at_ms: i64,
+        /// The place among the node's homes of the one the cancelled
+        /// INVITE's transaction lives on, which its held answers leave from.
+        home: u8,
     },
     /// A client transaction (b-leg INVITE, BYE, …) timed out with no final.
     Timeout {
