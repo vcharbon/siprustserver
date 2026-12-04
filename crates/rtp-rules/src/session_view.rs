@@ -3,8 +3,9 @@
 //! but for the answer of a dialog the offerer does not follow, for the
 //! offerer from the answer's delivery; a refused or unanswered one changes
 //! nothing. An address is in force for an end over windows: those
-//! of each exchange that held for it, until the next one held plus the
-//! grace, and those its offers state while they wait for their outcome
+//! of each exchange that held for it, until the next one held, or the last
+//! one's dialog end where it is an answer the offerer does not follow, plus
+//! the grace, and those its offers state while they wait for their outcome
 //! (§8.3.1: the offerer listens on a new address from its offer's send).
 
 use std::collections::BTreeMap;
@@ -136,7 +137,8 @@ impl SessionView {
                 .enumerate()
                 .map(|(i, e)| {
                     let next = end.epochs.get(i.saturating_add(1)).map(|n| n.from_ms);
-                    (*e, next.map_or(NEVER, |n| n.saturating_add(grace_ms)))
+                    let until = next.or_else(|| dialog_left(session, &end.name, *e));
+                    (*e, until.map_or(NEVER, |n| n.saturating_add(grace_ms)))
                 })
                 .collect();
             for (epoch, until_ms) in held {
@@ -276,6 +278,15 @@ fn hold(ends: &mut [End], index: usize, exchange: &Exchange, grace_ms: u64) {
     if let Some(e) = ends.get_mut(answerer) {
         e.peer.extend(waiting(offer.known_ms(), answerer_closes));
     }
+}
+
+/// When `party`, an end `epoch` holds for, knew its dialog ended, where
+/// `epoch`'s exchange is an answer the offerer does not follow whose dialog
+/// ended ([`Exchange::dialog_ended`]).
+fn dialog_left(session: &Session, party: &str, epoch: Epoch) -> Option<u64> {
+    let exchange = session.exchanges.get(epoch.exchange)?;
+    let ended = exchange.dialog_ended.as_ref().filter(|_| !exchange.holds_offerer())?;
+    Some(ended.for_party(party))
 }
 
 /// The addresses `d` states.
