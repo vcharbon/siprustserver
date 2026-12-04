@@ -46,8 +46,10 @@ impl AgentMedia {
     /// next even RTP port of the agent's address, its sends watched by the
     /// run's ledger. Returns the address it receives RTP at. A run binds the
     /// media of three agents at most, one per distinct clip, and only on the
-    /// paused clock: a fourth, or a bind on a clock that is not paused, is
-    /// refused with a message that says so.
+    /// paused clock unless its media goes outside the recording
+    /// ([`Harness::media_outside`](crate::Harness::media_outside)): a fourth,
+    /// or a bind on a clock that is not paused, is refused with a message
+    /// that says so.
     pub async fn bind(&self) -> SocketAddr {
         let voices = self.run().built();
         if let Some(voice) = voices.voice_of(&self.agent) {
@@ -79,7 +81,8 @@ impl AgentMedia {
     /// Its descriptions state `stated` from now in place of the address
     /// it receives RTP at: a party behind an address translator states its
     /// private address while its packets leave from and arrive at
-    /// [`addr`](Self::addr), the translator's.
+    /// [`addr`](Self::addr), the translator's. Refused once the agent wrote
+    /// a description: a call states one address from its first offer.
     #[track_caller]
     pub fn state_address(&self, stated: SocketAddr) {
         self.voice().state_at(stated);

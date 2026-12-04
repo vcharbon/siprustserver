@@ -3,16 +3,19 @@
 //! media binds on the recording's outside view, so what it exchanges with a
 //! party no bind of the run holds is on the media plane and none of it SIP,
 //! and an agent's media binds on a clock that is not paused. The fabric is
-//! the simulated one, the relay a bare bind on it; the binds on a clock that
-//! is not paused run under the wall clock.
+//! the simulated one, the relay and the translator bare binds on it; the
+//! binds on a clock that is not paused run under the wall clock, and a
+//! hangup there waits on it until each listener heard one clip.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use layer_harness::TransportKind;
+use layer_harness::{NetworkTag, TransportKind};
+use rtp_rules::Tolerance;
 use rtp_trace::Fate;
 use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
-use scenario_harness::Harness;
+use scenario_harness::callflow::{self, Call};
+use scenario_harness::{Harness, WaiverScope};
 use sip_clock::Clock;
 use sip_net::{BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::SimulatedSignalingNetwork;
@@ -20,6 +23,12 @@ use sip_net_testkit::SimulatedSignalingNetwork;
 /// Carol's media and the relay outside the run (RFC 5737).
 const CAROL: &str = "192.0.2.30:49170";
 const RELAY: &str = "192.0.2.40:49170";
+
+/// Alice's and bob's signalling, and bob's address translator outside the
+/// run (RFC 5737).
+const ALICE: &str = "192.0.2.10:5060";
+const BOB: &str = "192.0.2.20:5060";
+const TRANSLATOR: &str = "192.0.2.50:49170";
 
 fn rtp(seq: u16) -> Vec<u8> {
     let header = RtpHeader {
@@ -48,16 +57,21 @@ fn wall_clock_run(name: &str, fabric: Arc<SimulatedSignalingNetwork>) -> Harness
     )
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_player_of_an_outside_run_records_what_it_exchanges_with_a_relay_outside_it() {
-    let fabric = Arc::new(SimulatedSignalingNetwork::new(1));
-    let h = Harness::with_network_and_clock(
-        "media-outside-player",
-        fabric.clone(),
+/// A run on the simulated fabric `fabric` under the paused clock.
+fn paused_run(name: &str, fabric: Arc<SimulatedSignalingNetwork>) -> Harness {
+    Harness::with_network_and_clock(
+        name,
+        fabric,
         Clock::test_at(0),
         TransportKind::Fake,
         Duration::from_secs(1),
-    );
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_player_of_an_outside_run_records_what_it_exchanges_with_a_relay_outside_it() {
+    let fabric = Arc::new(SimulatedSignalingNetwork::new(1));
+    let h = paused_run("media-outside-player", fabric.clone());
     h.media_outside();
     let relay = fabric.bind_udp(BindUdpOpts::new(RELAY.parse().unwrap(), 16)).await.unwrap();
     let carol = h.media_player("carol", CAROL).await;
@@ -105,4 +119,76 @@ async fn a_run_goes_outside_only_before_its_first_media_bind() {
     let h = Harness::new("media-outside-late");
     let _carol = h.media_player("carol", CAROL).await;
     h.media_outside();
+}
+
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "only before its first media bind")]
+async fn a_run_goes_outside_only_before_its_first_bare_media_bind() {
+    let h = Harness::new("media-outside-after-bind");
+    let _carol = h.bind_media_peer("carol", CAROL).await;
+    h.media_outside();
+}
+
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "only before its first media bind")]
+async fn a_run_goes_outside_only_before_its_first_element() {
+    let h = Harness::new("media-outside-after-element");
+    let _relay = h.media_element("relay");
+    h.media_outside();
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agents_media_records_what_it_exchanges_with_a_translator_outside_the_run() {
+    let fabric = Arc::new(SimulatedSignalingNetwork::new(1));
+    let h = paused_run("media-outside-agents", fabric.clone());
+    h.media_outside();
+    h.waive(
+        WaiverScope::rule(
+            "media-address",
+            "bob's bind is behind a translator: no description states it",
+        )
+        .of_kind("unstated"),
+    );
+    let alice = h.agent("alice", ALICE).await;
+    let bob = h.agent("bob", BOB).await;
+    let bob_at = bob.media().bind().await;
+    let opts = BindUdpOpts::new(TRANSLATOR.parse().unwrap(), 1024);
+    let translator = fabric.bind_udp(opts).await.unwrap();
+    let translated = translator.local_addr();
+    h.recorder().register_lane(translated, "translator".to_string(), NetworkTag::Ext);
+    bob.media().state_address(translated);
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    bob.media().expect_no_judgement();
+    translator.send_to(&rtp(0), bob_at).await.unwrap();
+    callflow::hangup(&mut dialog, &bob).await;
+    let alice_at = alice.media().addr();
+    let report = h.finish().await;
+    let records = report.media().records();
+    let sent: Vec<_> =
+        records.iter().filter(|r| (r.from, r.to) == (alice_at, translated)).collect();
+    assert!(!sent.is_empty(), "alice's sends to bob's translator are media records");
+    assert!(
+        sent.iter().all(|r| r.fate == Fate::InFlight),
+        "the translator outside the run takes them unrecorded"
+    );
+    let taken: Vec<_> = records.iter().filter(|r| (r.from, r.to) == (translated, bob_at)).collect();
+    assert_eq!(taken.len(), 1, "the translator's one packet is a media record: {taken:?}");
+    assert!(matches!(taken[0].fate, Fate::Delivered { .. }), "{:?}", taken[0].fate);
+}
+
+#[tokio::test]
+#[ignore = "slow lane: real clock >= 1 s"]
+async fn a_hangup_on_the_wall_clock_waits_until_each_listener_heard_one_clip() {
+    let fabric = Arc::new(SimulatedSignalingNetwork::new(1));
+    let h = wall_clock_run("media-outside-hangup", fabric);
+    h.media_outside();
+    h.media_tolerance(Tolerance::CAPTURE);
+    let alice = h.agent("alice", ALICE).await;
+    let bob = h.agent("bob", BOB).await;
+    let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
+    let answered = Instant::now();
+    callflow::hangup(&mut dialog, &bob).await;
+    let talked = answered.elapsed();
+    assert!(talked >= Duration::from_secs(1), "the BYE waited for one clip: {talked:?}");
+    h.finish().await;
 }

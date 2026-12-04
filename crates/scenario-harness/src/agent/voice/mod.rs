@@ -384,8 +384,15 @@ impl Voice {
         description::write(&self.agent, at, state.version, direction)
     }
 
-    /// Its descriptions state `stated` from now.
+    /// Its descriptions state `stated` from now: refused once it wrote a
+    /// description, which stated its bind.
+    #[track_caller]
     fn state_at(&self, stated: SocketAddr) {
+        assert!(
+            self.state().written.is_none(),
+            "{} states an address only before its first description",
+            self.agent
+        );
         *self.stated_at.lock().unwrap_or_else(PoisonError::into_inner) = stated;
     }
 }

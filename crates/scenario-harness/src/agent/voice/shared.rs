@@ -25,6 +25,7 @@ pub(crate) struct RunVoices {
     quiet: AtomicBool,
     judged: OnceLock<Vec<(Level, RfcFinding)>>,
     outside: AtomicBool,
+    viewed: AtomicBool,
 }
 
 impl RunVoices {
@@ -39,6 +40,7 @@ impl RunVoices {
             quiet: AtomicBool::new(false),
             judged: OnceLock::new(),
             outside: AtomicBool::new(false),
+            viewed: AtomicBool::new(false),
         }
     }
 
@@ -55,14 +57,22 @@ impl RunVoices {
     }
 
     /// The run's media binds reach their far parties outside the recording
-    /// from now: refused once a voice or a player is bound.
+    /// from now: refused once a voice, a player, a media bind or an element
+    /// took the run's media view.
     #[track_caller]
     pub(crate) fn go_outside(&self) {
         assert!(
-            self.get().is_none(),
+            self.get().is_none() && !self.viewed.load(Ordering::SeqCst),
             "the run's media goes outside the recording only before its first media bind"
         );
         self.outside.store(true, Ordering::SeqCst);
+    }
+
+    /// A media bind or an element takes the run's media view now: whether
+    /// it is the outside view. The view is the run's for good from now.
+    pub(crate) fn take_view(&self) -> bool {
+        self.viewed.store(true, Ordering::SeqCst);
+        self.outside()
     }
 
     /// Whether the run's media binds reach their far parties outside the

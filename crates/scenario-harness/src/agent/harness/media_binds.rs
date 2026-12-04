@@ -39,16 +39,19 @@ impl Harness {
     /// recording's outside media view, so every datagram it sends or takes
     /// is a media record, its sends in flight for good, and an agent's
     /// media binds on any clock. Called before the run's first media bind;
-    /// refused once an agent's media or a player is bound.
+    /// refused once an agent's media, a player, a media bind
+    /// ([`bind_media_peer`](Self::bind_media_peer)) or an element
+    /// ([`media_element`](Self::media_element)) is made.
     #[track_caller]
     pub fn media_outside(&self) {
         self.voices().go_outside();
     }
 
     /// The recording's media view under the paranoid decorator, its outside
-    /// view on a run whose media goes outside the recording.
+    /// view on a run whose media goes outside the recording; the run's view
+    /// for good from now.
     fn media_view_network(&self) -> Arc<dyn SignalingNetwork> {
-        let view = match self.voices().outside() {
+        let view = match self.voices().take_view() {
             true => self.recording.media_view_outside(),
             false => self.recording.media_view(),
         };
