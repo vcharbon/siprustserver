@@ -20,28 +20,26 @@ use rtp_wire::Ssrc;
 use sip_net_testkit::RfcFinding;
 
 use super::voice::{Level, ListenerQuality, Measured, Verdict};
-use super::waiver::MediaShape;
-
-/// The shape of a flow's cut at the start, as a waiver names its kind.
-const CUT_AT_START: &str = "cut-at-start";
-
-/// The shape of a flow's loss in the middle, its longest silence with it,
-/// as a waiver names its kind.
-const LOST_IN_MIDDLE: &str = "lost-in-middle";
+use super::waiver::{MediaShape, CUT_AT_START, LOST_IN_MIDDLE};
 
 /// One figure the measure judged: the finding that states it, advisory
 /// unless the measure fails it, and the shape a waiver of its rule matches.
 pub(super) struct Judged {
     pub finding: RfcFinding,
-    shape: (&'static str, Option<u32>),
+    shape: MediaShape<'static>,
 }
 
 impl Judged {
-    /// The shape a waiver of the flow's rule matches: its kind and stream.
+    /// The shape a waiver of the flow's rule matches: its kind, its stream
+    /// and, for a cut, the instant its last packet was sent.
     pub(super) fn shape(&self) -> MediaShape<'static> {
-        MediaShape { kind: self.shape.0, ssrc: self.shape.1 }
+        self.shape
     }
 }
+
+/// A cut waiver's stream (`None`: any) and the trace's instant up to which,
+/// inclusive, the packets of the cut it covers were sent.
+pub(super) type CutBound = (Option<u32>, u64);
 
 /// The time of `packets` packets of the flow from `from` to `to` on the
 /// stream `ssrc`: its own packet time as `report` reads it, else the
@@ -58,20 +56,28 @@ fn time_of(
 
 /// The measure of each flow `report` counts rather than gates, against
 /// `quality`: each flow into an element it kept a packet it owed of, then
-/// each flow of media before its sender's description.
-pub(super) fn measure(report: &Report, quality: &ListenerQuality) -> Vec<Judged> {
-    let kept = report.kept().iter().flat_map(|flow| kept(report, flow, quality));
+/// each flow of media before its sender's description. A flow's cut is
+/// split at the latest of the `bounds` naming its stream: the packets sent
+/// by it are one figure, those sent after it another.
+pub(super) fn measure(
+    report: &Report,
+    quality: &ListenerQuality,
+    bounds: &[CutBound],
+) -> Vec<Judged> {
+    let kept = report.kept().iter().flat_map(|flow| kept(report, flow, quality, bounds));
     let early = report.findings().iter().filter(|f| f.kind == Kind::BeforeDescription);
     kept.chain(early.map(|f| before(report, f, quality))).collect()
 }
 
 /// The flow into an element of `kept`, charged to the element's port: its
-/// cut at the start where it kept any before the first it forwarded, its
-/// loss in the middle where it kept any after.
+/// cut at the start where it kept any before the first it forwarded, split
+/// at the latest of the `bounds` on its stream, and its loss in the middle
+/// where it kept any after.
 fn kept(
     report: &Report,
     ((from, port, ssrc), kept): &KeptFlow,
     quality: &ListenerQuality,
+    bounds: &[CutBound],
 ) -> Vec<Judged> {
     let time = |packets| time_of(report, (*from, *port, *ssrc), packets);
     let measured = Measured {
@@ -84,18 +90,32 @@ fn kept(
     let flow = format!("{from} → {port}{stream}");
     let ends = || (port.to_string(), from.to_string());
     let ssrc = ssrc.map(|s| s.get());
+    let bound =
+        bounds.iter().filter(|(on, _)| on.is_none_or(|on| Some(on) == ssrc)).map(|b| b.1).max();
+    let (by, after): (Vec<u64>, Vec<u64>) =
+        kept.cut_sent_ms.iter().partition(|sent| bound.is_none_or(|bound| **sent <= bound));
+    let parts = [
+        (by, "before the first it forwarded".to_string()),
+        (
+            after,
+            match bound {
+                Some(bound) => format!("sent after {bound} ms, the bound of the waiver of its cut"),
+                None => String::new(),
+            },
+        ),
+    ];
     let mut judged = Vec::new();
-    if kept.at_start > 0 {
-        let figure = format!(
-            "{CUT_AT_START}: {flow}: kept {} owed before the first it forwarded; {}",
-            kept.at_start,
-            measured.cut_figure()
-        );
-        let verdict = quality.judge_cut(&measured);
+    for (sent, what) in parts.into_iter().filter(|(sent, _)| !sent.is_empty()) {
+        let count = u64::try_from(sent.len()).unwrap_or(u64::MAX);
+        let cut = Measured { cut: time(count), ..measured };
+        let figure =
+            format!("{CUT_AT_START}: {flow}: kept {count} owed {what}; {}", cut.cut_figure());
+        let shape = MediaShape { kind: CUT_AT_START, ssrc, sent_until_ms: sent.last().copied() };
+        let verdict = quality.judge_cut(&cut);
         judged.push(stated(
             Kind::PassThroughNotForwarded,
             ends(),
-            (CUT_AT_START, ssrc),
+            shape,
             verdict.detail_of(figure),
         ));
     }
@@ -110,7 +130,7 @@ fn kept(
         judged.push(stated(
             Kind::PassThroughNotForwarded,
             ends(),
-            (LOST_IN_MIDDLE, ssrc),
+            MediaShape { kind: LOST_IN_MIDDLE, ssrc, sent_until_ms: None },
             verdict.detail_of(figure),
         ));
     }
@@ -133,7 +153,8 @@ fn before(report: &Report, finding: &Finding, quality: &ListenerQuality) -> Judg
     );
     let ends = (finding.from.to_string(), finding.to.to_string());
     let verdict = quality.judge_cut(&measured);
-    let shape = (CUT_AT_START, finding.ssrc.map(|s| s.get()));
+    let ssrc = finding.ssrc.map(|s| s.get());
+    let shape = MediaShape { kind: CUT_AT_START, ssrc, sent_until_ms: None };
     stated(Kind::BeforeDescription, ends, shape, verdict.detail_of(figure))
 }
 
@@ -142,7 +163,7 @@ fn before(report: &Report, finding: &Finding, quality: &ListenerQuality) -> Judg
 fn stated(
     kind: Kind,
     (charged, counterpart): (String, String),
-    shape: (&'static str, Option<u32>),
+    shape: MediaShape<'static>,
     (verdict, detail): (Verdict, String),
 ) -> Judged {
     let rule = kind.rule();
@@ -174,7 +195,25 @@ pub(super) fn render_measure_panic(name: &str, failing: &[(RfcFinding, Option<St
         failing.iter().map(|g| format!("  • {}: {}", head(g), g.0.detail)).collect();
     format!(
         "red because the media measure failed: {first}{more}\n[{name}] what the media rules count \
-         rather than gate went past what the run's measure accepts (Harness::listener_quality):\n{}",
+         rather than gate went past what the run's measure accepts (Harness::measure_quality):\n{}",
         lines.join("\n"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use rtp_rules::{check, Options};
+    use rtp_trace::MediaTrace;
+
+    use super::*;
+
+    #[test]
+    fn a_flow_that_states_no_step_counts_the_players_packet_time() {
+        let report = check(&MediaTrace::default(), Options::assert_exact());
+        let from = "192.0.2.10:49170".parse().unwrap();
+        let to = "203.0.113.1:30000".parse().unwrap();
+        let flow = (from, to, Some(Ssrc::new(0x1234)));
+        assert_eq!(time_of(&report, flow, 1), PTIME);
+        assert_eq!(time_of(&report, flow, 3), PTIME * 3);
+    }
 }

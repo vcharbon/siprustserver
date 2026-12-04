@@ -226,14 +226,41 @@ fn a_waiver_of_a_media_kind_and_stream_covers_that_flow_alone() {
     let waivers =
         [WaiverState::new(narrowed.of_kind("not-forwarded").on_stream(0x1234).conditional())];
     let found = vec![media_finding(rule, "203.0.113.1:30002"); 4];
-    let shapes = [
-        MediaShape { kind: "not-forwarded", ssrc: Some(0x1234) },
-        MediaShape { kind: "not-forwarded", ssrc: Some(0x5678) },
-        MediaShape { kind: "released", ssrc: Some(0x1234) },
-    ];
+    let shape = |kind, ssrc| MediaShape { kind, ssrc: Some(ssrc), sent_until_ms: None };
+    let shapes =
+        [shape("not-forwarded", 0x1234), shape("not-forwarded", 0x5678), shape("released", 0x1234)];
     let out = apply_media_waivers(&found, &shapes, &waivers, &map, &sut);
     assert_eq!(out.gating.len(), 3, "another stream, another kind, no shape: gated");
     assert_eq!(out.sut, BTreeMap::from([(rule.to_string(), 1)]), "the named flow waived");
     let sip = apply_waivers(&found[..1], &[], &waivers, &map, &sut);
     assert_eq!(sip.gating.len(), 1, "a narrowed waiver covers no finding of no media shape");
+}
+
+/// A cut waiver covers a cut whose last packet was sent by its bound,
+/// inclusive, and not one sent a millisecond after; a waiver naming no
+/// kind covers neither of the measure's shapes.
+#[test]
+fn a_cut_waiver_covers_the_cut_sent_by_its_bound_and_nothing_after() {
+    let mut map = HashMap::new();
+    map.insert("203.0.113.1:30002".parse().unwrap(), "relay".to_string());
+    let sut = HashSet::from(["relay".to_string()]);
+    let rule = "media-pass-through";
+    let cut =
+        |sent| MediaShape { kind: CUT_AT_START, ssrc: Some(0x1234), sent_until_ms: Some(sent) };
+    let found = vec![media_finding(rule, "203.0.113.1:30002"); 2];
+    let bounded = WaiverScope::rule(rule, "withheld until the answer").on_party("relay");
+    let waivers = [WaiverState::new(bounded.cut_until(1000).on_stream(0x1234))];
+    let out = apply_media_waivers(&found, &[cut(1000), cut(1001)], &waivers, &map, &sut);
+    assert_eq!(out.gating.len(), 1, "the cut sent after the bound stays");
+    let middle = MediaShape { kind: LOST_IN_MIDDLE, ssrc: Some(0x1234), sent_until_ms: None };
+    let any = [WaiverState::new(WaiverScope::rule(rule, "any").on_party("relay").conditional())];
+    let out = apply_media_waivers(&found, &[cut(0), middle], &any, &map, &sut);
+    assert_eq!(out.gating.len(), 2, "a waiver naming no kind covers no figure of the measure");
+}
+
+/// A cut at the start is never waived without its bound.
+#[test]
+#[should_panic(expected = "WaiverScope::cut_until")]
+fn a_cut_waiver_without_its_bound_cannot_be_written() {
+    let _ = WaiverScope::rule("media-pass-through", "unbounded").of_kind(CUT_AT_START);
 }

@@ -140,12 +140,28 @@ impl Harness {
         self.voices().built().declare_refused_as(name, count);
     }
 
-    /// Judge what each listener heard, and measure what the media rules
-    /// count rather than gate, with `quality` instead of
+    /// Judge what each listener heard with `quality` instead of
     /// [`ListenerQuality::DEFAULT`]: the one place a test tightens or widens
-    /// what the media measure accepts.
+    /// what the listener judgement accepts.
     pub fn listener_quality(&self, quality: ListenerQuality) {
         self.voices().set_quality(quality);
+    }
+
+    /// Measure what the media rules count rather than gate with `quality`
+    /// instead of [`ListenerQuality::DEFAULT`]: the one place a test
+    /// tightens or widens what the media measure accepts.
+    pub fn measure_quality(&self, quality: ListenerQuality) {
+        self.voices().set_measure_quality(quality);
+    }
+
+    /// The strict quality of a suite whose relay is simulated on a lossless
+    /// fabric: the media measure accepts nothing
+    /// ([`ListenerQuality::NOTHING_LOST`]), the rules knowing what the
+    /// relay owes; the listener judgement accepts
+    /// [`ListenerQuality::SIMULATED_RELAY`].
+    pub fn simulated_relay(&self) {
+        self.listener_quality(ListenerQuality::SIMULATED_RELAY);
+        self.measure_quality(ListenerQuality::NOTHING_LOST);
     }
 
     /// Read the run's RTP streams with `options` in its artifacts and its
@@ -170,7 +186,7 @@ impl Harness {
         events: &[Stamped<SignalingNetworkEvent>],
         waivers: &[WaiverState],
     ) -> Option<MediaGate> {
-        let checked = (self.media.checked(), self.voices().quality());
+        let checked = (self.media.checked(), self.voices().measure_quality());
         media_gate(&self.recorder, events, checked, waivers)
     }
 

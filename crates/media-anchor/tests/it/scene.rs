@@ -22,7 +22,7 @@ use media_harness::{classify, reference_clip, ClassifyOptions, ClipName};
 use media_relay::RelayHandle;
 use media_relay_core::{RelayConfig, SessionId, Side};
 use scenario_harness::run::RunReport;
-use scenario_harness::{Harness, ListenerQuality, MediaElement};
+use scenario_harness::{Harness, MediaElement};
 use sip_net::SignalingNetwork;
 
 pub const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
@@ -52,8 +52,8 @@ pub const BOB_VOICE: &str = "127.0.0.1:16386";
 /// A call is the canonical call's media variant ([`call`](Self::call)); a
 /// test that drives the handshake by hand plays its parties' media through
 /// [`player`](Self::player)s, watched by the run's ledger. Its run holds
-/// the strict measure of a simulated relay,
-/// [`ListenerQuality::SIMULATED_RELAY`], unless the test states its own.
+/// the strict quality of a simulated relay ([`Harness::simulated_relay`]),
+/// unless the test states its own.
 pub struct Anchored {
     pub scene: B2buaScene,
     pub relay: RelayHandle,
@@ -162,7 +162,7 @@ impl Anchored {
         port: impl FnOnce(RelayAnchor) -> Arc<dyn AnchorPort>,
         build: impl FnOnce(u16) -> B2buaSutBuilder,
     ) -> Self {
-        h.listener_quality(ListenerQuality::SIMULATED_RELAY);
+        h.simulated_relay();
         let element = h.media_element("relay");
         let recorded: Arc<dyn SignalingNetwork> = network(element.network());
         let config =
@@ -244,6 +244,20 @@ impl Anchored {
     /// The sessions the B2BUA allocated on the relay so far.
     pub fn sessions_allocated(&self) -> usize {
         self.named.names.lock().unwrap().len()
+    }
+
+    /// The trace's instant, in milliseconds, the B2BUA received the latest
+    /// message whose first line starts with `first_line` so far: the bound
+    /// of a cut waiver ([`WaiverScope::cut_until`]) where that message
+    /// opens the way the B2BUA was right to withhold until.
+    ///
+    /// [`WaiverScope::cut_until`]: scenario_harness::WaiverScope::cut_until
+    pub fn received_by_the_b2bua(&self, first_line: &str) -> u64 {
+        let to_b2bua =
+            self.scene.h.wire_entries().into_iter().filter(|e| e.to == self.scene.b2bua.addr);
+        let matching = to_b2bua.filter(|e| e.raw.starts_with(first_line.as_bytes()));
+        let received = matching.filter_map(|e| e.received_ms).max();
+        received.unwrap_or_else(|| panic!("the B2BUA received no {first_line:?}"))
     }
 
     /// The relay's id of the session the B2BUA last allocated, the call's.

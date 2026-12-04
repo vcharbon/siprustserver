@@ -607,6 +607,7 @@ async fn run(
 ) -> u64 {
     let mut forked = Forked::consulting_on(name, network).await;
     forked.anchored.scene.h.listener_quality(ListenerQuality::NOTHING_LOST);
+    forked.anchored.scene.h.measure_quality(ListenerQuality::NOTHING_LOST);
     let alice = forked.anchored.player("alice-media", ALICE_MEDIA).await;
     let (mut forks, mut voices) = attempt(&forked, 0).await;
     let mut retired = Vec::new();

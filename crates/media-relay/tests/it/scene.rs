@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use media_relay::{RelayHandle, RelayNotice};
 use media_relay_core::{FarAddress, PortPair, RelayConfig, SessionId, Side};
+use scenario_harness::faulty_relay::{faulty, Fault};
 use scenario_harness::{Harness, MediaElement};
 use sip_net::SignalingNetwork;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -38,6 +39,11 @@ pub struct Scene {
     pub notices: UnboundedReceiver<RelayNotice>,
 }
 
+/// The fault that leaves every datagram of the relay's ports as it is.
+struct Forwards;
+
+impl Fault for Forwards {}
+
 /// The relay as an element of the harness's media plane.
 pub fn relay_element(h: &Harness) -> MediaElement {
     h.media_element("relay")
@@ -62,11 +68,18 @@ impl Scene {
     }
 
     /// A relay of `pairs` pairs from [`FIRST_PORT`] on the recorded fabric of
-    /// `h`.
+    /// `h`, its run holding the strict quality of a simulated relay
+    /// ([`Harness::simulated_relay`]).
     pub fn on(h: Harness, pairs: u16) -> Self {
+        Self::through(h, pairs, Arc::new(Forwards))
+    }
+
+    /// [`on`](Self::on), the relay binding its ports through `fault`.
+    pub fn through(h: Harness, pairs: u16, fault: Arc<dyn Fault>) -> Self {
+        h.simulated_relay();
         let config = RelayConfig::new(RELAY_IP, FIRST_PORT, pairs, INACTIVITY).unwrap();
         let element = relay_element(&h);
-        let (relay, notices) = media_relay::spawn(element.network(), config);
+        let (relay, notices) = media_relay::spawn(faulty(element.network(), fault), config);
         Self { h, element, relay, notices }
     }
 

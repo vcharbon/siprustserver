@@ -14,8 +14,8 @@ use scenario_harness::expect_failure;
 use sip_net::{SignalingNetwork, UdpPacket};
 
 use super::{run, Answer, Step, Steps};
-use crate::faulty_relay::{faulty, Fault};
 use crate::forked::{FORK_A, FORK_B};
+use scenario_harness::faulty_relay::{faulty, Fault};
 
 /// Fork B's second address, where it moves in [`moved_in_force`].
 const FORK_B2: &str = "198.51.100.21:5042";

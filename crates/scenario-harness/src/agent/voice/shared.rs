@@ -22,6 +22,7 @@ pub(crate) struct RunVoices {
     recording: RecordingSignalingNetwork,
     recorder: Recorder,
     quality: Mutex<ListenerQuality>,
+    measure: Mutex<ListenerQuality>,
     quiet: AtomicBool,
     judged: OnceLock<Vec<(Level, RfcFinding)>>,
     outside: AtomicBool,
@@ -30,13 +31,14 @@ pub(crate) struct RunVoices {
 
 impl RunVoices {
     /// The voices of the run `recording` records on `recorder`, not built,
-    /// judged with [`ListenerQuality::DEFAULT`].
+    /// judged and measured with [`ListenerQuality::DEFAULT`].
     pub(crate) fn new(recording: RecordingSignalingNetwork, recorder: Recorder) -> Self {
         Self {
             built: OnceLock::new(),
             recording,
             recorder,
             quality: Mutex::new(ListenerQuality::DEFAULT),
+            measure: Mutex::new(ListenerQuality::DEFAULT),
             quiet: AtomicBool::new(false),
             judged: OnceLock::new(),
             outside: AtomicBool::new(false),
@@ -81,15 +83,19 @@ impl RunVoices {
         self.outside.load(Ordering::SeqCst)
     }
 
-    /// The listener judgement and the media measure accept `quality` from
-    /// now.
+    /// The listener judgement accepts `quality` from now.
     pub(crate) fn set_quality(&self, quality: ListenerQuality) {
         *lock(&self.quality) = quality;
     }
 
-    /// What the listener judgement and the media measure accept.
-    pub(crate) fn quality(&self) -> ListenerQuality {
-        *lock(&self.quality)
+    /// The media measure accepts `quality` from now.
+    pub(crate) fn set_measure_quality(&self, quality: ListenerQuality) {
+        *lock(&self.measure) = quality;
+    }
+
+    /// What the media measure accepts.
+    pub(crate) fn measure_quality(&self) -> ListenerQuality {
+        *lock(&self.measure)
     }
 
     /// Every voice stops sending, for good: the run ends; nothing when none

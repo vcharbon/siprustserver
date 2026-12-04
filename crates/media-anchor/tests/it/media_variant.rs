@@ -6,15 +6,19 @@
 //! owes fails the run on the media rules (`kept_packet`).
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
+use b2bua_harness::B2buaSut;
 use media_harness::player::PTIME;
 use media_harness::ClipName;
 use media_relay_core::Side;
 use rtp_trace::Fate;
-use scenario_harness::{callflow, ListenerQuality};
+use scenario_harness::{callflow, expect_failure, ListenerQuality, RunReport, WaiverScope};
 
 use crate::scene::{Anchored, ALICE_VOICE, BOB_VOICE, SIDE_A, SIDE_B};
+use scenario_harness::faulty_relay::{faulty, Fault};
 
 /// One clip of the reference set.
 const CLIP: Duration = Duration::from_secs(2);
@@ -65,21 +69,21 @@ async fn the_media_variant_through_the_anchored_b2bua_crosses_the_relay_both_way
     assert!(heard[1].starts_with("bob heard alice's clip in its call 1: 0 ms lost"), "{heard:?}");
 }
 
-/// Alice holds the call and resumes it, each a re-INVITE through the B2BUA:
-/// bob falls silent at his answer to the hold and talks again at his answer
-/// to the resume; alice talks throughout; the relay forwards what it owes.
-/// Bob's first packet after his answer to the resume reaches the relay
-/// before the resume is stated on his side, and the relay drops it, as it
-/// drops his first packet of the call: alice's one silence of 20 ms is
-/// what the measure accepts, nothing more.
-#[tokio::test(start_paused = true)]
-async fn a_hold_through_the_anchored_b2bua_silences_bob_until_the_resume() {
-    let anchored = Anchored::new("anchored-media-variant-hold", 8).await;
+/// The listener judgement of the hold test: the suite's, but for one
+/// silence of one packet at most, bob's first packet after his answer to
+/// the resume, which reaches the relay before the resume is stated on his
+/// side. The media measure stays the suite's, which accepts nothing.
+const HOLD: ListenerQuality = ListenerQuality { fails_past: PTIME, ..SIMULATED_RELAY };
+
+/// The suite's listener judgement.
+const SIMULATED_RELAY: ListenerQuality = ListenerQuality::SIMULATED_RELAY;
+
+/// Alice holds the call and resumes it, each a re-INVITE through the B2BUA,
+/// on `anchored`, its listener judgement [`HOLD`]; `resuming` is set as
+/// the resume starts. The run's report.
+async fn held_and_resumed(anchored: Anchored, resuming: &AtomicBool) -> RunReport {
     let scene = &anchored.scene;
-    scene.h.listener_quality(ListenerQuality {
-        fails_past: PTIME,
-        ..ListenerQuality::SIMULATED_RELAY
-    });
+    scene.h.listener_quality(HOLD);
     let mut dialog = anchored.call().establish().await;
     scene.h.advance(CLIP).await;
     scene.alice.media().expect_heard(ClipName::Bob);
@@ -87,13 +91,167 @@ async fn a_hold_through_the_anchored_b2bua_silences_bob_until_the_resume() {
     scene.h.advance(CLIP).await;
     scene.alice.media().expect_silence();
     scene.bob.media().expect_heard(ClipName::Alice);
+    resuming.store(true, Ordering::SeqCst);
     callflow::resume(&mut dialog, &scene.bob).await;
     scene.h.advance(CLIP).await;
     scene.alice.media().expect_heard(ClipName::Bob);
     scene.bob.media().expect_heard(ClipName::Alice);
     scene.hangup(&mut dialog).await;
-    let report = anchored.finish().await;
+    anchored.finish().await
+}
+
+/// Alice holds the call and resumes it: bob falls silent at his answer to
+/// the hold and talks again at his answer to the resume; alice talks
+/// throughout; the relay forwards what it owes. The relay drops bob's
+/// first packet after his answer to the resume, as it drops his first
+/// packet of the call: alice's one silence of 20 ms is what [`HOLD`]
+/// accepts, and the media measure counts nothing owed kept.
+#[tokio::test(start_paused = true)]
+async fn a_hold_through_the_anchored_b2bua_silences_bob_until_the_resume() {
+    let anchored = Anchored::new("anchored-media-variant-hold", 8).await;
+    let report = held_and_resumed(anchored, &AtomicBool::new(false)).await;
     assert!(report.media_findings().iter().all(|f| !f.gates()), "{:?}", report.media_findings());
+    let measured = report.rfc_findings().iter().filter(|f| f.rule == "media-pass-through");
+    assert_eq!(measured.count(), 0, "the measure counts nothing owed kept");
+}
+
+/// Every datagram the relay's ports send passes but the `nth` toward `to`,
+/// counted from one, once `armed` is set.
+struct KeepsNth {
+    to: SocketAddr,
+    nth: usize,
+    armed: Arc<AtomicBool>,
+    sent: AtomicUsize,
+}
+
+impl Fault for KeepsNth {
+    fn send(&self, dst: SocketAddr) -> Option<SocketAddr> {
+        let counted = dst == self.to && self.armed.load(Ordering::SeqCst);
+        let n = self.sent.fetch_add(usize::from(counted), Ordering::SeqCst);
+        let kept = counted && n.saturating_add(1) == self.nth;
+        (!kept).then_some(dst)
+    }
+}
+
+/// The anchored call named `name` on a relay keeping the `nth` datagram it
+/// sends toward `to` once `armed` is set.
+async fn keeping(name: &str, to: &str, nth: usize, armed: Arc<AtomicBool>) -> Anchored {
+    let to = to.parse().unwrap();
+    let fault: Arc<dyn Fault> = Arc::new(KeepsNth { to, nth, armed, sent: AtomicUsize::new(0) });
+    Anchored::on_network(
+        name,
+        8,
+        move |recorded| faulty(recorded, fault.clone()),
+        |anchor| Arc::new(anchor),
+        |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port),
+    )
+    .await
+}
+
+/// The canonical variant on a relay keeping alice's first packet it owes
+/// bob, sent once both sides are stated: the measure accepts no packet
+/// owed kept, and fails the run, though the listener judgement passes the
+/// 20 ms bob missed at his start.
+#[tokio::test(start_paused = true)]
+async fn the_variant_fails_on_a_relay_keeping_the_callers_first_owed_packet() {
+    let failed = expect_failure(async {
+        let armed = Arc::new(AtomicBool::new(true));
+        let anchored = keeping("anchored-media-variant-callers-first", BOB_VOICE, 1, armed).await;
+        let scene = &anchored.scene;
+        let mut dialog = anchored.call().establish().await;
+        scene.h.advance(CLIP).await;
+        scene.hangup(&mut dialog).await;
+        anchored.finish().await;
+    })
+    .await;
+    let head =
+        "red because the media measure failed: media-pass-through measured (charged to relay)";
+    assert!(failed.digest().starts_with(head), "{}", failed.panic);
+    assert!(failed.panic.contains("cut-at-start: "), "{}", failed.panic);
+}
+
+/// The suite's quality, [`Anchored`]'s own, on a relay keeping alice's
+/// 50th packet it owes bob in the canonical variant: the measure accepts no
+/// packet owed kept, and fails the run.
+#[tokio::test(start_paused = true)]
+async fn the_suites_quality_fails_a_relay_keeping_one_packet_in_the_middle() {
+    let failed = expect_failure(async {
+        let armed = Arc::new(AtomicBool::new(true));
+        let anchored = keeping("anchored-media-variant-one-kept", BOB_VOICE, 50, armed).await;
+        let scene = &anchored.scene;
+        let mut dialog = anchored.call().establish().await;
+        scene.h.advance(CLIP).await;
+        scene.hangup(&mut dialog).await;
+        anchored.finish().await;
+    })
+    .await;
+    let head =
+        "red because the media measure failed: media-pass-through measured (charged to relay)";
+    assert!(failed.digest().starts_with(head), "{}", failed.panic);
+    assert!(failed.panic.contains("lost-in-middle: "), "{}", failed.panic);
+}
+
+/// The canonical variant on a relay keeping bob's first packet it
+/// forwards to alice, beside the one it drops before his side is stated,
+/// the measure at the product's quality: alice misses 40 ms at her start,
+/// one frame past what the suite's listener judgement accepts.
+#[tokio::test(start_paused = true)]
+async fn the_suites_listener_fails_one_frame_past_the_callees_first_packet() {
+    let failed = expect_failure(async {
+        let armed = Arc::new(AtomicBool::new(true));
+        let anchored = keeping("anchored-media-variant-callees-first", ALICE_VOICE, 1, armed).await;
+        let scene = &anchored.scene;
+        scene.h.measure_quality(ListenerQuality::DEFAULT);
+        let mut dialog = anchored.call().establish().await;
+        scene.h.advance(CLIP).await;
+        scene.hangup(&mut dialog).await;
+        anchored.finish().await;
+    })
+    .await;
+    let alice = failed.panic.find("alice heard bob's clip in its call 1: ");
+    let alice = alice.and_then(|at| failed.panic.get(at..)).unwrap_or_default();
+    assert!(alice.contains("cut at the start past the 20 ms start window"), "{}", failed.panic);
+}
+
+/// The hold test on a relay keeping alice's 50th packet it owes bob: the
+/// one packet [`HOLD`] lets the listener miss is the listener's alone, and
+/// the measure fails the run on the packet kept.
+#[tokio::test(start_paused = true)]
+async fn the_hold_test_fails_on_a_relay_keeping_one_of_the_callers_packets() {
+    let failed = expect_failure(async {
+        let armed = Arc::new(AtomicBool::new(true));
+        let anchored = keeping("anchored-media-variant-hold-kept", BOB_VOICE, 50, armed).await;
+        held_and_resumed(anchored, &AtomicBool::new(false)).await;
+    })
+    .await;
+    let head =
+        "red because the media measure failed: media-pass-through measured (charged to relay)";
+    assert!(failed.digest().starts_with(head), "{}", failed.panic);
+    assert!(failed.panic.contains("lost-in-middle: "), "{}", failed.panic);
+}
+
+/// The hold test on a relay keeping bob's first packet it forwards after
+/// the resume, beside the one it drops before the resume is stated on his
+/// side, the gap and the measure of the packet kept waived: alice's silence
+/// is 40 ms, one packet past what [`HOLD`] accepts.
+#[tokio::test(start_paused = true)]
+async fn the_hold_test_fails_its_listener_one_packet_past_the_resume() {
+    let failed = expect_failure(async {
+        let armed = Arc::new(AtomicBool::new(false));
+        let anchored =
+            keeping("anchored-media-variant-hold-resume-kept", ALICE_VOICE, 1, armed.clone()).await;
+        let why = "the test relay keeps bob's first packet it forwards after the resume";
+        let gap = WaiverScope::rule("media-sequence", why).on_party("relay").of_kind("gap");
+        anchored.scene.h.waive(gap);
+        let kept = WaiverScope::rule("media-pass-through", why).on_party("relay");
+        anchored.scene.h.waive(kept.of_kind("lost-in-middle"));
+        held_and_resumed(anchored, &armed).await;
+    })
+    .await;
+    let alice = failed.panic.find("alice heard bob's clip in its call 1: ");
+    let alice = alice.and_then(|at| failed.panic.get(at..)).unwrap_or_default();
+    let longest = "longest silence 40 ms, longest silence past the 20 ms the measure accepts";
+    assert!(alice.contains(longest), "{}", failed.panic);
 }
 
 /// Alice hangs up by hand while both talk: what bob sends until the BYE

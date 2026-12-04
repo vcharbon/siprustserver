@@ -110,7 +110,7 @@ async fn early_call(name: &str, early: u16, intrude: bool) -> RunReport {
 async fn early_call_at(name: &str, (early, ptime): (u16, Duration), intrude: bool) -> RunReport {
     let ticks = u32::try_from(ptime.as_millis() * 8).unwrap();
     let h = Harness::new(name);
-    h.listener_quality(ListenerQuality::DEFAULT);
+    h.measure_quality(ListenerQuality::DEFAULT);
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let bob = h.agent("bob", "127.0.0.1:5070").await;
     let (alice_rtp, _) = h.bind_media_peer("alice-rtp", ALICE_RTP).await;

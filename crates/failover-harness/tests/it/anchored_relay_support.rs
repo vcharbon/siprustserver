@@ -22,7 +22,8 @@ use media_harness::player::{Player, PlayerConfig};
 use media_harness::{classify, reference_clip, ClassifyOptions, ClipName, SendLedger};
 use media_relay::RelayHandle;
 use media_relay_core::{RelayConfig, SessionId, Side};
-use scenario_harness::{ListenerQuality, MediaElement};
+use scenario_harness::faulty_relay::{faulty, Fault};
+use scenario_harness::MediaElement;
 
 pub(crate) const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
 const FIRST_PORT: u16 = 30000;
@@ -65,14 +66,22 @@ pub(crate) struct ForwardingRelay {
 /// given one forwarding relay of eight pairs, whose notices reach the worker
 /// each names by its notice address, and that relay. The notices' source is
 /// given the harness before the relay: the harness keeps it either way. Its
-/// run holds the strict measure of a simulated relay,
-/// [`ListenerQuality::SIMULATED_RELAY`].
+/// run holds the strict quality of a simulated relay
+/// ([`FailoverHarness::simulated_relay`]).
 pub(crate) fn forwarding(name: &str) -> (FailoverHarness, ForwardingRelay) {
+    forwarding_through(name, Arc::new(Forwards))
+}
+
+/// [`forwarding`], the relay binding its ports through `fault`.
+pub(crate) fn forwarding_through(
+    name: &str,
+    fault: Arc<dyn Fault>,
+) -> (FailoverHarness, ForwardingRelay) {
     let fh = FailoverHarness::new(name, &["b1", "b2"]);
-    fh.listener_quality(ListenerQuality::SIMULATED_RELAY);
+    fh.simulated_relay();
     let element = fh.media_element("relay");
     let config = RelayConfig::new(RELAY_IP, FIRST_PORT, 8, Duration::from_secs(30)).unwrap();
-    let (relay, notices) = media_relay::spawn(element.network(), config);
+    let (relay, notices) = media_relay::spawn(faulty(element.network(), fault), config);
     let forwarder = NoticeForwarder::spawn(notices);
     let inboxes = Arc::new(Mutex::new(BTreeMap::new()));
     let (routed, kept) = (forwarder.clone(), inboxes.clone());
@@ -166,6 +175,11 @@ impl ForwardingRelay {
         RelayAnchor::relay_session(names.last().expect("a worker allocated the call's session"))
     }
 }
+
+/// The fault that leaves every datagram of the relay's ports as it is.
+struct Forwards;
+
+impl Fault for Forwards {}
 
 /// The relay's address of local port `port`.
 pub(crate) fn at(port: u16) -> SocketAddr {

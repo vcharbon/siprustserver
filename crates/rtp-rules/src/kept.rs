@@ -14,8 +14,9 @@ use rtp_wire::Ssrc;
 /// reached, and the source the packets name.
 pub type FlowIn = (SocketAddr, SocketAddr, Option<Ssrc>);
 
-/// The measure's figures of one flow into an element, in packets.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// The measure's figures of one flow into an element, in packets, and the
+/// instants the packets of its cut were sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Kept {
     /// Owed and kept before the first packet the element forwarded, or all
     /// owed and kept when it forwarded none.
@@ -28,6 +29,9 @@ pub struct Kept {
     /// The longest run of `in_middle`'s packets with none forwarded
     /// between them.
     pub longest: u64,
+    /// The trace's instant each of `at_start`'s packets was sent, in the
+    /// order they reached the element.
+    pub cut_sent_ms: Vec<u64>,
 }
 
 /// A flow into an element and its figures.
@@ -50,7 +54,7 @@ pub(crate) enum Outcome {
 /// before.
 #[derive(Debug, Clone, Default)]
 struct Order {
-    pending: VecDeque<Outcome>,
+    pending: VecDeque<(Outcome, u64)>,
     first: u64,
     forwarded: bool,
     run: u64,
@@ -58,8 +62,8 @@ struct Order {
 }
 
 impl Order {
-    /// The packet next in order ended as `outcome`.
-    fn fold(&mut self, outcome: Outcome) {
+    /// The packet next in order, sent at `sent_ms`, ended as `outcome`.
+    fn fold(&mut self, (outcome, sent_ms): (Outcome, u64)) {
         let kept = &mut self.kept;
         match (outcome, self.forwarded) {
             (Outcome::Forwarded, _) => {
@@ -67,7 +71,10 @@ impl Order {
                 self.run = 0;
                 kept.past_start = kept.past_start.saturating_add(1);
             }
-            (Outcome::Kept, false) => kept.at_start = kept.at_start.saturating_add(1),
+            (Outcome::Kept, false) => {
+                kept.at_start = kept.at_start.saturating_add(1);
+                kept.cut_sent_ms.push(sent_ms);
+            }
             (Outcome::Kept, true) => {
                 kept.in_middle = kept.in_middle.saturating_add(1);
                 kept.past_start = kept.past_start.saturating_add(1);
@@ -86,12 +93,12 @@ pub(crate) struct Orders {
 }
 
 impl Orders {
-    /// A packet of `flow` reached the element: its place in the flow's
-    /// order.
-    pub(crate) fn arrived(&mut self, flow: FlowIn) -> u64 {
+    /// A packet of `flow`, sent at `sent_ms`, reached the element: its
+    /// place in the flow's order.
+    pub(crate) fn arrived(&mut self, flow: FlowIn, sent_ms: u64) -> u64 {
         let order = self.by_flow.entry(flow).or_default();
         let waiting = u64::try_from(order.pending.len()).unwrap_or(u64::MAX);
-        order.pending.push_back(Outcome::Waiting);
+        order.pending.push_back((Outcome::Waiting, sent_ms));
         order.first.saturating_add(waiting)
     }
 
@@ -101,10 +108,10 @@ impl Orders {
         let Some(order) = self.by_flow.get_mut(&flow) else { return };
         let index = place.checked_sub(order.first).and_then(|i| usize::try_from(i).ok());
         if let Some(slot) = index.and_then(|i| order.pending.get_mut(i)) {
-            *slot = outcome;
+            slot.0 = outcome;
         }
-        let known = order.pending.iter().take_while(|o| **o != Outcome::Waiting).count();
-        let done: Vec<Outcome> = order.pending.drain(..known).collect();
+        let known = order.pending.iter().take_while(|(o, _)| *o != Outcome::Waiting).count();
+        let done: Vec<(Outcome, u64)> = order.pending.drain(..known).collect();
         order.first = order.first.saturating_add(u64::try_from(known).unwrap_or(u64::MAX));
         for outcome in done {
             order.fold(outcome);
@@ -114,7 +121,7 @@ impl Orders {
     /// The figures of each flow whose element kept a packet it owed, by
     /// flow.
     pub(crate) fn flows(&self) -> Vec<KeptFlow> {
-        let kept = self.by_flow.iter().map(|(flow, order)| (*flow, order.kept));
-        kept.filter(|(_, k)| k.at_start > 0 || k.in_middle > 0).collect()
+        let kept = self.by_flow.iter().filter(|(_, o)| o.kept.at_start > 0 || o.kept.in_middle > 0);
+        kept.map(|(flow, order)| (*flow, order.kept.clone())).collect()
     }
 }

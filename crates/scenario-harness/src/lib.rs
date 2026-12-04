@@ -22,6 +22,7 @@ pub mod claim;
 pub mod dialogs;
 pub mod dsl;
 pub mod egress;
+pub mod faulty_relay;
 pub mod legpick;
 pub mod loadbind;
 pub mod realcall;

@@ -77,6 +77,10 @@ pub struct WaiverScope {
     /// A media waiver's stream: the SSRC the packets of the finding's flow
     /// carry; `None` = any stream.
     pub ssrc: Option<u32>,
+    /// A cut waiver's bound: the trace's instant, in milliseconds, up to
+    /// which, inclusive, the packets of a cut at the start it covers were
+    /// sent ([`cut_until`](Self::cut_until)); `None` for any other waiver.
+    pub cut_until_ms: Option<u64>,
     /// Human-readable reason (surfaced on registration / in the report).
     pub justification: String,
 }
@@ -96,15 +100,34 @@ impl WaiverScope {
             terminating: false,
             kind: None,
             ssrc: None,
+            cut_until_ms: None,
             justification: justification.into(),
         }
     }
 
     /// Narrow a media waiver to the findings of `kind`, its name in the
-    /// media report (`unstated`, `invented`), or a figure of the media
-    /// measure (`cut-at-start`, `lost-in-middle`).
+    /// media report (`unstated`, `invented`), or the media measure's loss in
+    /// the middle (`lost-in-middle`). A cut at the start is waived by
+    /// [`cut_until`](Self::cut_until) alone, so a cut waiver always has its
+    /// bound.
     pub fn of_kind(mut self, kind: impl Into<String>) -> Self {
-        self.kind = Some(kind.into());
+        let kind = kind.into();
+        assert!(
+            kind != CUT_AT_START,
+            "a cut at the start is waived up to the instant that justifies it: WaiverScope::cut_until"
+        );
+        self.kind = Some(kind);
+        self
+    }
+
+    /// Narrow a media waiver to the media measure's cut at the start, of the
+    /// packets sent up to `until_ms`, the trace's instant, inclusive: the
+    /// instant the test sees on the wire up to which the system under test
+    /// is right to withhold, such as the answer reaching it. A packet sent
+    /// after it is outside the waiver and is judged as any packet owed.
+    pub fn cut_until(mut self, until_ms: u64) -> Self {
+        self.kind = Some(CUT_AT_START.to_string());
+        self.cut_until_ms = Some(until_ms);
         self
     }
 
@@ -273,22 +296,40 @@ fn inside_sut(f: &RfcFinding, entries: &[RecordedSipEntry], attr: &Attribution) 
     })
 }
 
-/// What a media finding is beside its rule: its kind's name and the SSRC
-/// its flow's packets carry.
+/// The media measure's shape of a cut at the start.
+pub(crate) const CUT_AT_START: &str = "cut-at-start";
+
+/// The media measure's shape of a loss in the middle.
+pub(crate) const LOST_IN_MIDDLE: &str = "lost-in-middle";
+
+/// What a media finding is beside its rule: its kind's name, the SSRC its
+/// flow's packets carry, and, for the measure's cut at the start, the
+/// instant its last packet was sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MediaShape<'a> {
     pub kind: &'a str,
     pub ssrc: Option<u32>,
+    pub sent_until_ms: Option<u64>,
 }
 
 /// Whether `w`'s kind and stream narrowings admit a finding of `shape`: a
-/// waiver with neither admits any finding; one naming either admits a
-/// media finding of that kind and stream alone.
+/// waiver with neither admits any finding but the media measure's; one
+/// naming either admits a media finding of that kind and stream alone. A
+/// finding of the measure is admitted by a waiver naming its shape alone,
+/// and a cut at the start by one whose bound its last packet was sent by.
 fn admits(w: &WaiverScope, shape: Option<MediaShape>) -> bool {
     match shape {
         Some(shape) => {
-            w.kind.as_deref().is_none_or(|kind| kind == shape.kind)
-                && w.ssrc.is_none_or(|ssrc| shape.ssrc == Some(ssrc))
+            let measured = shape.kind == CUT_AT_START || shape.kind == LOST_IN_MIDDLE;
+            let kind = match w.kind.as_deref() {
+                Some(kind) => kind == shape.kind,
+                None => !measured,
+            };
+            let bounded = shape.kind != CUT_AT_START
+                || w.cut_until_ms
+                    .zip(shape.sent_until_ms)
+                    .is_some_and(|(until, sent)| sent <= until);
+            kind && bounded && w.ssrc.is_none_or(|ssrc| shape.ssrc == Some(ssrc))
         }
         None => w.kind.is_none() && w.ssrc.is_none(),
     }

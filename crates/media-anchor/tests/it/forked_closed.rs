@@ -79,17 +79,24 @@ async fn speak(
 /// the measure counts what the relay keeps of alice's and the winner's
 /// streams, none of it forwarded, a cut at the start past its window,
 /// charged to the relay as `cut-at-start`: that shape is waived on these
-/// two streams alone. Each speaks a new stream once the side opens again,
-/// held to the suite's strict measure. The fork attached last is in force
-/// no more, and the relay owes nothing of its stream.
+/// two streams alone ([`waive_until_opened`]). Each speaks a new stream
+/// once the side opens again, held to the suite's strict measure. The fork
+/// attached last is in force no more, and the relay owes nothing of its
+/// stream.
 async fn nothing_crosses(forked: &Forked, players: [&Player; 3]) {
     let heard = speak(forked, players, [true; 3]).await;
     assert_eq!(heard, [None, None, None], "closed: nothing crosses either way");
+}
+
+/// The waivers of the cut [`nothing_crosses`] counts on the streams of
+/// alice and the winner, of what they sent up to the 200 that opens the
+/// side reaching the B2BUA, given once it has.
+fn waive_until_opened(forked: &Forked, [alice, winner, _]: [&Player; 3]) {
     let why = "the media rules hold the winner's answer in force on a side the core closed";
-    let [alice, winner, _] = players;
+    let opened = forked.anchored.received_by_the_b2bua("SIP/2.0 200");
     for player in [alice, winner] {
         let waiver = WaiverScope::rule("media-pass-through", why).on_party("relay");
-        forked.anchored.scene.h.waive(waiver.of_kind("cut-at-start").on_stream(player.ssrc()));
+        forked.anchored.scene.h.waive(waiver.cut_until(opened).on_stream(player.ssrc()));
     }
 }
 
@@ -116,6 +123,7 @@ async fn a_closed_side_carries_nothing_until_the_callers_re_offer_opens_it() {
     reinvite.expect(200).await;
     dialog.ack(None).await;
     scene.bob.receive("ACK").await;
+    waive_until_opened(&forked, [&alice, &winner, &last]);
     scene.h.advance(HOP).await;
     let heard = speak(&forked, [&alice, &winner, &last], [true, true, false]).await;
     assert_eq!(heard, [Some(ClipName::Bob), Some(ClipName::Alice), None], "open at the winner");
@@ -140,6 +148,7 @@ async fn a_closed_side_is_opened_by_the_callees_re_offer() {
     reinvite.expect(200).await;
     bobs.ack(None).await;
     scene.alice.receive("ACK").await;
+    waive_until_opened(&forked, [&alice, &winner, &last]);
     scene.h.advance(HOP).await;
     let heard = speak(&forked, [&alice, &winner, &last], [true, true, false]).await;
     assert_eq!(heard, [Some(ClipName::Bob), Some(ClipName::Alice), None], "open at the winner");

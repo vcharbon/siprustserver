@@ -21,10 +21,10 @@ use sip_net_testkit::RfcFinding;
 
 use media_harness::{reference_clip, ClipName};
 
-use crate::faulty_relay::{faulty, Fault};
 use crate::scene::{
     Anchored, ALICE_MEDIA, ALICE_VOICE, ANSWER, BOB_MEDIA, BOB_VOICE, HOP, OFFER, RELAY_IP, SIDE_A,
 };
+use scenario_harness::faulty_relay::{faulty, Fault};
 
 /// The datagram toward bob the test relay keeps, counted from one: one in
 /// the middle of alice's clip.
@@ -67,6 +67,7 @@ async fn talk_through_the_test_relay(
     )
     .await;
     anchored.scene.h.listener_quality(ListenerQuality::DEFAULT);
+    anchored.scene.h.measure_quality(ListenerQuality::DEFAULT);
     prepare(&anchored.scene.h);
     let mut dialog = anchored.call().establish().await;
     assert_eq!(anchored.scene.bob.media().addr(), BOB_VOICE.parse().unwrap());
@@ -113,7 +114,7 @@ async fn a_relay_that_keeps_one_owed_packet_passes_and_shows_its_20_ms() {
 async fn a_relay_that_keeps_one_owed_packet_fails_a_run_where_nothing_may_be_lost() {
     let failed = expect_failure(async {
         talk_through_the_test_relay("anchored-kept-packet-nothing-lost", KEPT, |h| {
-            h.listener_quality(ListenerQuality::NOTHING_LOST);
+            h.measure_quality(ListenerQuality::NOTHING_LOST);
         })
         .await;
     })
@@ -196,6 +197,7 @@ async fn a_relay_that_keeps_owed_early_media_before_a_2xx_that_answers_otherwise
         .await;
         let scene = &anchored.scene;
         scene.h.listener_quality(ListenerQuality::DEFAULT);
+        scene.h.measure_quality(ListenerQuality::DEFAULT);
         let alice = anchored.player("alice-media", ALICE_MEDIA).await;
         let bob = anchored.player("bob-media", BOB_MEDIA).await;
         let mut call =
@@ -245,9 +247,9 @@ async fn a_waiver_on_the_relay_covers_the_packet_it_kept() {
             start_window: Duration::from_millis(20),
             ..ListenerQuality::NOTHING_LOST
         });
-        h.waive(
-            WaiverScope::rule("media-pass-through", "the test relay keeps one").on_party("relay"),
-        );
+        h.measure_quality(ListenerQuality::NOTHING_LOST);
+        let kept = WaiverScope::rule("media-pass-through", "the test relay keeps one");
+        h.waive(kept.on_party("relay").of_kind("lost-in-middle"));
         h.waive(WaiverScope::rule("listener-heard", "bob misses it").on_party("bob"));
     })
     .await;

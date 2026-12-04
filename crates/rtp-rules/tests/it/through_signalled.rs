@@ -446,18 +446,19 @@ fn what_a_relay_keeps_of_what_it_owes_is_measured_where_the_test_measures() {
     assert_eq!(report.failing().count(), 0, "{:#?}", report.findings());
     let kinds: Vec<Kind> = report.findings().iter().map(|f| f.kind).collect();
     assert_eq!(kinds, [Kind::PassThroughNotForwarded, Kind::SequenceLoss], "{kinds:?}");
-    let figures = Kept { at_start: 0, in_middle: 3, past_start: 15, longest: 3 };
+    let figures = Kept { in_middle: 3, past_start: 15, longest: 3, ..Kept::default() };
     assert_eq!(report.kept(), [((addr(BOB), addr(SIDE_B), Some(Ssrc::new(0xb))), figures)]);
 }
 
 /// A relay that keeps every packet of bob's it owes: all is cut at the
-/// start, nothing owed past it.
+/// start, nothing owed past it, each with the instant bob sent it.
 #[test]
 fn a_relay_that_keeps_a_whole_stream_measures_it_as_cut_at_the_start() {
     let bob = spurt(BOB, SIDE_B, 0xb, 500, 800);
     let report = measured(bob, anchored(false, false));
     assert_eq!(report.failing().count(), 0, "{:#?}", report.findings());
-    let figures = Kept { at_start: 15, ..Kept::default() };
+    let cut_sent_ms = (500..800).step_by(20).collect();
+    let figures = Kept { at_start: 15, cut_sent_ms, ..Kept::default() };
     assert_eq!(report.kept(), [((addr(BOB), addr(SIDE_B), Some(Ssrc::new(0xb))), figures)]);
 }
 
@@ -468,7 +469,7 @@ fn the_longest_run_a_relay_keeps_is_the_longest_silence_it_made() {
     let kept = |s: &Sent| s.at_ms == 560 || (640..680).contains(&s.at_ms);
     let to_alice = relayed(&bob, SIDE_A, ALICE, |s| !kept(s));
     let report = measured([bob, to_alice].concat(), anchored(false, false));
-    let figures = Kept { at_start: 0, in_middle: 3, past_start: 15, longest: 2 };
+    let figures = Kept { in_middle: 3, past_start: 15, longest: 2, ..Kept::default() };
     assert_eq!(report.kept(), [((addr(BOB), addr(SIDE_B), Some(Ssrc::new(0xb))), figures)]);
 }
 

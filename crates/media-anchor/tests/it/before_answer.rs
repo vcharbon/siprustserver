@@ -22,12 +22,12 @@ use b2bua_harness::{B2buaSut, B2buaSutBuilder};
 use media_harness::player::Player;
 use media_harness::ClipName;
 use media_relay_core::{Direction, Side};
-use scenario_harness::{expect_failure, ListenerQuality, WaiverScope};
+use scenario_harness::{expect_failure, ListenerQuality, RunReport, WaiverScope};
 use sip_net::SignalingNetwork;
 
-use crate::faulty_relay::{faulty, Fault};
 use crate::learned_source::translated;
 use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER, RELAY_IP, SIDE_A};
+use scenario_harness::faulty_relay::{faulty, Fault};
 
 /// What each party hears, alice first.
 type Heard = (Option<ClipName>, Option<ClipName>);
@@ -78,20 +78,21 @@ fn waive_early_media(anchored: &Anchored, early_media: Option<&str>) {
 }
 
 /// The waiver of the relay's `cut-at-start` on `party`'s stream, whose way
-/// the route withholds before the answer: the measure fails the cut it
-/// makes at the stream's start. What the relay keeps of the stream after
-/// the 200 is a loss in the middle, a shape of its own the waiver leaves
-/// to the measure.
-fn withheld(party: &Player) -> WaiverScope {
+/// the route withholds before the answer, of the packets sent up to the
+/// instant the B2BUA received `opening`, the message that ends the
+/// withholding: the measure fails the cut it makes at the stream's start.
+/// A packet sent after it is owed, judged as any other.
+fn withheld(anchored: &Anchored, party: &Player, opening: &str) -> WaiverScope {
     let why = "the route withholds this party's media before the answer, unstated on the wire";
     let waiver = WaiverScope::rule("media-pass-through", why).on_party("relay");
-    waiver.of_kind("cut-at-start").on_stream(party.ssrc())
+    waiver.cut_until(anchored.received_by_the_b2bua(opening)).on_stream(party.ssrc())
 }
 
 /// The waivers of the relay's `cut-at-start` on the streams of `alice`
 /// and `bob` whose way `policy` withholds and a `P-Early-Media` stating
-/// `early_media` lets (RFC 5009): a way the header closes is charged to
-/// the party that sends on it, and the relay owes nothing on it.
+/// `early_media` lets (RFC 5009), each up to the 200 reaching the B2BUA,
+/// given once it has: a way the header closes is charged to the party that
+/// sends on it, and the relay owes nothing on it.
 fn waive_withheld_by(
     anchored: &Anchored,
     (policy, early_media): (MediaBeforeAnswer, Option<&str>),
@@ -100,12 +101,16 @@ fn waive_withheld_by(
     let toward_bob = matches!(early_media, None | Some("sendrecv" | "recvonly"));
     let toward_alice = matches!(early_media, None | Some("sendrecv" | "sendonly"));
     if policy.from_caller == WITHHELD && toward_bob {
-        anchored.scene.h.waive(withheld(alice));
+        anchored.scene.h.waive(withheld(anchored, alice, ANSWERED));
     }
     if policy.from_callee == WITHHELD && toward_alice {
-        anchored.scene.h.waive(withheld(bob));
+        anchored.scene.h.waive(withheld(anchored, bob, ANSWERED));
     }
 }
+
+/// The first line of the callee's 200 to the INVITE: the answer that ends
+/// what a route withholds before it.
+const ANSWERED: &str = "SIP/2.0 200";
 
 /// A call routed under `policy`, bob's 183 stating `early_media`: before
 /// the 200 alice and bob hear `early`, and the relay counts as withheld
@@ -121,7 +126,6 @@ async fn crossing_before_the_answer(
     waive_early_media(&anchored, early_media);
     let alice = anchored.player("alice-media", ALICE_MEDIA).await;
     let bob = anchored.player("bob-media", BOB_MEDIA).await;
-    waive_withheld_by(&anchored, (policy, early_media), (&alice, &bob));
     let mut call =
         scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
     let mut uas = scene.bob.receive("INVITE").await;
@@ -141,6 +145,7 @@ async fn crossing_before_the_answer(
 
     uas.respond(200, "OK").with_sdp(ANSWER).await;
     call.expect(200).await;
+    waive_withheld_by(&anchored, (policy, early_media), (&alice, &bob));
     let mut dialog = call.ack().await;
     scene.bob.receive("ACK").await;
     scene.h.advance(HOP).await;
@@ -224,6 +229,127 @@ impl Fault for KeepsEachFourth {
     }
 }
 
+/// Every datagram the relay's ports send passes but the first `n` toward
+/// `to`.
+struct KeepsFirst {
+    to: SocketAddr,
+    n: usize,
+    sent: AtomicUsize,
+}
+
+impl Fault for KeepsFirst {
+    fn send(&self, dst: SocketAddr) -> Option<SocketAddr> {
+        let kept = dst == self.to && self.sent.fetch_add(1, Ordering::SeqCst) < self.n;
+        (!kept).then_some(dst)
+    }
+}
+
+/// The route withholds alice's media before the answer, the cut it makes
+/// at her stream's start waived up to the 200 reaching the B2BUA; from the
+/// 200 the relay sends what it owes bob through `fault`. The run's report,
+/// under the product's quality where `product`, else the suite's.
+async fn withheld_then(name: &str, fault: Arc<dyn Fault>, product: bool) -> RunReport {
+    let caller = policy(WITHHELD, ALLOWED);
+    let network = move |recorded| -> Arc<dyn SignalingNetwork> { faulty(recorded, fault) };
+    let anchored = Anchored::on_network(
+        name,
+        8,
+        network,
+        |anchor| Arc::new(anchor),
+        |port| routed(port, caller),
+    )
+    .await;
+    let scene = &anchored.scene;
+    if product {
+        scene.h.listener_quality(ListenerQuality::DEFAULT);
+        scene.h.measure_quality(ListenerQuality::DEFAULT);
+    }
+    let alice = anchored.player("alice-media", ALICE_MEDIA).await;
+    let bob = anchored.player("bob-media", BOB_MEDIA).await;
+    let mut call =
+        scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
+    let mut uas = scene.bob.receive("INVITE").await;
+    uas.respond(183, "Session Progress").with_sdp(ANSWER).await;
+    call.expect(183).await;
+    scene.h.advance(HOP).await;
+    assert_eq!(anchored.exchange(&alice, &bob).await, TOWARD_ALICE, "before the 200");
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    waive_withheld_by(&anchored, (caller, None), (&alice, &bob));
+    let mut dialog = call.ack().await;
+    scene.bob.receive("ACK").await;
+    scene.h.advance(HOP).await;
+    assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "after the 200");
+    alice.stop().await;
+    bob.stop().await;
+    scene.hangup(&mut dialog).await;
+    scene.h.advance(HOP).await;
+    anchored.finish().await
+}
+
+/// [`withheld_then`], the relay keeping the first `n` packets of alice's
+/// it owes bob from the 200.
+async fn withheld_then_kept(name: &str, n: usize, product: bool) -> RunReport {
+    let to = BOB_MEDIA.parse().unwrap();
+    withheld_then(name, Arc::new(KeepsFirst { to, n, sent: AtomicUsize::new(0) }), product).await
+}
+
+/// The panic of a run [`withheld_then_kept`] fails, `n` kept.
+async fn failed_kept(name: &str, n: usize, product: bool) -> String {
+    let failed = expect_failure(async move {
+        withheld_then_kept(name, n, product).await;
+    })
+    .await;
+    let head =
+        "red because the media measure failed: media-pass-through measured (charged to relay)";
+    assert!(failed.digest().starts_with(head), "{}", failed.panic);
+    let after = " ms, the bound of the waiver of its cut";
+    assert!(failed.panic.contains(after), "{}", failed.panic);
+    failed.panic
+}
+
+/// The cut waived up to the 200, nothing kept after it: the run passes
+/// under the suite's strict quality.
+#[tokio::test(start_paused = true)]
+async fn a_withheld_start_waived_up_to_the_200_passes_when_nothing_is_kept_after_it() {
+    let report = withheld_then_kept("before-answer-kept-none-after", 0, false).await;
+    let measured = report.rfc_findings().iter().filter(|f| f.rule == "media-pass-through");
+    assert!(
+        measured.clone().all(|f| f.detail.starts_with("waived: ")),
+        "{:?}",
+        measured.collect::<Vec<_>>()
+    );
+}
+
+/// One packet sent after the 200 reached the B2BUA and kept: outside the
+/// waiver, it fails the run under the suite's strict quality.
+#[tokio::test(start_paused = true)]
+async fn one_packet_kept_after_the_200_is_outside_the_waiver_of_the_withheld_start() {
+    let panic = failed_kept("before-answer-kept-one-after", 1, false).await;
+    assert!(panic.contains("kept 1 owed sent after "), "{panic}");
+}
+
+/// Under the product's quality, 25 packets kept after the 200 are a cut of
+/// 500 ms, its window: degraded, the run passes; 26 fail it.
+#[tokio::test(start_paused = true)]
+async fn under_the_product_quality_a_cut_after_the_200_is_judged_by_its_window() {
+    let report = withheld_then_kept("before-answer-kept-25-after", 25, true).await;
+    let after = report.rfc_findings().iter().find(|f| f.detail.contains("kept 25 owed sent after"));
+    assert!(after.is_some_and(|f| f.advisory && f.detail.starts_with("degraded: ")), "{after:?}");
+    let panic = failed_kept("before-answer-kept-26-after", 26, true).await;
+    assert!(panic.contains("cut at the start 520 ms, cut at the start past the 500 ms"), "{panic}");
+}
+
+/// The reviewer's figures under the product's quality: 50 and 75 packets
+/// kept after the 200, 1 s and 1.5 s, fail the run.
+#[tokio::test(start_paused = true)]
+async fn fifty_or_seventy_five_packets_kept_after_the_200_fail_the_run() {
+    for n in [50, 75] {
+        let panic = failed_kept(&format!("before-answer-kept-{n}-after"), n, true).await;
+        assert!(panic.contains(&format!("kept {n} owed sent after ")), "{panic}");
+    }
+}
+
 /// The route withholds alice's media before the answer, the cut it makes
 /// at her stream's start waived; after the 200 the relay keeps each fourth
 /// packet of her stream it owes bob: a loss in the middle the waiver does
@@ -232,42 +358,9 @@ impl Fault for KeepsEachFourth {
 #[tokio::test(start_paused = true)]
 async fn a_waiver_of_the_withheld_start_leaves_a_loss_after_the_200_to_the_measure() {
     let failed = expect_failure(async {
-        let caller = policy(WITHHELD, ALLOWED);
-        let network = |recorded| -> Arc<dyn SignalingNetwork> {
-            let to = BOB_MEDIA.parse().unwrap();
-            faulty(recorded, Arc::new(KeepsEachFourth { to, sent: AtomicUsize::new(0) }))
-        };
-        let anchored = Anchored::on_network(
-            "before-answer-kept-after-the-200",
-            8,
-            network,
-            |anchor| Arc::new(anchor),
-            |port| routed(port, caller),
-        )
-        .await;
-        let scene = &anchored.scene;
-        scene.h.listener_quality(ListenerQuality::DEFAULT);
-        let alice = anchored.player("alice-media", ALICE_MEDIA).await;
-        let bob = anchored.player("bob-media", BOB_MEDIA).await;
-        waive_withheld_by(&anchored, (caller, None), (&alice, &bob));
-        let mut call =
-            scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
-        let mut uas = scene.bob.receive("INVITE").await;
-        uas.respond(183, "Session Progress").with_sdp(ANSWER).await;
-        call.expect(183).await;
-        scene.h.advance(HOP).await;
-        assert_eq!(anchored.exchange(&alice, &bob).await, TOWARD_ALICE, "before the 200");
-        uas.respond(200, "OK").with_sdp(ANSWER).await;
-        call.expect(200).await;
-        let mut dialog = call.ack().await;
-        scene.bob.receive("ACK").await;
-        scene.h.advance(HOP).await;
-        assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "after the 200");
-        alice.stop().await;
-        bob.stop().await;
-        scene.hangup(&mut dialog).await;
-        scene.h.advance(HOP).await;
-        anchored.finish().await;
+        let to = BOB_MEDIA.parse().unwrap();
+        let fault = Arc::new(KeepsEachFourth { to, sent: AtomicUsize::new(0) });
+        withheld_then("before-answer-kept-after-the-200", fault, true).await;
     })
     .await;
     let head =
@@ -398,7 +491,6 @@ async fn a_reroute_replaces_the_policy_with_its_own() {
     let alice = anchored.player("alice-media", ALICE_MEDIA).await;
     let bob = anchored.player("bob-media", BOB_MEDIA).await;
     let carol_media = anchored.player("carol-media", CAROL_MEDIA).await;
-    scene.h.waive(withheld(&alice));
     let mut call =
         scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
     let mut first = scene.bob.receive("INVITE").await;
@@ -408,6 +500,7 @@ async fn a_reroute_replaces_the_policy_with_its_own() {
     assert_eq!(anchored.exchange(&alice, &bob).await, TOWARD_ALICE, "bob's attempt");
     first.respond(486, "Busy Here").await;
     scene.bob.receive("ACK").await;
+    scene.h.waive(withheld(&anchored, &alice, "SIP/2.0 486"));
 
     let mut second = carol.receive("INVITE").await;
     second.respond(183, "Session Progress").with_sdp(CAROL_ANSWER).await;

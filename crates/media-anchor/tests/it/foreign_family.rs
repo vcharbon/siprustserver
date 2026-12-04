@@ -133,7 +133,8 @@ async fn reinvited(
 /// hers a new stream. The media rules hold bob's IPv6 answer in force, so
 /// the measure counts the 2 s the relay keeps of that stream, past its
 /// window, charged to the relay as `cut-at-start`, none of it forwarded:
-/// waived on that stream.
+/// waived on that stream up to bob's answer that opens the side reaching
+/// the B2BUA.
 #[tokio::test(start_paused = true)]
 async fn an_ipv6_answer_toward_an_ipv4_side_closes_it_and_the_call_goes_on() {
     let anchored = Anchored::new("anchored-ipv6-answer-closes", 8).await;
@@ -160,11 +161,12 @@ async fn an_ipv6_answer_toward_an_ipv4_side_closes_it_and_the_call_goes_on() {
     said.await.unwrap();
     scene.h.advance(HOP * 2).await;
     assert_eq!(bob.heard().pcm.len(), heard_before, "nothing crosses the closed side");
-    let why = "the media rules hold bob's IPv6 answer in force on a side the core closed";
-    let waiver = WaiverScope::rule("media-pass-through", why).on_party("relay");
-    scene.h.waive(waiver.of_kind("cut-at-start").on_stream(alice.ssrc()));
 
     reinvited(&anchored, &mut dialog, REOFFER_AT_HOME, BOB_ANSWER_AT_HOME).await;
+    let why = "the media rules hold bob's IPv6 answer in force on a side the core closed";
+    let waiver = WaiverScope::rule("media-pass-through", why).on_party("relay");
+    let opened = anchored.received_by_the_b2bua("SIP/2.0 200");
+    scene.h.waive(waiver.cut_until(opened).on_stream(alice.ssrc()));
     alice.play(Script::new().then(Verb::Restart), anchored.at(SIDE_A)).await.unwrap();
     assert_eq!(anchored.stated(Side::B).await, Some(BOB_MEDIA.parse().unwrap()), "opened");
     assert_eq!(anchored.exchange(&alice, &bob).await, BOTH_WAYS, "after the opening");

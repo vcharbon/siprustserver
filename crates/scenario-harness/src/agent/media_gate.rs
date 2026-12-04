@@ -17,7 +17,7 @@ use rtp_trace::{MediaTrace, StreamOptions};
 use sip_net_testkit::{RfcFinding, SignalingNetworkEvent};
 
 use super::harness::element_binds::SharedElementPorts;
-use super::media_measure::{measure, render_measure_panic, Judged};
+use super::media_measure::{measure, render_measure_panic, CutBound, Judged};
 use super::media_signalling::negotiated;
 use super::run_guards::{addr_names, sut_names};
 use super::voice::ListenerQuality;
@@ -128,7 +128,9 @@ pub(super) fn media_gate(
     };
     let options = Options { purpose: Purpose::Measure, tolerance, formats, signalling, elements };
     let report = check(&trace, options);
-    let judged = measure(&report, &quality);
+    let bounds: Vec<CutBound> =
+        waivers.iter().filter_map(|w| Some((w.scope.ssrc, w.scope.cut_until_ms?))).collect();
+    let judged = measure(&report, &quality, &bounds);
     let findings = report.findings().to_vec();
     let forwarding = report.forwarding().to_vec();
     let as_rfc: Vec<RfcFinding> = findings.iter().map(rfc_finding).collect();
@@ -140,7 +142,11 @@ pub(super) fn media_gate(
     }
     let shapes: Vec<MediaShape> = findings
         .iter()
-        .map(|f| MediaShape { kind: f.kind.name(), ssrc: f.ssrc.map(|s| s.get()) })
+        .map(|f| MediaShape {
+            kind: f.kind.name(),
+            ssrc: f.ssrc.map(|s| s.get()),
+            sent_until_ms: None,
+        })
         .collect();
     let waived = apply_media_waivers(&as_rfc, &shapes, waivers, &names, &sut);
     let measured: Vec<RfcFinding> = judged.iter().map(|j| j.finding.clone()).collect();

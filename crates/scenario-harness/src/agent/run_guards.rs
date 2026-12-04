@@ -235,7 +235,7 @@ impl Drop for CseqGate {
             let waivers = self.waivers.borrow();
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let events = self.channel.snapshot();
-                let checked = (self.media.checked(), self.shared.voices().quality());
+                let checked = (self.media.checked(), self.shared.voices().measure_quality());
                 media_gate(&self.recorder, &events, checked, &waivers)
                     .and_then(|m| m.failure(&self.name))
             }))

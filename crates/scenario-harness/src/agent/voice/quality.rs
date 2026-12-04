@@ -15,9 +15,10 @@ use std::time::Duration;
 /// judged by its ratio alone, in thousandths of what was owed past the cut,
 /// once it is past `reported_up_to`: up to `ratio_reported_up_to` it is
 /// reported, up to `ratio_fails_past` a degradation, past it the run fails.
-/// A run sets its own with
-/// [`Harness::listener_quality`](crate::Harness::listener_quality), the one
-/// place a test tightens or widens what the measure accepts.
+/// A run sets the listener judgement's with
+/// [`Harness::listener_quality`](crate::Harness::listener_quality) and the
+/// media measure's with
+/// [`Harness::measure_quality`](crate::Harness::measure_quality).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListenerQuality {
     pub reported_up_to: Duration,
@@ -50,11 +51,14 @@ impl ListenerQuality {
         ratio_fails_past: 0,
     };
 
-    /// The suites whose relay is simulated on a lossless fabric: nothing
-    /// lost in the middle, any silence there failing, a ratio of zero, and a
-    /// cut at the start of one 20 ms packet at most, which passes: the
-    /// anchored call's relay drops the callee's first packet, which reaches
-    /// it before its side is stated.
+    /// The listener judgement of the suites whose relay is simulated on a
+    /// lossless fabric ([`Harness::simulated_relay`](crate::Harness::simulated_relay)):
+    /// nothing lost in the middle, any silence there failing, a ratio of
+    /// zero, and a cut at the start of one 20 ms frame at most, which
+    /// passes: the anchored call's relay drops the callee's first packet,
+    /// which reaches it before its side is stated. The media measure of
+    /// those suites accepts nothing ([`NOTHING_LOST`](Self::NOTHING_LOST)):
+    /// the rules do not count that packet owed.
     pub const SIMULATED_RELAY: ListenerQuality = ListenerQuality {
         reported_up_to: Duration::from_millis(20),
         start_window: Duration::from_millis(20),
@@ -184,8 +188,8 @@ impl Verdict {
 }
 
 /// One direction's measure: the cut at the start of its stream, the loss
-/// in the middle, what was owed past the cut, and the longest silence one
-/// loss made, `None` where the frames cannot be told apart in order.
+/// in the middle, what was owed past the cut, and its longest silence,
+/// `None` where the frames cannot be told apart in order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Measured {
     pub(crate) cut: Duration,
@@ -333,5 +337,26 @@ mod tests {
         assert_eq!(quality.judge(&measured(20, 0, 10_000)).level, Level::Fails);
         assert_eq!(quality.judge(&measured(0, 20, 10_000)).level, Level::Fails);
         assert_eq!(quality.judge(&measured(0, 0, 10_000)).level, Level::Heard);
+    }
+
+    #[test]
+    fn a_path_that_renumbers_its_frames_holds_its_whole_loss_for_its_longest_silence() {
+        let quality = ListenerQuality::DEFAULT;
+        let unplaced = |middle| Measured { longest: None, ..measured(0, middle, 60_000) };
+        assert_eq!(quality.judge(&unplaced(500)).level, Level::Degraded);
+        let failed = quality.judge(&unplaced(520));
+        assert_eq!(
+            failed.why.as_deref(),
+            Some("longest silence past the 500 ms the measure accepts")
+        );
+    }
+
+    #[test]
+    fn the_simulated_relays_listener_passes_one_frame_at_the_start_and_nothing_more() {
+        let quality = ListenerQuality::SIMULATED_RELAY;
+        assert_eq!(quality.judge(&measured(20, 0, 10_000)).level, Level::Heard);
+        let failed = quality.judge(&measured(40, 0, 10_000));
+        assert_eq!(failed.why.as_deref(), Some("cut at the start past the 20 ms start window"));
+        assert_eq!(quality.judge(&measured(0, 20, 10_000)).level, Level::Fails);
     }
 }
