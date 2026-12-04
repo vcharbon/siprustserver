@@ -216,6 +216,27 @@ fn a_repeat_states_nothing_new_and_an_end_puts_the_next_dialog_in_force() {
     assert_eq!(held(&in_force(&raws)), ("fork-a", at(5004), Direction::SendRecv));
 }
 
+/// Fork A answers, then fork B; A restates its description with another
+/// payload type at the same address, in the same direction: its stream is
+/// the same, so B's answer stays in force. A's restatement at another
+/// address puts A's in force.
+#[test]
+fn another_payload_type_alone_states_the_same_stream() {
+    let pcma = sdp(5004).replace("RTP/AVP 0", "RTP/AVP 8");
+    let start = "SIP/2.0 183 Progress";
+    let a_restates = message(start, (ALICE, &callee("fork-a")), "1 INVITE", &[], Some(pcma));
+    let raws = vec![
+        invite(),
+        provisional(183, "fork-a", 1, &[], Some(5004)),
+        provisional(183, "fork-b", 1, &[], Some(5006)),
+        a_restates,
+    ];
+    assert_eq!(held(&in_force(&raws)), ("fork-b", at(5006), Direction::SendRecv));
+    let moved = message(start, (ALICE, &callee("fork-a")), "1 INVITE", &[], Some(sdp(5040)));
+    let raws = [raws, vec![moved]].concat();
+    assert_eq!(held(&in_force(&raws)), ("fork-a", at(5040), Direction::SendRecv));
+}
+
 /// Fork A claims early media; fork B answers at 20, stands aside, and its
 /// 180 at 30 narrows its own answer to `recvonly`; its repeat at 40 changes
 /// nothing. Fork B's answer is read at 20 and again at 30, each holding it
