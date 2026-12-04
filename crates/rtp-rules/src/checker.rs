@@ -186,7 +186,10 @@ impl Checker {
             None => (Vec::new(), Vec::new()),
         };
         let packets = self.flows.iter().map(|(flow, state)| (*flow, state.packets())).collect();
-        Report::new(self.findings.into_vec(), packets, (forwarding, kept))
+        let packet_times =
+            self.flows.iter().filter_map(|(flow, state)| Some((*flow, state.packet_time()?)));
+        let flows = (packets, packet_times.collect());
+        Report::new(self.findings.into_vec(), flows, (forwarding, kept))
     }
 }
 

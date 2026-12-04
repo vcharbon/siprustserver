@@ -3,6 +3,7 @@
 //! telephone events.
 
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use rtp_trace::{Flow, MediaRecord, PayloadHash, RtpFields};
 use rtp_wire::{Arrival, Seq, SeqLimits, SeqTracker, Ssrc, Timestamp};
@@ -76,6 +77,9 @@ pub(crate) struct FlowState {
     audio: Option<Sample>,
     step: Option<i64>,
     event: Option<EventRun>,
+    /// The latest audio packet time, in microseconds: the timestamp step
+    /// between two audio packets numbered in a row, at their clock rate.
+    packet_time_us: Option<u64>,
 }
 
 impl FlowState {
@@ -89,12 +93,19 @@ impl FlowState {
             audio: None,
             step: None,
             event: None,
+            packet_time_us: None,
         }
     }
 
     /// The flow's packets so far.
     pub(crate) const fn packets(&self) -> u64 {
         self.packets
+    }
+
+    /// The flow's audio packet time, from its latest two audio packets
+    /// numbered in a row; `None` before two such packets.
+    pub(crate) fn packet_time(&self) -> Option<Duration> {
+        self.packet_time_us.map(Duration::from_micros)
     }
 
     /// The flow's next packet `rtp`, of `record`, checked.
@@ -133,6 +144,7 @@ impl FlowState {
         if let (Some(before), false) = (self.audio, first) {
             timing(record, before, sample, cx.tolerance, findings);
             self.marker(record, rtp, before, findings);
+            self.packet_time_us = packet_time_us(before, sample).or(self.packet_time_us);
         }
         self.audio = Some(sample);
         self.after_silence = false;
@@ -298,6 +310,19 @@ fn final_sends(
     findings.note_on(Kind::EventFinalNotRepeated, run.last_stamp, run.last_ms, flow, || {
         format!("the final packet of the event at timestamp {at} sent {sends} time(s)")
     });
+}
+
+/// The packet time `now` states after `before`, in microseconds: its
+/// timestamp step at their clock rate, where `now` is numbered right after
+/// `before`, at the same clock rate, and steps forward.
+fn packet_time_us(before: Sample, now: Sample) -> Option<u64> {
+    let (Some(rate), true) = (now.clock_rate, before.clock_rate == now.clock_rate) else {
+        return None;
+    };
+    let next = before.seq.distance(now.seq) == 1;
+    let step = u64::try_from(before.timestamp.distance(now.timestamp)).ok().filter(|s| *s > 0);
+    let micros = step?.saturating_mul(1_000_000).checked_div(u64::from(rate));
+    micros.filter(|_| next)
 }
 
 /// Rule 2: the timestamp step from `before` to `now` against the time

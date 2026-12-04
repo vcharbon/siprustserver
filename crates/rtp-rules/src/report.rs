@@ -2,6 +2,7 @@
 //! and each stream's fitness to replay.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use rtp_trace::Flow;
 
@@ -38,6 +39,7 @@ pub struct Screened {
 pub struct Report {
     findings: Vec<Finding>,
     packets: BTreeMap<Flow, u64>,
+    packet_times: BTreeMap<Flow, Duration>,
     forwarding: Vec<Hop>,
     kept: Vec<KeptFlow>,
 }
@@ -45,11 +47,18 @@ pub struct Report {
 impl Report {
     pub(crate) fn new(
         mut findings: Vec<Finding>,
-        packets: BTreeMap<Flow, u64>,
+        (packets, packet_times): (BTreeMap<Flow, u64>, BTreeMap<Flow, Duration>),
         (forwarding, kept): (Vec<Hop>, Vec<KeptFlow>),
     ) -> Self {
         findings.sort_by_key(|f| (f.stamp, f.kind));
-        Self { findings, packets, forwarding, kept }
+        Self { findings, packets, packet_times, forwarding, kept }
+    }
+
+    /// The audio packet time of `flow`, from its latest two audio packets
+    /// numbered in a row: their timestamp step at their clock rate; `None`
+    /// for a flow that sent no two such packets.
+    pub fn packet_time(&self, flow: &Flow) -> Option<Duration> {
+        self.packet_times.get(flow).copied()
     }
 
     /// The measure's figures of each flow into an element whose element

@@ -4,10 +4,12 @@
 
 use rtp_player_core::{Script, Verb};
 use rtp_rules::{check, Kind, Level, Options, Tolerance};
-use rtp_trace::MediaTrace;
+use rtp_trace::{Flow, MediaTrace};
+use rtp_wire::Ssrc;
 
 use crate::records::{
-    asserted, formats, kinds, ms, only, played, records, screened, talk, ALICE, BOB,
+    addr, asserted, formats, hand, kinds, ms, only, played, records, screened, talk, Rtp, ALICE,
+    BOB,
 };
 
 #[test]
@@ -56,4 +58,27 @@ fn a_payload_type_of_no_known_clock_is_not_timed() {
         s.at_ms *= 2;
     }
     assert_eq!(kinds(&asserted(sent)), []);
+}
+
+/// A flow's packet time is its timestamp step at its clock rate: 240 ticks
+/// at 8000 Hz, 30 ms, whatever a 20 ms stream would say.
+#[test]
+fn a_flows_packet_time_is_its_timestamp_step_at_its_clock_rate() {
+    let mut sent = talk(0x3333, 4, 0);
+    for (k, s) in sent.iter_mut().enumerate() {
+        let k = u16::try_from(k).unwrap();
+        *s = hand(
+            30 * u64::from(k),
+            ALICE,
+            BOB,
+            Rtp { timestamp: 8000 + 240 * u32::from(k), ..Rtp::pcmu(0x3333, k) },
+            0xd5,
+        );
+    }
+    let report = asserted(sent);
+    assert_eq!(kinds(&report), []);
+    let flow = Flow { from: addr(ALICE), to: addr(BOB), ssrc: Ssrc::new(0x3333) };
+    assert_eq!(report.packet_time(&flow), Some(ms(30)));
+    let other = Flow { ssrc: Ssrc::new(0x4444), ..flow };
+    assert_eq!(report.packet_time(&other), None);
 }
