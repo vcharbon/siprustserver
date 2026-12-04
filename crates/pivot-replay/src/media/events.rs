@@ -3,7 +3,7 @@
 //! timestamp, the event's start (RFC 4733 §2.3.1); its digit is the one the
 //! stream's own script played, never read off a packet: the trace keeps no
 //! payload. An event a leg's endpoint heard is its listener's own report,
-//! held to what the scripts played in [`heard_events`], the one place a code
+//! held to what the scripts played in `heard_events`, the one place a code
 //! heard is read: what the figures keep is the script's digit, or none. Pure.
 
 use std::collections::BTreeMap;

@@ -61,7 +61,7 @@ pub struct LegRun {
     pub tape: Tape,
     /// The telephone events its endpoint's listener heard, in the order
     /// first heard, each held to what the scripts played
-    /// ([`events::heard_events`]).
+    /// (`events::heard_events`).
     pub heard_events: Vec<HeardEventFigures>,
 }
 
