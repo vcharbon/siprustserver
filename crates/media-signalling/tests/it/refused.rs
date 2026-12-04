@@ -1,12 +1,13 @@
 //! An answer that refuses the offered audio stream, its line on port 0 (RFC
 //! 3264 §6). A provisional's states nothing to the early dialogs: no rank
 //! raised, no dialog made attachable, no address, as the B2BUA's anchor
-//! reads it.
+//! reads it. A final answer's is an answer: its exchange closes, with no
+//! address in force.
 
-use rtp_rules::Kind;
+use rtp_rules::{Kind, Report};
 
 use crate::judged::{
-    addr, failing, judged, kept, signalling, spurt, ALICE, ALICE_LEG, ALICE_SESSION, FORK_A,
+    addr, failing, judged, kept, sdp, signalling, spurt, ALICE, ALICE_LEG, ALICE_SESSION, FORK_A,
     RELAY_LEG, RELAY_SESSION, SIDE_A, SIDE_B,
 };
 
@@ -39,4 +40,51 @@ fn a_fork_refusing_the_audio_stream_leaves_the_relay_owing_the_one_attached() {
     let report = judged(spurt(FORK_A, SIDE_B, 0xa, (600, 700)), signalling, true);
     assert_eq!(failing(&report), [(Kind::PassThroughNotForwarded, addr(SIDE_B))]);
     assert_eq!(kept(&report), [(Kind::PassThroughNotForwarded, addr(FORK_A), 5)]);
+}
+
+/// Alice's leg alone: her INVITE at 0, then `answers`, each at its instant.
+/// The relay's side A sends to her from 600 to 700, after the last one.
+fn side_a_sends_after(answers: Vec<(Vec<u8>, u64)>) -> Report {
+    let invite = (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0);
+    let at_alice = answers.into_iter().map(|(raw, at)| (ALICE_SESSION, raw, at));
+    let messages: Vec<(u8, Vec<u8>, u64)> = std::iter::once(invite).chain(at_alice).collect();
+    judged(spurt(SIDE_A, ALICE, 0xa, (600, 700)), signalling(&messages), false)
+}
+
+/// A 200 refusing the only audio stream answers the offer, alone or after
+/// a 183 of its dialog that stated side A: no address is in force from it,
+/// so what side A sends to alice after it is sent from an address no
+/// description stated, or one out of force.
+#[test]
+fn a_2xx_refusing_the_audio_stream_answers_the_offer() {
+    let refused = || {
+        let to = "<sip:b@example.com>;tag=relay-a";
+        ALICE_LEG.carrying("SIP/2.0 200 OK", to, &[], refusing("203.0.113.1"))
+    };
+    let stated = ALICE_LEG.response("183 Progress", "relay-a", &[], Some(SIDE_A));
+    let cases = [
+        (vec![(refused(), 100)], Kind::AddressUnstated),
+        (vec![(stated, 100), (refused(), 300)], Kind::AddressNotInForce),
+    ];
+    for (answers, kind) in cases {
+        let report = side_a_sends_after(answers);
+        assert_eq!(failing(&report), [(kind, addr(SIDE_A))], "{:#?}", report.findings());
+    }
+}
+
+/// Alice's call answered at 100 at side A; her re-INVITE at 300, offering
+/// her address again, is answered at 400 by a 200 refusing the only audio
+/// stream: no address is in force from it.
+#[test]
+fn a_reinvites_answer_refusing_the_audio_stream_answers_the_offer() {
+    let to = "<sip:b@example.com>;tag=relay-a";
+    let reoffer = sdp(ALICE).replace("o=- 1 1", "o=- 1 2");
+    let answers = vec![
+        (ALICE_LEG.response("200 OK", "relay-a", &[], Some(SIDE_A)), 100),
+        (ALICE_LEG.numbered(2, "INVITE sip:b@example.com SIP/2.0", to, &[], reoffer), 300),
+        (ALICE_LEG.numbered(2, "SIP/2.0 200 OK", to, &[], refusing("203.0.113.1")), 400),
+    ];
+    let report = side_a_sends_after(answers);
+    let charged = [(Kind::AddressNotInForce, addr(SIDE_A))];
+    assert_eq!(failing(&report), charged, "{:#?}", report.findings());
 }
