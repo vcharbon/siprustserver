@@ -236,8 +236,9 @@ fn of_payload_type(sent: Vec<Sent>, pt: u8) -> Vec<Sent> {
 
 /// The relay offers PCMU and PCMA; fork A claims early media and fork B
 /// answers PCMU, then restates its answer at 300 with PCMA alone, at the
-/// same address: fork A's stays in force, and fork B speaks PCMA under its
-/// own latest answer, charged nothing.
+/// same address: fork A's stays in force, and fork B's PCMA is a payload
+/// type its taker's description, the relay's offer, lists, so fork B is
+/// charged nothing.
 #[test]
 fn a_fork_not_in_force_speaks_the_payload_type_its_latest_answer_states() {
     let mut messages = fork_a_in_force(&[]);

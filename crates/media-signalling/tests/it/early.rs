@@ -237,6 +237,22 @@ fn another_payload_type_alone_states_the_same_stream() {
     assert_eq!(held(&in_force(&raws)), ("fork-a", at(5040), Direction::SendRecv));
 }
 
+/// Fork A claims early media; fork B answers at 20 and stands aside, then
+/// restates its answer at 30 with another payload type at the same port:
+/// the same stream, so its answer is read aside once.
+#[test]
+fn a_dialog_aside_restating_another_payload_type_is_read_once() {
+    let pcma = sdp(5006).replace("RTP/AVP 0", "RTP/AVP 8");
+    let start = "SIP/2.0 183 Progress";
+    let raws = [
+        invite(),
+        provisional(183, "fork-a", 1, &["P-Early-Media: sendonly"], Some(5004)),
+        provisional(183, "fork-b", 1, &[], Some(5006)),
+        message(start, (ALICE, &callee("fork-b")), "1 INVITE", &[], Some(pcma)),
+    ];
+    assert_eq!(aside(&raws), [("fork-b".to_string(), at(5006), Direction::SendRecv, 20)]);
+}
+
 /// Fork A claims early media; fork B answers at 20, stands aside, and its
 /// 180 at 30 narrows its own answer to `recvonly`; its repeat at 40 changes
 /// nothing. Fork B's answer is read at 20 and again at 30, each holding it
