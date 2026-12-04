@@ -622,44 +622,59 @@ fn the_dialog_attached_on_the_callers_leg_holds_the_relay_to_the_answer_it_repea
 }
 
 /// Fork A answers the relay's leg at 100 and is in force for side B; the
-/// relay's 183 toward alice at 210 lets fork A's media cross. Fork B's 183
-/// at 300, its last message, claims early media and puts fork B in force:
-/// an exchange that change opens, under way from that 183's send to its
-/// delivery at `delivered_ms`, else its send, plus the grace, 0 here.
-/// Fork B sends from 310 to 600, past that 183's own millisecond, and the
+/// relay's 183 of relay-a1 toward alice at 210 lets fork A's media cross.
+/// At 400 a last message changes the dialog attached: on the relay's leg
+/// fork B's 183 claims early media at its own address; on alice's leg,
+/// where `callers_leg`, the relay's 183 of relay-a2 repeats side A's
+/// stream. The exchange that change opens is under way from that message's
+/// send to its delivery at `delivered_ms`, else its send, plus the grace,
+/// 0 here. The newly attached dialog's party (fork B, or fork A still)
+/// sends from 410 to 700, past that message's own millisecond, and the
 /// relay keeps all of it.
-fn fork_b_comes_in_force_and_is_kept(delivered_ms: Option<u64>) -> Report {
-    let claims = ["P-Early-Media: sendrecv"];
+fn attached_changes_and_is_kept(callers_leg: bool, delivered_ms: Option<u64>) -> Report {
     let at = |sent_ms: u64| Instants { sent_ms, delivered_ms: Some(sent_ms + 100) };
-    let fork_b = RELAY_LEG.response("183 Progress", "fork-b", &claims, Some(FORK_B));
+    let (session, change, sender) = match callers_leg {
+        false => {
+            let claims = ["P-Early-Media: sendrecv"];
+            let fork_b = RELAY_LEG.response("183 Progress", "fork-b", &claims, Some(FORK_B));
+            (RELAY_SESSION, fork_b, FORK_B)
+        }
+        true => {
+            let relay_a2 = ALICE_LEG.response("183 Progress", "relay-a2", &[], Some(SIDE_A));
+            (ALICE_SESSION, relay_a2, FORK_A)
+        }
+    };
+    let relay_a1 = ALICE_LEG.response("183 Progress", "relay-a1", &[], Some(SIDE_A));
     let signalling = signalling_at(&[
         (ALICE_SESSION, ALICE_LEG.invite(ALICE), at(0)),
         (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), at(1)),
         (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &[], Some(FORK_A)), at(100)),
-        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a", &[], Some(SIDE_A)), at(210)),
-        (RELAY_SESSION, fork_b, Instants { sent_ms: 300, delivered_ms }),
+        (ALICE_SESSION, relay_a1, at(210)),
+        (session, change, Instants { sent_ms: 400, delivered_ms }),
     ]);
-    judged(spurt(FORK_B, SIDE_B, 0xb, (310, 600)), signalling, true)
+    judged(spurt(sender, SIDE_B, 0xb, (410, 700)), signalling, true)
 }
 
 /// The exchange a change of the dialog attached opens closes at its own
 /// message's delivery, or at its send where none was seen, with no later
-/// message: what of fork B's reaches the relay inside that window (each
-/// packet a millisecond after its send) the relay owed nothing, a note;
-/// what reaches it after, the relay owed. Delivered at 400, the five sent
-/// from 310 to 390 are inside; never delivered, none is.
+/// message, on either leg: what of its party's reaches the relay inside
+/// that window (each packet a millisecond after its send) the relay owed
+/// nothing, a note; what reaches it after, the relay owed. Delivered at
+/// 500, the five sent from 410 to 490 are inside; never delivered, none is.
 #[test]
 fn a_change_of_the_dialog_attached_is_under_way_until_its_message_is_known() {
-    for (delivered_ms, inside, after) in [(Some(400), 5, 10), (None, 0, 15)] {
-        let report = fork_b_comes_in_force_and_is_kept(delivered_ms);
-        let what = format!("delivered {delivered_ms:?}: {:#?}", report.findings());
+    let legs = [false, true];
+    let cases = legs.into_iter().flat_map(|leg| [(leg, Some(500), 5, 10), (leg, None, 0, 15)]);
+    for (callers_leg, delivered_ms, inside, after) in cases {
+        let report = attached_changes_and_is_kept(callers_leg, delivered_ms);
+        let what = format!("{callers_leg} {delivered_ms:?}: {:#?}", report.findings());
         assert_eq!(failing(&report), [(Kind::PassThroughNotForwarded, addr(SIDE_B))], "{what}");
         let mut kept = kept(&report);
         kept.sort();
-        let fork_b = addr(FORK_B);
+        let sender = addr(if callers_leg { FORK_A } else { FORK_B });
         let expected: Vec<(Kind, SocketAddr, u64)> = [
-            (Kind::PassThroughNotForwarded, fork_b, after),
-            (Kind::PassThroughDropped, fork_b, inside),
+            (Kind::PassThroughNotForwarded, sender, after),
+            (Kind::PassThroughDropped, sender, inside),
         ]
         .into_iter()
         .filter(|k| k.2 > 0)
