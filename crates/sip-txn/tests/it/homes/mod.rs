@@ -15,6 +15,7 @@ mod client;
 mod collision;
 mod fairness;
 mod held;
+mod late;
 mod rare;
 mod server;
 mod unserved;

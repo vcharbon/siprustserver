@@ -145,11 +145,12 @@ pub(super) struct Owner {
     /// home it leaves from.
     pub(super) owed_sends: Vec<(String, Bytes, SocketAddr, HomeId)>,
     /// The To-tag this node bound to a dialog it answered as UAS, by
-    /// (Call-ID, From-tag), with when and the home of the transaction that
-    /// bound it, kept for Timer L past the transaction so a CANCEL or a stray
-    /// answered after the transaction is gone still carries it (RFC 3261
-    /// §9.2, §12.1.1). Purged on the sweep tick (`forget_expired_uas_tags`).
-    pub(super) recent_uas_tags: HashMap<(String, String), (String, tokio::time::Instant, HomeId)>,
+    /// (Call-ID, From-tag) and the home of the transaction that bound it,
+    /// with when, kept for Timer L past the transaction so a CANCEL or a
+    /// stray answered on that home after the transaction is gone still
+    /// carries it (RFC 3261 §9.2, §12.1.1). Purged on the sweep tick
+    /// (`forget_expired_uas_tags`).
+    pub(super) recent_uas_tags: HashMap<(String, String, HomeId), (String, tokio::time::Instant)>,
     /// [`TransactionConfig::strict_to_tag`](crate::TransactionConfig).
     pub(super) strict_to_tag: bool,
     /// [`TransactionConfig::stateless_options`](crate::TransactionConfig).

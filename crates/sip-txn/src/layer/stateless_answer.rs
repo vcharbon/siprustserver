@@ -36,7 +36,7 @@ impl Owner {
         }
         let home = holder.map_or(home, |txn| txn.home);
         let dest = holder.and_then(|txn| txn.destination).unwrap_or(dest);
-        let msg = self.bind_to_tag(msg);
+        let msg = self.bind_to_tag(msg, home);
         if let Some(key) = &key {
             self.forsake_server(key.id());
         }

@@ -65,8 +65,9 @@ impl Owner {
             }
         }
         let cancel_unheld = cseq_method == Method::Cancel && held.is_none();
+        let answering = held.map_or(home, |t| t.home);
 
-        let msg = self.bind_to_tag(msg);
+        let msg = self.bind_to_tag(msg, answering);
         let outbound_to_tag = if status > 100 { msg.to().tag().map(str::to_string) } else { None };
         let buf: Bytes = msg.image().clone();
 

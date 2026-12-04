@@ -33,15 +33,17 @@ impl Owner {
     /// CANCEL, or on a transaction whose request's To carried a tag, is
     /// re-rendered when its tag is not the bound one; a response carrying no
     /// usable tag takes the bound one; a response nothing binds leaves as it
-    /// came. `status <= 100` carries no tag and is never touched.
-    pub(super) fn bind_to_tag(&mut self, response: SipResponse) -> SipResponse {
+    /// came. `status <= 100` carries no tag and is never touched. `home` is
+    /// the home the response answers on: its own transaction's, else the one
+    /// its command names.
+    pub(super) fn bind_to_tag(&mut self, response: SipResponse, home: HomeId) -> SipResponse {
         if response.status() <= 100 {
             return response;
         }
         let carried = response.to().tag().map(str::to_string);
         let fallback = carried.as_deref().is_some_and(is_fallback_to_tag);
         let chosen = carried.as_deref().filter(|_| !fallback);
-        let bound = match (self.bound_for(&response), chosen) {
+        let bound = match (self.bound_for(&response, home), chosen) {
             (Bound::Free, _) | (Bound::Fill(_), Some(_)) => {
                 if fallback {
                     self.metrics.fallback_to_tag_used.fetch_add(1, Relaxed);
@@ -74,17 +76,18 @@ impl Owner {
         retag_response(&response, &bound).unwrap_or(response)
     }
 
-    fn bound_for(&self, response: &SipResponse) -> Bound {
+    /// What `response` is held to, answering on `home`: the home of its own
+    /// server transaction, else the one its command names. Only a
+    /// transaction, or a tag remembered, of that home binds it (ADR-0076).
+    fn bound_for(&self, response: &SipResponse, home: HomeId) -> Bound {
         // A CANCEL shares its INVITE's branch and sent-by (§9.1) and its
         // answer that INVITE's tag (§9.2): the one the INVITE's own To named
         // (§8.2.6.2), else the one the transaction bound, else the one
-        // remembered past it; of the home the CANCEL arrived on alone
-        // (ADR-0076 §5).
+        // remembered past it.
         if *response.cseq().method() == Method::Cancel {
-            let home = self.answering_home(response);
             let txn = ServerTxnId::cancelled_invite(response.top_via())
                 .and_then(|id| self.server(id))
-                .filter(|t| home.is_none_or(|h| t.home == h));
+                .filter(|t| t.home == home);
             return txn
                 .and_then(|t| t.original_request.as_ref())
                 .and_then(|r| r.to().tag().map(str::to_string))
@@ -93,7 +96,7 @@ impl Owner {
                 .map_or(Bound::Free, Bound::Exact);
         }
         let Some(txn) = ServerTxnId::of_response(response).and_then(|id| self.server(id)) else {
-            return self.recall_uas_tag(response, None).map_or(Bound::Free, Bound::Fill);
+            return self.recall_uas_tag(response, home).map_or(Bound::Free, Bound::Fill);
         };
         // A request that named the dialog is answered under that tag (§8.2.6.2).
         if let Some(tag) = txn.original_request.as_ref().and_then(|r| r.to().tag()) {
@@ -108,14 +111,8 @@ impl Owner {
         }
         txn.bound_to_tag()
             .map(str::to_string)
-            .or_else(|| self.recall_uas_tag(response, Some(txn.home)))
+            .or_else(|| self.recall_uas_tag(response, txn.home))
             .map_or(Bound::Free, Bound::Fill)
-    }
-
-    /// The home of the server transaction `response` answers through, the
-    /// home its request arrived on; `None` when none holds it.
-    fn answering_home(&self, response: &SipResponse) -> Option<HomeId> {
-        ServerTxnId::of_response(response).and_then(|id| self.server(id)).map(|t| t.home)
     }
 
     /// Record what a final this layer just sent on the server INVITE
@@ -137,8 +134,8 @@ impl Owner {
     }
 
     /// Keep the tag this node bound, on `home`, to the dialog `(call_id,
-    /// from_tag)` for Timer L, so an answer composed after its transaction is
-    /// gone still carries it.
+    /// from_tag)` for Timer L, so an answer composed on that home after its
+    /// transaction is gone still carries it.
     pub(super) fn remember_uas_tag(
         &mut self,
         (call_id, from_tag): (&str, &str),
@@ -146,24 +143,23 @@ impl Owner {
         home: HomeId,
     ) {
         self.recent_uas_tags.insert(
-            (call_id.to_string(), from_tag.to_string()),
-            (tag.to_string(), tokio::time::Instant::now(), home),
+            (call_id.to_string(), from_tag.to_string(), home),
+            (tag.to_string(), tokio::time::Instant::now()),
         );
     }
 
     /// Drop every remembered tag past Timer L.
     pub(super) fn forget_expired_uas_tags(&mut self) {
-        self.recent_uas_tags.retain(|_, (_, since, _)| since.elapsed() < ms(TIMER_L));
+        self.recent_uas_tags.retain(|_, (_, since)| since.elapsed() < ms(TIMER_L));
         shrink_idle(&mut self.recent_uas_tags);
     }
 
-    /// The tag remembered for the dialog `response` answers on, while it is
-    /// still within Timer L; of `home` alone when one is named.
-    fn recall_uas_tag(&self, response: &SipResponse, home: Option<HomeId>) -> Option<String> {
+    /// The tag remembered on `home` for the dialog `response` answers on,
+    /// while it is still within Timer L.
+    fn recall_uas_tag(&self, response: &SipResponse, home: HomeId) -> Option<String> {
         let from_tag = response.from().tag()?;
-        let key = (response.call_id().as_str().to_string(), from_tag.to_string());
-        let (tag, since, bound_on) = self.recent_uas_tags.get(&key)?;
-        let of_home = home.is_none_or(|h| h == *bound_on);
-        (of_home && since.elapsed() < ms(TIMER_L)).then(|| tag.clone())
+        let key = (response.call_id().as_str().to_string(), from_tag.to_string(), home);
+        let (tag, since) = self.recent_uas_tags.get(&key)?;
+        (since.elapsed() < ms(TIMER_L)).then(|| tag.clone())
     }
 }
