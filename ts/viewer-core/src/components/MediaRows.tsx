@@ -1,7 +1,8 @@
 /**
  * The streams on a ladder: each bar the layout places beside a lane,
  * coloured by its stream's tone (a captured stream's fitness, a replayed
- * one's band), hollow where it is the time a listener heard it, and one arrow
+ * one's band), hollow where it is the time a listener heard it, a diamond on
+ * it at each instant the layout marks (a telephone event), and one arrow
  * per event of it, sender to taker, its full figures its tooltip. Each set takes
  * a class of its own (`fv-media-set-<key>`), so a second set reads apart from
  * the capture's.
@@ -29,6 +30,9 @@ export const mediaClasses = (
     TONE_CLASS[part.tone],
     part.streamId === selected ? "fv-media-selected" : ""
   ].filter(Boolean).join(" ")
+
+/** Half the width of an instant's mark on a bar: a diamond a little wider than the bar. */
+const MARK_HALF = MEDIA_BAR.width / 2 + 2
 
 const MediaRow = (
   { row, selected, onSelect }: {
@@ -92,6 +96,16 @@ export const MediaRows = ({ media, top, height, selected, onSelect }: MediaRowsP
           className={`fv-media-bar${bar.heard === true ? " fv-media-heard" : ""} ${mediaClasses(bar, selected)}`}
           onClick={onSelect === undefined ? undefined : () => onSelect(bar.streamId)}
         />
+      ))}
+      {(media.marks ?? []).map((mark, index) => (
+        <path
+          key={`${mark.streamId}:mark:${index}`}
+          d={`M ${mark.x} ${mark.y - MARK_HALF} l ${MARK_HALF} ${MARK_HALF} l ${-MARK_HALF} ${MARK_HALF} l ${-MARK_HALF} ${-MARK_HALF} Z`}
+          className={`fv-media-mark ${mediaClasses(mark, selected)}`}
+          onClick={onSelect === undefined ? undefined : () => onSelect(mark.streamId)}
+        >
+          <title>{mark.title}</title>
+        </path>
       ))}
       {media.rows.map((row) => <MediaRow key={row.id} row={row} selected={selected} onSelect={onSelect} />)}
     </g>

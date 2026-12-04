@@ -69,6 +69,51 @@ describe("a cell's media.json, read", () => {
     expect(report({ mode: "shape", streams: [] })).toEqual({ media: undefined, warnings: ["media.json: no figures"] })
   })
 
+  it("reads a stream's longest run lost, payload types and events, and a leg's heard events", () => {
+    const stated = {
+      ...ALICE,
+      longest_lost_ms: 60,
+      payload_types: [0, 101],
+      events: [{ after_due_ms: 220, packets: 8, heard_packets: 5, digit: 1 }, { after_due_ms: 900, packets: 3, heard_packets: 3 }]
+    }
+    const value = replayReport([stated, AUTHORED])
+    const legs = value.figures.legs.map((one, index) =>
+      index === 0 ? { ...one, heard_events: [{ digit: 1, ended: true }, { ended: false }] } : one
+    )
+    const { media, warnings } = report({ ...value, figures: { ...value.figures, legs } })
+    expect(warnings).toEqual([])
+    expect(media?.streams[0]).toMatchObject({
+      longestLostMs: 60,
+      payloadTypes: [0, 101],
+      events: [
+        { afterDueMs: 220, packets: 8, heardPackets: 5, digit: 1 },
+        { afterDueMs: 900, packets: 3, heardPackets: 3, digit: undefined }
+      ]
+    })
+    expect(media?.legs[0]?.heardEvents).toEqual([{ digit: 1, ended: true }, { digit: undefined, ended: false }])
+  })
+
+  it("reads a report stating none of those as one without them, every key absent", () => {
+    const { media } = report()
+    for (const key of ["longestLostMs", "payloadTypes", "events"]) expect(media?.streams[0]).not.toHaveProperty(key)
+    expect(media?.legs[0]).not.toHaveProperty("heardEvents")
+  })
+
+  it("leaves out an event or a payload type that does not read, and a zero or malformed longest run", () => {
+    const malformed = {
+      ...ALICE,
+      longest_lost_ms: -20,
+      payload_types: ["0", 1.5, 8],
+      events: [{ after_due_ms: 220, packets: 8 }, { after_due_ms: 10, packets: 2, heard_packets: 2, digit: "1" }, 7]
+    }
+    const { media, warnings } = report(replayReport([malformed, { ...AUTHORED, longest_lost_ms: 0, events: {} }]))
+    expect(warnings).toEqual([])
+    expect(media?.streams[0]).toMatchObject({ payloadTypes: [8], events: [{ afterDueMs: 10, packets: 2, heardPackets: 2, digit: undefined }] })
+    expect(media?.streams[0]).not.toHaveProperty("longestLostMs")
+    expect(media?.streams[1]).not.toHaveProperty("longestLostMs")
+    expect(media?.streams[1]).not.toHaveProperty("events")
+  })
+
   it("adds the wait to the cut, and tones a stream by the worse of its bands", () => {
     expect(startMs({ waitedMs: 300, cutMs: 40 })).toBe(340)
     expect(replayTone({ cut: "normal", lost: "degraded" })).toBe("degraded")

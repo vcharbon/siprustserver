@@ -6,6 +6,7 @@
  * observed time, a bare recording states no dialog, and a missing column is
  * left out of every line rather than filled with an invented value.
  */
+import type { FlowsMediaRow } from "../flows/media-layout.ts"
 import {
   isMessageEvent,
   type InjectEvent,
@@ -110,8 +111,27 @@ export const ladderLines = (layout: LadderLayout): LadderText => {
   }
 }
 
-/** Renders a ladder layout: title, subtitle, one line per event. */
+/** A stream's row of a ladder as a line: its id, its instant, its lanes, its label and sublabel. */
+const mediaLine = (row: FlowsMediaRow, lane: (x: number) => string, t0: number | undefined): string => {
+  const time = t0 === undefined ? "" : ` ${microsecondOffset(row.atMs * 1000 - t0)}`
+  return `  ${row.id}${time} ${lane(row.x1)} -> ${lane(row.x2)} | ${row.label} | ${row.sublabel}`
+}
+
+/**
+ * Renders a ladder layout: title, subtitle, one line per event, and where it
+ * draws streams one line per stream row, each among the events where the
+ * ladder draws it.
+ */
 export const ladderToText = (layout: LadderLayout): string => {
   const rendered = ladderLines(layout)
-  return [...rendered.head, ...rendered.lines.map((row) => row.line), ""].join("\n")
+  const rows = layout.media?.rows ?? []
+  if (rows.length === 0) return [...rendered.head, ...rendered.lines.map((one) => one.line), ""].join("\n")
+  const observed = layout.events.map(observedUs).filter((us): us is number => us !== undefined)
+  const t0 = observed.length === 0 ? undefined : Math.min(...observed)
+  const lane = (x: number): string => layout.lifelines.find((lifeline) => lifeline.x === x)?.label ?? `x ${x}`
+  const lines = [
+    ...rendered.lines.map((one) => ({ y: one.event.y, line: one.line })),
+    ...rows.map((row) => ({ y: row.y, line: mediaLine(row, lane, t0) }))
+  ].sort((left, right) => left.y - right.y)
+  return [...rendered.head, ...lines.map((one) => one.line), ""].join("\n")
 }

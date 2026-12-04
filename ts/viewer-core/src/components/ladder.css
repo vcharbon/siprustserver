@@ -587,6 +587,19 @@
   stroke: var(--fv-missing);
 }
 
+/* A telephone event on a run's stream: a diamond across its sent bar, in the
+   ink, edged in the background so it reads on every band's colour. */
+.fv-media-mark {
+  cursor: pointer;
+  fill: var(--fv-fg);
+  stroke: var(--fv-bg);
+  stroke-width: 1;
+}
+
+.fv-media-mark.fv-media-selected {
+  fill: var(--fv-select);
+}
+
 .fv-media-legend {
   display: flex;
   flex-wrap: wrap;

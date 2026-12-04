@@ -5,7 +5,10 @@
  * missed at its start and lost after it, each banded; per leg, what its
  * endpoint sent and heard and the streams it did not play; the media rules'
  * findings; what the system forwarded per hop. Read tolerantly: a stream
- * lacking a field it is shown by is left out with a warning, never guessed.
+ * lacking a field it is shown by is left out with a warning, never guessed; a
+ * figure shown beside those (the longest run lost, the payload types, the
+ * telephone events sent and heard) is absent where the report states none or
+ * one that does not read.
  */
 
 /** Where a figure in milliseconds stands against the listener quality's thresholds. */
@@ -59,7 +62,46 @@ export interface ReplayStream {
   readonly lastHeardMs: number | undefined
   /** The file keeping what its listener heard; absent where the report names none. */
   readonly audio?: ReplayAudio | undefined
+  /** The longest run of counted packets lost after the first heard, in ms; absent where the report states none. */
+  readonly longestLostMs?: number | undefined
+  /** The payload types it sent, in the order first sent; absent where the report states none. */
+  readonly payloadTypes?: readonly number[] | undefined
+  /** The telephone events it sent, in the order they began; absent where the report states none. */
+  readonly events?: readonly ReplayEvent[] | undefined
 }
+
+/**
+ * One telephone event a stream sent (`pivot-replay` `media::events::SentEvent`):
+ * its first packet in ms after the stream's due instant, its packets sent and
+ * heard, and the digit its script played, where the report states it.
+ */
+export interface ReplayEvent {
+  readonly afterDueMs: number
+  readonly packets: number
+  readonly heardPackets: number
+  readonly digit: number | undefined
+}
+
+/** One telephone event a leg's endpoint heard: its digit where its source is the replay's own, and whether its end arrived. */
+export interface ReplayHeardEvent {
+  readonly digit: number | undefined
+  readonly ended: boolean
+}
+
+/** The DTMF symbols of RFC 4733 §3.2's event codes 0 to 15. */
+const DTMF = "0123456789*#ABCD"
+
+/** An event by its digit: its DTMF symbol, its code past them, or neither where the report states none. */
+export const eventName = (event: { readonly digit: number | undefined }): string =>
+  event.digit === undefined
+    ? "RFC 4733 event"
+    : event.digit < DTMF.length
+    ? `DTMF ${DTMF[event.digit]}`
+    : `event ${event.digit}`
+
+/** A sent event, its instant and its counts. */
+export const eventText = (event: ReplayEvent): string =>
+  `${eventName(event)} at ${event.afterDueMs} ms: ${event.packets} sent, ${event.heardPackets} heard`
 
 /**
  * A stream's kept file (`pivot-replay` `media::keep::StreamAudio`): its path
@@ -97,6 +139,8 @@ export interface ReplayLeg {
   readonly unplayed: readonly ReplayUnplayed[]
   /** The streams whose leg's media ended before they were due. */
   readonly endedBefore: readonly number[]
+  /** The telephone events its endpoint heard; absent where the report states none. */
+  readonly heardEvents?: readonly ReplayHeardEvent[] | undefined
 }
 
 /** A stream an endpoint was to play with no outcome, or several. */
@@ -181,6 +225,45 @@ const audioOf = (value: unknown): ReplayAudio | undefined => {
   return samples > 0 && rate > 0 ? { file, startsAfterDueMs, samples, rate } : undefined
 }
 
+/** A count: a whole number, zero or more. */
+const whole = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined
+
+/** A stream's sent event, where it states its instant and both counts. */
+const eventOf = (value: unknown): ReplayEvent[] => {
+  const entry = record(value)
+  const afterDueMs = whole(entry?.["after_due_ms"])
+  const packets = whole(entry?.["packets"])
+  const heardPackets = whole(entry?.["heard_packets"])
+  if (afterDueMs === undefined || packets === undefined || heardPackets === undefined) return []
+  return [{ afterDueMs, packets, heardPackets, digit: whole(entry?.["digit"]) }]
+}
+
+/** A leg's heard event, where it states whether its end arrived. */
+const heardEventOf = (value: unknown): ReplayHeardEvent[] => {
+  const entry = record(value)
+  const ended = bool(entry?.["ended"])
+  return ended === undefined ? [] : [{ digit: whole(entry?.["digit"]), ended }]
+}
+
+/** What `list` holds that `read` reads, absent where that is nothing. */
+const someOf = <T>(value: unknown, read: (entry: unknown) => T[]): readonly T[] | undefined => {
+  const found = list(value).flatMap(read)
+  return found.length === 0 ? undefined : found
+}
+
+/** The figures a report states beside those a stream is shown by, each absent where it states none. */
+const extrasOf = (entry: Record<string, unknown>): Pick<ReplayStream, "longestLostMs" | "payloadTypes" | "events"> => {
+  const longestLostMs = whole(entry["longest_lost_ms"])
+  const payloadTypes = someOf(entry["payload_types"], (pt) => (whole(pt) === undefined ? [] : [pt as number]))
+  const events = someOf(entry["events"], eventOf)
+  return {
+    ...(longestLostMs === undefined || longestLostMs === 0 ? {} : { longestLostMs }),
+    ...(payloadTypes === undefined ? {} : { payloadTypes }),
+    ...(events === undefined ? {} : { events })
+  }
+}
+
 const stream = (value: unknown, index: number, warnings: string[]): ReplayStream[] => {
   const entry = record(value)
   if (entry === undefined) {
@@ -215,7 +298,8 @@ const stream = (value: unknown, index: number, warnings: string[]): ReplayStream
     firstHeardMs: int(entry["first_heard_ms"]),
     lastSentMs: int(entry["last_sent_ms"]),
     lastHeardMs: int(entry["last_heard_ms"]),
-    ...(audio === undefined ? {} : { audio })
+    ...(audio === undefined ? {} : { audio }),
+    ...extrasOf(entry)
   }]
 }
 
@@ -234,6 +318,7 @@ const leg = (value: unknown, index: number, warnings: string[]): ReplayLeg[] => 
     warnings.push(`media.json leg ${index}: no leg`)
     return []
   }
+  const heardEvents = someOf(entry["heard_events"], heardEventOf)
   return [{
     leg: name,
     local: str(entry["local"]) ?? "",
@@ -247,7 +332,8 @@ const leg = (value: unknown, index: number, warnings: string[]): ReplayLeg[] => 
     referenceStreams: int(entry["reference_streams"]) ?? 0,
     referencePackets: int(entry["reference_packets"]) ?? 0,
     unplayed: unplayed(entry["unplayed"]),
-    endedBefore: indices(entry["ended_before"])
+    endedBefore: indices(entry["ended_before"]),
+    ...(heardEvents === undefined ? {} : { heardEvents })
   }]
 }
 

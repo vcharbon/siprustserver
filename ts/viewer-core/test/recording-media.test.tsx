@@ -104,7 +104,18 @@ describe("a run's streams on its ladder", () => {
     expect(messageAt(layout, "s4").y).toBe(messageAt(plain, "s4").y)
     expect(messageAt(layout, "s7").y - messageAt(plain, "s7").y).toBe(6 * layout.options.rowHeight)
     expect(layout.height - plain.height).toBe(7 * layout.options.rowHeight)
-    expect(ladderToText(layout)).toBe(ladderToText(plain))
+  })
+
+  it("copies as text each stream's row where the ladder draws it, every message line as without streams", () => {
+    const plain = buildRecordingLayout(parseRecording(runRecording()), { document: runDocument(), title: "run" })
+    const lines = ladderToText(layout).split("\n")
+    expect(lines.filter((line) => !line.startsWith("  run:")).join("\n")).toBe(ladderToText(plain))
+    expect(lines.filter((line) => line.startsWith("  run:")).map((line) => line.trim().split(" ")[0])).toEqual(
+      slots(layout).filter((slot) => slot.startsWith("run:"))
+    )
+    expect(lines).toContain("  run:s0:stop +0.623000 uac1 -> SUT | RTP stop | 30 sent · 28 heard · lost 40 ms")
+    expect(lines.indexOf("  run:s3:unplayed +0.701500 uas1 -> SUT | never played · stream 3 | leg B · owed 300 ms · failing"))
+      .toBe(lines.findIndex((line) => line.startsWith("  m9 ")) - 1)
   })
 
   it("labels each row with the stream's figures, a band's word only where it is not normal, the figures in full its tooltip", () => {
@@ -221,6 +232,80 @@ describe("a run's streams on its ladder", () => {
     expect(markup).toContain("<title>stream 0, leg A to leg B; due at s4;")
     expect(markup).toContain(">623.0ms<")
     expect(markup.indexOf("fv-media-plane")).toBeLessThan(markup.indexOf("fv-arrow fv-arrow-toSut"))
+  })
+})
+
+describe("a stream's telephone events, longest gap and payload types", () => {
+  const ALICE_KEYS = {
+    ...ALICE_TALKS,
+    last_heard_ms: 584,
+    longest_lost_ms: 20,
+    payload_types: [0, 101],
+    events: [
+      { after_due_ms: 201, packets: 8, heard_packets: 5, digit: 1 },
+      { after_due_ms: 401, packets: 3, heard_packets: 3 }
+    ]
+  }
+  const drawn = layoutOf(streams(runReport([ALICE_KEYS, BOB_TALKS, BOB_NEVER])))
+  const row = (id: string) => drawn.media?.rows.find((one) => one.id === id)
+
+  it("draws each event a row of its own from the sender to the system at its first packet, its symbol and counts", () => {
+    const [alice, sut] = drawn.lifelines.map((lifeline) => lifeline.x)
+    expect(row("run:s0:event:0")).toMatchObject({ atMs: 242, x1: alice, x2: sut, label: "DTMF 1", sublabel: "8 sent · 5 heard" })
+    expect(row("run:s0:event:1")).toMatchObject({ atMs: 442, label: "RFC 4733 event", sublabel: "3 sent · 3 heard" })
+    expect(slots(drawn).filter((slot) => slot.startsWith("run:s0"))).toEqual([
+      "run:s0:start",
+      "run:s0:first-heard",
+      "run:s0:event:0",
+      "run:s0:event:1",
+      "run:s0:stop",
+      "run:s0:last-heard"
+    ])
+  })
+
+  it("marks each event on the sender's bar at its row, its digit and counts its tooltip", () => {
+    const sent = drawn.media?.bars.find((bar) => bar.streamId === "run:s0" && bar.heard === false)
+    expect(drawn.media?.marks).toEqual([
+      { streamId: "run:s0", setKey: "run", x: sent!.x + 3, y: row("run:s0:event:0")?.y, tone: "normal", title: "DTMF 1 at 201 ms: 8 sent, 5 heard" },
+      { streamId: "run:s0", setKey: "run", x: sent!.x + 3, y: row("run:s0:event:1")?.y, tone: "normal", title: "RFC 4733 event at 401 ms: 3 sent, 3 heard" }
+    ])
+    const markup = renderToStaticMarkup(<Ladder layout={drawn} />)
+    expect(markup).toContain('class="fv-media-mark fv-media fv-media-set-run fv-media-normal"')
+    expect(markup).toContain("<title>DTMF 1 at 201 ms: 8 sent, 5 heard</title>")
+  })
+
+  it("names the payload types on the start row and the longest gap beside the loss on the last row, both in the tooltip", () => {
+    expect(row("run:s0:start")?.sublabel).toBe("leg A → B · PT 0/101")
+    expect(row("run:s0:last-heard")?.sublabel).toBe("28 heard · lost 40 ms · longest 20 ms")
+    expect(row("run:s0:stop")?.sublabel).toBe("30 sent · 28 heard · lost 40 ms")
+    expect(row("run:s0:stop")?.title).toBe(
+      "stream 0, leg A to leg B; due at s4; 30 sent, 30 counted, 28 heard, 0 withheld; " +
+        "waited 0 ms, cut 0 ms, missed at start 0 ms (normal); lost 40 ms (normal), the longest gap 20 ms; " +
+        "payload types 0, 101; DTMF 1 at 201 ms: 8 sent, 5 heard; RFC 4733 event at 401 ms: 3 sent, 3 heard"
+    )
+    expect(row("run:s0:event:0")?.title).toMatch(/^DTMF 1 at 201 ms: 8 sent, 5 heard; stream 0, leg A/)
+  })
+
+  it("puts the longest gap on the stop row where the stream has no last-heard row", () => {
+    const { last_heard_ms: _last, ...unended } = ALICE_KEYS
+    const stopped = layoutOf(streams(runReport([unended, BOB_TALKS, BOB_NEVER])))
+    expect(stopped.media?.rows.find((one) => one.id === "run:s0:stop")?.sublabel).toBe(
+      "30 sent · 28 heard · lost 40 ms · longest 20 ms"
+    )
+  })
+
+  it("copies as text each event's row and figures as the ladder draws them", () => {
+    const lines = ladderToText(drawn).split("\n")
+    expect(lines).toContain("  run:s0:event:0 +0.242000 uac1 -> SUT | DTMF 1 | 8 sent · 5 heard")
+    expect(lines).toContain("  run:s0:start +0.042000 uac1 -> SUT | RTP start · stream 0 | leg A → B · PT 0/101")
+    expect(lines).toContain("  run:s0:last-heard +0.625000 SUT -> uas1 | last heard | 28 heard · lost 40 ms · longest 20 ms")
+  })
+
+  it("draws a report without those keys as before: no event row, no mark, no legend entry", () => {
+    const plain = layoutOf()
+    expect(plain.media).not.toHaveProperty("marks")
+    expect(plain.media?.rows.some((one) => one.kind === "event")).toBe(false)
+    expect(renderToStaticMarkup(<Ladder layout={plain} />)).not.toContain("fv-media-mark")
   })
 })
 
@@ -421,7 +506,10 @@ describe("a stream's labels on a long call", () => {
       first_sent_ms: 120,
       first_heard_ms: 1322,
       last_heard_ms: 179_970,
-      last_sent_ms: 179_980
+      last_sent_ms: 179_980,
+      longest_lost_ms: 1200,
+      payload_types: [0, 101],
+      events: [{ after_due_ms: 150_000, packets: 1200, heard_packets: 1199, digit: 11 }]
     })
     const unheard = runStream({
       stream: 2,

@@ -10,7 +10,11 @@
  * from the sender to the system, `first heard` and `last heard` from the
  * system to the listener; one that sent nothing (never played, every packet
  * withheld, set aside by its plan, its leg ended before it was due): one row
- * at its due instant saying which. Its bars: a filled one beside the sender's
+ * at its due instant saying which. Each telephone event it sent: a row from
+ * the sender to the system at its first packet, its symbol and counts, and a
+ * mark on the sender's bar there. The start row names the payload types sent,
+ * the stream's last row the longest run lost beside the loss, where the report
+ * states them. Its bars: a filled one beside the sender's
  * lane from its start to its stop, a hollow one beside the listener's from
  * its first heard to its last heard. A row the report states no instant for is
  * not drawn, nor a bar to it, nor any of a stream whose start step has no
@@ -19,12 +23,13 @@
 import {
   type FlowsMediaBar,
   type FlowsMediaLayout,
+  type FlowsMediaMark,
   type FlowsMediaRow,
   type FlowsMediaRowKind,
   MEDIA_BAR
 } from "../flows/media-layout.ts"
 import { dueAfterStepUs, type ReplayedStream } from "../flows/replay-join.ts"
-import { type ReplayBand, replayTone, type ReplayStream, startMs } from "../flows/replay-media.ts"
+import { eventName, eventText, type ReplayBand, replayTone, type ReplayStream, startMs } from "../flows/replay-media.ts"
 import type { RecordedMessage } from "./parse.ts"
 
 /** The key a run's streams are drawn by (`fv-media-set-run`). */
@@ -57,6 +62,10 @@ export interface RunMediaEvent {
   readonly tone: ReplayBand
   /** The stream's figures in full. */
   readonly title: string
+  /** Its place among its stream's rows of its kind, where the stream has several (its telephone events). */
+  readonly rank?: number | undefined
+  /** What it marks on its stream's bar at its instant, where it marks something (a telephone event). */
+  readonly mark?: string | undefined
 }
 
 /** A stream's time beside one lane, from one of its events to another (their indices in the plan's events). */
@@ -84,7 +93,8 @@ const KIND_ORDER: Readonly<Partial<Record<FlowsMediaRowKind, number>>> = {
   "last-heard": 1,
   start: 2,
   unplayed: 3,
-  "first-heard": 4
+  "first-heard": 4,
+  event: 5
 }
 
 /** The instant each step was first recorded at. */
@@ -136,6 +146,14 @@ const fitted = (text: string, chars: number): string =>
 const listenerText = (figures: ReplayStream): string =>
   figures.toLeg !== undefined ? `leg ${figures.toLeg}` : figures.listened ? "heard by none" : "no listener"
 
+/** The payload types a stream sent, where the report states them. */
+const payloadText = (figures: ReplayStream): string | undefined =>
+  figures.payloadTypes === undefined ? undefined : `PT ${figures.payloadTypes.join("/")}`
+
+/** The longest run a stream lost, where the report states one. */
+const longestText = (figures: ReplayStream): string | undefined =>
+  figures.longestLostMs === undefined ? undefined : `longest ${figures.longestLostMs} ms`
+
 /** The stream's figures in full, as the report states them. */
 const fullText = (figures: ReplayStream, step: string): string =>
   [
@@ -144,7 +162,10 @@ const fullText = (figures: ReplayStream, step: string): string =>
     figures.played ? undefined : "never played",
     `${figures.sent} sent, ${figures.counted} counted, ${figures.heard} heard, ${figures.withheld} withheld`,
     `waited ${figures.waitedMs} ms, cut ${figures.cutMs} ms, missed at start ${startMs(figures)} ms (${figures.cut})`,
-    `lost ${figures.lostMs} ms (${figures.lost})`
+    `lost ${figures.lostMs} ms (${figures.lost})` +
+    (figures.longestLostMs === undefined ? "" : `, the longest gap ${figures.longestLostMs} ms`),
+    figures.payloadTypes === undefined ? undefined : `payload types ${figures.payloadTypes.join(", ")}`,
+    ...(figures.events ?? []).map(eventText)
   ].filter((part) => part !== undefined).join("; ")
 
 interface Drafting {
@@ -164,7 +185,8 @@ const rowOf = (
   ms: number | undefined,
   listener: Lane | undefined | false,
   label: string,
-  sublabel: string
+  sublabel: string,
+  marked: Pick<RunMediaEvent, "rank" | "mark"> = {}
 ): RunMediaEvent | undefined => {
   if (ms === undefined || listener === undefined) return undefined
   const x1 = listener === false ? on.sender.x : on.sutX
@@ -179,9 +201,25 @@ const rowOf = (
     label,
     sublabel: fitted(sublabel, RUN_MEDIA_SUBLABEL_CHARS),
     tone: on.tone,
-    title: on.title
+    title: marked.mark === undefined ? on.title : `${marked.mark}; ${on.title}`,
+    ...marked
   }
 }
+
+/** The row of each telephone event `figures` sent, from its sender to the system at its first packet, marked on its bar. */
+const eventRows = (figures: ReplayStream, on: Drafting): RunMediaEvent[] =>
+  (figures.events ?? []).flatMap((event, rank) => {
+    const row = rowOf(
+      on,
+      "event",
+      event.afterDueMs,
+      false,
+      eventName(event),
+      `${event.packets} sent · ${event.heardPackets} heard`,
+      { rank, mark: eventText(event) }
+    )
+    return row === undefined ? [] : [row]
+  })
 
 /** The one row of a stream that sent nothing, at its due instant. */
 const nothingSent = (on: Drafting, label: string, sublabel: string): Drafted => {
@@ -209,7 +247,8 @@ const judgedDraft = (figures: ReplayStream, on: Drafting, step: string, listener
       figures.toLeg === undefined ? `leg ${figures.fromLeg}` : `leg ${figures.fromLeg} → ${figures.toLeg}`,
       late ? `due at ${step}` : undefined,
       figures.waitedMs > 0 ? `waited ${figures.waitedMs} ms` : undefined,
-      withheld
+      withheld,
+      payloadText(figures)
     ])
   )
   const firstHeard = rowOf(
@@ -221,27 +260,29 @@ const judgedDraft = (figures: ReplayStream, on: Drafting, step: string, listener
     joined([`cut ${figures.cutMs} ms`, startMs(figures) === figures.cutMs ? undefined : `missed ${startMs(figures)} ms`])
   )
   const heard = figures.toLeg === undefined ? listenerText(figures) : `${figures.heard} heard · lost ${figures.lostMs} ms`
+  const lastHeardMs = figures.lastHeardMs === figures.firstHeardMs ? undefined : figures.lastHeardMs
+  const longest = longestText(figures)
   const stop = rowOf(
     on,
     "stop",
     figures.lastSentMs === figures.firstSentMs ? undefined : figures.lastSentMs,
     false,
     joined(["RTP stop", figures.unheard ? "unheard" : bandWord(figures.lost)]),
-    joined([`${figures.sent} sent`, heard, withheld])
+    joined([`${figures.sent} sent`, heard, withheld, lastHeardMs === undefined || listener === undefined ? longest : undefined])
   )
   const lastHeard = rowOf(
     on,
     "last-heard",
-    figures.lastHeardMs === figures.firstHeardMs ? undefined : figures.lastHeardMs,
+    lastHeardMs,
     listener,
     joined(["last heard", bandWord(figures.lost)]),
-    heard
+    joined([heard, longest])
   )
   const sentFrom = start ?? stop
   const sentTo = stop ?? start
   const heardTo = figures.lastHeardMs === undefined ? undefined : lastHeard ?? firstHeard
   return {
-    events: [start, firstHeard, stop, lastHeard].filter((event) => event !== undefined),
+    events: [start, firstHeard, stop, lastHeard, ...eventRows(figures, on)].filter((event) => event !== undefined),
     spans: [
       ...(sentFrom === undefined || sentTo === undefined
         ? []
@@ -345,11 +386,12 @@ export const runMediaPlan = (
 /**
  * Gives each event its row height and each span its bar: beside its lane,
  * away from the system's, in the first column of that side of the lane
- * free over its whole height, so streams one after the other share one.
+ * free over its whole height, so streams one after the other share one. An
+ * event that marks something is marked on its stream's sent bar at its row.
  */
 export const drawRunMedia = (plan: RunMediaPlan, yOfEvent: (index: number) => number): FlowsMediaLayout => {
   const rows: FlowsMediaRow[] = plan.events.map((event, index) => ({
-    id: `${event.streamId}:${event.kind}`,
+    id: event.rank === undefined ? `${event.streamId}:${event.kind}` : `${event.streamId}:${event.kind}:${event.rank}`,
     streamId: event.streamId,
     setKey: RUN_MEDIA_SET,
     kind: event.kind,
@@ -390,5 +432,13 @@ export const drawRunMedia = (plan: RunMediaPlan, yOfEvent: (index: number) => nu
       heard: span.heard
     }
   })
-  return { rows, bars, placements: [], unplacedX: undefined }
+  const marks = plan.events.flatMap((event, index): FlowsMediaMark[] => {
+    const y = rows[index]?.y
+    const bar = bars.find((one) =>
+      one.streamId === event.streamId && one.heard !== true && y !== undefined && one.y1 <= y && y <= one.y2
+    )
+    if (event.mark === undefined || bar === undefined || y === undefined) return []
+    return [{ streamId: event.streamId, setKey: RUN_MEDIA_SET, x: bar.x + MEDIA_BAR.width / 2, y, tone: event.tone, title: event.mark }]
+  })
+  return { rows, bars, placements: [], unplacedX: undefined, ...(marks.length === 0 ? {} : { marks }) }
 }

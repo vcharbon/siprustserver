@@ -127,9 +127,23 @@ export interface FlowsMediaBar {
   readonly heard?: boolean | undefined
 }
 
+/** One instant marked on a stream's bar: a telephone event it sent. */
+export interface FlowsMediaMark {
+  readonly streamId: string
+  readonly setKey: string
+  /** The middle of the bar it stands on, and the row of its instant. */
+  readonly x: number
+  readonly y: number
+  readonly tone: MediaTone
+  /** What it marks, its tooltip. */
+  readonly title: string
+}
+
 export interface FlowsMediaLayout {
   readonly rows: readonly FlowsMediaRow[]
   readonly bars: readonly FlowsMediaBar[]
+  /** The instants marked on the bars; absent where none is. */
+  readonly marks?: readonly FlowsMediaMark[] | undefined
   /** Every stream of every set, drawn or not, in set, group and stream order. */
   readonly placements: readonly FlowsMediaPlacement[]
   /** The x of the unplaced column; undefined where no stream stands in it. */

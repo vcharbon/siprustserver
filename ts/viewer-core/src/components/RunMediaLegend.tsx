@@ -1,7 +1,8 @@
 /**
  * The one line that reads a run's streams on its ladder: the filled bar is the
  * time a stream was sent, the hollow one the time its listener heard it, the
- * colour its band, a row's tooltip its figures in full. Drawn only under a
+ * colour its band, a diamond a telephone event where one is marked, a row's
+ * tooltip its figures in full. Drawn only under a
  * ladder that holds a stream's row.
  */
 import type { JSX } from "react"
@@ -24,6 +25,14 @@ export const RunMediaLegend = ({ layout }: { readonly layout: LadderLayout }): J
         <Swatch classes="fv-media-normal" /> normal <Swatch classes="fv-media-degraded" /> degraded{" "}
         <Swatch classes="fv-media-failing" /> failing
       </span>
+      {(layout.media.marks ?? []).length > 0 && (
+        <span>
+          <svg className="fv-media-swatch" width={12} height={14} aria-hidden="true">
+            <path d="M 6 2 l 5 5 l -5 5 l -5 -5 Z" className="fv-media-mark" />
+          </svg>{" "}
+          telephone event
+        </span>
+      )}
       <span>a row's tooltip holds its stream's figures in full</span>
     </p>
   )
