@@ -64,6 +64,12 @@ impl Leg {
 
     /// A message as [`Leg::message`] writes it, carrying `body`.
     fn carrying(self, start: &str, to: &str, lines: &[&str], body: String) -> Vec<u8> {
+        self.numbered(1, start, to, lines, body)
+    }
+
+    /// A message as [`Leg::carrying`] writes it, of the INVITE numbered
+    /// `cseq`.
+    fn numbered(self, cseq: u32, start: &str, to: &str, lines: &[&str], body: String) -> Vec<u8> {
         let content_type = if body.is_empty() {
             String::new()
         } else {
@@ -72,7 +78,7 @@ impl Leg {
         let lines: String = lines.iter().map(|l| format!("{l}\r\n")).collect();
         format!(
             "{start}\r\nVia: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK1\r\nFrom: {}\r\n\
-             To: {to}\r\nCall-ID: {}\r\nCSeq: 1 INVITE\r\n{lines}{content_type}\
+             To: {to}\r\nCall-ID: {}\r\nCSeq: {cseq} INVITE\r\n{lines}{content_type}\
              Content-Length: {}\r\n\r\n{body}",
             self.caller,
             self.call_id,
@@ -84,6 +90,13 @@ impl Leg {
     /// The initial INVITE, offering a stream received at `offer`.
     fn invite(self, offer: &str) -> Vec<u8> {
         self.message("INVITE sip:b@example.com SIP/2.0", "<sip:b@example.com>", &[], Some(offer))
+    }
+
+    /// The initial INVITE retried (RFC 3261 §8.1.3.5), numbered 2, offering
+    /// a stream received at `offer`.
+    fn retry(self, offer: &str) -> Vec<u8> {
+        let (start, to) = ("INVITE sip:b@example.com SIP/2.0", "<sip:b@example.com>");
+        self.numbered(2, start, to, &[], sdp(offer))
     }
 
     /// The response `status` of the dialog `tag` to the INVITE, with
@@ -343,6 +356,23 @@ fn the_fork_in_force_that_a_199_ended_is_charged_for_speaking_after_it() {
     messages.push((RELAY_SESSION, ended, 300));
     let sent = [spurt(FORK_A, SIDE_B, 0xa, (600, 700)), spurt(FORK_B, SIDE_B, 0xb, (600, 700))];
     let report = judged(sent.concat(), signalling(&messages), false);
+    assert_eq!(failing(&report), [(Kind::AfterEnd, addr(FORK_A))], "{:#?}", report.findings());
+}
+
+/// Fork A answers the relay's INVITE early at 100, then fails it with a 401
+/// at 200, which ends its early dialog (RFC 3261 §12.3); the relay retries
+/// at 300 with a new INVITE of the same Call-ID (§8.1.3.5), so the session
+/// lives on. What fork A sends at 600 is sent after its dialog ended.
+#[test]
+fn a_fork_whose_early_dialog_a_failure_final_ended_is_charged_for_speaking_after_it() {
+    let messages = [
+        (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 0),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &[], Some(FORK_A)), 100),
+        (RELAY_SESSION, RELAY_LEG.response("401 Unauthorized", "fork-a", &[], None), 200),
+        (RELAY_SESSION, RELAY_LEG.retry(SIDE_B), 300),
+    ];
+    let sent = spurt(FORK_A, SIDE_B, 0xa, (600, 700));
+    let report = judged(sent, signalling(&messages), false);
     assert_eq!(failing(&report), [(Kind::AfterEnd, addr(FORK_A))], "{:#?}", report.findings());
 }
 
