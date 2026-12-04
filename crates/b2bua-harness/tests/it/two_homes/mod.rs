@@ -7,9 +7,13 @@ mod boundary;
 mod budget;
 mod in_dialog;
 mod no_call;
+mod prack;
+mod released;
 mod repeats;
 mod setup;
 mod sides;
+mod straggler;
+mod transfer;
 mod unserved;
 mod wrong_home;
 
@@ -103,4 +107,15 @@ pub(super) fn home(addr: &str) -> SocketAddr {
 pub(super) fn via_at(via: &sip_message::header::Via) -> String {
     let (host, port) = via.host_port();
     format!("{host}:{port}")
+}
+
+/// The address of every `c=` line of the description `body` (RFC 4566 §5.7).
+pub(super) fn connections(body: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(body);
+    text.lines().filter_map(|l| l.strip_prefix("c=IN IP4 ")).map(|a| a.trim().to_string()).collect()
+}
+
+/// The IP address of the home at `addr`.
+pub(super) fn ip_of(addr: &str) -> String {
+    home(addr).ip().to_string()
 }

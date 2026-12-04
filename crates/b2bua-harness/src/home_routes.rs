@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use b2bua::decision::test_adapter::{reject, route_to};
+use b2bua::decision::test_adapter::{default_call_refer, reject, route_to, ReferOutcome};
 use b2bua::decision::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallFailureResponse,
     CallReferRequest, CallReferResponse, CallReleaseRequest, CallReleaseResponse, CallTreatment,
@@ -22,18 +22,32 @@ const CALLER_LEG: &str = "a";
 
 /// The destinations a call is dialled to by the home its caller's INVITE
 /// arrived on, each on the home it names; a call arriving on a home with no
-/// plan is rejected 404.
+/// plan is rejected 404. A REFER is refused 501 unless transfers are on.
 #[derive(Clone, Debug)]
 pub struct HomeRoutes {
     first: String,
     plans: Vec<(String, Vec<(SocketAddr, String)>)>,
     max_duration_ms: Option<i64>,
+    transfers: bool,
 }
 
 impl HomeRoutes {
     /// No plan yet, on a node whose first home is named `first`.
     pub fn new(first: &str) -> Self {
-        Self { first: first.to_string(), plans: Vec::new(), max_duration_ms: None }
+        Self {
+            first: first.to_string(),
+            plans: Vec::new(),
+            max_duration_ms: None,
+            transfers: false,
+        }
+    }
+
+    /// Every route processes a REFER (RFC 3515), each transfer decided by the
+    /// `X-Api-Call` instruction its REFER carries, as
+    /// [`default_call_refer`] reads it.
+    pub fn transfers(mut self) -> Self {
+        self.transfers = true;
+        self
     }
 
     /// Every route bounds its call to `ms` from its answer. Default: the
@@ -65,6 +79,9 @@ impl HomeRoutes {
         route.callback_context = Some("home-routes".into());
         if let Some(ms) = self.max_duration_ms {
             route.features.platform.max_duration_ms = ms;
+        }
+        if self.transfers {
+            route.features.refer = Some(call::features::ReferFeature::default());
         }
         Some(route)
     }
@@ -114,8 +131,16 @@ impl CallDecisionEngine for HomeRoutes {
 
     async fn call_refer(
         &self,
-        _req: CallReferRequest,
+        req: CallReferRequest,
     ) -> Result<CallReferResponse, CallDecisionError> {
+        if self.transfers {
+            return match default_call_refer(&req) {
+                ReferOutcome::Allow(answer) => Ok(answer),
+                ReferOutcome::Error | ReferOutcome::Hang => {
+                    Err(CallDecisionError::Unavailable("no transfer outcome scripted".into()))
+                }
+            };
+        }
         Ok(CallReferResponse::Reject {
             code: 501,
             reason: Some("Not Implemented".into()),

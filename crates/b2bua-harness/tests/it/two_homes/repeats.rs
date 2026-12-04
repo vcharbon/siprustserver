@@ -15,7 +15,7 @@ use super::{TwoHomes, NORTH, SOUTH};
 
 /// Past Timer M (64·T1) after the 2xx: the client transaction of the INVITE
 /// it answered has left the transaction layer.
-const PAST_TIMER_M: Duration = Duration::from_secs(33);
+pub(super) const PAST_TIMER_M: Duration = Duration::from_secs(33);
 
 /// A node of two homes, its keepalive out of the way.
 async fn start(name: &str) -> TwoHomes {
@@ -23,7 +23,7 @@ async fn start(name: &str) -> TwoHomes {
 }
 
 /// bob's 2xx to the dialled leg's INVITE, as it left him.
-fn bobs_2xx(run: &TwoHomes) -> Vec<u8> {
+pub(super) fn bobs_2xx(run: &TwoHomes) -> Vec<u8> {
     let entries = run.h.snapshot_report().entries();
     entries
         .into_iter()
@@ -40,7 +40,7 @@ fn bobs_2xx(run: &TwoHomes) -> Vec<u8> {
 
 /// The methods of the requests queued at `agent`; a response queued there
 /// fails the test.
-async fn requests(agent: &Agent) -> Vec<String> {
+pub(super) async fn requests(agent: &Agent) -> Vec<String> {
     let mut methods = Vec::new();
     while let Some(message) = agent.take_queued().await {
         match message {
