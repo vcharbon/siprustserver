@@ -7,6 +7,8 @@
 //! aside on the forking hop, which leaves the relay's pairs as one branch
 //! alone gives them.
 
+use std::collections::BTreeMap;
+
 use rtp_rules::{Elements, Fitness, Kind};
 
 use super::super::chain::chain;
@@ -309,5 +311,6 @@ fn a_fork_behind_the_relay_leaves_its_pairs_as_one_branch_alone_gives_them() {
         assert_eq!(verdict.fitness, Fitness::Fit, "{flow:?}: {:?}", verdict.counts);
     }
     let [(_, carol)] = &carols[..] else { panic!("carol's one stream: {carols:?}") };
-    assert_ne!(carol.fitness, Fitness::Unfit, "{:?}", carol.counts);
+    assert_eq!(carol.counts, BTreeMap::from([(Kind::PassThroughDropped, 4)]));
+    assert_eq!(carol.fitness, Fitness::FitWithNotes);
 }

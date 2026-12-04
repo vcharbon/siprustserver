@@ -1,9 +1,10 @@
 //! What a call's SIP negotiated for its media, as the media rules read it.
 //! Each hop of its legs is read into a session of its own by
 //! `media-signalling`, a message known at its capture instant. An exchange
-//! a hop of the chain copies from the hop before it (the same offer and
-//! outcome, stating the same addresses, as a proxy forwards them) is that
-//! hop's exchange, not one more: it is read once, at the earliest instant
+//! a hop of the chain copies from the hop it was dialled from (the same
+//! offer and outcome, stating the same addresses, as a proxy forwards them,
+//! to each branch where it forks) is that hop's exchange, not one more:
+//! it is read once, at the earliest instant
 //! the capture saw each of its messages. A hop whose opening the capture
 //! misses is a session whose opening is unseen.
 
@@ -48,14 +49,14 @@ impl Hops {
     }
 
     /// The sessions the rules read, ordered by hop: each hop's exchanges
-    /// but those it copies from the hop before it on `chain`, a copied one
-    /// at the earliest instants of its copies; a hop not on `chain` a
-    /// session whose opening is unseen.
+    /// but those it copies from the hop it was dialled from on `chain`, a
+    /// copied one at the earliest instants of its copies; a hop not on
+    /// `chain` a session whose opening is unseen.
     pub(super) fn signalling(&self, chain: &[Link]) -> Signalling {
         let mut sessions = self.sessions.clone();
         let mut owner: BTreeMap<ExchangeKey, ExchangeKey> = BTreeMap::new();
         let mut copied: BTreeSet<ExchangeKey> = BTreeSet::new();
-        for (near, far) in steps(chain) {
+        for (near, far) in self.dialled_from(chain) {
             let (Some(near_session), Some(far_session)) = (self.of(near), self.of(far)) else {
                 continue;
             };
@@ -87,6 +88,26 @@ impl Hops {
             .filter(|s| !s.exchanges.is_empty())
             .collect();
         Signalling { sessions }
+    }
+
+    /// Each hop of `chain` after the first with the hop it was dialled
+    /// from: the latest hop before it on `chain` one of whose exchanges it
+    /// copies, else the one right before it. A proxy that forks dials each
+    /// branch from the hop it took the INVITE on, so a later branch's hop
+    /// copies that hop's exchanges, not an earlier branch's.
+    fn dialled_from<'c>(&self, chain: &'c [Link]) -> Vec<(&'c Link, &'c Link)> {
+        let copied_from = |near: &Link, far: &Link| match (self.of(near), self.of(far)) {
+            (Some(near), Some(far)) => !copies(near, far).is_empty(),
+            _ => false,
+        };
+        steps(chain)
+            .enumerate()
+            .map(|(at, (before, far))| {
+                let mut earlier = chain.iter().take(at.saturating_add(1)).rev();
+                let near = earlier.find(|near| copied_from(near, far));
+                (near.unwrap_or(before), far)
+            })
+            .collect()
     }
 }
 
