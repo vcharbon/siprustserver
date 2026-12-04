@@ -452,3 +452,23 @@ impl Windows {
         matched.into_iter().collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A lost run and a closed span less than a frame apart, not touching,
+    /// are one silence, nothing heard fitting between them; a frame apart,
+    /// two.
+    #[test]
+    fn a_loss_and_a_closing_less_than_a_frame_apart_are_one_silence() {
+        let ms = Duration::from_millis;
+        let lost = Lost { never_heard: ms(320), unclear: Duration::ZERO, closed: ms(300) };
+        let said = Duration::from_secs(10);
+        let lost_run = || Some((Duration::ZERO, vec![(1_000, 1_300)]));
+        let near = lost.measured(said, lost_run(), &[(1_310, 1_610)]);
+        assert_eq!(near.longest, Some(ms(610)));
+        let apart = lost.measured(said, lost_run(), &[(1_320, 1_620)]);
+        assert_eq!(apart.longest, Some(ms(300)));
+    }
+}
