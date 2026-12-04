@@ -70,6 +70,12 @@ packet's source.
   keeps what such a fork sends toward the caller is then charged nothing, and one that forwards
   it is charged nothing either. Under an origin the relay owns, its copy of the moving
   provisional repeats the earlier one byte for byte, and the run folds it as a retransmission.
+- **A sender not in force, forwarded alone.** A fork not in force speaks under its own answer,
+  the fork in force is silent, and the relay forwards the first one's packets toward the caller:
+  no rule charges anyone. The relay's copies are judged by their addresses, and its side toward
+  the caller is in force. Only beside the fork in force does the forwarding show, as two sources
+  interleaved on the caller's path (`media-ssrc`). A test that must see either this or the limit
+  above reads what its own players heard.
 - **A sender's session.** A packet belongs to the session live for its sender at its send: of
   the sessions whose ends state its two addresses, one holding both in force then and not ended
   past the grace, before an ended one. A later call from the addresses an ended call stated is
@@ -125,10 +131,9 @@ packet's source.
   relay's side toward the forks: that side follows it, and the relay owes its party's packets
   alone. Another fork speaks under its own answer, narrowed by its own `P-Early-Media`: charged
   only what that answer closes, it holds no epoch of the offerer, and the relay that keeps its
-  packets drops them, a note. A relay that forwards them is charged nothing for it: its copies
-  are judged by their addresses, and the relay's side toward the caller is in force. Forwarded
-  beside the fork in force, they interleave two sources on the caller's path: `media-ssrc` /
-  interleaved, charged to the relay. A dialog displaced stands aside from that instant, and one
+  packets drops them, a note. A relay that forwards them beside the fork in force interleaves
+  two sources on the caller's path: `media-ssrc` / interleaved, charged to the relay; forwarded
+  alone, they are a limit (above). A dialog displaced stands aside from that instant, and one
   ended by its 199 or by a failure final to the INVITE leaves the session: what its fork sends
   after is `media-lifetime` / after-end.
 - **The caller of a forked INVITE before the 2xx.** The relay states one early dialog of its own
