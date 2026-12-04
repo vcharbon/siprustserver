@@ -156,7 +156,7 @@ impl Streams {
 
     /// The gating findings of `report` the returned dialogs' waivers covered.
     pub fn waived(&self, report: &RunReport) -> u64 {
-        let gating = report.media_findings().into_iter().filter(|f| f.gates());
+        let gating = report.media_findings().iter().filter(|f| f.gates());
         let waived = gating.filter(|f| {
             f.ssrc.is_some_and(|s| self.returned.contains(&s.get()))
                 && f.rule().token() == RETURNED_RULE
