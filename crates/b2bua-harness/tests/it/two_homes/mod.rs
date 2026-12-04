@@ -3,11 +3,14 @@
 //! Every scenario ends on the leak check ([`b2bua_harness::home_leaks`]).
 
 mod across;
+mod in_dialog;
+mod setup;
+mod sides;
 
 use std::net::SocketAddr;
 
 use b2bua_harness::home_leaks::HomeLeaks;
-use b2bua_harness::{settle_until, B2buaSut, HomeRoutes};
+use b2bua_harness::{settle_until, B2buaSut, B2buaSutBuilder, HomeRoutes};
 use scenario_harness::{Agent, Harness};
 
 pub(super) const NORTH: &str = "north";
@@ -16,39 +19,62 @@ pub(super) const HOME_NORTH: &str = "192.0.2.10:5060";
 pub(super) const HOME_SOUTH: &str = "198.51.100.10:5060";
 const ALICE: &str = "192.0.2.1:5060";
 const BOB: &str = "198.51.100.1:5060";
+const CAROL: &str = "198.51.100.2:5060";
+const DAVE: &str = "192.0.2.2:5060";
 
 /// A node whose first home faces north and whose second faces south, alice
-/// on the north network and bob on the south one.
+/// and dave on the north network, bob and carol on the south one.
 pub(super) struct TwoHomes {
     pub h: Harness,
     pub alice: Agent,
     pub bob: Agent,
+    pub carol: Agent,
+    pub dave: Agent,
     pub sut: B2buaSut,
 }
 
+/// The parties' addresses a run's routes are stated over.
+pub(super) struct Parties {
+    pub alice: SocketAddr,
+    pub bob: SocketAddr,
+    pub carol: SocketAddr,
+    pub dave: SocketAddr,
+}
+
 impl TwoHomes {
-    /// The node of `name`'s run, its calls routed by `routes` of the two
-    /// parties' addresses.
-    pub async fn start(
+    /// The node of `name`'s run, its calls routed by `routes` of the parties'
+    /// addresses.
+    pub async fn start(name: &str, routes: impl FnOnce(&Parties) -> HomeRoutes) -> Self {
+        Self::start_with(name, routes, |sut| sut).await
+    }
+
+    /// [`start`](Self::start), the node's builder given to `build` last.
+    pub async fn start_with(
         name: &str,
-        routes: impl FnOnce(SocketAddr, SocketAddr) -> HomeRoutes,
+        routes: impl FnOnce(&Parties) -> HomeRoutes,
+        build: impl FnOnce(B2buaSutBuilder) -> B2buaSutBuilder,
     ) -> Self {
         let h = Harness::new(name);
         let alice = h.agent("alice", ALICE).await;
         let bob = h.agent("bob", BOB).await;
-        let sut = B2buaSut::route_by_home(routes(alice.addr(), bob.addr()))
-            .with_home(SOUTH, HOME_SOUTH)
-            .start(&h, "b2bua", HOME_NORTH)
-            .await;
-        Self { h, alice, bob, sut }
+        let carol = h.agent("carol", CAROL).await;
+        let dave = h.agent("dave", DAVE).await;
+        let (alice_at, bob_at) = (alice.addr(), bob.addr());
+        let parties =
+            Parties { alice: alice_at, bob: bob_at, carol: carol.addr(), dave: dave.addr() };
+        let sut = B2buaSut::route_by_home(routes(&parties)).with_home(SOUTH, HOME_SOUTH);
+        let sut = build(sut).start(&h, "b2bua", HOME_NORTH).await;
+        Self { h, alice, bob, carol, dave, sut }
     }
 
-    /// The leak check of the run: alice faces north, bob south.
+    /// The leak check of the run: alice and dave face north, bob and carol
+    /// south.
     pub fn leaks(&self) -> HomeLeaks {
-        HomeLeaks::new().network(NORTH, home(HOME_NORTH), &[self.alice.addr()]).network(
+        let north = [self.alice.addr(), self.dave.addr()];
+        HomeLeaks::new().network(NORTH, home(HOME_NORTH), &north).network(
             SOUTH,
             home(HOME_SOUTH),
-            &[self.bob.addr()],
+            &[self.bob.addr(), self.carol.addr()],
         )
     }
 

@@ -27,12 +27,20 @@ const CALLER_LEG: &str = "a";
 pub struct HomeRoutes {
     first: String,
     plans: Vec<(String, Vec<(SocketAddr, String)>)>,
+    max_duration_ms: Option<i64>,
 }
 
 impl HomeRoutes {
     /// No plan yet, on a node whose first home is named `first`.
     pub fn new(first: &str) -> Self {
-        Self { first: first.to_string(), plans: Vec::new() }
+        Self { first: first.to_string(), plans: Vec::new(), max_duration_ms: None }
+    }
+
+    /// Every route bounds its call to `ms` from its answer. Default: the
+    /// route's own default.
+    pub fn max_duration_ms(mut self, ms: i64) -> Self {
+        self.max_duration_ms = Some(ms);
+        self
     }
 
     /// A call arriving on the home `arrival` is next dialled to `dest` on the
@@ -55,6 +63,9 @@ impl HomeRoutes {
         let mut route = route_to(&dest.ip().to_string(), dest.port());
         route.destination = route.destination.on_home(on.as_str());
         route.callback_context = Some("home-routes".into());
+        if let Some(ms) = self.max_duration_ms {
+            route.features.platform.max_duration_ms = ms;
+        }
         Some(route)
     }
 }

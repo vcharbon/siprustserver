@@ -8,8 +8,8 @@ use super::{via_at, TwoHomes, HOME_NORTH, HOME_SOUTH, NORTH, SOUTH};
 
 #[tokio::test(start_paused = true)]
 async fn a_call_from_the_north_to_the_south_lives_on_each_legs_home() {
-    let run = TwoHomes::start("two-homes-north-to-south", |_, bob| {
-        HomeRoutes::new(NORTH).route(NORTH, bob, SOUTH)
+    let run = TwoHomes::start("two-homes-north-to-south", |p| {
+        HomeRoutes::new(NORTH).route(NORTH, p.bob, SOUTH)
     })
     .await;
     let (alice, bob) = (&run.alice, &run.bob);
