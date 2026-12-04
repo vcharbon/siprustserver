@@ -358,10 +358,10 @@ impl Voices {
 /// attempt's three forks is attached or answered: the media rules judge
 /// what the relay forwards. `voices` are the players of the attempt's
 /// forks, whose streams are counted from `base`. A fork's stream is new at
-/// each change of its attachment, and the caller's at each change of the
-/// dialog attached and at the answer; the caller's and the attached fork's
-/// also while a dialog the cap dropped earlier is attached, and the
-/// caller's from a re-route past a narrowing to the answer ([`Streams`]).
+/// each change of its attachment and once it is a dialog the cap dropped
+/// earlier, and the caller's at each change of the dialog attached and at
+/// the answer, also while such a dialog is attached, and from a re-route
+/// past a narrowing to the answer ([`Streams`]).
 async fn speak(
     forked: &Forked,
     (model, forks): (&Model, &[Fork]),
@@ -392,7 +392,9 @@ async fn speak(
         };
         if let (true, Some((index, player)), Some(clip)) = (may, voices.of(i, fork), clips.get(i)) {
             let said = (reference_clip(*clip), forked.anchored.at(SIDE_B));
-            let under = (i == attached, returned);
+            let fork_returned =
+                !model.answered && model.dialog(fork.tag).is_some_and(|d| d.returned);
+            let under = (i == attached, fork_returned);
             let party = fork.party.get(fork.slot).copied().unwrap_or_default();
             plays.push(streams.play(h, (base + index, party), player, under, said));
         }

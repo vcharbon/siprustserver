@@ -8,9 +8,9 @@
 //!
 //! A dialog the cap dropped that comes back is a new dialog to the core,
 //! with no `P-Early-Media` of its own, while the media rules keep the one it
-//! stated before. So while such a dialog is attached before the answer, the
-//! caller and that dialog each play a stream of their own, and on those
-//! streams alone the `media-direction` rule is waived.
+//! stated before. So before the answer such a dialog plays a stream of its
+//! own, attached or not, and so does the caller while it is attached; on
+//! those streams alone the `media-direction` rule is waived.
 //!
 //! At a re-route the caller is sent no 199 (RFC 6228) for the failed
 //! attempt's early dialogs, so the media rules keep such a dialog, and its
@@ -34,8 +34,8 @@ use media_harness::player::{Player, Script, Sent, Verb};
 use scenario_harness::{Harness, RunReport, WaiverScope};
 use tokio::task::JoinHandle;
 
-/// The rule waived on a stream played while a dialog the cap dropped earlier
-/// is attached before the answer.
+/// The rule waived on a stream a dialog the cap dropped earlier plays before
+/// the answer, and on the caller's while that dialog is attached.
 const RETURNED_RULE: &str = "media-direction";
 
 /// The rule waived on the caller's stream from a re-route past a narrowing
@@ -51,9 +51,8 @@ const RELAY: &str = "relay";
 /// The caller's media party name.
 const CALLER: &str = "alice-media";
 
-/// What a party's stream is played under: `attached` (a fork attached, or
-/// the caller), and `returned`, a dialog the cap dropped earlier attached
-/// before the answer.
+/// What a fork's stream is played under: `attached`, and `returned`, a
+/// dialog the cap dropped earlier, before the answer.
 type Under = (bool, bool);
 
 /// What the caller's stream is played under.
@@ -88,8 +87,9 @@ impl CallerUnder {
 pub type Toward = (SocketAddr, bool);
 
 /// Each party's last play, by the player's index (the caller's apart), and
-/// the SSRCs of every stream played while not attached, while attached,
-/// while a returned dialog is attached, the caller's in a re-route's window
+/// the SSRCs of every stream played while not attached, while attached, by
+/// a returned dialog or the caller while one is attached, the caller's in a
+/// re-route's window
 /// past a narrowing, and the caller's before the answer.
 #[derive(Debug, Default)]
 pub struct Streams {
@@ -132,28 +132,27 @@ fn played(
 
 impl Streams {
     /// Fork `fork`, the party `party` on `player`, plays `samples` to `to`,
-    /// `attached` or not, a returned dialog where `returned`: a new stream
-    /// when that differs from its last play, and the stream's shape waived
-    /// when it is attached and returned.
+    /// `attached` or not, a returned dialog before the answer where
+    /// `returned`: a new stream when either differs from its last play, and
+    /// the stream's shape waived when it is returned, attached or not.
     pub fn play(
         &mut self,
         h: &Harness,
         (fork, party): (usize, &str),
         player: &Player,
-        (attached, returned): Under,
+        under: Under,
         said: (Vec<i16>, SocketAddr),
     ) -> JoinHandle<Sent> {
         if self.last.len() <= fork {
             self.last.resize(fork + 1, None);
         }
-        let under = (attached, attached && returned);
         let last = self.last.get(fork).copied().flatten();
         let (play, ssrc) = played(player, last.is_some_and(|was| was != under), said);
         if let Some(slot) = self.last.get_mut(fork) {
             *slot = Some(under);
         }
         match under {
-            (true, true) => {
+            (_, true) => {
                 if self.returned.insert(ssrc) {
                     waive_returned(h, party, ssrc);
                 }
