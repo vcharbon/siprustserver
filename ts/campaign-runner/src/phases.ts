@@ -5,7 +5,9 @@
  * the campaign's setup operations around the rest of the run
  * (`setup-phase.ts`; one that left the lab changed makes each lane the report
  * closed an error), the job's collectors around the lanes' replays
- * (`job-collectors.ts`; one whose close left the lab changed likewise), each
+ * (`job-collectors.ts`; one whose close left the lab changed likewise; then,
+ * the cells' status final, the audio a passing cell keeps removed under the
+ * `failing` level, `kept-audio.ts`), each
  * lane's replay under its run row's bundle (`replay.ts`), and the report
  * (`report.ts`). A retry's batch (`run.ts`) adds its cells to the cells a
  * campaign job plans.
@@ -32,6 +34,7 @@ import * as Effect from "effect/Effect"
 import { type Cell, type CellResult, errored, type Lane, skippedOf } from "./cell.js"
 import { callRecordsUnwiredOf, requestedOn, requiredUnansweredOf } from "./claims.js"
 import * as JobScope from "./job-collectors.js"
+import * as KeptAudio from "./kept-audio.js"
 import { catalogLane, resolve, unplacedOf } from "./lanes.js"
 import { unfitOf } from "./needs.js"
 import { unboundOperationsOf } from "./operation-needs.js"
@@ -77,6 +80,8 @@ export interface Options<L extends LaneView.View = LaneView.View> {
   readonly setup: { readonly instances: ReadonlyArray<OperationRun.Instance>; readonly sink: OperationRun.Sink }
   /** The directory of its partial overlays of its cells, by lane (`overlays.ts`); none where undefined. */
   readonly overlays?: string | undefined
+  /** The audio its cells keep (`kept-audio.ts`): under `failing`, a passing cell's removed once its status is final; `none` where undefined. */
+  readonly audio?: KeptAudio.Level | undefined
 }
 
 /** A campaign job's counts: its planned cells, the judged ones so far. */
@@ -116,6 +121,7 @@ export type Needs<C extends Cell, L extends LaneView.View, RH, RS, R> =
   | Effect.Services<ReturnType<typeof report<Results.CampaignRun>>>
   | Effect.Services<ReturnType<typeof JobScope.around<C, never, never>>>
   | Effect.Services<ReturnType<typeof setupOf<never>>>
+  | Effect.Services<ReturnType<typeof KeptAudio.prune>>
 
 /** Why `cell` is skipped on `found`, or `undefined` where it runs: a tag first, forced or not, then what the lane or the target lacks. */
 export const skipReasonOf = <C extends Cell, L extends LaneView.View>(
@@ -219,7 +225,11 @@ export const phases = <C extends Cell, L extends LaneView.View, X extends Result
     collectors: (cells, replays) =>
       Effect.tap(
         JobScope.around(campaign, job, cells, replays),
-        ({ leftChanged }) => leftChanged.length === 0 ? Effect.void : leftOnRecord(JobScope.leftChangedOf(leftChanged))
+        ({ leftChanged, results }) =>
+          Effect.andThen(
+            KeptAudio.prune(options.audio, results),
+            leftChanged.length === 0 ? Effect.void : leftOnRecord(JobScope.leftChangedOf(leftChanged))
+          )
       ),
     compile: Effect.tap(filled.compile, ({ cells }) =>
       Effect.suspend(() => options.progress?.planned(planned = cells.length * options.record.lanes.length) ?? Effect.void)),

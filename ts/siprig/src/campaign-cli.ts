@@ -11,7 +11,7 @@
  * `base-campaign-cells.ts` find them.
  *
  *   siprig-campaign run [--lanes <a,b>] [--out <dir>] [--junit <file>] [--job <id>] [--collection <level>] [--setup <op,op>]
- *     [--sources <module,module>] [--overlays <dir>]
+ *     [--sources <module,module>] [--overlays <dir>] [--audio none|failing|all]
  *   siprig-campaign validate [--out <dir> [--expand]] [--sources <module,module>]
  *
  * `validate` compiles and checks the cases a run would read, with no lane, no
@@ -25,6 +25,11 @@
  * the run, `<lane>/<cell id>.json`, each merged over the overlay the run
  * compiles for that cell on that lane (`@sip/campaign-runner` `overlays`):
  * the headers a pack stamps on one call's dial, say.
+ * `--audio` names what each cell played in shape mode keeps of what its
+ * listeners heard: one WAV per stream in its bundle, `none` (the default)
+ * keeping none, `failing` those of a cell whose final status fails, `all`
+ * every cell's (`@sip/campaign-runner` `kept-audio`); another word refuses
+ * the line.
  * `--setup` names the operations of the rig path the run injects before its
  * cells and heals at its end (ADR-0060 appendix §7): a pack's campaign is
  * the base's one campaign, so its setup is the run's to name.
@@ -33,6 +38,7 @@
  * the line or the configuration was refused, or the store was unreachable.
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
+import * as KeptAudio from "@sip/campaign-runner/kept-audio"
 import { collectionFlag } from "@sip/cli/flags"
 import { SchemaState, StoreBinding } from "@sip/store"
 import * as Client from "@sip/store/client"
@@ -81,9 +87,17 @@ const run = Command.make("run", {
   overlays: Flag.string("overlays").pipe(
     Flag.withDescription("The directory of partial run overlays, <lane>/<cell id>.json, each merged over its cell's on that lane (none where none is named)"),
     Flag.optional
+  ),
+  audio: Flag.string("audio").pipe(
+    Flag.withDescription("What each listener of a shape-mode cell heard, kept as one WAV per stream in its bundle: none (the default), failing or all"),
+    Flag.optional
   )
 }, (input) =>
   Effect.gen(function*() {
+    const audio = Option.getOrUndefined(input.audio)
+    if (audio !== undefined && !KeptAudio.isLevel(audio)) {
+      return yield* fail(`--audio ${audio}: the level is none, failing or all`)
+    }
     const applied = yield* apply(process.env).pipe(
       Effect.catchTag("HostEnv.Refused", (refused) => Effect.as(fail(refused.reason), undefined))
     )
@@ -112,7 +126,8 @@ const run = Command.make("run", {
       collection: Option.getOrUndefined(input.collection),
       setup: namesOf(Option.getOrUndefined(input.setup)),
       sources: Option.getOrUndefined(Option.map(input.sources, namesOf)),
-      overlays: Option.getOrUndefined(input.overlays)
+      overlays: Option.getOrUndefined(input.overlays),
+      audio
     }).pipe(
       Effect.provide(layerOf(client, sessions, { env, checkout: CHECKOUT, pack: { dir: path.resolve(pack), manifest: manifest.success } })),
       Effect.catchCause((cause) => Effect.as(Console.error(`${VERB}: the store: ${String(cause)}`), 2 as const))

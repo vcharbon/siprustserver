@@ -20,13 +20,17 @@
  * over its compiled overlay (`@sip/campaign-runner` `overlays`); a name that
  * is no directory refuses the run. A lane naming a lane list of the pack's
  * ready delta classifier classifies its cells' differences by it
- * (`base-deltas.ts`); a list that does not load refuses the run. The exit
+ * (`base-deltas.ts`); a list that does not load refuses the run. A run
+ * naming an audio level has each cell it plays in shape mode keep what its
+ * listeners heard, the audio of a passing cell removed under `failing`
+ * (`@sip/campaign-runner` `kept-audio`). The exit
  * code is the runner's: 0 every
  * cell passed, 1 one failed, 2 one errored or a phase did not run.
  */
 import { asJob, progressOf } from "@sip/campaign-runner/job"
 import { closedOnExit, exitCodeOf, loadOf, stamp } from "@sip/campaign-runner/command"
 import { exclusively } from "@sip/campaign-runner/exclusive"
+import type * as KeptAudio from "@sip/campaign-runner/kept-audio"
 import { lanesIn, lanesOf, resolve } from "@sip/campaign-runner/lanes"
 import { phases } from "@sip/campaign-runner/phases"
 import * as Record from "@sip/campaign-runner/record"
@@ -82,6 +86,8 @@ export interface Options {
   readonly sources?: ReadonlyArray<string> | undefined
   /** The directory of the partial overlays of its cells, by lane (`@sip/campaign-runner` `overlays`); none where undefined. */
   readonly overlays?: string | undefined
+  /** The audio its shape-mode cells keep of what their listeners heard (`@sip/campaign-runner` `kept-audio`); none where undefined. */
+  readonly audio?: KeptAudio.Level | undefined
 }
 
 /** What a refusal of the run's setup names as where the setup was stated. */
@@ -173,7 +179,8 @@ export const run = (options: Options) =>
           identity: (lane) => ReplayIdentity.current(lane, loadOf(LaneCatalog.find(catalog.success, lane)!)),
           idOf: (lane) => resolve("", catalog.success, lane)
         }).pipe(Effect.mapError((e) => new Error(`the store refused the run: ${String(e)}`)))
-        const ran = phases({ campaign, hosting: hostingOf(options.replay), report: REPORT, store: Effect.succeed(store) }, {
+        const hosting = hostingOf(options.replay, options.audio)
+        const ran = phases({ campaign, hosting, report: REPORT, store: Effect.succeed(store) }, {
           catalog: catalog.success,
           routing: "",
           quick: false,
@@ -188,6 +195,7 @@ export const run = (options: Options) =>
           record,
           setup: { instances: setup.success, sink: sinkOf(job === undefined ? undefined : { id: job, events }) },
           overlays: options.overlays === undefined ? undefined : path.resolve(options.overlays),
+          audio: options.audio,
           ...(job === undefined ? {} : { progress: progressOf(jobs, job) })
         }, {
           provision: Effect.void,

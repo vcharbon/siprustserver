@@ -2,7 +2,8 @@
  * The lane block of a cell's run-spec: the simulated lane names its egress
  * alone; a hosted lane its ingress and egress, and, where its target carries
  * media, the `rewrite` SDP plane for every cell and shape-mode media for a
- * cell asking for media.
+ * cell asking for media, which keeps its audio at the run's level where that
+ * is not `none`.
  */
 import { LaneView } from "@sip/rig"
 import { describe, expect, it } from "vitest"
@@ -42,5 +43,15 @@ describe("a cell's lane block", () => {
       { kind: "hosted", name: "edge", ingress: "192.0.2.10:5060", egress_endpoint: "bob", sdp: "rewrite" },
       { kind: "hosted", name: "edge", ingress: "192.0.2.10:5060", egress_endpoint: "bob", sdp: "rewrite", media: "shape" }
     ])
+  })
+
+  it("asks a cell played in shape mode to keep its audio at the run's level, and states nothing of it at none or elsewhere", () => {
+    const shaped = { kind: "hosted", name: "edge", ingress: "192.0.2.10:5060", egress_endpoint: "bob", sdp: "rewrite", media: "shape" }
+    expect(laneBlockOf(hosted(true), MEDIA, "failing")).toEqual({ ...shaped, keep_audio: "failing" })
+    expect(laneBlockOf(hosted(true), MEDIA, "all")).toEqual({ ...shaped, keep_audio: "all" })
+    expect(laneBlockOf(hosted(true), MEDIA, "none")).toEqual(shaped)
+    expect(laneBlockOf(hosted(true), SIGNALLING, "all")).not.toHaveProperty("keep_audio")
+    expect(laneBlockOf(hosted(false), MEDIA, "all")).not.toHaveProperty("keep_audio")
+    expect(laneBlockOf(LaneView.simulatedBuiltIn("sim", {}), MEDIA, "all")).not.toHaveProperty("keep_audio")
   })
 })

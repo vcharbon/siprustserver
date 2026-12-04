@@ -10,6 +10,7 @@
  */
 import { NodeServices } from "@effect/platform-node"
 import type { Cell } from "@sip/campaign-runner/cell"
+import type * as KeptAudio from "@sip/campaign-runner/kept-audio"
 import type { LaneHosting } from "@sip/campaign-runner/replay"
 import { LaneHosting as Orchestrated } from "@sip/corpus"
 import { laneOf } from "@sip/lab-host/lane-hosting"
@@ -55,23 +56,27 @@ export const readingOf = (pack: string): LaneCatalog.Reading<LaneView.Simulated,
  * `found` (`pivot-replay` `HostedBlock`): on a lane whose target carries
  * media, every description is rewritten onto the endpoints' own addresses
  * and ports, so that no captured address reaches the system as a media
- * destination, and a cell asking for media plays it in shape mode; on a lane
- * whose target carries none, descriptions ride as stored and no media is
- * played.
+ * destination, and a cell asking for media plays it in shape mode, keeping
+ * what its listeners heard at the run's `audio` level where that is not
+ * `none` (`@sip/campaign-runner` `kept-audio.ts`); on a lane whose target
+ * carries none, descriptions ride as stored and no media is played.
  */
-export const mediaOf = (found: Pick<LaneView.View, "chain">, cell: Pick<Cell, "planes">) =>
-  !found.chain.media ? {} : cell.planes.includes("media") ? { sdp: "rewrite", media: "shape" } : { sdp: "rewrite" }
+export const mediaOf = (found: Pick<LaneView.View, "chain">, cell: Pick<Cell, "planes">, audio?: KeptAudio.Level) => {
+  if (!found.chain.media) return {}
+  if (!cell.planes.includes("media")) return { sdp: "rewrite" }
+  return audio === undefined || audio === "none" ? { sdp: "rewrite", media: "shape" } : { sdp: "rewrite", media: "shape", keep_audio: audio }
+}
 
 /**
  * The lane block of a cell's run-spec on `found`: the plain system dials the
  * b-leg at the cell's egress endpoint, in process on the simulated lane, at
  * the hosted lane's ingress on a hosted one, with its SDP and media plane
- * ({@link mediaOf}).
+ * and the audio it keeps at the run's `audio` level ({@link mediaOf}).
  */
-export const laneBlockOf = (found: LaneView.View, cell: Pick<Cell, "egress" | "planes">) =>
+export const laneBlockOf = (found: LaneView.View, cell: Pick<Cell, "egress" | "planes">, audio?: KeptAudio.Level) =>
   found.kind === "simulated"
     ? { kind: SIMULATED, egress_endpoint: cell.egress }
-    : { kind: "hosted", name: found.id, ingress: found.sip.ingress, egress_endpoint: cell.egress, ...mediaOf(found, cell) }
+    : { kind: "hosted", name: found.id, ingress: found.sip.ingress, egress_endpoint: cell.egress, ...mediaOf(found, cell, audio) }
 
 /** Why the base does not drive `found`, or null. */
 export const refusalOf = (found: LaneView.View): string | null => (found.kind === "simulated" ? null : hostedRefusalOf(found))
@@ -134,11 +139,11 @@ export const deploymentOf = (catalog: LaneCatalog.Catalog, binaries: Binaries): 
   }
 }
 
-/** The base's hosting of a campaign batch, its cells run by the replay binary at `binary`. */
-export const hostingOf = (binary: string): LaneHosting<Cell, LaneView.View, FileSystem.FileSystem> => ({
+/** The base's hosting of a campaign batch, its cells run by the replay binary at `binary`, keeping their audio at `audio`. */
+export const hostingOf = (binary: string, audio?: KeptAudio.Level): LaneHosting<Cell, LaneView.View, FileSystem.FileSystem> => ({
   prefix: "",
   needs: [],
-  laneBlock: (found, _routing, cell) => laneBlockOf(found, cell),
+  laneBlock: (found, _routing, cell) => laneBlockOf(found, cell, audio),
   provisioned: () => null,
   sutVariables: () => undefined,
   bundled: () => Effect.void,
