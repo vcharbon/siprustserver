@@ -86,8 +86,16 @@ export interface Fake {
   readonly clock: { now: number; state: string }
 }
 
-/** A context whose clock the test moves, its suspends landing once `suspended` resolves, and a site serving `served` alone. */
-export const fake = (served: ReadonlySet<string>, suspended: Promise<void> = Promise.resolve()): Fake => {
+/**
+ * A context whose clock the test moves, its suspends landing once `suspended`
+ * resolves and its resumes once `resumed` does, and a site serving `served`
+ * alone.
+ */
+export const fake = (
+  served: ReadonlySet<string>,
+  suspended: Promise<void> = Promise.resolve(),
+  resumed: Promise<void> = Promise.resolve()
+): Fake => {
   const started: Fake["started"] = []
   const fetched: string[] = []
   const calls: string[] = []
@@ -124,6 +132,7 @@ export const fake = (served: ReadonlySet<string>, suspended: Promise<void> = Pro
     },
     resume: async () => {
       calls.push("resume")
+      await resumed
       clock.state = "running"
     },
     close: async () => {

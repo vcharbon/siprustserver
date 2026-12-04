@@ -65,6 +65,7 @@ describe("a stream's schedule", () => {
 })
 
 const PLAN = planOf(report()).plan as CallAudioPlan
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const [ALICE, BOB] = PLAN.streams.map((one) => one.href) as [string, string]
 
 describe("a call's playback", () => {
@@ -159,11 +160,63 @@ describe("a call's playback", () => {
     await playback.play()
     playback.stop()
     const again = playback.play()
+    await settle()
     land()
     await again
     expect(site.clock.state).toBe("running")
     expect(site.calls.filter((call) => call !== "stop")).toEqual(["suspend", "resume"])
     expect(playback.state.kind).toBe("playing")
+  })
+
+  it("resumes a pause whose suspend lands late, the context running", async () => {
+    let land!: () => void
+    const site = fake(new Set([ALICE, BOB]), new Promise<void>((resolve) => {
+      land = resolve
+    }))
+    const playback = new CallPlayback(PLAN, site.deps, () => undefined)
+    await playback.play()
+    const pausing = playback.pause()
+    const resuming = playback.resume()
+    await settle()
+    land()
+    await Promise.all([pausing, resuming])
+    expect(site.clock.state).toBe("running")
+    expect(playback.state.kind).toBe("playing")
+  })
+
+  it("starts nothing when stopped while it resumes the context", async () => {
+    let resume!: () => void
+    const site = fake(new Set([ALICE, BOB]), Promise.resolve(), new Promise<void>((resolve) => {
+      resume = resolve
+    }))
+    const playback = new CallPlayback(PLAN, site.deps, () => undefined)
+    await playback.play()
+    playback.stop()
+    await settle()
+    site.started.length = 0
+    const again = playback.play()
+    await settle()
+    playback.stop()
+    resume()
+    await again
+    expect(site.started).toEqual([])
+    expect(playback.state.kind).toBe("stopped")
+  })
+
+  it("keeps playing the stream asked last while an earlier play finds none of its files", async () => {
+    let open!: () => void
+    const loaded = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    const site = fake(new Set([BOB]))
+    const slowAlice: PlaybackDeps = { ...site.deps, bytes: async (href) => (href === ALICE ? loaded.then(() => site.deps.bytes(href)) : site.deps.bytes(href)) }
+    const playback = new CallPlayback(PLAN, slowAlice, () => undefined)
+    const first = playback.play(0)
+    const second = playback.play(1)
+    await second
+    open()
+    await first
+    expect(playback.state).toMatchObject({ kind: "playing", solo: 1 })
   })
 
   it("holds its position at the end of the span played while the clock runs past it", async () => {
