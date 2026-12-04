@@ -21,11 +21,10 @@
 //!
 //! The caller plays a new stream at each change of the dialog attached and
 //! at the answer, so each of her streams before the answer reaches one early
-//! dialog. On those streams alone the `media-sequence` rule is waived: her
-//! stream toward one dialog skips nothing another took.
+//! dialog: her stream toward one dialog skips nothing another took.
 //!
 //! Every other stream, and every stream after the answer, stays gated; the
-//! sets of streams the other rules waive never meet.
+//! sets of streams never meet.
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -37,12 +36,6 @@ use tokio::task::JoinHandle;
 /// The rule waived on a stream a dialog the cap dropped earlier plays before
 /// the answer.
 const RETURNED_RULE: &str = "media-direction";
-
-/// The rule waived on the caller's streams before the answer.
-const SEQUENCE_RULE: &str = "media-sequence";
-
-/// The relay's party name.
-const RELAY: &str = "relay";
 
 /// What a fork's stream is played under: `attached`, and `returned`, a
 /// dialog the cap dropped earlier, before the answer.
@@ -66,13 +59,6 @@ pub struct Streams {
     caller: BTreeSet<u32>,
     caller_early: BTreeSet<u32>,
     caller_answered: BTreeSet<u32>,
-}
-
-/// The waived findings of a run, by the stream's shape.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Waived {
-    pub returned: u64,
-    pub sequence: u64,
 }
 
 /// `player`'s play of `samples` to `to`, a new stream (its SSRC then) when
@@ -132,10 +118,9 @@ impl Streams {
 
     /// The caller, on `player`, plays `samples` to `to`, `toward` the callee
     /// side's address, answered or not: a new stream when it differs from
-    /// her last play, its `media-sequence` waived before the answer.
+    /// her last play.
     pub fn caller(
         &mut self,
-        h: &Harness,
         player: &Player,
         toward: Toward,
         said: (Vec<i16>, SocketAddr),
@@ -145,15 +130,9 @@ impl Streams {
         self.caller_last = Some(toward);
         self.caller.insert(ssrc);
         match toward.1 {
-            true => {
-                self.caller_answered.insert(ssrc);
-            }
-            false => {
-                if self.caller_early.insert(ssrc) {
-                    waive_sequence(h, ssrc);
-                }
-            }
-        }
+            true => self.caller_answered.insert(ssrc),
+            false => self.caller_early.insert(ssrc),
+        };
         play
     }
 
@@ -175,19 +154,14 @@ impl Streams {
         );
     }
 
-    /// The findings of `report` its waivers covered, by the stream's shape.
-    pub fn waived(&self, report: &RunReport) -> Waived {
-        let mut waived = Waived::default();
-        for f in report.media_findings().iter().filter(|f| f.gates()) {
-            let Some(ssrc) = f.ssrc.map(|s| s.get()) else { continue };
-            let rule = f.rule().token();
-            if self.caller_early.contains(&ssrc) && rule == SEQUENCE_RULE {
-                waived.sequence += 1;
-            } else if self.returned.contains(&ssrc) && rule == RETURNED_RULE {
-                waived.returned += 1;
-            }
-        }
-        waived
+    /// The gating findings of `report` the returned dialogs' waivers covered.
+    pub fn waived(&self, report: &RunReport) -> u64 {
+        let gating = report.media_findings().into_iter().filter(|f| f.gates());
+        let waived = gating.filter(|f| {
+            f.ssrc.is_some_and(|s| self.returned.contains(&s.get()))
+                && f.rule().token() == RETURNED_RULE
+        });
+        u64::try_from(waived.count()).unwrap_or(u64::MAX)
     }
 }
 
@@ -196,11 +170,4 @@ impl Streams {
 fn waive_returned(h: &Harness, party: &str, ssrc: u32) {
     let why = "a dialog the cap dropped comes back new to the core, its earlier P-Early-Media kept by the media rules";
     h.waive(WaiverScope::rule(RETURNED_RULE, why).on_party(party).on_stream(ssrc).conditional());
-}
-
-/// The waiver of the caller's stream `ssrc`, played before the answer toward
-/// one early dialog.
-fn waive_sequence(h: &Harness, ssrc: u32) {
-    let why = "the caller's stream before the answer reaches the one early dialog attached";
-    h.waive(WaiverScope::rule(SEQUENCE_RULE, why).on_party(RELAY).on_stream(ssrc).conditional());
 }

@@ -34,7 +34,7 @@ use sip_message::generators::InDialogMethod;
 use crate::forked::{answer, Forked, FORK_A, FORK_B};
 use crate::scene::{ALICE_MEDIA, HOP, SIDE_A, SIDE_B};
 use model::{narrowed, toward_caller, Held, Model};
-use streams::{Streams, Waived};
+use streams::Streams;
 
 /// The cases one run draws by default.
 const CASES: u64 = 48;
@@ -375,7 +375,7 @@ async fn speak(
     let mut plays = Vec::new();
     if sends(toward_caller(Some(callee_direction))) {
         let said = (reference_clip(ClipName::Alice), forked.anchored.at(SIDE_A));
-        plays.push(streams.caller(h, alice, (at, model.answered), said));
+        plays.push(streams.caller(alice, (at, model.answered), said));
     }
     for (i, fork) in forks.iter().take(3).enumerate() {
         let own = model.dialog(fork.tag).map(|d| d.early_media);
@@ -591,11 +591,11 @@ async fn run_case(seed: u64) {
     forked.anchored.scene.h.advance(HOP).await;
     check(&forked, &model, &case, "at the call's end");
     let report = forked.anchored.finish().await;
-    let Waived { returned, sequence } = streams.waived(&report);
+    let returned = streams.waived(&report);
     let armed = model.rerouted_past_narrowing;
     eprintln!(
-        "forked property seed {seed}: waived returned {returned}, sequence {sequence}; \
-         re-routed past a narrowing {armed}"
+        "forked property seed {seed}: waived returned {returned}; re-routed past a narrowing \
+         {armed}"
     );
 }
 
