@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use rtp_player_core::{Flow, Heard, Listener, RtcpStep, Script, Stream};
+use rtp_player_core::{Flow, Heard, Listener, RtcpStep, Script, Stream, Tape};
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -147,6 +147,12 @@ impl Player {
     /// What was heard so far.
     pub fn heard(&self) -> Heard {
         self.shared.listener().heard()
+    }
+
+    /// The listener's tape so far, taken without a copy of the rest it
+    /// heard ([`Listener::take_tape`]).
+    pub fn take_tape(&self) -> Tape {
+        self.shared.listener().take_tape()
     }
 
     /// The datagrams read on the RTP endpoint so far, [`Heard::packets`]

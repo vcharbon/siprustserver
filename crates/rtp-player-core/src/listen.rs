@@ -20,6 +20,7 @@ use rtp_wire::{demux, Demux, RtpPacket, Ssrc, TelephoneEvent};
 use crate::codec::Codec;
 use crate::heard::{Flow, Heard, Limits, ListenConfig};
 use crate::source::Source;
+use crate::tape::Tape;
 
 /// One endpoint's reception.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +57,12 @@ impl Listener {
             (Demux::Rtcp, _) => self.rtcp(at, datagram),
             (Demux::Rtp, Flow::Rtcp) | (Demux::Neither, _) => self.unread(),
         }
+    }
+
+    /// The tape so far, taken whole with its drop count: what is heard from
+    /// now on is taped afresh, and nothing else heard is copied.
+    pub fn take_tape(&mut self) -> Tape {
+        std::mem::take(&mut self.heard.tape)
     }
 
     /// The datagrams of the RTP flow read so far, as [`Heard::packets`]

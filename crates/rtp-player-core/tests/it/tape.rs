@@ -77,6 +77,17 @@ fn each_g711_packet_heard_is_kept_with_its_numbering_and_samples_and_no_event() 
 }
 
 #[test]
+fn the_tape_taken_leaves_an_empty_one_and_the_rest_heard_in_place() {
+    let mut listener = taping(Limits::default());
+    heard_by(&mut listener, &sent(StreamConfig::default(), Script::say(vec![900; 480])));
+    let taken = listener.take_tape();
+    assert_eq!((taken.packets.len(), taken.samples), (3, 480));
+    let heard = listener.heard();
+    assert_eq!((heard.tape.packets.len(), heard.tape.samples, heard.pcm.len()), (0, 0, 480));
+    assert_eq!(listener.take_tape().packets.len(), 0);
+}
+
+#[test]
 fn an_a_law_packet_is_kept_decoded_as_a_law() {
     let datagram = rtp_of(8, 7, 1, 160, &[0xd5, 0x55]);
     let mut listener = taping(Limits::default());
