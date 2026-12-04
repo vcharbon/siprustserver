@@ -63,8 +63,8 @@ None of the off-home ones refreshes the reaper's stamp or counts toward the life
 | --- | --- | --- |
 | an address that is a name, unbalanced or a bracketed IPv4 | `HomeAddress` reading | `config::homes::tests` |
 | a wildcard, multicast or broadcast address, any spelling | `HomeAddress` reading | `config::homes::tests` |
-| an empty name, port 0, one name or address twice | `HomesRefused::Config` | `config::homes::tests` |
-| a first home other than the node's own address | `HomesRefused::Config` | `config::homes::tests` |
+| an empty name, port 0, one name or address twice | `validate_homes`, by `spawn_homed` (`HomesRefused::Config`) | `config::homes::tests` |
+| a first home other than the node's own address | `validate_homes`, by `spawn_homed` (`HomesRefused::Config`) | `config::homes::tests` |
 | several homes on a spawn of one endpoint | `HomesRefused::OneEndpoint` | `node::homes_refused::tests` |
 | several homes with replication wired | `HomesRefused::Replicated` | `node::homes_refused::tests` |
 | an endpoint bound elsewhere than its home | `HomesRefused::Bound` | `node::homes_refused::tests` |
