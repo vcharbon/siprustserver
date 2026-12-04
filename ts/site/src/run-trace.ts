@@ -81,16 +81,11 @@ export const layer = Layer.effect(
       if (triage === undefined || !areSegments(capture, run, cell)) {
         return yield* new NotFound({ id: `${capture}/${run}/${cell}` })
       }
-      const runDir = yield* RunDirs.runDirOf(path.join(triage.sessions, captureStem(capture)), run).pipe(
+      const dir = yield* RunDirs.cellDirIn(triage.sessions, captureStem(capture), run, cell).pipe(
         Effect.provideService(FileSystem, fs),
         Effect.provideService(Path, path)
       )
-      const dir = path.join(runDir, cell)
-      const held = yield* fs.stat(dir).pipe(
-        Effect.map((info) => info.type === "Directory"),
-        Effect.orElseSucceed(() => false)
-      )
-      return held ? dir : yield* new NotFound({ id: `${capture}/${run}/${cell}` })
+      return dir ?? (yield* new NotFound({ id: `${capture}/${run}/${cell}` }))
     })
 
     const list = Effect.fn("RunTrace.list")(function*(

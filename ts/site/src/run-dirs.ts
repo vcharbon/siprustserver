@@ -8,6 +8,7 @@ import { Aside } from "@sip/store"
 import * as Effect from "effect/Effect"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
+import { isSegment } from "./segment.ts"
 
 /** What this deployment's aside runs are: the pack's keep command is the one writer. */
 export const ASIDE_LABEL = "kept falsify run"
@@ -66,3 +67,22 @@ export const runDirOf = (sessionDir: string, name: string) =>
     const held = yield* fs.exists(own).pipe(Effect.orElseSucceed(() => false))
     return held ? own : path.join(sessionDir, Aside.DIR, name)
   })
+
+/**
+ * The directory of cell `cell` of the run named `run` of the capture whose
+ * session stem is `stem`, under the session tree `sessions`; undefined unless
+ * the stem and the cell are segments, the run is named `run<id>`, and the
+ * directory's real path lies inside the tree's real path.
+ */
+export const cellDirIn = (sessions: string, stem: string, run: string, cell: string) =>
+  Effect.gen(function*() {
+    if (!isSegment(stem) || !isSegment(cell) || runIdOf(run) === undefined) return undefined
+    const fs = yield* FileSystem
+    const path = yield* Path
+    const root = yield* fs.realPath(sessions)
+    const dir = path.join(yield* runDirOf(path.join(sessions, stem), run), cell)
+    const real = yield* fs.realPath(dir)
+    const inside = path.relative(root, real)
+    if (inside === "" || path.isAbsolute(inside) || inside.split(path.sep)[0] === "..") return undefined
+    return (yield* fs.stat(real)).type === "Directory" ? dir : undefined
+  }).pipe(Effect.orElseSucceed(() => undefined))

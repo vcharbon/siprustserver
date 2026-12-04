@@ -60,7 +60,7 @@ import * as FlowsWalk from "./flows-walk.ts"
 import { parseHttpExchanges } from "./http-exchanges.ts"
 import { type MockAnswers, mockAnswersOf } from "./ledger-view.ts"
 import { make as makeMemo } from "./memo.ts"
-import { areSegments } from "./segment.ts"
+import { areSegments, isSegment } from "./segment.ts"
 import { SitePack } from "./site-pack.ts"
 import { SutEvidence } from "./sut-evidence.ts"
 import * as RunDirs from "./run-dirs.ts"
@@ -1021,7 +1021,7 @@ export const layer = Layer.effect(
       const { registry } = yield* readRegistry(triage.registry)
       const record = registry[capture]
       const hasCorpus = yield* isDir(corpusDir)
-      const hasSession = yield* isDir(sessionDir)
+      const hasSession = isSegment(captureStem(capture)) && (yield* isDir(sessionDir))
       const standing = (yield* runs.standing(capture, lane ?? triage.lane).pipe(
         Effect.orElseSucceed(() => null as Model.Standing | null)
       )) ?? undefined
@@ -1125,20 +1125,19 @@ export const layer = Layer.effect(
 
     /**
      * One cell's evidence. The capture, the run and the cell are NAMES the
-     * study listed, never paths (`./segment.ts`), so a bundle outside this
-     * capture's workdir cannot be addressed.
+     * study listed, never paths (`./segment.ts`), and the cell is found inside
+     * the session tree only (`RunDirs.cellDirIn`), so a bundle outside it
+     * cannot be addressed.
      */
     const cellDir = Effect.fn("Triage.cellDir")(function*(capture: string, session: string, name: string) {
       const triage = config.triage
-      if (triage === undefined || !areSegments(capture, session, name)) {
-        return yield* new NotFound({ id: `${capture}/${session}/${name}`, accepted: triageForms.cell })
-      }
-      const runDir = yield* RunDirs.runDirOf(path.join(triage.sessions, captureStem(capture)), session).pipe(
-        Effect.provideService(FileSystem, fs),
-        Effect.provideService(Path, path)
-      )
-      const dir = path.join(runDir, name)
-      if (!(yield* isDir(dir))) return yield* new NotFound({ id: `${capture}/${session}/${name}`, accepted: triageForms.cell })
+      const dir = triage === undefined || !areSegments(capture, session, name)
+        ? undefined
+        : yield* RunDirs.cellDirIn(triage.sessions, captureStem(capture), session, name).pipe(
+          Effect.provideService(FileSystem, fs),
+          Effect.provideService(Path, path)
+        )
+      if (dir === undefined) return yield* new NotFound({ id: `${capture}/${session}/${name}`, accepted: triageForms.cell })
       return dir
     })
 
