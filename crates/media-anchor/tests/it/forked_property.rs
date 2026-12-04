@@ -24,6 +24,7 @@
 
 mod faults;
 mod model;
+mod seeds;
 mod streams;
 
 use std::net::SocketAddr;
@@ -595,12 +596,13 @@ async fn run_case(seed: u64) {
 /// The case `label` of `steps`, its harness named `name` and its relay
 /// binding its ports through the network `network` makes of the recorded
 /// one: played and checked step by step, then the call ended, checked once
-/// more, and the run's verdicts.
+/// more, and the run's verdicts; the gating findings the returned dialogs'
+/// waivers covered.
 async fn run(
     (name, label): (&str, &str),
     mut steps: Steps,
     network: impl FnOnce(Arc<dyn SignalingNetwork>) -> Arc<dyn SignalingNetwork>,
-) {
+) -> u64 {
     let mut forked = Forked::consulting_on(name, network).await;
     let alice = forked.anchored.player("alice-media", ALICE_MEDIA).await;
     let (mut forks, mut voices) = attempt(&forked, 0).await;
@@ -659,6 +661,7 @@ async fn run(
     eprintln!(
         "forked property {label}: waived returned {returned}; re-routed past a narrowing {armed}"
     );
+    returned
 }
 
 /// Attempt `tried`'s three forks and their players.

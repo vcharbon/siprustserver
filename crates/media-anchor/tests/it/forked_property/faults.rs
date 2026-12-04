@@ -105,7 +105,10 @@ fn moved_in_force() -> Vec<Step> {
 async fn fails_on(name: &str, steps: Vec<Step>, fault: impl Fault) -> String {
     let fault: Arc<dyn Fault> = Arc::new(fault);
     let network = move |recorded: Arc<dyn SignalingNetwork>| faulty(recorded, fault);
-    let failed = expect_failure(run((name, name), Steps::written(steps), network)).await;
+    let failed = expect_failure(async {
+        run((name, name), Steps::written(steps), network).await;
+    })
+    .await;
     failed.panic
 }
 
