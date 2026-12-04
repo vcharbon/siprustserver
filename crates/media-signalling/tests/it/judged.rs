@@ -41,6 +41,12 @@ fn sdp_of(at: &str, formats: &str) -> String {
     )
 }
 
+/// A description received at `at`, PCMU, `sendonly`: its author sends and
+/// receives nothing.
+fn sdp_sendonly(at: &str) -> String {
+    format!("{}a=sendonly\r\n", sdp(at))
+}
+
 /// One leg's messages: its Call-ID and its caller's From value.
 #[derive(Clone, Copy)]
 struct Leg {
@@ -374,6 +380,76 @@ fn a_fork_whose_early_dialog_a_failure_final_ended_is_charged_for_speaking_after
     let sent = spurt(FORK_A, SIDE_B, 0xa, (600, 700));
     let report = judged(sent, signalling(&messages), false);
     assert_eq!(failing(&report), [(Kind::AfterEnd, addr(FORK_A))], "{:#?}", report.findings());
+}
+
+/// Alice's leg: her INVITE at 0 and the relay's 183 of its early dialog
+/// relay-a1 at 100, stating side A with `relay_a1_lines`, then each of
+/// `later`.
+fn toward_alice(relay_a1_lines: &[&str], later: &[(Vec<u8>, u64)]) -> Signalling {
+    let relay_a1 = ALICE_LEG.response("183 Progress", "relay-a1", relay_a1_lines, Some(SIDE_A));
+    let mut messages =
+        vec![(ALICE_SESSION, ALICE_LEG.invite(ALICE), 0), (ALICE_SESSION, relay_a1, 100)];
+    messages.extend(later.iter().map(|(raw, at)| (ALICE_SESSION, raw.clone(), *at)));
+    signalling(&messages)
+}
+
+/// The relay's 183 of its early dialog relay-a2 toward alice, stating side
+/// A with `P-Early-Media: inactive`.
+fn relay_a2_inactive() -> Vec<u8> {
+    ALICE_LEG.response("183 Progress", "relay-a2", &["P-Early-Media: inactive"], Some(SIDE_A))
+}
+
+/// How many of `from`'s packets `report` charges `media-direction`.
+fn closed(report: &Report, from: &str) -> u64 {
+    let charged = |f: &&rtp_rules::Finding| f.kind == Kind::DirectionClosed && f.from == addr(from);
+    report.findings().iter().filter(charged).map(|f| f.count).sum()
+}
+
+/// Alice holds two early dialogs of the relay, each stating side A:
+/// relay-a1's answer at 100 lets her send, relay-a2's at 200, `inactive`,
+/// comes in force by its rank. Which one the relay attached she cannot
+/// see: what she sends at 600 a live dialog lets, so she is charged
+/// nothing.
+#[test]
+fn the_caller_sending_where_one_live_early_dialog_lets_her_is_charged_nothing() {
+    let signalling = toward_alice(&[], &[(relay_a2_inactive(), 200)]);
+    let report = judged(spurt(ALICE, SIDE_A, 0xa, (600, 700)), signalling, false);
+    assert_eq!(failing(&report), [], "{:#?}", report.findings());
+}
+
+/// Relay-a1's `P-Early-Media: sendonly` and relay-a2's `inactive` each
+/// close alice's way: what she sends at 600 no live dialog lets.
+#[test]
+fn the_caller_sending_where_every_live_early_dialog_closes_her_way_is_charged() {
+    let signalling = toward_alice(&["P-Early-Media: sendonly"], &[(relay_a2_inactive(), 200)]);
+    let report = judged(spurt(ALICE, SIDE_A, 0xa, (600, 700)), signalling, false);
+    assert_eq!(failing(&report), [(Kind::DirectionClosed, addr(ALICE))]);
+}
+
+/// Relay-a1's 199 at 300 ends the one dialog that let alice send: what she
+/// sends at 600 relay-a2's `inactive`, in force, closes.
+#[test]
+fn an_early_dialog_a_199_ended_no_longer_lets_the_caller_send() {
+    let ended = ALICE_LEG.response("199 Early Dialog Terminated", "relay-a1", &[], None);
+    let signalling = toward_alice(&[], &[(relay_a2_inactive(), 200), (ended, 300)]);
+    let report = judged(spurt(ALICE, SIDE_A, 0xa, (600, 700)), signalling, false);
+    assert_eq!(failing(&report), [(Kind::DirectionClosed, addr(ALICE))]);
+}
+
+/// Relay-a2's 183 at 200 answers `sendonly` and comes in force by its rank,
+/// relay-a1's still letting alice send; relay-a2's 200 at 1000 repeats its
+/// answer. Before the 2xx what alice sends relay-a1 lets; from the 2xx's
+/// delivery at 1100 the answering dialog alone holds her, and it closes
+/// her way.
+#[test]
+fn from_the_answer_on_the_answering_dialog_alone_lets_the_caller_send() {
+    let to = "<sip:b@example.com>;tag=relay-a2";
+    let early = ALICE_LEG.carrying("SIP/2.0 183 Progress", to, &[], sdp_sendonly(SIDE_A));
+    let answer = ALICE_LEG.carrying("SIP/2.0 200 OK", to, &[], sdp_sendonly(SIDE_A));
+    let signalling = toward_alice(&[], &[(early, 200), (answer, 1000)]);
+    let sent = [spurt(ALICE, SIDE_A, 0xa, (600, 700)), spurt(ALICE, SIDE_A, 0xa, (1200, 1300))];
+    let report = judged(sent.concat(), signalling, false);
+    assert_eq!(closed(&report, ALICE), 5, "{:#?}", report.findings());
 }
 
 /// Alice's leg answered by the relay's 183 at 150; the relay's leg forked:
