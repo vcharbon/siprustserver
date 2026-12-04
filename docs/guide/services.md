@@ -83,6 +83,27 @@ call record, so a plan continues after a failover.
 it adds. The call engine owns the tags, Via, CSeq, Call-ID and Max-Forwards. An answer cannot
 change them (ADR-0017).
 
+**The home of a leg.** A worker can have more than one local SIP address. Each address is a
+home, and each home faces one network (ADR-0077). Each leg of a call lives on one home. All the
+messages of a leg go out from that home, and its Via and Contact show the address of that home.
+The leg of the caller lives on the home that her INVITE came in on: `new_call` gets that home.
+A route can name the home of the leg that it dials, in `destination.home`. If the route names
+no home, the call engine dials the leg on the home of the caller. An answer to `call_refer` can
+also name a home in `destination.home`. If it names no home, the call engine dials the target
+on the home of the leg that sent the REFER. A home name that the worker does not have stops the
+dial, and no INVITE goes out:
+
+- on `new_call`, the caller gets 503;
+- on `call_failure`, the caller gets the final of the failed callee;
+- on `call_refer`, the referrer gets a NOTIFY with 503, and the call continues.
+
+The call engine never writes the address of one home on a message of the other network. It
+sends the text that a party wrote as the party wrote it: the headers that it relays, the
+Request-URI that a route keeps, and a Refer-To URI that becomes the Request-URI of the target
+when your answer gives none. This text can show the address of a home. To keep an address from
+the other network, change the text: give a new Request-URI, From or To in your answer, or
+change the header before it goes out, with the rewrite seam of the SDK (`b2bua_sdk::rewrite`).
+
 **The headers of a failed callee.** A reject that answers `call_failure` carries the headers of
 the final that the failed callee sent, below the headers that your answer states. To send only
 what your answer states, set `failed_peer_headers` to `FailedPeerHeaders::Withheld`. Then no line

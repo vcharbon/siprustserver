@@ -1,8 +1,8 @@
 # ADR-0077 appendix: what each leg writes and sends, and the wrong home
 
-The tables behind §2 to §4 of [ADR-0077](../0077-a-b2buas-legs-live-on-homes.md). Each row names
+The tables behind §1 to §4 of [ADR-0077](../0077-a-b2buas-legs-live-on-homes.md). Each row names
 the test holding it: a two-homes scenario (`b2bua-harness`, `two_homes::`), or a test at the
-writer's own level with the leg on the second home (`b2bua-core`).
+writer's own level with the leg on the second home (`b2bua-core`, `b2bua`, `b2bua-sdk`).
 
 ## What a leg states, and where it is written
 
@@ -10,12 +10,13 @@ writer's own level with the leg on the second home (`b2bua-core`).
 | --- | --- | --- |
 | a leg's home | `relay::home` (`leg_home`, `dialled_home`) | `two_homes::across`, `sides` |
 | the Via and Contact of a leg | `leg_via_on`, `allocate_leg_contact_on` | `two_homes::across`, `in_dialog` |
+| a further home's canonical text; the first home, named, the node's own | `config::homes` (`HomeAddress`, `home_address`) | `two_homes::spelling`, `config::homes::tests` |
 | a minted Call-ID's host | `build_b_leg_on` | `rules::relay::home_tests` |
 | a charging vector's `icid-generated-at` | `build_b_leg_on` | `rules::relay::home_tests` |
 | the stack's own PRACK and its rejecting answer | `actions/prack.rs`, `originate.rs` | `two_homes::prack` |
 | a PRACK a bare ACK leaves owed, its answer | `actions/prack.rs` (`prack_deferred_offer`) | `it::homes` |
 | an owned origin's `o=` address | `relay/owned_origin.rs` | `two_homes::owned_origin` |
-| the caller's To and kept Request-URI, as written | relayed | `two_homes::caller_text` |
+| what a party wrote, relayed as written | relayed | `two_homes::party_text`, `transfer` |
 | a fork straggler's ACK, its answer and BYE | `actions/straggler.rs` | `two_homes::straggler` |
 | a NOTIFY, a realigning re-INVITE, a keepalive | `actions/originate.rs` | `two_homes::transfer`, `in_dialog` |
 | a transfer target's home and held description | `refer_transfer/machine/authorizing.rs` | `two_homes::transfer` |
@@ -29,37 +30,41 @@ writer's own level with the leg on the second home (`b2bua-core`).
 
 | send | home | held by |
 | --- | --- | --- |
-| a request of a leg | its top Via's home, else its leg's (`send_home.rs`) | `two_homes::across` |
+| a request of a leg | its top Via's home, else its leg's (`send_home.rs`) | `two_homes::across`, `send_home::tests` |
+| an emission whose leg names no home of the configuration | none: it cannot leave | `send_home::tests` |
 | an answer to a request | the arrival home, a server transaction's own winning | the layer (ADR-0076 §3) |
 | an unheld response's ACK and BYE | the response's arrival home (`router/unheld.rs`) | `two_homes::released` |
+| a response whose Via names this node in another spelling | none: owed nothing | `router::unheld_final_tests` |
+| a released call's failed leg's late 2xx: ACK, BYE | the home it arrived on | `two_homes::own_home` |
 | a CANCEL's held answers | the release names the INVITE's home | `two_homes::reinvite_cancel` |
 | an OPTIONS keepalive's answer | the arrival home | `two_homes::sides` |
 | a parse refusal's 400, its Warning | the arrival home, named (`txn_config::advertised_on`) | `two_homes::no_call` |
 
 ## The wrong home
 
-| arrives naming no live leg of its home | answer | held by |
+| arrives | answer | held by |
 | --- | --- | --- |
 | a BYE or INFO in a dialog of the other home | 481 from it, counted | `two_homes::wrong_home` |
 | the same bearing a leg's call mark | 481, the mark's leg judged | `two_homes::wrong_home` |
 | an ACK in such a dialog | dropped, counted | `two_homes::wrong_home` |
 | a response of a leg of the other home | dropped, counted | `two_homes::repeats` |
-| a request or response of a failed leg | 481 or dropped, counted | `two_homes::live_leg` |
-| a failed leg's late 2xx once its call is released | ACKed and BYEd from its home | `two_homes::live_leg` |
-| a mark naming no leg of the call | 481 or dropped, counted | `two_homes::live_leg` |
-| a new INVITE on a live call's identity | 500 identity in use | `two_homes::identity` |
+| a mark naming no leg of the call | 481 or dropped, counted | `two_homes::no_leg` |
+| a new INVITE on a live call's identity | 500 identity in use, bare | `two_homes::identity` |
 | the same after the caller's setup CANCEL | 500, the CANCEL stands | `two_homes::cancelled_setup` |
 | a flood under a leg's Call-ID or mark | its trip ends nothing | `two_homes::budget` |
-| a flood under a failed leg's Call-ID | its trip ends nothing | `two_homes::live_leg` |
+| a leg's own message on its home, the leg failed | judged as on one home | `two_homes::own_home` |
 
-None of them refreshes the reaper's stamp or counts toward the lifetime cap
-(`two_homes::wrong_home`, `two_homes::identity`, `two_homes::live_leg`).
+None of the off-home ones refreshes the reaper's stamp or counts toward the lifetime cap
+(`two_homes::wrong_home`, `two_homes::identity`, `two_homes::no_leg`).
 
-## Refused at spawn
+## Refused before anything is spawned
 
 | what | refusal | held by |
 | --- | --- | --- |
-| a home's empty name, wildcard, or name for an address | `HomesRefused::Config` | `config::homes::tests` |
-| one address written twice | `HomesRefused::Config` | `config::homes::tests` |
+| an address that is a name, unbalanced or a bracketed IPv4 | `HomeAddress` reading | `config::homes::tests` |
+| a wildcard, multicast or broadcast address, any spelling | `HomeAddress` reading | `config::homes::tests` |
+| an empty name, port 0, one name or address twice | `HomesRefused::Config` | `config::homes::tests` |
+| a first home other than the node's own address | `HomesRefused::Config` | `config::homes::tests` |
+| several homes on a spawn of one endpoint | `HomesRefused::OneEndpoint` | `node::homes_refused::tests` |
 | several homes with replication wired | `HomesRefused::Replicated` | `node::homes_refused::tests` |
 | an endpoint bound elsewhere than its home | `HomesRefused::Bound` | `node::homes_refused::tests` |

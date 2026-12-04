@@ -19,7 +19,7 @@ use crate::relayed_final::RelayedFinal;
 pub use crate::rule_call::RuleCall;
 pub use crate::rule_context::RuleContext;
 pub use crate::rule_definition::RuleDefinition;
-pub use crate::rule_diagnostic::RuleDiagnostic;
+pub use crate::rule_diagnostic::{DiagnosticKind, RuleDiagnostic};
 pub use crate::rule_handle_result::RuleHandleResult;
 pub use crate::timer_delay::TimerDelay;
 

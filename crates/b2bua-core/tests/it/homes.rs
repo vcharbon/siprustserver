@@ -93,9 +93,8 @@ fn a_bare_caller_ack_of_an_outer_offer_is_answered_from_its_address() {
 
 /// alice made no offer and supports 100rel; bob's reliable 183 offers and his
 /// 2xx confirms the dialog before alice's PRACK, so his offer is left to the
-/// ACK; alice ACKs
-/// with no answer: the PRACK owed to bob answers his offer rejecting every
-/// stream, from the outer home (RFC 3262 §5, RFC 3264 §6).
+/// ACK; alice ACKs with no answer: the PRACK owed to bob answers his offer
+/// rejecting every stream, from the outer home (RFC 3262 §5, RFC 3264 §6).
 #[test]
 fn a_prack_left_to_a_bare_ack_on_the_outer_home_answers_from_its_address() {
     let caller =

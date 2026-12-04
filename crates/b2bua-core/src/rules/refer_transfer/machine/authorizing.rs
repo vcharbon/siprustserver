@@ -57,15 +57,15 @@ fn decided_uri(new_refer_to: &str) -> Result<String, relay::UnreadableAddress> {
 /// takes. The call itself survives; only the transfer is abandoned.
 fn refuse_transfer(ctx: &RuleContext, field: &str, reason: &str) -> Option<RuleHandleResult> {
     let phrase = format!("Unreadable Transfer Target ({field})");
-    refuse_transfer_with(ctx, (502, &phrase), field, reason)
+    refuse_transfer_with(ctx, (502, &phrase), RuleDiagnostic::unreadable(field, reason))
 }
 
-/// [`refuse_transfer`] whose NOTIFY tells the referrer `status` and `phrase`.
+/// [`refuse_transfer`] whose NOTIFY tells the referrer `status` and `phrase`,
+/// the engine told `diagnostic`.
 fn refuse_transfer_with(
     ctx: &RuleContext,
     (status, phrase): (u16, &str),
-    field: &str,
-    reason: &str,
+    diagnostic: RuleDiagnostic,
 ) -> Option<RuleHandleResult> {
     let st = state(ctx)?;
     let mut actions = Vec::new();
@@ -75,7 +75,7 @@ fn refuse_transfer_with(
         RuleAction::cancel(TimerKey::call(call::TimerType::ReferOverallSafety)),
         RuleAction::SetTransfer { state: None },
     ]);
-    Some(RuleHandleResult::new(actions).with_diagnostic(RuleDiagnostic::unreadable(field, reason)))
+    Some(RuleHandleResult::new(actions).with_diagnostic(diagnostic))
 }
 
 /// Read the `reject`/`error` reject code+reason from the internal-event payload.
@@ -202,8 +202,7 @@ pub(super) fn http_allow() -> RuleDefinition {
                 return refuse_transfer_with(
                     ctx,
                     (503, "Service Unavailable"),
-                    "destination.home",
-                    "names no home this node serves",
+                    RuleDiagnostic::unknown("destination.home", "names no home this node serves"),
                 );
             };
 

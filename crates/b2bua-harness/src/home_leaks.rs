@@ -7,8 +7,10 @@
 //! what a home sends on every clause, what a party sends, which states what
 //! that party chose, on the socket alone:
 //! - **socket**: the home it left from or reached is that network's;
-//! - **address**: no other home's address (each home's as the run states
-//!   it) or name, case-sensitive, at a token boundary, in any header or
+//! - **address**: no other home's address, in its one canonical text (an
+//!   IPv4 address as such, an IPv6 one compressed, unbracketed: the text a
+//!   leg of that home states), or name, each matched case-sensitive and in
+//!   that spelling alone, at a token boundary, in any header or
 //!   body, read with every percent-escape decoded (RFC 3261 §25.1), but what
 //!   a party of the call wrote, relayed as written (ADR-0077 §2), by its
 //!   provenance alone ([`written`]): a header line's value up to its
