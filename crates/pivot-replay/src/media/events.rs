@@ -1,10 +1,10 @@
 //! The telephone events of a cell's media. An event a stream sent is the
 //! run of its packets of the events' payload type that share one RTP
 //! timestamp, the event's start (RFC 4733 §2.3.1); its digit is the one the
-//! stream's own script played, never read off a packet: the trace keeps no
-//! payload. An event a leg's endpoint heard is its listener's own report,
-//! held to what the scripts played in `heard_events`, the one place a code
-//! heard is read: what the figures keep is the script's digit, or none. Pure.
+//! stream's own script planned for it, never read off a packet: the trace
+//! keeps no payload. An event a leg's endpoint heard is its listener's own report,
+//! held to the events sent in `heard_events`, the one place a code heard is
+//! read: what the figures keep is the script's digit, or none. Pure.
 
 use std::collections::BTreeMap;
 
@@ -12,9 +12,6 @@ use media_harness::player::HeardEvent;
 use serde::{Deserialize, Serialize};
 
 use super::figures::Numbered;
-use super::fold::Start;
-use super::plan::LegPlan;
-use super::script;
 
 /// One telephone event a stream sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,8 +21,8 @@ pub struct SentEvent {
     /// Its packets sent, and those of them its listener heard.
     pub packets: u64,
     pub heard_packets: u64,
-    /// The digit its script played (RFC 4733 §3.2); absent where the
-    /// events sent do not pair one to one with those the script played.
+    /// The digit its script planned for it (RFC 4733 §3.2); absent where
+    /// the events sent do not pair one to one with those the script planned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digit: Option<u8>,
 }
@@ -33,15 +30,15 @@ pub struct SentEvent {
 /// One telephone event a leg's endpoint heard.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeardEventFigures {
-    /// The digit its source's script played, where it heard that digit;
-    /// absent otherwise.
+    /// The digit of an event its source sent, where it heard that digit and
+    /// no earlier event it heard answered that one; absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digit: Option<u8>,
     /// Whether a packet with its end bit arrived.
     pub ended: bool,
-    /// Whether it is none its source's script played: another code, a
-    /// source whose script played no event, or one no endpoint of the cell
-    /// played.
+    /// Whether no event its source sent answers it: another code, one more
+    /// heard than were sent, a source that sent no event with a digit, or a
+    /// source no endpoint of the cell sent.
     #[serde(default, skip_serializing_if = "is_false")]
     pub unexpected: bool,
 }
@@ -50,25 +47,9 @@ fn is_false(flag: &bool) -> bool {
     !*flag
 }
 
-/// The digits each source of a cell's endpoints played: for each play, the
-/// SSRC its player gave it and the digits its stream's script played.
-pub(crate) type PlayedDigits = BTreeMap<u32, Vec<u8>>;
-
-/// The digits played by the plays of `legs`, each leg's plan beside its
-/// streams' outcomes; a play its player gave no source plays none.
-pub(crate) fn played_digits<'l>(
-    legs: impl IntoIterator<Item = (&'l LegPlan, &'l [Start])>,
-) -> PlayedDigits {
-    let mut played = PlayedDigits::new();
-    for (plan, starts) in legs {
-        for start in starts {
-            let Start::Played { index, ssrc: Some(ssrc), .. } = *start else { continue };
-            let Some(play) = plan.plays.iter().find(|p| p.index == index) else { continue };
-            played.entry(ssrc).or_default().extend(script::digits(&play.stream, play.ptime_ms));
-        }
-    }
-    played
-}
+/// The digits of the events each source of a cell's endpoints sent, in
+/// send order: each sent event's that states one ([`SentEvent::digit`]).
+pub(crate) type SentDigits = BTreeMap<u32, Vec<u8>>;
 
 /// A packet a stream sent: the instant it left, its numbering, its payload
 /// type.
@@ -128,19 +109,20 @@ pub(crate) fn payload_types(packets: &[SentPacket]) -> Vec<u8> {
     types
 }
 
-/// `heard` as the figures state it: each event the digit its source's
-/// script played where the code heard is that digit, else no digit and
-/// `unexpected`. The codes heard are dropped here, none copied out.
-pub(crate) fn heard_events(
-    heard: Vec<HeardEvent>,
-    played: &PlayedDigits,
-) -> Vec<HeardEventFigures> {
+/// One listener's `heard` as the figures state it, against the events
+/// `sent`, one for one: an event heard takes the digit of the first event
+/// its source sent with its code that no earlier event heard took, else no
+/// digit and `unexpected`. The codes heard are dropped here, none copied
+/// out.
+pub(crate) fn heard_events(heard: &[HeardEvent], sent: &SentDigits) -> Vec<HeardEventFigures> {
+    let mut left = sent.clone();
     heard
-        .into_iter()
+        .iter()
         .map(|event| {
-            let digit = played
-                .get(&event.ssrc.get())
-                .and_then(|digits| digits.iter().copied().find(|digit| *digit == event.event));
+            let digit = left.get_mut(&event.ssrc.get()).and_then(|digits| {
+                let at = digits.iter().position(|digit| *digit == event.event)?;
+                Some(digits.remove(at))
+            });
             HeardEventFigures { digit, ended: event.ended, unexpected: digit.is_none() }
         })
         .collect()

@@ -440,8 +440,7 @@ pub(crate) fn heard_code(ssrc: u32, event: u8, ended: bool) -> HeardEvent {
 /// `runs` with leg `leg`'s endpoint having heard `heard`, as the director
 /// hands it on.
 pub(crate) fn hearing(runs: &mut [LegRun], leg: usize, heard: Vec<HeardEvent>) {
-    let played = events::played_digits(runs.iter().map(|run| (&run.plan, run.starts.as_slice())));
-    runs[leg].heard_events = events::heard_events(heard, &played);
+    runs[leg].heard_events = heard;
 }
 
 /// The events leg `leg` of `runs` heard off `trace`, as `media.json` states
@@ -548,9 +547,9 @@ fn cut_mid_event() -> (MediaTrace, Vec<LegRun>) {
         (kind, 340 + u64::from(seq) * 20)
     });
     let sent: Vec<(Seen, u64)> = first.chain(after).collect();
-    let relayed = sent.iter().map(|(seen, at)| (RELAY_B, BOB, seen.clone(), at + 1));
+    let relayed = sent.iter().map(|(seen, at)| (RELAY_B, BOB, *seen, at + 1));
     let mut records: Vec<_> =
-        sent.iter().map(|(seen, at)| (ALICE, RELAY_A, seen.clone(), *at)).chain(relayed).collect();
+        sent.iter().map(|(seen, at)| (ALICE, RELAY_A, *seen, *at)).chain(relayed).collect();
     records.sort_by_key(|(_, _, _, at)| *at);
     (trace_of(records.into_iter()), runs)
 }

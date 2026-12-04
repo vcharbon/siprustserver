@@ -11,8 +11,7 @@
 //! The endpoint sends RTCP reports as the first played stream that had RTCP
 //! did, at most as many, never closer than RFC 3550 §6.2's 5 s.
 //! [`Director::finish`] ends every leg's media and hands back what was
-//! played, the events each endpoint heard (held to what the scripts played,
-//! no code heard kept), and what it taped where it
+//! played, the events each endpoint heard, and what it taped where it
 //! taped, each read while the director still holds its player; the players go with
 //! it, sending nothing more, no RTCP BYE among it.
 
@@ -21,13 +20,12 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use media_harness::player::{Player, PlayerConfig, Script, Sent, Tape, Verb};
+use media_harness::player::{HeardEvent, Player, PlayerConfig, Script, Sent, Tape, Verb};
 use pivot_interpreter::{Booking, Dir, LegTap};
 use scenario_harness::AgentBinder;
 use sip_clock::Clock;
 use tokio::task::JoinHandle;
 
-use super::events::{self, HeardEventFigures};
 use super::fold::{Act, LegFold, Start, Stated};
 use super::plan::LegPlan;
 use super::script::{script, EVENT_PAYLOAD_TYPE};
@@ -60,9 +58,9 @@ pub struct LegRun {
     /// empty otherwise.
     pub tape: Tape,
     /// The telephone events its endpoint's listener heard, in the order
-    /// first heard, each held to what the scripts played
-    /// (`events::heard_events`).
-    pub heard_events: Vec<HeardEventFigures>,
+    /// first heard; the figures hold each to the events sent and keep no
+    /// code (`events::heard_events`).
+    pub heard_events: Vec<HeardEvent>,
 }
 
 /// A leg's endpoint while the run goes on.
@@ -191,21 +189,9 @@ impl Director {
 
     /// Every leg's media ended now, its endpoint gone, and what each did,
     /// each play's withheld packets counted once it is over, what it taped
-    /// and the events it heard taken as it went, held to the digits every
-    /// leg's scripts played.
+    /// and the events it heard taken as it went.
     pub async fn finish(self) -> Vec<LegRun> {
         let now = self.inner.now_ms();
-        let outcomes: Vec<_> = self
-            .inner
-            .legs
-            .values()
-            .map(|leg| {
-                let fold = leg.fold();
-                (fold.plan().clone(), fold.starts().to_vec())
-            })
-            .collect();
-        let played =
-            events::played_digits(outcomes.iter().map(|(plan, starts)| (plan, starts.as_slice())));
         let mut runs = Vec::new();
         for leg in self.inner.legs.values() {
             let player = leg.player().take();
@@ -213,8 +199,7 @@ impl Director {
                 Some(player) if self.inner.taping => player.take_tape(),
                 Some(_) | None => Tape::default(),
             };
-            let heard = player.as_ref().map(Player::heard_events).unwrap_or_default();
-            let heard_events = events::heard_events(heard, &played);
+            let heard_events = player.as_ref().map(Player::heard_events).unwrap_or_default();
             drop(player);
             let plays =
                 std::mem::take(&mut *leg.plays.lock().unwrap_or_else(PoisonError::into_inner));

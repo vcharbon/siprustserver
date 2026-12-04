@@ -46,7 +46,7 @@ fn the_payload_types_are_those_sent_in_the_order_first_sent() {
 }
 
 #[test]
-fn a_heard_event_states_a_digit_only_where_it_is_one_its_source_s_script_played() {
+fn a_heard_event_states_a_digit_only_where_an_event_its_source_sent_with_it_answers_it() {
     let event = |ssrc: u32, code: u8, ended| HeardEvent {
         ssrc: Ssrc::new(ssrc),
         event: code,
@@ -54,35 +54,32 @@ fn a_heard_event_states_a_digit_only_where_it_is_one_its_source_s_script_played(
         duration: 800,
         ended,
     };
-    let played: PlayedDigits = [(0xA, vec![1, 4]), (0xB, Vec::new())].into();
-    let heard =
-        vec![event(0xA, 4, true), event(0xA, 7, true), event(0xB, 1, false), event(0xF, 1, true)];
+    let sent: SentDigits = [(0xA, vec![1, 4, 1]), (0xB, Vec::new())].into();
+    let heard = [
+        event(0xA, 4, true),
+        event(0xA, 7, true),
+        event(0xA, 4, true),
+        event(0xA, 1, true),
+        event(0xA, 1, false),
+        event(0xA, 1, true),
+        event(0xB, 1, false),
+        event(0xF, 1, true),
+    ];
+    let answered = |digit| HeardEventFigures { digit: Some(digit), ended: true, unexpected: false };
     let flagged = |ended| HeardEventFigures { digit: None, ended, unexpected: true };
     assert_eq!(
-        heard_events(heard, &played),
+        heard_events(&heard, &sent),
         [
-            HeardEventFigures { digit: Some(4), ended: true, unexpected: false },
+            answered(4),
+            flagged(true),
+            flagged(true),
+            answered(1),
+            HeardEventFigures { digit: Some(1), ended: false, unexpected: false },
             flagged(true),
             flagged(false),
             flagged(true)
         ],
-        "played 4 on 0xA; 7 never; nothing on 0xB; no endpoint played 0xF"
+        "0xA sent 1, 4, 1: 7 never, a second 4 and a third 1 beyond; nothing on 0xB; none on 0xF"
     );
-}
-
-#[test]
-fn the_digits_played_are_those_of_each_play_s_script_under_the_source_its_player_gave_it() {
-    let mut run = crate::media::figures::tests::runs_with_an_event().remove(0);
-    let waited = Start::Waited { index: 0, due_ms: 0 };
-    let unsourced = Start::Played {
-        index: 0,
-        due_ms: 0,
-        waited_ms: 0,
-        replaced: None,
-        ssrc: None,
-        withheld: 0,
-    };
-    run.starts.extend([waited, unsourced]);
-    let played = played_digits([(&run.plan, run.starts.as_slice())]);
-    assert_eq!(played, [(0xA, vec![script::EVENT_DIGIT])].into());
+    assert_eq!(heard_events(&heard[..1], &sent), [answered(4)], "each listener its own count");
 }

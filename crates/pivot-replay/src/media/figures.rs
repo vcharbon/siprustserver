@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use media_harness::player::Codec;
 
 use super::director::LegRun;
-use super::events::{self, HeardEventFigures, SentEvent, SentPacket};
+use super::events::{self, HeardEventFigures, SentDigits, SentEvent, SentPacket};
 use super::fold::Start;
 use super::keep::StreamAudio;
 use super::plan::Reference;
@@ -233,10 +233,18 @@ pub fn figures(
             heard.entry(run.plan.leg.as_str()).or_default().entry(n).or_insert(record.at_ms);
         }
     }
+    let mut sent_digits = SentDigits::new();
     let streams: Vec<StreamFigures> = runs
         .iter()
         .flat_map(|run| sent_streams(trace, run))
-        .map(|sent| judged(&sent, runs, peers, &heard, quality))
+        .map(|sent| {
+            let figures = judged(&sent, runs, peers, &heard, quality);
+            if let Some((_, (ssrc, _, _), _)) = sent.packets.first() {
+                let digits = figures.events.iter().filter_map(|event| event.digit);
+                sent_digits.entry(*ssrc).or_default().extend(digits);
+            }
+            figures
+        })
         .collect();
     let sent_ssrcs: BTreeSet<u32> = trace
         .records()
@@ -244,7 +252,7 @@ pub fn figures(
         .filter(|r| locals.contains_key(&r.from))
         .filter_map(|r| numbered(r).map(|n| n.0))
         .collect();
-    let legs = runs.iter().map(|run| leg_figures(trace, run, &sent_ssrcs)).collect();
+    let legs = runs.iter().map(|run| leg_figures(trace, run, &sent_ssrcs, &sent_digits)).collect();
     let unaccounted = runs.iter().flat_map(unaccounted).collect();
     Figures { legs, streams, unaccounted }
 }
@@ -279,22 +287,47 @@ enum Began {
 }
 
 /// The RTP packets `run`'s endpoint sent for each of its starts, in the
-/// starts' order: for a play, the records of the source its player gave it,
-/// in send order, a source given to two plays the first's; none for any
-/// other start.
+/// starts' order: for a play, the records of the source its packets carry
+/// ([`play_sources`]), in send order, a source given to two plays the
+/// first's; none for any other start.
 pub(crate) fn sent_records<'t>(trace: &'t MediaTrace, run: &LegRun) -> Vec<Vec<&'t MediaRecord>> {
-    let mut by_source: BTreeMap<u32, Vec<&MediaRecord>> = BTreeMap::new();
-    for record in trace.records().iter().filter(|r| r.from == run.local) {
-        let Some(n) = numbered(record) else { continue };
-        by_source.entry(n.0).or_default().push(record);
-    }
-    run.starts
+    let sent: Vec<(&MediaRecord, u32)> = trace
+        .records()
         .iter()
-        .map(|start| match *start {
-            Start::Played { ssrc, .. } => {
-                ssrc.and_then(|ssrc| by_source.remove(&ssrc)).unwrap_or_default()
-            }
-            Start::Waited { .. } | Start::Unplayed { .. } | Start::Ended { .. } => Vec::new(),
+        .filter(|r| r.from == run.local)
+        .filter_map(|record| numbered(record).map(|n| (record, n.0)))
+        .collect();
+    let mut by_source: BTreeMap<u32, Vec<&MediaRecord>> = BTreeMap::new();
+    for (record, ssrc) in &sent {
+        by_source.entry(*ssrc).or_default().push(record);
+    }
+    play_sources(&sent, &run.starts)
+        .into_iter()
+        .map(|ssrc| ssrc.and_then(|ssrc| by_source.remove(&ssrc)).unwrap_or_default())
+        .collect()
+}
+
+/// The source each of `starts` sent from, off the endpoint's `sent`
+/// packets: for a play, the one its player gave it, but where that is the
+/// play before's the first other source sent from once it began. A play
+/// that cuts an event short restarts only after the event's finals, so its
+/// player gives it the source of the play before. None for any other start.
+fn play_sources(sent: &[(&MediaRecord, u32)], starts: &[Start]) -> Vec<Option<u32>> {
+    let mut before: Option<u32> = None;
+    starts
+        .iter()
+        .map(|start| {
+            let Start::Played { ssrc, due_ms, waited_ms, .. } = *start else { return None };
+            let began_ms = due_ms.saturating_add(waited_ms);
+            let own = match ssrc {
+                Some(given) if before == Some(given) => sent
+                    .iter()
+                    .find(|(record, other)| record.at_ms >= began_ms && *other != given)
+                    .map(|(_, other)| *other),
+                given => given,
+            };
+            before = own.or(before);
+            own
         })
         .collect()
 }
@@ -487,8 +520,13 @@ fn count(n: usize) -> u64 {
 }
 
 /// What `run`'s endpoint sent and heard; `sent_ssrcs` the sources every
-/// endpoint sent.
-fn leg_figures(trace: &MediaTrace, run: &LegRun, sent_ssrcs: &BTreeSet<u32>) -> LegFigures {
+/// endpoint sent, `sent_digits` the digits of the events they sent.
+fn leg_figures(
+    trace: &MediaTrace,
+    run: &LegRun,
+    sent_ssrcs: &BTreeSet<u32>,
+    sent_digits: &SentDigits,
+) -> LegFigures {
     let sent = trace.records().iter().filter(|r| r.from == run.local && r.seen.rtp().is_some());
     let taken: Vec<Numbered> =
         trace.records().iter().filter(|r| r.to == run.local).filter_map(numbered).collect();
@@ -529,7 +567,7 @@ fn leg_figures(trace: &MediaTrace, run: &LegRun, sent_ssrcs: &BTreeSet<u32>) -> 
                 | Start::Ended { .. } => None,
             })
             .collect(),
-        heard_events: run.heard_events.clone(),
+        heard_events: events::heard_events(&run.heard_events, sent_digits),
     }
 }
 
