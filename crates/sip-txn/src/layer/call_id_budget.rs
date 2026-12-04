@@ -1,4 +1,4 @@
-//! The entry of each Call-ID the layer carries (ADR-0063 §1, §3, §4): how
+//! The entry of each Call-ID each home carries (ADR-0063 §1, §3, §4; ADR-0076): how
 //! many datagrams it received and sent under it, the mute a Call-ID past its
 //! budget is under, what its trip reports, and the copy records its server
 //! transactions left behind. The map is bounded: a Call-ID new to a full map
@@ -15,6 +15,7 @@ use crate::event::CallIdBudgetTrip;
 use crate::timers::{ms, TIMER_B};
 
 use super::copies::Copies;
+use super::home::HomeId;
 use super::key::{ServerTxnId, ServerTxnIdentity, ServerTxnKey};
 
 /// How long an entry outlives the last message it counted once no
@@ -200,7 +201,7 @@ impl IdleQueue {
 /// lapsed entry counting afresh.
 fn count(
     idle: &mut IdleQueue,
-    call_id: &str,
+    (call_id, home): (&str, HomeId),
     entry: &mut Entry,
     budget: u64,
     now: Instant,
@@ -219,6 +220,7 @@ fn count(
     entry.queued = None;
     Admission::Tripped(CallIdBudgetTrip {
         call_id: call_id.to_string(),
+        home,
         caller_tags: entry.caller_tags.clone(),
         call_refs: entry.call_refs.clone(),
     })
@@ -232,7 +234,7 @@ fn renew_lapsed(idle: &mut IdleQueue, call_id: &str, entry: &mut Entry, now: Ins
     }
 }
 
-/// The entries of the Call-IDs the layer carries: their counts against the
+/// The entries of the Call-IDs one home carries: their counts against the
 /// budget when one is set, and the copy records of their retired server
 /// transactions in every case.
 pub(super) struct Budgets {
@@ -240,18 +242,27 @@ pub(super) struct Budgets {
     messages: Option<u64>,
     /// The Call-IDs held at once ([`CallIdBudget::entries`]).
     bound: usize,
+    /// The home whose Call-IDs these are, which a trip names.
+    home: HomeId,
     entries: HashMap<String, Entry>,
     idle: IdleQueue,
 }
 
 impl Budgets {
-    /// The entries under `budget`; with none, the map holds only the
-    /// Call-IDs of resident transactions and copy records, the default
-    /// number of them before it evicts.
+    /// The entries of the first home under `budget`.
+    #[cfg(test)]
     pub(super) fn new(budget: Option<CallIdBudget>) -> Self {
+        Self::of_home(budget, HomeId::FIRST)
+    }
+
+    /// The entries of `home` under `budget`; with none, the map holds only
+    /// the Call-IDs of resident transactions and copy records, the default
+    /// number of them before it evicts.
+    fn of_home(budget: Option<CallIdBudget>, home: HomeId) -> Self {
         Self {
             messages: budget.map(|b| b.messages),
             bound: budget.map_or(CallIdBudget::ENTRIES, |b| b.entries),
+            home,
             entries: HashMap::new(),
             idle: IdleQueue::default(),
         }
@@ -263,15 +274,16 @@ impl Budgets {
     /// budget set, nothing is counted.
     pub(super) fn admit(&mut self, call_id: &str, now: Instant) -> Admission {
         let Some(budget) = self.messages else { return Admission::Counted };
+        let counted = (call_id, self.home);
         if let Some(entry) = self.entries.get_mut(call_id) {
-            return count(&mut self.idle, call_id, entry, budget, now);
+            return count(&mut self.idle, counted, entry, budget, now);
         }
         if !self.make_room() {
             return Admission::Uncounted;
         }
         let mut entry = Entry::new(now);
         self.idle.enqueue(call_id, &mut entry);
-        let admission = count(&mut self.idle, call_id, &mut entry, budget, now);
+        let admission = count(&mut self.idle, counted, &mut entry, budget, now);
         self.entries.insert(call_id.to_string(), entry);
         admission
     }
@@ -412,6 +424,44 @@ fn open(entry: &mut Entry, call_ref: Option<&str>, caller_tag: Option<&str>) {
     }
     if let Some(tag) = caller_tag {
         note(&mut entry.caller_tags, tag);
+    }
+}
+
+/// The entries of each home the layer serves, each its own [`Budgets`]
+/// under the one budget (ADR-0076): a Call-ID counts, trips, is muted and
+/// keeps its copy records per home, so nothing a party of one network sends
+/// spends anything of another's. The bound on entries holds per home.
+pub(super) struct HomeBudgets {
+    budget: Option<CallIdBudget>,
+    /// The first home's, reached with no lookup.
+    first: Budgets,
+    others: HashMap<HomeId, Budgets>,
+}
+
+impl HomeBudgets {
+    /// The first home's entries under `budget`; another home's are made as
+    /// it first counts.
+    pub(super) fn new(budget: Option<CallIdBudget>) -> Self {
+        let first = Budgets::of_home(budget, HomeId::FIRST);
+        Self { budget, first, others: HashMap::new() }
+    }
+
+    /// The entries of `home`.
+    pub(super) fn of(&mut self, home: HomeId) -> &mut Budgets {
+        if home == HomeId::FIRST {
+            return &mut self.first;
+        }
+        let budget = self.budget;
+        self.others.entry(home).or_insert_with(|| Budgets::of_home(budget, home))
+    }
+
+    /// Drop every home's lapsed copy records and entries
+    /// ([`Budgets::expire`]).
+    pub(super) fn expire(&mut self, now: Instant) {
+        self.first.expire(now);
+        for budgets in self.others.values_mut() {
+            budgets.expire(now);
+        }
     }
 }
 

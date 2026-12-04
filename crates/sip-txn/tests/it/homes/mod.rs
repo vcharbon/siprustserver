@@ -264,10 +264,10 @@ pub fn node_response_at(
     (method, cseq): (&str, u32),
     (branch, call_id): (&str, &str),
 ) -> SipResponse {
-    let contact = if method == "INVITE" && status < 300 {
-        format!("Contact: <sip:555@{SECOND}>\n")
-    } else {
-        String::new()
+    let contact = match method {
+        "INVITE" if status < 300 => format!("Contact: <sip:555@{SECOND}>\n"),
+        "OPTIONS" if status < 300 => "Allow: INVITE, ACK, CANCEL, BYE, OPTIONS\n".to_string(),
+        _ => String::new(),
     };
     let raw = format!(
         "SIP/2.0 {status} {reason}\n\

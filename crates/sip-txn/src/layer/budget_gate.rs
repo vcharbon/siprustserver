@@ -1,5 +1,6 @@
 //! Every datagram the owner receives or sends, held to its Call-ID's message
-//! budget (ADR-0063 §3, §4): counted, or dropped under a mute. The trip that
+//! budget on the home it arrives on or leaves from (ADR-0063 §3, §4;
+//! ADR-0076): counted, or dropped under a mute. The trip that
 //! mutes a Call-ID is counted, logged and told to the consumer on the
 //! lossless path. Out-of-dialog OPTIONS on the keepalive lane and the
 //! stateless 400 of a refused parse are outside the budget.
@@ -44,11 +45,11 @@ impl Owner {
                 resp.top_via().branch().is_some_and(|branch| self.clients.contains_key(branch))
             }
         };
-        let call_id = message.call_id().as_str();
+        let counted_as = (message.call_id().as_str(), home);
         if counted {
-            self.within_budget(call_id, Direction::In)
+            self.within_budget(counted_as, Direction::In)
         } else {
-            self.not_muted(call_id, Direction::In)
+            self.not_muted(counted_as, Direction::In)
         }
     }
 
@@ -59,8 +60,8 @@ impl Owner {
         self.stateless_options && *method == Method::Options && tagless
     }
 
-    /// Send `buf` from `home` to `dest`, counted under `call_id`; nothing
-    /// leaves under a muted Call-ID.
+    /// Send `buf` from `home` to `dest`, counted under `call_id` on `home`;
+    /// nothing leaves under a Call-ID muted there.
     pub(super) async fn send_buffer(
         &mut self,
         (homes, home): (&Homes, HomeId),
@@ -68,7 +69,7 @@ impl Owner {
         buf: &[u8],
         dest: SocketAddr,
     ) {
-        if self.within_budget(call_id, Direction::Out) {
+        if self.within_budget((call_id, home), Direction::Out) {
             self.send_uncounted((homes, home), buf, dest).await;
         }
     }
@@ -88,10 +89,10 @@ impl Owner {
         }
     }
 
-    /// Count one datagram under `call_id` going `direction`; `false` when a
-    /// mute drops it, the one that trips the budget included.
-    fn within_budget(&mut self, call_id: &str, direction: Direction) -> bool {
-        match self.budgets.admit(call_id, Instant::now()) {
+    /// Count one datagram under `call_id` on `home` going `direction`;
+    /// `false` when a mute drops it, the one that trips the budget included.
+    fn within_budget(&mut self, (call_id, home): (&str, HomeId), direction: Direction) -> bool {
+        match self.budgets.of(home).admit(call_id, Instant::now()) {
             Admission::Counted => true,
             Admission::Uncounted => {
                 self.metrics.message_budget_uncounted.fetch_add(1, Relaxed);
@@ -106,6 +107,7 @@ impl Owner {
                 self.count_muted(direction);
                 tracing::warn!(
                     call_id = %trip.call_id,
+                    home = trip.home.index(),
                     ?direction,
                     calls = ?trip.call_refs,
                     callers = ?trip.caller_tags,
@@ -117,10 +119,15 @@ impl Owner {
         }
     }
 
-    /// Whether a datagram under `call_id` going `direction`, outside the
-    /// count, passes: `false` under a mute, which it extends.
-    pub(super) fn not_muted(&mut self, call_id: &str, direction: Direction) -> bool {
-        if self.budgets.drops(call_id, Instant::now()) {
+    /// Whether a datagram under `call_id` on `home` going `direction`,
+    /// outside the count, passes: `false` under a mute there, which it
+    /// extends.
+    pub(super) fn not_muted(
+        &mut self,
+        (call_id, home): (&str, HomeId),
+        direction: Direction,
+    ) -> bool {
+        if self.budgets.of(home).drops(call_id, Instant::now()) {
             self.count_muted(direction);
             return false;
         }

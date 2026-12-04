@@ -222,7 +222,7 @@ async fn the_other_networks_requests_on_a_call_id_spend_no_budget_of_the_peers_c
     let mut trips = Vec::new();
     for i in 0..5 {
         let branch = format!("z9hG4bK-other-options-{i}");
-        let options = party_request(OTHER, "OPTIONS", FIRST, (&branch, call.1), None);
+        let options = party_request_at(OTHER, ("OPTIONS", i + 1), FIRST, (&branch, call.1), None);
         node.send_as_other(FIRST, &options).await;
         elapse_ms(10).await;
         let (tripped, rest) = node
@@ -230,10 +230,8 @@ async fn the_other_networks_requests_on_a_call_id_spend_no_budget_of_the_peers_c
             .into_iter()
             .partition(|e| matches!(e, TransactionEvent::CallIdBudgetTripped(_)));
         trips.extend::<Vec<_>>(tripped);
-        if let [(_, SipMessage::Request(req))] = messages(rest).as_slice() {
-            let opts =
-                GenerateResponseOpts { to_tag: Some("node".to_string()), ..Default::default() };
-            let ok = generate_response(req, 200, "OK", &opts).expect("a 200");
+        if let [(_, SipMessage::Request(_))] = messages(rest).as_slice() {
+            let ok = node_response_at(OTHER, (200, "OK"), ("OPTIONS", i + 1), (&branch, call.1));
             node.txn.send_response(ok, addr(OTHER)).await.unwrap();
             elapse_ms(10).await;
         }
@@ -241,7 +239,14 @@ async fn the_other_networks_requests_on_a_call_id_spend_no_budget_of_the_peers_c
     trips.extend(
         node.events().into_iter().filter(|e| matches!(e, TransactionEvent::CallIdBudgetTripped(_))),
     );
-    assert_eq!(trips.len(), 1, "the other network's ninth datagram trips a budget");
+    let tripped_on: Vec<_> = trips
+        .iter()
+        .filter_map(|e| match e {
+            TransactionEvent::CallIdBudgetTripped(trip) => Some(trip.home),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tripped_on, [HomeId::FIRST], "the other network's ninth datagram trips its home's");
     assert_eq!(wire_of(&node.other_received()), ["200 OPTIONS"; 4], "then it is muted");
 
     node.txn.send_response(node_response(486, "Busy Here", call), addr(PEER)).await.unwrap();

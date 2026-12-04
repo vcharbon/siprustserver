@@ -271,7 +271,7 @@ impl Owner {
         if self.replay_cached(homes, &req, src).await {
             return;
         }
-        let retired = self.retired_copy(&req);
+        let retired = self.retired_copy(&req, home);
         if matches!(retired, Retired::Absorbed) {
             return;
         }

@@ -13,6 +13,7 @@ use crate::metrics::CopyKind;
 
 use super::call_id_budget::Retired;
 use super::copies::{request_class, Copies};
+use super::home::HomeId;
 use super::key::ServerTxnId;
 use super::owner::Owner;
 use super::txn::{Transaction, TxnRef};
@@ -87,12 +88,13 @@ impl Owner {
         self.absorbed_unless(owed, kind)
     }
 
-    /// Meet `req`, which no server transaction holds, against the record
-    /// its retired transaction left: a copy past the schedule is absorbed
-    /// and counted.
-    pub(super) fn retired_copy(&mut self, req: &SipRequest) -> Retired {
+    /// Meet `req`, which no server transaction holds, received on `home`,
+    /// against the record its retired transaction of that home left: a copy
+    /// past the schedule is absorbed and counted.
+    pub(super) fn retired_copy(&mut self, req: &SipRequest, home: HomeId) -> Retired {
         let Some(id) = ServerTxnId::of_request(req) else { return Retired::Unknown };
-        let retired = self.budgets.copy_retired(req.call_id().as_str(), id, Instant::now());
+        let call_id = req.call_id().as_str();
+        let retired = self.budgets.of(home).copy_retired(call_id, id, Instant::now());
         if matches!(retired, Retired::Absorbed) {
             self.metrics.copies_past_schedule.add(copy_kind(req.method()).index());
         }
@@ -123,11 +125,12 @@ impl Owner {
             return;
         }
         let Some(key) = txn.server_key() else { return };
+        let budgets = self.budgets.of(txn.home);
         if let Some(copies) = cancel {
-            self.budgets.retire(&txn.call_id, key.under(&Method::Cancel), copies, now);
+            budgets.retire(&txn.call_id, key.under(&Method::Cancel), copies, now);
         }
         if let Some(copies) = request {
-            self.budgets.retire(&txn.call_id, key, copies, now);
+            budgets.retire(&txn.call_id, key, copies, now);
         }
     }
 

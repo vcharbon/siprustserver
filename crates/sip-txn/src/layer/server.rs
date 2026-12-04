@@ -265,7 +265,7 @@ impl Owner {
         if !self.lane_has_room(lane) {
             return;
         }
-        let retired = self.retired_copy(&req);
+        let retired = self.retired_copy(&req, home);
         if matches!(retired, Retired::Absorbed) {
             return;
         }

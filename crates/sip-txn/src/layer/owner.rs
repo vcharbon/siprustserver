@@ -20,7 +20,7 @@ use crate::metrics::MetricsInner;
 use crate::rng::IdGen;
 
 use super::backlog::DeferredBound;
-use super::call_id_budget::Budgets;
+use super::call_id_budget::HomeBudgets;
 use super::call_txns::CallTxns;
 use super::client_key::ClientMap;
 use super::event_age::EventAges;
@@ -162,7 +162,7 @@ pub(super) struct Owner {
     /// their life (ADR-0063 §1), kept in step with `clients` and `servers`:
     /// every `set_txn` and `delete_txn` opens and closes a transaction of
     /// its Call-ID there.
-    pub(super) budgets: Budgets,
+    pub(super) budgets: HomeBudgets,
 }
 
 impl Owner {
@@ -223,7 +223,7 @@ impl Owner {
             recent_uas_tags: HashMap::new(),
             strict_to_tag: config.strict_to_tag,
             stateless_options: config.stateless_options,
-            budgets: Budgets::new(config.call_id_budget),
+            budgets: HomeBudgets::new(config.call_id_budget),
         }
     }
 
@@ -267,7 +267,8 @@ impl Owner {
         let new_call_ref = txn.call_ref.clone();
         let id = txn.id.clone();
         let now = tokio::time::Instant::now();
-        self.budgets.opened(&txn.call_id, txn.call_ref.as_deref(), txn.caller_tag(), now);
+        let budgets = self.budgets.of(txn.home);
+        budgets.opened(&txn.call_id, txn.call_ref.as_deref(), txn.caller_tag(), now);
         // A re-insert of the same identity (a client send reusing a live
         // branch) must not double-count: drop the displaced txn's contribution
         // before adding the new one.
@@ -279,7 +280,7 @@ impl Owner {
             // A request matching a server transaction is absorbed by it, and a
             // seed skips an occupied identity: only a client is displaced.
             debug_assert!(old.role() == TxnRole::Client, "a server transaction was displaced");
-            self.budgets.closed(&old.call_id);
+            self.budgets.of(old.home).closed(&old.call_id);
             // The displaced txn's queue entries are keyed by the SAME identity
             // the replacement now owns; left in the wheel they would fire
             // against the new txn (spurious retransmit/timeout/cleanup) and their
@@ -383,7 +384,7 @@ impl Owner {
                 if trace == Trace::Records {
                     self.retire_copies(&mut t);
                 }
-                self.budgets.closed(&t.call_id);
+                self.budgets.of(t.home).closed(&t.call_id);
                 if t.role() == TxnRole::Server {
                     if let Some(tag) = t.bound_to_tag() {
                         self.remember_uas_tag((&t.call_id, &t.from_tag), tag, t.home);

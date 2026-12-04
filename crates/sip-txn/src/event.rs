@@ -119,12 +119,13 @@ pub enum TransactionEvent {
     /// B2BUA's acting-backup self-release (ADR-0014) keys on it to shed its live
     /// takeover copy without polling.
     CallQuiesced { call_ref: String },
-    /// A Call-ID passed its message budget (ADR-0063 §4,
-    /// [`TransactionConfig::call_id_budget`](crate::TransactionConfig)): the
-    /// layer sends nothing under it and drops what arrives under it, until
-    /// no transaction of it lives and 64·T1 passed since the last message
-    /// it dropped. Told once per trip; the consumer ends every call holding
-    /// the Call-ID.
+    /// A Call-ID passed its message budget on a home (ADR-0063 §4,
+    /// ADR-0076, [`TransactionConfig::call_id_budget`](crate::TransactionConfig)):
+    /// the layer sends nothing under it from that home and drops what arrives
+    /// under it there, until no transaction of it on that home lives and
+    /// 64·T1 passed since the last message it dropped. Told once per trip;
+    /// the consumer ends every call holding the Call-ID on the home the trip
+    /// names.
     CallIdBudgetTripped(CallIdBudgetTrip),
 }
 
@@ -133,6 +134,9 @@ pub enum TransactionEvent {
 pub struct CallIdBudgetTrip {
     /// The Call-ID muted.
     pub call_id: String,
+    /// The home whose budget of the Call-ID tripped (ADR-0076): the Call-ID
+    /// is muted there alone, its calls of another home untouched.
+    pub home: HomeId,
     /// The From-tags of the tagless INVITEs that opened a server transaction
     /// under it: each names an incoming leg by Call-ID and From-tag. At most
     /// a few.
