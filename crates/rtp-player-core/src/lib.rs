@@ -11,7 +11,8 @@
 //!   RTP one.
 //! - A [`Listener`] reads every datagram of an endpoint's two flows into
 //!   what it [`Heard`]: decoded PCM in arrival order, the events, each
-//!   source's reception and RTCP. Its state per SSRC is bounded.
+//!   source's reception and RTCP, and, where asked, a [`Tape`] of each
+//!   G.711 packet with its numbering. Its state per SSRC is bounded.
 //! - Time is a [`std::time::Duration`] since an origin the owner keeps, and
 //!   every random value (SSRC, first sequence number, first timestamp) is
 //!   drawn from the stream's seed by a generator of the crate's own, so a
@@ -54,6 +55,7 @@ mod reports;
 mod script;
 mod source;
 mod stream;
+mod tape;
 
 pub use clock::CLOCK_RATE;
 pub use codec::{Codec, G729_FRAME_OCTETS, G729_FRAME_SAMPLES};
@@ -67,3 +69,4 @@ pub use listen::Listener;
 pub use reports::ntp_at;
 pub use script::{Script, ScriptError, ToneEvent, Verb};
 pub use stream::{Packet, PlayId, RtcpStep, RtpStep, Stream};
+pub use tape::{Tape, TapedPacket};

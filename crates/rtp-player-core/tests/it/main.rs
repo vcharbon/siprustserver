@@ -8,5 +8,6 @@ mod opaque;
 mod reports;
 mod restart;
 mod say;
+mod tape;
 mod wire;
 mod withhold;

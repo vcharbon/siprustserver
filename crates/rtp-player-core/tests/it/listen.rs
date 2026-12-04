@@ -32,7 +32,13 @@ fn rtp(ssrc: u32, seq: u16, timestamp: u32, payload: &[u8]) -> Vec<u8> {
 }
 
 /// [`rtp`] of payload type `payload_type`.
-fn rtp_of(payload_type: u8, ssrc: u32, seq: u16, timestamp: u32, payload: &[u8]) -> Vec<u8> {
+pub(crate) fn rtp_of(
+    payload_type: u8,
+    ssrc: u32,
+    seq: u16,
+    timestamp: u32,
+    payload: &[u8],
+) -> Vec<u8> {
     let header = RtpHeader {
         marker: false,
         payload_type: PayloadType::new(payload_type).unwrap(),

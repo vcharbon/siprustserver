@@ -3,7 +3,8 @@
 //!
 //! An RTP packet is read by its payload type: G.711 is decoded to PCM, the
 //! listener's event payload type read as RFC 4733 events, any other type
-//! counted. A datagram on the RTP flow may be RTCP, told apart by its second
+//! counted; where the configuration asks for it, each G.711 packet is kept
+//! on the [`crate::Tape`] too. A datagram on the RTP flow may be RTCP, told apart by its second
 //! octet (RFC 5761 §4). Every RTCP compound packet is walked: SRs, CNAMEs and
 //! BYEs are kept per source. The state is bounded by the configuration's
 //! [`Limits`]: a packet naming an SSRC past the bound is counted and not read
@@ -116,8 +117,12 @@ impl Listener {
         };
         source.timed(at, packet.timestamp());
         source.audio(packet.marker());
-        let room = limits.pcm_samples.saturating_sub(self.heard.pcm.len());
         let payload = packet.payload();
+        if self.config.tape {
+            let numbering = (ssrc, packet.seq(), packet.timestamp());
+            self.heard.tape.keep(limits, numbering, codec, payload);
+        }
+        let room = limits.pcm_samples.saturating_sub(self.heard.pcm.len());
         let kept = payload.get(..room).unwrap_or(payload);
         codec.decode_into(kept, &mut self.heard.pcm);
         let dropped = u64::try_from(payload.len().saturating_sub(kept.len())).unwrap_or(u64::MAX);

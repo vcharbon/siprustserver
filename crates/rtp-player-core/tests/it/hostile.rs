@@ -40,8 +40,10 @@ proptest! {
         raw in vec((vec(any::<u8>(), 0..300), any::<bool>(), any::<u16>()), 0..40),
         replaced in vec((any::<usize>(), any::<usize>(), any::<u8>()), 0..12),
     ) {
-        let limits = Limits { sources: 4, addresses: 3, pcm_samples: 1000, events: 2 };
-        let mut listener = Listener::new(ListenConfig { limits, ..ListenConfig::default() });
+        let limits =
+            Limits { sources: 4, addresses: 3, pcm_samples: 1000, events: 2, tape_packets: 3 };
+        let mut listener =
+            Listener::new(ListenConfig { limits, tape: true, ..ListenConfig::default() });
         let mut near = sent();
         for (which, at, value) in &replaced {
             let n = near.len();
@@ -65,5 +67,8 @@ proptest! {
         prop_assert!(heard.sources.len() <= 3 && heard.rtcp.sources.len() <= 3);
         prop_assert!(heard.pcm.len() <= 1000);
         prop_assert!(heard.events.len() <= 2);
+        let taped: usize = heard.tape.packets.iter().map(|p| p.samples.len()).sum();
+        prop_assert!(heard.tape.packets.len() <= 3);
+        prop_assert!(taped <= 1000 && taped == heard.tape.samples);
     }
 }

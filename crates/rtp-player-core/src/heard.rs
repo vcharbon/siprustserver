@@ -7,6 +7,7 @@ use rtp_wire::rtcp::SenderInfo;
 use rtp_wire::Ssrc;
 
 use crate::config::EVENT_PAYLOAD_NUMBER;
+use crate::tape::Tape;
 
 /// The flow a datagram arrived on: the RTP port, or the RTCP port above it
 /// (RFC 3550 §11).
@@ -17,8 +18,9 @@ pub enum Flow {
 }
 
 /// What a listener keeps at most: `sources` SSRCs, `addresses` addresses
-/// per flow, `pcm_samples` decoded samples and `events` events. Past a bound
-/// it counts what it no longer keeps. An SSRC holds its slot for the
+/// per flow, `pcm_samples` decoded samples, `events` events, and on its
+/// [`Tape`] `tape_packets` packets holding `pcm_samples` samples. Past a
+/// bound it counts what it no longer keeps. An SSRC holds its slot for the
 /// listener's life from its first RTP packet, SR or CNAME: a far stream
 /// that restarts `sources` times fills them, and its next SSRC is counted
 /// in [`Heard::refused_sources`], not read.
@@ -28,26 +30,35 @@ pub struct Limits {
     pub addresses: usize,
     pub pcm_samples: usize,
     pub events: usize,
+    pub tape_packets: usize,
 }
 
 impl Default for Limits {
-    /// 16 sources, 16 addresses per flow, ten minutes of 8 kHz samples and
-    /// 1024 events.
+    /// 16 sources, 16 addresses per flow, ten minutes of 8 kHz samples,
+    /// 1024 events, and ten minutes of 20 ms packets on the tape.
     fn default() -> Self {
-        Self { sources: 16, addresses: 16, pcm_samples: 4_800_000, events: 1024 }
+        Self {
+            sources: 16,
+            addresses: 16,
+            pcm_samples: 4_800_000,
+            events: 1024,
+            tape_packets: 30_000,
+        }
     }
 }
 
-/// A listener's payload type of telephone events and its bounds.
+/// A listener's payload type of telephone events, its bounds, and whether
+/// it keeps a [`Tape`] of the G.711 packets it hears: off by default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListenConfig {
     pub event_payload_number: u8,
     pub limits: Limits,
+    pub tape: bool,
 }
 
 impl Default for ListenConfig {
     fn default() -> Self {
-        Self { event_payload_number: EVENT_PAYLOAD_NUMBER, limits: Limits::default() }
+        Self { event_payload_number: EVENT_PAYLOAD_NUMBER, limits: Limits::default(), tape: false }
     }
 }
 
@@ -64,6 +75,9 @@ pub struct Heard {
     pub pcm: Vec<i16>,
     /// Samples decoded past the bound and not kept.
     pub pcm_dropped: u64,
+    /// The G.711 packets heard, each with its numbering; empty where the
+    /// listener keeps no tape.
+    pub tape: Tape,
     /// The events heard, one per event, in the order first heard.
     pub events: Vec<HeardEvent>,
     /// Events heard past the bound and not kept.

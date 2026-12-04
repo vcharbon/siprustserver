@@ -45,6 +45,7 @@ pub use pace::Sent;
 pub use player::Player;
 pub use rtp_player_core::{
     Codec, Heard, HeardEvent, HeardRtcp, HeardStream, Limits, ListenConfig, ReportConfig, Script,
-    ScriptError, StreamConfig, ToneEvent, Verb, FRAME_SAMPLES, MAX_PTIME_MS, PTIME,
+    ScriptError, StreamConfig, Tape, TapedPacket, ToneEvent, Verb, FRAME_SAMPLES, MAX_PTIME_MS,
+    PTIME,
 };
 pub use send_errors::SendErrors;
