@@ -82,18 +82,20 @@ impl<'a> Anchoring<'a> {
         ctx.anchor.as_ref().map(|relay| Self { relay, birth: false })
     }
 
-    /// `call`, routed, holding its session, opened within `budget`. The
-    /// call owes the session's release whatever the relay answers; a birth
-    /// consult refused before the relay was asked owes none, since no
-    /// consult asked for the session.
+    /// `call`, routed, holding its session, opened within `budget`, each
+    /// side on the relay interface `interfaces` names for it, the relay's
+    /// choice where they name none. The call owes the session's release
+    /// whatever the relay answers; a birth consult refused before the relay
+    /// was asked owes none, since no consult asked for the session.
     pub(crate) async fn allocate(
         self,
         call: &mut Call,
+        interfaces: Option<&MediaInterfaces>,
         budget: SetupBudget,
     ) -> Result<(), AnchorRefused> {
         let pair = self.relay.pair();
         owe_session(call, pair);
-        let open = Open::new(session_name(call), pair);
+        let open = opening(session_name(call), pair, interfaces);
         match self.relay.open(open, budget).await {
             Ok(grant) => {
                 grant_session(call, pair, &CallAnchor::granted(grant.caller, grant.callee));
@@ -109,10 +111,23 @@ impl<'a> Anchoring<'a> {
     }
 }
 
+/// The opening of the session `session` on `pair`, each side on the
+/// interface `interfaces` names for it: the only opening a call's session
+/// is asked with, so a side's interface is the one the consult that opened
+/// it stated.
+fn opening(session: &str, pair: &str, interfaces: Option<&MediaInterfaces>) -> Open {
+    let mut open = Open::new(session, pair);
+    if let Some(MediaInterfaces { caller, callee }) = interfaces {
+        open.caller.interface.clone_from(caller);
+        open.callee.interface.clone_from(callee);
+    }
+    open
+}
+
 /// `treated`, the treatment of the call whose caller's INVITE is
 /// `a_invite`, once `anchor`, the relay the worker was given, granted a
-/// routed call its session within `budget`, so the INVITE the route dials
-/// names the relay. A route the relay grants no session is refused
+/// routed call its session within `budget`, on the relay interfaces its
+/// route states, so the INVITE the route dials names the relay. A route the relay grants no session is refused
 /// ([`refused`]), its session still owed unless the birth turn's opening was
 /// refused before the relay was asked. A final the call's birth turn treats
 /// it with owes no session; a final of a later consult still owes the one an
@@ -128,7 +143,8 @@ pub(crate) async fn allocated(
 ) -> Initial {
     match (anchor, treated) {
         (Some(anchoring), Initial::Route { mut call, route }) => {
-            match anchoring.allocate(&mut call, budget).await {
+            let interfaces = route.features.media_interfaces.as_ref();
+            match anchoring.allocate(&mut call, interfaces, budget).await {
                 Ok(()) if out_of_reach(&call, a_invite) => {
                     Initial::Final(Box::new(unreachable(*call, a_invite, config, now_ms)))
                 }
