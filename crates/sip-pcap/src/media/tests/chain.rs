@@ -5,7 +5,8 @@
 //! whose one branch states a description, paired with that branch only; a
 //! proxy behind the relay that forks, its early dialog not in force read
 //! aside on the forking hop, which leaves the relay's pairs as one branch
-//! alone gives them.
+//! alone gives them, also where the relay states that dialog to the caller
+//! at a port of its own.
 
 use std::collections::BTreeMap;
 
