@@ -53,6 +53,7 @@ import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
 import * as zlib from "node:zlib"
 import { lineViewOf, type VerificationLineView } from "./api.ts"
+import { bundleReport } from "./bundle-media.ts"
 import { NotFound } from "./catalog.ts"
 import { ViewerConfig } from "./config.ts"
 import * as FlowsWalk from "./flows-walk.ts"
@@ -224,6 +225,10 @@ export interface StudyCellDetail {
   readonly runSpec: unknown
   /** Verbatim `recording/<leg>.jsonl` contents, keyed by leg. */
   readonly recording: Readonly<Record<string, string>>
+  /** The bundle's media report (`media.json`); absent where it holds none (`bundle-media.ts`). */
+  readonly media?: unknown
+  /** Why the bundle's `media.json` did not read; absent where it read or is absent. */
+  readonly mediaProblem?: string
   /**
    * The exchanges this cell's SUT had with the routing service, read off
    * `http.json`: what it asked and what it was served, in wire order. `null`
@@ -734,6 +739,7 @@ export const layer = Layer.effect(
         runSpec: (yield* readJson(path.join(dir, "run-spec.json"))) ??
           (yield* readJson(path.join(path.dirname(dir), "specs", `${name}.run-spec.json`))),
         recording,
+        ...(yield* bundleReport(dir).pipe(Effect.provideService(FileSystem, fs))),
         http: yield* readHttp(path.join(dir, "http.json")),
         terminated: yield* readTerminated(dir),
         confrontation: confrontation.rows,

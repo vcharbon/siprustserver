@@ -463,6 +463,56 @@ describe("a case's replays", () => {
   })
 })
 
+describe("a run's and a cell's media report", () => {
+  const report = { mode: "shape", audio: "synthetic", figures: { legs: [], streams: [{ stream: 0, from_leg: "A" }] } }
+
+  /** A session tree holding `smoke`'s run 12, a bundle per case: one with a report, one with none, one whose report does not read. */
+  const bundles = () => {
+    const sessions = scratch()
+    const run = path.join(sessions, "smoke", "run12")
+    const bundle = (name: string, media: string | undefined) => {
+      fs.mkdirSync(path.join(run, name), { recursive: true })
+      fs.writeFileSync(path.join(run, name, "pivot.json"), JSON.stringify({ case: { id: name }, media: { streams: [] } }))
+      if (media !== undefined) fs.writeFileSync(path.join(run, name, "media.json"), media)
+    }
+    bundle("with-media", JSON.stringify(report))
+    bundle("signalling-only", undefined)
+    bundle("torn-media", "{ not json")
+    const linked = scratch()
+    for (const name of ["with-media", "signalling-only", "torn-media"]) fs.symlinkSync(path.join(run, name), path.join(linked, name))
+    return { sessions, linked }
+  }
+
+  it("carries the cell's media.json beside its document, none where the bundle holds none, and why where it does not read", async () => {
+    const { sessions } = bundles()
+    const cell = (name: string) => get(values({ sessions }), {}, `/api/triage/smoke/cells/run12/${name}`)
+    const media = await cell("with-media")
+    expect(media.status).toBe(200)
+    expect(media.json).toMatchObject({ media: report, pivot: { media: { streams: [] } } })
+    expect(media.json).not.toHaveProperty("mediaProblem")
+    const none = await cell("signalling-only")
+    expect(none.status).toBe(200)
+    expect(none.json).not.toHaveProperty("media")
+    expect(none.json).not.toHaveProperty("mediaProblem")
+    const torn = await cell("torn-media")
+    expect(torn.json).not.toHaveProperty("media")
+    expect((torn.json as { mediaProblem?: string }).mediaProblem).toMatch(/^media\.json: /)
+  })
+
+  it("carries a run bundle's media.json the same way", async () => {
+    const { linked } = bundles()
+    const config = { ...values(), runRoots: [{ id: "replays", label: "Replays", path: linked }] }
+    const run = (name: string) => get(config, {}, `/api/runs/replays~${name}`)
+    expect((await run("with-media")).json).toMatchObject({ media: report })
+    const none = (await run("signalling-only")).json
+    expect(none).not.toHaveProperty("media")
+    expect(none).not.toHaveProperty("mediaProblem")
+    const torn = (await run("torn-media")).json
+    expect(torn).not.toHaveProperty("media")
+    expect((torn as { mediaProblem?: string }).mediaProblem).toMatch(/^media\.json: /)
+  })
+})
+
 /** The standing run of `cap.pcap` on `hosted`: two calls, one failed. */
 const STANDING: Model.Standing = {
   capture: "cap.pcap",

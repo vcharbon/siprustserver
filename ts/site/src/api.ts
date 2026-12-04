@@ -135,7 +135,11 @@ export const RunDetail = Schema.Struct({
   pivot: Schema.Unknown,
   timing: Schema.Unknown,
   runConfig: Schema.Unknown,
-  recording: Schema.Record(Schema.String, Schema.String)
+  recording: Schema.Record(Schema.String, Schema.String),
+  /** The bundle's `media.json`; absent where it holds none. Its streams index `pivot`'s `media.streams`. */
+  media: Schema.optionalKey(Schema.Unknown),
+  /** Why the bundle's `media.json` did not read; absent where it read or is absent. */
+  mediaProblem: Schema.optionalKey(Schema.String)
 })
 
 const TriageTicketView = Schema.Struct({
@@ -389,6 +393,10 @@ export const TriageStudyCellDetail = Schema.Struct({
   runConfig: Schema.Unknown,
   runSpec: Schema.Unknown,
   recording: Schema.Record(Schema.String, Schema.String),
+  /** The bundle's `media.json`; absent where it holds none. Its streams index `pivot`'s `media.streams`. */
+  media: Schema.optionalKey(Schema.Unknown),
+  /** Why the bundle's `media.json` did not read; absent where it read or is absent. */
+  mediaProblem: Schema.optionalKey(Schema.String),
   /** The exchanges this cell's SUT had with the routing service, read off `http.json`; null where the bundle holds none. */
   http: Schema.NullOr(TriageHttpExchanges),
   /** What the interpreter wrote on stderr, where the cell ran and did not pass (`stderr.txt`). */

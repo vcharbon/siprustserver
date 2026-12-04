@@ -19,6 +19,7 @@ import { Effect, Layer, Schema } from "effect"
 import * as Context from "effect/Context"
 import { FileSystem } from "effect/FileSystem"
 import { Path } from "effect/Path"
+import { bundleReport } from "./bundle-media.ts"
 import { ViewerConfig } from "./config.ts"
 import { type MockAnswers, mockAnswersOf } from "./ledger-view.ts"
 import * as FlowsWalk from "./flows-walk.ts"
@@ -126,6 +127,10 @@ export interface RunDetail extends RunSummary {
   readonly runConfig: unknown
   /** Verbatim `recording/<leg>.jsonl` contents, keyed by leg. */
   readonly recording: Readonly<Record<string, string>>
+  /** The bundle's media report (`media.json`); absent where it holds none (`bundle-media.ts`). */
+  readonly media?: unknown
+  /** Why the bundle's `media.json` did not read; absent where it read or is absent. */
+  readonly mediaProblem?: string
 }
 
 /**
@@ -643,7 +648,8 @@ export const layer = Layer.effect(
         pivot,
         timing: yield* readJson(path.join(location.dir, "timing.json")),
         runConfig: yield* readJson(path.join(location.dir, "run-config.json")),
-        recording
+        recording,
+        ...(yield* bundleReport(location.dir).pipe(Effect.provideService(FileSystem, fs)))
       } satisfies RunDetail
     })
 
