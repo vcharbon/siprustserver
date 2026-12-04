@@ -5,19 +5,19 @@
 
 use std::time::Duration;
 
+use super::{ANSWER_SDP, OFFER_SDP};
 use b2bua_harness::{stated_by_response, HomeRoutes};
-use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use sip_message::generators::InDialogMethod;
 
 use super::{via_at, TwoHomes, HOME_NORTH, HOME_SOUTH, NORTH, SOUTH};
 
-const ALICE_REOFFER: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10002 RTP/AVP 0\r\n";
-const BOB_REANSWER: &str = "v=0\r\no=bob 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20002 RTP/AVP 0\r\n";
-const BOB_REOFFER: &str = "v=0\r\no=bob 1 3 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20004 RTP/AVP 0\r\n";
+const ALICE_REOFFER: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 10002 RTP/AVP 0\r\n";
+const BOB_REANSWER: &str = "v=0\r\no=bob 1 2 IN IP4 198.51.100.1\r\ns=-\r\nc=IN IP4 198.51.100.1\r\nt=0 0\r\nm=audio 20002 RTP/AVP 0\r\n";
+const BOB_REOFFER: &str = "v=0\r\no=bob 1 3 IN IP4 198.51.100.1\r\ns=-\r\nc=IN IP4 198.51.100.1\r\nt=0 0\r\nm=audio 20004 RTP/AVP 0\r\n";
 /// The keepalive interval of the run that probes the legs.
 const KEEPALIVE: Duration = Duration::from_secs(30);
 
-const ALICE_REANSWER: &str ="v=0\r\no=alice 1 3 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10004 RTP/AVP 0\r\n";
+const ALICE_REANSWER: &str ="v=0\r\no=alice 1 3 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 10004 RTP/AVP 0\r\n";
 
 #[tokio::test(start_paused = true)]
 async fn requests_from_each_side_go_out_on_the_home_of_the_leg_they_reach() {

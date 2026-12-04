@@ -1,8 +1,8 @@
 //! A call in on the north home and out on the south one: each leg states its
 //! own home in its Via and Contact, and each of its messages leaves from it.
 
+use super::{ANSWER_SDP, OFFER_SDP};
 use b2bua_harness::{stated, stated_by_response, HomeRoutes};
-use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 
 use super::{via_at, TwoHomes, HOME_NORTH, HOME_SOUTH, NORTH, SOUTH};
 

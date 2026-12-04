@@ -3,9 +3,9 @@
 //! description leaving on a leg is the host of that leg's Contact, so bob's
 //! offer names the south home and alice's answer the north one.
 
+use super::{ANSWER_SDP, OFFER_SDP};
 use b2bua::config::{LegOrigin, OwnedOrigin};
 use b2bua_harness::HomeRoutes;
-use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 
 use super::{ip_of, TwoHomes, HOME_NORTH, HOME_SOUTH, NORTH, SOUTH};
 

@@ -8,6 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::OFFER_SDP;
 use async_trait::async_trait;
 use b2bua::decision::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallFailureResponse,
@@ -16,7 +17,6 @@ use b2bua::decision::{
 };
 use b2bua_harness::home_leaks::HomeLeaks;
 use b2bua_harness::{settle_until, stated_by_response, B2buaSut, HomeRoutes};
-use scenario_harness::callflow::OFFER_SDP;
 use scenario_harness::{Agent, Harness};
 use sip_message::{SipMessage, SipResponse};
 

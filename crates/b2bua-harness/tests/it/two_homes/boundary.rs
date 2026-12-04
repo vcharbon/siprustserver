@@ -5,8 +5,8 @@
 
 use std::time::Duration;
 
+use super::{ANSWER_SDP, OFFER_SDP};
 use b2bua_harness::{stated, HomeRoutes};
-use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use scenario_harness::Agent;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser, SipRequest};

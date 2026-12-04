@@ -38,6 +38,13 @@ const BOB: &str = "198.51.100.1:5060";
 const CAROL: &str = "198.51.100.2:5060";
 const DAVE: &str = "192.0.2.2:5060";
 
+/// alice's offer, her media on the north network.
+pub(super) const OFFER_SDP: &str =
+    "v=0\r\no=alice 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
+/// bob's answer, his media on the south network.
+pub(super) const ANSWER_SDP: &str =
+    "v=0\r\no=bob 1 1 IN IP4 198.51.100.1\r\ns=-\r\nc=IN IP4 198.51.100.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
+
 /// A node whose first home faces north and whose second faces south, alice
 /// and dave on the north network, bob and carol on the south one.
 pub(super) struct TwoHomes {

@@ -14,7 +14,7 @@ const BOB_RSEQ: u32 = 4711;
 
 /// The callee's offer, carried by his reliable provisional on a delayed-offer
 /// INVITE.
-const BOB_OFFER: &str = "v=0\r\no=bob 2 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
+const BOB_OFFER: &str = "v=0\r\no=bob 2 2 IN IP4 198.51.100.1\r\ns=-\r\nc=IN IP4 198.51.100.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 
 #[tokio::test(start_paused = true)]
 async fn the_stacks_own_prack_leaves_from_the_dialled_legs_home_and_answers_on_it() {

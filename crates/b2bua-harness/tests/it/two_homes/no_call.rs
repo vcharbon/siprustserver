@@ -6,7 +6,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use scenario_harness::callflow::OFFER_SDP;
+use super::OFFER_SDP;
 use scenario_harness::Agent;
 
 use super::wrong_home::{answered, answers, hang_up, routes, waive_writing};

@@ -6,13 +6,13 @@
 
 use std::time::Duration;
 
+use super::{ANSWER_SDP, OFFER_SDP};
 use b2bua_harness::HomeRoutes;
-use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use tokio::time::Instant;
 
 use super::{via_at, TwoHomes, HOME_NORTH, NORTH, SOUTH};
 
-const REOFFER: &str = "v=0\r\no=bob 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30001 RTP/AVP 0\r\n";
+const REOFFER: &str = "v=0\r\no=bob 1 2 IN IP4 198.51.100.1\r\ns=-\r\nc=IN IP4 198.51.100.1\r\nt=0 0\r\nm=audio 30001 RTP/AVP 0\r\n";
 
 /// The longest bob waits for the 200 to his CANCEL: its round trip of two
 /// 100 ms hops, the turn releasing it as the CANCEL arrives, below the

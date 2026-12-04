@@ -5,8 +5,8 @@
 
 use std::time::Duration;
 
+use super::{ANSWER_SDP, OFFER_SDP};
 use b2bua_harness::HomeRoutes;
-use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 
 use super::{via_at, TwoHomes, HOME_NORTH, HOME_SOUTH, NORTH, SOUTH};
 

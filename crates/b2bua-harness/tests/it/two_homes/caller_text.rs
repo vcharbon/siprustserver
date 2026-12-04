@@ -5,8 +5,8 @@
 //! stack itself writes on that leg states the south home, and the leak check
 //! excuses the north address in exactly those two places.
 
+use super::{ANSWER_SDP, OFFER_SDP};
 use b2bua_harness::{stated, HomeRoutes};
-use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 
 use super::{via_at, TwoHomes, HOME_NORTH, HOME_SOUTH, NORTH, SOUTH};
 
