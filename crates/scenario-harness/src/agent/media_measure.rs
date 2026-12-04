@@ -31,14 +31,14 @@ pub(super) struct Judged {
 
 impl Judged {
     /// The shape a waiver of the flow's rule matches: its kind, its stream
-    /// and, for a cut, the instant its last packet was sent.
+    /// and, for a cut, the instant its last packet reached the element.
     pub(super) fn shape(&self) -> MediaShape<'static> {
         self.shape
     }
 }
 
 /// A cut waiver's stream (`None`: any) and the trace's instant up to which,
-/// inclusive, the packets of the cut it covers were sent.
+/// inclusive, the packets of the cut it covers reached the element.
 pub(super) type CutBound = (Option<u32>, u64);
 
 /// The time of `packets` packets of the flow from `from` to `to` on the
@@ -57,8 +57,9 @@ fn time_of(
 /// The measure of each flow `report` counts rather than gates, against
 /// `quality`: each flow into an element it kept a packet it owed of, then
 /// each flow of media before its sender's description. A flow's cut is
-/// split at the latest of the `bounds` naming its stream: the packets sent
-/// by it are one figure, those sent after it another.
+/// split at the latest of the `bounds` naming its stream: the packets that
+/// reached the element by it are one figure, those that reached it after
+/// it another.
 pub(super) fn measure(
     report: &Report,
     quality: &ListenerQuality,
@@ -93,24 +94,27 @@ fn kept(
     let bound =
         bounds.iter().filter(|(on, _)| on.is_none_or(|on| Some(on) == ssrc)).map(|b| b.1).max();
     let (by, after): (Vec<u64>, Vec<u64>) =
-        kept.cut_sent_ms.iter().partition(|sent| bound.is_none_or(|bound| **sent <= bound));
+        kept.cut_arrived_ms.iter().partition(|at| bound.is_none_or(|bound| **at <= bound));
     let parts = [
         (by, "before the first it forwarded".to_string()),
         (
             after,
             match bound {
-                Some(bound) => format!("sent after {bound} ms, the bound of the waiver of its cut"),
+                Some(bound) => {
+                    format!("arrived after {bound} ms, the bound of the waiver of its cut")
+                }
                 None => String::new(),
             },
         ),
     ];
     let mut judged = Vec::new();
-    for (sent, what) in parts.into_iter().filter(|(sent, _)| !sent.is_empty()) {
-        let count = u64::try_from(sent.len()).unwrap_or(u64::MAX);
+    for (arrived, what) in parts.into_iter().filter(|(arrived, _)| !arrived.is_empty()) {
+        let count = u64::try_from(arrived.len()).unwrap_or(u64::MAX);
         let cut = Measured { cut: time(count), ..measured };
         let figure =
             format!("{CUT_AT_START}: {flow}: kept {count} owed {what}; {}", cut.cut_figure());
-        let shape = MediaShape { kind: CUT_AT_START, ssrc, sent_until_ms: sent.last().copied() };
+        let arrived_until_ms = arrived.last().copied();
+        let shape = MediaShape { kind: CUT_AT_START, ssrc, arrived_until_ms };
         let verdict = quality.judge_cut(&cut);
         judged.push(stated(
             Kind::PassThroughNotForwarded,
@@ -130,7 +134,7 @@ fn kept(
         judged.push(stated(
             Kind::PassThroughNotForwarded,
             ends(),
-            MediaShape { kind: LOST_IN_MIDDLE, ssrc, sent_until_ms: None },
+            MediaShape { kind: LOST_IN_MIDDLE, ssrc, arrived_until_ms: None },
             verdict.detail_of(figure),
         ));
     }
@@ -154,7 +158,7 @@ fn before(report: &Report, finding: &Finding, quality: &ListenerQuality) -> Judg
     let ends = (finding.from.to_string(), finding.to.to_string());
     let verdict = quality.judge_cut(&measured);
     let ssrc = finding.ssrc.map(|s| s.get());
-    let shape = MediaShape { kind: CUT_AT_START, ssrc, sent_until_ms: None };
+    let shape = MediaShape { kind: CUT_AT_START, ssrc, arrived_until_ms: None };
     stated(Kind::BeforeDescription, ends, shape, verdict.detail_of(figure))
 }
 

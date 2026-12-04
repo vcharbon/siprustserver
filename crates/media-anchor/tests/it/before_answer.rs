@@ -374,7 +374,7 @@ async fn a_relay_reading_the_caller_one_transit_late_fails_past_her_withheld_sta
     let head =
         "red because the media measure failed: media-pass-through measured (charged to relay)";
     assert!(failed.digest().starts_with(head), "{}", failed.panic);
-    assert!(failed.panic.contains("kept 5 owed sent after "), "{}", failed.panic);
+    assert!(failed.panic.contains("kept 5 owed arrived after "), "{}", failed.panic);
 }
 
 /// The panic of a run [`withheld_then_kept`] fails, `n` kept.
@@ -409,7 +409,7 @@ async fn a_withheld_start_waived_up_to_the_200_passes_when_nothing_is_kept_after
 #[tokio::test(start_paused = true)]
 async fn one_packet_kept_after_the_200_is_outside_the_waiver_of_the_withheld_start() {
     let panic = failed_kept("before-answer-kept-one-after", 1, false).await;
-    assert!(panic.contains("kept 1 owed sent after "), "{panic}");
+    assert!(panic.contains("kept 1 owed arrived after "), "{panic}");
 }
 
 /// Under the product's quality, 25 packets kept after the 200 are a cut of
@@ -417,7 +417,8 @@ async fn one_packet_kept_after_the_200_is_outside_the_waiver_of_the_withheld_sta
 #[tokio::test(start_paused = true)]
 async fn under_the_product_quality_a_cut_after_the_200_is_judged_by_its_window() {
     let report = withheld_then_kept("before-answer-kept-25-after", 25, true).await;
-    let after = report.rfc_findings().iter().find(|f| f.detail.contains("kept 25 owed sent after"));
+    let after =
+        report.rfc_findings().iter().find(|f| f.detail.contains("kept 25 owed arrived after"));
     assert!(after.is_some_and(|f| f.advisory && f.detail.starts_with("degraded: ")), "{after:?}");
     let panic = failed_kept("before-answer-kept-26-after", 26, true).await;
     assert!(panic.contains("cut at the start 520 ms, cut at the start past the 500 ms"), "{panic}");
@@ -429,7 +430,7 @@ async fn under_the_product_quality_a_cut_after_the_200_is_judged_by_its_window()
 async fn fifty_or_seventy_five_packets_kept_after_the_200_fail_the_run() {
     for n in [50, 75] {
         let panic = failed_kept(&format!("before-answer-kept-{n}-after"), n, true).await;
-        assert!(panic.contains(&format!("kept {n} owed sent after ")), "{panic}");
+        assert!(panic.contains(&format!("kept {n} owed arrived after ")), "{panic}");
     }
 }
 

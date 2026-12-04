@@ -203,7 +203,7 @@ impl PassThrough {
         let pair = self.elements.paired(record.to, ready_ms);
         let owed = matches!(record.fate, Fate::Delivered { .. }) && owed(ready_ms, pair);
         let ssrc = key.ssrc();
-        let place = self.orders.arrived((hop.0, hop.1, ssrc), record.at_ms);
+        let place = self.orders.arrived((hop.0, hop.1, ssrc), ready_ms);
         let waiting =
             Waiting { stamp: record.stamp, ready_ms, hop, pair, raised, owed, ssrc, place };
         if let Some(held) = held_under(key, &waiting) {

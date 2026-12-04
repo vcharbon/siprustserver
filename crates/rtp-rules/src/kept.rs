@@ -15,7 +15,7 @@ use rtp_wire::Ssrc;
 pub type FlowIn = (SocketAddr, SocketAddr, Option<Ssrc>);
 
 /// The measure's figures of one flow into an element, in packets, and the
-/// instants the packets of its cut were sent.
+/// instants the packets of its cut reached the element.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Kept {
     /// Owed and kept before the first packet the element forwarded, or all
@@ -29,9 +29,9 @@ pub struct Kept {
     /// The longest run of `in_middle`'s packets with none forwarded
     /// between them.
     pub longest: u64,
-    /// The trace's instant each of `at_start`'s packets was sent, in the
-    /// order they reached the element.
-    pub cut_sent_ms: Vec<u64>,
+    /// The trace's instant each of `at_start`'s packets reached the
+    /// element, in the order they reached it.
+    pub cut_arrived_ms: Vec<u64>,
 }
 
 /// A flow into an element and its figures.
@@ -62,8 +62,9 @@ struct Order {
 }
 
 impl Order {
-    /// The packet next in order, sent at `sent_ms`, ended as `outcome`.
-    fn fold(&mut self, (outcome, sent_ms): (Outcome, u64)) {
+    /// The packet next in order, which reached the element at
+    /// `arrived_ms`, ended as `outcome`.
+    fn fold(&mut self, (outcome, arrived_ms): (Outcome, u64)) {
         let kept = &mut self.kept;
         match (outcome, self.forwarded) {
             (Outcome::Forwarded, _) => {
@@ -73,7 +74,7 @@ impl Order {
             }
             (Outcome::Kept, false) => {
                 kept.at_start = kept.at_start.saturating_add(1);
-                kept.cut_sent_ms.push(sent_ms);
+                kept.cut_arrived_ms.push(arrived_ms);
             }
             (Outcome::Kept, true) => {
                 kept.in_middle = kept.in_middle.saturating_add(1);
@@ -93,12 +94,12 @@ pub(crate) struct Orders {
 }
 
 impl Orders {
-    /// A packet of `flow`, sent at `sent_ms`, reached the element: its
-    /// place in the flow's order.
-    pub(crate) fn arrived(&mut self, flow: FlowIn, sent_ms: u64) -> u64 {
+    /// A packet of `flow` reached the element at `arrived_ms`: its place in
+    /// the flow's order.
+    pub(crate) fn arrived(&mut self, flow: FlowIn, arrived_ms: u64) -> u64 {
         let order = self.by_flow.entry(flow).or_default();
         let waiting = u64::try_from(order.pending.len()).unwrap_or(u64::MAX);
-        order.pending.push_back((Outcome::Waiting, sent_ms));
+        order.pending.push_back((Outcome::Waiting, arrived_ms));
         order.first.saturating_add(waiting)
     }
 

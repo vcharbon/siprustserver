@@ -451,14 +451,15 @@ fn what_a_relay_keeps_of_what_it_owes_is_measured_where_the_test_measures() {
 }
 
 /// A relay that keeps every packet of bob's it owes: all is cut at the
-/// start, nothing owed past it, each with the instant bob sent it.
+/// start, nothing owed past it, each with the instant it reached the
+/// relay, 1 ms after bob sent it.
 #[test]
 fn a_relay_that_keeps_a_whole_stream_measures_it_as_cut_at_the_start() {
     let bob = spurt(BOB, SIDE_B, 0xb, 500, 800);
     let report = measured(bob, anchored(false, false));
     assert_eq!(report.failing().count(), 0, "{:#?}", report.findings());
-    let cut_sent_ms = (500..800).step_by(20).collect();
-    let figures = Kept { at_start: 15, cut_sent_ms, ..Kept::default() };
+    let cut_arrived_ms = (501..801).step_by(20).collect();
+    let figures = Kept { at_start: 15, cut_arrived_ms, ..Kept::default() };
     assert_eq!(report.kept(), [((addr(BOB), addr(SIDE_B), Some(Ssrc::new(0xb))), figures)]);
 }
 

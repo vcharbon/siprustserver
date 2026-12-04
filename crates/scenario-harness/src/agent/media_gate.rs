@@ -145,7 +145,7 @@ pub(super) fn media_gate(
         .map(|f| MediaShape {
             kind: f.kind.name(),
             ssrc: f.ssrc.map(|s| s.get()),
-            sent_until_ms: None,
+            arrived_until_ms: None,
         })
         .collect();
     let waived = apply_media_waivers(&as_rfc, &shapes, waivers, &names, &sut);
