@@ -101,6 +101,14 @@ describe("the playback cursor", () => {
     expect(after).toBeGreaterThan(Math.max(...at44))
   })
 
+  it("never moves back up the ladder where a row below states an earlier instant than a row above it", () => {
+    const rowAtUs = (y: number, atUs: number) => ({ ...rowAt("s1"), y, decorations: [{ kind: "observed" as const, atUs }] })
+    const crossed: LadderLayout = { ...layout, events: [rowAtUs(100, 10_000), rowAtUs(200, 5_000), rowAtUs(300, 20_000)], media: undefined }
+    expect(yAtUs(crossed, 15_000)).toBe(250)
+    const ys = Array.from({ length: 26 }, (_, ms) => yAtUs(crossed, ms * 1_000) ?? 0)
+    expect(ys).toEqual([...ys].sort((a, b) => a - b))
+  })
+
   it("holds at the first row before it and at the last row after it, and stands nowhere on a ladder of no instant", () => {
     const ys = [...layout.events.map((event) => event.y), ...(layout.media?.rows ?? []).map((row) => row.y)]
     expect(yAtUs(layout, -5_000)).toBe(rowAt("s1").y)
