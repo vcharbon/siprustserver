@@ -184,6 +184,25 @@ describe("a call's playback", () => {
     expect(playback.state.kind).toBe("playing")
   })
 
+  it("leaves the context suspended when stopped while a play waits for a suspend", async () => {
+    let land!: () => void
+    const site = fake(new Set([ALICE, BOB]), new Promise<void>((resolve) => {
+      land = resolve
+    }))
+    const playback = new CallPlayback(PLAN, site.deps, () => undefined)
+    await playback.play()
+    playback.stop()
+    const again = playback.play()
+    await settle()
+    playback.stop()
+    land()
+    await again
+    await settle()
+    expect(site.clock.state).toBe("suspended")
+    expect(site.calls).not.toContain("resume")
+    expect(playback.state.kind).toBe("stopped")
+  })
+
   it("starts nothing when stopped while it resumes the context", async () => {
     let resume!: () => void
     const site = fake(new Set([ALICE, BOB]), Promise.resolve(), new Promise<void>((resolve) => {

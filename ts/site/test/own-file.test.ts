@@ -72,6 +72,15 @@ describe("a file read as its directory's own", () => {
     expect(await read(at)).toBeUndefined()
   })
 
+  it("is never opened through a link at its name, even where the link's target takes the name once the open is done", async () => {
+    const { root, at } = layout()
+    const target = path.join(root, "elsewhere", "stream-0.wav")
+    fs.rmSync(at)
+    fs.symlinkSync(target, at)
+    between.change = () => fs.renameSync(target, at)
+    expect(await read(at)).toBeUndefined()
+  })
+
   it("is refused where another file takes its name once the open is done", async () => {
     const { root, at } = layout()
     between.change = () => fs.renameSync(path.join(root, "elsewhere", "stream-0.wav"), at)
