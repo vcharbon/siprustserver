@@ -58,6 +58,29 @@ impl std::fmt::Display for HomeSendError {
 
 impl std::error::Error for HomeSendError {}
 
+/// Why a layer was not spawned over the homes it was given
+/// ([`TransactionLayer::spawn_homed`](crate::TransactionLayer::spawn_homed)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpawnError {
+    /// No home: the layer would have nowhere to receive or send from.
+    NoHome,
+    /// More homes than a [`HomeId`] names (256): the count given.
+    TooManyHomes(usize),
+}
+
+impl std::fmt::Display for SpawnError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoHome => write!(f, "a transaction layer needs a home"),
+            Self::TooManyHomes(count) => {
+                write!(f, "a transaction layer serves at most 256 homes, not {count}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SpawnError {}
+
 /// Where a received datagram came from, and the home it arrived on.
 pub(super) type Arrival = (std::net::SocketAddr, HomeId);
 
@@ -107,13 +130,20 @@ pub(super) struct Homes {
 type NextDatagram<'a> = Pin<Box<dyn Future<Output = Option<UdpPacket>> + Send + 'a>>;
 
 impl Homes {
-    /// The homes of `homes`, in order, the first 256 of them.
-    pub(super) fn new(homes: Vec<Home>) -> Self {
+    /// The one home `home`, the first.
+    pub(super) fn one(Home { endpoint, advertised }: Home) -> Self {
+        let first = Served { home: HomeId::FIRST, endpoint: Arc::from(endpoint), advertised };
+        Self { served: vec![first], first_polled: 0 }
+    }
+
+    /// The homes of `homes`, in order; refused when there are none or more
+    /// than a [`HomeId`] names.
+    pub(super) fn new(homes: Vec<Home>) -> Result<Self, SpawnError> {
+        if homes.is_empty() {
+            return Err(SpawnError::NoHome);
+        }
         if homes.len() > usize::from(u8::MAX) + 1 {
-            tracing::warn!(
-                homes = homes.len(),
-                "a layer serves 256 homes: the rest are not served"
-            );
+            return Err(SpawnError::TooManyHomes(homes.len()));
         }
         let served = homes
             .into_iter()
@@ -124,7 +154,7 @@ impl Homes {
                 advertised,
             })
             .collect();
-        Self { served, first_polled: 0 }
+        Ok(Self { served, first_polled: 0 })
     }
 
     /// The home `home` names; `None` for one the layer was not spawned on.

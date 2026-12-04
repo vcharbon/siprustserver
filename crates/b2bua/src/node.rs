@@ -202,7 +202,7 @@ impl B2buaCore {
         let (txn_config, switch) =
             txn_config(&config, &id_gen, &refusals, deferred_ceilings, &path, &turn_probe);
         let home = Home { endpoint, advertised: Some(txn_config::advertised(&config)) };
-        let (txn, txn_rx) = TransactionLayer::spawn_homed(vec![home], parser, txn_config);
+        let (txn, txn_rx) = TransactionLayer::spawn_on(home, parser, txn_config);
         let (timers, timer_rx) = TimerService::spawn_with_metrics(clock.clone(), metrics.clone());
 
         let mut state = CallState::new(store, config.self_ordinal.clone(), metrics.clone())

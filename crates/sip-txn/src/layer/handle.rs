@@ -21,7 +21,7 @@ pub use super::config::TransactionConfig;
 use super::event_age::EventAges;
 pub use super::event_receiver::TransactionEvents;
 use super::held_cancel::CancelledInvite;
-use super::home::{Home, HomeId, HomeSendError, Homes};
+use super::home::{Home, HomeId, HomeSendError, Homes, SpawnError};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::orphan::OrphanOrigin;
 use super::owner::Owner;
@@ -79,7 +79,17 @@ impl TransactionLayer {
         parser: Arc<dyn SipParser + Send + Sync>,
         config: TransactionConfig,
     ) -> (Self, TransactionEvents) {
-        Self::spawn_homed(vec![Home { endpoint, advertised: None }], parser, config)
+        Self::spawn_on(Home { endpoint, advertised: None }, parser, config)
+    }
+
+    /// [`spawn`](Self::spawn) over the one home `home`, advertised as
+    /// [`Home::advertised`] says.
+    pub fn spawn_on(
+        home: Home,
+        parser: Arc<dyn SipParser + Send + Sync>,
+        config: TransactionConfig,
+    ) -> (Self, TransactionEvents) {
+        Self::spawn_over(Homes::one(home), parser, config)
     }
 
     /// [`spawn`](Self::spawn) over one or several local addresses, each a
@@ -89,9 +99,18 @@ impl TransactionLayer {
     /// is handed up with the home it arrived on; a server transaction answers
     /// from the home its request arrived on, a client transaction sends from
     /// the home its request was sent on. The task ends when the endpoint of
-    /// any home closes; with no home it ends at once.
+    /// any home closes. Refused, with no task spawned, when `homes` is empty
+    /// or holds more than 256.
     pub fn spawn_homed(
         homes: Vec<Home>,
+        parser: Arc<dyn SipParser + Send + Sync>,
+        config: TransactionConfig,
+    ) -> Result<(Self, TransactionEvents), SpawnError> {
+        Ok(Self::spawn_over(Homes::new(homes)?, parser, config))
+    }
+
+    fn spawn_over(
+        homes: Homes,
         parser: Arc<dyn SipParser + Send + Sync>,
         config: TransactionConfig,
     ) -> (Self, TransactionEvents) {
@@ -113,7 +132,6 @@ impl TransactionLayer {
         let (forget_tx, forget_rx) = mpsc::unbounded_channel::<Forget>();
 
         let metrics_inner = Arc::new(MetricsInner::new());
-        let homes = Homes::new(homes);
         let served = homes.count();
         let metrics = TransactionMetrics::new(
             metrics_inner.clone(),

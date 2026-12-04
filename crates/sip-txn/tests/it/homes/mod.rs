@@ -18,6 +18,7 @@ mod held;
 mod late;
 mod rare;
 mod server;
+mod spawn;
 mod unserved;
 
 use std::collections::HashSet;
@@ -93,7 +94,8 @@ impl Node {
             Home { endpoint: second, advertised: Some("second.example.com".to_string()) },
         ];
         let parser = Arc::new(CustomParser::new());
-        let (txn, events) = TransactionLayer::spawn_homed(homes, parser, config);
+        let (txn, events) =
+            TransactionLayer::spawn_homed(homes, parser, config).expect("two homes are served");
         Node { harness, txn, events, peer, other }
     }
 
