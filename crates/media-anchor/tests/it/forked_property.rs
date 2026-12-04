@@ -33,6 +33,7 @@ use std::sync::Arc;
 use b2bua::anchor::{AnchorSideId, Direction};
 use media_harness::player::Player;
 use media_harness::{reference_clip, ClipName};
+use scenario_harness::ListenerQuality;
 use sip_message::generators::InDialogMethod;
 use sip_net::SignalingNetwork;
 
@@ -597,13 +598,15 @@ async fn run_case(seed: u64) {
 /// binding its ports through the network `network` makes of the recorded
 /// one: played and checked step by step, then the call ended, checked once
 /// more, and the run's verdicts; the gating findings the returned dialogs'
-/// waivers covered.
+/// waivers covered. Its subject is that the relay loses nothing it owes:
+/// the media measure accepts no packet kept.
 async fn run(
     (name, label): (&str, &str),
     mut steps: Steps,
     network: impl FnOnce(Arc<dyn SignalingNetwork>) -> Arc<dyn SignalingNetwork>,
 ) -> u64 {
     let mut forked = Forked::consulting_on(name, network).await;
+    forked.anchored.scene.h.listener_quality(ListenerQuality::NOTHING_LOST);
     let alice = forked.anchored.player("alice-media", ALICE_MEDIA).await;
     let (mut forks, mut voices) = attempt(&forked, 0).await;
     let mut retired = Vec::new();
