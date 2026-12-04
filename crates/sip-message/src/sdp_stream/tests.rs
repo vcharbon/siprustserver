@@ -55,11 +55,14 @@ fn the_stream_states_its_place_among_the_media_lines() {
     assert_eq!((stream.media_line, stream.rtp), (1, at("192.0.2.10:49170")));
 }
 
+/// An answer's streams are its offer's by position (RFC 3264 §6): the first
+/// audio line is the one read, refused on port 0, never the next one with a
+/// port, which answers another offered stream.
 #[test]
-fn an_audio_stream_on_port_0_gives_way_to_the_next_with_a_port() {
+fn the_first_audio_line_is_read_on_port_0_too() {
     let refused_first = OFFER.replace("m=audio", "m=audio 0 RTP/AVP 0\r\nm=audio");
     let stream = first_audio_stream(refused_first.as_bytes()).unwrap();
-    assert_eq!((stream.media_line, stream.rtp), (1, at("192.0.2.10:49170")));
+    assert_eq!((stream.media_line, stream.rtp, stream.payload_types), (0, None, vec![0]));
 }
 
 #[test]
