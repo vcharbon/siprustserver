@@ -79,25 +79,38 @@ async fn a_relay_that_keeps_an_owed_packet_fails_the_run_charged_to_the_relay() 
     assert!(failed.panic.contains("not-forwarded: reached 203.0.113.1:30000"), "{}", failed.panic);
 }
 
-/// The test relay's network, keeping one datagram toward bob's player at
+/// Every datagram the relay's ports send toward `to` is kept: no copy
+/// shows a gap.
+struct KeepsAll {
+    to: SocketAddr,
+}
+
+impl Fault for KeepsAll {
+    fn send(&self, dst: SocketAddr) -> Option<SocketAddr> {
+        (dst != self.to).then_some(dst)
+    }
+}
+
+/// The test relay's network, keeping every datagram toward bob's player at
 /// [`BOB_MEDIA`].
-fn keeping_one_toward_bobs_player(
+fn keeping_all_toward_bobs_player(
     recorded: Arc<dyn SignalingNetwork>,
 ) -> Arc<dyn SignalingNetwork> {
-    keeping_one_toward(recorded, BOB_MEDIA)
+    faulty(recorded, Arc::new(KeepsAll { to: BOB_MEDIA.parse().unwrap() }))
 }
 
 /// Bob's 183 states `P-Early-Media: recvonly`, which lets alice's early
 /// media cross toward him, and his 200 answers `sendrecv`, otherwise than
-/// the early answer. The test relay keeps one of alice's packets toward bob
-/// before the 200: the run fails on rule 11, charged to the relay.
+/// the early answer. The test relay keeps every packet of alice's toward
+/// bob, all before the 200, from the first: no copy shows a gap, and the
+/// run fails on rule 11 alone, charged to the relay.
 #[tokio::test(start_paused = true)]
 async fn a_relay_that_keeps_owed_early_media_before_a_2xx_that_answers_otherwise_fails_the_run() {
     let failed = expect_failure(async {
         let anchored = Anchored::on_network(
             "anchored-kept-early-media",
             8,
-            keeping_one_toward_bobs_player,
+            keeping_all_toward_bobs_player,
             |anchor| Arc::new(anchor),
             |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port),
         )
@@ -127,6 +140,8 @@ async fn a_relay_that_keeps_owed_early_media_before_a_2xx_that_answers_otherwise
         anchored.finish().await;
     })
     .await;
+    let head = "red because media rule media-pass-through fired (charged to relay)";
+    assert!(failed.digest().starts_with(head), "{}", failed.panic);
     assert!(failed.panic.contains("not-forwarded: reached 203.0.113.1:30000"), "{}", failed.panic);
 }
 
