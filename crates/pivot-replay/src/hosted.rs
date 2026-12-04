@@ -34,7 +34,7 @@ use crate::lanes::preflight::carries_full_datagrams;
 use crate::lanes::{actors_on_endpoints, booking, panic_text, seed, Ran};
 use crate::media::director::Director;
 use crate::numbers::lane_numbers;
-use crate::spec::{AudioKeeping, MediaReplay, RunOverlay, SdpPlane};
+use crate::spec::{AudioKeeping, KeepAudio, MediaReplay, RunOverlay, SdpPlane};
 use crate::sut::HostedSut;
 use crate::{audit, cancellation, run_config, sut_join, Case, Failure, RunSummary};
 
@@ -318,14 +318,17 @@ fn judge_media(
 ) {
     let out_dir = lane.out_dir;
     let trace = binder.media_trace();
+    let negotiated = binder.negotiated_media();
     let (mut report, failures) =
-        crate::media::report::judge(&trace, runs, binder.negotiated_media(), &case.document);
-    if !lane.audio.level.is_none() {
-        if let Err(detail) =
+        crate::media::report::judge(lane.media_replay, &trace, runs, negotiated, &case.document);
+    let kept = match lane.audio.level {
+        KeepAudio::None => Ok(()),
+        KeepAudio::Failing | KeepAudio::All => {
             crate::media::keep::keep(out_dir, &mut report, &trace, runs, lane.audio)
-        {
-            verdict.fail(pivot_interpreter::Failure::RecordingFailed { detail });
         }
+    };
+    if let Err(detail) = kept {
+        verdict.fail(pivot_interpreter::Failure::RecordingFailed { detail });
     }
     if let Err(detail) = crate::media::report::write(out_dir, &report) {
         verdict.fail(pivot_interpreter::Failure::RecordingFailed { detail });

@@ -28,6 +28,8 @@ use super::director::LegRun;
 use super::figures::{figures, peers, Band, Figures, StreamFigures};
 use super::keep::AudioKept;
 use super::said;
+use super::voice::Voice;
+use crate::spec::MediaReplay;
 use crate::verifications::{Answer, Line};
 use crate::Failure;
 
@@ -87,10 +89,10 @@ impl Thresholds {
 /// `media.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaReport {
-    /// `shape`.
-    pub mode: String,
-    /// `synthetic`.
-    pub audio: String,
+    /// The lane's media replay the cell played under.
+    pub mode: MediaReplay,
+    /// Where the audio its endpoints said came from, over its legs.
+    pub audio: Voice,
     /// What the figures' bands were cut at; absent from a report that
     /// states none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,10 +106,12 @@ pub struct MediaReport {
     pub audio_kept: Option<AudioKept>,
 }
 
-/// The media of `runs` off `trace`, judged against `negotiated` (the
-/// recorded SIP's sessions and formats) and `document`'s calls: the report,
-/// and a failure for each stream cut or lost past the failing threshold.
+/// The media of `runs` played under `mode` off `trace`, judged against
+/// `negotiated` (the recorded SIP's sessions and formats) and `document`'s
+/// calls: the report, its audio the runs' voice, and a failure for each
+/// stream cut or lost past the failing threshold.
 pub fn judge(
+    mode: MediaReplay,
     trace: &MediaTrace,
     runs: &[LegRun],
     negotiated: Option<(Signalling, Formats)>,
@@ -130,8 +134,8 @@ pub fn judge(
     });
     let failures = lost.chain(unaccounted).collect();
     let media = MediaReport {
-        mode: "shape".into(),
-        audio: "synthetic".into(),
+        mode,
+        audio: Voice::of_cell(runs),
         thresholds: Some(Thresholds::of(quality)),
         figures,
         findings: kinds(&report, &locals),

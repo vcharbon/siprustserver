@@ -6,7 +6,12 @@ use crate::media::fold::{LegFold, Start};
 
 /// Alice's 600 ms, of which the relay forwarded the packets `heard`.
 fn judged(heard: &[u16], runs: &[LegRun]) -> (MediaReport, Vec<Finding>) {
-    judge(&trace(&sent_and_relayed(30, heard)), runs, None, &document())
+    shaped(&trace(&sent_and_relayed(30, heard)), runs)
+}
+
+/// The media of `runs` off `trace`, played in shape mode.
+fn shaped(trace: &MediaTrace, runs: &[LegRun]) -> (MediaReport, Vec<Finding>) {
+    judge(MediaReplay::Shape, trace, runs, None, &document())
 }
 
 #[test]
@@ -23,7 +28,7 @@ fn a_stream_its_call_s_other_leg_never_heard_past_500_ms_is_lost_at_its_start() 
             fails_past_ms: 500,
         }]
     );
-    assert_eq!((media.mode.as_str(), media.audio.as_str()), ("shape", "synthetic"));
+    assert_eq!((media.mode, media.audio), (MediaReplay::Shape, Voice::Synthetic));
 }
 
 #[test]
@@ -76,6 +81,7 @@ fn folded(mut fold: LegFold, now_ms: u64) -> Vec<LegRun> {
     let ended_ms = fold.finish(now_ms);
     let alice = LegRun {
         plan: fold.plan().clone(),
+        voice: Voice::Synthetic,
         local: "127.0.0.2:40000".parse().unwrap(),
         stated: fold.stated().to_vec(),
         starts: fold.starts().to_vec(),
@@ -103,7 +109,7 @@ fn answered_with(answered: Vec<u8>) -> LegFold {
 
 /// The failures of alice's stream judged off a trace of nothing sent.
 fn lost_at_start(runs: &[LegRun]) -> Vec<(bool, u64)> {
-    let (_, failures) = judge(&trace(&[]), runs, None, &document());
+    let (_, failures) = shaped(&trace(&[]), runs);
     failures
         .iter()
         .filter_map(|f| match f {
@@ -135,7 +141,7 @@ fn a_stream_whose_address_never_came_is_cut_of_all_it_owed_from_its_due_instant(
 fn a_stream_still_waiting_at_the_run_s_end_is_cut_of_what_it_owed_until_then() {
     let ended_at = |run_end_ms| {
         let runs = folded(answered_with(answer(200, "1 INVITE", "")), run_end_ms);
-        let (media, _) = judge(&trace(&[]), &runs, None, &document());
+        let (media, _) = shaped(&trace(&[]), &runs);
         let [s] = media.figures.streams.as_slice() else { panic!("one stream: {media:?}") };
         (s.played, s.start_ms(), s.cut)
     };
@@ -156,7 +162,7 @@ fn a_stream_due_after_its_leg_s_bye_is_not_judged() {
     );
     let runs = folded(fold, 9000);
     assert_eq!(lost_at_start(&runs), []);
-    let (media, _) = judge(&trace(&[]), &runs, None, &document());
+    let (media, _) = shaped(&trace(&[]), &runs);
     assert_eq!(
         (media.figures.streams.len(), media.figures.legs[0].ended_before.clone()),
         (0, vec![0])
@@ -178,7 +184,7 @@ fn the_wait_for_an_address_adds_to_the_cut_and_the_sum_is_banded() {
     };
     waited(&mut runs, 3000);
     let heard: Vec<u16> = (0..30).collect();
-    let (media, failures) = judge(&trace(&sent_and_relayed(30, &heard)), &runs, None, &document());
+    let (media, failures) = shaped(&trace(&sent_and_relayed(30, &heard)), &runs);
     let s = &media.figures.streams[0];
     assert_eq!((s.waited_ms, s.cut_ms, s.cut), (3000, 0, Band::Failing));
     assert!(matches!(
@@ -186,8 +192,7 @@ fn the_wait_for_an_address_adds_to_the_cut_and_the_sum_is_banded() {
         [Finding::MediaLost { at_start: true, lost_ms: 3000, .. }]
     ));
     waited(&mut runs, 150);
-    let (media, failures) =
-        judge(&trace(&sent_and_relayed(30, &heard[5..])), &runs, None, &document());
+    let (media, failures) = shaped(&trace(&sent_and_relayed(30, &heard[5..])), &runs);
     let s = &media.figures.streams[0];
     assert_eq!((s.waited_ms, s.cut_ms, s.cut), (150, 100, Band::Degraded), "150 ms and 100 ms");
     assert_eq!(failures, []);
@@ -197,7 +202,7 @@ fn the_wait_for_an_address_adds_to_the_cut_and_the_sum_is_banded() {
 fn a_planned_stream_with_no_outcome_fails_the_media_line_with_its_own_text() {
     let mut runs = runs(10_000);
     runs[0].starts.clear();
-    let (_, failures) = judge(&trace(&sent_and_relayed(30, &[])), &runs, None, &document());
+    let (_, failures) = shaped(&trace(&sent_and_relayed(30, &[])), &runs);
     let said: Vec<String> = failures.iter().map(ToString::to_string).collect();
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("stream 0 of leg A") && said[0].contains("no outcome"), "{said:?}");
@@ -222,7 +227,7 @@ fn the_media_line_of_a_cell_whose_only_stream_was_not_negotiated_says_so() {
             Event::Out(200, bye()),
         ],
     );
-    let (media, failures) = judge(&trace(&[]), &folded(fold, 1000), None, &document());
+    let (media, failures) = shaped(&trace(&[]), &folded(fold, 1000));
     assert_eq!(failures, []);
     assert_eq!(
         passing(&media),

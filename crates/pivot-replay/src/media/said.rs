@@ -4,6 +4,8 @@
 use super::figures::{Band, Figures, LegFigures, StreamFigures};
 use super::fold::NOT_NEGOTIATED;
 use super::report::{KindCount, MediaReport};
+use super::voice::Voice;
+use crate::spec::MediaReplay;
 
 fn band(band: Band) -> &'static str {
     match band {
@@ -23,11 +25,18 @@ pub(super) fn mode(media: &MediaReport) -> String {
              judged"
         ),
     };
-    format!(
-        "{} mode: each endpoint plays its actor's streams in the capture's shape and timing; the \
-         audio is {}{frames}",
-        media.mode, media.audio
-    )
+    let mode = match media.mode {
+        MediaReplay::Shape => {
+            "shape mode: each endpoint plays its actor's streams in the capture's \
+                               shape and timing"
+        }
+        MediaReplay::None => "no media replayed",
+    };
+    let audio = match media.audio {
+        Voice::Synthetic => "synthetic",
+        Voice::Unstated => "of no stated source",
+    };
+    format!("{mode}; the audio is {audio}{frames}")
 }
 
 /// One judged stream: where it went, its counts, what its listener missed

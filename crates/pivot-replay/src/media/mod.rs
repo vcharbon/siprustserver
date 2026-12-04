@@ -10,7 +10,8 @@
 //! - `fold`: what a leg's endpoint does, folded over what its recording
 //!   tells: what to play, where to, and when it ends; pure.
 //! - `director`: the endpoints bound before the run, and the tap that feeds
-//!   each leg's fold and does what it answers.
+//!   each leg's fold and does what it answers. `voice`: what each endpoint
+//!   says and where that audio comes from.
 //! - `figures`: what came out, per leg and direction, off the trace: sent,
 //!   heard, the cut at the start and the loss after it, banded.
 //! - `report`: the media rules over the trace, `media.json` in the bundle,
@@ -33,4 +34,5 @@ pub mod report;
 mod said;
 pub mod script;
 pub mod tape;
+pub mod voice;
 pub mod wave;

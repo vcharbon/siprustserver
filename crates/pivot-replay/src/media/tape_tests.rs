@@ -22,11 +22,15 @@ const VOICE: i16 = 1000;
 /// The packets Alice sends: 200 ms at 20 ms.
 const PACKETS: u16 = 10;
 
-/// The PCMU packet `seq` of `ssrc` at `timestamp`, its 160 octets `octet`.
-fn seen(ssrc: u32, seq: u16, timestamp: u32, octet: u8) -> Seen {
+/// The telephone-event payload type Alice sends events with (RFC 4733).
+const EVENT_TYPE: u8 = 101;
+
+/// The packet `seq` of `ssrc` at `timestamp`, of payload type `pt`,
+/// carrying `payload`.
+fn packet(pt: u8, ssrc: u32, seq: u16, timestamp: u32, payload: &[u8]) -> Seen {
     let header = RtpHeader {
         marker: false,
-        payload_type: PayloadType::new(0).unwrap(),
+        payload_type: PayloadType::new(pt).unwrap(),
         seq: Seq::new(seq),
         timestamp: Timestamp::new(timestamp),
         ssrc: Ssrc::new(ssrc),
@@ -35,8 +39,13 @@ fn seen(ssrc: u32, seq: u16, timestamp: u32, octet: u8) -> Seen {
         padding: 0,
     };
     let mut buf = [0u8; 256];
-    let len = header.write(&[octet; 160], &mut buf).unwrap();
+    let len = header.write(payload, &mut buf).unwrap();
     Seen::of(&buf[..len])
+}
+
+/// The PCMU packet `seq` of `ssrc` at `timestamp`, its 160 octets `octet`.
+fn seen(ssrc: u32, seq: u16, timestamp: u32, octet: u8) -> Seen {
+    packet(0, ssrc, seq, timestamp, &[octet; 160])
 }
 
 fn record(stamp: u64, from: &str, to: &str, seen: Seen) -> MediaRecord {
@@ -120,6 +129,92 @@ fn frames(samples: &[i16]) -> String {
             _ => '?',
         })
         .collect()
+}
+
+/// Alice's packets, the relay's copies to Bob and his tape, each added in
+/// the order it came.
+struct Relay {
+    records: Vec<MediaRecord>,
+    tape: Tape,
+}
+
+impl Relay {
+    /// Alice sends `kinds` in order, packet n at timestamp 160 n: `a` a
+    /// PCMU packet of octets 0x80, `e` a telephone event of digit 1 lasting
+    /// 160 ticks.
+    fn sending(kinds: &str) -> Self {
+        let records = kinds
+            .chars()
+            .zip(0u16..)
+            .map(|(kind, seq)| {
+                let timestamp = 160 * u32::from(seq);
+                let seen = match kind {
+                    'a' => seen(ALICE_SSRC, seq, timestamp, 0x80),
+                    _ => packet(EVENT_TYPE, ALICE_SSRC, seq, timestamp, &[1, 10, 0, 160]),
+                };
+                record(0, ALICE, RELAY_A, seen)
+            })
+            .collect();
+        Self { records, tape: Tape::default() }
+    }
+
+    /// The relay hands Bob Alice's packet `seq` as PCMU of octets `octet`,
+    /// and his tape holds it as samples `sample`.
+    fn hands(&mut self, seq: u16, octet: u8, sample: i16) {
+        let timestamp = 160 * u32::from(seq);
+        self.records.push(record(0, RELAY_B, BOB, seen(ALICE_SSRC, seq, timestamp, octet)));
+        self.tape.packets.push(on_tape(ALICE_SSRC, seq, timestamp, sample));
+    }
+
+    /// The stream's span and what Bob heard of it, by packet time.
+    fn heard(self) -> (u64, String) {
+        let records = self
+            .records
+            .into_iter()
+            .zip(1u64..)
+            .map(|(record, stamp)| MediaRecord { stamp, at_ms: stamp, ..record })
+            .collect();
+        let mut runs = runs(10_000);
+        runs[1].tape = self.tape;
+        let (span, heard) = Cell { trace: MediaTrace::new(records), runs }.heard();
+        (span, frames(&heard))
+    }
+}
+
+#[test]
+fn a_copy_taken_with_another_payload_beside_a_faithful_one_is_silence_whichever_came_first() {
+    let mut after = Relay::sending("aaaaaaaaaa");
+    for seq in 0..PACKETS {
+        after.hands(seq, 0x80, VOICE);
+    }
+    after.hands(4, 0x10, -7);
+    assert_eq!(after.heard().1, "vvvv.vvvvv", "the other payload after the faithful copy");
+    let mut before = Relay::sending("aaaaaaaaaa");
+    before.hands(4, 0x10, -7);
+    for seq in 0..PACKETS {
+        before.hands(seq, 0x80, VOICE);
+    }
+    assert_eq!(before.heard().1, "vvvv.vvvvv", "the other payload before the faithful copy");
+}
+
+#[test]
+fn a_packet_heard_twice_and_out_of_order_stands_once_at_its_place() {
+    let mut relay = Relay::sending("aaaaaaaaaa");
+    for seq in [9, 3, 8, 7, 6, 5, 4, 3, 2, 1, 0] {
+        relay.hands(seq, 0x80, VOICE);
+    }
+    assert_eq!(relay.heard(), (1600, "vvvvvvvvvv".to_string()));
+}
+
+#[test]
+fn an_event_s_span_is_silence_and_the_file_runs_to_the_last_packet_sent() {
+    let mut relay = Relay::sending("aaaaeeaaaaee");
+    for (seq, kind) in (0u16..).zip("aaaaeeaaaaee".chars()) {
+        if kind == 'a' {
+            relay.hands(seq, 0x80, VOICE);
+        }
+    }
+    assert_eq!(relay.heard(), (1760, "vvvv..vvvv.".to_string()), "to the last event's timestamp");
 }
 
 #[test]

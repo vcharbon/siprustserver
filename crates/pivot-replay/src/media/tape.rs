@@ -1,16 +1,23 @@
 //! What a stream's listener heard, placed on the stream's own media clock.
 //!
 //! A stream is taped where it played, a leg of its call has an endpoint to
-//! hear it, and it is not opaque: from its first packet sent to the end of
-//! its last G.711 one, each packet its listener's tape holds is placed at
-//! its timestamp less the first packet's, and every other sample is
-//! silence, so that a cut at the start and every loss are heard as such.
+//! hear it, and it is not opaque. Its file runs from its first packet sent
+//! to its last: a G.711 packet ends past its samples, any other (a
+//! telephone event) at its timestamp, the trace keeping no event's
+//! duration, so that a closing event's own length is not in the file. Each
+//! packet its listener's tape holds is placed at its timestamp less the
+//! first packet's, and every other sample is silence, an event's span
+//! included, so that a cut at the start and every loss are heard as such.
+//!
 //! Only what the stream's own player sent is placed: a taped packet is used
 //! where its source, sequence number and timestamp are a packet the stream
 //! sent (the matching of [`super::figures`]) and the cell's trace shows the
 //! listener taking it, every copy with the payload that packet was sent
-//! with. The system's
-//! own sources, anything it renumbered or rewrote, are never placed. Pure.
+//! with. The system's own sources, anything it renumbered or rewrote, are
+//! never placed. The payload is compared by its 64-bit FNV-1a hash, which
+//! resists no forgery: a relay crafting a colliding payload on purpose is
+//! outside what this holds, and a payload type changed alone has the
+//! player's own octets decoded with the other law. Pure.
 
 use std::collections::BTreeMap;
 
@@ -59,15 +66,15 @@ pub fn taped<'t>(figures: &Figures, trace: &'t MediaTrace, runs: &'t [LegRun]) -
 }
 
 impl Taped<'_> {
-    /// The samples from its first packet sent to the end of its last G.711
-    /// one.
+    /// The samples from its first packet sent to the end of its last: a
+    /// G.711 packet's past its samples, any other's at its timestamp.
     pub fn span(&self) -> u64 {
         let Some(origin) = self.origin() else { return 0 };
         self.sent
             .iter()
             .filter_map(|record| {
-                let len = audio_len(record)?;
-                Some(offset(origin, numbered(record)?.2)?.saturating_add(len))
+                let at = offset(origin, numbered(record)?.2)?;
+                Some(at.saturating_add(audio_len(record).unwrap_or(0)))
             })
             .max()
             .unwrap_or(0)

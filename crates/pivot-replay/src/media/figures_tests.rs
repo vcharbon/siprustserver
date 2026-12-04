@@ -6,6 +6,7 @@ use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
 
 use crate::media::fold::Stated;
 use crate::media::plan::{LegPlan, Played};
+use crate::media::voice::Voice;
 
 const ALICE: &str = "127.0.0.2:40000";
 const BOB: &str = "127.0.0.3:40002";
@@ -74,6 +75,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
     vec![
         LegRun {
             plan: plan("A", vec![played(stream)]),
+            voice: Voice::Synthetic,
             local: addr(ALICE),
             stated: stated(RELAY_A),
             starts: vec![Start::Played {
@@ -89,6 +91,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
         },
         LegRun {
             plan: plan("B", Vec::new()),
+            voice: Voice::Synthetic,
             local: addr(BOB),
             stated: stated(RELAY_B),
             starts: Vec::new(),

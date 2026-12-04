@@ -20,7 +20,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use media_harness::player::{Player, PlayerConfig, Script, Sent, Tape, Verb};
-use media_harness::{reference_clip, ClipName};
 use pivot_interpreter::{Booking, Dir, LegTap};
 use scenario_harness::AgentBinder;
 use sip_clock::Clock;
@@ -29,14 +28,12 @@ use tokio::task::JoinHandle;
 use super::fold::{Act, LegFold, Start, Stated};
 use super::plan::LegPlan;
 use super::script::script;
+use super::voice::{self, Voice};
 use crate::Failure;
 
 /// How many port pairs past the book's next one a leg's endpoint tries
 /// before the cell is refused.
 const PAIRS_TRIED: u16 = 64;
-
-/// The voices the legs say, in the document's leg order, round.
-const VOICES: [ClipName; 3] = [ClipName::Alice, ClipName::Bob, ClipName::Charlie];
 
 /// The shortest report interval (RFC 3550 §6.2).
 const MIN_REPORT_INTERVAL: Duration = Duration::from_secs(5);
@@ -45,6 +42,8 @@ const MIN_REPORT_INTERVAL: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegRun {
     pub plan: LegPlan,
+    /// Where the audio its endpoint said came from.
+    pub voice: Voice,
     /// Where the endpoint sent and took the leg's media.
     pub local: SocketAddr,
     /// Each address the system stated on the leg, in order.
@@ -63,7 +62,8 @@ pub struct LegRun {
 struct Leg {
     local: SocketAddr,
     player: Mutex<Option<Player>>,
-    voice: Vec<i16>,
+    said: Vec<i16>,
+    voice: Voice,
     fold: Mutex<LegFold>,
     /// Each play started, by stream: what it sent once it is over.
     plays: Mutex<Vec<(usize, JoinHandle<Sent>)>>,
@@ -89,7 +89,7 @@ impl Leg {
                     let Some(played) = fold.plan().plays.iter().find(|p| p.index == index) else {
                         continue;
                     };
-                    let shape = script(&played.stream, played.ptime_ms, &self.voice);
+                    let shape = script(&played.stream, played.ptime_ms, &self.said);
                     let shape = if restart {
                         shape
                             .verbs()
@@ -154,8 +154,10 @@ impl Director {
             let (player, local) = bound(binder, &plan, ip, next_port, taping).await?;
             next_port = local.port().saturating_add(2);
             let name = plan.leg.clone();
+            let (said, voice) = voice::of_leg(at);
             let leg = Leg {
-                voice: reference_clip(VOICES[at % VOICES.len()]),
+                said,
+                voice,
                 local,
                 player: Mutex::new(Some(player)),
                 fold: Mutex::new(LegFold::new(plan)),
@@ -189,7 +191,7 @@ impl Director {
         for leg in self.inner.legs.values() {
             let player = leg.player().take();
             let tape = match &player {
-                Some(player) if self.inner.taping => player.heard().tape,
+                Some(player) if self.inner.taping => player.take_tape(),
                 Some(_) | None => Tape::default(),
             };
             drop(player);
@@ -211,6 +213,7 @@ impl Director {
             }
             runs.push(LegRun {
                 plan: fold.plan().clone(),
+                voice: leg.voice,
                 local: leg.local,
                 stated: fold.stated().to_vec(),
                 starts,

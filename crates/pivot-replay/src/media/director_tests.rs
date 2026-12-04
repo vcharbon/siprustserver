@@ -41,10 +41,12 @@ async fn director_at(
     let plan = crate::media::fold::tests::fold(0).plan().clone();
     let rtp = net.bind_udp(BindUdpOpts::new(local, 1024)).await.unwrap();
     let player = Player::new(rtp, config(&plan, local, taping)).unwrap();
+    let (said, voice) = voice::of_leg(0);
     let leg = Leg {
         local,
         player: Mutex::new(Some(player)),
-        voice: reference_clip(ClipName::Alice),
+        said,
+        voice,
         fold: Mutex::new(LegFold::new(plan)),
         plays: Mutex::default(),
     };
@@ -145,6 +147,7 @@ async fn finish_hands_back_what_an_endpoint_heard_where_it_tapes_and_nothing_whe
             .collect();
         let want = if taping { vec![(7, 1, 160, 160), (7, 2, 320, 160)] } else { Vec::new() };
         assert_eq!(taped, want, "taping: {taping}");
+        assert_eq!(runs[0].voice, Voice::Synthetic, "the source of what the leg said");
     }
 }
 
