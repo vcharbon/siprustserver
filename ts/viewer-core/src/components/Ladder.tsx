@@ -8,6 +8,7 @@ import { callSlotClass } from "../layout/calls.ts"
 import type { DialogTag } from "../layout/dialogs.ts"
 import type { Block, BlockBranch, LadderLayout, LadderEvent, Lifeline, MessageEvent } from "../layout/model.ts"
 import { isMessageEvent } from "../layout/model.ts"
+import { MEDIA_BAR } from "../flows/media-layout.ts"
 import { decorationBadges } from "./decoration-text.ts"
 import { MediaRows } from "./MediaRows.tsx"
 
@@ -282,6 +283,15 @@ const DialogBeads = ({ event }: { event: MessageEvent }): JSX.Element | null => 
   )
 }
 
+/** The x of the text right of a message whose rightmost end is `x`: past the stream bars beside that lane, where any stand. */
+const besideX = (layout: LadderLayout, x: number): number =>
+  Math.max(
+    x + 12,
+    ...(layout.media?.bars ?? [])
+      .filter((bar) => bar.x > x && bar.x < x + layout.options.laneWidth / 2)
+      .map((bar) => bar.x + MEDIA_BAR.width + 6)
+  )
+
 /**
  * A ruling, banded across the row it was made at and named in the gutter.
  *
@@ -293,7 +303,7 @@ const MarkBand = (
 ): JSX.Element => (
   <g className={`fv-mark fv-mark-${mark.tone}`}>
     <rect x={0} y={event.y - 19} width={layout.width} height={38} className="fv-mark-band" />
-    <text x={Math.max(event.x1, event.x2) + 12} y={event.y + 17} className="fv-mark-label">
+    <text x={besideX(layout, Math.max(event.x1, event.x2))} y={event.y + 17} className="fv-mark-label">
       {mark.text}
       <title>{mark.title}</title>
     </text>
@@ -349,7 +359,7 @@ const Arrow = (
         ].filter(Boolean).join(" · ")}
       </text>
       {badges.length > 0 && (
-        <text x={Math.max(event.x1, event.x2) + 12} y={event.y + 4} className="fv-arrow-badges">
+        <text x={besideX(layout, Math.max(event.x1, event.x2))} y={event.y + 4} className="fv-arrow-badges">
           {badges.map((badge) => badge.text).join("  ")}
           <title>{badges.map((badge) => `${badge.text}: ${badge.title}`).join("\n")}</title>
         </text>

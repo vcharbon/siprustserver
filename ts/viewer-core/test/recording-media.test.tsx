@@ -434,6 +434,22 @@ describe("a stream's labels on a long call", () => {
   })
 })
 
+describe("a message's time beside a lane with stream bars", () => {
+  it("stands right of the bars, and where no bar stands where it always stood", () => {
+    const heard = layoutOf(streams(runReport([{ ...ALICE_TALKS, last_heard_ms: 584 }, BOB_TALKS, BOB_NEVER])))
+    const [, sut, bob] = heard.lifelines.map((lifeline) => lifeline.x ?? 0)
+    const barsRight = Math.max(...(heard.media?.bars ?? []).filter((bar) => bar.x > bob!).map((bar) => bar.x + 6))
+    const badgeXs = [...renderToStaticMarkup(<Ladder layout={heard} />).matchAll(/<text x="([\d.]+)"[^>]*class="fv-arrow-badges"/g)]
+      .map((match) => Number(match[1]))
+    expect(badgeXs.filter((x) => x > bob!).every((x) => x > barsRight)).toBe(true)
+    expect(badgeXs).toContain(sut! + 12)
+    const plain = buildRecordingLayout(parseRecording(runRecording()), { document: runDocument(), title: "run" })
+    const plainXs = [...renderToStaticMarkup(<Ladder layout={plain} />).matchAll(/<text x="([\d.]+)"[^>]*class="fv-arrow-badges"/g)]
+      .map((match) => Number(match[1]))
+    expect(plainXs).toContain(bob! + 12)
+  })
+})
+
 describe("a leg named as an object's own key", () => {
   it("has no lane, its stream not drawn and said so, nothing drawn at no number", () => {
     const strange = runStream({ from_leg: "constructor", to_leg: "toString" })
