@@ -1,8 +1,10 @@
 //! The description the port writes: every static audio payload type of the
-//! RTP/AVP profile listed (RFC 3551 §6), so the relay counts none of them
-//! among its errors; the placeholder, a party's stream with and without its
-//! RTCP address, IPv6, each direction; each one read back by `sip-message`.
+//! RTP/AVP profile listed (RFC 3551 §6), and in the opening's offer every
+//! dynamic number too (RFC 3551 §3), so the relay counts none of them among
+//! its errors; the placeholder, a party's stream with and without its RTCP
+//! address, IPv6, each direction; each one read back by `sip-message`.
 
+use std::collections::BTreeSet;
 use std::net::SocketAddr;
 
 use rtpengine_ng::description::{self, Direction, Stream, PLACEHOLDER_PORT};
@@ -20,6 +22,27 @@ fn the_placeholder_is_the_unspecified_address_on_port_9_listing_every_static_aud
     );
     assert_eq!(PLACEHOLDER_PORT, 9);
     let read = anchored_stream(description::placeholder().as_bytes()).unwrap();
+    assert_eq!(read.address, None);
+}
+
+#[test]
+fn the_opening_offer_is_the_placeholder_listing_every_dynamic_number_too_with_no_map() {
+    let offer = description::opening_offer();
+    assert_eq!(
+        offer,
+        "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n\
+         m=audio 9 RTP/AVP 0 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 96 97 98 99 100 101 102 \
+         103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 \
+         124 125 126 127\r\n"
+    );
+    let doc = sip_message::parse_sdp_body(offer.as_bytes()).unwrap();
+    let [media] = doc.media.as_slice() else { panic!("one stream: {offer}") };
+    let numbers: Vec<u8> = media.formats.iter().map(|format| format.parse().unwrap()).collect();
+    let distinct: BTreeSet<u8> = numbers.iter().copied().collect();
+    assert_eq!(distinct.len(), numbers.len(), "a number listed twice: {numbers:?}");
+    assert_eq!(numbers.len(), 49);
+    assert!(numbers.iter().all(|number| *number <= 127), "{numbers:?}");
+    let read = anchored_stream(offer.as_bytes()).unwrap();
     assert_eq!(read.address, None);
 }
 

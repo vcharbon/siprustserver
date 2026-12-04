@@ -1,4 +1,5 @@
-//! The port's commands against the scripted relay: the opening pair, a far
+//! The port's commands against the scripted relay: the opening pair, its
+//! offer listing every static audio type and every dynamic number, a far
 //! address of each side, a session not held, a release and its report, the
 //! relay's silence at an opening and at a command, the cookie of a retry,
 //! and a list.
@@ -13,7 +14,7 @@ use b2bua::anchor::{
 };
 use media_relay_rtpengine::{Count, Queried, Settings, Statistics, TagStatistics};
 
-use crate::relay::{at, described, Bench, Received, BIND, CONTROL, MEDIA, OK, UNKNOWN};
+use crate::relay::{at, described, s, Bench, Received, BIND, CONTROL, MEDIA, OK, UNKNOWN};
 use crate::statistics::{reply, stream, tag};
 
 const SESSION: &str = "example-1";
@@ -55,8 +56,8 @@ async fn unanswered(
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_opening_is_a_placeholder_offer_then_answer_its_grant_their_ports_at_the_media_address()
-{
+async fn an_opening_offers_every_audio_type_then_answers_the_placeholder_its_grant_their_ports_at_the_media_address(
+) {
     let bench = Bench::new().await;
     let (grant, offer, answer) = opened(&bench).await;
     assert_eq!(
@@ -71,10 +72,23 @@ async fn an_opening_is_a_placeholder_offer_then_answer_its_grant_their_ports_at_
     assert_eq!(offer.text("from-tag").as_deref(), Some("caller"));
     assert_eq!(offer.texts("replace"), Some(vec!["zero address".to_owned()]));
     assert_eq!(offer.texts("direction"), None);
-    assert!(offer
-        .text("sdp")
-        .unwrap()
-        .contains("c=IN IP4 0.0.0.0\r\nt=0 0\r\nm=audio 9 RTP/AVP 0 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18\r\n"));
+    let offered = offer.text("sdp").unwrap();
+    assert!(
+        offered.ends_with(
+            "c=IN IP4 0.0.0.0\r\nt=0 0\r\nm=audio 9 RTP/AVP 0 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 \
+             96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 \
+             118 119 120 121 122 123 124 125 126 127\r\n"
+        ),
+        "{offered}"
+    );
+    assert!(!offered.contains("a=rtpmap"), "{offered}");
+    let answered = answer.text("sdp").unwrap();
+    assert!(
+        answered.ends_with(
+            "c=IN IP4 0.0.0.0\r\nt=0 0\r\nm=audio 9 RTP/AVP 0 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18\r\n"
+        ),
+        "{answered}"
+    );
     assert_eq!(answer.command(), "answer");
     assert_eq!(
         (answer.text("from-tag"), answer.text("to-tag")),
@@ -89,6 +103,24 @@ async fn an_opening_is_a_placeholder_offer_then_answer_its_grant_their_ports_at_
         assert_eq!(request.text("endpoint-learning").as_deref(), Some("off"));
     }
     assert_ne!(offer.cookie(), answer.cookie());
+    assert_eq!(bench.port.counters().granted, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_opening_reads_its_port_from_a_reply_that_maps_each_offered_dynamic_type_with_no_name() {
+    let bench = Bench::new().await;
+    let port = bench.port.clone();
+    let open = tokio::spawn(async move { port.open(&Open::new(SESSION, "pair-1")).await });
+    let offer = bench.next().await;
+    let sdp =
+        "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 41234 RTP/AVP 0 18 96 127\r\n\
+               c=IN IP4 192.0.2.10\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:18 G729/8000\r\n\
+               a=rtpmap:96 /0\r\na=rtpmap:127 /0\r\na=sendonly\r\na=rtcp:41235\r\n";
+    bench.reply(&offer, &format!("d{}{}{}{}e", s("sdp"), s(sdp), s("result"), s("ok"))).await;
+    let answer = bench.next().await;
+    bench.reply(&answer, &described(43210)).await;
+    let grant = open.await.unwrap().unwrap();
+    assert_eq!(grant.callee, SocketAddr::new(MEDIA, 41234));
     assert_eq!(bench.port.counters().granted, 1);
 }
 
