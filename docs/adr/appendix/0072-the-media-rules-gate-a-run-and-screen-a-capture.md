@@ -140,14 +140,14 @@ packet's source.
   alone, they are a limit (above). A dialog displaced stands aside from that instant, and one
   ended by its 199 or by a failure final to the INVITE leaves the session: what its fork sends
   after is `media-lifetime` / after-end.
-- **The caller of a forked INVITE before the 2xx.** The relay states one early dialog of its own
-  to her for each fork, each at its side toward her; which one the relay attached she cannot
-  see. She is charged `media-direction` only where no live early dialog of her leg lets her
-  send, each by its own answer narrowed by its own `P-Early-Media` (a dialog that a 199 ended no
-  longer lets her); from the 2xx's delivery the answering dialog alone does. What the relay owes
-  and withholds on its side toward her follows the dialog attached on her leg: one aside there
-  (`inactive`, say) withholds nothing, so a gap in the relay's copies toward her gates, and one
-  displaced owes nothing.
+- **The caller of a forked INVITE before the 2xx.** The relay states two early dialogs of its own
+  to alice, relay-a1 at 210 and relay-a2 at 260, each at its side toward her; relay-a2's
+  `P-Early-Media: inactive` puts it in force by its rank. Alice sends at 600: relay-a1, live,
+  lets her, so she is charged nothing (§4); once relay-a1's 199 ended it, she is charged
+  `media-direction`; from the 2xx's delivery the answering dialog alone lets her. Fork A's
+  packets toward her that the relay keeps meanwhile follow relay-a2, the dialog attached on her
+  leg, which withholds them: dropped, a note (§8). Were relay-a1 attached and relay-a2 aside, the
+  gap the relay's copies toward her show would gate.
 - **A 2xx that answers otherwise than the early answer** (a `P-Early-Media` other than
   `sendrecv`, another dialog winning, another description): the 2xx opens an exchange at its
   own send. Until then the early answer in force holds, settled from its delivery plus the
