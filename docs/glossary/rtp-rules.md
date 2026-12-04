@@ -38,8 +38,8 @@ What the rules against the signalling read: each session's exchanges, in the ord
 were sent, and its end (the end that ended it, sent and delivered). A description names its
 author (its dialog end), when it was sent and delivered, where its author receives RTP and RTCP,
 its direction and its payload types. The caller fills it; the crate reads no SIP and no SDP. A
-harness reads it off its recorded SIP: one session per Call-ID, the first audio stream on a port
-other than 0 of each SDP body, every copy of one message folded into one.
+harness reads it off its recorded SIP: one session per Call-ID, the first audio stream of each
+SDP body, every copy of one message folded into one.
 
 **Exchange (of the media rules)**:
 An offer and its outcome: answered, refused or pending (RFC 3264). An answer puts both

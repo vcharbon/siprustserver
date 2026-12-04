@@ -46,9 +46,9 @@ whether a capture is fit to replay. The SIP rules (`rfc-rules`) read SIP alone.
    nothing; while it waits, its offerer may already receive at its new address and the answerer
    send there. The session ends for the BYE's sender at its send (RFC 3261 §15.1.1) and for the
    other end at its delivery.
-5. **The harness pairs offers with answers.** One session per Call-ID; the first audio stream on
-   a port other than 0 of each SDP body (one on port 0 is refused, RFC 3264 §6), and the
-   `P-Early-Media` direction of its media line (RFC 5009 §8: by the
+5. **The harness pairs offers with answers.** One session per Call-ID; the first audio stream of
+   each SDP body, on whatever port (an answer's streams are its offer's by position, RFC 3264
+   §6), and the `P-Early-Media` direction of its media line (RFC 5009 §8: by the
    message's own description, else by the initial offer's); every copy of one message (a proxy's
    forward, a retransmission of its author's latest message in the dialog) folded into one, sent
    at its author's send and delivered at its taker's first receipt, so a proxy states nothing.

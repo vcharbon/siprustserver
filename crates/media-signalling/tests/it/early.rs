@@ -271,9 +271,10 @@ fn refused_first(description: String) -> String {
 /// An offer whose first audio stream is on port 0, and a 183 that refuses
 /// it and answers the second at 5004, its `P-Early-Media` stating
 /// `sendonly` for the second media line: the stream read is the first
-/// audio stream with a port.
+/// audio line of each, refused, whose answer states no address; the second
+/// stream answers another offered stream (RFC 3264 §6) and is not read.
 #[test]
-fn a_stream_on_port_0_is_refused_and_the_next_audio_stream_is_read() {
+fn the_first_audio_line_is_read_where_it_is_refused() {
     let offer = refused_first(sdp(49170).replace("198.51.100.20", "192.0.2.10"));
     let start = "INVITE sip:b@example.com SIP/2.0";
     let invite = message(start, (ALICE, &callee("")), "1 INVITE", &[], Some(offer));
@@ -281,7 +282,10 @@ fn a_stream_on_port_0_is_refused_and_the_next_audio_stream_is_read() {
     let start = "SIP/2.0 183 Progress";
     let answer = refused_first(sdp(5004));
     let progress = message(start, (ALICE, &callee("fork-a")), "1 INVITE", &lines, Some(answer));
-    assert_eq!(held(&in_force(&[invite, progress])), ("fork-a", at(5004), Direction::SendOnly));
+    let exchanges = exchanges(&[invite, progress]);
+    assert_eq!(exchanges.first().map(|x| x.offer.rtp), Some(None));
+    let answered = exchanges.iter().filter_map(Exchange::answer);
+    assert_eq!(answered.filter_map(|a| a.rtp).count(), 0, "{exchanges:#?}");
 }
 
 /// Fork A claims early media; fork B answers at 20 and stands aside, then

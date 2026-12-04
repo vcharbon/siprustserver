@@ -57,7 +57,7 @@ reader's threshold (100 ms by default); the stop.
 ## A capture's media
 
 **Media statement**:
-The first audio stream on a port other than 0 of one description, as one message of a capture's leg carried it
+The first audio stream of one description, as one message of a capture's leg carried it
 (`sip_pcap::media::Statement`): the leg, the message, its hop, its instant, its author (the
 caller when its own tag is the From tag of the initial INVITE seen at its hop, else the callee) and what the
 stream states (its RTP and RTCP addresses, direction, payload types and `rtpmap`s). A datagram of

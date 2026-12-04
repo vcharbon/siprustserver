@@ -90,6 +90,10 @@ packet's source.
 - **An address that is no IP literal** (a domain name, RFC 4566 §5.7) states no address the
   rules read: the dialog keeps the one it stated before, where the B2BUA's anchor takes the
   answer as a new one.
+- **An offer whose first audio line is on port 0.** The rules read each description's first
+  audio line, an answer's streams being its offer's by position (RFC 3264 §6), where the
+  B2BUA's anchor carries the first audio stream on a port: such a call's media is read as
+  refused.
 - **A sender's session.** A packet belongs to the session live for its sender at its send: of
   the sessions whose ends state its two addresses, one holding both in force then and not ended
   past the grace, before an ended one. A later call from the addresses an ended call stated is

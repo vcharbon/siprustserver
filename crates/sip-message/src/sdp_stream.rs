@@ -1,8 +1,7 @@
-//! The audio stream of a description a check of the media it negotiates
-//! reads, its first on a port other than 0 (a stream on port 0 is refused,
-//! RFC 3264 §6): where its author receives RTP and RTCP, its direction, and
-//! its payload types with their `rtpmap`s. Tooling only, behind the `sniff`
-//! feature.
+//! The first audio stream of a description, as a check of the media it
+//! negotiates reads it: where its author receives RTP and RTCP, its
+//! direction, and its payload types with their `rtpmap`s. Tooling only,
+//! behind the `sniff` feature.
 
 use std::net::SocketAddr;
 
@@ -36,16 +35,12 @@ pub struct StatedStream {
     pub rtpmaps: Vec<(u8, String, u32)>,
 }
 
-/// The first audio stream `body` describes on a port other than 0, else,
-/// every one refused (RFC 3264 §6), its first audio stream; `None` where it
-/// is no description or describes no audio stream.
+/// The first audio stream `body` describes, on whatever port, or `None`
+/// where it is no description or describes no audio stream.
 pub fn first_audio_stream(body: &[u8]) -> Option<StatedStream> {
     let doc = parse_sdp_body(body)?;
-    let audio = |(_, m): &(usize, &MediaLine)| m.r#type.eq_ignore_ascii_case("audio");
-    let with_a_port =
-        |line: &(usize, &MediaLine)| audio(line) && line.1.port.is_some_and(|port| port != 0);
-    let mut lines = doc.media.iter().enumerate();
-    let (media_line, media) = lines.clone().find(with_a_port).or_else(|| lines.find(audio))?;
+    let (media_line, media) =
+        doc.media.iter().enumerate().find(|(_, m)| m.r#type.eq_ignore_ascii_case("audio"))?;
     let rtp = rtp_address(media, doc.c_line.as_deref());
     let payload_types: Vec<u8> =
         media.formats.iter().filter_map(|f| f.parse::<u8>().ok()).filter(|pt| *pt <= 127).collect();
