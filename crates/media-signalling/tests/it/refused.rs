@@ -7,8 +7,8 @@
 use rtp_rules::{Kind, Report};
 
 use crate::judged::{
-    addr, failing, judged, kept, sdp, signalling, spurt, ALICE, ALICE_LEG, ALICE_SESSION, FORK_A,
-    RELAY_LEG, RELAY_SESSION, SIDE_A, SIDE_B,
+    addr, failing, judged, kept, relayed, sdp, signalling, spurt, ALICE, ALICE_LEG, ALICE_SESSION,
+    FORK_A, RELAY_LEG, RELAY_SESSION, SIDE_A, SIDE_B,
 };
 
 /// A description at `ip` whose only audio stream is refused.
@@ -40,6 +40,34 @@ fn a_fork_refusing_the_audio_stream_leaves_the_relay_owing_the_one_attached() {
     let report = judged(spurt(FORK_A, SIDE_B, 0xa, (600, 700)), signalling, true);
     assert_eq!(failing(&report), [(Kind::PassThroughNotForwarded, addr(SIDE_B))]);
     assert_eq!(kept(&report), [(Kind::PassThroughNotForwarded, addr(FORK_A), 5)]);
+}
+
+/// Fork A's 183 at 100 states its stream and is attached for side B; fork
+/// B's reliable 183 at 300 refuses the only audio stream (RFC 3262: its
+/// answer), and fork B's 200 at 1000 repeats no description: fork B won
+/// with that refusal, so nothing is in force for side B. The relay that
+/// still sends alice's media to fork A from 1500 is charged.
+#[test]
+fn a_fork_winning_with_the_refusal_its_reliable_183_answered_leaves_nothing_in_force() {
+    let to_b = "<sip:b@example.com>;tag=fork-b";
+    let reliable = ["Require: 100rel", "RSeq: 1"];
+    let signalling = signalling(&[
+        (ALICE_SESSION, ALICE_LEG.invite(ALICE), 0),
+        (RELAY_SESSION, RELAY_LEG.invite(SIDE_B), 1),
+        (RELAY_SESSION, RELAY_LEG.response("183 Progress", "fork-a", &[], Some(FORK_A)), 100),
+        (ALICE_SESSION, ALICE_LEG.response("183 Progress", "relay-a", &[], Some(SIDE_A)), 210),
+        (
+            RELAY_SESSION,
+            RELAY_LEG.carrying("SIP/2.0 183 Progress", to_b, &reliable, refusing("198.51.100.30")),
+            300,
+        ),
+        (RELAY_SESSION, RELAY_LEG.response("200 OK", "fork-b", &[], None), 1000),
+    ]);
+    let alice = spurt(ALICE, SIDE_A, 0xa, (1500, 1600));
+    let to_fork_a = relayed(&alice, SIDE_B, FORK_A);
+    let report = judged([alice, to_fork_a].concat(), signalling, true);
+    let charged = [(Kind::AddressNotInForce, addr(SIDE_B))];
+    assert_eq!(failing(&report), charged, "{:#?}", report.findings());
 }
 
 /// Alice's leg alone: her INVITE at 0, then `answers`, each at its instant.
