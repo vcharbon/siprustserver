@@ -28,7 +28,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rtp_rules::{Description, Ending, Exchange, Instants, Opening, Outcome, Session};
+use rtp_rules::{Description, Ending, Exchange, Opening, Outcome, Session};
 use sip_message::sdp_doc::SdpDirection;
 use sip_message::sniff;
 
@@ -185,7 +185,7 @@ impl Rounds {
         }
         let aside = at_message(aside, message);
         self.held.insert(dialog, aside.clone());
-        self.push_unfollowed(index, aside, None, None);
+        self.push_unfollowed(index, aside, None);
     }
 
     /// The early dialogs `tags` of the `index`th offer lost their place at
@@ -219,28 +219,22 @@ impl Rounds {
             }
         }
         for answer in answers {
-            let (dialog_ended, offer_answered) = match lost {
+            let dialog_ended = match lost {
                 Lost::Displaced => {
                     self.held.insert((index, answer.party.clone()), answer.clone());
-                    (None, None)
+                    None
                 }
-                Lost::Ended(by) => (Some(Ending { by: by.to_string(), at: message.at }), None),
-                Lost::Outanswered => (None, Some(message.at)),
+                Lost::Ended(by) => Some(Ending { by: by.to_string(), at: message.at }),
+                Lost::Outanswered => None,
             };
-            self.push_unfollowed(index, answer, dialog_ended, offer_answered);
+            self.push_unfollowed(index, answer, dialog_ended);
         }
     }
 
     /// An exchange of the `index`th offer that holds `answer`'s author
-    /// alone, its dialog ended and the offer finally answered where
-    /// `dialog_ended` and `offer_answered` say so.
-    fn push_unfollowed(
-        &mut self,
-        index: usize,
-        answer: Description,
-        dialog_ended: Option<Ending>,
-        offer_answered: Option<Instants>,
-    ) {
+    /// alone, its dialog ended where `dialog_ended` says so. The 2xx that
+    /// answers the offer states it finally answered ([`Rounds::close_early`]).
+    fn push_unfollowed(&mut self, index: usize, answer: Description, dialog_ended: Option<Ending>) {
         let Some(offer) = self.session.exchanges.get(index).map(|e| e.offer.clone()) else {
             return;
         };
@@ -249,7 +243,7 @@ impl Rounds {
             outcome: Outcome::Answered(answer),
             opening: Opening::Unfollowed,
             dialog_ended,
-            offer_answered,
+            offer_answered: None,
         });
     }
 

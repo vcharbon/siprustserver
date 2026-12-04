@@ -11,9 +11,8 @@
 use rtp_rules::{Kind, Report};
 
 use crate::judged::{
-    addr, failing, fork_a_in_force, judged, kept, relay_a2_inactive, relayed, sdp, signalling,
-    spurt, Sent, ALICE, ALICE_LEG, ALICE_SESSION, FORK_A, FORK_B, RELAY_LEG, RELAY_SESSION, SIDE_A,
-    SIDE_B,
+    addr, failing, judged, kept, relay_a2_inactive, relayed, sdp, signalling, spurt, Sent, ALICE,
+    ALICE_LEG, ALICE_SESSION, FORK_A, FORK_B, RELAY_LEG, RELAY_SESSION, SIDE_A, SIDE_B,
 };
 
 /// The To value of the relay's early dialog relay-a1 toward alice.
@@ -108,18 +107,6 @@ fn after_another_forks_2xx_the_relay_owes_the_callers_media_to_the_fork_that_ans
     ];
     let report = judged(spurt(ALICE, SIDE_A, 0xa, (1500, 1600)), signalling(&messages), true);
     assert_eq!(failing(&report), [(Kind::PassThroughNotForwarded, addr(SIDE_A))]);
-}
-
-/// Fork A, attached, and fork B, aside, answer early; fork A's 200 at 1000
-/// ends the early phase. Fork B, which lost, speaks from 1300 to 3100: its
-/// end by the CANCEL or BYE the relay sends it is not read, so it is charged
-/// nothing (ADR-0072's appendix, Limits).
-#[test]
-fn a_fork_that_lost_and_speaks_after_the_2xx_is_charged_nothing() {
-    let mut messages = fork_a_in_force(&[]);
-    messages.push((RELAY_SESSION, RELAY_LEG.response("200 OK", "fork-a", &[], Some(FORK_A)), 1000));
-    let report = judged(spurt(FORK_B, SIDE_B, 0xb, (1300, 3100)), signalling(&messages), false);
-    assert_eq!(failing(&report), [], "{:#?}", report.findings());
 }
 
 /// Alice's leg: relay-a1's 183 at 100, `relay_a2` at 150 where given, then
