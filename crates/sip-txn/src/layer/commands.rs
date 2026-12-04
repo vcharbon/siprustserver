@@ -28,8 +28,8 @@ impl Owner {
             Command::Seed { call_ref, seeds, reply } => {
                 let _ = reply.send(self.do_seed(homes, &call_ref, seeds).await);
             }
-            Command::Reoffer { message, src, reply } => {
-                let disposition = self.do_reoffer(homes, *message, src).await;
+            Command::Reoffer { message, src, home, reply } => {
+                let disposition = self.do_reoffer(homes, *message, (src, home)).await;
                 let _ = reply.send(disposition);
             }
             Command::CancelTxnsForCall { call_ref, origins, reply } => {

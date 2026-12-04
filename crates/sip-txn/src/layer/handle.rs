@@ -311,13 +311,26 @@ impl TransactionLayer {
     /// three are [`Reoffer::Matched`] (the consumer drops its copy: whatever
     /// that path emits arrives as a fresh event); anything else is
     /// [`Reoffer::Unmatched`], sent nowhere and emitted nowhere. Under a muted
-    /// Call-ID it is [`Reoffer::Muted`] and dropped (ADR-0063 §4).
+    /// Call-ID it is [`Reoffer::Muted`] and dropped (ADR-0063 §4). It is taken
+    /// as arrived on the first home.
     pub async fn reoffer(
         &self,
         message: SipMessage,
         src: SocketAddr,
     ) -> Result<Reoffer, TransactionLayerClosed> {
-        self.roundtrip(|reply| Command::Reoffer { message: Box::new(message), src, reply }).await
+        self.reoffer_on(message, src, HomeId::FIRST).await
+    }
+
+    /// [`reoffer`](Self::reoffer), the datagram taken as arrived on `home`,
+    /// the one the event that carried it named.
+    pub async fn reoffer_on(
+        &self,
+        message: SipMessage,
+        src: SocketAddr,
+        home: HomeId,
+    ) -> Result<Reoffer, TransactionLayerClosed> {
+        let message = Box::new(message);
+        self.roundtrip(|reply| Command::Reoffer { message, src, home, reply }).await
     }
 
     /// Release every client transaction of `call_ref`, Accepted ones included:

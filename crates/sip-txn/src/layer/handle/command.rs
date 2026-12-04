@@ -59,6 +59,7 @@ pub(in crate::layer) enum Command {
     Reoffer {
         message: Box<SipMessage>,
         src: SocketAddr,
+        home: HomeId,
         reply: oneshot::Sender<Reoffer>,
     },
     CancelTxnsForCall {

@@ -13,7 +13,7 @@ use crate::timers::ms;
 use call::{TxnKind, TxnTimeoutKind};
 
 use super::budget_gate::Direction;
-use super::home::{HomeId, Homes};
+use super::home::{Arrival, HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Hold;
 use super::owner::Owner;
@@ -445,17 +445,16 @@ impl Owner {
     /// answered that datagram when it emitted it, and §17.2.1 replays a
     /// response only to a retransmission received from the wire. Under a
     /// muted Call-ID it is dropped, counted once already on its arrival. It is
-    /// taken as arrived on the first home, the home of every seed.
+    /// taken as arrived where `arrival` says, the home its consumer names.
     pub(super) async fn do_reoffer(
         &mut self,
         homes: &Homes,
         message: SipMessage,
-        src: SocketAddr,
+        arrival: Arrival,
     ) -> Reoffer {
         if !self.not_muted(message.call_id().as_str(), Direction::In) {
             return Reoffer::Muted;
         }
-        let arrival = (src, HomeId::FIRST);
         let matched = match message {
             SipMessage::Response(resp) => self.inbound_response(homes, resp, arrival, true).await,
             SipMessage::Request(req) if req.method() == Method::Cancel => {
