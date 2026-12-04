@@ -392,21 +392,22 @@ fn judged(
             (false, due_ms, owed_ms, 0)
         }
     };
-    let counted: Vec<&Numbered> =
-        sent.iter().filter(|(at, _, _)| *at <= until_ms).map(|(_, n, _)| n).collect();
+    let counted: Vec<(u64, &Numbered)> =
+        sent.iter().filter(|(at, _, _)| *at <= until_ms).map(|(at, n, _)| (*at, n)).collect();
     let got = listener.and_then(|l| heard.get(l.plan.leg.as_str()));
     let was_heard = |n: &Numbered| got.is_some_and(|got| got.contains_key(n));
     let after_due = |at_ms: u64| at_ms.saturating_sub(due_ms);
     let arrivals: Vec<u64> =
-        counted.iter().filter_map(|n| got.and_then(|got| got.get(*n))).copied().collect();
+        counted.iter().filter_map(|(_, n)| got.and_then(|got| got.get(*n))).copied().collect();
     let first_heard_ms = arrivals.iter().min().map(|at_ms| after_due(*at_ms));
     let last_heard_ms = arrivals.iter().max().map(|at_ms| after_due(*at_ms));
-    let cut_packets = counted.iter().position(|n| was_heard(n)).unwrap_or(counted.len());
-    let heard_count = counted.iter().filter(|n| was_heard(n)).count();
+    let cut_packets = counted.iter().position(|(_, n)| was_heard(n)).unwrap_or(counted.len());
+    let heard_count = counted.iter().filter(|(_, n)| was_heard(n)).count();
     let lost_packets = counted.len().saturating_sub(cut_packets).saturating_sub(heard_count);
     let ms = |packets: usize| count(packets).saturating_mul(u64::from(ptime_ms));
     let (cut_ms, lost_ms) = (ms(cut_packets), ms(lost_packets));
-    let longest_lost_ms = ms(longest_unheard(counted.get(cut_packets..).unwrap_or(&[]), was_heard));
+    let after_cut = counted.get(cut_packets..).unwrap_or(&[]);
+    let longest_lost_ms = ms(longest_unheard(after_cut, ptime_ms, was_heard));
     let events = events::sent_events(sent, EVENT_PAYLOAD_TYPE, digits, due_ms, |at_ms, n| {
         at_ms <= until_ms && was_heard(n)
     });
@@ -442,13 +443,27 @@ fn judged(
     }
 }
 
-/// The longest run of consecutive packets of `counted` that `was_heard`
-/// refuses.
-fn longest_unheard(counted: &[&Numbered], was_heard: impl Fn(&Numbered) -> bool) -> usize {
+/// The longest run of consecutive packets of `counted` (each beside the
+/// instant it was sent) that `was_heard` refuses, a run broken where the
+/// sender itself paused: a send gap of more than two packet times of
+/// `ptime_ms`, one left unsent beside a packet time's slack for the clock.
+fn longest_unheard(
+    counted: &[(u64, &Numbered)],
+    ptime_ms: u16,
+    was_heard: impl Fn(&Numbered) -> bool,
+) -> usize {
+    let pause_ms = u64::from(ptime_ms).saturating_mul(2);
     let mut longest = 0;
     let mut run = 0usize;
-    for n in counted {
-        run = if was_heard(n) { 0 } else { run.saturating_add(1) };
+    let mut last_sent_ms = None;
+    for &(at_ms, n) in counted {
+        let paused = last_sent_ms.is_some_and(|last: u64| at_ms.saturating_sub(last) > pause_ms);
+        last_sent_ms = Some(at_ms);
+        run = match (was_heard(n), paused) {
+            (true, _) => 0,
+            (false, true) => 1,
+            (false, false) => run.saturating_add(1),
+        };
         longest = longest.max(run);
     }
     longest

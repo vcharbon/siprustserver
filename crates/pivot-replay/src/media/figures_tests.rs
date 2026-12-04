@@ -408,6 +408,20 @@ fn an_event_sent_in_eight_packets_states_the_five_heard_and_the_digit_its_script
 }
 
 #[test]
+fn an_event_s_packets_heard_are_those_sent_before_its_listener_s_media_ended() {
+    let mut runs = runs_with_an_event();
+    runs[1].ended_ms = 260;
+    let figures = figures_of(&with_an_event(&[]), &runs);
+    let s = &figures.streams[0];
+    assert_eq!(
+        s.events,
+        [SentEvent { after_due_ms: 200, packets: 8, heard_packets: 4, digit: Some(1) }],
+        "sent at 200 to 340 ms, all relayed; Bob's media ended at 260 ms"
+    );
+    assert_eq!((s.counted, s.heard), (14, 14));
+}
+
+#[test]
 fn an_event_the_script_did_not_play_states_no_digit() {
     let figures = figures_of(&with_an_event(&[]), &runs(10_000));
     let s = &figures.streams[0];
@@ -481,6 +495,42 @@ fn the_longest_run_lost_is_broken_where_the_sender_itself_paused() {
     records.sort_by_key(|r| r.4);
     let s = figures_of(&trace(&records), &runs(10_000)).streams.remove(0);
     assert_eq!((s.lost_ms, s.longest_lost_ms), (120, 60), "3 lost before 180 ms, 3 after 2000 ms");
+}
+
+/// Alice's 20 packets sent every 20 ms but packet 10, sent `late_ms` late,
+/// of which Bob lost 7 to 12: the longest run lost.
+fn longest_with_a_late_send(late_ms: u64) -> u64 {
+    let at = |seq: u16| u64::from(seq) * 20 + if seq >= 10 { late_ms } else { 0 };
+    let lost = [7u16, 8, 9, 10, 11, 12];
+    let sent = (0..20u16).map(|seq| (ALICE, RELAY_A, 0xA, seq, at(seq)));
+    let relayed = heard_but(20, &lost).into_iter().map(|seq| (RELAY_B, BOB, 0xA, seq, at(seq) + 1));
+    let mut records: Vec<_> = sent.chain(relayed).collect();
+    records.sort_by_key(|r| r.4);
+    figures_of(&trace(&records), &runs(10_000)).streams.remove(0).longest_lost_ms
+}
+
+#[test]
+fn a_send_gap_of_up_to_two_packet_times_is_no_pause_and_one_past_it_is() {
+    assert_eq!(longest_with_a_late_send(0), 120);
+    assert_eq!(longest_with_a_late_send(20), 120, "a gap of 40 ms at 20 ms is a late send");
+    assert_eq!(longest_with_a_late_send(21), 60, "a gap of 41 ms is the sender's pause");
+}
+
+#[test]
+fn a_hole_at_the_very_end_is_the_longest_and_a_stream_never_heard_states_none() {
+    let lost: Vec<u16> = (60..80).collect();
+    let s = figures_of(&trace(&sent_and_relayed(80, &heard_but(80, &lost))), &runs(10_000));
+    assert_eq!((s.streams[0].lost_ms, s.streams[0].longest_lost_ms), (400, 400));
+    let s = figures_of(&trace(&sent_and_relayed(10, &[])), &runs(10_000)).streams.remove(0);
+    assert_eq!((s.cut_ms, s.lost_ms, s.longest_lost_ms), (200, 0, 0));
+}
+
+#[test]
+fn the_longest_run_lost_is_in_the_stream_s_packet_time() {
+    let mut runs = runs(10_000);
+    runs[0].plan.plays[0].ptime_ms = 40;
+    let s = figures_of(&trace(&sent_and_relayed(10, &[0, 1, 5, 9])), &runs).streams.remove(0);
+    assert_eq!((s.lost_ms, s.longest_lost_ms), (240, 120));
 }
 
 #[test]
