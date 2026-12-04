@@ -22,9 +22,10 @@ const BOB_MEDIA: &str = "127.0.0.1:16386";
 /// The transit of the runs' fabric.
 const TRANSIT_MS: u64 = 100;
 
-/// A fabric that loses the PCMU packets bob sends alice numbered in `lost`,
-/// from zero, one of 20 ms each; his RTCP on the same port is delivered.
-fn losing_bob(lost: Range<usize>) -> SendFate {
+/// A fabric that loses the PCMU packets bob sends alice numbered in any of
+/// `lost`, from zero, one of 20 ms each; his RTCP on the same port is
+/// delivered.
+fn losing_bob(lost: Vec<Range<usize>>) -> SendFate {
     let (bob, alice): (SocketAddr, SocketAddr) =
         (BOB_MEDIA.parse().unwrap(), ALICE_MEDIA.parse().unwrap());
     let sent = Arc::new(AtomicUsize::new(0));
@@ -32,7 +33,7 @@ fn losing_bob(lost: Range<usize>) -> SendFate {
         let pcmu = datagram.get(1).is_some_and(|marker_and_type| marker_and_type & 0x7f == 0);
         let toward_alice = from == bob && to == alice && pcmu;
         let nth = sent.fetch_add(usize::from(toward_alice), Ordering::SeqCst);
-        if toward_alice && lost.contains(&nth) {
+        if toward_alice && lost.iter().any(|range| range.contains(&nth)) {
             Fate::Lose
         } else {
             Fate::Deliver
@@ -43,6 +44,16 @@ fn losing_bob(lost: Range<usize>) -> SendFate {
 /// The harness of a 10 s call whose fabric loses bob's datagrams to alice
 /// numbered in `lost`, its media judged with `quality` when given.
 fn harness(name: &str, lost: Range<usize>, quality: Option<ListenerQuality>) -> Harness {
+    harness_losing(name, vec![lost], quality)
+}
+
+/// The harness of a call whose fabric loses bob's datagrams to alice
+/// numbered in any of `lost`, its media judged with `quality` when given.
+fn harness_losing(
+    name: &str,
+    lost: Vec<Range<usize>>,
+    quality: Option<ListenerQuality>,
+) -> Harness {
     let h = Harness::with_transit_delay_and_send_fate(name, TRANSIT_MS, losing_bob(lost));
     if let Some(quality) = quality {
         h.listener_quality(quality);
@@ -52,9 +63,15 @@ fn harness(name: &str, lost: Range<usize>, quality: Option<ListenerQuality>) -> 
 
 /// A 10 s call between alice and bob on `h`, hung up by alice.
 async fn ten_seconds(h: &Harness) {
+    talking(h, Duration::from_secs(10)).await;
+}
+
+/// A call between alice and bob on `h` that lasts `length` once
+/// established, hung up by alice.
+async fn talking(h: &Harness, length: Duration) {
     let (alice, bob) = (h.agent_auto("alice").await, h.agent_auto("bob").await);
     let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
-    h.advance(Duration::from_secs(10)).await;
+    h.advance(length).await;
     callflow::hangup(&mut dialog, &bob).await;
 }
 
@@ -79,8 +96,10 @@ fn heard_by(report: &RunReport, listener: &str) -> RfcFinding {
 async fn bob_hearing_events(name: &str, events: usize) -> RfcFinding {
     let h = Harness::new(name);
     h.listener_quality(ListenerQuality {
-        reported_up_to: Duration::from_millis(200),
         fails_past: Duration::from_secs(60),
+        start_window: Duration::from_secs(60),
+        ratio_fails_past: 1000,
+        ..ListenerQuality::DEFAULT
     });
     let (alice, bob) = (h.agent_auto("alice").await, h.agent_auto("bob").await);
     let mut dialog = Call::new(&alice, &bob, bob.addr()).with_media().establish().await;
@@ -208,6 +227,7 @@ async fn a_run_that_tightens_the_thresholds_fails_a_listener_that_lost_100_ms() 
     let tight = ListenerQuality {
         reported_up_to: Duration::from_millis(40),
         fails_past: Duration::from_millis(80),
+        ..ListenerQuality::DEFAULT
     };
     let failed = expect_failure(async move {
         let h = harness("media-quality-tightened", 100..105, Some(tight));
@@ -222,8 +242,9 @@ async fn a_run_that_tightens_the_thresholds_fails_a_listener_that_lost_100_ms() 
 #[tokio::test(start_paused = true)]
 async fn a_run_that_widens_the_thresholds_passes_a_listener_that_lost_600_ms() {
     let wide = ListenerQuality {
-        reported_up_to: Duration::from_millis(200),
         fails_past: Duration::from_secs(1),
+        ratio_fails_past: 100,
+        ..ListenerQuality::DEFAULT
     };
     let h = harness("media-quality-widened", 100..130, Some(wide));
     ten_seconds(&h).await;
@@ -263,6 +284,86 @@ async fn a_listener_whose_first_300_ms_are_cut_passes_degraded() {
     assert!(heard.detail.starts_with("degraded: "), "{heard:?}");
     assert!(
         heard.detail.contains("(300 ms never heard, 0 ms heard silent or unclear)"),
+        "{heard:?}"
+    );
+    assert!(
+        heard.detail.contains("; cut at the start 300 ms, lost in the middle 0 ms"),
+        "{heard:?}"
+    );
+    assert!(heard.detail.ends_with("past the 200 ms that pass unnoticed"), "{heard:?}");
+}
+
+/// The cut at the start is judged against its own window: 600 ms cut fails
+/// the run, the message giving the figure and the window.
+#[tokio::test(start_paused = true)]
+async fn a_listener_whose_first_600_ms_are_cut_fails_with_the_figure_and_the_start_window() {
+    let failed = expect_failure(async {
+        let h = harness("media-quality-cut-600-ms", 0..30, None);
+        ten_seconds(&h).await;
+        h.finish().await;
+    })
+    .await;
+    assert!(failed.panic.contains("the listener judgement failed"), "{}", failed.panic);
+    assert!(failed.panic.contains("cut at the start 600 ms"), "{}", failed.panic);
+    assert!(failed.panic.contains("past the 500 ms start window"), "{}", failed.panic);
+}
+
+/// The start window is set in the one place: widened to 1 s, a cut of
+/// 600 ms is a degradation.
+#[tokio::test(start_paused = true)]
+async fn a_run_that_widens_the_start_window_passes_a_listener_whose_first_600_ms_are_cut() {
+    let wide = ListenerQuality { start_window: Duration::from_secs(1), ..ListenerQuality::DEFAULT };
+    let h = harness("media-quality-start-window-widened", 0..30, Some(wide));
+    ten_seconds(&h).await;
+    let heard = alice_heard(&h.finish().await);
+    assert!(heard.detail.starts_with("degraded: "), "{heard:?}");
+    assert!(heard.detail.contains("cut at the start 600 ms, lost in the middle 0 ms"), "{heard:?}");
+}
+
+/// The loss in the middle is split from the cut, and the longest silence
+/// one loss made is shown: 100 ms then 200 ms lost.
+#[tokio::test(start_paused = true)]
+async fn two_losses_in_the_middle_show_their_sum_and_the_longest_silence() {
+    let h = harness_losing("media-quality-two-losses", vec![100..105, 200..210], None);
+    ten_seconds(&h).await;
+    let heard = alice_heard(&h.finish().await);
+    assert!(heard.detail.starts_with("degraded: "), "{heard:?}");
+    assert!(
+        heard.detail.contains("cut at the start 0 ms, lost in the middle 300 ms ("),
+        "{heard:?}"
+    );
+    assert!(heard.detail.contains("longest silence 200 ms"), "{heard:?}");
+}
+
+/// A loss past the 200 ms floor is judged by its share of what was owed
+/// too: 300 ms of a call of about 5 s is about 6 %, past the 5 % the
+/// measure accepts, so the run fails though 300 ms alone is a degradation.
+#[tokio::test(start_paused = true)]
+async fn a_loss_of_300_ms_in_a_short_call_fails_by_its_ratio() {
+    let failed = expect_failure(async {
+        let h = harness("media-quality-ratio-fails", 100..115, None);
+        talking(&h, Duration::from_millis(2500)).await;
+        h.finish().await;
+    })
+    .await;
+    assert!(failed.panic.contains("lost in the middle 300 ms ("), "{}", failed.panic);
+    assert!(
+        failed.panic.contains("% of what it owed lost in the middle, past the 5.0 % the measure"),
+        "{}",
+        failed.panic
+    );
+}
+
+/// A loss of about 2 % over a long call, past the floor, is a degradation:
+/// 400 ms of about 20 s.
+#[tokio::test(start_paused = true)]
+async fn a_loss_of_2_percent_over_a_long_call_passes_degraded_with_its_ratio() {
+    let h = harness("media-quality-ratio-degraded", 100..120, None);
+    talking(&h, Duration::from_secs(20)).await;
+    let heard = alice_heard(&h.finish().await);
+    assert!(heard.detail.starts_with("degraded: "), "{heard:?}");
+    assert!(
+        heard.detail.contains("lost in the middle 400 ms (2.0 % of what it owed)"),
         "{heard:?}"
     );
 }

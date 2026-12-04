@@ -14,6 +14,7 @@
 //! - `shared`: the run's voices as a harness and its agents share them,
 //!   and the listener judgement's findings, waivers applied.
 //! - `judgement`: the end-of-run judgement of what each listener heard.
+//! - `quality`: what the media measure accepts, and a measure's level.
 //! - `frames`: what a voice said and heard, read off the media trace.
 //! - `latency`: the media path's latency from a speaker to its listener.
 //! - `verbs`: [`AgentMedia`], the agent's media verbs a test calls.
@@ -23,6 +24,7 @@ mod ending;
 mod frames;
 mod judgement;
 mod latency;
+mod quality;
 mod run;
 mod shared;
 mod state;
@@ -39,7 +41,7 @@ use media_harness::ClipName;
 use sip_message::sdp_doc::SdpDirection;
 use sip_message::SipMessage;
 
-pub use judgement::ListenerQuality;
+pub use quality::ListenerQuality;
 use run::Voices;
 pub use shared::collected_finding_gates;
 pub(crate) use shared::RunVoices;

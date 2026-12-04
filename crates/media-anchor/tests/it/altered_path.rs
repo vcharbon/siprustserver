@@ -154,8 +154,10 @@ async fn alice_through(name: &str, alter: Alter, waive: impl FnOnce(&Harness)) -
     .await;
     let h = &anchored.scene.h;
     h.listener_quality(ListenerQuality {
-        reported_up_to: Duration::from_millis(200),
         fails_past: Duration::from_secs(60),
+        start_window: Duration::from_secs(60),
+        ratio_fails_past: 1000,
+        ..ListenerQuality::DEFAULT
     });
     waive(h);
     let mut dialog = anchored.call().establish().await;

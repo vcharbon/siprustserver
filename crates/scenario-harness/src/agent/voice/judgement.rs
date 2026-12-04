@@ -11,7 +11,9 @@
 //! in time to be heard and the listener never took (each taken frame
 //! counted once per SSRC, sequence number and timestamp), the windows it heard silent
 //! or unclear, and the time the
-//! descriptions in force closed against the test's wish. A speaker that
+//! descriptions in force closed against the test's wish; split into the
+//! cut at the start, judged against its own window, and the loss in the
+//! middle, judged in milliseconds and by its ratio. A speaker that
 //! owed less than [`JUDGED_FROM`] is too short to judge, which fails the run
 //! unless the test declared the call unjudged. A speaker that never sent is
 //! heard right as no audio only when it owed nothing; otherwise the
@@ -28,6 +30,7 @@ use media_harness::player::Limits;
 use media_harness::{classify, Classification, ClassifyOptions, ClipName, CLIP_SAMPLE_RATE};
 use rtp_trace::MediaTrace;
 
+use super::quality::{Level, ListenerQuality, Measured};
 use super::state::{CallSpan, Mark, Moment};
 use super::timeline::uncovered;
 use super::{frames, FarStated, Voice};
@@ -40,54 +43,6 @@ pub(super) const WINDOW: Duration = Duration::from_millis(400);
 /// The least a speaker owes in a call for its listener to be judged: one
 /// reference clip's length.
 pub(super) const JUDGED_FROM: Duration = Duration::from_secs(2);
-
-/// How much of what a speaker owed its listener may lose: up to
-/// `reported_up_to` the run passes and the figure is reported; past it, up
-/// to `fails_past`, the run passes and reports a degradation; past
-/// `fails_past` the run fails. A run sets its own with
-/// [`Harness::listener_quality`](crate::Harness::listener_quality).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ListenerQuality {
-    pub reported_up_to: Duration,
-    pub fails_past: Duration,
-}
-
-impl ListenerQuality {
-    /// 200 ms lost passes unnoticed, as a listener hears it; up to 500 ms is
-    /// a degradation; more fails.
-    pub const DEFAULT: ListenerQuality = ListenerQuality {
-        reported_up_to: Duration::from_millis(200),
-        fails_past: Duration::from_millis(500),
-    };
-
-    /// The level of a judgement that measured `lost`.
-    fn level(&self, lost: Duration) -> Level {
-        if lost > self.fails_past {
-            Level::Fails
-        } else if lost > self.reported_up_to {
-            Level::Degraded
-        } else {
-            Level::Heard
-        }
-    }
-}
-
-impl Default for ListenerQuality {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
-
-/// How a listener's judgement ends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Level {
-    /// Heard within what passes unnoticed: the figure is reported.
-    Heard,
-    /// Heard degraded: the run passes and reports it.
-    Degraded,
-    /// The run fails.
-    Fails,
-}
 
 /// One listener's judgement: its level and what it states.
 #[derive(Debug, Clone)]
@@ -193,7 +148,13 @@ impl Hearing {
         }
         let own = said.iter().find(|(clip, _)| *clip == self.speaker.clip);
         let said_own = own.map_or(Duration::ZERO, |(_, length)| *length);
-        Some(self.measured(said_own, closed, &listening, trace, quality))
+        let sending = frames::Sending {
+            from: self.speaker.local,
+            spans: &speaking.said,
+            clip: self.speaker.clip,
+            cut_ms: reachable,
+        };
+        Some(self.measured((said_own, &sending), closed, &listening, trace, quality))
     }
 
     /// The listener's call, counted from one.
@@ -284,11 +245,14 @@ impl Hearing {
 
     /// A speaker that owed long enough: another clip in any window of the
     /// call fails; else what the listener lost of the `said_own` of its own
-    /// clip it sent in time to be heard and of the time `closed`, against
-    /// `quality`.
+    /// clip it sent in time to be heard, as `sending` sent it, and of the
+    /// time `closed`, measured against `quality`: the cut at the start (the
+    /// frames sent before the first the listener took, within what it never
+    /// heard), the loss in the middle (the rest of what it lost), its ratio
+    /// to what was owed past the cut, and the longest silence one loss made.
     fn measured(
         &self,
-        said_own: Duration,
+        (said_own, sending): (Duration, &frames::Sending<'_>),
         closed: Option<Closed>,
         listening: &Listening,
         trace: &MediaTrace,
@@ -320,7 +284,15 @@ impl Hearing {
         let heard =
             frames::heard(trace, listener.local, listening.call.at.stamp, until, hung_up_ms);
         let lost = Lost::of(said_own, heard, by_hang_up, &windows, speaker.clip, closed);
-        let measure = match closed {
+        let taking = frames::Taking {
+            to: listener.local,
+            from_stamp: listening.call.at.stamp,
+            until_stamp: until,
+            cut_ms: hung_up_ms,
+        };
+        let order = frames::order(trace, sending, &taking);
+        let measure = lost.measured(said_own, order);
+        let lost_of = match closed {
             None => format!(
                 "{} ms lost of the {} ms {} said in time to be heard ({} ms never heard, {} ms heard silent or unclear)",
                 lost.total().as_millis(),
@@ -343,24 +315,14 @@ impl Hearing {
             ),
         };
         let figure = format!(
-            "{} heard {}'s clip in its call {}: {measure}",
+            "{} heard {}'s clip in its call {}: {lost_of}; {}",
             listener.agent,
             speaker.agent,
-            self.call()
+            self.call(),
+            measure.figures()
         );
-        let level = quality.level(lost.total());
-        let detail = match level {
-            Level::Heard => figure,
-            Level::Degraded => format!(
-                "degraded: {figure}, past the {} ms that pass unnoticed",
-                quality.reported_up_to.as_millis()
-            ),
-            Level::Fails => format!(
-                "{figure}, past the {} ms the judgement accepts",
-                quality.fails_past.as_millis()
-            ),
-        };
-        Judged { level, detail }
+        let verdict = quality.judge(&measure);
+        Judged { level: verdict.level, detail: verdict.detail(figure) }
     }
 }
 
@@ -409,6 +371,19 @@ impl Lost {
 
     fn total(&self) -> Duration {
         self.never_heard.saturating_add(self.unclear).saturating_add(self.closed)
+    }
+
+    /// What was lost, as the measure splits it, of the `said_own` the
+    /// speaker sent and the time it was closed, the frames' `order` read
+    /// off the trace: the cut at the start is what was never heard before
+    /// the first frame heard, the rest the loss in the middle; where the
+    /// order is not known, all is the middle's.
+    fn measured(&self, said_own: Duration, order: Option<(Duration, Duration)>) -> Measured {
+        let cut = order.map_or(Duration::ZERO, |(cut, _)| cut.min(self.never_heard));
+        let middle = self.total().saturating_sub(cut);
+        let owed = said_own.saturating_add(self.closed).saturating_sub(cut);
+        let longest = order.map(|(_, longest)| longest.min(middle));
+        Measured { cut, middle, owed, longest }
     }
 }
 

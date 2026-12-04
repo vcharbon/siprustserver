@@ -10,6 +10,7 @@ use std::time::Duration;
 use media_harness::player::{StreamConfig, PTIME};
 use media_harness::ClipName;
 use rtp_trace::{Fate, MediaRecord, MediaTrace, RtpFields};
+use rtp_wire::{Seq, Ssrc, Timestamp};
 
 use super::state::Said;
 
@@ -58,16 +59,88 @@ pub(super) fn heard(
     until_stamp: Option<u64>,
     cut_ms: Option<u64>,
 ) -> Duration {
+    frames(taken(trace, to, from_stamp, until_stamp, cut_ms).len())
+}
+
+/// The frames [`heard`] counts, each by its SSRC, sequence number and RTP
+/// timestamp.
+fn taken(
+    trace: &MediaTrace,
+    to: SocketAddr,
+    from_stamp: u64,
+    until_stamp: Option<u64>,
+    cut_ms: Option<u64>,
+) -> HashSet<Frame> {
     let mut once = HashSet::new();
     for record in trace.records().iter().filter(|r| r.to == to) {
         let Fate::Delivered { stamp, at_ms } = record.fate else { continue };
         let Some(rtp) = audio(record) else { continue };
         let within = stamp > from_stamp && until_stamp.is_none_or(|until| stamp <= until);
         if within && cut_ms.is_none_or(|cut| at_ms <= cut) {
-            once.insert((rtp.ssrc, rtp.seq, rtp.timestamp));
+            once.insert(frame(rtp));
         }
     }
-    frames(once.len())
+    once
+}
+
+/// An audio frame as a listener tells it from another: its SSRC, sequence
+/// number and RTP timestamp (RFC 3550 §5.1).
+type Frame = (Ssrc, Seq, Timestamp);
+
+/// The frame `rtp` carries.
+fn frame(rtp: &RtpFields) -> Frame {
+    (rtp.ssrc, rtp.seq, rtp.timestamp)
+}
+
+/// What a speaker sends: its bind, the spans it said a clip over, the clip
+/// it is judged on, and the instant past which nothing it sent counts.
+pub(super) struct Sending<'a> {
+    pub(super) from: SocketAddr,
+    pub(super) spans: &'a [Said],
+    pub(super) clip: ClipName,
+    pub(super) cut_ms: Option<u64>,
+}
+
+/// Where a listener takes frames: its bind, the stamps its call runs over,
+/// and the instant past which nothing it took counts.
+pub(super) struct Taking {
+    pub(super) to: SocketAddr,
+    pub(super) from_stamp: u64,
+    pub(super) until_stamp: Option<u64>,
+    pub(super) cut_ms: Option<u64>,
+}
+
+/// The frames of its clip a speaker sent, in the order it sent them, as
+/// its listener took them: the time of those before the first it took (the
+/// cut at the start), and of the longest run after it that it never took
+/// (the longest silence a loss made). All is cut when it took none; `None`
+/// when it took frames but none of those, a path that renumbers them.
+pub(super) fn order(
+    trace: &MediaTrace,
+    sending: &Sending<'_>,
+    taking: &Taking,
+) -> Option<(Duration, Duration)> {
+    let Taking { to, from_stamp, until_stamp, cut_ms } = *taking;
+    let took = taken(trace, to, from_stamp, until_stamp, cut_ms);
+    let own = |stamp: u64| sending.spans.iter().any(|s| s.clip == sending.clip && s.holds(stamp));
+    let sent = trace.records().iter().filter(|r| r.from == sending.from);
+    let sent = sent.filter(|r| sending.cut_ms.is_none_or(|cut| r.at_ms <= cut) && own(r.stamp));
+    let mut before_first = 0usize;
+    let (mut run, mut longest) = (0usize, 0usize);
+    let mut first_taken = false;
+    for rtp in sent.filter_map(audio) {
+        let took_it = took.contains(&frame(rtp));
+        first_taken |= took_it;
+        if !first_taken {
+            before_first = before_first.saturating_add(1);
+        } else if took_it {
+            run = 0;
+        } else {
+            run = run.saturating_add(1);
+            longest = longest.max(run);
+        }
+    }
+    (first_taken || took.is_empty()).then(|| (frames(before_first), frames(longest)))
 }
 
 #[cfg(test)]

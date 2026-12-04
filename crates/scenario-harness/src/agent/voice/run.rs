@@ -14,8 +14,9 @@ use media_harness::{reference_clip, ClipName, SendLedger};
 use sip_net::{BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::{ParanoidSignalingNetwork, RecordingSignalingNetwork, RfcFinding};
 
-use super::judgement::{Hearing, Level, ListenerQuality, JUDGED_FROM};
+use super::judgement::{Hearing, JUDGED_FROM};
 use super::latency::path_latency;
+use super::quality::{Level, ListenerQuality};
 use super::Voice;
 
 /// The first RTP port a voice binds: the start of the dynamic range RTP

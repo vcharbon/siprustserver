@@ -11,7 +11,7 @@ use layer_harness::Recorder;
 use media_harness::player::Player;
 use sip_net_testkit::{RecordingSignalingNetwork, RfcFinding};
 
-use super::judgement::{Level, ListenerQuality};
+use super::quality::{Level, ListenerQuality};
 use super::run::{lock, media_lane, Voices, LISTENER_DEGRADED};
 use crate::agent::waiver::WaiverState;
 
