@@ -98,7 +98,8 @@ impl B2buaConfig {
         }
     }
 
-    /// [`Self::check_homes`] alone: `Err` lists its findings, `; `-separated.
+    /// The homes' part of [`Self::validate`] alone: `Err` lists its findings,
+    /// `; `-separated.
     pub fn validate_homes(&self) -> Result<(), String> {
         let mut out = Vec::new();
         self.check_homes(&mut out);

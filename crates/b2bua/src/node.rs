@@ -158,7 +158,7 @@ impl B2buaCore {
     }
 
     /// Like [`spawn_with_overload`](Self::spawn_with_overload) (with the
-    /// `media` feature, [`spawn_anchored`](Self::spawn_anchored)), the worker
+    /// `media` feature, `spawn_anchored`), the worker
     /// serving each of `config.homes` on the endpoint `endpoints` holds at its
     /// place (ADR-0077). Refused, nothing spawned, when the homes fail
     /// [`B2buaConfig::validate_homes`](crate::config::B2buaConfig::validate_homes)
