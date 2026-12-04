@@ -212,6 +212,45 @@ describe("a run's streams on its ladder", () => {
   })
 })
 
+describe("a stream's hearing", () => {
+  const listenerBars = (drawn: LadderLayout, streamId: string) => {
+    const [, , bob] = drawn.lifelines.map((lifeline) => lifeline.x ?? 0)
+    return (drawn.media?.bars ?? []).filter((bar) => bar.streamId === streamId && bar.x > (bob ?? 0))
+  }
+
+  it("is barred to no instant the report does not state: a stream that lost its end", () => {
+    const partial = { ...ALICE_TALKS, heard: 5, lost_ms: 500, lost: "failing" }
+    const drawn = layoutOf(streams(runReport([partial])))
+    expect(drawn.media?.rows.map((row) => row.id)).toEqual(["run:s0:start", "run:s0:first-heard", "run:s0:stop"])
+    expect(listenerBars(drawn, "run:s0")).toEqual([])
+  })
+
+  /** Bob hangs up at 700 ms (s8 his BYE, s7 Alice's taking it at 706 ms) while Alice sends to 705 ms. */
+  const bobHangsUp = (): Record<string, string> => {
+    const recording = runRecording()
+    return {
+      A: recording["A"]!.replace('"out","at_us":700000,"step":"s7"', '"in","at_us":706000,"step":"s7"'),
+      B: recording["B"]!.replace('"in","at_us":701000,"step":"s8"', '"out","at_us":700000,"step":"s8"')
+    }
+  }
+
+  it("is barred to no instant the report does not state: a listener that hung up first", () => {
+    const alice = { ...ALICE_TALKS, last_sent_ms: 664, sent: 33, counted: 32, heard: 30 }
+    const drawn = layoutOf(streams(runReport([alice])), bobHangsUp())
+    expect(listenerBars(drawn, "run:s0")).toEqual([])
+  })
+
+  it("is barred from its first heard to its last heard, before the listener's BYE, where the report states both", () => {
+    const alice = { ...ALICE_TALKS, last_sent_ms: 664, last_heard_ms: 650, sent: 33, counted: 32, heard: 30 }
+    const drawn = layoutOf(streams(runReport([alice])), bobHangsUp())
+    const rowY = (id: string) => drawn.media?.rows.find((row) => row.id === id)?.y ?? Number.NaN
+    expect(listenerBars(drawn, "run:s0").map((bar) => [bar.y1 + 6, bar.y2 - 6])).toEqual([
+      [rowY("run:s0:first-heard"), rowY("run:s0:last-heard")]
+    ])
+    expect(rowY("run:s0:last-heard")).toBeLessThan(messageAt(drawn, "s8").y)
+  })
+})
+
 describe("a run's ladder given no streams", () => {
   it("has no media and lays out as with none given", () => {
     const plain = buildRecordingLayout(parseRecording(runRecording()), { document: runDocument(), title: "run" })

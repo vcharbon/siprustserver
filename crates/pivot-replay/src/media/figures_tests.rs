@@ -279,6 +279,33 @@ fn the_first_heard_is_the_earliest_arrival_of_a_counted_packet_whatever_its_plac
     );
 }
 
+/// The instants a stream's report states, as `media.json` holds them.
+fn instants(s: &StreamFigures) -> serde_json::Value {
+    let text = serde_json::to_value(s).unwrap();
+    serde_json::json!([text["first_heard_ms"], text["last_heard_ms"], text["last_sent_ms"]])
+}
+
+#[test]
+fn the_last_heard_is_the_latest_arrival_of_a_counted_packet_where_the_stream_lost_its_end() {
+    let figures = figures_of(&trace(&sent_and_relayed(10, &[0, 1, 2, 3])), &runs(10_000));
+    assert_eq!(
+        instants(&figures.streams[0]),
+        serde_json::json!([1, 61, 180]),
+        "packets 0 to 3 heard, packet 3 arriving at 61 ms; sent to 180 ms"
+    );
+}
+
+#[test]
+fn the_last_heard_is_of_a_counted_packet_where_the_listener_s_dialog_ended_first() {
+    let all: Vec<u16> = (0..10).collect();
+    let figures = figures_of(&trace(&sent_and_relayed(10, &all)), &runs(100));
+    assert_eq!(
+        instants(&figures.streams[0]),
+        serde_json::json!([1, 101, 180]),
+        "counted to 100 ms, packet 5 arriving at 101 ms; the packets relayed after are not heard"
+    );
+}
+
 #[test]
 fn a_stream_that_never_played_states_no_instant() {
     let mut runs = runs(10_000);
