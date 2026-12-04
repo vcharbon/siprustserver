@@ -1,5 +1,6 @@
 //! The copy record a retired server transaction leaves (ADR-0063 §1) is its
-//! home's: a copy of the request arriving on the other home meets none of it.
+//! home's: a late copy of the request on that home is absorbed by it, and a
+//! copy arriving on the other home meets none of it.
 //! The peer, broken on purpose, ACKs the 2xx and keeps re-sending its INVITE
 //! every 2 s, so the record outlives the transaction past 64·T1 and would
 //! absorb any copy of that INVITE then.
@@ -24,7 +25,7 @@ fn with_rport(raw: &str) -> String {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_copy_record_of_the_second_home_absorbs_nothing_arriving_on_the_first() {
+async fn a_copy_record_of_the_second_home_absorbs_a_late_copy_there_and_none_on_the_first() {
     let mut node = Node::spawn("homes-retired-copy").await;
     let call = ("z9hG4bK-in-retired", "in-retired@198.51.100.10");
     node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
@@ -42,6 +43,12 @@ async fn a_copy_record_of_the_second_home_absorbs_nothing_arriving_on_the_first(
     assert_eq!(wire_of(&node.received()), ["200 INVITE"], "the copies are absorbed");
     assert_eq!(node.txn.metrics().active_transactions(), 0, "Timer L ended the INVITE's");
     let _ = node.events();
+
+    node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
+    elapse_ms(20).await;
+    assert!(node.handed_up().is_empty(), "the peer's late copy meets its home's record");
+    assert!(node.received().is_empty(), "absorbed past 64·T1, not reopened");
+    assert_eq!(node.txn.metrics().active_transactions(), 0);
 
     node.send_as_other(FIRST, &with_rport(&peer_request("INVITE", SECOND, call, None))).await;
     elapse_ms(20).await;

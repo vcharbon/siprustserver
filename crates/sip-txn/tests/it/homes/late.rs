@@ -71,6 +71,46 @@ async fn a_late_481_on_the_first_home_takes_no_tag_of_the_second_homes_invite() 
     node.finish().await;
 }
 
+/// A CANCEL stating the peer's INVITE arrives on the second home after the
+/// INVITE's transaction left: the TU's stateless 481 to it there, handed over
+/// with no To-tag, takes the tag that home remembers of the INVITE (RFC 3261
+/// §9.2).
+#[tokio::test(start_paused = true)]
+async fn a_stateless_481_on_the_second_home_takes_the_tag_it_remembers() {
+    let mut node = Node::spawn("homes-stateless-remembered-tag").await;
+    let call = ("z9hG4bK-in-stateless-tag", "in-stateless-tag@198.51.100.10");
+    node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
+    elapse_ms(20).await;
+    node.request_on_second();
+    node.txn.send_response(node_response(180, "Ringing", call), addr(PEER)).await.unwrap();
+    node.txn.send_response(node_response(486, "Busy Here", call), addr(PEER)).await.unwrap();
+    elapse_ms(20).await;
+    node.send(SECOND, &peer_request("ACK", SECOND, call, Some("node"))).await;
+    elapse_ms(6_000).await;
+    assert_eq!(wire_of(&node.received()), ["180 INVITE", "486 INVITE"]);
+    assert_eq!(node.txn.metrics().active_transactions(), 0, "Timer I ended the INVITE's");
+
+    node.send_as_other(SECOND, &peer_request("CANCEL", SECOND, call, None)).await;
+    elapse_ms(20).await;
+    let stray = match node.handed_up().as_slice() {
+        [(home, SipMessage::Request(req))] if *home == ON_SECOND && req.method() == "CANCEL" => {
+            req.clone()
+        }
+        other => panic!("one CANCEL handed up on the second home: {other:?}"),
+    };
+    let untagged =
+        generate_response(&stray, 481, "Call/Transaction Does Not Exist", &Default::default())
+            .expect("a 481");
+    node.txn.send_stateless_response(untagged, addr(OTHER)).await.unwrap();
+    elapse_ms(20).await;
+    assert!(node.received().is_empty());
+    let out = node.other_received();
+    assert_eq!(wire_of(&out), ["481 CANCEL"]);
+    assert_all_from_second(&out);
+    assert_eq!(response_of(&out, 481).to().tag(), Some("node"), "the INVITE's tag");
+    node.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_tag_remembered_on_the_second_home_binds_no_answer_on_the_first() {
     let mut node = Node::spawn("homes-remembered-tag").await;

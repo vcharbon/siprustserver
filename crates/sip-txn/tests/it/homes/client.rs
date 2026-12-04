@@ -114,6 +114,36 @@ async fn a_response_on_another_home_than_its_transaction_is_dropped_and_counted(
     node.finish().await;
 }
 
+/// The TU sends its OPTIONS on the second home twice on one branch: the
+/// second send displaces the first's transaction, whose place in its Call-ID's
+/// budget on that home is given back, and the peer's 200 completes the one
+/// left.
+#[tokio::test(start_paused = true)]
+async fn a_request_sent_again_on_its_branch_on_the_second_home_displaces_its_transaction() {
+    let budget = sip_txn::CallIdBudget { messages: 8, entries: 16 };
+    let counted = sip_txn::TransactionConfig { call_id_budget: Some(budget), ..config() };
+    let mut node = Node::spawn_with("homes-client-displaced", counted).await;
+    let call = ("z9hG4bK-out-displaced", "out-displaced@192.0.2.2");
+    for _ in 0..2 {
+        let options = node_request("OPTIONS", call);
+        node.txn.send_request_on(options, addr(PEER), TxnKind::NonInvite, ON_SECOND).await.unwrap();
+    }
+    assert_eq!(node.txn.metrics().active_transactions(), 1, "the second displaced the first");
+    elapse_ms(20).await;
+    let out = node.received();
+    assert_eq!(wire_of(&out), ["OPTIONS", "OPTIONS"]);
+    assert_all_from_second(&out);
+
+    node.send(SECOND, &peer_response(200, "OK", "OPTIONS", call)).await;
+    elapse_ms(20).await;
+    assert_eq!(node.handed_up().len(), 1, "the 200 handed up once");
+    elapse_ms(6_000).await;
+    assert_eq!(node.txn.metrics().active_transactions(), 0, "Timer K ended it");
+    assert!(node.received().is_empty(), "no retransmission of the displaced one");
+    assert_eq!(node.txn.metrics().message_budget_trips(), 0);
+    node.finish().await;
+}
+
 /// The off-home copies of a response spend no budget: the five dropped on
 /// the first home would trip a budget of four there were they counted.
 #[tokio::test(start_paused = true)]
