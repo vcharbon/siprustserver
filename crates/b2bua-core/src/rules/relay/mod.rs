@@ -60,6 +60,8 @@ mod call_id_tests;
 #[cfg(test)]
 mod contact_tests;
 #[cfg(test)]
+mod home_tests;
+#[cfg(test)]
 mod identity_tests;
 #[cfg(test)]
 mod originate_charging_tests;
