@@ -144,7 +144,7 @@ export const SourceLadder = ({ source, pivot, flows, replays = NO_REPLAYS }: Sou
             onSelect={(id) => setStream(id === stream ? undefined : id)}
             replay={replay}
           />
-          {replay !== undefined && <ReplayMedia read={replay} placement={placement} />}
+          {replay !== undefined && <ReplayMedia read={replay} replay={picked} placement={placement} />}
         </>
       )}
       <h3>

@@ -15,11 +15,11 @@ export const ReplayOfBundle = (
 ): JSX.Element | null => {
   const own = replayOfBundle(replays, bundle)
   const read = useMemo(() => (own === undefined ? undefined : readReplay(own)), [own])
-  if (read === undefined) return null
+  if (own === undefined || read === undefined) return null
   return (
     <section className="call-media replays-of-case">
       <h3>replayed media</h3>
-      <ReplayMedia read={read} />
+      <ReplayMedia read={read} replay={own} />
     </section>
   )
 }

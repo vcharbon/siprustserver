@@ -199,21 +199,25 @@ const StreamsTable = (
 
 export interface ReplayMediaProps {
   readonly read: ReadReplay
+  /** The replay's lane, run, status, bundle and lines, its head; absent where the host shows them itself. */
+  readonly replay?: CaseReplay | undefined
   /** Where the replay's streams sit beside the capture on the page; absent where no capture is beside it. */
   readonly placement?: ReplayPlacement | undefined
 }
 
 /** The replay on screen: its head, the streams the capture's table does not show and why, its legs, hops, findings and media lines. */
-export const ReplayMedia = ({ read, placement }: ReplayMediaProps): JSX.Element => {
-  const { replay, media, streams, warnings } = read
+export const ReplayMedia = ({ read, replay, placement }: ReplayMediaProps): JSX.Element => {
+  const { media, streams, warnings } = read
   const own = placement?.apart ?? streams.map((replayed) => ({ replayed }))
-  const lines = mediaLines(replay.lines)
+  const lines = replay === undefined ? [] : mediaLines(replay.lines)
   const thresholds = thresholdsText(media?.thresholds)
   return (
     <section className="media-call-section replay-media">
-      <h4>
-        replay · {replay.lane} · run {replay.run} <StatusChip status={replay.status} />
-      </h4>
+      {replay !== undefined && (
+        <h4>
+          replay · {replay.lane} · run {replay.run} <StatusChip status={replay.status} />
+        </h4>
+      )}
       <p className="media-call">
         {media === undefined
           ? <span>media none</span>
@@ -225,7 +229,7 @@ export const ReplayMedia = ({ read, placement }: ReplayMediaProps): JSX.Element 
               {thresholds !== undefined && <span title="the listener quality's thresholds">{thresholds}</span>}
             </>
           )}
-        <CopyChip label="bundle" value={replay.dir} />
+        {replay !== undefined && <CopyChip label="bundle" value={replay.dir} />}
       </p>
       {warnings.length > 0 && (
         <ul className="warnings">

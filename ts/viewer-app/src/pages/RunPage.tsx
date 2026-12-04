@@ -1,5 +1,6 @@
 /**
- * One run bundle: what actually crossed the wire, plus the verdict beside it,
+ * One run bundle: what actually crossed the wire, its streams among the
+ * messages where the bundle holds a media report, plus the verdict beside it,
  * and under the ladder the replayed media of this bundle, where the store
  * holds it as a replay of its case.
  */
@@ -20,7 +21,7 @@ import { loadSide } from "../side.ts"
 export const RunPage = ({ id }: { id: string }): JSX.Element => {
   const [selected, setSelected] = useState<LadderEvent | undefined>(undefined)
   const [tab, setTab] = useState<"ladder" | "json">("ladder")
-  const side = useAsync(() => loadSide({ kind: "run", id }), `run:${id}`)
+  const side = useAsync(() => loadSide({ kind: "run", id }, { media: true }), `run:${id}`)
   const cases = useAsync(() => api.cases(), "cases")
 
   const detail = side.state === "ok" ? side.value.detail : undefined

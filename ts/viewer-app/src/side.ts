@@ -13,6 +13,7 @@ import {
 } from "@sip/viewer-core"
 import { api, type CaseDetail, type RunDetail } from "./api.ts"
 import { readPivot } from "./document.ts"
+import { readDetailMedia } from "./replay-media.ts"
 import type { SideRef } from "./router.ts"
 
 export interface SideData {
@@ -24,7 +25,12 @@ export interface SideData {
   readonly detail: CaseDetail | RunDetail
 }
 
-export const loadSide = async (ref: SideRef): Promise<SideData> => {
+/**
+ * `ref` loaded and laid out. With `media`, a run's ladder stands its bundle's
+ * streams among its messages; a compare leaves them out, so the rows of its
+ * two sides keep in step.
+ */
+export const loadSide = async (ref: SideRef, options: { readonly media?: boolean } = {}): Promise<SideData> => {
   if (ref.kind === "case") {
     const detail = await api.case(ref.id)
     const read = readPivot(detail.document)
@@ -40,6 +46,7 @@ export const loadSide = async (ref: SideRef): Promise<SideData> => {
   const detail = await api.run(ref.id)
   const read = readPivot(detail.pivot)
   const recording = parseRecording(detail.recording)
+  const media = options.media === true ? readDetailMedia(detail) : undefined
   return {
     ref,
     origin: "recording",
@@ -47,7 +54,8 @@ export const loadSide = async (ref: SideRef): Promise<SideData> => {
     layout: buildRecordingLayout(recording, {
       document: read.ok ? read.document : undefined,
       title: detail.runId,
-      subtitle: `${recording.legs.length} legs · ${recording.messages.length} messages`
+      subtitle: `${recording.legs.length} legs · ${recording.messages.length} messages`,
+      media: media?.media === undefined ? undefined : media.streams
     }),
     problem: undefined,
     detail

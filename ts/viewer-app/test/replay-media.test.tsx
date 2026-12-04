@@ -344,7 +344,9 @@ const emptyDifference = {
 }
 
 describe("a replay with no capture", () => {
-  const alone = renderToStaticMarkup(<ReplayMedia read={read} placement={replayPlacement(flows, [0], read.streams)} />)
+  const alone = renderToStaticMarkup(
+    <ReplayMedia read={read} replay={replay()} placement={replayPlacement(flows, [0], read.streams)} />
+  )
 
   it("lists a stream with no captured counterpart in a row of its own, not in the capture, unheard and failing", () => {
     const own = alone.split("replay-streams")[1]!

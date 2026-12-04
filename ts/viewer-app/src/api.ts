@@ -97,6 +97,10 @@ export interface RunDetail extends RunSummary {
   readonly timing: unknown
   readonly runConfig: unknown
   readonly recording: Readonly<Record<string, string>>
+  /** The bundle's `media.json`; absent where it holds none. */
+  readonly media?: unknown
+  /** Why the bundle's `media.json` did not read; absent where it read or is absent. */
+  readonly mediaProblem?: string
 }
 
 export interface TriageTicket {
@@ -386,6 +390,10 @@ export interface TriageStudyCellDetail {
   readonly runConfig: unknown
   readonly runSpec: unknown
   readonly recording: Readonly<Record<string, string>>
+  /** The bundle's `media.json`; absent where it holds none. */
+  readonly media?: unknown
+  /** Why the bundle's `media.json` did not read; absent where it read or is absent. */
+  readonly mediaProblem?: string
   /** The exchanges this cell's SUT had with an HTTP service, as the server read the lane's record; null where it kept none. */
   readonly http: HttpExchanges | null
   /** The calls the SUT reported terminated, as the cell kept them; null where it kept none. */

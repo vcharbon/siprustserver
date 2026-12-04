@@ -18,20 +18,40 @@ import {
 } from "@sip/viewer-core"
 import type { CaseReplay, VerificationLine } from "./api.ts"
 
-/** A replay read: its report and its document's streams joined to it; undefined where its bundle holds no report that reads. */
+/** A bundle's media as written: its report, its document's media, and why either did not read; null or absent where it holds none. */
+export interface BundleMedia {
+  readonly media: unknown
+  readonly pivotMedia: unknown
+  readonly problem?: string | undefined
+}
+
+/** A replay read: its report and its document's streams joined to it; `media` undefined where its bundle holds no report that reads. */
 export interface ReadReplay {
-  readonly replay: CaseReplay
   readonly media: ReplayMedia | undefined
   readonly streams: readonly ReplayedStream[]
   readonly warnings: readonly string[]
 }
 
-/** `replay`'s report and document read, each warning said. */
-export const readReplay = (replay: CaseReplay): ReadReplay => {
-  const warnings: string[] = replay.problem === undefined ? [] : [replay.problem]
-  const media = replay.media === null ? undefined : readReplayMedia(replay.media, warnings)
-  const streams = media === undefined ? [] : replayedStreams({ media: replay.pivotMedia }, media, warnings)
-  return { replay, media, streams, warnings }
+/** A bundle's report and document read, each warning said. */
+export const readReplay = (bundle: BundleMedia): ReadReplay => {
+  const warnings: string[] = bundle.problem === undefined ? [] : [bundle.problem]
+  const media = bundle.media === null || bundle.media === undefined ? undefined : readReplayMedia(bundle.media, warnings)
+  const streams = media === undefined ? [] : replayedStreams({ media: bundle.pivotMedia }, media, warnings)
+  return { media, streams, warnings }
+}
+
+/**
+ * The media of a bundle a run's or a cell's detail carries (its `media.json`
+ * beside its whole `pivot.json`); undefined where it holds no report and
+ * states no problem with one, and the page shows no media.
+ */
+export const readDetailMedia = (
+  detail: { readonly media?: unknown; readonly mediaProblem?: string | undefined; readonly pivot: unknown }
+): ReadReplay | undefined => {
+  if (detail.media === undefined && detail.mediaProblem === undefined) return undefined
+  const pivot = detail.pivot
+  const pivotMedia = typeof pivot === "object" && pivot !== null ? (pivot as Record<string, unknown>)["media"] : undefined
+  return readReplay({ media: detail.media, pivotMedia, problem: detail.mediaProblem })
 }
 
 /** The key a replay is picked by: its campaign, run and lane. */
