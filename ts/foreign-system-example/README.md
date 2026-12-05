@@ -11,7 +11,7 @@ it.
 |---|---|---|
 | the lane | `lanes/freeswitch.toml` | a standing lane (ADR-0060 appendix §11): FreeSWITCH at `127.0.0.1:5380` for both sides, media through it, the callers on loopback at ports the OS places, the called endpoint at the fixed `127.0.0.1:5382`, one cell at a time, no runner part |
 | the cases | `cases.ts` | two basic calls written with the reference pack's call kit (`../reference-pack/calls/shared/call.ts`): INVITE with an offer, 180 with no description, 200 with the answer, ACK, 600 ms of synthetic PCMU each way, BYE; Alice hangs up the call to `5550101`, the called party the call to `5550102` |
-| the collector | `collectors/container-log/`, `parts/container.schema.json`, `targets/container/freeswitch.toml` | a batch collector of the pack's own: what docker logged of the container over each call, attached to the cell as a `log`; informative, it adds no verdict line |
+| the collector | `collectors/container-log/`, `parts/container.schema.json`, `targets/container/freeswitch.toml` | a batch collector of the pack's own: what docker logged of the container over each call's time window, attached to the cell as a `log`; informative, it adds no verdict line |
 | the system | `freeswitch/conf/freeswitch.xml`, `freeswitch/container` | FreeSWITCH's whole configuration, hand-written, and the script that brings its container up and down |
 
 ## The system
@@ -60,24 +60,30 @@ so the collector reads the log of the container the script started.
 
 The campaign is the base's campaign run (`ts/siprig/src/campaign-cli.ts`, `siprig-campaign run`
 in an image of the base), with the replay binary and `pivot-schema` built from this tree
-(`cargo build -p pivot-replay -p pivot-schema`), on a store brought to its schema. Its
-migration (`siprig-store migrate`) writes a dump into a workspace's `backups/`, so it runs with
-one, made by `siprig-workspace init`; the run itself names none, since a run reads a
-workspace's lanes in place of the pack's:
+(`cargo build -p pivot-replay -p pivot-schema`), on the store `DATABASE_URL` names, brought to
+its schema by `siprig-store migrate`. Neither names a workspace:
 
 ```bash
 cd ts
 export SIPRIG_PACK=$PWD/foreign-system-example DATABASE_URL=postgres://…
-siprig/node_modules/.bin/tsx siprig/src/workspace-cli.ts init <workspace>
-SIPRIG_WORKSPACE=<workspace> siprig/node_modules/.bin/tsx siprig/src/store-cli.ts migrate
+siprig/node_modules/.bin/tsx siprig/src/store-cli.ts migrate
 REPLAY_BIN=../target/debug/pivot-replay PIVOT_SCHEMA_BIN=../target/debug/pivot-schema \
 SIPRIG_SESSIONS=<dir> SIPRIG_LOCKS=<dir> FREESWITCH_CONTAINER=freeswitch-example \
 siprig/node_modules/.bin/tsx siprig/src/campaign-cli.ts run --lanes freeswitch --out <dir>
 ```
 
-`SIPRIG_SESSIONS` (the cells' bundles) and `SIPRIG_LOCKS` (the run's lock) are under the
-checkout's `rig-work/` where unset. With the container stopped, every cell is refused at once,
-before any call, naming `127.0.0.1:5380` and the lane's `up`.
+With no workspace, `migrate` creates and migrates a missing or empty store and refuses one
+that holds data and has a pending migration, since its dump goes into a workspace's
+`backups/`. `SIPRIG_SESSIONS` (the cells' bundles) and `SIPRIG_LOCKS` (the run's lock) are
+under the checkout's `rig-work/` where unset. The run prints its `summary:` link only to a site
+something states: `SIPRIG_SITE_URL`, `SIPRIG_SITE_PORT`, or a named workspace's. With the
+container stopped, every cell is refused at once, before any call, naming `127.0.0.1:5380` and
+the lane's `up`.
+
+A run naming a workspace (`SIPRIG_WORKSPACE`) reads the workspace's lanes in place of the
+pack's: the pack's `lanes/` holds its default lane and part files (ADR-0060 appendix §16), and
+a workspace states its own or none. To run this pack's lane from a workspace, copy
+`lanes/freeswitch.toml` and `targets/container/freeswitch.toml` into it.
 
 `test/pack.test.ts`, in this repository's checks, needs no container and no database: it loads
 the lane as the campaign run reads it, the cases, and holds FreeSWITCH's configuration to both.
@@ -88,6 +94,9 @@ the lane as the campaign run reads it, the cases, and holds FreeSWITCH's configu
 - It reads no gauge of the system, so no cell has a `cleanup` line, and no call record, so each
   cell's `call-records` line says the lane states no record source.
 - It sends no `X-Api-Call`: FreeSWITCH routes each call by its own dialplan.
+- It ties no log line to its call: a cell's log is what docker logged of the container over the
+  cell's time window, from its start to a second past its end, so it carries whatever else the
+  system did then, the lines of a call before or after it included.
 - It runs one call at a time: the called endpoint binds at a fixed address, which a lane holds
   for one cell at a time.
 
