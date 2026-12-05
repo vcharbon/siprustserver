@@ -15,7 +15,7 @@ use sip_message::{Exemptions, SipParserLimits};
 
 use crate::{
     addresses_from_lookup, capacity_env, drain_env, env_or, limiter_env, liveness_env, split_csv,
-    stated, stated_list, ReplicationSettings, WorkerAddresses,
+    stated, stated_list, FurtherHome, ReplicationSettings, WorkerAddresses,
 };
 
 pub(crate) mod caps_env;
@@ -240,6 +240,15 @@ pub struct RunnerEnv {
     /// `B2BUA_REPL` and the replication grammar ([`ReplicationSettings`]);
     /// `None` when replication is off.
     pub replication: Option<ReplicationSettings>,
+    /// The name of the node's first home, the one `listen` binds and
+    /// `addresses.advertise` states (ADR-0077): what a route states to dial a
+    /// leg on it. The host states it, no variable; [`from_env`](Self::from_env)
+    /// leaves it unset. A node of several homes names it.
+    pub first_home: Option<String>,
+    /// The node's homes beyond the first, in order, each bound at the one
+    /// address it states ([`FurtherHome`]). The host states them, no
+    /// variable; [`from_env`](Self::from_env) leaves none, a node of one home.
+    pub further_homes: Vec<FurtherHome>,
 }
 
 /// `key` parsed as `T`, `default` when unset; `Err` names the variable and
@@ -440,6 +449,8 @@ impl RunnerEnv {
             event_queue_gate: event_queue_env::event_queue_gate_from_lookup(lookup)
                 .map_err(invalid)?,
             replication: ReplicationSettings::from_lookup(lookup).map_err(invalid)?,
+            first_home: None,
+            further_homes: Vec::new(),
         })
     }
 }
