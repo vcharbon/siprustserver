@@ -1,12 +1,12 @@
 //! Every dialog an endpoint opens is its own: the responses to a caller's
 //! second call and to a request a called endpoint originates reach them, and
-//! the final to a called endpoint's INVITE after the endpoint dropped is
-//! answered for it.
+//! the final to an INVITE a called endpoint sent, on a dialog it opened or on
+//! the leg it took, after the endpoint dropped is answered for it.
 
 use std::sync::atomic::Ordering::Relaxed;
 
 use sip_message::sniff::header_value;
-use sip_mux::{CallRouting, Correlation};
+use sip_mux::{CallRouting, Correlation, MuxNetwork};
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 
 use crate::wire::{
@@ -199,4 +199,98 @@ async fn a_called_endpoints_reinvite_on_its_taken_leg_is_not_held_past_the_call(
         (stats.late_final_acked.load(Relaxed), stats.late_answer_ended.load(Relaxed)),
         (0, 0)
     );
+}
+
+/// The called endpoint of the call on `key` takes the system's INVITE on
+/// Call-ID `leg`, answers it and takes its ACK, then re-INVITEs on that leg
+/// (CSeq 7). Returns the call's network, the endpoint, the system's INVITE
+/// and the re-INVITE as the system took it.
+async fn reinvited_on_its_taken_leg(
+    scene: &Scene,
+    key: &str,
+    leg: &str,
+) -> (MuxNetwork, Box<dyn UdpEndpoint>, Vec<u8>, Vec<u8>) {
+    let net = scene.core.network(CallRouting::new(key).leg(called(), "bob"));
+    let bob = net.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    let invite = invite_to_called(key, key, leg, &format!("X-Corr: {key}\r\n"));
+    scene.sut_send(&invite, called()).await;
+    assert_eq!(call_id(&recv(bob.as_ref()).await), leg);
+    bob.send_to(&response(&invite, 200, "e1"), sut()).await.unwrap();
+    assert!(first_line(&scene.sut_recv().await).starts_with("SIP/2.0 200"));
+    scene.sut_send(&in_dialog(&invite, "ACK", 1, "e1", sut()), called()).await;
+    assert!(first_line(&recv(bob.as_ref()).await).starts_with("ACK "));
+    bob.send_to(&from_called(&invite, "INVITE", 7, "e1"), sut()).await.unwrap();
+    let reinvite = scene.sut_recv().await;
+    (net, bob, invite, reinvite)
+}
+
+/// The branch of `request`'s top Via.
+fn branch(request: &[u8]) -> Option<String> {
+    let via = header_value(request, "Via")?;
+    via.split("branch=").nth(1).map(|b| b.split(';').next().unwrap_or(b).to_string())
+}
+
+/// RFC 3261 §17.1.1.3 on the leg a called endpoint took: it re-INVITEs, then
+/// hangs up before the re-INVITE's final came and drops; the system answers
+/// the BYE, then ends the pending re-INVITE with a 487 (§15.1.2). The 487 is
+/// ACKed for the endpoint on the re-INVITE's Request-URI and branch, and its
+/// retransmission draws the same ACK.
+#[tokio::test(start_paused = true)]
+async fn a_reinvite_on_a_taken_leg_refused_after_the_endpoint_dropped_is_acked() {
+    let scene = Scene::new(Correlation::header("X-Corr")).await;
+    let (net, bob, invite, reinvite) =
+        reinvited_on_its_taken_leg(&scene, "5550805", "leg@192.0.2.1").await;
+    bob.send_to(&from_called(&invite, "BYE", 8, "e1"), sut()).await.unwrap();
+    let bye = scene.sut_recv().await;
+    scene.sut_send(&response(&bye, 200, "e1"), called()).await;
+    assert!(first_line(&recv(bob.as_ref()).await).starts_with("SIP/2.0 200"));
+    drop((bob, net));
+
+    let terminated = response(&reinvite, 487, "e1");
+    scene.sut_send(&terminated, called()).await;
+    let ack = scene.sut_recv().await;
+    assert_eq!(first_line(&ack), format!("ACK sip:ua@{} SIP/2.0", sut()));
+    assert_eq!(
+        (branch(&ack), call_id(&ack), header_value(&ack, "CSeq")),
+        (branch(&reinvite), "leg@192.0.2.1".to_string(), Some("7 ACK".to_string()))
+    );
+    assert!(header_value(&ack, "To").unwrap().ends_with(";tag=f-leg"));
+    scene.sut_send(&terminated, called()).await;
+    assert_eq!(scene.sut_recv().await, ack, "the retransmitted 487 draws the same ACK");
+    let stats = scene.core.stats();
+    assert_eq!(stats.late_final_acked.load(Relaxed), 2);
+    assert_eq!(scene.orphans(), 0, "{:?}", stats.samples());
+}
+
+/// RFC 3261 §13.2.2.4 on the leg a called endpoint took: it re-INVITEs and
+/// drops before the re-INVITE's final came; the system's 200 after the drop
+/// is ACKed at the 200's Contact, and the dialog, which no endpoint holds, is
+/// ended by a BYE whose 200 the mux absorbs.
+#[tokio::test(start_paused = true)]
+async fn a_reinvite_on_a_taken_leg_answered_after_the_endpoint_dropped_is_acked_and_ended() {
+    let scene = Scene::new(Correlation::header("X-Corr")).await;
+    let (net, bob, _, reinvite) =
+        reinvited_on_its_taken_leg(&scene, "5550806", "leg2@192.0.2.1").await;
+    drop((bob, net));
+
+    scene.sut_send(&response(&reinvite, 200, "e1"), called()).await;
+    let ack = scene.sut_recv().await;
+    let bye = scene.sut_recv().await;
+    let contact = format!("sip:ua@{}", sut());
+    assert!(first_line(&ack).starts_with(&format!("ACK {contact} ")), "{}", first_line(&ack));
+    assert!(first_line(&bye).starts_with(&format!("BYE {contact} ")), "{}", first_line(&bye));
+    assert_eq!(
+        (header_value(&ack, "CSeq"), header_value(&bye, "CSeq")),
+        (Some("7 ACK".to_string()), Some("8 BYE".to_string()))
+    );
+    for request in [&ack, &bye] {
+        assert_eq!(call_id(request), "leg2@192.0.2.1");
+        assert!(header_value(request, "From").unwrap().ends_with(";tag=e1"));
+        assert!(header_value(request, "To").unwrap().ends_with(";tag=f-leg2"));
+    }
+    scene.sut_send(&response(&bye, 200, "f-leg2"), called()).await;
+    assert!(silent(scene.sut.as_ref()).await, "the BYE's 200 draws nothing");
+    let stats = scene.core.stats();
+    assert_eq!(stats.late_answer_ended.load(Relaxed), 1);
+    assert_eq!(scene.orphans(), 0, "{:?}", stats.samples());
 }
