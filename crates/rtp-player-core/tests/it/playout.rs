@@ -112,6 +112,23 @@ fn the_third_late_packet_in_a_row_re_anchors_its_talkspurt_one_depth_after_its_a
 }
 
 #[test]
+fn late_packets_with_a_played_one_between_them_re_anchor_nothing() {
+    let late_by_1_ms = |n: u64| 20 * n + DEPTH_MS + 1;
+    let arrivals = [(0, 0), (1, 20), (2, late_by_1_ms(2)), (3, 102), (4, 103)].into_iter().chain([
+        (5, late_by_1_ms(5)),
+        (6, 162),
+        (7, 163),
+        (8, late_by_1_ms(8)),
+        (9, 222),
+        (10, 223),
+    ]);
+    let played = play_out(&tape(arrivals.map(|(n, at)| packet(n, at)).collect()), config());
+    assert_eq!(frames(&played), [1, 2, 0, 4, 5, 0, 7, 8, 0, 10, 11]);
+    let c = played.counts;
+    assert_eq!((c.played, c.late, c.reordered, c.resyncs), (8, 3, 0, 0));
+}
+
+#[test]
 fn late_packets_that_arrive_after_one_numbered_later_re_anchor_nothing() {
     let arrivals = (0..10)
         .map(|n| (n, if (2..5).contains(&n) { 165 + u64::from(n) } else { 20 * u64::from(n) }));

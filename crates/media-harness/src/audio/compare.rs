@@ -23,7 +23,9 @@
 //! gain that clips, or a noise floor within [`HEARD_RESIDUAL_DB`] of a
 //! frame's level, can leave a frame played unheard; A-law decodes digital
 //! silence to its smallest steps, so a silent frame sent in A-law is told
-//! by likeness, not by its neighbour's verdict.
+//! by likeness, not by its neighbour's verdict: lost, it is unheard where
+//! the same frame in mu-law is heard, and near-silence in its place is
+//! heard.
 
 use std::time::Duration;
 

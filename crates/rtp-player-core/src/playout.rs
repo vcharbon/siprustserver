@@ -52,10 +52,10 @@ use crate::tape::{Tape, TapedPacket};
 /// The depth of a playout buffer where none is stated: 60 ms, provisional.
 pub const PLAYOUT_DEPTH: Duration = Duration::from_millis(60);
 
-/// The late packets in a row of a talkspurt, each arrived after every packet
-/// of its source numbered before it, whose last re-anchors the talkspurt:
-/// the two before it stay late; provisional, as a fixed playout buffer
-/// resyncs after a few.
+/// The late packets in a row of a talkspurt, none of them read after a
+/// packet of its source numbered later, whose last re-anchors the
+/// talkspurt: the two before it stay late; provisional, as a fixed playout
+/// buffer resyncs after a few.
 pub const LATE_IN_A_ROW_RESYNC: u32 = 3;
 
 /// How an endpoint plays what it took: the one payload type it decodes,
