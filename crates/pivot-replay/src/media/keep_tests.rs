@@ -44,9 +44,12 @@ impl Drop for Bundle {
 /// What Bob's tape holds of packet `seq` of source `ssrc`.
 fn taped(ssrc: u32, seq: u16) -> TapedPacket {
     TapedPacket {
+        at: std::time::Duration::from_millis(20 * u64::from(seq) + 1),
         ssrc: Ssrc::new(ssrc),
         seq: Seq::new(seq),
         timestamp: Timestamp::new(160 * u32::from(seq)),
+        payload_type: 0,
+        marker: seq == 0,
         samples: vec![300; 160],
     }
 }

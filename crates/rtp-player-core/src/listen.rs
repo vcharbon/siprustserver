@@ -20,7 +20,7 @@ use rtp_wire::{demux, Demux, RtpPacket, Ssrc, TelephoneEvent};
 use crate::codec::Codec;
 use crate::heard::{Flow, Heard, HeardEvent, Limits, ListenConfig};
 use crate::source::Source;
-use crate::tape::Tape;
+use crate::tape::{Tape, Taped};
 
 /// One endpoint's reception.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,8 +132,13 @@ impl Listener {
         source.audio(packet.marker());
         let payload = packet.payload();
         if self.config.tape {
-            let numbering = (ssrc, packet.seq(), packet.timestamp());
-            self.heard.tape.keep(limits, numbering, codec, payload);
+            let taped = Taped {
+                ssrc,
+                seq: packet.seq(),
+                timestamp: packet.timestamp(),
+                marker: packet.marker(),
+            };
+            self.heard.tape.keep(limits, at, taped, codec, payload);
         }
         let room = limits.pcm_samples.saturating_sub(self.heard.pcm.len());
         let kept = payload.get(..room).unwrap_or(payload);

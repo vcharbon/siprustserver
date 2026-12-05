@@ -61,9 +61,12 @@ fn record(stamp: u64, from: &str, to: &str, seen: Seen) -> MediaRecord {
 
 fn on_tape(ssrc: u32, seq: u16, timestamp: u32, sample: i16) -> TapedPacket {
     TapedPacket {
+        at: std::time::Duration::from_millis(20 * u64::from(seq) + 1),
         ssrc: Ssrc::new(ssrc),
         seq: Seq::new(seq),
         timestamp: Timestamp::new(timestamp),
+        payload_type: 0,
+        marker: false,
         samples: vec![sample; 160],
     }
 }

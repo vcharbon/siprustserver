@@ -5,6 +5,7 @@ mod g711;
 mod hostile;
 mod listen;
 mod opaque;
+mod playout;
 mod reports;
 mod restart;
 mod say;

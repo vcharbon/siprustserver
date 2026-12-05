@@ -12,7 +12,11 @@
 //! - A [`Listener`] reads every datagram of an endpoint's two flows into
 //!   what it [`Heard`]: decoded PCM in arrival order, the events, each
 //!   source's reception and RTCP, and, where asked, a [`Tape`] of each
-//!   G.711 packet with its numbering. Its state per SSRC is bounded.
+//!   G.711 packet with the instant it was read and its header. Its state
+//!   per SSRC is bounded.
+//! - [`play_out`] turns a tape into the audio an endpoint plays of it,
+//!   [`Played`]: placed by timestamp through a playout buffer of a stated
+//!   depth, a late packet not played, a copy played once.
 //! - Time is a [`std::time::Duration`] since an origin the owner keeps, and
 //!   every random value (SSRC, first sequence number, first timestamp) is
 //!   drawn from the stream's seed by a generator of the crate's own, so a
@@ -51,6 +55,7 @@ mod g711;
 mod heard;
 mod listen;
 mod numbering;
+mod playout;
 mod reports;
 mod script;
 mod source;
@@ -66,6 +71,7 @@ pub use config::{
 pub use g711::{alaw_decode, alaw_encode, mulaw_decode, mulaw_encode};
 pub use heard::{Flow, Heard, HeardEvent, HeardRtcp, HeardStream, Limits, ListenConfig};
 pub use listen::Listener;
+pub use playout::{play_out, Played, PlayoutConfig, PlayoutCounts, PLAYOUT_DEPTH};
 pub use reports::ntp_at;
 pub use script::{Script, ScriptError, ToneEvent, Verb};
 pub use stream::{Packet, PlayId, RtcpStep, RtpStep, Stream};

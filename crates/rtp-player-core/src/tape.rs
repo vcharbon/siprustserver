@@ -1,22 +1,38 @@
-//! A listener's tape: each G.711 packet heard, kept with its numbering and
-//! its decoded samples, so that its owner can place what was heard on the
-//! media clock. Off unless [`crate::ListenConfig::tape`] is set, and bounded
-//! by the listener's [`Limits`]: a packet is kept whole or not at all, and
-//! one past either bound is counted in [`Tape::dropped`].
+//! A listener's tape: each G.711 packet heard, kept with the instant it was
+//! read, its header's numbering, payload type and marker, and its decoded
+//! samples, so that its owner can place what was heard on the media clock.
+//! Off unless [`crate::ListenConfig::tape`] is set, and bounded by the
+//! listener's [`Limits`]: a packet is kept whole or not at all, and one past
+//! either bound is counted in [`Tape::dropped`].
+
+use std::time::Duration;
 
 use rtp_wire::{Seq, Ssrc, Timestamp};
 
 use crate::codec::Codec;
 use crate::heard::Limits;
 
-/// One G.711 packet heard, as it arrived: its source, sequence number,
-/// timestamp and the samples its payload decodes to.
+/// One G.711 packet heard, as it arrived: the instant it was read, its
+/// source, sequence number, timestamp, payload type and marker, and the
+/// samples its payload decodes to by that payload type's law.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TapedPacket {
+    pub at: Duration,
     pub ssrc: Ssrc,
     pub seq: Seq,
     pub timestamp: Timestamp,
+    pub payload_type: u8,
+    pub marker: bool,
     pub samples: Vec<i16>,
+}
+
+/// The header fields of a packet the tape keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Taped {
+    pub(crate) ssrc: Ssrc,
+    pub(crate) seq: Seq,
+    pub(crate) timestamp: Timestamp,
+    pub(crate) marker: bool,
 }
 
 /// The G.711 packets a listener kept, in arrival order, whatever their
@@ -32,12 +48,13 @@ pub struct Tape {
 }
 
 impl Tape {
-    /// The packet `seq` of `ssrc` at `timestamp`, its `payload` decoded by
-    /// `codec`, kept where it fits within `limits`, else counted.
+    /// The packet `taped` read at `at`, its `payload` decoded by `codec`,
+    /// kept where it fits within `limits`, else counted.
     pub(crate) fn keep(
         &mut self,
         limits: Limits,
-        (ssrc, seq, timestamp): (Ssrc, Seq, Timestamp),
+        at: Duration,
+        taped: Taped,
         codec: Codec,
         payload: &[u8],
     ) {
@@ -50,6 +67,8 @@ impl Tape {
         let mut samples = Vec::with_capacity(payload.len());
         codec.decode_into(payload, &mut samples);
         self.samples = self.samples.saturating_add(samples.len());
-        self.packets.push(TapedPacket { ssrc, seq, timestamp, samples });
+        let Taped { ssrc, seq, timestamp, marker } = taped;
+        let payload_type = codec.payload_number();
+        self.packets.push(TapedPacket { at, ssrc, seq, timestamp, payload_type, marker, samples });
     }
 }

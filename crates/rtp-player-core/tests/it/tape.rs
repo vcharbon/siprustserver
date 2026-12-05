@@ -1,5 +1,6 @@
 //! The listener's tape: off by default; on, each G.711 packet heard kept
-//! with its source, sequence number, timestamp and decoded samples, never
+//! with the instant it was read, its source, sequence number, timestamp,
+//! payload type and marker, and its decoded samples, never
 //! an event or an opaque frame, within its bounds, what passes them
 //! counted.
 
@@ -47,31 +48,40 @@ fn a_listener_keeps_no_tape_unless_asked() {
     assert_eq!((heard.tape.packets.len(), heard.tape.samples, heard.tape.dropped), (0, 0, 0));
 }
 
+type Kept = (Duration, u32, u16, u32, u8, bool, Vec<i16>);
+
 #[test]
-fn each_g711_packet_heard_is_kept_with_its_numbering_and_samples_and_no_event() {
+fn each_g711_packet_heard_is_kept_with_its_instant_header_and_samples_and_no_event() {
     let script = Script::say(vec![900; 320])
         .then(Verb::Event(ToneEvent::new(4, ms(40), 10).unwrap()))
         .then(Verb::Say(vec![-900; 160]));
     let datagrams = sent(StreamConfig::default(), script);
     let mut listener = taping(Limits::default());
     heard_by(&mut listener, &datagrams);
-    let audio: Vec<(u32, u16, u32, Vec<i16>)> = datagrams
+    let audio: Vec<Kept> = datagrams
         .iter()
-        .map(|d| RtpPacket::parse(d).unwrap())
-        .filter(|p| p.payload_type().get() == 0)
-        .map(|p| {
+        .enumerate()
+        .map(|(n, d)| (ms(n as u64 * 20), RtpPacket::parse(d).unwrap()))
+        .filter(|(_, p)| p.payload_type().get() == 0)
+        .map(|(at, p)| {
             let samples = p.payload().iter().map(|o| mulaw_decode(*o)).collect();
-            (p.ssrc().get(), p.seq().get(), p.timestamp().get(), samples)
+            let (ssrc, seq, timestamp) = (p.ssrc().get(), p.seq().get(), p.timestamp().get());
+            (at, ssrc, seq, timestamp, 0, p.marker(), samples)
         })
         .collect();
-    let taped: Vec<(u32, u16, u32, Vec<i16>)> = listener
+    let taped: Vec<Kept> = listener
         .heard()
         .tape
         .packets
         .into_iter()
-        .map(|p| (p.ssrc.get(), p.seq.get(), p.timestamp.get(), p.samples))
+        .map(|p| {
+            let (ssrc, seq, timestamp) = (p.ssrc.get(), p.seq.get(), p.timestamp.get());
+            (p.at, ssrc, seq, timestamp, p.payload_type, p.marker, p.samples)
+        })
         .collect();
     assert_eq!(audio.len(), 3, "the events' packets are not audio");
+    let markers: Vec<bool> = audio.iter().map(|kept| kept.5).collect();
+    assert_eq!(markers, [true, false, true], "audio after an event starts a talkspurt");
     assert_eq!(taped, audio);
     assert_eq!(listener.heard().tape.samples, 480);
 }
@@ -95,6 +105,7 @@ fn an_a_law_packet_is_kept_decoded_as_a_law() {
     let tape = listener.heard().tape;
     let decoded: Vec<i16> = [0xd5, 0x55].iter().map(|o| rtp_player_core::alaw_decode(*o)).collect();
     assert_eq!(tape.packets[0].samples, decoded);
+    assert_eq!(tape.packets[0].payload_type, 8);
     assert_ne!(decoded, [0xd5, 0x55].iter().map(|o| mulaw_decode(*o)).collect::<Vec<i16>>());
 }
 
