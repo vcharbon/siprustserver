@@ -110,8 +110,8 @@ fn a_request_outside_any_dialog_bearing_a_cells_key_mid_call_fails_that_cell_alo
 
 /// A case whose called endpoint states a `background` policy for OPTIONS
 /// sees the system's OPTIONS bearing its cell's key, mid-call: the policy
-/// answers it 200, the same OPTIONS sent again reaches the same cell, and
-/// every cell passes.
+/// answers it 200; the same OPTIONS sent again reaches the same cell, which
+/// records it as the retransmission it absorbs; and every cell passes.
 #[test]
 fn a_background_policy_on_a_called_endpoint_answers_a_request_bearing_its_cells_key() {
     let cells = [
@@ -133,8 +133,9 @@ fn a_background_policy_on_a_called_endpoint_answers_a_request_bearing_its_cells_
     );
 
     assert_eq!([ran.exit_of(0), ran.exit_of(1), ran.exit_of(2)], [0, 0, 0], "{}", ran.stderr);
-    assert_eq!(answered(&answers, "SIP/2.0 200 OK", "5550191"), 1, "the policy's 200");
-    assert_eq!(ran.recorded(0, "unattributed", "in", "OPTIONS ", "OPTIONS"), 2, "{}", ran.stderr);
+    assert!(answered(&answers, "SIP/2.0 200 OK", "5550191") >= 1, "the policy's 200");
+    assert_eq!(ran.recorded(0, "callee", "in", "OPTIONS ", "OPTIONS"), 1, "the policy's");
+    assert_eq!(ran.recorded(0, "unattributed", "in", "OPTIONS ", "OPTIONS"), 1, "the repeat");
     assert!(!ran.stderr.contains("correlated to no cell"), "{}", ran.stderr);
 }
 

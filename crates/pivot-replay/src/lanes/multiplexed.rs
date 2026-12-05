@@ -1,8 +1,12 @@
 //! The batch's one multiplexer on a lane stating a correlation
 //! (`crate::lanes::correlated`): stood on the batch's runtime over the
 //! lane's fixed called addresses, it binds each cell's endpoints at them
-//! with the cell's keys, every other endpoint on a socket of its own, and
-//! states on the batch's stderr each datagram that reaches no cell.
+//! with the cell's keys, every other endpoint on a socket of its own. A
+//! request of any method bearing a running cell's key reaches that cell,
+//! which judges it by its own rules; a request that reaches no cell is
+//! refused as a UA knowing no such call refuses it (`sip_mux`'s
+//! `route_by_key` and `refuse_uncorrelated`), and each datagram that
+//! reaches no cell is stated on the batch's stderr, failing nothing.
 //!
 //! Two cells bearing one key never run at once: a cell refused a key
 //! (another cell holds it, or it cools after a cell that did not end clean)
@@ -18,6 +22,7 @@ use scenario_harness::AgentBinder;
 use sip_clock::Clock;
 use sip_mux::{CallRouting, Correlation, EndpointSpec, MuxCore, MuxNetwork, Role};
 use sip_net::{BindErrorReason, RealSignalingNetwork};
+use tokio::sync::mpsc::UnboundedSender;
 
 use crate::lanes::bind::{Bound, Held};
 use crate::lanes::correlated::{CellKeys, CorrelationSpec, Strategy};
@@ -42,6 +47,36 @@ pub struct Multiplexed {
     addresses: BTreeSet<SocketAddr>,
     window: Duration,
     turns: Arc<Turns>,
+    /// Where the observer hands each arrival that reaches no cell.
+    log: UnboundedSender<Logged>,
+}
+
+/// What the multiplexer's observer hands the batch's writer of the arrivals
+/// that reach no cell.
+enum Logged {
+    /// An arrival: the multiplexer's reason and the datagram.
+    Arrival(String, Vec<u8>),
+    /// Told once every arrival handed before it is written.
+    Flush(tokio::sync::oneshot::Sender<()>),
+}
+
+/// The writer, on the current runtime, of each arrival handed it, a line
+/// [`uncorrelated`] states under `correlation`, outside every socket's lock.
+fn write_uncorrelated(correlation: Correlation) -> UnboundedSender<Logged> {
+    let (log, mut handed) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(logged) = handed.recv().await {
+            match logged {
+                Logged::Arrival(reason, raw) => {
+                    eprintln!("{}", uncorrelated(&correlation, &reason, &raw));
+                }
+                Logged::Flush(done) => {
+                    let _ = done.send(());
+                }
+            }
+        }
+    });
+    log
 }
 
 /// How a cell binds on the multiplexer: its keys, how long its legs may
@@ -80,8 +115,13 @@ impl Multiplexed {
             MuxCore::bind(specs.collect(), correlation.clone(), INBOX, 0, pending, Clock::system())
                 .await
                 .map_err(|e| Failure::Environment(format!("bind the multiplexer: {e}")))?;
-        let read = correlation.clone();
-        core.on_orphan(move |reason, raw| eprintln!("{}", uncorrelated(&read, reason, raw)));
+        core.route_by_key();
+        core.refuse_uncorrelated();
+        let log = write_uncorrelated(correlation.clone());
+        let observer = log.clone();
+        core.on_orphan(move |reason, raw| {
+            let _ = observer.send(Logged::Arrival(reason.to_string(), raw.to_vec()));
+        });
         Ok(Multiplexed {
             core,
             correlation,
@@ -89,7 +129,17 @@ impl Multiplexed {
             addresses,
             window,
             turns: Arc::default(),
+            log,
         })
+    }
+
+    /// Once every arrival the multiplexer handed its observer so far is
+    /// written on the batch's stderr: what the batch's end waits for.
+    pub async fn logged(&self) {
+        let (done, written) = tokio::sync::oneshot::channel();
+        if self.log.send(Logged::Flush(done)).is_ok() {
+            let _ = written.await;
+        }
     }
 
     /// Whether the multiplexer binds `addr`.

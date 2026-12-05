@@ -199,6 +199,9 @@ impl Registered for PlainBatch {
     }
 
     async fn end(host: &Host<PlainBatch>, placed: &[Placed]) -> Ended<serde_json::Value> {
+        if let Some(multiplexed) = &host.multiplexed {
+            multiplexed.logged().await;
+        }
         let Some(metrics) = host.metrics else {
             return Ended {
                 gates: Vec::new(),
