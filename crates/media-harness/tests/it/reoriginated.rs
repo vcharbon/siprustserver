@@ -15,7 +15,7 @@ use rtp_player_core::{
     play_out, Codec, Flow, Limits, ListenConfig, Listener, Packet, Played, PlayoutConfig, RtpStep,
     Script, Stream, StreamConfig, Verb,
 };
-use rtp_wire::RtpPacket;
+use rtp_wire::{RtpHeader, RtpPacket, Seq, Timestamp};
 
 const VOICES: [ClipName; 3] = [ClipName::Alice, ClipName::Bob, ClipName::Charlie];
 
@@ -174,6 +174,73 @@ fn late_duplicated_and_swapped_packets_play_as_the_receiver_s_depth_allows() {
     let counts = played(&relayed, Codec::Pcmu, Limits::default()).counts;
     assert_eq!((counts.played, counts.late, counts.duplicates, counts.reordered), (29, 1, 1, 2));
     assert_eq!(unheard(&sent, &relayed, Codec::Pcmu), [9]);
+}
+
+/// `relayed` but its packets `dropped`, each later packet renumbered and
+/// re-stamped onto the place of the one before it as many times as packets
+/// were dropped before it, and still sent when it was: a system that closes
+/// a gap in its timestamps alone.
+fn restamped(relayed: &[Packet], dropped: &[usize]) -> Vec<Packet> {
+    let mut gone = 0u16;
+    let mut out = Vec::new();
+    for (n, packet) in relayed.iter().enumerate() {
+        if dropped.contains(&n) {
+            gone += 1;
+            continue;
+        }
+        let rtp = RtpPacket::parse(&packet.bytes).unwrap();
+        let header = RtpHeader {
+            marker: rtp.marker(),
+            payload_type: rtp.payload_type(),
+            seq: Seq::new(rtp.seq().get().wrapping_sub(gone)),
+            timestamp: Timestamp::new(rtp.timestamp().get().wrapping_sub(160 * u32::from(gone))),
+            ssrc: rtp.ssrc(),
+            csrcs: &[],
+            extension: None,
+            padding: 0,
+        };
+        let mut bytes = vec![0u8; packet.bytes.len()];
+        let len = header.write(rtp.payload(), &mut bytes).unwrap();
+        bytes.truncate(len);
+        out.push(Packet { at: packet.at, bytes });
+    }
+    out
+}
+
+#[test]
+fn four_frames_dropped_and_closed_in_the_timestamps_alone_cost_two_late_frames_more() {
+    for clip in VOICES {
+        let sent = voice(clip, Codec::Pcmu, 600);
+        let relayed = restamped(&Reoriginating::default().relayed(&sent), &[10, 11, 12, 13]);
+        assert_eq!(unheard(&sent, &relayed, Codec::Pcmu), (10..16).collect::<Vec<_>>(), "{clip}");
+        let counts = played(&relayed, Codec::Pcmu, Limits::default()).counts;
+        assert_eq!((counts.played, counts.late), (24, 2), "{clip}");
+    }
+}
+
+#[test]
+fn a_delay_step_of_100_ms_mid_stream_costs_the_two_late_frames_before_the_resync() {
+    for clip in VOICES {
+        let sent = voice(clip, Codec::Pcmu, 600);
+        let delayed = (10..30).map(|n| (n, Duration::from_millis(100))).collect();
+        let relayed = Reoriginating { delayed, ..Reoriginating::default() }.relayed(&sent);
+        assert_eq!(unheard(&sent, &relayed, Codec::Pcmu), [10, 11], "{clip}");
+        let counts = played(&relayed, Codec::Pcmu, Limits::default()).counts;
+        assert_eq!((counts.played, counts.late), (28, 2), "{clip}");
+    }
+}
+
+#[test]
+fn four_single_drops_closed_in_the_timestamps_alone_add_up_to_a_resync() {
+    for clip in VOICES {
+        let sent = voice(clip, Codec::Pcmu, 4000);
+        let relayed = restamped(&Reoriginating::default().relayed(&sent), &[40, 80, 120, 160]);
+        let three_drops_fit_the_depth = [40, 80, 120];
+        let the_fourth_and_two_late = [160, 161, 162];
+        let want: Vec<usize> =
+            three_drops_fit_the_depth.into_iter().chain(the_fourth_and_two_late).collect();
+        assert_eq!(unheard(&sent, &relayed, Codec::Pcmu), want, "{clip}");
+    }
 }
 
 #[test]

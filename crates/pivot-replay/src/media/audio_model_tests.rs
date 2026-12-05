@@ -203,15 +203,14 @@ fn stray(sent: &[Packet], from: usize, at: usize) -> Packet {
 }
 
 #[test]
-fn a_stray_packet_of_the_system_s_own_source_costs_the_audio_model_the_frame_it_lands_on() {
+fn a_stray_packet_of_the_system_s_own_source_costs_neither_model_a_frame() {
     for clip in VOICES {
         let sent = sent(Codec::Pcmu, script(clip, false));
         let mut relayed = untouched(&sent, 0, &[]);
         relayed.insert(13, stray(&sent, 20, 12));
-        let packets = of_packets(&packet_model(&sent, &relayed));
-        let audio = audio_model(&sent, &relayed, Codec::Pcmu);
-        assert_eq!(packets, Figure { cut_ms: 0, lost_ms: 0, longest_lost_ms: 0 }, "{clip}");
-        assert_eq!(audio, Figure { cut_ms: 0, lost_ms: 20, longest_lost_ms: 20 }, "{clip}");
+        let nothing_lost = Figure { cut_ms: 0, lost_ms: 0, longest_lost_ms: 0 };
+        assert_eq!(of_packets(&packet_model(&sent, &relayed)), nothing_lost, "{clip}");
+        assert_eq!(audio_model(&sent, &relayed, Codec::Pcmu), nothing_lost, "{clip}");
     }
 }
 
