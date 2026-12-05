@@ -310,26 +310,31 @@ writer and its format, the limiter client, the replication. `ConfigCheck` takes 
 between your own settings. The worker then refuses to start on a bad set, with the same message
 format as the platform checks.
 
-To give the worker more than one home, set `first_home` and `further_homes` on the `RunnerEnv`
-before `bind`. No environment variable sets them. `first_home` is the name of the home that
-`B2BUA_LISTEN` binds and `B2BUA_ADVERTISE` shows. Each further home has a name and one address:
+To give the worker homes, set `first_home` and `further_homes` on the `RunnerEnv` before
+`bind`. No environment variable sets them. `first_home` is the name of the home that
+`B2BUA_LISTEN` binds and `B2BUA_ADVERTISE` shows. When you set it, the worker has that home, and
+a route can name it, even with no further home. Each further home has a name and one address:
 the worker binds that address, and the legs on that home show it. Each home gets the same queue
 bound, the same socket buffers and an ingress brake of its own, so a refusal goes out from the
 home that the INVITE came in on. All the homes use one refusal memo. Then `spawn` and
 `spawn_anchored` start the worker on one socket for each home. A worker of several homes binds
 the address that each home shows: it cannot bind a private address and show a public one. The
-worker refuses to start, with a line that gives the cause, when:
+worker checks all the homes before it binds a socket, and refuses to start, with a line that
+gives the cause, when:
 
-- the first home has no name;
-- the worker is behind the front proxy;
-- `B2BUA_LISTEN` is a wildcard, the default `0.0.0.0:5060` too: set it to the address of the
-  first home;
-- `B2BUA_CAPTURE` is set;
-- a further home has a wildcard address, a group address or port 0;
-- replication is on, or `B2BUA_LISTEN` is not the address of the first home.
+- a home is set and the worker is behind the front proxy;
+- two homes have one name or one address, a name is empty, or a home has port 0;
+- a further home has a wildcard address or a group address;
+- there is a further home, and the first home has no name, `B2BUA_LISTEN` is a wildcard (the
+  default `0.0.0.0:5060` too: set it to the address of the first home), or `B2BUA_CAPTURE` is
+  set;
+- there is a further home, and replication is on or `B2BUA_LISTEN` is not the address of the
+  first home (at `spawn`).
 
-The UDP metrics of a worker of several homes add the counters, the queue depths and the queue
-bounds of all its homes, and show the longest queue wait. They add no label.
+The queue bound and the brake are per socket: a worker of several homes shows the bound of one
+socket in `b2bua_udp_queue_max`, the depth of its deepest queue, the longest queue wait, and the
+sum of each counter over its homes. They add no label. A backlog on one home sheds new calls on
+every home, through the shared event-queue gate and refusal memo.
 
 To anchor the media of each call on a media relay, turn on the kit's `media` feature. Then call
 `spawn_anchored` with your relay (`b2bua::anchor::MediaRelay`) in place of `spawn`. With
