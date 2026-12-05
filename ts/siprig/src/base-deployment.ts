@@ -10,7 +10,19 @@
  * names, guarded against a pending migration. Every other seam is its
  * default.
  */
-import { Boxing, CaseLayout, CellHost, Collectors, ExtractionIdentity, LaneHosting, Tracker } from "@sip/corpus"
+import {
+  Boxing,
+  CaseLayout,
+  CellHost,
+  Collectors,
+  Extraction,
+  ExtractionIdentity,
+  Identity,
+  LaneHosting,
+  Launcher,
+  Tools,
+  Tracker
+} from "@sip/corpus"
 import { Roots } from "@sip/lab-host"
 import type * as Pack from "@sip/rig/pack"
 import { Population, SchemaState, StoreBinding } from "@sip/store"
@@ -18,11 +30,13 @@ import * as Client from "@sip/store/client"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
+import * as path from "node:path"
+import { manifestOf } from "./base-campaign.ts"
 import { identityOf } from "./base-campaign-services.ts"
 import { BaseLauncher } from "./base-launcher.ts"
 import { CHECKOUT, LAB } from "./base-site-pack.ts"
 import { BaseTools } from "./base-tools.ts"
-import { configOf, layoutOf } from "./base-workspace.ts"
+import { configOf, layoutOf, of as workspaceOf, packDirOf } from "./base-workspace.ts"
 
 /** Who the deployment serves: the environment runs are recorded under, the pack, and the workspace. */
 export interface Served {
@@ -31,6 +45,19 @@ export interface Served {
   /** The workspace's root; none where no workspace is named. */
   readonly workspace: string | undefined
 }
+
+/** The environment the base's runs are recorded under: `SIPRIG_ENV`, `siprig` where it names none. */
+export const envOf = (env: NodeJS.ProcessEnv): string => env[LAB.variables.environment] || "siprig"
+
+/** Who `env` names to serve: the pack `SIPRIG_PACK` names and the workspace `SIPRIG_WORKSPACE` names; none where it names no pack. */
+export const servedOf = (env: NodeJS.ProcessEnv): Effect.Effect<Served | undefined, Error, FileSystem.FileSystem> =>
+  Effect.gen(function*() {
+    const named = packDirOf(env)
+    if (named === undefined) return undefined
+    const dir = path.resolve(named)
+    const manifest = yield* Effect.mapError(manifestOf(dir), (reason) => new Error(reason))
+    return { env: envOf(env), pack: { dir, manifest }, workspace: workspaceOf(env)?.root }
+  })
 
 /** The Call-ID derivation the workspace's `rig.toml` states, `none` where it states none or no workspace is named. */
 export const derivationOf = (workspace: string | undefined) =>
@@ -41,6 +68,24 @@ export const derivationOf = (workspace: string | undefined) =>
     const config = yield* configOf(layout)
     return config.cut?.call_id_derivation ?? "none"
   })
+
+/** The corpus seams the base states for `served`, over `env`'s binaries; their defaults where `served` is none. */
+export const seamsOrDefaultsOf = (served: Served | undefined, env: NodeJS.ProcessEnv) =>
+  served === undefined
+    ? Layer.mergeAll(
+      Roots.layer(LAB),
+      Identity.layer,
+      Extraction.layer,
+      Tools.layer,
+      Launcher.layer,
+      Boxing.layer,
+      CaseLayout.layer,
+      CellHost.layer,
+      Collectors.layer,
+      LaneHosting.layer,
+      Tracker.layer
+    )
+    : seamsOf(served, env)
 
 /** The corpus seams the base states for `served`, over `env`'s binaries. */
 export const seamsOf = (served: Served, env: NodeJS.ProcessEnv) =>

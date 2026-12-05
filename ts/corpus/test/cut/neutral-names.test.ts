@@ -9,7 +9,7 @@ import type { Cut } from "@sip/pipeline"
 import { describe, expect, it } from "vitest"
 import { nameLinesOf } from "../../src/cut/neutral-names.js"
 
-const FLOWS = { legs: [{ call_id: "a@192.0.2.1" }, { call_id: "1-a@192.0.2.1" }, { call_id: "a@192.0.2.1" }, { call_id: "b@192.0.2.1" }] }
+const FLOWS = { legs: [{ call_id: "a@192.0.2.1" }, { call_id: "1-a@192.0.2.1" }, { call_id: "a@192.0.2.1" }, { call_id: "b@192.0.2.1" }, { call_id: "a@192.0.2.1" }] }
 
 /** A call cut at the caller leg `leg`, its ingress at `at_us`. */
 const call = (id: string, leg: number, at_us: number): Cut.CutCall =>
@@ -31,6 +31,12 @@ describe("the neutral cut's name lines", () => {
       "cap-2": { start: { at_us: 2_000, src: "192.0.2.9:5060", dst: "192.0.2.1:5060" }, callKey: "a@192.0.2.1#2000" },
       "cap-3": { start: { at_us: 3_000, src: "192.0.2.9:5060", dst: "192.0.2.1:5060" }, callKey: "b@192.0.2.1" }
     })
+  })
+
+  it("qualify calls of one Call-ID found with no ingress by their caller leg, so no two share a key", () => {
+    const unplaced = (id: string, leg: number) => ({ ...call(id, leg, 0), ingress: undefined }) as unknown as Cut.CutCall
+    const lines = nameLinesOf(FLOWS as never, [call("cap-1", 0, 1_000), unplaced("cap-2", 2), unplaced("cap-4", 4)], new Set(["cap-1", "cap-2", "cap-4"]))
+    expect(Object.values(lines).map((line) => line.callKey)).toEqual(["a@192.0.2.1", "a@192.0.2.1#leg2", "a@192.0.2.1#leg4"])
   })
 
   it("write no line for a call the cut did not write, keying the others as when it is", () => {

@@ -6,13 +6,13 @@
  * pack manifest `SIPRIG_PACK` holds ("siprig" where it names none), its lanes
  * those a campaign run of the pack reads (`base-site-catalog.ts`), its rig
  * path the pack's then the workspace's, the store `DATABASE_URL` names under
- * the store's own binding, and the upstream deployment seams' defaults. A
- * refused manifest or lane catalog, an unreachable store or a pending
- * migration fails the server outright.
+ * the store's own binding, and the base's corpus seams (`base-deployment.ts`:
+ * a drop is taken, ingested and cut by the base's own entry points), their
+ * defaults where no pack is named. A refused manifest or lane catalog, an
+ * unreachable store or a pending migration fails the server outright.
  */
 import { NodeHttpServer, NodeRuntime, NodeServices } from "@effect/platform-node"
-import { Roots, TicketStates } from "@sip/lab-host"
-import { Collectors, Extraction, Identity, Launcher, Tools, Tracker } from "@sip/corpus"
+import { TicketStates } from "@sip/lab-host"
 import {
   Attachments,
   Batches,
@@ -76,8 +76,8 @@ import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { createServer } from "node:http"
 import * as path from "node:path"
 import { BaseCampaignRuns } from "./base-campaign-runs.ts"
+import { BaseDeployment } from "./base-deployment.ts"
 import { sitePackOf } from "./base-site-catalog.ts"
-import { LAB } from "./base-site-pack.ts"
 import { apply as applyWorkspace } from "./base-workspace.ts"
 
 const ApiRoutes = HttpApiBuilder.layer(Api, { openapiPath: "/api/openapi.json" }).pipe(
@@ -160,15 +160,10 @@ const ViewerLayer = Layer.provideMerge(Links.layer, Layer.mergeAll(
   Collect.layer
 )).pipe(Layer.provideMerge(Inbox.layer))
 
-/** The base's seams: it composes no extraction, so a study states no extraction failure. */
-const DeploymentLayer = Layer.mergeAll(
-  Collectors.layer,
-  Launcher.layer,
-  Identity.layer,
-  Tracker.layer,
-  Tools.layer,
-  Extraction.layer
-).pipe(Layer.provideMerge(Roots.layer(LAB)))
+/** The base's corpus seams for the pack and workspace the environment names (`base-deployment.ts`), their defaults where it names no pack. */
+const DeploymentLayer = Layer.unwrap(
+  Effect.map(BaseDeployment.servedOf(process.env), (served) => BaseDeployment.seamsOrDefaultsOf(served, process.env))
+)
 
 /** The base's site pack over the pack's lanes (`base-site-catalog.ts`). */
 const PackLayer = Layer.effect(SitePack.Service, sitePackOf(process.env))

@@ -1,6 +1,7 @@
 /**
  * How each of the base's corpus executables runs (`source-cli.ts`,
- * `cut-cli.ts`, `retire-cli.ts`, `delete-cli.ts`, `job-cli.ts`): the
+ * `cut-cli.ts`, `retire-cli.ts`, `delete-cli.ts`, `job-cli.ts`,
+ * `inbox-cli.ts`): the
  * workspace `SIPRIG_WORKSPACE` names applied to the environment before the
  * line is parsed, then one `@sip/cli` command over the store the line's roots
  * name and the base's deployment (`base-deployment.ts`) of the pack
@@ -16,15 +17,12 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as Option from "effect/Option"
 import type { Command } from "effect/unstable/cli"
-import * as path from "node:path"
-import { manifestOf } from "./base-campaign.ts"
 import { BaseDeployment } from "./base-deployment.ts"
 import { SIMULATED } from "./base-lane-hosting.ts"
-import { LAB } from "./base-site-pack.ts"
-import { apply, of as workspaceOf, PACK, packDirOf } from "./base-workspace.ts"
+import { apply, PACK } from "./base-workspace.ts"
 
 /** The base's corpus executables, as each one's `--help` names the others. */
-const EXECUTABLES = ["siprig-source", "siprig-cut", "siprig-job", "siprig-retire", "siprig-delete"]
+const EXECUTABLES = ["siprig-source", "siprig-cut", "siprig-job", "siprig-retire", "siprig-delete", "siprig-inbox"]
 
 /** The facts the base's corpus executables state (`@sip/cli` `CliFacts`). */
 export const FACTS: CliFacts = {
@@ -41,20 +39,12 @@ export const FACTS: CliFacts = {
   where: () => []
 }
 
-/** The environment the base's runs are recorded under. */
-export const envOf = (env: NodeJS.ProcessEnv): string => env[LAB.variables.environment] || "siprig"
-
 /** The deployment over the pack and workspace this process's environment names. */
 export const deployment = Layer.unwrap(
   Effect.gen(function*() {
-    const pack = packDirOf(process.env)
-    if (pack === undefined) return yield* Effect.fail(new Error("SIPRIG_PACK names no pack"))
-    const dir = path.resolve(pack)
-    const manifest = yield* Effect.mapError(manifestOf(dir), (reason) => new Error(reason))
-    return BaseDeployment.layerOf(
-      { env: envOf(process.env), pack: { dir, manifest }, workspace: workspaceOf(process.env)?.root },
-      process.env
-    )
+    const served = yield* BaseDeployment.servedOf(process.env)
+    if (served === undefined) return yield* Effect.fail(new Error("SIPRIG_PACK names no pack"))
+    return BaseDeployment.layerOf(served, process.env)
   })
 )
 

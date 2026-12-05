@@ -21,7 +21,8 @@ export const ENTRIES: Partial<Record<Launcher.JobKind, readonly [string, ...Read
   ingest: ["source-cli.ts", "add"],
   cut: ["cut-cli.ts"],
   retire: ["retire-cli.ts"],
-  delete: ["delete-cli.ts"]
+  delete: ["delete-cli.ts"],
+  inbox: ["inbox-cli.ts"]
 }
 
 /** The command line of `kind`'s entry point, or its refusal. */
