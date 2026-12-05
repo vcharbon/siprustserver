@@ -23,6 +23,8 @@ use serde::Deserialize;
 use crate::batch::gates::Gate;
 use crate::batch::{BackendDouble, Ended, Host, Placed, Registered};
 use crate::hosted::{self, HostedLane};
+use crate::lanes::correlated::CorrelationSpec;
+use crate::lanes::multiplexed::Multiplexed;
 use crate::plain::{CLEANUP, DOMAIN, GATES};
 use crate::plain_hosted::PlainHosted;
 use crate::spec::{LaneSpec, RunSpec};
@@ -58,6 +60,11 @@ pub struct BatchSpec {
     /// system as it is (the upstream runner samples its store at the scrape).
     #[serde(default = "reap_within_ms", deserialize_with = "reap_ms_of")]
     pub metrics_reap_ms: u64,
+    /// How the lane's cells are told apart on its fixed called addresses,
+    /// which the batch's one multiplexer binds for them all; absent, each
+    /// cell binds every endpoint on a socket of its own.
+    #[serde(default)]
+    pub correlation: Option<CorrelationSpec>,
 }
 
 /// The `metrics_reap_ms` a batch-spec stating none waits.
@@ -108,6 +115,7 @@ impl BackendDouble for Unserved {
 pub struct PlainBatch {
     metrics: Option<SocketAddr>,
     reap_within: Duration,
+    multiplexed: Option<Multiplexed>,
 }
 
 impl PlainBatch {
@@ -135,7 +143,11 @@ impl Registered for PlainBatch {
         let metrics =
             spec.metrics.as_deref().map(|stated| socket_of("metrics", stated)).transpose()?;
         let reap_within = Duration::from_millis(spec.metrics_reap_ms);
-        Ok((PlainBatch { metrics, reap_within }, Unserved))
+        let multiplexed = match &spec.correlation {
+            Some(correlation) => Some(Multiplexed::stand(correlation, hosted::PENDING).await?),
+            None => None,
+        };
+        Ok((PlainBatch { metrics, reap_within, multiplexed }, Unserved))
     }
 
     fn cell(host: &Host<PlainBatch>, path: &Path, ordinal: u64) -> Result<RunSummary, Failure> {
@@ -174,6 +186,7 @@ impl Registered for PlainBatch {
             judging: block.judging(),
             domain: DOMAIN,
             trunk: "",
+            multiplexed: host.multiplexed.as_ref(),
         };
         let cell_spec = path.to_string_lossy();
         let system = PlainHosted {

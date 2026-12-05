@@ -21,6 +21,7 @@ fn lane<'a>(overlay: &'a RunOverlay, ingress: &str, called_side: Option<&str>) -
         judging: MediaJudging::default(),
         domain: "",
         trunk: "",
+        multiplexed: None,
     }
 }
 

@@ -33,6 +33,8 @@ use sip_clock::Clock;
 
 use crate::compose::LaneComposer;
 use crate::lanes::bind::Bound;
+use crate::lanes::correlated::{keys_of, CellParts, Stamps};
+use crate::lanes::multiplexed::{CellBind, Multiplexed};
 use crate::lanes::preflight::carries_full_datagrams;
 use crate::lanes::sides::Sides;
 use crate::lanes::sources;
@@ -45,6 +47,10 @@ use crate::{audit, cancellation, run_config, sut_join, Case, Failure, RunSummary
 
 /// How long a hosted cell's endpoint transactions wait on the wire.
 const ENDPOINT_TIMEOUT: Duration = Duration::from_secs(40);
+
+/// How long a leg the batch's multiplexer declares for a cell waits for its
+/// first INVITE at the least: one endpoint transaction's wait on the wire.
+pub const PENDING: Duration = ENDPOINT_TIMEOUT;
 
 /// Unix milliseconds, the clock a backend double's record stamps its rows with.
 pub fn now_ms() -> i64 {
@@ -86,6 +92,10 @@ pub struct HostedLane<'a> {
     /// The domain and trunk a tier-2 position composes into a URI with.
     pub domain: &'a str,
     pub trunk: &'a str,
+    /// The batch's multiplexer, on a lane whose cells share its fixed called
+    /// addresses (`crate::lanes::multiplexed`); `None` on any other lane,
+    /// whose cells bind every endpoint on a socket of their own.
+    pub multiplexed: Option<&'a Multiplexed>,
 }
 
 impl HostedLane<'_> {
@@ -222,12 +232,32 @@ fn body(
         .build()
         .map_err(|e| Failure::Environment(format!("build runtime: {e}")))?;
     let clock = Clock::system();
-    let binder = AgentBinder::real(clock.clone(), ENDPOINT_TIMEOUT, true);
-    binder.seed_ids((batch_seed ^ ordinal).max(1));
+    let ids = (batch_seed ^ ordinal).max(1);
     let nonce = seed::cell_nonce(batch_seed, ordinal);
-    let bound: Bound = rt.block_on(crate::lanes::bind::endpoints(&binder, case));
+    let (numbers, identities) = lane_numbers(&case.plan, lane.overlay.identities.clone());
+    let seeds = sut_join::minted(&case.document, &nonce);
+    let (binder, mut bound, stamps) = match lane.multiplexed {
+        None => {
+            let binder = AgentBinder::real(clock.clone(), ENDPOINT_TIMEOUT, true);
+            binder.seed_ids(ids);
+            let bound: Bound = rt.block_on(crate::lanes::bind::endpoints(&binder, case));
+            (binder, bound, BTreeMap::new())
+        }
+        Some(multiplexed) => {
+            let parts = CellParts {
+                case,
+                numbers: &numbers,
+                identities: &identities,
+                seeds: &seeds,
+                nonce: &nonce,
+                trunk: lane.trunk,
+            };
+            bind_multiplexed(multiplexed, &rt, &parts, ids, clock.clone())?
+        }
+    };
     let egress = bound.egress_addr(lane.egress_endpoint, case.no_dial())?;
     let agents = actors_on_endpoints(case, &bound.agents)?;
+    let addrs = bound.addrs.clone();
     crate::media::report::clear(lane.out_dir)?;
     crate::media::keep::clear(lane.out_dir)?;
     let director = match lane.media_replay {
@@ -240,19 +270,17 @@ fn body(
         Some(director) => director.booking(&egress.ip().to_string()),
         None => lane.media(egress),
     };
-    let (numbers, identities) = lane_numbers(&case.plan, lane.overlay.identities.clone());
     let composer = LaneComposer {
         ingress: lane.ingress,
         domain: lane.domain.to_string(),
         numbers,
         trunk: lane.trunk.to_string(),
     };
-    let seeds = sut_join::minted(&case.document, &nonce);
     let cell = HostedCell {
         case,
         lane,
         egress,
-        addrs: &bound.addrs,
+        addrs: &addrs,
         nonce: &nonce,
         seeds: &seeds,
         composer: &composer,
@@ -261,6 +289,9 @@ fn body(
     let config =
         run_config(lane.name, ClockMode::Real, lane.ingress.to_string(), lane.overlay, identities)
             .with_identity_nonce(nonce.clone());
+    let config = stamps
+        .into_iter()
+        .fold(config, |config, (call, (name, value))| config.with_call_header(call, name, value));
     let (config, events) = run.directed(config);
     let lane_cfg = Lane {
         reader: run.reader(&agents)?,
@@ -276,6 +307,7 @@ fn body(
         events,
         injector: run.injector(),
         tap: director.as_ref().map(Director::tap),
+        window: lane.multiplexed.map_or(Duration::ZERO, Multiplexed::window),
     };
     let sut = HostedSut { metrics: lane.metrics };
     let http_epoch_ms = now_ms();
@@ -288,6 +320,7 @@ fn body(
             lane.out_dir,
         ))
     }));
+    bound.release(matches!(&ran, Ok(Ok(outcome)) if outcome.verdict.passed()));
     if let Some(director) = director {
         let runs = rt.block_on(director.finish());
         if let Ok(Ok(outcome)) = &mut ran {
@@ -297,16 +330,41 @@ fn body(
     if let (Some(sides), Ok(Ok(outcome))) = (&sides, &mut ran) {
         let ladders = outcome.recording.legs();
         let recorded = sources::arrivals(&ladders);
-        sources::record(
-            sides,
-            &bound.addrs,
-            &binder.recorded_entries(),
-            &recorded,
-            &mut outcome.verdict,
-        );
+        sources::record(sides, &addrs, &binder.recorded_entries(), &recorded, &mut outcome.verdict);
     }
-    let wire = Wire { binder: &binder, case, addrs: &bound.addrs };
+    let wire = Wire { binder: &binder, case, addrs: &addrs };
     run.finish(ran, http_epoch_ms, wire)
+}
+
+/// The cell of `parts` bound on `multiplexed`, in its turn on its keys, its
+/// ids seeded from `ids` and its endpoints on `clock`; with the header each
+/// of its calls' dials carries where its key rides one. A case placing a
+/// call from a fixed called address is refused.
+fn bind_multiplexed(
+    multiplexed: &Multiplexed,
+    rt: &tokio::runtime::Runtime,
+    parts: &CellParts<'_>,
+    ids: u64,
+    clock: Clock,
+) -> Result<(AgentBinder, Bound, Stamps), Failure> {
+    let case = parts.case;
+    if let Some(refused) = multiplexed.refusal(case) {
+        return Err(refused);
+    }
+    let keys = keys_of(multiplexed.strategy(), multiplexed.correlation(), parts)?;
+    let timing = &case.document.timing;
+    let span = case.document.declared_span_ms().saturating_add(timing.settle_budget_ms);
+    let cell = CellBind {
+        case,
+        keys: &keys,
+        nonce: parts.nonce,
+        pending_for: Duration::from_millis(span) + multiplexed.window() + ENDPOINT_TIMEOUT,
+        seed: ids,
+        clock,
+        timeout: ENDPOINT_TIMEOUT,
+    };
+    let (binder, bound) = multiplexed.bind(rt, &cell)?;
+    Ok((binder, bound, keys.stamps))
 }
 
 /// The shape-mode endpoints of `case`, one per leg, each on the IP of the

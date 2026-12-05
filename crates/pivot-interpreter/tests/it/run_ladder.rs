@@ -658,6 +658,7 @@ async fn replay_directed(
         injector: directives.injector.clone(),
         reader: std::sync::Arc::new(sip_message::CustomParser::built()),
         tap: None,
+        window: std::time::Duration::ZERO,
     };
 
     let dir = bundle_dir(&case);

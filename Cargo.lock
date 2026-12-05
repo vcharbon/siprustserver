@@ -3536,6 +3536,7 @@ dependencies = [
  "sha1 0.11.0",
  "sip-clock",
  "sip-message",
+ "sip-mux",
  "sip-net",
  "sip-net-testkit",
  "tokio",

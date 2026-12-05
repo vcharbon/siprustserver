@@ -5,8 +5,13 @@
 //! and `sources` hold a system taking SIP from each side at an address of its
 //! own: where each leg's requests go, and the check of where the system's
 //! came from. `seed` is where a cell's ids come from on any lane.
+//! `correlated` and `multiplexed` hold a lane whose cells share its fixed
+//! called addresses: the keys a cell holds, and the batch's one multiplexer
+//! that binds it there in turn.
 
 pub mod bind;
+pub mod correlated;
+pub mod multiplexed;
 pub mod preflight;
 pub mod seed;
 pub mod sides;

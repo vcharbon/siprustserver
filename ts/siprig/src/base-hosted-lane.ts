@@ -421,6 +421,19 @@ export const sutPackOf = (runner: string): Sut.SutPack<LaneView.View, never> => 
 export const wiringOf = (part: RunnerPart | undefined) => (part === undefined ? {} : { metrics: part.metrics })
 
 /**
+ * The batch-spec's `correlation` on a lane stating one (`[correlation]`):
+ * its strategy and parts as the lane file states them, and the fixed called
+ * addresses the batch's one multiplexer binds for every cell; none on any
+ * other lane, whose cells each bind their own endpoints.
+ */
+export const correlationOf = (lane: LaneView.Hosted) => {
+  const correlation = lane.loaded.lane.correlation
+  return correlation === undefined || lane.sip.called.kind !== "fixed"
+    ? {}
+    : { correlation: { ...correlation, addresses: lane.sip.called.addresses } }
+}
+
+/**
  * The plain replay binary at `replay` as `lane`'s batch process, its scratch
  * under `under`; resolves once it printed its ready line.
  */
@@ -431,7 +444,7 @@ export const standBatch = (replay: string, lane: LaneView.Hosted, under: string)
     yield* fs.makeDirectory(under, { recursive: true })
     const workDir = yield* fs.makeTempDirectory({ directory: under, prefix: "batch-" })
     const specPath = path.join(workDir, "batch-spec.json")
-    yield* fs.writeFileString(specPath, JSON.stringify(Batch.batchSpec(lane, wiringOf(part), workDir, undefined), null, 2) + "\n")
+    yield* fs.writeFileString(specPath, JSON.stringify(Batch.batchSpec(lane, { ...wiringOf(part), ...correlationOf(lane) }, workDir, undefined), null, 2) + "\n")
     const child = yield* Effect.sync(() => spawn(replay, ["batch", specPath], { stdio: ["pipe", "pipe", "pipe"] }))
     const attached = Batch.attach(child, lane.id, { endWithin: END_WITHIN_MS, servedLine: () => "no backend served" })
     yield* attached.ready

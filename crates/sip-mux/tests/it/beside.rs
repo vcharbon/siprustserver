@@ -13,6 +13,9 @@ use tokio::time::Instant;
 
 use crate::wire::{called, invite_to_called, recv, Scene};
 
+/// An orphan's reason and the key read from it, as an observer took them.
+type Orphaned = (String, Option<String>);
+
 /// An address the mux defines no endpoint at.
 fn apart() -> SocketAddr {
     "192.0.2.30:5064".parse().unwrap()
@@ -51,7 +54,7 @@ async fn a_bind_apart_from_the_mux_with_no_other_network_is_refused() {
 async fn each_orphan_reaches_the_observer_with_its_key() {
     let correlation = Correlation::ruri_user();
     let scene = Scene::new(correlation.clone()).await;
-    let seen: Arc<Mutex<Vec<(String, Option<String>)>>> = Arc::default();
+    let seen: Arc<Mutex<Vec<Orphaned>>> = Arc::default();
     let observed = {
         let seen = seen.clone();
         scene.core.on_orphan(move |reason, raw| {

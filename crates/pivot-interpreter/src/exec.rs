@@ -101,6 +101,14 @@ pub struct Lane<'a> {
     /// recording as it is made ([`crate::tap::LegTap`]); `None` on a lane
     /// that runs nothing beside it.
     pub tap: Option<std::sync::Arc<dyn crate::tap::LegTap>>,
+    /// How long past the start of its settle the run keeps its endpoints and
+    /// judges what reaches them as it does within the settle (§10): a
+    /// retransmission its transaction layer absorbs is recorded, anything
+    /// else fails a run whose flow succeeded. Zero on a lane whose endpoints
+    /// are the run's alone; a lane whose cells share addresses holds a cell
+    /// there that long, so that what the system retransmits late is
+    /// answered and recorded in the cell it belongs to.
+    pub window: std::time::Duration,
 }
 
 impl Lane<'_> {

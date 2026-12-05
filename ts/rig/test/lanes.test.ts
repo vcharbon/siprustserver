@@ -278,6 +278,45 @@ describe("the lanes of a root", () => {
     expect(await reasonOf(REAL("none", "", fixed) + paced(1))).toBeUndefined()
   })
 
+  it("runs fixed called addresses at the lane's pace where the lane states a correlation, the cells still held to one invocation", async () => {
+    const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
+    const fixed = `addresses = ["192.0.2.2:5062", "192.0.2.3:5062"]`
+    const paced = `\n[pacing.campaign]\nconcurrency = 8\nstarts_per_second = 4\ntiming_tolerance_ms = 250\n`
+    const correlated = (table: string) => REAL("none", "", fixed) + paced + `\n[correlation]\n${table}\n`
+    expect(await reasonOf(correlated(`strategy = "ruri-user"`))).toBeUndefined()
+    expect(await reasonOf(correlated(`strategy = "ruri-user"`) + "[pacing]\nconcurrency = 8\n")).toBeUndefined()
+    expect(await reasonOf(REAL("none", "", fixed) + paced)).toMatch(/^pacing: a lane binding its called endpoints at fixed addresses runs one cell at a time/)
+    expect(await reasonOf(correlated(`strategy = "ruri-user"`).replace(`lifecycle = "standing"\n`, `lifecycle = "standing"\nexclusive = false\n`)))
+      .toMatch(/^sip\.exclusive: /)
+  })
+
+  it("reads a lane's correlation as the multiplexer names its strategies, refusing a part its strategy does not read, naming the field", async () => {
+    const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
+    const paced = `\n[pacing.campaign]\nconcurrency = 8\nstarts_per_second = 4\ntiming_tolerance_ms = 250\n`
+    const on = (table: string, called = `addresses = ["192.0.2.2:5062"]`) => REAL("none", "", called) + paced + `\n[correlation]\n${table}\n`
+    expect(await reasonOf(on(`strategy = "header"\nname = "X-Case"\ntemplate = "id=\${token}"\nwindow_ms = 2000`))).toBeUndefined()
+    expect(await reasonOf(on(`strategy = "call-id"\nextract = "^b2b-(.+)$"`))).toBeUndefined()
+    expect(await reasonOf(on(`strategy = "from-user"\nextract = "^([0-9]+)"`))).toBeUndefined()
+    expect(await reasonOf(on(`strategy = "to-user"`))).toBeUndefined()
+    expect(await reasonOf(on(`strategy = "ruri-user"`, `host = "192.0.2.2"`))).toBe(
+      "correlation: tells apart the cells sharing a lane's fixed called addresses: state target.called.addresses, or no correlation"
+    )
+    expect(await reasonOf(on(`strategy = "dialled"`))).toMatch(/^correlation\.strategy: /)
+    expect(await reasonOf(on(`strategy = "header"`))).toBe("correlation.name: the header's name, stated with strategy header alone")
+    expect(await reasonOf(on(`strategy = "ruri-user"\nname = "X-Case"`))).toBe("correlation.name: the header's name, stated with strategy header alone")
+    expect(await reasonOf(on(`strategy = "to-user"\ntemplate = "\${token}"`))).toBe(
+      "correlation.template: shapes a header's value, stated with strategy header alone"
+    )
+    expect(await reasonOf(on(`strategy = "header"\nname = "X-Case"\ntemplate = "id"`))).toBe("correlation.template: holds the key's place, ${token}")
+    expect(await reasonOf(on(`strategy = "call-id"`))).toMatch(/^correlation\.extract: strategy call-id reads the key/)
+    expect(await reasonOf(on(`strategy = "to-user"\nextract = "(.+)"`))).toBe("correlation.extract: strategy to-user reads the whole To user")
+    expect(await reasonOf(on(`strategy = "ruri-user"\nwindow_ms = 32001`))).toBe(
+      "correlation.window_ms: at most 32000, 64·T1, when a retransmitting peer gives up"
+    )
+    expect(await reasonOf(on(`strategy = "ruri-user"\nwindow_ms = 32000`))).toBeUndefined()
+    expect(await reasonOf(on(`strategy = "ruri-user"\nlength = 3`))).toBe("correlation.length: not a key of this file")
+  })
+
   it("refuses a fixed called address no endpoint binds for the target to dial, and an invocation sharing it, naming the field", async () => {
     const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
     const paced = `\n[pacing.campaign]\nconcurrency = 1\nstarts_per_second = 1\ntiming_tolerance_ms = 250\n`

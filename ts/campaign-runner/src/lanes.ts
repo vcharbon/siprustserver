@@ -9,7 +9,9 @@
  * the run, the id its run row. A hosted lane's cell binds every endpoint at
  * port 0 on the host of its target's end, so the cells of one batch run side
  * by side, but where the lane fixes its called addresses, which it runs one
- * cell at a time (`@sip/rig` `Lane.FIXED_CONCURRENCY`).
+ * cell at a time (`@sip/rig` `Lane.FIXED_CONCURRENCY`) unless it states a
+ * `[correlation]`: then its cells share those addresses on the batch's one
+ * multiplexer, side by side.
  */
 import { Capability, LaneCatalog, LaneView } from "@sip/rig"
 import * as Results from "@sip/store/campaign-results"

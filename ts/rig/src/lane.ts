@@ -5,7 +5,8 @@
  * a real lane, whether media crosses it and how a call's legs are joined
  * across it, and on a real lane where the rig's endpoints bind at the chain's
  * two ends; on a real lane its SIP lifecycle (`[sip]`) and backend
- * (`[backend]`); its pacing, its
+ * (`[backend]`); its pacing, how its cells are told apart on fixed called
+ * addresses (`[correlation]`), its
  * system's timers a case names, the failures it waives, the differences its
  * system is stated to have (`[differences]`, `lane-differences.ts`), how its
  * media is judged (`[media]`, `lane-media.ts`), its order, its tags;
@@ -164,6 +165,35 @@ const Pacing = Schema.Struct({
   campaign: Schema.optionalKey(CampaignPacing)
 })
 
+/**
+ * How the multiplexer reads the key a leg reaching a called endpoint carries
+ * (`sip-mux` `Correlation`): a header the system relays untouched, the To
+ * user, the From user, the Request-URI user, or the Call-ID.
+ */
+export const CORRELATIONS = ["header", "to-user", "from-user", "ruri-user", "call-id"] as const
+export type CorrelationStrategy = (typeof CORRELATIONS)[number]
+
+/** The longest window a cell stays bound to its keys after its last step: 64·T1, when a retransmitting peer gives up. */
+export const CORRELATION_WINDOW_MS = 32_000
+
+/**
+ * How the cells of a lane binding its called endpoints at fixed addresses
+ * are told apart there (`[correlation]`): the key each leg carries, read by
+ * `strategy` (`header` names the header in `name`, its value shaped by
+ * `template` around `${token}`), its first capture group of `extract` where
+ * stated; and the window, at most {@link CORRELATION_WINDOW_MS}, a cell
+ * stays bound to its keys after its last step. Such a lane runs its cells
+ * side by side on the batch's one multiplexer.
+ */
+const Correlation = Schema.Struct({
+  strategy: Schema.Literals(CORRELATIONS),
+  name: Schema.optionalKey(Text),
+  template: Schema.optionalKey(Text),
+  extract: Schema.optionalKey(Text),
+  window_ms: Schema.optionalKey(Millis)
+})
+export interface Correlation extends Schema.Schema.Type<typeof Correlation> {}
+
 /** The tags a lane treats otherwise than each tag's own default. */
 const Tags = Schema.Struct({
   /** Tags whose cases this lane runs, whatever the tag's default. */
@@ -196,6 +226,7 @@ const LaneShape = Schema.Struct({
   target: Schema.optionalKey(Target),
   backend: Schema.optionalKey(Backend),
   pacing: Schema.optionalKey(Pacing),
+  correlation: Schema.optionalKey(Correlation),
   /** The system's own timers a case may name, each in ms. */
   timers: Schema.optionalKey(Schema.Record(TimerName, Millis)),
   /** Failures this lane waives. */
@@ -219,7 +250,7 @@ export interface LaneFile extends Omit<Schema.Schema.Type<typeof LaneShape>, "co
 
 const decode = decoderOf(LaneShape)
 
-/** The concurrency a lane binding its called endpoints at fixed addresses takes: one cell at a time holds them. */
+/** The concurrency a lane binding its called endpoints at fixed addresses and stating no `[correlation]` takes: one cell at a time holds them. */
 export const FIXED_CONCURRENCY = 1
 
 /** The rules of a simulated lane's `[target]`: its element runs in process, its endpoints at their document's addresses. */
@@ -248,7 +279,8 @@ const unbindableOf = (address: string, chain: ReadonlyArray<Element>): string | 
 /**
  * The rules of a real lane's `[target]`: an address per side of each
  * element, both ends stated, fixed called addresses distinct, bindable, and
- * held by one cell of one invocation at a time.
+ * held by one invocation at a time, and by one cell at a time unless the
+ * lane states a `[correlation]`.
  */
 const realTargetOf = (lane: LaneFile): string | undefined => {
   const target = lane.target
@@ -270,6 +302,7 @@ const realTargetOf = (lane: LaneFile): string | undefined => {
   if (lane.sip?.exclusive === false) {
     return "sip.exclusive: a lane binding its called endpoints at fixed addresses is driven by one invocation at a time: state none, or true"
   }
+  if (lane.correlation !== undefined) return undefined
   const concurrency = lane.pacing?.campaign?.concurrency
   const knob = lane.pacing?.concurrency
   if (concurrency !== FIXED_CONCURRENCY || (knob !== undefined && knob !== FIXED_CONCURRENCY)) {
@@ -278,8 +311,33 @@ const realTargetOf = (lane: LaneFile): string | undefined => {
   return undefined
 }
 
+/**
+ * Why `lane`'s `[correlation]` does not hold, or `undefined`: it is stated on
+ * a lane whose called endpoints bind no fixed address (each cell's own
+ * addresses tell it apart), or it states a part its strategy does not read.
+ */
+const correlationOf = (lane: LaneFile): string | undefined => {
+  const correlation = lane.correlation
+  if (correlation === undefined) return undefined
+  if (lane.target?.called?.addresses === undefined) {
+    return "correlation: tells apart the cells sharing a lane's fixed called addresses: state target.called.addresses, or no correlation"
+  }
+  const { strategy, name, template, extract, window_ms } = correlation
+  if ((strategy === "header") !== (name !== undefined)) return "correlation.name: the header's name, stated with strategy header alone"
+  if (template !== undefined && strategy !== "header") return "correlation.template: shapes a header's value, stated with strategy header alone"
+  if (template !== undefined && !template.includes("${token}")) return "correlation.template: holds the key's place, ${token}"
+  if (strategy === "call-id" && extract === undefined) return "correlation.extract: strategy call-id reads the key as the first capture group of extract over the Call-ID: state it"
+  if (strategy === "to-user" && extract !== undefined) return "correlation.extract: strategy to-user reads the whole To user"
+  if (window_ms !== undefined && window_ms > CORRELATION_WINDOW_MS) {
+    return `correlation.window_ms: at most ${CORRELATION_WINDOW_MS}, 64·T1, when a retransmitting peer gives up`
+  }
+  return undefined
+}
+
 /** The rules a shape cannot state. */
 const meaningOf = (lane: LaneFile): string | undefined => {
+  const correlation = correlationOf(lane)
+  if (correlation !== undefined) return correlation
   if (lane.clock === "simulated") {
     if (lane.sip !== undefined) return "sip: a simulated lane's system runs in process, on no SIP target"
     if (lane.backend !== undefined) return "backend: a simulated lane's backend is the registered double"

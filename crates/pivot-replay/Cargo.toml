@@ -24,6 +24,9 @@ pivot-schema = { path = "../pivot-schema" }
 pivot-interpreter = { path = "../pivot-interpreter" }
 sip-message = { path = "../sip-message", features = ["sniff"] }
 scenario-harness = { path = "../scenario-harness" }
+# A lane whose cells share its fixed called addresses binds them on one
+# multiplexer per batch.
+sip-mux = { path = "../sip-mux" }
 sip-clock = { path = "../sip-clock" }
 sip-net = { path = "../sip-net" }
 sip-net-testkit = { path = "../sip-net-testkit" }
