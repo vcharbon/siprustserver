@@ -45,8 +45,11 @@ pub(super) enum Turn {
 }
 
 /// The initial-INVITE turn: the admission ladder's router rungs admitted it
-/// at ingress (`super::admit`, ADR-0037); here the store-fault probe, the
-/// identity guard, then build + rule the new call. The probe runs before the
+/// at ingress (`super::admit`, ADR-0037); here the home judged, the
+/// store-fault probe, the identity guard, then build + rule the new call. An
+/// INVITE that queued before the call on its identity was resident and falls
+/// on it from another home is refused bare as the gate refuses it
+/// ([`super::wrong_home::is_initial_invite_off_home`], ADR-0077 §4). The probe runs before the
 /// guard's store read, which a faulted store cannot answer: it refuses the
 /// INVITE 500, its first response, and no call is born (ADR-0023). A setup its caller
 /// CANCELed before this turn ran is born and ruled by no one: no decision, no
@@ -88,6 +91,10 @@ pub(super) async fn initial_invite_turn(
     let budget = budget.unwrap_or(SetupBudget::NONE);
     if let Some(waited) = budget.elapsed() {
         ctx.metrics.observe_new_call_turn_wait(waited);
+    }
+    if super::wrong_home::is_initial_invite_off_home(ctx, call_ref, req, home) {
+        refuse_identity_in_use(ctx, None, req, (src, home), &mut turn.ids).await;
+        return Turn::Consumed;
     }
     if ctx.store_faults.check(StoreFaultPoint::LiveInitialInvite).is_err() {
         let resp = build_unborn_500(&mut turn.ids, req, &ctx.config.minted_final_advertisement);

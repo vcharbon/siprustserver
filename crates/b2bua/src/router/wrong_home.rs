@@ -7,7 +7,9 @@
 //! Each is judged at ingress, before the router stamps its call, counts it
 //! toward a cap or attributes its transaction: a request answered 481 from
 //! the home it reached (RFC 3261 §12.2.2), the new INVITE 500 as an identity
-//! in use, an ACK and a response dropped, and counted.
+//! in use, an ACK and a response dropped, and counted. A new INVITE that
+//! queued before its identity's call was resident is judged again by its own
+//! turn, first.
 
 use call::{Call, Leg};
 use sip_message::{Method, SipMessage, SipRequest};
@@ -61,15 +63,33 @@ pub(super) fn is_off_home(
     !holds_on_home(config, call, call_id, home)
 }
 
+/// Whether `req`, an initial INVITE arrived on the home at place `home`,
+/// falls on the identity of the resident call `call_ref` from another home:
+/// on a node of several homes, no leg of that call holding its Call-ID lives
+/// on its arrival home ([`is_off_home`]). Such an INVITE is refused as an
+/// identity in use from that home, bare: no rewrite point is handed the call
+/// for it, and nothing of the call is touched.
+pub(super) fn is_initial_invite_off_home(
+    ctx: &RouterCtx,
+    call_ref: &str,
+    req: &SipRequest,
+    home: u8,
+) -> bool {
+    if ctx.config.home_count() == 1 {
+        return false;
+    }
+    ctx.state
+        .resident(call_ref)
+        .is_some_and(|call| is_off_home(&ctx.config, &call, req.call_id().as_str(), None, home))
+}
+
 /// Refuse the message `event` carries, resolved by `res` to the resident
 /// call `call_ref`, when it names no leg of that call on the home it arrived
 /// on ([`is_off_home`]), the leg its mark names being the one `res` states
 /// unless the SIP index found the call; whether it was. A response that
 /// answered a client transaction, `matched_client_txn`, is its home's. An
-/// initial INVITE on the identity of the resident call, arriving on a home
-/// where no leg holding its Call-ID lives, is refused as an identity in use
-/// from that home, bare: no rewrite point is handed the call for it. A node
-/// of one home and a call not resident here are never judged.
+/// initial INVITE is judged by [`is_initial_invite_off_home`]. A node of one
+/// home and a call not resident here are never judged.
 pub(super) async fn refused(
     ctx: &RouterCtx,
     (event, matched_client_txn): (&CallEvent, bool),
@@ -80,16 +100,16 @@ pub(super) async fn refused(
         return false;
     }
     let CallEvent::Sip { message, src, home, .. } = event else { return false };
-    let Some(call) = ctx.state.resident(call_ref) else { return false };
     if res.initial_invite {
         let SipMessage::Request(req) = message.as_ref() else { return false };
-        if !is_off_home(&ctx.config, &call, req.call_id().as_str(), None, *home) {
+        if !is_initial_invite_off_home(ctx, call_ref, req, *home) {
             return false;
         }
         let mut ids = ctx.id_gen.turn();
         refuse_identity_in_use(ctx, None, req, (*src, *home), &mut ids).await;
         return true;
     }
+    let Some(call) = ctx.state.resident(call_ref) else { return false };
     let marked = res.indexed.is_none().then_some(res.source_leg_id.as_str());
     let req = match message.as_ref() {
         SipMessage::Request(req) => req,

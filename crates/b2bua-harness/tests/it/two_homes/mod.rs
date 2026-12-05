@@ -17,6 +17,7 @@ mod prack;
 mod reinvite_cancel;
 mod released;
 mod repeats;
+mod same_instant;
 mod setup;
 mod sides;
 mod spelling;
