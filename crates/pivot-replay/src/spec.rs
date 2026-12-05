@@ -172,6 +172,7 @@ pub enum LaneSpec {
     Simulated(SimulatedBlock),
     /// A B2BUA in its own process, on real UDP and the wall clock, every
     /// call's b-leg pinned to the cell's egress by the call's `X-Api-Call`
+    /// unless the block states the system routes itself
     /// (`crate::plain_hosted`). Its cells run in the batch process
     /// (`pivot-replay batch`, `crate::plain_batch`), never on their own.
     Hosted(HostedBlock),
@@ -194,6 +195,11 @@ pub struct HostedBlock {
     pub called_side: Option<String>,
     /// The `endpoints[].id` whose bound socket the system dials a b-leg at.
     pub egress_endpoint: String,
+    /// Whether the system routes each call by its own configuration, to
+    /// called addresses fixed before the run: no dial carries the
+    /// `X-Api-Call` destination. Absent, every dial carries it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub routes_itself: bool,
     /// The port book's base, read only under [`SdpPlane::Rewrite`].
     #[serde(default = "default_rtp_base")]
     pub rtp_base: u16,

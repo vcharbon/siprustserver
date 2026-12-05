@@ -2,13 +2,16 @@
 //! A B2BUA in its own process whose decisions honour a dial's `X-Api-Call`
 //! destination (the upstream B2BUA runner's `route_all_to_with_limiter`), so
 //! each call of a cell is pinned to the cell's egress endpoint by that header
-//! on the INVITE opening its caller leg ([`destination_of`]). No backend is
-//! asked anything, and nothing is exported: the system's records stay in its
-//! process, for a collector to read.
+//! on the INVITE opening its caller leg ([`destination_of`]). A system the
+//! lane block states routes itself, to called addresses fixed before the run,
+//! is sent no such header. No backend is asked anything, and nothing is
+//! exported: the system's records stay in its process, for a collector to
+//! read.
 //!
 //! Its one gate is the plain system's `cleanup`, answered by the batch's end
-//! (`crate::plain_batch`): the B2BUA is shared by every cell of the batch, so
-//! only the batch reads its gauge as a fact.
+//! (`crate::plain_batch`) where the batch reads the system's gauges: the
+//! B2BUA is shared by every cell of the batch, so only the batch reads its
+//! gauge as a fact. A batch reading none leaves the cell no `cleanup` line.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -42,6 +45,8 @@ pub struct PlainHosted<'a> {
     pub spec: &'a str,
     /// Where the cell's bundle is written.
     pub out_dir: &'a std::path::Path,
+    /// Whether the system routes each call itself: no dial is pinned.
+    pub routes_itself: bool,
 }
 
 impl HostedSystem for PlainHosted<'_> {
@@ -53,6 +58,7 @@ impl HostedSystem for PlainHosted<'_> {
             case: cell.case,
             out_dir: self.out_dir,
             egress: cell.egress,
+            routes_itself: self.routes_itself,
         }))
     }
 }
@@ -64,12 +70,16 @@ struct PlainHostedRun<'a> {
     case: &'a Case,
     out_dir: &'a std::path::Path,
     egress: SocketAddr,
+    routes_itself: bool,
 }
 
 impl HostedRun for PlainHostedRun<'_> {
     /// Every call of the document dials with its b-leg pinned to the cell's
-    /// egress.
+    /// egress, unless the system routes each call itself.
     fn directed(&mut self, config: RunConfig) -> (RunConfig, Option<LaneEvents>) {
+        if self.routes_itself {
+            return (config, None);
+        }
         let destination = destination_of(self.egress);
         let config = self.case.document.calls.iter().fold(config, |config, call| {
             config.with_call_header(&call.id, DESTINATION_HEADER, destination.clone())
@@ -90,7 +100,8 @@ impl HostedRun for PlainHostedRun<'_> {
     }
 
     /// The verdict and the RFC audit over the endpoints' wire; `cleanup`
-    /// pending until the batch's end answers it.
+    /// pending until the batch's end answers it, where the batch reads the
+    /// system's gauges, and no line where it reads none.
     fn finish(
         self: Box<Self>,
         ran: Ran,
@@ -104,7 +115,9 @@ impl HostedRun for PlainHostedRun<'_> {
         audit::record(out_dir, &rfc)?;
         let verdict = outcome.verdict;
         verdict::write(out_dir, &verdict, &GATES)?;
-        verifications::declare(out_dir, &verdict, &[(CLEANUP, Standing::Pending)], &GATES)?;
+        let standing: &[(&str, Standing)] =
+            if host.reads_gauges() { &[(CLEANUP, Standing::Pending)] } else { &[] };
+        verifications::declare(out_dir, &verdict, standing, &GATES)?;
         Ok(RunSummary {
             verdict: verdict.status,
             failures: verdict.failures.len(),

@@ -4,10 +4,13 @@
 //! each route itself, off the dial's `X-Api-Call`. Each cell's run-spec is the
 //! binary's own, its lane block `hosted`.
 //!
-//! Its end answers the plain system's `cleanup` gate for every cell of the
-//! batch: each of [`HELD`] at the batch-spec's `metrics` reads 0 within its
-//! `metrics_reap_ms`; one left above 0 fails every cell's `cleanup` line, a
-//! set that cannot be read leaves them not checkable.
+//! Where the batch-spec states `metrics`, its end answers the plain system's
+//! `cleanup` gate for every cell of the batch: each of [`HELD`] there reads 0
+//! within its `metrics_reap_ms`; one left above 0 fails every cell's
+//! `cleanup` line, a set that cannot be read leaves them not checkable. A
+//! batch-spec stating none asks the system for nothing: its end waits for no
+//! gauge and states no gate, and its cells have no `cleanup` line (ADR-0060
+//! appendix §8, a verification the lane does not ask for).
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -46,8 +49,8 @@ const POLL: Duration = Duration::from_millis(250);
 pub struct BatchSpec {
     /// The lane every cell names.
     pub lane: String,
-    /// Where the system publishes Prometheus text, `ip:port`; its absence
-    /// leaves the cleanup gate not checkable.
+    /// Where the system publishes Prometheus text, `ip:port`; absent, the
+    /// batch asks for no cleanup gate.
     #[serde(default)]
     pub metrics: Option<String>,
     /// How long the batch's end waits for [`HELD`] to read 0, above 0 and at
@@ -107,6 +110,14 @@ pub struct PlainBatch {
     reap_within: Duration,
 }
 
+impl PlainBatch {
+    /// Whether the batch's end reads the system's gauges, its cells'
+    /// `cleanup` line pending until it does.
+    pub fn reads_gauges(&self) -> bool {
+        self.metrics.is_some()
+    }
+}
+
 impl Registered for PlainBatch {
     type Spec = BatchSpec;
     type Backend = Unserved;
@@ -164,28 +175,33 @@ impl Registered for PlainBatch {
             trunk: "",
         };
         let cell_spec = path.to_string_lossy();
-        let system = PlainHosted { host, spec: &cell_spec, out_dir: &spec.out_dir };
+        let system = PlainHosted {
+            host,
+            spec: &cell_spec,
+            out_dir: &spec.out_dir,
+            routes_itself: block.routes_itself,
+        };
         hosted::run(&lane, &case, host.seed, ordinal, &system)
     }
 
     async fn end(host: &Host<PlainBatch>, placed: &[Placed]) -> Ended<serde_json::Value> {
-        let (gate, standing) = match host.metrics {
-            None => {
-                let why = "the lane states no metrics address to read the system's calls at";
-                (Gate::unchecked(CLEANUP, why.into()), Standing::Unchecked(why.into()))
-            }
-            Some(metrics) => {
-                host.waiting.step(format!(
-                    "the system to hold no call (at most {} ms)",
-                    host.reap_within.as_millis()
-                ));
-                match reaped(metrics, host.reap_within).await {
-                    Reaped::Clean => (Gate::over(CLEANUP, None), Standing::Judged),
-                    Reaped::Held(why) => (Gate::over(CLEANUP, Some(why)), Standing::Judged),
-                    Reaped::Unread(why) => {
-                        (Gate::unchecked(CLEANUP, why.clone()), Standing::Unchecked(why))
-                    }
-                }
+        let Some(metrics) = host.metrics else {
+            return Ended {
+                gates: Vec::new(),
+                charged: Vec::new(),
+                settled: Vec::new(),
+                report: serde_json::json!({}),
+            };
+        };
+        host.waiting.step(format!(
+            "the system to hold no call (at most {} ms)",
+            host.reap_within.as_millis()
+        ));
+        let (gate, standing) = match reaped(metrics, host.reap_within).await {
+            Reaped::Clean => (Gate::over(CLEANUP, None), Standing::Judged),
+            Reaped::Held(why) => (Gate::over(CLEANUP, Some(why)), Standing::Judged),
+            Reaped::Unread(why) => {
+                (Gate::unchecked(CLEANUP, why.clone()), Standing::Unchecked(why))
             }
         };
         let charged = match &gate.message {
