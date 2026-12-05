@@ -1,18 +1,23 @@
 //! **An anchored undecided call of a node replaced at once holds one relay
 //! session, whichever node allocates it.** The endpoint leaves the
-//! membership while the process lives two more seconds, its replication
-//! streams cut, and a replacement of the same ordinal comes up beside it
-//! (ADR-0031 case 2). The survivor's stream confirms the departure, whose
-//! sweep asks the decision again and allocates the session; the
-//! replacement reclaims the call, writes it, asks again and allocates under
-//! the same name, so the relay answers it the session it holds; the copy,
-//! written over, stands down (ADR-0047 D7) and releases nothing. The
-//! replacement dials the callee, and the call's end releases the session.
+//! membership while the process lives two more seconds, and a replacement of
+//! the same ordinal comes up beside it (ADR-0031 case 2). The replacement
+//! reclaims the call, writes it, asks the decision again and allocates the
+//! session; it dials the callee, and the call's end releases the session.
+//!
+//! - **Streams cut** with the withdrawal: the survivor's stream confirms the
+//!   departure, whose sweep asks again and allocates first; the replacement
+//!   allocates under the same name, so the relay answers it the session it
+//!   holds, and the copy, written over, stands down (ADR-0047 D7) and
+//!   releases nothing.
+//! - **Streams up** for the two seconds: the survivor's stream confirms no
+//!   departure while the removed process lives, so it never sweeps; the
+//!   replacement is the one node that asks again and allocates.
 //!
 //! ```text
 //!   alice ─INVITE─▶ proxy ─▶ elder ── creation write ─▶ survivor   (decision slow)
-//!   elder withdrawn · survivor asks again, allocate(name)
-//!   replacement reclaims, asks again, allocate(name) · the copy stands down
+//!   elder withdrawn [streams cut: survivor asks again, allocate(name)]
+//!   replacement reclaims, asks again, allocate(name) · a copy stands down
 //!   elder killed · bob dialled once, answers, hangs up: the session is released
 //! ```
 
@@ -35,9 +40,33 @@ const BOB: &str = "127.0.0.1:5070";
 /// before the elder's kill.
 const DECISION_DELAY: Duration = Duration::from_secs(3);
 
-#[tokio::test(start_paused = true)]
-async fn an_anchored_call_of_a_node_replaced_at_once_holds_one_session_to_its_end() {
-    let name = "anchored-undecided-call-abrupt-replacement";
+/// What becomes of the removed process's replication streams at its
+/// withdrawal.
+#[derive(Clone, Copy)]
+enum Streams {
+    /// Cut with the withdrawal, so the survivor's stream confirms the
+    /// departure at once.
+    Cut,
+    /// Kept up until the process is killed.
+    Up,
+}
+
+/// What the relay and the decision saw of one replaced node's call.
+struct Allocations {
+    /// The session names allocated, in order, by the time of the answer.
+    asked: Vec<String>,
+    /// The session names released by the time the call is over.
+    released: Vec<String>,
+    /// How many times the routing decision was asked.
+    consults: usize,
+}
+
+/// One anchored undecided call whose node is withdrawn and replaced at
+/// once, run to its end: at the answer the relay holds the one session every
+/// allocation named and released none; at the end the caller was never
+/// refused, the callee dialled once, the call drained from both live nodes
+/// with one CDR, and the relay holds nothing.
+async fn replaced_at_once(name: &str, streams: Streams) -> Allocations {
     let (mut fh, relay) = anchored(name);
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
@@ -51,7 +80,9 @@ async fn an_anchored_call_of_a_node_replaced_at_once_holds_one_session_to_its_en
 
     let bak_ord = if pri_ord == "b1" { "b2" } else { "b1" };
     fh.withdraw(&pri_ord);
-    fh.cut_streams(&pri_ord, bak_ord);
+    if let Streams::Cut = streams {
+        fh.cut_streams(&pri_ord, bak_ord);
+    }
     fh.advance(Duration::from_millis(400)).await;
     let replacement = fh.spawn_replacement(&pri_ord).await;
     fh.readmit(&pri_ord, replacement.sip_addr());
@@ -74,7 +105,7 @@ async fn an_anchored_call_of_a_node_replaced_at_once_holds_one_session_to_its_en
     let mut dialog = call.ack().await;
     bob.receive_absorbing("ACK", &["INVITE"]).await;
     let asked = relay.asked();
-    assert!(asked.len() >= 2, "the survivor and the replacement allocated: {asked:?}");
+    assert!(!asked.is_empty(), "a node allocated the call's session");
     assert!(asked.iter().all(|n| *n == asked[0]), "under one name: {asked:?}");
     assert_eq!(relay.held(), vec![asked[0].clone()], "the live call holds its one session");
     assert_eq!(relay.released(), Vec::<String>::new(), "the copy's stand-down released nothing");
@@ -83,7 +114,6 @@ async fn an_anchored_call_of_a_node_replaced_at_once_holds_one_session_to_its_en
     fh.advance(Duration::from_secs(10)).await;
     assert_eq!(rejections_to(&fh, &alice), 0, "the caller is not refused");
     assert_eq!(dialled(&fh, &bob), 1, "the callee is dialled once");
-    assert_eq!(consults.load(Ordering::SeqCst), 3, "asked by the copy and the replacement");
     let survivor = survivor_of(&pri_ord, &w_b1, &w_b2);
     let nodes = [&replacement, survivor];
     let drained = fh
@@ -99,5 +129,22 @@ async fn an_anchored_call_of_a_node_replaced_at_once_holds_one_session_to_its_en
     assert_eq!(relay.held(), Vec::<String>::new(), "the call's end released the session");
     assert_eq!(total_cdrs_for(&nodes, &call_ref), 1, "exactly one CDR across the cluster");
     assert_call_fully_released(&nodes, &call_ref).await;
+    let released = relay.released();
     drop((replacement, proxy));
+    Allocations { asked, released, consults: consults.load(Ordering::SeqCst) }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_anchored_call_of_a_node_replaced_at_once_holds_one_session_to_its_end() {
+    let run = replaced_at_once("anchored-undecided-call-abrupt-replacement", Streams::Cut).await;
+    assert!(run.asked.len() >= 2, "the survivor and the replacement allocated: {:?}", run.asked);
+    assert_eq!(run.consults, 3, "asked by the elder, the copy and the replacement");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replaced_node_whose_streams_stay_up_leaves_the_replacement_one_allocation() {
+    let run = replaced_at_once("anchored-undecided-call-replacement-streams-up", Streams::Up).await;
+    assert_eq!(run.asked.len(), 1, "the replacement alone allocated: {:?}", run.asked);
+    assert_eq!(run.consults, 2, "asked by the elder and the replacement, never by the survivor");
+    assert_eq!(run.released, run.asked, "the call's end released its one session");
 }
