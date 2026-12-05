@@ -290,6 +290,34 @@ describe("the lanes of a root", () => {
       .toMatch(/^sip\.exclusive: /)
   })
 
+  it("loads the smallest lane stating a correlation, the one ADR-0060's appendix §11 quotes", async () => {
+    const smallest = [
+      `schema = "lane.v1"`,
+      `clock = "real"`,
+      `[sip]`,
+      `lifecycle = "standing"`,
+      `[[target.chain]]`,
+      `name = "b2bua"`,
+      `caller_side = "192.0.2.10:5060"`,
+      `called_side = "192.0.2.10:5060"`,
+      `media = false`,
+      `call_id = "replaced"`,
+      `[target.caller]`,
+      `host = "192.0.2.1"`,
+      `[target.called]`,
+      `addresses = ["192.0.2.2:5062"]`,
+      `[backend]`,
+      `mode = "none"`,
+      `[backend.http_budget]`,
+      `new_call_ms = 2000`,
+      `follow_up_ms = 2000`,
+      `transit_ms = 1`,
+      `[correlation]`,
+      `strategy = "ruri-user"`
+    ].join("\n") + "\n"
+    expect((await refusalOf(workspace({ "lanes/one.toml": smallest })))?.reason).toBeUndefined()
+  })
+
   it("reads a lane's correlation as the multiplexer names its strategies, refusing a part its strategy does not read, naming the field", async () => {
     const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
     const paced = `\n[pacing.campaign]\nconcurrency = 8\nstarts_per_second = 4\ntiming_tolerance_ms = 250\n`

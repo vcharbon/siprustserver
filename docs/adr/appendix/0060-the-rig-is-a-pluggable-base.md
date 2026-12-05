@@ -507,6 +507,11 @@ host = "192.0.2.1"
 [target.called]                # a real lane only: one of
 host = "192.0.2.1"             #   each called endpoint at a port the OS places
 # addresses = ["192.0.2.2:5062"] #   the n-th called endpoint of a case at the n-th, fixed
+[correlation]                  # fixed called addresses only: the cells run side by side there
+strategy = "ruri-user"         # header | to-user | from-user | ruri-user | call-id
+# name = "X-Case"              #   strategy header: the header; template = "…${token}…" shapes its value
+# extract = "^\\d+-(.+)$"      #   the key, the first capture group over what the called side receives
+window_ms = 32000              # how long a cell keeps its keys past its last step, at most 64·T1
 [backend]                      # a real lane only
 mode = "served"                # served | proxied | none
 listen = "192.0.2.1:8080"      # stated unless mode = "none"
@@ -562,9 +567,10 @@ element states an address per side, a simulated lane's none (its element runs in
 simulated lane stating no `[target]` is one element in process that carries no media). The
 called endpoints of a case are those its calls dial and that place no call, in the order
 dialled; every other endpoint is at the caller end. Fixed called addresses let a target whose
-configuration names its peers be given them before it starts; a lane stating them runs one
-cell at a time (`[pacing.campaign] concurrency = 1`, refused otherwise) of one invocation at a
-time (`[sip] exclusive = false` refused). A fixed address naming port 0, the unspecified host or
+configuration names its peers be given them before it starts; a lane stating them is driven by
+one invocation at a time (`[sip] exclusive = false` refused), and runs one cell at a time
+(`[pacing.campaign] concurrency = 1`, refused otherwise) unless it states a `[correlation]`
+(below). A fixed address naming port 0, the unspecified host or
 a side of one of the chain's elements is refused at load, as is any socket address of the file
 whose port is over 65535. On such a lane a case dialling more endpoints than it fixes addresses
 is not runnable, and so is a case dialling an endpoint that also places a call, which binds at
@@ -591,6 +597,75 @@ leaves from, the address a Request-URI names outside a dialog (the ingress), nor
 of a runner it stands again after a death. A file
 stating `ingress` or `endpoint_host` in `[sip]`, the form before the chain, is refused naming
 where they go.
+
+A lane stating a `[correlation]` runs its cells side by side on its fixed called addresses. The
+smallest such file:
+
+```toml
+schema = "lane.v1"
+clock = "real"
+[sip]
+lifecycle = "standing"
+[[target.chain]]
+name = "b2bua"
+caller_side = "192.0.2.10:5060"
+called_side = "192.0.2.10:5060"
+media = false
+call_id = "replaced"
+[target.caller]
+host = "192.0.2.1"
+[target.called]
+addresses = ["192.0.2.2:5062"]
+[backend]
+mode = "none"
+[backend.http_budget]
+new_call_ms = 2000
+follow_up_ms = 2000
+transit_ms = 1
+[correlation]
+strategy = "ruri-user"
+```
+
+- **What it gets.** The table is refused on a lane with no fixed called addresses, and a part its
+  strategy does not read is refused naming the field. The strategies are the load generator's
+  (`sip-mux`): `header` reads the header `name` (its value shaped by `template` around
+  `${token}`, the key the first capture group of `extract` where stated), `to-user`,
+  `from-user` and `ruri-user` the user the called side receives (`extract` optional but for
+  `to-user`), `call-id` the first capture group of `extract` over the Call-ID it receives. The
+  batch-spec carries the table with the addresses; the batch stands one multiplexer over them on
+  its runtime, and each cell binds its called parties there under its keys: under `header` its
+  nonce, which each dial carries in the header; under `ruri-user` and `to-user` every number its
+  calls dial; under `from-user` its callers'; under `call-id` each call's Call-ID. The
+  multiplexer picks the cell, the interpreter's claim the leg within it. The pacing's
+  one-cell-at-a-time rule is lifted; a lane stating no table binds and runs as before, its
+  batch-spec, lines and bundles unchanged.
+- **Callers apart.** A cell's callers bind ports of their own, each call's Call-ID its own,
+  so only the called parties need the multiplexer. Nothing is lost for a system that calls a
+  caller back: it reaches the caller's own socket. A case whose endpoint places a call from a
+  fixed called address is refused before it binds: behind a system that keeps the Call-ID, the
+  leg back to it would reach the caller's dialog on that socket.
+- **Keys in turn.** Two cells bearing one key never run at once: the second waits before its
+  run until the first released its keys, its wait charged to no budget and woken by the release,
+  never a busy loop. A cell whose verdict did not pass releases its keys not clean, and each
+  cools for 64·T1, so a late leg of its call reaches no later cell: a cell held back on a
+  cooling key waits it out.
+- **The window.** A cell keeps its keys, its endpoints and its recording for `window_ms` past
+  the start of its settle (64·T1 where unstated): what arrives bearing its key in that time is
+  the cell's, recorded in its recording and judged as within its settle. A byte-identical
+  retransmission is recorded as absorbed and fails nothing; any other request fails the cell.
+  The instant the cell settled the batch writes its `settled` line, and the campaign's scheduler
+  gives the cell's slot back then: the next cell starts while the window runs on, the verdict
+  still the `cell` line's, so a batch pays the window once at its tail, not once per cell.
+  A batch of three cells fed one at a time, the next on the last one's settle, ran 0.90 s with
+  no window and 2.40 s with a 1.5 s window (`pivot-replay` `correlated`).
+- **What is logged.** A datagram that reaches no running cell fails nothing, neither a cell nor
+  the batch's exit: the batch writes it on stderr, `replay batch: correlated to no cell
+  (<reason>), key <key|none>: <first line>, Call-ID <id>`, the reason the multiplexer's orphan
+  label, or `released-request` and `released-final` for a request or a final the hold-back of an
+  ended cell's call answered or absorbed (a retransmitted BYE is answered 200 again there).
+- **For a pack's author.** A released key cools unless the call ended clean (C1); one receiver
+  per address per call, the interpreter picking the leg (C2); behind a system that keeps
+  Call-IDs, callers and called parties bind apart (C3).
 
 A standing lane (`lifecycle = "standing"`) runs against a system the rig neither starts nor
 stops, at the addresses its `[target]` states. What it requires, skips and still runs on the
