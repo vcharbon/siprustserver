@@ -1,6 +1,7 @@
 /**
  * `@sip/rig`: the contract a pack and a workspace plug into (ADR-0060). The
- * manifests (`pack.v1`, `collector.v1`, `judge.v1`, `operation.v1`), the rig
+ * manifests (`pack.v1`, `collector.v1`, `judge.v1`, `operation.v1`,
+ * `preparer.v1`, with a preparer's run over a capture replay's batch), the rig
  * path that finds them, the lane file (`lane.v1`) and the parts it names, the
  * catalog of a deployment's lanes over a pack's reading of their parts, `${VAR}`
  * expansion of a part's strings, whether a run fits a lane, the
@@ -47,6 +48,8 @@ export * as ManifestFile from "./manifest-file.js"
 export * as Operation from "./operation.js"
 export * as OperationRun from "./operation-run.js"
 export * as OperationStep from "./operation-step.js"
+export * as Preparer from "./preparer.js"
+export * as PreparerRun from "./preparer-run.js"
 export * as Pack from "./pack.js"
 export * as Part from "./part.js"
 export * as Planes from "./planes.js"

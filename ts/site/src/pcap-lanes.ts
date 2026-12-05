@@ -3,7 +3,9 @@
  * capabilities hold what a capture replay needs (`scripted-routing`), is
  * `forced` onto one lacking it, which runs it with its results marked forced,
  * and is `none` on a lane with no harness on its SUT's routing path
- * (`backend.mode = "none"`), where no cell runs, forced or not. A lane the
+ * (`backend.mode = "none"`), where no cell runs, forced or not, unless the
+ * deployment routes it otherwise (a preparer stating `routes`, which gives
+ * the lane `scripted-routing`). A lane the
  * deployment does not drive now is listed with the pack's reason
  * ({@link LaneStanding}), the same refusal a replay on it meets.
  */
@@ -23,7 +25,7 @@ export interface LaneFit {
 
 /** A capture replay on `lane`, forced or not, as {@link Fit} states it. */
 export const fitOf = (lane: LaneView.View): LaneFit => {
-  if (lane.kind === "hosted" && lane.backendMode === "none") {
+  if (lane.kind === "hosted" && lane.backendMode === "none" && !lane.capabilities.has(Capability.BASE.scriptedRouting)) {
     return { lane: lane.id, fit: "none", lacks: [...Capability.PCAP_REPLAY_NEEDS], line: noRoutingPath(lane) }
   }
   const fit = Capability.fit(lane.id, lane.capabilities, Capability.PCAP_REPLAY_NEEDS, "a capture replay", true)

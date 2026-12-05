@@ -1,8 +1,9 @@
 /**
  * The rig path (ADR-0060 item 2, appendix §2): the pack, then the workspace,
- * each holding `collectors/`, `judges/`, `operations/` and `parts/`. Loading it
- * reads and validates every manifest before anything runs, and refuses, naming
- * the file:
+ * each holding `collectors/`, `judges/`, `operations/` and `parts/`, and
+ * `preparers/`, which a capture replay alone reads ({@link loadPreparers}).
+ * Loading it reads and validates every manifest before anything runs, and
+ * refuses, naming the file:
  *
  * - a manifest that does not decode, states a key its schema does not name, or
  *   whose `name` is not its directory's;
@@ -28,6 +29,7 @@ import { type Refusal, refuse } from "./manifest-file.js"
 import * as Operation from "./operation.js"
 import * as Pack from "./pack.js"
 import * as Part from "./part.js"
+import * as Preparer from "./preparer.js"
 
 /** Who owns a root of the path. */
 export type Level = "pack" | "workspace"
@@ -239,6 +241,27 @@ const workspaceOf = (roots: Roots): string | undefined =>
   roots.workspace === undefined || (roots.pack !== undefined && path.resolve(roots.workspace) === path.resolve(roots.pack))
     ? undefined
     : roots.workspace
+
+const PREPARERS: Kind<Preparer.Preparer> = {
+  dir: Preparer.DIR,
+  file: Preparer.FILE,
+  what: "preparer",
+  parse: Preparer.parse,
+  executables: (manifest) => [["run.prepare", manifest.run.prepare] as const],
+  modules: () => []
+}
+
+/** The preparers `preparers/` of the roots define, by name, read and validated as every other manifest of the path, or the first refusal of one. */
+export const loadPreparers = (roots: Roots): Effect.Effect<ReadonlyMap<string, Defined<Preparer.Preparer>>, Refusal, FileSystem.FileSystem> =>
+  Effect.gen(function*() {
+    const workspace = workspaceOf(roots)
+    const levels: ReadonlyArray<readonly [string, Level]> = [
+      ...(roots.pack === undefined ? [] : [[roots.pack, "pack"] as const]),
+      ...(workspace === undefined ? [] : [[workspace, "workspace"] as const])
+    ]
+    const preparers = yield* Effect.forEach(levels, ([root, level]) => loadKind(PREPARERS, root, level))
+    return yield* Effect.fromResult(byName(preparers, (item) => item.name, "preparer"))
+  })
 
 /** The path the roots make, or the first refusal of a manifest on it. */
 export const load = (roots: Roots): Effect.Effect<RigPath, Refusal, FileSystem.FileSystem> =>

@@ -1,0 +1,122 @@
+/**
+ * A preparer of the rig path on a capture replay (`@sip/rig` `Preparer`,
+ * `PreparerRun`; `@sip/siprig` `base-preparations.ts`): the pack's committed
+ * capture ingested and cut in a fresh workspace holding the pack's reference
+ * lane, managed, and a preparer of the workspace's own, `stamp`, wired on it
+ * by the `b2bua-runner` part it needs, then `siprig-replay --lane reference`
+ * run over it.
+ *
+ * The preparer reads the batch's cells and each one's case directory from
+ * its context. It writes `B2BUA_CDR_FILE` for the runner, a file beside its
+ * own output, where the runner then appends the call's record over the one
+ * its lane's `cdr-file` part names, and, for each cell, a partial overlay naming the cell's case
+ * on the dial of each of its calls, `X-Prepared-Case`, which the runner's
+ * capture holds. With the file `unrunnable` in its directory it states every
+ * cell not runnable, and the cell is skipped with its reason; with `fail`
+ * it exits 1, and the replay fails naming its last line.
+ *
+ * The suite builds and drops its OWN database (`@sip/store/test-server`); its
+ * binaries are those of `reference-campaign.test.ts`, named by the same
+ * variables, and `TOOLCHAIN_TEST_SKIP=1` skips it.
+ */
+import { drop, on, scratch, served } from "@sip/store/test-server"
+import * as Effect from "effect/Effect"
+import { SqlClient } from "effect/unstable/sql/SqlClient"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { base, PACK, prepared, skipping } from "./base-route.ts"
+import { hostedWorkspace, writtenUnder } from "./hosted-workspace.ts"
+
+const CAPTURE = "basic-call.pcapng"
+const HEADER = "X-Prepared-Case"
+const work = fs.mkdtempSync(path.join(os.tmpdir(), "corpus-preparer-"))
+const placed = { workspace: path.join(work, "ws"), database: await scratch("corpus_preparer_test") }
+const written = writtenUnder(work, "runner")
+const preparer = path.join(placed.workspace, "preparers", "stamp")
+
+const STAMP = {
+  "preparer.toml": [
+    `schema = "preparer.v1"`,
+    `name = "stamp"`,
+    `needs = ["b2bua-runner"]`,
+    `[run]`,
+    `prepare = "./prepare"`,
+    ``
+  ].join("\n"),
+  prepare: [
+    `#!/usr/bin/env node`,
+    `const fs = require("node:fs")`,
+    `const path = require("node:path")`,
+    `if (fs.existsSync("fail")) { console.error("no configuration for this batch"); process.exit(1) }`,
+    `const out = process.env.SIPRIG_OUT`,
+    `const context = JSON.parse(fs.readFileSync(process.env.SIPRIG_CONTEXT, "utf8"))`,
+    `fs.writeFileSync(path.join(out, "runner.env"), "# where the runner appends its call records\\nB2BUA_CDR_FILE=" + path.join(out, "..", "prepared.cdr.jsonl") + "\\n")`,
+    `for (const dir of ["overlays", "unrunnable"]) fs.mkdirSync(path.join(out, dir))`,
+    `for (const cell of context.planned) {`,
+    `  if (fs.existsSync("unrunnable")) {`,
+    `    fs.writeFileSync(path.join(out, "unrunnable", cell.id + ".json"), JSON.stringify({ reason: "not-runnable: stated by the test preparer" }))`,
+    `    continue`,
+    `  }`,
+    `  const calls = JSON.parse(fs.readFileSync(path.join(cell.case, "scenario.json"), "utf8")).calls`,
+    `  const headers = Object.fromEntries(calls.map((call) => [call.id, { "${HEADER}": cell.id }]))`,
+    `  fs.writeFileSync(path.join(out, "overlays", cell.id + ".json"), JSON.stringify({ call_headers: headers }))`,
+    `}`,
+    ``
+  ].join("\n")
+}
+
+beforeAll(async () => {
+  if (!served || skipping) return
+  await prepared(placed, `[cut]\ncall_id_derivation = "counter-prefix"\n`)
+  await hostedWorkspace(PACK, placed.workspace, written)
+  fs.mkdirSync(preparer, { recursive: true })
+  fs.writeFileSync(path.join(preparer, "preparer.toml"), STAMP["preparer.toml"])
+  fs.writeFileSync(path.join(preparer, "prepare"), STAMP.prepare, { mode: 0o755 })
+  fs.copyFileSync(path.join(PACK, "capture", CAPTURE), path.join(placed.workspace, "pcaps", CAPTURE))
+  const added = base(placed, "source-cli.ts", "add", path.join(placed.workspace, "pcaps", CAPTURE), "--cut", "--wait")
+  if (added.status !== 0) throw new Error(added.said)
+})
+
+afterAll(async () => {
+  fs.rmSync(work, { recursive: true, force: true })
+  if (served) await drop(placed.database)
+})
+
+/** The cells the current population holds of the capture on the reference lane. */
+const cellsOf = Effect.gen(function*() {
+  const sql = yield* SqlClient
+  return yield* sql<{ readonly caseId: string; readonly skipped: string | null }>`
+    SELECT case_id AS "caseId", skipped FROM current_cells WHERE capture = ${CAPTURE} AND lane = 'reference' ORDER BY case_id`
+})
+
+/** Whether `file` holds `text`, read as bytes. */
+const holds = (file: string, text: string): boolean => fs.existsSync(file) && fs.readFileSync(file).includes(Buffer.from(text))
+
+describe.skipIf(!served || skipping)("a preparer wired on a lane of a capture replay", () => {
+  it("stands the lane's system with the variables it wrote, and dials each call with the overlay it wrote for its cell", () => {
+    const replayed = base(placed, "replay-cli.ts", "--lane", "reference", CAPTURE)
+    expect(replayed.status, replayed.said).toBe(0)
+    expect(holds(path.join(placed.workspace, "runs", "_runtime", "prepare-reference", "prepared.cdr.jsonl"), `"call_ref"`)).toBe(true)
+    expect(holds(written.capture, `${HEADER}: basic-call-1`)).toBe(true)
+  })
+
+  it("skips a cell it states not runnable, with its reason", async () => {
+    fs.writeFileSync(path.join(preparer, "unrunnable"), "")
+    const replayed = base(placed, "replay-cli.ts", "--lane", "reference", CAPTURE)
+    fs.rmSync(path.join(preparer, "unrunnable"))
+    expect(replayed.status, replayed.said).toBe(0)
+    expect(await on(placed.database, cellsOf)).toEqual([
+      { caseId: "basic-call-1", skipped: "blocked:not-runnable: stated by the test preparer" }
+    ])
+  })
+
+  it("fails the replay where it fails, naming its last line", () => {
+    fs.writeFileSync(path.join(preparer, "fail"), "")
+    const replayed = base(placed, "replay-cli.ts", "--lane", "reference", CAPTURE)
+    fs.rmSync(path.join(preparer, "fail"))
+    expect(replayed.status).not.toBe(0)
+    expect(replayed.said).toContain("preparer stamp: prepare exited 1: no configuration for this batch")
+  })
+})

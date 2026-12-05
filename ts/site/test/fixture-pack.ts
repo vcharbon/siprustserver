@@ -5,7 +5,7 @@
  * rostered rule; and a config whose triage paths are nowhere.
  */
 import type { LabPack } from "@sip/lab-host"
-import { type LaneCatalog, LaneView } from "@sip/rig"
+import { Capability, type LaneCatalog, LaneView } from "@sip/rig"
 import { Effect, Result } from "effect"
 import type { ViewerConfig } from "../src/config.ts"
 import type { SitePack } from "../src/site-pack.ts"
@@ -54,7 +54,8 @@ const DARK: LaneView.Hosted = {
   id: "dark",
   file: "/lanes/dark.toml",
   sip: { description: "a B2BUA with no harness on its routing path" } as LaneView.Target,
-  backendMode: "none"
+  backendMode: "none",
+  capabilities: new Set([...HOSTED.capabilities].filter((capability) => capability !== Capability.BASE.scriptedRouting))
 }
 
 const LANES = { lanes: [SIMULATED, HOSTED, DARK], unloaded: [] } as unknown as LaneCatalog.Catalog

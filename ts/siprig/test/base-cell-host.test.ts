@@ -10,7 +10,7 @@
 import { NodeServices } from "@effect/platform-node"
 import type { Bundle, Campaign, Pivot } from "@sip/contracts"
 import type { Reclassifier } from "@sip/pipeline"
-import { LaneCatalog } from "@sip/rig"
+import { LaneCatalog, type Preparer, type RigPath } from "@sip/rig"
 import * as Pack from "@sip/rig/pack"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -20,6 +20,7 @@ import { afterAll, describe, expect, it } from "vitest"
 import { catalogOf } from "../src/base-campaign.ts"
 import { BaseCellHost } from "../src/base-cell-host.ts"
 import { replayLaneOf } from "../src/base-corpus-lanes.ts"
+import { BasePreparations } from "../src/base-preparations.ts"
 import { tree } from "./kit-harness.ts"
 
 const made: Array<string> = []
@@ -158,6 +159,13 @@ describe("the base's cell host on the corpus route", () => {
     })
     expect(await reclassified(failedOn("judging", [headerFailure("Supported")], charged))).toEqual({ passed: false })
     expect(await reclassified(failedOn("fixed", [headerFailure("Supported")], dir({})))).toEqual({ passed: false })
+  })
+
+  it("gives scripted-routing to the lanes whose wired preparer routes, and to no other lane", () => {
+    const routing = { name: "config", manifest: { routes: true } } as unknown as RigPath.Defined<Preparer.Preparer>
+    const routed = BasePreparations.routedOf(lanes.catalog, new Map([["fixed", routing]]))
+    expect(LaneCatalog.find(routed, "fixed")!.capabilities.has("scripted-routing")).toBe(true)
+    expect(LaneCatalog.find(routed, "judging")).toBe(LaneCatalog.find(lanes.catalog, "judging"))
   })
 
   it("takes one replayed cell at a time on a lane fixing its called addresses, any other lane as deployed", () => {

@@ -8,11 +8,13 @@
  * - Its lane block is the campaign's (`base-lane-hosting.ts` `laneBlockOf`):
  *   the b-leg dialled at the endpoint the document's first call lands on, the
  *   planes its streams call for (`@sip/rig` `CaseSource.cutPlanesOf`). A case
- *   the lane cannot place (`@sip/campaign-runner` `unplacedOf`) is a skip
+ *   the lane cannot place (`@sip/campaign-runner` `unplacedOf`), or its
+ *   lane's preparer states not runnable (`base-preparations.ts`), is a skip
  *   naming why (`@sip/driver` `LaneNotRunnable`).
  * - Its run overlay is the campaign's compiled one: the lane's timer
  *   tolerance and its endpoint rebinding, each called endpoint at the lane's
- *   n-th fixed address where it fixes them.
+ *   n-th fixed address where it fixes them; the partial overlay its lane's
+ *   preparer wrote for it merged over that.
  * - Its probes are classified by the delta list the lane names
  *   (`base-deltas.ts`), every probe `unknown` on a lane naming none.
  * - A failed cell whose every verdict failure the lane states (its
@@ -27,6 +29,7 @@ import { NodeServices } from "@effect/platform-node"
 import { calledOf, dialledCallersOf, egressOf } from "@sip/campaign-runner/cases"
 import { classifiedOf, type Deltas, deltaStatedOf } from "@sip/campaign-runner/deltas"
 import { endpointAddresses, timingToleranceOf, unplacedOf } from "@sip/campaign-runner/lanes"
+import { mergedOf } from "@sip/campaign-runner/overlays"
 import { statedOf } from "@sip/campaign-runner/stated"
 import { Bundle, Campaign, type Pivot } from "@sip/contracts"
 import { CellHost } from "@sip/corpus"
@@ -41,11 +44,13 @@ import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as path from "node:path"
 import { laneBlockOf } from "./base-lane-hosting.ts"
+import type { BasePreparations } from "./base-preparations.ts"
 
-/** What the cell host reads of the pack: its lanes, and the delta list each one names. */
+/** What the cell host reads of the pack: its lanes, the delta list each one names, and what their preparers stated of the batch's cells (none where absent). */
 export interface Lanes {
   readonly catalog: LaneCatalog.Catalog
   readonly deltas: ReadonlyMap<string, Deltas>
+  readonly preparations?: BasePreparations.Preparations
 }
 
 /** The lane `cell` names, or the driver's refusal naming the lanes there are. */
@@ -60,6 +65,8 @@ const laneOf = (lanes: Lanes, cell: Campaign.PivotReplayCell) => {
 export const blockOf = (lanes: Lanes, cell: Campaign.PivotReplayCell, pivot: Pivot.PivotV3) =>
   Effect.gen(function*() {
     const found = yield* laneOf(lanes, cell)
+    const prepared = lanes.preparations?.of(cell.case)?.unrunnable
+    if (prepared !== undefined) return yield* new LanePresets.LaneNotRunnable({ lane: cell.lane, reason: prepared })
     const unplaced = unplacedOf(found, { ref: Campaign.cellCaseId(cell), called: calledOf(pivot), dialledCallers: dialledCallersOf(pivot) })
     if (unplaced !== undefined) return yield* new LanePresets.LaneNotRunnable({ lane: cell.lane, reason: unplaced })
     const egress = cell.egressEndpoint ?? egressOf(pivot)
@@ -69,13 +76,14 @@ export const blockOf = (lanes: Lanes, cell: Campaign.PivotReplayCell, pivot: Piv
     return laneBlockOf(found, { egress, planes: Planes.askedOf(CaseSource.cutPlanesOf(pivot)) }) as LaneBlock
   })
 
-/** The run overlay of `pivot` on `found`: the lane's timer tolerance and its endpoint rebinding. */
-export const overlayOf = (found: LaneView.View, pivot: Pivot.PivotV3): Bundle.RunOverlay => {
+/** The run overlay of `pivot` on `found`: the lane's timer tolerance and its endpoint rebinding, `partial` merged over them where given (`@sip/campaign-runner` `mergedOf`). */
+export const overlayOf = (found: LaneView.View, pivot: Pivot.PivotV3, partial?: Readonly<Record<string, unknown>>): Bundle.RunOverlay => {
   const addresses = endpointAddresses(found, { endpoints: pivot.endpoints.map((endpoint) => endpoint.id), called: calledOf(pivot) })
-  return {
+  const compiled = {
     timing_tolerance_ms: timingToleranceOf(found),
     ...(Object.keys(addresses).length === 0 ? {} : { endpoint_addresses: addresses })
-  } as Bundle.RunOverlay
+  }
+  return (partial === undefined ? compiled : mergedOf(compiled, partial)) as Bundle.RunOverlay
 }
 
 /** Whether the cell at `dir` holds a gating RFC charge; a cell with no audit holds none. */
@@ -120,7 +128,7 @@ export const servicesOf = (lanes: Lanes, interpreter: string) =>
     RoutingCompiler.layerWith((cell, pivot) =>
       Effect.mapBoth(laneOf(lanes, cell), {
         onFailure: (unknown) => new RoutingCompiler.RoutingRefused({ case: Campaign.cellCaseId(cell), lane: cell.lane, detail: unknown.detail }),
-        onSuccess: (found) => overlayOf(found, pivot)
+        onSuccess: (found) => overlayOf(found, pivot, lanes.preparations?.of(cell.case)?.overlay)
       })),
     Classifier.layerWith((lane, context) => lanes.deltas.get(lane)?.classifierFor(context) ?? (() => Classifier.UNKNOWN)),
     Layer.succeed(Reclassifier.Service, Reclassifier.Service.of({

@@ -346,7 +346,9 @@ const interpreterEnv = (memoryMax: string, rowsDir: string | undefined) =>
   })
 
 /**
- * One batch: its cells materialised, then every cell run under one side-row
+ * One batch: its cells materialised, the lane prepared for them where its
+ * hosting prepares lanes (`LaneHosting` `prepare`, its variables the SUT's),
+ * then every cell run under one side-row
  * directory, one batch process (where the lane has one) and one SUT, each
  * capture's row closed as its own last cell lands — or, under a batch
  * process, once the batch's gate has read and charged its cells, and with
@@ -395,6 +397,13 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
     : yield* Content.materialiseLedger(options.paths.sessions, [...new Set(cells.map((entry) => entry.caseHash))])
   const env = yield* interpreterEnv(options.memoryMax, merged)
   const limits = yield* ceilings(options)
+  const hosting = yield* LaneHosting.Service
+  const sutVariables = cells.length === 0 || hosting.prepare === undefined
+    ? undefined
+    : yield* hosting.prepare(options.lane, {
+      under: path.join(runtime, `prepare-${options.lane}`),
+      cells: cells.map((entry) => ({ id: entry.caseId, case: entry.cell.case }))
+    })
   const stopping = stop === undefined ? Effect.succeed(false) : Deferred.isDone(stop)
 
   /** The cells handed to the driver, and the ones that came back with a result. */
@@ -514,7 +523,7 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
     ...(cells.length === 0 ? {} : { row: { ...request.owner, lane: options.lane, cells: cells.map(cellName) } }),
     stand: merged === undefined
       ? undefined
-      : { under: runtime, rowsDir: merged, memoryMax: options.memoryMax, cells: limits.cells },
+      : { under: runtime, rowsDir: merged, memoryMax: options.memoryMax, cells: limits.cells, ...(sutVariables === undefined ? {} : { sutVariables }) },
     ...(request.host === undefined ? {} : { host: request.host }),
     ...(request.sut === undefined ? {} : { sut: request.sut }),
     ...(collectors === undefined ? {} : { collectors }),
