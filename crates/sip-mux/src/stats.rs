@@ -98,7 +98,13 @@ pub struct MuxStats {
     /// (Call-ID, CSeq number, method), so a response to one is told from a
     /// stray.
     copies: std::sync::Mutex<std::collections::HashSet<(String, u32, String)>>,
+    /// What every orphan is handed to as it is counted
+    /// ([`MuxCore::on_orphan`](super::MuxCore::on_orphan)).
+    observer: std::sync::OnceLock<OrphanObserver>,
 }
+
+/// An orphan's observer: its reason's label and its datagram.
+type OrphanObserver = Box<dyn Fn(&str, &[u8]) + Send + Sync>;
 
 impl MuxStats {
     pub(super) fn new(sample_cap: usize) -> Self {
@@ -166,6 +172,9 @@ impl MuxStats {
             OrphanReason::Early => self.orphan_early.fetch_add(1, Ordering::Relaxed),
             OrphanReason::CallIdReuse => self.orphan_call_id_reuse.fetch_add(1, Ordering::Relaxed),
         };
+        if let Some(observer) = self.observer.get() {
+            observer(reason.label(), raw);
+        }
         let method = cseq_method_token(raw).unwrap_or_else(|| "none".to_string());
         self.orphan_by_method.0.add(&[self.stream(), reason.label(), &method], 1);
         let mut g = self.samples.lock().unwrap();
@@ -174,6 +183,12 @@ impl MuxStats {
             // self-describing for troubleshooting, then the request/response line.
             g.push(format!("[{}] {} | {}", reason.label(), cseq_value(raw), first_line(raw)));
         }
+    }
+
+    /// Hand every orphan from now on to `observer`; `false` when one already
+    /// observes them.
+    pub(super) fn observe_orphans(&self, observer: OrphanObserver) -> bool {
+        self.observer.set(observer).is_ok()
     }
 
     /// An initial INVITE on a KNOWN (claim-mode) call that no pending claim

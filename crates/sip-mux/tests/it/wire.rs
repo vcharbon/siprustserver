@@ -31,7 +31,7 @@ pub fn called() -> SocketAddr {
 pub struct Scene {
     pub core: Arc<MuxCore>,
     pub sut: Box<dyn UdpEndpoint>,
-    _sim: Arc<SimulatedSignalingNetwork>,
+    sim: Arc<SimulatedSignalingNetwork>,
 }
 
 impl Scene {
@@ -52,7 +52,7 @@ impl Scene {
         .await
         .unwrap();
         let sut = sim.bind_udp(BindUdpOpts::new(sut(), 64)).await.unwrap();
-        Self { core, sut, _sim: sim }
+        Self { core, sut, sim }
     }
 
     /// The next datagram the system receives.
@@ -62,6 +62,11 @@ impl Scene {
 
     pub async fn sut_send(&self, datagram: &[u8], to: SocketAddr) {
         self.sut.send_to(datagram, to).await.unwrap();
+    }
+
+    /// The simulated network the mux and the system are bound on.
+    pub fn fabric(&self) -> Arc<SimulatedSignalingNetwork> {
+        self.sim.clone()
     }
 
     /// Every orphan of the mux so far.

@@ -77,16 +77,24 @@ pub struct MuxNetwork {
     pub(super) copy_tap: Option<Arc<dyn CopyTap>>,
     /// The retransmit engine of every endpoint bound on this network.
     pub(super) engines: Mutex<Vec<Arc<CallTxns>>>,
+    /// Where a bind at an address the mux defines no endpoint at is made;
+    /// `None`: such a bind is refused.
+    pub(super) others: Option<Arc<dyn SignalingNetwork>>,
 }
 
 #[async_trait]
 impl SignalingNetwork for MuxNetwork {
     async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
-        let mux = self.core.endpoints.get(&opts.addr).ok_or_else(|| BindError {
-            reason: BindErrorReason::OsError,
-            addr: opts.addr,
-            message: format!("no mux endpoint defined at {}", opts.addr),
-        })?;
+        let Some(mux) = self.core.endpoints.get(&opts.addr) else {
+            return match &self.others {
+                Some(others) => others.bind_udp(opts).await,
+                None => Err(BindError {
+                    reason: BindErrorReason::OsError,
+                    addr: opts.addr,
+                    message: format!("no mux endpoint defined at {}", opts.addr),
+                }),
+            };
+        };
         let queue = Arc::new(PacketQueue::new(mux.queue_max));
         let keyset = Arc::new(Mutex::new(Vec::new()));
         // Resolve WHAT this bind is FIRST (bind order over this addr's declared

@@ -45,6 +45,16 @@ impl MuxNetwork {
         self.core.cool(keys);
     }
 
+    /// Bind every endpoint at an address the mux defines none at on `others`
+    /// instead of refusing it: a call whose called parties share the mux's
+    /// sockets while its other endpoints (its callers, its media) hold
+    /// sockets of their own. Such an endpoint is `others`' alone: the mux
+    /// neither routes, registers nor answers for it.
+    pub fn with_others(mut self, others: Arc<dyn sip_net::SignalingNetwork>) -> Self {
+        self.others = Some(others);
+        self
+    }
+
     /// Duplicate and hold back the datagrams this network's endpoints send
     /// ([`NetFaults`](crate::NetFaults)).
     pub fn with_faults(mut self, faults: crate::NetFaults) -> Self {
@@ -160,6 +170,7 @@ impl MuxCore {
             wire_tap: None,
             copy_tap: None,
             engines: Mutex::new(Vec::new()),
+            others: None,
         }
     }
 }

@@ -471,6 +471,22 @@ impl MuxCore {
         cooling
     }
 
+    /// When `key`'s cooling ends, while it cools: the instant a bind
+    /// claiming it is refused `HeldBack` until. Counts nothing.
+    pub fn cooling_until(&self, key: &str) -> Option<Instant> {
+        let g = self.cooling.lock().unwrap();
+        g.get(key).copied().filter(|deadline| *deadline > Instant::now())
+    }
+
+    /// Hand every orphan to `observer` as it is counted, with its reason's
+    /// label (the `reason` of `mux_orphans_total`) and its datagram, in the
+    /// dispatcher, under the socket's registry lock: an observer neither
+    /// blocks nor enters the mux. One observer per mux: a second is refused
+    /// (`false`).
+    pub fn on_orphan(&self, observer: impl Fn(&str, &[u8]) + Send + Sync + 'static) -> bool {
+        self.stats.observe_orphans(Box::new(observer))
+    }
+
     /// All bound endpoint addresses (handy for tests).
     pub fn addrs(&self) -> Vec<SocketAddr> {
         self.endpoints.keys().copied().collect()

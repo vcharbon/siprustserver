@@ -199,6 +199,12 @@ impl Correlation {
         }
     }
 
+    /// The key a leg carrying `raw` reaches its call by: what the demux
+    /// extracts from an initial INVITE, read from any datagram.
+    pub fn key(&self, raw: &[u8]) -> Option<String> {
+        self.token(raw)
+    }
+
     /// The EXTRACT half: the correlation token carried by `raw`, if present.
     pub(super) fn token(&self, raw: &[u8]) -> Option<String> {
         match &self.strategy {
