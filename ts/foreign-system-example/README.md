@@ -35,16 +35,26 @@ profile, `example`:
 - session timers and reliable provisionals (`enable-timer`, `enable-100rel`) set off: its
   INVITE supports neither (`Supported: path, replaces`), so it asks for no refresh and no PRACK
   the cases would have to answer;
-- every SIP message it sends and receives in its log (`sip-trace`), which goes to standard
-  output, so to `docker logs`;
+- every SIP message it sends and receives in its log (`sip-trace`, which logs at the `console`
+  level, so the log's map takes `console` beside the others), which goes to standard output, so
+  to `docker logs` and to each cell's log;
 - a dialplan with one extension: the dialled number `5550101` or `5550102` is bridged to
   `sip:<number>@127.0.0.1:5382`, the lane's called address. No other number matches it.
 
 What it sends that a case handles: a 100 Trying to each INVITE, which the kit records on the
 caller's leg. Nothing else of its own reaches an endpoint: no re-INVITE, no UPDATE, no early
-media. The RFC audit of the endpoints' wire found nothing on either call.
+media. The RFC audit of the endpoints' wire found nothing on either call. Its descriptions state
+`127.0.0.1` in every `c=` line; the `o=` line of its answer to the caller states an address of
+the host other than loopback, which `ext-sip-ip` and `ext-rtp-ip` set to `127.0.0.1` do not
+change. An `o=`
+line identifies the session (RFC 4566 §5.2): no endpoint sends media to it.
 
 ## Running it
+
+Prerequisites: docker; node 22.18 or later, which runs the collector's TypeScript with its
+types stripped; the TypeScript workspace installed (`pnpm -C ts install`); the replay binary and
+`pivot-schema` built from this tree (`cargo build -p pivot-replay -p pivot-schema`); a
+postgres server for the store.
 
 Bring the system up, run the campaign, bring it down:
 
@@ -54,14 +64,16 @@ FREESWITCH_CONTAINER=freeswitch-example ts/foreign-system-example/freeswitch/con
 FREESWITCH_CONTAINER=freeswitch-example ts/foreign-system-example/freeswitch/container down
 ```
 
-`up` refuses a container of that name that exists, and returns once the SIP profile runs.
+`up` refuses a container of that name that exists, labels the one it starts
+`siprig.example=foreign-system-example`, and returns once the SIP profile runs. `down` removes
+only a container of that name bearing that label.
 The lane's `container` part reads the same variable (`siprig-freeswitch-example` where unset),
 so the collector reads the log of the container the script started.
 
 The campaign is the base's campaign run (`ts/siprig/src/campaign-cli.ts`, `siprig-campaign run`
-in an image of the base), with the replay binary and `pivot-schema` built from this tree
-(`cargo build -p pivot-replay -p pivot-schema`), on the store `DATABASE_URL` names, brought to
-its schema by `siprig-store migrate`. Neither names a workspace:
+in an image of the base), with the replay binary and `pivot-schema` built from this tree, on the
+store `DATABASE_URL` names, brought to its schema by `siprig-store migrate`. Neither names a
+workspace:
 
 ```bash
 cd ts

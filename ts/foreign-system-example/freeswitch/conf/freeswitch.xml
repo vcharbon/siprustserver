@@ -37,7 +37,7 @@
             <param name="rollover" value="0"/>
           </settings>
           <mappings>
-            <map name="all" value="debug,info,notice,warning,err,crit,alert"/>
+            <map name="all" value="console,debug,info,notice,warning,err,crit,alert"/>
           </mappings>
         </profile>
       </profiles>

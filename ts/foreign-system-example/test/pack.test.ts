@@ -2,14 +2,15 @@
  * The example pack with no container, no database and no call. Its lane loads as the base's
  * campaign run reads it: a standing system on loopback, hosted with no runner part, every dial
  * left to the system's own routing, its media played in shape mode, the `container-log` collector
- * wired on it through the `container` part, whose name `FREESWITCH_CONTAINER` states. Its case
- * source yields the two basic calls, each dialling its own number, one hung up by each party.
- * FreeSWITCH's configuration agrees with both: its one profile takes SIP at the lane's ingress,
- * its dialplan sends each number a case dials to the lane's fixed called address, and nothing
- * else.
+ * wired on it, informative, through the `container` part, whose name `FREESWITCH_CONTAINER`
+ * states. Its case source yields the two basic calls, each dialling its own number, one hung up
+ * by each party. FreeSWITCH's configuration agrees with both: its one profile takes SIP at the
+ * lane's ingress and its RTP on loopback, asks no authentication, no reliable provisional and no
+ * session timer, and logs its SIP trace; its dialplan sends each number a case dials, whole, to
+ * the lane's fixed called address, and nothing else.
  */
 import { NodeServices } from "@effect/platform-node"
-import { CaseSource, CollectorPlan, type CompiledCell, LaneCatalog, type LaneView } from "@sip/rig"
+import { CaseSource, Collector, CollectorPlan, type CompiledCell, LaneCatalog, type LaneView } from "@sip/rig"
 import { laneBlockOf, readingOf, refusalOf } from "@sip/siprig/base-lane-hosting"
 import * as Effect from "effect/Effect"
 import * as fs from "node:fs"
@@ -91,10 +92,10 @@ describe("the example pack on a foreign system", () => {
     )
   })
 
-  it("wires the container-log collector on the lane, on the container FREESWITCH_CONTAINER names", async () => {
+  it("wires the container-log collector on the lane, informative, on the container FREESWITCH_CONTAINER names", async () => {
     const { catalog, lane } = await laneOf({})
     const planned = CollectorPlan.batchPlanOf(catalog.rig, lane.loaded, path.join(PACK, "batch"), "test")
-    expect(planned.map((instance) => instance.collector.name)).toEqual(["container-log"])
+    expect(planned.map((instance) => [instance.collector.name, Collector.isInformative(instance.collector.manifest)])).toEqual([["container-log", true]])
     expect(lane.loaded.parts.get("container")?.value).toEqual({ name: "siprig-freeswitch-example" })
     expect((await laneOf({ FREESWITCH_CONTAINER: "freeswitch-under-test" })).lane.loaded.parts.get("container")?.value).toEqual({
       name: "freeswitch-under-test"
@@ -130,6 +131,19 @@ describe("the example pack on a foreign system", () => {
     expect([bridged]).toEqual(target?.called?.addresses)
     const dialled = (await cells()).map(dialledOf)
     expect(dialled.map((user) => expression.test(user))).toEqual([true, true])
-    expect(["5550100", "5550103", "alice"].map((user) => expression.test(user))).toEqual([false, false, false])
+    expect(["5550100", "5550103", "55501010", "15550101", "alice"].map((user) => expression.test(user))).toEqual([false, false, false, false, false])
+  })
+
+  it("configures FreeSWITCH's profile on loopback, with no authentication, no reliable provisional, no session timer, and its SIP trace in its log", () => {
+    const params = ["sip-ip", "rtp-ip", "auth-calls", "enable-100rel", "enable-timer", "sip-trace"]
+    expect(Object.fromEntries(params.map((name) => [name, profileParam(name)]))).toEqual({
+      "sip-ip": "127.0.0.1",
+      "rtp-ip": "127.0.0.1",
+      "auth-calls": "false",
+      "enable-100rel": "false",
+      "enable-timer": "false",
+      "sip-trace": "yes"
+    })
+    expect(/<map name="all" value="([^"]*)"\/>/.exec(CONFIGURATION)?.[1]?.split(",")).toContain("console")
   })
 })

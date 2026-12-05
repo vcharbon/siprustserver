@@ -5,7 +5,6 @@ schema    = "pack.v1"
 name      = "foreign-system-example"
 title     = "siprig on a foreign system"
 wrapper   = "rigforeign"
-component = "freeswitch"
 
 [cases]
 sources = ["./cases.ts"]

@@ -3,7 +3,7 @@
  * no run verb of its own (`base-campaign.ts`): the pack `SIPRIG_PACK` names,
  * the workspace `SIPRIG_WORKSPACE` names applied to the environment first
  * (its store, its site's address), its lanes in place of the pack's
- * (`base-campaign.ts` `lanesRootOf`), its run directory under the
+ * (`base-campaign.ts` `catalogOf`), its run directory under the
  * workspace's `runs/_campaign/` (the checkout's `rig-work/campaign/` with no
  * workspace), the report's links to the site the environment states, the
  * workspace applied (`SIPRIG_SITE_URL`, `SIPRIG_SITE_PORT`), none where it
