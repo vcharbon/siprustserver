@@ -129,7 +129,7 @@ fn stand_anchored(rt: &tokio::runtime::Runtime, withholds_callee: bool, nth: u16
 
 /// A cell: its case directory, and the fields its hosted lane block states
 /// (its `sdp` and `media`).
-type Cell = (PathBuf, serde_json::Value);
+pub(crate) type Cell = (PathBuf, serde_json::Value);
 
 /// The run-spec of the case at `case` on a hosted lane stating `lane`,
 /// alice and bob each on a loopback address of their own.
@@ -158,7 +158,7 @@ fn run_spec(
 
 /// The cell lines of a batch running `cells`, in their order, and each
 /// cell's bundle.
-fn batch(
+pub(crate) fn batch(
     dir: &Path,
     ingress: SocketAddr,
     metrics: SocketAddr,
@@ -230,7 +230,7 @@ fn anchored_batch(
     (cells, bundles, released)
 }
 
-fn media(out: &Path) -> serde_json::Value {
+pub(crate) fn media(out: &Path) -> serde_json::Value {
     let text = std::fs::read_to_string(out.join("media.json")).expect("the cell's media.json");
     serde_json::from_str(&text).expect("media.json reads")
 }

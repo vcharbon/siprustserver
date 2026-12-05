@@ -30,7 +30,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use media_harness::audio::{heard_frames, SentFrame};
+use media_harness::audio::{heard_frames, HeardAudio, SentFrame};
 use media_harness::player::Codec;
 use pivot_schema::PivotV3;
 use rtp_trace::{MediaRecord, MediaTrace};
@@ -41,7 +41,7 @@ use super::events;
 use super::figures::{missed, unheard_until, Band, Figures, Missed, Peers, StreamFigures};
 use super::fold::Start;
 use super::listening::{listening, Listening};
-use super::sent_audio::sent_audio;
+use super::sent_audio::{sent_audio, Sent};
 use super::tape;
 
 /// What the audio model reads of a cell: its trace, what each leg's
@@ -125,7 +125,6 @@ fn judged_stream(
         .iter()
         .filter(|other| may_hear.is_some_and(|peers| peers.contains(&other.plan.leg)))
         .collect();
-    let sent_frames: Vec<SentFrame> = frames.iter().map(|(_, frame)| frame.clone()).collect();
     let mut best: Option<(usize, &LegRun, Vec<Option<Duration>>)> = None;
     for other in &candidates {
         let payload_type = decoded_by(other, run.plan.codec());
@@ -137,7 +136,7 @@ fn judged_stream(
             Ok(played) => played,
             Err(why) => return unverified(s, why.clone()),
         };
-        let at = heard_frames(&sent_frames, played.audio());
+        let at = heard_in(&frames, played);
         let count = at.iter().flatten().count();
         if count > 0 && best.as_ref().is_none_or(|(most, _, _)| count > *most) {
             best = Some((count, other, at));
@@ -175,6 +174,27 @@ fn judged_stream(
         last_heard_ms: played_ms.iter().max().map(|at| at.saturating_sub(due_ms)),
         ..s
     }
+}
+
+/// The instant each of `frames` starts playing in `played`, by the
+/// comparison, on the trace's clock; `None` where it does not. Both are
+/// moved to start at the earlier of the two first, so that the
+/// comparison's ticks stay small whatever instant the trace's clock reads.
+fn heard_in(frames: &[Sent], played: &Listening) -> Vec<Option<Duration>> {
+    let first = frames.iter().map(|(_, frame)| frame.at).chain([played.from]).min();
+    let origin = first.unwrap_or_default();
+    let sent: Vec<SentFrame> = frames
+        .iter()
+        .map(|(_, frame)| SentFrame {
+            at: frame.at.saturating_sub(origin),
+            samples: frame.samples.clone(),
+        })
+        .collect();
+    let heard = HeardAudio { from: played.from.saturating_sub(origin), samples: &played.samples };
+    heard_frames(&sent, heard)
+        .into_iter()
+        .map(|at| at.map(|at| origin.saturating_add(at)))
+        .collect()
 }
 
 /// Each stream's telephone events heard by rank among those sent toward

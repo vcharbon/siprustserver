@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use media_harness::audio::HeardAudio;
 use rtp_player_core::{play_out, Limits, PlayoutConfig};
 use rtp_trace::MediaTrace;
 
@@ -25,13 +24,6 @@ use super::figures::{numbered, Numbered};
 pub(crate) struct Listening {
     pub(crate) from: Duration,
     pub(crate) samples: Vec<i16>,
-}
-
-impl Listening {
-    /// It as the comparison reads it.
-    pub(crate) fn audio(&self) -> HeardAudio<'_> {
-        HeardAudio { from: self.from, samples: &self.samples }
-    }
 }
 
 /// What `run`'s endpoint played of its tape, decoding `payload_type`

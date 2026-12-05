@@ -21,8 +21,10 @@ use crate::media::script;
 use crate::spec::{JudgedBy, MediaJudging, MediaReplay};
 use crate::verifications::Answer;
 
-/// Alice's stream falls due at this instant of the trace.
-const DUE: Duration = Duration::from_millis(1000);
+/// Alice's stream falls due at this instant of the trace, which reads Unix
+/// milliseconds as a hosted lane's does.
+const DUE_MS: u64 = 1_764_000_000_000;
+const DUE: Duration = Duration::from_millis(DUE_MS);
 
 /// How far bob's player clock stands behind the trace's.
 const PLAYER_BEHIND: Duration = Duration::from_millis(400);
@@ -72,11 +74,12 @@ fn cell(sent: &[Packet], relayed: &[Packet]) -> (MediaTrace, Vec<LegRun>) {
     let hops = sent.iter().map(|p| ((ALICE, RELAY_A), p));
     let records = hops.chain(relayed.iter().map(|p| ((RELAY_B, BOB), p)));
     let records = records.zip(1u64..).map(|((hop, p), stamp)| record(stamp, hop, p)).collect();
-    let mut runs = runs(10_000);
+    let mut runs = runs(DUE_MS + 10_000);
+    runs[0].ended_ms = DUE_MS + 10_000;
     let ssrc = RtpPacket::parse(&sent[0].bytes).unwrap().ssrc().get();
     runs[0].starts = vec![Start::Played {
         index: 0,
-        due_ms: 1000,
+        due_ms: DUE_MS,
         waited_ms: 0,
         replaced: None,
         ssrc: Some(ssrc),
