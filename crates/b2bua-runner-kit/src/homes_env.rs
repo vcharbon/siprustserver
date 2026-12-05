@@ -23,9 +23,10 @@ pub struct FurtherHome {
     pub address: SocketAddr,
 }
 
-/// Why `env`, whose `B2BUA_LISTEN` resolved to `listen`, cannot bind the
-/// homes it states; nothing when it states none beyond the first. Each line
-/// names what refuses it.
+/// Why `env`, whose `B2BUA_LISTEN` resolved to `listen`, cannot be a node of
+/// the several homes it states; nothing when it states none beyond the
+/// first. Each line names what refuses it. Each home's own address is
+/// [`configured`]'s to refuse.
 pub(crate) fn refusal(env: &RunnerEnv, listen: SocketAddr) -> Option<String> {
     let stated = env.further_homes.len();
     if stated == 0 {
@@ -58,7 +59,7 @@ pub(crate) fn refusal(env: &RunnerEnv, listen: SocketAddr) -> Option<String> {
             file.display()
         ));
     }
-    env.further_homes.iter().find_map(|home| further_home(home).err())
+    None
 }
 
 /// `home` as the node's configuration states it; `Err` names it and why no
