@@ -111,11 +111,16 @@ async fn invite_of_a_dropped_called_endpoint(scene: &Scene, status: u16) -> Vec<
     bob.send_to(&originated("INVITE", "own@192.0.2.20", called()), sut()).await.unwrap();
     let taken = scene.sut_recv().await;
     drop((bob, net));
-    let text = String::from_utf8(response(&taken, status, "s1")).unwrap();
-    let contact = format!("Contact: <sip:ua@{}>\r\nContent-Length", sut());
-    let final_response = text.replace("Content-Length", &contact).into_bytes();
+    let final_response = with_systems_contact(response(&taken, status, "s1"));
     scene.sut_send(&final_response, called()).await;
     final_response
+}
+
+/// `response` carrying the system's Contact, as a 2xx to an INVITE does.
+fn with_systems_contact(response: Vec<u8>) -> Vec<u8> {
+    let text = String::from_utf8(response).unwrap();
+    let contact = format!("Contact: <sip:ua@{}>\r\nContent-Length", sut());
+    text.replace("Content-Length", &contact).into_bytes()
 }
 
 /// RFC 3261 §17.1.1.3: the INVITE client transaction of a called endpoint
@@ -162,10 +167,10 @@ async fn a_called_endpoints_invite_answered_after_it_dropped_is_acked_and_ended(
     assert_eq!(scene.orphans(), 0, "{:?}", stats.samples());
 }
 
-/// A called endpoint re-INVITEs on the leg it took, the system answers it
-/// and the call ends: the endpoint holds no INVITE of a dialog it did not
-/// open, so a late copy of that 200 after the endpoint dropped draws no ACK
-/// and no BYE from the mux.
+/// A called endpoint that opened a dialog of its own (an OPTIONS) re-INVITEs
+/// on the leg it took, the system answers it and the call ends: the endpoint
+/// holds no INVITE of a dialog it did not open, so a late copy of that 200
+/// after the endpoint dropped draws no ACK and no BYE from the mux.
 #[tokio::test(start_paused = true)]
 async fn a_called_endpoints_reinvite_on_its_taken_leg_is_not_held_past_the_call() {
     let scene = Scene::new(Correlation::header("X-Corr")).await;
@@ -174,6 +179,7 @@ async fn a_called_endpoints_reinvite_on_its_taken_leg_is_not_held_past_the_call(
     let invite = invite_to_called("5550804", "5550804", "leg@192.0.2.1", "X-Corr: 5550804\r\n");
     scene.sut_send(&invite, called()).await;
     assert_eq!(call_id(&recv(bob.as_ref()).await), "leg@192.0.2.1");
+    answered(&scene, bob.as_ref(), &originated("OPTIONS", "probe@192.0.2.20", called()), 200).await;
     bob.send_to(&response(&invite, 200, "e1"), sut()).await.unwrap();
     scene.sut_recv().await;
     scene.sut_send(&in_dialog(&invite, "ACK", 1, "e1", sut()), called()).await;
@@ -181,7 +187,7 @@ async fn a_called_endpoints_reinvite_on_its_taken_leg_is_not_held_past_the_call(
 
     bob.send_to(&from_called(&invite, "INVITE", 7, "e1"), sut()).await.unwrap();
     let taken = scene.sut_recv().await;
-    let ok = response(&taken, 200, "s1");
+    let ok = with_systems_contact(response(&taken, 200, "s1"));
     scene.sut_send(&ok, called()).await;
     assert!(first_line(&recv(bob.as_ref()).await).starts_with("SIP/2.0 200"));
     bob.send_to(&from_called(&invite, "ACK", 7, "e1"), sut()).await.unwrap();
