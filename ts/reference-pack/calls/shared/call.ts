@@ -151,13 +151,17 @@ export interface Dialled {
   readonly reached: string
 }
 
-/** The caller's INVITE carrying `offer` to the called party through the system (RFC 3261 §13.2.1), its relayed offer stating `relayed`. */
-export const dial = (flow: CallFlow, offer: Body, relayed: Relayed = {}): Dialled => {
+/**
+ * The caller's INVITE carrying `offer` to the called party `callee` (its Request-URI and To,
+ * {@link CALLEE} by default) through the system (RFC 3261 §13.2.1), its relayed offer stating
+ * `relayed`.
+ */
+export const dial = (flow: CallFlow, offer: Body, relayed: Relayed = {}, callee: string = CALLEE): Dialled => {
   const invite = flow.send("A", {
     method: "INVITE",
-    ruri: { frozen: CALLEE },
+    ruri: { frozen: callee },
     from: { frozen: CALLER },
-    to: { frozen: CALLEE },
+    to: { frozen: callee },
     headers: [...CAPABILITIES],
     body: offer
   })
@@ -319,13 +323,14 @@ export const streamOf = (talk: Talk): MediaStream => {
   }
 }
 
-/** What a cell of this directory's calls states. */
+/** What a cell of this directory's calls states: its called party is {@link CALLEE} unless it names the one its INVITE dials. */
 export interface CallCell {
   readonly title: string
   readonly note: string
   readonly flow: CallFlow
   readonly descriptions: Descriptions
   readonly talks: ReadonlyArray<Talk>
+  readonly callee?: string
 }
 
 /**
@@ -333,7 +338,7 @@ export interface CallCell {
  * for), else its signalling alone, claiming the one call record the system writes of the call.
  */
 export const cellOf = (call: CallCell): CompiledCell.CompiledCell => {
-  const document = callDocumentOf({ title: call.title, caller: CALLER, callee: CALLEE, note: call.note }, call.flow.steps)
+  const document = callDocumentOf({ title: call.title, caller: CALLER, callee: call.callee ?? CALLEE, note: call.note }, call.flow.steps)
   const talks = call.talks.length > 0
   return {
     id: idOf(call.title),
