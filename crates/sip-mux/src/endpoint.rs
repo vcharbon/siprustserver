@@ -357,10 +357,11 @@ struct MuxEndpoint {
     /// This endpoint's taps (present iff the call has an [`RttSink`] or a
     /// [`WireTap`]), shared with the inbound `route` path.
     taps: Option<Arc<Taps>>,
-    /// The INVITEs this endpoint sent on the dialogs it opened, each still
-    /// owed a final or the ACK of a non-2xx one; made with the first dialog
-    /// it opens, handed to the registry on `Drop` so a late final is still
-    /// answered (RFC 3261 §17.1.1.3).
+    /// The INVITEs this endpoint sent, on the dialogs it opened and on the
+    /// legs it took, each still owed a final or the ACK of a non-2xx one;
+    /// made with the first dialog it opens or the first INVITE it sends,
+    /// handed to the registry on `Drop` so a late final is still answered
+    /// (RFC 3261 §17.1.1.3).
     invites: OnceLock<Arc<SentInvites>>,
     /// The finals this endpoint's agent sent; handed to the registry on
     /// `Drop` so a retransmitted request still draws its answer.
@@ -428,21 +429,28 @@ impl MuxEndpoint {
         Ok(())
     }
 
-    /// The holds `d` goes in when it is an INVITE on a dialog this endpoint
-    /// opened: any INVITE a caller sends, a called endpoint's INVITE on a
-    /// dialog it originated, never one on a leg it took (that leg's finals
-    /// reach no hold).
+    /// The holds `d` goes in when it is an INVITE: every INVITE this endpoint
+    /// sends, on a dialog it opened or on a leg it took. A called endpoint's
+    /// holds are made with its first INVITE, and the dialog's delivery, when
+    /// it is this endpoint's and holds none yet, is handed them, so the live
+    /// finals of the dialog reach them.
     fn invite_holds(&self, d: &Datagram<'_>) -> Option<&SentInvites> {
-        let invites = self.invites.get()?;
         if self.role == Role::Caller {
-            return Some(invites);
+            return self.invites.get().map(Arc::as_ref);
         }
-        let opened = d.id().method == Some("INVITE")
-            && d.id().call_id.is_some_and(|cid| {
-                let g = self.mux.reg.lock().unwrap();
-                g.by_call_id.get(cid).is_some_and(|dialog| dialog.caller)
-            });
-        opened.then_some(invites.as_ref())
+        if d.id().method != Some("INVITE") {
+            return None;
+        }
+        let invites = self.invites.get_or_init(Default::default);
+        if let Some(cid) = d.id().call_id {
+            let mut g = self.mux.reg.lock().unwrap();
+            let own =
+                g.by_call_id.get_mut(cid).filter(|dialog| Arc::ptr_eq(&dialog.queue, &self.queue));
+            if let Some(dialog) = own {
+                dialog.invites.get_or_insert_with(|| invites.clone());
+            }
+        }
+        Some(invites)
     }
 }
 

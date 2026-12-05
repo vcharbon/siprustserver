@@ -44,7 +44,7 @@ pub(super) async fn dispatch_loop(mux: std::sync::Weak<MuxSocket>, endpoint: Arc
 /// INVITE spawning a new leg of a known call, unless its Call-ID was released
 /// by a finished call (`released`) or the call's caller has not sent its
 /// INVITE yet (`early`); (4) a final to the INVITE an endpoint last sent on a
-/// released dialog it opened, answered with the datagrams this returns (its ACK, and for a 2xx
+/// released dialog, answered with the datagrams this returns (its ACK, and for a 2xx
 /// the BYE ending the dialog); (5) the answer to a copy the simulated network
 /// delivered after the call ended, or the ACK of an echoed final, counted
 /// and dropped; (6) a CANCEL nothing held answers, refused with a 481 built

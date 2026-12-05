@@ -26,9 +26,9 @@ pub(crate) struct SocketRegistry {
     released: HashMap<Arc<str>, Instant>,
     /// The same holds in deadline order, so expiry pops only what expired.
     released_order: VecDeque<(Instant, Arc<str>)>,
-    /// The INVITE an endpoint last sent on a released dialog it opened, held
-    /// with its Call-ID: a final to it is still answered (RFC 3261
-    /// §17.1.1.3, §13.2.2.4).
+    /// The INVITE an endpoint last sent on a released dialog, held with its
+    /// Call-ID: a final to it is still answered (RFC 3261 §17.1.1.3,
+    /// §13.2.2.4).
     released_invites: HashMap<Arc<str>, Held>,
     /// The answers a released dialog's agent sent, held with its Call-ID: a
     /// retransmission of an answered request draws its final again (RFC 3261

@@ -1,6 +1,7 @@
 //! The INVITE client transaction outlives its call (RFC 3261 §17.1.1.3,
-//! §13.2.2.4): an endpoint holds what each dialog it opened's latest INVITE may
-//! still owe a final, hands it to the socket registry when it drops, and a
+//! §13.2.2.4): an endpoint holds what the latest INVITE it sent on each
+//! dialog, one it opened or a leg it took, may still owe a final, hands it to
+//! the socket registry when it drops, and a
 //! final arriving after the call has gone draws what it is owed from the mux:
 //!
 //! - an INVITE still waiting for a final is held whole ([`Held::Open`]);
@@ -136,7 +137,8 @@ impl Held {
     }
 }
 
-/// An endpoint's holds, one per dialog it opened (Call-ID, hashed).
+/// An endpoint's holds, one per dialog it sent an INVITE on (Call-ID,
+/// hashed).
 #[derive(Default)]
 pub(crate) struct SentInvites(Mutex<Vec<(u64, Held)>>);
 

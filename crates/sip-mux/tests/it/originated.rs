@@ -161,27 +161,15 @@ async fn a_called_endpoints_invite_answered_after_it_dropped_is_acked_and_ended(
     assert_eq!(scene.orphans(), 0, "{:?}", stats.samples());
 }
 
-/// A called endpoint that opened a dialog of its own (an OPTIONS) re-INVITEs
-/// on the leg it took, the system answers it and the call ends: the endpoint
-/// holds no INVITE of a dialog it did not open, so a late copy of that 200
-/// after the endpoint dropped draws no ACK and no BYE from the mux.
-#[tokio::test(start_paused = true)]
-async fn a_called_endpoints_reinvite_on_its_taken_leg_is_not_held_past_the_call() {
+/// A called endpoint re-INVITEs on the leg it took, the system answers it
+/// and the call ends: the live 200 ended the re-INVITE's hold, so a late copy
+/// of it after the endpoint dropped draws no ACK and no BYE from the mux.
+/// `opens_a_dialog`: the endpoint first opens a dialog of its own.
+async fn a_reinvite_answered_live_is_not_held_past_the_call(opens_a_dialog: bool) {
     let scene = Scene::new(Correlation::header("X-Corr")).await;
-    let net = scene.core.network(CallRouting::new("5550804").leg(called(), "bob"));
-    let bob = net.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
-    let invite = invite_to_called("5550804", "5550804", "leg@192.0.2.1", "X-Corr: 5550804\r\n");
-    scene.sut_send(&invite, called()).await;
-    assert_eq!(call_id(&recv(bob.as_ref()).await), "leg@192.0.2.1");
-    answered(&scene, bob.as_ref(), &originated("OPTIONS", "probe@192.0.2.20", called()), 200).await;
-    bob.send_to(&response(&invite, 200, "e1"), sut()).await.unwrap();
-    scene.sut_recv().await;
-    scene.sut_send(&in_dialog(&invite, "ACK", 1, "e1", sut()), called()).await;
-    assert!(first_line(&recv(bob.as_ref()).await).starts_with("ACK "));
-
-    bob.send_to(&from_called(&invite, "INVITE", 7, "e1"), sut()).await.unwrap();
-    let taken = scene.sut_recv().await;
-    let ok = response(&taken, 200, "s1");
+    let (net, bob, invite, reinvite) =
+        reinvited_on_its_taken_leg(&scene, "5550804", "leg@192.0.2.1", opens_a_dialog).await;
+    let ok = response(&reinvite, 200, "s1");
     scene.sut_send(&ok, called()).await;
     assert!(first_line(&recv(bob.as_ref()).await).starts_with("SIP/2.0 200"));
     bob.send_to(&from_called(&invite, "ACK", 7, "e1"), sut()).await.unwrap();
@@ -201,20 +189,36 @@ async fn a_called_endpoints_reinvite_on_its_taken_leg_is_not_held_past_the_call(
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_called_endpoints_reinvite_on_its_taken_leg_is_not_held_past_the_call() {
+    a_reinvite_answered_live_is_not_held_past_the_call(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reinvite_after_a_dialog_of_its_own_is_not_held_past_the_call() {
+    a_reinvite_answered_live_is_not_held_past_the_call(true).await;
+}
+
 /// The called endpoint of the call on `key` takes the system's INVITE on
 /// Call-ID `leg`, answers it and takes its ACK, then re-INVITEs on that leg
-/// (CSeq 7). Returns the call's network, the endpoint, the system's INVITE
-/// and the re-INVITE as the system took it.
+/// (CSeq 7). `opens_a_dialog`: before it answers, it opens a dialog of its
+/// own (an OPTIONS the system answers). Returns the call's network, the
+/// endpoint, the system's INVITE and the re-INVITE as the system took it.
 async fn reinvited_on_its_taken_leg(
     scene: &Scene,
     key: &str,
     leg: &str,
+    opens_a_dialog: bool,
 ) -> (MuxNetwork, Box<dyn UdpEndpoint>, Vec<u8>, Vec<u8>) {
     let net = scene.core.network(CallRouting::new(key).leg(called(), "bob"));
     let bob = net.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
     let invite = invite_to_called(key, key, leg, &format!("X-Corr: {key}\r\n"));
     scene.sut_send(&invite, called()).await;
     assert_eq!(call_id(&recv(bob.as_ref()).await), leg);
+    if opens_a_dialog {
+        let options = originated("OPTIONS", "probe@192.0.2.20", called());
+        answered(scene, bob.as_ref(), &options, 200).await;
+    }
     bob.send_to(&response(&invite, 200, "e1"), sut()).await.unwrap();
     assert!(first_line(&scene.sut_recv().await).starts_with("SIP/2.0 200"));
     scene.sut_send(&in_dialog(&invite, "ACK", 1, "e1", sut()), called()).await;
@@ -239,7 +243,7 @@ fn branch(request: &[u8]) -> Option<String> {
 async fn a_reinvite_on_a_taken_leg_refused_after_the_endpoint_dropped_is_acked() {
     let scene = Scene::new(Correlation::header("X-Corr")).await;
     let (net, bob, invite, reinvite) =
-        reinvited_on_its_taken_leg(&scene, "5550805", "leg@192.0.2.1").await;
+        reinvited_on_its_taken_leg(&scene, "5550805", "leg@192.0.2.1", false).await;
     bob.send_to(&from_called(&invite, "BYE", 8, "e1"), sut()).await.unwrap();
     let bye = scene.sut_recv().await;
     scene.sut_send(&response(&bye, 200, "e1"), called()).await;
@@ -270,7 +274,7 @@ async fn a_reinvite_on_a_taken_leg_refused_after_the_endpoint_dropped_is_acked()
 async fn a_reinvite_on_a_taken_leg_answered_after_the_endpoint_dropped_is_acked_and_ended() {
     let scene = Scene::new(Correlation::header("X-Corr")).await;
     let (net, bob, _, reinvite) =
-        reinvited_on_its_taken_leg(&scene, "5550806", "leg2@192.0.2.1").await;
+        reinvited_on_its_taken_leg(&scene, "5550806", "leg2@192.0.2.1", false).await;
     drop((bob, net));
 
     scene.sut_send(&response(&reinvite, 200, "e1"), called()).await;
