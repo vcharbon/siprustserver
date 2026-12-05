@@ -45,7 +45,6 @@ fn a(from: &str, to: &str, label: &str, nth: u32, dups: u64, resent: u64) -> Row
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "slow lane: loadgen"]
 async fn a_copy_is_a_retransmission_and_a_new_transaction_a_new_occurrence() {
     let t = CallTally::new("alice");
     send(&t, None, Dir::Out, &req("INVITE", 1));
@@ -85,7 +84,6 @@ async fn a_copy_is_a_retransmission_and_a_new_transaction_a_new_occurrence() {
 /// To-tag (RFC 3261 §12.2.1.1, RFC 3262 §4): each is an occurrence of its
 /// own, a copy of one of them a re-send of that one.
 #[tokio::test(start_paused = true)]
-#[ignore = "slow lane: loadgen"]
 async fn forked_pracks_are_occurrences_and_only_a_copy_is_a_resend() {
     let prack = |tag: &str| {
         let text = String::from_utf8(req("PRACK", 2)).unwrap();
@@ -114,7 +112,6 @@ async fn forked_pracks_are_occurrences_and_only_a_copy_is_a_resend() {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "slow lane: loadgen"]
 async fn each_lane_keeps_its_last_new_arrow_in_before_the_outcome() {
     let t = CallTally::new("alice");
     t.mark_outcome();
@@ -142,7 +139,6 @@ async fn each_lane_keeps_its_last_new_arrow_in_before_the_outcome() {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "slow lane: loadgen"]
 async fn an_arrow_keeps_its_offset_from_call_start() {
     let t = CallTally::new("alice");
     tokio::time::advance(std::time::Duration::from_millis(250)).await;
@@ -151,7 +147,6 @@ async fn an_arrow_keeps_its_offset_from_call_start() {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "slow lane: loadgen"]
 async fn past_its_cap_a_call_counts_on_its_other_arrow() {
     let t = CallTally::new("alice");
     for cseq in 0..MAX_ARROWS as u32 + 10 {
@@ -165,7 +160,6 @@ async fn past_its_cap_a_call_counts_on_its_other_arrow() {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "slow lane: loadgen"]
 async fn a_resend_of_a_message_never_seen_opens_nothing() {
     let t = CallTally::new("alice");
     t.on_resend(CallTally::resend_key(None, &identity(&req("INVITE", 1))));
@@ -173,7 +167,6 @@ async fn a_resend_of_a_message_never_seen_opens_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "slow lane: loadgen"]
 async fn a_datagram_after_the_call_is_folded_is_not_tallied() {
     let t = CallTally::new("alice");
     send(&t, None, Dir::Out, &req("INVITE", 1));
@@ -189,7 +182,6 @@ async fn a_datagram_after_the_call_is_folded_is_not_tallied() {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "slow lane: loadgen"]
 async fn the_arrows_of_a_call_share_their_lane_and_label_text() {
     let t = CallTally::new("alice");
     send(&t, None, Dir::Out, &req("INVITE", 1));
@@ -215,13 +207,11 @@ async fn the_arrows_of_a_call_share_their_lane_and_label_text() {
 /// What a call holds per arrow while it runs: the arrow's key and counters,
 /// its text shared.
 #[test]
-#[ignore = "slow lane: loadgen"]
 fn an_arrow_entry_holds_no_text_of_its_own() {
     assert!(std::mem::size_of::<Entry>() <= 96, "{} bytes", std::mem::size_of::<Entry>());
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "slow lane: loadgen"]
 async fn a_call_reserves_its_arrows_once() {
     let t = CallTally::new("alice");
     send(&t, None, Dir::Out, &req("INVITE", 1));

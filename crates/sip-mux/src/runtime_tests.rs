@@ -66,7 +66,6 @@ fn spawn_cell(
 /// every datagram of every call reaches its own call, none is an orphan, and
 /// the registry is empty once the cells ended.
 #[test]
-#[ignore = "slow lane: loadgen"]
 fn cells_on_runtimes_of_their_own_share_the_batch_runtimes_sockets() {
     let batch =
         tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().unwrap();

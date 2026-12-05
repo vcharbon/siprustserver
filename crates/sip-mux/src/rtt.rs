@@ -326,7 +326,6 @@ mod tests {
     /// A retransmitted INVITE never restarts the clock: the 100 is timed
     /// from the first transmission.
     #[test]
-    #[ignore = "slow lane: loadgen"]
     fn the_first_transmission_starts_the_clock() {
         let (t, seen) = tracker();
         let t0 = Instant::now();
@@ -339,7 +338,6 @@ mod tests {
     /// Only the first 100 and the first 18x of an INVITE are timed; its
     /// final is not, and closes it.
     #[test]
-    #[ignore = "slow lane: loadgen"]
     fn an_invite_times_its_first_100_and_first_18x_only() {
         let (t, seen) = tracker();
         let t0 = Instant::now();
@@ -362,7 +360,6 @@ mod tests {
     /// A CANCEL and the INVITE it cancels share a CSeq number but are two
     /// exchanges.
     #[test]
-    #[ignore = "slow lane: loadgen"]
     fn a_non_invite_request_times_its_final() {
         let (t, seen) = tracker();
         let t0 = Instant::now();
@@ -384,7 +381,6 @@ mod tests {
     /// fork's PRACK included; an OPTIONS sent out of any dialog is timed to
     /// its final, which carries a To-tag the request had none of.
     #[test]
-    #[ignore = "slow lane: loadgen"]
     fn forked_pracks_are_timed_on_their_own_dialog() {
         let tagged = |raw: Vec<u8>, tag: &str| {
             let text = String::from_utf8(raw).unwrap();
@@ -411,7 +407,6 @@ mod tests {
     /// A UAS times its 2xx to an INVITE, first transmission, to the ACK of
     /// that CSeq.
     #[test]
-    #[ignore = "slow lane: loadgen"]
     fn a_2xx_is_timed_to_its_ack() {
         let (t, seen) = tracker();
         let t0 = Instant::now();
@@ -427,7 +422,6 @@ mod tests {
     /// A response or ACK of another Call-ID, CSeq number or CSeq method
     /// completes nothing.
     #[test]
-    #[ignore = "slow lane: loadgen"]
     fn an_unrelated_cseq_completes_nothing() {
         let (t, seen) = tracker();
         let t0 = Instant::now();
@@ -445,7 +439,6 @@ mod tests {
     /// Open exchanges are bounded per endpoint: a request sent past the bound
     /// is not measured.
     #[test]
-    #[ignore = "slow lane: loadgen"]
     fn open_exchanges_are_bounded() {
         let (t, seen) = tracker();
         let t0 = Instant::now();

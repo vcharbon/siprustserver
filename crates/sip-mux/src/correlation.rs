@@ -234,7 +234,6 @@ mod tests {
     /// The untuned default: stamp value == the bare token, extract == the whole
     /// (trimmed) header value, whatever its charset.
     #[test]
-    #[ignore = "slow lane: loadgen"]
     fn plain_header_default_is_whole_value() {
         let c = Correlation::header("X-Loadgen-Id");
         let (name, value) = stamp_header(&c, "lgdeadbeef");
@@ -256,7 +255,6 @@ mod tests {
     /// UUI-shaped template (RFC 7433 User-to-User): the token rides
     /// `User-to-User: <token>;encoding=hex`; the derived regex recovers it.
     #[test]
-    #[ignore = "slow lane: loadgen"]
     fn uui_shaped_template_renders_and_extracts() {
         let c =
             Correlation::header_templated("User-to-User", "${token};encoding=hex", None).unwrap();
@@ -274,7 +272,6 @@ mod tests {
     /// param list; the derived regex recovers the token even when the SUT
     /// appends further params after it.
     #[test]
-    #[ignore = "slow lane: loadgen"]
     fn pcv_shaped_template_renders_and_extracts() {
         let c = Correlation::header_templated("P-Charging-Vector", "icid-value=${token}", None)
             .unwrap();
@@ -291,7 +288,6 @@ mod tests {
     /// The CLI extraction override: an explicit regex (first capture group =
     /// the token) beats the derived one; invalid overrides are rejected.
     #[test]
-    #[ignore = "slow lane: loadgen"]
     fn explicit_extract_override() {
         let c = Correlation::header_templated(
             "User-to-User",
@@ -314,7 +310,6 @@ mod tests {
     /// recovers the token from the To user-part in both name-addr and bare-URI
     /// shapes — no loadgen header involved.
     #[test]
-    #[ignore = "slow lane: loadgen"]
     fn to_user_strategy_extracts_from_to_header() {
         let c = Correlation::to_user();
         assert!(matches!(c.stamp("lg123"), CorrelationStamp::ToUser));
@@ -336,7 +331,6 @@ mod tests {
     /// host, display name and tag differ from the caller's, ignores the To and
     /// any relayed header, and yields nothing for a userless From.
     #[test]
-    #[ignore = "slow lane: loadgen"]
     fn from_user_strategy_extracts_from_the_from_header() {
         let c = Correlation::from_user();
         assert!(matches!(c.stamp("+1555010"), CorrelationStamp::FromUser));
@@ -364,7 +358,6 @@ mod tests {
     /// user is the key, on the caller's resolved From and on a received leg
     /// whose user gained a suffix; a user the regex misses is `unmatched_from`.
     #[test]
-    #[ignore = "slow lane: loadgen"]
     fn from_user_extract_keys_both_sides_on_the_capture_group() {
         let c = Correlation::from_user_extract(r"^(\+?[0-9]+)").unwrap();
         assert!(c.is_from_user());
@@ -406,7 +399,6 @@ mod tests {
     /// regex's group 1, a leg the regex misses yields none, and a regex
     /// without a capture group is refused.
     #[test]
-    #[ignore = "slow lane: loadgen"]
     fn call_id_strategy_extracts_the_callers_call_id() {
         let c = Correlation::call_id(r"^leg[0-9]+-(.+)$").unwrap();
         assert!(c.is_call_id() && !c.is_from_user());

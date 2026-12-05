@@ -47,7 +47,6 @@ fn on_request(h: &mut HeldAnswers, raw: &[u8]) -> LateReply {
 }
 
 #[test]
-#[ignore = "slow lane: loadgen"]
 fn a_retransmitted_bye_draws_its_final_and_another_request_stays_stray() {
     let ok = resp(200, "BYE", 3, "z9hG4bKbye");
     let mut h = held(std::slice::from_ref(&ok));
@@ -63,7 +62,6 @@ fn a_retransmitted_bye_draws_its_final_and_another_request_stays_stray() {
 }
 
 #[test]
-#[ignore = "slow lane: loadgen"]
 fn a_cancelled_invite_holds_the_cancel_final_and_the_487_and_absorbs_its_ack() {
     let branch = "z9hG4bKinv";
     let (cancel_ok, terminated) = (resp(200, "CANCEL", 1, branch), resp(487, "INVITE", 1, branch));
@@ -80,7 +78,6 @@ fn a_cancelled_invite_holds_the_cancel_final_and_the_487_and_absorbs_its_ack() {
 }
 
 #[test]
-#[ignore = "slow lane: loadgen"]
 fn an_invite_final_acked_during_the_call_is_not_answered_again() {
     let branch = "z9hG4bKinv";
     let answers = SentAnswers::default();
@@ -92,7 +89,6 @@ fn an_invite_final_acked_during_the_call_is_not_answered_again() {
 }
 
 #[test]
-#[ignore = "slow lane: loadgen"]
 fn provisionals_and_requests_are_not_held() {
     let answers = SentAnswers::default();
     answers.on_outbound(&Datagram::sniff(&resp(100, "BYE", 2, "z9hG4bKb")), None);
@@ -106,7 +102,6 @@ fn provisionals_and_requests_are_not_held() {
 /// a transaction of its own under a new branch (RFC 3261 §13.2.2.4). The 2xx
 /// itself is not held: a retransmitted INVITE draws nothing.
 #[test]
-#[ignore = "slow lane: loadgen"]
 fn the_late_ack_of_an_invite_2xx_is_absorbed() {
     let answers = SentAnswers::default();
     let ok = resp(200, "INVITE", 2, "z9hG4bKreinv");
@@ -128,7 +123,6 @@ fn the_late_ack_of_an_invite_2xx_is_absorbed() {
 }
 
 #[test]
-#[ignore = "slow lane: loadgen"]
 fn a_dialog_holds_its_last_answers_one_per_transaction() {
     let answers = SentAnswers::default();
     for cseq in 1..=ANSWERS_HELD as u32 + 2 {
@@ -151,7 +145,6 @@ fn a_dialog_holds_its_last_answers_one_per_transaction() {
 /// BYE's 200: its first PRACK's 200 is still held when the call releases,
 /// and a PRACK retransmitted until Timer F draws it, never a stray.
 #[test]
-#[ignore = "slow lane: loadgen"]
 fn the_pracks_of_a_long_reliable_train_stay_answerable() {
     let mut sent: Vec<Vec<u8>> =
         (2..=16).map(|cseq| resp(200, "PRACK", cseq, &format!("z9hG4bKp{cseq}"))).collect();
@@ -163,7 +156,6 @@ fn the_pracks_of_a_long_reliable_train_stay_answerable() {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "slow lane: loadgen"]
 async fn a_held_answer_expires_with_the_hold() {
     let stats = MuxStats::new(0);
     let mut reg = SocketRegistry::default();
@@ -190,7 +182,6 @@ async fn a_held_answer_expires_with_the_hold() {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "slow lane: loadgen"]
 async fn a_late_reanswer_is_reported_on_the_arrow_of_its_request() {
     let seen: Arc<Mutex<Vec<ArrowKey>>> = Arc::default();
     let sink = seen.clone();
@@ -215,7 +206,6 @@ async fn a_late_reanswer_is_reported_on_the_arrow_of_its_request() {
 /// and that the agent never answered, is refused once the call released;
 /// one the agent answered draws that answer, and an ACK draws nothing.
 #[test]
-#[ignore = "slow lane: loadgen"]
 fn a_request_in_unanswered_is_refused_unless_the_agent_answered_it() {
     let answers = SentAnswers::default();
     let bye = req("BYE", 3, "z9hG4bKbye");
@@ -246,7 +236,6 @@ fn cancel_ok(h: &mut HeldAnswers, raw: &[u8]) -> Option<(u16, u32, String, Strin
 /// retransmission the same 200; a CANCEL of another transaction draws
 /// nothing from the hold.
 #[test]
-#[ignore = "slow lane: loadgen"]
 fn a_cancel_of_a_rejected_invite_draws_a_200_with_the_finals_tag() {
     let branch = "z9hG4bKinv";
     let mut h = held(&[resp(486, "INVITE", 1, branch)]);
@@ -267,7 +256,6 @@ fn a_cancel_of_a_rejected_invite_draws_a_200_with_the_finals_tag() {
 /// (RFC 3261 §17.2.1), so a late CANCEL of it, and a retransmission of it,
 /// draw nothing from the hold.
 #[test]
-#[ignore = "slow lane: loadgen"]
 fn a_reinvite_answered_2xx_draws_no_cancel_answer_and_no_refusal() {
     let (branch, answers) = ("z9hG4bKreinv", SentAnswers::default());
     answers.on_request_in(&Datagram::sniff(&req("INVITE", 2, branch)));
@@ -282,7 +270,6 @@ fn a_reinvite_answered_2xx_draws_no_cancel_answer_and_no_refusal() {
 /// §9.2) every time, and the re-INVITE's retransmissions keep drawing their
 /// 481, built from their own rows.
 #[test]
-#[ignore = "slow lane: loadgen"]
 fn a_cancel_of_an_unanswered_reinvite_draws_a_200() {
     let (branch, answers) = ("z9hG4bKreinv", SentAnswers::default());
     answers.on_request_in(&Datagram::sniff(&req("INVITE", 2, branch)));
