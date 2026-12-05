@@ -24,18 +24,22 @@ export interface Recorder {
   readonly pack: { readonly dir: string; readonly manifest: Pack.Pack }
 }
 
+/** `recorder`'s identity: its environment, the base's checkout as `siprig` and the pack's tree under its component name. */
+export const identityOf = (recorder: Recorder) =>
+  Identity.layerWith({
+    environment: recorder.env,
+    checkout: recorder.checkout,
+    repositories: [
+      { name: "siprig", dir: recorder.checkout },
+      { name: Pack.componentOf(recorder.pack.manifest), dir: recorder.pack.dir }
+    ]
+  })
+
 /** The store's tables over `client`, the session tree at `sessions`, and `recorder`'s identity. */
 export const layerOf = <E, R>(client: Layer.Layer<SqlClient, E, R>, sessions: string, recorder: Recorder) =>
   Layer.mergeAll(
     Roots.layer(LAB),
-    Identity.layerWith({
-      environment: recorder.env,
-      checkout: recorder.checkout,
-      repositories: [
-        { name: "siprig", dir: recorder.checkout },
-        { name: Pack.componentOf(recorder.pack.manifest), dir: recorder.pack.dir }
-      ]
-    }),
+    identityOf(recorder),
     Layer.mergeAll(
       Runs.layer,
       Jobs.layer,

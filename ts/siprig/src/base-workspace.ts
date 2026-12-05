@@ -1,7 +1,7 @@
 /**
  * The base's workspace (`@sip/workspace`) for a pack that ships no workspace
  * command of its own: the `SIPRIG_*` variables, `rig.toml` with the generic
- * sections alone, no directory beyond the generic ones, the store's `siprig`
+ * sections and `[cut]` (the Call-ID derivation a cut joins legs by), no directory beyond the generic ones, the store's `siprig`
  * database in the workspace's own postgres on port 5499, the site on 5175,
  * the rig path over the pack `SIPRIG_PACK` names and the workspace, and the
  * campaign tags its `rig.toml` declares.
@@ -11,6 +11,7 @@ import { ConfigFile, Layout, WorkspaceEnv, type WorkspacePack } from "@sip/works
 import * as CampaignTags from "@sip/workspace/campaign-tags"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
+import * as Schema from "effect/Schema"
 
 export const PACK: WorkspacePack.WorkspacePack<never> = {
   variables: {
@@ -34,8 +35,11 @@ export const PACK: WorkspacePack.WorkspacePack<never> = {
   sitePort: 5175
 }
 
-/** `rig.toml` read with the generic sections alone. */
-export const RigToml = ConfigFile.make(PACK, { fields: {}, campaignFields: {}, check: () => undefined })
+/** `[cut]`: how the cut joins a call's legs, `call_id_derivation` as the base generator's `--call-id-derivation`. */
+const Cut = Schema.Struct({ call_id_derivation: Schema.optionalKey(Schema.Literals(["none", "counter-prefix"])) })
+
+/** `rig.toml` read with the generic sections and the base's `[cut]`. */
+export const RigToml = ConfigFile.make(PACK, { fields: { cut: Schema.optionalKey(Cut) }, campaignFields: {}, check: () => undefined })
 
 export const { configOf, apply } = WorkspaceEnv.make(PACK, RigToml.decodeText)
 
@@ -92,6 +96,11 @@ export const TEMPLATE = `# The workspace's configuration. Every key is optional;
 # The result store (DATABASE_URL). Default: ${Layout.databaseUrlOf(PACK)},
 # the workspace's own postgres.
 # url = "postgresql://siprig@127.0.0.1:${PACK.databasePort}/${PACK.database}"
+
+[cut]
+# How the system under test derives the Call-ID of a leg it dials, which joins
+# a captured call's legs: none, or counter-prefix (<n>-<base>). Default: none.
+# call_id_derivation = "none"
 `
 
 export * as BaseWorkspace from "./base-workspace.ts"
