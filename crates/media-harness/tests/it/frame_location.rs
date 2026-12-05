@@ -5,13 +5,13 @@
 //! at any other lag within one frame, and, at 20 ms, within one second, the
 //! clip's loop (2 s) aside. The likeness is the cosine of the two frames'
 //! samples, and its residual in dB the energy it leaves unexplained. Each
-//! figure is printed; a true copy stands `MARGIN_DB` above the heard floor and
-//! every other alignment `MARGIN_DB` below it.
+//! figure is printed; a true copy stands `MARGIN_DB` above the comparison's
+//! floor, [`HEARD_RESIDUAL_DB`], and every other alignment `MARGIN_DB` below
+//! it.
 
+use media_harness::audio::HEARD_RESIDUAL_DB;
 use media_harness::player::Codec;
 use media_harness::{reference_clip, ClipName, CLIP_SAMPLE_RATE};
-
-const HEARD_RESIDUAL_DB: f64 = 24.0;
 
 const MARGIN_DB: f64 = 5.0;
 

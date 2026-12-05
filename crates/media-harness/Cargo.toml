@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Test-only media harness — deterministic reference clips, the spectral (MFCC) audio classifier that proves media reached the right peer, the ledger of a scene's refused sends, and the RTP player re-exported. Carries no production code (ADR-0004)."
+description = "Test-only media harness — deterministic reference clips, the spectral (MFCC) audio classifier that proves media reached the right peer, the frame-by-frame comparison of the audio a listener heard with the audio a stream sent, a stand-in for a system that re-originates RTP, the ledger of a scene's refused sends, and the RTP player re-exported. Carries no production code (ADR-0004)."
 
 [package.metadata.ha]
 side = "aware"
@@ -14,6 +14,8 @@ workspace = true
 
 [dependencies]
 rtp-player = { path = "../rtp-player" }
+rtp-player-core = { path = "../rtp-player-core" }
+rtp-wire = { path = "../rtp-wire" }
 rustfft = { workspace = true }
 
 [dev-dependencies]

@@ -1,5 +1,8 @@
 //! Test-only media harness: deterministic reference clips, the spectral audio
-//! classifier that proves media reached the right peer, and the RTP player a
+//! classifier that proves media reached the right peer, the comparison of the
+//! audio a listener heard with the audio a stream sent
+//! ([`audio::compare`]), a stand-in for a system that re-originates RTP
+//! ([`reoriginate`]), and the RTP player a
 //! media test plays and hears through ([`player`], `rtp-player`
 //! re-exported). A media test moves the paused clock with
 //! `sip_clock::testkit::advance_settled`, which runs a player's play at each
@@ -9,6 +12,7 @@
 //! Carries no production code (ADR-0004).
 
 pub mod audio;
+pub mod reoriginate;
 mod sends;
 
 pub use rtp_player as player;
