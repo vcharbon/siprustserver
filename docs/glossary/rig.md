@@ -135,6 +135,16 @@ says what was played
 ([PCAP2TEST_PIVOT_V3 §12.1](../PCAP2TEST_PIVOT_V3.md#121-shape-mode-on-the-hosted-lane)).
 _Avoid_: "media replay" alone: **exact mode** sends the captured packets themselves.
 
+**Packet model**, **audio model**:
+The two ways a lane's shape-mode media is judged, its `[media] judged_by`. The packet model,
+the default, matches each packet a listener heard to one sent by its SSRC, sequence number and
+timestamp. The audio model plays each listener's tape out through a playout buffer
+(**playout**) and finds each frame sent in it (**frame comparison**), so it follows a system
+that re-originates or transcodes RTP; a stream whose audio is not whole is `unverified`, never
+judged. Both give the same figures, bands and failures
+([PCAP2TEST_PIVOT_V3 §12.1](../PCAP2TEST_PIVOT_V3.md#121-shape-mode-on-the-hosted-lane)).
+_Avoid_: "audio mode": the replay's mode is shape either way.
+
 **Opaque frames**:
 What shape mode sends for a payload type it does not encode but whose frame shape an RFC
 fixes, G.729 (RFC 3551 §4.5.6): frames of the right size at the right timing whose octets

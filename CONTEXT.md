@@ -320,6 +320,7 @@ Definitions: [rig.md](docs/glossary/rig.md).
 - **Element**: one system of a target's chain, with an address per side, whether media crosses it and its Call-ID rule (`kept` or `replaced`).
 - **Two-sided element**: an element whose called side differs from its caller side: it takes SIP from each side at an address of its own, and each party's requests and the system's to it use that party's side, its address and port: every request of the system's the run records is checked against it.
 - **Planes**: what a case injects around a lane's target: its signalling, its media (which implies its signalling), or both; its signalling where it states none.
+- **Packet model**, **audio model**: how a lane's shape-mode media is judged, by RTP numbering (the default) or by the audio each listener played out. Avoid: audio mode.
 - **Registration seam**: what a product registers into the replay library: backend double, simulated SUT, in-process verifications, exports.
 - **Case source**: a module that yields compiled cells.
 - **Reference pack**: the pack this repository ships to exercise every seam. It has no test value.

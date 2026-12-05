@@ -545,6 +545,9 @@ reason = "…"
 shape = "invite-resent-after-challenge"
 reason = "…"
 # delta_list = "lab-a"          # in [differences]: the lane list (ADR-0062) its cells' failures are classified by
+[media]                        # a hosted lane whose target carries media: how its media is judged
+judged_by = "packets"          # packets | audio
+# playout_depth_ms = 120        # under audio alone: the listener's playout buffer
 [parts]
 records-store = "lab-a"        # targets/records-store/lab-a.toml
 [tags]
@@ -674,6 +677,22 @@ no media, `media not replayed: the cell's bundle holds no media.json` (or why it
 where it does. The line decides nothing: a cell whose media was not exercised runs its
 signalling, sends no media around the target, and does not fail for it; what decides of the
 media is the replay's own `media` line.
+
+`[media]` states how a hosted lane's shape-mode media is judged. `judged_by = "packets"`, the
+default, matches each packet sent to one heard by its RTP numbering; `judged_by = "audio"` holds
+the audio each listener played out to the audio each stream sent, so a system that re-originates
+or transcodes RTP is followed (`PCAP2TEST_PIVOT_V3.md` §12.1). `playout_depth_ms`, read under
+`audio` alone, is the listener's playout buffer, the receiver's own where it is not stated. The
+lane block of a cell played in shape mode then states `media_judged_by = "audio"` and the depth
+where stated. The table is refused on the simulated lane and on a lane whose target carries no
+media, and `playout_depth_ms` without `judged_by = "audio"`. A lane stating no `[media]` emits
+its block as before.
+
+```toml
+[media]
+judged_by = "audio"            # packets | audio
+playout_depth_ms = 120         # under audio alone
+```
 
 A part file `targets/<kind>/<name>.toml` is validated against `parts/<kind>.schema.json` of the
 path, a JSON Schema whose root is an object, written in the Draft 2020-12 subset Effect's importer

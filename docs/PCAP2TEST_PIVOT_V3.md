@@ -732,6 +732,29 @@ for it plays one PCMU stream each way.
   kind and the party they charge, and what the system forwarded per hop. What was missed at a
   start, or lost after it, past 500 ms fails the cell (`media-lost`, on its `media` line), but
   for a stream no leg of its call has an endpoint to hear; the findings fail nothing.
+- **The audio model**, where the lane block states `"media_judged_by": "audio"` (its lane's
+  `[media]`, ADR-0060 appendix §11; `packets`, the judgement above, by default): every
+  endpoint tapes what it hears, and each G.711 stream is judged by its audio, never by its
+  packets' numbering, so a system that re-originates or transcodes RTP is followed. The audio
+  sent is rebuilt from the stream's script, each packet matched in order by its payload's
+  hash; each peer leg's tape is played out by the receiver (`rtp-player-core`) through a
+  buffer of `playout_depth_ms` (the receiver's 60 ms where the block states none), decoding
+  the payload type its own endpoint plays, the one its leg negotiated. Both stand on the
+  recording's clock. The listener is the peer leg whose audio holds the most frames of the
+  stream; a frame is heard where its copy plays, at or after the instant it was sent
+  (ADR-0079 appendix, the measure). The figures are the ones above, counted over the audio
+  frames sent up to the listener's dialog end (telephone events left out), the first and last
+  heard instants the instants the listener played those frames; the thresholds, the lines
+  and the failures are the same. Telephone events are paired in order on the leg: the n-th
+  event sent toward a leg is heard where its endpoint reported an n-th. A stream whose audio
+  is not whole is never judged: a tape that dropped packets past its bound, an endpoint that
+  took more sources than its listener reads (16), a playout cut at its bound, a clock that
+  does not translate, audio sent that is no frame of its script, or opaque frames leave the
+  stream `unverified` with why, and it fails nothing; where no stream fails, the `media` line
+  is `not-checkable`, naming each. `media.json` states `judged_by` and `playout_depth_ms`
+  (absent under packets, a report stating none read as packets), and the `media-mode` line
+  says the model and its depth. The audio kept (below) is then what the listener played out,
+  from its first frame's playout instant less the cut.
 - **The lines** in `verifications.json`: `media` (the one that decides: failing on each
   `media-lost` and `media-unaccounted`, else passing with the most missed at a start, the
   worst loss, the streams not played and how many for a payload type not negotiated, the

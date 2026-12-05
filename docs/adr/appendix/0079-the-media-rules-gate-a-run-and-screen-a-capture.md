@@ -83,6 +83,29 @@ findings and before the listener judgement; one it passes is shown. Where a test
 quality, media before an exchange holds for its sender is measured, not gated (ADR §3), and an
 owed packet kept is measured, the gap its copies show while the element holds it a loss (ADR §8).
 
+**A second model judges a hosted lane's replay by audio** where its lane says so
+(`PCAP2TEST_PIVOT_V3.md` §12.1). The packet model above matches a packet heard to one sent by
+its RTP numbering, so a system that re-originates RTP (its own SSRC, sequence and timestamps)
+loses every stream there. The audio model plays each listener's tape out through the receiver
+and holds what it played to the audio each stream sent, frame by frame
+(`media_harness::audio::heard_frames`), into the same figures, bands and failures. Its values
+are provisional: the playout depth, the receiver's 60 ms where the lane states none; a copy
+heard where it leaves at most 24 dB of the frame's energy unexplained; a copy sought up to 1 s
+after its frame was sent; 16 sources an endpoint reads, 30 000 packets a tape holds, 4.8 M
+samples a playout writes. Where both models read an untouched path, they give the same cut,
+loss and longest run. Its known limits:
+
+- A frame whose copy plays more than 1 s after it was sent is lost, and a lost frame whose
+  place the same samples fill (the reference clip one loop later) is heard.
+- A gain that clips, or a noise floor within 24 dB of a frame's level, can leave a frame
+  played unheard; a silent frame sent in A-law is told by likeness, not by its neighbour.
+- What the receiver's playout does is what is heard: a talkspurt it re-anchors after late
+  packets, or a frame that arrives past its buffer, is judged as it played.
+- The audio sent is rebuilt from the stream's script: an endpoint whose sent payloads are no
+  frame of its script, or a tape, a source count or a playout past its bound, leaves the
+  stream unverified, never judged on missing audio.
+- Telephone events are paired by their order on the leg, not by their RTP numbering.
+
 ## Allowances, the cut waiver and the strict suites (ADR §12)
 
 **Every allowance states what justifies it and is bounded by exactly that.** One packet, or one
