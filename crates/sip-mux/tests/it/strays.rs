@@ -209,6 +209,21 @@ async fn the_ack_of_a_refused_invite_reaches_no_call_bound_on_its_key_since() {
     assert!(silent(scene.sut.as_ref()).await, "an ACK draws nothing");
 }
 
+/// Routed by key and refusing, a request inside a dialog on a Call-ID no
+/// call ever held reaches no call bound on its key and draws a 481.
+#[tokio::test(start_paused = true)]
+async fn a_request_inside_a_dialog_no_call_held_reaches_no_call_bound_on_its_key() {
+    let scene = Scene::new(Correlation::to_user()).await;
+    scene.core.route_by_key();
+    scene.core.refuse_uncorrelated();
+    let net = scene.core.network(CallRouting::new("5550412").leg(called(), "bob"));
+    let bob = net.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+
+    scene.sut_send(&bye_in_unknown_dialog("5550412", "never-412@192.0.2.1"), called()).await;
+    assert!(silent(bob.as_ref()).await, "a request inside an unknown dialog reached the call");
+    assert_eq!(first_line(&scene.sut_recv().await), "SIP/2.0 481 Call/Transaction Does Not Exist");
+}
+
 /// Refusing what reaches no call and routing by key, a request bearing a
 /// live call's key reaches the call and is refused nothing.
 #[tokio::test(start_paused = true)]
