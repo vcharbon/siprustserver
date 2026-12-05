@@ -9,7 +9,7 @@ it.
 
 | What | Where | What it shows |
 |---|---|---|
-| the lane | `lanes/freeswitch.toml` | a standing lane (ADR-0060 appendix §11): FreeSWITCH at `127.0.0.1:5380` for both sides, media through it, the callers on loopback at ports the OS places, the called endpoint at the fixed `127.0.0.1:5382`, one cell at a time, no runner part |
+| the lane | `lanes/freeswitch.toml` | a standing lane (ADR-0060 appendix §11): FreeSWITCH at `127.0.0.1:5380` for both sides, media through it, the callers on loopback at ports the OS places, the called endpoint at the fixed `127.0.0.1:5382`, the cells at once by the dialled number, its media judged by audio, no runner part |
 | the cases | `cases.ts` | two basic calls written with the reference pack's call kit (`../reference-pack/calls/shared/call.ts`): INVITE with an offer, 180 with no description, 200 with the answer, ACK, 600 ms of synthetic PCMU each way, BYE; Alice hangs up the call to `5550101`, the called party the call to `5550102` |
 | the collector | `collectors/container-log/`, `parts/container.schema.json`, `targets/container/freeswitch.toml` | a batch collector of the pack's own: what docker logged of the container over each call's time window, attached to the cell as a `log`; informative, it adds no verdict line |
 | the system | `freeswitch/conf/freeswitch.xml`, `freeswitch/container` | FreeSWITCH's whole configuration, hand-written, and the script that brings its container up and down |
@@ -109,8 +109,15 @@ the lane as the campaign run reads it, the cases, and holds FreeSWITCH's configu
 - It ties no log line to its call: a cell's log is what docker logged of the container over the
   cell's time window, from its start to a second past its end, so it carries whatever else the
   system did then, the lines of a call before or after it included.
-- It runs one call at a time: the called endpoint binds at a fixed address, which a lane holds
-  for one cell at a time.
+
+## Calls at once on one called address
+
+Both calls reach the one called address, `127.0.0.1:5382`, and run at once. The dialplan keeps
+the dialled number in the Request-URI of the INVITE it sends the called endpoint, so the lane
+states `[correlation] strategy = "ruri-user"` (ADR-0060 appendix §11): each arrival there goes
+to the cell that dials its number, and a request tied to no running cell is answered as an
+endpoint knowing no such call answers it, logged, and fails nothing. Each case dials a number of
+its own; two cases dialling one number would run in turn.
 
 ## Media through FreeSWITCH
 
