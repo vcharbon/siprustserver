@@ -133,7 +133,7 @@ type LossWatch = Arc<dyn Fn(&SignalingNetworkEvent) + Send + Sync>;
 
 /// Which plane a bind of the recording is on: what a media bind exchanges
 /// with another media bind is media, and everything an outside media bind
-/// exchanges; everything else is SIP (ADR-0071 §1).
+/// exchanges; everything else is SIP (ADR-0078 §1).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BindPlane {
     Sip,
@@ -517,7 +517,8 @@ struct RecordedEndpoint {
     /// legacy fallback, `recv` records arrival + consumption adjacently.
     tapped: bool,
     /// The bind's §17.2 tables — the tap's, so whichever path records the
-    /// arrival classifies against the same first-sightings.
+    /// arrival classifies against the same fresh images per key
+    /// (ADR-0072 §4).
     repeat_tables: Arc<crate::repeat::RepeatTables>,
 }
 

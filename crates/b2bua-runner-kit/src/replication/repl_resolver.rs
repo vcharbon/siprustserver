@@ -3,8 +3,9 @@
 //!
 //! A static peer's host is used as given: an IP, or a name looked up. A
 //! discovered peer is reached by its stable pod DNS name, falling back to its
-//! membership host (the pod IP) when the name does not resolve. `None` makes
-//! the puller back off and retry.
+//! membership host (the pod IP) when the name does not resolve. On `None` the
+//! puller connects to the address an earlier lookup found
+//! ([`PeerResolver`]).
 //!
 //! Every lookup is bounded (ADR-0045) and single-flight per name: a lookup past
 //! its bound answers nothing and runs on until it ends by itself, and while a

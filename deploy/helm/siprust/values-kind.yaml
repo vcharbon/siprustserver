@@ -66,8 +66,9 @@ worker:
     # Every call runs the limiter chain under a cap it never reaches.
     B2BUA_STRESS_LIMITER_ID: "global-stress"
     B2BUA_STRESS_LIMITER_LIMIT: "999999"
-    B2BUA_DRAIN_GRACE_MS: "5000"
-    B2BUA_DRAIN_MIN_MS: "1000"
+    B2BUA_DRAIN_GRACE_MS: "8000"
+    B2BUA_DRAIN_ACCEPT_MS: "2600"
+    B2BUA_DRAIN_MIN_MS: "2600"
     B2BUA_DRAIN_RELEASE_FLUSH_MS: "3000"
     B2BUA_DRAIN_CDR_FLUSH_MS: "3000"
     # Heap profiling for /debug/heap at jemalloc's default interval (ADR-0038).

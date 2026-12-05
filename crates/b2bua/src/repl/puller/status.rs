@@ -1,5 +1,7 @@
 //! [`PullerStatus`] — what a puller publishes of its flow.
 
+use std::time::Duration;
+
 use repl_net::frame::{Frame, Watermark};
 
 /// Shared, observable per-`(peer, flow)` puller status. The supervisor reads
@@ -44,17 +46,49 @@ pub struct PullerStatus {
     /// The peer's incarnation generation on the last `Data` frame; `None`
     /// before the first.
     pub last_write_gen: Option<u64>,
+    /// The peer's router age the last `Noop` stated, and when that `Noop`
+    /// arrived; `None` before the first. The stream and the router are apart:
+    /// a stream that keeps talking says nothing of a router that no longer
+    /// turns, and this age does.
+    pub router_age: Option<(Duration, tokio::time::Instant)>,
+    /// When the last frame that speaks for the peer's router arrived: any
+    /// frame but a `Noop` stating a router age past [`ROUTER_AGE_BOUND`].
+    /// `None` before the first.
+    pub last_live_frame_at: Option<tokio::time::Instant>,
+    /// The peer's address on the last stream a connect opened; `None` before
+    /// the first.
+    pub peer_addr: Option<std::net::SocketAddr>,
 }
 
+/// The oldest router age a `Noop` may state and still speak for the peer's
+/// router: eight of its ticks (250 ms). A `Noop` stating an older one comes
+/// from a replication thread whose router no longer turns, and refutes no
+/// dead reading of the peer.
+pub const ROUTER_AGE_BOUND: Duration = Duration::from_millis(2_000);
+
 impl PullerStatus {
-    /// A frame from the peer arrived now.
+    /// A frame from the peer arrived now. A refusal is no frame of the peer:
+    /// the node that sent it may be another, so it stamps nothing.
     pub(super) fn heard(&mut self, frame: &Frame) {
-        self.last_frame_at = Some(tokio::time::Instant::now());
-        if let Frame::Data { at, .. } | Frame::Noop { at } = frame {
+        if matches!(frame, Frame::StreamRefused { .. }) {
+            return;
+        }
+        let now = tokio::time::Instant::now();
+        self.last_frame_at = Some(now);
+        if let Frame::Data { at, .. } | Frame::Noop { at, .. } = frame {
             self.last_frame_gen = Some(at.gen);
         }
         if let Frame::Data { at, .. } = frame {
             self.last_write_gen = Some(at.gen);
+        }
+        let mut live = true;
+        if let Frame::Noop { router_age_ms, .. } = frame {
+            let age = Duration::from_millis(*router_age_ms);
+            self.router_age = Some((age, now));
+            live = age <= ROUTER_AGE_BOUND;
+        }
+        if live {
+            self.last_live_frame_at = Some(now);
         }
     }
 }

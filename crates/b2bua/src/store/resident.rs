@@ -41,6 +41,12 @@ impl CallState {
             .collect()
     }
 
+    /// Whether a resident call satisfies `holds`, read under one lock of the
+    /// call map.
+    pub fn any_resident(&self, holds: impl Fn(&Call) -> bool) -> bool {
+        self.locked().calls.values().any(|call| holds(call))
+    }
+
     /// Every resident call still `Active`, with the `(primary, backup)` its
     /// topology names, `None` for a call with no backup (ADR-0055 §3) or
     /// naming no topology. The backing is read after the call map, as

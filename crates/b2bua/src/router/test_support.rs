@@ -180,6 +180,7 @@ async fn node_given(
         membership,
         store: store.clone(),
         listener,
+        serve_on: None,
         addr_resolver,
         incarnation_gen: 1,
         puller: PullerConfig::default(),
@@ -187,6 +188,8 @@ async fn node_given(
         replica: crate::node::replica::ReplicaConfig::default(),
         write_path: Default::default(),
         verdict: Default::default(),
+        thaw: Default::default(),
+        peer_sip: Default::default(),
     };
     let config = B2buaConfig {
         self_ordinal: ordinal.into(),
@@ -220,6 +223,7 @@ async fn node_given(
         capacity: None,
         generations: None,
         rewrite_notes: None,
+        release_on: None,
     };
     Node {
         core: B2buaCore::spawn_given(

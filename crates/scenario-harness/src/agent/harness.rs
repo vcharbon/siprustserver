@@ -426,11 +426,11 @@ impl Harness {
         self.agent(name, &addr).await
     }
 
-    /// Declare and bind a named UA at `addr` (e.g. `"127.0.0.1:5060"`). The
-    /// bind is role-tagged `{Uac, Uas}` — a test UA originates and answers but
-    /// is never a proxy, so proxy-subject RFC rules (no-target-404,
-    /// 100-within-200ms, strict-route rewrite, PRACK forwarding) do not judge
-    /// its lane. Use [`agent_with_roles`](Self::agent_with_roles) to override.
+    /// Declare and bind a named UA at `addr` (e.g. `"127.0.0.1:5060"`, port 0
+    /// resolved to the OS's). The bind is role-tagged `{Uac, Uas}` — a test UA
+    /// originates and answers but is never a proxy, so proxy-subject RFC rules
+    /// (no-target-404, 100-within-200ms, strict-route rewrite, PRACK forwarding)
+    /// do not judge its lane. Use [`agent_with_roles`](Self::agent_with_roles) to override.
     pub async fn agent(&self, name: impl Into<String>, addr: &str) -> Agent {
         let roles = HashSet::from([sip_net::UaRole::Uac, sip_net::UaRole::Uas]);
         self.agent_with_roles(name, addr, roles).await
@@ -478,8 +478,6 @@ impl Harness {
     ) -> Agent {
         let name = name.into();
         let addr: SocketAddr = addr.parse().unwrap_or_else(|e| panic!("bad addr {addr:?}: {e}"));
-        self.addrs.note_bound(addr);
-        self.recorder.register_lane(addr, name.clone(), NetworkTag::Ext);
         // A proxy relays requests it is not a party to: it holds no dialogs.
         let holds_dialogs =
             roles.contains(&sip_net::UaRole::Uac) || roles.contains(&sip_net::UaRole::Uas);
@@ -488,12 +486,14 @@ impl Harness {
         let opts = BindUdpOpts { pre_ingress, ..opts };
         let ep =
             self.network.bind_udp(opts).await.unwrap_or_else(|e| panic!("bind {addr} failed: {e}"));
+        let addr = ep.local_addr();
+        self.register_lane(addr, name.clone(), NetworkTag::Ext);
         let rr_fold = decide_rr_fold(&name);
         eprintln!(
             "[harness] UA {name}: Record-Route fold = {rr_fold:?} \
              (set HARNESS_RR_FOLD=separate|combined to pin)"
         );
-        let dialogs = self.dialog_judge(&name);
+        let dialogs = self.dialog_judge(&name, addr);
         if !holds_dialogs {
             dialogs.set_judging(DialogJudging::Off);
         }
@@ -537,9 +537,9 @@ impl Harness {
         self.network.clone()
     }
 
-    /// Register a recorder lane (one per bound socket) — used by
-    /// [`agent_with_roles`](Self::agent_with_roles) and the `callee_group`
-    /// builder, which registers a single lane for the shared callee socket.
+    /// Register a recorder lane (one per bound socket) — used by `agent_with_opts`,
+    /// `bind_sut_with_opts`, `bind_peer_opts` and the `callee_group` builder,
+    /// which registers a single lane for the shared callee socket.
     pub(crate) fn register_lane(&self, addr: SocketAddr, name: String, tag: NetworkTag) {
         self.addrs.note_bound(addr);
         self.recorder.register_lane(addr, name, tag);
@@ -587,7 +587,7 @@ impl Harness {
     /// tagged `unconsumed` on the ladder), so the audit sees them without any
     /// explicit read. A call's last media packets toward a media bind
     /// released within the grace are settled on the media plane then, so the
-    /// snapshot shows their fate (ADR-0071).
+    /// snapshot shows their fate (ADR-0078).
     async fn settle_network(&self) {
         self.network.await_in_flight(Duration::from_millis(200)).await;
         for _ in 0..8 {

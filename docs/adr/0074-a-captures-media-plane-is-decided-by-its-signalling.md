@@ -6,15 +6,15 @@
 records, attachment, a call's media, its screening in `screen.rs`, `chain.rs`, `sessions.rs`,
 `pairs.rs`), over `crates/media-signalling` and `rtp_rules::Session::opening_unseen`. The example is `crates/media-anchor/tests/it/capture.rs`.
 
-Applies ADR-0071 (the media record, the payload hash, the stream view) to a capture, and serves
-ADR-0072's screening use.
+Applies ADR-0078 (the media record, the payload hash, the stream view) to a capture, and serves
+ADR-0079's screening use.
 
 ## Context
 
 `sip-pcap` read every UDP datagram of a capture, kept the SIP ones and counted the others as
 `non_sip`. The media rules screen a capture's media with the same records a recorded run keeps,
 and a replay needs each stream's shape, so the reader keeps RTP and RTCP as `rtp-trace` records.
-A recording knows a datagram's plane from how its endpoint was bound (ADR-0071 §1); a capture
+A recording knows a datagram's plane from how its endpoint was bound (ADR-0078 §1); a capture
 has no bind. Its only statement of where media flows is its own signalling.
 
 ## Decision
@@ -50,7 +50,7 @@ has no bind. Its only statement of where media flows is its own signalling.
    telephone-event payload type its attached description binds.
 
 6. **Screening.** A call's media is screened by the media rules in their screening use
-   (ADR-0072), within a capture's tolerance (`media/screen.rs`):
+   (ADR-0079), within a capture's tolerance (`media/screen.rs`):
    - *The chain.* The hops of the call's legs where an initial INVITE was seen, in the order
      of its first one there (`media/chain.rs`); a step goes from a hop to the next.
    - *The signalling.* Each hop of the call is read into a session of its own, every message

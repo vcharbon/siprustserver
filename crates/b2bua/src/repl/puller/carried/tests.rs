@@ -123,7 +123,7 @@ fn put(flow: Partition, (gen, counter): (u64, u64), id: &str, p: i64) -> Frame {
 }
 
 fn noop((gen, counter): (u64, u64)) -> Frame {
-    Frame::Noop { at: Watermark::new(gen, counter) }
+    Frame::noop(Watermark::new(gen, counter))
 }
 
 fn cut(frames: Vec<Frame>) -> Pass {

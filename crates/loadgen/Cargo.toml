@@ -45,6 +45,8 @@ sip-net = { path = "../sip-net" }
 # The random-loss model, the RFC audit findings and the wire-trace entries a
 # case records.
 sip-net-testkit = { path = "../sip-net-testkit" }
+# The loss-fact view a call's loss-fact store provides (ADR-0071).
+rfc-rules = { path = "../rfc-rules" }
 # `GET /debug/flamegraph` on the metrics socket — the load driver runs the shared
 # sip-message parse path at a saturated core, so it is the high-signal vantage
 # for parse/alloc CPU (a `flamegraph` feature build of a runner tier serves

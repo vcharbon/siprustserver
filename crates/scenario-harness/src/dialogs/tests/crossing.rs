@@ -1,7 +1,7 @@
 //! The dialog table's verdict on a request that reaches a dialog already
-//! ended, as the wire record's [`SentBeforeEnd`] states whether it crossed
-//! that end: the table hands the fact the final or the BYE that ended the
-//! dialog, and which side sent it.
+//! ended, as the wire record states whether it crossed that end
+//! ([`LossVantage::ended_dialog`]): the table hands it the final or the BYE
+//! that ended the dialog, and which side sent it.
 
 use super::*;
 
@@ -13,17 +13,25 @@ const OWN_487: DialogEnd = DialogEnd { by_peer: false, ..PEERS_487 };
 /// The caller `A1`'s BYE numbered 3.
 const PEERS_BYE_3: DialogEnd = DialogEnd { ending: Ending::Bye { cseq: 3 }, by_peer: true };
 
-/// A wire record that shows every request crossing `end` when `crossed`,
-/// and none else.
-fn crossing(end: DialogEnd, crossed: bool) -> SentBeforeEnd {
-    SentBeforeEnd::new(move |_, e| crossed && e == end)
+/// A wire record that shows the first copy of each request `lost` names
+/// (CSeq, method, From-tag, To-tag) lost, and its sender learning of `end`
+/// after it when `crossed`; no end else.
+fn crossing(
+    end: DialogEnd,
+    crossed: bool,
+    lost: &[(u32, &'static str, &'static str, &'static str)],
+) -> LossVantage {
+    Lane { lost: lost.to_vec(), learned: crossed.then_some(end), now: None }.vantage()
 }
+
+/// The callee's early UPDATE numbered 1, its first copy lost.
+const LOST_UPDATE: [(u32, &str, &str, &str); 1] = [(1, "UPDATE", "B1", "A1")];
 
 /// A caller `A1` whose INVITE (CSeq 1) the callee `B1` rang under its tag,
 /// then ended 487, reading `wire`.
-fn caller_ended_by_the_callees_487(wire: SentBeforeEnd) -> DialogTable {
+fn caller_ended_by_the_callees_487(wire: LossVantage) -> DialogTable {
     let mut t = DialogTable::new(BackwardsCseq::Verdict);
-    t.set_sent_before_end(wire);
+    t.set_losses(wire);
     t.note_sent_request(&request("INVITE", 1, "A1", None));
     assert_eq!(t.note_received_response(&response(180, "INVITE", 1, "A1", "B1"), 0), None);
     assert_eq!(t.note_received_response(&response(487, "INVITE", 1, "A1", "B1"), 0), None);
@@ -35,8 +43,8 @@ fn caller_ended_by_the_callees_487(wire: SentBeforeEnd) -> DialogTable {
 /// caller refuses it 481 and it is no finding; a repeat is not judged again.
 #[test]
 fn a_request_crossing_the_peers_own_final_is_refused_and_no_finding() {
-    let mut t = caller_ended_by_the_callees_487(crossing(PEERS_487, true));
-    let v = t.judge_received(&request("UPDATE", 1, "B1", Some("A1")), 0).expect("refused");
+    let mut t = caller_ended_by_the_callees_487(crossing(PEERS_487, true, &LOST_UPDATE));
+    let v = t.judge_received(&request("UPDATE", 1, "B1", Some("A1")), 0, PEER).expect("refused");
     assert_eq!(v.kind, VerdictKind::Crossed { by: Some(487), broke: None });
     assert_eq!(v.rule(), DIALOG_ENDED);
     assert_eq!(v.kind.refusal(), REFUSED_481);
@@ -45,15 +53,19 @@ fn a_request_crossing_the_peers_own_final_is_refused_and_no_finding() {
         v.to_string(),
         "UPDATE From-tag B1 To-tag A1 names a dialog a 487 final ended, crossing that final"
     );
-    assert_eq!(t.judge_received(&request("UPDATE", 1, "B1", Some("A1")), 0), None, "a repeat");
+    assert_eq!(
+        t.judge_received(&request("UPDATE", 1, "B1", Some("A1")), 0, PEER),
+        None,
+        "a repeat"
+    );
 }
 
 /// The same UPDATE that the wire record does not show crossing the callee's
 /// 487 is a finding.
 #[test]
 fn a_request_after_the_peers_own_final_that_crossed_nothing_is_a_finding() {
-    let mut t = caller_ended_by_the_callees_487(crossing(PEERS_487, false));
-    let v = t.judge_received(&request("UPDATE", 1, "B1", Some("A1")), 0).expect("a verdict");
+    let mut t = caller_ended_by_the_callees_487(crossing(PEERS_487, false, &LOST_UPDATE));
+    let v = t.judge_received(&request("UPDATE", 1, "B1", Some("A1")), 0, PEER).expect("a verdict");
     assert_eq!(v.kind, VerdictKind::Ended { by: Some(487) });
     assert!(v.kind.is_finding());
 }
@@ -68,10 +80,11 @@ fn a_request_crossing_the_uas_own_seen_final_is_refused_and_no_finding() {
         (false, VerdictKind::Ended { by: Some(487) }),
     ] {
         let mut t = ringing_uas(BackwardsCseq::Verdict);
-        t.set_sent_before_end(crossing(OWN_487, crossed));
+        t.set_losses(crossing(OWN_487, crossed, &[(2, "UPDATE", "A1", "B1")]));
         t.note_sent_response(&response(487, "INVITE", 1, "A1", "B1"), 0);
-        assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0), None);
-        let v = t.judge_received(&request("UPDATE", 2, "A1", Some("B1")), 0).expect("a verdict");
+        assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0, PEER), None);
+        let v =
+            t.judge_received(&request("UPDATE", 2, "A1", Some("B1")), 0, PEER).expect("a verdict");
         assert_eq!(v.kind, kind, "crossed: {crossed}");
         assert_eq!(v.kind.refusal(), REFUSED_481);
     }
@@ -86,13 +99,13 @@ fn a_request_crossing_the_uas_own_seen_final_is_refused_and_no_finding() {
 fn a_request_crossing_the_peers_own_bye_is_refused_and_no_finding() {
     for (crossed, finding) in [(true, false), (false, true)] {
         let mut t = ringing_uas(BackwardsCseq::Verdict);
-        t.set_sent_before_end(crossing(PEERS_BYE_3, crossed));
-        t.set_lost_on_the_way(LostOnTheWay::new(|_, _, _| vec![lost(2, "INFO")]));
+        t.set_losses(crossing(PEERS_BYE_3, crossed, &[(2, "INFO", "A1", "B1")]));
         t.note_sent_response(&response(200, "INVITE", 1, "A1", "B1"), 0);
-        let bye = t.judge_received(&request("BYE", 3, "A1", Some("B1")), 0).expect("a skip");
+        let bye = t.judge_received(&request("BYE", 3, "A1", Some("B1")), 0, PEER).expect("a skip");
         assert!(!bye.kind.is_finding(), "{bye}");
         t.note_sent_response(&response(200, "BYE", 3, "A1", "B1"), 0);
-        let v = t.judge_received(&request("INFO", 2, "A1", Some("B1")), 0).expect("a verdict");
+        let v =
+            t.judge_received(&request("INFO", 2, "A1", Some("B1")), 0, PEER).expect("a verdict");
         assert_eq!(v.kind.is_finding(), finding, "{v}");
         assert_eq!(v.kind.refusal(), REFUSED_481);
         if crossed {

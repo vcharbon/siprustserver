@@ -11,12 +11,13 @@ impl CallState {
     /// ADR-0014), and return the evicted bodies: the **deferred terminals**
     /// (`Terminating`/`Terminated`) — a node served the call's end and deferred
     /// its discharge to a primary that never reconciled it inside the TTL —
-    /// and the **ghosts**, calls no node ended. The router releases each
-    /// deferred terminal's limiter key and counts its CDR lost (the accepted
-    /// double-failure), and ends a ghost whose primary departed with its CDR
-    /// (ADR-0055 §5). A read never evicts, so each expired body is returned by
-    /// exactly one pass. A deferred terminal another call on its ref replaced
-    /// on this backup is returned the same way
+    /// and the **ghosts**, calls no node ended. The router ends each body whose
+    /// primary is gone (departed, or read dead and not ready) with its CDR
+    /// (ADR-0055 §5, ADR-0047 D8); of any other primary it evicts a ghost
+    /// silently and releases a deferred terminal's limiter key, its CDR counted
+    /// lost (the accepted double-failure). A read never evicts, so each expired
+    /// body is returned by exactly one pass. A deferred terminal another call
+    /// on its ref replaced on this backup is returned apart, as **displaced**
     /// ([`take_displaced`](crate::repl::ReplicatingCallStore::take_displaced)).
     /// Empty without a replicating store.
     pub async fn reap_replica(&self, now_ms: i64) -> ReapedBodies {
@@ -33,7 +34,7 @@ impl CallState {
             }
         }
         let displaced = repl.take_displaced();
-        reaped.deferred_terminals.extend(displaced.iter().filter_map(decode).filter(ended));
+        reaped.displaced = displaced.iter().filter_map(decode).filter(ended).collect();
         reaped
     }
 }
@@ -48,6 +49,9 @@ fn ended(copy: &Enveloped) -> bool {
 pub struct ReapedBodies {
     /// Ended calls whose discharge their primary never reconciled.
     pub deferred_terminals: Vec<Enveloped>,
+    /// Deferred terminals another call on their ref replaced here: the ref
+    /// now names that call.
+    pub displaced: Vec<Enveloped>,
     /// Calls no node ended.
     pub ghosts: Vec<Enveloped>,
 }

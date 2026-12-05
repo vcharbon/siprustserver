@@ -8,8 +8,9 @@ pub(super) const LIVE: &[Live] = &[
     Live::emitter(RuleId::ConcurrentReInvite500Or491, concurrent_re_invite_500_or_491),
     // No relay skip: the ordered dialog key spares a lane relaying both parties' crossing re-
     // INVITEs (glare).
-    Live::emitter_unless_lost(
+    Live::emitter_unless(
         RuleId::NoReInviteWhileInviteInProgress,
+        ack_lost_before_the_re_invite,
         no_re_invite_while_invite_in_progress,
     ),
     // No relay skip: a relaying lane opens its own client transaction on its own branch.
@@ -33,6 +34,32 @@ fn concurrent_re_invite_500_or_491(f: &rfc_rules::Finding, cid: &str) -> String 
          respond 500+Retry-After when the same sender sent both, 491 when they cross; \
          got {answered_status}/RetryAfter={retry_after} (RFC 3261 §14.2)",
     )
+}
+
+/// A re-INVITE over an accepted INVITE the loss facts explain
+/// ([`rfc_rules::loss::re_invite_over_a_lost_ack`]), off the prior INVITE and
+/// the re-INVITE the lane took. A prior INVITE that drew no final owes no
+/// ACK, so no loss explains the overlap.
+fn ack_lost_before_the_re_invite(
+    facts: &LossFacts,
+    view: &view::BindView,
+    f: &rfc_rules::Finding,
+) -> Explanation {
+    let Decision::Violated(rfc_rules::Evidence::OverlappingReInvite {
+        overtaking_invite_msg,
+        prior_msg,
+        prior_accepted: true,
+        ..
+    }) = &f.decision
+    else {
+        return Explanation::NotExplained;
+    };
+    let (Some(prior), Some(arrived_at)) =
+        (view.ident(*prior_msg), view.order(*overtaking_invite_msg))
+    else {
+        return Explanation::NotExplained;
+    };
+    rfc_rules::loss::re_invite_over_a_lost_ack(facts, &prior, arrived_at)
 }
 
 fn no_re_invite_while_invite_in_progress(f: &rfc_rules::Finding, cid: &str) -> String {

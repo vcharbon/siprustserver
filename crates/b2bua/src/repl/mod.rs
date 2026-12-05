@@ -16,6 +16,7 @@
 //!   impl no-ops (`peer`/`direction`/`call_gen`/`ttl`), and **atomically bumps
 //!   the changelog** on every mutation.
 
+mod awake;
 mod backend_gate;
 mod changelog;
 mod departed;
@@ -23,6 +24,7 @@ mod discharged;
 mod incarnation;
 mod peer_body;
 mod peer_resolver;
+mod peer_sip;
 mod puller;
 mod readiness;
 mod replication;
@@ -32,9 +34,11 @@ mod self_endpoint;
 mod server;
 mod store;
 mod supervisor;
+mod thaw_fence;
 mod verdict_bounds;
 mod write_path;
 
+pub use awake::Awake;
 pub use changelog::{
     BacklogMarks, BodySource, Changelog, DeleteStated, FlowLiveness, Reach, RefMeta,
     DEFAULT_DEAD_PEER_TTL_MS,
@@ -43,7 +47,8 @@ pub use departed::{departed_probe, DepartedCount, DepartedProbe};
 pub use discharged::{DischargedIdentities, DISCHARGED_MAX, DISCHARGED_WINDOW};
 pub(crate) use peer_body::decode_peer_body;
 pub use peer_resolver::{AddrResolver, FnPeerResolver, PeerResolver};
-pub use puller::{Attempt, ConnectNow, Puller, PullerConfig, PullerStatus};
+pub use peer_sip::{PeerSip, SipLookup};
+pub use puller::{Attempt, ConnectNow, Puller, PullerConfig, PullerStatus, ROUTER_AGE_BOUND};
 pub use readiness::{
     CordonRefused, OptionsReport, Readiness, ReadinessSource, ReadinessState, Refusal,
 };
@@ -52,11 +57,9 @@ pub use router_sink::RouterSink;
 pub use self_endpoint::{SelfEndpoint, WithdrawalCondition};
 pub use server::{ReplServer, ServeConfig};
 pub use store::ReplicatingCallStore;
-pub use supervisor::{PeerLink, ReplicationSupervisor};
-pub use verdict_bounds::{
-    VerdictBounds, DEFAULT_FRESH_MS as DEFAULT_VERDICT_FRESH_MS,
-    DEFAULT_HOLD_MS as DEFAULT_VERDICT_HOLD_MS,
-};
+pub use supervisor::{Hearing, PeerLink, ReplicationSupervisor, HEARD_WITHIN};
+pub use thaw_fence::{ThawBounds, ThawFence, DEFAULT_FREEZE_GAP_MS, DEFAULT_THAW_CATCHUP_MS};
+pub use verdict_bounds::{VerdictBounds, DEFAULT_HOLD_MS as DEFAULT_VERDICT_HOLD_MS};
 pub use write_path::{SyncLevel, WritePath};
 
 #[cfg(test)]
@@ -145,3 +148,6 @@ mod accept_bounds_tests;
 
 #[cfg(test)]
 mod write_path_tests;
+
+#[cfg(test)]
+mod written_here_tests;

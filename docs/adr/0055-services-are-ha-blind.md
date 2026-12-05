@@ -75,10 +75,10 @@ evidence names, writes one CDR and releases every hold. It repairs nothing.
 
 ### 5. The CDR: whoever ends the call writes it
 
-The CDR carries the `call_ref` and the call incarnation, with no key and no dedupe. A kill of a
-primary with a backup never loses the CDR and may write two. A split may lose it. A call with no
-backup leaves one or none. A quiet call of a departed primary stays reactive: the replica's TTL
-reap ends it and writes its CDR.
+The CDR carries the `call_ref` and the call incarnation, no key, no dedupe. A kill of a primary
+with a backup never loses the CDR and may write two. A split may lose it. A call with no backup
+leaves one or none. A quiet call stays reactive; the TTL reap ends it with its CDR when its
+primary departed, or reads dead and not ready.
 
 ### 6. One author per ordinal: identity, compared for equality
 
@@ -91,8 +91,8 @@ Each copy carries a state stamp, the vector of its last write that changed a com
 contains L when L's stamp is at or below R's vector. One contains the other: take it whole and
 merge the exempt fields. Each contains the other: take the primary's. Neither: end the call
 cleanly (§4) over the union of both copies' dialogs. The exempt fields are a closed list, so a
-new field is compared. Leg ids come from two spaces (`b-{n}` on the creating node, `c-{n}` on
-any other).
+new field is compared. Copies diverge only behind a two-plane partition or a late thaw
+(ADR-0045 12).
 
 ### 8. The proxy routes on one rule
 

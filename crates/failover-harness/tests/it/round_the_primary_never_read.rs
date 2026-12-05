@@ -1,8 +1,10 @@
 //! **A re-INVITE round the backup's copy opens, which its primary has not
-//! read when it writes the call again.** The proxy misroutes the caller's
-//! re-INVITE to the backup while the primary lives (ADR-0014); the copy
-//! relays it, but its write does not reach the primary before the primary
-//! serves the callee's INFO on its own. Each copy made a compared write the
+//! read when it writes the call again.** Behind a two-plane partition
+//! (ADR-0014) the proxy misroutes the caller's re-INVITE to the backup while
+//! the primary lives, and the backup's stream from the primary carries
+//! nothing, so the stream confirms the primary dead and the copy relays the
+//! round; its write does not reach the primary before the primary serves the
+//! callee's INFO on its own. Each copy made a compared write the
 //! other never read, so they diverged (ADR-0055 §7), and the call ends
 //! cleanly from the union of both once a node meets the other's copy: the
 //! copy, holding the round's client transaction, answers the round as its
@@ -68,15 +70,18 @@ async fn a_round_opened_across_a_cut_ends_with_the_call_once_healed() {
     the_round_ends_with_the_call(&mut est, round, at_bob).await;
 }
 
-/// Only the copy's writes toward the primary are held. The primary, read
-/// alive again, relays the callee's INFO, whose write reaches the copy first:
-/// the copy meets it and ends the call.
+/// Each node's writes are held from the other while the copy takes the round
+/// over; then only the copy's writes toward the primary stay held. The primary,
+/// read alive again, relays the callee's INFO, whose write reaches the copy
+/// first: the copy meets it and ends the call.
 #[tokio::test(start_paused = true)]
 async fn a_round_held_one_way_behind_the_primarys_write_ends_with_the_call() {
     let mut est = establish("round-held-one-way").await;
     let (p_ord, b_ord) = (est.primary_ord.clone(), est.bak_ord.clone());
-    est.fh.stall(&b_ord, &p_ord);
+    est.fh.hold_writes(&b_ord, &p_ord);
+    est.fh.hold_writes(&p_ord, &b_ord);
     let (round, at_bob) = open_the_round_at_the_copy(&mut est).await;
+    est.fh.resume(&p_ord, &b_ord);
     est.proxy.set_health(&p_ord, WorkerHealth::Alive);
     accept_the_clean_end(&mut est);
     info_crossing_the_end(&est.alice, &mut est.bob_dialog).await;

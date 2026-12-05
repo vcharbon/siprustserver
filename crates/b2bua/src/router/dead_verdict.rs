@@ -6,13 +6,15 @@
 //! ([`super::departure`]).
 //!
 //! A notice is taken only when it verifies under the cluster key and its
-//! verdict is fresh: within the freshness window of this node's clock either
-//! way ([`VerdictBounds`](crate::repl::VerdictBounds)), so a
-//! replayed notice is refused once that window passes. A node with no cluster
-//! key trusts none. Each verdict is taken once: a copy of one already taken
-//! (a Timer E repeat, up to Timer F, or a second proxy's own verdict at the
-//! same instant) is a duplicate, neither checked again nor refused; a later
-//! verdict on the same worker sweeps again. Only the first notice of a
+//! number stands above every one taken from the same proxy incarnation on the
+//! same worker: no clock is compared, so a proxy whose clock stands apart
+//! from this node's is heard all the same. A node with no cluster key trusts
+//! none. Each verdict is taken once: a copy of the last one taken (a Timer E
+//! repeat, up to Timer F, or a replay of it) is a duplicate, neither checked
+//! again nor refused; an older one is refused; a later verdict on the same
+//! worker, or another proxy's, sweeps again. What a proxy incarnation told is
+//! forgotten once nothing of it was heard for the hold of
+//! [`VerdictBounds`](crate::repl::VerdictBounds). Only the first notice of a
 //! request is read. A notice naming this node is ignored: a proxy that reads
 //! it dead routes its calls to their backups.
 //!
@@ -28,96 +30,194 @@
 //! runs per worker. A node that pulls no stream acts at once.
 //!
 //! A worker whose verdict acted reads dead here until a frame from it arrives
-//! ([`primary_read_dead`]), which clears the verdict: a call a copy here ends
-//! meanwhile releases its limiter key at its end, and its CDR waits for the
-//! worker's departure or reconcile (ADR-0047 D8).
+//! or this node's Backup puller from it is spawned anew, at its return to the
+//! set or at a new binding of its endpoint ([`primary_read_dead`]); either
+//! clears the verdict. A call a copy here ends meanwhile releases its limiter key at its
+//! end, and its CDR waits for the worker's departure or reconcile, or, while
+//! the worker reads not ready, for the replica's TTL reap (ADR-0047 D8).
+//!
+//! A message a proxy routes here for a call of a worker this node does not
+//! hear is a verdict too, told by its routing ([`confirm_routed`]): it shares
+//! the one wait per worker, and acts as a notice does once confirmed. The
+//! message waits with it, held off its call's queue, up to [`HELD_MAX`] per
+//! worker: once confirmed it is taken in again, and the worker read dead
+//! serves it here; refuted, it is left to the worker
+//! ([`super::one_owner::leave`]).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use tokio::time::Instant;
 
 use sip_ids::SigningKey;
-use sip_message::dead_notice::{dead_notice, ReceivedNotice};
+use sip_message::dead_notice::{dead_notice, DeadNotice, ReceivedNotice};
 use sip_message::SipRequest;
+
+use b2bua_sdk::event::CallEvent;
 
 use super::departure::{backs_calls_of, take_over_read_dead};
 use super::RouterCtx;
 use crate::poison::{locked, DEAD_VERDICTS};
 use crate::repl::ReplicationSupervisor;
 
-/// The verdicts this node took, by worker: each instant, held for the hold
-/// of [`VerdictBounds`](crate::repl::VerdictBounds).
+/// The last notice taken from one proxy incarnation on one worker.
+#[derive(Clone, Copy)]
+struct Taken {
+    seq: u64,
+    /// When a notice of the incarnation on the worker was last heard.
+    heard: Instant,
+}
+
+/// How a notice stands against those taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    /// Above every one taken from its incarnation on its worker, or the first.
+    New,
+    /// The last one taken, again.
+    Repeat,
+    /// Below the last one taken.
+    Older,
+}
+
+/// The verdicts this node took, by the proxy incarnation that told them and
+/// the worker they name, each kept while heard within the hold of
+/// [`VerdictBounds`](crate::repl::VerdictBounds).
 #[derive(Default)]
 pub(crate) struct VerdictBook {
-    taken: Mutex<HashMap<String, BTreeSet<i64>>>,
+    taken: Mutex<HashMap<(u64, String), Taken>>,
     /// The workers whose verdict waits on the Backup flow's confirmation: one
     /// wait per worker, however many verdicts on it arrive meanwhile.
-    pending: Mutex<HashSet<String>>,
-    /// The workers whose verdict acted, each at the instant of its latest.
-    acted: Mutex<HashMap<String, Instant>>,
+    pending: Mutex<HashMap<String, Pending>>,
+    /// The workers whose verdict acted, each with its latest.
+    acted: Mutex<HashMap<String, Acted>>,
+}
+
+/// A verdict that acted: the instant it did, the incarnation it named, and the
+/// run of this node's Backup puller from the worker it was confirmed on
+/// ([`ReplicationSupervisor::backup_run`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Acted {
+    at: Instant,
+    generation: Option<u64>,
+    run: Option<u64>,
 }
 
 impl VerdictBook {
-    /// Whether the verdict on `ordinal` at `at_ms` is held, dropping every
-    /// one past `hold_ms` at `now_ms`.
-    fn holds(&self, ordinal: &str, at_ms: i64, now_ms: i64, hold_ms: i64) -> bool {
+    /// How `notice` stands at `now`, forgetting first every incarnation's
+    /// notices on a worker not heard within `hold`; a repeat is heard anew.
+    fn standing(&self, notice: &DeadNotice, now: Instant, hold: Duration) -> Standing {
         let mut taken = locked(&self.taken, DEAD_VERDICTS);
-        taken.retain(|_, ats| {
-            ats.retain(|at| now_ms.saturating_sub(*at) <= hold_ms);
-            !ats.is_empty()
-        });
-        taken.get(ordinal).is_some_and(|ats| ats.contains(&at_ms))
+        taken.retain(|_, last| now.saturating_duration_since(last.heard) <= hold);
+        match taken.get_mut(&(notice.proxy, notice.ordinal.clone())) {
+            None => Standing::New,
+            Some(last) if notice.seq > last.seq => Standing::New,
+            Some(last) if notice.seq == last.seq => {
+                last.heard = now;
+                Standing::Repeat
+            }
+            Some(_) => Standing::Older,
+        }
     }
 
-    /// Mark a confirmation pending for `ordinal`; whether none was.
-    fn start_pending(&self, ordinal: &str) -> bool {
-        locked(&self.pending, DEAD_VERDICTS).insert(ordinal.to_string())
+    /// Mark a confirmation pending for `ordinal`, told as `told`, holding
+    /// `routed`, the message that told it, while fewer than [`HELD_MAX`] are;
+    /// whether none was pending, and whether `routed` is held.
+    fn start_pending(&self, ordinal: &str, told: Told, routed: Option<CallEvent>) -> (bool, bool) {
+        let mut pending = locked(&self.pending, DEAD_VERDICTS);
+        let started = !pending.contains_key(ordinal);
+        let entry = pending.entry(ordinal.to_string()).or_default();
+        entry.noticed |= matches!(told, Told::Notice { .. });
+        let held = match routed {
+            Some(event) if entry.held.len() < HELD_MAX => {
+                entry.held.push(event);
+                true
+            }
+            _ => false,
+        };
+        (started, held)
     }
 
-    /// The confirmation pending for `ordinal` ended.
-    fn end_pending(&self, ordinal: &str) {
-        locked(&self.pending, DEAD_VERDICTS).remove(ordinal);
+    /// Whether a confirmation is pending for `ordinal`.
+    fn is_pending(&self, ordinal: &str) -> bool {
+        locked(&self.pending, DEAD_VERDICTS).contains_key(ordinal)
     }
 
-    /// Hold the verdict on `ordinal` at `at_ms`; whether it was not held.
-    fn take(&self, ordinal: &str, at_ms: i64) -> bool {
-        locked(&self.taken, DEAD_VERDICTS).entry(ordinal.to_string()).or_default().insert(at_ms)
+    /// The confirmation pending for `ordinal` ended: what it stood for.
+    fn end_pending(&self, ordinal: &str) -> Pending {
+        locked(&self.pending, DEAD_VERDICTS).remove(ordinal).unwrap_or_default()
     }
 
-    /// A verdict on `ordinal` acted now.
-    fn acted(&self, ordinal: &str) {
-        locked(&self.acted, DEAD_VERDICTS).insert(ordinal.to_string(), Instant::now());
+    /// Take `notice`, heard at `now`; whether it stood above every one taken
+    /// from its incarnation on its worker.
+    fn take(&self, notice: &DeadNotice, now: Instant) -> bool {
+        let mut taken = locked(&self.taken, DEAD_VERDICTS);
+        let key = (notice.proxy, notice.ordinal.clone());
+        match taken.get(&key) {
+            Some(last) if last.seq >= notice.seq => false,
+            _ => {
+                taken.insert(key, Taken { seq: notice.seq, heard: now });
+                true
+            }
+        }
     }
 
-    /// The instant the latest verdict on `ordinal` acted, if one did.
-    fn acted_at(&self, ordinal: &str) -> Option<Instant> {
+    /// A verdict on `ordinal`, naming the incarnation `generation`, acted now,
+    /// confirmed on the Backup puller run `run`.
+    fn acted(&self, ordinal: &str, generation: Option<u64>, run: Option<u64>) {
+        let verdict = Acted { at: Instant::now(), generation, run };
+        locked(&self.acted, DEAD_VERDICTS).insert(ordinal.to_string(), verdict);
+    }
+
+    /// The latest verdict on `ordinal` that acted, if one did.
+    fn acted_on(&self, ordinal: &str) -> Option<Acted> {
         locked(&self.acted, DEAD_VERDICTS).get(ordinal).copied()
     }
 
-    /// Forget the verdict on `ordinal` that acted at `at`; a later one stays.
-    fn heard_since(&self, ordinal: &str, at: Instant) {
+    /// Forget `verdict` on `ordinal`; a later one stays.
+    fn forget(&self, ordinal: &str, verdict: Acted) {
         let mut acted = locked(&self.acted, DEAD_VERDICTS);
-        if acted.get(ordinal) == Some(&at) {
+        if acted.get(ordinal) == Some(&verdict) {
             acted.remove(ordinal);
         }
     }
 }
 
-/// Whether `call_ref`'s primary is another worker a verdict here acted on, and
-/// no frame from it arrived since. The first frame read after the verdict
-/// clears it: a puller started afresh reads no frame before it.
+/// The most routed messages held per worker while its confirmation is
+/// pending; one past it is left to the worker at once.
+pub(super) const HELD_MAX: usize = 1_024;
+
+/// What one pending confirmation stands for.
+#[derive(Default)]
+struct Pending {
+    /// A notice is among the verdicts it stands for.
+    noticed: bool,
+    /// The routed messages that wait on it, in arrival order.
+    held: Vec<CallEvent>,
+}
+
+/// Whether `call_ref`'s primary is another worker a verdict here acted on,
+/// this node's Backup puller from it still the run the verdict was confirmed
+/// on, and it has not spoken since, as a confirmation reads it
+/// ([`ReplicationSupervisor::speaks_since`]): a frame of the incarnation the
+/// verdict named, or a write of another. Such a frame clears the verdict, and
+/// so does another run of the puller: the worker left the set and came back,
+/// or its endpoint is bound anew, and the new run has read nothing of the
+/// process that now holds the ordinal.
 pub(super) fn primary_read_dead(ctx: &RouterCtx, call_ref: &str) -> bool {
     let Some(primary) = call::call_ref_primary(call_ref) else { return false };
     if primary == ctx.config.self_ordinal {
         return false;
     }
-    let Some(at) = ctx.dead_verdicts.acted_at(primary) else { return false };
-    let heard = ctx.peer_streams.as_ref().is_some_and(|s| s.heard_from_since(primary, at));
-    if heard {
-        ctx.dead_verdicts.heard_since(primary, at);
+    let Some(verdict) = ctx.dead_verdicts.acted_on(primary) else { return false };
+    let cleared = ctx.peer_streams.as_ref().is_some_and(|s| {
+        s.backup_run(primary) != verdict.run
+            || s.speaks_since(primary, verdict.at, verdict.generation)
+    });
+    if cleared {
+        ctx.dead_verdicts.forget(primary, verdict);
     }
-    !heard
+    !cleared
 }
 
 /// Why a notice is not taken.
@@ -126,7 +226,8 @@ enum Refusal {
     NoKey,
     Unsigned,
     BadSignature,
-    Stale,
+    /// Below the last notice taken from its incarnation on its worker.
+    Older,
 }
 
 /// Take the dead notice `req` carries, if any.
@@ -137,19 +238,27 @@ pub(super) fn on_options(ctx: &Arc<RouterCtx>, req: &SipRequest) {
 }
 
 fn take(ctx: &Arc<RouterCtx>, received: &ReceivedNotice) {
-    let now_ms = ctx.clock.now_ms();
+    let now = Instant::now();
     let notice = &received.notice;
-    let bounds = ctx.verdict_bounds;
-    if ctx.dead_verdicts.holds(&notice.ordinal, notice.at_ms, now_ms, bounds.hold_ms) {
+    let hold = Duration::from_millis(u64::try_from(ctx.verdict_bounds.hold_ms).unwrap_or(0));
+    let standing = ctx.dead_verdicts.standing(notice, now, hold);
+    if standing == Standing::Repeat {
         return;
     }
-    if let Err(refusal) = verify(ctx.config.cluster_key.as_ref(), received, now_ms, bounds.fresh_ms)
-    {
+    let checked = verify(ctx.config.cluster_key.as_ref(), received).and_then(|()| {
+        if standing == Standing::Older {
+            Err(Refusal::Older)
+        } else {
+            Ok(())
+        }
+    });
+    if let Err(refusal) = checked {
         ctx.metrics.bump_dead_notice_refused();
         tracing::debug!(
             node = observe::node(),
             worker = %notice.ordinal,
-            at_ms = notice.at_ms,
+            proxy = notice.proxy,
+            seq = notice.seq,
             ?refusal,
             "dead notice refused"
         );
@@ -159,57 +268,118 @@ fn take(ctx: &Arc<RouterCtx>, received: &ReceivedNotice) {
         tracing::info!(node = observe::node(), "a proxy reads this node dead");
         return;
     }
-    if !ctx.dead_verdicts.take(&notice.ordinal, notice.at_ms)
-        || !backs_calls_of(ctx, &notice.ordinal)
-    {
+    if !ctx.dead_verdicts.take(notice, now) || !backs_calls_of(ctx, &notice.ordinal) {
         return;
     }
     ctx.metrics.bump_dead_verdict_taken();
     match &ctx.peer_streams {
         Some(streams) => {
-            if ctx.dead_verdicts.start_pending(&notice.ordinal) {
-                confirm(ctx, streams.clone(), notice.ordinal.clone(), notice.at_ms);
+            let told = Told::Notice { seq: notice.seq };
+            if ctx.dead_verdicts.start_pending(&notice.ordinal, told, None).0 {
+                confirm(ctx, streams.clone(), notice.ordinal.clone(), told);
             }
         }
-        None => act(ctx, &notice.ordinal, notice.at_ms, None),
+        None => act(ctx, &notice.ordinal, Told::Notice { seq: notice.seq }, None, None),
+    }
+}
+
+/// What tells a verdict on a worker.
+#[derive(Clone, Copy)]
+enum Told {
+    /// A proxy's dead notice, of number `seq`.
+    Notice { seq: u64 },
+    /// A message a proxy routed here for one of the worker's calls.
+    Routed,
+}
+
+impl Told {
+    /// The number of the notice that told it.
+    fn seq(self) -> Option<u64> {
+        match self {
+            Self::Notice { seq } => Some(seq),
+            Self::Routed => None,
+        }
     }
 }
 
 /// Read `ordinal` dead and take over the calls this node backs for it with
 /// work in flight. `generation` is the incarnation the verdict named, the one
-/// the Backup flow from it last heard before the verdict.
-fn act(ctx: &Arc<RouterCtx>, ordinal: &str, at_ms: i64, generation: Option<u64>) {
-    ctx.dead_verdicts.acted(ordinal);
+/// the Backup flow from it last heard before the verdict, `run` the run of
+/// that flow's puller then.
+fn act(ctx: &Arc<RouterCtx>, ordinal: &str, told: Told, generation: Option<u64>, run: Option<u64>) {
+    ctx.dead_verdicts.acted(ordinal, generation, run);
     if !take_over_read_dead(ctx, ordinal, generation) {
         return;
     }
     tracing::info!(
         node = observe::node(),
         worker = %ordinal,
-        at_ms,
+        seq = ?told.seq(),
         "a proxy reads the worker dead and its replication stream confirms it: its in-flight calls are taken over"
     );
 }
 
+/// Ask the Backup flow from `ordinal` to confirm it dead, as a notice's
+/// verdict is, for `routed`, a message a proxy routed here for one of its
+/// calls while this node does not hear it, held until the confirmation ends;
+/// the wait pending for it, if any, stands for this one. Whether `routed` is
+/// held: `false` past [`HELD_MAX`], or on a node that pulls no stream.
+pub(super) fn confirm_routed(ctx: &Arc<RouterCtx>, ordinal: &str, routed: CallEvent) -> bool {
+    let Some(streams) = &ctx.peer_streams else { return false };
+    let (started, held) = ctx.dead_verdicts.start_pending(ordinal, Told::Routed, Some(routed));
+    if started {
+        confirm(ctx, streams.clone(), ordinal.to_string(), Told::Routed);
+    }
+    held
+}
+
+/// Whether a confirmation of `ordinal`'s death is pending here.
+pub(super) fn confirming(ctx: &RouterCtx, ordinal: &str) -> bool {
+    ctx.dead_verdicts.is_pending(ordinal)
+}
+
 /// Act on the verdict on `ordinal` once the Backup flow from it confirms it,
 /// read from now; a frame from it after now makes the verdict a misread.
-fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String, at_ms: i64) {
+fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String, told: Told) {
     let task_ctx = ctx.clone();
     let since = Instant::now();
+    let run = streams.backup_run(&ordinal);
     let confirm: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> = Box::pin(
         async move {
-            let generation = streams.heard_generation(&ordinal);
-            let confirmed = streams.confirms_dead(&ordinal, since).await;
-            task_ctx.dead_verdicts.end_pending(&ordinal);
+            let (generation, confirmed) = match told {
+                Told::Notice { .. } => (
+                    streams.heard_generation(&ordinal),
+                    streams.confirms_dead(&ordinal, since).await,
+                ),
+                Told::Routed => (
+                    streams.written_generation(&ordinal),
+                    streams.confirms_writer_dead(&ordinal, since).await,
+                ),
+            };
+            let Pending { noticed, held } = task_ctx.dead_verdicts.end_pending(&ordinal);
             if confirmed {
-                act(&task_ctx, &ordinal, at_ms, generation);
+                act(&task_ctx, &ordinal, told, generation, run);
+                for event in held {
+                    let _ = task_ctx.reentry_tx.send(event);
+                }
+                return;
+            }
+            for event in &held {
+                super::one_owner::leave(&task_ctx, event, &ordinal).await;
+            }
+            if !noticed {
+                tracing::debug!(
+                    node = observe::node(),
+                    worker = %ordinal,
+                    "a message routed here for the worker's call while it speaks on its replication stream: nothing is taken over"
+                );
                 return;
             }
             task_ctx.metrics.bump_dead_verdict_unconfirmed();
             tracing::info!(
                 node = observe::node(),
                 worker = %ordinal,
-                at_ms,
+                seq = ?told.seq(),
                 "a proxy reads the worker dead while it speaks on its replication stream: nothing is taken over"
             );
         },
@@ -218,22 +388,13 @@ fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String
     ctx.dispatcher.track(task.abort_handle());
 }
 
-/// Whether `received` verifies under `key` and is fresh at `now_ms`, within
-/// `fresh_ms` either way.
-fn verify(
-    key: Option<&SigningKey>,
-    received: &ReceivedNotice,
-    now_ms: i64,
-    fresh_ms: i64,
-) -> Result<(), Refusal> {
+/// Whether `received` verifies under `key`.
+fn verify(key: Option<&SigningKey>, received: &ReceivedNotice) -> Result<(), Refusal> {
     let key = key.ok_or(Refusal::NoKey)?;
     let signature = received.signature.as_deref().ok_or(Refusal::Unsigned)?;
     let fields = received.notice.signed_fields();
     if !key.verify(&fields.each_ref().map(Vec::as_slice), signature) {
         return Err(Refusal::BadSignature);
-    }
-    if now_ms.saturating_sub(received.notice.at_ms).saturating_abs() > fresh_ms {
-        return Err(Refusal::Stale);
     }
     Ok(())
 }

@@ -11,8 +11,12 @@ use tokio::sync::{mpsc, oneshot};
 pub enum Attempt {
     /// The peer took the connection: the stream is open.
     Connected,
-    /// The connect was refused, found no address, or ran out its bound.
+    /// The connect was refused or ran out its bound.
     Failed,
+    /// No lookup found the peer's address within the connect bound, and none
+    /// was kept from an earlier one: nothing was tried, so nothing is read of
+    /// the peer.
+    Unresolved,
 }
 
 /// Asks a running puller for one connect at once. Cheap to clone.
@@ -97,7 +101,7 @@ impl Asks {
 
     /// Answer every request held with how the connect went.
     pub(super) fn answer(&mut self, attempt: Attempt) {
-        self.failed = attempt == Attempt::Failed && !self.waiting.is_empty();
+        self.failed = attempt != Attempt::Connected && !self.waiting.is_empty();
         for reply in std::mem::take(&mut self.waiting) {
             let _ = reply.send(attempt);
         }

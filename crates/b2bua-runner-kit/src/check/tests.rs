@@ -30,6 +30,33 @@ fn a_start_bound_and_sync_cap_past_the_setup_budget_are_refused() {
 }
 
 #[test]
+fn a_drain_floor_under_its_accept_window_and_a_grace_under_the_window_and_a_decision_are_refused() {
+    let defaults = crate::drain_env::drain_from_lookup(|_| None).unwrap();
+    let decision = B2buaConfig::default().call_control_timeout();
+    let mut check = ConfigCheck::new();
+    check.drain_window_fits(&defaults, decision);
+    assert!(check.into_result().is_ok(), "the defaults hold: 2600 ≤ 2600, 2600 + 5000 ≤ 8000");
+
+    let drain = b2bua::drain::DrainBounds {
+        floor: Duration::from_millis(2_599),
+        grace: Duration::from_millis(7_599),
+        ..defaults
+    };
+    let mut check = ConfigCheck::new();
+    check.drain_window_fits(&drain, decision);
+    let refusal = check.into_result().expect_err("both relations are broken");
+    for named in [
+        "2 violations",
+        "B2BUA_DRAIN_MIN_MS=2599",
+        "B2BUA_DRAIN_ACCEPT_MS=2600",
+        "B2BUA_DRAIN_GRACE_MS=7599",
+        "B2BUA_CALL_CONTROL_TIMEOUT_MS=5000",
+    ] {
+        assert!(refusal.contains(named), "{named} missing from: {refusal}");
+    }
+}
+
+#[test]
 fn an_open_timeout_under_the_idle_timeout_and_a_cap_under_four_are_named_in_one_refusal() {
     let puller = PullerConfig { idle_timeout_ms: 3000, ..PullerConfig::default() };
     let serve = ServeConfig {

@@ -95,6 +95,34 @@ fn a_quoted_value_keeps_its_separators() {
     assert_eq!(w.as_str(), r#";reason="a;b,c";next=1"#);
 }
 
+/// A value built from text reads back strictly as that text, whatever byte it
+/// holds: every printable byte, SP and HTAB, an empty value, a bracketed run.
+#[test]
+fn a_text_value_reads_back_strictly_as_itself() {
+    let bytes = (0x20u8..0x7f).chain(std::iter::once(b'\t')).map(|b| format!("a{}b", b as char));
+    let values: Vec<String> = bytes.chain(["".into(), "[x]".into(), "\\\"".into()]).collect();
+    for v in values {
+        let mut w = Wire::new();
+        Params::new().with("x", ParamValue::text(v.as_str())).render(&mut w);
+        let read =
+            strict(w.as_str()).unwrap_or_else(|e| panic!("{:?} reads back: {e}", w.as_str()));
+        assert_eq!(read.value("x"), Some(v.as_str()), "{:?}", w.as_str());
+    }
+}
+
+/// A value built from text is a token exactly when every byte is a token
+/// character.
+#[test]
+fn a_text_value_is_a_token_only_when_every_byte_is_a_token_character() {
+    assert_eq!(
+        ParamValue::text("z9hG4bK.1-a_b!%*+`'~"),
+        ParamValue::Token("z9hG4bK.1-a_b!%*+`'~".into())
+    );
+    for v in ["a/b", "a:b", "a@b", "[x]", "a{b}", ""] {
+        assert_eq!(ParamValue::text(v), ParamValue::Quoted(v.into()), "{v:?}");
+    }
+}
+
 #[test]
 fn set_replaces_in_place_and_append_keeps_position() {
     let mut p = header_params(";branch=z1;rport");

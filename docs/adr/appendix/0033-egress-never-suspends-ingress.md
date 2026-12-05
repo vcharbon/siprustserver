@@ -77,7 +77,10 @@ cannot.
 The b2bua worker's two loops, the transaction owner (recv, timer wheel,
 sweep) and the router, state theirs the same way (`sip_txn::LoopPulse`,
 `b2bua::loops`): one on a piece of work past `B2BUA_LOOP_STALL_MS` turns
-`/ready` and `/healthz` to 503 and raises `b2bua_loop_stalled{loop}`. One
+`/ready` and `/healthz` to 503 and raises `b2bua_loop_stalled{loop}`;
+`/healthz` counts only the time the control thread ran
+(`Awake::ran_since_on_its_runtime`), so a process frozen whole reads live at
+its thaw while `/ready` keeps the wall-clock age. One
 still on it past `B2BUA_LOOP_EXIT_MS`, read on two polls in a row, exits the
 process non-zero, as a loop task that ends does: after the limiter release
 flush and the CDR close, each on its own task and its own bound, the runtime

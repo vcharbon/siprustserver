@@ -199,7 +199,10 @@ stops immediately (ADR-0055 §6).
 |---|---|
 | The two owners of a call are lost together | The call is lost. The endpoints end their dialogs with their own timers. |
 | The two proxies are lost together | The service address is unreachable until one proxy returns. |
-| A primary stays down longer than the lifetime of a copy (`B2BUA_REBOOT_BUDGET_SEC`, 600 s) and no request arrives for a call | The backup ends its copy of that call and writes the CDR. A later request for the call gets 481. |
+| A primary stays down longer than the lifetime of a copy (`B2BUA_REBOOT_BUDGET_SEC`, 600 s) and no request arrives for a call | The backup ends its copy of that call and writes the CDR if the primary left the slice, or if the backup reads it dead and its endpoint reads not ready (ADR-0055 §5). The CDR ends at that instant, not at the real end of the call. A later request for the call gets 481. |
+| The backup reads a primary dead, and the endpoint of the primary reads ready when the lifetime of a copy ends | The backup drops its copy with no CDR: the primary can still serve the call. If the backup ended the call for the primary in that time, that CDR is lost (ADR-0047 D8). |
+| A primary is alive, its link to its backup is cut from the dead verdict until the lifetime of a copy ends, and its endpoint reads not ready at that instant | The backup takes the primary for lost and writes a CDR for the call, which can be the second. When the link returns, the delete of the backup reaches the primary, which drops a copy of the call that it still serves (ADR-0047 D8). |
+| A primary read dead restarts in its pod (same pod, same address), and the lifetime of a copy of a call it took back ends in the seconds before the backup hears it again | The backup writes a CDR and deletes its copy. The primary drops the call, and the next request for it gets 481 (ADR-0047 D8). A pod created again under a new UID does not have this risk. |
 | A worker is lost before it published a CDR | That CDR is lost. The worker keeps CDRs in memory until it publishes them, and drops new ones when its queue is full. The queue of the broker has a maximum length and drops its oldest record. Counters show the loss at each stage. |
 | The decision backend is fully down | New calls are refused with 503. Calls in progress continue. |
 | The limiter is down | Calls are admitted without a count. The limiter fails open. |
@@ -225,9 +228,9 @@ All values are the defaults.
 
 | Incident | How the pool sees it | What it does | The parties see |
 |---|---|---|---|
-| Planned exit: rolling update, drain, scale-down | The worker gets SIGTERM, or sees its own endpoint withdrawn. | It serves its calls until its backups hold them or the calls end, for 5 s at most. Then it sends its last limiter releases and CDRs, and exits (ADR-0031). A worker with no call exits immediately. | Nothing, for a call that a backup holds. |
+| Planned exit: rolling update, drain, scale-down | The worker gets SIGTERM, or sees its own endpoint withdrawn. | It serves its calls until its backups hold them or the calls end, for 8 s at most. Then it stops its turns, sends its last limiter releases and CDRs, waits up to 3 s for its backups to read its last writes, and exits (ADR-0031). A worker with no call exits immediately. | Nothing, for a call that a backup holds. |
 | Worker Service deleted and created again | All endpoints leave the slice at the same time, the endpoint of each worker included. | No worker drains and no backup takes over. Each worker keeps its calls. Until the endpoints return, the proxy has no worker to route a new call to and answers it 503, and it drops an in-dialog request (BYE, re-INVITE) unanswered (ADR-0031). A peer that fails during the gap is taken over only when the endpoints return. | New calls get a 503 for the time of the gap. An in-dialog request goes through on a retransmission after the endpoints return, before the client's transaction timeout (Timer F or B, 32 s); a longer gap fails it, and a selector that matches no pod keeps the gap open. |
-| Worker killed or node lost | The probe of the proxy reads it dead in 2.6 to 3.6 s. Each backup confirms on its own replication stream. | The backup takes over the calls with work in flight, 6 to 8 s at most after the verdict. A quiet call moves on its next request (ADR-0047). | Retransmissions, then the call continues. |
+| Worker killed or node lost | The probe of the proxy reads it dead in 2.6 to 3.6 s. Each backup confirms on its own replication stream. | The backup takes over the calls with work in flight once its stream confirms the death: one connect bound (2 s) after the verdict, 5.6 s after the last answer at the defaults, since the idle bound is below the shortest verdict (checked at render) and the stream went idle before it, counted in the time the backup ran (ADR-0045). A call still in setup past the 4 s re-ask start bound gets a bare 503 and the caller's SBC reroutes (ADR-0070). A quiet call moves on its next request (ADR-0047). | Retransmissions, then the call continues. |
 | Worker slow: its probe answers arrive between 1.6 s and 2 s after the probe | The proxy reads it slow in 2.6 to 3.6 s, and alive after three answers in time. | Nothing is taken over. The worker keeps its calls and gets no new call (ADR-0069). | Slower answers from that worker. |
 | Worker slow, then killed | The proxy reads it dead at most 3.6 s after the last answer it received from it, 3 s after a late one (the slow window and one probe interval). | As for a kill. | As for a kill. |
 | Worker slow, then restarted | Its first answer in time names a new identity: the proxy reads it dead. | As for a kill. | As for a kill. |
@@ -250,6 +253,27 @@ shorter than the planned exit.
 
 A call with nothing in flight needs no action at the loss of its primary. The backup takes it
 when its next request arrives. This prevents a burst of traffic on each failover.
+
+### A lost node
+
+The chart makes the worker pods tolerate the taints `node.kubernetes.io/unreachable` and
+`node.kubernetes.io/not-ready` with no time limit. A node whose kubelet stops reporting while
+its worker runs (a kubelet stopped, its certificate expired, the control plane cut off from the
+node) never evicts that worker: the worker keeps serving its calls. The chart refuses a worker
+toleration of those taints with another effect or a time limit, and a worker toleration with no
+key or of `node.kubernetes.io/out-of-service`, which would keep the pod of a lost node forever.
+
+Kubernetes keeps the pod of a worker on a lost node until the node is deleted, the node gets
+the taint `node.kubernetes.io/out-of-service`, or the pod is force-deleted. Until then the
+worker stays a member: its endpoint reads not ready, and no backup sees it leave. A backup
+that reads it dead writes the CDRs of its quiet calls, and of the calls that the backup ended
+for it, only when each copy reaches its lifetime, 600 s after its last change. When the
+worker leaves, its backups discharge at once each call it left ended, and a call that a backup
+ends later gets its CDR at its end (ADR-0047 D8).
+
+Power the node off, or confirm that it is off, before you delete the node, taint it or
+force-delete the pod. A worker that still runs after its pod is gone serves calls that its
+backups serve too.
 
 ## What you must provide
 
@@ -288,8 +312,9 @@ when its next request arrives. This prevents a burst of traffic on each failover
 | `B2BUA_REPL_BACKLOG_HIGH_ENTRIES`, `_HIGH_AGE_MS` | 10 000, 5 000 | The backlog above which a new call gets no backup. |
 | `B2BUA_REPL_BACKLOG_LOW_ENTRIES`, `_LOW_AGE_MS` | 1 000, 1 000 | The backlog below which a new call gets a backup again. |
 | `B2BUA_REBOOT_BUDGET_SEC` | 600 | The lifetime of a copy that no write refreshes. |
-| `B2BUA_DRAIN_GRACE_MS` | 5 000 | The longest time a planned exit waits for its calls. |
-| `B2BUA_DRAIN_MIN_MS` | 1 000 | The shortest planned exit of a worker whose backups hold its calls. |
+| `B2BUA_DRAIN_GRACE_MS` | 8 000 | The longest time a planned exit waits for its calls: the accept window and one routing decision at least. |
+| `B2BUA_DRAIN_ACCEPT_MS` | 2 600 | How long a draining worker still accepts a new call; a later one gets the bare 503. No exit comes earlier. |
+| `B2BUA_DRAIN_MIN_MS` | 2 600 | The shortest planned exit of a worker whose backups hold its calls; at least the accept window. |
 
 A worker checks the relations between these values when it starts. If one relation fails, the
 worker does not start and names each value involved. [TUNING.md](../TUNING.md) gives each
@@ -299,7 +324,7 @@ relation and the effect of a higher or lower value.
 
 | Metric | Read it as |
 |---|---|
-| `b2bua_repl_outbox_released_total{reason}` | `applied` is the Guaranteed path. `capped` counts round trips slower than the sync cap. `backup_lost` and `no_live_backup` count effects that had no backup to wait for. `call_released` counts the effects of a call that the worker released. |
+| `b2bua_repl_outbox_released_total{reason}` | `applied` is the Guaranteed path. `capped` counts round trips slower than the sync cap. `backup_lost` and `no_live_backup` count effects that had no backup to wait for. `call_released` counts the effects of a call that the worker released. `superseded` counts the entries of a call its backup served meanwhile (a takeover over a frozen worker, a discharge by the backup): no SIP, limiter release or outside request of their turns left. |
 | `b2bua_repl_calls_unbacked` | Live calls with no backup. Zero in normal operation. |
 | `b2bua_repl_serving_flows{state}` | Replication streams: `live`, `stale`, `down`. Alert on `stale`. |
 | `b2bua_repl_backup_shed_total{bound}` | Copies that a backup refused at its ceiling: `calls` or `rss`. |
@@ -307,6 +332,9 @@ relation and the effect of a higher or lower value.
 | `b2bua_drain_exits_total{reason}` | How each planned exit ended. `caught_up` and `quiescent` are the transparent ones. |
 | `b2bua_clock_wall_divergence_ms` | The drift of the wall clock of the host against its monotonic clock. A step of the host clock shows here. The worker warns above 500 ms. |
 | `b2bua_cdr_dropped_total{reason}` | CDRs that a worker did not deliver, by reason. `close_deadline` counts the CDRs that the exit bound cut. |
+| `sip_proxy_worker_health{state="dead"}` | 1 for each worker that a proxy reads dead and still routes. Alert when it stays 1 for 120 s: `min_over_time(sip_proxy_worker_health{state="dead"}[2m]) == 1`. A worker whose endpoint reads not ready leaves this series: see the next row. |
+| `b2bua_repl_peers_pulled_not_ready` | Peers that a worker keeps while their endpoint reads not ready. Alert when it stays above 0 for 120 s: `min_over_time(b2bua_repl_peers_pulled_not_ready[2m]) > 0`. Most often a lost node whose pod stays. See [A lost node](#a-lost-node). |
+| `b2bua_repl_reap_read_dead_discharged_total{kind}` | Copies that a backup ended at their lifetime, with their CDR, because it reads their primary dead and not ready: `ghost`, a call that no worker ended; `deferred_terminal`, a call that the backup ended for its primary. |
 | `b2bua_new_calls_total{reason="discharged"}` | New INVITEs refused because a peer ended a call with the same Call-ID and From tag after a stuck poll. A rise follows a query of death on a peer. |
 
 ## How the guarantee is proven

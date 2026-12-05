@@ -175,7 +175,7 @@ tolerated (§3).
     | `net_loss` | fault | netem loss on one pod for `duration_s` |
     | `tcp_reset` | fault | reset new TCP connections to one pod's port for `duration_s` |
     | `cpu_starve` | fault | cap the CPU of one pod (pick `one`) or all (pick `all`) for `duration_s` |
-    | `node_stop` | fault | stop the nodes `node_selector` names, or the node that hosts a pod of the selector; start them at heal; with `internal_vip`, time the withdrawal of the VIPs' routes |
+    | `node_stop` | fault | stop the nodes `node_selector` names, or the node that hosts a pod of the selector; start them at heal, each at the kubelet address inject recorded; with `internal_vip`, time the withdrawal of the VIPs' routes |
     | `partition` | fault | cut the network between the targets and their peers for `duration_s` (Chaos Mesh); by default one worker from the others, the replication link |
     | `sip_loss` | fault | netem loss, duplication and delay on one pod's SIP datagrams only, for `duration_s` |
     | `io_stall` | fault | delay the file operations of one pod's volume for `duration_s` (Chaos Mesh) |
@@ -251,11 +251,14 @@ made. A run profile joins the two.
    `protocol_anomaly`) and an `unexpected_ending` after answer take no budget
    by default: an established call is what HA protects, and a call answered
    where the treatment should have refused it is a treatment that stopped
-   working. A budget may allow in-dialog impacts by class and detail
-   (`in_dialog`) only for a fault whose stated mechanism outlasts an
+   working. A budget may allow in-dialog impacts by class and detail, or the
+   detail's leading words such as an RFC audit finding's rule id
+   (`in_dialog`), only for a fault whose stated mechanism outlasts an
    in-dialog transaction's timeout (a total outage) or reorders a dialog's
-   requests, which an RFC-compliant receiver refuses (RFC 3261 §12.2.2),
-   each impact charged to the window holding its instant. One exception for the unexpected ending: a catalog
+   requests, which an RFC-compliant receiver refuses (RFC 3261 §12.2.2), or
+   for a split residual the budget bounds by a call count (a whole-process
+   freeze over an answer not yet replicated, ADR-0055 appendix), each impact
+   charged to the window holding its instant. One exception for the unexpected ending: a catalog
    leg declared `after_consult` opens only after an in-dialog consult of a
    decision service that another leg (`by`) asks for, and the catalog states
    the answers the consult's contract gives `by` when that service fails
@@ -541,7 +544,9 @@ made. A run profile joins the two.
    `first_provisional_at_ms`, `trying_at_ms`, `setup_ended_at_ms`,
    `answered_at_ms`, `ended_at_ms`, `phase_reached`, `final_code`, `reason`,
    `retry_after_s`, `ending`, `early_media`, `failures`, `legs`) and never a
-   judgement. The first provisional is the first past 100 Trying, which is
+   judgement, but for one reading of the generator's own: its `failures` are
+   the caller's failures a loss its call recorded does not explain (ADR-0071).
+   The first provisional is the first past 100 Trying, which is
    the next hop's own acknowledgement (RFC 3261 §8.2.6.1), so it measures the
    setup; `trying_at_ms` is that 100, which is what stops the caller's
    retransmissions; `retry_after_s` is

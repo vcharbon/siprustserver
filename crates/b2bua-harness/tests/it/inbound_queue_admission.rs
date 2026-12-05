@@ -17,10 +17,12 @@ use std::time::Duration;
 use b2bua::admission::Class;
 use b2bua::ingress_brake::IngressBrakeConfig;
 use b2bua::new_calls::Refusal;
-use b2bua_harness::{send_backlog, settle_until, B2buaScene, B2buaSut, BurstAnswers, InboundPace};
+use b2bua_harness::{
+    send_backlog, settle_until, signed_probe, B2buaScene, B2buaSut, BurstAnswers, InboundPace,
+};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use scenario_harness::{Agent, Dialog};
-use sip_message::generators::{InDialogMethod, OutOfDialogMethod};
+use sip_message::generators::InDialogMethod;
 use sip_message::header::{Reason, RetryAfter};
 use sip_message::worker_report::{self, Readiness};
 use tokio::time::Instant;
@@ -131,8 +133,7 @@ async fn reinvited(s: &B2buaScene, dialog: &mut Dialog) {
 
 /// The acceptance alice's out-of-dialog OPTIONS reads, answered `200`.
 async fn readiness(s: &B2buaScene) -> Option<Readiness> {
-    let mut options =
-        s.alice.request(OutOfDialogMethod::Options, &s.bob).through(s.b2bua.addr).send().await;
+    let mut options = signed_probe(&s.alice, &s.bob).through(s.b2bua.addr).send().await;
     let resp = options.expect(200).await;
     worker_report::readiness(&resp)
 }

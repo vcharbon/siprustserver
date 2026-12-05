@@ -23,9 +23,28 @@ pub(super) fn early_media(cid: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// The SUT every side's endpoint crosses datagrams with.
+pub(super) fn sut() -> SocketAddr {
+    "192.0.2.9:5060".parse().unwrap()
+}
+
+/// The lane of `side`'s endpoint, as the mux names it.
+pub(super) fn lane(side: Side<'_>) -> Lane {
+    match side {
+        Side::Caller => Lane::new("192.0.2.1:5060".parse().unwrap(), Some("alice"), None),
+        Side::Leg(role) => Lane::new("192.0.2.2:5070".parse().unwrap(), Some(role), Some(role)),
+    }
+}
+
+/// The wire's tap, as each side's endpoint crosses datagrams with the SUT.
+pub(super) fn side_tap(wire: &CallWire) -> impl Fn(Side<'_>, Dir, &Datagram<'_>) {
+    let tap = wire.tap();
+    move |side, dir, d| tap(&lane(side), sut(), dir, d)
+}
+
 /// Hand `events` to the wire's tap in order; the facts after the last.
 pub(super) fn feed(wire: &CallWire, events: &[(Side<'_>, Dir, Vec<u8>)]) -> WireFacts {
-    let tap = wire.tap();
+    let tap = side_tap(wire);
     for (side, dir, raw) in events {
         tap(*side, *dir, &Datagram::sniff(raw));
     }
@@ -42,7 +61,7 @@ pub(super) fn feed(wire: &CallWire, events: &[(Side<'_>, Dir, Vec<u8>)]) -> Wire
 async fn the_setup_facts_are_read_from_the_caller_side() {
     let clock = Clock::test_at(1_000);
     let wire = CallWire::new(clock.clone());
-    let tap = wire.tap();
+    let tap = side_tap(&wire);
     tap(
         Side::Caller,
         Dir::Out,
@@ -132,7 +151,7 @@ async fn in_dialog_finals_are_failures_and_the_bye_is_kept() {
     assert_eq!(f.answered_at_ms, Some(0));
     assert_eq!(
         f.failures,
-        vec![WireFailure { at_ms: 0, method: "INVITE".into(), code: Some(481) }]
+        vec![WireFailure { at_ms: 0, method: "INVITE".into(), code: Some(481), placed: None }]
     );
     assert!(f.saw_481);
     assert_eq!(f.bye, Some(Some(200)));
@@ -169,13 +188,46 @@ async fn each_leg_keeps_its_first_final() {
     assert!(f.legs[1].cancelled);
 }
 
+/// Each leg keeps the Call-ID of the INVITE that opened it and the first
+/// value of each named header that INVITE carried, cut to its bound; a header
+/// it lacks is not stated.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn each_leg_keeps_its_call_id_and_the_named_headers() {
+    let names: Arc<[String]> = Arc::from(["X-Call-Ref".to_string(), "X-Absent".to_string()]);
+    let wire = CallWire::new(Clock::test_at(0)).with_leg_headers(names);
+    let long = "r".repeat(LEG_HEADER_VALUE_MAX + 20);
+    let extra = "X-Call-Ref: ref-1\r\nX-Call-Ref: ref-2\r\n";
+    let f = feed(
+        &wire,
+        &[
+            (Side::Leg("bob"), Dir::In, msg("INVITE sip:p@h SIP/2.0", "b1", "1 INVITE", "", extra)),
+            (
+                Side::Leg("bob2"),
+                Dir::In,
+                msg(
+                    "INVITE sip:q@h SIP/2.0",
+                    "b2",
+                    "1 INVITE",
+                    "",
+                    &format!("X-Call-Ref: {long}\r\n"),
+                ),
+            ),
+        ],
+    );
+    assert_eq!(f.legs[0].call_id.as_deref(), Some("b1"));
+    assert_eq!(f.legs[0].headers, vec![("X-Call-Ref".to_string(), "ref-1".to_string())]);
+    assert_eq!(f.legs[1].call_id.as_deref(), Some("b2"));
+    assert_eq!(f.legs[1].headers[0].1.len(), LEG_HEADER_VALUE_MAX);
+}
+
 /// Once the verdict resolved, the teardown's CANCEL, the 487 it draws and a
 /// leg's late final change no setup fact; the BYE is still followed.
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn sealed_setup_facts_ignore_the_teardown() {
     let wire = CallWire::new(Clock::test_at(0));
-    let tap = wire.tap();
+    let tap = side_tap(&wire);
     tap(
         Side::Caller,
         Dir::Out,
@@ -234,7 +286,7 @@ async fn a_challenged_invite_retried_restarts_the_setup() {
     );
     let meta = crate::outcome::RecordMeta { run: "r", source: "s", stream: "m", shape: "x" };
     let ok = crate::CallOutcome::Ok { branch: "answered" };
-    let r = crate::outcome::build(&meta, &f, &ok, 1).unwrap();
+    let r = crate::outcome::build(&meta, &f, &ok, 1, &Default::default()).unwrap();
     assert_eq!((r["ending"].as_str(), r["final_code"].as_u64()), (Some("answered"), Some(200)));
     assert_eq!(r["failures"], serde_json::json!([]));
 }
@@ -316,11 +368,11 @@ async fn a_leg_s_own_failed_in_dialog_request_is_a_failure_of_the_leg() {
     let leg = &f.legs[0];
     assert_eq!(
         leg.failures,
-        vec![WireFailure { at_ms: 9_000, method: "REFER".into(), code: Some(503) }]
+        vec![WireFailure { at_ms: 9_000, method: "REFER".into(), code: Some(503), placed: None }]
     );
     assert_eq!(
         leg.unanswered(),
-        vec![WireFailure { at_ms: 9_000, method: "INFO".into(), code: None }]
+        vec![WireFailure { at_ms: 9_000, method: "INFO".into(), code: None, placed: None }]
     );
 }
 
@@ -363,7 +415,7 @@ async fn a_request_pending_at_the_seal_is_settled_by_its_later_final() {
     assert_eq!(f.unanswered(), vec![]);
     assert_eq!(
         f.failures,
-        vec![WireFailure { at_ms: 7_500, method: "UPDATE".into(), code: Some(491) }]
+        vec![WireFailure { at_ms: 7_500, method: "UPDATE".into(), code: Some(491), placed: None }]
     );
     assert_eq!(f.bye, Some(None), "the BYE stays as the seal left it");
     assert!(f.teardown_released);

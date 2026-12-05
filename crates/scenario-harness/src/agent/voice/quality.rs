@@ -2,7 +2,7 @@
 //! measure is judged against it: the cut at the start of a stream against
 //! its own window, the longest silence in the middle as one hole, and the
 //! loss in the middle by its share of what was owed past the cut, judged
-//! only past the milliseconds that pass unnoticed (ADR-0072 §11).
+//! only past the milliseconds that pass unnoticed (ADR-0079 §11).
 
 use std::time::Duration;
 

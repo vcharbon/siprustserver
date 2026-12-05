@@ -41,7 +41,7 @@ async fn serve_one_reclaim_flow(net: &Arc<SimulatedReplicationNetwork>, at: Sock
             matches!(pulled, Some(Frame::PullRequest { partition: Partition::Pri, .. })),
             "the Reclaim flow opens first: {pulled:?}"
         );
-        conn.send(Frame::Noop { at: Watermark::new(1, 0) }).await.unwrap();
+        conn.send(Frame::noop(Watermark::new(1, 0))).await.unwrap();
         while conn.recv().await.is_some() {}
     });
 }

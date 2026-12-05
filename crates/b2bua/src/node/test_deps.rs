@@ -40,5 +40,6 @@ pub(crate) fn test_deps(config: B2buaConfig, clock: Clock, seed: u64) -> B2buaDe
         capacity: None,
         generations: None,
         rewrite_notes: None,
+        release_on: None,
     }
 }

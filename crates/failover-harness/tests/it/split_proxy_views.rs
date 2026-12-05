@@ -2,24 +2,27 @@
 //! level `applied`. Instances A and B serve one address; each party's flow
 //! reaches one of them. The caller's flow and the backup's reach A; the
 //! callee's flow and the primary's reach B, so each instance relays both
-//! directions of the call and neither holds all of it. A reads the primary
-//! dead and tells the backup; B reads it alive. The replication stream stays
-//! open, so the told verdict takes nothing over (ADR-0047 D1).
+//! directions of the call and neither holds all of it. Behind a two-plane
+//! partition (ADR-0014) the replication between the two workers is cut, A
+//! reads the primary dead and tells the backup, and B reads it alive. The
+//! backup's stream confirms the verdict; the established call is quiet, so
+//! the verdict takes nothing over (ADR-0047 D1).
 //!
 //! The callee's BYE crosses B to the primary while the caller's re-INVITE
 //! crosses A to the backup, whose copy takes the call over and relays the
-//! round to the callee. The primary ends the call. The callee, whose dialog
-//! its BYE ended, answers the relayed re-INVITE `481`; the copy then ends the
-//! round `487` to the caller and sends the callee a BYE, which it answers
-//! `481` too. The caller's `200` to the primary's BYE crosses A, which hands
-//! a response bound to a worker it reads dead to the backup, so the primary's
-//! BYE runs to its timeout while the caller answers each repeat.
+//! round to the callee, ahead of the `200` to the callee's BYE. The primary
+//! ends the call. The callee, which sent its BYE, answers the relayed
+//! re-INVITE `481`; the copy then ends the round `487` to the caller and sends
+//! the callee a BYE, which it answers `481` too. The replication heals. The caller's `200` to the primary's BYE
+//! crosses A, which hands a response bound to a worker it reads dead to the
+//! backup, so the primary's BYE runs to its timeout while the caller answers
+//! each repeat.
 //!
 //! Judged as a split (ADR-0055 §11): no leak, the call fully over on both
 //! nodes, one CDR, no copy left serving. The RFC findings two acting copies
 //! produce are accepted by the split's rows and listed: `W-split-ended-dialog`
-//! twice, the copy's re-INVITE and BYE into the callee's dialog its own BYE
-//! ended, each closed by the `481` it draws.
+//! once, the copy's BYE into the callee's dialog its own BYE ended, closed by
+//! the `481` it draws.
 //!
 //! Beyond the failover sweep: two front proxy instances with split worker views.
 
@@ -151,7 +154,7 @@ async fn a_bye_through_the_instance_reading_the_primary_alive_crosses_a_reinvite
 
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(pair.addr()).send().await;
     let mut uas = bob.receive("INVITE").await;
-    let (primary_ord, _) = worker_ordinals(uas.request());
+    let (primary_ord, bak_ord) = worker_ordinals(uas.request());
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
     uas.respond(200, "OK").with_sdp(ANSWER).await;
@@ -166,22 +169,25 @@ async fn a_bye_through_the_instance_reading_the_primary_alive_crosses_a_reinvite
     pair.assign(primary.sip_addr(), Instance::B);
     pair.assign(backup.sip_addr(), Instance::A);
 
+    fh.cut_streams(&primary_ord, &bak_ord);
     pair.a.set_health(&primary_ord, WorkerHealth::Dead);
     fh.strike(Incident::Split);
     fh.advance(Duration::from_millis(200)).await;
     assert_eq!(pair.b.health(&primary_ord), Some(WorkerHealth::Alive), "B reads it alive");
     assert_eq!(backup.metrics().dead_verdicts_taken_total(), 1, "A's verdict is told");
-    assert!(!backup.serves(&call_ref), "a told verdict takes nothing over");
+    assert_eq!(backup.metrics().dead_verdicts_unconfirmed_total(), 0, "the cut stream confirms it");
+    assert!(!backup.serves(&call_ref), "a quiet call is not taken over at the verdict");
 
     let mut bye = bob_dialog.bye().await;
     let mut round = dialog.request(InDialogMethod::Invite, Some(OFFER)).await;
-    alice.receive("BYE").await.respond(200, "OK").await;
     round.expect(100).await;
-    bye.expect(200).await;
+    alice.receive("BYE").await.respond(200, "OK").await;
     bob.receive("INVITE").await.respond(481, "Call/Transaction Does Not Exist").await;
+    bye.expect(200).await;
     round.expect(487).await;
     bob.receive("BYE").await.respond(481, "Call/Transaction Does Not Exist").await;
     assert_eq!(backup.metrics().repl_takeover_hydrated_total(), 1, "the copy took the round");
+    fh.heal(&primary_ord, &bak_ord);
 
     let entries = fh.sip_entries();
     let (lane_a, lane_b) = (format!("{VIP}#proxy-a"), format!("{VIP}#proxy-b"));
@@ -209,6 +215,6 @@ async fn a_bye_through_the_instance_reading_the_primary_alive_crosses_a_reinvite
         let finding = format!("W-split-ended-dialog [bob] dialog-ended: {method} ");
         fired.iter().any(|f| f.starts_with(&finding))
     };
-    let listed = fired.len() == 2 && accepted("INVITE") && accepted("BYE");
+    let listed = fired.len() == 1 && accepted("BYE");
     assert!(listed, "the two copies' findings: {fired:?}");
 }

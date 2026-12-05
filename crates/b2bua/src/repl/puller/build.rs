@@ -44,6 +44,9 @@ impl Puller {
             last_frame_at: None,
             last_frame_gen: None,
             last_write_gen: None,
+            router_age: None,
+            last_live_frame_at: None,
+            peer_addr: None,
         });
         (
             Self {
@@ -68,6 +71,9 @@ impl Puller {
                 held_meetings: Default::default(),
                 carried: Default::default(),
                 asks: None,
+                kept: Default::default(),
+                awake: Default::default(),
+                thaw: None,
             },
             status_rx,
         )

@@ -97,11 +97,16 @@ pub enum Refusal {
     /// one the call pinned (ADR-0073 §6): answered the bare 503 before any
     /// decision. Its call is born only to write its record.
     GenerationMissing,
+    /// The worker drains and its accept window has ended
+    /// ([`DrainBounds::accept`](crate::drain::DrainBounds::accept)): answered
+    /// the bare 503 before any decision. Its call is born only to write its
+    /// record.
+    Draining,
 }
 
 impl Refusal {
     /// Every reason, in exposition order.
-    pub const ALL: [Refusal; 19] = [
+    pub const ALL: [Refusal; 20] = [
         Refusal::BucketEmpty,
         Refusal::PanicElu,
         Refusal::CapacityCalls,
@@ -121,6 +126,7 @@ impl Refusal {
         Refusal::OnSight,
         Refusal::Discharged,
         Refusal::GenerationMissing,
+        Refusal::Draining,
     ];
 
     /// Stable `reason` label.
@@ -145,6 +151,7 @@ impl Refusal {
             Refusal::OnSight => "on_sight",
             Refusal::Discharged => "discharged",
             Refusal::GenerationMissing => "generation_missing",
+            Refusal::Draining => "draining",
         }
     }
 

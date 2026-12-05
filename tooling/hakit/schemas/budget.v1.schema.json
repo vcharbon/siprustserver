@@ -129,7 +129,7 @@
           },
           "class": { "enum": ["dialog_request_failed", "call_cut", "call_stranded", "protocol_anomaly"] },
           "detail": {
-            "description": "The impact's detail as the classifier writes it (`BYE no final`, `teardown never completed`), or `*` for any.",
+            "description": "The impact's detail as the classifier writes it (`BYE no final`, `teardown never completed`), or its leading words (an RFC audit finding's rule id, `dialog-cseq-skip`), or `*` for any.",
             "type": "string",
             "minLength": 1
           },

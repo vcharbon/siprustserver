@@ -68,7 +68,7 @@ with no exchange under way and not ended past the grace, the far leg open toward
 exchange is under way from its offer's send, or from the send of the later answer that opens
 it, until both ends know its outcome, plus the grace. Kept, it is not-forwarded, charged to the
 element, and gates a test that asserts; where the test measures it is counted in the media
-measure of its flow (ADR-0072 §11). Any other kept packet is dropped, a note.
+measure of its flow (ADR-0079 §11). Any other kept packet is dropped, a note.
 
 **Tolerance**:
 The slack of the rules that compare instants: the send interval against the timestamp step, the

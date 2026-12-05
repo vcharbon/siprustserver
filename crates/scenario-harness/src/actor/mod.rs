@@ -51,6 +51,7 @@ mod cseq_stream;
 mod delta;
 mod dialog_table;
 mod drive;
+mod early_provisionals;
 mod ending;
 mod endpoint;
 mod extensions;

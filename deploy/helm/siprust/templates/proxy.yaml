@@ -168,7 +168,8 @@ spec:
             - name: PROXY_HMAC_KEY
               valueFrom: { secretKeyRef: { name: {{ $hmacSecret }}, key: key } }
             {{- with $clusterKeySecret }}
-            # The workers' shared key the dead notice is signed with (ADR-0050 §3).
+            # The workers' shared key the proxy signs its health probes and its
+            # dead notices with (ADR-0050 §3, §12).
             - name: PROXY_CLUSTER_KEY
               valueFrom: { secretKeyRef: { name: {{ . }}, key: key } }
             {{- end }}

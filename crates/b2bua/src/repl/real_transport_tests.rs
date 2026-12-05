@@ -27,7 +27,7 @@ use tokio::sync::watch;
 use super::test_support::fwd;
 use super::{
     Changelog, FnPeerResolver, Puller, PullerConfig, ReplServer, ReplicatingCallStore,
-    ReplicationSupervisor, ServeConfig,
+    ReplicationSupervisor,
 };
 use crate::metrics::B2buaMetrics;
 use crate::store::{CallStore, PartitionRole, PutOpts};
@@ -37,17 +37,12 @@ use topology::{Peer, SimulatedMembership};
 // reclaimer (router + reclaim pipeline) over a real SIP endpoint + real repl TCP,
 // reclaiming VALID encoded `Call` bodies. The stream gates above stop at "body
 // landed in the store"; this reaches "call live + routable + keepalive re-armed".
-use std::collections::HashMap;
-
 use call::{TimerKey, TimerType};
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser, SipRequest};
-use sip_net::{BindUdpOpts, RealSignalingNetwork, SignalingNetwork};
-use topology::Membership;
 
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
-use crate::{B2buaCore, B2buaDeps, ReplicationSetup};
 
 const BAK: PartitionRole = PartitionRole::Backup;
 const PRI: PartitionRole = PartitionRole::Primary;
@@ -115,60 +110,8 @@ fn reclaim_body(primary: &str, backup: &str, cid: &str, clock: &Clock) -> (Strin
     (call.call_ref.clone(), body)
 }
 
-/// Spawn a FULL rebooting `B2buaCore` reclaimer (`self_ordinal`, incarnation 2)
-/// on a real SIP UDP endpoint, replicating over `repl_net`, pulling its single
-/// peer (`peer_ordinal` @ `peer_addr`). Returns the core + its repl store handle.
-/// Its supervisor bootstraps the peer and signals the REAL bulk reclaim
-/// — so a `serves()` true means the call went all the way through materialise,
-/// not just store-landing.
-async fn spawn_reclaimer_core(
-    self_ordinal: &str,
-    peer_ordinal: &str,
-    peer_addr: SocketAddr,
-    repl_net: &RealReplicationNetwork,
-    clock: &Clock,
-) -> (B2buaCore, Arc<ReplicatingCallStore>) {
-    let sip_net = RealSignalingNetwork::new();
-    let endpoint = sip_net.bind_udp(BindUdpOpts::new(loopback(), 256)).await.expect("bind sip udp");
-    let sip_port = endpoint.local_addr().port();
-
-    // Fresh empty store at a higher incarnation gen (the rebooted node).
-    let changelog = Changelog::new(2, clock.clone());
-    let store = Arc::new(ReplicatingCallStore::with_changelog(changelog, clock.clone()));
-    let addr_map: HashMap<String, SocketAddr> =
-        [(peer_ordinal.to_string(), peer_addr)].into_iter().collect();
-    let addr_resolver: crate::repl::AddrResolver =
-        Arc::new(FnPeerResolver(move |p: &Peer| *addr_map.get(&p.ordinal).expect("peer addr")));
-    let membership: Arc<dyn Membership> = Arc::new(SimulatedMembership::with_clock(
-        vec![Peer::new(peer_ordinal, peer_ordinal)],
-        clock.clone(),
-    ));
-    let setup = ReplicationSetup {
-        network: Arc::new(repl_net.clone()),
-        membership,
-        store: store.clone(),
-        listener: repl_net.listen(loopback()).await.unwrap(), // nobody pulls this node
-        addr_resolver,
-        incarnation_gen: 2,
-        puller: PullerConfig::default(),
-        serve: ServeConfig::default(),
-        replica: crate::node::replica::ReplicaConfig::default(),
-        write_path: Default::default(),
-        verdict: Default::default(),
-    };
-    let config = B2buaConfig {
-        self_ordinal: self_ordinal.into(),
-        sip_local_ip: "127.0.0.1".into(),
-        sip_local_port: sip_port,
-        keepalive_interval_sec: 300,
-        ..Default::default()
-    };
-    let deps = B2buaDeps {
-        replication: Some(setup),
-        ..crate::node::test_deps::test_deps(config, clock.clone(), 0xB2B1)
-    };
-    (B2buaCore::spawn(endpoint, deps).expect("one home"), store)
-}
+mod reclaimer;
+use reclaimer::spawn_reclaimer_core;
 
 /// Poll `f` until it returns `true` or the real-time budget elapses. Yields a
 /// short real sleep between polls so the puller/server background tasks run.

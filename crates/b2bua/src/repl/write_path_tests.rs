@@ -372,6 +372,7 @@ async fn a_backups_refusal_frame_leaves_the_primarys_call_without_a_backup() {
     let pull = Frame::PullRequest {
         proto_ver: PROTO_VER,
         caller: "B".into(),
+        server: "A".into(),
         identity: None,
         partition: Partition::Bak,
         since: Watermark::new(1, 0),

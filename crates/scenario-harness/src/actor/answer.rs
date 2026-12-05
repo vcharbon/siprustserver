@@ -227,6 +227,7 @@ pub(super) async fn apply_disposition(
     // from a previous initial (a reroute-retry to this actor) must not leak
     // into the policy snapshot. A retransmit re-inserts the same tags.
     st.early_provisionals.clear();
+    st.rerung = 0;
     st.unpracked.clear();
     st.offers.reset();
     st.ctx.anchor(&st.agent, "initialInvite", uas.request());
@@ -243,7 +244,7 @@ pub(super) async fn apply_disposition(
         }
         Disposition::RingThenAnswer { ring } => {
             uas.respond(180, "Ringing").try_send().await?;
-            st.early_provisionals.insert(String::new());
+            st.early_provisionals.sent(String::new());
             st.obs.record(Observation::LegEarly { leg: st.role }, now);
             st.pending_answer =
                 Some(Box::new(TimedAnswer { at: st.dwell(Dwell::Ring, ring), uas, fork: None }));
@@ -255,7 +256,7 @@ pub(super) async fn apply_disposition(
         // obligation).
         Disposition::RingThenSilent => {
             uas.respond(180, "Ringing").try_send().await?;
-            st.early_provisionals.insert(String::new());
+            st.early_provisionals.sent(String::new());
             st.obs.record(Observation::LegEarly { leg: st.role }, now);
             st.held_silent = Some(Box::new(uas));
         }
@@ -296,7 +297,7 @@ pub(super) async fn apply_disposition(
                 } else {
                     uas.respond(180, "Ringing").with_to_tag(tag).try_send().await?;
                 }
-                st.early_provisionals.insert((*tag).to_string());
+                st.early_provisionals.sent((*tag).to_string());
             }
             st.obs.record(Observation::LegEarly { leg: st.role }, now);
             let fork = ForkAnswer {
@@ -334,7 +335,7 @@ pub(super) async fn apply_disposition(
                 r = r.framed(st.media.framing(), st.answer_body());
             }
             r.try_send().await?;
-            st.early_provisionals.insert(String::new());
+            st.early_provisionals.sent(String::new());
             st.obs.record(Observation::LegEarly { leg: st.role }, now);
             answer_initial_invite(st, uas, None).await?;
         }
@@ -348,7 +349,7 @@ pub(super) async fn apply_disposition(
                 .try_send()
                 .await?;
             st.unpracked.insert(uas.dialog().local_tag().to_string(), now);
-            st.early_provisionals.insert(String::new());
+            st.early_provisionals.sent(String::new());
             st.obs.record(Observation::LegEarly { leg: st.role }, now);
             st.pending_prack_answer = Some(Box::new(uas));
         }

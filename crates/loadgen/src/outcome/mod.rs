@@ -11,24 +11,27 @@ pub mod record;
 pub mod sink;
 pub mod wire;
 
-pub use record::{build, RecordMeta};
+pub use record::{build, Produced, RecordMeta};
 pub use sink::{LogsTarget, OutcomeSink};
 pub use wire::{CallWire, WireFacts};
 
 use crate::class::CallOutcome;
 
-/// Write the record of a call that ran into `sink`; a call whose scenario sent
-/// no INVITE wrote none, a generator failure.
+/// Write the record of a call that ran into `sink`, and return it; a call
+/// whose scenario sent no INVITE wrote none, a generator failure.
 pub fn write_call(
     sink: &OutcomeSink,
     shape: &str,
     wire: &WireFacts,
     outcome: &CallOutcome,
     ended_at_ms: i64,
-) {
+    produced: &Produced<'_>,
+) -> Option<serde_json::Value> {
     let meta = RecordMeta { run: &sink.run, source: &sink.source, stream: &sink.stream, shape };
-    match build(&meta, wire, outcome, ended_at_ms) {
-        Some(record) => sink.write(record),
+    let record = build(&meta, wire, outcome, ended_at_ms, produced);
+    match &record {
+        Some(record) => sink.write(record.clone()),
         None => sink.generator_failure(shape, "no_invite"),
     }
+    record
 }

@@ -173,21 +173,18 @@ fn tag_flip_non_2xx(f: &rfc_rules::Finding) -> bool {
     tag_flip_status(f).is_some_and(|status| !(200..300).contains(&status))
 }
 
-/// A flip at the taker `lane` whose final carries the To tag of a
-/// provisional the loss model dropped on its way there from the emitter: the
-/// emitter showed that tag first (§17.2.1 holds).
-fn final_tag_lost(
-    dropped: &Dropped,
-    lane: &LaneKey,
-    f: &rfc_rules::Finding,
-    cid: &str,
-    _: &[Msg],
-) -> bool {
-    let Decision::Violated(rfc_rules::Evidence::UasTagFlipped { final_tag, .. }) = &f.decision
+/// A flip at the taker the loss facts explain
+/// ([`rfc_rules::loss::final_tag_of_a_lost_provisional`]), off the final's
+/// To tag and call.
+fn final_tag_lost(facts: &LossFacts, view: &view::BindView, f: &rfc_rules::Finding) -> Explanation {
+    let Decision::Violated(rfc_rules::Evidence::UasTagFlipped { final_tag, tag_flip_msg, .. }) =
+        &f.decision
     else {
-        return false;
+        return Explanation::NotExplained;
     };
-    dropped.provisional_to((lane, &f.emitter, cid), final_tag)
+    let Some(flipped) = view.msgs.get(*tag_flip_msg) else { return Explanation::NotExplained };
+    let ends = (f.emitter.as_str(), f.taker.as_str());
+    rfc_rules::loss::final_tag_of_a_lost_provisional(facts, ends, &flipped.call_id, final_tag)
 }
 
 fn no_to_tag_on_initial_request(f: &rfc_rules::Finding, _cid: &str) -> String {

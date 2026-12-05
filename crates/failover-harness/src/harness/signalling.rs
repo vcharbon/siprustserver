@@ -1,5 +1,6 @@
 //! The signalling-fabric fault verbs of [`FailoverHarness`]: a node cut off
-//! the SIP plane, or one whose every send lands late, while its process runs.
+//! the SIP plane, or off its inbound path, or one whose every send lands late,
+//! while its process runs.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
@@ -17,6 +18,9 @@ pub(super) struct SignallingFaults {
     /// is unreachable while its process keeps running and keeps firing its
     /// own timers.
     cut: Arc<Mutex<BTreeSet<SocketAddr>>>,
+    /// Cut off inbound: every send to one fails at its endpoint, except from
+    /// the sources it spares; what it sends crosses.
+    inbound: Arc<Mutex<BTreeMap<SocketAddr, BTreeSet<SocketAddr>>>>,
     /// Held: every send from one lands this much past the transit, so the
     /// node answers late while its process keeps up.
     slow: Arc<Mutex<BTreeMap<SocketAddr, Duration>>>,
@@ -27,11 +31,15 @@ impl SignallingFaults {
     /// runtime), with the hooks these faults act through.
     pub(super) fn fabric() -> (SimulatedSignalingNetwork, Self) {
         let faults = Self::default();
-        let cut = faults.cut.clone();
+        let (cut, inbound) = (faults.cut.clone(), faults.inbound.clone());
         let fault: SendFault = Arc::new(move |src: SocketAddr, dst: SocketAddr| {
             let cut = cut.lock().unwrap();
-            (cut.contains(&src) || cut.contains(&dst))
-                .then(|| format!("{src} is cut off the signalling fabric"))
+            if cut.contains(&src) || cut.contains(&dst) {
+                return Some(format!("{src} is cut off the signalling fabric"));
+            }
+            let inbound = inbound.lock().unwrap();
+            let spared = inbound.get(&dst)?;
+            (!spared.contains(&src)).then(|| format!("{dst} takes nothing from {src}"))
         });
         let slow = faults.slow.clone();
         let hold: SendDelay = Arc::new(move |src: SocketAddr, _: SocketAddr, _: &[u8]| {
@@ -54,6 +62,23 @@ impl FailoverHarness {
         self.mark(ordinal, None, "sip-partition", &format!("{addr} unreachable on the SIP plane"));
     }
 
+    /// **Cut every datagram addressed to `addr` off the signalling fabric,
+    /// except from `spared`**: the node's path from everyone else is lost,
+    /// one direction only, while what it sends crosses and its process runs.
+    /// The replication fabric is separate. Lifted by
+    /// [`restore_signalling`](Self::restore_signalling). Marker.
+    pub fn cut_signalling_inbound(
+        &mut self,
+        ordinal: &str,
+        addr: SocketAddr,
+        spared: &[SocketAddr],
+    ) {
+        let spared_set = spared.iter().copied().collect();
+        self.sip_faults.inbound.lock().unwrap().insert(addr, spared_set);
+        let detail = format!("{addr} takes datagrams only from {spared:?}");
+        self.mark(ordinal, None, "sip-inbound-cut", &detail);
+    }
+
     /// **Hold every datagram `addr` sends by `by`** on the signalling fabric:
     /// its answers, its probe answers included, arrive that late while its
     /// process keeps up with its work, as a node starved of CPU answers. What
@@ -67,6 +92,7 @@ impl FailoverHarness {
     /// Restore a signalling cut or hold. Marker.
     pub fn restore_signalling(&mut self, ordinal: &str, addr: SocketAddr) {
         self.sip_faults.cut.lock().unwrap().remove(&addr);
+        self.sip_faults.inbound.lock().unwrap().remove(&addr);
         self.sip_faults.slow.lock().unwrap().remove(&addr);
         self.mark(ordinal, None, "sip-heal", &format!("{addr} reachable again"));
     }

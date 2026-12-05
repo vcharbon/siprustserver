@@ -14,7 +14,7 @@
 //!
 //! The caller, who cannot tell which early dialog is attached, is charged
 //! `media-direction` before the answer only where no live early dialog of
-//! her leg lets her send (ADR-0072 §4): neither a returned dialog's earlier
+//! her leg lets her send (ADR-0079 §4): neither a returned dialog's earlier
 //! `P-Early-Media` nor, at a re-route, a failed attempt's dialog the caller
 //! was sent no 199 for charges her while another dialog lets her. None of
 //! her streams is waived for either.
@@ -27,7 +27,7 @@
 //! sets of streams never meet.
 //!
 //! The players' own records judge the relay apart from the media rules,
-//! which read the caller's leg from its own signalling alone (ADR-0072's
+//! which read the caller's leg from its own signalling alone (ADR-0079's
 //! appendix, Limits): the caller hears no stream a fork played while not
 //! attached, and every packet of each stream a fork played while attached,
 //! which the table lets cross; a fork hears no stream of the caller's but

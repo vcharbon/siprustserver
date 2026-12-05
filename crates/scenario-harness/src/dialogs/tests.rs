@@ -1,5 +1,11 @@
 //! The dialog table's verdicts, fed message by message.
 
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use rfc_rules::loss::{Datagram, Explanation, Fate, Ident, LossFacts, Marks, Side};
+use rfc_rules::Kind;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser, SipRequest, SipResponse};
 
@@ -7,8 +13,71 @@ use super::*;
 
 mod crossing;
 mod lossy;
+mod stamped;
 
 const CALL: &str = "c1@host";
+/// The address every request a test feeds the table is read from.
+const PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 5060);
+/// The UA the table belongs to.
+const UA: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2)), 5060);
+
+/// A lane's loss facts as a table test states them.
+#[derive(Default)]
+struct Lane {
+    /// The requests [`request`] builds (CSeq, method, From-tag, To-tag) of
+    /// which a copy was lost on its way from [`PEER`] to the UA, at places
+    /// 0, 1, … in order.
+    lost: Vec<(u32, &'static str, &'static str, &'static str)>,
+    /// The end the peer's record shows it learned of at place 100, after
+    /// every loss.
+    learned: Option<DialogEnd>,
+    /// The lane's place now, on a lane whose places the table stamps; on any
+    /// other, its record shows the first request above any arrive at place
+    /// 100, after every loss.
+    now: Option<Arc<AtomicU64>>,
+}
+
+impl LaneLosses for Lane {
+    fn facts(&self) -> LossFacts {
+        let copy = |(at, &(cseq, method, from, to)): (usize, &(u32, &str, &str, &str))| Datagram {
+            ident: Ident {
+                src: PEER.to_string(),
+                dst: UA.to_string(),
+                kind: Kind::Request { method: method.to_string() },
+                call_id: CALL.to_string(),
+                cseq,
+                cseq_method: method.to_string(),
+                branch: Some(format!("z9hG4bK-{cseq}{method}")),
+                from_tag: Some(from.to_string()),
+                to_tag: Some(to.to_string()),
+            },
+            marks: Marks::default(),
+            fate: Fate::Lost,
+            side: Side::Taker,
+            at: at as u64,
+        };
+        LossFacts { datagrams: self.lost.iter().enumerate().map(copy).collect() }
+    }
+
+    fn stamp(&self) -> Option<u64> {
+        self.now.as_ref().map(|now| now.load(Ordering::SeqCst))
+    }
+
+    fn end_known_at(&self, _: &SipRequest, end: DialogEnd) -> Option<u64> {
+        (self.now.is_none() && self.learned == Some(end)).then_some(100)
+    }
+
+    fn higher_arrival(&self, _: SocketAddr, _: &SipRequest) -> Option<u64> {
+        self.now.is_none().then_some(100)
+    }
+}
+
+impl Lane {
+    /// The UA's vantage on this lane.
+    fn vantage(self) -> LossVantage {
+        LossVantage::new(UA, Arc::new(self))
+    }
+}
 
 fn parse(text: String) -> SipMessage {
     CustomParser::new().parse(text.as_bytes()).expect("a well-formed test message")
@@ -24,16 +93,6 @@ fn tagged(name: &str, tag: Option<&str>) -> String {
 /// A request from `from_tag` to `to_tag`, numbered `cseq`.
 fn request(method: &str, cseq: u32, from_tag: &str, to_tag: Option<&str>) -> SipRequest {
     request_through(method, cseq, from_tag, to_tag, 0)
-}
-
-/// The loss of a copy of the [`request`] numbered `cseq` of `method`, its
-/// top-Via branch included.
-fn lost(cseq: u32, method: &str) -> LostRequest {
-    LostRequest {
-        cseq,
-        method: method.to_string(),
-        branch: Some(format!("z9hG4bK-{cseq}{method}")),
-    }
 }
 
 /// [`request`] as it arrives through `proxies` hops, each stacking its Via on
@@ -81,7 +140,7 @@ fn response(status: u16, method: &str, cseq: u32, from_tag: &str, to_tag: &str) 
 /// A UAS (local tag `B1`) that took the caller `A1`'s INVITE (CSeq 1) and rang.
 fn ringing_uas(backwards: BackwardsCseq) -> DialogTable {
     let mut t = DialogTable::new(backwards);
-    assert_eq!(t.judge_received(&request("INVITE", 1, "A1", None), 0), None);
+    assert_eq!(t.judge_received(&request("INVITE", 1, "A1", None), 0, PEER), None);
     t.note_sent_response(&response(180, "INVITE", 1, "A1", "B1"), 0);
     t
 }
@@ -96,11 +155,11 @@ fn kind(v: Option<DialogVerdict>) -> Option<VerdictKind> {
 #[test]
 fn an_unknown_remote_tag_names_no_dialog() {
     let mut t = ringing_uas(BackwardsCseq::Verdict);
-    assert_eq!(t.judge_received(&request("PRACK", 2, "A1", Some("B1")), 0), None);
-    let v = t.judge_received(&request("OPTIONS", 3, "A9", Some("B1")), 0).expect("a verdict");
+    assert_eq!(t.judge_received(&request("PRACK", 2, "A1", Some("B1")), 0, PEER), None);
+    let v = t.judge_received(&request("OPTIONS", 3, "A9", Some("B1")), 0, PEER).expect("a verdict");
     assert_eq!(v.rule(), DIALOG_UNKNOWN);
     assert_eq!(v.to_string(), "OPTIONS From-tag A9 names no dialog (holds A1)");
-    let v = t.judge_received(&request("OPTIONS", 3, "A1", Some("B7")), 0).expect("a verdict");
+    let v = t.judge_received(&request("OPTIONS", 3, "A1", Some("B7")), 0, PEER).expect("a verdict");
     assert_eq!(v.to_string(), "OPTIONS To-tag B7 names no dialog (holds B1)");
 }
 
@@ -110,16 +169,20 @@ fn an_unknown_remote_tag_names_no_dialog() {
 fn cseq_backwards_and_skip() {
     let mut t = ringing_uas(BackwardsCseq::Verdict);
     t.note_sent_response(&response(200, "INVITE", 1, "A1", "B1"), 0);
-    assert_eq!(t.judge_received(&request("INFO", 2, "A1", Some("B1")), 0), None);
-    assert_eq!(t.judge_received(&request("INFO", 2, "A1", Some("B1")), 0), None, "a repeat");
-    let v = t.judge_received(&request("INFO", 5, "A1", Some("B1")), 0).expect("a skip");
+    assert_eq!(t.judge_received(&request("INFO", 2, "A1", Some("B1")), 0, PEER), None);
+    assert_eq!(t.judge_received(&request("INFO", 2, "A1", Some("B1")), 0, PEER), None, "a repeat");
+    let v = t.judge_received(&request("INFO", 5, "A1", Some("B1")), 0, PEER).expect("a skip");
     assert_eq!(v.kind, VerdictKind::CseqSkip { cseq: 5, last: 2 });
     assert_eq!(v.to_string(), "INFO CSeq 5 skips on From-tag A1 (last remote CSeq 2)");
-    let v = t.judge_received(&request("OPTIONS", 3, "A1", Some("B1")), 0).expect("backwards");
+    let v = t.judge_received(&request("OPTIONS", 3, "A1", Some("B1")), 0, PEER).expect("backwards");
     assert_eq!(v.kind, VerdictKind::CseqBackwards { cseq: 3, last: 5 });
     assert_eq!(v.rule(), DIALOG_CSEQ_BACKWARDS);
     assert_eq!(v.kind.refusal(), Some((500, "Server Internal Error")));
-    assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0), None, "ACK unsequenced");
+    assert_eq!(
+        t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0, PEER),
+        None,
+        "ACK unsequenced"
+    );
 }
 
 /// A driver that takes a backwards CSeq as it comes draws no verdict for it.
@@ -127,10 +190,10 @@ fn cseq_backwards_and_skip() {
 fn backwards_accepted_by_policy() {
     let mut t = ringing_uas(BackwardsCseq::Accept);
     assert_eq!(
-        t.judge_received(&request("PRACK", 4, "A1", Some("B1")), 0).map(|v| v.rule()),
+        t.judge_received(&request("PRACK", 4, "A1", Some("B1")), 0, PEER).map(|v| v.rule()),
         Some(DIALOG_CSEQ_SKIP)
     );
-    assert_eq!(t.judge_received(&request("UPDATE", 3, "A1", Some("B1")), 0), None);
+    assert_eq!(t.judge_received(&request("UPDATE", 3, "A1", Some("B1")), 0, PEER), None);
 }
 
 /// A non-2xx final to the INVITE ends its early dialogs (§12.1.2): a request
@@ -139,13 +202,13 @@ fn backwards_accepted_by_policy() {
 fn a_non_2xx_final_ends_the_early_dialogs() {
     let mut t = ringing_uas(BackwardsCseq::Verdict);
     t.note_sent_response(&response(487, "INVITE", 1, "A1", "B1"), 0);
-    assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0), None);
+    assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0, PEER), None);
     assert_eq!(
-        t.judge_received(&request("PRACK", 2, "A1", Some("B1")), 0),
+        t.judge_received(&request("PRACK", 2, "A1", Some("B1")), 0, PEER),
         None,
         "a PRACK owed before the final may follow it (RFC 3262 §3)"
     );
-    let v = t.judge_received(&request("UPDATE", 3, "A1", Some("B1")), 0).expect("ended");
+    let v = t.judge_received(&request("UPDATE", 3, "A1", Some("B1")), 0, PEER).expect("ended");
     assert_eq!(v.kind, VerdictKind::Ended { by: Some(487) });
     assert_eq!(v.to_string(), "UPDATE From-tag A1 To-tag B1 names a dialog a 487 final ended");
 }
@@ -156,10 +219,10 @@ fn a_non_2xx_final_ends_the_early_dialogs() {
 fn a_bye_ends_the_dialog_after_its_final() {
     let mut t = ringing_uas(BackwardsCseq::Verdict);
     t.note_sent_response(&response(200, "INVITE", 1, "A1", "B1"), 0);
-    assert_eq!(t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0), None);
+    assert_eq!(t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0, PEER), None);
     t.note_sent_response(&response(200, "BYE", 2, "A1", "B1"), 0);
-    assert_eq!(t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0), None, "a repeat");
-    let v = t.judge_received(&request("OPTIONS", 3, "A1", Some("B1")), 0).expect("ended");
+    assert_eq!(t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0, PEER), None, "a repeat");
+    let v = t.judge_received(&request("OPTIONS", 3, "A1", Some("B1")), 0, PEER).expect("ended");
     assert_eq!(v.kind, VerdictKind::Ended { by: None });
     assert_eq!(t.state(CALL, "B1", "A1"), Some(DialogState::EndedByBye));
 }
@@ -171,10 +234,10 @@ fn a_sent_bye_ends_the_dialog_at_its_final() {
     let mut t = ringing_uas(BackwardsCseq::Verdict);
     t.note_sent_response(&response(200, "INVITE", 1, "A1", "B1"), 0);
     t.note_sent_request(&uas_bye());
-    assert_eq!(t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0), None, "crossing");
+    assert_eq!(t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0, PEER), None, "crossing");
     t.note_received_response(&uas_bye_ok(), 0);
     assert_eq!(
-        kind(t.judge_received(&request("INFO", 3, "A1", Some("B1")), 0)),
+        kind(t.judge_received(&request("INFO", 3, "A1", Some("B1")), 0, PEER)),
         Some(VerdictKind::Ended { by: None })
     );
 }
@@ -208,11 +271,15 @@ fn uas_bye_ok() -> SipResponse {
 /// The end [`uas_bye`] puts to the dialog, its final taken.
 const UAS_BYE_END: DialogEnd = DialogEnd { ending: Ending::Bye { cseq: 1 }, by_peer: false };
 
-/// A UAS whose wire record shows every request crossing its BYE numbered 1
-/// when `crossed`, and none else.
+/// A UAS whose wire record shows the caller's BYE numbered 2 and INFO
+/// numbered 5 retransmissions whose first copies were lost before she
+/// learned of its BYE numbered 1 when `crossed`, and nothing crossing it
+/// else.
 fn uas_reading_the_wire(crossed: bool) -> DialogTable {
     let mut t = ringing_uas(BackwardsCseq::Verdict);
-    t.set_sent_before_end(SentBeforeEnd::new(move |_, end| crossed && end == UAS_BYE_END));
+    let lost = vec![(2, "BYE", "A1", "B1"), (5, "INFO", "A1", "B1")];
+    let learned = crossed.then_some(UAS_BYE_END);
+    t.set_losses(Lane { lost, learned, now: None }.vantage());
     t.note_sent_response(&response(200, "INVITE", 1, "A1", "B1"), 0);
     t
 }
@@ -231,7 +298,7 @@ fn ended_by_its_own_bye(crossed: bool) -> DialogTable {
 #[test]
 fn a_request_crossing_the_uas_own_bye_is_refused_and_no_finding() {
     let mut t = ended_by_its_own_bye(true);
-    let v = t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0).expect("refused");
+    let v = t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0, PEER).expect("refused");
     assert_eq!(v.kind, VerdictKind::Crossed { by: None, broke: None });
     assert_eq!(v.rule(), DIALOG_ENDED);
     assert_eq!(v.kind.refusal(), REFUSED_481);
@@ -240,7 +307,7 @@ fn a_request_crossing_the_uas_own_bye_is_refused_and_no_finding() {
         v.to_string(),
         "BYE From-tag A1 To-tag B1 names a dialog a BYE ended, crossing that BYE"
     );
-    assert_eq!(t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0), None, "a repeat");
+    assert_eq!(t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0, PEER), None, "a repeat");
 }
 
 /// A request on a dialog the UAS's own BYE ended that the wire record does
@@ -248,7 +315,7 @@ fn a_request_crossing_the_uas_own_bye_is_refused_and_no_finding() {
 #[test]
 fn a_request_after_the_uas_own_bye_that_crossed_nothing_is_a_finding() {
     let mut t = ended_by_its_own_bye(false);
-    let v = t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0).expect("a verdict");
+    let v = t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0, PEER).expect("a verdict");
     assert_eq!(v.kind, VerdictKind::Ended { by: None });
     assert!(v.kind.is_finding());
 }
@@ -260,11 +327,11 @@ fn a_request_after_the_uas_own_bye_that_crossed_nothing_is_a_finding() {
 fn a_dialog_the_peers_bye_ended_first_is_crossed_by_nothing() {
     let mut t = uas_reading_the_wire(true);
     t.note_sent_request(&uas_bye());
-    assert_eq!(t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0), None, "crossing");
+    assert_eq!(t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0, PEER), None, "crossing");
     t.note_sent_response(&response(200, "BYE", 2, "A1", "B1"), 0);
     t.note_received_response(&uas_bye_ok(), 0);
     assert_eq!(
-        kind(t.judge_received(&request("INFO", 3, "A1", Some("B1")), 0)),
+        kind(t.judge_received(&request("INFO", 3, "A1", Some("B1")), 0, PEER)),
         Some(VerdictKind::Ended { by: None })
     );
 }
@@ -306,12 +373,17 @@ fn from_fork(method: &str, cseq: u32, fork: &str) -> SipRequest {
 fn an_abandoned_early_dialog_stands_for_the_window() {
     use rfc_rules::rules::correlation::EARLY_DIALOG_WINDOW_US;
     let mut t = answered_on_an_unrung_fork();
-    assert_eq!(t.judge_received(&from_fork("OPTIONS", 7, "F3"), 2_000_000), None, "UAC: empty");
+    assert_eq!(
+        t.judge_received(&from_fork("OPTIONS", 7, "F3"), 2_000_000, PEER),
+        None,
+        "UAC: empty"
+    );
     let inside = 1_000_000 + EARLY_DIALOG_WINDOW_US;
-    assert_eq!(t.judge_received(&from_fork("UPDATE", 3, "F1"), inside), None);
-    let v = t.judge_received(&from_fork("UPDATE", 4, "F1"), inside + 1).expect("past the window");
+    assert_eq!(t.judge_received(&from_fork("UPDATE", 3, "F1"), inside, PEER), None);
+    let v =
+        t.judge_received(&from_fork("UPDATE", 4, "F1"), inside + 1, PEER).expect("past the window");
     assert_eq!(v.to_string(), "UPDATE From-tag F1 names no dialog (holds F3)");
-    let v = t.judge_received(&from_fork("INFO", 1, "F9"), 2_000_000).expect("never seen");
+    let v = t.judge_received(&from_fork("INFO", 1, "F9"), 2_000_000, PEER).expect("never seen");
     assert_eq!(v.rule(), DIALOG_UNKNOWN);
 }
 
@@ -321,7 +393,7 @@ fn an_abandoned_early_dialog_stands_for_the_window() {
 fn a_bye_or_invite_on_an_abandoned_early_dialog_names_no_dialog() {
     for method in ["BYE", "INVITE"] {
         let mut t = answered_on_an_unrung_fork();
-        let v = t.judge_received(&from_fork(method, 2, "F1"), 1_000_001);
+        let v = t.judge_received(&from_fork(method, 2, "F1"), 1_000_001, PEER);
         assert_eq!(v.map(|v| v.rule()), Some(DIALOG_UNKNOWN), "{method}");
     }
 }
@@ -332,9 +404,9 @@ fn a_bye_or_invite_on_an_abandoned_early_dialog_names_no_dialog() {
 fn the_ack_of_a_refusal_is_not_judged() {
     let mut t = ringing_uas(BackwardsCseq::Verdict);
     t.note_sent_response(&response(481, "INVITE", 9, "A7", "B7"), 0);
-    assert_eq!(t.judge_received(&request("ACK", 9, "A7", Some("B7")), 0), None);
+    assert_eq!(t.judge_received(&request("ACK", 9, "A7", Some("B7")), 0, PEER), None);
     assert_eq!(
-        t.judge_received(&request("ACK", 9, "A8", Some("B8")), 0).map(|v| v.rule()),
+        t.judge_received(&request("ACK", 9, "A8", Some("B8")), 0, PEER).map(|v| v.rule()),
         Some(DIALOG_UNKNOWN)
     );
 }
@@ -366,12 +438,12 @@ fn a_referrers_notifies_outlive_its_bye() {
     ));
     let SipMessage::Request(refer) = refer else { unreachable!() };
     t.note_sent_request(&refer);
-    assert_eq!(t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0), None);
+    assert_eq!(t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0, PEER), None);
     t.note_sent_response(&response(200, "BYE", 2, "A1", "B1"), 0);
-    assert_eq!(t.judge_received(&notify(3, "active;expires=60"), 0), None);
-    assert_eq!(t.judge_received(&notify(4, "terminated;reason=noresource"), 0), None);
+    assert_eq!(t.judge_received(&notify(3, "active;expires=60"), 0, PEER), None);
+    assert_eq!(t.judge_received(&notify(4, "terminated;reason=noresource"), 0, PEER), None);
     assert_eq!(
-        kind(t.judge_received(&notify(5, "active"), 0)),
+        kind(t.judge_received(&notify(5, "active"), 0, PEER)),
         Some(VerdictKind::Ended { by: None }),
         "the subscription ended with its terminating NOTIFY"
     );
@@ -428,7 +500,7 @@ fn refused_after_its_own_info() -> DialogTable {
 /// [`refused_after_its_own_info`], the INVITE arriving through `proxies` hops.
 fn refused_through(proxies: usize) -> DialogTable {
     let mut t = DialogTable::new(BackwardsCseq::Verdict);
-    assert_eq!(t.judge_received(&request_through("INVITE", 1, "A1", None, proxies), 0), None);
+    assert_eq!(t.judge_received(&request_through("INVITE", 1, "A1", None, proxies), 0, PEER), None);
     t.note_sent_response(&response(183, "INVITE", 1, "A1", "B1"), 0);
     t.note_sent_request(&request("INFO", 1, "B1", Some("A1")));
     t.note_sent_response(&response(487, "INVITE", 1, "A1", "B1"), 0);
@@ -461,7 +533,7 @@ fn a_2xx_to_a_request_sent_before_the_uas_own_final_is_no_verdict() {
     for (what, proxies, seen) in shown {
         let mut t = refused_through(proxies);
         if let Some(seen) = seen {
-            assert_eq!(t.judge_received(&seen, 0), None, "{what}");
+            assert_eq!(t.judge_received(&seen, 0, PEER), None, "{what}");
         }
         assert_eq!(t.note_received_response(&info_ok(), 0), None, "after {what}");
         assert_eq!(t.state(CALL, "B1", "A1"), Some(DialogState::EndedByFinal(487)));
@@ -475,12 +547,12 @@ fn a_2xx_to_a_request_sent_before_the_uas_own_final_is_no_verdict() {
 fn a_2xx_to_a_request_sent_after_the_uas_own_final_is_a_verdict() {
     for acked in [false, true] {
         let mut t = DialogTable::new(BackwardsCseq::Verdict);
-        assert_eq!(t.judge_received(&request("INVITE", 1, "A1", None), 0), None);
+        assert_eq!(t.judge_received(&request("INVITE", 1, "A1", None), 0, PEER), None);
         t.note_sent_response(&response(183, "INVITE", 1, "A1", "B1"), 0);
         t.note_sent_response(&response(487, "INVITE", 1, "A1", "B1"), 0);
         t.note_sent_request(&request("INFO", 1, "B1", Some("A1")));
         if acked {
-            assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0), None);
+            assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0, PEER), None);
         }
         assert_eq!(
             kind(t.note_received_response(&info_ok(), 0)),
@@ -501,13 +573,13 @@ fn callers_info() -> SipRequest {
 #[test]
 fn a_request_crossing_the_uas_own_final_is_refused_and_no_finding() {
     let mut t = refused_after_its_own_info();
-    let v = t.judge_received(&callers_info(), 0).expect("refused");
+    let v = t.judge_received(&callers_info(), 0, PEER).expect("refused");
     assert_eq!(v.kind, VerdictKind::Crossed { by: Some(487), broke: None });
     assert_eq!(v.rule(), DIALOG_ENDED);
     assert_eq!(v.kind.refusal(), Some((481, "Call/Transaction Does Not Exist")));
     assert!(!v.kind.is_finding());
-    assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0), None);
-    assert_eq!(t.judge_received(&callers_info(), 0), None, "a retransmission");
+    assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0, PEER), None);
+    assert_eq!(t.judge_received(&callers_info(), 0, PEER), None, "a retransmission");
 }
 
 /// Once the caller's ACK of the UAS's final arrived, a request it sends on
@@ -515,14 +587,14 @@ fn a_request_crossing_the_uas_own_final_is_refused_and_no_finding() {
 #[test]
 fn a_request_after_the_ack_of_the_uas_own_final_is_a_finding() {
     let mut t = refused_after_its_own_info();
-    assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0), None);
-    let v = t.judge_received(&callers_info(), 0).expect("a verdict");
+    assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0, PEER), None);
+    let v = t.judge_received(&callers_info(), 0, PEER).expect("a verdict");
     assert_eq!(v.kind, VerdictKind::Ended { by: Some(487) });
     assert!(v.kind.is_finding());
 
     let mut through = refused_through(1);
-    assert_eq!(through.judge_received(&request("ACK", 1, "A1", Some("B1")), 0), None);
-    let v = through.judge_received(&callers_info(), 0).expect("refused");
+    assert_eq!(through.judge_received(&request("ACK", 1, "A1", Some("B1")), 0, PEER), None);
+    let v = through.judge_received(&callers_info(), 0, PEER).expect("refused");
     assert_eq!(v.kind, VerdictKind::Crossed { by: Some(487), broke: None });
 }
 
@@ -532,10 +604,10 @@ fn a_request_after_the_ack_of_the_uas_own_final_is_a_finding() {
 #[test]
 fn a_request_on_the_tag_of_a_final_with_no_provisional_is_a_finding() {
     let mut t = DialogTable::new(BackwardsCseq::Verdict);
-    assert_eq!(t.judge_received(&request("INVITE", 1, "A1", None), 0), None);
+    assert_eq!(t.judge_received(&request("INVITE", 1, "A1", None), 0, PEER), None);
     t.note_sent_response(&response(487, "INVITE", 1, "A1", "B1"), 0);
     assert_eq!(
-        kind(t.judge_received(&callers_info(), 0)),
+        kind(t.judge_received(&callers_info(), 0, PEER)),
         Some(VerdictKind::Ended { by: Some(487) })
     );
 }
@@ -547,7 +619,7 @@ fn a_request_on_the_tag_of_a_final_with_no_provisional_is_a_finding() {
 fn a_replayed_crossing_2xx_after_the_ack_is_no_verdict() {
     let mut t = refused_after_its_own_info();
     assert_eq!(t.note_received_response(&info_ok(), 0), None);
-    assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0), None);
+    assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0, PEER), None);
     assert_eq!(t.note_received_response(&info_ok(), 0), None);
 }
 
@@ -572,13 +644,17 @@ fn a_callees_bye_on_an_early_dialog_is_a_verdict() {
          CSeq: 1 BYE\r\nMax-Forwards: 70\r\nContent-Length: 0\r\n\r\n"
     ));
     let SipMessage::Request(bye) = bye else { unreachable!() };
-    let v = t.judge_received(&bye, 0).expect("a verdict");
+    let v = t.judge_received(&bye, 0, PEER).expect("a verdict");
     assert_eq!(v.rule(), DIALOG_EARLY_REQUEST);
     assert_eq!(v.kind.refusal(), None);
     assert!(v.to_string().starts_with("BYE on the early dialog From-tag B1 To-tag A1"), "{v}");
 
     let mut uas = ringing_uas(BackwardsCseq::Verdict);
-    assert_eq!(uas.judge_received(&request("BYE", 2, "A1", Some("B1")), 0), None, "the caller may");
+    assert_eq!(
+        uas.judge_received(&request("BYE", 2, "A1", Some("B1")), 0, PEER),
+        None,
+        "the caller may"
+    );
 }
 
 /// §14.1: no re-INVITE on an early dialog while its INVITE is in progress,
@@ -586,7 +662,8 @@ fn a_callees_bye_on_an_early_dialog_is_a_verdict() {
 #[test]
 fn a_reinvite_on_an_early_dialog_is_a_verdict() {
     let mut uas = ringing_uas(BackwardsCseq::Verdict);
-    let v = uas.judge_received(&request("INVITE", 2, "A1", Some("B1")), 0).expect("a verdict");
+    let v =
+        uas.judge_received(&request("INVITE", 2, "A1", Some("B1")), 0, PEER).expect("a verdict");
     assert_eq!(v.rule(), DIALOG_EARLY_REQUEST);
     assert_eq!(v.kind.refusal(), Some((491, "Request Pending")));
 }
@@ -605,10 +682,10 @@ fn a_refer_sub_false_refer_opens_no_subscription() {
     ));
     let SipMessage::Request(refer) = refer else { unreachable!() };
     t.note_sent_request(&refer);
-    assert_eq!(t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0), None);
+    assert_eq!(t.judge_received(&request("BYE", 2, "A1", Some("B1")), 0, PEER), None);
     t.note_sent_response(&response(200, "BYE", 2, "A1", "B1"), 0);
     assert_eq!(
-        kind(t.judge_received(&notify(3, "active"), 0)),
+        kind(t.judge_received(&notify(3, "active"), 0, PEER)),
         Some(VerdictKind::Ended { by: None })
     );
 }
@@ -652,74 +729,13 @@ fn a_prack_names_the_reliable_provisional_the_ua_sent() {
     assert!(!t.names(&prack("7 1 INVITE", "B9")));
 }
 
-/// A request of the dialog `from_tag` the loss model dropped on its way to
-/// the UA.
-fn lost_request(method: &str, from_tag: &str, cseq: u32) -> crate::realcall::LostMessage {
-    crate::realcall::LostMessage {
-        leg: None,
-        inbound: true,
-        method: Some(method.to_string()),
-        status: None,
-        cseq_method: method.to_string(),
-        sdp: false,
-        reliable: false,
-        to_tag: String::new(),
-        call_id: "c1".to_string(),
-        from_tag: from_tag.to_string(),
-        cseq,
-        arrived_before: vec![],
-    }
-}
-
-fn verdict_of(method: &str, cseq: u32, kind: VerdictKind) -> DialogVerdict {
-    DialogVerdict {
-        method: method.to_string(),
-        call_id: "c1".to_string(),
-        from_tag: "a".to_string(),
-        to_tag: "b".to_string(),
-        cseq,
-        terminating: false,
-        kind,
-    }
-}
-
-/// A verdict the loss model's drops explain: a skip over the CSeq a dropped
-/// request of the dialog carried; a backwards CSeq, or a request on a dialog
-/// a BYE ended, that retransmits a dropped copy. A drop on another dialog,
-/// or of another request, explains nothing.
-#[test]
-fn a_verdict_is_explained_only_by_a_drop_of_its_own_request() {
-    let skip = verdict_of("BYE", 4, VerdictKind::CseqSkip { cseq: 4, last: 2 });
-    let prack3 = lost_request("PRACK", "a", 3);
-    assert!(skip.explained_by(&[&prack3]));
-    assert!(!skip.explained_by(&[&lost_request("PRACK", "z", 3)]), "another dialog");
-    assert!(!skip.explained_by(&[&lost_request("PRACK", "a", 4)]), "not in the gap");
-    let ended = verdict_of("PRACK", 3, VerdictKind::Ended { by: None });
-    assert!(ended.explained_by(&[&prack3]));
-    assert!(!ended.explained_by(&[&lost_request("INFO", "a", 3)]), "another request");
-    let backwards = verdict_of("OPTIONS", 4, VerdictKind::CseqBackwards { cseq: 4, last: 5 });
-    assert!(backwards.explained_by(&[&lost_request("OPTIONS", "a", 4)]));
-    let by_final = verdict_of("PRACK", 3, VerdictKind::Ended { by: Some(487) });
-    assert!(!by_final.explained_by(&[&prack3]), "a final's end is not the loss's");
-}
-
-/// A request crossing the UA's final is explained as the rule it broke on
-/// the early dialog is.
-#[test]
-fn a_crossing_verdict_is_explained_as_the_rule_it_broke() {
-    let broke = Some(Box::new(VerdictKind::CseqSkip { cseq: 4, last: 2 }));
-    let skip = verdict_of("INFO", 4, VerdictKind::Crossed { by: Some(487), broke });
-    assert!(skip.explained_by(&[&lost_request("INFO", "a", 3)]));
-    assert!(!skip.explained_by(&[&lost_request("INFO", "a", 4)]), "not in the gap");
-}
-
 const REFUSED_481: Option<(u16, &str)> = Some((481, "Call/Transaction Does Not Exist"));
 
 /// The verdict on `request`, received by `t`, as a crossing request that
 /// breaks `rule`: a finding of that rule, still refused 481 on the ended
 /// dialog.
 fn assert_crossing_breaks(t: &mut DialogTable, request: &SipRequest, rule: &str) {
-    let v = t.judge_received(request, 0).expect("a verdict");
+    let v = t.judge_received(request, 0, PEER).expect("a verdict");
     assert_eq!((v.rule(), v.kind.is_finding()), (rule, true), "got {:?}", v.kind);
     assert_eq!(v.kind.refusal(), REFUSED_481, "got {:?}", v.kind);
 }
@@ -746,7 +762,7 @@ fn a_cseq_skip_crossing_the_uas_own_final_is_a_finding() {
 #[test]
 fn a_cseq_backwards_crossing_the_uas_own_final_is_a_finding() {
     let mut t = DialogTable::new(BackwardsCseq::Verdict);
-    assert_eq!(t.judge_received(&request("INVITE", 3, "A1", None), 0), None);
+    assert_eq!(t.judge_received(&request("INVITE", 3, "A1", None), 0, PEER), None);
     t.note_sent_response(&response(183, "INVITE", 3, "A1", "B1"), 0);
     t.note_sent_response(&response(487, "INVITE", 3, "A1", "B1"), 0);
     assert_crossing_breaks(&mut t, &request("INFO", 2, "A1", Some("B1")), DIALOG_CSEQ_BACKWARDS);
@@ -758,7 +774,8 @@ fn a_cseq_backwards_crossing_the_uas_own_final_is_a_finding() {
 fn a_crossing_request_advances_the_remote_cseq() {
     let mut t = refused_after_its_own_info();
     for cseq in [2, 3] {
-        let v = t.judge_received(&request("INFO", cseq, "A1", Some("B1")), 0).expect("refused");
+        let v =
+            t.judge_received(&request("INFO", cseq, "A1", Some("B1")), 0, PEER).expect("refused");
         assert!(!v.kind.is_finding(), "CSeq {cseq}: got {:?}", v.kind);
         assert_eq!(v.kind.refusal(), REFUSED_481);
     }
@@ -771,10 +788,10 @@ fn a_crossing_request_advances_the_remote_cseq() {
 #[test]
 fn a_backwards_crossing_request_accepted_is_still_refused() {
     let mut t = DialogTable::new(BackwardsCseq::Accept);
-    assert_eq!(t.judge_received(&request("INVITE", 3, "A1", None), 0), None);
+    assert_eq!(t.judge_received(&request("INVITE", 3, "A1", None), 0, PEER), None);
     t.note_sent_response(&response(183, "INVITE", 3, "A1", "B1"), 0);
     t.note_sent_response(&response(487, "INVITE", 3, "A1", "B1"), 0);
-    let v = t.judge_received(&request("INFO", 2, "A1", Some("B1")), 0).expect("refused");
+    let v = t.judge_received(&request("INFO", 2, "A1", Some("B1")), 0, PEER).expect("refused");
     assert!(!v.kind.is_finding(), "got {:?}", v.kind);
     assert_eq!(v.kind.refusal(), REFUSED_481);
 }

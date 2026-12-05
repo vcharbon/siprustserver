@@ -87,36 +87,37 @@ address tombstone (ADR-0031 D4) make it `Dead`. The proxy has no `Draining`
 health and reads no `503` Reason text.
 
 A turn of a worker's health to `Dead` is a **dead verdict** from `Alive`, or
-from `Unknown` while its endpoint reads ready; and so is the flip of a worker
-read `Alive` to an endpoint not `ready` and not `terminating` (ADR-0031 case 4)
-while another member reads ready, which usually comes before the probe's
-reading. The flip leaves the worker's health `Unknown` until it answers
-again, so the probe's reading of the same silence tells nothing more, and a
-death after an answer is a verdict of its own. The proxy tells it to every
+from `Unknown` while its endpoint reads ready; and so is an answer of a worker
+read `Alive` (or `Slow`, ADR-0069) naming another incarnation than the last one
+read, an in-place restart the probe never missed: the old process is told dead
+first, then the new answer applies (§8). A readiness flip is no verdict: in-dialog
+routing follows the probe's reading alone. The proxy tells a verdict to every
 other `Alive` worker, routed or not, on an out-of-dialog OPTIONS carrying the
 notice, signed with the cluster key the workers share (ADR-0055 §12) over the
-ordinal and the verdict's instant, the instant the proxy tells it:
+ordinal, the telling proxy process's incarnation and the notice's number in it,
+one per verdict:
 
 ```
-X-Worker-Dead: worker-0; at=1792155573698; sig=<base64url>
+X-Worker-Dead: worker-0; proxy=9f3a01c2d4e5b607; n=12; sig=<base64url>
 ```
 
-A departure, a `terminating` flip and a flip that empties the view of ready
-members (§11) are no verdict, and neither is the silence of a worker not ready
-that never answered, a booting pod. A worker takes a notice only when it verifies and
-its instant stands within the freshness window of the worker's own clock,
-either way (`B2BUA_DEAD_NOTICE_FRESH_MS`, 10 s); it refuses and counts any
-other (`b2bua_dead_notices_refused_total`). A taken verdict is held for
-`B2BUA_DEAD_VERDICT_HOLD_MS` (42 s), at least the window plus Timer F, the
-last a repeat of its notice arrives, so a repeat is the same verdict; a
-boot refuses a shorter hold, naming both variables. A proxy
-with no cluster key tells nothing and a worker with none trusts nothing.
-A worker takes each verdict once, however many copies reach it, and runs
-on it the takeover half of the departure sweep over the calls it backs for
-the dead worker (ADR-0047 D1, D2) once its own replication stream from that
-worker is down: the proxy now routes their traffic to it, and the stream
-tells a dead worker from a live one the proxy misread. An undecided call's
-decision is asked again there (ADR-0047 D4).
+A departure, a readiness flip and the silence of a worker not ready that never
+answered, a booting pod, are no verdict. A worker takes a notice only when it
+verifies and its number stands above every one it took from that proxy
+incarnation on that worker; no clock is compared, so a proxy whose clock
+stands apart from the worker's is heard all the same. An equal number is a
+repeat of the verdict taken, a lower one is refused and counted
+(`b2bua_dead_notices_refused_total`). What a proxy incarnation told is held
+`B2BUA_DEAD_VERDICT_HOLD_MS` (42 s, at least Timer F, the last a repeat of its
+notice arrives) from the last notice heard of it; a boot refuses a shorter
+hold. A proxy with no cluster key tells nothing and a worker with none trusts
+nothing. A worker takes each verdict once, however many copies reach it, and
+runs on it the takeover half of the departure sweep over the calls it backs
+for the dead worker (ADR-0047 D1, D2) once its own replication stream from
+that worker confirms the death: the proxy now routes their traffic to it, and
+the stream tells a dead worker from a live one the proxy misread, whose
+traffic it relays to that worker. An undecided call's decision is asked again
+there (ADR-0047 D4).
 
 ### 4. In-dialog routing reads liveness only
 
@@ -154,8 +155,7 @@ long the router lags): the primary still owns that transaction, and a final from
 worker would end the caller's.
 Accepted residuals:
 - a copy of an undecided call whose primary really died is dropped: the
-  confirmed dead verdict (§3), the probe's or the endpoint's flip, takes the
-  call over and asks its decision again;
+  confirmed dead verdict (§3) takes the call over and asks its decision again;
 - an INVITE that never replicated, from a primary that really died, gets
   no final from the backup; the caller's transaction timers end it;
 - a discovered pool whose watch never delivers a listing never has a first
@@ -357,8 +357,18 @@ long as that lasts.
 ### 12. The keepalive lane
 
 The worker's transaction layer passes each
-out-of-dialog OPTIONS (§2: no transaction) up on a small bounded lane of
-its own, apart from the event queue; a full lane drops the newest and
+out-of-dialog OPTIONS (§2: no transaction) that is a probe signed with the
+cluster key up on a small bounded lane of its own, apart from the event
+queue. The signature (`X-Probe-Signature`, HMAC-SHA256 of the request's
+Call-ID behind a domain of its own, base64url) is the proxy's: its health
+probe and its dead notifier sign every OPTIONS they send, and a proxy with
+no key signs none. Any other out-of-dialog OPTIONS is still answered with
+no transaction, but rides the unattributed lane (§13), counted under its
+Call-ID's budget and dropped by an engaged brake, so a stranger's OPTIONS
+never take the probes' room. A worker with no cluster key (replication off)
+can verify no signature, so it takes every out-of-dialog OPTIONS on the lane
+and ahead of the brake, a stranger's included, and warns at start
+(`keyless_worker_probe.rs`). A full lane drops the newest and
 counts it (`b2bua_txn_keepalive_lane_drops_total`), and the prober
 repeats. The router takes the lane first whenever it waits for work, but
 after an OPTIONS turn takes other ready work first for one turn, so a
@@ -371,15 +381,16 @@ verdicts apply in the order their OPTIONS arrived. A frozen or
 partitioned process, and a wedged router loop or transaction owner,
 still answer nothing and are still read `Dead` (§3). The inbound UDP queue
 ahead of the transaction layer has the same lane: the ingress brake reads
-every arriving OPTIONS, whatever the queue holds, and queues an
-out-of-dialog one on a lane of 64 that the transaction layer takes ahead
+every arriving OPTIONS, whatever the queue holds, and queues a signed
+probe on a lane of 64 that the transaction layer takes ahead
 of what waits, in turn with the queue while both hold a datagram. A probe
 then waits for the transaction owner's turn in progress, one more, and
 the router's, whatever the backlog; a stream of OPTIONS takes every other
 turn at most and never stops the calls in progress. Residuals: past 64
-queued an OPTIONS waits as any other datagram, so a stream of them from
-elsewhere that keeps the lane full puts the prober's own behind the
-backlog; and the kernel's receive buffer ahead of the pump has no lane,
+queued a probe waits as any other datagram; a captured probe sent again
+verifies again, since the signature names the request and no instant, so
+a sender on the path can still fill the lane with copies; and the
+kernel's receive buffer ahead of the pump has no lane,
 so a pump that falls behind its arrivals delays or loses a probe there.
 In those two cases a worker that still turns is read `Dead`. An OPTIONS
 that queued as any other can also be taken after a later one that found

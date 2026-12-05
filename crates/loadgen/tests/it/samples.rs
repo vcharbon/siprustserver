@@ -4,14 +4,17 @@
 use std::sync::Arc;
 
 use b2bua_harness::settle_until;
+use loadgen::outcome::OutcomeSink;
 use loadgen::{Driver, Reporter, ReporterCfg, ResultClass};
 
 use crate::fake_rig::{cfg, mix, setup_fake, setup_fake_tuned};
 
 /// An error bucket that first appears after the first `sample_cap` calls
-/// stores only recorded calls: an SUT whose admission bucket runs dry after
-/// six calls refuses every later one with 503, mostly on calls the 1-in-8
-/// share does not record; the bucket still fills with full callflows.
+/// stores recorded calls as full callflows: an SUT whose admission bucket
+/// runs dry after six calls refuses every later one with 503, mostly on calls
+/// the 1-in-8 share does not record; the bucket still fills with full
+/// callflows, and its message samples of unrecorded calls never displace
+/// them.
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn loadgen_fake_net_error_samples_are_recorded_calls() {
@@ -41,6 +44,53 @@ async fn loadgen_fake_net_error_samples_are_recorded_calls() {
 
     settle_until(|| core.registry_size() == 0).await;
     assert_eq!(core.registry_size(), 0, "mux registry leak");
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+}
+
+/// A failed call that ran unrecorded leaves a message sample while its
+/// bucket has room, whatever the recording share: with no background share,
+/// only the first calls record (and end ok, before the SUT's admission
+/// bucket runs dry); each later 503 bucket page is a message sample naming
+/// the refusal and carrying the call's outcome record.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn an_unrecorded_failed_call_leaves_a_message_sample() {
+    let (_h, b2bua, core, transport) = setup_fake_tuned(7455, |c| {
+        c.cps_bucket_size = 4;
+        c.cps_bucket_rate = 0;
+    })
+    .await;
+    let reporter =
+        Arc::new(Reporter::new(ReporterCfg { sample_cap: 2, background_record_every: 0 }));
+    let sink = Arc::new(OutcomeSink::in_memory("run-1", "loadgen", "main"));
+    let driver = Driver::new(
+        cfg(b2bua.addr, 20.0, 1, 16, 0x5036),
+        vec![mix("basic_call", 1.0)],
+        reporter.clone(),
+        transport,
+    )
+    .with_outcomes(sink.clone());
+    driver.run().await;
+
+    let refused = ResultClass::WrongStatus(503);
+    let prom = reporter.render_prometheus();
+    assert!(reporter.count("basic_call", &refused) >= 10, "too few refusals:\n{prom}");
+    assert_eq!(reporter.sample_count("basic_call", &refused), 0, "no 503 call recorded:\n{prom}");
+    let pages: Vec<_> = reporter
+        .sample_pages()
+        .into_iter()
+        .filter(|(rel, _)| rel.contains("/status_503/"))
+        .collect();
+    assert_eq!(pages.len(), 2, "{pages:?}");
+    for (rel, html) in pages {
+        assert!(html.contains("A message sample"), "{rel}: {html}");
+        assert!(html.contains("<td>503 (INVITE)</td>"), "{rel}: the refusal's arrow");
+        assert!(html.contains("Outcome record"), "{rel}: the record");
+        assert!(html.contains("by-sut"), "{rel}: the case names the SUT's own final");
+    }
+
+    settle_until(|| core.registry_size() == 0).await;
     settle_until(|| b2bua.is_reaped()).await;
     b2bua.assert_fully_reaped();
 }

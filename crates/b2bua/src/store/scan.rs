@@ -46,6 +46,31 @@ impl CallState {
         self.repl_store().map(|repl| repl.scan_call_refs(role, primary)).unwrap_or_default()
     }
 
+    /// Whether this node authored the version it holds of the `bak:{primary}`
+    /// Element of `call_ref` as its acting backup: the backup counter is past
+    /// zero, so a takeover here served it (ADR-0055 §7), and no write of the
+    /// primary was applied over it since. The primary's reclaim writes the
+    /// call once (ADR-0047 D7), and once applied here the call is the
+    /// primary's again. `false` for a ref this node is primary for, or holds
+    /// no Element of.
+    pub fn acted_as_backup(&self, call_ref: &str) -> bool {
+        let (role, primary) = partition_of(&self.self_ordinal, call_ref);
+        if role != PartitionRole::Backup {
+            return false;
+        }
+        self.repl_store().is_some_and(|repl| {
+            repl.current_cv(role, &primary, call_ref).is_some_and(|(_, b)| b > 0)
+                && repl.written_here(call_ref)
+        })
+    }
+
+    /// Whether the store buries `incarnation` of `call_ref`: a delete or a
+    /// replacing call removed its Element inside the tombstone window, so the
+    /// call's author ended it. `false` without a replicating store.
+    pub fn buries(&self, call_ref: &str, incarnation: &str) -> bool {
+        self.repl_store().is_some_and(|repl| repl.buries(call_ref, Some(incarnation)))
+    }
+
     /// The body of the `bak:{primary}` Element of `call_ref` as its primary
     /// wrote it, not decoded; `None` for a ref this node holds no Element of.
     pub async fn replica_body(&self, call_ref: &str) -> Option<Arc<[u8]>> {

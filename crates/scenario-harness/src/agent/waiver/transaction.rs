@@ -10,6 +10,8 @@ use std::net::SocketAddr;
 use sip_message::{sniff, SipRequest};
 use sip_net_testkit::RecordedSipEntry;
 
+use crate::held::HeldBytes;
+
 /// A transaction the system under test sent, named by the Call-ID and the
 /// CSeq of its request (RFC 3261 §8.1.1.4, §8.1.1.5), as the party that
 /// received it read them.
@@ -55,6 +57,13 @@ impl Transaction {
     ) -> Option<u64> {
         let to_sut = entries.iter().filter(|e| sut.contains(&e.to));
         to_sut.filter(|e| self.answers(&e.raw)).filter_map(|e| e.received_ms).min()
+    }
+}
+
+impl HeldBytes for Transaction {
+    fn held_bytes(&self) -> usize {
+        let Transaction { call_id, cseq: _, method } = self;
+        call_id.held_bytes() + method.held_bytes()
     }
 }
 

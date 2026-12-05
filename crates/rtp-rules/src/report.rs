@@ -63,7 +63,7 @@ impl Report {
     }
 
     /// The measure's figures of each flow into an element whose element
-    /// kept a packet it owed (ADR-0072 §11), ordered by flow.
+    /// kept a packet it owed (ADR-0079 §11), ordered by flow.
     pub fn kept(&self) -> &[KeptFlow] {
         &self.kept
     }

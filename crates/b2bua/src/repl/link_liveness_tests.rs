@@ -83,7 +83,7 @@ impl ScriptedPeer {
                     };
                     if first {
                         *noop_sent.lock().unwrap() = Some(Instant::now());
-                        let _ = conn.send(Frame::Noop { at: W }).await;
+                        let _ = conn.send(Frame::noop(W)).await;
                     }
                     // Read the puller's positions until it closes, or hang up.
                     tokio::select! {
@@ -317,11 +317,11 @@ async fn closing_peer(
         while let Ok(conn) = listener.accept().await {
             if let Some(Frame::PullRequest { .. }) = conn.recv().await {
                 let opened = Instant::now();
-                let _ = conn.send(Frame::Noop { at: W }).await;
+                let _ = conn.send(Frame::noop(W)).await;
                 if n == lasting {
                     for _ in 0..3 {
                         tokio::time::sleep(Duration::from_secs(5)).await;
-                        let _ = conn.send(Frame::Noop { at: W }).await;
+                        let _ = conn.send(Frame::noop(W)).await;
                     }
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 } else {
@@ -406,6 +406,7 @@ async fn a_peer_that_stops_reading_is_dropped_after_15_s_and_its_log_becomes_rea
         .send(Frame::PullRequest {
             proto_ver: repl_net::PROTO_VER,
             caller: "A".into(),
+            server: "B".into(),
             identity: None,
             partition: Partition::Pri,
             since: Watermark::new(0, 0),
@@ -509,6 +510,7 @@ async fn a_served_stream_carries_a_noop_at_least_every_noop_interval_during_and_
         .send(Frame::PullRequest {
             proto_ver: repl_net::PROTO_VER,
             caller: "A".into(),
+            server: "B".into(),
             identity: None,
             partition: Partition::Pri,
             since: Watermark::new(0, 0),

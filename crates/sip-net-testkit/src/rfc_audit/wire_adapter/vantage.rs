@@ -12,14 +12,14 @@ fn at_vantage(
     pass: &AuditPass<'_>,
     views: &[(&view::BindView, &Observation)],
     rule: &dyn Obligation,
-    vantage: impl Fn(&rfc_rules::Finding, &LaneKey, &str, &[Msg]) -> bool,
+    vantage: impl Fn(&rfc_rules::Finding, &view::BindView) -> bool,
     detail: impl Fn(&rfc_rules::Finding, &str) -> String,
 ) -> Vec<PositionedFinding> {
     let mut out = Vec::new();
     for &(view, obs) in views {
         for f in rule.eval(&WireView { msgs: &view.msgs, obs }) {
             let (seq, cid) = &view.meta[f.anchor];
-            if f.relayed || !vantage(&f, &view.bind, cid, &view.msgs) {
+            if f.relayed || !vantage(&f, view) {
                 continue;
             }
             crate::rfc_audit::occasions::note(&view.bind, &f);
@@ -42,9 +42,8 @@ impl Live {
     /// The row's findings over `pass`, with the binds of `scoped_out` held as
     /// recorded parties: a consumer took their traffic out of the events, so
     /// what they sent is never judged at the lane that took it. The rules
-    /// judge the audit-visible events; the datagrams the loss model dropped,
-    /// on arrival or on send, only tell the `…UnlessLost` vantages where a
-    /// lane's traffic with a party is incomplete.
+    /// judge the audit-visible events; the loss facts are read only by the
+    /// `…UnlessLost` vantages' explanations.
     pub(super) fn found(
         &self,
         pass: &AuditPass<'_>,
@@ -65,49 +64,43 @@ impl Live {
                     pass,
                     &views,
                     body,
-                    |f, b, _, _| {
+                    |f, v| {
                         let own = !falls_back || recorded.holds(&f.emitter);
                         let at = if own { &f.emitter } else { &f.taker };
-                        at == b && admits(f)
+                        *at == v.bind && admits(f)
                     },
                     self.detail,
                 )
             }
             Vantage::EmitterUnlessLost(explained) => {
                 let recorded = pass.recorded().scoped(scoped_out);
-                let dropped = pass.dropped();
+                let facts = pass.loss_facts();
                 at_vantage(
                     pass,
                     &views,
                     body,
-                    |f, b, cid, msgs| {
+                    |f, v| {
                         if recorded.holds(&f.emitter) {
-                            return f.emitter == *b && admits(f);
+                            return f.emitter == v.bind && admits(f);
                         }
-                        f.taker == *b && admits(f) && !explained(dropped, b, f, cid, msgs)
+                        f.taker == v.bind && admits(f) && !explained(facts, v, f).excuses()
                     },
                     self.detail,
                 )
             }
-            Vantage::EmitterOnly => at_vantage(
-                pass,
-                &views,
-                body,
-                |f, b, _, _| f.emitter == *b && admits(f),
-                self.detail,
-            ),
+            Vantage::EmitterOnly => {
+                at_vantage(pass, &views, body, |f, v| f.emitter == v.bind && admits(f), self.detail)
+            }
             Vantage::Taker => {
-                at_vantage(pass, &views, body, |f, b, _, _| f.taker == *b && admits(f), self.detail)
+                at_vantage(pass, &views, body, |f, v| f.taker == v.bind && admits(f), self.detail)
             }
             Vantage::TakerUnlessLost(explained) => {
-                let dropped = pass.dropped();
+                let facts = pass.loss_facts();
                 at_vantage(
                     pass,
                     &views,
                     body,
-                    |f, b, cid, msgs| {
-                        f.taker == *b && admits(f) && !explained(dropped, b, f, cid, msgs)
-                    },
+                    |f, v| f.taker == v.bind && admits(f) && !explained(facts, v, f).excuses(),
                     self.detail,
                 )
             }
@@ -115,7 +108,7 @@ impl Live {
                 pass,
                 &views,
                 body,
-                |f, b, _, _| (f.emitter == *b || f.taker == *b) && admits(f),
+                |f, v| (f.emitter == v.bind || f.taker == v.bind) && admits(f),
                 self.detail,
             ),
             Vantage::TakerElseEmitter => {
@@ -124,9 +117,9 @@ impl Live {
                     pass,
                     &views,
                     body,
-                    |f, b, _, _| {
+                    |f, v| {
                         let at = if recorded.holds(&f.taker) { &f.taker } else { &f.emitter };
-                        at == b && admits(f)
+                        *at == v.bind && admits(f)
                     },
                     self.detail,
                 )

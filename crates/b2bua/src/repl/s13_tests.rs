@@ -384,6 +384,32 @@ async fn a_replaced_terminal_the_authority_flushed_is_not_counted_lost() {
     assert!(b.take_displaced().is_empty());
 }
 
+/// B's copy of a call A wrote at `(p, bgen)`: a write of A over a version B
+/// authored keeps B's backup counter.
+async fn replicated_at(b: &ReplicatingCallStore, call: &Call, p: i64, bgen: i64) {
+    let body = crate::store::envelope::placed_body(call).unwrap();
+    let opts = named(call, PutOpts { origin_now_ms: Some(0), ..PutOpts::default() });
+    b.put_call(BAK, "A", &call.call_ref, body, &[], 600_000, p, bgen, &opts).await.unwrap();
+}
+
+/// **A terminal the primary wrote after its reclaim is not a deferred one.**
+/// B served the first call as acting backup (`b > 0`); A returned, reclaimed
+/// it and wrote it once (ADR-0047 D7), then ended it and discharged it
+/// itself, each write keeping B's backup counter; its delete compacted into
+/// the retry's `Put`. The replacement hands nothing to the reap, so no CDR A
+/// wrote is counted lost.
+#[tokio::test(start_paused = true)]
+async fn a_replaced_terminal_the_primary_wrote_after_its_reclaim_is_not_counted_lost() {
+    let b = ReplicatingCallStore::new(1, Clock::test_at(0));
+    let first = nth("s13-reclaimed", 1, CallModelState::Active);
+    replicated(&b, &first, 3).await;
+    takeover_write(&b, &first, 3, 1).await;
+    replicated_at(&b, &first, 4, 1).await;
+    replicated_at(&b, &nth("s13-reclaimed", 1, CallModelState::Terminated), 5, 1).await;
+    replicated(&b, &nth("s13-reclaimed", 2, CallModelState::Active), 1).await;
+    assert!(b.take_displaced().is_empty(), "the primary's own terminal: nothing to the reap");
+}
+
 /// **A release with no resident copy leaves the store alone.** The store
 /// holds the retry; a release of the ref finds no call in memory (the call it
 /// was meant for is gone), so its delete would name no call and must not

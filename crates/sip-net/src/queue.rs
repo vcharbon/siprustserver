@@ -288,6 +288,7 @@ mod tests {
             src: SocketAddr::from(([192, 0, 2, 1], 5060)),
             arrival_ms: 0,
             parsed: None,
+            place: None,
         }
     }
 

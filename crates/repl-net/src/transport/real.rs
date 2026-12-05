@@ -268,7 +268,7 @@ mod tests {
         let server = accept_task.await.unwrap().expect("accepted");
 
         // A small frame and a Data frame with a body, both round-trip identically.
-        let noop = Frame::Noop { at: crate::Watermark::new(3, 9) };
+        let noop = Frame::noop(crate::Watermark::new(3, 9));
         let data = Frame::Data {
             at: crate::Watermark::new(3, 10),
             op: crate::Op::Put,

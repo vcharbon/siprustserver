@@ -338,9 +338,6 @@ impl sip_proxy::registry::control::WorkerRegistryControl for RecordingControl {
         self.writes.lock().unwrap().extend(health);
         self.inner.set_view(worker_id, health, acceptance);
     }
-    fn note_late_answer(&self, worker_id: &str, fresh_for: std::time::Duration) {
-        self.inner.note_late_answer(worker_id, fresh_for);
-    }
 }
 
 /// The probe rides the transaction layer: Timer E retransmits the OPTIONS at

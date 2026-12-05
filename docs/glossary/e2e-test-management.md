@@ -96,3 +96,60 @@ A committed, reusable JSON bundle of **checks** keyed by **Message anchor** (e.g
 Referenced by name from any **Test case** whose shape publishes the needed anchors,
 so "verify the identity headers" is authored once and shared everywhere.
 _Avoid_: re-authoring the same identity checks inline per Test case.
+
+**Explanation** (`rfc_rules::loss`):
+The answer to one question of whether a recorded loss explains a finding: a side's
+own request refused, an owed final lost or answered 481, a peer's message charged at
+its taker, an owed ACK or PRACK missing, a relayed refusal. It answers explained, not
+explained, or can't tell from this vantage; can't tell keeps the excuse the recorded
+loss alone gives. A rule never reads loss; a consumer asks the explanation. ADR-0071.
+_Avoid_: excuse (a judge's own predicate), waiver (a test's declared tolerance).
+
+**Loss-fact view** (`rfc_rules::loss::LossFacts`):
+What a lane's provider records beside the message view: per message any copy of which
+was lost or held, every copy its record shows, with the copy's fate, record and order.
+The recording provides it on functional and fuzz runs and on sampled load audits; the
+capture census provides none. Only the **Explanations** read it.
+_Avoid_: drops, loss notes.
+
+**Loss-fact store** (`loadgen::loss_store`):
+A load call's one provider of loss facts, sampled or not: fed by the load generator's
+mux taps, it keeps per message any copy of which was lost or held every copy its
+endpoints sent or took, a held copy apart from a lost one, and the departures that say
+whether a request reached the peer ahead of its UA's own final. Its size follows the
+call's dialogs, losses and holds, never its datagrams; the settlement frees it last.
+The actors' lost datagrams and the dialog judges' departure fact are read from it; it
+tells the outcome record's loss facts each copy as the copy is lost. ADR-0071 §4.
+_Avoid_: loss notes, departure log.
+
+**Loss vantage** (`scenario_harness::dialogs::LossVantage`):
+One UA's view of its lane's loss facts, which its dialog table asks the **Explanations**
+through as it judges: the recording on a lossy functional or fuzz run, the
+**Loss-fact store** on a load call. A message no loss touched is named by its **place**
+in the provider's order: an event's sequence number in the recording; on the store, the
+place a copy's arrival took, which the delivered copy carries (`UdpPacket::place`), or
+the place the UA's own send takes (`LossStore::place`). ADR-0071 §7.
+_Avoid_: lost-on-the-way, sent-before-end.
+
+**Relayed finding** (`rfc_rules::Finding::relayed`):
+A finding whose emitter forwarded the behaviour rather than originating it, which a rule
+states only on the wire evidence its view carries. The live
+audit drops it; the capture census keeps it, flagged, and counts it apart from the
+originated hits. ADR-0072 §1.
+_Avoid_: forwarded violation (a **Relayed onward** pair).
+
+**Relayed onward** (`sip_pcap::rfc::relay`):
+A capture hit of a relayable rule paired with the same rule's hit on another leg of the call
+group, inside the copy's transaction: the platform carried a party's violation on. A replay
+document states the pair as a `sut` entry that `relays` the party's, which cancels the system
+under test's finding where the run holds the party's finding of the rule, cancelled. Capture
+only. The census line "relayed onward M" counts every relayed hit, a rule's own **Relayed
+finding** included. ADR-0072 §3.
+
+**Repeat mark** (`rfc_rules::Msg::repeat`):
+The adapter's statement that a message repeats an earlier one, which opens no obligation and
+may meet one. Live, it is the absorption seam's byte test: the same bytes as any the bind noted
+under the transaction key, with no time bound and never on a 1xx. In a capture, it is the
+same datagram between the same ends within 32 s of the earliest copy, a 100 Trying and a
+reliable 1xx included. ADR-0072 §4.
+_Avoid_: retransmission (a rung of a ladder), duplicate (a capture-stack copy).

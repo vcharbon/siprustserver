@@ -262,14 +262,17 @@ impl ReplReport {
 /// A compact one-line summary of a replication frame for the diagram.
 pub fn frame_summary(frame: &Frame) -> String {
     match frame {
-        Frame::PullRequest { partition, since, caller, .. } => {
+        Frame::PullRequest { partition, since, caller, server, .. } => {
             // The flow the socket opens: Reclaim (Pri) vs Backup (Bak). `since ==
             // (0,0)` ⇒ scan-then-tail bootstrap, else a warm tail.
             let p = match partition {
                 Partition::Pri => "Reclaim",
                 Partition::Bak => "Backup",
             };
-            format!("PullRequest[{p}] caller={caller} since=({},{})", since.gen, since.counter)
+            format!(
+                "PullRequest[{p}] caller={caller} server={server} since=({},{})",
+                since.gen, since.counter
+            )
         }
         Frame::Data { at, op, partition, call_ref, call_gen, call_bgen, body, .. } => {
             let o = match op {
@@ -286,7 +289,9 @@ pub fn frame_summary(frame: &Frame) -> String {
                 at.gen, at.counter
             )
         }
-        Frame::Noop { at } => format!("Noop at=({},{})", at.gen, at.counter),
+        Frame::Noop { at, router_age_ms } => {
+            format!("Noop at=({},{}) router_age_ms={router_age_ms}", at.gen, at.counter)
+        }
         Frame::ResetToBootstrap { reason } => format!("ResetToBootstrap reason={reason}"),
         Frame::Position { at } => format!("Position applied=({},{})", at.gen, at.counter),
         Frame::ReplicaRefused { at, call_ref, .. } => {

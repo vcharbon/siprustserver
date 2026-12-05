@@ -69,6 +69,7 @@ assert_exposition_order!(
     OnSight,
     Discharged,
     GenerationMissing,
+    Draining,
 );
 assert_exposition_order!(Class: Normal, Emergency, InDialog);
 
@@ -152,6 +153,7 @@ static WORKER_FAMILIES: [Family; plain::FAMILIES.len() + WORKER_REST.len()] =
 const WORKER_REST: &[Family] = &[
     cdr::WRITTEN,
     cdr::DROPPED,
+    cdr::QUEUE_OLDEST_AGE,
     cdr::BROKER_CONNECTED,
     cdr::BROKER_CONNECTS,
     cdr::BROKER_SESSION_ENDS,
@@ -245,6 +247,7 @@ const WORKER_REST: &[Family] = &[
     worker::REPL_CHANGELOG_PEERS,
     worker::WITHDRAWN_RUNNING,
     worker::REPL_PEERS_PULLED_NOT_READY,
+    worker::REPL_REAP_READ_DEAD_DISCHARGED,
     worker::REPL_BOOTSTRAP_LAST_APPLIED,
     worker::REPL_RECLAIM_SCANNED,
     worker::REPL_RECLAIM_MATERIALIZED,

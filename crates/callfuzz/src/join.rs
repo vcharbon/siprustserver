@@ -25,8 +25,9 @@ pub struct Joined {
 }
 
 /// Whether `record` ran its call to an ending the call accepts
-/// (`producer_verdict` `ok:<branch>`) with no failure in it but the refused
-/// in-dialog requests its draw asked for ([`Drawn::refusals`]).
+/// (`producer_verdict` `ok:<branch>`, or `degraded:<branch>` for one with a
+/// failed exchange) with no failure in it but the refused in-dialog requests
+/// its draw asked for ([`Drawn::refusals`]).
 pub fn record_passed(record: &Value, draw: Option<&Drawn>) -> bool {
     let side = |f: &Value, r: Requester| match r {
         Requester::Caller => f["leg"].is_null(),
@@ -42,7 +43,9 @@ pub fn record_passed(record: &Value, draw: Option<&Drawn>) -> bool {
             })
     };
     record["failures"].as_array().is_none_or(|f| f.iter().all(asked))
-        && record["producer_verdict"].as_str().is_some_and(|v| v.starts_with("ok:"))
+        && record["producer_verdict"]
+            .as_str()
+            .is_some_and(|v| v.starts_with("ok:") || v.starts_with("degraded:"))
 }
 
 /// Join `records` to `draws` (by token, as [`crate::drawn`] holds them), each

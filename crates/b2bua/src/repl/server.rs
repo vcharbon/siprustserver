@@ -6,8 +6,8 @@
 //! socket = one flow.
 //!
 //! ```text
-//! peer → us:  PullRequest{ proto_ver, identity, partition, since } # ONCE, opens one flow
-//! us → peer:  StreamRefused{ proto_ver }                 # another version: closed
+//! peer → us:  PullRequest{ proto_ver, server, identity, partition, since } # ONCE, opens one flow
+//! us → peer:  StreamRefused{ proto_ver }                 # another version or server: closed
 //! us → peer:  [bootstrap store-scan if since==(0,0)]     # snapshot, stamped at W=head
 //!             Data…(entries > W, batched) ; Noop(head)   # drain, catch-up Noop
 //!             …wait for a write; drain again; Noop only on the catch-up edge + idle interval…
@@ -19,6 +19,11 @@
 //! A `PullRequest` announcing another [`PROTO_VER`] is answered with one
 //! [`Frame::StreamRefused`] and nothing else: no frame of either version could
 //! be read by the other.
+//!
+//! ## One server
+//! A `PullRequest` naming another `server` than this node is refused the same
+//! way: the puller reached an address another node held before, and this
+//! node's changelog is not the one it pulls (ADR-0012 D3).
 //!
 //! ## The peer's back-channel
 //! A separate per-connection task is the only reader past the opening request: it
@@ -137,6 +142,8 @@ pub struct ReplServer {
     /// directly); the live `B2buaCore` wires it via [`with_metrics`](Self::with_metrics).
     metrics: Option<crate::metrics::B2buaMetrics>,
     config: ServeConfig,
+    /// The router's pulse, whose age each `Noop` states; `None` states `0`.
+    router_pulse: Option<Arc<sip_txn::LoopPulse>>,
 }
 
 impl ReplServer {
@@ -155,6 +162,7 @@ impl ReplServer {
             source,
             metrics: None,
             config: ServeConfig::default(),
+            router_pulse: None,
         }
         .with_config(ServeConfig::default())
     }
@@ -174,6 +182,19 @@ impl ReplServer {
         self
     }
 
+    /// Each `Noop` states the age of `pulse`, the router's, as its
+    /// `router_age_ms`.
+    pub fn with_router_pulse(mut self, pulse: Arc<sip_txn::LoopPulse>) -> Self {
+        self.router_pulse = Some(pulse);
+        self
+    }
+
+    /// The `Noop` at `at`, stating the router's age now.
+    fn noop(&self, at: Watermark) -> Frame {
+        let age = self.router_pulse.as_ref().map_or(Duration::ZERO, |pulse| pulse.age());
+        Frame::Noop { at, router_age_ms: sip_clock::wall::millis_u64(age) }
+    }
+
     /// Serve one accepted connection: recv the opening `PullRequest`, then drive
     /// its single flow to completion (until the socket closes).
     async fn serve_connection(self, conn: Box<dyn ReplicationConnection>) {
@@ -189,10 +210,24 @@ impl ReplServer {
             return;
         };
         let (caller, identity, partition, since) = match opening {
-            Some(Frame::PullRequest { proto_ver, caller, identity, partition, since })
-                if proto_ver == PROTO_VER =>
+            Some(Frame::PullRequest { proto_ver, caller, server, identity, partition, since })
+                if proto_ver == PROTO_VER && server == self.self_ordinal =>
             {
                 (caller, identity, partition, since)
+            }
+            Some(Frame::PullRequest { proto_ver, caller, server, .. })
+                if proto_ver == PROTO_VER =>
+            {
+                tracing::warn!(
+                    node = observe::node(),
+                    peer = %caller,
+                    pulled = %server,
+                    "replication stream refused: the peer pulls another node at this address"
+                );
+                let reason = format!("this node is {}, not {server}", self.self_ordinal);
+                let refused = Frame::StreamRefused { proto_ver: PROTO_VER, reason };
+                let _ = self.bounded(conn.send(refused), &caller, "refused").await;
+                return;
             }
             Some(Frame::PullRequest { proto_ver, caller, .. }) => {
                 tracing::error!(
@@ -336,7 +371,7 @@ impl ReplServer {
             // puller's idle bound never fires on a live stream.
             let edge = !ever_caught_up || streamed_full_batch;
             if edge || tokio::time::Instant::now() >= next_noop {
-                if self.send(conn, Frame::Noop { at: w }, caller, flow).await.is_err() {
+                if self.send(conn, self.noop(w), caller, flow).await.is_err() {
                     return;
                 }
                 if let Some(m) = &self.metrics {

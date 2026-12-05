@@ -34,6 +34,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use b2bua::metrics::B2buaMetrics;
 use b2bua::repl::{PeerLink, Readiness, ReplicationSupervisor};
 use layer_harness::EventSequencer;
 use sip_clock::Clock;
@@ -61,6 +62,9 @@ pub enum Belief {
     /// A replication peer that left membership: flows interrupted, watermarks
     /// retained.
     PeerParked,
+    /// A replication peer that left membership, its flows still running until
+    /// its stream confirms the departure.
+    PeerLeaving,
     /// The subject's process is up and serving at this incarnation gen.
     Running { gen: u64 },
     /// The process is up but draining (terminal, still serving live calls).
@@ -84,6 +88,7 @@ impl Belief {
             Belief::PeerActive => "peer active".into(),
             Belief::PeerKept => "peer kept (not ready)".into(),
             Belief::PeerParked => "peer parked".into(),
+            Belief::PeerLeaving => "peer leaving".into(),
             Belief::Running { gen } => format!("running gen {gen}"),
             Belief::Draining { gen } => format!("draining gen {gen}"),
             Belief::Dead { gen } => format!("dead gen {gen}"),
@@ -102,6 +107,7 @@ impl Belief {
             Belief::Registered(_)
             | Belief::PeerActive
             | Belief::PeerKept
+            | Belief::PeerLeaving
             | Belief::Running { .. } => "present",
             Belief::Admitted => "present",
         }
@@ -147,6 +153,8 @@ pub struct Incarnation {
     /// The node's membership view, so a cluster primitive can drive a peer
     /// delta into it.
     pub membership: Arc<SimulatedMembership>,
+    /// The node's counters, read after it died too.
+    pub metrics: B2buaMetrics,
 }
 
 impl Incarnation {
@@ -333,6 +341,7 @@ impl ViewLedger {
                     PeerLink::Active => Belief::PeerActive,
                     PeerLink::Kept => Belief::PeerKept,
                     PeerLink::Parked => Belief::PeerParked,
+                    PeerLink::Leaving => Belief::PeerLeaving,
                     PeerLink::Absent => Belief::Absent,
                 };
                 self.record_change(&key, subject, belief, "supervisor peers");
@@ -458,5 +467,12 @@ impl ViewLedger {
     /// must name them all — a worker bind is never judged as a UA).
     pub fn all_sip_addrs(&self) -> Vec<SocketAddr> {
         self.inner.lock().unwrap().incarnations.iter().map(|i| i.sip_addr).collect()
+    }
+
+    /// Whether any incarnation, live or dead, relayed a routed message to the
+    /// worker holding its call this run (ADR-0047 D1).
+    pub fn relayed(&self) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.incarnations.iter().any(|i| i.metrics.routed_relayed_total() > 0)
     }
 }

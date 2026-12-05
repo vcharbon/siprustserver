@@ -311,6 +311,7 @@ impl B2buaCore {
             capacity,
             generations,
             rewrite_notes,
+            release_on,
         } = deps;
         let node = NodeScope::current();
 
@@ -327,6 +328,15 @@ impl B2buaCore {
         let (verdict_bounds, path) = ReplicationSetup::bounds_of(replication.as_ref());
         let (txn_config, switch) =
             txn_config(&config, &id_gen, &refusals, deferred_ceilings, &path, &turn_probe);
+        let endpoint: Box<dyn UdpEndpoint> = match (&replication, &config.cluster_key) {
+            (Some(_), Some(key)) => Box::new(crate::relay::Unwrapping::new(
+                endpoint,
+                key.clone(),
+                config.self_ordinal.clone(),
+                metrics.clone(),
+            )),
+            _ => endpoint,
+        };
         let home = Home { endpoint, advertised: Some(txn_config::advertised(&config)) };
         let (txn, txn_rx) = layer(&config, home, parser, txn_config)?;
         let (timers, timer_rx) = TimerService::spawn_with_metrics(clock.clone(), metrics.clone());
@@ -339,7 +349,7 @@ impl B2buaCore {
         let mut tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
         // The tasks the worker ends with (`WorkerLoops::with_vital`).
         let mut vital = vec![("timer_driver", timers.task())];
-        vital.extend(cdr.task().map(|task| (crate::supervise::CDR_DRAINER, task)));
+        let router_pulse = Arc::new(sip_txn::LoopPulse::ticking());
 
         // Replication wiring (opt-in). When present: write the store directly,
         // serve our changelog, start the puller supervisor, gate readiness on
@@ -380,6 +390,15 @@ impl B2buaCore {
                 supervisor.set_repl_sink(RouterSink::new(repl_tx.clone(), state.takeover_probe()));
                 supervisor.set_capacity(capacity.clone());
                 supervisor.set_turn_probe(turn_probe.clone());
+                supervisor.set_peer_sip(setup.peer_sip.clone());
+                let thaw = crate::repl::ThawFence::new(
+                    setup.thaw,
+                    supervisor.awake(),
+                    router_pulse.clone(),
+                    state.clone(),
+                    self_ordinal.clone(),
+                );
+                supervisor.set_thaw_fence(thaw.clone());
                 supervisor.start(setup.membership.clone());
 
                 // Serve our changelog to pulling peers. `ReplServer` reads bodies
@@ -393,8 +412,13 @@ impl B2buaCore {
                     setup.store.clone(),
                 )
                 .with_metrics(metrics.clone())
-                .with_config(setup.serve);
-                let server = spawn_keeping_node(server.run(setup.listener));
+                .with_config(setup.serve)
+                .with_router_pulse(router_pulse.clone());
+                let serving = observe::keep_node(server.run(setup.listener));
+                let server = match &setup.serve_on {
+                    Some(runtime) => runtime.spawn(serving),
+                    None => tokio::spawn(serving),
+                };
                 vital.push(("repl_server", server.abort_handle()));
                 tasks.push(server);
 
@@ -433,7 +457,7 @@ impl B2buaCore {
                         }
                     },
                 ));
-                (readiness, Some(supervisor), Some((repl_tx, repl_rx)))
+                (readiness, Some((supervisor, thaw)), Some((repl_tx, repl_rx)))
             }
             // Unwired: always-200 OPTIONS, no replication; its boot instant is its incarnation.
             None => (
@@ -443,6 +467,7 @@ impl B2buaCore {
                 None,
             ),
         };
+        let (supervisor, thaw) = supervisor.unzip();
         readiness.gate_options_on_queue(config.event_queue_gate, txn.metrics().clone(), switch);
         // One `Option` holds both halves of the fail-back channel: the router's
         // receiver exists only alongside the retained sender.
@@ -470,7 +495,9 @@ impl B2buaCore {
         .with_failure_hook(reaper.failure_hook());
         // The reaper's verdict ends a capped call, with its sweep on or off.
         let dispatcher = dispatcher.with_lifetime_cap(config.max_messages_per_call_lifetime);
-        let outboxes = router::Outboxes::new(wired, metrics.clone(), dispatcher.in_flight());
+        let awake = supervisor.as_ref().map(crate::repl::ReplicationSupervisor::awake);
+        let outboxes = router::Outboxes::new(wired, metrics.clone(), dispatcher.in_flight())
+            .with_thaw_fence(thaw.clone(), awake.unwrap_or_default());
         // Compose the registered services' state-gated rules above the core
         // defaults (ADR-0016). With an empty `services` this is exactly
         // `default_rules()`. Note: in-tree `transfer` rides
@@ -500,6 +527,7 @@ impl B2buaCore {
             &config,
             metrics.clone(),
             reentry_tx.clone(),
+            release_on.as_ref(),
         );
         tasks.extend(limiter_tasks);
         let http_cap = config.service_http_timeout();
@@ -528,7 +556,7 @@ impl B2buaCore {
             wire_faults,
             turn_probe,
             txn,
-            router_pulse: Arc::new(sip_txn::LoopPulse::new()),
+            router_pulse,
             timers,
             dispatcher,
             reaper: reaper.clone(),
@@ -547,6 +575,7 @@ impl B2buaCore {
             departed: supervisor.as_ref().map(crate::repl::departed_probe),
             takeover_window,
             peer_streams: supervisor.clone(),
+            thaw,
             overload: overload.clone(),
             capacity: capacity.clone(),
             refusals: refusals.clone(),

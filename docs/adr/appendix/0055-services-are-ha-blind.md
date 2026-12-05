@@ -362,7 +362,10 @@ calls' limiter releases get a flush bound of their own once the endings left,
 so such a drain returns by its grace plus twice its flush bound. A party's
 later request for an ended call reaches a worker that holds no copy, which
 answers `481`, or, when neither owner the cookie names is alive, is dropped
-by the proxy (§8). A
+by the proxy (§8). A returned primary that has not yet read ready leaves such
+a request unanswered instead, its server transaction relinquished, so the
+sender's next copy finds the call its reclaim brings
+(`liveness_on_the_probe.rs`, the in-place restart cell). A
 kill is not transparent: under `applied` the backup holds every write whose
 effects left before the cap, and an ACK the kill takes after the backup applied
 its write is re-sent by the copy to the callee's 2xx repeat (RFC 3261
@@ -486,7 +489,20 @@ primary stays reactive (ADR-0014 §1): no eager takeover. The trade-off is a
 ghost call whose parties stay silent: it ends at the endpoints' own timers
 (session refresh, RTP inactivity) and at the replica's TTL, with no BYE; the
 reap that evicts the replica of a departed primary's call ends it, off the
-wire, with its CDR. A takeover copy that sheds once the transactions it served
+wire, with its CDR. So does the reap of a primary read dead here (a dead
+verdict acted, no frame from it from the verdict to the reap, the Backup
+puller from it the run the verdict was confirmed on, ADR-0047 D8) whose
+endpoint reads not ready at the reap's instant: a node lost whole whose pod
+object stays, which never departs. A ghost of a primary that reads ready, was
+heard since its verdict, or was replaced (another puller run), is evicted
+silently: that primary may still serve the call, cut from this backup alone,
+or its replacement may have reclaimed it (`replica_of_a_lost_member.rs`, all
+five cells). Two residuals: a primary alive and cut from its backup from its
+verdict to the reap, not ready at the reap's instant, draws a second CDR from
+the backup, and the backup's propagated delete drops its live copy at the
+heal (`router/dropped_on_delete.rs`); a ghost's CDR ends at the reap's
+instant, as no node left knows the call's real end (the quiet-call cell). A
+primary restarted in its pod is ADR-0047's residual. A takeover copy that sheds once the transactions it served
 cleared leaves the call to that reap the same way; a copy that holds the end
 of a call whose primary departed (the call ending, or a 2xx awaiting its ACK)
 never sheds, as no other node runs those deadlines, and it writes the CDR once
@@ -513,6 +529,15 @@ heal and its SIP meets §4.
 
 Containment holds for two copies of one call incarnation, under pull-only
 replication, and with no vector ever adopted without its body.
+
+It is the backstop, not the path. A backup takes a call over only once its own
+stream confirms the primary dead, and relays what reaches it while it hears the
+primary (ADR-0047 D1); a thawed primary acts on no call until its backup caught
+up (ADR-0045 12). Two copies then act at once only behind a two-plane partition,
+where the stream confirms a live primary dead while the proxy routes to the
+backup, past `B2BUA_THAW_CATCHUP_MS`, when the thawed primary's held work
+proceeds against a takeover it has not read, or when a primary froze holding
+a write it never sent and its backup took the call over from an older copy.
 
 Each copy carries a state stamp in the store envelope: the vector of its last
 write that changed a compared field, set at the one site that bumps the vector.
@@ -576,7 +601,9 @@ retransmission meets the next view (ADR-0050 §5).
 A response, and an in-dialog request toward the B2BUA, goes to the owner that
 holds its transaction; if that owner is not alive, to the call's other owner; a
 call with one owner goes to it. The proxy's Via cookie is pushed on every
-method. Every leg's cookie names the call's primary and its backup, whichever
+method of a request a worker sends the proxy itself; a request another proxy
+hands on carries none, its response going back to that proxy (RFC 3261 §16.7
+step 9). Every leg's cookie names the call's primary and its backup, whichever
 of the two dials the leg: the worker states the call's other owner on every
 request it sends for the call, and on a leg's dialog-creating INVITE (whose
 CANCEL and non-2xx ACK share its Via) the call's primary and backup; the proxy
@@ -734,14 +761,16 @@ the re-anchor deadband of each other.
 
   **What the guarantee promises, and what it does not** (user ruling). In
   every tier:
-  - a caller whose undecided call another node took over, or back, may take
-    one 100 Trying more per change of the node serving her INVITE: that node
-    sends one as it asks the routing decision again (ADR-0070), unable to
-    tell whether the other's left. Each node's server transaction sent one,
-    the front proxy is stateless, and her `Proceeding` transaction absorbs
-    it (RFC 3261 §17.1.1.2), so in a run where a node asked again the audit
-    records it as informative, in every tier; a second 100 from one node
-    still gates;
+  - a caller may take one 100 Trying more per change of the node serving her
+    INVITE: a node that took her undecided call over, or back, sends one as
+    it asks the routing decision again (ADR-0070), unable to tell whether
+    the other's left; and a backup that relays her INVITE, initial or
+    in-dialog, to the call's primary may have sent its own before the
+    primary's (ADR-0047 D1). Each node's server transaction sent one, the
+    front proxy is stateless, and her `Proceeding` transaction absorbs it
+    (RFC 3261 §17.1.1.2), so in a run where a node asked again (an initial
+    INVITE) or relayed, the audit records it as explained by this promise,
+    in every tier; a second 100 from one node still gates;
   - an unreliable provisional (an 18x without RFC 3262) is not guaranteed
     across a crash: one a dead node took, or was to relay, is lost, and
     nothing can do better, so a caller may go from silence straight to her
@@ -791,7 +820,13 @@ the re-anchor deadband of each other.
     which the other copy answered;
     and, for a split only, `W-split-two-byes`, two BYEs of one dialog at one
     CSeq, and `W-split-cseq`, a CSeq one copy re-uses after the other sent
-    it;
+    it. A primary thawed past `B2BUA_THAW_CATCHUP_MS` (ADR-0045 12), its
+    held 2xx copies diverging from the takeover its backup wrote meanwhile,
+    is such a split, healed: both copies end the call, two BYEs at one CSeq
+    (`thaw_after_a_takeover.rs`, the cell past the catch-up bound). So is a
+    whole-process freeze of a primary holding an answer it wrote but never
+    replicated: the backup answers the caller from its older copy, the two
+    answers diverge, and §7's meeting ends the call at the thaw;
   - `W-split-outcome`: a split, healed or not, is judged on leaks, cleanup
     and the CDR count only, never on the parties' verdict (user ruling);
     `W-cdr-split`: a split that never heals leaves none to two CDRs;

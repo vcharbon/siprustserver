@@ -1,19 +1,23 @@
 //! What the recording of a lossy call shows of an in-dialog request a later
-//! one overtook: the network lost its first copy, its sender sent the next
-//! request of the dialog after it, and its receiver refused the copy that
-//! reached it 500, its CSeq gone backwards (RFC 3261 §12.2.2, §17.1.2.2).
-//! The 500 is the receiver's right answer, so the call's scenario may fail on
-//! that request's transaction, or on its direct consequence on the request's
-//! leg, each read from the wire ([`excuses`]); any other failure stays one,
-//! and every other net still judges the call.
+//! one overtook: the network lost a copy of it, and its receiver took a
+//! request of the dialog numbered above it, which its sender sent after it,
+//! before any copy of it, then refused the copy that reached it 500, its
+//! CSeq gone backwards (RFC 3261 §12.2.2, §17.1.2.2), as the recording's loss
+//! facts explain it ([`refused_out_of_order`]). The 500 is the receiver's
+//! right answer, so the call's scenario may fail on that request's
+//! transaction, or on its direct consequence on the request's leg, each read
+//! from the wire ([`excuses`]); any other failure stays one, and every other
+//! net still judges the call.
 
 use std::net::SocketAddr;
 
 use layer_harness::{LaneKey, Stamped};
+use rfc_rules::loss::{refused_out_of_order, Ident, LossFacts};
+use rfc_rules::Kind;
 use scenario_harness::actor::FailedAt;
 use scenario_harness::StepError;
 use sip_message::sniff::{self, Identity};
-use sip_net_testkit::SignalingNetworkEvent;
+use sip_net_testkit::{recorded_loss_facts, SignalingNetworkEvent};
 
 /// A request a later one overtook after the loss of its first copy, refused
 /// 500 for it.
@@ -42,10 +46,11 @@ pub(super) struct Overtaken {
     left_undone: bool,
 }
 
-/// Every request `events` show refused 500 after the loss of its first copy
-/// and after its sender sent a request of the same dialog numbered above it.
+/// Every request `events` show refused 500 behind a request of the same
+/// dialog numbered above it, as the recording's loss facts explain it.
 pub(super) fn overtaken_requests(events: &[Stamped<SignalingNetworkEvent>]) -> Vec<Overtaken> {
-    (0..events.len()).filter_map(|at| overtaken_at(events, at)).collect()
+    let facts = recorded_loss_facts(events);
+    (0..events.len()).filter_map(|at| overtaken_at(events, &facts, at)).collect()
 }
 
 /// Whether a failure of the call at `at` for `cause` is the overtaken
@@ -85,43 +90,84 @@ pub(super) fn excuses(
     })
 }
 
-/// The request `events[at]` names when it is the `SendLost` of a request's
-/// first copy that the events after it show overtaken and refused 500.
-fn overtaken_at(events: &[Stamped<SignalingNetworkEvent>], at: usize) -> Option<Overtaken> {
-    let SignalingNetworkEvent::SendLost { bind_key: lane, msg, .. } = &events[at].event else {
+/// The request `events[at]` refuses when it is the `SendCalled` of a 500 to a
+/// request the loss `facts` show overtaken: a copy of it lost, and a request
+/// of its dialog numbered above it, sent on its lane before the 500, taken
+/// before any copy of it ([`refused_out_of_order`]).
+fn overtaken_at(
+    events: &[Stamped<SignalingNetworkEvent>],
+    facts: &LossFacts,
+    at: usize,
+) -> Option<Overtaken> {
+    let (refusal_lane, sender, answer) = sent(&events[at])?;
+    let refused = sniff::identity(answer);
+    let method = refused.cseq_method.filter(|m| !matches!(*m, "ACK" | "CANCEL"))?;
+    let before = &events[..at];
+    let (lane, request) = before.iter().filter_map(sent).find_map(|(lane, to, raw)| {
+        (lane != refusal_lane && refuses_500(&sniff::identity(raw), answer))
+            .then(|| Some((lane, ident(lane, to, raw)?)))
+            .flatten()
+    })?;
+    let from_tag = sniff::from_tag(answer);
+    let overtakers: Vec<(Ident, u64)> = before
+        .iter()
+        .filter_map(|e| {
+            let (l, to, next) = sent(e)?;
+            let above = l == lane && numbered_above(&refused, &from_tag, next);
+            above.then(|| Some((ident(l, to, next)?, e.seq))).flatten()
+        })
+        .collect();
+    if !refused_out_of_order(facts, &request, &overtakers).excuses() {
         return None;
-    };
+    }
     let after = &events[at + 1..];
-    let lost = sniff::identity(msg);
-    let method = lost.method.filter(|m| !matches!(*m, "ACK" | "CANCEL"))?;
-    lost.cseq?;
-    let from_tag = sniff::from_tag(msg);
-    let overtaking = after.iter().position(|e| {
-        sent(e).is_some_and(|(l, _, next)| l == lane && numbered_above(&lost, &from_tag, next))
-    })?;
-    let after = &after[overtaking + 1..];
-    let refusal = after.iter().position(|e| {
-        sent(e).is_some_and(|(l, _, answer)| l != lane && refuses_500(&lost, answer))
-    })?;
-    let (refusal_lane, sender, _) = sent(&after[refusal])?;
-    let relayed = after[refusal + 1..].iter().filter_map(sent).filter_map(|(l, dst, answer)| {
+    let relayed = after.iter().filter_map(sent).filter_map(|(l, dst, answer)| {
         let id = sniff::identity(answer);
         (l == lane && id.status == Some(500) && id.cseq_method == Some(method)).then_some(dst)
     });
-    let refused = std::iter::once(sender).chain(relayed).collect();
+    let refused_at = std::iter::once(sender).chain(relayed).collect();
     let invite_failed = match method {
-        "PRACK" => invite_given_up(&after[refusal + 1..], refusal_lane, sender, lane, &lost),
+        "PRACK" => invite_given_up(after, refusal_lane, sender, lane, &refused),
         _ => Vec::new(),
     };
     let answered = events.iter().filter_map(sent).any(|(_, _, raw)| {
         let id = sniff::identity(raw);
         id.status.is_some_and(|s| (200..300).contains(&s))
             && id.cseq_method == Some("INVITE")
-            && id.call_id == lost.call_id
+            && id.call_id == refused.call_id
     });
-    let mid_call = lost.to_tag.is_some() && matches!(method, "REFER" | "INVITE");
-    let left_undone = mid_call && !made_good(&after[refusal + 1..], method, &lost, &from_tag);
-    Some(Overtaken { method: method.to_string(), refused, invite_failed, answered, left_undone })
+    let mid_call = refused.to_tag.is_some() && matches!(method, "REFER" | "INVITE");
+    let left_undone = mid_call && !made_good(after, method, &refused, &from_tag);
+    Some(Overtaken {
+        method: method.to_string(),
+        refused: refused_at,
+        invite_failed,
+        answered,
+        left_undone,
+    })
+}
+
+/// The identity of the message `raw` the lane `lane` sent to `to`, as the
+/// recording's loss facts name it; `None` for one that names neither a
+/// method nor a status, or no Call-ID or CSeq.
+fn ident(lane: &LaneKey, to: SocketAddr, raw: &[u8]) -> Option<Ident> {
+    let id = sniff::identity(raw);
+    let kind = match (id.method, id.status) {
+        (Some(method), _) => Kind::Request { method: method.to_string() },
+        (None, Some(status)) => Kind::Response { status },
+        (None, None) => return None,
+    };
+    Some(Ident {
+        src: lane.clone(),
+        dst: to.to_string(),
+        kind,
+        call_id: id.call_id?.to_string(),
+        cseq: id.cseq?,
+        cseq_method: id.cseq_method?.to_string(),
+        branch: id.branch.map(str::to_string),
+        from_tag: Some(sniff::from_tag(raw)).filter(|t| !t.is_empty()),
+        to_tag: id.to_tag.map(str::to_string),
+    })
 }
 
 /// Whether the events `after` the refusal show a 2xx to a later request of

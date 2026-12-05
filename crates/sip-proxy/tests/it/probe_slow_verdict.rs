@@ -41,11 +41,10 @@ pub(crate) const PROMPT: Duration = Duration::from_millis(10);
 /// When the `i`-th OPTIONS is answered after it arrives; `None` drops it.
 pub(crate) type Delays = Arc<dyn Fn(usize) -> Option<Duration> + Send + Sync>;
 
-/// Every health write and late stamp, in order, forwarded to the registry.
+/// Every health write, in order, forwarded to the registry.
 struct Writes {
     inner: Arc<dyn WorkerRegistryControl>,
     log: Arc<Mutex<Vec<(Instant, WorkerHealth)>>>,
-    late: Arc<Mutex<Vec<Instant>>>,
 }
 
 impl WorkerRegistryControl for Writes {
@@ -64,14 +63,18 @@ impl WorkerRegistryControl for Writes {
         }
         self.inner.set_view(worker_id, health, acceptance);
     }
-    fn note_late_answer(&self, worker_id: &str, fresh_for: Duration) {
-        self.late.lock().unwrap().push(Instant::now());
-        self.inner.note_late_answer(worker_id, fresh_for);
-    }
 }
 
-/// A worker answering each first copy of an OPTIONS as `delays` says.
-fn respond(ep: Box<dyn UdpEndpoint>, delays: Delays) -> tokio::task::JoinHandle<()> {
+/// When the worker sent each answer.
+type Answered = Arc<Mutex<Vec<Instant>>>;
+
+/// A worker answering each first copy of an OPTIONS as `delays` says, each
+/// answer's send logged in `answered`.
+fn respond(
+    ep: Box<dyn UdpEndpoint>,
+    delays: Delays,
+    answered: Answered,
+) -> tokio::task::JoinHandle<()> {
     let ep: Arc<dyn UdpEndpoint> = Arc::from(ep);
     tokio::spawn(async move {
         let parser = CustomParser::new();
@@ -93,9 +96,10 @@ fn respond(ep: Box<dyn UdpEndpoint>, delays: Delays) -> tokio::task::JoinHandle<
                 ..Default::default()
             };
             let Ok(ok) = generate_response(&req, 200, "OK", &opts) else { continue };
-            let (ep, src) = (ep.clone(), pkt.src);
+            let (ep, src, answered) = (ep.clone(), pkt.src, answered.clone());
             tokio::spawn(async move {
                 tokio::time::sleep(delay).await;
+                answered.lock().unwrap().push(Instant::now());
                 let _ = ep.send_to(ok.image(), src).await;
             });
         }
@@ -109,7 +113,6 @@ pub(crate) struct Proxy {
     pub(crate) reach: Arc<WorkerReach>,
     pub(crate) capabilities: Arc<WorkerCapabilities>,
     writes: Arc<Mutex<Vec<(Instant, WorkerHealth)>>>,
-    late: Arc<Mutex<Vec<Instant>>>,
     pub(crate) task: tokio::task::JoinHandle<()>,
 }
 
@@ -131,9 +134,8 @@ impl Proxy {
             }],
             clock.clone(),
         ));
-        let (writes, late) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
-        let control =
-            Arc::new(Writes { inner: registry.control(), log: writes.clone(), late: late.clone() });
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let control = Arc::new(Writes { inner: registry.control(), log: writes.clone() });
         let observer = Arc::new(WorkerLoadObserver::new(LoadObserverConfig::default()));
         let metrics = Arc::new(ProxyMetrics::new());
         let reach = WorkerReach::unheard();
@@ -152,7 +154,7 @@ impl Proxy {
         .with_reach(reach.clone())
         .with_capabilities(capabilities.clone());
         let task = tokio::spawn(probe.run());
-        Self { registry, metrics, reach, capabilities, writes, late, task }
+        Self { registry, metrics, reach, capabilities, writes, task }
     }
 
     pub(crate) fn health(&self) -> Option<WorkerHealth> {
@@ -161,11 +163,6 @@ impl Proxy {
 
     pub(crate) fn first(&self, health: WorkerHealth) -> Option<Instant> {
         self.writes.lock().unwrap().iter().find(|(_, h)| *h == health).map(|(at, _)| *at)
-    }
-
-    /// When the probe read the worker's last late answer.
-    fn last_late(&self) -> Option<Instant> {
-        self.late.lock().unwrap().last().copied()
     }
 }
 
@@ -177,10 +174,19 @@ fn seed_of(probe: &str) -> u32 {
 pub(crate) async fn net_and_worker(
     delays: Delays,
 ) -> (SimulatedSignalingNetwork, tokio::task::JoinHandle<()>) {
+    let (net, responder, _) = net_and_logged_worker(delays).await;
+    (net, responder)
+}
+
+/// [`net_and_worker`], with when the worker sent each answer.
+async fn net_and_logged_worker(
+    delays: Delays,
+) -> (SimulatedSignalingNetwork, tokio::task::JoinHandle<()>, Answered) {
     let net = SimulatedSignalingNetwork::new(TRANSIT.as_millis() as u64);
     let worker = net.bind_udp(BindUdpOpts::new(WORKER.parse().unwrap(), 4096)).await.unwrap();
-    let responder = respond(worker, delays);
-    (net, responder)
+    let answered = Answered::default();
+    let responder = respond(worker, delays, answered.clone());
+    (net, responder, answered)
 }
 
 /// Advance the paused clock by `span` in 1 ms steps, so every reply and reap
@@ -268,12 +274,13 @@ async fn a_slow_worker_falling_silent_reads_dead_within_the_silence_bound() {
     let config = HealthProbeConfig::default();
     assert!(config.slow_window_fits());
     let delays: Delays = Arc::new(|i| (i < 4).then_some(LATE));
-    let (net, responder) = net_and_worker(delays).await;
+    let (net, responder, answered) = net_and_logged_worker(delays).await;
     let p = Proxy::spawn(&net, "192.0.2.1:5098", config).await;
     run_for(Duration::from_secs(12)).await;
     let slow = p.first(WorkerHealth::Slow).expect("read slow");
     let dead = p.first(WorkerHealth::Dead).expect("read dead");
-    let last_answer = p.last_late().expect("late answers read");
+    let last_sent = answered.lock().unwrap().last().copied().expect("late answers sent");
+    let last_answer = last_sent + TRANSIT;
     assert!(slow < last_answer && last_answer < dead);
     let bound = config.slow_window() + config.period();
     assert!(

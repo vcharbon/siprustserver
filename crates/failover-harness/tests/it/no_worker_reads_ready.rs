@@ -25,11 +25,11 @@ use failover_harness::{worker_ordinals, FailoverHarness, ProxySut, WorkerHealth}
 use scenario_harness::agent::Dialog;
 use sip_proxy::health::HealthProbeConfig;
 
-use crate::departure_support::{call_id_placed_on, spawn_workers_deciding, B1, B2, PROXY};
-use crate::inflight_resend::settle_to_one_cdr;
-use crate::not_ready_flip_tells_a_dead_verdict::{
+use crate::death_on_a_live_node::{
     ends_at_the_deadline_on_the_copy, hang_up_and_depart, restarts_in_place,
 };
+use crate::departure_support::{call_id_placed_on, spawn_workers_deciding, B1, B2, PROXY};
+use crate::inflight_resend::settle_to_one_cdr;
 use crate::ringing_call_taken_over_on_departure::{
     place_on, replicated_deadline, ring_deadline_decision, Callee, Cluster, Placed, ANSWER, OFFER,
 };
@@ -135,9 +135,9 @@ async fn a_new_call_through(p: &mut Placed, at: SocketAddr, call_id: String) -> 
 }
 
 /// Both endpoints flip, however spaced: new calls keep being placed, the calls
-/// in place stay with their primary, and nothing is taken over. The first flip
-/// is told, and refuted: `told` is whether the other worker backs a call of it.
-async fn the_view_keeps_routing(name: &str, flips: Flips, told: u64) {
+/// in place stay with their primary, no flip is a verdict, and nothing is
+/// taken over.
+async fn the_view_keeps_routing(name: &str, flips: Flips) {
     let mut p = placed(name).await;
     let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
     flips.apply(&mut p).await;
@@ -152,10 +152,7 @@ async fn the_view_keeps_routing(name: &str, flips: Flips, told: u64) {
     assert!(p.w_b1.serves(&p.ringing_ref), "the ringing call stays with its primary");
     let taken =
         p.w_b1.metrics().dead_verdicts_taken_total() + p.w_b2.metrics().dead_verdicts_taken_total();
-    assert_eq!(taken, told, "the first flip is told, the one that empties the view is not");
-    let refuted = p.w_b1.metrics().dead_verdicts_unconfirmed_total()
-        + p.w_b2.metrics().dead_verdicts_unconfirmed_total();
-    assert_eq!(refuted, told, "and its stream refutes it");
+    assert_eq!(taken, 0, "no flip is a verdict");
 
     let answered = answer(&mut p).await;
     p.fh.flap_ready("b1");
@@ -169,19 +166,19 @@ async fn the_view_keeps_routing(name: &str, flips: Flips, told: u64) {
 #[tokio::test(start_paused = true)]
 async fn both_flips_at_one_instant_keep_routing() {
     let flips = Flips { first: "b1", second: "b2", gap: Duration::ZERO };
-    the_view_keeps_routing("no-ready-same-instant", flips, 1).await;
+    the_view_keeps_routing("no-ready-same-instant", flips).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_second_flip_inside_a_probe_round_keeps_routing() {
     let flips = Flips { first: "b1", second: "b2", gap: Duration::from_millis(300) };
-    the_view_keeps_routing("no-ready-inside-a-round", flips, 1).await;
+    the_view_keeps_routing("no-ready-inside-a-round", flips).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_backup_flipping_first_keeps_routing() {
     let flips = Flips { first: "b2", second: "b1", gap: Duration::from_millis(300) };
-    the_view_keeps_routing("no-ready-backup-first", flips, 0).await;
+    the_view_keeps_routing("no-ready-backup-first", flips).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -212,9 +209,8 @@ async fn the_primary_flipping_long_before_the_backup_is_routed_again_at_once() {
     hang_up_and_settle(p, answered, &[new_call.call_ref]).await;
 }
 
-/// The worker that flips first dies while the view reads no worker ready: its
-/// verdict was refuted, and the probe's reading of its silence is a second one,
-/// which its stream confirms.
+/// The worker that flips first dies while the view reads no worker ready: the
+/// probe's reading of its silence is the verdict, which its stream confirms.
 #[tokio::test(start_paused = true)]
 async fn a_worker_dying_inside_the_view_is_read_dead_and_taken_over() {
     let mut p = placed("no-ready-then-dies").await;
@@ -223,17 +219,13 @@ async fn a_worker_dying_inside_the_view_is_read_dead_and_taken_over() {
     let flips = Flips { first: "b1", second: "b2", gap: Duration::from_millis(300) };
     flips.apply(&mut p).await;
     p.fh.advance(CONFIRMED_BY_NOW).await;
-    assert_eq!(
-        p.w_b2.metrics().dead_verdicts_unconfirmed_total(),
-        1,
-        "the stream refutes the flip"
-    );
+    assert_eq!(p.w_b2.metrics().dead_verdicts_taken_total(), 0, "no flip is a verdict");
 
     p.fh.mark("b1", None, "crash", "the process dies inside the view");
     p.w_b1.crash();
     p.fh.advance(read_dead_within() + CONFIRMED_BY_NOW).await;
     assert_eq!(p.proxy.health("b1"), Some(WorkerHealth::Dead), "a not-ready worker that is silent");
-    assert_eq!(p.w_b2.metrics().dead_verdicts_taken_total(), 2, "the flip and the probe's reading");
+    assert_eq!(p.w_b2.metrics().dead_verdicts_taken_total(), 1, "the probe's reading");
     assert_eq!(p.w_b2.metrics().repl_takeover_hydrated_total(), hydrated + 1, "the ringing call");
     assert!(p.w_b2.serves(&p.ringing_ref), "its backup serves the ringing call");
     assert_eq!(
@@ -266,46 +258,39 @@ async fn workers_that_read_not_ready_and_stay_silent_are_no_worker() {
     c.fh.advance(Duration::from_secs(1)).await;
 }
 
-/// One not-ready worker among ready ones leaves the routing, draws its verdict
-/// and stays out however well it answers.
+/// One not-ready worker among ready ones takes no new call, draws no verdict
+/// and keeps its dialogs; the callee's 200 and both BYEs reach it.
 #[tokio::test(start_paused = true)]
-async fn one_not_ready_among_ready_ones_stays_out_however_it_answers() {
+async fn one_not_ready_among_ready_ones_takes_no_new_call_and_keeps_its_dialogs() {
     let mut p = placed("no-ready-one-among-ready").await;
     let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
     p.fh.flap_not_ready("b1");
     p.fh.advance(CONFIRMED_BY_NOW).await;
-    assert_eq!(p.w_b2.metrics().dead_verdicts_taken_total(), 1, "the flip is told");
-    assert_eq!(p.w_b2.metrics().dead_verdicts_unconfirmed_total(), 1, "its stream refutes it");
-    assert_eq!(p.w_b2.metrics().repl_takeover_hydrated_total(), hydrated, "nothing taken over");
-    assert_eq!(p.proxy.health("b1"), None, "out of the routing");
+    assert_eq!(p.w_b2.metrics().dead_verdicts_taken_total(), 0, "a flip is no verdict");
+    assert_eq!(p.proxy.health("b1"), Some(WorkerHealth::Alive), "its dialogs stay with it");
     assert_eq!(p.proxy.placement_of("a-new-call").map(|(pri, _)| pri), Some("b2".to_string()));
 
-    p.fh.flap_ready("b1");
-    p.fh.advance(ONE_ROUND).await;
-    assert_eq!(p.proxy.health("b1"), Some(WorkerHealth::Alive), "routed again");
     let answered = answer(&mut p).await;
+    assert_eq!(p.w_b2.metrics().repl_takeover_hydrated_total(), hydrated, "nothing taken over");
+    assert!(p.w_b1.serves(&p.ringing_ref), "the primary serves the answered call");
     hang_up_and_settle(p, answered, &[]).await;
 }
 
-/// A not-ready worker among ready ones dies after its flip was refuted: the
-/// proxy still probes it, reads its silence and tells a second verdict.
+/// A not-ready worker among ready ones dies: the proxy still probes it, and the
+/// reading of its silence is the verdict.
 #[tokio::test(start_paused = true)]
-async fn a_death_after_a_refuted_flip_is_read_by_the_probe() {
-    let mut p = placed("no-ready-refuted-then-dies").await;
+async fn a_not_ready_worker_that_dies_is_read_dead_by_the_probe() {
+    let mut p = placed("no-ready-not-ready-then-dies").await;
     let deadline = replicated_deadline(&p).await;
     let hydrated = p.w_b2.metrics().repl_takeover_hydrated_total();
     p.fh.flap_not_ready("b1");
     p.fh.advance(CONFIRMED_BY_NOW).await;
-    assert_eq!(
-        p.w_b2.metrics().dead_verdicts_unconfirmed_total(),
-        1,
-        "its stream refutes the flip"
-    );
+    assert_eq!(p.w_b2.metrics().dead_verdicts_taken_total(), 0, "a flip is no verdict");
 
     p.fh.mark("b1", None, "crash", "the process dies while it reads not ready");
     p.w_b1.crash();
     p.fh.advance(read_dead_within() + CONFIRMED_BY_NOW).await;
-    assert_eq!(p.w_b2.metrics().dead_verdicts_taken_total(), 2, "the probe's reading is told");
+    assert_eq!(p.w_b2.metrics().dead_verdicts_taken_total(), 1, "the probe's reading is told");
     assert_eq!(p.w_b2.metrics().repl_takeover_hydrated_total(), hydrated + 1, "the ringing call");
     assert!(p.w_b2.serves(&p.ringing_ref), "its backup serves the ringing call");
 
@@ -326,8 +311,12 @@ async fn a_process_that_answered_while_not_ready_and_dies_again_is_a_second_verd
     p.w_b1.crash();
     p.fh.advance(Duration::from_millis(1_500)).await;
     p.fh.flap_not_ready("b1");
-    p.fh.advance(Duration::from_millis(500)).await;
-    assert!(p.w_b2.serves(&p.ringing_ref), "its backup took the call over");
+    let taken_over =
+        p.fh.pump_until(Duration::from_millis(100), read_dead_within() + ONE_ROUND, async || {
+            p.w_b2.serves(&p.ringing_ref)
+        })
+        .await;
+    assert!(taken_over, "the probe reads it dead and its backup takes the call over");
 
     let addr = restarts_in_place(&mut p).await;
     p.fh.flap_not_ready("b1");
@@ -355,8 +344,8 @@ async fn a_process_that_answered_while_not_ready_and_dies_again_is_a_second_verd
     hang_up_and_depart(p).await;
 }
 
-/// A crash on a live node with a ready peer: the flip is the verdict, and the
-/// probe reading the same silence tells nothing more.
+/// A crash on a live node with a ready peer: the probe's reading of the
+/// silence is the one verdict, and the flip adds none.
 #[tokio::test(start_paused = true)]
 async fn the_probe_reading_a_flipped_crash_adds_no_second_verdict() {
     let mut p = placed("no-ready-crash-one-verdict").await;
@@ -372,9 +361,9 @@ async fn the_probe_reading_a_flipped_crash_adds_no_second_verdict() {
     hang_up_and_depart(p).await;
 }
 
-/// One worker reads ready again: routing follows readiness at once. The worker
-/// still not ready leaves the routing with no verdict, since nothing about it
-/// changed, and returns once it reads ready.
+/// One worker reads ready again: placement follows readiness at once. The
+/// worker still not ready takes no new call, keeps its dialogs and draws no
+/// verdict, and takes new calls again once it reads ready.
 #[tokio::test(start_paused = true)]
 async fn one_worker_ready_again_ends_the_view_with_no_verdict() {
     let mut p = placed("no-ready-one-returns").await;
@@ -386,7 +375,7 @@ async fn one_worker_ready_again_ends_the_view_with_no_verdict() {
     p.fh.flap_ready("b1");
     p.fh.advance(ONE_ROUND).await;
     assert_eq!(p.proxy.health("b1"), Some(WorkerHealth::Alive), "stays routed");
-    assert_eq!(p.proxy.health("b2"), None, "the other leaves the routing");
+    assert_eq!(p.proxy.health("b2"), Some(WorkerHealth::Alive), "the other keeps its dialogs");
     assert_eq!(p.proxy.placement_of("a-new-call").map(|(pri, _)| pri), Some("b1".to_string()));
     assert_eq!(p.w_b1.metrics().dead_verdicts_taken_total(), told, "no verdict on the other");
 
@@ -406,7 +395,8 @@ async fn a_flapping_view_routes_on_each_reading() {
     flips.apply(&mut p).await;
     p.fh.advance(ONE_ROUND).await;
     p.fh.flap_ready("b2");
-    assert_eq!(p.proxy.health("b1"), None, "b1 left the routing");
+    let placed_on = |p: &Placed| p.proxy.placement_of("a-new-call").map(|(pri, _)| pri);
+    assert_eq!(placed_on(&p), Some("b2".to_string()), "b1 takes no new call");
     p.fh.flap_not_ready("b2");
     assert_eq!(p.proxy.health("b1"), Some(WorkerHealth::Alive), "b1 answered all along");
     p.fh.advance(ONE_ROUND).await;
@@ -441,48 +431,36 @@ async fn a_terminating_worker_is_never_routed_on_its_answers() {
     hang_up_and_depart(p).await;
 }
 
-/// The residual of a live worker left out of the routing, another reading ready
-/// (ADR-0050 §11): its keepalive leaves on the Route's `;outbound` marker and reaches
-/// both parties, past its address's window too. Their answers follow the owner rule
-/// to its backup (ADR-0055 §8), so it hears none and ends its calls at Timer F, 32 s
-/// on, each with its BYE and one CDR.
+/// A live worker out of the placement, another reading ready (ADR-0050 §3):
+/// its keepalive reaches both parties, and their answers follow its health to
+/// it, so it hears them and its calls go on past the keepalive and Timer F;
+/// the callers end them, each with one CDR.
 #[tokio::test(start_paused = true)]
-async fn a_keepalive_due_while_its_worker_is_out_of_the_routing_ends_the_call() {
+async fn a_keepalive_due_while_its_worker_reads_not_ready_is_answered_and_the_call_goes_on() {
     let mut p = placed("no-ready-keepalive-while-out").await;
     let answered = answer(&mut p).await;
     p.fh.advance(Duration::from_secs(1)).await;
-    let flipped_at = p.fh.now_ms();
     p.fh.flap_not_ready("b1");
 
-    let (mut byes_to_alice, mut byes_to_bob) = (0, 0);
+    let reached =
+        |p: &Placed, to| p.fh.sip_entries().iter().any(|e| e.to == to && e.opens_with("OPTIONS "));
+    let mut past_timer_f = None;
     for _ in 0..3_400 {
         p.fh.advance(Duration::from_millis(100)).await;
-        if let Some(mut bye) = p.alice.try_receive_tolerating("BYE", &["OPTIONS"]).await {
-            bye.respond(200, "OK").await;
-            byes_to_alice += 1;
+        let bye_to_alice = p.alice.try_receive_tolerating("BYE", &["OPTIONS"]).await;
+        let bye_to_bob = p.bob.try_receive_tolerating("BYE", &["OPTIONS"]).await;
+        assert!(bye_to_alice.is_none() && bye_to_bob.is_none(), "no call is ended");
+        if past_timer_f.is_none() && reached(&p, p.alice.addr()) && reached(&p, p.bob.addr()) {
+            past_timer_f = Some(p.fh.now_ms() + 33_000);
         }
-        if let Some(mut bye) = p.bob.try_receive_tolerating("BYE", &["OPTIONS"]).await {
-            bye.respond(200, "OK").await;
-            byes_to_bob += 1;
-        }
-        if byes_to_alice >= 2 && byes_to_bob >= 2 {
+        if past_timer_f.is_some_and(|at| p.fh.now_ms() > at) {
             break;
         }
     }
-    assert!(byes_to_alice >= 2 && byes_to_bob >= 2, "both calls are ended, on both legs");
-    let out_for = p.fh.now_ms() - flipped_at;
-    assert!(out_for > 300_000, "at the keepalive and Timer F, {out_for} ms on");
+    assert!(past_timer_f.is_some(), "the worker's keepalive reached both parties");
     assert!(!sent(&p, p.alice.addr(), b"OPTIONS").is_empty(), "the worker sent its keepalive");
-    let reached = |to| p.fh.sip_entries().iter().any(|e| e.to == to && e.opens_with("OPTIONS "));
-    assert!(reached(p.alice.addr()) && reached(p.bob.addr()), "and it reached both parties");
-
-    drop(answered);
     p.fh.flap_ready("b1");
-    p.fh.advance(Duration::from_secs(60)).await;
-    for call_ref in [&p.ringing_ref, &p.quiet_ref] {
-        settle_to_one_cdr(&p.fh, &[&p.alice, &p.bob], &[&p.w_b1, &p.w_b2], call_ref).await;
-    }
-    drop(p.proxy);
+    hang_up_and_settle(p, answered, &[]).await;
 }
 
 /// A worker that left the slice while it read not ready leaves the probe too, and

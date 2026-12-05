@@ -23,6 +23,12 @@ impl TurnKind {
         Self { on_request: true, ..Self::default() }
     }
 
+    /// A turn that asked the routing decision again another node had asked
+    /// (ADR-0047 D4), taken on no SIP message.
+    pub(super) fn reasked() -> Self {
+        Self { reasked: true, ..Self::default() }
+    }
+
     /// The kind of the turn that landed `result`, taken on `received` when it
     /// handled a SIP request.
     pub(super) fn of(result: &HandlerResult, received: Option<&SipRequest>) -> Self {

@@ -2715,6 +2715,7 @@ dependencies = [
  "metric-catalogue",
  "metric-values",
  "regex",
+ "rfc-rules",
  "scenario-harness",
  "serde_json",
  "sip-clock",

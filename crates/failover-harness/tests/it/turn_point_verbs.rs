@@ -127,10 +127,11 @@ async fn a_cap_release_behind_the_harnesss_applied_hold_is_flagged_as_its_own() 
 }
 
 /// Steered to the backup by the primary's health, the caller's next request
-/// is served by the backup's copy of the call; restored, the primary serves
-/// the hang-up.
+/// reaches the backup, whose stream hears the primary: the backup relays it
+/// to the primary and no copy serves it; restored, the primary serves the
+/// hang-up.
 #[tokio::test(start_paused = true)]
-async fn a_request_steered_by_health_is_served_by_the_backups_copy() {
+async fn a_request_steered_by_health_is_relayed_to_the_primary_its_backup_hears() {
     let (mut cluster, alice, bob) = cluster("steered-by-health").await;
     let placement = cluster.place_next_call(&alice, "b1");
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(cluster.proxy.addr()).send().await;
@@ -141,13 +142,15 @@ async fn a_request_steered_by_health_is_served_by_the_backups_copy() {
     assert!(cluster.view(&placement, Role::Copy, &call_ref).is_none(), "no copy before the steer");
 
     cluster.steer(&placement, Role::Backup, Cause::Health);
+    let relayed = cluster.node(&placement.backup).metrics().routed_relayed_total();
     let mut info = dialog.request(InDialogMethod::Info, None).await;
     bob.receive("INFO").await.respond(200, "OK").await;
     info.expect(200).await;
     assert!(
-        cluster.view(&placement, Role::Copy, &call_ref).is_some(),
-        "the backup's copy served it"
+        cluster.node(&placement.backup).metrics().routed_relayed_total() > relayed,
+        "the backup relayed it to the primary"
     );
+    assert!(cluster.view(&placement, Role::Copy, &call_ref).is_none(), "no copy served it");
 
     cluster.restore(&placement, Role::Primary);
     cluster.fh.advance(Duration::from_millis(500)).await;

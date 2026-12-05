@@ -1,11 +1,13 @@
 //! A placed call's `call-outcome.v1` record: the caller's facts from the wire
-//! ([`WireFacts`]) and the failures loadgen's own result adds, never a
-//! judgement. The result class rides in `producer_verdict` only.
+//! ([`WireFacts`]), the messages each side crossed, and the failures
+//! loadgen's own result adds, never a judgement. The result class rides in
+//! `producer_verdict` and its case in `producer_case` only.
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::class::{CallOutcome, ResultClass};
-use crate::outcome::wire::{LegRequest, WireFacts, WireFailure};
+use crate::mux::{ArrowKey, ArrowStat, SUT_LANE};
+use crate::outcome::wire::{LegFacts, LegRequest, WireFacts, WireFailure};
 use scenario_harness::StepError;
 
 /// The record schema this module writes.
@@ -20,20 +22,38 @@ pub struct RecordMeta<'a> {
     pub shape: &'a str,
 }
 
+/// What loadgen states of a call beside its wire facts: the case of its
+/// class ([`CallOutcome::case`], empty for none) and the messages its sides
+/// crossed ([`crate::mux::CallTally::snapshot`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Produced<'a> {
+    pub case: &'a str,
+    pub messages: &'a [(ArrowKey, ArrowStat)],
+}
+
 /// The bound on a failure's `detail` text.
 const DETAIL_MAX: usize = 160;
 
-/// One `failures` entry.
+/// One `failures` entry, every key present: `method`, `code`, `leg`,
+/// `rule`, `step` and `detail` null until stated.
 fn failure(at_ms: i64, kind: &str, detail: Option<String>) -> Value {
-    let mut f = json!({ "at_ms": at_ms, "kind": kind });
-    if let Some(mut d) = detail {
+    let detail = detail.map(|mut d| {
         if d.len() > DETAIL_MAX {
             let cut = (0..=DETAIL_MAX).rev().find(|&i| d.is_char_boundary(i)).unwrap_or(0);
             d.truncate(cut);
         }
-        f["detail"] = json!(d);
-    }
-    f
+        d
+    });
+    json!({
+        "at_ms": at_ms,
+        "kind": kind,
+        "method": null,
+        "code": null,
+        "leg": null,
+        "rule": null,
+        "step": null,
+        "detail": detail,
+    })
 }
 
 /// How loadgen's own result stopped or marked the call.
@@ -55,9 +75,10 @@ enum Stop {
 
 fn stop_of(outcome: &CallOutcome) -> Stop {
     match outcome {
-        CallOutcome::Ok { .. } | CallOutcome::RfcAuditFail(_) | CallOutcome::CheckFail(_) => {
-            Stop::Ok
-        }
+        CallOutcome::Ok { .. }
+        | CallOutcome::Degraded { .. }
+        | CallOutcome::RfcAuditFail(_)
+        | CallOutcome::CheckFail(_) => Stop::Ok,
         CallOutcome::Panic(_) | CallOutcome::Rejected(_) => Stop::Generator,
         CallOutcome::Step { cause, .. } => match cause {
             StepError::Timeout { .. } | StepError::QueueClosed { .. } => Stop::Timeout,
@@ -80,23 +101,45 @@ fn result_failures(outcome: &CallOutcome, at_ms: i64, stop: Stop) -> Vec<Value> 
                 let charged = f.charged.as_deref().unwrap_or("?");
                 let detail =
                     format!("{} charged={charged} lane={} :: {}", f.rule, f.lane, f.detail);
-                failure(at_ms, "protocol", Some(detail))
+                let mut v = failure(at_ms, "protocol", Some(detail));
+                v["rule"] = json!(f.rule);
+                v
             })
             .collect(),
         CallOutcome::CheckFail(failed) => failed
             .iter()
             .take(8)
-            .map(|v| failure(at_ms, "protocol", Some(format!("check {} {}", v.on, v.field))))
+            .map(|c| {
+                let mut v = failure(at_ms, "protocol", Some(format!("check {} {}", c.on, c.field)));
+                v["rule"] = json!(format!("{}.{}", c.on, c.field));
+                v
+            })
             .collect(),
-        CallOutcome::Step { at, cause } => match stop {
-            Stop::Transport => {
-                vec![failure(at_ms, "transport", Some(format!("{cause} (at {at})")))]
-            }
-            Stop::Protocol => vec![failure(at_ms, "protocol", Some(format!("{cause} (at {at})")))],
-            _ => Vec::new(),
-        },
+        CallOutcome::Step { at, cause } => {
+            let kind = match stop {
+                Stop::Transport => "transport",
+                Stop::Protocol => "protocol",
+                _ => return Vec::new(),
+            };
+            vec![step_failure(at_ms, kind, Some(format!("{cause} (at {at})")), outcome)]
+        }
         _ => Vec::new(),
     }
+}
+
+/// A failure of the step `outcome` failed at: the step, the code a wrong
+/// status drew, the method a wrong method was.
+fn step_failure(at_ms: i64, kind: &str, detail: Option<String>, outcome: &CallOutcome) -> Value {
+    let mut v = failure(at_ms, kind, detail);
+    if let CallOutcome::Step { at, cause } = outcome {
+        v["step"] = json!(at.to_string());
+        match cause {
+            StepError::WrongStatus { got, .. } => v["code"] = json!(got),
+            StepError::WrongMethod { got, .. } => v["method"] = json!(got),
+            _ => {}
+        }
+    }
+    v
 }
 
 /// The record of a placed call ended at `ended_at_ms` with `outcome`; `None`
@@ -106,6 +149,7 @@ pub fn build(
     wire: &WireFacts,
     outcome: &CallOutcome,
     ended_at_ms: i64,
+    produced: &Produced<'_>,
 ) -> Option<Value> {
     let (Some(call_id), Some(started)) = (wire.call_id.as_deref(), wire.started_at_ms) else {
         return None;
@@ -130,21 +174,25 @@ pub fn build(
         // A step of the answered call that waited in vain: the call did not
         // run as its shape says, whatever its teardown drew. An in-dialog
         // request left unanswered already states why.
-        if let (Stop::Timeout, CallOutcome::Step { at, .. }, true) =
+        if let (Stop::Timeout, CallOutcome::Step { at, cause }, true) =
             (stop, outcome, failures.is_empty())
         {
-            failures.push(failure(ended_at_ms, "protocol", Some(format!("step {at} timed out"))));
+            let detail = format!("step {at} timed out: {cause}");
+            failures.push(step_failure(ended_at_ms, "protocol", Some(detail), outcome));
         }
         if ending == "failed" && matches!(stop, Stop::Timeout | Stop::WrongStatus) {
-            failures.push(failure(ended_at_ms, "protocol", Some("never released".into())));
+            let never = Some("never released".into());
+            failures.push(step_failure(ended_at_ms, "protocol", never, outcome));
         }
         (ending, None, if released { "released" } else { "answered" })
     };
     let verdict = match outcome {
         CallOutcome::Ok { branch } => format!("ok:{branch}"),
+        CallOutcome::Degraded { branch, .. } => format!("degraded:{branch}"),
         other => ResultClass::from(other).label(),
     };
-    let mut record = json!({
+    let case = Some(produced.case).filter(|c| !c.is_empty());
+    Some(json!({
         "schema": SCHEMA,
         "run": meta.run,
         "source": meta.source,
@@ -160,17 +208,110 @@ pub fn build(
         "phase_reached": phase,
         "early_media": wire.early_media,
         "final_code": wire.final_code,
+        "final_source": final_source(wire),
         "reason": reason,
         "retry_after_s": wire.final_retry_after_s,
         "ending": ending,
         "failures": failures,
+        "received": wire.received.iter().map(received).collect::<Vec<_>>(),
         "legs": legs(wire),
+        "messages": messages(produced.messages),
         "producer_verdict": verdict,
-    });
-    if !wire.received.is_empty() {
-        record["received"] = wire.received.iter().map(received).collect();
+        "producer_case": case,
+    }))
+}
+
+/// Who sent the INVITE's final: the callee leg whose own INVITE final of that
+/// code the SUT relayed ([`final_leg`]), else `null`, the SUT's own; with
+/// the final's Server and User-Agent. `null` without a final.
+fn final_source(wire: &WireFacts) -> Value {
+    if wire.final_code.is_none() {
+        return Value::Null;
     }
-    Some(record)
+    json!({
+        "leg": final_leg(wire),
+        "server": wire.final_server,
+        "user_agent": wire.final_user_agent,
+    })
+}
+
+/// The callee leg whose own INVITE final the SUT relayed as the caller's:
+/// of the legs that sent a final of that code before the caller's arrived,
+/// the latest to send it. `None`: the SUT authored it.
+pub fn final_leg(wire: &WireFacts) -> Option<&str> {
+    let (code, setup_ended) = (wire.final_code?, wire.setup_ended_at_ms?);
+    let before = |l: &&LegFacts| {
+        l.final_code == Some(code) && l.final_at_ms.is_some_and(|at| at <= setup_ended)
+    };
+    wire.legs.iter().filter(before).max_by_key(|l| l.final_at_ms).map(|l| l.role.as_str())
+}
+
+/// The messages each side crossed up to the record's write, by side (the
+/// caller's lane, each leg's role) and ladder label (`INVITE`,
+/// `200 (INVITE)`): the distinct messages it sent and the copies it re-sent,
+/// the distinct messages it received and the copies it received again.
+/// Bounded by the call's arrow cap.
+fn messages(arrows: &[(ArrowKey, ArrowStat)]) -> Value {
+    let mut sides: Map<String, Value> = Map::new();
+    for (key, stat) in arrows {
+        let (side, sent) = match &*key.from {
+            SUT_LANE => (&key.to, false),
+            _ => (&key.from, true),
+        };
+        let labels = sides.entry(side.to_string()).or_insert_with(|| json!({}));
+        let row = labels
+            .as_object_mut()
+            .expect("a side's messages are an object")
+            .entry(key.label.to_string())
+            .or_insert_with(|| json!({ "sent": 0, "resent": 0, "received": 0, "duplicates": 0 }));
+        let add = |row: &mut Value, field: &str, n: u64| {
+            row[field] = json!(row[field].as_u64().unwrap_or(0) + n);
+        };
+        if sent {
+            add(row, "sent", stat.count);
+            add(row, "resent", stat.resent);
+        } else {
+            add(row, "received", stat.count);
+            add(row, "duplicates", stat.duplicates);
+        }
+    }
+    Value::Object(sides)
+}
+
+/// `outcome`, an accepted ending, as `wire`'s facts state its in-dialog
+/// exchanges: [`CallOutcome::Degraded`] when a request of a side was
+/// answered non-2xx, or is still unanswered (the BYE aside), else unchanged.
+/// A refusal of a code another side of the call sent to that method is that
+/// side's own UA's, relayed by the SUT: it degrades nothing. Any other
+/// outcome is returned unchanged.
+pub fn degraded(outcome: CallOutcome, wire: &WireFacts) -> CallOutcome {
+    let CallOutcome::Ok { branch } = outcome else { return outcome };
+    let sent_elsewhere = |side: Option<&str>, f: &WireFailure| {
+        let Some(code) = f.code else { return false };
+        let sent =
+            |finals: &[(String, u16)]| finals.iter().any(|(m, c)| *m == f.method && *c == code);
+        (side.is_some() && sent(&wire.sent_finals))
+            || wire.legs.iter().any(|l| Some(l.role.as_str()) != side && sent(&l.sent_finals))
+    };
+    let mut failed = Vec::new();
+    let mut note = |side: Option<&str>, f: &WireFailure| {
+        if !sent_elsewhere(side, f) {
+            let code = f.code.map_or("unanswered".to_string(), |c| c.to_string());
+            failed.push(format!("{}.{}.{code}", side.unwrap_or("caller"), f.method));
+        }
+    };
+    for f in wire.failures.iter().chain(&wire.unanswered()) {
+        note(None, f);
+    }
+    for leg in &wire.legs {
+        for f in leg.failures.iter().chain(&leg.unanswered()) {
+            note(Some(&leg.role), f);
+        }
+    }
+    match failed.is_empty() {
+        true => CallOutcome::Ok { branch },
+        false => CallOutcome::Degraded { branch, failed },
+    }
 }
 
 /// The caller's failed in-dialog requests, then each callee leg's own (naming
@@ -201,9 +342,7 @@ fn request_failures(
         .map(|(f, at_ms)| {
             let mut v = failure(at_ms, "dialog_request", None);
             v["method"] = json!(f.method);
-            if let Some(code) = f.code {
-                v["code"] = json!(code);
-            }
+            v["code"] = json!(f.code);
             v
         })
         .collect()
@@ -256,16 +395,17 @@ fn legs(wire: &WireFacts) -> Vec<Value> {
                 Some(_) => "rejected",
                 None => "timeout",
             };
-            let mut leg = json!({
+            let headers: serde_json::Map<String, Value> =
+                l.headers.iter().map(|(n, v)| (n.clone(), json!(v))).collect();
+            json!({
                 "role": l.role,
+                "call_id": l.call_id,
+                "headers": headers,
                 "ending": ending,
                 "final_code": l.final_code,
                 "early_media": l.early_media,
-            });
-            if !l.received.is_empty() {
-                leg["received"] = l.received.iter().map(received).collect();
-            }
-            leg
+                "received": l.received.iter().map(received).collect::<Vec<_>>(),
+            })
         })
         .collect()
 }

@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use layer_harness::{LaneKey, Stamped};
 use sip_message::{sniff, SipMessage, SipParser};
 
+use rfc_rules::loss::Ident;
 use rfc_rules::{Kind, Msg, Observation};
 
 use crate::contracts::SignalingNetworkEvent;
@@ -22,6 +23,19 @@ pub(super) struct BindView {
     /// Per msg: the originating event's stamp `seq` (the waiver anchor) and
     /// the Call-ID (finding text; the wire model itself never keys on it).
     pub(super) meta: Vec<(u64, String)>,
+}
+
+impl BindView {
+    /// The identity of the view's message `at`, as the loss facts name it.
+    pub(super) fn ident(&self, at: usize) -> Option<Ident> {
+        self.msgs.get(at).map(Ident::of)
+    }
+
+    /// The place of the view's message `at` in the record's order: its
+    /// event's `seq`, the order the loss facts place their copies in.
+    pub(super) fn order(&self, at: usize) -> Option<u64> {
+        self.meta.get(at).map(|(seq, _)| *seq)
+    }
 }
 
 /// The wire-model facts of one recorded datagram.

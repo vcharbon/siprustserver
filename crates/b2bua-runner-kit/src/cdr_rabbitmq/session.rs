@@ -279,6 +279,13 @@ impl Session {
         self.health.delivered.load(Ordering::SeqCst)
     }
 
+    /// Whether the broker holds the connection blocked: it sent
+    /// `connection.blocked` (a resource alarm) and no `connection.unblocked`
+    /// since. A blocked connection reads no publish, and stays open.
+    pub(super) fn blocked(&self) -> bool {
+        self.connection.status().blocked()
+    }
+
     /// Ends the session when its client no longer holds the connection and
     /// the channel open: the broker closed one of them, or the connection
     /// failed. The client refuses a publish on either, so a session found so

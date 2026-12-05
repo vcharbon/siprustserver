@@ -106,7 +106,7 @@ pub enum Purpose {
     Screen,
     /// A test's verdict: a gating finding fails it.
     Assert,
-    /// A test's verdict with its media's quality measured (ADR-0072 §11): as
+    /// A test's verdict with its media's quality measured (ADR-0079 §11): as
     /// [`Assert`](Purpose::Assert), but a [measured](Kind::measured) kind is
     /// a note the measure counts, and a gap on an element's copies that the
     /// packets it owes and holds explain is a loss.

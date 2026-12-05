@@ -13,9 +13,10 @@
 use std::time::Duration;
 
 use b2bua::TurnProbes;
-use b2bua_harness::{send_backlog, B2buaScene, B2buaSut, BurstAnswers, Pace, RouterPace};
+use b2bua_harness::{
+    send_backlog, signed_probe, B2buaScene, B2buaSut, BurstAnswers, Pace, RouterPace,
+};
 use scenario_harness::Agent;
-use sip_message::generators::OutOfDialogMethod;
 use sip_message::worker_report::{self, Readiness};
 use tokio::time::Instant;
 
@@ -44,8 +45,7 @@ async fn paced_scene(name: &str) -> (B2buaScene, std::sync::Arc<RouterPace>, Age
 
 /// The acceptance alice's out-of-dialog OPTIONS reads, answered `200`.
 async fn readiness(s: &B2buaScene) -> Option<Readiness> {
-    let mut options =
-        s.alice.request(OutOfDialogMethod::Options, &s.bob).through(s.b2bua.addr).send().await;
+    let mut options = signed_probe(&s.alice, &s.bob).through(s.b2bua.addr).send().await;
     let resp = options.expect(200).await;
     worker_report::readiness(&resp)
 }
@@ -76,8 +76,7 @@ async fn a_stalled_router_reads_the_age_of_the_event_waiting_behind_it() {
     s.h.advance(Duration::from_secs(1)).await;
     assert_eq!(s.b2bua.txn_metrics().event_queue_depth(), 1, "one event waits behind the turn");
 
-    let mut options =
-        s.alice.request(OutOfDialogMethod::Options, &s.bob).through(s.b2bua.addr).send().await;
+    let mut options = signed_probe(&s.alice, &s.bob).through(s.b2bua.addr).send().await;
     s.h.advance(TRANSIT).await;
     pace.set(NODE, Pace::Free);
     let resp = options.expect(200).await;
@@ -110,8 +109,7 @@ async fn a_wait_shorter_than_the_persistence_interval_refuses_nothing() {
     // Both arrived at 100 ms; the slow turn runs to 475 ms. Sent at 320 ms,
     // the OPTIONS arrives at 420 ms, the event behind 320 ms old.
     s.h.advance(Duration::from_millis(170)).await;
-    let mut options =
-        s.alice.request(OutOfDialogMethod::Options, &s.bob).through(s.b2bua.addr).send().await;
+    let mut options = signed_probe(&s.alice, &s.bob).through(s.b2bua.addr).send().await;
     let during = worker_report::readiness(&options.expect(200).await);
     assert_eq!(during, Some(Readiness::accept()), "read past the bound, inside the interval");
 

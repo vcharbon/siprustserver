@@ -44,6 +44,7 @@ impl Shared {
                 src: self.src,
                 arrival_ms: 0,
                 parsed: None,
+                place: None,
             };
             self.queue.offer(copy);
         }

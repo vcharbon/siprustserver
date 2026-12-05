@@ -5,7 +5,7 @@
 //! nothing on its port by it and withholds nothing by it, and once no dialog
 //! is left nothing is in force for the relay or lets the caller send. Its
 //! own party speaking is charged after its 199 or the failure final, not
-//! while it is displaced, and not after another's 2xx (ADR-0072's appendix,
+//! while it is displaced, and not after another's 2xx (ADR-0079's appendix,
 //! Limits). The cases the module `judged` holds are not repeated here.
 
 use rtp_rules::{Kind, Report};

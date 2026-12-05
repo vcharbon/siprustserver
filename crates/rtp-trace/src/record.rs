@@ -24,7 +24,7 @@ pub enum Fate {
     /// was full, closed, or had no endpoint to route it to.
     Refused,
     /// Sent toward a media endpoint that was released, within the grace a
-    /// recording gives a call's last packets (ADR-0071): its taker had
+    /// recording gives a call's last packets (ADR-0078): its taker had
     /// gone, as in any call that ends.
     Released,
 }

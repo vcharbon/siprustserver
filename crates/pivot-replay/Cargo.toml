@@ -49,7 +49,7 @@ schemars = { workspace = true }
 rustix = { version = "1", features = ["process"] }
 
 [dev-dependencies]
-# The plain batch test's B2BUA ingress, no other process's socket taking it first.
+# The two-sided and shape-mode batch tests' free loopback addresses.
 loopback-ports = { path = "../loopback-ports" }
 # The shape-mode batch test's system: the B2BUA anchored on the simulated
 # relay over real UDP, as a product gives its node a relay.

@@ -162,9 +162,22 @@ struct RttState {
     answers: Vec<(u64, Instant)>,
 }
 
-/// A request's key: its Call-ID, CSeq number and CSeq method, hashed.
-fn request_key(call_id: &str, cseq: u32, method: &str) -> u64 {
-    key_of((call_id, cseq, method))
+/// A request's key: its Call-ID, To-tag (empty out of a dialog), CSeq number
+/// and CSeq method, hashed. Forked early dialogs' PRACKs share a CSeq number
+/// and differ by their To-tag.
+fn request_key(call_id: &str, to_tag: &str, cseq: u32, method: &str) -> u64 {
+    key_of((call_id, to_tag, cseq, method))
+}
+
+/// The key of the open request a response answers: the request sent on the
+/// response's dialog (its To-tag), else the one sent out of any dialog, whose
+/// responses carry the To-tag the request had none of.
+fn answered_key(g: &RttState, call_id: &str, id: &Identity<'_>, cseq: u32, method: &str) -> u64 {
+    let tagged = request_key(call_id, id.to_tag.unwrap_or_default(), cseq, method);
+    match g.requests.iter().any(|(k, _)| *k == tagged) {
+        true => tagged,
+        false => request_key(call_id, "", cseq, method),
+    }
 }
 
 /// A 2xx's key: its Call-ID and CSeq number, hashed.
@@ -214,7 +227,8 @@ impl RttTracker {
             None => {
                 let Some(method) = id.method.filter(|m| *m != "ACK") else { return };
                 let pending = Pending { sent: now, seen_100: false, seen_18x: false };
-                open(&mut g.requests, request_key(cid, cseq, method), pending);
+                let key = request_key(cid, id.to_tag.unwrap_or_default(), cseq, method);
+                open(&mut g.requests, key, pending);
             }
         }
     }
@@ -228,7 +242,8 @@ impl RttTracker {
             match id.status {
                 Some(status) => {
                     let Some(method) = id.cseq_method else { return };
-                    response_rtt(&mut g, request_key(cid, cseq, method), method, status, now)
+                    let key = answered_key(&g, cid, id, cseq, method);
+                    response_rtt(&mut g, key, method, status, now)
                 }
                 None => match id.method {
                     Some("ACK") => take(&mut g.answers, answer_key(cid, cseq))
@@ -361,6 +376,35 @@ mod tests {
         assert_eq!(
             *seen.lock().unwrap(),
             vec![(Exchange::CancelFinal, ms(3)), (Exchange::ByeFinal, ms(4))]
+        );
+    }
+
+    /// The PRACKs of two forked early dialogs share a CSeq number (RFC 3261
+    /// §12.2.1.1): each is timed to the final on its own dialog, the later
+    /// fork's PRACK included; an OPTIONS sent out of any dialog is timed to
+    /// its final, which carries a To-tag the request had none of.
+    #[test]
+    #[ignore = "slow lane: loadgen"]
+    fn forked_pracks_are_timed_on_their_own_dialog() {
+        let tagged = |raw: Vec<u8>, tag: &str| {
+            let text = String::from_utf8(raw).unwrap();
+            text.replace("Call-ID:", &format!("To: <sip:bob@h>;tag={tag}\r\nCall-ID:")).into_bytes()
+        };
+        let (t, seen) = tracker();
+        let t0 = Instant::now();
+        t.on_outbound(&identity(&tagged(req("PRACK", 2, "a"), "f1")), t0);
+        t.on_outbound(&identity(&tagged(req("PRACK", 2, "a"), "f2")), t0 + ms(5));
+        t.on_inbound(&identity(&tagged(resp(200, "PRACK", 2, "a"), "f2")), t0 + ms(7));
+        t.on_inbound(&identity(&tagged(resp(200, "PRACK", 2, "a"), "f1")), t0 + ms(9));
+        t.on_outbound(&identity(&req("OPTIONS", 3, "a")), t0 + ms(20));
+        t.on_inbound(&identity(&tagged(resp(200, "OPTIONS", 3, "a"), "u1")), t0 + ms(26));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                (Exchange::PrackFinal, ms(2)),
+                (Exchange::PrackFinal, ms(9)),
+                (Exchange::OptionsFinal, ms(6))
+            ]
         );
     }
 

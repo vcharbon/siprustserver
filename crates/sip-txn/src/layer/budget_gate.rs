@@ -2,13 +2,14 @@
 //! budget on the home it arrives on or leaves from (ADR-0063 §3, §4;
 //! ADR-0076): counted, or dropped under a mute. The trip that
 //! mutes a Call-ID is counted, logged and told to the consumer on the
-//! lossless path. Out-of-dialog OPTIONS on the keepalive lane and the
-//! stateless 400 of a refused parse are outside the budget.
+//! lossless path. A probe on the keepalive lane, the answer of any
+//! out-of-dialog OPTIONS and the stateless 400 of a refused parse are outside
+//! the budget.
 
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering::Relaxed;
 
-use sip_message::{Method, SipMessage};
+use sip_message::{Method, SipMessage, SipRequest};
 use tokio::time::Instant;
 
 use crate::event::TransactionEvent;
@@ -29,18 +30,15 @@ impl Owner {
     /// Whether `message`, just received on `home`, may be dispatched: nothing
     /// under a muted Call-ID is. It counts under its Call-ID when it matches a
     /// transaction or draws an answer: every request but an ACK no server
-    /// transaction of `home` holds and an out-of-dialog OPTIONS on the
-    /// keepalive lane, and a response a client transaction holds. What the
-    /// consumer sends for a message counted on neither side counts as it
-    /// leaves.
+    /// transaction of `home` holds and a probe on the keepalive lane, and a
+    /// response a client transaction holds. What the consumer sends for a
+    /// message counted on neither side counts as it leaves.
     pub(super) fn admits_inbound(&mut self, message: &SipMessage, home: HomeId) -> bool {
         let counted = match message {
             SipMessage::Request(req) if *req.method() == Method::Ack => {
                 ServerTxnId::of_request(req).is_some_and(|id| self.server_on(id, home).is_some())
             }
-            SipMessage::Request(req) => {
-                !self.on_keepalive_lane(req.method(), req.to().tag().is_none())
-            }
+            SipMessage::Request(req) => !self.rides_keepalive_lane(req),
             SipMessage::Response(resp) => {
                 resp.top_via().branch().is_some_and(|branch| self.clients.contains_key(branch))
             }
@@ -53,11 +51,19 @@ impl Owner {
         }
     }
 
-    /// Whether a request of `method`, out of dialog when `tagless`, rides
-    /// the keepalive lane: an out-of-dialog OPTIONS the layer holds no
-    /// transaction for, and its answer.
-    pub(super) fn on_keepalive_lane(&self, method: &Method, tagless: bool) -> bool {
+    /// Whether a request of `method`, out of dialog when `tagless`, opens no
+    /// transaction here, and its answer leaves raw: an out-of-dialog OPTIONS
+    /// under [`stateless_options`](crate::TransactionConfig).
+    pub(super) fn answers_statelessly(&self, method: &Method, tagless: bool) -> bool {
         self.stateless_options && *method == Method::Options && tagless
+    }
+
+    /// Whether `req` rides the keepalive lane: one passed up with no
+    /// transaction that is a probe to the layer's
+    /// [`keepalive_key`](crate::TransactionConfig) ([`crate::is_probe`]).
+    pub(super) fn rides_keepalive_lane(&self, req: &SipRequest) -> bool {
+        self.answers_statelessly(req.method(), req.to().tag().is_none())
+            && crate::is_probe(req, self.keepalive_key.as_ref())
     }
 
     /// Send `buf` from `home` to `dest`, counted under `call_id` on `home`;
@@ -75,8 +81,8 @@ impl Owner {
     }
 
     /// Send `buf` from `home` to `dest` outside every budget: the 400
-    /// refusing a parse, an answer on the keepalive lane. A home the layer
-    /// does not serve sends nothing and counts a send error.
+    /// refusing a parse, the answer of an out-of-dialog OPTIONS. A home the
+    /// layer does not serve sends nothing and counts a send error.
     pub(super) async fn send_uncounted(
         &self,
         (homes, home): (&Homes, HomeId),

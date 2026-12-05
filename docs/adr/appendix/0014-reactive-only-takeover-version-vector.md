@@ -165,9 +165,9 @@ Tags renumber freely with a proto version bump. Frames:
 
     | Frame | Dir | Fields | Role |
     |---|---|---|---|
-    | **PullRequest** | C→S | `proto_ver, caller, partition, since` | Open one flow. Bootstrap is **implicit** when `since==(0,0)`; else tail. |
+    | **PullRequest** | C→S | `proto_ver, caller, identity, partition, since, server` | Open one flow. Bootstrap is **implicit** when `since==(0,0)`; else tail. `server` names the node pulled: another node reached at its address refuses the stream (`PROTO_VER` 10). |
     | **Data** | S→C | `at, op, partition, call_ref, p, b, body_ttl_ms, origin_now_ms, indexes, body?, answered, incarnation?, discharged` | One mutation. `op∈{Put,Delete}` — **Create and Update are merged into one idempotent `Put`** (carries a body); `Delete` carries none (delete-wins), and states in `answered` whether the deleting node had answered the call (ADR-0031 D3). A `Put` names the call incarnation its body is of, a `Delete` the one it removed (§"Amendment: `(p,b)` orders one call incarnation"). `discharged` is set on a `Delete` only, when the deleting node discharged the call after a stuck poll (ADR-0057 §6): the receiver that applies it refuses a new INVITE on the call's Call-ID and From-tag for 212 s; `false` on a `Put` and on every other `Delete` (`PROTO_VER` 8). |
-    | **Noop** | S→C | `at` | Catch-up edge (first ⇒ ready) + idle keepalive (ADR-0045). |
+    | **Noop** | S→C | `at, router_age_ms` | Catch-up edge (first ⇒ ready) + idle keepalive (ADR-0045); `router_age_ms`: how long ago the server's router last turned or ticked (`PROTO_VER` 9). |
     | **ResetToBootstrap** | S→C | `reason` | `since` fell below the compacted tail → re-bootstrap from `(0,0)`. |
     | **Position** | C→S | `at` | "I have applied everything up to `at`" — the drain's exit signal only (ADR-0031 D2), never a retention or readiness input. |
 
@@ -214,6 +214,12 @@ Timer L from the seed. A non-INVITE clears at Timer J; a failed leg at Timer B/F
 
 ## Accepted trade-offs
 
+- **A two-plane partition gives a call two owners.** With the replication between
+  the two nodes down while a proxy routes the call to the backup, the backup's
+  stream confirms the live primary dead and its copy serves what reaches it, while
+  the primary serves the rest. Each sends on the legs, and the meeting once the
+  replication heals contains both (ADR-0055 §7). One side cut alone takes nothing
+  over: the backup relays (ADR-0047 D1).
 - **Quiescent call on a permanently-lost node** dies after the keepalive slack (no
   eager takeover to keep it probing). The deliberate price of killing the storm; a
   grace-period eager takeover for the quiescent remainder is a deferred safety net

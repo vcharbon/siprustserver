@@ -46,12 +46,14 @@ routable on its probe's answers (ADR-0050 §11). A member that is only pullable 
 target.
 Detail: [appendix D1](appendix/0031-a-workers-three-ways-out.md#d1).
 
-**D2. The drain of a withdrawn worker exits when its backups hold its calls.** All three hold:
-(i) the worker observed its own withdrawal (D6); (ii) `B2BUA_DRAIN_MIN_MS` (1000 ms) elapsed
-since SIGTERM; (iii) for every live call, the Backup flow from `topology.bak` is connected and
-applied this worker's changelog head, per the puller's position frame (stale after two `Noop`
-intervals). The grace (`B2BUA_DRAIN_GRACE_MS`, 5 s) is the ceiling and
-live calls clearing is an exit. Exit reasons are counted: `quiescent`, `caught_up`,
+**D2. The drain of a withdrawn worker exits when its backups hold its calls.** For the accept
+window W (`B2BUA_DRAIN_ACCEPT_MS`, 2600 ms) from `Draining` the worker accepts a new call, then
+answers each the bare 503; no exit comes before W ends. Then all three hold: (i) the worker
+observed its own withdrawal (D6), or W ended; (ii) `B2BUA_DRAIN_MIN_MS` (2600 ms, ≥ W) elapsed;
+(iii) no call awaits its routing decision, and for every live call the Backup flow from
+`topology.bak` applied this worker's changelog head, per the puller's position frame. The grace
+(`B2BUA_DRAIN_GRACE_MS`, 8 s) is the ceiling and live calls clearing is an exit. Exit reasons are
+counted: `quiescent`, `caught_up`,
 `grace_peers_behind`, and `grace` for a worker that is not withdrawn, which keeps
 quiescence-or-grace. Every exit first flushes the queued limiter releases within
 `B2BUA_DRAIN_RELEASE_FLUSH_MS` (3 s, ADR-0040 decision 9). Exiting `caught_up` with live calls

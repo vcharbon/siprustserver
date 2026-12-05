@@ -47,6 +47,8 @@ pub struct OutOfDialogRequest<'a> {
     from_uri: Option<String>,
     to_uri: Option<String>,
     request_uri: Option<String>,
+    /// The Call-ID the request states; `None` draws one from the caller.
+    call_id: Option<String>,
 }
 
 impl<'a> OutOfDialogRequest<'a> {
@@ -65,6 +67,7 @@ impl<'a> OutOfDialogRequest<'a> {
             from_uri: None,
             to_uri: None,
             request_uri: None,
+            call_id: None,
         }
     }
 
@@ -147,6 +150,12 @@ impl<'a> OutOfDialogRequest<'a> {
         self
     }
 
+    /// State `call_id` as the request's Call-ID, for a header that names it.
+    pub fn with_call_id(mut self, call_id: impl Into<String>) -> Self {
+        self.call_id = Some(call_id.into());
+        self
+    }
+
     /// Generate the request (all mechanical headers filled in), send it
     /// **fallibly**, and return the client transaction to
     /// [`try_expect`](InDialogTxn::try_expect) the response on. A transport
@@ -160,7 +169,9 @@ impl<'a> OutOfDialogRequest<'a> {
         });
         let opts = GenerateOutOfDialogRequestOpts {
             request_uri: Some(uri_of(&request_uri)),
-            call_id: caller.ids.call_id(&caller.name, caller.addr.ip()),
+            call_id: self
+                .call_id
+                .unwrap_or_else(|| caller.ids.call_id(&caller.name, caller.addr.ip())),
             from: Some(from_of(
                 &self.from_uri.unwrap_or_else(|| caller.uri.clone()),
                 &caller.tag(),
@@ -228,7 +239,10 @@ impl<'a> OutOfDialogRequest<'a> {
         });
         let mut opts = GenerateOutOfDialogRequestOpts {
             request_uri: Some(uri_of(&request_uri)),
-            call_id: caller.ids.call_id(&caller.name, caller.addr.ip()),
+            call_id: self
+                .call_id
+                .clone()
+                .unwrap_or_else(|| caller.ids.call_id(&caller.name, caller.addr.ip())),
             from: Some(from_of(
                 &self.from_uri.clone().unwrap_or_else(|| caller.uri.clone()),
                 &caller.tag(),

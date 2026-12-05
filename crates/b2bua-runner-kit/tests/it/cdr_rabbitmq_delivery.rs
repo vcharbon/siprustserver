@@ -440,25 +440,35 @@ async fn consecutive_failed_connects_double_the_backoff() {
     assert_eq!(broker.count(|c| &c.accepted), 3);
 }
 
+/// A broker under a resource alarm blocks the connection: each record drops
+/// at once, counted `blocked`, the connection kept; once the broker unblocks
+/// it, the records are published on that same connection and written.
 #[tokio::test]
-async fn a_flow_controlled_connection_drops_at_the_publish_bound() {
+async fn a_blocked_connection_drops_each_record_at_once_and_resumes_once_unblocked() {
     let broker = FakeBroker::start(Reply::Ack).await;
     broker.admit(Admit::ServeBlocked);
-    let quick = CdrDeliveryBounds { publish_timeout: 200 * MS, ..no_retry(bounds()) };
-    let (w, m) = writer_to(broker.url(), quick, 64);
+    let (w, m) = writer_to(broker.url(), no_retry(bounds()), 64);
     let call = a_call();
-    // Connect, then the blocked publish: past the connect, the publish bound.
-    write_within(&w, &call, quick.publish_timeout).await;
-    assert_eq!(counts(&m), (0, 1));
-    assert_eq!(broker.count(|c| &c.published), 0, "a blocked connection sends no publish");
-    // The connection delivered nothing: the backoff drops the next at once.
     for _ in 0..3 {
-        w.write(&call, 2_000).await;
+        write_within(&w, &call, 100 * MS).await;
     }
-    assert_eq!(counts(&m), (0, 4));
-    assert_eq!(m.cdr_drops(), [(CdrDrop::NoBroker, 3), (CdrDrop::PublishFailed, 1)]);
-    assert_eq!(m.cdr_broker_session_ends_of(BrokerSessionEnd::PublishBound), 1);
-    assert_eq!(broker.count(|c| &c.accepted), 1);
+    let by_label = |m: &B2buaMetrics| -> Vec<(&str, u64)> {
+        m.cdr_drops().into_iter().map(|(why, n)| (why.label(), n)).collect()
+    };
+    assert_eq!(by_label(&m), [("blocked", 3)], "each record dropped at once");
+    assert_eq!(broker.count(|c| &c.published), 0, "a blocked connection sends no publish");
+    assert_eq!(m.cdr_broker_connected(), 1, "the connection is kept");
+
+    broker.unblock();
+    let give_up = Instant::now() + SETTLE_WITHIN;
+    while m.cdr_written_total() == 0 && Instant::now() < give_up {
+        write_within(&w, &call, 100 * MS).await;
+        tokio::time::sleep(5 * MS).await;
+    }
+    assert!(m.cdr_written_total() > 0, "the unblocked connection delivers");
+    let blocked = by_label(&m);
+    assert!(blocked.iter().all(|(why, _)| *why == "blocked"), "no other drop: {blocked:?}");
+    assert_eq!(broker.count(|c| &c.accepted), 1, "on the connection the block kept");
 }
 
 #[tokio::test]

@@ -161,13 +161,6 @@ pub trait CdrWriter: Send + Sync {
         let _ = handed_at;
         metrics.bump_cdr_dropped(why);
     }
-
-    /// The task this sink delivers through, when it has one: the worker ends
-    /// when that task ends. A task that survives its own panics hands the
-    /// handle of its supervisor, which ends only when its work does.
-    fn task(&self) -> Option<tokio::task::AbortHandle> {
-        None
-    }
 }
 
 #[cfg(test)]

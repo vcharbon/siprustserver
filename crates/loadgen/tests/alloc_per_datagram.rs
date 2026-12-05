@@ -1,6 +1,7 @@
 //! Heap allocations of the mux per datagram, with every watcher on: the
 //! retransmit engine, the late-answer hold, the round-trip tracker, the
-//! message tally and the wire tap. One callee endpoint on the simulated
+//! message tally, the wire tap and the call's loss-fact store, lossy when
+//! the endpoint's loss model drops. One callee endpoint on the simulated
 //! network under a paused clock, one thread, so the counts are exact.
 //!
 //! - A datagram the stores keep is copied once, whatever the number of stores
@@ -15,7 +16,7 @@ use std::time::Duration;
 use alloc_counter::{measure, AllocCost, CountingAlloc};
 use loadgen::mux::CallTally;
 use loadgen::outcome::CallWire;
-use loadgen::{CallRouting, Correlation, EndpointSpec, MuxCore, Role};
+use loadgen::{loss_fact_store, CallRouting, Correlation, EndpointSpec, MuxCore, Role};
 use sip_clock::Clock;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
@@ -85,10 +86,12 @@ async fn rig(drop_rate: f64, watched: bool) -> Rig {
     let routing = CallRouting::new("tok-alloc").leg(addr(BOB), "bob");
     let mut net = core.network_tuned(routing, drop_rate, watched, 7, None);
     if watched {
+        let wire = CallWire::new(clock);
         net = net
             .with_rtt_sink(Arc::new(|_, _| {}))
             .with_tally(Arc::new(CallTally::new("alice")))
-            .with_wire_tap(CallWire::new(clock).tap());
+            .with_wire_tap(wire.tap())
+            .with_copy_tap(loss_fact_store(drop_rate > 0.0, Some(wire)));
     }
     let bob = net.bind_udp(BindUdpOpts::new(addr(BOB), 64)).await.unwrap();
     let peer = sim.bind_udp(BindUdpOpts::new(addr(PEER), 64)).await.unwrap();
@@ -143,18 +146,27 @@ fn a_final_the_stores_keep_is_copied_once() {
 }
 
 /// A re-sent final costs a watched endpoint its one shared copy over what any
-/// send costs: no watcher sniffs it again into owned text. Any send is an ACK
-/// nothing keeps, on an endpoint nothing watches.
+/// send costs: no watcher sniffs it again into owned text. The loss-fact
+/// store keeps each lost copy as one place in the final's chain of copies,
+/// whose growth is its only allocation. Any send is an ACK nothing keeps, on
+/// an endpoint nothing watches.
 #[test]
 #[ignore = "slow lane: loadgen alloc"]
 fn a_resent_final_costs_its_one_shared_copy() {
     const N: usize = 32;
+    /// The chain grows from 1 copy to `N + 1` by doubling: capacity 4 to 8,
+    /// 16, 32 and 64.
+    const CHAIN_GROWTH: usize = 4;
     let rt = runtime();
     let ack = b"ACK sip:peer@127.0.0.1 SIP/2.0\r\nMax-Forwards: 70\r\nCall-ID: cid-alloc\r\nCSeq: 1 ACK\r\n\r\n";
     let send = sends(&rt, &rt.block_on(rig(1.0, false)), ack, N);
     let resent = sends(&rt, &rt.block_on(rig(1.0, true)), &busy(0), N);
     println!("{N} sends: {send:?}; {N} re-sent finals, watched: {resent:?}");
-    assert_eq!(resent.allocs, send.allocs + N, "one shared copy per datagram, nothing else");
+    assert_eq!(
+        resent.allocs,
+        send.allocs + N + CHAIN_GROWTH,
+        "one shared copy per datagram, and the chain of its copies"
+    );
 }
 
 /// A retransmitted request the engine absorbs costs the mux nothing: every

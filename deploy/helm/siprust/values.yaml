@@ -208,7 +208,7 @@ worker:
   # advertise, metrics, outbound proxy, replication, limiter URL, CDR sink,
   # tracing): a name here overrides a derived one. The failover timings
   # (B2BUA_REPL_NOOP_INTERVAL_MS, _IDLE_TIMEOUT_MS, _ACK_BOUND_MS,
-  # _CANCEL_BOUND_MS, B2BUA_DEAD_NOTICE_FRESH_MS, B2BUA_DEAD_VERDICT_HOLD_MS)
+  # _CANCEL_BOUND_MS, B2BUA_DEAD_VERDICT_HOLD_MS)
   # and the event-queue gate (B2BUA_EVENT_QUEUE_*) are set here; their roles, defaults and relations are the b2bua-runner
   # configuration reference (crates/b2bua-runner/src/main.rs).
   env: {}
@@ -232,8 +232,9 @@ worker:
   securityContext: {}
   priorityClassName: ""
   # Above the drain's longest run, B2BUA_DRAIN_GRACE_MS + 2 ×
-  # B2BUA_DRAIN_RELEASE_FLUSH_MS + B2BUA_DRAIN_CDR_FLUSH_MS + 2 s (refused at
-  # render otherwise; templates/checks.yaml holds every render-time relation).
+  # B2BUA_DRAIN_RELEASE_FLUSH_MS + B2BUA_DRAIN_CDR_FLUSH_MS +
+  # B2BUA_DRAIN_HEAD_READ_MS + 2 s (refused at render otherwise;
+  # templates/checks.yaml holds every render-time relation).
   terminationGracePeriodSeconds: 30
   # Voluntary disruptions (a node drain, an eviction) take one worker at a
   # time; a returned worker counts until it reads ready, its backups held.
@@ -242,6 +243,9 @@ worker:
     requests: { cpu: "250m", memory: "128Mi" }
     limits: { memory: "2Gi" }
   nodeSelector: {}
+  # Added after the two the chart always renders: node.kubernetes.io/unreachable
+  # and not-ready, NoExecute, tolerated forever (siprust.workerTaintTolerations;
+  # templates/checks.yaml refuses an entry that undoes them).
   tolerations: []
   affinity: {}
   # A primary and its backup on different nodes when the nodes allow it.
@@ -399,7 +403,7 @@ proxy:
     # How long one refresh lets the node out, ms (ROUTE_GUARD_DEAD_MS): a
     # proxy or guard that stops refreshing withdraws the node this long after
     # its last fit answer. At least 4 × pollMs.
-    deadMs: 1000
+    deadMs: 2000
     # How long the proxy reads fit before a withdrawn node is let out, ms
     # (ROUTE_GUARD_HOLD_MS). The guard container, and so the pod, is Ready
     # only while the node is let out.

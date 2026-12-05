@@ -10,9 +10,9 @@ EndpointSlice API (`ready`, `serving`, `terminating`, the last two GA since Kube
 
 | | how the pod goes | what the slice shows | how long the process still runs | who replaces it |
 |---|---|---|---|---|
-| **1. Graceful** (rolling update, node drain, scale-down; the frequent case) | `delete` under the pod's `terminationGracePeriodSeconds` (30 s); SIGTERM at +0 | `ready=false, terminating=true` at +0 and the endpoint **stays in the slice** until the pod is gone; `serving` flips false a few seconds later, because the worker's own `/ready` answers 503 once it latches `Draining` | until it exits on its own (drain, ≤ `B2BUA_DRAIN_GRACE_MS` = 5 s, then the limiter release flush, ≤ 3 s, twice when the grace ended calls, then the CDR sink's close, ≤ `B2BUA_DRAIN_CDR_FLUSH_MS` = 3 s: 14 s at most; the chart refuses a `terminationGracePeriodSeconds` not above that plus 2 s) or SIGKILL at the grace | the same ordinal, **after** the old pod is gone (a StatefulSet never runs two pods of one ordinal) |
+| **1. Graceful** (rolling update, node drain, scale-down; the frequent case) | `delete` under the pod's `terminationGracePeriodSeconds` (30 s); SIGTERM at +0 | `ready=false, terminating=true` at +0 and the endpoint **stays in the slice** until the pod is gone; `serving` flips false a few seconds later, because the worker's own `/ready` answers 503 once it latches `Draining` | until it exits on its own (drain, no earlier than `B2BUA_DRAIN_ACCEPT_MS` = 2.6 s and ≤ `B2BUA_DRAIN_GRACE_MS` = 8 s, then the limiter release flush, ≤ 3 s, twice when the grace ended calls, then the CDR sink's close, ≤ `B2BUA_DRAIN_CDR_FLUSH_MS` = 3 s, then the peers' read of its changelog head, ≤ `B2BUA_DRAIN_HEAD_READ_MS` = 3 s: 20 s at most; the chart refuses a `terminationGracePeriodSeconds` not above that plus 2 s) or SIGKILL at the grace | the same ordinal, **after** the old pod is gone (a StatefulSet never runs two pods of one ordinal) |
 | **2. Abrupt** (`delete --force --grace-period=0`) | the API object is removed at +0; kubelet still sends SIGTERM and SIGKILLs 2 s later | the endpoint **leaves the slice** at +0 (one `terminating=true` event may precede the removal) | 2 s | the same ordinal at a **new address** from +0.4 s, overlapping the old process |
-| **3. Vanished** (node crash, network partition) | 3a, the first ~40 s: nothing, the pod object is untouched. 3b: the node controller marks the node NotReady, its pods `Ready=False`; taint eviction (~5 min) stamps a deletion timestamp; with the kubelet unreachable the pod can stay `Terminating` indefinitely | 3a: **unchanged**, `ready=true`. 3b: `ready=false, serving=false`, then `terminating=true`, still in the slice | unknown: dead, or alive behind a partition and still firing its timers | nobody for minutes; on a heal, the **same process** is back |
+| **3. Vanished** (node crash, network partition) | 3a, the first ~40 s: nothing, the pod object is untouched. 3b: the node controller marks the node NotReady, its pods `Ready=False`; the chart's workers tolerate the `unreachable` and `not-ready` taints with no limit, so no taint eviction stamps a deletion timestamp and the pod stays until the node is deleted, tainted out-of-service or the pod force-deleted | 3a: **unchanged**, `ready=true`. 3b: `ready=false, serving=false`, still in the slice | unknown: dead, or alive behind a partition and still firing its timers | nobody for minutes; on a heal, the **same process** is back |
 | **4. Restarted in place** (OOM-kill, kubelet restart, a readiness flap under load) | the pod object stays; the container restarts, or only the probe fails | `ready=false, serving=false, terminating=false`, still in the slice, **same address** | 0 (container restart) or the whole time (readiness flap: the process is alive and serving) | the same container, same address, seconds later |
 
 Leaving the slice is also when a worker's backups take over its calls with an INVITE
@@ -23,9 +23,10 @@ partition. Case 3a and case 4 never leave the slice. In case 3a the proxy's prob
 the worker dead and tells the workers that verdict: the backups take over the calls
 with work in flight at once, an undecided call's decision asked again, and the
 force-delete of case 3b discharges what is left (ADR-0047 D1, D2, D4). In case 4 the
-endpoint's flip is the proxy's dead verdict on a worker it read `Alive` (ADR-0050 §3): a
-process that died is taken over the same way once its backup's stream confirms it, and a
-readiness flap with the process alive is refuted by that stream and takes nothing over.
+endpoint's flip is no verdict (ADR-0050 §3): the probe's misses, or its first answer
+naming the restarted process's incarnation, are, and the backup takes over once its
+stream confirms the death; a
+readiness flap with the process alive takes nothing over.
 
 What each element believed about the leaving worker, per case, from the harness's views
 ledger and the kind cluster's logs:
@@ -101,11 +102,18 @@ and leaving the slice are two events, read by two consumers.
 
 ### D2
 
-**The drain of a withdrawn worker exits when its backups hold its calls.** Three
-preconditions, all required: (i) the worker has observed its own withdrawal (D6), so
-nothing new can be routed to it; (ii) a floor, `B2BUA_DRAIN_MIN_MS` (default 1000 ms), has
-elapsed since SIGTERM, so an INVITE the proxy routed before the slice update is still
-served; (iii) for **every live call** this worker serves, the Backup flow from the peer the
+**The drain of a withdrawn worker exits when its backups hold its calls.** A proxy that
+has not read the drain yet, a static pool's until its next probe answer, still places new
+calls on the worker: for the accept window W, `B2BUA_DRAIN_ACCEPT_MS` (default 2600 ms, the
+proxies' probe interval and timeout), counted from the `Draining` latch, the worker accepts
+them; past it each gets the bare 503 before any decision, counted `draining`. No exit comes
+before W ends, so a call accepted in it is served. Three preconditions, all required: (i)
+the worker has observed its own withdrawal (D6), or W has ended, so nothing new can be
+routed to it or accepted (a static pool shows no withdrawal); (ii) a floor,
+`B2BUA_DRAIN_MIN_MS` (default 2600 ms, at least W), has elapsed, so an INVITE the proxy
+routed before the slice update is still served; no call awaits its routing decision: a
+copy would ask it again, past the start bound or with the callee possibly dialled twice,
+so the grace (default 8000 ms) holds W and one `B2BUA_CALL_CONTROL_TIMEOUT_MS`; (iii) for **every live call** this worker serves, the Backup flow from the peer the
 call names as its backup (`topology.bak`) is connected and has **applied** this worker's
 changelog head. "Applied" is reported by the puller in a new position frame (the drain's
 own signal, never a takeover or readiness gate, the role ADR-0014 §12 retired `Ack`
@@ -124,6 +132,18 @@ taken only with the queue empty, and a quiescent or caught-up one only if it sti
 once the flush is done, since the worker serves its calls meanwhile; the drain never
 outlasts the grace plus the flush, or the grace plus two flushes when its grace ended calls
 (their releases are flushed after they leave).
+Once the drain returned, the worker's turns stop, so no turn ends a call once the sink takes
+no more records and the calls still live stay their backups', then the CDR sink closes
+within `B2BUA_DRAIN_CDR_FLUSH_MS` (`drain_exit_meets_a_relayed_bye.rs`); the worker
+then waits, at most `B2BUA_DRAIN_HEAD_READ_MS` (3 s: the puller's longest reconnect backoff,
+2 s, and a reconnect), for every peer still in its membership that read its flows under this
+incarnation to report applying their heads, a drain that ran to its grace included. The
+endings the drain wrote last, of calls that left the live map and that no live-call
+holder check reads any more, reach the backups before the streams end, so a departure
+finds no stale copy to take over (`drain_exit_waits_for_its_last_write.rs`,
+`drain_grace_ending_read_after_the_grace.rs`). A peer still behind past that bound is
+logged, and the exit goes on: a link still down then is a double fault
+([Residuals](#residuals)), its endings lost and the backup serving the calls again.
 Serves case 1. Case 2 runs the same drain for its 2 s: the
 peers have parked, (iii) never holds, SIGKILL ends it. Cases 3 and 4 run no drain.
 
@@ -148,7 +168,9 @@ after the miss threshold) both land on the same `Dead` health, and the request a
 paths already take the backup on it. The probe's verdict is also told to the other workers,
 signed (ADR-0050 §3), so the backups take over at once what the proxy now routes to them,
 once their replication stream from the worker confirms it (ADR-0047 D1);
-the tombstone's is not, as a draining worker still serves its calls. The response path takes the backup for
+the tombstone's is not, as a draining worker still serves its calls: what the
+proxy routes to a backup that still hears the worker, a draining one included,
+the backup relays to it (ADR-0047 D1). The response path takes the backup for
 **INVITE responses only**: a non-INVITE response answers a client transaction
 only its sender holds (RFC 3261 §17.1.2), so it follows the Via to its sender
 whatever that sender's health. A dialog-creating request a worker sends is
@@ -565,3 +587,26 @@ protected. The authority's teardown deletes the Element under it, and what the s
 served after that answer is lost with it. That is ADR-0014's dual-owner trade-off, not a
 gap this rule closes: nothing in the vector or in the body distinguishes such a teardown
 from the ordinary end of the call.
+
+A graceful exit closes the worker's streams behind what it already sent: its backup reads
+that tail, then the stream's end, and confirms the departure on the refused connect. Two
+residuals follow.
+
+- **A request routed in the tail.** A request a front proxy routes to the backup between
+  the exit and the stream's end waits on the confirmation of the worker's death; a frame of
+  the tail arriving after it refutes the death, and the request is relayed to the exited
+  worker and lost. The party's retransmission, once the departure is confirmed, is served by
+  the backup (`call_admitted_during_the_backups_bootstrap.rs`).
+- **A drain over a stream broken both ways.** The backup's reports held through the whole
+  drain, the drain ends the calls off the wire at its grace and exits with their endings in
+  its stream's tail. Delivered, they leave the calls ended (`drain_meets_a_bootstrapping_backup.rs`,
+  `reached`). When the held direction heals while that tail is still in flight, the backup's
+  reports reach the closed worker, the stream resets as a TCP stream written after its
+  peer's close does, and the endings not yet delivered are lost: the backup takes each such
+  call over on its parties' next request, which it serves, and the call has two CDRs, the
+  drain's one partial. A double fault, accepted with no mechanism.
+- **A returned backup none of whose reports reached the worker.** Its cold pull resets
+  what the worker counts it as having applied, and no report followed, so the drained
+  close waits for it no more than for a peer that holds nothing. Endings the grace made
+  while its stream was down are lost when the stream does not come back before the exit,
+  and the backup serves those calls again after the departure: two CDRs, as above.

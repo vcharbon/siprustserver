@@ -344,9 +344,11 @@ async fn a_call_of_a_drained_node_reads_its_generation_on_the_backup() {
     cluster.fh.withdraw_routing(&primary);
     let bounds = DrainBounds {
         grace: Duration::from_secs(5),
+        accept: Duration::ZERO,
         floor: Duration::from_secs(1),
         release_flush: Duration::from_secs(3),
         cdr_flush: Duration::ZERO,
+        head_read: Duration::ZERO,
     };
     let mut drain = cluster.node(&primary).begin_drain_detached(bounds);
     let mut outcome = None;

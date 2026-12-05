@@ -48,23 +48,65 @@ impl LostMessage {
     }
 }
 
-type Sink = Box<dyn Fn(&LostMessage) + Send + Sync>;
+/// What is handed each lost datagram as it is noted.
+pub type LossSink = Box<dyn Fn(&LostMessage) + Send + Sync>;
+
+/// A store that keeps a call's lost datagrams itself and notes them as its
+/// loss model drops them: the notes [`LossNotes::read_from`] reads.
+pub trait LossSource: Send + Sync {
+    /// Every datagram noted so far, in the order dropped.
+    fn lost(&self) -> Vec<LostMessage>;
+
+    /// Hand `sink` every datagram noted so far, then each one as it is
+    /// noted; replaces an earlier sink.
+    fn watch(&self, sink: LossSink);
+
+    /// Stop handing notes to the sink.
+    fn unwatch(&self);
+}
 
 #[derive(Default)]
 struct Inner {
     notes: Vec<LostMessage>,
-    sink: Option<Sink>,
+    sink: Option<LossSink>,
 }
 
-/// The call's lost datagrams, noted by the loss model as it drops them; a
-/// clone notes into the same list.
-#[derive(Clone, Default)]
-pub struct LossNotes(Arc<Mutex<Inner>>);
+/// Where a call's lost datagrams are: kept in the notes, or in a source.
+#[derive(Clone)]
+enum Backing {
+    Kept(Arc<Mutex<Inner>>),
+    Read(Arc<dyn LossSource>),
+}
+
+/// The call's lost datagrams, noted as the loss model drops them; a clone
+/// reads and notes the same ones. The default keeps the notes itself;
+/// [`read_from`](Self::read_from) reads a source that keeps them.
+#[derive(Clone)]
+pub struct LossNotes(Backing);
+
+impl Default for LossNotes {
+    fn default() -> Self {
+        LossNotes(Backing::Kept(Arc::default()))
+    }
+}
 
 impl LossNotes {
+    /// The notes `source` keeps and notes itself.
+    pub fn read_from(source: Arc<dyn LossSource>) -> Self {
+        LossNotes(Backing::Read(source))
+    }
+
     /// Note one dropped datagram, handing it to the watching sink first.
+    ///
+    /// # Panics
+    ///
+    /// On a set read from a source ([`read_from`](Self::read_from)): its
+    /// source notes, so a datagram noted here would reach no reader.
     pub fn note(&self, lost: LostMessage) {
-        let mut g = self.0.lock().unwrap();
+        let Backing::Kept(inner) = &self.0 else {
+            panic!("a loss-note set read from a source is noted by its source");
+        };
+        let mut g = inner.lock().unwrap();
         if let Some(sink) = &g.sink {
             sink(&lost);
         }
@@ -73,26 +115,30 @@ impl LossNotes {
 
     /// Every datagram noted so far, in the order dropped.
     pub fn all(&self) -> Vec<LostMessage> {
-        self.0.lock().unwrap().notes.clone()
-    }
-
-    /// Every datagram noted so far with the party it was to or from: its
-    /// callee leg, else `caller`.
-    pub fn by_party(&self, caller: &str) -> Vec<(String, LostMessage)> {
-        let party = |m: &LostMessage| m.leg.clone().unwrap_or_else(|| caller.to_string());
-        self.all().into_iter().map(|m| (party(&m), m)).collect()
+        match &self.0 {
+            Backing::Kept(inner) => inner.lock().unwrap().notes.clone(),
+            Backing::Read(source) => source.lost(),
+        }
     }
 
     /// Hand `sink` every datagram noted so far, then each one as it is
     /// noted; replaces an earlier sink. The sink must not note.
     pub fn watch(&self, sink: impl Fn(&LostMessage) + Send + Sync + 'static) {
-        let mut g = self.0.lock().unwrap();
-        g.notes.iter().for_each(&sink);
-        g.sink = Some(Box::new(sink));
+        match &self.0 {
+            Backing::Kept(inner) => {
+                let mut g = inner.lock().unwrap();
+                g.notes.iter().for_each(&sink);
+                g.sink = Some(Box::new(sink));
+            }
+            Backing::Read(source) => source.watch(Box::new(sink)),
+        }
     }
 
     /// Stop handing notes to the sink.
     pub fn unwatch(&self) {
-        self.0.lock().unwrap().sink = None;
+        match &self.0 {
+            Backing::Kept(inner) => inner.lock().unwrap().sink = None,
+            Backing::Read(source) => source.unwatch(),
+        }
     }
 }

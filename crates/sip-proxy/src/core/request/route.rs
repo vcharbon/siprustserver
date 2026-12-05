@@ -289,7 +289,7 @@ impl ProxyCore {
         let originator = c.via_worker.clone().unwrap_or_else(|| ProxyAddr::from(src));
         let via_cookie = match rtx_hit.as_ref() {
             Some(found) => found.via_cookie.clone(),
-            None => self.via_cookie(msg, req, &c, &originator, minted_cookie.as_ref()),
+            None => self.via_cookie(msg, req, &c, (src, &originator), minted_cookie.as_ref()),
         };
 
         let our_branch = stateless_branch(req, received_branch);

@@ -181,6 +181,16 @@ def plane_rules(node: str, internal: str, external: str, network: str = "sipext"
     ]
 
 
+def kubelet_ip_rule(node: str, ip: str, *, once: bool = False) -> Rule:
+    """`pf_node_flag_ip`: the --node-ip of the node's kubeadm flags."""
+    return Rule(rf"^docker exec {re.escape(node)} sed -n .* /var/lib/kubelet/kubeadm-flags\.env$", f"{ip}\n", once=once)
+
+
+def keep_ip_rule(node: str) -> Rule:
+    """`pf_node_keep_ip`: the node's start keeps its kubelet address."""
+    return Rule(rf"^docker exec {re.escape(node)} rm -f /kind/old-ipv4$")
+
+
 def crash_rules(pod: str, node: str, containers: list[tuple[str, str]], *, after: str = "CONTAINER_EXITED",
                 restarts: int = 0) -> list[Rule]:
     """The reads and kills of lib/crash.sh for one pod: its containers (name,

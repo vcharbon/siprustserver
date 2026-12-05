@@ -41,9 +41,9 @@
 //! and overload band. An answer naming another `X-Incarnation` than the last one
 //! read is a new process at the same address: the worker is reset to `Unknown`
 //! and its miss count and overload band cleared before the answer applies
-//! (ADR-0050 §8). A worker read `Slow`, held or not, that so answers is first
-//! read `Dead`: the process that served its dialogs died, a dead verdict
-//! (ADR-0069).
+//! (ADR-0050 §8). A worker read `Alive` or `Slow` that so answers is first read
+//! `Dead`: the process that served its dialogs died, a dead verdict, though its
+//! successor answered before any miss (ADR-0050 §3, ADR-0069).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -51,6 +51,7 @@ use std::time::Duration;
 
 use call::TxnKind;
 use sip_clock::Clock;
+use sip_ids::SigningKey;
 use sip_message::parser::custom::CustomParser;
 use sip_message::types::SipResponse;
 use sip_message::worker_report;
@@ -154,6 +155,9 @@ pub struct HealthProbe {
     reach: Arc<WorkerReach>,
     /// What every `200` inside its reply window advertises.
     capabilities: Arc<WorkerCapabilities>,
+    /// The cluster key every probe is signed with, so a worker takes it on
+    /// its keepalive lane; `None` sends them unsigned.
+    signing_key: Option<SigningKey>,
 }
 
 impl HealthProbe {
@@ -192,6 +196,7 @@ impl HealthProbe {
             first_view: FirstView::pending(),
             reach: WorkerReach::unheard(),
             capabilities: WorkerCapabilities::unheard(),
+            signing_key: None,
         }
     }
 
@@ -216,6 +221,15 @@ impl HealthProbe {
     /// one. Without it the probe writes one of its own nobody reads.
     pub fn with_capabilities(mut self, capabilities: Arc<WorkerCapabilities>) -> Self {
         self.capabilities = capabilities;
+        self
+    }
+
+    /// Signs every probe with the cluster key `key`
+    /// (`sip_message::probe_signature`): a worker holding it takes the probe
+    /// ahead of its queued work. Without it every probe leaves unsigned and
+    /// waits its turn there.
+    pub fn with_signing_key(mut self, key: SigningKey) -> Self {
+        self.signing_key = Some(key);
         self
     }
 
@@ -387,8 +401,8 @@ impl HealthProbe {
     ///
     /// Health and acceptance are published in one write: a restarted worker
     /// that answers `200` reads `Alive` at once, never `Unknown` in between;
-    /// one read `Slow` reads `Dead` first
-    /// ([`slow_process_ended`](Self::slow_process_ended)).
+    /// one read `Alive` or `Slow` reads `Dead` first
+    /// ([`process_ended`](Self::process_ended)).
     async fn handle_reply(&self, resp: SipResponse, state: &mut ProbeState) {
         if resp.status() < 200 {
             return;
@@ -446,8 +460,8 @@ impl HealthProbe {
         let readiness = worker_report::readiness(&resp);
         let reading = read_answer(resp.status(), readiness.as_ref());
         let before = self.health_of(&p.worker_id);
-        if restarted && before == Some(WorkerHealth::Slow) {
-            self.slow_process_ended(&p.worker_id, state);
+        if restarted && matches!(before, Some(WorkerHealth::Alive | WorkerHealth::Slow)) {
+            self.process_ended(&p.worker_id, state);
         }
         let recovering = before == Some(WorkerHealth::Slow) && !restarted;
         let health = match reading.health {
@@ -458,25 +472,25 @@ impl HealthProbe {
         self.wrote(&p.worker_id, state);
     }
 
-    /// A worker read `Slow`, held or not, answered as another process: the
-    /// process it was died with the dialogs it served. Its death is the dead
-    /// verdict, which also ends a hold, before the new process's answer
-    /// applies.
-    fn slow_process_ended(&self, id: &str, state: &mut ProbeState) {
+    /// A worker read `Alive` or `Slow` answered as another process, at the
+    /// address it was read at: the process it was died with the dialogs it
+    /// served, though the new one answered before any miss could read it dead.
+    /// Its death is the dead verdict, before the new process's answer applies.
+    fn process_ended(&self, id: &str, state: &mut ProbeState) {
         tracing::info!(
             node = observe::node(),
             worker = id,
-            "a slow worker answers as another process: a dead verdict"
+            "a worker read serving answers as another process: a dead verdict"
         );
         self.control.set_health(id, WorkerHealth::Dead);
         self.wrote(id, state);
     }
 
     /// A probe of `p`'s worker was answered past its reply window, inside its
-    /// slow window: the worker's late stamp, here and in the registry, when
-    /// the answer would read it `Alive` and names no other incarnation than
-    /// the last one read. A late `503`, or a new process's late answer, says
-    /// nothing of whether the worker serves its dialogs.
+    /// slow window: the worker's late stamp, when the answer would read it
+    /// `Alive` and names no other incarnation than the last one read. A late
+    /// `503`, or a new process's late answer, says nothing of whether the
+    /// worker serves its dialogs.
     fn answered_late(&self, p: &PendingProbe, resp: &SipResponse, state: &mut ProbeState) {
         if !self.still_at(p) {
             return;
@@ -490,7 +504,6 @@ impl HealthProbe {
             return;
         }
         state.ledger.answered_late(&p.worker_id, Instant::now());
-        self.control.note_late_answer(&p.worker_id, self.config.slow_window());
         if let Some(metrics) = &self.metrics {
             metrics.record_probe_late_answer(&p.worker_id);
         }

@@ -5,7 +5,7 @@
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use crate::spawn::NoticeSource;
+use crate::spawn_core::NoticeSource;
 use crate::B2buaSutBuilder;
 
 impl B2buaSutBuilder {

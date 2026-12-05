@@ -13,7 +13,6 @@ use sip_net_testkit::report::lane_addr;
 use sip_net_testkit::SignalingNetworkEvent;
 
 use super::Harness;
-use crate::dialogs::send_lost;
 use crate::realcall::{LossNotes, LostMessage};
 use crate::Agent;
 
@@ -107,6 +106,20 @@ fn arrived_before(
         }
     }
     arrived
+}
+
+/// Whether the `SendCalled` at `at` in `events` was lost: its lane records
+/// the `SendLost` of its bytes before that lane's next `SendCalled`.
+fn send_lost(events: &[Stamped<SignalingNetworkEvent>], at: usize) -> bool {
+    let SignalingNetworkEvent::SendCalled { bind_key: lane, msg: sent, .. } = &events[at].event
+    else {
+        return false;
+    };
+    events[at + 1..]
+        .iter()
+        .map(|s| &s.event)
+        .take_while(|e| !matches!(e, SignalingNetworkEvent::SendCalled { bind_key, .. } if bind_key == lane))
+        .any(|e| matches!(e, SignalingNetworkEvent::SendLost { bind_key, msg, .. } if bind_key == lane && msg == sent))
 }
 
 #[cfg(test)]

@@ -13,7 +13,8 @@ from pathlib import Path
 
 from hakit.jsonval import Json, as_obj, number, objs
 
-from exe_kit import Rule, Sandbox, crash_rules, facts, failed, live, plane_rules, pod_rules, route_rule
+from exe_kit import (Rule, Sandbox, crash_rules, facts, failed, keep_ip_rule, kubelet_ip_rule, live, plane_rules,
+                     pod_rules, route_rule)
 
 WORKERS = live("app=b2bua-worker", "w-0 u0 n1 True\n")
 PARK = (
@@ -572,6 +573,7 @@ def test_node_stop_of_a_proxy_node_times_its_withdrawal(tmp_path: Path) -> None:
     sb.rules(ONE_PROXY, *PLANES,
              Rule(r"get node e2 -o jsonpath=\{\.metadata\.labels\}$", '{"tier": "edge"}'),
              Rule(r"get pods --field-selector spec.nodeName=e2 -o json$", '{"items": [{"metadata": {"name": "p-1"}}]}'),
+             kubelet_ip_rule("e2", "172.20.0.4"), keep_ip_rule("e2"),
              Rule(r"^docker stop -t 0 e2$"), *E1_ONLY)
     f = facts(sb.run("inject"))
     assert sb.index("docker stop") < sb.index("ip -j route show")
@@ -583,6 +585,7 @@ def test_node_stop_without_a_vip_reads_no_route(tmp_path: Path) -> None:
     sb.rules(live("app=rabbitmq", "r-0 u0 i1 True\n"),
              Rule(r"get node i1 -o jsonpath=\{\.metadata\.labels\}$", '{"tier": "infra"}'),
              Rule(r"get pods --field-selector spec.nodeName=i1 -o json$", '{"items": []}'),
+             kubelet_ip_rule("i1", "172.20.0.5"), keep_ip_rule("i1"),
              Rule(r"^docker stop -t 0 i1$"))
     assert facts(sb.run("inject"))["withdrawn_ms"] is None
     assert sb.index("ip -j route") == -1

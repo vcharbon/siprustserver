@@ -20,7 +20,7 @@ mod scope;
 pub use auth::{Challenge, ChallengeResponder};
 pub use ctx::CallCtx;
 pub use env::{CallEnv, CoreIdentity, CorrelationStamp, InvitePlan};
-pub use lost::{LossNotes, LostMessage};
+pub use lost::{LossNotes, LossSink, LossSource, LostMessage};
 pub use presentation::{quoted_len, Presentation};
 pub use scope::CallScope;
 

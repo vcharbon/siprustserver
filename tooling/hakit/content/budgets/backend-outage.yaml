@@ -31,6 +31,11 @@ description: >-
     re-INVITE, 40 s for a stream of two per call (ADR-0056 §3; measured
     with frr-k8s's 3 s default and no guard, A = 34.4 s: 4.4 s of BYEs,
     10 s of re-INVITEs);
+  - a final past the setup deadline, 6 s: a setup ringing when its worker
+    froze, its callee's answer relayed at the worker's return and reaching
+    the caller after the re-announcement; the setups offered in one ring
+    (5 s) before the freeze, plus 1 s of its spread over the workers
+    (measured 5.1 s);
   - a CDR that says answered for a call whose caller timed out, and a CDR
     of a stranded call ending after its caller's end, 18 s of the summed
     offered rate (10 s + 8 s): a setup pending at the freeze (offered in the 10 s setup
@@ -53,6 +58,8 @@ description: >-
     request was sent in the outage and still lives at the re-announcement:
     min(A = 35.5 s, the transaction's 32 s life) = 32 s (measured 1 s of the
     transfer stream's rate).
+final_late:
+  max_seconds: 6
 setup_failed:
   - { stream: "*", code: 0, reason: timeout, max_seconds: 9, over_outage: true }
   - { stream: "*", code: 503, reason: "*", retry_after: true, max_seconds: 9, over_outage: true }

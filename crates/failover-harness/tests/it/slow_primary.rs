@@ -40,8 +40,8 @@ use failover_harness::WorkerHealth;
 use sip_proxy::health::HealthProbeConfig;
 use tokio::time::Instant;
 
+use crate::death_on_a_live_node::ends_at_the_deadline_on_the_primary;
 use crate::departure_support::B1;
-use crate::not_ready_flip_tells_a_dead_verdict::ends_at_the_deadline_on_the_primary;
 use crate::ringing_call_taken_over_on_departure::{finish, replicated_deadline, Placed};
 use crate::stalled_worker_exits::{place_probed, place_probed_deciding, LONG_RING};
 use crate::swept_call_primary_returns::hang_up_quiet_and_settle;

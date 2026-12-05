@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Start every stopped node first, then wait until the API server sees each
-# Ready, all within ready_timeout_s; a second later every node must still be
-# running. Idempotent: a running node is only waited on. Facts: per node
-# whether the API server had marked it NotReady (the proof the loss was seen)
-# and when it was Ready again.
+# Start every stopped node first, then wait until each runs its kubelet on the
+# address inject recorded (set back and the kubelet restarted when the start
+# changed it), the API server sees it Ready and reads that address as its
+# InternalIP, all within ready_timeout_s; a second later every node must
+# still be running. Idempotent: a running node is only waited on, and a node
+# with no recorded address is only waited Ready. Facts: per node whether the
+# API server had marked it NotReady (the proof the loss was seen), when it was
+# Ready again, and whether its kubelet address had to be set back.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"
 nodes="$(hk_state nodes)"
+ips="$(hk_state node_ips)"
 declare -A not_ready=()
 while read -r n; do
   [ -n "$n" ] || continue
@@ -14,15 +18,28 @@ while read -r n; do
   if [ "$ready" = True ]; then not_ready[$n]=false; else not_ready[$n]=true; fi
   pf_node_start "$n" || hk_die "docker start $n failed"
 done <<<"$nodes"
-deadline=$(( $(date +%s) + HAKIT_PARAM_READY_TIMEOUT_S ))
+deadline=$(($(date +%s) + HAKIT_PARAM_READY_TIMEOUT_S))
 facts="{}"
 while read -r n; do
   [ -n "$n" ] || continue
-  left=$(( deadline - $(date +%s) ))
+  want="$(awk -v n="$n" '$1 == n { print $2 }' <<<"$ips")"
+  repinned=false
+  if [ -n "$want" ]; then
+    pf_node_wait_kubelet "$n" "$((deadline - $(date +%s)))" || hk_die "$n runs no kubelet within ${HAKIT_PARAM_READY_TIMEOUT_S}s"
+    have="$(pf_node_flag_ip "$n")" || hk_die "the kubelet address of $n cannot be read"
+    if [ "$have" != "$want" ]; then
+      pf_node_pin_ip "$n" "$want" || hk_die "the kubelet address of $n cannot be set back from $have to $want"
+      repinned=true
+    fi
+  fi
+  left=$((deadline - $(date +%s)))
   [ "$left" -gt 0 ] || hk_die "$n is not Ready within ${HAKIT_PARAM_READY_TIMEOUT_S}s"
   pf_node_wait_ready "$n" "$left" || hk_die "$n is not Ready within ${HAKIT_PARAM_READY_TIMEOUT_S}s"
-  facts="$(jq -c --arg n "$n" --argjson nr "${not_ready[$n]}" --argjson at "$(hk_now_ms)" \
-    '. + {($n): {not_ready_seen: $nr, ready_at_ms: $at}}' <<<"$facts")"
+  if [ -n "$want" ]; then
+    pf_node_wait_ip "$n" "$want" "$((deadline - $(date +%s)))" || hk_die "$n is not back at $want"
+  fi
+  facts="$(jq -c --arg n "$n" --argjson nr "${not_ready[$n]}" --argjson at "$(hk_now_ms)" --argjson rp "$repinned" \
+    '. + {($n): {not_ready_seen: $nr, ready_at_ms: $at, address_set_back: $rp}}' <<<"$facts")"
 done <<<"$nodes"
 sleep "${HK_RECHECK_S:-1}"
 while read -r n; do

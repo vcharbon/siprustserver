@@ -549,6 +549,51 @@ mod two_view_ladders {
         let _ = h.finish().await;
     }
 
+    /// A forked 2xx retransmitted after its sibling's is a repeat of its own
+    /// fork: the core re-sends that fork's ACK byte for byte and never hands
+    /// the copy to the body (RFC 3261 §13.2.2.4).
+    #[tokio::test(start_paused = true)]
+    async fn a_forked_2xx_retransmitted_after_its_sibling_draws_its_own_ack_again() {
+        let h = Harness::new("forked-2xx-after-sibling");
+        let alice = h.agent("alice", "127.0.0.1:5060").await;
+        let server = h.agent("server", "127.0.0.1:5070").await;
+
+        let mut call = alice.invite(&server).with_sdp(OFFER).send().await;
+        let mut uas = server.receive("INVITE").await;
+        uas.respond(200, "OK").with_to_tag("f1").with_sdp(OFFER).send().await;
+        assert_eq!(call.expect(200).await.to().tag(), Some("f1"));
+        let mut first_fork = call.ack().await;
+        server.receive("ACK").await;
+        uas.respond(200, "OK").with_to_tag("f2").with_sdp(OFFER).send().await;
+        assert_eq!(call.expect(200).await.to().tag(), Some("f2"));
+        let mut second_fork = call.ack().await;
+        server.receive("ACK").await;
+
+        uas.respond(200, "OK").with_to_tag("f1").with_sdp(OFFER).send().await;
+        h.advance(T1).await;
+        assert!(alice.take_held_or_queued().await.is_none(), "the f1 copy is not handed over");
+        assert_eq!(count(&alice.wire_view(), "SIP/2.0 200"), 3, "the f1 copy arrived");
+        h.advance(T1).await;
+        server.sight_queued().await;
+        let acks: Vec<Vec<u8>> = server
+            .wire_view()
+            .into_iter()
+            .filter(|e| e.start_line().starts_with("ACK"))
+            .map(|e| e.raw)
+            .collect();
+        assert_eq!(acks.len(), 3, "f1's ACK, f2's, and f1's again");
+        assert_eq!(acks[2], acks[0], "the f1 copy draws f1's ACK byte for byte");
+        assert_ne!(acks[1], acks[0], "f2's ACK is its own");
+
+        let mut bye = second_fork.bye().await;
+        server.receive_tolerating("BYE", &[]).await.respond(200, "OK").send().await;
+        bye.expect(200).await;
+        let mut bye = first_fork.bye().await;
+        server.receive_tolerating("BYE", &[]).await.respond(200, "OK").send().await;
+        bye.expect(200).await;
+        let _ = h.finish().await;
+    }
+
     /// A copy of a request whose server transaction completed is judged at
     /// its arrival: one that arrived inside Timer J draws the final again,
     /// however late the endpoint reads it and though the dialog it ended is

@@ -40,7 +40,7 @@ pub(in crate::agent) type SharedElementPorts = Arc<Mutex<ElementPorts>>;
 /// One element of a run's media plane (a relay): the network it binds its
 /// ports through, and the pairs of ports it forwards between. A copy out
 /// of one port of a pair must equal a packet that reached the other
-/// (ADR-0072 §7); a copy out of a port no pair names fails the run.
+/// (ADR-0079 §7); a copy out of a port no pair names fails the run.
 #[derive(Clone)]
 pub struct MediaElement {
     name: String,

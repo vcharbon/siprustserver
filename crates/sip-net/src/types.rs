@@ -31,12 +31,17 @@ pub struct UdpPacket {
     /// ([`Arrival::parse`]). The consumer takes it and parses `raw` itself
     /// only when it is `None`, so a datagram is parsed once.
     pub parsed: Option<Box<ParseOutcome>>,
+    /// The place a simulated network gave the datagram's arrival in its own
+    /// order of the copies it carried, where it keeps one; `None` from a
+    /// socket. An order, never a time.
+    pub place: Option<u64>,
 }
 
 impl UdpPacket {
-    /// The datagram `raw` from `src` stamped `arrival_ms`, with no parse.
+    /// The datagram `raw` from `src` stamped `arrival_ms`, with no parse and
+    /// no place.
     pub fn unparsed(raw: impl Into<Bytes>, src: SocketAddr, arrival_ms: u64) -> Self {
-        Self { raw: raw.into(), src, arrival_ms, parsed: None }
+        Self { raw: raw.into(), src, arrival_ms, parsed: None, place: None }
     }
 }
 

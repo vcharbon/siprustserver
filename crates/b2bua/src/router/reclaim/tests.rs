@@ -3,11 +3,11 @@
 //! other is taken whole with the other's exempt fields merged in, the
 //! primary's when each contains the other, and two copies that diverged end
 //! the call cleanly; a meeting is not this node's write (ADR-0014). The
-//! replica reap's release of deferred terminals.
+//! replica reap's release of deferred terminals: [`deferred_terminals`].
 
 use call::{Call, CallModelState, LegState, MsgpackCodec, TerminationCause};
 
-use super::{meet_refused_flush, reap_expired_replicas, reconcile_reverse_flush, FlushDirection};
+use super::{meet_refused_flush, reconcile_reverse_flush, FlushDirection};
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::router::test_support::{invite, node, src, Node};
@@ -373,113 +373,6 @@ async fn a_direction_that_contradicts_this_nodes_role_meets_nothing() {
     assert!(n.cdr.snapshot().is_empty(), "and nothing was discharged");
 }
 
-/// **A read never takes a deferred terminal's release.** A backup holds a
-/// terminal it deferred to its dead primary; the body's TTL runs out and a
-/// request for the call reaches the backup before the periodic reap does.
-/// The takeover read finds nothing to serve, and the reap that follows
-/// still releases the call's key and counts its CDR lost, once; a second
-/// pass finds nothing.
-#[tokio::test(start_paused = true)]
-async fn an_expired_deferred_terminal_read_before_the_reap_is_still_released_once() {
-    let n = node("w1").await;
-    let ctx = n.core.router_ctx();
-    ctx.limiter.hold_releases();
-    let mut terminal = answered(1, 2, CallModelState::Terminated);
-    terminal.call.limiter = call::CallLimiterState::admitted(
-        "fold-key".into(),
-        1,
-        vec![
-            call::LimiterEntry { id: "x".into(), limit: 10 },
-            call::LimiterEntry { id: "x".into(), limit: 10 },
-            call::LimiterEntry { id: "y".into(), limit: 10 },
-        ],
-    );
-    let call_ref = terminal.call.call_ref.clone();
-    let body = body(&terminal);
-    n.store
-        .put_call(
-            PartitionRole::Backup,
-            "w0",
-            &call_ref,
-            body,
-            &[],
-            1_000,
-            1,
-            2,
-            &PutOpts::default(),
-        )
-        .await
-        .unwrap();
-
-    // Past the body's TTL, before the core's first reap tick (30 s).
-    tokio::time::advance(std::time::Duration::from_millis(2_000)).await;
-    assert!(ctx.state.peek_replica(&call_ref).await.is_err(), "nothing left to serve");
-
-    reap_expired_replicas(ctx, n.clock.now_ms()).await;
-    assert_eq!(
-        ctx.limiter.waiting_keys(),
-        vec!["fold-key".to_string()],
-        "the reap released the call by its key"
-    );
-    assert_eq!(n.metrics.repl_terminal_lost_total(), 1, "its CDR counted lost, once");
-    assert!(
-        n.store.peek_body_raw(PartitionRole::Backup, "w0", &call_ref).await.is_none(),
-        "the reap evicted the body"
-    );
-
-    reap_expired_replicas(ctx, n.clock.now_ms()).await;
-    assert_eq!(ctx.limiter.waiting(), 1, "a second pass releases nothing");
-    assert_eq!(n.metrics.repl_terminal_lost_total(), 1, "and counts nothing");
-}
-
-/// **A panic in the store's other upkeep never takes the evicted bodies.**
-/// With the replica changelog's lock poisoned, the reap still releases an
-/// expired deferred terminal's key and counts its CDR lost, once.
-#[tokio::test(start_paused = true)]
-async fn a_poisoned_changelog_lock_does_not_cost_an_expired_terminal_its_release() {
-    let n = node("w1").await;
-    let ctx = n.core.router_ctx();
-    ctx.limiter.hold_releases();
-    let mut terminal = answered(1, 2, CallModelState::Terminated);
-    terminal.call.limiter = call::CallLimiterState::admitted(
-        "upkeep-key".into(),
-        1,
-        vec![
-            call::LimiterEntry { id: "x".into(), limit: 10 },
-            call::LimiterEntry { id: "y".into(), limit: 10 },
-        ],
-    );
-    let call_ref = terminal.call.call_ref.clone();
-    let body = body(&terminal);
-    n.store
-        .put_call(
-            PartitionRole::Backup,
-            "w0",
-            &call_ref,
-            body,
-            &[],
-            1_000,
-            1,
-            2,
-            &PutOpts::default(),
-        )
-        .await
-        .unwrap();
-    n.store.changelog().poison_for_test();
-
-    tokio::time::advance(std::time::Duration::from_millis(2_000)).await;
-    let pass = tokio::spawn({
-        let ctx = ctx.clone();
-        async move { reap_expired_replicas(&ctx, ctx.clock.now_ms()).await }
-    });
-    assert!(pass.await.is_ok(), "the reap pass completes");
-    assert_eq!(ctx.limiter.waiting_keys(), vec!["upkeep-key".to_string()]);
-    assert_eq!(n.metrics.repl_terminal_lost_total(), 1);
-    reap_expired_replicas(ctx, n.clock.now_ms()).await;
-    assert_eq!(ctx.limiter.waiting(), 1, "released once");
-    assert_eq!(n.metrics.repl_terminal_lost_total(), 1, "counted once");
-}
-
 /// `call` as another call on the same ref: its own incarnation, holding
 /// `x` under it.
 fn as_call(mut copy: Enveloped, key: &str) -> Enveloped {
@@ -549,40 +442,6 @@ async fn a_reverse_reconcile_of_another_stored_call_never_ends_the_live_one() {
     assert_eq!(after.incarnation(), "retry-key");
     assert_eq!(after.state, CallModelState::Active, "the retry plays on");
     assert!(n.cdr.snapshot().is_empty(), "nothing was discharged");
-}
-
-/// **A deferred terminal another call replaced is released by its own
-/// key.** A backup holds the terminal its takeover copy deferred to the
-/// primary; the primary's next write on the ref is a retry, which replaces
-/// it. The reap releases the replaced call's own key and counts its CDR
-/// lost, once; the retry's key is never touched.
-#[tokio::test(start_paused = true)]
-async fn a_deferred_terminal_another_call_replaced_is_released_by_its_own_key() {
-    let n = node("w1").await;
-    let ctx = n.core.router_ctx();
-    ctx.limiter.hold_releases();
-    let terminal = as_call(answered(1, 2, CallModelState::Terminated), "first-key");
-    let retry = as_call(unanswered(1, 0, CallModelState::Active), "retry-key");
-    let call_ref = terminal.call.call_ref.clone();
-    for (call, (p, b), ttl_ms) in [(&terminal, (1, 2), 30_000), (&retry, (1, 0), 600_000)] {
-        let opts = PutOpts {
-            origin_now_ms: Some(0),
-            incarnation: Some(call.call.incarnation().to_string()),
-            ..PutOpts::default()
-        };
-        let body = body(call);
-        n.store
-            .put_call(PartitionRole::Backup, "w0", &call_ref, body, &[], ttl_ms, p, b, &opts)
-            .await
-            .unwrap();
-    }
-
-    reap_expired_replicas(ctx, n.clock.now_ms()).await;
-    assert_eq!(ctx.limiter.waiting_keys(), vec!["first-key".to_string()]);
-    assert_eq!(n.metrics.repl_terminal_lost_total(), 1, "its CDR counted lost");
-    reap_expired_replicas(ctx, n.clock.now_ms()).await;
-    assert_eq!(ctx.limiter.waiting(), 1, "released once");
-    assert_eq!(n.metrics.repl_terminal_lost_total(), 1, "counted once");
 }
 
 /// `call` with an INFO relayed toward the caller by worker `by`, awaiting its
@@ -758,3 +617,5 @@ mod dials;
 mod flush_turn;
 mod owed_final;
 mod own_records;
+
+mod deferred_terminals;

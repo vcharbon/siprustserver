@@ -25,13 +25,15 @@ pub fn audit_visible_event(event: &SignalingNetworkEvent) -> bool {
 
 /// Whether the cross-message pass is handed this event: an
 /// [`audit_visible_event`] (a `SendLost` among them, which no rule judges
-/// and which says only that its taker never got it), or an arrival the loss
-/// model dropped, which a rule never judges and which says only that its
-/// sender sent it.
+/// and which says only that its taker never got it), an arrival the loss
+/// model dropped, which says only that its sender sent it, or a re-send below
+/// the recording, which says only when a copy that reached its taker left.
+/// The last two are loss facts, never judged.
 pub fn cross_audit_event(event: &SignalingNetworkEvent) -> bool {
     audit_visible_event(event)
         || matches!(
             event,
             SignalingNetworkEvent::RecvItem { disposition: RecvDisposition::LossModel, .. }
+                | SignalingNetworkEvent::ReEmit { .. }
         )
 }

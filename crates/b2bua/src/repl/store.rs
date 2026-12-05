@@ -196,6 +196,19 @@ impl ReplicatingCallStore {
             .map(|m| (m.meta.call_gen, m.meta.call_bgen))
     }
 
+    /// Whether this node wrote the body held for `call_ref` and no peer's
+    /// write has been applied over it since: the body's skew offset is `None`
+    /// exactly then ([`RefMeta::skew_offset_ms`]). `false` for a ref absent
+    /// or expired.
+    pub fn written_here(&self, call_ref: &str) -> bool {
+        if self.is_expired(call_ref) {
+            return false;
+        }
+        locked(&self.meta, REPLICA_METADATA)
+            .get(call_ref)
+            .is_some_and(|m| m.meta.skew_offset_ms.is_none())
+    }
+
     /// This node's clock minus the clock the instants of the body held for a
     /// callRef were written on ([`RefMeta::skew_offset_ms`]), or `None` when
     /// the ref is absent or its body was written here. The router's

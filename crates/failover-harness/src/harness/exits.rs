@@ -52,7 +52,7 @@ impl ReplicatedB2buaSut {
             "drain",
         );
         let probe = self.core.as_ref().map(|core| {
-            core.begin_draining();
+            core.begin_draining_accepting(bounds.accept);
             core.drain_probe()
         });
         let metrics = self.core.as_ref().map(|core| core.metrics().clone());

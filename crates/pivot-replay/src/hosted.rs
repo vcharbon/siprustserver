@@ -61,7 +61,8 @@ pub struct HostedLane<'a> {
     /// Where the bundle is written.
     pub out_dir: &'a Path,
     pub overlay: &'a RunOverlay,
-    /// Where the SUT takes SIP from the caller's side.
+    /// Where the SUT takes SIP from the caller's side: on this host, or on
+    /// another host, which the lane exchanges calls with but does not run.
     pub ingress: SocketAddr,
     /// Where the SUT takes SIP from the called side, where that is another
     /// address than `ingress` (`crate::lanes::sides`).
@@ -212,7 +213,7 @@ fn body(
     ordinal: u64,
     system: &dyn HostedSystem,
 ) -> Result<RunSummary, Failure> {
-    carries_full_datagrams(case, &lane.sut_hosts())?;
+    carries_full_datagrams(&case.endpoint_addrs, &lane.sut_hosts())?;
     let sides = lane.sides(case)?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

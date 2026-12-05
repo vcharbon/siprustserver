@@ -18,6 +18,10 @@
 //! half-used is retired, its earlier publishes still counted by their confirms
 //! ([`CdrWriter::after_panic`]).
 //!
+//! A connection the broker blocks (`connection.blocked`, a resource alarm)
+//! is kept: each record is dropped at once ([`CdrDrop::Blocked`]) until the
+//! broker unblocks it, so an alarm costs records, never a reconnect storm.
+//!
 //! Bounds: the writer runs behind the kit's `BufferedCdrWriter` drainer (the
 //! grammar refuses `B2BUA_CDR_QUEUE=0` beside a URL); every broker wait is
 //! bounded by [`CdrDeliveryBounds`], so a broker fault becomes dropped records,
@@ -39,6 +43,7 @@ mod socket_kill;
 mod tally;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use b2bua::cdr::{
@@ -50,7 +55,7 @@ use call::Call;
 use sip_clock::wall::millis_u64;
 use tokio::sync::{watch, Mutex};
 use tokio::time::error::Elapsed;
-use tokio::time::{timeout_at, Instant};
+use tokio::time::{timeout, timeout_at, Instant};
 
 use backoff::Backoff;
 use brokers::{drawn_start, Brokers, Unreached};
@@ -243,6 +248,9 @@ impl CdrWriter for RabbitMqCdrWriter {
         let Some(session) = self.session(&mut link).await else {
             return self.tally.dropped(handed_at, CdrDrop::NoBroker);
         };
+        if session.blocked() {
+            return self.tally.dropped(handed_at, CdrDrop::Blocked);
+        }
         #[cfg(test)]
         fault::panic_if(payload == fault::PANICS_HOLDING_THE_LINK, "holding the link");
         let deadline = Instant::now() + self.settings.bounds.publish_timeout;
@@ -287,6 +295,9 @@ impl CdrWriter for RabbitMqCdrWriter {
 
     /// A write still holding the link at `deadline` keeps its session: its
     /// tracker counts that session's publishes by the deadline all the same.
+    /// Every wait, the confirm trackers' included, ends at `deadline`: a
+    /// tracker resolves each of its publishes there itself, and is given the
+    /// turn it takes for that.
     async fn close(&self, deadline: Instant) {
         self.close_by.send_if_modified(|by| {
             let first = by.is_none();
@@ -298,11 +309,20 @@ impl CdrWriter for RabbitMqCdrWriter {
         let Ok(mut link) = timeout_at(deadline, self.link.lock()).await else {
             return;
         };
-        if let Some(session) = link.session.take() {
-            session.close().await;
-        }
-        for tracker in std::mem::take(&mut link.retired) {
-            let _ = tracker.await;
+        let session = link.session.take();
+        let retired = std::mem::take(&mut link.retired);
+        let resolved = async move {
+            if let Some(session) = session {
+                session.close().await;
+            }
+            for tracker in retired {
+                let _ = tracker.await;
+            }
+        };
+        tokio::pin!(resolved);
+        if timeout_at(deadline, &mut resolved).await.is_err() {
+            tokio::task::yield_now().await;
+            let _ = timeout(Duration::ZERO, &mut resolved).await;
         }
     }
 }

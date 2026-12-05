@@ -1,5 +1,5 @@
 //! The driver's per-call randomness: the id-seed windows, the minted
-//! correlation tokens, the mix pick's generator, and a caught panic's message.
+//! correlation tokens and the mix pick's generator.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -23,14 +23,4 @@ pub(super) fn xorshift(state: &mut u64) -> u64 {
     x ^= x << 17;
     *state = x;
     x
-}
-
-pub(super) fn panic_msg(payload: Box<dyn std::any::Any + Send>) -> String {
-    if let Some(s) = payload.downcast_ref::<&str>() {
-        (*s).to_string()
-    } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.clone()
-    } else {
-        "non-string panic payload".to_string()
-    }
 }

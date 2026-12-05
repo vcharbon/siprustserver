@@ -119,6 +119,37 @@ impl Watchdog {
             .on_after_task_poll(|_| leaving())
     }
 
+    /// A current-thread runtime with every driver enabled and this watchdog's
+    /// poll hooks, on a thread named `name` of `stack_bytes` that serves it
+    /// for the process's life: what is spawned on the handle runs there,
+    /// watched, and holds no thread of another runtime. `Err` when the thread
+    /// or its runtime does not start.
+    pub fn runtime_thread(
+        &self,
+        name: &str,
+        stack_bytes: usize,
+    ) -> io::Result<tokio::runtime::Handle> {
+        let watchdog = self.clone();
+        let (built, handle) = std::sync::mpsc::channel();
+        std::thread::Builder::new().name(name.into()).stack_size(stack_bytes).spawn(move || {
+            let mut builder = Builder::new_current_thread();
+            builder.enable_all();
+            watchdog.install(&mut builder);
+            match builder.build() {
+                Ok(runtime) => {
+                    let _ = built.send(Ok(runtime.handle().clone()));
+                    runtime.block_on(std::future::pending::<()>());
+                }
+                Err(e) => {
+                    let _ = built.send(Err(e));
+                }
+            }
+        })?;
+        handle
+            .recv()
+            .map_err(|_| io::Error::other(format!("the {name} thread ended at its start")))?
+    }
+
     /// Start the watchdog thread with `threshold`: a poll that spends more
     /// CPU than it on one thread is stuck. `Err` when this thread's CPU time
     /// cannot be read or the thread does not start: the host refuses to
@@ -294,12 +325,25 @@ fn exit_stuck(shared: &Shared, slot: &Slot, seq: u64, spent: Duration) -> ! {
     }
 }
 
-/// End the process with [`EXIT_CODE`] once `after_ms` passed.
+/// The most the hard exit waits on stderr for its last line.
+pub const LAST_LINE_BOUND: Duration = Duration::from_millis(50);
+
+/// End the process with [`EXIT_CODE`] once `after_ms` passed, its last line
+/// written to stderr from a thread of its own: a stderr nobody reads holds
+/// the exit [`LAST_LINE_BOUND`] at most.
 fn hard_exit(after_ms: u64) -> ! {
     std::thread::sleep(Duration::from_millis(after_ms));
-    eprintln!(
-        "poll watchdog: the process did not exit within {after_ms} ms of a stuck poll: exiting now"
+    let line = format!(
+        "poll watchdog: the process did not exit within {after_ms} ms of a stuck poll: exiting now\n"
     );
+    let (written, wrote) = std::sync::mpsc::channel();
+    let writer = std::thread::Builder::new().name("poll-watchdog-line".into()).spawn(move || {
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes());
+        let _ = written.send(());
+    });
+    if writer.is_ok() {
+        let _ = wrote.recv_timeout(LAST_LINE_BOUND);
+    }
     std::process::exit(i32::from(EXIT_CODE))
 }
 

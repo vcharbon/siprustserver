@@ -253,6 +253,18 @@ plain_counters! {
         "b2bua_dead_verdicts_unconfirmed_total",
         "taken dead verdicts this node's Backup flow from that worker spoke against, a frame of the incarnation it streamed at the verdict or a write of another generation arriving after it, on the open stream or on the one connect a down stream makes at once, or the stream open past its silence bound: the proxy misread a live worker, or a restarted one holds its calls again, and nothing was taken over; one per pending wait (ADR-0047 D1)",
     ) => dead_verdicts_unconfirmed, bump_dead_verdict_unconfirmed, dead_verdicts_unconfirmed_total;
+    ROUTED_DROPPED = (
+        "b2bua_routed_dropped_total",
+        "messages a front proxy routed here for a call another worker holds and no copy here serves, left to that worker and dropped, not relayed: no cluster key, no SIP address known for it, or an envelope past the largest datagram (ADR-0047 D1)",
+    ) => routed_dropped, bump_routed_dropped, routed_dropped_total;
+    ROUTED_RELAYED = (
+        "b2bua_routed_relayed_total",
+        "messages a front proxy routed here for a call another worker holds and no copy here serves, relayed unchanged to that worker while this node's Backup flow from it heard it, or once that flow refuted its death (ADR-0047 D1)",
+    ) => routed_relayed, bump_routed_relayed, routed_relayed_total;
+    RELAY_REFUSED = (
+        "b2bua_relay_refused_total",
+        "relay envelopes this worker refused: malformed, naming another worker, or not verifying under the cluster key; each is dropped — expected 0",
+    ) => relay_refused, bump_relay_refused, relay_refused_total;
     STORE_RECONCILED_ORPHAN_STAMPS = (
         "b2bua_store_reconciled_orphan_stamps_total",
         "last-touched stamps of no resident call the reaper sweep dropped; each is a store write a panic cut short — expected 0",
@@ -359,16 +371,9 @@ plain_counters! {
         "b2bua_repl_stand_down_total",
         "acting-backup takeover copies stood down on a write of their primary that covers every write the copy made, or on its delete (ADR-0047 D7)",
     ) => repl_stand_down, bump_repl_stand_down, repl_stand_down_total;
-    // A backup-held deferred terminal whose primary, still a member, never came
-    // back to reclaim it (past the replica TTL). A copy whose primary is a member
-    // defers the CDR to it (ADR-0055 §5, ADR-0020 X3), so its periodic reap
-    // releases the call's limiter hold(s) + frees the replica memory but writes
-    // **no CDR**.
-    // This counter is that lost-CDR count: it should stay ~0 in a healthy cluster
-    // and only climbs when a primary is permanently lost mid-call.
     REPL_TERMINAL_LOST = (
         "b2bua_repl_terminal_lost_total",
-        "backup-held deferred terminals whose primary never reclaimed them (dead past the replica TTL): limiter released + memory freed by the periodic reap, but NO CDR — the accepted lost-CDR double-failure (ADR-0020 X3)",
+        "backup-held deferred terminals whose primary, a member that reads ready here or that no dead verdict here holds, never reclaimed them past the replica TTL: limiter released + memory freed by the periodic reap, but NO CDR — the accepted lost-CDR double-failure (ADR-0020 X3). Stays ~0 in a healthy cluster",
     ) => repl_terminal_lost, bump_repl_terminal_lost, repl_terminal_lost_total;
     REPL_BOOTSTRAP_SEEDED = (
         "b2bua_repl_bootstrap_seeded_total",

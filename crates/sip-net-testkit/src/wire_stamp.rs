@@ -6,9 +6,9 @@ use sip_message::SipParser;
 
 /// The wire facts of one arrival, computed ONCE at event production: the
 /// lenient parse every downstream reader shares, and the §17.2 wire-view
-/// repeat mark from [`crate::repeat`] — the same classification the harness
-/// absorption seam runs, so the recorded stream and the TU's surfacing can
-/// never disagree on what a repeat is. Stamped for EVERY arrival, audit-visible
+/// repeat mark from [`crate::repeat`] — the byte test the harness absorption
+/// seam runs, so the recorded stream and the TU's surfacing agree on every
+/// byte-identical repeat (ADR-0072 §4). Stamped for EVERY arrival, audit-visible
 /// or not: a repeat of a modeled-loss delivery is still a repeat on the wire.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WireStamp {
@@ -16,8 +16,8 @@ pub struct WireStamp {
     /// flagging that is a rule's job, not the parser's); `None` when the bytes
     /// do not parse at all.
     pub parsed: Option<Arc<sip_message::SipMessage>>,
-    /// The `seq` of the `RecvItem` this datagram byte-identically repeats
-    /// under its §17.2 transaction key, on the same bind.
+    /// The `seq` of the first `RecvItem` this datagram byte-identically
+    /// repeats under its §17.2 transaction key, on the same bind.
     pub repeat_of: Option<u64>,
 }
 

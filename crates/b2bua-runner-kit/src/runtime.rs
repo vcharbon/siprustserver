@@ -30,7 +30,8 @@ pub fn runtime() -> std::io::Result<Runtime> {
     builder.build()
 }
 
-/// Run `serve` to its exit code on [`runtime`], then return within
+/// Start the process's runtime threads ([`crate::threads`]), run `serve` to
+/// its exit code on [`runtime`], then return within
 /// [`EXIT_THREADS_BOUND`] whatever its threads are doing; a runtime that does
 /// not build fails the process, naming `binary`.
 pub fn block_on(binary: &str, serve: impl Future<Output = ExitCode>) -> ExitCode {
@@ -42,6 +43,10 @@ fn block_on_within(
     serve: impl Future<Output = ExitCode>,
     threads: Duration,
 ) -> ExitCode {
+    if let Err(e) = crate::threads::start() {
+        eprintln!("{binary}: a runtime thread did not start: {e}");
+        return ExitCode::FAILURE;
+    }
     match runtime() {
         Ok(runtime) => {
             let code = runtime.block_on(serve);

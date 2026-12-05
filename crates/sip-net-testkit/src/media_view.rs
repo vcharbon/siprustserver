@@ -3,7 +3,7 @@
 //! between two of them is on the recording's media plane; its outside
 //! form, for endpoints whose far parties are outside the recording (a relay
 //! in another process), puts every datagram of its binds on that plane.
-//! Every other bind of the recording is a SIP bind. ADR-0071 §1.
+//! Every other bind of the recording is a SIP bind. ADR-0078 §1.
 
 use std::net::SocketAddr;
 use std::time::Duration;

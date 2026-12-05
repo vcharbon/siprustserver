@@ -146,6 +146,32 @@ fn a_forked_2xx_is_a_real_signal_not_a_repeat() {
     assert_eq!(fork.seen_by(), SeenBy::Both);
 }
 
+/// A key remembers every image sighted under it: the 2xx of fork `b1` again
+/// after its sibling `b2`'s is a repeat of `b1`'s, still the TU's to re-ACK
+/// (RFC 3261 §13.2.2.4).
+#[test]
+fn a_forked_2xx_retransmitted_after_its_sibling_is_a_repeat_of_its_fork() {
+    let a = Absorption::transaction_view();
+    sight(&a, OK);
+    sight(&a, &OK.replace(";tag=b1", ";tag=b2"));
+    let again = sight(&a, OK);
+    assert!(again.repeat);
+    assert_eq!(again.seen_by(), SeenBy::Both);
+}
+
+/// A key remembers every image sighted under it: an INVITE again after a
+/// byte-different copy of its transaction repeats the first, and the
+/// transaction layer absorbs it (RFC 3261 §17.2.1).
+#[test]
+fn an_invite_retransmitted_after_a_byte_different_copy_is_absorbed() {
+    let a = Absorption::transaction_view();
+    sight(&a, INVITE);
+    sight(&a, &INVITE.replace("Call-ID: c1", "Call-ID: c1\r\nX-Mutant: yes"));
+    let again = sight(&a, INVITE);
+    assert!(again.repeat);
+    assert_eq!(again.owner, Owner::TxnDuplicate);
+}
+
 #[test]
 fn a_provisional_is_never_deduped_because_ring_again_is_observable() {
     let a = Absorption::transaction_view();

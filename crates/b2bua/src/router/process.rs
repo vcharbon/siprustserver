@@ -1,7 +1,9 @@
 //! The per-call handler body: runs on the per-call FIFO with the state lock
 //! held — reaper verdict gate, the gate of a relay session gone
 //! (`session_gone_gate`), the initial-INVITE turn, the incarnation gate,
-//! the in-dialog lookup (resident, or materialised as a takeover / on-demand
+//! the one-owner gate ([`super::one_owner`]: a routed message takes another
+//! live worker's call nowhere), the in-dialog lookup (resident, or
+//! materialised as a takeover / on-demand
 //! reclaim), the re-offer of an unmatched datagram to the transactions the
 //! call seeded, the CANCEL the layer matched nothing for, then the rule chain
 //! ([`super::rule_chain`]).
@@ -27,7 +29,7 @@ use super::resolve::Resolution;
 use super::session_gone_gate::gate as session_gone_gate;
 use super::stray_cancel::reject_stray_cancel;
 use super::unrecoverable::discharge_after_turn;
-use super::unroutable::answer_no_call;
+use super::unroutable::{answer_no_call, left_for_the_reclaim};
 use super::RouterCtx;
 use crate::caps::Tripped;
 use crate::effects::HandlerResult;
@@ -163,8 +165,19 @@ pub(super) async fn process(
         {
             return false;
         }
+        let owner = super::one_owner::owner_of(ctx, &call_ref, event);
+        if owner != super::one_owner::Owner::Here {
+            if let super::one_owner::Owner::Primary(primary) = &owner {
+                super::one_owner::leave(ctx, event, primary).await;
+            }
+            drop(_guard);
+            release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
+            return false;
+        }
         let Some(call) = resident_or_materialised(ctx, &call_ref, answered(event)).await else {
-            answer_no_call(ctx, event, &mut turn.ids).await;
+            if !left_for_the_reclaim(ctx, &call_ref, event).await {
+                answer_no_call(ctx, event, &mut turn.ids).await;
+            }
             // An admit report for a vanished call (a route fold, a service's
             // admit result): no call is left to own the set its admit may
             // have counted.

@@ -169,14 +169,17 @@ pub(super) async fn initial_invite_turn(
     let cancelled = ctx.state.is_setup_cancelled(call_ref, cseq);
     let missing = !cancelled && missing;
     let cordoned = !cancelled && !missing && ctx.readiness.state() == ReadinessState::Cordoned;
-    let late = !cancelled && !missing && !cordoned && budget.started_late();
-    let spent = !cancelled && !missing && !cordoned && !late && budget.spent();
-    let on_sight = if cancelled || missing || cordoned || late || spent {
+    let closed = !cancelled && !missing && !cordoned && ctx.readiness.refuses_new_calls();
+    let cordoned_or_closed = cordoned || closed;
+    let late = !cancelled && !missing && !cordoned_or_closed && budget.started_late();
+    let spent = !cancelled && !missing && !cordoned_or_closed && !late && budget.spent();
+    let on_sight = if cancelled || missing || cordoned_or_closed || late || spent {
         None
     } else {
         crate::initial_invite::OnSight::of(&call, &caller)
     };
-    let consults = !(cancelled || missing || cordoned || late || spent) && on_sight.is_none();
+    let consults =
+        !(cancelled || missing || cordoned_or_closed || late || spent) && on_sight.is_none();
     if cancelled {
         ctx.metrics.new_calls().cancel(class);
     } else if missing {
@@ -184,6 +187,8 @@ pub(super) async fn initial_invite_turn(
         ctx.metrics.bump_config_generation_missing();
     } else if cordoned {
         ctx.metrics.new_calls().reject(Refusal::Cordoned, class);
+    } else if closed {
+        ctx.metrics.new_calls().reject(Refusal::Draining, class);
     } else if late {
         ctx.metrics.new_calls().reject(Refusal::StartBound, class);
     } else if spent {
@@ -232,7 +237,7 @@ pub(super) async fn initial_invite_turn(
         cancelled_setup(call.clone(), &caller, datagram, now_ms)
     } else if missing {
         super::generation_missing::refused(ctx, call.clone(), &caller, now_ms)
-    } else if cordoned || late || spent {
+    } else if cordoned_or_closed || late || spent {
         refused_unavailable(ctx, call.clone(), &caller, now_ms)
     } else if let Some(why) = on_sight {
         why.refuse(call.clone(), &caller, advertisement, now_ms)

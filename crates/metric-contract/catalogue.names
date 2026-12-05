@@ -38,6 +38,9 @@ b2bua-runner b2bua_departure_takeover_panics_total counter fixed {}
 b2bua-runner b2bua_dead_notices_refused_total counter fixed {}
 b2bua-runner b2bua_dead_verdicts_taken_total counter fixed {}
 b2bua-runner b2bua_dead_verdicts_unconfirmed_total counter fixed {}
+b2bua-runner b2bua_routed_dropped_total counter fixed {}
+b2bua-runner b2bua_routed_relayed_total counter fixed {}
+b2bua-runner b2bua_relay_refused_total counter fixed {}
 b2bua-runner b2bua_store_reconciled_orphan_stamps_total counter fixed {}
 b2bua-runner b2bua_store_reconciled_missing_stamps_total counter fixed {}
 b2bua-runner b2bua_store_reconciled_orphan_index_total counter fixed {}
@@ -66,6 +69,7 @@ b2bua-runner b2bua_repl_bootstrap_stalled_total counter fixed {}
 b2bua-runner b2bua_config_generation_missing_total counter fixed {}
 b2bua-runner b2bua_cdr_written_total counter fixed {}
 b2bua-runner b2bua_cdr_dropped_total counter fixed {reason}
+b2bua-runner b2bua_cdr_queue_oldest_age_ms gauge fixed {}
 b2bua-runner b2bua_cdr_broker_connected gauge fixed {}
 b2bua-runner b2bua_cdr_broker_connects_total counter fixed {outcome}
 b2bua-runner b2bua_cdr_broker_session_ends_total counter fixed {reason}
@@ -159,6 +163,7 @@ b2bua-runner b2bua_repl_changelog_entries gauge fixed {}
 b2bua-runner b2bua_repl_changelog_peers gauge fixed {}
 b2bua-runner b2bua_withdrawn_running gauge fixed {}
 b2bua-runner b2bua_repl_peers_pulled_not_ready gauge fixed {}
+b2bua-runner b2bua_repl_reap_read_dead_discharged_total counter fixed {kind}
 b2bua-runner b2bua_repl_bootstrap_last_applied gauge fixed {}
 b2bua-runner b2bua_repl_reclaim_scanned gauge fixed {}
 b2bua-runner b2bua_repl_reclaim_materialized gauge fixed {}
@@ -453,6 +458,9 @@ loadgen loadgen_ringing_received_total counter semi_open {stream}
 loadgen loadgen_e2e_latency_seconds histogram semi_open {stream,shape}
 loadgen loadgen_checkpoint_latency_seconds histogram semi_open {stream,shape,checkpoint}
 loadgen loadgen_rtt_seconds histogram semi_open {stream,shape,exchange}
+loadgen loadgen_judge_calls_total counter semi_open {stream,shape}
+loadgen loadgen_judge_held_bytes_total counter semi_open {stream,shape,state}
+loadgen loadgen_judge_held_bytes_max gauge semi_open {stream,shape}
 loadgen loadgen_mux_orphan_total counter capped:256 {stream,reason,method}
 loadgen loadgen_mux_orphan_overflow_total counter fixed {}
 loadgen loadgen_mux_registry_size gauge semi_open {stream}

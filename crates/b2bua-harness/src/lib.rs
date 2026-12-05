@@ -37,6 +37,7 @@ pub mod limiter;
 mod live;
 pub mod model_gate;
 mod operator;
+mod probe;
 mod proxy_core;
 mod reaped;
 #[cfg(feature = "media")]
@@ -45,7 +46,7 @@ pub mod router_pace;
 mod routes;
 mod scene;
 mod settle;
-mod spawn;
+mod spawn_core;
 mod spawn_params;
 pub mod terminated;
 mod wire_reads;
@@ -55,13 +56,14 @@ pub use backlog::{drop_backlog_answers, send_backlog, send_strays, BurstAnswers,
 pub use home_routes::HomeRoutes;
 pub use inbound_pace::{InboundPace, PacedInbound};
 pub use limiter::{LimiterCount, LimiterLeak, LimiterProbe, DEFAULT_LIMITER_ID};
+pub use probe::{probe_signature, signed_probe};
 pub use proxy_core::{spawn_proxy_core, spawn_proxy_reading, ExternalProxyFace, ProxyCoreParts};
 pub use router_pace::{Pace, RouterPace};
 pub use scene::{B2buaScene, ALICE_PORT, B2BUA_PORT, BOB_PORT};
 pub use settle::settle_until;
-pub use spawn::spawn_b2bua_core;
+pub use spawn_core::spawn_b2bua_core;
 #[cfg(feature = "media")]
-pub use spawn::{spawn_anchored_b2bua_core, NoticeSource, RecordsGiven, RelayGiven};
+pub use spawn_core::{spawn_anchored_b2bua_core, NoticeSource, RecordsGiven, RelayGiven};
 pub use spawn_params::{cluster_key, B2buaSpawnParams};
 use terminated::{TerminatedCalls, TerminatedCallsWriter};
 pub use wire_reads::{invite_final_statuses, stated, stated_by_response};
@@ -124,16 +126,20 @@ pub struct B2buaSutBuilder {
     deferred_ceilings: Option<sip_txn::DeferredBound>,
     keep_terminated_calls: bool,
     cdr_tap: Option<Arc<dyn CdrWriter>>,
+    cdr_behind: Option<CdrBehind>,
     turn_probe: Option<b2bua::TurnProbes>,
     untraced: bool,
     clock: Option<Clock>,
-    anchor: spawn::RelayPort,
+    anchor: spawn_core::RelayPort,
     #[cfg(feature = "media")]
-    relay: spawn::RelayOptions,
+    relay: spawn_core::RelayOptions,
     generations: Option<Arc<dyn b2bua::generation_source::ConfigGenerationSource>>,
     rewrite_notes: Option<b2bua::RewriteNotes>,
     homes: homes::HomeBinds,
 }
+
+/// What the core writes its CDRs to, made from the SUT's own writer.
+pub type CdrBehind = Box<dyn FnOnce(Arc<dyn CdrWriter>) -> Arc<dyn CdrWriter> + Send>;
 
 impl B2buaSutBuilder {
     /// Stamp the core's records on `clock` in place of `Clock::test_at(0)`: the
@@ -164,6 +170,15 @@ impl B2buaSutBuilder {
     /// written.
     pub fn cdr_tap(mut self, tap: Arc<dyn CdrWriter>) -> Self {
         self.cdr_tap = Some(tap);
+        self
+    }
+
+    /// Have the core write its CDRs to what `behind` makes of the SUT's own
+    /// writer (a buffer in front of a sink that stalls): the records
+    /// [`B2buaSut::cdr_records`] reads are those that reached the SUT's
+    /// writer through it.
+    pub fn cdr_behind(mut self, behind: CdrBehind) -> Self {
+        self.cdr_behind = Some(behind);
         self
     }
 
@@ -335,6 +350,7 @@ impl B2buaSutBuilder {
             deferred_ceilings,
             keep_terminated_calls,
             cdr_tap,
+            cdr_behind,
             turn_probe,
             untraced,
             clock,
@@ -346,7 +362,7 @@ impl B2buaSutBuilder {
             homes,
         } = self;
         #[cfg(feature = "media")]
-        let anchor = anchor.map(|port| spawn::RelayGiven {
+        let anchor = anchor.map(|port| spawn_core::RelayGiven {
             port,
             bounds: relay.bounds,
             notices: relay.notices,
@@ -424,7 +440,10 @@ impl B2buaSutBuilder {
             replication: None,
             clock: clock.clone(),
             id_gen: Arc::new(IdGen::seeded(0xB2B0)),
-            cdr: Arc::new(cdr.clone()),
+            cdr: match cdr_behind {
+                Some(behind) => behind(Arc::new(cdr.clone())),
+                None => Arc::new(cdr.clone()),
+            },
             overload,
             adaptation_http,
             compose,
@@ -438,7 +457,7 @@ impl B2buaSutBuilder {
             generations,
             rewrite_notes,
         };
-        let core = spawn::spawn_core((endpoint, endpoints), params, anchor, |config| {
+        let core = spawn_core::spawn_core((endpoint, endpoints), params, anchor, |config| {
             homes::configure(config, &homes);
             // Production default is 300 s; the paused-clock keepalive tests advance
             // in 30 s steps, so the baseline is 30 s. A scenario overrides via `tune`.
@@ -460,6 +479,7 @@ impl B2buaSutBuilder {
                 counters.clone(),
                 core.refusals().clone(),
                 core.parser(),
+                core.cluster_key(),
             );
             assert!(slot.set(hook).is_ok(), "the brake is installed once");
             (counters, forced)
@@ -517,12 +537,13 @@ impl B2buaSut {
             deferred_ceilings: None,
             keep_terminated_calls: false,
             cdr_tap: None,
+            cdr_behind: None,
             turn_probe: None,
             untraced: false,
             clock: None,
             anchor: None,
             #[cfg(feature = "media")]
-            relay: spawn::RelayOptions::default(),
+            relay: spawn_core::RelayOptions::default(),
             generations: None,
             rewrite_notes: None,
             homes: homes::HomeBinds::default(),

@@ -63,6 +63,7 @@ async fn replication(clock: &Clock) -> ReplicationSetup {
         membership,
         store,
         listener,
+        serve_on: None,
         addr_resolver,
         incarnation_gen: 1,
         puller: PullerConfig::default(),
@@ -70,6 +71,8 @@ async fn replication(clock: &Clock) -> ReplicationSetup {
         replica: crate::node::replica::ReplicaConfig::default(),
         write_path: Default::default(),
         verdict: Default::default(),
+        thaw: Default::default(),
+        peer_sip: Default::default(),
     }
 }
 

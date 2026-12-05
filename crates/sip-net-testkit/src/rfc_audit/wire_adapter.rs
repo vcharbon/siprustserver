@@ -8,6 +8,8 @@
 //! observability windows collapse. Consumer policy: a finding is
 //! surfaced only when it is `Violated` and not relay-attributed, at the
 //! vantage its rule's row names — an undecidable occasion stays silent.
+//! Whether a lost copy explains a finding is not policy: an `…UnlessLost` row
+//! asks [`rfc_rules::loss`] over the recording's loss facts (ADR-0071).
 //!
 //! Projection reads each arrival's production-time [`WireStamp`](crate::WireStamp)
 //! (parse-once + the §17.2 repeat mark) and dedups SENDS by transaction key
@@ -26,11 +28,11 @@ use std::collections::HashSet;
 
 use layer_harness::{LaneKey, Stamped};
 
+use rfc_rules::loss::{Explanation, LossFacts};
 use rfc_rules::rules::Obligation;
 use rfc_rules::{Decision, Msg, Observation, RuleId, WireView};
 
 use crate::contracts::{CrossMessageAuditRule, PositionedFinding, SignalingNetworkEvent};
-use crate::rfc_audit::dropped::Dropped;
 use crate::types::UaRole;
 
 mod ack;
@@ -72,7 +74,7 @@ enum Vantage {
     /// the emitter never sent: the taker's audit view holds none the loss model
     /// dropped, and the emitter never took what the taker's loss model dropped
     /// on send, so an emitter that is no recorded bind is not judged at a taker
-    /// where the row's [`Explained`] reads a drop that explains the verdict.
+    /// where the row's [`Explained`] excuses the verdict.
     EmitterUnlessLost(Explained),
     /// The emitter's own lane and no other: a verdict that orders what the
     /// emitter sent after what it took. A taker's lane times its own sends at
@@ -86,7 +88,7 @@ enum Vantage {
     Taker,
     /// As [`Taker`](Self::Taker), for a verdict a message the loss model
     /// dropped on its way to the taker may explain (a CSeq gap over it): not
-    /// reported where the row's [`Explained`] reads such a drop.
+    /// reported where the row's [`Explained`] excuses it.
     TakerUnlessLost(Explained),
     /// Both ends of the offending message: a two-party negotiation, where an
     /// offence whose sender is no recorded bind is still named on the lane that
@@ -146,30 +148,15 @@ struct Live {
 
 type Detail = fn(&rfc_rules::Finding, &str) -> String;
 
-/// Whether the datagrams the loss model dropped explain a finding reported at
-/// the lane `lane` on the call `cid`, over that lane's view `msgs`: the
-/// message the verdict misses was sent, or reached its taker late.
-type Explained = fn(&Dropped, &LaneKey, &rfc_rules::Finding, &str, &[Msg]) -> bool;
-
-/// Any datagram dropped between the lane and the finding's emitter on the
-/// call, either way.
-fn any_drop(
-    dropped: &Dropped,
-    lane: &LaneKey,
-    f: &rfc_rules::Finding,
-    cid: &str,
-    _: &[Msg],
-) -> bool {
-    dropped.holds(lane, &f.emitter, cid)
-}
+/// What the recording's loss facts say of a finding reported at the lane whose
+/// view is the second argument: the [`rfc_rules::loss`] explanation of the
+/// question the finding's rule asks, read off that view. A finding is not
+/// reported where it [excuses](Explanation::excuses) it.
+type Explained = fn(&LossFacts, &view::BindView, &rfc_rules::Finding) -> Explanation;
 
 impl Live {
     const fn emitter(id: RuleId, detail: Detail) -> Live {
         Live::at(Vantage::Emitter, id, detail)
-    }
-
-    const fn emitter_unless_lost(id: RuleId, detail: Detail) -> Live {
-        Live::emitter_unless(id, any_drop, detail)
     }
 
     const fn emitter_unless(id: RuleId, explained: Explained, detail: Detail) -> Live {

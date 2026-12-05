@@ -1,83 +1,92 @@
-//! A notice is taken only signed under the cluster key and fresh, and each
-//! verdict once.
+//! A notice is taken only signed under the cluster key, each verdict once,
+//! ordered by its number within the proxy incarnation and worker it names.
 
 use sip_message::dead_notice::DeadNotice;
 
 use super::*;
 
-/// The default freshness window and hold.
-const FRESH_MS: i64 = crate::repl::DEFAULT_VERDICT_FRESH_MS;
-const HELD_MS: i64 = crate::repl::DEFAULT_VERDICT_HOLD_MS;
+/// The default hold.
+const HELD: Duration = Duration::from_millis(crate::repl::DEFAULT_VERDICT_HOLD_MS as u64);
 
 fn key(byte: u8) -> SigningKey {
     SigningKey::new(&[byte; 32]).expect("a 32-byte key")
 }
 
-fn signed(by: &SigningKey, at_ms: i64) -> ReceivedNotice {
-    let notice = DeadNotice { ordinal: "w0".into(), at_ms };
+fn notice(ordinal: &str, proxy: u64, seq: u64) -> DeadNotice {
+    DeadNotice { ordinal: ordinal.into(), proxy, seq }
+}
+
+fn signed(by: &SigningKey, notice: DeadNotice) -> ReceivedNotice {
     let fields = notice.signed_fields();
     let signature = by.sign(&fields.each_ref().map(Vec::as_slice)).to_vec();
     ReceivedNotice { notice, signature: Some(signature) }
 }
 
-/// `verify` under the default freshness window.
-fn check(key: Option<&SigningKey>, received: &ReceivedNotice, now_ms: i64) -> Result<(), Refusal> {
-    verify(key, received, now_ms, FRESH_MS)
+#[test]
+fn a_notice_signed_under_the_cluster_key_verifies_whatever_its_number() {
+    for seq in [1, 7, u64::MAX] {
+        assert_eq!(verify(Some(&key(1)), &signed(&key(1), notice("w0", 9, seq))), Ok(()));
+    }
 }
 
 #[test]
-fn a_notice_signed_under_the_cluster_key_and_fresh_is_taken() {
-    let now = 100_000;
-    assert_eq!(check(Some(&key(1)), &signed(&key(1), now), now), Ok(()));
-    assert_eq!(check(Some(&key(1)), &signed(&key(1), now - FRESH_MS), now), Ok(()));
-    assert_eq!(check(Some(&key(1)), &signed(&key(1), now + FRESH_MS), now), Ok(()));
-}
-
-#[test]
-fn an_unsigned_badly_signed_or_stale_notice_is_refused() {
-    let now = 100_000;
-    let mut unsigned = signed(&key(1), now);
+fn an_unsigned_or_badly_signed_notice_is_refused() {
+    let mut unsigned = signed(&key(1), notice("w0", 9, 1));
     unsigned.signature = None;
-    assert_eq!(check(Some(&key(1)), &unsigned, now), Err(Refusal::Unsigned));
-    assert_eq!(check(Some(&key(1)), &signed(&key(2), now), now), Err(Refusal::BadSignature));
-    let mut forged = signed(&key(1), now);
-    forged.notice.ordinal = "w1".into();
-    assert_eq!(check(Some(&key(1)), &forged, now), Err(Refusal::BadSignature));
-    let old = signed(&key(1), now - FRESH_MS - 1);
-    assert_eq!(check(Some(&key(1)), &old, now), Err(Refusal::Stale));
-    let ahead = signed(&key(1), now + FRESH_MS + 1);
-    assert_eq!(check(Some(&key(1)), &ahead, now), Err(Refusal::Stale));
+    assert_eq!(verify(Some(&key(1)), &unsigned), Err(Refusal::Unsigned));
+    let other_key = signed(&key(2), notice("w0", 9, 1));
+    assert_eq!(verify(Some(&key(1)), &other_key), Err(Refusal::BadSignature));
+    for forge in [notice("w1", 9, 1), notice("w0", 8, 1), notice("w0", 9, 2)] {
+        let mut forged = signed(&key(1), notice("w0", 9, 1));
+        forged.notice = forge;
+        assert_eq!(verify(Some(&key(1)), &forged), Err(Refusal::BadSignature));
+    }
 }
 
 #[test]
 fn a_node_with_no_cluster_key_trusts_no_notice() {
-    let now = 100_000;
-    assert_eq!(check(None, &signed(&key(1), now), now), Err(Refusal::NoKey));
+    assert_eq!(verify(None, &signed(&key(1), notice("w0", 9, 1))), Err(Refusal::NoKey));
 }
 
-#[test]
-fn each_verdict_is_taken_once_and_a_later_one_again() {
+#[tokio::test(start_paused = true)]
+async fn each_verdict_is_taken_once_a_later_one_again_and_an_older_one_never() {
     let book = VerdictBook::default();
-    assert!(!book.holds("w0", 1_000, 1_000, HELD_MS));
-    assert!(book.take("w0", 1_000), "the first copy");
-    assert!(book.holds("w0", 1_000, 1_500, HELD_MS), "a repeat of the same verdict is held");
-    assert!(!book.take("w0", 1_000), "and is no new verdict");
-    assert!(!book.holds("w1", 1_000, 1_500, HELD_MS), "another worker's verdict is not held");
-    assert!(
-        !book.holds("w0", 4_000, 4_000, HELD_MS),
-        "a later verdict on the same worker is not held"
+    let now = Instant::now();
+    assert_eq!(book.standing(&notice("w0", 9, 3), now, HELD), Standing::New);
+    assert!(book.take(&notice("w0", 9, 3), now), "the first copy");
+    assert_eq!(book.standing(&notice("w0", 9, 3), now, HELD), Standing::Repeat);
+    assert!(!book.take(&notice("w0", 9, 3), now), "and is no new verdict");
+    assert_eq!(book.standing(&notice("w0", 9, 2), now, HELD), Standing::Older);
+    assert_eq!(book.standing(&notice("w0", 9, 4), now, HELD), Standing::New, "a later one");
+    assert_eq!(
+        book.standing(&notice("w0", 8, 1), now, HELD),
+        Standing::New,
+        "another proxy incarnation's numbers are its own"
     );
 }
 
-#[test]
-fn a_verdict_is_held_through_its_notices_last_repeat() {
+/// A notice on one worker lost and a later one on another taken first: the
+/// repeat of the lost one is still a new verdict on its worker.
+#[tokio::test(start_paused = true)]
+async fn a_lower_number_on_another_worker_is_a_new_verdict() {
     let book = VerdictBook::default();
-    assert!(book.take("w0", 1_000));
-    assert!(
-        book.holds("w0", 1_000, 1_000 + FRESH_MS + 1, HELD_MS),
-        "a repeat past freshness is held"
-    );
-    assert!(book.holds("w0", 1_000, 1_000 + HELD_MS, HELD_MS));
-    assert!(!book.holds("w0", 1_000, 1_000 + HELD_MS + 1, HELD_MS), "dropped past the hold");
-    assert!(locked(&book.taken, DEAD_VERDICTS).is_empty());
+    let now = Instant::now();
+    assert!(book.take(&notice("w1", 9, 6), now));
+    assert_eq!(book.standing(&notice("w0", 9, 5), now, HELD), Standing::New);
+    assert!(book.take(&notice("w0", 9, 5), now));
+}
+
+/// What an incarnation told is kept while heard within the hold, its repeats
+/// keeping it, and forgotten past it.
+#[tokio::test(start_paused = true)]
+async fn a_verdict_is_kept_while_its_notices_repeat_and_forgotten_past_the_hold() {
+    let book = VerdictBook::default();
+    assert!(book.take(&notice("w0", 9, 3), Instant::now()));
+    tokio::time::advance(HELD).await;
+    assert_eq!(book.standing(&notice("w0", 9, 3), Instant::now(), HELD), Standing::Repeat);
+    tokio::time::advance(HELD).await;
+    assert_eq!(book.standing(&notice("w0", 9, 2), Instant::now(), HELD), Standing::Older);
+    tokio::time::advance(HELD + Duration::from_millis(1)).await;
+    assert_eq!(book.standing(&notice("w0", 9, 2), Instant::now(), HELD), Standing::New);
+    assert!(locked(&book.taken, DEAD_VERDICTS).is_empty(), "forgotten");
 }

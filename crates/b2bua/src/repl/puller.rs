@@ -12,7 +12,8 @@
 //! and passed in at construction.
 //!
 //! ## One stream, scan-then-tail (no second request)
-//! The server treats a `PullRequest{ partition, since }` as the whole contract:
+//! The server treats a `PullRequest{ server, partition, since }` as the whole
+//! contract, refusing it when it is not `server`, the peer pulled:
 //! - `since == (0,0)` (cold) ⇒ it store-scans the flow's keyspace, streaming each
 //!   live body as `Data` **all stamped `at = W = head@scan-start`**, then tails
 //!   from `W` on the SAME socket. The **first catch-up `Noop`** ends the
@@ -66,6 +67,10 @@
 //!   `sleep`+`select`, **not** a `DelayQueue` — CLAUDE.md aliasing hazard). A
 //!   stream that stayed connected for `idle_timeout_ms` resets `attempt`: the
 //!   next wait is the floor.
+//! - Reclaim flow with a thaw fence (ADR-0045 item 12): each stream opens a
+//!   catch-up of the peer before its request and its first `Noop` answers it,
+//!   behind every command the stream sent the router before; a catch-up asked
+//!   later leaves the stream and pulls again at once, a backoff included.
 //! - a connect asked for at once ([`ConnectNow`]) ends the backoff and starts a
 //!   connect in flight afresh; that connect's outcome answers it, and its
 //!   failure does not advance `attempt` (ADR-0047 D1).
@@ -111,6 +116,7 @@ mod config;
 mod connect_now;
 mod connecting;
 mod held_meetings;
+mod kept_addr;
 mod status;
 mod wiring;
 use apply::{ApplyMode, ApplyOutcome};
@@ -118,7 +124,8 @@ pub(crate) use carried::CarriedCopies;
 pub use config::{PullerConfig, DEFAULT_BOOTSTRAP_HARD_TIMEOUT_MS};
 use connect_now::Asks;
 pub use connect_now::{Attempt, ConnectNow};
-pub use status::PullerStatus;
+pub(crate) use kept_addr::KeptAddr;
+pub use status::{PullerStatus, ROUTER_AGE_BOUND};
 
 /// What ended a single `run_once` connection attempt — drives the supervisor's
 /// retention + the puller's own reconnect.
@@ -130,6 +137,9 @@ enum RunOutcome {
     /// W). `lasted`: the stream stayed connected for the idle bound, so the
     /// backoff starts again from its floor.
     Disconnected { lasted: bool },
+    /// A catch-up was asked past the stream's (ADR-0045 item 12): it is
+    /// opened again at once, the backoff where it stood.
+    Reopen,
     /// The cancel signal fired (Park / shutdown) → stop running.
     Cancelled,
 }
@@ -218,6 +228,16 @@ pub struct Puller {
     /// ([`connect_now`](Self::connect_now)); `None` when no handle was made.
     /// Taken by [`run`](Self::run).
     asks: Option<connect_now::AskRx>,
+    /// The peer's address as the last lookup that found one gave it, what a
+    /// connect falls back on when a lookup finds none.
+    kept: KeptAddr,
+    /// This node's running time: the idle and connect bounds count it only
+    /// (ADR-0045). A puller built alone counts the wall time.
+    awake: super::Awake,
+    /// The thaw fence a Reclaim stream answers (ADR-0045 item 12): each
+    /// stream starts a catch-up of the peer, its first `Noop` answers it, and
+    /// a catch-up asked past it opens the stream again. `None` answers none.
+    thaw: Option<super::ThawFence>,
 }
 
 impl Puller {
@@ -283,6 +303,7 @@ impl Puller {
             self.status_tx.send_if_modified(|s| std::mem::replace(&mut s.streaming, false));
             match outcome {
                 RunOutcome::Cancelled => return,
+                RunOutcome::Reopen => {}
                 outcome @ (RunOutcome::ConnectFailed | RunOutcome::Disconnected { .. }) => {
                     // ---- Backoff{attempt} ---- retain W (status already holds it).
                     if outcome == (RunOutcome::Disconnected { lasted: true }) {
@@ -302,10 +323,12 @@ impl Puller {
                     // The hard timer must keep ticking through backoff so an
                     // unreachable peer still becomes bootstrap-complete on time;
                     // a connect asked for at once ends it.
+                    let asked = self.asked_now();
                     let backoff = async {
                         tokio::select! {
                             () = tokio::time::sleep(Duration::from_millis(ms)) => {}
                             () = asks.next() => {}
+                            () = self.asked_past(asked) => {}
                         }
                     };
                     let fire_hard = self.select_with_deadline(backoff, &mut cancel, deadline);
@@ -367,6 +390,14 @@ impl Puller {
         RunOutcome::Disconnected { lasted: connected_at.elapsed() >= idle }
     }
 
+    /// Leave a stream a catch-up was asked past: the copies its last batch
+    /// refused meet the live copy now, and the next stream's request answers.
+    fn reopened(&self) -> RunOutcome {
+        self.note_state("reopen", "a catch-up is asked: pulling again at once");
+        self.release_meetings();
+        RunOutcome::Reopen
+    }
+
     /// Send `frame` within `send_stall_ms`; `false` when the stream failed or
     /// the send stayed blocked (ADR-0045).
     async fn send(&self, conn: &dyn ReplicationConnection, frame: Frame) -> bool {
@@ -382,7 +413,11 @@ impl Puller {
 
     /// One connect-and-stream cycle: connect (racing the hard deadline), send the
     /// single `PullRequest{ partition, since = retained W }`, then apply the
-    /// scan-then-tail stream until the socket cuts. `deadline` is the bootstrap
+    /// scan-then-tail stream until the socket cuts. A refused stream, the node
+    /// reached speaking another protocol or being another node than the peer,
+    /// is left with nothing of the peer read from it, the address it was
+    /// reached at unknown, and pulled again after the backoff (ADR-0045).
+    /// `deadline` is the bootstrap
     /// hard timer (X5); while bootstrap is outstanding the connect wait and the
     /// first-`Noop` wait race it, marking complete best-effort if it fires (the
     /// connection keeps streaming regardless — `*deadline` is set `None`).
@@ -408,6 +443,7 @@ impl Puller {
         let req = Frame::PullRequest {
             proto_ver: PROTO_VER,
             caller: self.self_ordinal.clone(),
+            server: self.peer.ordinal.clone(),
             identity: self.identity.clone(),
             partition: self.partition,
             since,
@@ -416,6 +452,8 @@ impl Puller {
         // advance W and apply the Reverse rule from the first frame. A cold pull
         // starts pre-bootstrap: apply ungated, hold W until the first Noop.
         let mut bootstrapped = since != Watermark::new(0, 0);
+        let opened = self.opening_catch_up();
+        let mut answered = false;
         if !self.send(conn.as_ref(), req).await {
             if !bootstrapped {
                 self.bootstrap_dropped(0);
@@ -433,7 +471,7 @@ impl Puller {
         // The idle bound (ADR-0045): a stream that delivers nothing for this long
         // is left, whatever the phase.
         let idle = Duration::from_millis(self.config.idle_timeout_ms);
-        let mut quiet_until = sip_clock::deadline::from_now(idle);
+        let mut quiet_from = tokio::time::Instant::now();
 
         let outcome = loop {
             // While bootstrap is outstanding, race the first frame against the
@@ -444,7 +482,7 @@ impl Puller {
             let frame = match arm {
                 Some(at) => tokio::select! {
                     f = conn.recv() => f,
-                    _ = tokio::time::sleep_until(quiet_until) => {
+                    () = self.awake.ran_for(quiet_from, idle) => {
                         break self.left_idle(connected_at);
                     }
                     () = tokio::time::sleep(held_meetings::BATCH_QUIET), if held => {
@@ -469,22 +507,24 @@ impl Puller {
                         }
                         continue;
                     }
+                    () = self.asked_past(opened) => break self.reopened(),
                     () = cancelled(cancel) => return RunOutcome::Cancelled,
                 },
                 None => tokio::select! {
                     f = conn.recv() => f,
-                    _ = tokio::time::sleep_until(quiet_until) => {
+                    () = self.awake.ran_for(quiet_from, idle) => {
                         break self.left_idle(connected_at);
                     }
                     () = tokio::time::sleep(held_meetings::BATCH_QUIET), if held => {
                         self.release_meetings();
                         continue;
                     }
+                    () = self.asked_past(opened) => break self.reopened(),
                     () = cancelled(cancel) => return RunOutcome::Cancelled,
                 },
             };
             if let Some(frame) = &frame {
-                quiet_until = sip_clock::deadline::from_now(idle);
+                quiet_from = tokio::time::Instant::now();
                 self.status_tx.send_modify(|s| s.heard(frame));
             }
             match frame {
@@ -555,7 +595,7 @@ impl Puller {
                         }
                     }
                 }
-                Some(Frame::Noop { at }) => {
+                Some(Frame::Noop { at, .. }) => {
                     let first = !bootstrapped;
                     if first {
                         self.sweep_uncarried(pass, at).await;
@@ -582,6 +622,10 @@ impl Puller {
                         }
                     }
                     self.release_meetings();
+                    if let Some(asked) = opened.filter(|_| !answered) {
+                        self.caught_up(asked);
+                    }
+                    answered = true;
                     // Every `Noop` is answered with the position it announced:
                     // the first one is the bootstrap's own claim (every scan body
                     // is applied by now), the idle ones keep the claim fresh
@@ -617,11 +661,9 @@ impl Puller {
                     self.note_state("reset_to_bootstrap", "server dropped our watermark");
                     break self.ended(connected_at);
                 }
-                // The peer speaks another protocol: nothing it would send can be
-                // read, so the stream is left and pulled again after the
-                // backoff (ADR-0045).
                 Some(Frame::StreamRefused { proto_ver, reason }) => {
                     self.metrics.bump_repl_stream_refused();
+                    self.status_tx.send_modify(|s| s.peer_addr = None);
                     tracing::error!(
                         node = observe::node(),
                         peer = %self.peer.ordinal,
@@ -629,7 +671,7 @@ impl Puller {
                         ours = PROTO_VER,
                         theirs = proto_ver,
                         reason,
-                        "replication stream refused: the peer speaks another protocol"
+                        "replication stream refused: another protocol, or another node at the peer's address"
                     );
                     break self.ended(connected_at);
                 }

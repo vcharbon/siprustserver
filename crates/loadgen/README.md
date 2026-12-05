@@ -223,6 +223,18 @@ keepalives on both legs for `--long-hold-secs`, then BYEs.
 by `--sample-cap` per bucket); watch `loadgen_process_resident_memory_bytes`.
 `--report-interval-secs N` rewrites the on-disk report every N s.
 
+Each call's judge state (its UAs' dialog judges, its loss-fact store, split
+into its loss facts and its departures, and the facts its outcome record
+states) is measured once the call's traffic is over (a held call's after its
+release), an estimate of the heap bytes it holds by capacity. The loss-fact
+store is freed right after.
+`loadgen_judge_held_bytes_total{stream,shape,state}` sums them per structure,
+`loadgen_judge_calls_total{stream,shape}` counts the calls measured, and
+`loadgen_judge_held_bytes_max{stream,shape}` is the largest call. The
+fake-lane figures per shape: `cargo nextest run --workspace -E
+'package(=loadgen) & binary(it)' --run-ignored only judge_bytes:: --no-capture`
+(`tests/it/judge_bytes.rs`).
+
 ### The parameters axis: binding pools (`--case` / `case=`)
 
 An `e2e-model` Test case (`e2e/schemas/test-case.schema.json`) attached to the
@@ -284,7 +296,11 @@ The report is written to `--out-dir`, bucketed per
   *"alice expected 200, got 486 Busy Here"*). The class is `status_<code>`,
   `timeout`, `unexpected`, `rfc_audit_fail`, `check_fail`, `panic`,
   `transport` or `unparseable`; a failed call's case bucket is the step it
-  failed at, `<who>[:<goal kind>#<goal index>]@<barrier>`.
+  failed at, `<who>[:<goal kind>#<goal index>]@<barrier>`. A `degraded` call's
+  case is its failed exchanges, `<side>.<method>.<code|unanswered>`. A failed
+  or degraded call that ran unrecorded is a *message sample* instead: its own
+  message ladder (each message, its offset, the copies received and re-sent)
+  and its outcome record, without headers or bodies.
 - **Live report**: `http://<metrics-addr>/` (printed at startup) renders the
   same page from the running reporter, with the rate and drain controls.
 - **stderr**: a status line every 5 s.
@@ -297,7 +313,16 @@ The report is written to `--out-dir`, bucketed per
 Sampling is bounded: a call records when it is among the first `--sample-cap`
 of its scenario or in its scenario's fixed share of 1 in
 `--background-record-every`. An error burst thus never raises the recording
-cost. A non-sampled failure still gets a stub page with its reason.
+cost. A failed call that did not record still leaves a message sample, built
+from the message tally every call keeps, up to `--sample-cap` of them per
+bucket beside its recorded callflows: the first failures of each class and
+case always have a page.
+
+The ladder and the headline count a copy of a message as a re-send or a
+duplicate only when it repeats a message of the call: a request of the same
+To-tag, CSeq and method, a response of the same status, CSeq, RSeq and To-tag.
+The PRACKs of forked early dialogs share a CSeq number (RFC 3261 §12.2.1.1)
+and are each a message of their own.
 
 ### Calls across an incident
 
@@ -316,11 +341,28 @@ that a retransmission gets after the call ends.
 Every placed call writes one `call-outcome.v1` record
 (`tooling/hakit/schemas/call-outcome.v1.schema.json`, ADR-0049 §4): what the
 caller saw on the wire and how each callee leg ended; the result class rides in
-`producer_verdict` only. Records go to `--records-file` (default
-`<out-dir>/call-outcomes.jsonl`) and, with `--records-url`, to VictoriaLogs'
-`/insert/jsonline`. A call never placed writes no record and counts in
-`loadgen_not_placed_total{stream,shape,reason}`. `--list-shapes` prints the
-registered shape ids.
+`producer_verdict` and its case in `producer_case` only. Beside the facts the
+schema names for every producer, a loadgen record states:
+
+- `messages`: per side (`alice`, each leg's role) and message label, the
+  distinct messages sent and their re-sent copies, the distinct messages
+  received and their duplicates: "ACK sent once" reads apart from "ACK never
+  sent". The counts stand as of the record's write: a held call's teardown
+  after it (its CANCEL or BYE) is on the ladder only;
+- `final_source`: the callee leg whose own final the SUT relayed to the
+  INVITE, else `null` for the SUT's own, and the final's `Server` and
+  `User-Agent`; a wrong-status case names it too (`….by-bob`, `….by-sut`);
+- each leg's `call_id`, and with `--record-leg-header <name>` (repeatable) the
+  first value of that header on the INVITE that opened the leg, to join the
+  SUT's own logs;
+- on each failure, its `step`, `rule`, `method` and `code`, `null` when none.
+
+Records go to `--records-file` (default `<out-dir>/call-outcomes.jsonl`) and,
+with `--records-url`, to VictoriaLogs' `/insert/jsonline`. The file only ever
+grows by whole lines, so a reader of a live run reads whole records; a last
+line without its newline is a write in progress. A call never placed writes
+no record and counts in `loadgen_not_placed_total{stream,shape,reason}`.
+`--list-shapes` prints the registered shape ids.
 
 ---
 
@@ -357,7 +399,13 @@ A scenario declares the endings it accepts as named branches
 `early_media_rejected`, `abandoned`, `answered_despite_cancel`,
 `answered_before_cancel`, `transfer_declined`, or a scenario-named predicate. A
 call that settles on one classes `ok` and counts under its branch; it still runs
-the RFC audit and the checks. Every other ending fails under its cause's class.
+the RFC audit and the checks. An accepted call with a failed in-dialog exchange
+(a request of any side answered non-2xx, or left unanswered, the BYE aside)
+classes `degraded` instead, counted apart from ok and failed calls in the
+headline, the series and `load-result.json`; a refusal one of the call's own
+UAs sent, relayed by the SUT, degrades nothing. The judgement reads the call's
+wire facts, so it needs the outcome records the binary always writes. Every
+other ending fails under its cause's class.
 
 How a SUT refuses a call under overload is its own convention, so a run that
 drives overload declares that final (`--overload-reject 503`, or

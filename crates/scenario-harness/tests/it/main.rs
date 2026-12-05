@@ -11,6 +11,7 @@ mod actor_plan_deviations;
 mod advance_settles;
 mod alice_calls_bob;
 mod any_method_prack_update;
+mod bind_at_port_zero;
 mod callee_group;
 mod client_txn_match;
 mod deviations;

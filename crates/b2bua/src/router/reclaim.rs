@@ -22,7 +22,7 @@ mod ending;
 mod meeting;
 mod reap;
 use bulk::reclaim_into_live;
-pub(super) use bulk::{announce_reclaim, arm_parked, park_all, Deferral};
+pub(super) use bulk::{announce_caught_up, announce_reclaim, arm_parked, park_all, Deferral};
 pub(super) use meeting::meet_live;
 pub(crate) use reap::reap_expired_replicas;
 

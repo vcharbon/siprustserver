@@ -1,8 +1,10 @@
 //! Non-blocking, bounded, lossy stdout writer for lifecycle logs.
 //!
 //! A formatted line is handed to a bounded channel drained by one dedicated
-//! writer thread. The returned [`LogWriterGuard`] drains and joins the thread,
-//! so a runner that holds it until exit loses no line to shutdown.
+//! writer thread. The returned [`LogWriterGuard`] drains and joins the thread
+//! within [`EXIT_FLUSH_BOUND`], so a runner that holds it until exit loses no
+//! line to shutdown while stdout is read, and a stdout that no longer reads
+//! holds the exit that long at most: what is still queued then is dropped.
 //!
 //! **The pipeline is FIFO end to end.** Lines are written in emission order:
 //! the bounded channel preserves order, the single writer thread drains it in
@@ -17,6 +19,7 @@
 use std::io::{self, Write};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use tracing_subscriber::fmt::MakeWriter;
 
@@ -26,6 +29,12 @@ use crate::counters;
 /// lifecycle logging rides through while a stalled stdout reader can never
 /// retain unbounded memory.
 const QUEUE_LINES: usize = 8192;
+
+/// The most the guard's drop waits for the writer to flush and end.
+pub const EXIT_FLUSH_BOUND: Duration = Duration::from_millis(500);
+
+/// How often the guard's drop looks at the writer while it waits.
+const EXIT_POLL: Duration = Duration::from_millis(1);
 
 enum Msg {
     Line(Vec<u8>),
@@ -39,7 +48,8 @@ pub struct LossyStdout {
     tx: SyncSender<Msg>,
 }
 
-/// Drains the queue and joins the writer thread on drop.
+/// Drains the queue and joins the writer thread on drop, within
+/// [`EXIT_FLUSH_BOUND`].
 pub struct LogWriterGuard {
     tx: Option<SyncSender<Msg>>,
     handle: Option<JoinHandle<()>>,
@@ -53,7 +63,7 @@ pub fn spawn() -> io::Result<(LossyStdout, LogWriterGuard)> {
 
 /// [`spawn`] against an arbitrary sink and queue bound — the seam the FIFO and
 /// tail-drop tests drive the REAL writer thread through.
-fn spawn_into<W: Write + Send + 'static>(
+pub(crate) fn spawn_into<W: Write + Send + 'static>(
     out: W,
     queue_lines: usize,
 ) -> io::Result<(LossyStdout, LogWriterGuard)> {
@@ -95,12 +105,24 @@ fn drain_into<W: Write>(rx: Receiver<Msg>, mut out: W) {
 }
 
 impl Drop for LogWriterGuard {
+    /// Queues the sentinel behind every line and joins the writer once it
+    /// wrote them, both within [`EXIT_FLUSH_BOUND`]; a writer still held by
+    /// its sink then is left to the process's exit.
     fn drop(&mut self) {
-        if let Some(tx) = self.tx.take() {
-            let _ = tx.send(Msg::Shutdown);
-        }
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
+        let give_up = Instant::now() + EXIT_FLUSH_BOUND;
+        let mut tx = self.tx.take();
+        let Some(handle) = self.handle.take() else { return };
+        while Instant::now() < give_up {
+            if let Some(sender) = tx.take() {
+                if let Err(TrySendError::Full(_)) = sender.try_send(Msg::Shutdown) {
+                    tx = Some(sender);
+                }
+            }
+            if handle.is_finished() {
+                let _ = handle.join();
+                return;
+            }
+            std::thread::sleep(EXIT_POLL);
         }
     }
 }
@@ -241,6 +263,43 @@ mod tests {
             let _ = done_tx.send(());
         });
         done_rx.recv_timeout(JOIN_TIMEOUT).expect("guard drop joins the writer thread");
+    }
+
+    /// A sink whose every write holds its thread until the test ends: a
+    /// stdout nobody reads.
+    struct Stalled(Mutex<std::sync::mpsc::Receiver<()>>);
+
+    impl Write for Stalled {
+        fn write(&mut self, _data: &[u8]) -> io::Result<usize> {
+            let _ = self.0.lock().unwrap().recv();
+            Err(io::Error::other("the reader is gone"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A stdout that no longer reads, the queue full behind the line it
+    /// holds: the guard's drop returns within half a second all the same, the
+    /// queued lines dropped. Real threads and a real clock.
+    #[test]
+    fn a_stalled_stdout_holds_the_guards_drop_half_a_second_at_most() {
+        let (_never, gate) = std::sync::mpsc::channel();
+        let (make, guard) = spawn_into(Stalled(Mutex::new(gate)), 4).expect("the writer starts");
+        for i in 0..8 {
+            let mut w = make.make_writer();
+            w.write_all(format!("line-{i}\n").as_bytes()).unwrap();
+        }
+        let (done_tx, done_rx) = sync_channel::<Duration>(1);
+        std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            drop(guard);
+            let _ = done_tx.send(started.elapsed());
+        });
+        let took = done_rx.recv_timeout(Duration::from_millis(900));
+        assert!(took.is_ok_and(|took| took >= Duration::from_millis(500)), "{took:?}");
+        drop(make);
     }
 
     #[test]

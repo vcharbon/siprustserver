@@ -38,7 +38,10 @@ Read a failure in this order:
    counts the rows and tiers of the last sweep, the cells cut in a narrow
    window apart: a cut point between two sends of one turn's effects, less
    than 1 ms apart with no turn starting between them, where a crash has
-   practically no chance to land.
+   practically no chance to land. A caller's extra 100 Trying a change of
+   serving node explains is no row but a promise of §11, kept in every tier:
+   the report lists it as `EXPLAINED by ADR-0055 §11 (a change of serving
+   node)`, never gating.
 3. **Anything else is a SUT defect.** A call that ends cleanly once the incident
    struck is a pass (ADR-0055 §1, §4); a request left without its final, a
    dialog left open outside a lost call, a leak, or a CDR count outside §5 is

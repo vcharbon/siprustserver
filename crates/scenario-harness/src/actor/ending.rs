@@ -9,6 +9,8 @@
 //! which sees the [`CallEnv`]. One context-dependent branch comes from the run,
 //! not the scenario: [`Branch::refused_overload`], present only when the run
 //! declares the final its system under test refuses overload with.
+//!
+//! An ending reads the actor's own loss notes and explains no finding (ADR-0071 §1).
 
 use super::state::StateInner;
 use crate::realcall::CallEnv;

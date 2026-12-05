@@ -146,7 +146,7 @@ fn proxy_hop(request: &SipRequest) -> Bytes {
         .set(MaxForwards::new(69))
         .push_front(RecordRouteEntry::from_uri(Uri::sip(PROXY_HOST).with_flag("lr")))
         .push_front(RecordRouteEntry::from_uri(
-            Uri::sip(PROXY_HOST).with_param("w", ParamValue::text("b2b-1")).with_flag("lr"),
+            Uri::sip(PROXY_HOST).with_param("w", ParamValue::Token("b2b-1".into())).with_flag("lr"),
         ))
         .push_front(Via::udp(PROXY_HOST, 5060).with_branch("z9hG4bK-hop").requesting_rport())
         .freeze_bytes()

@@ -28,7 +28,7 @@ pub use status::status_line;
 pub const CSS: &str =
     ".loadrun{font-family:sans-serif}.loadrun table{border-collapse:collapse;margin:.5em 0}\
 .loadrun td,.loadrun th{border:1px solid #ccc;padding:4px 8px;text-align:left}\
-.loadrun .ok{color:#070}.loadrun .nok{color:#a00}.loadrun .muted{color:#666}\
+.loadrun .ok{color:#070}.loadrun .nok{color:#a00}.loadrun .warn{color:#a60}.loadrun .muted{color:#666}\
 .loadrun pre.cmd{background:#f4f4f4;padding:6px;white-space:pre-wrap}\
 .loadrun .spark{display:inline-block;margin:0 1.5em .5em 0}\
 .loadrun .spark svg{vertical-align:middle;border:1px solid #ddd}\

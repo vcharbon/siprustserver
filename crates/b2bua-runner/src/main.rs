@@ -50,9 +50,11 @@
 //!   B2BUA_ORDINAL   worker ordinal stamped in callRef  (default w0)
 //!   POD_UID         worker identity, the pod UID (downward API); required with
 //!                   discovered peers; unset in a static pool: a per-boot token
-//!   B2BUA_CLUSTER_KEY the key the cluster's workers share to sign the via-extension
-//!                   (32..64 bytes; required with B2BUA_REPL on; unset: none
-//!                   stated, none trusted) — ADR-0055 §12
+//!   B2BUA_CLUSTER_KEY the key the cluster's workers share to sign the via-extension,
+//!                   and the proxies their probes (32..64 bytes; required with
+//!                   B2BUA_REPL on; unset: none stated, none trusted, every
+//!                   out-of-dialog OPTIONS taken ahead as a probe, a warning
+//!                   at start) — ADR-0055 §12, ADR-0050 §12
 //!   B2BUA_CDR_QUEUE buffered-CDR submit queue depth    (default 1024, at most 1048576; 0 = unbuffered, refused beside a RabbitMQ URL or a CDR file)
 //!   B2BUA_CDR_RABBITMQ_URL / _QUEUE / _DECLARE / _MAX_LEN / _WINDOW / _*_TIMEOUT_MS / _BACKOFF*_MS
 //!                   the RabbitMQ CDR sink (see `b2bua_runner_kit::RabbitMqCdrSettings`)
@@ -118,11 +120,9 @@
 //!   B2BUA_REPL_CANCEL_BOUND_MS   the longest a CANCEL's 200 and its
 //!                                INVITE's 487 wait for their turn; above
 //!                                the sync cap, below T1               (200)
-//!   B2BUA_DEAD_NOTICE_FRESH_MS   how fresh a proxy's dead notice must be to
-//!                                act on; above zero                   (10000)
 //!   B2BUA_DEAD_VERDICT_HOLD_MS   the longest a verdict waits for the
-//!                                replication link to confirm it; >= the
-//!                                freshness window + Timer F           (42000)
+//!                                replication link to confirm it, and what a
+//!                                proxy told is kept; >= Timer F       (42000)
 //!
 //! SIGTERM, or the worker's own endpoint withdrawn with no SIGTERM, latches
 //! the worker into `Draining` (OPTIONS `200` with `X-Readiness: new=refuse;

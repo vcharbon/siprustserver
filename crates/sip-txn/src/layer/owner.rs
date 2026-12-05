@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 
+use sip_ids::SigningKey;
 use sip_message::SipParser;
 use tokio::sync::mpsc;
 use tokio_util::time::{delay_queue::Key, DelayQueue};
@@ -155,6 +156,8 @@ pub(super) struct Owner {
     pub(super) strict_to_tag: bool,
     /// [`TransactionConfig::stateless_options`](crate::TransactionConfig).
     pub(super) stateless_options: bool,
+    /// [`TransactionConfig::keepalive_key`](crate::TransactionConfig).
+    pub(super) keepalive_key: Option<SigningKey>,
     /// The cap and the To-tags of the 400s answering refused requests.
     pub(super) parse_refusals: ParseRefusals,
     /// The entry of each Call-ID: its count against
@@ -224,6 +227,7 @@ impl Owner {
             recent_uas_tags: HashMap::new(),
             strict_to_tag: config.strict_to_tag,
             stateless_options: config.stateless_options,
+            keepalive_key: config.keepalive_key.clone(),
             budgets: HomeBudgets::new(config.call_id_budget),
         }
     }

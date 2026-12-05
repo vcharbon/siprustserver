@@ -15,7 +15,6 @@ use std::time::Duration;
 
 use b2bua_harness::B2buaSut;
 use layer_harness::TransportKind;
-use loopback_ports::Kind;
 use scenario_harness::Harness;
 use sip_clock::Clock;
 use sip_net::{RealSignalingNetwork, SignalingNetwork};
@@ -173,8 +172,8 @@ impl Ran {
     }
 }
 
-/// A B2BUA on loopback UDP, on `rt`, whose default destination answers
-/// nothing, and the harness it runs in.
+/// A B2BUA on a loopback UDP port of the OS's choosing, on `rt`, whose default
+/// destination answers nothing, and the harness it runs in.
 pub(crate) fn stand_b2bua(rt: &tokio::runtime::Runtime) -> (Harness, B2buaSut) {
     let net: Arc<dyn SignalingNetwork> = Arc::new(RealSignalingNetwork::new());
     let h = Harness::with_network_and_clock(
@@ -184,12 +183,8 @@ pub(crate) fn stand_b2bua(rt: &tokio::runtime::Runtime) -> (Harness, B2buaSut) {
         TransportKind::Live,
         Duration::from_secs(5),
     );
-    let ingress = loopback_ports::free_addresses(&[Kind::Udp]).expect("a free loopback address")[0];
-    let b2bua = rt.block_on(B2buaSut::route_api_call("127.0.0.1", 9).start(
-        &h,
-        "b2bua",
-        &ingress.to_string(),
-    ));
+    let b2bua =
+        rt.block_on(B2buaSut::route_api_call("127.0.0.1", 9).start(&h, "b2bua", "127.0.0.1:0"));
     (h, b2bua)
 }
 

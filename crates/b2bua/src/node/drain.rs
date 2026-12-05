@@ -3,13 +3,19 @@
 //! calls no peer holds at its grace included (ADR-0055 §3).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use b2bua_sdk::event::CallEvent;
 use repl_net::frame::Partition;
+use tokio::time::Instant;
 
 use super::B2buaCore;
-use crate::drain::GraceEnd;
+use crate::drain::{DrainBounds, GraceEnd};
+use crate::repl::PeerLink;
 use crate::router::RouterCtx;
+
+/// How often [`B2buaCore::close_drained`] reads its peers' positions.
+const HEAD_READ_TICK: Duration = Duration::from_millis(50);
 
 impl B2buaCore {
     /// Whether this worker has observed its own endpoint withdrawn from routing
@@ -45,6 +51,16 @@ impl B2buaCore {
         self.readiness.set_draining();
     }
 
+    /// [`begin_draining`](Self::begin_draining), opening the accept window
+    /// `accept` on the latch: a new call reaching the worker is accepted that
+    /// long after the latch's instant, then refused with a bare 503, and the
+    /// drain takes no clean exit before it ends
+    /// ([`DrainBounds::accept`](crate::drain::DrainBounds::accept)).
+    pub fn begin_draining_accepting(&self, accept: std::time::Duration) {
+        self.begin_draining();
+        self.readiness.open_drain_window(accept);
+    }
+
     /// Whether every live call this worker serves is held by a peer that has
     /// applied this worker's changelog head (ADR-0031 D2). The other copy's
     /// holder is `topology.bak` for a call this worker is primary for (the peer
@@ -61,7 +77,10 @@ impl B2buaCore {
 
     /// The probes the drain reads and the end it runs at its grace, OWNED —
     /// so a caller can run the drain without borrowing this core (the harness
-    /// drives it across a paused timeline).
+    /// drives it across a paused timeline). The accept window reads unopened
+    /// until [`begin_draining_accepting`](Self::begin_draining_accepting)
+    /// opened one; once closed it stands for a withdrawal the membership of
+    /// a static pool never shows.
     pub fn drain_probe(&self) -> crate::drain::DrainInputs {
         let ctx = self.ctx.clone();
         let changelog = self.repl_store.as_ref().map(|r| r.changelog().clone());
@@ -71,6 +90,7 @@ impl B2buaCore {
         });
         let supervisor = self.supervisor.clone();
         let limiter = self.ctx.limiter.clone();
+        let readiness = self.readiness.clone();
         crate::drain::DrainInputs {
             active: self.active_calls_probe(),
             backups_caught_up: Arc::new(move || match &changelog {
@@ -78,6 +98,7 @@ impl B2buaCore {
                 None => false,
             }),
             withdrawn: Arc::new(move || supervisor.as_ref().is_some_and(|s| s.is_withdrawn())),
+            accept_window: Arc::new(move || readiness.accept_window()),
             flush_releases: Arc::new({
                 let (limiter, ctx) = (limiter.clone(), self.ctx.clone());
                 move |within| {
@@ -100,8 +121,46 @@ impl B2buaCore {
         }
     }
 
+    /// The close of a worker its drain returned on (ADR-0031 D2): its turns
+    /// stop first, so no turn ends a call once the sink takes no more records,
+    /// the calls still live left to their backups as the caught-up exit
+    /// leaves them; the CDR sink closes within `bounds.cdr_flush`, then the
+    /// worker waits, at most `bounds.head_read`, for every peer still in its
+    /// membership that read its flows under this incarnation to report
+    /// applying their heads. The writes it made last, the endings its grace
+    /// made included, are then read before its streams end, so its departure
+    /// leaves no stale copy to take over. Returns the peers still behind when
+    /// it stopped waiting.
+    pub async fn close_drained(&self, bounds: DrainBounds) -> Vec<String> {
+        self.ctx.dispatcher.halt();
+        self.cdr().close(Instant::now() + bounds.cdr_flush).await;
+        let until = Instant::now() + bounds.head_read;
+        loop {
+            let behind = self.peers_behind_head();
+            let now = Instant::now();
+            if behind.is_empty() || now >= until {
+                return behind;
+            }
+            tokio::time::sleep(HEAD_READ_TICK.min(until - now)).await;
+        }
+    }
+
+    /// The peers still in the membership that have not read this worker's
+    /// flows to their heads ([`crate::repl::Changelog::peers_behind_head`]);
+    /// a departed peer reads none.
+    fn peers_behind_head(&self) -> Vec<String> {
+        let (Some(repl), Some(supervisor)) = (&self.repl_store, &self.supervisor) else {
+            return Vec::new();
+        };
+        let departed =
+            |peer: &str| matches!(supervisor.peer_link(peer), PeerLink::Parked | PeerLink::Absent);
+        repl.changelog().peers_behind_head().into_iter().filter(|p| !departed(p)).collect()
+    }
+
     /// Graceful shutdown: latch `Draining` (so the proxy steers new calls away
-    /// via the OPTIONS / `/ready` self-report) and then wait for the first of:
+    /// via the OPTIONS / `/ready` self-report) with its accept window
+    /// ([`DrainBounds::accept`](crate::drain::DrainBounds::accept)), and once
+    /// the window has closed wait for the first of:
     /// the live call map clearing, a withdrawn worker's backups holding every
     /// live call past the floor (ADR-0031 D2), or the grace; the limiter
     /// release queue, and the command queue of the media relay a worker
@@ -112,7 +171,7 @@ impl B2buaCore {
     /// the single home for the drain state — there is no second flag to keep
     /// in sync.
     pub async fn drain(&self, bounds: crate::drain::DrainBounds) -> crate::drain::DrainOutcome {
-        self.begin_draining();
+        self.begin_draining_accepting(bounds.accept);
         let outcome = crate::drain::drain_until_quiescent(self.drain_probe(), bounds).await;
         self.metrics.record_drain_exit(&outcome);
         let flush = outcome.release_flush;
@@ -136,10 +195,12 @@ impl B2buaCore {
 /// read one implementation. The drain polls it every tick: it reads the distinct
 /// topologies of the resident calls under one lock, no call cloned, and asks
 /// each holder's flow once. A new call admitted and not born yet has no copy
-/// anywhere, so no peer holds it.
+/// anywhere, so no peer holds it. A call awaiting its routing decision is held
+/// by no peer either: a copy would ask the decision again, past the start
+/// bound or with the callee possibly dialled twice (ADR-0047 D4).
 fn backups_caught_up_in(ctx: &RouterCtx, changelog: &crate::repl::Changelog) -> bool {
     use repl_net::frame::Partition;
-    if ctx.unborn.count() > 0 {
+    if ctx.unborn.count() > 0 || ctx.state.any_resident(crate::router::is_undecided) {
         return false;
     }
     let me = &ctx.config.self_ordinal;

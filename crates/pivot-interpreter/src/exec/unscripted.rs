@@ -138,8 +138,9 @@ impl<'a, 'p> Runner<'a, 'p> {
 
     /// Answer `message` 481 (RFC 3261 §12.2.2): it names no dialog its leg
     /// holds (none, or one that ended), so it is recorded, refused, taught to
-    /// nothing, and, when `verdict` is a finding, failed as the unexpected
-    /// datagram it is — mid-flow and during settle alike. `false` when the
+    /// nothing, and, when `verdict` fails in run
+    /// ([`DialogVerdict::fails_in_run`]), failed as the unexpected datagram
+    /// it is — mid-flow and during settle alike. `false` when the
     /// 481 could not be sent.
     pub(super) async fn refuse_foreign_dialog(
         &mut self,
@@ -152,7 +153,7 @@ impl<'a, 'p> Runner<'a, 'p> {
     ) -> bool {
         let SipMessage::Request(request) = message else { return true };
         self.record_arrival(leg, bytes, None, Some(FOREIGN_DIALOG), repeat);
-        if verdict.kind.is_finding() {
+        if verdict.fails_in_run() {
             self.instance.fail(Failure::UnexpectedDatagram {
                 leg: leg.to_string(),
                 arrived: Inbound::of(message).arrived(),

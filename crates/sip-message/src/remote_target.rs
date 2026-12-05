@@ -111,7 +111,7 @@ fn rewritten_element(elem: &str, host: &str, port: u16) -> Option<String> {
     let mut rewritten = addr.uri().clone().with_authority(HostPort::new(host, Some(port)));
     if addr.uri().maddr().is_some() {
         let target = if host.contains(':') { format!("[{host}]") } else { host.to_string() };
-        rewritten = rewritten.with_param("maddr", ParamValue::text(SipStr::owned(&target)));
+        rewritten = rewritten.with_param("maddr", ParamValue::Token(SipStr::owned(&target)));
     }
     let uri = rewritten.to_string();
     Some(format!(

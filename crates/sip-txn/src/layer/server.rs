@@ -118,7 +118,7 @@ impl Owner {
             }
         }
 
-        if !in_txn && self.on_keepalive_lane(&cseq_method, true) {
+        if !in_txn && self.answers_statelessly(&cseq_method, true) {
             self.send_uncounted((homes, home), &buf, dest).await;
         } else {
             self.send_buffer((homes, home), msg.call_id().as_str(), &buf, dest).await;
@@ -188,7 +188,9 @@ impl Owner {
     /// it re-opens carries the count on. A request no transaction absorbed
     /// that rides the unattributed lane ([`lane_of`](Self::lane_of)) and
     /// finds it full is dropped before its copy record is read, before it is
-    /// stamped or judged, and before any transaction opens. An ACK a 2xx's
+    /// stamped or judged, and before any transaction opens. An out-of-dialog
+    /// OPTIONS under `stateless_options` opens no transaction: a signed probe
+    /// rides the keepalive lane, any other the lane its request names. An ACK a 2xx's
     /// Accepted transaction matches rides the event queue.
     pub(super) async fn handle_inbound_request(
         &mut self,
@@ -254,9 +256,7 @@ impl Owner {
         }
 
         // ── Out-of-dialog OPTIONS, stateless (RFC 3261 §8.2.7) ─────────────────
-        // No transaction: every copy reaches the TU, on the keepalive lane when
-        // the layer runs one, and its answer leaves raw.
-        if self.on_keepalive_lane(req.method(), req.to().tag().is_none()) {
+        if self.rides_keepalive_lane(&req) {
             let event = self.upward(req, (src, home), datagram);
             self.emit_keepalive(event);
             return;
@@ -264,6 +264,11 @@ impl Owner {
 
         let lane = self.lane_of(&req);
         if !self.lane_has_room(lane) {
+            return;
+        }
+        if self.answers_statelessly(req.method(), req.to().tag().is_none()) {
+            let event = self.upward(req, (src, home), datagram);
+            self.emit_on(lane, event);
             return;
         }
         let retired = self.retired_copy(&req, home);

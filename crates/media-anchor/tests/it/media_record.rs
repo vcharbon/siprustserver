@@ -257,9 +257,11 @@ async fn a_sink_that_never_writes_delays_no_call_end_and_its_records_past_the_bo
 /// A planned exit with no call left: its release flush bounded at 1 s.
 const EXIT: DrainBounds = DrainBounds {
     grace: Duration::from_secs(1),
+    accept: Duration::ZERO,
     floor: Duration::ZERO,
     release_flush: Duration::from_secs(1),
     cdr_flush: Duration::ZERO,
+    head_read: Duration::ZERO,
 };
 
 /// How long the relay takes to answer an opening of [`LateGrants`]: past

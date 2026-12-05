@@ -2,8 +2,9 @@
 //! layer's owner (recv, timer wheel, sweep) and the router. For each, whether
 //! it is turning ([`LoopPulse`]: a loop idle on its input is alive, one parked
 //! on a single piece of work is not) and whether its task still runs. Beside
-//! them, the vital tasks the loops depend on (the timer driver, the store and
-//! CDR drainers, the changelog server): whether each still runs. The host
+//! them, the vital tasks the loops depend on (the timer driver, the
+//! changelog server): whether each still runs. The CDR drainer is none: a
+//! sink that fails costs records, never the worker. The host
 //! judges the pulses against a stall threshold for its probes, and exits when
 //! a task ends or a loop stays stalled past a longer one ([`LoopOut`]).
 
@@ -72,6 +73,17 @@ impl WorkerLoops {
     /// The loops on one piece of work for longer than `threshold`.
     pub fn stalled(&self, threshold: Duration) -> Vec<&'static str> {
         self.loops.iter().filter(|l| l.pulse.stalled(threshold)).map(|l| l.name).collect()
+    }
+
+    /// The loops whose stall clock ([`LoopPulse::stall_clock_since`]) ran past
+    /// `threshold` of the time `ran` counts from its start to now.
+    pub fn stalled_while_running(
+        &self,
+        threshold: Duration,
+        ran: impl Fn(tokio::time::Instant) -> Duration,
+    ) -> Vec<&'static str> {
+        let stalled = |l: &&Loop| l.pulse.stall_clock_since().is_some_and(|t| ran(t) > threshold);
+        self.loops.iter().filter(stalled).map(|l| l.name).collect()
     }
 
     /// The first loop, then vital task, whose task has ended: returned,

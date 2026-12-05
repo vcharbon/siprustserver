@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use rfc_rules::loss::Fate;
 use scenario_harness::claim::ClaimRule;
 use scenario_harness::legpick::LegPicker;
 use sip_message::preparse::is_invite_request_buffer;
@@ -28,7 +29,7 @@ use super::retransmit::CallTxns;
 use super::routing::BindDecl;
 use super::rtt::RttSink;
 use super::tally::CallTally;
-use super::taps::{DepartureTap, Dir, LossTap, Taps, WireTap};
+use super::taps::{CopyTap, Lane, Taps, WireTap};
 use super::{
     CallGate, CallSlot, Delivery, Key, MuxCore, MuxSocket, ReceiverEntry, Role, RELEASE_HOLD,
 };
@@ -65,10 +66,8 @@ pub struct MuxNetwork {
     pub(super) tally: Option<Arc<CallTally>>,
     /// The call's wire tap; `None` = not watched.
     pub(super) wire_tap: Option<WireTap>,
-    /// The call's loss tap; `None` = drops are only counted.
-    pub(super) loss_tap: Option<LossTap>,
-    /// The call's departure tap; `None` = departures are not watched.
-    pub(super) departure_tap: Option<DepartureTap>,
+    /// The call's copy tap; `None` = drops are only counted.
+    pub(super) copy_tap: Option<Arc<dyn CopyTap>>,
     /// The retransmit engine of every endpoint bound on this network.
     pub(super) engines: Mutex<Vec<Arc<CallTxns>>>,
 }
@@ -136,13 +135,13 @@ impl SignalingNetwork for MuxNetwork {
             DropModel::new(self.drop_rate, seed, drop_nth).with_faults(self.faults, !seed),
         );
         let leg = uas.as_ref().map(|(label, _)| label.as_str());
+        let lane = Lane::new(opts.addr, opts.lane_label.as_deref(), leg);
         let taps = Taps::new(
             self.rtt_sink.clone(),
             self.tally.clone(),
             self.wire_tap.clone(),
-            self.loss_tap.clone(),
-            self.departure_tap.clone(),
-            leg,
+            self.copy_tap.clone(),
+            lane,
         );
         let txns = self.retransmit.then(|| {
             Arc::new(CallTxns::new(
@@ -383,12 +382,10 @@ impl MuxEndpoint {
 impl UdpEndpoint for MuxEndpoint {
     /// One datagram out, through the call's loss model and network faults. A
     /// duplicated or held-back copy leaves from a detached task, the fabric
-    /// recording it when sent. Only responses and ACKs are held back: a request
-    /// would meet the 500 a request behind a later CSeq draws (RFC 3261
-    /// §12.2.2), and a reliable provisional owes a PRACK by its arrival before
-    /// the final (RFC 3262 §4), which its lane, recording the send, cannot
-    /// tell. A held-back unreliable provisional is told lost: its taker may
-    /// discard it after the final.
+    /// recording it when sent. A load UA's datagram is held back only where
+    /// [`sip_net_testkit::holdable`] allows; the mux holds no datagram the SUT
+    /// sends. The copy tap is told each send's fate as it is handed over, and
+    /// a held copy's departure, and a duplicate's, when it leaves.
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
         let d = Datagram::sniff(buf);
         let dropped = {
@@ -406,7 +403,7 @@ impl UdpEndpoint for MuxEndpoint {
             self.answers.on_outbound(&d, self.taps.as_deref());
             // A round trip runs from the first transmission attempt, lost or not.
             if let Some(taps) = &self.taps {
-                taps.on_outbound(&d, Instant::now());
+                taps.on_outbound(&d, dst, Instant::now());
             }
             // Simulated loss: report success (the txn believes it sent) but never
             // put the datagram on the wire — the SUT never sees it, so only
@@ -418,7 +415,7 @@ impl UdpEndpoint for MuxEndpoint {
         if dropped {
             self.mux.stats.dropped_out.fetch_add(1, Ordering::Relaxed);
             self.sendtap.get().inspect(|tap| tap(buf, dst, SendNote::LossModel));
-            self.taps.iter().for_each(|t| t.on_lost(Dir::Out, &d));
+            self.taps.iter().for_each(|t| t.on_sent(&d, dst, Fate::Lost));
             return Ok(());
         }
         let later = |after: std::time::Duration| {
@@ -427,7 +424,7 @@ impl UdpEndpoint for MuxEndpoint {
             let bytes = buf.to_vec();
             tokio::spawn(async move {
                 tokio::time::sleep(after).await;
-                taps.iter().for_each(|t| t.on_departed(&bytes));
+                taps.iter().for_each(|t| t.on_departed(&bytes, dst));
                 let _ = endpoint.as_ref().send_to(&bytes, dst).await;
             });
         };
@@ -435,18 +432,14 @@ impl UdpEndpoint for MuxEndpoint {
             self.mux.stats.note_copy(d.id());
             later(after);
         }
-        let reliable_ring = d.id().reliable && d.id().status.is_some_and(|s| s < 200);
-        let holdable = (d.id().status.is_some() && !reliable_ring) || d.id().method == Some("ACK");
+        let holdable = sip_net_testkit::holdable(d.id(), false);
         if let Some(after) = self.drop.held_for().filter(|_| holdable) {
             self.mux.stats.note_copy(d.id());
-            let ring = d.id().status.is_some_and(|s| (101..200).contains(&s)) && !d.id().reliable;
-            if ring {
-                self.taps.iter().for_each(|t| t.on_lost(Dir::Out, &d));
-            }
+            self.taps.iter().for_each(|t| t.on_sent(&d, dst, Fate::Held));
             later(after);
             return Ok(());
         }
-        self.taps.iter().for_each(|t| t.on_departed(buf));
+        self.taps.iter().for_each(|t| t.on_sent(&d, dst, Fate::Delivered));
         self.mux.endpoint.as_ref().send_to(buf, dst).await
     }
 
