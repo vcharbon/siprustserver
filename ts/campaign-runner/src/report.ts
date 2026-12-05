@@ -139,10 +139,15 @@ export const logFilesOf = (collector: string, bundles: ReadonlyArray<string>) =>
     (pairs) => new Map(pairs.flat()) as ReadonlyMap<string, string>
   )
 
+/** The console's line linking the run `id` of `capture` on the triage site `site`; none where no site is stated. */
+export const summaryLinesOf = (site: string | undefined, capture: string, id: number): ReadonlyArray<string> =>
+  site === undefined ? [] : [`summary: ${site}/campaign/${capture}?run=${id}`]
+
 export interface Reporting {
   readonly root: string
   readonly junit: string | undefined
-  readonly site: string
+  /** The triage site the report's links point at; none where undefined. */
+  readonly site: string | undefined
   readonly record: Record
   /** A run of less than every case: no ref is recorded not ported. */
   readonly partial: boolean
@@ -204,7 +209,7 @@ export const report = <R extends Results.CampaignRun>(
       yield* fs.writeFileString(reporting.junit, xml)
       yield* Console.log(`junit: ${reporting.junit}`)
     }
-    yield* Console.log(`summary: ${reporting.site}/campaign/${reporting.record.capture}?run=${run.id}`)
+    for (const line of summaryLinesOf(reporting.site, reporting.record.capture, run.id)) yield* Console.log(line)
     yield* Console.log(`run: ${reporting.root}`)
   }).pipe(
     Effect.catch((e) =>

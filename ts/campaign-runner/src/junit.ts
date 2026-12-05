@@ -7,8 +7,8 @@
  * - `<failure type>` for a cell its lines fail, typed by the pack's type of
  *   the sides of the lines failing it (`line-text.ts`). Its message names
  *   every failing line with its side; its body gives each one's expected and
- *   seen (and what the backend said, for a failed check), then the bundle and
- *   the delta link.
+ *   seen (and what the backend said, for a failed check), then the bundle and,
+ *   where a triage site is stated, the delta link.
  * - `<error>` for what verified no call whole: a cell the run ruled an error,
  *   an `unverified` one (naming its lines not checkable), one still verifying
  *   at the report, and a lane whose run did not reach its cells (its run
@@ -43,8 +43,8 @@ export interface JunitPack<R extends Results.CampaignRun = Results.CampaignRun> 
 export interface Options {
   /** The pack's run verb (`CampaignPack.verb`): its words joined by `-` name the suite's run property. */
   readonly verb: string
-  /** The triage site the delta links point at. */
-  readonly site: string
+  /** The triage site the delta links point at; a failure carries no delta link where undefined. */
+  readonly site: string | undefined
   /** Each bundle's log file, as its attachments list it; a log no entry names is not attached. */
   readonly logs?: ReadonlyMap<string, string>
 }
@@ -103,7 +103,7 @@ const failureOf = <R extends Results.CampaignRun>(
     `${lines.length} line(s) failed:`,
     ...lines.map((line) => bodyOf(pack, line)),
     ...(bundle === undefined ? [] : [`bundle: ${bundle}`]),
-    `delta:  ${deltaLink(options.site, run, lane.lane, result.caseId)}`
+    ...(options.site === undefined ? [] : [`delta:  ${deltaLink(options.site, run, lane.lane, result.caseId)}`])
   ].join("\n")
   return `      <failure type="${type}" message="${escape(message)}">${escape(body)}</failure>`
 }

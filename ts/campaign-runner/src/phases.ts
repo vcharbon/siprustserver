@@ -70,8 +70,8 @@ export interface Options<L extends LaneView.View = LaneView.View> {
   /** The run's directory. */
   readonly root: string
   readonly junit: string | undefined
-  /** The triage site the report's links point at. */
-  readonly site: string
+  /** The triage site the report's links point at; no link is printed or written where undefined. */
+  readonly site: string | undefined
   /** What a campaign job counts: the cells it plans once compiled, each judged one as it lands. */
   readonly progress?: Progress
   /** The run's record: its campaign run row and each lane's run row. */

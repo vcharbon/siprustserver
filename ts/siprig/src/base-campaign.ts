@@ -1,8 +1,9 @@
 /**
  * The base's campaign run for a pack that ships no run verb of its own: every
  * cell its case sources yield (`base-campaign-cells.ts`), on the lanes the
- * run names (every one where it names none) among the workspace's, else the
- * pack's own (`[modules] lanes`, else the `lanes/` of its directory), the
+ * run names (every one where it names none) among the workspace's where one
+ * is named, in place of the pack's, else among the pack's own (`[modules]
+ * lanes`, else the `lanes/` of its directory) ({@link catalogOf}), the
  * built-in simulated lane always among them, through the runner's phases
  * (`@sip/campaign-runner`) under the base's campaign pack and lane hosting.
  * It runs as a campaign job (the row it was launched as, else its own) under
@@ -70,8 +71,8 @@ export interface Options {
   readonly job: number | undefined
   /** The environment the run is recorded and locked under. */
   readonly env: string
-  /** The site the report's links point at. */
-  readonly site: string
+  /** The site the report's links point at; no link where undefined. */
+  readonly site: string | undefined
   /** The replay binary a simulated cell runs, and a hosted lane's batch process. */
   readonly replay: string
   /** The B2BUA runner a managed hosted lane stands. */
@@ -115,6 +116,15 @@ const isDirectory = (dir: string) =>
 export const lanesRootOf = (pack: string, manifest: Pack.Pack): string =>
   manifest.modules?.lanes === undefined ? pack : path.dirname(path.resolve(pack, manifest.modules.lanes))
 
+/**
+ * The lanes a run of the pack at `pack` reads, as the base reads them: the
+ * named workspace's lane and part files in place of the pack's, which are its
+ * default ones (ADR-0060 appendix §16), so none of the pack's is read beside
+ * a workspace, which states its lanes or none; else the pack's own.
+ */
+export const catalogOf = (pack: string, manifest: Pack.Pack, workspace: string | undefined) =>
+  LaneCatalog.load(readingOf(pack), LaneCatalog.dirsUnder(workspace ?? lanesRootOf(pack, manifest)))
+
 /** What each compiled case says of itself, by ref: its title. */
 const aboutOf = (selection: Effect.Success<ReturnType<typeof selectionOf>>) =>
   Object.fromEntries(selection.selected.flatMap((file) => (file.cells ?? []).map((cell) => [cell.case, { title: cell.title }])))
@@ -128,8 +138,7 @@ export const run = (options: Options) =>
     const declared = yield* declaredOf(options.workspace).pipe(Effect.result)
     if (Result.isFailure(declared)) return yield* refuse(declared.failure)
     const tagging: Tagging = { declared: declared.success, allow: [] }
-    const lanesRoot = options.workspace ?? lanesRootOf(options.pack, manifest.success)
-    const catalog = yield* LaneCatalog.load(readingOf(options.pack), LaneCatalog.dirsUnder(lanesRoot)).pipe(Effect.result)
+    const catalog = yield* catalogOf(options.pack, manifest.success, options.workspace).pipe(Effect.result)
     if (Result.isFailure(catalog)) return yield* refuse(catalog.failure.message)
     const named = options.lanes === undefined ? lanesOf("", catalog.success) : lanesIn("", options.lanes, catalog.success)
     if (typeof named === "string") return yield* refuse(named)

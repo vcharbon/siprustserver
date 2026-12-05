@@ -2,10 +2,13 @@
  * `siprig-campaign run`, the base image's campaign run for a pack that ships
  * no run verb of its own (`base-campaign.ts`): the pack `SIPRIG_PACK` names,
  * the workspace `SIPRIG_WORKSPACE` names applied to the environment first
- * (its store, its site's address), its lanes then the pack's, its run
- * directory under the workspace's `runs/_campaign/` (the checkout's
- * `rig-work/campaign/` with no workspace), the store `DATABASE_URL` names
- * guarded against a pending migration, the environment `SIPRIG_ENV` names
+ * (its store, its site's address), its lanes in place of the pack's
+ * (`base-campaign.ts` `lanesRootOf`), its run directory under the
+ * workspace's `runs/_campaign/` (the checkout's `rig-work/campaign/` with no
+ * workspace), the report's links to the site the workspace serves or the
+ * environment states (`SIPRIG_SITE_URL`, `SIPRIG_SITE_PORT`), none where
+ * neither does (`@sip/campaign-runner` `site.ts`), the store `DATABASE_URL`
+ * names guarded against a pending migration, the environment `SIPRIG_ENV` names
  * (`siprig` where it names none), the plain replay binary, the B2BUA runner
  * and `pivot-schema` as `base-lane-hosting.ts`, `base-hosted-lane.ts` and
  * `base-campaign-cells.ts` find them.
@@ -39,6 +42,7 @@
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import * as KeptAudio from "@sip/campaign-runner/kept-audio"
+import { siteOf } from "@sip/campaign-runner/site"
 import { collectionFlag } from "@sip/cli/flags"
 import { SchemaState, StoreBinding } from "@sip/store"
 import * as Client from "@sip/store/client"
@@ -107,6 +111,8 @@ const run = Command.make("run", {
     const manifest = yield* manifestOf(path.resolve(pack)).pipe(Effect.result)
     if (manifest._tag === "Failure") return yield* fail(manifest.failure)
     const layout = of(process.env)
+    const site = yield* siteOf({ ...PACK.variables, defaultPort: PACK.sitePort }, process.env, layout !== undefined).pipe(Effect.result)
+    if (site._tag === "Failure") return yield* fail(site.failure)
     const env = process.env[LAB.variables.environment] || "siprig"
     const sessions = layout?.runs ?? process.env[PACK.variables.sessions] ?? LAB.roots.sessions
     const client = SchemaState.guarded(Client.layer).pipe(Layer.provide(StoreBinding.layer))
@@ -119,7 +125,7 @@ const run = Command.make("run", {
       junit: Option.getOrUndefined(input.junit),
       job: Option.getOrUndefined(input.job),
       env,
-      site: process.env[PACK.variables.publicUrl] ?? `http://127.0.0.1:${process.env[PACK.variables.port] ?? PACK.sitePort}`,
+      site: site.success,
       replay: replayBinaryOf(process.env, CHECKOUT),
       runner: runnerBinaryOf(process.env, process.env[BIN_DIR_VARIABLE], CHECKOUT),
       pivotSchema: pivotSchemaOf(process.env, CHECKOUT),

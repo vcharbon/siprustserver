@@ -4,7 +4,8 @@
  * reads (`sources`, else the manifest's), compiled by the base run's own
  * compile phase (`base-campaign-cells.ts` `compile`), every document linted
  * by the `pivot-schema` the run lints with, the cells checked across, against
- * the workspace's declared tags and lanes (else the pack's). Each problem is
+ * the workspace's declared tags and lanes, the latter in place of the pack's
+ * (else the pack's: `base-campaign.ts` `catalogOf`). Each problem is
  * one line on stderr, `<level> <file> [<sub-case>]: <message>`; what only a
  * run settles is a `note:` line on stdout. With `out`, the compiled cells are
  * kept under `<out>/cells/`, with `cells.json` and `validation.json` beside
@@ -16,14 +17,12 @@
 import { readExpanded } from "@sip/campaign-runner/expanded"
 import { pivotLint, runningPivotSchema } from "@sip/campaign-runner/lint"
 import * as Validate from "@sip/campaign-runner/validate"
-import { LaneCatalog } from "@sip/rig"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
 import * as path from "node:path"
-import { lanesRootOf, manifestOf } from "./base-campaign.ts"
+import { catalogOf, manifestOf } from "./base-campaign.ts"
 import { compile, selectionOf } from "./base-campaign-cells.ts"
-import { readingOf } from "./base-lane-hosting.ts"
 import { declaredOf } from "./base-workspace.ts"
 
 /** What a base campaign validation is asked. */
@@ -54,8 +53,7 @@ export const validate = (options: Options) =>
     if (Result.isFailure(manifest)) return yield* refuse(manifest.failure)
     const declared = yield* declaredOf(options.workspace).pipe(Effect.result)
     if (Result.isFailure(declared)) return yield* refuse(declared.failure)
-    const lanesRoot = options.workspace ?? lanesRootOf(options.pack, manifest.success)
-    const catalog = yield* LaneCatalog.load(readingOf(options.pack), LaneCatalog.dirsUnder(lanesRoot)).pipe(Effect.result)
+    const catalog = yield* catalogOf(options.pack, manifest.success, options.workspace).pipe(Effect.result)
     if (Result.isFailure(catalog)) return yield* refuse(catalog.failure.message)
     const selection = yield* selectionOf(options.pack, options.sources).pipe(Effect.result)
     if (Result.isFailure(selection)) return yield* refuse(selection.failure.message)

@@ -2,13 +2,14 @@
  * A run's report under the pack's report facts: the failure type its sides
  * make, a testcase's class off its ref, how a failed check names what the
  * backend said, the log's name, the run properties it adds, what a quick
- * run's cells state, and how an absent universe is said.
+ * run's cells state, how an absent universe is said, and the links to the
+ * triage site, none where no site is stated.
  */
 import type { Verification } from "@sip/contracts"
 import * as Effect from "effect/Effect"
 import { describe, expect, it } from "vitest"
 import { junitXml } from "../src/junit.js"
-import { lines, type ReportPack } from "../src/report.js"
+import { lines, type ReportPack, summaryLinesOf } from "../src/report.js"
 import type * as Results from "@sip/store/campaign-results"
 import { notPorted } from "../src/universe.js"
 
@@ -114,6 +115,11 @@ describe("a run's console report under its pack", () => {
   it("counts the refs of a universe no case file ports, sorted", () => {
     expect(notPorted(["b", "a", "c"], ["c"])).toEqual(["a", "b"])
   })
+
+  it("links the run on the site stated, and prints no link where none is stated", () => {
+    expect(summaryLinesOf("http://site", "camp", 3)).toEqual(["summary: http://site/campaign/camp?run=3"])
+    expect(summaryLinesOf(undefined, "camp", 3)).toEqual([])
+  })
 })
 
 describe("a run's JUnit report under its pack", () => {
@@ -128,6 +134,13 @@ describe("a run's JUnit report under its pack", () => {
     expect(xml).toContain("      backend   ruri = sip:a@h")
     expect(xml).toContain("backend log missing: store down")
     expect(xml).toContain(`<failure type="left-side"`)
+  })
+
+  it("links a failure to its case on the site stated, and to no site where none is stated", () => {
+    expect(xml).toContain("delta:  http://site/campaign/camp?run=3&amp;lane=sim&amp;case=family%2Fone%20%5Ba%5D")
+    const unlinked = junitXml(PACK, RUN, { verb: "rig run", site: undefined })
+    expect(unlinked).not.toContain("delta:")
+    expect(unlinked).toContain("bundle: /s/run9/c1")
   })
 
   it("names the run by the pack's verb, and adds the pack's run properties after the seed, leaving a null one out", () => {
