@@ -1,5 +1,6 @@
 use super::*;
 use sip_net::{BindUdpOpts, RealSignalingNetwork, SendNote, SignalingNetwork};
+use sip_net_testkit::SimulatedSignalingNetwork;
 use std::net::SocketAddr;
 use tokio::net::UdpSocket as TokioUdp;
 use tokio::time::{timeout, Duration as TokioDuration};
@@ -34,6 +35,33 @@ async fn recv_one(peer: &TokioUdp, window_ms: u64) -> Option<String> {
         Ok(Ok((n, _))) => Some(String::from_utf8_lossy(&buf[..n]).to_string()),
         _ => None,
     }
+}
+
+/// The engine, sending on the simulated network, and its peer there, for a
+/// test on the paused clock; the network is returned to outlive them.
+struct SimulatedRig {
+    txns: Arc<CallTxns>,
+    peer: Box<dyn UdpEndpoint>,
+    peer_addr: SocketAddr,
+    _network: SimulatedSignalingNetwork,
+}
+
+async fn simulated_rig(taps: Option<Arc<Taps>>) -> SimulatedRig {
+    let network = SimulatedSignalingNetwork::new(1);
+    let bind = |addr: &str| BindUdpOpts::new(addr.parse().unwrap(), 64);
+    let endpoint: Arc<dyn UdpEndpoint> =
+        Arc::from(network.bind_udp(bind("192.0.2.30:5060")).await.unwrap());
+    let peer = network.bind_udp(bind("192.0.2.31:5060")).await.unwrap();
+    let peer_addr = peer.local_addr();
+    let drop = Arc::new(DropModel::new(0.0, 1, None));
+    let txns = Arc::new(CallTxns::new(endpoint, drop, Arc::new(MuxStats::new(4)), taps, None));
+    SimulatedRig { txns, peer, peer_addr, _network: network }
+}
+
+/// The next datagram the simulated `peer` receives within `window_ms`.
+async fn simulated_recv_one(peer: &dyn UdpEndpoint, window_ms: u64) -> Option<String> {
+    let packet = timeout(TokioDuration::from_millis(window_ms), peer.recv()).await.ok()??;
+    Some(String::from_utf8_lossy(&packet.raw).to_string())
 }
 
 fn update_req(branch: &str) -> Vec<u8> {
@@ -89,7 +117,6 @@ async fn calltxns_timer_e_is_method_generic_for_update() {
 /// retransmitted inbound PRACK is absorbed and our recorded 200 (PRACK) is
 /// re-sent (the peer's copy was evidently lost).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "slow lane: real clock >= 1 s"]
 async fn calltxns_absorbs_duplicate_prack_and_reanswers() {
     let (txns, peer, peer_addr) = txn_rig().await;
 
@@ -150,7 +177,6 @@ fn resp_tag(status: u16, branch: &str, cseq: &str, to_tag: &str) -> Vec<u8> {
 /// never collapsed as a retransmit. A same-tag repeat still dedups. The
 /// discriminator is `(branch, status, To-tag)`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "slow lane: real clock >= 1 s"]
 async fn calltxns_distinct_fork_tags_are_not_deduped() {
     let (txns, _peer, peer_addr) = txn_rig().await;
 
@@ -204,10 +230,9 @@ fn ack_req(branch: &str, cseq: u32) -> Vec<u8> {
 /// proactive Timer A/E/G retransmit, the reactive re-ACK on a duplicate 2xx,
 /// and the reactive re-answer to a duplicate request. Without it these hit the
 /// socket below the recording layer and never reach the ladder.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "slow lane: real clock >= 1 s"]
+#[tokio::test(start_paused = true)]
 async fn calltxns_sendtap_records_every_reemission() {
-    let (txns, peer, peer_addr) = txn_rig().await;
+    let SimulatedRig { txns, peer, peer_addr, _network } = simulated_rig(None).await;
     let seen = Arc::new(Mutex::new(Vec::<ReEmitKind>::new()));
     let sink = seen.clone();
     txns.set_sendtap(Arc::new(move |_raw, _dst, note| {
@@ -218,7 +243,7 @@ async fn calltxns_sendtap_records_every_reemission() {
 
     // (1) Proactive Timer-E retransmit of an outbound UPDATE, then stop it.
     txns.on_outbound(&Datagram::sniff(&update_req("z9hG4bK-u1")), peer_addr);
-    recv_one(&peer, 2_000).await.expect("Timer E retransmit of the UPDATE");
+    simulated_recv_one(peer.as_ref(), 2_000).await.expect("Timer E retransmit of the UPDATE");
     assert!(txns.on_inbound(&Datagram::sniff(&resp(200, "z9hG4bK-u1", "2 UPDATE", "")), peer_addr));
 
     // (2) Reactive re-answer to a duplicate request (our 200 was lost).
@@ -239,7 +264,7 @@ async fn calltxns_sendtap_records_every_reemission() {
         "dup 200 (INVITE) absorbed → re-ACK"
     );
 
-    let _ = recv_one(&peer, 200).await; // drain stragglers
+    let _ = simulated_recv_one(peer.as_ref(), 200).await; // drain stragglers
     let kinds = seen.lock().unwrap().clone();
     assert!(kinds.contains(&ReEmitKind::Retransmit), "proactive retransmit tapped: {kinds:?}");
     assert!(kinds.contains(&ReEmitKind::ReAnswer), "reactive re-answer tapped: {kinds:?}");
@@ -249,8 +274,7 @@ async fn calltxns_sendtap_records_every_reemission() {
 
 /// Every re-send the engine makes reaches the call's tally through its
 /// endpoint's taps: the proactive Timer E retransmit and the reactive re-ACK.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "slow lane: real clock >= 1 s"]
+#[tokio::test(start_paused = true)]
 async fn calltxns_counts_every_resend_on_the_tally() {
     use crate::tally::CallTally;
     use sip_message::sniff::identity;
@@ -258,14 +282,14 @@ async fn calltxns_counts_every_resend_on_the_tally() {
     let tally = Arc::new(CallTally::new("alice"));
     let alice = crate::Lane::new("127.0.0.1:5060".parse().unwrap(), Some("alice"), None);
     let taps = Taps::new(None, Some(tally.clone()), None, None, alice);
-    let (txns, peer, peer_addr) = txn_rig_with(taps).await;
+    let SimulatedRig { txns, peer, peer_addr, _network } = simulated_rig(taps).await;
     let (update, ack) = (update_req("z9hG4bK-u1"), ack_req("z9hG4bK-a9", 1));
     let now = tokio::time::Instant::now();
     tally.on_datagram(None, super::super::taps::Dir::Out, &identity(&update), now);
     tally.on_datagram(None, super::super::taps::Dir::Out, &identity(&ack), now);
 
     txns.on_outbound(&Datagram::sniff(&update), peer_addr);
-    recv_one(&peer, 2_000).await.expect("Timer E retransmit of the UPDATE");
+    simulated_recv_one(peer.as_ref(), 2_000).await.expect("Timer E retransmit of the UPDATE");
     assert!(txns.on_inbound(&Datagram::sniff(&resp(200, "z9hG4bK-u1", "2 UPDATE", "")), peer_addr));
     let ok_inv = resp(200, "z9hG4bK-i9", "1 INVITE", "");
     assert!(txns.on_inbound(&Datagram::sniff(&ok_inv), peer_addr));
@@ -287,7 +311,6 @@ async fn calltxns_counts_every_resend_on_the_tally() {
 /// new provisional and reaches the body, and so does the next RSeq; a repeat
 /// of an RSeq is a retransmission and is absorbed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "slow lane: real clock >= 1 s"]
 async fn calltxns_a_new_rseq_is_a_new_provisional() {
     let (txns, _peer, peer_addr) = txn_rig().await;
     let took = |extra: &str| {
@@ -304,7 +327,6 @@ async fn calltxns_a_new_rseq_is_a_new_provisional() {
 /// A retransmitted non-2xx final to our re-INVITE means our hop ACK was lost:
 /// the engine sends that ACK again (RFC 3261 §17.1.1.2), as for a 2xx.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "slow lane: real clock >= 1 s"]
 async fn calltxns_reacks_a_retransmitted_non_2xx_invite_final() {
     let (txns, peer, peer_addr) = txn_rig().await;
     let pending = resp(491, "z9hG4bK-r3", "3 INVITE", "");

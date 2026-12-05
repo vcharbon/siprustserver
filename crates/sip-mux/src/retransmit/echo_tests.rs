@@ -44,7 +44,6 @@ fn message(start: &str, branch: &str, cseq: &str) -> Vec<u8> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "slow lane: real clock >= 1 s"]
 async fn a_request_is_echoed_on_each_final_and_an_answerer_answering_every_echo_overruns() {
     let (txns, stats, peer, peer_addr) = echo_rig().await;
     let update = message("UPDATE sip:b@127.0.0.1 SIP/2.0", "z9hG4bK-e1", "2 UPDATE");
@@ -61,7 +60,6 @@ async fn a_request_is_echoed_on_each_final_and_an_answerer_answering_every_echo_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "slow lane: real clock >= 1 s"]
 async fn a_final_to_an_invite_is_echoed_on_its_ack_and_a_bounded_answerer_is_no_overrun() {
     let (txns, stats, peer, peer_addr) = echo_rig().await;
     let invite_ok = message("SIP/2.0 200 OK", "z9hG4bK-i1", "1 INVITE");
