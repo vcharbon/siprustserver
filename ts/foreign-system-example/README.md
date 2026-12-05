@@ -17,10 +17,12 @@ it.
 ## The system
 
 The image is `safarov/freeswitch:1.10.12`, pinned by its digest in `freeswitch/container`: a
-public, minimal build of FreeSWITCH's 1.10.12 release, the last of its stable line, widely
-pulled. The script runs FreeSWITCH itself as the entrypoint, so that the image's own start
-script neither writes its stock configuration nor starts anything beside it, on the host's
-network, with `conf/` mounted read-only as `/etc/freeswitch`.
+public, minimal and widely pulled build of FreeSWITCH, at a fixed release tag rather than
+`latest`, so that every run meets the same FreeSWITCH. The script runs FreeSWITCH itself as the
+entrypoint, so that the image's own start script neither writes its stock configuration nor
+starts anything beside it (it starts an Erlang port mapper on every address), on the host's
+network, with `conf/` mounted read-only as `/etc/freeswitch`, and with the image's health
+check off (it asks an event socket this configuration does not load).
 
 The configuration loads four modules (the log, SIP, the XML dialplan, the bridge) and one SIP
 profile, `example`:
@@ -28,10 +30,11 @@ profile, `example`:
 - SIP and RTP on `127.0.0.1`, SIP at port 5380 (UDP and TCP), RTP on ports 30000 to 30039,
   below the range the OS places ports in;
 - no authentication, no registration, no presence: any caller reaching the address is served;
-- PCMU alone, both ways; no telephone events (`dtmf-type` `none`) and no comfort noise
-  (`suppress-cng`), so its descriptions offer one payload type, as the cases' do;
-- no session timer and no reliable provisionals (`enable-timer`, `enable-100rel` off), so it
-  sends no refresh and no PRACK the cases would have to answer;
+- PCMU alone, both ways, with telephone events (`dtmf-type` `none`) and comfort noise
+  (`suppress-cng`) set off: its descriptions offer payload type 0 alone, as the cases' do;
+- session timers and reliable provisionals (`enable-timer`, `enable-100rel`) set off: its
+  INVITE supports neither (`Supported: path, replaces`), so it asks for no refresh and no PRACK
+  the cases would have to answer;
 - every SIP message it sends and receives in its log (`sip-trace`), which goes to standard
   output, so to `docker logs`;
 - a dialplan with one extension: the dialled number `5550101` or `5550102` is bridged to
@@ -56,22 +59,25 @@ The lane's `container` part reads the same variable (`siprig-freeswitch-example`
 so the collector reads the log of the container the script started.
 
 The campaign is the base's campaign run (`ts/siprig/src/campaign-cli.ts`, `siprig-campaign run`
-in an image of the base), on a store that is migrated (`siprig-store migrate`), with the replay
-binary built from this tree (`cargo build -p pivot-replay -p pivot-schema -p b2bua-runner`):
+in an image of the base), with the replay binary and `pivot-schema` built from this tree
+(`cargo build -p pivot-replay -p pivot-schema`), on a store brought to its schema. Its
+migration (`siprig-store migrate`) writes a dump into a workspace's `backups/`, so it runs with
+one, made by `siprig-workspace init`; the run itself names none, since a run reads a
+workspace's lanes in place of the pack's:
 
 ```bash
 cd ts
-SIPRIG_PACK=$PWD/foreign-system-example \
-DATABASE_URL=postgres://… \
-REPLAY_BIN=../target/debug/pivot-replay B2BUA_RUNNER_BIN=../target/debug/b2bua-runner \
-PIVOT_SCHEMA_BIN=../target/debug/pivot-schema \
-FREESWITCH_CONTAINER=freeswitch-example \
+export SIPRIG_PACK=$PWD/foreign-system-example DATABASE_URL=postgres://…
+siprig/node_modules/.bin/tsx siprig/src/workspace-cli.ts init <workspace>
+SIPRIG_WORKSPACE=<workspace> siprig/node_modules/.bin/tsx siprig/src/store-cli.ts migrate
+REPLAY_BIN=../target/debug/pivot-replay PIVOT_SCHEMA_BIN=../target/debug/pivot-schema \
+SIPRIG_SESSIONS=<dir> SIPRIG_LOCKS=<dir> FREESWITCH_CONTAINER=freeswitch-example \
 siprig/node_modules/.bin/tsx siprig/src/campaign-cli.ts run --lanes freeswitch --out <dir>
 ```
 
-Name no `SIPRIG_WORKSPACE`, or a workspace holding this lane: a run reads the workspace's lanes
-in place of the pack's. With the container stopped, every cell is refused at once, before any
-call, naming `127.0.0.1:5380` and the lane's `up`.
+`SIPRIG_SESSIONS` (the cells' bundles) and `SIPRIG_LOCKS` (the run's lock) are under the
+checkout's `rig-work/` where unset. With the container stopped, every cell is refused at once,
+before any call, naming `127.0.0.1:5380` and the lane's `up`.
 
 `test/pack.test.ts`, in this repository's checks, needs no container and no database: it loads
 the lane as the campaign run reads it, the cases, and holds FreeSWITCH's configuration to both.
@@ -87,8 +93,8 @@ the lane as the campaign run reads it, the cases, and holds FreeSWITCH's configu
 
 ## Media through FreeSWITCH
 
-FreeSWITCH relays each party's audio under its own RTP source: another SSRC, sequence numbers
-and timestamps than the endpoint sent. The rig's media judgement
+FreeSWITCH relays each party's audio under an RTP source of its own, another SSRC than the
+endpoint sent. The rig's media judgement
 (`crates/pivot-replay/src/media/figures.rs`) counts a packet heard where its SSRC, sequence
 number and timestamp are the ones its endpoint sent, as a relay that does not touch RTP keeps
 them. Through FreeSWITCH each stream is therefore heard by no endpoint, its `media-leg` lines
