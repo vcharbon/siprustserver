@@ -644,28 +644,43 @@ strategy = "ruri-user"
   caller back: it reaches the caller's own socket. A case whose endpoint places a call from a
   fixed called address is refused before it binds: behind a system that keeps the Call-ID, the
   leg back to it would reach the caller's dialog on that socket.
+- **What reaches a cell.** Every datagram bearing a running cell's key reaches that cell: a leg
+  of its call, a request inside one of its dialogs, and a request of any method on a Call-ID no
+  dialog holds (an OPTIONS outside any dialog, say). The cell judges it by its own rules, during
+  its call as in its window: a method a `background` policy of the receiving endpoint states is
+  answered by it; a request the call does not expect fails the cell, and no other.
 - **Keys in turn.** Two cells bearing one key never run at once: the second waits before its
   run until the first released its keys, its wait charged to no budget and woken by the release,
-  never a busy loop. A cell whose verdict did not pass releases its keys not clean, and each
+  never a busy loop. A cell releases its keys not clean where the interpreter's verdict on its
+  call (its signalling, read before the media and source checks) did not pass, and each such key
   cools for 64·T1, so a late leg of its call reaches no later cell: a cell held back on a
-  cooling key waits it out.
+  cooling key waits it out. A cell failing on media alone completed its call and releases clean.
 - **The window.** A cell keeps its keys, its endpoints and its recording for `window_ms` past
   the start of its settle (64·T1 where unstated): what arrives bearing its key in that time is
-  the cell's, recorded in its recording and judged as within its settle. A byte-identical
-  retransmission is recorded as absorbed and fails nothing; any other request fails the cell.
-  The instant the cell settled the batch writes its `settled` line, and the campaign's scheduler
-  gives the cell's slot back then: the next cell starts while the window runs on, the verdict
-  still the `cell` line's, so a batch pays the window once at its tail, not once per cell.
-  A batch of three cells fed one at a time, the next on the last one's settle, ran 0.90 s with
-  no window and 2.40 s with a 1.5 s window (`pivot-replay` `correlated`).
-- **What is logged.** A datagram that reaches no running cell fails nothing, neither a cell nor
-  the batch's exit: the batch writes it on stderr, `replay batch: correlated to no cell
+  the cell's, recorded in its recording and judged as within its settle. A retransmitted request,
+  a BYE or a CANCEL among them, is recorded in the cell as the retransmission it absorbs, and
+  fails nothing; any other request fails the cell. The instant the cell settled the batch writes
+  its `settled` line, and the campaign's scheduler gives the cell's slot back then: the next
+  cell starts while the window runs on, the verdict still the `cell` line's. A batch whose cells
+  bear keys of their own so pays the window once, at its tail: three cells fed one at a time,
+  the next on the last one's settle, ran 0.90 s with no window and 2.40 s with a 1.5 s window
+  (`pivot-replay` `correlated`). Cells sharing a key run in turn, and each waits out the window
+  of the one before it, so each pays a window: a pack gives each case a key of its own (its own
+  dialled number, say), or states a short window.
+- **What reaches no cell.** A datagram that reaches no running cell fails nothing, neither a
+  cell nor the batch's exit: the batch writes it on stderr, `replay batch: correlated to no cell
   (<reason>), key <key|none>: <first line>, Call-ID <id>`, the reason the multiplexer's orphan
   label, or `released-request` and `released-final` for a request or a final the hold-back of an
-  ended cell's call answered or absorbed (a retransmitted BYE is answered 200 again there).
-- **For a pack's author.** A released key cools unless the call ended clean (C1); one receiver
-  per address per call, the interpreter picking the leg (C2); behind a system that keeps
-  Call-IDs, callers and called parties bind apart (C3).
+  ended cell's call took (it draws a retransmitted request's final from what the call sent, as
+  the multiplexer does for the load generator). A request bearing no running cell's key (orphan
+  `no_header`, `unknown_token`, `stray`, or an INVITE on a released Call-ID) draws the response
+  of a UA that knows no such call, so the system's transaction ends at once: a `404` with a To
+  tag to a request outside a dialog, a `481` to one inside a dialog, nothing to an ACK. The
+  other orphans (`early`, `call_id_reuse`, `no_route`) are logged only.
+- **For a pack's author.** The multiplexer's rules (`sip-mux`, "What a user of the mux holds
+  to") bind the batch: a key is released not clean, and cools, unless its call ended by completed
+  exchanges; one receiver per address per call, the interpreter's claim picking the leg; behind a
+  system that keeps the Call-ID, callers and called parties bind on separate sockets.
 
 A standing lane (`lifecycle = "standing"`) runs against a system the rig neither starts nor
 stops, at the addresses its `[target]` states. What it requires, skips and still runs on the
