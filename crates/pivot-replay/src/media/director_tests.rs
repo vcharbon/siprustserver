@@ -161,6 +161,37 @@ fn an_endpoint_whose_stream_s_capture_shows_no_report_sends_none() {
     assert_eq!((interval_of(&silent), limit_of(&silent)), (None, None));
 }
 
+/// A first stream stating two port pairs (`m=audio P/2`, RFC 4566 §5.14)
+/// holds both, the second right above the first, and the next stream starts
+/// past them.
+#[tokio::test(start_paused = true)]
+async fn a_first_stream_of_two_port_pairs_holds_both() {
+    use sip_net::{BindUdpOpts, SignalingNetwork};
+
+    let net = Arc::new(sip_net_testkit::SimulatedSignalingNetwork::new(1));
+    let binder = AgentBinder::with_network(
+        net.clone(),
+        Clock::test_at(0),
+        layer_harness::TransportKind::Fake,
+        Duration::from_secs(1),
+        false,
+    );
+    let ip: IpAddr = "192.0.2.10".parse().unwrap();
+    let ip_of = BTreeMap::from([("A".to_string(), ip)]);
+    let booked = BTreeMap::from([("A".to_string(), vec![2, 1])]);
+    let plans = vec![crate::media::fold::tests::fold(0).plan().clone()];
+    let director = Director::bind(&binder, plans, &ip_of, 40000, &booked, Clock::test_at(0), false)
+        .await
+        .expect("a director");
+
+    let booking = director.booking("192.0.2.10");
+    assert_eq!((booking.port("A", 0, 2), booking.port("A", 1, 1)), (Some(40000), Some(40004)));
+    for held in 40000..40006 {
+        let again = net.bind_udp(BindUdpOpts::new(SocketAddr::new(ip, held), 16)).await;
+        assert!(again.is_err(), "port {held} is not held");
+    }
+}
+
 /// Two cells' directors on one network and one IP, from one base, each leg
 /// A stating two streams: the four ports their bookings write are distinct,
 /// each RTP port and the RTCP port above it held while the directors live;
