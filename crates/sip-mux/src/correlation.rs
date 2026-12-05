@@ -34,6 +34,11 @@ use sip_message::sniff::{address_user, call_id, from_user, header_value};
 /// - [`Correlation::call_id`] — the token IS the caller's Call-ID; a received
 ///   leg's Call-ID yields it through a regex's first capture group (a SUT that
 ///   derives each originated leg's Call-ID from the incoming one).
+/// - [`Correlation::ruri_user`] — the token IS the Request-URI user a leg
+///   reaches the called side with: the number the call dialled, which a SUT
+///   routes on and keeps while it may rewrite the To.
+///   [`Correlation::ruri_user_extract`] keys on a regex's first capture group
+///   of that user (a SUT that adds a prefix or a parameter).
 #[derive(Debug, Clone)]
 pub struct Correlation {
     strategy: Strategy,
@@ -59,6 +64,11 @@ enum Strategy {
     /// `extract`: first capture group of a received leg's Call-ID = the token.
     CallId {
         extract: Regex,
+    },
+    /// `extract`: first capture group of a received leg's Request-URI user =
+    /// the token; `None` → the whole user.
+    RuriUser {
+        extract: Option<Regex>,
     },
 }
 
@@ -140,6 +150,19 @@ impl Correlation {
         Ok(Self { strategy: Strategy::CallId { extract: extract_regex(extract)? } })
     }
 
+    /// Token = the Request-URI user of a received leg; the call dials it
+    /// ([`CorrelationStamp::RuriUser`]).
+    pub fn ruri_user() -> Self {
+        Self { strategy: Strategy::RuriUser { extract: None } }
+    }
+
+    /// Token = the first capture group of `extract` over a received leg's
+    /// Request-URI user. Errors on an invalid regex or one with no capture
+    /// group.
+    pub fn ruri_user_extract(extract: &str) -> Result<Self, String> {
+        Ok(Self { strategy: Strategy::RuriUser { extract: Some(extract_regex(extract)?) } })
+    }
+
     /// Whether the call's key is its caller's From URI user (the driver takes
     /// the key from the resolved identity instead of minting one).
     pub fn is_from_user(&self) -> bool {
@@ -172,6 +195,7 @@ impl Correlation {
             Strategy::ToUser => CorrelationStamp::ToUser,
             Strategy::FromUser { .. } => CorrelationStamp::FromUser,
             Strategy::CallId { .. } => CorrelationStamp::CallId,
+            Strategy::RuriUser { .. } => CorrelationStamp::RuriUser,
         }
     }
 
@@ -189,6 +213,10 @@ impl Correlation {
             Strategy::FromUser { extract: None } => from_user(raw),
             Strategy::FromUser { extract: Some(re) } => capture(re, &from_user(raw)?),
             Strategy::CallId { extract } => capture(extract, &call_id(raw)?),
+            Strategy::RuriUser { extract: None } => LegInfo::new(raw).ruri_user(),
+            Strategy::RuriUser { extract: Some(re) } => {
+                capture(re, &LegInfo::new(raw).ruri_user()?)
+            }
         }
     }
 }
@@ -417,5 +445,30 @@ mod tests {
 
         assert!(Correlation::call_id("leg-.+").is_err(), "no capture group");
         assert!(Correlation::call_id("(").is_err(), "invalid regex");
+    }
+
+    /// Request-URI user strategy: the stamp dials the token; a received leg
+    /// yields its Request-URI user whatever its To and relayed headers say,
+    /// the extractor's group 1 of it when one is given, and nothing for a
+    /// userless Request-URI or a user the extractor misses.
+    #[test]
+    fn ruri_user_strategy_extracts_the_dialled_user() {
+        let c = Correlation::ruri_user();
+        assert!(matches!(c.stamp("5550101"), CorrelationStamp::RuriUser));
+        let leg = |ruri: &str| {
+            format!(
+                "INVITE {ruri} SIP/2.0\r\nMax-Forwards: 70\r\nContact: <sip:fixture@192.0.2.99>\r\nCall-ID: c4@h\r\n\
+                 X-Loadgen-Id: lg999\r\nTo: <sip:5550999@192.0.2.9>\r\n\
+                 From: <sip:alice@sut.example>;tag=s\r\nCSeq: 1 INVITE\r\n\r\n"
+            )
+            .into_bytes()
+        };
+        assert_eq!(c.token(&leg("sip:5550101@192.0.2.9:5062")).as_deref(), Some("5550101"));
+        assert_eq!(c.token(&leg("sip:192.0.2.9:5062")), None, "a userless Request-URI");
+
+        let prefixed = Correlation::ruri_user_extract(r"^\+?1?(555[0-9]{4})$").unwrap();
+        assert_eq!(prefixed.token(&leg("sip:+15550101@192.0.2.9")).as_deref(), Some("5550101"));
+        assert_eq!(prefixed.token(&leg("sip:bob@192.0.2.9")), None, "a user the regex misses");
+        assert!(Correlation::ruri_user_extract("555").is_err(), "no capture group");
     }
 }

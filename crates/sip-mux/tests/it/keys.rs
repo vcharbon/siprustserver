@@ -1,0 +1,106 @@
+//! A call holding several keys, one per number it dials: legs on any of
+//! them reach it, a concurrent call cannot take one, and they go with the
+//! call's slot. Two endpoints of one call at one address.
+
+use std::sync::atomic::Ordering::Relaxed;
+use std::time::Duration;
+
+use sip_mux::{CallRouting, ClaimRule, Correlation};
+use sip_net::{BindErrorReason, BindUdpOpts, SignalingNetwork};
+
+use crate::wire::{answer_and_hang_up, call_id, called, invite_to_called, recv, Scene, RECV};
+
+const TO: &str = "5550100";
+
+/// A call dialled on two numbers takes a leg on either at its one receiver;
+/// a concurrent call's number stays that call's; a call claiming a number a
+/// live call holds is refused and counted, and holds none of its keys; once
+/// the call ended, a leg on its second number is an orphan.
+#[tokio::test(start_paused = true)]
+async fn a_call_holds_one_key_per_number_it_dials() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let rerouted =
+        scene.core.network(CallRouting::new("5550401").key("5550402").leg(called(), "bob"));
+    let bob = rerouted.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    let other = scene.core.network(CallRouting::new("5550403").leg(called(), "carol"));
+    let carol = other.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    let taker =
+        scene.core.network(CallRouting::new("5550404").key("5550402").leg(called(), "dave"));
+    let refused = taker.bind_udp(BindUdpOpts::new(called(), 16)).await.err().expect("a held key");
+    assert_eq!(refused.reason, BindErrorReason::AlreadyBound);
+    assert_eq!(scene.core.stats().token_collision.load(Relaxed), 1);
+
+    let to_second = invite_to_called("5550402", TO, "second@192.0.2.1", "");
+    let to_other = invite_to_called("5550403", TO, "other@192.0.2.1", "");
+    let to_first = invite_to_called("5550401", TO, "first@192.0.2.1", "");
+    let to_refused = invite_to_called("5550404", TO, "refused@192.0.2.1", "");
+    for invite in [&to_second, &to_other, &to_refused] {
+        scene.sut_send(invite, called()).await;
+    }
+    for (receiver, invite) in [(&bob, &to_second), (&carol, &to_other)] {
+        assert_eq!(call_id(&recv(receiver.as_ref()).await), call_id(invite));
+        answer_and_hang_up(&scene, receiver.as_ref(), invite).await;
+    }
+    scene.sut_send(&to_first, called()).await;
+    assert_eq!(call_id(&recv(bob.as_ref()).await), call_id(&to_first));
+    answer_and_hang_up(&scene, bob.as_ref(), &to_first).await;
+    assert_eq!(
+        scene.core.stats().orphan_unknown_token.load(Relaxed),
+        1,
+        "the refused call's own number"
+    );
+
+    drop((bob, rerouted));
+    scene.sut_send(&invite_to_called("5550402", TO, "late@192.0.2.1", ""), called()).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(scene.core.stats().orphan_unknown_token.load(Relaxed), 2, "the ended call's key");
+    drop((carol, other));
+    assert_eq!(scene.core.registry_size(), 0);
+}
+
+/// Two endpoints of one call at one address, each dialled on its own
+/// number: the call's keys bring both legs to the call, its claims give each
+/// leg the endpoint of its number. Dropping one endpoint leaves the other
+/// reachable on its number: a key goes with the call's last receiver on the
+/// socket, not its first.
+#[tokio::test(start_paused = true)]
+async fn two_endpoints_of_one_call_at_one_address() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let routing = CallRouting::new("5550501")
+        .key("5550502")
+        .claim(called(), "bob", ClaimRule::RuriUser("5550501".into()))
+        .claim(called(), "carol", ClaimRule::RuriUser("5550502".into()));
+    let net = scene.core.network(routing);
+    let bob = net.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    let carol = net.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+
+    let to_bob = invite_to_called("5550501", TO, "bob@192.0.2.1", "");
+    scene.sut_send(&to_bob, called()).await;
+    assert_eq!(call_id(&recv(bob.as_ref()).await), call_id(&to_bob));
+    answer_and_hang_up(&scene, bob.as_ref(), &to_bob).await;
+    drop(bob);
+
+    let to_carol = invite_to_called("5550502", TO, "carol@192.0.2.1", "");
+    scene.sut_send(&to_carol, called()).await;
+    assert_eq!(call_id(&recv(carol.as_ref()).await), call_id(&to_carol));
+    answer_and_hang_up(&scene, carol.as_ref(), &to_carol).await;
+    assert_eq!(scene.orphans(), 0);
+    drop(carol);
+    assert_eq!(scene.core.registry_size(), 0);
+}
+
+/// A call whose legs never arrive is reaped with every key it holds: its
+/// numbers route nowhere after, and nothing of it stays registered.
+#[tokio::test(start_paused = true)]
+async fn a_reaped_call_takes_its_keys_with_it() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let net = scene.core.network(CallRouting::new("5550701").key("5550702").leg(called(), "bob"));
+    let bob = net.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    tokio::time::sleep(RECV * 4 + RECV + Duration::from_secs(1)).await;
+    assert_eq!(scene.core.stats().pending_expired.load(Relaxed), 1);
+    assert_eq!(scene.core.registry_size(), 0, "the reaped call's keys stayed registered");
+    scene.sut_send(&invite_to_called("5550702", TO, "late@192.0.2.1", ""), called()).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(scene.core.stats().orphan_unknown_token.load(Relaxed), 1);
+    assert!(bob.recv().await.is_none(), "the reaped receiver's inbox is closed");
+}

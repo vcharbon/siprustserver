@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use scenario_harness::claim::ClaimRule;
 use scenario_harness::legpick::LegPicker;
@@ -33,6 +34,8 @@ pub(super) enum BindDecl {
 #[derive(Clone, Default)]
 pub struct CallRouting {
     pub(super) token: String,
+    pub(super) keys: Vec<String>,
+    pub(super) pending_for: Duration,
     pub(super) binds: Vec<(SocketAddr, BindDecl)>,
     pub(super) pickers: HashMap<SocketAddr, LegPicker>,
 }
@@ -40,7 +43,31 @@ pub struct CallRouting {
 impl CallRouting {
     /// Start a routing for a call with correlation token `token`.
     pub fn new(token: impl Into<String>) -> Self {
-        Self { token: token.into(), binds: Vec::new(), pickers: HashMap::new() }
+        Self {
+            token: token.into(),
+            keys: Vec::new(),
+            pending_for: Duration::ZERO,
+            binds: Vec::new(),
+            pickers: HashMap::new(),
+        }
+    }
+    /// Another key the call's legs may carry in place of its token: a call
+    /// that dials several numbers under Request-URI or To user correlation
+    /// holds one key per number. A leg carrying any of them reaches the call
+    /// as one carrying the token does. The keys are held with the token, all
+    /// or none: a key a concurrent call holds, or one cooling, refuses the
+    /// bind; and they are released with it.
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.keys.push(key.into());
+        self
+    }
+    /// How long a declared leg may wait for its first INVITE: the longest the
+    /// call runs before it dials its last leg. A receiver none of whose legs
+    /// arrived is reaped past the longer of this and four times the core's
+    /// pending ttl.
+    pub fn pending_for(mut self, lifetime: Duration) -> Self {
+        self.pending_for = lifetime;
+        self
     }
     /// Declare a callee leg: an agent labelled `label` binds on `addr`. Declare
     /// legs in the order the driver binds the agents (several on one `addr` form

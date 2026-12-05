@@ -25,6 +25,7 @@ use super::datagram::Datagram;
 use super::late_answer::SentAnswers;
 use super::late_final::SentInvites;
 use super::loss::{DropDir, DropModel, TargetedDrop};
+use super::registry::SocketRegistry;
 use super::retransmit::CallTxns;
 use super::routing::BindDecl;
 use super::rtt::RttSink;
@@ -41,6 +42,10 @@ pub struct MuxNetwork {
     /// binding the same token fails explicitly (`token_collision`).
     pub(super) owner: u64,
     pub(super) token: String,
+    /// The further keys the call's legs may carry in place of `token`.
+    pub(super) keys: Vec<String>,
+    /// The call's declared wait for its legs ([`CallRouting::pending_for`](super::CallRouting::pending_for)).
+    pub(super) pending_for: Duration,
     /// Bind-order declared binds per addr (dispensed by `cursor`).
     pub(super) dispense: HashMap<SocketAddr, Vec<BindDecl>>,
     pub(super) pickers: HashMap<SocketAddr, LegPicker>,
@@ -171,14 +176,14 @@ impl SignalingNetwork for MuxNetwork {
             }
             let token = self.token.clone();
             let mut g = mux.reg.lock().unwrap();
-            // A key cooling after a failed call is refused in the same step
-            // (under the registry lock) that would claim it.
-            if !g.by_token.contains_key(&token) && self.core.key_cooling(&token) {
-                return Err(BindError {
-                    reason: BindErrorReason::HeldBack,
-                    addr: opts.addr,
-                    message: format!("correlation key {token:?} is cooling after a failed call"),
-                });
+            let fresh = !g.by_token.contains_key(&token);
+            if fresh {
+                if let Some(refused) = self.keys_refused(&g, mux, opts.addr) {
+                    return Err(refused);
+                }
+                for key in &self.keys {
+                    g.aliases.insert(key.clone(), token.clone());
+                }
             }
             let pending_ttl = self.core.pending_ttl;
             let slot = match g.by_token.entry(token.clone()) {
@@ -227,8 +232,9 @@ impl SignalingNetwork for MuxNetwork {
                     // not-yet-`arrived`) receiver's queue out from under a pending
                     // `try_receive`. The harness sets `pending_ttl == recv_timeout`,
                     // so the 4× margin holds; keep `pending_ttl >= recv_timeout`.
-                    deadline: Instant::now() + pending_ttl * 4,
+                    deadline: Instant::now() + (pending_ttl * 4).max(self.pending_for),
                     gate: self.gate.clone(),
+                    keys: self.keys.clone(),
                 }),
             };
             keyset.lock().unwrap().push(Key::Token { token, label: label.clone() });
@@ -284,6 +290,36 @@ impl SignalingNetwork for MuxNetwork {
     async fn await_in_flight(&self, _timeout: Duration) {}
 }
 
+impl MuxNetwork {
+    /// Why the call's first receiver on a socket may not hold its keys, the
+    /// token and every further key, decided under the registry lock in the
+    /// step that holds them: one cooling after a failed call is held back;
+    /// one a concurrent call holds is a collision, counted.
+    fn keys_refused(
+        &self,
+        g: &SocketRegistry,
+        mux: &MuxSocket,
+        addr: SocketAddr,
+    ) -> Option<BindError> {
+        let mut keys = std::iter::once(&self.token).chain(&self.keys);
+        if let Some(key) = keys.clone().find(|key| self.core.key_cooling(key)) {
+            return Some(BindError {
+                reason: BindErrorReason::HeldBack,
+                addr,
+                message: format!("correlation key {key:?} is cooling after a failed call"),
+            });
+        }
+        let held = |key: &&String| g.aliases.contains_key(*key) || g.by_token.contains_key(*key);
+        let key = keys.find(held)?;
+        mux.stats.token_collision.fetch_add(1, Ordering::Relaxed);
+        Some(BindError {
+            reason: BindErrorReason::AlreadyBound,
+            addr,
+            message: format!("correlation key {key:?} already registered by a concurrent call"),
+        })
+    }
+}
+
 /// One call leg's endpoint: an inbox fed by the shared dispatcher + the shared
 /// send socket. Deregisters on `Drop`.
 struct MuxEndpoint {
@@ -323,19 +359,23 @@ struct MuxEndpoint {
 }
 
 impl MuxEndpoint {
-    /// A caller registers the Call-ID of each dialog it opens, up to and
-    /// including its first INVITE, so responses and in-dialog requests demux
-    /// back to it. Under from-user correlation that first INVITE must carry
-    /// the call's key as its From user: a mismatch would return legs to
-    /// another call (or none), so it is refused and counted, never sent.
-    /// This is local bookkeeping, done even when the datagram is then
-    /// dropped on the wire (a UAC that loses its INVITE still owns the
-    /// dialog).
+    /// Every out-of-dialog request an endpoint sends (a request with no To
+    /// tag) registers its Call-ID once, so the responses and in-dialog
+    /// requests of each dialog it opens demux back to it: a caller's INVITE,
+    /// each later call or request it places, a request a callee endpoint
+    /// originates. A caller's first INVITE opens the call's gate; under
+    /// from-user correlation it must carry the call's key as its From user:
+    /// a mismatch would return legs to another call (or none), so it is
+    /// refused and counted, never sent. This is local bookkeeping, done even
+    /// when the datagram is then dropped on the wire (a UAC that loses its
+    /// INVITE still owns the dialog).
     fn register_dialog(&self, d: &Datagram<'_>) -> Result<(), SendError> {
-        if self.role != Role::Caller || self.invite_sent.load(Ordering::Relaxed) {
+        if d.is_response() || d.id().to_tag.is_some() {
             return Ok(());
         }
-        let invite = is_invite_request_buffer(d.raw());
+        let invite = self.role == Role::Caller
+            && !self.invite_sent.load(Ordering::Relaxed)
+            && is_invite_request_buffer(d.raw());
         if invite {
             if let Some(key) = &self.caller_key {
                 let from = self.mux.correlation.token(d.raw());

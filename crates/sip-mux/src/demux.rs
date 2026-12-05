@@ -119,6 +119,7 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
             mux.stats.orphan(OrphanReason::NoHeader, raw);
             return Vec::new();
         };
+        let tok = g.token_of(tok);
         let Some(slot) = g.by_token.get_mut(&tok) else {
             mux.stats.orphan(OrphanReason::UnknownToken, raw);
             return Vec::new();
@@ -342,7 +343,7 @@ pub(super) async fn reap_loop(
                 .map(|(k, _)| k.clone())
                 .collect();
             for k in expired {
-                if let Some(s) = g.by_token.remove(&k) {
+                if let Some(s) = g.remove_slot(&k) {
                     for r in &s.receivers {
                         r.queue.close();
                         if r.claim.is_some() && !r.claimed {

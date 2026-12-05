@@ -232,7 +232,7 @@ Definitions: [loadgen-fusion.md](docs/glossary/loadgen-fusion.md).
 - **Shape descriptor**: the one declaration of a Callflow shape in the open `ShapeRegistry`, one id for Test cases and the load fleet.
 - **Load body**: a shape's fallible `Send` body the load fleet drives. ADR-0021.
 - **Binding pool**: a Test case's wrap-allowed pool of per-call input overlays, so one case dials a subscriber population.
-- **Correlation strategy** (`loadgen::Correlation`): how the per-call token crosses the SUT: `header`, `header_templated` or `to_user`.
+- **Correlation strategy** (`sip_mux::Correlation`): how a call's key crosses the SUT: `header`, `header_templated`, `to_user`, `from_user`, `call_id` or `ruri_user`; a call may hold several keys (`CallRouting::key`).
 - **Load profile**: the authored JSON run spec of the load fleet: rate, duration, robustness, overload refusal, shape mix.
 - **Accepted ending**: one named way a scenario's call may end and still be a success; nothing else is accepted by default.
 - **Failed step**: where a call failed, keyed `<who>[:<kind>#<index>]@<barrier>` (`scenario_harness::actor::FailedAt`).

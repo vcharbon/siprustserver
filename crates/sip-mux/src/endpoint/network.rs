@@ -110,6 +110,8 @@ impl MuxCore {
             core: self.clone(),
             owner: self.call_seq.fetch_add(1, Ordering::Relaxed),
             token: routing.token,
+            keys: routing.keys,
+            pending_for: routing.pending_for,
             dispense,
             pickers: routing.pickers,
             cursor: Mutex::new(HashMap::new()),

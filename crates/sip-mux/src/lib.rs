@@ -223,6 +223,9 @@ pub(crate) struct CallSlot {
     pub(crate) deadline: Instant,
     /// The owning call's caller state: legs wait for its INVITE.
     pub(crate) gate: Arc<CallGate>,
+    /// The call's further keys, each an alias of the slot's token in the
+    /// socket's registry for as long as the slot lives.
+    pub(crate) keys: Vec<String>,
 }
 
 /// One call's caller state, shared by every endpoint its [`MuxNetwork`] binds.
@@ -434,15 +437,15 @@ impl MuxCore {
     }
 
     /// Live registry size across all endpoints (leak canary — should track
-    /// in-flight calls). Counts every live receiver across all call slots plus
-    /// the promoted Call-IDs.
+    /// in-flight calls). Counts every live receiver across all call slots, the
+    /// promoted Call-IDs and the calls' further keys.
     pub fn registry_size(&self) -> usize {
         self.endpoints
             .values()
             .map(|e| {
                 let g = e.reg.lock().unwrap();
                 let receivers: usize = g.by_token.values().map(|s| s.receivers.len()).sum();
-                g.by_call_id.len() + receivers
+                g.by_call_id.len() + receivers + g.aliases.len()
             })
             .sum()
     }

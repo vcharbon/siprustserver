@@ -20,6 +20,8 @@ use super::{CallSlot, Delivery, Key};
 pub(crate) struct SocketRegistry {
     pub(crate) by_call_id: HashMap<Arc<str>, Delivery>,
     pub(crate) by_token: HashMap<String, CallSlot>,
+    /// Each further key of a live slot, to that slot's token.
+    pub(crate) aliases: HashMap<String, String>,
     /// Call-IDs released by finished calls, until their hold deadline.
     released: HashMap<Arc<str>, Instant>,
     /// The same holds in deadline order, so expiry pops only what expired.
@@ -76,8 +78,23 @@ impl SocketRegistry {
             }
         }
         if slot.receivers.is_empty() {
-            self.by_token.remove(token);
+            self.remove_slot(token);
         }
+    }
+
+    /// Remove the slot of `token` with every further key it holds.
+    pub(crate) fn remove_slot(&mut self, token: &str) -> Option<CallSlot> {
+        let slot = self.by_token.remove(token)?;
+        for key in &slot.keys {
+            self.aliases.remove(key);
+        }
+        Some(slot)
+    }
+
+    /// The token of the slot `key` reaches: its own, or the token of the
+    /// slot holding it as a further key.
+    pub(crate) fn token_of(&self, key: String) -> String {
+        self.aliases.get(&key).cloned().unwrap_or(key)
     }
 
     /// Whether `call_id` is held back at `now`.
