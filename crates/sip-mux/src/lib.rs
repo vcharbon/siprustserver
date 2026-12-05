@@ -193,9 +193,9 @@ pub(crate) struct Delivery {
     pub(crate) txns: Option<Arc<CallTxns>>,
     pub(crate) taps: Option<Arc<Taps>>,
     /// The INVITE holds of the endpoint the dialog reaches, told of each
-    /// final it takes: set with the dialog when the endpoint opened it, with
-    /// the endpoint's first INVITE on it when it is a leg the endpoint took,
-    /// `None` until then.
+    /// final it takes: set with the dialog when a caller opened it, with the
+    /// endpoint's first INVITE on it otherwise (a dialog a called endpoint
+    /// opened or the leg it took), `None` until then.
     pub(crate) invites: Option<Arc<SentInvites>>,
     /// The finals the endpoint's agent sent, told of each ACK delivered.
     pub(crate) answers: Arc<SentAnswers>,

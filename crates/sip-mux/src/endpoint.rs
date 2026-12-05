@@ -357,9 +357,9 @@ struct MuxEndpoint {
     taps: Option<Arc<Taps>>,
     /// The INVITEs this endpoint sent, on the dialogs it opened and on the
     /// legs it took, each still owed a final or the ACK of a non-2xx one;
-    /// made with the first dialog it opens or the first INVITE it sends,
-    /// handed to the registry on `Drop` so a late final is still answered
-    /// (RFC 3261 §17.1.1.3).
+    /// made with a caller's first dialog, with a called endpoint's first
+    /// INVITE, handed to the registry on `Drop` so a late final is still
+    /// answered (RFC 3261 §17.1.1.3).
     invites: OnceLock<Arc<SentInvites>>,
     /// The finals this endpoint's agent sent; handed to the registry on
     /// `Drop` so a retransmitted request still draws its answer.
@@ -411,7 +411,8 @@ impl MuxEndpoint {
                         drop: self.drop.clone(),
                         txns: self.txns.clone(),
                         taps: self.taps.clone(),
-                        invites: Some(self.invites.get_or_init(Default::default).clone()),
+                        invites: (self.role == Role::Caller)
+                            .then(|| self.invites.get_or_init(Default::default).clone()),
                         answers: self.answers.clone(),
                     },
                 );
@@ -428,10 +429,11 @@ impl MuxEndpoint {
     }
 
     /// The holds `d` goes in when it is an INVITE: every INVITE this endpoint
-    /// sends, on a dialog it opened or on a leg it took. A called endpoint's
-    /// holds are made with its first INVITE, and the dialog's delivery, when
-    /// it is this endpoint's and holds none yet, is handed them, so the live
-    /// finals of the dialog reach them.
+    /// sends, on a dialog it opened or on a leg it took. A caller's holds are
+    /// made with its first dialog and handed to each dialog it opens. A
+    /// called endpoint's are made with its first INVITE, and the dialog's
+    /// delivery, when it is this endpoint's and holds none yet, is handed
+    /// them, so the live finals of the dialog reach them.
     fn invite_holds(&self, d: &Datagram<'_>) -> Option<&SentInvites> {
         if self.role == Role::Caller {
             return self.invites.get().map(Arc::as_ref);
