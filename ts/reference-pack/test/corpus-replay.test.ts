@@ -7,7 +7,9 @@
  *
  * On the simulated lane the call passes: one run row of the capture, done,
  * and the call in the current population's cells (what triage lists),
- * passed. On the hosted reference lane the replay judges the call as the
+ * passed; a request of the capture on it (`siprig-request create`) replayed
+ * as a job (`siprig-job start replay`) runs the base's own `replay-cli.ts`,
+ * to the same cell. On the hosted reference lane the replay judges the call as the
  * base's campaign run judges the same cut on the same lane, step for step:
  * the committed capture carries the `X-Api-Call` its recording dialled with,
  * and a document header outranks the lane's own, so the b-leg is sent where
@@ -113,6 +115,21 @@ describe.skipIf(!served || skipping)("the base's corpus route, a replay of a cut
       runs: [{ status: "done" }],
       cells: [{ caseId, passed: true, skipped: null }]
     })
+  })
+
+  it("replays a request's capture on the simulated lane as a replay job, its entry point the base's own", async () => {
+    const asked = base(placed, "request-cli.ts", "create", "--lane", "simulated", "--capture", CAPTURE)
+    expect(asked.status, asked.said).toBe(0)
+    const request = /^request (\d+):/m.exec(asked.said)![1]!
+    const started = base(placed, "job-cli.ts", "start", "replay", "--request", request)
+    expect(started.status, started.said).toBe(0)
+    const job = /^job (\d+): replay of request/m.exec(started.said)![1]!
+    const waited = base(placed, "job-cli.ts", "wait", job)
+    expect(waited.status, waited.said).toBe(0)
+    expect(fs.readFileSync(path.join(placed.workspace, "runs", "_jobs", job, "cmd"), "utf8")).toContain(path.join("siprig", "src", "replay-cli.ts"))
+    expect((await on(placed.database, replayedOf(CAPTURE, "simulated"))).cells).toEqual([
+      { caseId: (await on(placed.database, heldOf)).cases[0]!.caseId, passed: true, skipped: null }
+    ])
   })
 
   it("judges the capture's call on the hosted reference lane as the campaign judges the same cut there", async () => {
