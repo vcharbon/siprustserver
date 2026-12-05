@@ -51,6 +51,7 @@ writer's own level with the leg on the second home (`b2bua-core`, `b2bua`, `b2bu
 | a response of a leg of the other home | dropped, counted | `two_homes::repeats` |
 | a mark naming no leg of the call | 481 or dropped, counted | `two_homes::no_leg` |
 | a new INVITE on a live call's identity | 500 identity in use, bare | `two_homes::identity` |
+| the same, or a copy, in the caller's instant, before her call is resident | 500 from its turn, bare | `two_homes::same_instant` |
 | the same after the caller's setup CANCEL | 500, the CANCEL stands | `two_homes::cancelled_setup` |
 | a flood under a leg's Call-ID or mark | its trip ends nothing | `two_homes::budget` |
 | a leg's own message on its home, the leg failed | judged as on one home | `two_homes::own_home` |
