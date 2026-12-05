@@ -12,6 +12,7 @@ use sip_net::{BindErrorReason, BindUdpOpts, SignalingNetwork};
 use crate::wire::{answer_and_hang_up, call_id, called, callers, invite_to_called, recv, Scene};
 
 const KEY: &str = "5550881";
+const FURTHER: &str = "5550882";
 const TO: &str = "5550100";
 
 /// A call claiming `key` on the called socket is refused `HeldBack` and
@@ -97,6 +98,53 @@ async fn a_call_released_not_clean_then_clean_keeps_its_cooling() {
     failed.release_keys(true);
     drop((bob, failed));
     cools_until_the_hold_passed(&scene).await;
+}
+
+/// A call granted its keys on the called socket and refused them on the
+/// callers socket, where another call holds its number, releases not clean:
+/// its number and its further key cool though one bind was refused, the late
+/// leg on its number reaches no call, and once the hold passed a call binds
+/// both and takes its leg on the further key.
+#[tokio::test(start_paused = true)]
+async fn a_call_granted_on_one_socket_and_refused_on_another_cools_its_keys() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let holder = scene.core.network(CallRouting::new(KEY).leg(callers(), "carol"));
+    let carol = holder.bind_udp(BindUdpOpts::new(callers(), 16)).await.unwrap();
+    let both = || CallRouting::new(KEY).key(FURTHER);
+    let failed = scene.core.network(both().leg(called(), "bob").leg(callers(), "bob"));
+    let bob = failed.bind_udp(BindUdpOpts::new(called(), 16)).await.expect("granted there");
+    let refused = failed.bind_udp(BindUdpOpts::new(callers(), 16)).await.err().map(|e| e.reason);
+    assert_eq!(refused, Some(BindErrorReason::AlreadyBound));
+    failed.release_keys(false);
+    drop((bob, failed));
+    holder.release_keys(true);
+    drop((carol, holder));
+
+    held_back(&scene, KEY).await;
+    held_back(&scene, FURTHER).await;
+    late_leg_reaches_no_call(&scene, KEY).await;
+    tokio::time::sleep(RELEASE_HOLD).await;
+    takes_a_leg(&scene, both(), FURTHER).await;
+}
+
+/// A call released not clean holds each of its keys back to the
+/// millisecond: a bind claiming its number or its further key 1 ms before
+/// the hold's end is held back, and 1 ms after it a call binds both and takes
+/// its leg on the further key.
+#[tokio::test(start_paused = true)]
+async fn a_not_clean_release_holds_its_keys_back_to_the_millisecond() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let both = || CallRouting::new(KEY).key(FURTHER);
+    let failed = scene.core.network(both().leg(called(), "bob"));
+    let bob = failed.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    failed.release_keys(false);
+    drop((bob, failed));
+
+    tokio::time::sleep(RELEASE_HOLD - Duration::from_millis(1)).await;
+    held_back(&scene, KEY).await;
+    held_back(&scene, FURTHER).await;
+    tokio::time::sleep(Duration::from_millis(2)).await;
+    takes_a_leg(&scene, both(), FURTHER).await;
 }
 
 /// The one-key release, as the load generator calls it for the one call

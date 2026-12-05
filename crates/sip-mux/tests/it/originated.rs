@@ -161,6 +161,56 @@ async fn a_called_endpoints_invite_answered_after_it_dropped_is_acked_and_ended(
     assert_eq!(scene.orphans(), 0, "{:?}", stats.samples());
 }
 
+/// The request `method` a called endpoint sends in the dialog its INVITE on
+/// Call-ID `call_id` opened, the system's 200 having tagged it `s1` and
+/// named its Contact.
+fn in_own_dialog(method: &str, cseq: u32, call_id: &str) -> Vec<u8> {
+    let target = format!("sip:ua@{}", sut().ip());
+    Request {
+        method,
+        ruri: &target,
+        via: called(),
+        call_id,
+        cseq,
+        from: "sip:5550801@192.0.2.10",
+        to: "sip:5550900@192.0.2.1",
+        to_tag: Some("s1"),
+        extra: "",
+    }
+    .wire()
+}
+
+/// A called endpoint's own INVITE answered while the endpoint lives: it ACKs
+/// the 200, hangs up and takes the BYE's 200, then drops. The live 200 ended
+/// the INVITE's hold, so the 200 the system retransmits after the drop draws
+/// neither ACK nor BYE from the mux.
+#[tokio::test(start_paused = true)]
+async fn a_called_endpoints_invite_answered_live_is_not_held_past_the_call() {
+    let scene = Scene::new(Correlation::header("X-Corr")).await;
+    let net = scene.core.network(CallRouting::new("5550807").leg(called(), "bob"));
+    let bob = net.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    let own = "own3@192.0.2.20";
+    bob.send_to(&originated("INVITE", own, called()), sut()).await.unwrap();
+    let ok = response(&scene.sut_recv().await, 200, "s1");
+    scene.sut_send(&ok, called()).await;
+    assert!(first_line(&recv(bob.as_ref()).await).starts_with("SIP/2.0 200"));
+    bob.send_to(&in_own_dialog("ACK", 1, own), sut()).await.unwrap();
+    assert!(first_line(&scene.sut_recv().await).starts_with("ACK "));
+    bob.send_to(&in_own_dialog("BYE", 2, own), sut()).await.unwrap();
+    let bye = scene.sut_recv().await;
+    scene.sut_send(&response(&bye, 200, "s1"), called()).await;
+    assert!(first_line(&recv(bob.as_ref()).await).starts_with("SIP/2.0 200"));
+    drop((bob, net));
+
+    scene.sut_send(&ok, called()).await;
+    assert!(silent(scene.sut.as_ref()).await, "the retransmitted 200 draws neither ACK nor BYE");
+    let stats = scene.core.stats();
+    assert_eq!(
+        (stats.late_final_acked.load(Relaxed), stats.late_answer_ended.load(Relaxed)),
+        (0, 0)
+    );
+}
+
 /// A called endpoint re-INVITEs on the leg it took, the system answers it
 /// and the call ends: the live 200 ended the re-INVITE's hold, so a late copy
 /// of it after the endpoint dropped draws no ACK and no BYE from the mux.
