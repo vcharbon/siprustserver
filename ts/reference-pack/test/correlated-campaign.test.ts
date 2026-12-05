@@ -6,7 +6,9 @@
  * short window past its last step.
  *
  * The base's campaign run passes both cases and exits 0, every dial carrying
- * the header, each cell's call settled.
+ * the header: two at a time, both calls are up at once; one at a time, the
+ * next cell starts once the first's call settled, long before its window
+ * passed, the batch's `settled` line giving the scheduler its slot back.
  *
  * The suite builds and drops its OWN database (`@sip/store/test-server`); its
  * binaries are those of `reference-campaign.test.ts`, named by the same
@@ -64,11 +66,11 @@ const LANE = "correlated"
 /** The header each dial carries its cell's key in. */
 const HEADER = "X-Cell-Token"
 
-/** The reference campaign run once as the job it creates on the lane of `workspace`: its exit code and the run the store holds of it. */
-const campaign = (workspace: string) =>
+/** The reference campaign run once as the job it creates on the lane of `workspace`, under `name`: its exit code and the run the store holds of it. */
+const campaign = (name: string, workspace: string) =>
   Effect.gen(function*() {
     const manifest = yield* manifestOf(PACK)
-    const services = layerOf(layerFromUrl(urlFor(SCRATCH)), path.join(work, "sessions"), {
+    const services = layerOf(layerFromUrl(urlFor(SCRATCH)), path.join(work, `sessions-${name}`), {
       env: "correlated-test",
       checkout: CHECKOUT,
       pack: { dir: PACK, manifest }
@@ -79,7 +81,7 @@ const campaign = (workspace: string) =>
         pack: PACK,
         workspace,
         lanes: LANE,
-        out: path.join(work, "run"),
+        out: path.join(work, `run-${name}`),
         runs: work,
         junit: undefined,
         job,
@@ -97,8 +99,12 @@ const campaign = (workspace: string) =>
     }).pipe(Effect.provide(services))
   }).pipe(Effect.provide(NodeServices.layer))
 
-/** The workspace `dir` holding the correlated standing lane at `ingress`, its cells sharing the fixed `called`. */
-const correlatedWorkspace = (dir: string, ingress: string, called: string): string => {
+/**
+ * The workspace `dir` holding the correlated standing lane at `ingress`, its
+ * cells sharing the fixed `called`, `concurrency` at once, each keeping its
+ * keys `windowMs` past its last step.
+ */
+const correlatedWorkspace = (dir: string, ingress: string, called: string, concurrency: number, windowMs: number): string => {
   fs.mkdirSync(path.join(dir, "lanes"), { recursive: true })
   fs.writeFileSync(
     path.join(dir, "lanes", `${LANE}.toml`),
@@ -126,13 +132,13 @@ const correlatedWorkspace = (dir: string, ingress: string, called: string): stri
       `follow_up_ms = 2000`,
       `transit_ms = 1`,
       `[pacing.campaign]`,
-      `concurrency = 2`,
+      `concurrency = ${concurrency}`,
       `starts_per_second = 20`,
       `timing_tolerance_ms = 250`,
       `[correlation]`,
       `strategy = "header"`,
       `name = "${HEADER}"`,
-      `window_ms = 300`,
+      `window_ms = ${windowMs}`,
       ``
     ].join("\n")
   )
@@ -159,38 +165,61 @@ const startSystem = (env: Readonly<Record<string, string>>): Promise<ChildProces
 const recordedOf = (bundle: string): string =>
   fs.readdirSync(path.join(bundle, "recording")).map((file) => fs.readFileSync(path.join(bundle, "recording", file), "utf8")).join("\n")
 
+type Span = readonly [number, number]
+
+/**
+ * The reference campaign under `name` on the correlated lane, `concurrency`
+ * cells at once, each keeping its keys `windowMs`, against a stand-in system
+ * started for it: both cases pass, every dial carrying its cell's key; the
+ * `[wall start, settle]` of each call, in the order they started.
+ */
+const passesBoth = async (name: string, concurrency: number, windowMs: number): Promise<readonly [Span, Span]> => {
+  const [ingress, called, metrics, admin] = await freeAddresses(["udp", "udp", "tcp", "tcp"])
+  const system = await startSystem({
+    B2BUA_MODE: "standalone",
+    B2BUA_LISTEN: ingress!,
+    B2BUA_ADVERTISE: ingress!,
+    B2BUA_METRICS: metrics!,
+    B2BUA_ADMIN: admin!,
+    B2BUA_DEST: called!
+  })
+  try {
+    const workspace = correlatedWorkspace(path.join(work, name), ingress!, called!, concurrency, windowMs)
+    const { code, run } = await Effect.runPromise(campaign(name, workspace))
+    expect(code).toBe(0)
+    expect(run?.lanes.map((lane) => [lane.lane, lane.status])).toEqual([[LANE, "done"]])
+    const results = run!.lanes[0]!.results
+    expect(results.map((result) => [CampaignResults.caseNameOf(result.caseId).ref, result.passed])).toEqual([
+      ["alice calls bob", true],
+      ["bob is busy", true]
+    ])
+    const calls = results.map((result): Span => {
+      expect(CampaignResults.statusOf(result)).toBe("pass")
+      const bundle = path.join(run!.lanes[0]!.bundlePath, result.cell!)
+      expect(recordedOf(bundle), "each dial carries its cell's key").toContain(`${HEADER}:`)
+      const timing = JSON.parse(fs.readFileSync(path.join(bundle, "timing.json"), "utf8")) as Record<string, number>
+      const started = timing["wall_started_at_ms"]!
+      return [started, started + timing["settled_at_ms"]!]
+    })
+    const [first, second] = [...calls].sort((a, b) => a[0] - b[0])
+    return [first!, second!]
+  } finally {
+    system.kill("SIGTERM")
+  }
+}
+
+/** The window of the lane running one cell at a time: long beside a call's setup. */
+const LONG_WINDOW_MS = 2000
+
 describe.skipIf(!served || skipping)("the reference campaign on a lane stating a correlation", () => {
   it("passes both cases side by side on one fixed called address, each dial carrying its cell's key", async () => {
-    const [ingress, called, metrics, admin] = await freeAddresses(["udp", "udp", "tcp", "tcp"])
-    const system = await startSystem({
-      B2BUA_MODE: "standalone",
-      B2BUA_LISTEN: ingress!,
-      B2BUA_ADVERTISE: ingress!,
-      B2BUA_METRICS: metrics!,
-      B2BUA_ADMIN: admin!,
-      B2BUA_DEST: called!
-    })
-    try {
-      const { code, run } = await Effect.runPromise(campaign(correlatedWorkspace(path.join(work, "lane"), ingress!, called!)))
-      expect(code).toBe(0)
-      expect(run?.lanes.map((lane) => [lane.lane, lane.status])).toEqual([[LANE, "done"]])
-      const results = run!.lanes[0]!.results
-      expect(results.map((result) => [CampaignResults.caseNameOf(result.caseId).ref, result.passed])).toEqual([
-        ["alice calls bob", true],
-        ["bob is busy", true]
-      ])
-      const calls = results.map((result) => {
-        expect(CampaignResults.statusOf(result)).toBe("pass")
-        const bundle = path.join(run!.lanes[0]!.bundlePath, result.cell!)
-        expect(recordedOf(bundle), "each dial carries its cell's key").toContain(`${HEADER}:`)
-        const timing = JSON.parse(fs.readFileSync(path.join(bundle, "timing.json"), "utf8")) as Record<string, number>
-        const started = timing["wall_started_at_ms"]!
-        return [started, started + timing["settled_at_ms"]!] as const
-      })
-      const [[firstStart, firstSettled], [secondStart, secondSettled]] = calls as [readonly [number, number], readonly [number, number]]
-      expect(firstStart < secondSettled && secondStart < firstSettled, `the two calls were up at once: ${JSON.stringify(calls)}`).toBe(true)
-    } finally {
-      system.kill("SIGTERM")
-    }
+    const [[firstStart, firstSettled], [secondStart, secondSettled]] = await passesBoth("side-by-side", 2, 300)
+    expect(firstStart < secondSettled && secondStart < firstSettled, "the two calls were up at once").toBe(true)
+  })
+
+  it("gives a cell's slot back the instant its call settled, one cell at a time, the next starting within its window", async () => {
+    const [[, firstSettled], [secondStart]] = await passesBoth("in-turn", 1, LONG_WINDOW_MS)
+    expect(secondStart, "the next cell waits for the first's call to settle").toBeGreaterThanOrEqual(firstSettled)
+    expect(secondStart - firstSettled, "the next cell starts long before the first's window passed").toBeLessThan(LONG_WINDOW_MS / 2)
   })
 })
