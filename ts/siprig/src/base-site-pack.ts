@@ -1,10 +1,10 @@
 /**
  * The base's SITE PACK (`@sip/site` `site-pack.ts`) for a pack that ships no
  * site of its own: the pack manifest's title, the base's lab facts over its
- * workspace (`base-workspace.ts`), the lanes the rig path holds (none of its
- * own: the base registers no simulated system under test), no campaign, no
- * rule, and `siprig-*` commands. Every refusal hook answers none: a pack with
- * lanes, campaigns or rules states them in its own site.
+ * workspace (`base-workspace.ts`), the lanes it is given (`base-site-catalog.ts`),
+ * its first lane the default, no campaign, no rule, and `siprig-*` commands.
+ * Every refusal hook answers none: a pack with campaigns or rules states them
+ * in its own site.
  */
 import type { LabPack } from "@sip/lab-host"
 import type { LaneCatalog } from "@sip/rig"

@@ -8,17 +8,21 @@
  * own schema (`@sip/store` `AutoMigrate` over the store's binding), the
  * database created where missing and, before any pending migration on a store
  * that holds anything, dumped into the workspace's `backups/`; with no
- * workspace, such a store is refused, nothing migrated. A refused `rig.toml`
+ * workspace, such a store is refused, nothing migrated. A migrated store
+ * stating no current population (`@sip/store` `Current`) is given the
+ * environment `SIPRIG_ENV` names ("siprig" where it names none) on every
+ * branch, the environment a base run records; one it states is kept. A refused `rig.toml`
  * or no store named exits 2, a refused migration 1, each naming why.
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
-import { AutoMigrate, StoreBinding } from "@sip/store"
+import { AutoMigrate, Current, StoreBinding } from "@sip/store"
 import * as Client from "@sip/store/client"
 import { DATABASE_URL } from "@sip/workspace/workspace-pack"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
 import { Command } from "effect/unstable/cli"
+import { LAB } from "./base-site-pack.ts"
 import { apply, of, PACK } from "./base-workspace.ts"
 
 /** The line a run's applied migrations print as. */
@@ -30,6 +34,17 @@ const appliedLine = (applied: ReadonlyArray<readonly [number, string]>): string 
 /** A refusal said on stderr, the process exiting `code`. */
 const refused = (code: number, ...lines: ReadonlyArray<string>) =>
   Effect.andThen(Effect.forEach(lines, (line) => Console.error(`[store] ${line}`)), Effect.sync(() => (process.exitCode = code)))
+
+/** The current population `(env, every branch)` stated where the store states none: what it stated, undefined where one was stated. */
+const populationStated = (env: string) =>
+  Effect.gen(function*() {
+    const current = yield* Current.Service
+    const population: Current.Population = { env, branch: null }
+    return yield* current.get.pipe(
+      Effect.as(undefined),
+      Effect.catchTag("Current.NoCurrentPopulation", () => Effect.as(current.set(population), population))
+    )
+  }).pipe(Effect.provide(Current.layer))
 
 const migrate = Command.make("migrate", {}, () =>
   Effect.gen(function*() {
@@ -54,6 +69,8 @@ const migrate = Command.make("migrate", {}, () =>
     if (outcome === undefined) return
     if (outcome.created) yield* Console.log(`[store] created database ${outcome.database}`)
     yield* Console.log(appliedLine(outcome.applied))
+    const stated = yield* populationStated(process.env[LAB.variables.environment] || "siprig").pipe(Effect.provide(Client.layerFromUrl(url)))
+    if (stated !== undefined) yield* Console.log(`[store] current population: env ${stated.env}, every branch`)
   })).pipe(Command.withDescription("Create the store's database where missing, back it up, and apply the store's schema"))
 
 const command = Command.make("siprig-store").pipe(Command.withSubcommands([migrate]))

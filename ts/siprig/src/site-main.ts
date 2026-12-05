@@ -3,17 +3,16 @@
  * workspace `SIPRIG_WORKSPACE` names applied to the environment (its site
  * port, bind address and public URL), then the whole `@sip/site` over the
  * base's site pack (`base-site-pack.ts`), titled by the
- * pack manifest `SIPRIG_PACK` holds ("siprig" where it names none), its rig
+ * pack manifest `SIPRIG_PACK` holds ("siprig" where it names none), its lanes
+ * those a campaign run of the pack reads (`base-site-catalog.ts`), its rig
  * path the pack's then the workspace's, the store `DATABASE_URL` names under
  * the store's own binding, and the upstream deployment seams' defaults. A
- * refused manifest, an unreachable store or a pending migration fails the
- * server outright.
+ * refused manifest or lane catalog, an unreachable store or a pending
+ * migration fails the server outright.
  */
 import { NodeHttpServer, NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Roots, TicketStates } from "@sip/lab-host"
 import { Collectors, Extraction, Identity, Launcher, Tools, Tracker } from "@sip/corpus"
-import { LaneCatalog, RigPath } from "@sip/rig"
-import * as Pack from "@sip/rig/pack"
 import {
   Attachments,
   Batches,
@@ -71,15 +70,15 @@ import { SitePack } from "@sip/site/site-pack"
 import { SourceList } from "@sip/site/sources"
 import { StaticRoutes } from "@sip/site/static-routes"
 import { TriageCatalog } from "@sip/site/triage"
-import { Effect, Layer, Result } from "effect"
-import * as FileSystem from "effect/FileSystem"
+import { Effect, Layer } from "effect"
 import { HttpRouter } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { createServer } from "node:http"
 import * as path from "node:path"
 import { BaseCampaignRuns } from "./base-campaign-runs.ts"
-import { LAB, packOf } from "./base-site-pack.ts"
-import { apply as applyWorkspace, of as workspaceOf, packDirOf } from "./base-workspace.ts"
+import { sitePackOf } from "./base-site-catalog.ts"
+import { LAB } from "./base-site-pack.ts"
+import { apply as applyWorkspace } from "./base-workspace.ts"
 
 const ApiRoutes = HttpApiBuilder.layer(Api, { openapiPath: "/api/openapi.json" }).pipe(
   Layer.provide(Handlers),
@@ -171,26 +170,8 @@ const DeploymentLayer = Layer.mergeAll(
   Extraction.layer
 ).pipe(Layer.provideMerge(Roots.layer(LAB)))
 
-/** The pack's title, the manifest at `dir` holds; "siprig" where no pack is named. */
-const titleOf = (dir: string | undefined) =>
-  Effect.gen(function*() {
-    if (dir === undefined) return "siprig"
-    const file = path.join(dir, Pack.FILE)
-    const text = yield* (yield* FileSystem.FileSystem).readFileString(file)
-    return yield* Result.match(Pack.parse(file, text), { onSuccess: (pack) => Effect.succeed(pack.title), onFailure: Effect.fail })
-  })
-
-/** The base's site pack over the pack's then the workspace's rig path, with no lane of its own. */
-const PackLayer = Layer.effect(
-  SitePack.Service,
-  Effect.gen(function*() {
-    const pack = packDirOf(process.env)
-    const workspace = workspaceOf(process.env)?.root
-    const rig = yield* RigPath.load({ pack, workspace })
-    const lanes: LaneCatalog.Catalog = { dirs: LaneCatalog.dirsUnder(workspace ?? LAB.checkout), rig, lanes: [], unloaded: [] }
-    return packOf(yield* titleOf(pack), lanes)
-  })
-)
+/** The base's site pack over the pack's lanes (`base-site-catalog.ts`). */
+const PackLayer = Layer.effect(SitePack.Service, sitePackOf(process.env))
 
 const MainLayer = ServerLayer.pipe(
   Layer.provide(ViewerLayer),

@@ -4,7 +4,9 @@
  * server other than the container's own. With no workspace it migrates the
  * store `DATABASE_URL` names, and refuses, exit 2, where neither names one;
  * one holding data with a migration pending it refuses, exit 1, saying why and
- * how to name a workspace for its dump, its tables and record untouched.
+ * how to name a workspace for its dump, its tables and record untouched. A
+ * migrated store stating no current population is given `SIPRIG_ENV`'s (else
+ * `siprig`) on every branch; one it states is kept.
  * The migrations are DB-bound: each creates and drops its own database on the
  * test server (`@sip/store/test-server`).
  */
@@ -24,10 +26,25 @@ const DATABASE = `siprig_store_cli_${process.pid}`
 const UNNAMED = `siprig_store_cli_unnamed_${process.pid}`
 
 const UNDUMPED = `siprig_store_cli_undumped_${process.pid}`
+const POPULATED = `siprig_store_cli_populated_${process.pid}`
 
 const drop = async () => {
-  for (const database of [DATABASE, UNNAMED, UNDUMPED]) await TestServer.on("postgres", TestServer.dropDatabase(database))
+  for (const database of [DATABASE, UNNAMED, UNDUMPED, POPULATED]) await TestServer.on("postgres", TestServer.dropDatabase(database))
 }
+
+/** The current population the store states, every row of it. */
+const populationOf = Effect.gen(function*() {
+  const sql = yield* SqlClient
+  return yield* sql<{ readonly env: string; readonly branch: string | null }>`SELECT env, branch FROM current_population`
+})
+
+/** The store's current population replaced by `env` on branch `branch`. */
+const stateCurrent = (env: string, branch: string) =>
+  Effect.gen(function*() {
+    const sql = yield* SqlClient
+    yield* sql`DELETE FROM current_population`
+    yield* sql`INSERT INTO current_population (env, branch) VALUES (${env}, ${branch})`
+  })
 
 /** The newest migration the store records struck from its record, so that it is pending again: its key, `<id>_<name>`. */
 const unapplyNewest = Effect.gen(function*() {
@@ -50,7 +67,7 @@ const stateOf = Effect.gen(function*() {
 /** `siprig-store migrate` under `stated` alone of the store's variables: its exit status, its stdout and its stderr. */
 const migrate = (stated: NodeJS.ProcessEnv) => {
   const env: NodeJS.ProcessEnv = { ...process.env }
-  for (const name of ["DATABASE_URL", "PGHOST", "PGPORT", "PGDATABASE", "SIPRIG_WORKSPACE"]) delete env[name]
+  for (const name of ["DATABASE_URL", "PGHOST", "PGPORT", "PGDATABASE", "SIPRIG_WORKSPACE", "SIPRIG_ENV"]) delete env[name]
   const out = spawnSync(TSX, [path.join(PACKAGE, "src/store-cli.ts"), "migrate"], { cwd: PACKAGE, encoding: "utf8", env: { ...env, ...stated } })
   return { status: out.status, stdout: out.stdout, stderr: out.stderr }
 }
@@ -70,6 +87,27 @@ describe.skipIf(!TestServer.served)("siprig-store migrate", () => {
     const out = migrate({ DATABASE_URL: TestServer.urlFor(UNNAMED) })
     expect({ status: out.status, created: out.stdout.includes(`[store] created database ${UNNAMED}`) }, out.stderr)
       .toEqual({ status: 0, created: true })
+  })
+
+  it("states the current population of the environment SIPRIG_ENV names, on every branch, where the store states none", async () => {
+    const out = migrate({ DATABASE_URL: TestServer.urlFor(POPULATED), SIPRIG_ENV: "lab" })
+    expect({ status: out.status, said: out.stdout.includes("[store] current population: env lab, every branch") }, out.stderr)
+      .toEqual({ status: 0, said: true })
+    expect(await TestServer.on(POPULATED, populationOf)).toEqual([{ env: "lab", branch: null }])
+  })
+
+  it("keeps the current population a store states, saying nothing of it", async () => {
+    expect(migrate({ DATABASE_URL: TestServer.urlFor(POPULATED) }).status).toBe(0)
+    await TestServer.on(POPULATED, stateCurrent("integration", "develop"))
+    const out = migrate({ DATABASE_URL: TestServer.urlFor(POPULATED) })
+    expect({ status: out.status, said: out.stdout.includes("current population") }, out.stderr).toEqual({ status: 0, said: false })
+    expect(await TestServer.on(POPULATED, populationOf)).toEqual([{ env: "integration", branch: "develop" }])
+  })
+
+  it("states siprig as the environment where SIPRIG_ENV names none", async () => {
+    await TestServer.on(POPULATED, Effect.flatMap(SqlClient, (sql) => sql`DELETE FROM current_population`))
+    expect(migrate({ DATABASE_URL: TestServer.urlFor(POPULATED) }).status).toBe(0)
+    expect(await TestServer.on(POPULATED, populationOf)).toEqual([{ env: "siprig", branch: null }])
   })
 
   it("refuses, exit 1, a store holding data with a migration pending where no workspace takes its dump, its tables untouched", async () => {
