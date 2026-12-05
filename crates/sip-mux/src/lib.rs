@@ -49,7 +49,9 @@
 //! - a Call-ID a call's endpoint releases is held back for [`RELEASE_HOLD`]
 //!   (64·T1): an INVITE on it is a `released` orphan, never token-routed;
 //! - a call that has a caller accepts legs only once that caller has sent its
-//!   INVITE; a leg before it is an `early` orphan;
+//!   first INVITE; a leg before it is an `early` orphan. A call open from its
+//!   bind ([`CallRouting::open_from_bind`]) takes such a leg: a new leg of an
+//!   earlier call on its keys is then held back by the key's cooling alone;
 //! - a from-user key whose call ended not ok cools for [`RELEASE_HOLD`]
 //!   ([`MuxCore::release_key`]); a bind claiming it meanwhile fails with
 //!   `BindErrorReason::HeldBack`, checked under the registry lock in the step
@@ -235,6 +237,8 @@ pub(crate) struct CallSlot {
 /// One call's caller state, shared by every endpoint its [`MuxNetwork`] binds.
 #[derive(Default)]
 pub(crate) struct CallGate {
+    /// The call's routing states it open from its bind.
+    pub(crate) open_from_bind: bool,
     /// The call bound a caller endpoint.
     pub(crate) has_caller: AtomicBool,
     /// The call's caller has sent its INVITE.
@@ -242,10 +246,13 @@ pub(crate) struct CallGate {
 }
 
 impl CallGate {
-    /// Whether the call accepts legs: it has no caller, or its caller has sent
-    /// its INVITE (a leg before that belongs to an earlier call on the key).
+    /// Whether the call accepts legs: it is open from its bind, it has no
+    /// caller, or its caller has sent its first INVITE (a leg before that is
+    /// taken for one of an earlier call on the key).
     pub(crate) fn open(&self) -> bool {
-        !self.has_caller.load(Ordering::Relaxed) || self.invite_sent.load(Ordering::Acquire)
+        self.open_from_bind
+            || !self.has_caller.load(Ordering::Relaxed)
+            || self.invite_sent.load(Ordering::Acquire)
     }
 }
 

@@ -115,7 +115,10 @@ impl MuxCore {
             dispense,
             pickers: routing.pickers,
             cursor: Mutex::new(HashMap::new()),
-            gate: Arc::new(CallGate::default()),
+            gate: Arc::new(CallGate {
+                open_from_bind: routing.open_from_bind,
+                ..Default::default()
+            }),
             drop_rate,
             retransmit,
             drop_seed: AtomicU64::new(seed | 1),

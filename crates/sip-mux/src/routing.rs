@@ -36,6 +36,7 @@ pub struct CallRouting {
     pub(super) token: String,
     pub(super) keys: Vec<String>,
     pub(super) pending_for: Duration,
+    pub(super) open_from_bind: bool,
     pub(super) binds: Vec<(SocketAddr, BindDecl)>,
     pub(super) pickers: HashMap<SocketAddr, LegPicker>,
 }
@@ -47,6 +48,7 @@ impl CallRouting {
             token: token.into(),
             keys: Vec::new(),
             pending_for: Duration::ZERO,
+            open_from_bind: false,
             binds: Vec::new(),
             pickers: HashMap::new(),
         }
@@ -67,6 +69,17 @@ impl CallRouting {
     /// pending ttl.
     pub fn pending_for(mut self, lifetime: Duration) -> Self {
         self.pending_for = lifetime;
+        self
+    }
+    /// Take the call's legs from its first bind on. By default a call that
+    /// binds a caller takes no leg until that caller sent its first INVITE:
+    /// a leg before it is an `early` orphan, taken for a new leg of an
+    /// earlier call on the same key. A call open from its bind takes that leg,
+    /// whatever its caller sent first, or if it sends nothing; a key it
+    /// reuses then holds an earlier call's legs back only while it cools
+    /// ([`MuxCore::release_key`](crate::MuxCore::release_key)).
+    pub fn open_from_bind(mut self) -> Self {
+        self.open_from_bind = true;
         self
     }
     /// Declare a callee leg: an agent labelled `label` binds on `addr`. Declare

@@ -3,6 +3,7 @@
 //! counted an orphan, and what a call holds and releases.
 
 mod callers;
+mod gate;
 mod keys;
 mod lifetime;
 mod originated;
