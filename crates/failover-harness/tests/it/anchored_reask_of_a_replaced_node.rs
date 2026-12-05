@@ -1,8 +1,9 @@
 //! **An anchored undecided call of a node replaced at once holds one relay
 //! session, whichever node allocates it.** The endpoint leaves the
-//! membership while the process lives two more seconds, and a replacement of
-//! the same ordinal comes up beside it (ADR-0031 case 2). The survivor's
-//! departure sweep asks the decision again and allocates the session; the
+//! membership while the process lives two more seconds, its replication
+//! streams cut, and a replacement of the same ordinal comes up beside it
+//! (ADR-0031 case 2). The survivor's stream confirms the departure, whose
+//! sweep asks the decision again and allocates the session; the
 //! replacement reclaims the call, writes it, asks again and allocates under
 //! the same name, so the relay answers it the session it holds; the copy,
 //! written over, stands down (ADR-0047 D7) and releases nothing. The
@@ -48,7 +49,9 @@ async fn an_anchored_call_of_a_node_replaced_at_once_holds_one_session_to_its_en
     call.expect(100).await;
     let (pri_ord, call_ref) = placed(&fh, &w_b1, &w_b2).await;
 
+    let bak_ord = if pri_ord == "b1" { "b2" } else { "b1" };
     fh.withdraw(&pri_ord);
+    fh.cut_streams(&pri_ord, bak_ord);
     fh.advance(Duration::from_millis(400)).await;
     let replacement = fh.spawn_replacement(&pri_ord).await;
     fh.readmit(&pri_ord, replacement.sip_addr());

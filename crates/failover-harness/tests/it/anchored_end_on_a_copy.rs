@@ -17,7 +17,9 @@
 use std::time::Duration;
 
 use failover_harness::{assert_call_fully_released, ReplicatedB2buaSut, WorkerHealth};
+use repl_net::frame::Partition;
 use scenario_harness::{Agent, Dialog};
+use sip_message::generators::InDialogMethod;
 
 use crate::anchored_support::{anchored, SharedRelay};
 use crate::departure_support::placed;
@@ -103,11 +105,13 @@ async fn an_end_on_the_copy_of_a_confirmed_dead_primary_releases_the_session() {
     drop(proxy);
 }
 
-/// The primary is cut off with its replication stream connected and silent,
-/// and the proxy reads it dead; the caller's BYE reaches the backup before
-/// the stream confirms the verdict at its idle bound. The copy ends the call
-/// and defers it, its session kept; the confirmed verdict releases it. The
-/// primary departs: the sweep discharges the ended call.
+/// A copy taken over behind a two-plane partition (ADR-0014) ends the call
+/// once its primary is heard again, so it defers the end, its session kept:
+/// the copy's writes are held from the primary while the primary's reach the
+/// copy. The primary's host is then lost with its sockets open and the proxy
+/// reads it dead again; the stream confirms the verdict at its silence bound
+/// and the confirmed verdict releases the session. The primary departs: the
+/// sweep discharges the ended call.
 #[tokio::test(start_paused = true)]
 async fn an_end_deferred_before_the_verdict_releases_the_session_at_the_confirmed_verdict() {
     let Placed {
@@ -124,21 +128,37 @@ async fn an_end_deferred_before_the_verdict_releases_the_session_at_the_confirme
     } = place("anchored-end-before-the-verdict").await;
     let bak_ord = if pri_ord == "b1" { "b2" } else { "b1" };
     let (primary, backup) = if pri_ord == "b1" { (&mut w_b1, &w_b2) } else { (&mut w_b2, &w_b1) };
-    fh.partition(&pri_ord, bak_ord);
-    fh.cut_signalling(&pri_ord, primary.sip_addr());
+    fh.cut_streams(&pri_ord, bak_ord);
     proxy.set_health(&pri_ord, WorkerHealth::Dead);
     fh.advance(Duration::from_millis(300)).await;
-    assert_eq!(backup.metrics().dead_verdicts_taken_total(), 1, "the verdict is told");
+    assert_eq!(backup.metrics().dead_verdicts_unconfirmed_total(), 0, "the cut stream confirms");
+    let mut info = dialog.request(InDialogMethod::Info, None).await;
+    bob.receive("INFO").await.respond(200, "OK").await;
+    info.expect(200).await;
+    assert!(backup.serves(&call_ref), "the copy takes the INFO");
+
+    fh.heal(&pri_ord, bak_ord);
+    fh.hold_writes(bak_ord, &pri_ord);
+    let heard = fh
+        .pump_until(Duration::from_millis(100), Duration::from_secs(10), async || {
+            primary.flow_caught_up(bak_ord, Partition::Bak)
+        })
+        .await;
+    assert!(heard, "the backup streams from the primary again");
+    fh.advance(Duration::from_secs(1)).await;
 
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
-    fh.advance(Duration::from_millis(100)).await;
-    assert_eq!(
-        relay.held().len(),
-        1,
-        "the end defers the release: the verdict waits on the stream"
-    );
+    fh.advance(Duration::from_millis(500)).await;
+    assert_eq!(relay.held().len(), 1, "the copy's end defers the release: the primary is heard");
 
+    fh.mark(&pri_ord, None, "lost", "the primary's host answers nothing");
+    fh.partition(&pri_ord, bak_ord);
+    fh.cut_signalling(&pri_ord, primary.sip_addr());
+    proxy.set_health(&pri_ord, WorkerHealth::Alive);
+    fh.advance(Duration::from_millis(100)).await;
+    proxy.set_health(&pri_ord, WorkerHealth::Dead);
     fh.advance(CONFIRMED_WITHIN).await;
+    assert_eq!(backup.metrics().dead_verdicts_taken_total(), 2, "the second verdict is told");
     assert_eq!(backup.metrics().dead_verdicts_unconfirmed_total(), 0, "the stream confirmed it");
     assert!(backup.holds_any_trace(&call_ref).await, "the ended call waits for its primary");
     assert_eq!(relay.held(), Vec::<String>::new(), "the confirmed verdict released the session");
