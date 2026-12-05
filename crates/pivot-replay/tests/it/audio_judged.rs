@@ -216,7 +216,7 @@ fn anchored(
     let (lines, bundles) = rt.block_on(async {
         tokio::task::spawn_blocking({
             let (dir, addr, cells) = (dir.clone(), b2bua.addr, cells.to_vec());
-            move || batch(&dir, addr, metrics, &cells)
+            move || batch(&dir, addr, metrics, &cells, None)
         })
         .await
         .expect("the batch ran")
