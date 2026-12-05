@@ -31,7 +31,8 @@ writer's own level with the leg on the second home (`b2bua-core`, `b2bua`, `b2bu
 | send | home | held by |
 | --- | --- | --- |
 | a request of a leg | its top Via's home, else its leg's (`send_home.rs`) | `two_homes::across`, `send_home::tests` |
-| an emission whose leg names no home of the configuration | none: it cannot leave | `send_home::tests` |
+| an emission naming no leg of its call, on several homes | none: counted, a new client request failing at once, the call going on | `send_home::tests`, `commit::turn_entry::tests` |
+| a leg on a home the configuration does not state, a home the layer does not serve | none; unreachable on every node a spawn accepts: a leg's home is checked against the node's homes, which no generation changes, and the layer serves one endpoint per stated home | `send_home::tests` |
 | an answer to a request | the arrival home, a server transaction's own winning | the layer (ADR-0076 §3) |
 | an unheld response's ACK and BYE | the response's arrival home (`router/unheld.rs`) | `two_homes::released` |
 | a response whose Via names this node in another spelling | none: owed nothing | `router::unheld_final_tests` |

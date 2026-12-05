@@ -310,3 +310,7 @@ fn repeat_call_id<'a>(call: &'a Call, eff: &OutboundSipEffect) -> &'a str {
     debug_assert!(leg.is_some(), "a repeat names no leg of its call: {:?}", eff.leg_id);
     leg.map_or("", |leg| leg.call_id.as_str())
 }
+
+#[cfg(test)]
+#[path = "unserved_tests.rs"]
+mod tests;
