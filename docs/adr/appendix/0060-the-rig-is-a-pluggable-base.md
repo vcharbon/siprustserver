@@ -641,7 +641,10 @@ strategy = "ruri-user"
   batch-spec, lines and bundles unchanged.
 - **Callers apart.** A cell's callers bind ports of their own, each call's Call-ID its own,
   so only the called parties need the multiplexer. Nothing is lost for a system that calls a
-  caller back: it reaches the caller's own socket. A case whose endpoint places a call from a
+  caller back: it reaches the caller's own socket. Behind a system that keeps the Call-ID, the
+  caller's leg and the called party's carry one Call-ID on two sockets, and each takes what
+  reaches its own: the called party's INVITE opens a leg by its claim there, never the caller's
+  dialog (`pivot-replay` `correlated::call_id_kept`). A case whose endpoint places a call from a
   fixed called address is refused before it binds: behind a system that keeps the Call-ID, the
   leg back to it would reach the caller's dialog on that socket.
 - **What reaches a cell.** Every datagram bearing a running cell's key reaches that cell: a leg
