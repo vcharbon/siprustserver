@@ -5,6 +5,9 @@ provisioning and no test value of its own: each sample is the smallest one that 
 documentation that runs. Its names, numbers and addresses are those the RFCs reserve for
 examples.
 
+Its package also holds `calls/`, case sources of calls with media that any pack may run
+([§ The calls](#the-calls)). The pack's manifest does not name them: they are no sample of a seam.
+
 It lives in the `ts/` workspace so its case source resolves `@sip/basic-case`. Its campaign runs
 in this repository's checks (`pnpm -r test`, `test/reference-campaign.test.ts`) and from
 `just reference-campaign`, through the base's campaign run (`@sip/siprig` `base-campaign.ts`,
@@ -28,6 +31,38 @@ the image's `siprig-campaign run`).
 
 `test/call-facts-parity.test.ts` holds each case document against the capture it was cut from,
 on the call facts both sides state.
+
+## The calls
+
+`calls/` holds case sources for any pack: RFC calls between Alice
+(`sip:alice@atlanta.example.com`) and Bob (`sip:bob@biloxi.example.com`), one cell or two each,
+written on the step builder and document of `@sip/basic-case` (`CallFlow`, `callDocumentOf`)
+through `calls/shared/call.ts`. That module holds the parties, their descriptions (one PCMU
+stream, at RFC 5737 addresses a lane rewrites to the party's own), the steps of a call, and a
+party's talk as a stream in shape mode. A case states who speaks when as its streams: each
+party's, from a step of its leg, which the figures judge, and the system's toward each party,
+which restates the other's talk and is informative (the `media-leg` line prints it and no line
+judges it). Where a case is named for what a description says, the step that receives the
+system's relayed description checks its lines with a `body` regex in its `checks`. Each cell
+claims the one call record the system writes of its call, and its id starts with its file's
+name.
+
+| Source | The call | Who speaks when |
+| --- | --- | --- |
+| `alice-calls-bob.ts` | Bob rings and answers; Alice hangs up (and a call Bob rejects 486), in the minimal case form | each 600 ms from its leg's answer |
+| `hold-and-resume.ts` | answered; Alice holds (re-INVITE `sendonly`, answered `recvonly`), then resumes (`sendrecv`); Alice hangs up (RFC 3264 §8.4) | each 2 s from the answer, across the hold; Bob withholds what falls due while held |
+| `early-media.ts` | Bob's 183 carries his answer, his 200 the same; Alice hangs up (RFC 3261 §13.2.1) | Bob 2 s from his 183, half before his 200; Alice 1 s from the 200 |
+| `forked-early-dialogs.ts` | the INVITE forks: a 180 on one early dialog, a 183 with an answer on another, at an address no endpoint holds; the first answers (RFC 3261 §13.2.2.4) | each 1 s from the answer |
+| `telephone-events.ts` | each description binds 101 to `telephone-event/8000` (RFC 4733) | each 1 s from the answer, one event each, stated as 8 packets |
+| `caller-cancels.ts` | Bob rings; Alice cancels; Bob answers 487 (RFC 3261 §9) | nobody: the case asks for its signalling alone |
+| `called-party-hangs-up.ts` | answered; Bob hangs up (and a call where Bob first sends a re-INVITE of his own, `sendrecv` both ways, then hangs up) (RFC 3261 §15) | each 600 ms from its leg's answer |
+
+A pack names one by its absolute path, which the base's campaign run takes as named
+(`siprig-campaign run --sources /opt/siprig/ts/reference-pack/calls/hold-and-resume.ts` in an
+image of the base). A source resolves `@sip/basic-case` through this package's dependencies. On
+the simulated lane each cell passes, its signalling replayed and the media it asks for not
+exercised there (`test/calls-campaign.test.ts`); `test/calls.test.ts` holds each source's cells
+and the called party's requests on its own leg.
 
 ## The reference capture
 
