@@ -61,8 +61,9 @@ A pack names one by its absolute path, which the base's campaign run takes as na
 (`siprig-campaign run --sources /opt/siprig/ts/reference-pack/calls/hold-and-resume.ts` in an
 image of the base). A source resolves `@sip/basic-case` through this package's dependencies. On
 the simulated lane each cell passes, its signalling replayed and the media it asks for not
-exercised there (`test/calls-campaign.test.ts`); `test/calls.test.ts` holds each source's cells
-and the called party's requests on its own leg.
+exercised there (`test/calls-campaign.test.ts`); `test/calls.test.ts` holds each source's cells,
+the planes each asks for, each cell's steps, the checks of its relayed descriptions and its
+streams as the RFC flow its source states, and the called party's requests on its own leg.
 
 ## The reference capture
 
