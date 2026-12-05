@@ -571,10 +571,10 @@ An element whose `called_side` differs from its `caller_side` is two-sided: it t
 each side at an address of its own. The lane block of its cells states `called_side` beside
 `ingress` (a lane of one address states none, its block unchanged); each called party's requests
 go to the called side, the caller end's to the ingress, and each request the system sends a party
-and one of the cell's legs claims must come from that party's side, address and port, or the
-cell fails at `per-side source`: a system sending from its side's IP on another source port fails
-it. A datagram no leg of the cell claims (another cell's retransmission reaching a reused port)
-is not judged there; the run fails it as an unexpected arrival. On such a lane a case dialling
+and the run records, whichever leg, policy or none takes it, must come from that party's side,
+address and port, or the cell fails at `per-side source`: a system sending from its side's IP on
+another source port fails it. A datagram the run never took (one arriving after its settle
+window) is not judged. On such a lane a case dialling
 an endpoint that also places a call is not runnable. The base's hosted lane hands its B2BUA
 runner the caller side alone (`B2BUA_LISTEN`), so a two-sided runner binds its called side from
 its own configuration. Once the runner is ready, the base refuses the batch where nothing is

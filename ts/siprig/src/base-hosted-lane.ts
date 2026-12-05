@@ -17,7 +17,7 @@
  * runner the caller side alone: such a runner binds its called side from
  * its own configuration. Each called party's requests go to the called side
  * (`pivot-replay` `lanes/sides.rs`), and each request the runner sends a
- * party and a leg of the cell claims must come from its side's address and
+ * party and the run records must come from its side's address and
  * port, or the cell fails (`lanes/sources.rs`): a runner sending from its
  * side's IP on another source port fails it. Once the runner is ready, the
  * base refuses the batch where nothing is bound at the called side, or where

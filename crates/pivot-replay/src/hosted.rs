@@ -293,12 +293,12 @@ fn body(
     }
     if let (Some(sides), Ok(Ok(outcome))) = (&sides, &mut ran) {
         let ladders = outcome.recording.legs();
-        let claimed = sources::claimed(&case.document, &ladders);
+        let recorded = sources::arrivals(&ladders);
         sources::record(
             sides,
             &bound.addrs,
             &binder.recorded_entries(),
-            &claimed,
+            &recorded,
             &mut outcome.verdict,
         );
     }

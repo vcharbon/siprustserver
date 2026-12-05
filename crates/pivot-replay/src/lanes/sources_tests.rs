@@ -47,16 +47,53 @@ const BYE: &str = "BYE sip:alice@198.51.100.1:40001 SIP/2.0\r\nCSeq: 2 BYE\r\n\r
 const INVITE: &str = "INVITE sip:bob@198.51.100.2:40002 SIP/2.0\r\nCSeq: 1 INVITE\r\n\r\n";
 const OK: &str = "SIP/2.0 200 OK\r\nCSeq: 1 INVITE\r\n\r\n";
 
-/// The verdict of `entries`, each claimed by a leg of the cell.
+/// The verdict of `entries`, each one the run recorded.
 fn checked(entries: &[RecordedSipEntry]) -> RunVerdict {
-    let claimed = entries.iter().map(|e| &e.raw[..]).collect();
-    checked_claiming(entries, &claimed)
+    let recorded = entries.iter().map(|e| &e.raw[..]).collect();
+    checked_recording(entries, &recorded)
 }
 
-fn checked_claiming(entries: &[RecordedSipEntry], claimed: &BTreeSet<&[u8]>) -> RunVerdict {
+fn checked_recording(entries: &[RecordedSipEntry], recorded: &BTreeSet<&[u8]>) -> RunVerdict {
     let mut verdict = RunVerdict::ok("c", "hosted");
-    record(&sides(), &addrs(), entries, claimed, &mut verdict);
+    record(&sides(), &addrs(), entries, recorded, &mut verdict);
     verdict
+}
+
+/// A recording holding `messages`, each `(ladder key, dir, wire)`.
+fn recording(messages: &[(&str, Dir, &str)]) -> pivot_interpreter::Recording {
+    let recording =
+        pivot_interpreter::Recording::new(std::sync::Arc::new(sip_message::CustomParser::built()));
+    for (key, dir, wire) in messages {
+        recording.push(key, *dir, 0, *wire, None, None);
+    }
+    recording
+}
+
+const OPTIONS: &str =
+    "OPTIONS sip:bob@198.51.100.2:40002 SIP/2.0\r\nCall-ID: fresh\r\nCSeq: 1 OPTIONS\r\n\r\n";
+
+#[test]
+fn every_arrival_the_run_recorded_is_judged_whatever_its_ladder() {
+    let ladders = recording(&[
+        ("B", Dir::In, INVITE),
+        ("uas1", Dir::In, OPTIONS),
+        ("unattributed", Dir::In, BYE),
+        ("B", Dir::Out, OK),
+    ])
+    .legs();
+    let expected: BTreeSet<&[u8]> = [INVITE, OPTIONS, BYE].into_iter().map(str::as_bytes).collect();
+    assert_eq!(arrivals(&ladders), expected);
+}
+
+/// A request the system sends a called endpoint from the caller side, with a
+/// Call-ID no leg holds, answered by that endpoint's background policy: the
+/// run records it under the policy's actor, `uas1`, which is no leg.
+#[test]
+fn a_policy_answered_request_from_the_wrong_side_fails_the_cell() {
+    let ladders = recording(&[("uas1", Dir::In, OPTIONS)]).legs();
+    let recorded = arrivals(&ladders);
+    let verdict = checked_recording(&[arrival(CALLER_SIDE, BOB, OPTIONS, true)], &recorded);
+    assert_eq!(verdict.status, VerdictStatus::Failed, "{:?}", verdict.failures);
 }
 
 #[test]
@@ -71,9 +108,9 @@ fn a_request_from_the_sides_address_on_another_port_fails_the_cell() {
 }
 
 #[test]
-fn a_request_no_leg_of_the_cell_claimed_is_not_judged() {
-    let stray = arrival(CALLER_SIDE, BOB, INVITE, true);
-    let verdict = checked_claiming(&[stray], &BTreeSet::new());
+fn a_request_the_run_never_took_is_not_judged() {
+    let after_settle = arrival(CALLER_SIDE, BOB, INVITE, true);
+    let verdict = checked_recording(&[after_settle], &BTreeSet::new());
     assert_eq!(verdict.status, VerdictStatus::Ok, "{:?}", verdict.failures);
 }
 
