@@ -128,3 +128,32 @@ async fn a_reaped_call_takes_its_keys_with_it() {
     assert_eq!(scene.core.stats().orphan_unknown_token.load(Relaxed), 1);
     assert!(bob.recv().await.is_none(), "the reaped receiver's inbox is closed");
 }
+
+/// A call reaped before its leg came, its endpoint still alive, and a later
+/// call bound on the same number with a further key: the reaped call's
+/// endpoint dropping afterwards leaves the later call's slot whole, so the
+/// later call takes its legs on its number and on its further key.
+#[tokio::test(start_paused = true)]
+async fn a_reaped_calls_late_drop_leaves_the_next_call_on_its_number() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let reaped = scene.core.network(CallRouting::new("5550711").leg(called(), "bob"));
+    let reaped_bob = reaped.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    tokio::time::sleep(RECV * 4 + RECV + Duration::from_secs(1)).await;
+    assert_eq!(scene.core.stats().pending_expired.load(Relaxed), 1);
+
+    let next = scene.core.network(CallRouting::new("5550711").key("5550712").leg(called(), "bob"));
+    let bob = next.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    drop((reaped_bob, reaped));
+
+    let on_number = invite_to_called("5550711", TO, "number@192.0.2.1", "");
+    scene.sut_send(&on_number, called()).await;
+    assert_eq!(call_id(&recv(bob.as_ref()).await), call_id(&on_number));
+    answer_and_hang_up(&scene, bob.as_ref(), &on_number).await;
+    let on_key = invite_to_called("5550712", TO, "key@192.0.2.1", "");
+    scene.sut_send(&on_key, called()).await;
+    assert_eq!(call_id(&recv(bob.as_ref()).await), call_id(&on_key));
+    answer_and_hang_up(&scene, bob.as_ref(), &on_key).await;
+    assert_eq!(scene.orphans(), 0, "{:?}", scene.core.stats().samples());
+    drop((bob, next));
+    assert_eq!(scene.core.registry_size(), 0);
+}
