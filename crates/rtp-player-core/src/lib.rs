@@ -71,7 +71,9 @@ pub use config::{
 pub use g711::{alaw_decode, alaw_encode, mulaw_decode, mulaw_encode};
 pub use heard::{Flow, Heard, HeardEvent, HeardRtcp, HeardStream, Limits, ListenConfig};
 pub use listen::Listener;
-pub use playout::{play_out, Played, PlayoutConfig, PlayoutCounts, PLAYOUT_DEPTH};
+pub use playout::{
+    play_out, Played, PlayoutConfig, PlayoutCounts, LATE_IN_A_ROW_RESYNC, PLAYOUT_DEPTH,
+};
 pub use reports::ntp_at;
 pub use script::{Script, ScriptError, ToneEvent, Verb};
 pub use stream::{Packet, PlayId, RtcpStep, RtpStep, Stream};

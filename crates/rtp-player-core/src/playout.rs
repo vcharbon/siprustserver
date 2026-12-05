@@ -10,6 +10,9 @@
 //!   reordering within the depth is undone. A talkspurt plays nothing past
 //!   the first instant of its source's next one.
 //! - A packet read after its playout instant is late, not played, counted.
+//!   The [`LATE_IN_A_ROW_RESYNC`]th in a row, none of them read after a
+//!   packet of their source numbered later, re-anchors its talkspurt: it
+//!   plays one depth after it was read, and the talkspurt plays on from it.
 //! - A packet heard again (the same source, sequence number and timestamp)
 //!   plays once; the copy is counted.
 //! - A packet of a payload type other than the stated one is not decoded,
@@ -37,6 +40,12 @@ use crate::tape::{Tape, TapedPacket};
 /// The depth of a playout buffer where none is stated: 60 ms, provisional.
 pub const PLAYOUT_DEPTH: Duration = Duration::from_millis(60);
 
+/// The late packets in a row of a talkspurt, each arrived after every packet
+/// of its source numbered before it, whose last re-anchors the talkspurt:
+/// the two before it stay late; provisional, as a fixed playout buffer
+/// resyncs after a few.
+pub const LATE_IN_A_ROW_RESYNC: u32 = 3;
+
 /// How an endpoint plays what it took: the one payload type it decodes,
 /// how long after its first packet a talkspurt starts playing, and the
 /// samples its timeline holds at most.
@@ -62,13 +71,15 @@ impl PlayoutConfig {
 /// What a playout counted of the packets on its tape. Each packet is
 /// counted once among `played`, `late`, `duplicates` and `other_payload`;
 /// `reordered` counts those of the played and the late that arrived after a
-/// packet of their source numbered later.
+/// packet of their source numbered later; `resyncs` the re-anchors of a
+/// talkspurt by late packets in a row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PlayoutCounts {
     pub played: u64,
     pub late: u64,
     pub duplicates: u64,
     pub reordered: u64,
+    pub resyncs: u64,
     pub other_payload: u64,
     pub talkspurts: u64,
     pub sources: u64,
@@ -94,14 +105,16 @@ pub fn play_out(tape: &Tape, config: PlayoutConfig) -> Played {
     playout.render(tape.dropped > 0)
 }
 
-/// One talkspurt of a source: the tick its first packet plays at and that
-/// packet's timestamp, the timestamp after its latest samples, and the
-/// tick its source's next talkspurt starts at.
+/// One talkspurt of a source: the tick a packet of it plays at and that
+/// packet's timestamp, its first or the one it last re-anchored at; the
+/// timestamp after its latest samples; the tick its source's next talkspurt
+/// starts at; and its late packets in a row.
 struct Talkspurt {
     anchor_tick: i64,
     anchor_ts: Timestamp,
     next_ts: Timestamp,
     cut_at: i64,
+    late_in_a_row: u32,
 }
 
 /// A packet's samples placed at the tick they play from.
@@ -147,21 +160,17 @@ impl<'t> Playout<'t> {
             counts.duplicates = counts.duplicates.saturating_add(1);
             return;
         }
-        if self.track(packet) {
+        let reordered = self.track(packet);
+        if reordered {
             self.counts.reordered = self.counts.reordered.saturating_add(1);
         }
         let index = self.talkspurt_of(packet);
-        let at_tick = tick_of(packet.at);
+        let Some(play_tick) = self.play_tick(index, packet, reordered) else {
+            return;
+        };
         let Some(current) = self.talkspurts.get_mut(index) else {
             return;
         };
-        let play_tick = current
-            .anchor_tick
-            .saturating_add(i64::from(current.anchor_ts.distance(packet.timestamp)));
-        if at_tick > play_tick {
-            self.counts.late = self.counts.late.saturating_add(1);
-            return;
-        }
         let len = u32::try_from(packet.samples.len()).unwrap_or(u32::MAX);
         let end_ts = packet.timestamp.advanced_by(len);
         if end_ts.is_after(current.next_ts) {
@@ -173,6 +182,33 @@ impl<'t> Playout<'t> {
             samples: &packet.samples,
         });
         self.counts.played = self.counts.played.saturating_add(1);
+    }
+
+    /// The tick `packet` plays from in talkspurt `index`, `None` where it is
+    /// late. The [`LATE_IN_A_ROW_RESYNC`]th late packet in a row of those
+    /// not `reordered` re-anchors the talkspurt one depth after its arrival.
+    fn play_tick(&mut self, index: usize, packet: &TapedPacket, reordered: bool) -> Option<i64> {
+        let at_tick = tick_of(packet.at);
+        let talkspurt = self.talkspurts.get_mut(index)?;
+        let play_tick = talkspurt
+            .anchor_tick
+            .saturating_add(i64::from(talkspurt.anchor_ts.distance(packet.timestamp)));
+        if at_tick <= play_tick {
+            talkspurt.late_in_a_row = 0;
+            return Some(play_tick);
+        }
+        if !reordered {
+            talkspurt.late_in_a_row = talkspurt.late_in_a_row.saturating_add(1);
+        }
+        if talkspurt.late_in_a_row < LATE_IN_A_ROW_RESYNC {
+            self.counts.late = self.counts.late.saturating_add(1);
+            return None;
+        }
+        talkspurt.anchor_tick = at_tick.saturating_add(self.depth_ticks);
+        talkspurt.anchor_ts = packet.timestamp;
+        talkspurt.late_in_a_row = 0;
+        self.counts.resyncs = self.counts.resyncs.saturating_add(1);
+        Some(talkspurt.anchor_tick)
     }
 
     /// Whether `packet` arrived after one of its source numbered later.
@@ -214,6 +250,7 @@ impl<'t> Playout<'t> {
             anchor_ts: packet.timestamp,
             next_ts: packet.timestamp,
             cut_at: i64::MAX,
+            late_in_a_row: 0,
         });
         self.current.insert(packet.ssrc, index);
         self.counts.talkspurts = self.counts.talkspurts.saturating_add(1);

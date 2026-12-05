@@ -107,7 +107,8 @@ fn the_third_late_packet_in_a_row_re_anchors_its_talkspurt_one_depth_after_its_a
     let resumed = 6 * 20 + delay_step + DEPTH_MS;
     assert_eq!(ms(resumed) - played.from, ms(10 * 20));
     assert_eq!(frames(&played), [1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 7, 8]);
-    assert_eq!((played.counts.played, played.counts.late), (6, 2));
+    let c = played.counts;
+    assert_eq!((c.played, c.late, c.resyncs, c.talkspurts), (6, 2, 1, 1));
 }
 
 #[test]
@@ -118,7 +119,8 @@ fn late_packets_that_arrive_after_one_numbered_later_re_anchor_nothing() {
     packets.sort_by_key(|p| p.at);
     let played = play_out(&tape(packets), config());
     assert_eq!(frames(&played), [1, 2, 0, 0, 0, 6, 7, 8, 9, 10]);
-    assert_eq!((played.counts.played, played.counts.late, played.counts.reordered), (7, 3, 3));
+    let c = played.counts;
+    assert_eq!((c.played, c.late, c.reordered, c.resyncs), (7, 3, 3, 0));
 }
 
 #[test]

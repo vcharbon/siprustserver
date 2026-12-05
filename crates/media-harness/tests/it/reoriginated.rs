@@ -214,7 +214,7 @@ fn four_frames_dropped_and_closed_in_the_timestamps_alone_cost_two_late_frames_m
         let relayed = restamped(&Reoriginating::default().relayed(&sent), &[10, 11, 12, 13]);
         assert_eq!(unheard(&sent, &relayed, Codec::Pcmu), (10..16).collect::<Vec<_>>(), "{clip}");
         let counts = played(&relayed, Codec::Pcmu, Limits::default()).counts;
-        assert_eq!((counts.played, counts.late), (24, 2), "{clip}");
+        assert_eq!((counts.played, counts.late, counts.resyncs), (24, 2, 1), "{clip}");
     }
 }
 
@@ -226,7 +226,7 @@ fn a_delay_step_of_100_ms_mid_stream_costs_the_two_late_frames_before_the_resync
         let relayed = Reoriginating { delayed, ..Reoriginating::default() }.relayed(&sent);
         assert_eq!(unheard(&sent, &relayed, Codec::Pcmu), [10, 11], "{clip}");
         let counts = played(&relayed, Codec::Pcmu, Limits::default()).counts;
-        assert_eq!((counts.played, counts.late), (28, 2), "{clip}");
+        assert_eq!((counts.played, counts.late, counts.resyncs), (28, 2, 1), "{clip}");
     }
 }
 
@@ -240,6 +240,8 @@ fn four_single_drops_closed_in_the_timestamps_alone_add_up_to_a_resync() {
         let want: Vec<usize> =
             three_drops_fit_the_depth.into_iter().chain(the_fourth_and_two_late).collect();
         assert_eq!(unheard(&sent, &relayed, Codec::Pcmu), want, "{clip}");
+        let counts = played(&relayed, Codec::Pcmu, Limits::default()).counts;
+        assert_eq!((counts.late, counts.resyncs), (2, 1), "{clip}");
     }
 }
 
