@@ -171,11 +171,12 @@ pub enum Role {
 pub(crate) enum Key {
     /// A dialog's Call-ID, shared with the registry entries that hold it.
     CallId(Arc<str>),
-    /// A receiver registered under `token`, identified by its `label` (agent
-    /// name) so `Drop` removes exactly this receiver from a possibly-shared slot,
-    /// and by the call instance `owner` that bound it: a slot another call
-    /// holds under the same token is never touched.
-    Token { token: String, label: String, owner: u64 },
+    /// A receiver registered under `token`, identified by the call instance
+    /// `owner` that bound it and by the `bind` that made it, unique in the
+    /// mux: `Drop` removes exactly this receiver from a possibly-shared slot,
+    /// whatever label another receiver of the slot carries, and a slot
+    /// another call holds under the same token is never touched.
+    Token { token: String, owner: u64, bind: u64 },
 }
 
 /// Everything the inbound route path needs to hand a datagram to one call: its
@@ -205,6 +206,9 @@ pub(crate) struct Delivery {
 /// state the inbound path applies once the leg arrives.
 pub(crate) struct ReceiverEntry {
     pub(crate) label: String,
+    /// The bind that made this receiver, unique in the mux: what its
+    /// endpoint's leave matches.
+    pub(crate) bind: u64,
     pub(crate) queue: Arc<PacketQueue>,
     pub(crate) keyset: Arc<Mutex<Vec<Key>>>,
     pub(crate) drop: Arc<DropModel>,
@@ -308,6 +312,9 @@ pub struct MuxCore {
     /// Mints each per-call [`MuxNetwork`]'s owner id — the call-instance scope
     /// that keeps token slots (and their claims) from ever spanning two calls.
     call_seq: AtomicU64,
+    /// Mints each receiver's bind id, the identity its endpoint's leave
+    /// matches.
+    bind_seq: AtomicU64,
     _reaper: JoinHandle<()>,
 }
 
@@ -413,6 +420,7 @@ impl MuxCore {
             bound,
             cooling,
             call_seq: AtomicU64::new(0),
+            bind_seq: AtomicU64::new(0),
             _reaper: reaper,
         }))
     }

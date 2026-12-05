@@ -63,24 +63,25 @@ impl SocketRegistry {
                     self.released.insert(c.clone(), deadline);
                     self.released_order.push_back((deadline, c));
                 }
-                Key::Token { token, label, owner } => self.leave_slot(&token, &label, owner, stats),
+                Key::Token { token, owner, bind } => self.leave_slot(&token, owner, bind, stats),
             }
         }
     }
 
-    /// Remove only `label`'s receiver from the slot of `token` that call
-    /// `owner` holds; drop the slot once its last receiver leaves. A slot of
-    /// another call on the same token (bound after `owner`'s was reaped) is
-    /// left whole.
-    fn leave_slot(&mut self, token: &str, label: &str, owner: u64, stats: &MuxStats) {
+    /// Remove only the receiver `bind` made from the slot of `token` that
+    /// call `owner` holds; drop the slot once its last receiver leaves. A
+    /// slot of another call on the same token (bound after `owner`'s was
+    /// reaped), and a slot `owner` bound again after its reap, are left whole.
+    fn leave_slot(&mut self, token: &str, owner: u64, bind: u64, stats: &MuxStats) {
         let Some(slot) = self.by_token.get_mut(token).filter(|slot| slot.owner == owner) else {
             return;
         };
-        if let Some(pos) = slot.receivers.iter().position(|r| r.label == label) {
-            let r = slot.receivers.remove(pos);
-            if r.claim.is_some() && !r.claimed {
-                stats.claim_unfired.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
+        let Some(pos) = slot.receivers.iter().position(|r| r.bind == bind) else {
+            return;
+        };
+        let r = slot.receivers.remove(pos);
+        if r.claim.is_some() && !r.claimed {
+            stats.claim_unfired.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         if slot.receivers.is_empty() {
             self.remove_slot(token);

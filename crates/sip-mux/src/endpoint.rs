@@ -242,13 +242,11 @@ impl SignalingNetwork for MuxNetwork {
                     keys: self.keys.clone(),
                 }),
             };
-            keyset.lock().unwrap().push(Key::Token {
-                token,
-                label: label.clone(),
-                owner: self.owner,
-            });
+            let bind = self.core.bind_seq.fetch_add(1, Ordering::Relaxed);
+            keyset.lock().unwrap().push(Key::Token { token, owner: self.owner, bind });
             slot.receivers.push(ReceiverEntry {
                 label,
+                bind,
                 queue: queue.clone(),
                 keyset: keyset.clone(),
                 drop: drop.clone(),
