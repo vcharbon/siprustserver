@@ -20,6 +20,7 @@ use tokio::time::Instant;
 use super::datagram::Datagram;
 use super::late_answer::{refuse_cancel, LateReply};
 use super::late_final::Reply;
+use super::registry::SocketRegistry;
 use super::stats::{MuxStats, OrphanReason};
 use super::{CallSlot, Delivery, Key, MuxSocket};
 
@@ -55,9 +56,15 @@ pub(super) async fn dispatch_loop(mux: std::sync::Weak<MuxSocket>, endpoint: Arc
 /// released dialog, answered with the datagrams this returns (its ACK, and for a 2xx
 /// the BYE ending the dialog); (5) the answer to a copy the simulated network
 /// delivered after the call ended, or the ACK of an echoed final, counted
-/// and dropped; (6) a CANCEL nothing held answers, refused with a 481 built
-/// from itself; (7) orphan. The datagram is sniffed once,
-/// here, for every step and every watcher.
+/// and dropped; (6) where the mux routes by key ([`MuxCore::route_by_key`]),
+/// any other request whose key names a live call, delivered to it; (7) a
+/// CANCEL nothing held answers, refused with a 481 built from itself; (8)
+/// orphan, refused where the mux refuses what reaches no call
+/// ([`MuxCore::refuse_uncorrelated`]). The datagram is sniffed once, here,
+/// for every step and every watcher.
+///
+/// [`MuxCore::route_by_key`]: super::MuxCore::route_by_key
+/// [`MuxCore::refuse_uncorrelated`]: super::MuxCore::refuse_uncorrelated
 fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
     let (raw, src) = (&pkt.raw[..], pkt.src);
     let dg = Datagram::sniff(raw);
@@ -124,17 +131,14 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
     //    the same call on this socket) each promote their own dialog.
     if is_invite_request_buffer(raw) {
         if cid.is_some_and(|c| g.is_released(c, Instant::now())) {
-            mux.stats.orphan(OrphanReason::Released, raw);
-            return Vec::new();
+            return uncorrelated(mux, OrphanReason::Released, &dg, src);
         }
         let Some(tok) = mux.correlation.token(raw) else {
-            mux.stats.orphan(OrphanReason::NoHeader, raw);
-            return Vec::new();
+            return uncorrelated(mux, OrphanReason::NoHeader, &dg, src);
         };
         let tok = g.token_of(tok);
         let Some(slot) = g.by_token.get_mut(&tok) else {
-            mux.stats.orphan(OrphanReason::UnknownToken, raw);
-            return Vec::new();
+            return uncorrelated(mux, OrphanReason::UnknownToken, &dg, src);
         };
         if !slot.gate.open() {
             mux.stats.orphan(OrphanReason::Early, raw);
@@ -249,13 +253,66 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
         mux.stats.copy_answered.fetch_add(1, Ordering::Relaxed);
         return Vec::new();
     }
+    if mux.strays.by_key() && !dg.is_response() {
+        if let Some(delivery) = keyed(mux, &mut g, raw, cid) {
+            drop(g);
+            handle_inbound(mux, &delivery, &dg, pkt);
+            return Vec::new();
+        }
+    }
     if let Some(refused) = refuse_cancel(&dg) {
         drop(g);
         mux.stats.late_answered.fetch_add(1, Ordering::Relaxed);
         return vec![(refused, src)];
     }
-    mux.stats.orphan(OrphanReason::Stray, raw);
-    Vec::new()
+    uncorrelated(mux, OrphanReason::Stray, &dg, src)
+}
+
+/// The one receiver on this socket of the live call whose key `raw`, a
+/// request on a Call-ID no dialog holds, carries, that Call-ID made the
+/// receiver's dialog; `None` where no call holds the key, the call takes no
+/// leg yet, or it has several receivers here (a leg only a picker or a
+/// claim tells apart).
+fn keyed(
+    mux: &MuxSocket,
+    g: &mut SocketRegistry,
+    raw: &[u8],
+    cid: Option<&str>,
+) -> Option<Delivery> {
+    let token = g.token_of(mux.correlation.token(raw)?);
+    let slot = g.by_token.get(&token).filter(|slot| slot.gate.open())?;
+    let [receiver] = slot.receivers.as_slice() else { return None };
+    let keyset = receiver.keyset.clone();
+    let delivery = Delivery {
+        caller: false,
+        queue: receiver.queue.clone(),
+        drop: receiver.drop.clone(),
+        txns: receiver.txns.clone(),
+        taps: receiver.taps.clone(),
+        invites: None,
+        answers: receiver.answers.clone(),
+    };
+    if let Some(cid) = cid {
+        let cid: Arc<str> = cid.into();
+        keyset.lock().unwrap().push(Key::CallId(cid.clone()));
+        g.by_call_id.insert(cid, delivery.clone());
+    }
+    Some(delivery)
+}
+
+/// `dg`, which reaches no call, counted an orphan for `reason`, and refused
+/// to its source where the mux refuses what reaches no call.
+fn uncorrelated(
+    mux: &MuxSocket,
+    reason: OrphanReason,
+    dg: &Datagram<'_>,
+    src: SocketAddr,
+) -> Vec<(Arc<[u8]>, SocketAddr)> {
+    mux.stats.orphan(reason, dg.raw());
+    if !mux.strays.refused() {
+        return Vec::new();
+    }
+    super::strays::refusal(dg).map(|refused| vec![(refused, src)]).unwrap_or_default()
 }
 
 /// Hand one resolved-to-a-call datagram to the app: apply simulated inbound loss

@@ -14,4 +14,5 @@ mod release;
 mod runtimes;
 mod stamp;
 mod strategies;
+mod strays;
 mod wire;

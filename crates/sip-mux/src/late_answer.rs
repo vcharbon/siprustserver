@@ -169,7 +169,7 @@ pub(crate) fn refuse_cancel(d: &Datagram<'_>) -> Option<Arc<[u8]>> {
 /// The To tag a response built with no dialog state gives a request whose
 /// To names none (RFC 3261 §8.2.6.2): derived from the request's Call-ID and
 /// top Via branch, so every retransmission of it draws the same tag.
-fn stateless_tag(d: &Datagram<'_>) -> String {
+pub(crate) fn stateless_tag(d: &Datagram<'_>) -> String {
     format!("{:016x}", key_of((d.id().call_id, d.id().branch, "stateless")))
 }
 

@@ -105,6 +105,7 @@ mod rtt;
 #[cfg(test)]
 mod runtime_tests;
 mod stats;
+mod strays;
 mod tally;
 mod taps;
 
@@ -128,6 +129,7 @@ use late_final::SentInvites;
 use loss::DropModel;
 use registry::SocketRegistry;
 use retransmit::CallTxns;
+use strays::Strays;
 use taps::Taps;
 
 use std::collections::HashMap;
@@ -297,6 +299,8 @@ pub(crate) struct MuxSocket {
     /// The shared loadgen clock — stamps inbound `UdpPacket::arrival_ms` (ordering
     /// hint only; `seq` is the authority) so the mux reads no raw `SystemTime`.
     pub(crate) clock: Clock,
+    /// What the mux does with a request that reaches no known dialog.
+    pub(crate) strays: Arc<Strays>,
     _dispatcher: JoinHandle<()>,
 }
 
@@ -316,6 +320,8 @@ pub struct MuxCore {
     /// Mints each receiver's bind id, the identity its endpoint's leave
     /// matches.
     bind_seq: AtomicU64,
+    /// What every socket does with a request that reaches no known dialog.
+    strays: Arc<Strays>,
     _reaper: JoinHandle<()>,
 }
 
@@ -376,6 +382,7 @@ impl MuxCore {
         clock: Clock,
     ) -> std::io::Result<Arc<Self>> {
         let stats = Arc::new(MuxStats::new(orphan_sample_cap));
+        let strays = Arc::new(Strays::default());
         let mut endpoints = HashMap::new();
         let mut bound = HashMap::new();
         for spec in specs {
@@ -401,6 +408,7 @@ impl MuxCore {
                     queue_max,
                     stats: stats.clone(),
                     clock,
+                    strays: strays.clone(),
                     _dispatcher: dispatcher,
                 }
             });
@@ -422,6 +430,7 @@ impl MuxCore {
             cooling,
             call_seq: AtomicU64::new(0),
             bind_seq: AtomicU64::new(0),
+            strays,
             _reaper: reaper,
         }))
     }
@@ -489,6 +498,26 @@ impl MuxCore {
     /// refused (`false`).
     pub fn on_orphan(&self, observer: impl Fn(&str, &[u8]) + Send + Sync + 'static) -> bool {
         self.stats.observe_orphans(Box::new(observer))
+    }
+
+    /// From now on, a request of any method on a Call-ID that neither a
+    /// dialog of the socket nor a released call's hold-back takes reaches
+    /// the live call whose key it carries, as an initial INVITE does: where that call
+    /// has one receiver on the socket and takes legs, the request is
+    /// delivered to it and its Call-ID becomes that receiver's dialog. Off
+    /// by default: such a request is an orphan.
+    pub fn route_by_key(&self) {
+        self.strays.route_by_key();
+    }
+
+    /// From now on, a request that reaches no call and no hold-back draws
+    /// the response of a UA that knows no such call: a `404` outside a
+    /// dialog, a `481` inside one, nothing to an ACK; it is still counted
+    /// and observed as the orphan it is. Off by default: it draws nothing.
+    /// Beside [`route_by_key`](Self::route_by_key), a request bearing a
+    /// live call's key reaches that call and is never refused.
+    pub fn refuse_uncorrelated(&self) {
+        self.strays.refuse();
     }
 
     /// All bound endpoint addresses (handy for tests).
