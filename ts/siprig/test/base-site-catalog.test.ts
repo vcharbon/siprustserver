@@ -2,7 +2,8 @@
  * The lanes the base's site lists (`base-site-catalog.ts`): those a campaign
  * run of the named pack reads, the named workspace's in place of the pack's,
  * the first one the site's default lane, the pack's title its title; with no
- * pack named, no lane and the title "siprig"; a refused manifest fails it.
+ * pack named, no lane and the title "siprig"; a refused lane file or preparer
+ * leaves it no lane; a refused manifest fails it.
  */
 import { NodeServices } from "@effect/platform-node"
 import * as Effect from "effect/Effect"
@@ -90,6 +91,20 @@ describe("the lanes the base's site lists", () => {
 
   it("are none where no pack is named, the site titled siprig", async () => {
     expect(await listed({})).toEqual({ title: "siprig", lanes: [], defaultLane: "" })
+  })
+
+  it("are none where a lane file or a preparer of the pack is refused, the site still titled by its manifest", async () => {
+    const workspace = dir({ "lanes/of-the-workspace.toml": lane("192.0.2.20:5272"), "lanes/broken.toml": `schema = "lane.v1"\n` })
+    expect(await listed({ SIPRIG_PACK: PACK, SIPRIG_WORKSPACE: workspace })).toEqual({
+      title: "a pack the site lists the lanes of",
+      lanes: [],
+      defaultLane: ""
+    })
+    const preparer = dir({
+      "lanes/of-the-workspace.toml": lane("192.0.2.20:5272"),
+      "preparers/bare/preparer.toml": `schema = "preparer.v1"\nname = "bare"\nneeds = []\n[run]\nprepare = "./prepare"\n`
+    })
+    expect(await listed({ SIPRIG_PACK: PACK, SIPRIG_WORKSPACE: preparer })).toMatchObject({ lanes: [] })
   })
 
   it("refuse the site where the pack's manifest does not read", async () => {

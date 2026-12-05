@@ -8,6 +8,8 @@
  * launches, so the store holds the capture in its population and its cut
  * with no further step. A drop stated at an anonymised level is refused by
  * the inbox job, the base shipping no anonymiser, its file kept in the inbox.
+ * Over a workspace whose lane file is refused, the site still starts, lists
+ * no lane and says why in its log.
  *
  * The suite builds and drops its OWN database (`@sip/store/test-server`).
  */
@@ -96,5 +98,18 @@ describe.skipIf(!served || skipping)("the base's site, its lanes and a drop", ()
     expect(fs.readFileSync(log[0]!.log, "utf8")).toContain("the base ships no anonymiser")
     expect(fs.readdirSync(path.join(placed.workspace, "inbox"))).toContain(ANONYMISED)
     expect(fs.existsSync(path.join(placed.workspace, "pcaps", ANONYMISED))).toBe(false)
+  })
+
+  it("starts over a workspace whose lane file is refused, listing no lane and saying why in its log", async () => {
+    await site?.stop()
+    fs.writeFileSync(path.join(placed.workspace, "lanes", "broken.toml"), `schema = "lane.v1"\n`)
+    const restarted = path.join(work, "restarted")
+    fs.mkdirSync(restarted)
+    site = await siteOn(placed, restarted)
+    const answer = (await (await fetch(`${site.origin}/api/lanes`)).json()) as { readonly lanes: ReadonlyArray<unknown> }
+    expect(answer.lanes).toEqual([])
+    const log = fs.readFileSync(path.join(restarted, "site.log"), "utf8")
+    expect(log).toContain("the site lists no lane:")
+    expect(log).toContain("broken.toml")
   })
 })

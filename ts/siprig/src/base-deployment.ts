@@ -89,8 +89,8 @@ export const seamsOrDefaultsOf = (served: Served | undefined, env: NodeJS.Proces
     )
     : seamsOf(served, env)
 
-/** The corpus seams the base states for `served`, over `env`'s binaries. */
-export const seamsOf = (served: Served, env: NodeJS.ProcessEnv) =>
+/** The corpus seams the base states for `served`, over `env`'s binaries, the pack's lanes' seams `lanes` (`base-corpus-lanes.ts`). */
+export const seamsOf = (served: Served, env: NodeJS.ProcessEnv, lanes = BaseCorpusLanes.layerOf(served, env, CHECKOUT)) =>
   Layer.unwrap(
     Effect.map(derivationOf(served.workspace), (derivation) =>
       Layer.mergeAll(
@@ -99,11 +99,30 @@ export const seamsOf = (served: Served, env: NodeJS.ProcessEnv) =>
         ExtractionIdentity.layer,
         BaseTools.layerOf(BaseTools.placesOf(env, CHECKOUT, BaseLauncher.TSX, served.workspace, derivation)),
         BaseLauncher.layerOf(CHECKOUT),
-        BaseCorpusLanes.layerOf(served, env, CHECKOUT),
+        lanes,
         Boxing.layer,
         CaseLayout.layer,
         Tracker.layer
       ))
+  )
+
+/** The lanes' seams of a deployment whose pack's lanes do not load: their defaults. */
+const NO_LANES = Layer.mergeAll(CellHost.layer, Collectors.layer, LaneHosting.layer)
+
+/**
+ * The corpus seams the base's site stands on for `served` ({@link seamsOrDefaultsOf}):
+ * where the pack's lane catalog, a preparer or a delta list is refused, the
+ * lanes' defaults, the refusal said in one line, so the site starts with no
+ * lane (`base-site-catalog.ts`) and a job it starts refuses on its own.
+ */
+export const siteSeamsOf = (served: Served | undefined, env: NodeJS.ProcessEnv) =>
+  served === undefined ? seamsOrDefaultsOf(served, env) : seamsOf(
+    served,
+    env,
+    Layer.catch(
+      BaseCorpusLanes.layerOf(served, env, CHECKOUT),
+      (refused) => Layer.unwrap(Effect.as(Effect.logWarning(`the site's corpus seams run on no lane: ${refused.message}`), NO_LANES))
+    )
   )
 
 /** The store `DATABASE_URL` names under the store's binding, refused while a migration is pending, and its population. */
