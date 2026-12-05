@@ -113,6 +113,81 @@ async fn a_cooling_further_key_holds_its_next_call_back() {
     assert_eq!(scene.core.registry_size(), 0);
 }
 
+/// A call that ended not clean, its leg never taken, releases its keys not
+/// clean before its endpoint drops. A bind claiming its number or its further
+/// key, as a token or as a further key, is held back until the hold passed,
+/// so the new leg the system dials late on its number reaches no call. Then a
+/// call binds both keys and takes a leg on one; it ends clean, and its keys
+/// are free at once.
+#[tokio::test(start_paused = true)]
+async fn a_call_released_not_clean_holds_each_of_its_keys_back_until_the_hold_passed() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let both = || CallRouting::new("5550301").key("5550302");
+    let ended = scene.core.network(both().leg(called(), "bob"));
+    let bob = ended.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    ended.release_keys(false);
+    drop((bob, ended));
+
+    let claims = [
+        CallRouting::new("5550301"),
+        CallRouting::new("5550302"),
+        CallRouting::new("5550399").key("5550301"),
+        CallRouting::new("5550398").key("5550302"),
+    ];
+    for routing in claims {
+        let net = scene.core.network(routing.leg(called(), "carol"));
+        let held = net.bind_udp(BindUdpOpts::new(called(), 16)).await.err().expect("a cooling key");
+        assert_eq!(held.reason, BindErrorReason::HeldBack);
+    }
+    assert_eq!(scene.core.registry_size(), 0, "a held-back call holds no key");
+    scene.sut_send(&invite_to_called("5550301", TO, "late@192.0.2.1", ""), called()).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(scene.core.stats().orphan_unknown_token.load(Relaxed), 1, "the late leg");
+
+    tokio::time::sleep(sip_mux::RELEASE_HOLD).await;
+    let next = scene.core.network(both().leg(called(), "bob"));
+    let bob = next.bind_udp(BindUdpOpts::new(called(), 16)).await.expect("the hold passed");
+    let on_key = invite_to_called("5550302", TO, "next@192.0.2.1", "");
+    scene.sut_send(&on_key, called()).await;
+    assert_eq!(call_id(&recv(bob.as_ref()).await), call_id(&on_key));
+    answer_and_hang_up(&scene, bob.as_ref(), &on_key).await;
+    next.release_keys(true);
+    drop((bob, next));
+
+    let again = scene.core.network(CallRouting::new("5550302").leg(called(), "dave"));
+    let dave = again.bind_udp(BindUdpOpts::new(called(), 16)).await.expect("released clean");
+    drop((dave, again));
+    assert_eq!(scene.core.registry_size(), 0);
+}
+
+/// A call refused a key another call holds releases nothing, not even not
+/// clean: the holder's key, released clean as its call ended, binds again at
+/// once, and so does the refused call's own number.
+#[tokio::test(start_paused = true)]
+async fn a_call_refused_its_keys_releases_none_of_them() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let holder = scene.core.network(CallRouting::new("5550311").leg(called(), "bob"));
+    let bob = holder.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    let refused =
+        scene.core.network(CallRouting::new("5550312").key("5550311").leg(called(), "carol"));
+    let taken = refused.bind_udp(BindUdpOpts::new(called(), 16)).await.err().expect("a held key");
+    assert_eq!(taken.reason, BindErrorReason::AlreadyBound);
+    refused.release_keys(false);
+    holder.release_keys(true);
+    drop((bob, holder));
+
+    let next = scene.core.network(CallRouting::new("5550311").key("5550312").leg(called(), "dave"));
+    let dave = next.bind_udp(BindUdpOpts::new(called(), 16)).await.expect("no key cools");
+    let leg = invite_to_called("5550312", TO, "next@192.0.2.1", "");
+    scene.sut_send(&leg, called()).await;
+    assert_eq!(call_id(&recv(dave.as_ref()).await), call_id(&leg));
+    answer_and_hang_up(&scene, dave.as_ref(), &leg).await;
+    assert_eq!(scene.orphans(), 0, "{:?}", scene.core.stats().samples());
+    next.release_keys(true);
+    drop((dave, next));
+    assert_eq!(scene.core.registry_size(), 0);
+}
+
 /// A call whose legs never arrive is reaped with every key it holds: its
 /// numbers route nowhere after, and nothing of it stays registered.
 #[tokio::test(start_paused = true)]

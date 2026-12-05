@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::super::retransmit::CallTxns;
@@ -14,7 +14,33 @@ use super::super::taps::{CopyTap, WireTap};
 use super::super::{routing, CallGate, CallRouting, MuxCore, TargetedDrop};
 use super::MuxNetwork;
 
+/// How a call's binds were answered on its keys: granted on some socket (a
+/// slot made with them), refused on some (cooling, or another call's).
+#[derive(Default)]
+pub(crate) struct KeyBind {
+    pub(crate) granted: AtomicBool,
+    pub(crate) refused: AtomicBool,
+}
+
 impl MuxNetwork {
+    /// Release the call's keys, its token and each further key, as the call
+    /// ends and before its endpoints drop: once they dropped, the keys are
+    /// free to the next bind. `clean`: the call ended with no leg outstanding
+    /// at the system (every leg's exchanges completed), so its keys are free
+    /// at once. Otherwise each key cools for [`RELEASE_HOLD`](crate::RELEASE_HOLD):
+    /// a bind claiming one meanwhile is refused `HeldBack`, so a new leg the
+    /// system dials late for this call reaches no later call. A call refused
+    /// its keys and never granted them releases nothing: they are another
+    /// call's.
+    pub fn release_keys(&self, clean: bool) {
+        let refused = self.key_bind.refused.load(Ordering::Relaxed);
+        if refused && !self.key_bind.granted.load(Ordering::Relaxed) {
+            return;
+        }
+        let keys = std::iter::once(&self.token).chain(&self.keys).map(String::as_str);
+        self.core.release(keys, clean);
+    }
+
     /// Duplicate and hold back the datagrams this network's endpoints send
     /// ([`NetFaults`](crate::NetFaults)).
     pub fn with_faults(mut self, faults: crate::NetFaults) -> Self {
@@ -115,6 +141,7 @@ impl MuxCore {
             dispense,
             pickers: routing.pickers,
             cursor: Mutex::new(HashMap::new()),
+            key_bind: KeyBind::default(),
             gate: Arc::new(CallGate {
                 open_from_bind: routing.open_from_bind,
                 ..Default::default()

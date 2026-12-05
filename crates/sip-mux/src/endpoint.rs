@@ -52,6 +52,8 @@ pub struct MuxNetwork {
     pub(super) cursor: Mutex<HashMap<SocketAddr, usize>>,
     /// This call's caller state, shared by its caller endpoint and its slots.
     pub(super) gate: Arc<CallGate>,
+    /// How the call's binds were answered on its keys.
+    pub(super) key_bind: network::KeyBind,
     /// Per-call simulated packet-loss rate applied to every endpoint bound on
     /// this network (0 = off). Each endpoint gets its own RNG seeded off
     /// `drop_seed` so alice/bob/charlie drop independently.
@@ -179,11 +181,13 @@ impl SignalingNetwork for MuxNetwork {
             let fresh = !g.by_token.contains_key(&token);
             if fresh {
                 if let Some(refused) = self.keys_refused(&g, mux, opts.addr) {
+                    self.key_bind.refused.store(true, Ordering::Relaxed);
                     return Err(refused);
                 }
                 for key in &self.keys {
                     g.aliases.insert(key.clone(), token.clone());
                 }
+                self.key_bind.granted.store(true, Ordering::Relaxed);
             }
             let pending_ttl = self.core.pending_ttl;
             let slot = match g.by_token.entry(token.clone()) {
@@ -195,6 +199,7 @@ impl SignalingNetwork for MuxNetwork {
                         // From-user correlation) fails HERE, before any leg
                         // could be misdelivered.
                         mux.stats.token_collision.fetch_add(1, Ordering::Relaxed);
+                        self.key_bind.refused.store(true, Ordering::Relaxed);
                         return Err(BindError {
                             reason: BindErrorReason::AlreadyBound,
                             addr: opts.addr,

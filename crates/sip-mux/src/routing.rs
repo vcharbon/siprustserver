@@ -77,7 +77,7 @@ impl CallRouting {
     /// earlier call on the same key. A call open from its bind takes that leg,
     /// whatever its caller sent first, or if it sends nothing; a key it
     /// reuses then holds an earlier call's legs back only while it cools
-    /// ([`MuxCore::release_key`](crate::MuxCore::release_key)).
+    /// ([`MuxNetwork::release_keys`](crate::MuxNetwork::release_keys)).
     pub fn open_from_bind(mut self) -> Self {
         self.open_from_bind = true;
         self

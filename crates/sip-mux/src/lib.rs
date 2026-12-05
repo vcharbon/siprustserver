@@ -52,15 +52,35 @@
 //!   first INVITE; a leg before it is an `early` orphan. A call open from its
 //!   bind ([`CallRouting::open_from_bind`]) takes such a leg: a new leg of an
 //!   earlier call on its keys is then held back by the key's cooling alone;
-//! - a from-user key whose call ended not ok cools for [`RELEASE_HOLD`]
-//!   ([`MuxCore::release_key`]); a bind claiming it meanwhile fails with
-//!   `BindErrorReason::HeldBack`, checked under the registry lock in the step
-//!   that would claim it. A key whose call ended ok is reusable at once;
+//! - a key whose call ended not clean cools for [`RELEASE_HOLD`]
+//!   ([`MuxNetwork::release_keys`] for every key of a call,
+//!   [`MuxCore::release_key`] for one); a bind claiming it meanwhile fails
+//!   with `BindErrorReason::HeldBack`, checked under the registry lock in the
+//!   step that would claim it. A key whose call ended clean is reusable at
+//!   once;
 //! - a released Call-ID keeps, for the same hold, the finals its agent sent:
 //!   a retransmitted request draws its final again (`late_answer`).
 //!
 //! A new INVITE on a Call-ID a caller owns (a SUT reusing the dialog's Call-ID
 //! for a new leg, against RFC 3261 §8.1.1.4) is a `call_id_reuse` orphan.
+//!
+//! # What a user of the mux holds to
+//!
+//! - **A call that did not end clean releases its keys not clean.** The
+//!   Call-ID hold stops only what reuses an ended dialog's Call-ID. A new leg
+//!   the SUT dials late for an ended call carries a new Call-ID and, on a
+//!   reused key, reaches the key's next holder. A call whose every leg ended
+//!   by completed exchanges releases clean; any other releases not clean
+//!   ([`MuxNetwork::release_keys`]) before its endpoints drop, and a bind
+//!   refused `HeldBack` waits for the hold to pass, then binds again.
+//! - **A user that picks each leg itself binds one receiver per address per
+//!   call, with no claim and no picker.** The mux then picks the call and the
+//!   user the leg within it: a claim matches a prefix of the leg's
+//!   Request-URI user and fires once.
+//! - **Behind a SUT that keeps the Call-ID (a proxy), callers and called
+//!   parties bind on separate sockets.** On one socket a Call-ID reaches one
+//!   dialog, the caller's: the called side's leg on that Call-ID is a
+//!   `call_id_reuse` orphan.
 //!
 //! Recording sits *after* the UDP/demux layer, per sampled call: the existing
 //! `AgentBinder::with_network(mux, …, record)` wraps a per-call endpoint with
@@ -406,11 +426,19 @@ impl MuxCore {
     /// may leave a leg outstanding at the SUT, so its key cools for
     /// [`RELEASE_HOLD`]; a clean call leaves none, so its key is free at once.
     pub fn release_key(&self, key: &str, clean: bool) {
+        self.release([key], clean);
+    }
+
+    /// [`release_key`](Self::release_key) for each of `keys`, under one lock.
+    pub(crate) fn release<'a>(&self, keys: impl IntoIterator<Item = &'a str>, clean: bool) {
         let mut g = self.cooling.lock().unwrap();
-        if clean {
-            g.remove(key);
-        } else {
-            g.insert(key.to_string(), Instant::now() + RELEASE_HOLD);
+        let deadline = Instant::now() + RELEASE_HOLD;
+        for key in keys {
+            if clean {
+                g.remove(key);
+            } else {
+                g.insert(key.to_string(), deadline);
+            }
         }
     }
 
