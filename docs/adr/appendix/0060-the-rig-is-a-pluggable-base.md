@@ -495,6 +495,7 @@ order  = 10
 lifecycle = "standing"         # managed | standing
 exclusive = false
 up = "…"                       # how a standing system is brought up, said when its ingress is silent
+probe = true                   # a standing lane only: whether its system is probed before any call
 [[target.chain]]               # the target's elements in order, the caller's side first
 name = "b2bua"
 caller_side = "192.0.2.10:5060"  # where it takes SIP from each side: a real lane only
@@ -603,10 +604,17 @@ base's hosted lane:
   (`[target.called] addresses`), its system routes each call there by its own configuration:
   the cell's lane block states `routes_itself`, and no dial carries `X-Api-Call`. With ports
   the OS places, every dial carries it, the one routing datum such a system can read.
-- **Probes** its system before any call: where this host binds its ingress, or its called side
-  where apart, and nothing is bound there, the batch is refused naming the address and the
-  lane's `up`. An address of another host passes unprobed; a system down there shows as its
-  cells' calls failing.
+- **Probes** its system before any call: where its ingress, or its called side where apart, is
+  an address of this host and nothing is bound there, the batch is refused naming the address
+  and the lane's `up`. An address is this host's as the loopback preflight decides it: a
+  loopback or unspecified one, or one the route lookup answers from itself (a UDP socket
+  connected to it states it as its local address); a bind is no answer, since under
+  `ip_nonlocal_bind` a socket binds any address. An address of another host is not probed: a
+  system down there shows as its cells' calls timing out. `[sip] probe = false`, a key of a
+  standing lane alone (refused on a managed one), turns the probe off: nothing is probed, and a
+  system that is down shows as its cells' calls failing, the first cell's first. It exists for a system reached through
+  address translation alone (a container published with no userland proxy), which holds no
+  socket on this host at the address the lane states, so the probe would refuse it healthy.
 - **Still runs** each cell's steps, the RFC audit of the endpoints' wire, the media plane where
   its chain carries media, and every collector the pack or the workspace wires on it by its
   parts, as on any lane: the hooks for a standing system's logs or records are the pack's.

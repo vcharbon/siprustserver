@@ -302,6 +302,21 @@ describe("the lanes of a root", () => {
       .toBeUndefined()
   })
 
+  it("reads whether a standing lane's system is probed, and refuses the key on a managed lane", async () => {
+    const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
+    const stating = (lifecycle: string, probe: string) =>
+      REAL("none").replace(`lifecycle = "standing"\n`, `lifecycle = "${lifecycle}"\nprobe = ${probe}\n`)
+    const { lanes } = await lanesOf(workspace({ "lanes/one.toml": stating("standing", "false") }))
+    expect(lanes.map((lane) => [lane.id, lane.lane.sip?.probe])).toEqual([["one", false]])
+    expect(await reasonOf(stating("standing", "true"))).toBeUndefined()
+    for (const probe of ["false", "true"]) {
+      expect(await reasonOf(stating("managed", probe))).toBe(
+        "sip.probe: the base stands a managed lane's system itself: only a standing lane states whether it is probed"
+      )
+    }
+    expect(await reasonOf(stating("standing", `"no"`))).toMatch(/^sip\.probe: /)
+  })
+
   it("refuses a port over 65535 wherever a lane names a socket address", async () => {
     const reasonOf = async (text: string) => (await refusalOf(workspace({ "lanes/one.toml": text })))?.reason
     expect(await reasonOf(REAL("none").replace(`caller_side = "192.0.2.10:5060"`, `caller_side = "192.0.2.10:70000"`))).toBe(

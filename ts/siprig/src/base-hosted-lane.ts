@@ -11,8 +11,9 @@
  * there) and where its operator routes listen; the base stands one runner
  * per batch on the lane's ingress, its element's caller side. A `standing`
  * lane's system is one the base neither starts nor stops, attached to as
- * found once something takes SIP at its addresses
- * ({@link standingRefusalOf}). It names a `b2bua-runner` part only where its
+ * found once something takes SIP at those of its addresses this host holds
+ * ({@link standingRefusalOf}), or unprobed where its `[sip] probe` is
+ * `false`. It names a `b2bua-runner` part only where its
  * system publishes those gauges: naming none, the batch's end asks the
  * system for nothing, and no cell has a `cleanup` line.
  *
@@ -166,12 +167,12 @@ export const capturePartOf = (lane: LaneView.Hosted): Result.Result<FilePart | u
 /** The host of `address` (`ip:port`, an IPv6 one bracketed), unbracketed. */
 const hostOf = (address: string): string => address.slice(0, address.lastIndexOf(":")).replace(/^\[(.*)\]$/, "$1")
 
+/** Whether `host` is the unspecified address, IPv4's or IPv6's. */
+const unspecifiedHost = (host: string): boolean =>
+  isIPv4(host) ? host.split(".").every((octet) => Number(octet) === 0) : isIPv6(host) && host.split(":").every((group) => /^0*$/.test(group))
+
 /** Whether the host of `address` (`ip:port`, an IPv6 one bracketed) is the unspecified address. */
-const unspecified = (address: string): boolean => {
-  const host = hostOf(address)
-  if (isIPv4(host)) return host.split(".").every((octet) => Number(octet) === 0)
-  return isIPv6(host) && host.split(":").every((group) => /^0*$/.test(group))
-}
+const unspecified = (address: string): boolean => unspecifiedHost(hostOf(address))
 
 /** The `cdr-file` part `lane` names, none where it names none, or why the base cannot set it. */
 export const cdrPartOf = (lane: LaneView.Hosted) => filePartOf(lane, CDR)
@@ -262,18 +263,65 @@ export const calledSideRefusalOf = (lane: LaneView.Hosted): Effect.Effect<string
 }
 
 /**
- * Why the base does not drive `lane`, a standing lane, or null: at one of
- * the addresses its system takes SIP at (its ingress, and its called side
- * where apart), this host binds and nothing is bound, so the system is down
- * and no call of a cell would reach it. An address this host cannot bind at
- * is the system's on another host and passes unprobed. The refusal names
- * the address and the lane's `[sip] up` where it states one.
+ * Whether `host` is an address of this host: a loopback or unspecified
+ * address, or one the route lookup answers from `host` itself (a UDP socket
+ * connected to it states `host` as its local address). A bind is no answer:
+ * under `ip_nonlocal_bind` a socket binds any address. The rule of
+ * `pivot-replay`'s loopback preflight (`lanes/preflight.rs` `held_here`).
  */
-export const standingRefusalOf = (lane: LaneView.Hosted): Effect.Effect<string | null> =>
+export const heldHere = (host: string): Effect.Effect<boolean> => {
+  if (isLoopback(host) || unspecifiedHost(host)) return Effect.succeed(true)
+  return Effect.callback<boolean>((resume) => {
+    const socket = createSocket(isIPv6(host) ? "udp6" : "udp4")
+    let answered = false
+    const answer = (held: () => boolean) => {
+      if (answered) return
+      answered = true
+      let local = false
+      try {
+        local = held()
+      } catch {
+        local = false
+      }
+      socket.close(() => resume(Effect.succeed(local)))
+    }
+    socket.once("error", () => answer(() => false))
+    socket.connect(DISCARD_PORT, host, (error?: Error | null) =>
+      answer(() => (error === undefined || error === null) && socket.address().address === host))
+  })
+}
+
+/** The port the route lookup of {@link heldHere} connects to; no datagram is sent. */
+const DISCARD_PORT = 9
+
+/** Whether `host` is a loopback address, IPv4's `127.0.0.0/8` or IPv6's `::1`. */
+const isLoopback = (host: string): boolean =>
+  isIPv4(host) ? host.split(".")[0] === "127" : isIPv6(host) && /^(0*:)*:?0*1$/.test(host)
+
+/** How the base probes a standing lane's addresses: which are this host's ({@link heldHere}), and which of those a socket is bound at ({@link boundAt}). */
+export interface StandingProbe {
+  readonly heldHere: (host: string) => Effect.Effect<boolean>
+  readonly boundAt: (address: string) => Effect.Effect<boolean, Error>
+}
+
+/** The probe of this host. */
+export const HOST_PROBE: StandingProbe = { heldHere, boundAt }
+
+/**
+ * Why the base does not drive `lane`, a standing lane, or null: one of the
+ * addresses its system takes SIP at (its ingress, and its called side where
+ * apart) is this host's ({@link heldHere}) and nothing is bound there, so the
+ * system is down and no call of a cell would reach it. An address of another
+ * host is not probed: a system down there shows as its cells' calls timing
+ * out. The refusal names the address and the lane's `[sip] up` where it
+ * states one.
+ */
+export const standingRefusalOf = (lane: LaneView.Hosted, probe: StandingProbe = HOST_PROBE): Effect.Effect<string | null> =>
   Effect.gen(function*() {
     const called = LaneView.calledSideApart(lane.chain)
     for (const address of called === undefined ? [lane.sip.ingress] : [lane.sip.ingress, called]) {
-      const bound = yield* boundAt(address).pipe(Effect.orElseSucceed(() => true))
+      if (!(yield* probe.heldHere(hostOf(address)))) continue
+      const bound = yield* probe.boundAt(address).pipe(Effect.orElseSucceed(() => true))
       if (bound) continue
       const up = lane.loaded.lane.sip?.up
       return `${lane.id}: nothing takes SIP at ${address}: its system is standing, and the rig starts none — ` +
@@ -369,15 +417,22 @@ export const standBatch = (replay: string, lane: LaneView.Hosted, under: string)
   })
 
 /**
+ * Whether the base probes `lane`'s standing system before any call
+ * ({@link standingRefusalOf}): unless its `[sip] probe` is `false`.
+ */
+export const probesStanding = (lane: LaneView.Hosted): boolean => lane.loaded.lane.sip?.probe !== false
+
+/**
  * The runner of a managed `lane` stood for a batch, logging where its part
  * says or under `under`; stopped again, and the stand failed, where the base
  * does not drive it once ready ({@link calledSideRefusalOf}). A standing
  * lane's system attached to as found, the stand failed before any call where
- * it is down ({@link standingRefusalOf}).
+ * it is down ({@link standingRefusalOf}), unless the lane states it is not
+ * probed ({@link probesStanding}).
  */
 export const standSut = (runner: string, lane: LaneView.Hosted, under: string, variables?: Readonly<Record<string, string>>) =>
   lane.sip.lifecycle === "standing"
-    ? Effect.flatMap(standingRefusalOf(lane), (why) =>
+    ? Effect.flatMap(probesStanding(lane) ? standingRefusalOf(lane) : Effect.succeed(null), (why) =>
       why === null ? Sut.stand(sutPackOf(runner), lane, under, variables) : Effect.fail(new Error(why)))
     : Effect.flatMap(Sut.stand(sutPackOf(runner), lane, under, variables), (held) =>
       Effect.flatMap(calledSideRefusalOf(lane), (why) =>

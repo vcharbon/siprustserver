@@ -6,9 +6,11 @@
  * The runner is a stand-in that prints the ready line, binds nothing and
  * runs until killed, its pid written where the test reads it. A standing
  * lane's system is attached to as found, no runner started: refused at once,
- * naming the address and how to bring it up, where this host binds its
- * address and nothing is bound there; attached where a socket holds it or
- * where the address is another host's.
+ * naming the address and how to bring it up, where its address, or its
+ * called side where apart, is this host's by the route lookup and nothing is
+ * bound there; attached where a socket holds it, where the address is
+ * another host's whatever a bind there would say, and where the lane states
+ * it is not probed.
  */
 import { NodeServices } from "@effect/platform-node"
 import type { LaneView } from "@sip/rig"
@@ -20,7 +22,15 @@ import { tmpdir } from "node:os"
 import * as path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import { freeAddresses } from "../../reference-pack/test/hosted-workspace.ts"
-import { calledSideRefusalOf, RUNNER_PART, standSut } from "../src/base-hosted-lane.ts"
+import {
+  calledSideRefusalOf,
+  heldHere,
+  HOST_PROBE,
+  RUNNER_PART,
+  type StandingProbe,
+  standingRefusalOf,
+  standSut
+} from "../src/base-hosted-lane.ts"
 
 const INGRESS = "127.0.0.1:5160"
 const PART = { metrics: "127.0.0.1:9161", admin: "127.0.0.1:9162" }
@@ -35,15 +45,29 @@ const laneOf = (calledSide: string): LaneView.Hosted => ({
   loaded: { parts: new Map([[RUNNER_PART, { kind: RUNNER_PART, name: "lab", file: "targets/b2bua-runner/lab.toml", value: PART }]]) }
 }) as unknown as LaneView.Hosted
 
-/** A standing lane of the base whose system takes SIP at `ingress`, naming no part, stating how to bring it up. */
-const standingOf = (ingress: string): LaneView.Hosted => ({
+/**
+ * A standing lane of the base whose system takes SIP at `ingress` from the
+ * caller's side and at `called` from the called side, naming no part,
+ * stating how to bring it up and, where `probe` is stated, whether it is
+ * probed.
+ */
+const standingOf = (ingress: string, called = ingress, probe?: boolean): LaneView.Hosted => ({
   kind: "hosted",
   id: "reference",
   backendMode: "none",
-  chain: { elements: [{ name: "b2bua", caller_side: ingress, called_side: ingress, media: false, call_id: "replaced" }], media: false },
+  chain: { elements: [{ name: "b2bua", caller_side: ingress, called_side: called, media: false, call_id: "replaced" }], media: false },
   sip: { lifecycle: "standing", ingress, description: "reference" },
-  loaded: { lane: { sip: { lifecycle: "standing", up: "start the system under test by hand" } }, parts: new Map() }
+  loaded: {
+    lane: { sip: { lifecycle: "standing", up: "start the system under test by hand", ...(probe === undefined ? {} : { probe }) } },
+    parts: new Map()
+  }
 }) as unknown as LaneView.Hosted
+
+/** The refusal `standingRefusalOf` answers for `lane` where the host's probe is `probe`. */
+const refusedWith = (lane: LaneView.Hosted, probe: StandingProbe) => Effect.runPromise(standingRefusalOf(lane, probe))
+
+/** A probe on which every address is this host's, a bind at it answering `bound`. */
+const everyHostHere = (bound: boolean): StandingProbe => ({ heldHere: () => Effect.succeed(true), boundAt: () => Effect.succeed(bound) })
 
 /** A UDP socket held on loopback at a port the OS places: its address, and its release. */
 const held = async (): Promise<{ readonly address: string; readonly release: () => Promise<void> }> => {
@@ -148,6 +172,50 @@ describe("the guard on a hosted lane taking each side at an address of its own",
     } finally {
       await socket.release()
     }
+  })
+
+  it("holds a loopback or unspecified address as this host's, and a documentation address as another host's", async () => {
+    const here = (host: string) => Effect.runPromise(heldHere(host))
+    expect(await Promise.all(["127.0.0.1", "127.0.0.2", "::1", "0.0.0.0", "::"].map(here))).toEqual([true, true, true, true, true])
+    expect(await Promise.all(["192.0.2.20", "2001:db8::20"].map(here))).toEqual([false, false])
+  })
+
+  it("probes for a listener at a standing lane's address of this host alone, whatever a bind at another host's would say", async () => {
+    const lane = (ingress: string) => standingOf(ingress)
+    for (const boundAt of [() => Effect.succeed(false), () => Effect.fail(new Error("a bind at it: EADDRNOTAVAIL"))]) {
+      const probe: StandingProbe = { heldHere: HOST_PROBE.heldHere, boundAt }
+      expect(await refusedWith(lane("192.0.2.20:5060"), probe)).toBeNull()
+    }
+    expect(await refusedWith(lane("127.0.0.1:5160"), { heldHere: HOST_PROBE.heldHere, boundAt: () => Effect.succeed(false) })).toBe(
+      "reference: nothing takes SIP at 127.0.0.1:5160: its system is standing, and the rig starts none — start the system under test by hand"
+    )
+    expect(await refusedWith(lane("127.0.0.1:5160"), everyHostHere(true))).toBeNull()
+  })
+
+  it("refuses a two-sided standing lane whose called side nothing is bound at, its caller side held, naming the called side", async () => {
+    const socket = await held()
+    const down = await free()
+    try {
+      expect(await refusedWith(standingOf(socket.address, down), HOST_PROBE)).toBe(
+        `reference: nothing takes SIP at ${down}: its system is standing, and the rig starts none — start the system under test by hand`
+      )
+      expect(await refusedWith(standingOf(socket.address, socket.address), HOST_PROBE)).toBeNull()
+    } finally {
+      await socket.release()
+    }
+  })
+
+  it("attaches to a standing lane stating it is not probed as found, nothing bound at its address, starting nothing", async () => {
+    const down = await free()
+    const { pidFile, stand } = stood(standingOf(down, down, false), "unprobed")
+    const handle = await Effect.runPromise(stand)
+    expect(handle?.metrics).toBeUndefined()
+    expect(existsSync(pidFile), "no runner was started").toBe(false)
+    await Effect.runPromise(handle!.stop)
+    const probed = await Effect.runPromise(Effect.result(stood(standingOf(down, down, true), "probed").stand))
+    expect(Result.isFailure(probed) ? probed.failure.message : "stood").toBe(
+      `reference: nothing takes SIP at ${down}: its system is standing, and the rig starts none — start the system under test by hand`
+    )
   })
 
   it("stands a runner whose called side a socket holds, and leaves it running until stopped", async () => {

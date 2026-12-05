@@ -78,7 +78,9 @@ const Sip = Schema.Struct({
   /** Whether one invocation at a time may drive it; default true. */
   exclusive: Schema.optionalKey(Schema.Boolean),
   /** What brings a standing system up when nothing takes SIP on its ingress, said where that refuses. */
-  up: Schema.optionalKey(Text)
+  up: Schema.optionalKey(Text),
+  /** Whether the base probes a standing system's addresses before any call; default true, stated on a standing lane alone. */
+  probe: Schema.optionalKey(Schema.Boolean)
 })
 
 /**
@@ -282,6 +284,9 @@ const meaningOf = (lane: LaneFile): string | undefined => {
     if (target !== undefined) return target
   } else {
     if (lane.sip === undefined) return "sip: a real lane states its SIP target"
+    if (lane.sip.lifecycle === "managed" && lane.sip.probe !== undefined) {
+      return "sip.probe: the base stands a managed lane's system itself: only a standing lane states whether it is probed"
+    }
     if (lane.backend === undefined) return "backend: a real lane states how its system reaches its backend"
     const target = realTargetOf(lane)
     if (target !== undefined) return target
