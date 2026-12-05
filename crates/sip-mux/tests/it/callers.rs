@@ -14,6 +14,9 @@ use crate::wire::{
 
 const CALLS: usize = 4;
 
+/// The Request-URI each caller dials at the system.
+const DIALLED: &str = "sip:5550100@192.0.2.1";
+
 /// The system: it relays what one side sends to the other, its own Call-ID
 /// on the called side unless it keeps the caller's.
 struct Relay {
@@ -30,7 +33,7 @@ impl Relay {
     }
 
     /// The next datagram the system takes, relayed to `to` with the Call-ID
-    /// of the other side.
+    /// of the other side; a call's INVITE is retargeted to the called socket.
     async fn relay(&self, scene: &Scene, to: SocketAddr, toward_called: bool) -> Vec<u8> {
         let taken = scene.sut_recv().await;
         let id = call_id(&taken);
@@ -40,6 +43,7 @@ impl Relay {
             id.strip_prefix("b2b-").unwrap_or(&id).to_string()
         };
         let text = String::from_utf8(taken).unwrap();
+        let text = text.replacen(&format!("{DIALLED} "), &format!("sip:5550100@{} ", called()), 1);
         let relayed = text.replace(&format!("Call-ID: {id}"), &format!("Call-ID: {other}"));
         scene.sut_send(relayed.as_bytes(), to).await;
         relayed.into_bytes()
@@ -49,7 +53,7 @@ impl Relay {
 fn caller_invite(call: usize) -> Vec<u8> {
     Request {
         method: "INVITE",
-        ruri: "sip:5550100@192.0.2.1",
+        ruri: DIALLED,
         via: callers(),
         call_id: &format!("call{call}@192.0.2.10"),
         cseq: 1,

@@ -10,8 +10,8 @@ use sip_mux::{CallRouting, Correlation};
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 
 use crate::wire::{
-    answer_and_hang_up, call_id, called, callers, first_line, in_dialog, invite_to_called, recv,
-    response, silent, sut, Request, Scene,
+    ack_of_non_2xx, answer_and_hang_up, call_id, called, callers, first_line, in_dialog,
+    invite_to_called, recv, response, silent, sut, Request, Scene,
 };
 
 /// `ep`'s out-of-dialog request `method` to the system on Call-ID `call_id`,
@@ -49,7 +49,8 @@ fn from_called(invite: &[u8], method: &str, cseq: u32, tag: &str) -> Vec<u8> {
 }
 
 /// `ep` sends `request` to the system, which answers `status`; `ep` takes the
-/// answer, and ACKs it when `request` is an INVITE.
+/// answer. An INVITE is refused (`status` 300 or above) and `ep` ACKs the
+/// refusal.
 async fn answered(scene: &Scene, ep: &dyn UdpEndpoint, request: &[u8], status: u16) {
     ep.send_to(request, sut()).await.unwrap();
     let taken = scene.sut_recv().await;
@@ -61,7 +62,8 @@ async fn answered(scene: &Scene, ep: &dyn UdpEndpoint, request: &[u8], status: u
         (call_id(request), Some(status.to_string()))
     );
     if first_line(request).starts_with("INVITE ") {
-        ep.send_to(&in_dialog(request, "ACK", 1, "s1", ep.local_addr()), sut()).await.unwrap();
+        assert!(status >= 300, "an INVITE these scenarios send is refused");
+        ep.send_to(&ack_of_non_2xx(request, &answer), sut()).await.unwrap();
         assert!(first_line(&scene.sut_recv().await).starts_with("ACK "));
     }
 }
@@ -103,24 +105,16 @@ async fn a_request_a_called_endpoint_originates_draws_its_answer() {
 
 /// A called endpoint sends an INVITE of its own and drops before its final
 /// came: the system takes the INVITE and, after the drop, sends the called
-/// socket its final `status` with the system's Contact; that final is
-/// returned.
+/// socket its final `status`; that final is returned.
 async fn invite_of_a_dropped_called_endpoint(scene: &Scene, status: u16) -> Vec<u8> {
     let net = scene.core.network(CallRouting::new("5550803").leg(called(), "bob"));
     let bob = net.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
     bob.send_to(&originated("INVITE", "own@192.0.2.20", called()), sut()).await.unwrap();
     let taken = scene.sut_recv().await;
     drop((bob, net));
-    let final_response = with_systems_contact(response(&taken, status, "s1"));
+    let final_response = response(&taken, status, "s1");
     scene.sut_send(&final_response, called()).await;
     final_response
-}
-
-/// `response` carrying the system's Contact, as a 2xx to an INVITE does.
-fn with_systems_contact(response: Vec<u8>) -> Vec<u8> {
-    let text = String::from_utf8(response).unwrap();
-    let contact = format!("Contact: <sip:ua@{}>\r\nContent-Length", sut());
-    text.replace("Content-Length", &contact).into_bytes()
 }
 
 /// RFC 3261 §17.1.1.3: the INVITE client transaction of a called endpoint
@@ -187,7 +181,7 @@ async fn a_called_endpoints_reinvite_on_its_taken_leg_is_not_held_past_the_call(
 
     bob.send_to(&from_called(&invite, "INVITE", 7, "e1"), sut()).await.unwrap();
     let taken = scene.sut_recv().await;
-    let ok = with_systems_contact(response(&taken, 200, "s1"));
+    let ok = response(&taken, 200, "s1");
     scene.sut_send(&ok, called()).await;
     assert!(first_line(&recv(bob.as_ref()).await).starts_with("SIP/2.0 200"));
     bob.send_to(&from_called(&invite, "ACK", 7, "e1"), sut()).await.unwrap();

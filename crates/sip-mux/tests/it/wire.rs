@@ -145,18 +145,64 @@ pub fn invite_to_called(user: &str, to_user: &str, call_id: &str, extra: &str) -
 }
 
 /// The response `status` to `request`, its To tagged `tag` when it has none.
+/// A 2xx to an INVITE carries the responder's Contact, at the address the
+/// request's Request-URI names (RFC 3261 §13.3.1.4); a 2xx to a REGISTER
+/// lists the binding the request made (§10.3).
 pub fn response(request: &[u8], status: u16, tag: &str) -> Vec<u8> {
     let field = |name| header_value(request, name).expect("a header the request carries");
     let to = field("To");
     let to = if to.contains(";tag=") { to } else { format!("{to};tag={tag}") };
-    let reason = if status == 200 { "OK" } else { "Busy Here" };
+    let line = first_line(request);
+    let contact = match (status, line.split(' ').next()) {
+        (200..=299, Some("INVITE")) => format!("Contact: <sip:ua@{}>\r\n", request_uri_host(&line)),
+        (200..=299, Some("REGISTER")) => format!("Contact: {}\r\n", field("Contact")),
+        _ => String::new(),
+    };
     format!(
-        "SIP/2.0 {status} {reason}\r\nVia: {}\r\nCall-ID: {}\r\nFrom: {}\r\nTo: {to}\r\n\
-         CSeq: {}\r\nContent-Length: 0\r\n\r\n",
+        "SIP/2.0 {status} {}\r\nVia: {}\r\nCall-ID: {}\r\nFrom: {}\r\nTo: {to}\r\n\
+         CSeq: {}\r\n{contact}Content-Length: 0\r\n\r\n",
+        reason_phrase(status),
         field("Via"),
         field("Call-ID"),
         field("From"),
         field("CSeq"),
+    )
+    .into_bytes()
+}
+
+fn reason_phrase(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        486 => "Busy Here",
+        487 => "Request Terminated",
+        491 => "Request Pending",
+        other => panic!("no scenario answers {other}"),
+    }
+}
+
+/// The host and port of the Request-URI on a request's first `line`.
+fn request_uri_host(line: &str) -> &str {
+    let uri = line.split(' ').nth(1).expect("a Request-URI");
+    let host = uri.rsplit('@').next().unwrap_or(uri).trim_start_matches("sip:");
+    host.split(';').next().unwrap_or(host)
+}
+
+/// The ACK of the non-2xx `final_response` to `invite` (RFC 3261
+/// §17.1.1.3): the INVITE's Request-URI, top Via (its branch), From, Call-ID
+/// and CSeq number, the final's To with its tag.
+pub fn ack_of_non_2xx(invite: &[u8], final_response: &[u8]) -> Vec<u8> {
+    let field = |raw, name| header_value(raw, name).expect("a header the exchange carries");
+    let line = first_line(invite);
+    let ruri = line.split(' ').nth(1).expect("a Request-URI");
+    let cseq = field(invite, "CSeq");
+    let number = cseq.split(' ').next().expect("a CSeq number");
+    format!(
+        "ACK {ruri} SIP/2.0\r\nVia: {}\r\nMax-Forwards: 70\r\nCall-ID: {}\r\nFrom: {}\r\n\
+         To: {}\r\nCSeq: {number} ACK\r\nContent-Length: 0\r\n\r\n",
+        field(invite, "Via"),
+        field(invite, "Call-ID"),
+        field(invite, "From"),
+        field(final_response, "To"),
     )
     .into_bytes()
 }

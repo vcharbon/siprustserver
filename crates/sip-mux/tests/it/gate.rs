@@ -8,8 +8,8 @@ use sip_mux::{CallRouting, Correlation};
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 
 use crate::wire::{
-    answer_and_hang_up, call_id, called, callers, first_line, in_dialog, invite_to_called, recv,
-    response, silent, sut, Request, Scene,
+    ack_of_non_2xx, answer_and_hang_up, call_id, called, callers, first_line, invite_to_called,
+    recv, response, silent, sut, Request, Scene,
 };
 
 const KEY: &str = "5550841";
@@ -86,8 +86,9 @@ async fn a_call_with_a_caller_takes_no_leg_before_its_callers_invite() {
     alice.send_to(&invite, sut()).await.unwrap();
     let taken = scene.sut_recv().await;
     scene.sut_send(&response(&taken, 486, "s1"), callers()).await;
-    assert!(first_line(&recv(alice.as_ref()).await).starts_with("SIP/2.0 486"));
-    alice.send_to(&in_dialog(&invite, "ACK", 1, "s1", callers()), sut()).await.unwrap();
+    let busy = recv(alice.as_ref()).await;
+    assert!(first_line(&busy).starts_with("SIP/2.0 486"));
+    alice.send_to(&ack_of_non_2xx(&invite, &busy), sut()).await.unwrap();
     assert!(first_line(&scene.sut_recv().await).starts_with("ACK "));
 
     scene.sut_send(&leg, called()).await;
