@@ -12,7 +12,15 @@
 //! - [`RunnerEnv::from_env`] — the `B2BUA_*`/`LIMITER_*`/`WORKER_*` env
 //!   grammar parsed into a plain struct of pub fields (tweak any before bind);
 //! - [`RunnerEnv::bind`] — UDP bind with the ingress brake installed,
-//!   the worker's addresses and mode, [`B2buaConfig`] assembly;
+//!   the worker's addresses and mode, [`B2buaConfig`] assembly; with
+//!   further homes stated ([`RunnerEnv::first_home`],
+//!   [`RunnerEnv::further_homes`], set by the host, no variable), one socket
+//!   per home, each bound at the one address it states, so a node of several
+//!   homes never binds a private address behind a public one (ADR-0077).
+//!   [`RunnerBase::endpoint`] and [`RunnerBase::local`] are the first home's,
+//!   [`RunnerBase::further_homes`] the others'; the UDP metrics sum each
+//!   counter, the queue depth and bound over the homes and read the longest
+//!   queue wait, no label added; `B2BUA_CAPTURE` captures a node of one home;
 //! - [`RunnerBase::deps`] — production-shaped defaults for every dependency
 //!   (store / buffered CDR / limiter-from-env / metrics / clock / id-gen),
 //!   each overridable field-by-field on the returned [`B2buaDeps`];
@@ -36,7 +44,8 @@
 //!   violation, naming every variable involved;
 //! - [`RunnerBase::spawn`] / [`RunnerBase::spawn_probe_server`] /
 //!   [`RunnerBase::spawn_gauge_sampler`] / [`RunnerBase::run_until_shutdown`]
-//!   — core spawn, the `/metrics`+`/ready`+`/healthz` probe, the memory
+//!   — core spawn on one endpoint per home, the
+//!   `/metrics`+`/ready`+`/healthz` probe, the memory
 //!   sampler, and the stop handling (SIGTERM or the worker's own withdrawal
 //!   drains; its supersession or a loop task ending exits non-zero);
 //!   [`RunnerBase::run_until_shutdown_with_vital`] watches a runner's own

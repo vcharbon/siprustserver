@@ -70,3 +70,27 @@ None of the off-home ones refreshes the reaper's stamp or counts toward the life
 | several homes on a spawn of one endpoint | `HomesRefused::OneEndpoint` | `node::homes_refused::tests` |
 | several homes with replication wired | `HomesRefused::Replicated` | `node::homes_refused::tests` |
 | an endpoint bound elsewhere than its home | `HomesRefused::Bound` | `node::homes_refused::tests` |
+
+## The runner kit
+
+A host states the first home's name and the further homes, each a name and one `ip:port`, as
+`RunnerEnv::first_home` and `RunnerEnv::further_homes` before `bind`; no variable states them.
+`bind` binds each further home at its address as it binds the first: the queue bound, the socket
+buffers, a brake of its own over the one refusal memo. The configuration then lists the first
+home, named, at the node's own address, and each further one; with none stated it lists none.
+`spawn` and `spawn_anchored` start the core on one endpoint per home (`spawn_homed`,
+`spawn_homed_anchored`), on the first home's alone with none. A node of several homes binds the
+address each home states: it cannot bind a private address while its legs state a public one.
+
+| refused | where | held by |
+| --- | --- | --- |
+| an unnamed first home, a front proxy, a wildcard `B2BUA_LISTEN`, `B2BUA_CAPTURE` | `bind`, before any socket | `homes_wiring` |
+| a further home's wildcard, group address or port 0 | `bind`, before any socket | `homes_wiring` |
+| several homes with replication wired, an endpoint bound elsewhere than its home | the core's spawn, passed on | `homes_wiring` |
+
+| what | read | held by |
+| --- | --- | --- |
+| `RunnerBase::endpoint`, `local` | the first home's | `homes_wiring` |
+| `RunnerBase::further_homes` | each further home's name, address and endpoint | `homes_wiring` |
+| the UDP metrics, no label added | each counter, the queue depth and bound summed over the homes; the longest queue wait | `udp_metrics::tests`, `homes_wiring` |
+| the start line | `homes`, each `name=ip:port`, on a node of several homes | none |

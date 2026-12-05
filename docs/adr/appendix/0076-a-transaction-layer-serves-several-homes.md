@@ -24,12 +24,14 @@ a party of another home can do through it.
 ## Stated, with what another network can do through it
 
 - The shared refusal memo, keyed by branch, Call-ID and From-tag, no sent-by and no home. It is
-  shared with the socket hook that refuses before the layer, one per socket, and takes the home
-  with that hook when the hook is made per home. Until then a sender knowing the branch, Call-ID
-  and From-tag of an INVITE refused in the last 64·T1 spends that refusal's copy schedule, on one
-  home as on two: a retransmission of the refused INVITE draws no second copy of its refusal, and
-  its sender waits for Timer B if the first was lost. The B2BUA relays no caller's branch to
-  another network; its call mark and its dialled leg's Call-ID carry the caller's Call-ID and
+  shared with the socket hook that refuses before the layer, one per home's socket. A hit holds
+  no request: the refusal it sends is built from the request that arrived, and leaves from the
+  home it arrived on, to that request's response target. What the homes share is the copy
+  schedule: a sender knowing the branch, Call-ID and From-tag of an INVITE refused in the last
+  64·T1 spends that refusal's copy schedule, on one home as on two
+  (`two_homes::refusal_memo`): a retransmission of the refused INVITE draws no second copy of its
+  refusal, and its sender waits for Timer B if the first was lost. The B2BUA relays no caller's
+  branch to another network; its call mark and its dialled leg's Call-ID carry the caller's Call-ID and
   From-tag there (ADR-0077). An INVITE the hook or the layer refuses opens no call and dials no
   leg.
 - The memo over a live identity: an identity a live server transaction holds spares an INVITE of
