@@ -264,7 +264,10 @@ async fn calltxns_sendtap_records_every_reemission() {
         "dup 200 (INVITE) absorbed → re-ACK"
     );
 
-    let _ = simulated_recv_one(peer.as_ref(), 200).await; // drain stragglers
+    for _ in 0..2 {
+        let reemission = simulated_recv_one(peer.as_ref(), 200).await;
+        reemission.expect("the re-answer and the re-ACK, each tapped before it is sent");
+    }
     let kinds = seen.lock().unwrap().clone();
     assert!(kinds.contains(&ReEmitKind::Retransmit), "proactive retransmit tapped: {kinds:?}");
     assert!(kinds.contains(&ReEmitKind::ReAnswer), "reactive re-answer tapped: {kinds:?}");
