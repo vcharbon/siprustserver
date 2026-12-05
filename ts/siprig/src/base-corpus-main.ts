@@ -1,6 +1,7 @@
 /**
  * How each of the base's corpus executables runs (`source-cli.ts`,
- * `cut-cli.ts`, `retire-cli.ts`, `delete-cli.ts`, `job-cli.ts`,
+ * `cut-cli.ts`, `replay-cli.ts`, `request-cli.ts`, `job-cli.ts`,
+ * `compare-cli.ts`, `evidence-cli.ts`, `retire-cli.ts`, `delete-cli.ts`,
  * `inbox-cli.ts`): the
  * workspace `SIPRIG_WORKSPACE` names applied to the environment before the
  * line is parsed, then one `@sip/cli` command over the store the line's roots
@@ -22,7 +23,18 @@ import { SIMULATED } from "./base-lane-hosting.ts"
 import { apply, PACK } from "./base-workspace.ts"
 
 /** The base's corpus executables, as each one's `--help` names the others. */
-const EXECUTABLES = ["siprig-source", "siprig-cut", "siprig-job", "siprig-retire", "siprig-delete", "siprig-inbox"]
+const EXECUTABLES = [
+  "siprig-source",
+  "siprig-cut",
+  "siprig-replay",
+  "siprig-request",
+  "siprig-job",
+  "siprig-compare",
+  "siprig-evidence",
+  "siprig-retire",
+  "siprig-delete",
+  "siprig-inbox"
+]
 
 /** The facts the base's corpus executables state (`@sip/cli` `CliFacts`). */
 export const FACTS: CliFacts = {

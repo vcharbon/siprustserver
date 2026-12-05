@@ -20,6 +20,10 @@ export const SIPRIG = path.join(CHECKOUT, "ts", "siprig")
 const TSX = path.join(SIPRIG, "node_modules", ".bin", "tsx")
 export const SIPFLOW = process.env["SIPFLOW_BIN"] ?? path.join(CHECKOUT, "target/release/sipflow")
 
+/** The replay binary and the B2BUA runner a replay runs, found as the reference campaign's are (`reference-campaign.test.ts`). */
+export const REPLAY = process.env["REPLAY_BIN"] ?? path.join(CHECKOUT, "target/debug/pivot-replay")
+export const RUNNER = process.env["B2BUA_RUNNER_BIN"] ?? path.join(CHECKOUT, "target/debug/b2bua-runner")
+
 /** Whether the run skips the binary-bound suites; else the extractor must be built. */
 export const skipping = process.env["TOOLCHAIN_TEST_SKIP"] === "1"
 if (!skipping && !fs.existsSync(SIPFLOW)) {
@@ -46,6 +50,8 @@ export const envOf = (placed: Placed, extra: NodeJS.ProcessEnv = {}): NodeJS.Pro
     SIPRIG_WORKSPACE: placed.workspace,
     SIPRIG_LOCKS: path.join(placed.workspace, "locks"),
     SIPFLOW,
+    REPLAY_BIN: REPLAY,
+    B2BUA_RUNNER_BIN: RUNNER,
     ...extra
   }
 }

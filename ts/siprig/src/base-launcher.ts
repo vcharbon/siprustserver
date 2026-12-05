@@ -18,6 +18,7 @@ export const TSX = path.join(PACKAGE, "node_modules", ".bin", "tsx")
 
 /** The entry point of each job kind the base composes: its module under `src/`, then the words before the job's own arguments. */
 export const ENTRIES: Partial<Record<Launcher.JobKind, readonly [string, ...ReadonlyArray<string>]>> = {
+  replay: ["replay-cli.ts"],
   ingest: ["source-cli.ts", "add"],
   cut: ["cut-cli.ts"],
   retire: ["retire-cli.ts"],

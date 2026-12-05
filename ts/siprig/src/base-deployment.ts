@@ -6,9 +6,10 @@
  * `identityOf`), so the store's current population (`siprig-store migrate`)
  * holds its runs; the identity extraction, whose flows documents are the
  * captures' own and never leave the workspace; the base's tools
- * (`base-tools.ts`) and launcher (`base-launcher.ts`); the store `DATABASE_URL`
- * names, guarded against a pending migration. Every other seam is its
- * default.
+ * (`base-tools.ts`) and launcher (`base-launcher.ts`); the pack's lanes, their
+ * collectors and the cell host a replay runs under (`base-corpus-lanes.ts`);
+ * the store `DATABASE_URL` names, guarded against a pending migration. Every
+ * other seam is its default.
  */
 import {
   Boxing,
@@ -33,6 +34,7 @@ import * as Layer from "effect/Layer"
 import * as path from "node:path"
 import { manifestOf } from "./base-campaign.ts"
 import { identityOf } from "./base-campaign-services.ts"
+import { BaseCorpusLanes } from "./base-corpus-lanes.ts"
 import { BaseLauncher } from "./base-launcher.ts"
 import { CHECKOUT, LAB } from "./base-site-pack.ts"
 import { BaseTools } from "./base-tools.ts"
@@ -97,11 +99,9 @@ export const seamsOf = (served: Served, env: NodeJS.ProcessEnv) =>
         ExtractionIdentity.layer,
         BaseTools.layerOf(BaseTools.placesOf(env, CHECKOUT, BaseLauncher.TSX, served.workspace, derivation)),
         BaseLauncher.layerOf(CHECKOUT),
+        BaseCorpusLanes.layerOf(served, env, CHECKOUT),
         Boxing.layer,
         CaseLayout.layer,
-        CellHost.layer,
-        Collectors.layer,
-        LaneHosting.layer,
         Tracker.layer
       ))
   )

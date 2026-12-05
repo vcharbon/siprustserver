@@ -249,7 +249,20 @@ const runPivotReplay = Effect.fn("Driver.runPivotReplay")(function* (
     } satisfies CellOutcome
   }
 
-  const lane = yield* lanes.laneOf(cell)
+  const placed = yield* lanes.laneOf(cell, pivot).pipe(
+    Effect.map((block) => ({ block })),
+    Effect.catchTag("Driver.LaneNotRunnable", (refused) =>
+      Effect.succeed({ refused: Tokens.laneVerdictToken({ _tag: "blocked", reason: refused.reason }) }))
+  )
+  if ("refused" in placed) {
+    return {
+      passed: false,
+      detail: `skipped: lane ${cell.lane} does not run the case: ${placed.refused}`,
+      crashed: false,
+      skipped: placed.refused
+    } satisfies CellOutcome
+  }
+  const lane = placed.block
   const overlay = yield* routing.compile(cell, pivot)
 
   const specDir = path.join(context.runDir, SPECS_DIR)

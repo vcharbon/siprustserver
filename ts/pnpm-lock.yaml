@@ -470,9 +470,15 @@ importers:
       '@sip/corpus':
         specifier: workspace:*
         version: link:../corpus
+      '@sip/driver':
+        specifier: workspace:*
+        version: link:../driver
       '@sip/lab-host':
         specifier: workspace:*
         version: link:../lab-host
+      '@sip/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@sip/rfc-delta-rules':
         specifier: workspace:*
         version: link:../rfc-delta-rules
@@ -485,6 +491,9 @@ importers:
       '@sip/store':
         specifier: workspace:*
         version: link:../store
+      '@sip/toolchain':
+        specifier: workspace:*
+        version: link:../toolchain
       '@sip/workspace':
         specifier: workspace:*
         version: link:../workspace
