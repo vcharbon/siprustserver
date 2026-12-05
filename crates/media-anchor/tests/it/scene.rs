@@ -65,11 +65,12 @@ pub struct Anchored {
     inbox: Arc<Mutex<Option<NoticeSender>>>,
 }
 
-/// The port the scene's B2BUA drives, keeping each opening it asked, in
-/// order.
+/// The port the scene's B2BUA drives, keeping each opening it asked and
+/// each command it sent, in order.
 struct Named {
     port: Arc<dyn AnchorPort>,
     opened: Mutex<Vec<Open>>,
+    sent: Mutex<Vec<AnchorCommand>>,
 }
 
 impl Named {
@@ -92,6 +93,7 @@ impl AnchorPort for Named {
     }
 
     async fn send(&self, command: &AnchorCommand) -> Result<Answer, Unreachable> {
+        self.sent.lock().unwrap().push(command.clone());
         self.port.send(command).await
     }
 
@@ -180,7 +182,11 @@ impl Anchored {
         let inbox = Arc::new(Mutex::new(None));
         let source = inbox_source(&forwarder, &inbox, bound);
         let anchor = RelayAnchor::new(relay.clone(), RELAY_IP, PAIR);
-        let named = Arc::new(Named { port: port(anchor.clone()), opened: Mutex::default() });
+        let named = Arc::new(Named {
+            port: port(anchor.clone()),
+            opened: Mutex::default(),
+            sent: Mutex::default(),
+        });
         let port: Arc<dyn AnchorPort> = Arc::new(Pairing { inner: named.clone(), element });
         let anchored = |bob_port| build(bob_port).anchor(port).relay_notices(source);
         let scene = B2buaScene::on_harness(h, anchored).await;
@@ -257,6 +263,12 @@ impl Anchored {
     /// asked it.
     pub fn openings(&self) -> Vec<Open> {
         self.named.opened.lock().unwrap().clone()
+    }
+
+    /// Every command the B2BUA sent the relay so far, in order, as it sent
+    /// it.
+    pub fn commands(&self) -> Vec<AnchorCommand> {
+        self.named.sent.lock().unwrap().clone()
     }
 
     /// The relay's id of the session the B2BUA last allocated, the call's.
