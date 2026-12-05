@@ -4,6 +4,12 @@
 //! UDP on loopback, the real clock: a paused clock belongs to one runtime, so
 //! the mux's deadlines and a cell's timers sit on one paused timeline only
 //! when they share a runtime.
+//!
+//! What it proves holds on two conditions. The batch's runtime is a
+//! multi-thread one: its workers drive the sockets while the batch's own
+//! thread waits on the cells. The cells run neither the retransmit engine
+//! nor network faults, whose tasks spawn on the cell's runtime and die with
+//! it: those across runtimes stay unproven.
 
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering::Relaxed;
@@ -104,6 +110,21 @@ fn cells_on_runtimes_of_their_own_share_the_batch_runtimes_sockets() {
 
     let stats = core.stats();
     assert_eq!(stats.orphans_total(), 0, "orphans: {:?}", stats.samples());
-    assert_eq!(stats.delivered.load(Relaxed), (CONCURRENT_CELLS + 1) * DATAGRAMS_PER_CALL);
+    let every_datagram = (CONCURRENT_CELLS + 1) * DATAGRAMS_PER_CALL;
+    assert_eq!(delivered_once_counted(&core, every_datagram), every_datagram);
     assert_eq!(core.registry_size(), 0, "a cell's keys outlived it");
+}
+
+/// The mux's count of deliveries once it reached `count`, or when [`RECV`]
+/// passed: a datagram is counted after its call's inbox took it, so a cell
+/// may take its last datagram and end before that datagram is counted.
+fn delivered_once_counted(core: &MuxCore, count: u64) -> u64 {
+    let deadline = std::time::Instant::now() + RECV;
+    loop {
+        let delivered = core.stats().delivered.load(Relaxed);
+        if delivered >= count || std::time::Instant::now() >= deadline {
+            return delivered;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }

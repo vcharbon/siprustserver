@@ -142,11 +142,8 @@ use sip_net::{BindUdpOpts, RealSignalingNetwork, SignalingNetwork, UdpEndpoint};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-// The R-URI leg-picker lives in its shared home, `scenario-harness`: the same
-// primitive backs the functional/e2e multi-callee facility
-// (`scenario_harness::callee_group`) and this load mux's second demux tier.
-// Re-exported so `loadgen::{LegInfo, LegPicker, prefix_leg_picker}` and
-// `crate::LegInfo` keep resolving — the mux consumes it, it does not own it.
+/// The leg picker of `scenario-harness` this mux's second demux tier asks,
+/// the one its multi-callee facility (`scenario_harness::callee_group`) asks.
 pub use scenario_harness::legpick::{
     labelled_prefix_leg_picker, labelled_prefix_leg_picker_defaulting, prefix_leg_picker, LegInfo,
     LegPicker,

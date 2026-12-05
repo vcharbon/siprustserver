@@ -7,5 +7,6 @@ mod gate;
 mod keys;
 mod lifetime;
 mod originated;
+mod stamp;
 mod strategies;
 mod wire;
