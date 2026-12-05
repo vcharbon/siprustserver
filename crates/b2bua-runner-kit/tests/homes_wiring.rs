@@ -447,6 +447,7 @@ async fn a_node_of_two_homes_serves_each_from_its_own_socket() {
         .map(|h| (h.name.clone(), SocketAddr::new(h.ip.ip(), h.port)))
         .collect();
     assert_eq!(stated, vec![(NORTH.to_string(), north), (SOUTH.to_string(), south)]);
+    assert_eq!((base.local, base.endpoint.local_addr()), (north, north), "the first home's");
     let bound: Vec<_> = base.further_homes.iter().map(|h| (h.name.as_str(), h.address)).collect();
     assert_eq!(bound, vec![(SOUTH, south)]);
     each_home_answers_from_its_socket(&alice, &[north, south]).await;
