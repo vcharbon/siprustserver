@@ -237,7 +237,11 @@ impl SignalingNetwork for MuxNetwork {
                     keys: self.keys.clone(),
                 }),
             };
-            keyset.lock().unwrap().push(Key::Token { token, label: label.clone() });
+            keyset.lock().unwrap().push(Key::Token {
+                token,
+                label: label.clone(),
+                owner: self.owner,
+            });
             slot.receivers.push(ReceiverEntry {
                 label,
                 queue: queue.clone(),

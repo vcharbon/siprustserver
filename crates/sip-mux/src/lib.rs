@@ -151,8 +151,10 @@ pub(crate) enum Key {
     /// A dialog's Call-ID, shared with the registry entries that hold it.
     CallId(Arc<str>),
     /// A receiver registered under `token`, identified by its `label` (agent
-    /// name) so `Drop` removes exactly this receiver from a possibly-shared slot.
-    Token { token: String, label: String },
+    /// name) so `Drop` removes exactly this receiver from a possibly-shared slot,
+    /// and by the call instance `owner` that bound it: a slot another call
+    /// holds under the same token is never touched.
+    Token { token: String, label: String, owner: u64 },
 }
 
 /// Everything the inbound route path needs to hand a datagram to one call: its

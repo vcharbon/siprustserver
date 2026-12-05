@@ -62,15 +62,19 @@ impl SocketRegistry {
                     self.released.insert(c.clone(), deadline);
                     self.released_order.push_back((deadline, c));
                 }
-                Key::Token { token, label } => self.leave_slot(&token, &label, stats),
+                Key::Token { token, label, owner } => self.leave_slot(&token, &label, owner, stats),
             }
         }
     }
 
-    /// Remove only `label`'s receiver from a possibly-shared slot; drop the
-    /// slot once its last receiver leaves.
-    fn leave_slot(&mut self, token: &str, label: &str, stats: &MuxStats) {
-        let Some(slot) = self.by_token.get_mut(token) else { return };
+    /// Remove only `label`'s receiver from the slot of `token` that call
+    /// `owner` holds; drop the slot once its last receiver leaves. A slot of
+    /// another call on the same token (bound after `owner`'s was reaped) is
+    /// left whole.
+    fn leave_slot(&mut self, token: &str, label: &str, owner: u64, stats: &MuxStats) {
+        let Some(slot) = self.by_token.get_mut(token).filter(|slot| slot.owner == owner) else {
+            return;
+        };
         if let Some(pos) = slot.receivers.iter().position(|r| r.label == label) {
             let r = slot.receivers.remove(pos);
             if r.claim.is_some() && !r.claimed {
