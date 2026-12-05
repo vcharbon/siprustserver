@@ -146,12 +146,14 @@ pub struct Director {
 
 impl Director {
     /// One endpoint per leg of `plans`, bound through `binder` on the IP
-    /// `ip_of` names for the leg, at a pair from `rtp_base`, then the pairs
-    /// of each further stream `booked` states for the leg (the port-pair
-    /// count of each, `pivot_interpreter::booked_streams`), held unread;
+    /// `ip_of` names for the leg, at a pair from `rtp_base`; the pairs above
+    /// it its first stream states beyond one, and the pairs of each further
+    /// stream, as `booked` states them for the leg (the port-pair count of
+    /// each, `pivot_interpreter::booked_streams`), held unread;
     /// `clock` is the binder's recording clock; each endpoint tapes what it
     /// hears where `taping`. Refused where a leg names no endpoint IP; an
-    /// environment failure where no pair binds.
+    /// environment failure where no pair binds, or where the first stream's
+    /// further pairs do not bind right above its first.
     pub async fn bind(
         binder: &AgentBinder,
         plans: Vec<LegPlan>,
@@ -172,6 +174,18 @@ impl Director {
             let further = booked.get(&plan.leg).map(Vec::as_slice).unwrap_or_default();
             let mut streams = Vec::new();
             let mut spares = Vec::new();
+            if let Some(&first) = further.first().filter(|pairs| **pairs > 1) {
+                let (held, port) = reserved(binder, &plan.leg, ip, next_port, first - 1).await?;
+                if port != next_port {
+                    return Err(Failure::Environment(format!(
+                        "leg {}: the {first} port pairs of its first stream from {} do not bind on {ip}",
+                        plan.leg,
+                        local.port()
+                    )));
+                }
+                next_port = port.saturating_add((first - 1).saturating_mul(2));
+                spares.extend(held);
+            }
             for (index, pairs) in further.iter().copied().enumerate().skip(1) {
                 let (held, port) = reserved(binder, &plan.leg, ip, next_port, pairs).await?;
                 next_port = port.saturating_add(pairs.max(1).saturating_mul(2));
