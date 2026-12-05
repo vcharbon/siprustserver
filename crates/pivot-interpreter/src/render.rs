@@ -30,6 +30,9 @@ use sip_message::header::NameAddr;
 use sip_message::{HeaderName, Method, MultipartPart, SipStr};
 use sip_template::{MessageTemplate, TemplateHeader};
 
+mod booked;
+pub use booked::booked_streams;
+
 use crate::deviation::StepEffects;
 use crate::media::{Booking, MediaMode};
 use crate::mscml::{Echo, MscmlRequests};

@@ -121,7 +121,7 @@ pub use instance::mint_nonce;
 pub use media::{Booking, MediaMode};
 pub use plan::{Plan, PlanError};
 pub use recording::Recording;
-pub use render::UriComposer;
+pub use render::{booked_streams, UriComposer};
 pub use replay::{replay, ReplayError};
 pub use settle::Sut;
 pub use stack::{dialog_identity, DialogIdentity};

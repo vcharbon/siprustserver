@@ -1,8 +1,10 @@
 //! The endpoints of shape mode and what drives them. Before the run, one
 //! player per leg that carries media, bound through the binder's outside
 //! media view on the IP of the endpoint the leg's actor rides, at an RTP
-//! port pair from the lane's book (a pair the host refuses passed over):
-//! the booking writes that IP and port into the leg's descriptions. During
+//! port pair from the lane's book (a pair the host refuses passed over),
+//! and the pairs of each further stream the leg's descriptions state held
+//! after it: the booking writes that IP and those ports into the leg's
+//! descriptions, and no port the director does not hold. During
 //! the run, the recording's tap ([`LegTap`]) feeds each leg's
 //! [`LegFold`], and the director does what the fold answers: it plays,
 //! retargets and silences the leg's player, and wakes the fold when a
@@ -24,6 +26,7 @@ use media_harness::player::{HeardEvent, Player, PlayerConfig, Script, Sent, Tape
 use pivot_interpreter::{Booking, Dir, LegTap};
 use scenario_harness::AgentBinder;
 use sip_clock::Clock;
+use sip_net::UdpEndpoint;
 use tokio::task::JoinHandle;
 
 use super::fold::{Act, LegFold, Start, Stated};
@@ -66,6 +69,11 @@ pub struct LegRun {
 /// A leg's endpoint while the run goes on.
 struct Leg {
     local: SocketAddr,
+    /// The RTP port of each further stream the leg's descriptions state, by
+    /// its index among them.
+    streams: Vec<(usize, u16)>,
+    /// The sockets holding those ports, never read, gone with the leg.
+    _spares: Vec<Box<dyn UdpEndpoint>>,
     player: Mutex<Option<Player>>,
     said: Vec<i16>,
     voice: Voice,
@@ -138,15 +146,18 @@ pub struct Director {
 
 impl Director {
     /// One endpoint per leg of `plans`, bound through `binder` on the IP
-    /// `ip_of` names for the leg, at a pair from `rtp_base`; `clock` is the
-    /// binder's recording clock; each endpoint tapes what it hears where
-    /// `taping`. Refused where a leg names no endpoint IP; an environment
-    /// failure where no pair binds.
+    /// `ip_of` names for the leg, at a pair from `rtp_base`, then the pairs
+    /// of each further stream `booked` states for the leg (the port-pair
+    /// count of each, `pivot_interpreter::booked_streams`), held unread;
+    /// `clock` is the binder's recording clock; each endpoint tapes what it
+    /// hears where `taping`. Refused where a leg names no endpoint IP; an
+    /// environment failure where no pair binds.
     pub async fn bind(
         binder: &AgentBinder,
         plans: Vec<LegPlan>,
         ip_of: &BTreeMap<String, IpAddr>,
         rtp_base: u16,
+        booked: &BTreeMap<String, Vec<u16>>,
         clock: Clock,
         taping: bool,
     ) -> Result<Director, Failure> {
@@ -158,12 +169,23 @@ impl Director {
             })?;
             let (player, local) = bound(binder, &plan, ip, next_port, taping).await?;
             next_port = local.port().saturating_add(2);
+            let further = booked.get(&plan.leg).map(Vec::as_slice).unwrap_or_default();
+            let mut streams = Vec::new();
+            let mut spares = Vec::new();
+            for (index, pairs) in further.iter().copied().enumerate().skip(1) {
+                let (held, port) = reserved(binder, &plan.leg, ip, next_port, pairs).await?;
+                next_port = port.saturating_add(pairs.max(1).saturating_mul(2));
+                streams.push((index, port));
+                spares.extend(held);
+            }
             let name = plan.leg.clone();
             let (said, voice) = voice::of_leg(at);
             let leg = Leg {
                 said,
                 voice,
                 local,
+                streams,
+                _spares: spares,
                 player: Mutex::new(Some(player)),
                 fold: Mutex::new(LegFold::new(plan)),
                 plays: Mutex::default(),
@@ -174,12 +196,18 @@ impl Director {
     }
 
     /// The booking at `addr` with each leg's descriptions at its endpoint's
-    /// IP and port, the book's other ports past them.
+    /// IP, its first stream at its endpoint's port and each further one at
+    /// the port held for it; it hands out no port the director does not
+    /// hold.
     pub fn booking(&self, addr: &str) -> Booking {
         let booking = Booking::new(addr, self.next_port);
-        self.inner.legs.iter().fold(booking, |booking, (name, leg)| {
-            booking.with_leg(name, leg.local.ip().to_string(), leg.local.port())
-        })
+        let booking = self.inner.legs.iter().fold(booking, |booking, (name, leg)| {
+            let booking = booking.with_leg(name, leg.local.ip().to_string(), leg.local.port());
+            leg.streams
+                .iter()
+                .fold(booking, |booking, (index, port)| booking.with_stream(name, *index, *port))
+        });
+        booking.holding_only()
     }
 
     /// The tap the interpreter's recording tells.
@@ -254,6 +282,35 @@ async fn bound(
     Err(Failure::Environment(format!(
         "leg {}: no RTP port pair from {from} binds on {ip} ({PAIRS_TRIED} tried)",
         plan.leg
+    )))
+}
+
+/// The sockets holding `pairs` RTP port pairs on `ip`, contiguous, at the
+/// first port from `from` where every one of them binds, and that port.
+async fn reserved(
+    binder: &AgentBinder,
+    leg: &str,
+    ip: IpAddr,
+    from: u16,
+    pairs: u16,
+) -> Result<(Vec<Box<dyn UdpEndpoint>>, u16), Failure> {
+    let span = pairs.max(1).saturating_mul(2);
+    for pair in 0..PAIRS_TRIED {
+        let Some(port) = from.checked_add(pair.saturating_mul(2)) else { break };
+        let mut held = Vec::new();
+        for offset in 0..span {
+            let Some(at) = port.checked_add(offset) else { break };
+            match binder.media_bind(SocketAddr::new(ip, at)).await {
+                Ok(socket) => held.push(socket),
+                Err(_) => break,
+            }
+        }
+        if held.len() == usize::from(span) {
+            return Ok((held, port));
+        }
+    }
+    Err(Failure::Environment(format!(
+        "leg {leg}: no {pairs} RTP port pair(s) from {from} bind on {ip} ({PAIRS_TRIED} tried)"
     )))
 }
 

@@ -36,6 +36,9 @@ enum Plane {
 struct Ports {
     next: u16,
     held: BTreeMap<(String, usize), u16>,
+    /// The book hands out no port past those held: every port is one the
+    /// lane bound.
+    closed: bool,
 }
 
 impl Booking {
@@ -46,7 +49,7 @@ impl Booking {
             plane: Plane::Rebooked {
                 addr: addr.into(),
                 by_leg: BTreeMap::new(),
-                ports: Mutex::new(Ports { next: base, held: BTreeMap::new() }),
+                ports: Mutex::new(Ports { next: base, held: BTreeMap::new(), closed: false }),
             },
         }
     }
@@ -61,6 +64,29 @@ impl Booking {
             by_leg.insert(leg.to_string(), addr.into());
             let ports = ports.get_mut().expect("the media booking is never poisoned");
             ports.held.insert((leg.to_string(), 0), port);
+        }
+        self
+    }
+
+    /// This booking with the `index`-th active `m=` line of `leg` at `port`,
+    /// an RTP port the lane holds already. A verbatim booking stays
+    /// verbatim.
+    #[must_use]
+    pub fn with_stream(mut self, leg: &str, index: usize, port: u16) -> Self {
+        if let Plane::Rebooked { ports, .. } = &mut self.plane {
+            let ports = ports.get_mut().expect("the media booking is never poisoned");
+            ports.held.insert((leg.to_string(), index), port);
+        }
+        self
+    }
+
+    /// This booking handing out no port it does not hold: an `m=` line of a
+    /// `(leg, index)` the lane bound no port for keeps its stored port, and
+    /// no port is ever one the lane does not hold.
+    #[must_use]
+    pub fn holding_only(mut self) -> Self {
+        if let Plane::Rebooked { ports, .. } = &mut self.plane {
+            ports.get_mut().expect("the media booking is never poisoned").closed = true;
         }
         self
     }
@@ -95,12 +121,16 @@ impl Booking {
     /// `pairs` is the stream's `<port>/<count>` port-pair count (RFC 4566
     /// §5.14), which widens the reservation and never the port. Idempotent per
     /// `(leg, index)`: a re-rendered body stamps the same port. A port the
-    /// book hands out is never one a leg holds already.
+    /// book hands out is never one a leg holds already; a booking
+    /// [`holding_only`](Self::holding_only) hands out none.
     pub fn port(&self, leg: &str, index: usize, pairs: u16) -> Option<u16> {
         let Plane::Rebooked { ports, .. } = &self.plane else { return None };
         let mut ports = ports.lock().expect("the media booking is never poisoned");
         if let Some(&held) = ports.held.get(&(leg.to_string(), index)) {
             return Some(held);
+        }
+        if ports.closed {
+            return None;
         }
         while ports.held.values().any(|held| *held == ports.next) {
             ports.next = ports.next.saturating_add(2);
@@ -175,6 +205,24 @@ mod tests {
         let booking = Booking::new("127.0.0.1", 40000);
         assert_eq!(booking.port("A", 0, 2), Some(40000));
         assert_eq!(booking.port("A", 1, 1), Some(40004), "the /2 stream held 40000 and 40002");
+    }
+
+    /// A booking holding only the ports the lane bound hands each stream the
+    /// port held for it, and a stream it holds none for no port at all.
+    #[test]
+    fn a_booking_holding_only_hands_out_the_ports_held_and_no_other() {
+        let booking = Booking::new("127.0.0.1", 40000)
+            .with_leg("A", "127.0.0.2", 40010)
+            .with_stream("A", 1, 40020)
+            .holding_only();
+        assert_eq!(booking.port("A", 0, 1), Some(40010));
+        assert_eq!(booking.port("A", 1, 1), Some(40020));
+        assert_eq!(booking.port("A", 2, 1), None, "a stream held no port keeps its stored one");
+        assert_eq!(booking.port("B", 0, 1), None);
+        assert_eq!(
+            Booking::new("127.0.0.1", 40000).with_stream("A", 1, 40020).port("A", 0, 1),
+            Some(40000)
+        );
     }
 
     /// A leg the lane bound media for writes its own address and the port

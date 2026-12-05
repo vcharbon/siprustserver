@@ -406,8 +406,9 @@ async fn shape_endpoints(
         })
         .collect();
     let plans = crate::media::plan::legs(document);
+    let booked = pivot_interpreter::booked_streams(document, &case.base_dir);
     let taping = !lane.audio.level.is_none() || !lane.judging.by.is_packets();
-    Director::bind(binder, plans, &ip_of, lane.rtp_base, clock, taping).await
+    Director::bind(binder, plans, &ip_of, lane.rtp_base, &booked, clock, taping).await
 }
 
 /// The cell's media judged off `binder`'s recording: where the lane keeps

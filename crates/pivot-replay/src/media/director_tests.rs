@@ -1,5 +1,7 @@
 use super::*;
 
+use std::collections::BTreeSet;
+
 use media_harness::player::Codec;
 use pivot_schema::media::StreamRtcp;
 
@@ -44,6 +46,8 @@ async fn director_at(
     let (said, voice) = voice::of_leg(0);
     let leg = Leg {
         local,
+        streams: Vec::new(),
+        _spares: Vec::new(),
         player: Mutex::new(Some(player)),
         said,
         voice,
@@ -155,4 +159,49 @@ async fn finish_hands_back_what_an_endpoint_heard_where_it_tapes_and_nothing_whe
 fn an_endpoint_whose_stream_s_capture_shows_no_report_sends_none() {
     let silent = reporting(20_000, 0, 0);
     assert_eq!((interval_of(&silent), limit_of(&silent)), (None, None));
+}
+
+/// Two cells' directors on one network and one IP, from one base, each leg
+/// A stating two streams: the four ports their bookings write are distinct,
+/// each RTP port and the RTCP port above it held while the directors live;
+/// a third stream, held no port, is handed none.
+#[tokio::test(start_paused = true)]
+async fn two_directors_from_one_base_write_four_distinct_ports_each_one_they_hold() {
+    use sip_net::{BindUdpOpts, SignalingNetwork};
+
+    let net = Arc::new(sip_net_testkit::SimulatedSignalingNetwork::new(1));
+    let binder = AgentBinder::with_network(
+        net.clone(),
+        Clock::test_at(0),
+        layer_harness::TransportKind::Fake,
+        Duration::from_secs(1),
+        false,
+    );
+    let ip: IpAddr = "192.0.2.10".parse().unwrap();
+    let ip_of = BTreeMap::from([("A".to_string(), ip)]);
+    let booked = BTreeMap::from([("A".to_string(), vec![1, 1])]);
+    let mut directors = Vec::new();
+    for _ in 0..2 {
+        let plans = vec![crate::media::fold::tests::fold(0).plan().clone()];
+        let director =
+            Director::bind(&binder, plans, &ip_of, 40000, &booked, Clock::test_at(0), false)
+                .await
+                .expect("a director");
+        directors.push(director);
+    }
+
+    let mut ports = BTreeSet::new();
+    for director in &directors {
+        let booking = director.booking("192.0.2.10");
+        for index in 0..2 {
+            let port = booking.port("A", index, 1).expect("a port held for the stream");
+            assert!(ports.insert(port), "port {port} written twice: {ports:?}");
+            for held in [port, port + 1] {
+                let again = net.bind_udp(BindUdpOpts::new(SocketAddr::new(ip, held), 16)).await;
+                assert!(again.is_err(), "port {held} is not held");
+            }
+        }
+        assert_eq!(booking.port("A", 2, 1), None);
+    }
+    assert_eq!(ports.len(), 4);
 }
