@@ -10,7 +10,8 @@
  * or the body it wants, and what it checks of the message it matches (the status, the direction
  * attribute of a relayed description, RFC 3264 §5.1, and its telephone-event binding, RFC 4733
  * §7.1.1). Each stream of a talking cell names its leg, its sender, the step it starts after, its
- * packets, its talkspurts and its telephone events.
+ * packets, its talkspurts and its telephone events. Each description a cell carries is held line by
+ * line, those its steps send among them.
  *
  * In the called party's calls every in-dialog request but the ACK confirming the dialog is sent on
  * the called party's leg `B` and reaches the caller's leg `A`: the BYE in the first, the
@@ -81,6 +82,52 @@ const bothTalk = (talk: string): ReadonlyArray<string> => [
   `B peer ssrc 2 from step 9 B expect ACK cseq 1: ${talk}`,
   `B sut ssrc 4 from step 9 B expect ACK cseq 1: ${talk}`
 ]
+
+/**
+ * Each description the calls send, by its file, line by line (RFC 4566 §5, CRLF-ended): Alice's
+ * at 192.0.2.10 port 49170, Bob's at 192.0.2.20 port 49172, the unheld fork's at 192.0.2.30 port
+ * 49174; its session's version (§5.2), one PCMU stream (RFC 3551 §6), the telephone-event binding
+ * at 101 where it lists events (RFC 4733 §7.1.1), and its direction (RFC 3264 §5.1).
+ */
+const DESCRIPTIONS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "offer.sdp": ["v=0", "o=- 1 1 IN IP4 192.0.2.10", "s=-", "c=IN IP4 192.0.2.10", "t=0 0", "m=audio 49170 RTP/AVP 0", "a=rtpmap:0 PCMU/8000", ""],
+  "answer.sdp": ["v=0", "o=- 1 1 IN IP4 192.0.2.20", "s=-", "c=IN IP4 192.0.2.20", "t=0 0", "m=audio 49172 RTP/AVP 0", "a=rtpmap:0 PCMU/8000", ""],
+  "caller-v1-sendrecv.sdp": ["v=0", "o=- 1 1 IN IP4 192.0.2.10", "s=-", "c=IN IP4 192.0.2.10", "t=0 0", "m=audio 49170 RTP/AVP 0", "a=rtpmap:0 PCMU/8000", "a=sendrecv", ""],
+  "callee-v1-sendrecv.sdp": ["v=0", "o=- 1 1 IN IP4 192.0.2.20", "s=-", "c=IN IP4 192.0.2.20", "t=0 0", "m=audio 49172 RTP/AVP 0", "a=rtpmap:0 PCMU/8000", "a=sendrecv", ""],
+  "caller-v2-sendrecv.sdp": ["v=0", "o=- 1 2 IN IP4 192.0.2.10", "s=-", "c=IN IP4 192.0.2.10", "t=0 0", "m=audio 49170 RTP/AVP 0", "a=rtpmap:0 PCMU/8000", "a=sendrecv", ""],
+  "callee-v2-sendrecv.sdp": ["v=0", "o=- 1 2 IN IP4 192.0.2.20", "s=-", "c=IN IP4 192.0.2.20", "t=0 0", "m=audio 49172 RTP/AVP 0", "a=rtpmap:0 PCMU/8000", "a=sendrecv", ""],
+  "caller-v2-sendonly.sdp": ["v=0", "o=- 1 2 IN IP4 192.0.2.10", "s=-", "c=IN IP4 192.0.2.10", "t=0 0", "m=audio 49170 RTP/AVP 0", "a=rtpmap:0 PCMU/8000", "a=sendonly", ""],
+  "callee-v2-recvonly.sdp": ["v=0", "o=- 1 2 IN IP4 192.0.2.20", "s=-", "c=IN IP4 192.0.2.20", "t=0 0", "m=audio 49172 RTP/AVP 0", "a=rtpmap:0 PCMU/8000", "a=recvonly", ""],
+  "caller-v3-sendrecv.sdp": ["v=0", "o=- 1 3 IN IP4 192.0.2.10", "s=-", "c=IN IP4 192.0.2.10", "t=0 0", "m=audio 49170 RTP/AVP 0", "a=rtpmap:0 PCMU/8000", "a=sendrecv", ""],
+  "callee-v3-sendrecv.sdp": ["v=0", "o=- 1 3 IN IP4 192.0.2.20", "s=-", "c=IN IP4 192.0.2.20", "t=0 0", "m=audio 49172 RTP/AVP 0", "a=rtpmap:0 PCMU/8000", "a=sendrecv", ""],
+  "unheld-v1-sendrecv.sdp": ["v=0", "o=- 1 1 IN IP4 192.0.2.30", "s=-", "c=IN IP4 192.0.2.30", "t=0 0", "m=audio 49174 RTP/AVP 0", "a=rtpmap:0 PCMU/8000", "a=sendrecv", ""],
+  "caller-v1-sendrecv-events.sdp": [
+    "v=0",
+    "o=- 1 1 IN IP4 192.0.2.10",
+    "s=-",
+    "c=IN IP4 192.0.2.10",
+    "t=0 0",
+    "m=audio 49170 RTP/AVP 0 101",
+    "a=rtpmap:0 PCMU/8000",
+    "a=rtpmap:101 telephone-event/8000",
+    "a=fmtp:101 0-15",
+    "a=sendrecv",
+    ""
+  ],
+  "callee-v1-sendrecv-events.sdp": [
+    "v=0",
+    "o=- 1 1 IN IP4 192.0.2.20",
+    "s=-",
+    "c=IN IP4 192.0.2.20",
+    "t=0 0",
+    "m=audio 49172 RTP/AVP 0 101",
+    "a=rtpmap:0 PCMU/8000",
+    "a=rtpmap:101 telephone-event/8000",
+    "a=fmtp:101 0-15",
+    "a=sendrecv",
+    ""
+  ]
+}
 
 /** Each cell's steps and streams, as {@link stepOf} and {@link streamOf} name them, in the flow's order. */
 const FLOWS: Readonly<Record<string, { readonly steps: ReadonlyArray<string>; readonly streams: ReadonlyArray<string> }>> = {
@@ -287,6 +334,14 @@ describe("each call plays its RFC flow", () => {
         if (expected === undefined) throw new Error(`no flow stated for ${id}`)
         expect(cell.document.flow.map(stepOf)).toEqual(expected.steps)
         expect((cell.document.media?.streams ?? []).map((stream) => streamOf(cell.document.flow, stream))).toEqual(expected.streams)
+      })
+
+      it(`${id}: each description it carries, line by line, those its steps send among them`, async () => {
+        const cell = await cellOf(name, id)
+        const sent = (FLOWS[id]?.steps ?? []).flatMap((step) => step.match(/\S+\.sdp/g) ?? [])
+        const carried = Object.fromEntries(Object.entries(cell.resources).map(([ref, text]) => [path.basename(ref), text.split("\r\n")]))
+        expect(Object.keys(carried)).toEqual(expect.arrayContaining(sent))
+        for (const [file, lines] of Object.entries(carried)) expect(lines, file).toEqual(DESCRIPTIONS[file])
       })
     }
   }
