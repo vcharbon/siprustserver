@@ -1,0 +1,100 @@
+//! What a call's release leaves cooling: a key a call released not clean
+//! holds every bind claiming it back until the hold passed, whatever a clean
+//! release did meanwhile, and the leg the system dials late on it reaches no
+//! call.
+
+use std::sync::atomic::Ordering::Relaxed;
+use std::time::Duration;
+
+use sip_mux::{CallRouting, Correlation, RELEASE_HOLD};
+use sip_net::{BindErrorReason, BindUdpOpts, SignalingNetwork};
+
+use crate::wire::{answer_and_hang_up, call_id, called, callers, invite_to_called, recv, Scene};
+
+const KEY: &str = "5550881";
+const TO: &str = "5550100";
+
+/// A call claiming `key` on the called socket is refused `HeldBack` and
+/// holds nothing.
+async fn held_back(scene: &Scene, key: &str) {
+    let net = scene.core.network(CallRouting::new(key).leg(called(), "dave"));
+    let refused = net.bind_udp(BindUdpOpts::new(called(), 16)).await.err().map(|e| e.reason);
+    assert_eq!(refused, Some(BindErrorReason::HeldBack), "a bind on {key}");
+    assert_eq!(scene.core.registry_size(), 0, "a held-back call holds no key");
+}
+
+/// The leg the system dials late on `key` reaches no call: an
+/// `unknown_token` orphan.
+async fn late_leg_reaches_no_call(scene: &Scene, key: &str) {
+    let before = scene.core.stats().orphan_unknown_token.load(Relaxed);
+    scene.sut_send(&invite_to_called(key, TO, "late@192.0.2.1", ""), called()).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(scene.core.stats().orphan_unknown_token.load(Relaxed), before + 1);
+}
+
+/// A call binds `routing`'s keys on the called socket, takes the leg the
+/// system dials on `dialled`, answers and ends it, and releases clean.
+async fn takes_a_leg(scene: &Scene, routing: CallRouting, dialled: &str) {
+    let net = scene.core.network(routing.leg(called(), "dave"));
+    let dave = net.bind_udp(BindUdpOpts::new(called(), 16)).await.expect("the keys are free");
+    let leg = invite_to_called(dialled, TO, "next@192.0.2.1", "");
+    scene.sut_send(&leg, called()).await;
+    assert_eq!(call_id(&recv(dave.as_ref()).await), call_id(&leg));
+    answer_and_hang_up(scene, dave.as_ref(), &leg).await;
+    net.release_keys(true);
+    drop((dave, net));
+    assert_eq!(scene.core.registry_size(), 0);
+}
+
+/// What follows a not-clean release of [`KEY`]: a bind claiming it is held
+/// back, the late leg on it reaches no call, and once the hold passed a call
+/// binds it and takes its leg.
+async fn cools_until_the_hold_passed(scene: &Scene) {
+    held_back(scene, KEY).await;
+    late_leg_reaches_no_call(scene, KEY).await;
+    tokio::time::sleep(RELEASE_HOLD).await;
+    takes_a_leg(scene, CallRouting::new(KEY), KEY).await;
+}
+
+/// Two calls hold one number at once, each on its own socket. The one on the
+/// called socket ends not clean, its leg never taken, and releases its keys
+/// so; the other then ends clean. The number still cools.
+#[tokio::test(start_paused = true)]
+async fn a_clean_release_on_another_socket_leaves_a_cooling_whole() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let failed = scene.core.network(CallRouting::new(KEY).leg(called(), "bob"));
+    let bob = failed.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    let ended = scene.core.network(CallRouting::new(KEY).leg(callers(), "carol"));
+    let carol = ended.bind_udp(BindUdpOpts::new(callers(), 16)).await.expect("its own socket");
+    failed.release_keys(false);
+    drop((bob, failed));
+    ended.release_keys(true);
+    drop((carol, ended));
+    cools_until_the_hold_passed(&scene).await;
+}
+
+/// A call that ended not clean releases its number so; a call on the same
+/// number that never bound then releases clean. The number still cools.
+#[tokio::test(start_paused = true)]
+async fn a_clean_release_of_a_call_that_never_bound_leaves_a_cooling_whole() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let failed = scene.core.network(CallRouting::new(KEY).leg(called(), "bob"));
+    let bob = failed.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    failed.release_keys(false);
+    drop((bob, failed));
+    let unbound = scene.core.network(CallRouting::new(KEY).leg(called(), "bob"));
+    unbound.release_keys(true);
+    cools_until_the_hold_passed(&scene).await;
+}
+
+/// A call releases its number not clean, then clean: the number still cools.
+#[tokio::test(start_paused = true)]
+async fn a_call_released_not_clean_then_clean_keeps_its_cooling() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let failed = scene.core.network(CallRouting::new(KEY).leg(called(), "bob"));
+    let bob = failed.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    failed.release_keys(false);
+    failed.release_keys(true);
+    drop((bob, failed));
+    cools_until_the_hold_passed(&scene).await;
+}
