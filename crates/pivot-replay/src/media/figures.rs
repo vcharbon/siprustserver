@@ -434,13 +434,11 @@ fn judged(
         counted.iter().filter_map(|(_, n)| got.and_then(|got| got.get(*n))).copied().collect();
     let first_heard_ms = arrivals.iter().min().map(|at_ms| after_due(*at_ms));
     let last_heard_ms = arrivals.iter().max().map(|at_ms| after_due(*at_ms));
-    let cut_packets = counted.iter().position(|(_, n)| was_heard(n)).unwrap_or(counted.len());
-    let heard_count = counted.iter().filter(|(_, n)| was_heard(n)).count();
-    let lost_packets = counted.len().saturating_sub(cut_packets).saturating_sub(heard_count);
+    let Missed { cut: cut_packets, heard: heard_count, lost: lost_packets, longest_lost } =
+        missed(&counted, ptime_ms, |n| was_heard(n));
     let ms = |packets: usize| count(packets).saturating_mul(u64::from(ptime_ms));
     let (cut_ms, lost_ms) = (ms(cut_packets), ms(lost_packets));
-    let after_cut = counted.get(cut_packets..).unwrap_or(&[]);
-    let longest_lost_ms = ms(longest_unheard(after_cut, ptime_ms, was_heard));
+    let longest_lost_ms = ms(longest_lost);
     let events = events::sent_events(sent, EVENT_PAYLOAD_TYPE, digits, due_ms, |at_ms, n| {
         at_ms <= until_ms && was_heard(n)
     });
@@ -476,20 +474,48 @@ fn judged(
     }
 }
 
+/// What a listener missed of a stream's counted packets, in packets: those
+/// before the first it heard (the cut), those it heard, those it did not
+/// hear after the cut (the loss), and the longest run of those.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Missed {
+    pub(crate) cut: usize,
+    pub(crate) heard: usize,
+    pub(crate) lost: usize,
+    pub(crate) longest_lost: usize,
+}
+
+/// What the listener missed of `counted`, each packet beside the instant
+/// it was sent, in send order, at `ptime_ms`, `was_heard` telling which it
+/// heard: by numbering in the packet model, by its audio in the audio one.
+pub(crate) fn missed<T>(
+    counted: &[(u64, T)],
+    ptime_ms: u16,
+    was_heard: impl Fn(&T) -> bool,
+) -> Missed {
+    let cut = counted.iter().position(|(_, n)| was_heard(n)).unwrap_or(counted.len());
+    let heard = counted.iter().filter(|(_, n)| was_heard(n)).count();
+    let lost = counted.len().saturating_sub(cut).saturating_sub(heard);
+    let after_cut = counted.get(cut..).unwrap_or(&[]);
+    let longest_lost = longest_unheard(after_cut, ptime_ms, was_heard);
+    Missed { cut, heard, lost, longest_lost }
+}
+
 /// The longest run of consecutive packets of `counted` (each beside the
 /// instant it was sent) that `was_heard` refuses, a run broken where the
 /// sender itself paused: a send gap of more than two packet times of
 /// `ptime_ms`, one left unsent beside a packet time's slack for the clock.
-fn longest_unheard(
-    counted: &[(u64, &Numbered)],
+fn longest_unheard<T>(
+    counted: &[(u64, T)],
     ptime_ms: u16,
-    was_heard: impl Fn(&Numbered) -> bool,
+    was_heard: impl Fn(&T) -> bool,
 ) -> usize {
     let pause_ms = u64::from(ptime_ms).saturating_mul(2);
     let mut longest = 0;
     let mut run = 0usize;
     let mut last_sent_ms = None;
-    for &(at_ms, n) in counted {
+    for (at_ms, n) in counted {
+        let at_ms = *at_ms;
         let paused = last_sent_ms.is_some_and(|last: u64| at_ms.saturating_sub(last) > pause_ms);
         last_sent_ms = Some(at_ms);
         run = match (was_heard(n), paused) {
@@ -574,3 +600,7 @@ fn leg_figures(
 #[cfg(test)]
 #[path = "figures_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "audio_model_tests.rs"]
+mod audio_model_tests;

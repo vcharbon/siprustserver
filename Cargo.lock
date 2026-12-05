@@ -3524,6 +3524,7 @@ dependencies = [
  "observe",
  "pivot-interpreter",
  "pivot-schema",
+ "rtp-player-core",
  "rtp-rules",
  "rtp-trace",
  "rtp-wire",

@@ -8,12 +8,12 @@ use crate::media::fold::Stated;
 use crate::media::plan::{LegPlan, Played};
 use crate::media::voice::Voice;
 
-const ALICE: &str = "127.0.0.2:40000";
-const BOB: &str = "127.0.0.3:40002";
-const RELAY_A: &str = "127.0.0.1:30000";
-const RELAY_B: &str = "127.0.0.1:30002";
+pub(crate) const ALICE: &str = "127.0.0.2:40000";
+pub(crate) const BOB: &str = "127.0.0.3:40002";
+pub(crate) const RELAY_A: &str = "127.0.0.1:30000";
+pub(crate) const RELAY_B: &str = "127.0.0.1:30002";
 
-fn addr(text: &str) -> SocketAddr {
+pub(crate) fn addr(text: &str) -> SocketAddr {
     text.parse().unwrap()
 }
 

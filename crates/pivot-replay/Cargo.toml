@@ -60,3 +60,6 @@ media-relay-core = { path = "../media-relay-core" }
 async-trait = { workspace = true }
 # The RTP packets the media figures' tests make their traces of.
 rtp-wire = { path = "../rtp-wire" }
+# The streams, the listener and the playout the two media models' tests
+# send, tape and play out.
+rtp-player-core = { path = "../rtp-player-core" }
