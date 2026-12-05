@@ -4,14 +4,18 @@
  * bound at refuses the stand, and the runner it stood is stopped; a called
  * side a socket holds lets it run. A lane of one address probes nothing.
  * The runner is a stand-in that prints the ready line, binds nothing and
- * runs until killed, its pid written where the test reads it.
+ * runs until killed, its pid written where the test reads it. A standing
+ * lane's system is attached to as found, no runner started: refused at once,
+ * naming the address and how to bring it up, where this host binds its
+ * address and nothing is bound there; attached where a socket holds it or
+ * where the address is another host's.
  */
 import { NodeServices } from "@effect/platform-node"
 import type { LaneView } from "@sip/rig"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
 import { createSocket } from "node:dgram"
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import * as path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
@@ -29,6 +33,16 @@ const laneOf = (calledSide: string): LaneView.Hosted => ({
   chain: { elements: [{ name: "b2bua", caller_side: INGRESS, called_side: calledSide, media: false, call_id: "replaced" }], media: false },
   sip: { lifecycle: "managed", ingress: INGRESS, description: "reference" },
   loaded: { parts: new Map([[RUNNER_PART, { kind: RUNNER_PART, name: "lab", file: "targets/b2bua-runner/lab.toml", value: PART }]]) }
+}) as unknown as LaneView.Hosted
+
+/** A standing lane of the base whose system takes SIP at `ingress`, naming no part, stating how to bring it up. */
+const standingOf = (ingress: string): LaneView.Hosted => ({
+  kind: "hosted",
+  id: "reference",
+  backendMode: "none",
+  chain: { elements: [{ name: "b2bua", caller_side: ingress, called_side: ingress, media: false, call_id: "replaced" }], media: false },
+  sip: { lifecycle: "standing", ingress, description: "reference" },
+  loaded: { lane: { sip: { lifecycle: "standing", up: "start the system under test by hand" } }, parts: new Map() }
 }) as unknown as LaneView.Hosted
 
 /** A UDP socket held on loopback at a port the OS places: its address, and its release. */
@@ -107,6 +121,33 @@ describe("the guard on a hosted lane taking each side at an address of its own",
     if (left) process.kill(pid)
     expect(Result.isFailure(outcome) ? outcome.failure.message : "stood").toContain(`nothing is bound at its called side ${called}`)
     expect(left).toBe(false)
+  })
+
+  it("refuses a standing lane whose system nothing runs at a local address, naming it and how to bring it up, starting nothing", async () => {
+    const down = await free()
+    const { pidFile, stand } = stood(standingOf(down), "down")
+    const started = Date.now()
+    const outcome = await Effect.runPromise(Effect.result(stand))
+    expect(Result.isFailure(outcome) ? outcome.failure.message : "stood").toBe(
+      `reference: nothing takes SIP at ${down}: its system is standing, and the rig starts none — start the system under test by hand`
+    )
+    expect(Date.now() - started).toBeLessThan(1000)
+    expect(existsSync(pidFile), "no runner was started").toBe(false)
+  })
+
+  it("attaches to a standing lane's system as found where a socket holds its address, or where it is on another host", async () => {
+    const socket = await held()
+    try {
+      for (const [ingress, name] of [[socket.address, "up"], ["192.0.2.20:5060", "elsewhere"]] as const) {
+        const { pidFile, stand } = stood(standingOf(ingress), name)
+        const handle = await Effect.runPromise(stand)
+        expect(handle?.metrics, ingress).toBeUndefined()
+        expect(existsSync(pidFile), "no runner was started").toBe(false)
+        await Effect.runPromise(handle!.stop)
+      }
+    } finally {
+      await socket.release()
+    }
   })
 
   it("stands a runner whose called side a socket holds, and leaves it running until stopped", async () => {

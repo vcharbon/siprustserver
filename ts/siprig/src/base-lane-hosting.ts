@@ -5,8 +5,10 @@
  * simulated lane, `simulated`, runs each cell as one process of the plain
  * replay binary ({@link replayBinaryOf}): the B2BUA worker routing every call
  * to the cell's egress, its records exported under `call-records`. A hosted
- * lane runs the upstream B2BUA runner on the real clock, its cells in the
- * plain binary's batch process (`base-hosted-lane.ts`).
+ * lane runs on the real clock, its cells in the plain binary's batch
+ * process: a managed one against the upstream B2BUA runner it stands, a
+ * standing one against a system it neither starts nor stops
+ * (`base-hosted-lane.ts`).
  */
 import { NodeServices } from "@effect/platform-node"
 import type { Cell } from "@sip/campaign-runner/cell"
@@ -74,11 +76,21 @@ const calledSideOf = (found: LaneView.Hosted) => {
 }
 
 /**
+ * The block's `routes_itself` on a standing lane binding its called
+ * endpoints at fixed addresses: its system routes each call there by its own
+ * configuration, and no dial is pinned. None elsewhere: the dial pins each
+ * call to the cell's egress.
+ */
+const routingOf = (found: LaneView.Hosted) =>
+  found.sip.lifecycle === "standing" && found.sip.called.kind === "fixed" ? { routes_itself: true } : {}
+
+/**
  * The lane block of a cell's run-spec on `found`: the plain system dials the
  * b-leg at the cell's egress endpoint, in process on the simulated lane, at
  * the hosted lane's ingress on a hosted one, and the called side where its
- * element takes it at an address of its own, with its SDP and media plane
- * and the audio it keeps at the run's `audio` level ({@link mediaOf}).
+ * element takes it at an address of its own, unless the system routes itself
+ * ({@link routingOf}), with its SDP and media plane and the audio it keeps at
+ * the run's `audio` level ({@link mediaOf}).
  */
 export const laneBlockOf = (found: LaneView.View, cell: Pick<Cell, "egress" | "planes">, audio?: KeptAudio.Level) =>
   found.kind === "simulated"
@@ -89,6 +101,7 @@ export const laneBlockOf = (found: LaneView.View, cell: Pick<Cell, "egress" | "p
       ingress: found.sip.ingress,
       ...calledSideOf(found),
       egress_endpoint: cell.egress,
+      ...routingOf(found),
       ...mediaOf(found, cell, audio)
     }
 

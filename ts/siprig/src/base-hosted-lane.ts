@@ -6,11 +6,15 @@
  * serves no backend (`[backend] mode = "none"`): the runner decides each
  * route itself.
  *
- * The lane names a `b2bua-runner` part ({@link RUNNER_PART}): where the
- * runner publishes its metrics (the batch's end reads its active calls
- * there) and where its operator routes listen. A `managed` lane stands one
- * runner per batch on the lane's ingress, its element's caller side; a
- * `standing` one is attached to as found.
+ * A `managed` lane names a `b2bua-runner` part ({@link RUNNER_PART}): where
+ * the runner publishes its metrics (the batch's end reads its active calls
+ * there) and where its operator routes listen; the base stands one runner
+ * per batch on the lane's ingress, its element's caller side. A `standing`
+ * lane's system is one the base neither starts nor stops, attached to as
+ * found once something takes SIP at its addresses
+ * ({@link standingRefusalOf}). It names a `b2bua-runner` part only where its
+ * system publishes those gauges: naming none, the batch's end asks the
+ * system for nothing, and no cell has a `cleanup` line.
  *
  * An element whose `called_side` differs from its `caller_side` takes SIP
  * from each side at an address of its own (two-sided). The base hands its
@@ -97,6 +101,14 @@ export const runnerPartOf = (lane: LaneView.Hosted): Result.Result<RunnerPart, s
     (issue) => `${lane.id}: its ${RUNNER_PART} part ${part.file}: ${String(issue)}`
   )
 }
+
+/**
+ * The `b2bua-runner` part `lane` names, none where a standing lane names
+ * none, or why the base cannot host it: {@link runnerPartOf} on a managed
+ * lane and on a standing lane naming one.
+ */
+export const statedRunnerPartOf = (lane: LaneView.Hosted): Result.Result<RunnerPart | undefined, string> =>
+  lane.sip.lifecycle === "standing" && !lane.loaded.parts.has(RUNNER_PART) ? Result.succeed(undefined) : runnerPartOf(lane)
 
 /**
  * What the base reads of a part naming one file its runner writes: a
@@ -186,7 +198,8 @@ const twoSidedRefusalOf = (lane: LaneView.Hosted, called: string): string | null
 
 /**
  * Why the base cannot host `lane`, or null: it serves no backend, reads the
- * runner's part, sets the files of a runner it stands alone, and refuses what
+ * runner's part where the lane needs or names one ({@link statedRunnerPartOf}),
+ * sets the files of a runner it stands alone, and refuses what
  * a runner taking each side at an address of its own cannot give
  * ({@link twoSidedRefusalOf}).
  */
@@ -198,7 +211,7 @@ export const hostedRefusalOf = (lane: LaneView.Hosted): string | null => {
   const apart = called === undefined ? null : twoSidedRefusalOf(lane, called)
   if (apart !== null) return apart
   const parts: ReadonlyArray<Result.Result<unknown, string>> = [
-    runnerPartOf(lane),
+    statedRunnerPartOf(lane),
     logPartOf(lane),
     pidPartOf(lane),
     capturePartOf(lane),
@@ -249,6 +262,27 @@ export const calledSideRefusalOf = (lane: LaneView.Hosted): Effect.Effect<string
 }
 
 /**
+ * Why the base does not drive `lane`, a standing lane, or null: at one of
+ * the addresses its system takes SIP at (its ingress, and its called side
+ * where apart), this host binds and nothing is bound, so the system is down
+ * and no call of a cell would reach it. An address this host cannot bind at
+ * is the system's on another host and passes unprobed. The refusal names
+ * the address and the lane's `[sip] up` where it states one.
+ */
+export const standingRefusalOf = (lane: LaneView.Hosted): Effect.Effect<string | null> =>
+  Effect.gen(function*() {
+    const called = LaneView.calledSideApart(lane.chain)
+    for (const address of called === undefined ? [lane.sip.ingress] : [lane.sip.ingress, called]) {
+      const bound = yield* boundAt(address).pipe(Effect.orElseSucceed(() => true))
+      if (bound) continue
+      const up = lane.loaded.lane.sip?.up
+      return `${lane.id}: nothing takes SIP at ${address}: its system is standing, and the rig starts none — ` +
+        (up ?? `bring ${lane.sip.description} up`)
+    }
+    return null
+  })
+
+/**
  * The B2BUA runner `env` names: {@link RUNNER_VARIABLE}, else `b2bua-runner`
  * in the prebuilt binaries' directory `binDir`, else the release build in
  * `checkout`.
@@ -286,10 +320,13 @@ const WRITTEN = ["B2BUA_CAPTURE", "B2BUA_CDR_FILE"] as const
 const partOrFail = (lane: LaneView.Hosted) =>
   Effect.fromResult(Result.mapError(runnerPartOf(lane), (why) => new Error(why)))
 
+const statedPartOrFail = (lane: LaneView.Hosted) =>
+  Effect.fromResult(Result.mapError(statedRunnerPartOf(lane), (why) => new Error(why)))
+
 /** How the base stands the runner of a managed lane, the binary at `runner`. */
 export const sutPackOf = (runner: string): Sut.SutPack<LaneView.View, never> => ({
   worker: "b2bua-runner",
-  metricsOf: (lane) => Result.getOrUndefined(Result.map(runnerPartOf(lane), (part) => part.metrics)),
+  metricsOf: (lane) => Result.getOrUndefined(statedRunnerPartOf(lane))?.metrics,
   logOf: (lane) => Result.getOrUndefined(logPartOf(lane))?.file,
   pidFileOf: (lane) => Result.getOrUndefined(pidPartOf(lane))?.file,
   command: (lane, extraEnv) =>
@@ -310,8 +347,8 @@ export const sutPackOf = (runner: string): Sut.SutPack<LaneView.View, never> => 
     })
 })
 
-/** The batch-spec's own fields on `lane`: where the batch's end reads the runner's active calls. */
-export const wiringOf = (part: RunnerPart) => ({ metrics: part.metrics })
+/** The batch-spec's own fields: where the batch's end reads the system's active calls, none where the lane names no runner part. */
+export const wiringOf = (part: RunnerPart | undefined) => (part === undefined ? {} : { metrics: part.metrics })
 
 /**
  * The plain replay binary at `replay` as `lane`'s batch process, its scratch
@@ -319,7 +356,7 @@ export const wiringOf = (part: RunnerPart) => ({ metrics: part.metrics })
  */
 export const standBatch = (replay: string, lane: LaneView.Hosted, under: string) =>
   Effect.gen(function*() {
-    const part = yield* partOrFail(lane)
+    const part = yield* statedPartOrFail(lane)
     const fs = yield* FileSystem.FileSystem
     yield* fs.makeDirectory(under, { recursive: true })
     const workDir = yield* fs.makeTempDirectory({ directory: under, prefix: "batch-" })
@@ -332,13 +369,18 @@ export const standBatch = (replay: string, lane: LaneView.Hosted, under: string)
   })
 
 /**
- * The runner of `lane` stood for a batch, logging where its part says or
- * under `under`; stopped again, and the stand failed, where the base does not
- * drive it once ready ({@link calledSideRefusalOf}).
+ * The runner of a managed `lane` stood for a batch, logging where its part
+ * says or under `under`; stopped again, and the stand failed, where the base
+ * does not drive it once ready ({@link calledSideRefusalOf}). A standing
+ * lane's system attached to as found, the stand failed before any call where
+ * it is down ({@link standingRefusalOf}).
  */
 export const standSut = (runner: string, lane: LaneView.Hosted, under: string, variables?: Readonly<Record<string, string>>) =>
-  Effect.flatMap(Sut.stand(sutPackOf(runner), lane, under, variables), (held) =>
-    Effect.flatMap(calledSideRefusalOf(lane), (why) =>
-      why === null ? Effect.succeed(held) : Effect.andThen(held?.stop ?? Effect.void, Effect.fail(new Error(why)))))
+  lane.sip.lifecycle === "standing"
+    ? Effect.flatMap(standingRefusalOf(lane), (why) =>
+      why === null ? Sut.stand(sutPackOf(runner), lane, under, variables) : Effect.fail(new Error(why)))
+    : Effect.flatMap(Sut.stand(sutPackOf(runner), lane, under, variables), (held) =>
+      Effect.flatMap(calledSideRefusalOf(lane), (why) =>
+        why === null ? Effect.succeed(held) : Effect.andThen(held?.stop ?? Effect.void, Effect.fail(new Error(why)))))
 
 export * as BaseHostedLane from "./base-hosted-lane.ts"

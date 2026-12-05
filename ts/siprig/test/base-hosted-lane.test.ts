@@ -2,8 +2,8 @@
  * The base's hosted lane is refused before it is driven where the base
  * cannot host it: a lane serving a backend its B2BUA runner never asks, a
  * lane whose element takes each side at an address of its own on an
- * unspecified side or with a `sip-capture` part, a lane naming no
- * `b2bua-runner` part, a part lacking an address the base
+ * unspecified side or with a `sip-capture` part, a managed lane naming no
+ * `b2bua-runner` part (a standing one may), a part lacking an address the base
  * stands the runner with, a `runner-log`, `runner-pid`, `sip-capture` or
  * `cdr-file` part lacking its file or named by a standing lane, whose runner
  * the base does not start. A lane stating all of it is hosted, its runner
@@ -102,6 +102,13 @@ describe("the base's hosted lane", () => {
   it("is refused where it names no runner part, or a part lacking an address", () => {
     expect(hostedRefusalOf(laneOf("none"))).toContain(`names a ${RUNNER_PART} part`)
     expect(hostedRefusalOf(laneOf("none", { part: { metrics: PART.metrics } }))).toMatch(/targets\/b2bua-runner\/lab\.toml: .*admin/s)
+  })
+
+  it("is hosted where it is standing and names no runner part, and refused where it names one lacking an address", () => {
+    expect(hostedRefusalOf(laneOf("none", { lifecycle: "standing" }))).toBeNull()
+    expect(hostedRefusalOf(laneOf("none", { lifecycle: "standing", part: { metrics: PART.metrics } }))).toMatch(
+      /targets\/b2bua-runner\/lab\.toml: .*admin/s
+    )
   })
 
   it("is hosted where it states both, its runner standalone at the lane's ingress", () => {
