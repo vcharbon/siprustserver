@@ -1,6 +1,7 @@
 //! A call holding several keys, one per number it dials: legs on any of
-//! them reach it, a concurrent call cannot take one, and they go with the
-//! call's slot. Two endpoints of one call at one address.
+//! them reach it, a concurrent call can take none of them, a call refused one
+//! holds none, and they go with the call's slot, cooling once a call ended
+//! not clean released them. Two endpoints of one call at one address.
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
@@ -8,7 +9,9 @@ use std::time::Duration;
 use sip_mux::{CallRouting, ClaimRule, Correlation};
 use sip_net::{BindErrorReason, BindUdpOpts, SignalingNetwork};
 
-use crate::wire::{answer_and_hang_up, call_id, called, invite_to_called, recv, Scene, RECV};
+use crate::wire::{
+    answer_and_hang_up, call_id, called, invite_to_called, recv, silent, Scene, RECV,
+};
 
 const TO: &str = "5550100";
 
@@ -110,6 +113,73 @@ async fn a_cooling_further_key_holds_its_next_call_back() {
     assert_eq!(call_id(&recv(bob.as_ref()).await), call_id(&to_second));
     answer_and_hang_up(&scene, bob.as_ref(), &to_second).await;
     drop(bob);
+    assert_eq!(scene.core.registry_size(), 0);
+}
+
+/// The call `routing` binds bob on, the call `taker` claiming one of its
+/// keys refused `AlreadyBound`, and the leg on `dialled` reaching bob, which
+/// answers and ends it.
+async fn a_live_key_stays_its_calls(routing: CallRouting, taker: CallRouting, dialled: &str) {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let holder = scene.core.network(routing.leg(called(), "bob"));
+    let bob = holder.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    let taker = scene.core.network(taker.leg(called(), "carol"));
+    let refused = taker.bind_udp(BindUdpOpts::new(called(), 16)).await.err().expect("a held key");
+    assert_eq!(refused.reason, BindErrorReason::AlreadyBound);
+    assert_eq!(scene.core.stats().token_collision.load(Relaxed), 1);
+
+    let leg = invite_to_called(dialled, TO, "held@192.0.2.1", "");
+    scene.sut_send(&leg, called()).await;
+    assert_eq!(call_id(&recv(bob.as_ref()).await), call_id(&leg));
+    answer_and_hang_up(&scene, bob.as_ref(), &leg).await;
+    assert_eq!(scene.orphans(), 0, "{:?}", scene.core.stats().samples());
+    drop((bob, holder));
+    assert_eq!(scene.core.registry_size(), 0);
+}
+
+/// A further key equal to a live call's number is refused, and the leg on
+/// that number reaches the live call.
+#[tokio::test(start_paused = true)]
+async fn a_further_key_equal_to_a_live_calls_number_is_refused() {
+    let taker = CallRouting::new("5550802").key("5550801");
+    a_live_key_stays_its_calls(CallRouting::new("5550801"), taker, "5550801").await;
+}
+
+/// A number equal to a live call's further key is refused, and the leg on
+/// that key reaches the live call.
+#[tokio::test(start_paused = true)]
+async fn a_number_equal_to_a_live_calls_further_key_is_refused() {
+    let holder = CallRouting::new("5550811").key("5550812");
+    a_live_key_stays_its_calls(holder, CallRouting::new("5550812"), "5550812").await;
+}
+
+/// A call refused one of its keys holds none of them: its free number and
+/// its free further key stay free, and a later call binds them and takes its
+/// leg on the further key.
+#[tokio::test(start_paused = true)]
+async fn a_call_refused_one_key_holds_none_of_them() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let holder =
+        scene.core.network(CallRouting::new("5550821").key("5550822").leg(called(), "bob"));
+    let bob = holder.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    let before = scene.core.registry_size();
+    let refused = scene
+        .core
+        .network(CallRouting::new("5550823").key("5550824").key("5550822").leg(called(), "carol"));
+    let held = refused.bind_udp(BindUdpOpts::new(called(), 16)).await.err().expect("a held key");
+    assert_eq!(held.reason, BindErrorReason::AlreadyBound);
+    assert_eq!(scene.core.registry_size(), before, "the refused call holds no key");
+
+    let later =
+        scene.core.network(CallRouting::new("5550823").key("5550824").leg(called(), "dave"));
+    let dave = later.bind_udp(BindUdpOpts::new(called(), 16)).await.expect("both keys are free");
+    let leg = invite_to_called("5550824", TO, "free@192.0.2.1", "");
+    scene.sut_send(&leg, called()).await;
+    assert_eq!(call_id(&recv(dave.as_ref()).await), call_id(&leg));
+    answer_and_hang_up(&scene, dave.as_ref(), &leg).await;
+    assert!(silent(bob.as_ref()).await);
+    assert_eq!(scene.orphans(), 0, "{:?}", scene.core.stats().samples());
+    drop((bob, holder, dave, later));
     assert_eq!(scene.core.registry_size(), 0);
 }
 
