@@ -154,7 +154,7 @@ impl Correlation {
     /// The from-user key of a call whose caller identity is `from`, or the
     /// bounded rejection reason: `no_from`, `userless_from`, or
     /// `unmatched_from` when the extraction regex does not match the user.
-    pub(crate) fn caller_key(&self, from: Option<&str>) -> Result<String, &'static str> {
+    pub fn caller_key(&self, from: Option<&str>) -> Result<String, &'static str> {
         let user = address_user(from.ok_or("no_from")?).ok_or("userless_from")?;
         match &self.strategy {
             Strategy::FromUser { extract: Some(re) } => capture(re, &user).ok_or("unmatched_from"),

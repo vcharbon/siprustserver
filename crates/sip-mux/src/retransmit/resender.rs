@@ -8,10 +8,10 @@ use std::sync::{Arc, OnceLock};
 use sip_net::{ReEmitKind, SendNote, SendTap, UdpEndpoint};
 
 use super::{T1, T2, TXN_TIMEOUT};
-use crate::mux::datagram::Datagram;
-use crate::mux::loss::DropModel;
-use crate::mux::stats::MuxStats;
-use crate::mux::taps::{ResendCount, Taps};
+use crate::datagram::Datagram;
+use crate::loss::DropModel;
+use crate::stats::MuxStats;
+use crate::taps::{ResendCount, Taps};
 use rfc_rules::loss::Fate;
 
 /// Where the engine reports a re-send: the recording's send tap and the

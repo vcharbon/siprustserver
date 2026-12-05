@@ -1,4 +1,4 @@
-//! An echo peer ([`NetFaults::echo_rate`](crate::mux::NetFaults)): an endpoint
+//! An echo peer ([`NetFaults::echo_rate`](crate::NetFaults)): an endpoint
 //! that answers each reaction to its message with that message again. It sends
 //! its final to an INVITE again on every ACK of it, and a request again on
 //! every final to it. A compliant answerer answers a peer's copies of one
@@ -14,7 +14,7 @@ use sip_message::sniff::Identity;
 
 use super::resender::Sent;
 use super::txn_key;
-use crate::mux::datagram::key_of;
+use crate::datagram::key_of;
 
 /// The echoes of one message, at most: above the 2xx ladder's 10 re-sends
 /// plus one copy per T1 over 64·T1 at the slowest [`PACES`] (about 64).

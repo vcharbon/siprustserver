@@ -29,7 +29,7 @@ use super::datagram::{key_of, Datagram};
 /// What one dialog's latest INVITE may still owe a final, and where its
 /// requests go (where the INVITE went).
 #[derive(Clone)]
-pub(in crate::mux) struct Held {
+pub(crate) struct Held {
     cseq: u32,
     dst: SocketAddr,
     state: HeldState,
@@ -49,7 +49,7 @@ enum HeldState {
 }
 
 /// What a final arriving for a held INVITE draws.
-pub(in crate::mux) enum Reply {
+pub(crate) enum Reply {
     /// Nothing for this hold (not its transaction): the datagram is a stray.
     NotHeld,
     /// Absorbed: the final of the BYE the hold sent.
@@ -85,7 +85,7 @@ fn branch() -> String {
 
 impl Held {
     /// What the final `response` draws from this hold.
-    pub(in crate::mux) fn on_final(&mut self, response: &Datagram<'_>) -> Reply {
+    pub(crate) fn on_final(&mut self, response: &Datagram<'_>) -> Reply {
         let id = response.id();
         let (Some(status), Some(cseq), Some(method)) =
             (response.final_status(), id.cseq, id.cseq_method)
@@ -138,12 +138,12 @@ impl Held {
 
 /// A caller endpoint's holds, one per dialog (Call-ID, hashed).
 #[derive(Default)]
-pub(in crate::mux) struct SentInvites(Mutex<Vec<(u64, Held)>>);
+pub(crate) struct SentInvites(Mutex<Vec<(u64, Held)>>);
 
 impl SentInvites {
     /// Hold `d` when it is an INVITE request (its retransmission replaces it
     /// with the same bytes).
-    pub(in crate::mux) fn on_outbound(&self, d: &Datagram<'_>, dst: SocketAddr) {
+    pub(crate) fn on_outbound(&self, d: &Datagram<'_>, dst: SocketAddr) {
         let id = d.id();
         if id.method != Some("INVITE") {
             return;
@@ -170,7 +170,7 @@ impl SentInvites {
 
     /// A final to the live call's held INVITE: a 2xx ends the hold, a non-2xx
     /// keeps only the ACK it draws.
-    pub(in crate::mux) fn on_inbound(&self, d: &Datagram<'_>) {
+    pub(crate) fn on_inbound(&self, d: &Datagram<'_>) {
         let id = d.id();
         let Some(status) = d.final_status() else { return };
         if id.cseq_method != Some("INVITE") {
@@ -198,7 +198,7 @@ impl SentInvites {
     }
 
     /// The hold of dialog `call_id`, removed.
-    pub(in crate::mux) fn take(&self, call_id: &str) -> Option<Held> {
+    pub(crate) fn take(&self, call_id: &str) -> Option<Held> {
         let dialog = key_of(call_id);
         let mut holds = self.0.lock().unwrap();
         let i = holds.iter().position(|(k, _)| *k == dialog)?;

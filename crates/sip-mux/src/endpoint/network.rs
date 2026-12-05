@@ -16,8 +16,8 @@ use super::MuxNetwork;
 
 impl MuxNetwork {
     /// Duplicate and hold back the datagrams this network's endpoints send
-    /// ([`NetFaults`](crate::mux::NetFaults)).
-    pub fn with_faults(mut self, faults: crate::mux::NetFaults) -> Self {
+    /// ([`NetFaults`](crate::NetFaults)).
+    pub fn with_faults(mut self, faults: crate::NetFaults) -> Self {
         self.faults = faults;
         self
     }

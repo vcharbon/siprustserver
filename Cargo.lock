@@ -2720,6 +2720,7 @@ dependencies = [
  "serde_json",
  "sip-clock",
  "sip-message",
+ "sip-mux",
  "sip-net",
  "sip-net-testkit",
  "tikv-jemallocator",
@@ -4769,6 +4770,25 @@ dependencies = [
  "smallvec",
  "thiserror 2.0.21",
  "wire-mutations",
+]
+
+[[package]]
+name = "sip-mux"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "layer-harness",
+ "metric-catalogue",
+ "metric-values",
+ "regex",
+ "rfc-rules",
+ "scenario-harness",
+ "sip-clock",
+ "sip-message",
+ "sip-net",
+ "sip-net-testkit",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

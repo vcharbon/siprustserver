@@ -56,7 +56,7 @@ use super::taps::Taps;
 /// long reliable-provisional train's PRACKs (RFC 3262 §3, each its own
 /// transaction a peer retransmits until Timer F) beside the dialog's other
 /// answers.
-pub(in crate::mux) const ANSWERS_HELD: usize = 32;
+pub(crate) const ANSWERS_HELD: usize = 32;
 
 /// One final our agent sent, keyed by the server transaction it ends.
 struct Answer {
@@ -86,7 +86,7 @@ fn answered_invite_key(cseq: u32) -> u64 {
 }
 
 /// What a request arriving on a released dialog draws from its held answers.
-pub(in crate::mux) enum LateReply {
+pub(crate) enum LateReply {
     /// No held answer is this request's: it is a stray.
     NotHeld,
     /// The ACK of a held INVITE non-2xx final or of an INVITE 2xx the agent
@@ -104,12 +104,12 @@ pub(in crate::mux) enum LateReply {
 }
 
 /// The answers one released dialog holds.
-pub(in crate::mux) struct HeldAnswers(Vec<Answer>);
+pub(crate) struct HeldAnswers(Vec<Answer>);
 
 impl HeldAnswers {
     /// What the request `d` draws from these answers; an ACK of a held
     /// final marks it ACKed.
-    pub(in crate::mux) fn on_request(&mut self, d: &Datagram<'_>) -> LateReply {
+    pub(crate) fn on_request(&mut self, d: &Datagram<'_>) -> LateReply {
         let id = d.id();
         let (Some(method), Some(cseq), Some(branch)) = (id.method, id.cseq, id.branch) else {
             return LateReply::NotHeld;
@@ -158,7 +158,7 @@ impl HeldAnswers {
 /// The 481 a CANCEL no held INVITE transaction answers draws (RFC 3261
 /// §9.2), built from the CANCEL alone; `None` for a datagram that is no
 /// CANCEL or lacks a row a response copies.
-pub(in crate::mux) fn refuse_cancel(d: &Datagram<'_>) -> Option<Arc<[u8]>> {
+pub(crate) fn refuse_cancel(d: &Datagram<'_>) -> Option<Arc<[u8]>> {
     if d.id().method != Some("CANCEL") {
         return None;
     }
@@ -201,14 +201,14 @@ fn hold(held: &mut Vec<Answer>, answer: Answer) {
 
 /// An endpoint's answers, every dialog's, in the order sent.
 #[derive(Default)]
-pub(in crate::mux) struct SentAnswers(Mutex<Vec<Answer>>);
+pub(crate) struct SentAnswers(Mutex<Vec<Answer>>);
 
 impl SentAnswers {
     /// Hold `d` when it is a final this endpoint's agent sends that a
     /// retransmitted request may draw again; it replaces an earlier answer to
     /// the same transaction. An INVITE 2xx leaves only its marker, once per
     /// CSeq. `taps` resolve the request's ladder arrow.
-    pub(in crate::mux) fn on_outbound(&self, d: &Datagram<'_>, taps: Option<&Taps>) {
+    pub(crate) fn on_outbound(&self, d: &Datagram<'_>, taps: Option<&Taps>) {
         let id = d.id();
         let (Some(status), Some(cid), Some(cseq), Some(method), Some(branch)) =
             (d.final_status(), id.call_id, id.cseq, id.cseq_method, id.branch)
@@ -244,7 +244,7 @@ impl SentAnswers {
     /// Note `d`, an in-dialog request that reached this endpoint (delivered,
     /// or dropped by the loss model on its way in), as unanswered until the
     /// agent answers it.
-    pub(in crate::mux) fn on_request_in(&self, d: &Datagram<'_>) {
+    pub(crate) fn on_request_in(&self, d: &Datagram<'_>) {
         let id = d.id();
         let (None, Some(cid), Some(cseq), Some(method), Some(branch), Some(_)) =
             (id.status, id.call_id, id.cseq, id.method, id.branch, id.to_tag)
@@ -264,7 +264,7 @@ impl SentAnswers {
 
     /// An ACK `id` delivered to this endpoint: the INVITE final it ACKs, if
     /// held, is owed no more.
-    pub(in crate::mux) fn on_ack(&self, id: &Identity<'_>) {
+    pub(crate) fn on_ack(&self, id: &Identity<'_>) {
         let (Some(cid), Some(cseq), Some(branch)) = (id.call_id, id.cseq, id.branch) else {
             return;
         };
@@ -277,7 +277,7 @@ impl SentAnswers {
     }
 
     /// The answers of dialog `call_id`, removed.
-    pub(in crate::mux) fn take(&self, call_id: &str) -> Option<HeldAnswers> {
+    pub(crate) fn take(&self, call_id: &str) -> Option<HeldAnswers> {
         let dialog = key_of(call_id);
         let mut held = self.0.lock().unwrap();
         let taken: Vec<Answer> = held.extract_if(.., |a| a.dialog == dialog).collect();

@@ -38,13 +38,13 @@ impl<'a> Datagram<'a> {
     }
 
     /// The final status of a response at or above 200.
-    pub(in crate::mux) fn final_status(&self) -> Option<u16> {
+    pub(crate) fn final_status(&self) -> Option<u16> {
         self.id.status.filter(|s| *s >= 200)
     }
 
     /// The copy of the bytes a store keeps: one allocation, shared by every
     /// store that asks.
-    pub(in crate::mux) fn shared(&self) -> Arc<[u8]> {
+    pub(crate) fn shared(&self) -> Arc<[u8]> {
         self.shared.get_or_init(|| Arc::from(self.raw)).clone()
     }
 }
@@ -52,7 +52,7 @@ impl<'a> Datagram<'a> {
 /// A store's key for the datagram fields `parts`: a 64-bit hash, so the store
 /// copies none of their text. Two of one endpoint's few hundred keys collide
 /// with a chance of the order of 1e-15.
-pub(in crate::mux) fn key_of(parts: impl Hash) -> u64 {
+pub(crate) fn key_of(parts: impl Hash) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     parts.hash(&mut h);
     h.finish()

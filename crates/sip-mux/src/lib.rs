@@ -65,6 +65,7 @@
 //! the recording fake layer — free when off.
 
 mod buffers;
+pub mod catalogue;
 mod correlation;
 mod datagram;
 mod demux;
@@ -123,7 +124,7 @@ use tokio::time::Instant;
 // primitive backs the functional/e2e multi-callee facility
 // (`scenario_harness::callee_group`) and this load mux's second demux tier.
 // Re-exported so `loadgen::{LegInfo, LegPicker, prefix_leg_picker}` and
-// `crate::mux::LegInfo` keep resolving — the mux consumes it, it does not own it.
+// `crate::LegInfo` keep resolving — the mux consumes it, it does not own it.
 pub use scenario_harness::legpick::{
     labelled_prefix_leg_picker, labelled_prefix_leg_picker_defaulting, prefix_leg_picker, LegInfo,
     LegPicker,
@@ -146,7 +147,7 @@ pub enum Role {
 
 /// A registry key owned by one endpoint (removed on its `Drop`).
 #[derive(Debug, Clone)]
-pub(in crate::mux) enum Key {
+pub(crate) enum Key {
     /// A dialog's Call-ID, shared with the registry entries that hold it.
     CallId(Arc<str>),
     /// A receiver registered under `token`, identified by its `label` (agent
@@ -159,112 +160,112 @@ pub(in crate::mux) enum Key {
 /// retransmit engine (present iff `--auto-retransmit` is on for the call) and
 /// its optional taps (present iff the call has an [`RttSink`] or a [`WireTap`]).
 #[derive(Clone)]
-pub(in crate::mux) struct Delivery {
+pub(crate) struct Delivery {
     /// Whether the dialog is a caller's own (its Call-ID minted by the caller).
-    pub(in crate::mux) caller: bool,
-    pub(in crate::mux) queue: Arc<PacketQueue>,
-    pub(in crate::mux) drop: Arc<DropModel>,
-    pub(in crate::mux) txns: Option<Arc<CallTxns>>,
-    pub(in crate::mux) taps: Option<Arc<Taps>>,
+    pub(crate) caller: bool,
+    pub(crate) queue: Arc<PacketQueue>,
+    pub(crate) drop: Arc<DropModel>,
+    pub(crate) txns: Option<Arc<CallTxns>>,
+    pub(crate) taps: Option<Arc<Taps>>,
     /// A caller dialog's INVITEs still open to a non-2xx final.
-    pub(in crate::mux) invites: Option<Arc<SentInvites>>,
+    pub(crate) invites: Option<Arc<SentInvites>>,
     /// The finals the endpoint's agent sent, told of each ACK delivered.
-    pub(in crate::mux) answers: Arc<SentAnswers>,
+    pub(crate) answers: Arc<SentAnswers>,
 }
 
 /// One receiver bound on a socket: an inbox + its label (the agent name a
 /// [`LegPicker`] returns) + the keyset its `Drop` drains + the loss/retransmit
 /// state the inbound path applies once the leg arrives.
-pub(in crate::mux) struct ReceiverEntry {
-    pub(in crate::mux) label: String,
-    pub(in crate::mux) queue: Arc<PacketQueue>,
-    pub(in crate::mux) keyset: Arc<Mutex<Vec<Key>>>,
-    pub(in crate::mux) drop: Arc<DropModel>,
-    pub(in crate::mux) txns: Option<Arc<CallTxns>>,
-    pub(in crate::mux) taps: Option<Arc<Taps>>,
-    pub(in crate::mux) answers: Arc<SentAnswers>,
+pub(crate) struct ReceiverEntry {
+    pub(crate) label: String,
+    pub(crate) queue: Arc<PacketQueue>,
+    pub(crate) keyset: Arc<Mutex<Vec<Key>>>,
+    pub(crate) drop: Arc<DropModel>,
+    pub(crate) txns: Option<Arc<CallTxns>>,
+    pub(crate) taps: Option<Arc<Taps>>,
+    pub(crate) answers: Arc<SentAnswers>,
     /// The scenario-declared claim this receiver holds over its inbound
     /// initial INVITE (claim-mode slots only — all receivers of a slot either
     /// carry a claim or none do, enforced at bind).
-    pub(in crate::mux) claim: Option<ClaimRule>,
+    pub(crate) claim: Option<ClaimRule>,
     /// Set when this receiver's claim fires — a claim is consumed exactly
     /// once; later INVITEs never re-match it.
-    pub(in crate::mux) claimed: bool,
+    pub(crate) claimed: bool,
 }
 
 /// All receivers for one call on one socket, sharing the call token. Usually a
 /// single receiver; >1 only when a scenario binds several endpoints on the same
 /// port, in which case `picker` (compiled shapes) or the receivers' claims
 /// (data-driven scenarios) disambiguate each arriving leg.
-pub(in crate::mux) struct CallSlot {
-    pub(in crate::mux) receivers: Vec<ReceiverEntry>,
+pub(crate) struct CallSlot {
+    pub(crate) receivers: Vec<ReceiverEntry>,
     /// Scenario-owned disambiguation, used iff `receivers.len() > 1`.
-    pub(in crate::mux) picker: Option<LegPicker>,
+    pub(crate) picker: Option<LegPicker>,
     /// The owning call instance ([`MuxNetwork`] id). Claims are scoped
     /// `(token, rule)`, never global: a SECOND call registering the same token
     /// (To-user correlation + intentionally shared callee numbers) is an
     /// explicit bind failure + `token_collision` count — never a shared slot
     /// that could misdeliver a leg.
-    pub(in crate::mux) owner: u64,
+    pub(crate) owner: u64,
     /// Whether this slot resolves legs by claims (true) or by count/picker
     /// (false); fixed by the first receiver, mixing is a bind error.
-    pub(in crate::mux) claim_mode: bool,
+    pub(crate) claim_mode: bool,
     /// ArrivalOrder claims fired so far in this token scope — the ordinal
     /// [`ClaimRule::ArrivalOrder`] consumes. Only order-claimed legs advance
     /// it (specifically-claimed legs, retransmissions and unclaimed strays
     /// never shift it), so order claims stay stable however the SUT
     /// interleaves the other legs.
-    pub(in crate::mux) order_fired: usize,
+    pub(crate) order_fired: usize,
     /// Set once any leg has arrived — the reaper then leaves the slot alone
     /// (a live call may outlast the pending deadline), so only never-arrived
     /// legs are swept.
-    pub(in crate::mux) arrived: bool,
-    pub(in crate::mux) deadline: Instant,
+    pub(crate) arrived: bool,
+    pub(crate) deadline: Instant,
     /// The owning call's caller state: legs wait for its INVITE.
-    pub(in crate::mux) gate: Arc<CallGate>,
+    pub(crate) gate: Arc<CallGate>,
 }
 
 /// One call's caller state, shared by every endpoint its [`MuxNetwork`] binds.
 #[derive(Default)]
-pub(in crate::mux) struct CallGate {
+pub(crate) struct CallGate {
     /// The call bound a caller endpoint.
-    pub(in crate::mux) has_caller: AtomicBool,
+    pub(crate) has_caller: AtomicBool,
     /// The call's caller has sent its INVITE.
-    pub(in crate::mux) invite_sent: AtomicBool,
+    pub(crate) invite_sent: AtomicBool,
 }
 
 impl CallGate {
     /// Whether the call accepts legs: it has no caller, or its caller has sent
     /// its INVITE (a leg before that belongs to an earlier call on the key).
-    pub(in crate::mux) fn open(&self) -> bool {
+    pub(crate) fn open(&self) -> bool {
         !self.has_caller.load(Ordering::Relaxed) || self.invite_sent.load(Ordering::Acquire)
     }
 }
 
 /// One defined endpoint = one fabric endpoint + dispatcher + per-socket registry.
-pub(in crate::mux) struct MuxSocket {
-    pub(in crate::mux) addr: SocketAddr,
-    pub(in crate::mux) role: Role,
+pub(crate) struct MuxSocket {
+    pub(crate) addr: SocketAddr,
+    pub(crate) role: Role,
     /// Called as `endpoint.as_ref()`, here and wherever the mux holds the
     /// fabric endpoint: the trait's impl for the `Arc` would box every
     /// call's future a second time.
-    pub(in crate::mux) endpoint: Arc<dyn UdpEndpoint>,
-    pub(in crate::mux) reg: Mutex<SocketRegistry>,
-    pub(in crate::mux) correlation: Correlation,
-    pub(in crate::mux) queue_max: usize,
-    pub(in crate::mux) stats: Arc<MuxStats>,
+    pub(crate) endpoint: Arc<dyn UdpEndpoint>,
+    pub(crate) reg: Mutex<SocketRegistry>,
+    pub(crate) correlation: Correlation,
+    pub(crate) queue_max: usize,
+    pub(crate) stats: Arc<MuxStats>,
     /// The shared loadgen clock — stamps inbound `UdpPacket::arrival_ms` (ordering
     /// hint only; `seq` is the authority) so the mux reads no raw `SystemTime`.
-    pub(in crate::mux) clock: Clock,
+    pub(crate) clock: Clock,
     _dispatcher: JoinHandle<()>,
 }
 
 /// The process-wide multiplexer: the fixed set of endpoints + shared stats +
 /// the pending-entry reaper.
 pub struct MuxCore {
-    pub(in crate::mux) endpoints: HashMap<SocketAddr, Arc<MuxSocket>>,
+    pub(crate) endpoints: HashMap<SocketAddr, Arc<MuxSocket>>,
     stats: Arc<MuxStats>,
-    pub(in crate::mux) pending_ttl: Duration,
+    pub(crate) pending_ttl: Duration,
     /// Requested spec address → the bound local address.
     bound: HashMap<SocketAddr, SocketAddr>,
     /// From-user keys whose call ended not ok, until their hold deadline.

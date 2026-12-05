@@ -94,7 +94,7 @@ pub trait CopyTap: Send + Sync {
 }
 
 /// One endpoint's taps.
-pub(in crate::mux) struct Taps {
+pub(crate) struct Taps {
     rtt: Option<RttTracker>,
     tally: Option<Arc<CallTally>>,
     wire: Option<WireTap>,
@@ -104,7 +104,7 @@ pub(in crate::mux) struct Taps {
 
 impl Taps {
     /// The taps of the endpoint `lane`; `None` when the call watches nothing.
-    pub(in crate::mux) fn new(
+    pub(crate) fn new(
         rtt: Option<RttSink>,
         tally: Option<Arc<CallTally>>,
         wire: Option<WireTap>,
@@ -121,7 +121,7 @@ impl Taps {
 
     /// The endpoint sent a copy of `d` to `peer`, which `fate` met
     /// ([`CopyTap::sent`]).
-    pub(in crate::mux) fn on_sent(&self, d: &Datagram<'_>, peer: SocketAddr, fate: Fate) {
+    pub(crate) fn on_sent(&self, d: &Datagram<'_>, peer: SocketAddr, fate: Fate) {
         if let Some(copies) = &self.copies {
             copies.sent(&self.lane, d, peer, fate);
         }
@@ -129,7 +129,7 @@ impl Taps {
 
     /// A copy of `d` from `peer` reached the endpoint's agent, or was lost on
     /// its way, at the place returned ([`CopyTap::received`]).
-    pub(in crate::mux) fn on_received(
+    pub(crate) fn on_received(
         &self,
         d: &Datagram<'_>,
         peer: SocketAddr,
@@ -139,7 +139,7 @@ impl Taps {
     }
 
     /// The datagram `bytes`, sent earlier, left the endpoint for `peer`.
-    pub(in crate::mux) fn on_departed(&self, bytes: &[u8], peer: SocketAddr) {
+    pub(crate) fn on_departed(&self, bytes: &[u8], peer: SocketAddr) {
         if let Some(copies) = &self.copies {
             copies.departed(&self.lane, &Datagram::sniff(bytes), peer);
         }
@@ -150,7 +150,7 @@ impl Taps {
     }
 
     /// The endpoint sends `d` to `peer`, before the loss model meets it.
-    pub(in crate::mux) fn on_outbound(&self, d: &Datagram<'_>, peer: SocketAddr, now: Instant) {
+    pub(crate) fn on_outbound(&self, d: &Datagram<'_>, peer: SocketAddr, now: Instant) {
         if let Some(rtt) = &self.rtt {
             rtt.on_outbound(d.id(), now);
         }
@@ -163,7 +163,7 @@ impl Taps {
     }
 
     /// `d` from `peer` reached the endpoint past the loss model.
-    pub(in crate::mux) fn on_inbound(&self, d: &Datagram<'_>, peer: SocketAddr, now: Instant) {
+    pub(crate) fn on_inbound(&self, d: &Datagram<'_>, peer: SocketAddr, now: Instant) {
         if let Some(copies) = &self.copies {
             copies.arrived(&self.lane, d);
         }
@@ -180,13 +180,13 @@ impl Taps {
 
     /// The report of a late re-send of `answer`, a final this endpoint sent
     /// (see [`CallTally::late_repair`]).
-    pub(in crate::mux) fn late_repair(&self, answer: &Identity<'_>) -> Option<LateRepair> {
+    pub(crate) fn late_repair(&self, answer: &Identity<'_>) -> Option<LateRepair> {
         self.tally.as_ref()?.late_repair(self.leg(), answer)
     }
 
     /// Where the re-sends of the datagram `id` this endpoint sends are
     /// counted; `None` when the call tallies nothing.
-    pub(in crate::mux) fn resend_count(&self, id: &Identity<'_>) -> Option<ResendCount> {
+    pub(crate) fn resend_count(&self, id: &Identity<'_>) -> Option<ResendCount> {
         let tally = self.tally.clone()?;
         Some(ResendCount { key: CallTally::resend_key(self.leg(), id), tally })
     }
@@ -196,14 +196,14 @@ impl Taps {
 /// tally key resolved from the datagram's sniff when it was first sent, so a
 /// re-send is not sniffed again.
 #[derive(Clone)]
-pub(in crate::mux) struct ResendCount {
+pub(crate) struct ResendCount {
     tally: Arc<CallTally>,
     key: u64,
 }
 
 impl ResendCount {
     /// One re-send of the datagram.
-    pub(in crate::mux) fn record(&self) {
+    pub(crate) fn record(&self) {
         self.tally.on_resend(self.key);
     }
 }

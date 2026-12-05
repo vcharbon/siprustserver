@@ -252,11 +252,11 @@ async fn calltxns_sendtap_records_every_reemission() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "slow lane: loadgen"]
 async fn calltxns_counts_every_resend_on_the_tally() {
-    use crate::mux::tally::CallTally;
+    use crate::tally::CallTally;
     use sip_message::sniff::identity;
 
     let tally = Arc::new(CallTally::new("alice"));
-    let alice = crate::mux::Lane::new("127.0.0.1:5060".parse().unwrap(), Some("alice"), None);
+    let alice = crate::Lane::new("127.0.0.1:5060".parse().unwrap(), Some("alice"), None);
     let taps = Taps::new(None, Some(tally.clone()), None, None, alice);
     let (txns, peer, peer_addr) = txn_rig_with(taps).await;
     let (update, ack) = (update_req("z9hG4bK-u1"), ack_req("z9hG4bK-a9", 1));

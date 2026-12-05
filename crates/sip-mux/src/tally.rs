@@ -113,14 +113,14 @@ pub type LateSink = Arc<dyn Fn(&ArrowKey) + Send + Sync>;
 /// The report of one held answer's re-sends: its request's arrow, and where
 /// it goes.
 #[derive(Clone)]
-pub(in crate::mux) struct LateRepair {
+pub(crate) struct LateRepair {
     sink: LateSink,
     arrow: ArrowKey,
 }
 
 impl LateRepair {
     /// One retransmission of the request re-answered after the call.
-    pub(in crate::mux) fn record(&self) {
+    pub(crate) fn record(&self) {
         (self.sink)(&self.arrow)
     }
 }
@@ -150,7 +150,7 @@ impl CallTally {
     /// it), an in-dialog request's under the answer's To-tag, else a request's
     /// out of any dialog, untagged. `None` without a sink, or when the
     /// request has no arrow of its own.
-    pub(in crate::mux) fn late_repair(
+    pub(crate) fn late_repair(
         &self,
         leg: Option<&str>,
         answer: &Identity<'_>,

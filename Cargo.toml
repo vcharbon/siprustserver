@@ -73,6 +73,7 @@ members = [
     "crates/e2e-model",
     "crates/e2e-core",
     "crates/loadgen",
+    "crates/sip-mux",
     "crates/loadrun-render",
     "crates/rfc-rules",
     "crates/sip-pcap",

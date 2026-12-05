@@ -17,9 +17,9 @@ use super::{CallSlot, Delivery, Key};
 /// Every map keyed by a Call-ID shares the one copy of it its endpoint's
 /// keyset holds.
 #[derive(Default)]
-pub(in crate::mux) struct SocketRegistry {
-    pub(in crate::mux) by_call_id: HashMap<Arc<str>, Delivery>,
-    pub(in crate::mux) by_token: HashMap<String, CallSlot>,
+pub(crate) struct SocketRegistry {
+    pub(crate) by_call_id: HashMap<Arc<str>, Delivery>,
+    pub(crate) by_token: HashMap<String, CallSlot>,
     /// Call-IDs released by finished calls, until their hold deadline.
     released: HashMap<Arc<str>, Instant>,
     /// The same holds in deadline order, so expiry pops only what expired.
@@ -39,7 +39,7 @@ impl SocketRegistry {
     /// ACK, the answers its agent sent), and it leaves its token slots (a slot
     /// goes with its last receiver; a claim that never fired is counted in
     /// `stats`).
-    pub(in crate::mux) fn release_keys(
+    pub(crate) fn release_keys(
         &mut self,
         keys: Vec<Key>,
         mut held: impl FnMut(&str) -> (Option<Held>, Option<HeldAnswers>),
@@ -81,16 +81,12 @@ impl SocketRegistry {
     }
 
     /// Whether `call_id` is held back at `now`.
-    pub(in crate::mux) fn is_released(&self, call_id: &str, now: Instant) -> bool {
+    pub(crate) fn is_released(&self, call_id: &str, now: Instant) -> bool {
         self.released.get(call_id).is_some_and(|deadline| *deadline > now)
     }
 
     /// The INVITE a released dialog last sent, while its hold lasts at `now`.
-    pub(in crate::mux) fn released_invite(
-        &mut self,
-        call_id: &str,
-        now: Instant,
-    ) -> Option<&mut Held> {
+    pub(crate) fn released_invite(&mut self, call_id: &str, now: Instant) -> Option<&mut Held> {
         if !self.is_released(call_id, now) {
             return None;
         }
@@ -99,7 +95,7 @@ impl SocketRegistry {
 
     /// What the request `d` on the released dialog `call_id` draws from its
     /// held answers, while its hold lasts at `now`.
-    pub(in crate::mux) fn released_answer(
+    pub(crate) fn released_answer(
         &mut self,
         call_id: &str,
         d: &Datagram<'_>,
@@ -113,7 +109,7 @@ impl SocketRegistry {
     }
 
     /// Drop the holds that expired by `now`, touching only those.
-    pub(in crate::mux) fn expire_released(&mut self, now: Instant) {
+    pub(crate) fn expire_released(&mut self, now: Instant) {
         while let Some((deadline, _)) = self.released_order.front() {
             if *deadline > now {
                 break;
