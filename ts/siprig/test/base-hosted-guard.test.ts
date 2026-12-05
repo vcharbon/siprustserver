@@ -15,6 +15,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import * as path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
+import { freeAddresses } from "../../reference-pack/test/hosted-workspace.ts"
 import { calledSideRefusalOf, RUNNER_PART, standSut } from "../src/base-hosted-lane.ts"
 
 const INGRESS = "127.0.0.1:5160"
@@ -43,12 +44,8 @@ const held = async (): Promise<{ readonly address: string; readonly release: () 
   }
 }
 
-/** A loopback address nothing is bound at: one the OS placed and that was released. */
-const free = async (): Promise<string> => {
-  const one = await held()
-  await one.release()
-  return one.address
-}
+/** A loopback address nothing is bound at, below the ephemeral range so no bind on port 0 takes it first. */
+const free = async (): Promise<string> => (await freeAddresses(["udp"]))[0]!
 
 const dir = mkdtempSync(path.join(tmpdir(), "base-hosted-guard-"))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))

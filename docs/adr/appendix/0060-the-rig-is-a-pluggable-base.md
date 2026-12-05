@@ -578,7 +578,8 @@ from its own configuration. Once the runner is ready, the base refuses the batch
 stopped, where nothing is bound at the called side; the probe tells a socket is there, not that
 the runner holds it. A two-sided element is refused on an unspecified side and with a
 `sip-capture` part (a capture of one socket). The base does not check which side a response
-leaves from, nor the address a Request-URI names outside a dialog (the ingress). A file
+leaves from, the address a Request-URI names outside a dialog (the ingress), nor the called side
+of a runner it stands again after a death. A file
 stating `ingress` or `endpoint_host` in `[sip]`, the form before the chain, is refused naming
 where they go.
 

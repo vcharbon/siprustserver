@@ -22,7 +22,8 @@
  * where nothing is bound at the called side ({@link calledSideRefusalOf});
  * it tells a socket is there, not that the runner holds it. A two-sided
  * element is refused on an unspecified side and with a `sip-capture` part.
- * The base does not check which side the runner sends a response from. Each file the base has a runner it stands write is a
+ * The base does not check which side the runner sends a response from, nor
+ * the called side of a runner it stands again after a death. Each file the base has a runner it stands write is a
  * part of its own, `{ file }`, which a managed lane alone may name, and which
  * a plug-in reading that file needs, so a lane naming none never wires it:
  *
