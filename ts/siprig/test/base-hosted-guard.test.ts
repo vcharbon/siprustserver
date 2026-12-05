@@ -91,6 +91,13 @@ describe("the guard on a hosted lane taking each side at an address of its own",
     )
   })
 
+  it("refuses a called side the host cannot bind at, naming why it cannot be probed", async () => {
+    const outcome = await Effect.runPromise(calledSideRefusalOf(laneOf("192.0.2.20:5060")))
+    expect(outcome).toMatch(
+      /^reference: its called side 192\.0\.2\.20:5060 cannot be probed once its runner is ready: a bind at 192\.0\.2\.20:5060: .*EADDRNOTAVAIL/
+    )
+  })
+
   it("fails the stand of a runner leaving the called side unbound, and stops it", async () => {
     const called = await free()
     const { pidFile, stand } = stood(laneOf(called), "unbound")

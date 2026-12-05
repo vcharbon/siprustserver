@@ -1,12 +1,14 @@
-//! A system taking SIP from each side of a call at an address of its own: the
-//! caller's leg sends its requests to the lane's route target, and a leg the
-//! lane routes elsewhere (`Lane::leg_route_targets`) sends its own, a
-//! re-INVITE and a BYE, to that address (RFC 3261 §12.2.1.1: an in-dialog
-//! request goes to the remote target the system stated on that leg).
+//! A system taking SIP from each side of a call at an address of its own: a
+//! leg's requests go to its route target, the lane's route target for the
+//! caller's leg and, for a leg `Lane::leg_route_targets` names, that address:
+//! the called leg's re-INVITE and BYE reach the called side. An answer to a
+//! request whose top Via names no sent-by the run can reach goes to the leg's
+//! route target too: a background policy's, a 481 to a request naming no
+//! dialog, and the generic close's.
 //!
 //! The system side is two scripted agents, `front` where the caller dials and
 //! `back` where the called party is dialled from, each its own dialog's peer
-//! and each stating its own address as its Contact. A request reaching the
+//! and each stating its own address as its Contact. A message reaching the
 //! other agent fails that agent's `receive`.
 
 use std::collections::BTreeMap;
@@ -17,24 +19,61 @@ use std::sync::atomic::Ordering;
 use pivot_interpreter::{
     Booking, ClockMode, IdentityBindings, Lane, Outcome, RunConfig, VerdictStatus,
 };
+use pivot_schema::bundle::Failure;
 use pivot_schema::PivotV3;
-use scenario_harness::{Agent, Harness};
+use scenario_harness::{Agent, Harness, Inbound, WaiverScope};
+use sip_message::SipResponse;
 
 use crate::foreign_dialog::{Composer, ScriptedSystem};
 
 const SYSTEM_SDP: &str = "v=0\r\no=sys 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 
-/// A call from leg `A` (actor `uac1`) to leg `B` (actor `uas1`): answered,
-/// then each leg re-INVITEs its dialog, then `B` hangs up its dialog and `A`
-/// its own.
-fn document(front: SocketAddr) -> PivotV3 {
-    let delay = |from: &str| serde_json::json!({ "compressible": false, "from": from, "ms": 0, "timer_linked": false });
-    let body = |file: &str| serde_json::json!({ "ref": format!("resources/{file}"), "rewrite": ["c=addr", "m=port"] });
+/// The sent-by of the top Via of each request `back` composes by hand: a name
+/// no run resolves (RFC 6761 `.invalid`), so no answer can follow it.
+const UNREACHABLE_SENT_BY: &str = "back.invalid:5060";
+
+fn delay(from: &str, ms: u64) -> serde_json::Value {
+    serde_json::json!({ "compressible": false, "from": from, "ms": ms, "timer_linked": false })
+}
+
+fn body(file: &str) -> serde_json::Value {
+    serde_json::json!({ "ref": format!("resources/{file}"), "rewrite": ["c=addr", "m=port"] })
+}
+
+/// A call from leg `A` (actor `uac1`) to leg `B` (actor `uas1`) set up by
+/// `s1` to `s6`, then `tail`; `B`'s actor answers `background` outside the
+/// flow, and an expect waits `expect_budget_ms` at most.
+fn document(
+    front: SocketAddr,
+    tail: Vec<serde_json::Value>,
+    background: serde_json::Value,
+    expect_budget_ms: u64,
+) -> PivotV3 {
+    let mut flow = vec![
+        serde_json::json!({ "id": "s1", "leg": "A", "op": "send", "delay": delay("trigger", 0),
+          "msg": { "method": "INVITE", "body": body("uac1_offer.sdp"),
+                   "ruri": { "frozen": format!("sip:callee@{front}") },
+                   "from": { "form": "private", "pos": "caller" },
+                   "to": { "frozen": "sip:callee@pivot.invalid" } } }),
+        serde_json::json!({ "id": "s2", "leg": "A", "op": "expect", "check": "record", "delay": delay("step:s1", 0),
+          "msg": { "cseq-method": "INVITE", "reason": "OK", "status": 200 } }),
+        serde_json::json!({ "id": "s3", "leg": "A", "op": "send", "auto": true, "confirms_dialog": true,
+          "in_dialog": true, "delay": delay("step:s2", 0), "msg": { "cseq": 1, "method": "ACK" } }),
+        serde_json::json!({ "id": "s4", "leg": "B", "op": "expect", "check": "record", "delay": delay("step:s3", 0),
+          "msg": { "method": "INVITE" } }),
+        serde_json::json!({ "id": "s5", "leg": "B", "op": "send", "delay": delay("step:s4", 0),
+          "msg": { "body": body("uas1_answer.sdp"), "cseq-method": "INVITE", "reason": "OK", "status": 200 } }),
+        serde_json::json!({ "id": "s6", "leg": "B", "op": "expect", "check": "record", "auto": true,
+          "confirms_dialog": true, "in_dialog": true, "delay": delay("step:s5", 0),
+          "msg": { "cseq": 1, "method": "ACK" } }),
+    ];
+    flow.extend(tail);
     let doc = serde_json::json!({
         "pivot_version": 3,
         "actors": [
             { "endpoint": "ep-caller", "id": "uac1", "identity": "caller", "kind": "uac" },
-            { "claim": { "by": "arrival-order" }, "endpoint": "ep-callee", "id": "uas1", "kind": "uas" }
+            { "claim": { "by": "arrival-order" }, "endpoint": "ep-callee", "id": "uas1", "kind": "uas",
+              "background": background }
         ],
         "calls": [{ "attempts": [{ "branch": 0, "callee": { "identity": "called" }, "leg": "B", "position": 0 }],
                     "caller_leg": "A", "id": "c1" }],
@@ -49,55 +88,35 @@ fn document(front: SocketAddr) -> PivotV3 {
             { "forms": [], "kind": "unknown", "name": "called" }
         ],
         "legs": [{ "actor": "uac1", "dir": "out", "id": "A" }, { "actor": "uas1", "dir": "in", "id": "B" }],
-        "timing": { "expect_budget_ms": 60000, "settle_budget_ms": 10000 },
-        "flow": [
-            { "id": "s1", "leg": "A", "op": "send", "delay": delay("trigger"),
-              "msg": { "method": "INVITE", "body": body("uac1_offer.sdp"),
-                       "ruri": { "frozen": format!("sip:callee@{front}") },
-                       "from": { "form": "private", "pos": "caller" },
-                       "to": { "frozen": "sip:callee@pivot.invalid" } } },
-            { "id": "s2", "leg": "A", "op": "expect", "check": "record", "delay": delay("step:s1"),
-              "msg": { "cseq-method": "INVITE", "reason": "OK", "status": 200 } },
-            { "id": "s3", "leg": "A", "op": "send", "auto": true, "confirms_dialog": true,
-              "in_dialog": true, "delay": delay("step:s2"), "msg": { "cseq": 1, "method": "ACK" } },
-            { "id": "s4", "leg": "B", "op": "expect", "check": "record", "delay": delay("step:s3"),
-              "msg": { "method": "INVITE" } },
-            { "id": "s5", "leg": "B", "op": "send", "delay": delay("step:s4"),
-              "msg": { "body": body("uas1_answer.sdp"), "cseq-method": "INVITE", "reason": "OK", "status": 200 } },
-            { "id": "s6", "leg": "B", "op": "expect", "check": "record", "auto": true, "confirms_dialog": true,
-              "in_dialog": true, "delay": delay("step:s5"), "msg": { "cseq": 1, "method": "ACK" } },
-            { "id": "s7", "leg": "A", "op": "send", "in_dialog": true, "delay": delay("step:s6"),
-              "msg": { "method": "INVITE", "body": body("uac1_reoffer.sdp") } },
-            { "id": "s8", "leg": "A", "op": "expect", "check": "record", "in_dialog": true, "delay": delay("step:s7"),
-              "msg": { "cseq-method": "INVITE", "reason": "OK", "status": 200 } },
-            { "id": "s9", "leg": "A", "op": "send", "auto": true, "in_dialog": true,
-              "delay": delay("step:s8"), "msg": { "cseq": 2, "method": "ACK" } },
-            { "id": "s10", "leg": "B", "op": "send", "in_dialog": true, "delay": delay("step:s9"),
-              "msg": { "method": "INVITE", "body": body("uas1_reoffer.sdp") } },
-            { "id": "s11", "leg": "B", "op": "expect", "check": "record", "in_dialog": true, "delay": delay("step:s10"),
-              "msg": { "cseq-method": "INVITE", "reason": "OK", "status": 200 } },
-            { "id": "s12", "leg": "B", "op": "send", "auto": true, "in_dialog": true,
-              "delay": delay("step:s11"), "msg": { "cseq": 1, "method": "ACK" } },
-            { "id": "s13", "leg": "B", "op": "send", "in_dialog": true, "delay": delay("step:s12"),
-              "msg": { "method": "BYE" } },
-            { "id": "s14", "leg": "B", "op": "expect", "check": "record", "in_dialog": true, "delay": delay("step:s13"),
-              "msg": { "cseq-method": "BYE", "reason": "OK", "status": 200 } },
-            { "id": "s15", "leg": "A", "op": "send", "in_dialog": true, "delay": delay("step:s14"),
-              "msg": { "method": "BYE" } },
-            { "id": "s16", "leg": "A", "op": "expect", "check": "record", "in_dialog": true, "delay": delay("step:s15"),
-              "msg": { "cseq-method": "BYE", "reason": "OK", "status": 200 } }
-        ]
+        "timing": { "expect_budget_ms": expect_budget_ms, "settle_budget_ms": 10000 },
+        "flow": flow
     });
     PivotV3::from_json(&doc.to_string()).expect("the document parses")
 }
 
-/// Run the call with `alice` and `bob` playing its two actors against a
+/// `B` hangs up `dwell_ms` after step `after`, then `A`.
+fn hang_up_b_then_a(after: &str, dwell_ms: u64) -> Vec<serde_json::Value> {
+    vec![
+        serde_json::json!({ "id": "s13", "leg": "B", "op": "send", "in_dialog": true,
+          "delay": delay(&format!("step:{after}"), dwell_ms), "msg": { "method": "BYE" } }),
+        serde_json::json!({ "id": "s14", "leg": "B", "op": "expect", "check": "record", "in_dialog": true,
+          "delay": delay("step:s13", 0), "msg": { "cseq-method": "BYE", "reason": "OK", "status": 200 } }),
+        serde_json::json!({ "id": "s15", "leg": "A", "op": "send", "in_dialog": true, "delay": delay("step:s14", 0),
+          "msg": { "method": "BYE" } }),
+        serde_json::json!({ "id": "s16", "leg": "A", "op": "expect", "check": "record", "in_dialog": true,
+          "delay": delay("step:s15", 0), "msg": { "cseq-method": "BYE", "reason": "OK", "status": 200 } }),
+    ]
+}
+
+/// Run `document` with `alice` and `bob` playing its two actors against a
 /// system taking the caller's SIP at `front` and the called leg `B`'s at
 /// `back`.
 async fn run(
+    document: PivotV3,
     (alice, bob): (&Agent, &Agent),
     (front, back): (SocketAddr, SocketAddr),
     system: &ScriptedSystem,
+    case: &str,
 ) -> Outcome {
     let base_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let config = RunConfig::new("upstream-demo", ClockMode::Virtual, front.to_string())
@@ -117,10 +136,76 @@ async fn run(
         tap: None,
         reader: std::sync::Arc::new(sip_message::CustomParser::built()),
     };
-    let dir = std::env::temp_dir().join("pivot-runs").join("two-sided");
-    pivot_interpreter::replay(document(front), config, lane, system, &dir)
+    let dir = std::env::temp_dir().join("pivot-runs").join(case);
+    pivot_interpreter::replay(document, config, lane, system, &dir)
         .await
         .expect("the run replays and leaves its bundle")
+}
+
+/// The dialog `back` holds with `bob` on leg `B`, as `back`'s hand-composed
+/// requests state it.
+struct CalledDialog {
+    next_cseq: u32,
+    local_uri: String,
+    target: String,
+    local: String,
+    remote: String,
+    call_id: String,
+}
+
+/// The system answers the caller at `front` and dials `bob` from `back`; the
+/// called dialog it then holds.
+async fn set_up(front: &Agent, back: &Agent, bob: &Agent) -> CalledDialog {
+    let mut invite = front.receive("INVITE").await;
+    invite.respond(200, "OK").with_sdp(SYSTEM_SDP).await;
+    front.receive("ACK").await;
+    let mut call = back.invite(bob).with_sdp(SYSTEM_SDP).send().await;
+    let answer = call.expect(200).await;
+    let dialog = call.ack().await;
+    CalledDialog {
+        next_cseq: dialog.local_cseq() + 1,
+        local_uri: answer.from().uri().to_string(),
+        target: answer
+            .contacts()
+            .as_slice()
+            .first()
+            .expect("the 2xx states a Contact")
+            .uri()
+            .to_string(),
+        local: answer.from().to_string(),
+        remote: answer.to().to_string(),
+        call_id: answer.call_id().to_string(),
+    }
+}
+
+/// The dialog's next in-dialog `method` request, its From as `from` states
+/// it, its top Via naming [`UNREACHABLE_SENT_BY`].
+fn by_hand(method: &str, dialog: &CalledDialog, from: &str) -> Vec<u8> {
+    let cseq = dialog.next_cseq;
+    format!(
+        "{method} {target} SIP/2.0\r\n\
+         Via: SIP/2.0/UDP {UNREACHABLE_SENT_BY};branch=z9hG4bK-two-sided-{method}-{cseq}\r\n\
+         Max-Forwards: 70\r\n\
+         From: {from}\r\n\
+         To: {to}\r\n\
+         Call-ID: {call_id}\r\n\
+         CSeq: {cseq} {method}\r\n\
+         Content-Length: 0\r\n\r\n",
+        target = dialog.target,
+        to = dialog.remote,
+        call_id = dialog.call_id,
+    )
+    .into_bytes()
+}
+
+/// The next datagram `back` takes: the response to its hand-composed request.
+async fn answered(back: &Agent) -> SipResponse {
+    match back.recv_any().await.expect("back takes a datagram") {
+        Inbound::Response(response) => *response,
+        Inbound::Request(request) => {
+            panic!("back took a request, not the answer: {}", request.request().method())
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -130,14 +215,26 @@ async fn a_called_legs_requests_reach_the_called_side_and_a_caller_legs_the_call
     let bob = h.agent("bob", "127.0.0.1:5173").await;
     let front = h.agent("front", "127.0.0.1:5196").await;
     let back = h.agent("back", "127.0.0.1:5195").await;
+    let reinvites = vec![
+        serde_json::json!({ "id": "s7", "leg": "A", "op": "send", "in_dialog": true, "delay": delay("step:s6", 0),
+          "msg": { "method": "INVITE", "body": body("uac1_reoffer.sdp") } }),
+        serde_json::json!({ "id": "s8", "leg": "A", "op": "expect", "check": "record", "in_dialog": true,
+          "delay": delay("step:s7", 0), "msg": { "cseq-method": "INVITE", "reason": "OK", "status": 200 } }),
+        serde_json::json!({ "id": "s9", "leg": "A", "op": "send", "auto": true, "in_dialog": true,
+          "delay": delay("step:s8", 0), "msg": { "cseq": 2, "method": "ACK" } }),
+        serde_json::json!({ "id": "s10", "leg": "B", "op": "send", "in_dialog": true, "delay": delay("step:s9", 0),
+          "msg": { "method": "INVITE", "body": body("uas1_reoffer.sdp") } }),
+        serde_json::json!({ "id": "s11", "leg": "B", "op": "expect", "check": "record", "in_dialog": true,
+          "delay": delay("step:s10", 0), "msg": { "cseq-method": "INVITE", "reason": "OK", "status": 200 } }),
+        serde_json::json!({ "id": "s12", "leg": "B", "op": "send", "auto": true, "in_dialog": true,
+          "delay": delay("step:s11", 0), "msg": { "cseq": 1, "method": "ACK" } }),
+    ];
+    let mut tail = reinvites;
+    tail.extend(hang_up_b_then_a("s12", 0));
+    let document = document(front.addr(), tail, serde_json::json!([]), 60_000);
     let sut = ScriptedSystem::default();
     let system = async {
-        let mut invite = front.receive("INVITE").await;
-        invite.respond(200, "OK").with_sdp(SYSTEM_SDP).await;
-        front.receive("ACK").await;
-        let mut call = back.invite(&bob).with_sdp(SYSTEM_SDP).send().await;
-        call.expect(200).await;
-        call.ack().await;
+        set_up(&front, &back, &bob).await;
         let mut caller_reinvite = front.receive("INVITE").await;
         caller_reinvite.respond(200, "OK").with_sdp(SYSTEM_SDP).await;
         front.receive("ACK").await;
@@ -148,9 +245,117 @@ async fn a_called_legs_requests_reach_the_called_side_and_a_caller_legs_the_call
         front.receive("BYE").await.respond(200, "OK").await;
         sut.done.store(true, Ordering::SeqCst);
     };
-    let (outcome, ()) =
-        tokio::join!(run((&alice, &bob), (front.addr(), back.addr()), &sut), system);
+    let (outcome, ()) = tokio::join!(
+        run(document, (&alice, &bob), (front.addr(), back.addr()), &sut, "two-sided"),
+        system
+    );
 
     assert_eq!(outcome.verdict.status, VerdictStatus::Ok, "{:#?}", outcome.verdict.failures);
+    let _ = h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_background_answer_to_a_via_naming_no_reachable_sent_by_reaches_the_called_side() {
+    let h = Harness::new("pivot-two-sided-background");
+    let alice = h.agent("alice", "127.0.0.1:5164").await;
+    let bob = h.agent("bob", "127.0.0.1:5174").await;
+    let front = h.agent("front", "127.0.0.1:5194").await;
+    let back = h.agent("back", "127.0.0.1:5193").await;
+    let background =
+        serde_json::json!([{ "match": { "method": "OPTIONS" }, "respond": { "status": 200 } }]);
+    let document = document(front.addr(), hang_up_b_then_a("s6", 2_000), background, 60_000);
+    let sut = ScriptedSystem::default();
+    let system = async {
+        let dialog = set_up(&front, &back, &bob).await;
+        back.try_send_datagram(&by_hand("OPTIONS", &dialog, &dialog.local), bob.addr())
+            .await
+            .expect("the OPTIONS leaves");
+        let answer = answered(&back).await;
+        assert_eq!((answer.status(), answer.cseq().method().as_str()), (200, "OPTIONS"));
+        back.receive("BYE").await.respond(200, "OK").await;
+        front.receive("BYE").await.respond(200, "OK").await;
+        sut.done.store(true, Ordering::SeqCst);
+    };
+    let (outcome, ()) = tokio::join!(
+        run(document, (&alice, &bob), (front.addr(), back.addr()), &sut, "two-sided-background"),
+        system
+    );
+
+    assert_eq!(outcome.verdict.status, VerdictStatus::Ok, "{:#?}", outcome.verdict.failures);
+    let _ = h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_481_to_a_via_naming_no_reachable_sent_by_reaches_the_called_side() {
+    let h = Harness::new("pivot-two-sided-foreign");
+    h.waive(
+        WaiverScope::rule(
+            "in-dialog-from-tag",
+            "the system's request under a stale tag is the deviation under test",
+        )
+        .on_party("back"),
+    );
+    let alice = h.agent("alice", "127.0.0.1:5165").await;
+    let bob = h.agent("bob", "127.0.0.1:5175").await;
+    let front = h.agent("front", "127.0.0.1:5192").await;
+    let back = h.agent("back", "127.0.0.1:5191").await;
+    let document =
+        document(front.addr(), hang_up_b_then_a("s6", 2_000), serde_json::json!([]), 60_000);
+    let sut = ScriptedSystem::default();
+    let system = async {
+        let dialog = set_up(&front, &back, &bob).await;
+        let stale = format!("<{}>;tag=stale", dialog.local_uri);
+        back.try_send_datagram(&by_hand("OPTIONS", &dialog, &stale), bob.addr())
+            .await
+            .expect("the OPTIONS leaves");
+        let answer = answered(&back).await;
+        assert_eq!((answer.status(), answer.cseq().method().as_str()), (481, "OPTIONS"));
+        back.receive("BYE").await.respond(200, "OK").await;
+        front.receive("BYE").await.respond(200, "OK").await;
+        sut.done.store(true, Ordering::SeqCst);
+    };
+    let (outcome, ()) = tokio::join!(
+        run(document, (&alice, &bob), (front.addr(), back.addr()), &sut, "two-sided-foreign"),
+        system
+    );
+
+    let unexpected = outcome
+        .verdict
+        .failures
+        .iter()
+        .filter(|f| matches!(f, Failure::UnexpectedDatagram { leg, .. } if leg == "B"))
+        .count();
+    assert_eq!(unexpected, 1, "{:#?}", outcome.verdict.failures);
+    let _ = h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_closes_answer_to_a_via_naming_no_reachable_sent_by_reaches_the_called_side() {
+    let h = Harness::new("pivot-two-sided-close");
+    let alice = h.agent("alice", "127.0.0.1:5166").await;
+    let bob = h.agent("bob", "127.0.0.1:5176").await;
+    let front = h.agent("front", "127.0.0.1:5190").await;
+    let back = h.agent("back", "127.0.0.1:5189").await;
+    let never =
+        vec![serde_json::json!({ "id": "s7", "leg": "A", "op": "expect", "check": "record",
+      "in_dialog": true, "delay": delay("step:s6", 0), "msg": { "method": "INFO" } })];
+    let document = document(front.addr(), never, serde_json::json!([]), 2_000);
+    let sut = ScriptedSystem::default();
+    let system = async {
+        let dialog = set_up(&front, &back, &bob).await;
+        front.receive("BYE").await.respond(200, "OK").await;
+        back.try_send_datagram(&by_hand("BYE", &dialog, &dialog.local), bob.addr())
+            .await
+            .expect("the BYE leaves");
+        let answer = answered(&back).await;
+        assert_eq!((answer.status(), answer.cseq().method().as_str()), (200, "BYE"));
+        sut.done.store(true, Ordering::SeqCst);
+    };
+    let (outcome, ()) = tokio::join!(
+        run(document, (&alice, &bob), (front.addr(), back.addr()), &sut, "two-sided-close"),
+        system
+    );
+
+    assert_eq!(outcome.verdict.status, VerdictStatus::Failed, "{:#?}", outcome.verdict.failures);
     let _ = h.finish().await;
 }

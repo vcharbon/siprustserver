@@ -313,7 +313,7 @@ Full definitions: [docs/glossary/rig.md](docs/glossary/rig.md).
 - **Part**: a named property of a lane beyond its SIP target, a file several lanes may name, with a schema a pack or a workspace declares.
 - **Target** (lane): what a lane's cells run through, its file's `[target]`: an ordered chain of elements and where the rig's endpoints bind at its two ends.
 - **Element**: one system of a target's chain, with an address per side, whether media crosses it and its Call-ID rule (`kept` or `replaced`).
-- **Two-sided element**: an element whose called side differs from its caller side: it takes SIP from each side at an address of its own, and each party's requests and the system's to it use that party's side.
+- **Two-sided element**: an element whose called side differs from its caller side: it takes SIP from each side at an address of its own, and each party's requests and the system's to it use that party's side, its address and port.
 - **Planes**: what a case injects around a lane's target: its signalling, its media (which implies its signalling), or both; its signalling where it states none.
 - **Registration seam**: what a product registers into the replay library: backend double, simulated SUT, in-process verifications, exports.
 - **Case source**: a module that yields compiled cells.

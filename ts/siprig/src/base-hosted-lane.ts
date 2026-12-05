@@ -17,13 +17,18 @@
  * runner the caller side alone: such a runner binds its called side from
  * its own configuration. Each called party's requests go to the called side
  * (`pivot-replay` `lanes/sides.rs`), and each request the runner sends a
- * party must come from its side's address, or the cell fails
- * (`lanes/sources.rs`). Once the runner is ready, the base refuses the batch
- * where nothing is bound at the called side ({@link calledSideRefusalOf});
- * it tells a socket is there, not that the runner holds it. A two-sided
- * element is refused on an unspecified side and with a `sip-capture` part.
- * The base does not check which side the runner sends a response from, nor
- * the called side of a runner it stands again after a death. Each file the base has a runner it stands write is a
+ * party and a leg of the cell claims must come from its side's address and
+ * port, or the cell fails (`lanes/sources.rs`): a runner sending from its
+ * side's IP on another source port fails it. Once the runner is ready, the
+ * base refuses the batch where nothing is bound at the called side, or where
+ * the host cannot bind there to probe it ({@link calledSideRefusalOf}),
+ * stopping a runner it stood; the probe tells a socket is there, not that
+ * the runner holds it. A two-sided element is refused on an unspecified side
+ * and with a `sip-capture` part. The base does not check which side the
+ * runner sends a response from, nor the called side of a runner it stands
+ * again after a death.
+ *
+ * Each file the base has a runner it stands write is a
  * part of its own, `{ file }`, which a managed lane alone may name, and which
  * a plug-in reading that file needs, so a lane naming none never wires it:
  *

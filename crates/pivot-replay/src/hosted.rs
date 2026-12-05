@@ -292,7 +292,15 @@ fn body(
         }
     }
     if let (Some(sides), Ok(Ok(outcome))) = (&sides, &mut ran) {
-        sources::record(sides, &bound.addrs, &binder.recorded_entries(), &mut outcome.verdict);
+        let ladders = outcome.recording.legs();
+        let claimed = sources::claimed(&case.document, &ladders);
+        sources::record(
+            sides,
+            &bound.addrs,
+            &binder.recorded_entries(),
+            &claimed,
+            &mut outcome.verdict,
+        );
     }
     let wire = Wire { binder: &binder, case, addrs: &bound.addrs };
     run.finish(ran, http_epoch_ms, wire)
@@ -364,3 +372,7 @@ fn judge_media(
         verdict.fail(failure);
     }
 }
+
+#[cfg(test)]
+#[path = "hosted_tests.rs"]
+mod tests;

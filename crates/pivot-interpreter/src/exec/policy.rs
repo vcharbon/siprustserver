@@ -82,7 +82,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             None => (
                 self.lane.route_target_of(leg),
                 "background answer; the request named no reachable Via sent-by, so it is \
-                 addressed at the lane's route target",
+                 addressed at the leg's route target",
             ),
         };
         match agent.try_send_datagram(&wire, dst).await {
