@@ -25,11 +25,19 @@ export const expandText = (
   return missing === undefined ? Result.succeed(out) : Result.fail(missing)
 }
 
+/** The variables a reference is read from. */
+export type Env = Readonly<Record<string, string | undefined>>
+
+/** Whether `node` is a table of keys: an object of no class (a date a TOML file states is kept whole). */
+const isTable = (node: unknown): node is Readonly<Record<string, unknown>> =>
+  typeof node === "object" && node !== null && [Object.prototype, null].includes(Object.getPrototypeOf(node))
+
 /**
- * Every string of `value`, at any depth, expanded from `env`; a key holding a
- * reference to an unset variable answers `<dotted key>: ${VAR} is not set`.
+ * Every string of `value`, at any depth of its arrays and tables, expanded
+ * from `env`; a key holding a reference to an unset variable answers
+ * `<dotted key>: ${VAR} is not set`.
  */
-export const expandAll = <A>(value: A, env: Readonly<Record<string, string | undefined>>): Result.Result<A, string> => {
+export const expandAll = <A>(value: A, env: Env): Result.Result<A, string> => {
   const walk = (node: unknown, at: ReadonlyArray<string>): Result.Result<unknown, string> => {
     if (typeof node === "string") {
       return Result.mapError(expandText(node, env), (name) => `${at.join(".")}: \${${name}} is not set`)
@@ -43,7 +51,7 @@ export const expandAll = <A>(value: A, env: Readonly<Record<string, string | und
       }
       return Result.succeed(out)
     }
-    if (typeof node === "object" && node !== null) {
+    if (isTable(node)) {
       const out: Record<string, unknown> = {}
       for (const [key, item] of Object.entries(node)) {
         const one = walk(item, [...at, key])

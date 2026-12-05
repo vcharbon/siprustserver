@@ -77,16 +77,16 @@ const SIMULATED = (extra = ""): string => `schema = "lane.v1"\nclock = "simulate
 
 const STORE_A = `address = "192.0.2.20:6379"\nmode = "append"\n[reader]\nuser = "reader"\n`
 
-const loaded = (dir: string) =>
-  run(Effect.flatMap(RigPath.load({ workspace: dir }), (rig) => Effect.map(Lanes.load(rig, dir), (lanes) => ({ rig, lanes }))))
+const loaded = (dir: string, env: Readonly<Record<string, string>> = {}) =>
+  run(Effect.flatMap(RigPath.load({ workspace: dir }), (rig) => Effect.map(Lanes.load(rig, dir, env), (lanes) => ({ rig, lanes }))))
 
-const refusalOf = async (dir: string): Promise<Refusal | undefined> => {
-  const result = await loaded(dir)
+const refusalOf = async (dir: string, env: Readonly<Record<string, string>> = {}): Promise<Refusal | undefined> => {
+  const result = await loaded(dir, env)
   return Result.isFailure(result) ? result.failure : undefined
 }
 
-const lanesOf = async (dir: string) => {
-  const result = await loaded(dir)
+const lanesOf = async (dir: string, env: Readonly<Record<string, string>> = {}) => {
+  const result = await loaded(dir, env)
   if (Result.isFailure(result)) throw new Error(result.failure.message)
   return result.success
 }
@@ -200,6 +200,29 @@ describe("the lanes of a root", () => {
     expect((await refusalOf(excess))?.message).toBe(`${file(excess)}: colour: not a key of this file`)
     const notToml = workspace({ ...lane, "targets/records-store/a.toml": `address = \n` })
     expect((await refusalOf(notToml))?.reason).toMatch(/^not TOML: /)
+  })
+
+  it("reads a part's ${VAR} references from the environment the load states, before its schema judges it", async () => {
+    const lane = { "lanes/served.toml": REAL("served", `[parts]\nrecords-store = "a"`) }
+    const stating = (text: string) => workspace({ ...lane, "targets/records-store/a.toml": text })
+    const valueOf = async (dir: string, env: Readonly<Record<string, string>>) => (await lanesOf(dir, env)).lanes[0]?.parts.get("records-store")?.value
+    const referring = stating(`address = "\${STORE_HOST:-192.0.2.20}:\${STORE_PORT}"\n[reader]\nuser = "\${STORE_USER:-reader}"\n`)
+    expect(await valueOf(referring, { STORE_HOST: "192.0.2.21", STORE_PORT: "6379" })).toEqual({
+      address: "192.0.2.21:6379",
+      reader: { user: "reader" }
+    })
+    expect(await valueOf(referring, { STORE_PORT: "6380", STORE_USER: "auditor" })).toEqual({
+      address: "192.0.2.20:6380",
+      reader: { user: "auditor" }
+    })
+    expect(await valueOf(stating(`address = "192.0.2.20:6379"\n[reader]\nuser = "$USER"\n`), { USER: "x" })).toEqual({
+      address: "192.0.2.20:6379",
+      reader: { user: "$USER" }
+    })
+    expect((await refusalOf(referring, {}))?.message).toBe(
+      `${path.join(referring, "targets/records-store/a.toml")}: address: \${STORE_PORT} is not set`
+    )
+    expect((await refusalOf(referring, { STORE_PORT: "port" }))?.reason).toMatch(/^address: Expected a string matching/)
   })
 
   it("refuses a part kind the path has no schema for, and a part file that is not there", async () => {

@@ -1,7 +1,8 @@
 /**
  * The lanes of one root (ADR-0060 appendix §11): every `lanes/<id>.toml` of
  * it, each with the parts it names read from `targets/<kind>/<name>.toml` of
- * the same root and validated against the rig path's `parts/<kind>.schema.json`,
+ * the same root, their strings' `${VAR}` references read from the environment
+ * the load states (`expand.ts`), and validated against the rig path's `parts/<kind>.schema.json`,
  * the operations it binds resolved on the path, and its capabilities.
  *
  * Loading refuses, naming the file: a lane file that does not hold
@@ -19,6 +20,7 @@ import * as Schema from "effect/Schema"
 import * as path from "node:path"
 import * as Capability from "./capability.js"
 import * as Collection from "./collection.js"
+import type * as Expand from "./expand.js"
 import * as Lane from "./lane.js"
 import { Name, type ParamValue, type Refusal, refuse } from "./manifest-file.js"
 import type * as Operation from "./operation.js"
@@ -151,8 +153,11 @@ const operationsOf = (rig: RigPath.RigPath, file: string, lane: Lane.LaneFile, p
   return Result.succeed({ bound, params })
 }
 
-/** Every lane of `root`, by `order`, then id; the first file at fault refuses them all. */
-export const load = (rig: RigPath.RigPath, root: string): Effect.Effect<ReadonlyArray<Loaded>, Refusal, FileSystem.FileSystem> =>
+/**
+ * Every lane of `root`, by `order`, then id, its parts' `${VAR}` references read from `env`; the
+ * first file at fault refuses them all.
+ */
+export const load = (rig: RigPath.RigPath, root: string, env: Expand.Env): Effect.Effect<ReadonlyArray<Loaded>, Refusal, FileSystem.FileSystem> =>
   Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const dir = path.join(root, Lane.LANES_DIR)
@@ -167,7 +172,7 @@ export const load = (rig: RigPath.RigPath, root: string): Effect.Effect<Readonly
         if (!(yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false)))) {
           return yield* Effect.fail(refuse([lane], `parts.${kind}: no part file ${file}`))
         }
-        const value = Part.parse(schema.reads, file, yield* readText(file))
+        const value = Part.parse(schema.reads, file, yield* readText(file), env)
         if (Result.isFailure(value)) return yield* Effect.fail(value.failure)
         const part: Part.Part = { kind, name, file, value: value.success }
         read.set(file, part)

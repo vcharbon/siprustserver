@@ -79,7 +79,7 @@ export const load = <F extends Simulated, R extends Hosted, E>(
     const rig = yield* RigPath.load({ pack: reading.pack, workspace: dirs.root })
     let simulated: F | undefined
     const hosted: Array<R> = []
-    for (const lane of yield* Lanes.load(rig, dirs.root)) {
+    for (const lane of yield* Lanes.load(rig, dirs.root, env)) {
       if (lane.id === reading.simulatedId) {
         simulated = yield* reading.simulated(yield* Effect.fromResult(simulatedOf(lane, reading.simulatedTimers)), env)
       } else {

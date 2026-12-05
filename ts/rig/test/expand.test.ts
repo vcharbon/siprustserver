@@ -21,4 +21,11 @@ describe("a part's strings", () => {
     expect(expandAll({ a: { b: ["${X}", 2] } }, { X: "x" })).toEqual(Result.succeed({ a: { b: ["x", 2] } }))
     expect(expandAll({ a: { b: ["ok", "${NOPE}"] } }, {})).toEqual(Result.fail("a.b.1: ${NOPE} is not set"))
   })
+
+  it("keep a value of a class whole, a date a TOML file states among them", () => {
+    const at = new Date(0)
+    const expanded = expandAll({ at, x: "${X}" }, { X: "x" })
+    expect(expanded).toEqual(Result.succeed({ at, x: "x" }))
+    expect(Result.isSuccess(expanded) && expanded.success.at).toBeInstanceOf(Date)
+  })
 })

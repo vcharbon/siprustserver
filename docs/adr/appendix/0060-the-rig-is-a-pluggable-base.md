@@ -793,8 +793,12 @@ playout_depth_ms = 120         # under audio alone
 
 A part file `targets/<kind>/<name>.toml` is validated against `parts/<kind>.schema.json` of the
 path, a JSON Schema whose root is an object, written in the Draft 2020-12 subset Effect's importer
-translates: a keyword outside it refuses the schema, naming its JSON Pointer. A refusal of a part
-file names the file and the dotted field. Several lanes may name one file. The schema's root keyword `x-siprig` states what the base reads of the kind:
+translates: a keyword outside it refuses the schema, naming its JSON Pointer. Before it is
+validated, each of its strings' `${VAR}` and `${VAR:-default}` is read from the environment the
+lanes are loaded in, so every reader of the part (the pack's reading, a collector's context) sees
+one value; a reference to an unset variable with no default refuses the file, naming the dotted
+key and the variable. A refusal of a part file names the file and the dotted field. Several lanes
+may name one file. The schema's root keyword `x-siprig` states what the base reads of the kind:
 
 ```json
 "x-siprig": {
