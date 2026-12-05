@@ -59,3 +59,20 @@ telephone events (one per event, its segments joined, a late report of an earlie
 that ended ignored and counted), and per SSRC its reception figures, talkspurts, CNAME,
 last SR and BYE. It holds at most a bounded number of SSRCs, addresses, samples and
 events, and counts what it no longer keeps.
+
+**Playout**:
+The audio an endpoint plays of the G.711 packets its listener taped (`play_out`), as a
+strict receiver plays it: each talkspurt one playout depth after its first packet arrived,
+each packet at its timestamp's place within it; a packet later than its place not played,
+a copy played once, another payload type not decoded, each counted; one source at a time,
+the latest taking over; silence where no packet plays. A tape or timeline past its bound
+plays out truncated, and says so.
+_Avoid_: "jitter buffer" for this fixed-depth model.
+
+**Frame comparison**:
+The audio a listener played set against the audio a stream sent, frame by frame
+(`media_harness::audio::heard_frames`): a frame is heard where a place between its sending
+and one second after, past the copy of the frame before, holds its samples within 24 dB of
+residual; the alignment follows a path that delays, renumbers, re-stamps or closes a gap.
+Counted as the media figures count packets, it gives the packet model's cut and loss on an
+untouched path.
