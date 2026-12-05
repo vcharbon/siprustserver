@@ -10,9 +10,10 @@
 //!   allocates under the same name, so the relay answers it the session it
 //!   holds, and the copy, written over, stands down (ADR-0047 D7) and
 //!   releases nothing.
-//! - **Streams up** for the two seconds: the survivor's stream confirms no
-//!   departure while the removed process lives, so it never sweeps; the
-//!   replacement is the one node that asks again and allocates.
+//! - **Streams up** for the two seconds: the survivor's departure waits for
+//!   the stream's end and is called off once the replacement is admitted, so
+//!   it never sweeps; the replacement is the one node that asks again and
+//!   allocates.
 //!
 //! ```text
 //!   alice ─INVITE─▶ proxy ─▶ elder ── creation write ─▶ survivor   (decision slow)
@@ -21,6 +22,7 @@
 //!   elder killed · bob dialled once, answers, hangs up: the session is released
 //! ```
 
+use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -57,15 +59,16 @@ struct Allocations {
     asked: Vec<String>,
     /// The session names released by the time the call is over.
     released: Vec<String>,
-    /// How many times the routing decision was asked.
+    /// How many times the routing decision was asked, by the time the call
+    /// is hung up.
     consults: usize,
 }
 
 /// One anchored undecided call whose node is withdrawn and replaced at
 /// once, run to its end: at the answer the relay holds the one session every
 /// allocation named and released none; at the end the caller was never
-/// refused, the callee dialled once, the call drained from both live nodes
-/// with one CDR, and the relay holds nothing.
+/// refused, the callee dialled once and by the replacement alone, the call
+/// drained from both live nodes with one CDR, and the relay holds nothing.
 async fn replaced_at_once(name: &str, streams: Streams) -> Allocations {
     let (mut fh, relay) = anchored(name);
     let alice = fh.agent("alice", ALICE).await;
@@ -114,6 +117,15 @@ async fn replaced_at_once(name: &str, streams: Streams) -> Allocations {
     fh.advance(Duration::from_secs(10)).await;
     assert_eq!(rejections_to(&fh, &alice), 0, "the caller is not refused");
     assert_eq!(dialled(&fh, &bob), 1, "the callee is dialled once");
+    let diallers: HashSet<_> = fh
+        .sip_entries()
+        .iter()
+        .filter(|e| e.to == proxy.addr() && e.from != alice.addr() && e.opens_with("INVITE "))
+        .map(|e| e.from)
+        .collect();
+    let replacement_alone = HashSet::from([replacement.sip_addr()]);
+    assert_eq!(diallers, replacement_alone, "the replacement alone dials the callee");
+    let consults = consults.load(Ordering::SeqCst);
     let survivor = survivor_of(&pri_ord, &w_b1, &w_b2);
     let nodes = [&replacement, survivor];
     let drained = fh
@@ -131,7 +143,7 @@ async fn replaced_at_once(name: &str, streams: Streams) -> Allocations {
     assert_call_fully_released(&nodes, &call_ref).await;
     let released = relay.released();
     drop((replacement, proxy));
-    Allocations { asked, released, consults: consults.load(Ordering::SeqCst) }
+    Allocations { asked, released, consults }
 }
 
 #[tokio::test(start_paused = true)]
