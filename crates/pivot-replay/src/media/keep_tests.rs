@@ -6,7 +6,7 @@ use rtp_wire::{Seq, Ssrc, Timestamp};
 use crate::media::figures::tests::{document, runs, sent_and_relayed, trace};
 use crate::media::fold::Start;
 use crate::media::report::judge;
-use crate::spec::DEFAULT_AUDIO_MAX_BYTES;
+use crate::spec::{MediaJudging, DEFAULT_AUDIO_MAX_BYTES};
 
 /// A bundle directory of its own for `label`, empty, removed when dropped.
 struct Bundle(PathBuf);
@@ -60,7 +60,8 @@ fn judged(heard: &[u16]) -> (MediaTrace, Vec<LegRun>, MediaReport) {
     let trace = trace(&sent_and_relayed(10, heard));
     let mut runs = runs(10_000);
     runs[1].tape.packets = heard.iter().map(|&seq| taped(0xA, seq)).collect();
-    let (report, _) = judge(MediaReplay::Shape, &trace, &runs, None, &document());
+    let (report, _) =
+        judge(MediaReplay::Shape, MediaJudging::default(), &trace, &runs, None, &document());
     (trace, runs, report)
 }
 
@@ -88,7 +89,8 @@ fn two_streams() -> (MediaTrace, Vec<LegRun>, MediaReport) {
         .into_iter()
         .flat_map(|ssrc| all.iter().map(move |&seq| taped(ssrc, seq)))
         .collect();
-    let (report, _) = judge(MediaReplay::Shape, &trace, &runs, None, &document());
+    let (report, _) =
+        judge(MediaReplay::Shape, MediaJudging::default(), &trace, &runs, None, &document());
     (trace, runs, report)
 }
 
@@ -178,7 +180,8 @@ fn a_cell_a_leg_of_which_said_audio_of_no_stated_source_keeps_none_and_says_why(
         let out = Bundle::new("refused");
         let (trace, mut runs, _) = judged(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
         runs[at].voice = Voice::Unstated;
-        let (mut report, _) = judge(MediaReplay::Shape, &trace, &runs, None, &document());
+        let (mut report, _) =
+            judge(MediaReplay::Shape, MediaJudging::default(), &trace, &runs, None, &document());
         assert_eq!(report.audio, Voice::Unstated, "the report says what its legs said");
         let refused = keep(&out.0, &mut report, &trace, &runs, keeping(DEFAULT_AUDIO_MAX_BYTES));
         assert!(refused.is_err_and(|why| why.contains(leg) && why.contains("no stated source")));

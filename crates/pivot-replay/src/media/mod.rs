@@ -19,24 +19,32 @@
 //! - `report`: the media rules over the trace, `media.json` in the bundle,
 //!   and the cell's media lines; `said` puts its figures in words, and
 //!   `summary` sums them up on the deciding line.
+//! - `audio`: the audio model, where the lane asks for it: each stream
+//!   judged by the audio its listener played out (`listening`) against the
+//!   audio it sent, rebuilt from its script (`sent_audio`), into the packet
+//!   model's figures; pure.
 //! - `tape`: what a stream's listener heard, placed on the stream's media
 //!   clock, only what its own player sent; pure. `wave`: the WAV file of
 //!   such samples; pure. `keep`: those files written into the bundle, where
-//!   the lane asks for them, under its bound.
+//!   the lane asks for them, under its bound; under the audio model, what
+//!   the listener played out.
 //!
 //! The audio is synthetic (a reference voice of `media-harness`); no
 //! payload of a capture is read.
 
+mod audio;
 pub mod dialog;
 pub mod director;
 pub mod events;
 pub mod figures;
 pub mod fold;
 pub mod keep;
+mod listening;
 pub mod plan;
 pub mod report;
 mod said;
 pub mod script;
+mod sent_audio;
 pub mod summary;
 pub mod tape;
 pub mod voice;

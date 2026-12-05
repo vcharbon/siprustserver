@@ -109,9 +109,10 @@ pub struct StreamFigures {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<SentEvent>,
     /// Its first packet sent, the earliest and the latest arrival at its
-    /// listener of a counted packet, and its last sent, each in ms after its
-    /// due instant: its start step met, plus the step's offset. Absent where
-    /// there is none.
+    /// listener of a counted packet (under the audio model, the instants its
+    /// listener played the first and the last counted frame it heard), and
+    /// its last sent, each in ms after its due instant: its start step met,
+    /// plus the step's offset. Absent where there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_sent_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -123,6 +124,10 @@ pub struct StreamFigures {
     /// The file that keeps what its listener heard, where the cell kept it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<StreamAudio>,
+    /// Why its model could not judge it, where it could not: its figures
+    /// fail nothing. The packet model states none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unverified: Option<String>,
 }
 
 impl StreamFigures {
@@ -387,7 +392,7 @@ fn unaccounted(run: &LegRun) -> Vec<Unaccounted> {
 /// The end of what a stream of `run` is counted to where no listener heard
 /// it: the leg's own media end, or the latest of the call's other legs'
 /// where that is earlier.
-fn unheard_until(run: &LegRun, candidates: &[&LegRun]) -> u64 {
+pub(crate) fn unheard_until(run: &LegRun, candidates: &[&LegRun]) -> u64 {
     let others = candidates.iter().map(|other| other.ended_ms).max();
     others.map_or(run.ended_ms, |others| others.min(run.ended_ms))
 }
@@ -471,6 +476,7 @@ fn judged(
         last_heard_ms,
         last_sent_ms: sent.last().map(|(at_ms, _, _)| after_due(*at_ms)),
         audio: None,
+        unverified: None,
     }
 }
 

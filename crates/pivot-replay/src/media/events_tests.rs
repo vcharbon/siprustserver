@@ -83,3 +83,24 @@ fn a_heard_event_states_a_digit_only_where_an_event_its_source_sent_with_it_answ
     );
     assert_eq!(heard_events(&heard[..1], &sent), [answered(4)], "each listener its own count");
 }
+
+#[test]
+fn in_order_on_the_leg_a_heard_event_takes_a_digit_sent_toward_it_whatever_its_source() {
+    let event = |ssrc: u32, code: u8| HeardEvent {
+        ssrc: Ssrc::new(ssrc),
+        event: code,
+        volume: 10,
+        duration: 800,
+        ended: true,
+    };
+    let answered = |digit| HeardEventFigures { digit: Some(digit), ended: true, unexpected: false };
+    let flagged = HeardEventFigures { digit: None, ended: true, unexpected: true };
+    let heard = [event(0x5eed, 4), event(0x5eed, 1), event(0x0bad, 1), event(0x0bad, 7)];
+    assert_eq!(
+        heard_in_order(&heard, &[1, 4, 1]),
+        [answered(4), answered(1), answered(1), flagged.clone()],
+        "a system's own sources carry the digits sent toward the leg; 7 was never sent"
+    );
+    let by_source: SentDigits = [(0xA, vec![1, 4, 1])].into();
+    assert_eq!(heard_events(&heard[..1], &by_source), [flagged], "by source, none answers");
+}

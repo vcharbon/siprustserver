@@ -39,7 +39,7 @@ use crate::lanes::sources;
 use crate::lanes::{actors_on_endpoints, booking, panic_text, seed, Ran};
 use crate::media::director::Director;
 use crate::numbers::lane_numbers;
-use crate::spec::{AudioKeeping, KeepAudio, MediaReplay, RunOverlay, SdpPlane};
+use crate::spec::{AudioKeeping, KeepAudio, MediaJudging, MediaReplay, RunOverlay, SdpPlane};
 use crate::sut::HostedSut;
 use crate::{audit, cancellation, run_config, sut_join, Case, Failure, RunSummary};
 
@@ -81,6 +81,8 @@ pub struct HostedLane<'a> {
     /// What a shape-mode cell keeps of what its listeners heard
     /// (`crate::media::keep`).
     pub audio: AudioKeeping,
+    /// Which model judges a shape-mode cell's media.
+    pub judging: MediaJudging,
     /// The domain and trunk a tier-2 position composes into a URI with.
     pub domain: &'a str,
     pub trunk: &'a str,
@@ -336,7 +338,7 @@ async fn shape_endpoints(
         })
         .collect();
     let plans = crate::media::plan::legs(document);
-    let taping = !lane.audio.level.is_none();
+    let taping = !lane.audio.level.is_none() || !lane.judging.by.is_packets();
     Director::bind(binder, plans, &ip_of, lane.rtp_base, clock, taping).await
 }
 
@@ -355,8 +357,14 @@ fn judge_media(
     let out_dir = lane.out_dir;
     let trace = binder.media_trace();
     let negotiated = binder.negotiated_media();
-    let (mut report, failures) =
-        crate::media::report::judge(lane.media_replay, &trace, runs, negotiated, &case.document);
+    let (mut report, failures) = crate::media::report::judge(
+        lane.media_replay,
+        lane.judging,
+        &trace,
+        runs,
+        negotiated,
+        &case.document,
+    );
     let kept = match lane.audio.level {
         KeepAudio::None => Ok(()),
         KeepAudio::Failing | KeepAudio::All => {

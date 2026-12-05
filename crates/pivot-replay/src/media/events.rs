@@ -3,8 +3,10 @@
 //! timestamp, the event's start (RFC 4733 §2.3.1); its digit is the one the
 //! stream's own script planned for it, never read off a packet: the trace
 //! keeps no payload. An event a leg's endpoint heard is its listener's own report,
-//! held to the events sent in `heard_events`, the one place a code heard is
-//! read: what the figures keep is the script's digit, or none. Pure.
+//! held to the events sent, by source in `heard_events` (the packet model)
+//! or in order on the leg in `heard_in_order` (the audio model), the one
+//! place a code heard is read: what the figures keep is the script's digit,
+//! or none. Pure.
 
 use std::collections::BTreeMap;
 
@@ -116,16 +118,25 @@ pub(crate) fn payload_types(packets: &[SentPacket]) -> Vec<u8> {
 /// out.
 pub(crate) fn heard_events(heard: &[HeardEvent], sent: &SentDigits) -> Vec<HeardEventFigures> {
     let mut left = sent.clone();
-    heard
-        .iter()
-        .map(|event| {
-            let digit = left.get_mut(&event.ssrc.get()).and_then(|digits| {
-                let at = digits.iter().position(|digit| *digit == event.event)?;
-                Some(digits.remove(at))
-            });
-            HeardEventFigures { digit, ended: event.ended, unexpected: digit.is_none() }
-        })
-        .collect()
+    heard.iter().map(|event| answered(event, left.get_mut(&event.ssrc.get()))).collect()
+}
+
+/// One listener's `heard` as the figures state it, against the digits of
+/// the events `sent` toward its leg, in order, whatever their source: the
+/// audio model's pairing, where a system may re-originate the events.
+pub(crate) fn heard_in_order(heard: &[HeardEvent], sent: &[u8]) -> Vec<HeardEventFigures> {
+    let mut left = sent.to_vec();
+    heard.iter().map(|event| answered(event, Some(&mut left))).collect()
+}
+
+/// `event` answered by the first of `left` with its code, taken from it;
+/// no digit and `unexpected` where none is.
+fn answered(event: &HeardEvent, left: Option<&mut Vec<u8>>) -> HeardEventFigures {
+    let digit = left.and_then(|digits| {
+        let at = digits.iter().position(|digit| *digit == event.event)?;
+        Some(digits.remove(at))
+    });
+    HeardEventFigures { digit, ended: event.ended, unexpected: digit.is_none() }
 }
 
 #[cfg(test)]

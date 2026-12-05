@@ -37,7 +37,7 @@ pub struct Taped<'t> {
     /// Its place in the figures' streams.
     pub at: usize,
     /// The records of the packets it sent, in send order.
-    sent: Vec<&'t MediaRecord>,
+    pub(crate) sent: Vec<&'t MediaRecord>,
     /// The endpoint that heard it, where one did.
     listener: Option<&'t LegRun>,
 }

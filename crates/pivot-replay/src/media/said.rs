@@ -5,7 +5,7 @@ use super::figures::{Band, Figures, LegFigures, StreamFigures};
 use super::fold::NOT_NEGOTIATED;
 use super::report::{KindCount, MediaReport};
 use super::voice::Voice;
-use crate::spec::MediaReplay;
+use crate::spec::{JudgedBy, MediaReplay};
 
 fn band(band: Band) -> &'static str {
     match band {
@@ -36,7 +36,25 @@ pub(super) fn mode(media: &MediaReport) -> String {
         Voice::Synthetic => "synthetic",
         Voice::Unstated => "of no stated source",
     };
-    format!("{mode}; the audio is {audio}{frames}")
+    let judged = match media.judged_by {
+        JudgedBy::Packets => String::new(),
+        JudgedBy::Audio => format!(
+            "; judged by the audio each listener played out through a buffer of {} ms",
+            media.playout_depth_ms.unwrap_or(0)
+        ),
+    };
+    format!("{mode}; the audio is {audio}{frames}{judged}")
+}
+
+/// The streams of `figures` their model could not judge, each with why;
+/// `None` where it judged every one.
+pub(super) fn unverified(figures: &Figures) -> Option<String> {
+    let each: Vec<String> = figures
+        .streams
+        .iter()
+        .filter_map(|s| s.unverified.as_ref().map(|why| format!("stream {}: {why}", s.stream)))
+        .collect();
+    (!each.is_empty()).then(|| format!("media not verified: {}", each.join("; ")))
 }
 
 /// One judged stream: where it went, its counts, what its listener missed

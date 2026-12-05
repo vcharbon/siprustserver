@@ -37,6 +37,8 @@ layer-harness = { path = "../layer-harness" }
 # Shape mode's endpoints: the RTP player, the synthetic voices they say, the
 # media trace they leave and the media rules it is judged by.
 media-harness = { path = "../media-harness" }
+# The audio model's receiver: what each listener played out of its tape.
+rtp-player-core = { path = "../rtp-player-core" }
 rtp-trace = { path = "../rtp-trace" }
 rtp-rules = { path = "../rtp-rules" }
 observe = { path = "../observe" }
@@ -60,6 +62,3 @@ media-relay-core = { path = "../media-relay-core" }
 async-trait = { workspace = true }
 # The RTP packets the media figures' tests make their traces of.
 rtp-wire = { path = "../rtp-wire" }
-# The streams, the listener and the playout the two media models' tests
-# send, tape and play out.
-rtp-player-core = { path = "../rtp-player-core" }

@@ -12,6 +12,10 @@
 //!   failing threshold fails the cell (a `media-lost` failure, on the
 //!   `media` line); a degradation is shown and fails nothing, and so is a
 //!   stream no leg of its call has an endpoint to hear.
+//! - The figures are the lane's model's: the packet model's
+//!   ([`super::figures`]), or the audio model's over them
+//!   ([`super::audio`]). A stream the audio model could not verify fails
+//!   nothing, and the `media` line is not checkable, saying why.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -24,13 +28,14 @@ use rtp_trace::MediaTrace;
 use scenario_harness::ListenerQuality;
 use serde::{Deserialize, Serialize};
 
+use super::audio::{self, Heard};
 use super::director::LegRun;
 use super::figures::{figures, peers, Band, Figures, StreamFigures};
 use super::keep::AudioKept;
 use super::said;
 use super::summary::{summary, MediaSummary};
 use super::voice::Voice;
-use crate::spec::MediaReplay;
+use crate::spec::{JudgedBy, MediaJudging, MediaReplay};
 use crate::verifications::{Answer, Detail, Line};
 use crate::Failure;
 
@@ -92,6 +97,14 @@ impl Thresholds {
 pub struct MediaReport {
     /// The lane's media replay the cell played under.
     pub mode: MediaReplay,
+    /// The model that judged its streams; absent from a report the packet
+    /// model judged.
+    #[serde(default, skip_serializing_if = "JudgedBy::is_packets")]
+    pub judged_by: JudgedBy,
+    /// The playout depth the audio model played each listener out at, in
+    /// ms; absent under the packet model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playout_depth_ms: Option<u64>,
     /// Where the audio its endpoints said came from, over its legs.
     pub audio: Voice,
     /// What the figures' bands were cut at; absent from a report that
@@ -107,19 +120,30 @@ pub struct MediaReport {
     pub audio_kept: Option<AudioKept>,
 }
 
-/// The media of `runs` played under `mode` off `trace`, judged against
-/// `negotiated` (the recorded SIP's sessions and formats) and `document`'s
-/// calls: the report, its audio the runs' voice, and a failure for each
-/// stream cut or lost past the failing threshold.
+/// The media of `runs` played under `mode` off `trace`, judged by
+/// `judging`'s model against `negotiated` (the recorded SIP's sessions and
+/// formats) and `document`'s calls: the report, its audio the runs' voice,
+/// and a failure for each stream cut or lost past the failing threshold
+/// that the model could verify.
 pub fn judge(
     mode: MediaReplay,
+    judging: MediaJudging,
     trace: &MediaTrace,
     runs: &[LegRun],
     negotiated: Option<(Signalling, Formats)>,
     document: &PivotV3,
 ) -> (MediaReport, Vec<Finding>) {
     let quality = ListenerQuality::DEFAULT;
-    let figures = figures(trace, runs, &peers(document), quality);
+    let peers = peers(document);
+    let by_packets = figures(trace, runs, &peers, quality);
+    let (figures, playout_depth_ms) = match judging.by {
+        JudgedBy::Packets => (by_packets, None),
+        JudgedBy::Audio => {
+            let heard = Heard { trace, runs, document, depth: judging.playout_depth };
+            let depth_ms = u64::try_from(judging.playout_depth.as_millis()).unwrap_or(u64::MAX);
+            (audio::judged(by_packets, heard, &peers, quality), Some(depth_ms))
+        }
+    };
     let report = rules(trace, runs, negotiated, document);
     let locals: Vec<SocketAddr> = runs
         .iter()
@@ -136,6 +160,8 @@ pub fn judge(
     let failures = lost.chain(unaccounted).collect();
     let media = MediaReport {
         mode,
+        judged_by: judging.by,
+        playout_depth_ms,
         audio: Voice::of_cell(runs),
         thresholds: Some(Thresholds::of(quality)),
         figures,
@@ -158,12 +184,13 @@ pub fn judge(
 }
 
 /// The failures `stream` states: its cut, and its loss, each past
-/// `fails_past`; none where no leg of its call has an endpoint to hear it.
+/// `fails_past`; none where no leg of its call has an endpoint to hear it,
+/// and none where its model could not verify it.
 fn failures_of(stream: &StreamFigures, quality: ListenerQuality) -> Vec<Finding> {
     let fails_past_ms = u64::try_from(quality.fails_past.as_millis()).unwrap_or(u64::MAX);
     [(true, stream.start_ms(), stream.cut), (false, stream.lost_ms, stream.lost)]
         .into_iter()
-        .filter(|_| stream.listened)
+        .filter(|_| stream.listened && stream.unverified.is_none())
         .filter(|(_, _, band)| *band == Band::Failing)
         .map(|(at_start, lost_ms, _)| Finding::MediaLost {
             stream: stream.stream,
@@ -325,10 +352,11 @@ pub fn is_media(failure: &Finding) -> bool {
 }
 
 /// The `media` line: failing where the verdict holds a media failure
-/// ([`is_media`]), naming the first and how many more; else a pass saying
-/// the worst figures and each degradation. Its detail sums the media up
-/// ([`summary`]) on either answer, where a stream had a leg to hear it, the
-/// band failing on a failing line.
+/// ([`is_media`]), naming the first and how many more; else not checkable
+/// where a stream's model could not verify it, naming each and why; else a
+/// pass saying the worst figures and each degradation. Its detail sums the
+/// media up ([`summary`]) on each answer, where a stream had a leg to hear
+/// it, the band failing on a failing line.
 fn deciding(media: &MediaReport, verdict: &RunVerdict) -> Line {
     let summed = summary(&media.figures);
     let lost: Vec<(usize, &Finding)> =
@@ -346,6 +374,12 @@ fn deciding(media: &MediaReport, verdict: &RunVerdict) -> Line {
         return Line {
             detail: Some(detail),
             ..line(MEDIA, Answer::Fail, format!("{first}{more}"))
+        };
+    }
+    if let Some(why) = said::unverified(&media.figures) {
+        return Line {
+            detail: summed.map(|media| Detail { media: Some(media), ..Default::default() }),
+            ..line(MEDIA, Answer::NotCheckable, why)
         };
     }
     Line {

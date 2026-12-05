@@ -106,6 +106,43 @@ impl KeepAudio {
     }
 }
 
+/// Which model judges a shape-mode lane's media: `packets` (the default)
+/// holds what each listener took to what was sent by SSRC, sequence number
+/// and timestamp (`crate::media::figures`); `audio` holds the audio each
+/// listener played out to the audio sent, frame by frame
+/// (`crate::media::audio`), and so follows a system that re-originates or
+/// transcodes RTP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum JudgedBy {
+    #[default]
+    Packets,
+    Audio,
+}
+
+impl JudgedBy {
+    /// Whether the packet model judges.
+    pub fn is_packets(&self) -> bool {
+        matches!(self, JudgedBy::Packets)
+    }
+}
+
+/// How a cell's media is judged: by `by`, the audio model playing each
+/// listener's tape out through a buffer of `playout_depth`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MediaJudging {
+    pub by: JudgedBy,
+    pub playout_depth: std::time::Duration,
+}
+
+impl Default for MediaJudging {
+    /// The packet model; the receiver's own playout depth where the audio
+    /// model is asked for.
+    fn default() -> Self {
+        Self { by: JudgedBy::Packets, playout_depth: rtp_player_core::PLAYOUT_DEPTH }
+    }
+}
+
 /// The bytes of WAV files a cell keeps at most, where its lane states no
 /// bound: 8 MiB, about four minutes of one stream.
 pub const DEFAULT_AUDIO_MAX_BYTES: u64 = 8 * 1024 * 1024;
@@ -220,12 +257,30 @@ pub struct HostedBlock {
         skip_serializing_if = "is_default_audio_max_bytes"
     )]
     pub audio_max_bytes: u64,
+    /// Which model judges the media; read only under the `shape` media.
+    #[serde(default, skip_serializing_if = "JudgedBy::is_packets")]
+    pub media_judged_by: JudgedBy,
+    /// The audio model's playout depth in ms; absent, the receiver's own.
+    /// Read only where the audio model judges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playout_depth_ms: Option<u64>,
 }
 
 impl HostedBlock {
     /// What the block's cells keep of what their listeners heard.
     pub fn audio(&self) -> AudioKeeping {
         AudioKeeping { level: self.keep_audio, max_bytes: self.audio_max_bytes }
+    }
+
+    /// How the block's cells' media is judged.
+    pub fn judging(&self) -> MediaJudging {
+        let default = MediaJudging::default();
+        MediaJudging {
+            by: self.media_judged_by,
+            playout_depth: self
+                .playout_depth_ms
+                .map_or(default.playout_depth, std::time::Duration::from_millis),
+        }
     }
 }
 

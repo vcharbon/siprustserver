@@ -171,6 +171,7 @@ impl Registered for PlainBatch {
             rtp_base: block.rtp_base,
             media_replay: block.media,
             audio: block.audio(),
+            judging: block.judging(),
             domain: DOMAIN,
             trunk: "",
         };

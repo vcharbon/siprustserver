@@ -14,7 +14,7 @@ fn judged(heard: &[u16], runs: &[LegRun]) -> (MediaReport, Vec<Finding>) {
 
 /// The media of `runs` off `trace`, played in shape mode.
 fn shaped(trace: &MediaTrace, runs: &[LegRun]) -> (MediaReport, Vec<Finding>) {
-    judge(MediaReplay::Shape, trace, runs, None, &document())
+    judge(MediaReplay::Shape, MediaJudging::default(), trace, runs, None, &document())
 }
 
 #[test]

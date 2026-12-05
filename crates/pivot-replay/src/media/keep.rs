@@ -8,7 +8,11 @@
 //! cell played under any mode but shape mode, or one a leg of which said
 //! anything but the synthetic voice ([`super::voice`]), each decided by an
 //! exhaustive match; and the tape places nothing but what the stream's own
-//! player sent. A cell's files together hold the lane's byte bound at most:
+//! player sent. Under the audio model a file keeps instead what the
+//! stream's listener played out, the receiver's output ([`super::audio`]),
+//! from the instant the stream's first frame plays: what the endpoint
+//! played, any source of the system's own mixed in. A cell's files together
+//! hold the lane's byte bound at most:
 //! a stream whose file would pass it is not written, and counted. The
 //! keeping owns its `stream-<index>.wav` files under a [`DIR`] that is a
 //! directory of the bundle's own, never a link, and nothing else there.
@@ -16,6 +20,7 @@
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rtp_trace::MediaTrace;
 use serde::{Deserialize, Serialize};
@@ -23,8 +28,8 @@ use serde::{Deserialize, Serialize};
 use super::director::LegRun;
 use super::report::MediaReport;
 use super::voice::Voice;
-use super::{tape, wave};
-use crate::spec::{AudioKeeping, KeepAudio, MediaReplay};
+use super::{audio, tape, wave};
+use crate::spec::{AudioKeeping, JudgedBy, KeepAudio, MediaReplay};
 use crate::Failure;
 
 /// The bundle's directory of kept audio.
@@ -121,6 +126,7 @@ fn write(
 ) -> Result<(), String> {
     let mut used = 0u64;
     let mut written: BTreeSet<String> = BTreeSet::new();
+    let played_out = played_out_at(report);
     for taped in tape::taped(&report.figures, trace, runs) {
         let Some(stream) = report.figures.streams.get_mut(taped.at) else { continue };
         let name = format!("stream-{}.wav", stream.stream);
@@ -128,7 +134,16 @@ fn write(
         let span = taped.span();
         let bytes = wave::file_bytes(span);
         let fits = used.saturating_add(bytes) <= max_bytes;
-        let wav = if fits { wave::wav(&taped.heard(trace)) } else { None };
+        let heard = match played_out {
+            _ if !fits => None,
+            Some(depth) => audio::kept(stream, (trace, runs, depth), span),
+            None => Some((stream.first_sent_ms.unwrap_or(0), taped.heard(trace))),
+        };
+        let Some((starts_after_due_ms, samples)) = heard else {
+            *dropped = dropped.saturating_add(1);
+            continue;
+        };
+        let wav = wave::wav(&samples);
         let Some(wav) = wav.filter(|_| !written.contains(&file)) else {
             *dropped = dropped.saturating_add(1);
             continue;
@@ -141,13 +156,22 @@ fn write(
         used = used.saturating_add(bytes);
         stream.audio = Some(StreamAudio {
             file: file.clone(),
-            starts_after_due_ms: stream.first_sent_ms.unwrap_or(0),
+            starts_after_due_ms,
             samples: span,
             rate: wave::RATE,
         });
         written.insert(file);
     }
     Ok(())
+}
+
+/// The playout depth the audio model judged `report` at, where it did: its
+/// files keep what each listener played out, not the packets placed.
+fn played_out_at(report: &MediaReport) -> Option<Duration> {
+    match report.judged_by {
+        JudgedBy::Packets => None,
+        JudgedBy::Audio => Some(Duration::from_millis(report.playout_depth_ms.unwrap_or(0))),
+    }
 }
 
 /// The bundle's [`DIR`], made where absent; refused where anything but a
