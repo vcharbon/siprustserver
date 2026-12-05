@@ -45,8 +45,9 @@ impl<'a, 'p> Runner<'a, 'p> {
             SipMessage::Request(r) => r.image().to_vec(),
             SipMessage::Response(r) => r.image().to_vec(),
         };
-        let leg =
-            self.leg_by_call_id(&inbound.call_id).unwrap_or_else(|| "unattributed".to_string());
+        let leg = self
+            .leg_by_call_id(actor, &inbound.call_id)
+            .unwrap_or_else(|| "unattributed".to_string());
 
         let sighting = self.absorption.sight(&bytes, &message, tokio::time::Instant::now());
         let repeat = sighting.repeat;
@@ -89,7 +90,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             if let Some((index, policy)) = self.background_policy(
                 actor,
                 method,
-                self.leg_by_call_id(&inbound.call_id).as_deref(),
+                self.leg_by_call_id(actor, &inbound.call_id).as_deref(),
             ) {
                 self.record_arrival(
                     &leg,

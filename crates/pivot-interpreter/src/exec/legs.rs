@@ -29,9 +29,32 @@ impl<'a, 'p> Runner<'a, 'p> {
             .or_else(|| step.early.as_deref().and_then(|early| self.learned.tag(&step.leg, early)))
     }
 
-    /// The leg carrying `call_id`, where one already does.
-    pub(super) fn leg_by_call_id(&self, call_id: &str) -> Option<String> {
-        self.stacks.iter().find(|(_, stack)| stack.call_id() == call_id).map(|(leg, _)| leg.clone())
+    /// The leg carrying `call_id` that a datagram `actor` surfaced rides: the
+    /// one on `actor`'s endpoint, else any leg carrying it. Behind a system
+    /// that keeps the Call-ID, the caller's leg and the called party's carry
+    /// one Call-ID on two endpoints, and each takes what reaches its own.
+    pub(super) fn leg_by_call_id(&self, actor: &str, call_id: &str) -> Option<String> {
+        self.leg_on_endpoint(actor, call_id).or_else(|| {
+            self.stacks
+                .iter()
+                .find(|(_, stack)| stack.call_id() == call_id)
+                .map(|(leg, _)| leg.clone())
+        })
+    }
+
+    /// The leg carrying `call_id` on the endpoint of `actor`, where one does.
+    fn leg_on_endpoint(&self, actor: &str, call_id: &str) -> Option<String> {
+        let plan = self.instance.plan();
+        let endpoint = &plan.actor(actor)?.endpoint;
+        let on_endpoint = |leg: &str| {
+            plan.actor_of_leg(leg)
+                .and_then(|a| plan.actor(a))
+                .is_some_and(|a| a.endpoint == *endpoint)
+        };
+        self.stacks
+            .iter()
+            .find(|(leg, stack)| stack.call_id() == call_id && on_endpoint(leg))
+            .map(|(leg, _)| leg.clone())
     }
 
     /// Which leg an arriving datagram rides, or why none does.
@@ -40,8 +63,15 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// whose agent surfaced it, and only the legs on that actor's endpoint may
     /// claim it. Offering it to every endpoint would let an `arrival-order`
     /// candidate on another socket steal a dialog it never received.
+    /// An initial INVITE no leg on that endpoint carries opens a dialog there,
+    /// whatever leg elsewhere carries its Call-ID.
     pub(super) fn leg_of(&mut self, actor: &str, inbound: &Inbound) -> Result<String, String> {
-        if let Some(leg) = self.leg_by_call_id(&inbound.call_id) {
+        let known = if super::dispatch::opens_dialog(inbound) {
+            self.leg_on_endpoint(actor, &inbound.call_id)
+        } else {
+            self.leg_by_call_id(actor, &inbound.call_id)
+        };
+        if let Some(leg) = known {
             return Ok(leg);
         }
         if inbound.method.as_deref().map(Method::from_wire) != Some(Method::Invite) {

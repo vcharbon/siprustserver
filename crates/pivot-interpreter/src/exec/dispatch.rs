@@ -28,8 +28,9 @@ impl<'a, 'p> Runner<'a, 'p> {
         let sighting = self.absorption.sight(&bytes, &message, tokio::time::Instant::now());
         let repeat = sighting.repeat;
         if sighting.owner == Owner::TxnDuplicate {
-            let leg =
-                self.leg_by_call_id(&inbound.call_id).unwrap_or_else(|| "unattributed".to_string());
+            let leg = self
+                .leg_by_call_id(actor, &inbound.call_id)
+                .unwrap_or_else(|| "unattributed".to_string());
             self.repeats.note(&leg, &bytes, self.now_us());
             self.record_arrival(
                 &leg,
@@ -47,7 +48,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         // the document DECLARES the ladder (§6.9) it is counted and recorded;
         // where it does not, it falls through to the gate and fails there, which
         // is what an unannounced repeat is.
-        if let Some(leg) = self.leg_by_call_id(&inbound.call_id) {
+        if let Some(leg) = self.leg_by_call_id(actor, &inbound.call_id) {
             if let Some(step) = self.repeats.note(&leg, &bytes, self.now_us()) {
                 // A DECLARED ladder's repeat, always recorded as one: §6.9 counts
                 // the repeats of a step's own message, which is not the same unit
@@ -89,7 +90,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         // echoes the id of the MSCML request it answers (RFC 5022 §10.2). An
         // initial INVITE is remembered by `deliver`, once its claim names the leg.
         if !opens_dialog(&inbound) {
-            if let Some(leg) = self.leg_by_call_id(&inbound.call_id) {
+            if let Some(leg) = self.leg_by_call_id(actor, &inbound.call_id) {
                 self.instance.leg_mut(&leg).mscml.remember(&inbound);
             }
         }
@@ -98,7 +99,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         // The policy is sought over every actor on the RECEIVING endpoint, not
         // only the one whose pump surfaced it: a loopback endpoint hosts a UAC
         // and a UAS on one socket, and only one of them is pumped.
-        let known_leg = self.leg_by_call_id(&inbound.call_id);
+        let known_leg = self.leg_by_call_id(actor, &inbound.call_id);
         let awaited = known_leg.as_deref().is_some_and(|leg| self.flow_awaits(leg, &inbound));
         if let Some(method) = &inbound.method {
             if let Some((index, policy)) = (!awaited)
