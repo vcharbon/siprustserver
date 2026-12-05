@@ -12,9 +12,12 @@
  * them, and with `expand`, each cell's `expanded.json`
  * (`@sip/campaign-runner` `expanded.ts`). Exit 0 with no problem, 1 with one,
  * 2 where the line or the configuration is refused: a `pivot-schema` that
- * does not run, an `out` holding what a validation does not write.
+ * does not run, an `out` holding what a validation does not write, a lane
+ * held out for a variable the environment leaves unset or empty, which it
+ * checks against as a run naming no lane does.
  */
 import { readExpanded } from "@sip/campaign-runner/expanded"
+import { everyLane } from "@sip/campaign-runner/lanes"
 import { pivotLint, runningPivotSchema } from "@sip/campaign-runner/lint"
 import * as Validate from "@sip/campaign-runner/validate"
 import * as Console from "effect/Console"
@@ -55,6 +58,8 @@ export const validate = (options: Options) =>
     if (Result.isFailure(declared)) return yield* refuse(declared.failure)
     const catalog = yield* catalogOf(options.pack, manifest.success, options.workspace).pipe(Effect.result)
     if (Result.isFailure(catalog)) return yield* refuse(catalog.failure.message)
+    const every = everyLane("", catalog.success)
+    if (typeof every === "string") return yield* refuse(every)
     const selection = yield* selectionOf(options.pack, options.sources).pipe(Effect.result)
     if (Result.isFailure(selection)) return yield* refuse(selection.failure.message)
     const lint = yield* pivotLint(runningPivotSchema(Effect.succeed(options.pivotSchema))).pipe(Effect.result)

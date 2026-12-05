@@ -2,12 +2,18 @@
  * `siprig-campaign run --audio`: a level other than none, failing or all
  * refuses the line, exit 2, naming the word, before any pack, store or lane
  * is read; a level it reads goes on to the run, here refused for the pack
- * the environment names none of.
+ * the environment names none of. A lane whose part refers to a variable the
+ * environment leaves unset refuses `validate`, a run naming no lane and a
+ * run naming it, exit 2, naming the part's file, its key and the variable;
+ * the run's refusals are DB-bound (its store opens before the run reads its
+ * lanes) and the suite creates and drops its own database.
  */
+import * as TestServer from "@sip/store/test-server"
 import { spawnSync } from "node:child_process"
 import * as path from "node:path"
 import { fileURLToPath } from "node:url"
-import { describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { tree } from "./kit-harness.ts"
 
 const PACKAGE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const TSX = path.join(PACKAGE, "node_modules/.bin/tsx")
@@ -40,5 +46,52 @@ describe("siprig-campaign run --audio", () => {
     for (const level of ["none", "failing", "all"]) {
       expect(run("--audio", level), level).toEqual({ status: 2, said: "siprig-campaign run: SIPRIG_PACK names no pack" })
     }
+  })
+})
+
+/** A pack whose one lane names a part referring to `${DARK_PORT}`, which no default backs. */
+const DARK_PACK = tree({
+  "pack.toml": `schema = "pack.v1"\nname = "dark-fixture"\ntitle = "a pack with a lane its environment may leave dark"\nwrapper = "rigdark"\n` +
+    `[modules]\nlanes = "./lanes"\n`,
+  "parts/store.schema.json": JSON.stringify({ type: "object", required: ["address"], properties: { address: { type: "string" } } }),
+  "lanes/dark.toml": `schema = "lane.v1"\nclock = "real"\n[sip]\nlifecycle = "standing"\n[[target.chain]]\nname = "proxy"\n` +
+    `caller_side = "127.0.0.1:5276"\ncalled_side = "127.0.0.1:5276"\nmedia = false\ncall_id = "replaced"\n` +
+    `[target.caller]\nhost = "127.0.0.1"\n[target.called]\nhost = "127.0.0.1"\n[backend]\nmode = "none"\n` +
+    `[backend.http_budget]\nnew_call_ms = 2000\nfollow_up_ms = 2000\ntransit_ms = 1\n[parts]\nstore = "a"\n`,
+  "targets/store/a.toml": `address = "127.0.0.1:\${DARK_PORT}"\n`
+})
+
+/** What a run of the fixture says of its held-out lane. */
+const HELD_OUT = `${path.join(DARK_PACK, "targets/store/a.toml")}: address: \${DARK_PORT} is unset or empty: a run naming no lane asks for every lane`
+
+/** `siprig-campaign <verb…>` on {@link DARK_PACK}, `DARK_PORT` unset, no workspace, under `stated`: its exit status and its verb's own stderr line. */
+const onDark = (stated: NodeJS.ProcessEnv, prefix: string, ...args: ReadonlyArray<string>) => {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...stated, SIPRIG_PACK: DARK_PACK }
+  for (const name of ["SIPRIG_WORKSPACE", "DARK_PORT"]) delete env[name]
+  const out = spawnSync(TSX, [path.join(PACKAGE, "src/campaign-cli.ts"), ...args], { cwd: PACKAGE, encoding: "utf8", env })
+  return { status: out.status, said: out.stderr.split("\n").find((line) => line.startsWith(prefix)) }
+}
+
+describe("a lane whose part refers to a variable left unset", () => {
+  it("refuses a validation, which checks the cases against every lane, naming the file, the key and the variable", () => {
+    expect(onDark({}, "siprig-campaign validate:", "validate")).toEqual({ status: 2, said: `siprig-campaign validate: ${HELD_OUT}` })
+  })
+
+  describe.skipIf(!TestServer.served)("on a store", () => {
+    const DATABASE = `siprig_campaign_cli_dark_${process.pid}`
+    beforeAll(async () => {
+      await TestServer.fresh(DATABASE)
+      await TestServer.on(DATABASE, TestServer.migrated)
+    })
+    afterAll(() => TestServer.drop(DATABASE))
+
+    it("refuses a run naming no lane, and one naming it, before any call", () => {
+      const stated = { DATABASE_URL: TestServer.urlFor(DATABASE) }
+      expect(onDark(stated, "campaign run:", "run")).toEqual({ status: 2, said: `campaign run: ${HELD_OUT}` })
+      expect(onDark(stated, "campaign run:", "run", "--lanes", "dark")).toEqual({
+        status: 2,
+        said: `campaign run: ${path.join(DARK_PACK, "targets/store/a.toml")}: address: \${DARK_PORT} is unset or empty`
+      })
+    })
   })
 })

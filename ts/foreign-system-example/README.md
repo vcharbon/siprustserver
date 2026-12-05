@@ -51,8 +51,8 @@ line identifies the session (RFC 4566 §5.2): no endpoint sends media to it.
 
 ## Running it
 
-Prerequisites: docker; node 22.18 or later, which runs the collector's TypeScript with its
-types stripped; the TypeScript workspace installed (`pnpm -C ts install`); the replay binary and
+Prerequisites: docker; a node that runs a TypeScript file with its types stripped by default
+(the collector's `run` is `node main.ts`); the TypeScript workspace installed (`pnpm -C ts install`); the replay binary and
 `pivot-schema` built from this tree (`cargo build -p pivot-replay -p pivot-schema`); a
 postgres server for the store.
 

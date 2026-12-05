@@ -92,6 +92,19 @@ describe("the lane catalog", () => {
     expect(LaneCatalog.hosted(catalog, "sim")).toBeUndefined()
   })
 
+  it("holds out a lane whose part refers to an unset variable, with its refusal, and reads the others", async () => {
+    const files = {
+      "lanes/stored.toml": HOSTED("none", "", `[parts]\nrecords-store = "dark"\n`),
+      "lanes/plain.toml": HOSTED("none"),
+      "targets/records-store/dark.toml": `address = "192.0.2.20:\${DARK_PORT}"\n`
+    }
+    const catalog = await catalogOf(files)
+    expect(LaneCatalog.ids(catalog)).toEqual(["sim", "plain"])
+    expect(catalog.unloaded.map((lane) => lane.id)).toEqual(["stored"])
+    expect(LaneCatalog.unloadedRefusal(catalog, "stored")).toMatch(/targets\/records-store\/dark\.toml: address: \$\{DARK_PORT\} is unset or empty$/)
+    expect(LaneCatalog.unloadedRefusal(catalog, "plain")).toBeUndefined()
+  })
+
   it("states the simulated lane first, then the hosted ones by order then id, each as its file states it", async () => {
     const catalog = await catalogOf({
       "lanes/b.toml": HOSTED("served", "order = 1"),
