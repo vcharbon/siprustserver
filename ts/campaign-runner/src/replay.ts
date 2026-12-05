@@ -5,7 +5,9 @@
  * `<cell id>/` under the lane's
  * run row's bundle (`record.ts`), the cells run under the lane's pacing and
  * their locks (`schedule.ts`), each judged once its lane ended (`judge.ts`),
- * with the planes it exercised there (`planes.ts`), and handed to `landed`.
+ * with the planes it exercised there (`planes.ts`) and, on a standing lane
+ * stating no record source, an informative `call-records` line saying so
+ * (`claims.ts`), and handed to `landed`.
  * A lane whose target is a chain of several elements is the phase's failure:
  * the runner runs a chain of one (`lanes.ts` `unbuiltOf`).
  *
@@ -55,7 +57,9 @@ import * as path from "node:path"
 import type { BatchHost, SutHandle } from "@sip/corpus/replay/batch-protocol"
 import { batchDirOf, batchHolderOf, batchNameOf, bundleNameOf } from "./attempts.js"
 import { inBatch, unjudgedOf } from "./batch.js"
+import type { Verification } from "@sip/contracts"
 import { type Cell, type CellResult, type Lane, withCollected } from "./cell.js"
+import { recordsLineOf, withRecordsLine } from "./claims.js"
 import * as PlanesLine from "./planes.js"
 import { leftChangedOf as stepsLeftChangedOf, stepsOf } from "./cell-steps.js"
 import { exec } from "./exec.js"
@@ -343,8 +347,10 @@ const withPlanes = <C extends Cell>(result: CellResult<C>, found: Pick<LaneView.
  * lane (`judge.ts`), the pack's
  * additions to its bundle written first (`LaneHosting.bundled`), what the
  * rig's collectors answered of it joined (`cell.ts` `withCollected`), then the
- * planes it exercised on `found`, and handed to `landed`; every one an error
- * where the batch's end did not run to its end (`batch.ts` `unjudgedOf`).
+ * planes it exercised on `found`, then `records`, the informative line of a
+ * lane stating no record source, where it is stated (`claims.ts`
+ * `recordsLineOf`), and handed to `landed`; every one an error where the
+ * batch's end did not run to its end (`batch.ts` `unjudgedOf`).
  */
 export const judgeAll = <C extends Cell>(
   pack: Pick<CampaignPack<C>, "typer" | "deltasOf">,
@@ -353,19 +359,23 @@ export const judgeAll = <C extends Cell>(
   found: Pick<LaneView.View, "chain" | "differences">,
   placed: ReadonlyArray<Placed<C>>,
   batch: LaneBatch.Ended<ReadonlyArray<Ended>>,
-  context: Pick<Context<C>, "landed">
+  context: Pick<Context<C>, "landed">,
+  records?: Verification.Verification
 ) => {
   const unjudged = unjudgedOf(batch)
   return Effect.forEach(placed, (p, i) => {
     const { code, summary, startedAt } = batch.value[i]!
     const judged = Effect.flatMap(judge(pack.typer, lane, p.cell, code, summary, p.bundle, found.differences, pack.deltasOf?.(lane)), (result) =>
-      withPlanes(
-        withCollected(
-          unjudged !== undefined ? unjudgedAtEnd(result, unjudged) : result,
-          batch.collected.flatMap((one) => one.cells.get(p.cell.id)?.verifications ?? [])
+      Effect.map(
+        withPlanes(
+          withCollected(
+            unjudged !== undefined ? unjudgedAtEnd(result, unjudged) : result,
+            batch.collected.flatMap((one) => one.cells.get(p.cell.id)?.verifications ?? [])
+          ),
+          found,
+          p.bundle
         ),
-        found,
-        p.bundle
+        (planed) => withRecordsLine(planed, records)
       ))
     return Effect.tap(Effect.andThen(hosting.bundled(p.cell, p.bundle), judged), (result) => context.landed(result, startedAt))
   })
@@ -509,7 +519,7 @@ const hosted = <C extends Cell, L extends LaneView.View, R>(
     const left: Array<string> = []
     return Effect.flatMap(Effect.scoped(replayed(pack, hosting, lane, found, placed, context, left)), (batch) =>
       Effect.map(
-        judgeAll(pack, hosting, lane, found, placed, batch, context),
+        judgeAll(pack, hosting, lane, found, placed, batch, context, recordsLineOf(context.catalog.rig, found)),
         (results) => ({ results, ...dirtyOf(batch, stepsLeftChangedOf(left)) } satisfies LaneOutcome<C>)
       ))
   })

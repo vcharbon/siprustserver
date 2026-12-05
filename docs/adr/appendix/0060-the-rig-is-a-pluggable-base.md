@@ -605,7 +605,11 @@ base's hosted lane:
   there by its own configuration: the cell's lane block states `routes_itself`, and no dial
   carries `X-Api-Call`. With ports the OS places, every dial carries it, the one routing datum
   such a system can read; so does every dial of a lane naming the `b2bua-runner` part, the
-  base's runner started by hand, which routes on the header.
+  base's runner started by hand, which routes on the header. Where the pack's `call-records`
+  collector is not wired on it (it names no record file), no cell's call records are judged:
+  each judged cell holds an informative `call-records` line, not checkable, `not requested:
+  the lane states no record source`, which decides nothing, and a pack marking that collector
+  `required` does not refuse the lane's batch for it.
 - **Probes** its system before any call: where its ingress, or its called side where apart, is
   an address of this host and nothing is bound there, the batch is refused naming the address
   and the lane's `up`. An address is this host's as the loopback preflight decides it: a

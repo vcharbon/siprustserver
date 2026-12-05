@@ -14,11 +14,14 @@
  *
  * Every cell's call records are judged, whatever its document claims, so a
  * hosted lane on which the required `call-records` collector is not wired
- * refuses its batch before any call ({@link callRecordsUnwiredOf}).
+ * refuses its batch before any call ({@link callRecordsUnwiredOf}), but a
+ * standing lane stating no record source: there each judged cell holds an
+ * informative `call-records` line saying so ({@link recordsLineOf}), which
+ * decides nothing.
  */
-import { type Pivot, Postcondition } from "@sip/contracts"
+import { type Pivot, Postcondition, Verification } from "@sip/contracts"
 import { Collector, CollectorPlan, type LaneView, type RigPath } from "@sip/rig"
-import type { Cell } from "./cell.js"
+import { type Cell, type CellResult, withCollected } from "./cell.js"
 import * as Results from "@sip/store/campaign-results"
 
 /**
@@ -72,15 +75,58 @@ export const requiredUnansweredOf = (rig: RigPath.RigPath, lane: string, cells: 
 }
 
 /**
+ * Whether `lane` is a standing lane stating no record source: hosted, its
+ * system one the base neither starts nor stops, and the `call-records`
+ * collector `rig` defines, where it defines one, not wired on it. Such a
+ * system's records are out of the rig's reach, so no cell's call records are
+ * judged there, and none is refused for it.
+ */
+export const statesNoRecordSource = (rig: RigPath.RigPath, lane: LaneView.View): boolean => {
+  if (lane.kind !== "hosted" || lane.sip.lifecycle !== "standing") return false
+  const defined = rig.collectors.get(Postcondition.CALL_RECORDS)
+  return defined === undefined || !CollectorPlan.isWiredOn(defined, lane.loaded)
+}
+
+/** What a cell's `call-records` line says on a lane stating no record source. */
+export const NO_RECORD_SOURCE = "not requested: the lane states no record source"
+
+/**
+ * The informative `call-records` line of every judged cell on `lane` where
+ * it states no record source ({@link statesNoRecordSource}), `undefined`
+ * elsewhere: not checkable, it decides nothing.
+ */
+export const recordsLineOf = (rig: RigPath.RigPath, lane: LaneView.View): Verification.Verification | undefined =>
+  statesNoRecordSource(rig, lane)
+    ? {
+      name: Postcondition.CALL_RECORDS,
+      source: Verification.BASE_SOURCES.rig,
+      answer: "not-checkable",
+      informative: true,
+      message: NO_RECORD_SOURCE
+    }
+    : undefined
+
+/**
+ * `result` with `line`, where it is stated and the cell was judged (a pass
+ * or a failure) holding no line of its name.
+ */
+export const withRecordsLine = <C extends Cell>(result: CellResult<C>, line: Verification.Verification | undefined): CellResult<C> => {
+  if (line === undefined || (result.status !== "pass" && result.status !== "failure")) return result
+  const held = [...(result.answered ?? []), ...(result.collected ?? [])].some((own) => own.name === line.name)
+  return held ? result : withCollected(result, [line])
+}
+
+/**
  * Why a batch on `lane` is refused before any call, or `undefined`: `lane` is
  * hosted and the `call-records` collector `rig` defines as `required` is not
  * wired on it (a part it needs is missing, or the lane excludes it), so no
- * cell's call records would be judged.
+ * cell's call records would be judged. A standing lane stating no record
+ * source is not refused ({@link statesNoRecordSource}).
  */
 export const callRecordsUnwiredOf = (rig: RigPath.RigPath, lane: LaneView.View): string | undefined => {
   const defined = rig.collectors.get(Postcondition.CALL_RECORDS)
   if (lane.kind !== "hosted" || defined === undefined || !Collector.isRequired(defined.manifest)) return undefined
-  if (CollectorPlan.isWiredOn(defined, lane.loaded)) return undefined
+  if (CollectorPlan.isWiredOn(defined, lane.loaded) || statesNoRecordSource(rig, lane)) return undefined
   const needs = (defined.manifest.needs ?? []).join(", ")
   return `the required collector ${Postcondition.CALL_RECORDS} is not wired on ${lane.id} (it needs the part(s) ${needs}): ` +
     "every cell's call records are judged, so the batch is refused before any call"
