@@ -115,9 +115,10 @@ the lane as the campaign run reads it, the cases, and holds FreeSWITCH's configu
 ## Media through FreeSWITCH
 
 FreeSWITCH relays each party's audio under an RTP source of its own, another SSRC than the
-endpoint sent. The rig's media judgement
-(`crates/pivot-replay/src/media/figures.rs`) counts a packet heard where its SSRC, sequence
-number and timestamp are the ones its endpoint sent, as a relay that does not touch RTP keeps
-them. Through FreeSWITCH each stream is therefore heard by no endpoint, its `media-leg` lines
-naming the system's own source, and each cell fails its `media` line while its signalling
-passes.
+endpoint sent, with numbering of its own. Judged by packets (a packet heard where its SSRC,
+sequence number and timestamp are the ones its endpoint sent), each stream would be heard by no
+endpoint. So the lane states the other model, `[media] judged_by = "audio"` (ADR-0060 appendix
+§11): each listener's packets go through a playout receiver, and the audio sent is compared with
+the audio played out. On this lane each direction is heard from its first frame, with 28 of its
+30 frames played out: 40 ms lost, inside the 200 ms the judgement takes as normal, and each cell
+passes its `media` line.

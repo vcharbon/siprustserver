@@ -82,13 +82,13 @@ const ANSWERED = [
 ]
 
 describe("the example pack on a foreign system", () => {
-  it("holds a standing lane on loopback, hosted with no runner part, its dials unpinned and its media in shape mode", async () => {
+  it("holds a standing lane on loopback, hosted with no runner part, its dials unpinned and its media in shape mode judged by audio", async () => {
     const { lane } = await laneOf({})
     expect(lane.sip.lifecycle).toBe("standing")
     expect(lane.loaded.lane.pacing?.campaign?.concurrency).toBe(1)
     expect(refusalOf(lane)).toBeNull()
     expect(JSON.stringify(laneBlockOf(lane, { egress: "callee", planes: ["signalling", "media"] }))).toBe(
-      `{"kind":"hosted","name":"${LANE}","ingress":"127.0.0.1:5380","egress_endpoint":"callee","routes_itself":true,"sdp":"rewrite","media":"shape"}`
+      `{"kind":"hosted","name":"${LANE}","ingress":"127.0.0.1:5380","egress_endpoint":"callee","routes_itself":true,"sdp":"rewrite","media":"shape","media_judged_by":"audio"}`
     )
   })
 
