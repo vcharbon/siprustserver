@@ -500,12 +500,13 @@ impl MuxCore {
         self.stats.observe_orphans(Box::new(observer))
     }
 
-    /// From now on, a request of any method on a Call-ID that neither a
-    /// dialog of the socket nor a released call's hold-back takes reaches
-    /// the live call whose key it carries, as an initial INVITE does: where that call
-    /// has one receiver on the socket and takes legs, the request is
-    /// delivered to it and its Call-ID becomes that receiver's dialog. Off
-    /// by default: such a request is an orphan.
+    /// From now on, a request outside any dialog (no To tag, not an ACK), of
+    /// any method, on a Call-ID that no dialog of the socket holds and no
+    /// call released, reaches the live call whose key it carries, as an
+    /// initial INVITE does: where that call has one receiver on the socket
+    /// and takes legs, the request is delivered to it and its Call-ID becomes
+    /// that receiver's dialog. Any other request on an unknown Call-ID stays
+    /// an orphan, as it is by default.
     pub fn route_by_key(&self) {
         self.strays.route_by_key();
     }
@@ -514,8 +515,10 @@ impl MuxCore {
     /// the response of a UA that knows no such call: a `404` outside a
     /// dialog, a `481` inside one, nothing to an ACK; it is still counted
     /// and observed as the orphan it is. Off by default: it draws nothing.
-    /// Beside [`route_by_key`](Self::route_by_key), a request bearing a
-    /// live call's key reaches that call and is never refused.
+    /// Beside [`route_by_key`](Self::route_by_key), a request that call
+    /// takes by its key is never refused; one bearing a live call's key that
+    /// the call does not take (it has several receivers on the socket, or
+    /// takes no leg yet) is an orphan, refused as any other.
     pub fn refuse_uncorrelated(&self) {
         self.strays.refuse();
     }

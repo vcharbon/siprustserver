@@ -20,8 +20,8 @@ pub(crate) struct Strays {
 }
 
 impl Strays {
-    /// Whether a request of any method on a Call-ID no dialog holds reaches
-    /// the live call its key names.
+    /// Whether a request outside any dialog, of any method, on a Call-ID no
+    /// dialog holds and no call released reaches the live call its key names.
     pub(crate) fn by_key(&self) -> bool {
         self.by_key.load(Ordering::Relaxed)
     }
@@ -38,6 +38,13 @@ impl Strays {
     pub(crate) fn refuse(&self) {
         self.refused.store(true, Ordering::Relaxed);
     }
+}
+
+/// Whether `d` is a request outside any dialog: no To tag (RFC 3261 §12.1),
+/// and not an ACK, which belongs to the INVITE transaction or dialog it
+/// acknowledges.
+pub(crate) fn outside_dialog(d: &Datagram<'_>) -> bool {
+    !d.is_response() && d.id().method != Some("ACK") && to_tag(d.raw()).is_empty()
 }
 
 /// The response of a UA that knows no call of `d`, built from `d` alone: a

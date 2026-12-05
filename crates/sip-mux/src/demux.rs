@@ -57,7 +57,8 @@ pub(super) async fn dispatch_loop(mux: std::sync::Weak<MuxSocket>, endpoint: Arc
 /// the BYE ending the dialog); (5) the answer to a copy the simulated network
 /// delivered after the call ended, or the ACK of an echoed final, counted
 /// and dropped; (6) where the mux routes by key ([`MuxCore::route_by_key`]),
-/// any other request whose key names a live call, delivered to it; (7) a
+/// a request outside any dialog, not an ACK and on no released Call-ID,
+/// whose key names a live call, delivered to it; (7) a
 /// CANCEL nothing held answers, refused with a 481 built from itself; (8)
 /// orphan, refused where the mux refuses what reaches no call
 /// ([`MuxCore::refuse_uncorrelated`]). The datagram is sniffed once, here,
@@ -253,7 +254,8 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
         mux.stats.copy_answered.fetch_add(1, Ordering::Relaxed);
         return Vec::new();
     }
-    if mux.strays.by_key() && !dg.is_response() {
+    let released = cid.is_some_and(|c| g.is_released(c, Instant::now()));
+    if mux.strays.by_key() && super::strays::outside_dialog(&dg) && !released {
         if let Some(delivery) = keyed(mux, &mut g, raw, cid) {
             drop(g);
             handle_inbound(mux, &delivery, &dg, pkt);
@@ -269,7 +271,8 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
 }
 
 /// The one receiver on this socket of the live call whose key `raw`, a
-/// request on a Call-ID no dialog holds, carries, that Call-ID made the
+/// request outside any dialog on a Call-ID no dialog holds, carries, that
+/// Call-ID made the
 /// receiver's dialog; `None` where no call holds the key, the call takes no
 /// leg yet, or it has several receivers here (a leg only a picker or a
 /// claim tells apart).
