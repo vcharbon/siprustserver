@@ -1,8 +1,9 @@
 //! A node of several homes through the runner kit's own wiring, on real
 //! loopback sockets (ADR-0077): each home answers from its own socket, a
 //! call in on one home goes out on the other stating that home's address,
-//! each home's brake refuses from its socket, the UDP metrics sum over the
-//! homes, a node stating no further home lists none, and each refusal of a
+//! each home's brake refuses from its socket, a copy of an INVITE refused on
+//! one home is refused as a copy from the other's, the UDP metrics read
+//! every home, a node of one named home dials on it, and each refusal of a
 //! boot is the line naming it. Its own target: it sets the process
 //! environment. Each home binds a loopback address of its own on a port
 //! below the ephemeral range, free when asked; each exchange is awaited 5 s
@@ -36,14 +37,14 @@ const OFFER: &str =
 const ANSWER: &str =
     "v=0\r\no=callee 1 1 IN IP4 127.0.0.73\r\ns=-\r\nc=IN IP4 127.0.0.73\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 
-/// Routes every call to the callee at its address on the south home.
-struct ToSouth(SocketAddr);
+/// Routes every call to the callee at `.0` on the home `.1` names.
+struct RouteOn(SocketAddr, &'static str);
 
 #[async_trait]
-impl CallDecisionEngine for ToSouth {
+impl CallDecisionEngine for RouteOn {
     async fn new_call(&self, _req: NewCallRequest) -> Result<NewCallResponse, CallDecisionError> {
         let mut route = route_to(&self.0.ip().to_string(), self.0.port());
-        route.destination = route.destination.on_home(SOUTH);
+        route.destination = route.destination.on_home(self.1);
         Ok(CallTreatment::Route(route))
     }
 
@@ -107,12 +108,31 @@ fn env(north: SocketAddr, further: &[(&str, SocketAddr)]) -> RunnerEnv {
 }
 
 /// `env` bound, and its core spawned routing every call to `callee` on the
-/// south home.
-async fn worker(env: RunnerEnv, callee: SocketAddr) -> (RunnerBase, Arc<b2bua::B2buaCore>) {
+/// home `home`.
+async fn worker(
+    env: RunnerEnv,
+    (callee, home): (SocketAddr, &'static str),
+) -> (RunnerBase, Arc<b2bua::B2buaCore>) {
     let base = env.bind("homes-wiring").await.expect("bound");
-    let deps = base.deps(Arc::new(ToSouth(callee)), None).await;
+    let deps = base.deps(Arc::new(RouteOn(callee, home)), None).await;
     let core = base.spawn(deps, Vec::new(), ConfigCheck::new()).expect("spawned");
     (base, core)
+}
+
+/// A callee nobody serves, for a worker no call reaches.
+fn nobody() -> RouteOn {
+    RouteOn(at("127.0.0.73", 9), SOUTH)
+}
+
+/// `address` in its IPv4-mapped IPv6 spelling.
+fn mapped(address: SocketAddr) -> SocketAddr {
+    let SocketAddr::V4(v4) = address else { panic!("{address} is no IPv4 address") };
+    SocketAddr::new(v4.ip().to_ipv6_mapped().into(), v4.port())
+}
+
+/// Whether nothing holds `address`: a socket binds it now.
+fn unbound(address: SocketAddr) -> bool {
+    std::net::UdpSocket::bind(address).is_ok()
 }
 
 /// A test party's socket on the loopback.
@@ -232,10 +252,11 @@ async fn each_home_answers_from_its_socket(alice: &Party, homes: &[SocketAddr]) 
     }
 }
 
-/// alice calls the callee through the north home; the node dials it from
-/// the south home, stating the south home's address, answers alice from the
-/// north home, stating the north home's, and the call is hung up.
-async fn a_call_in_on_north_goes_out_on_south(
+/// alice calls the callee through the home at `north`; the node dials it
+/// from the home at `south`, the same one on a node of one home, stating
+/// that home's address, answers alice from the home at `north`, stating its
+/// address, and the call is hung up.
+async fn a_call_goes_in_on_north_and_out_on_south(
     (alice, callee): (&Party, &Party),
     (north, south): (SocketAddr, SocketAddr),
 ) {
@@ -271,10 +292,36 @@ async fn a_call_in_on_north_goes_out_on_south(
     assert_eq!(src, north);
 }
 
-/// Under a brake that engages at once, on a worker spawned through
-/// `spawn_anchored` with no relay, which serves each home, an INVITE to each
-/// home draws the brake's 503 from that home's socket, nothing before it,
-/// and the UDP metrics count both replies.
+/// The INVITE alice sends to `home` as `call_id`, on the branch the Call-ID
+/// names, and the refusal it draws: the brake's 503, nothing before it, from
+/// `home`'s socket.
+async fn refused_on(alice: &Party, home: SocketAddr, call_id: &str) -> String {
+    let target = format!("sip:1555@{home}");
+    let to = format!("<{target}>");
+    let dialog = Dialog { call_id, to: &to, cseq: 1 };
+    alice.send(&request(alice, ("INVITE", &target), &dialog, call_id), home).await;
+    let (refusal, src) = alice.next().await;
+    assert!(refusal.starts_with("SIP/2.0 503 "), "the brake's refusal first: {refusal}");
+    assert_eq!(src, home, "it leaves from the home the INVITE reached");
+    refusal
+}
+
+/// alice's ACK to the `refusal` of her INVITE `call_id` to `home`.
+async fn ack(alice: &Party, home: SocketAddr, call_id: &str, refusal: &str) {
+    let target = format!("sip:1555@{home}");
+    let to = header(refusal, "To");
+    let dialog = Dialog { call_id, to: &to, cseq: 1 };
+    alice.send(&request(alice, ("ACK", &target), &dialog, call_id), home).await;
+}
+
+/// A brake that engages at once on a worker spawned through `spawn_anchored`
+/// with no relay, which serves each home. The sockets are bound with a queue
+/// of 1, which the boot check refuses below 256: the bound is raised to 256
+/// after bind, so the spawn passes while each socket keeps its queue of 1.
+/// An INVITE to each home draws the brake's 503 from that home's socket;
+/// north's INVITE sent again to south is a copy of that refusal, answered
+/// from south's socket. Every socket is bound with the requested buffers,
+/// and the UDP metrics count every reply and state one socket's bound.
 async fn each_homes_brake_refuses_from_its_socket(
     alice: &Party,
     (north, south): (SocketAddr, SocketAddr),
@@ -282,38 +329,65 @@ async fn each_homes_brake_refuses_from_its_socket(
     let mut env = env(north, &[(SOUTH, south)]);
     env.queue_max = 1;
     env.udp_ingress_brake_pct = 1;
+    env.udp_rcvbuf = Some(16_384);
+    env.udp_sndbuf = Some(16_384);
     let mut base = env.bind("homes-wiring-brake").await.expect("bound");
     base.env.queue_max = 256;
-    let deps = base.deps(Arc::new(ToSouth(at("127.0.0.73", 9))), None).await;
+    let first = base.endpoint.socket_buffers().expect("the first home's buffers");
+    let further = base.further_homes[0].endpoint.socket_buffers().expect("south's buffers");
+    assert_eq!((further.recv, further.send), (first.recv, first.send), "the same buffers");
+    assert!(first.recv <= 4 * 16_384 && first.send <= 4 * 16_384, "as requested: {first:?}");
+    let deps = base.deps(Arc::new(nobody()), None).await;
     let core = base.spawn_anchored(deps, Vec::new(), ConfigCheck::new(), None);
     let _core = core.expect("spawned on each home");
-    for (n, home) in [north, south].into_iter().enumerate() {
-        let (target, call_id) = (format!("sip:1555@{home}"), format!("braked-{n}"));
-        let to = format!("<{target}>");
-        let dialog = Dialog { call_id: &call_id, to: &to, cseq: 1 };
-        alice.send(&request(alice, ("INVITE", &target), &dialog, &call_id), home).await;
-        let (refusal, src) = alice.next().await;
-        assert!(refusal.starts_with("SIP/2.0 503 "), "the brake's refusal first: {refusal}");
-        assert_eq!(src, home, "it leaves from the home the INVITE reached");
-        let to = header(&refusal, "To");
-        let dialog = Dialog { to: &to, ..dialog };
-        alice.send(&request(alice, ("ACK", &target), &dialog, &call_id), home).await;
-    }
+    let brake = base.udp_metrics.brake();
+
+    let refusal = refused_on(alice, north, "braked-0").await;
+    let copy = refused_on(alice, south, "braked-0").await;
+    assert_eq!(brake.refused(Class::Normal), 1, "the copy is no second refusal");
+    assert_eq!(brake.refused_copies(), 1, "south's INVITE is the copy");
+    ack(alice, north, "braked-0", &refusal).await;
+    ack(alice, south, "braked-0", &copy).await;
+    let refusal = refused_on(alice, south, "braked-1").await;
+    ack(alice, south, "braked-1", &refusal).await;
+
     let udp = &base.udp_metrics;
-    assert_eq!(udp.brake().refused(Class::Normal), 2, "one refusal on each home");
-    assert_eq!(udp.counters().pre_ingress_replies, 2, "the replies of both homes' sockets");
-    assert_eq!(udp.queue_max(), 2, "the two homes' queue bounds");
+    assert_eq!(brake.refused(Class::Normal), 2, "one refusal on each home");
+    assert_eq!(udp.counters().pre_ingress_replies, 3, "the replies of both homes' sockets");
+    assert_eq!(udp.queue_max(), 1, "one socket's bound");
 }
 
-/// A node that states no further home, its first home named: no home in
-/// its configuration, none bound beyond the first, served on one endpoint.
-async fn a_node_of_one_home_states_no_home(alice: &Party) {
+/// A node that names its one home states it: a route naming it dials on it.
+/// One naming no home states none; one named home behind the front proxy is
+/// refused; one named home may listen on a wildcard.
+async fn a_named_home_alone_is_a_home(alice: &Party, callee: &Party) {
     let north = at("127.0.0.75", free_port(&["127.0.0.75"]));
-    let (base, _core) = worker(env(north, &[]), at("127.0.0.73", 9)).await;
-    assert_eq!(base.config.homes, Vec::<Home>::new(), "a node of one home states none");
+    let (base, core) = worker(env(north, &[]), (callee.addr, NORTH)).await;
+    let stated: Vec<_> = base.config.homes.iter().map(|h| (h.name.as_str(), h.port)).collect();
+    assert_eq!(stated, vec![(NORTH, north.port())], "the named home, stated");
     assert!(base.further_homes.is_empty());
-    assert_eq!(base.udp_metrics.queue_max(), base.env.queue_max);
     each_home_answers_from_its_socket(alice, &[north]).await;
+    a_call_goes_in_on_north_and_out_on_south((alice, callee), (north, north)).await;
+    drop((base, core));
+
+    let mut unnamed = env(at("127.0.0.75", free_port(&["127.0.0.75"])), &[]);
+    unnamed.first_home = None;
+    let (base, _core) = worker(unnamed, (callee.addr, SOUTH)).await;
+    assert_eq!(base.config.homes, Vec::<Home>::new(), "no home stated");
+    assert_eq!(base.udp_metrics.queue_max(), base.env.queue_max);
+
+    let mut proxied = env(north, &[]);
+    proxied.addresses.front = Front::Proxied {
+        outbound_proxy: ("127.0.0.79".into(), 5060),
+        contact_address: ("127.0.0.79".into(), 5061),
+    };
+    assert_eq!(refused_at_bind(proxied).await, PROXIED);
+
+    let port = free_port(&["0.0.0.0"]);
+    let mut wildcard = env(at("127.0.0.76", port), &[]);
+    wildcard.listen = format!("0.0.0.0:{port}");
+    let (base, _core) = worker(wildcard, (callee.addr, NORTH)).await;
+    assert_eq!(base.config.homes.len(), 1, "the named home, on a wildcard socket");
 }
 
 /// `env` bound: the refusal of its boot.
@@ -321,17 +395,28 @@ async fn refused_at_bind(env: RunnerEnv) -> String {
     env.bind("homes-wiring-refused").await.err().expect("refused at bind")
 }
 
-/// Each refusal of a boot at bind, before any socket is bound, by the line
-/// naming it.
+/// The refusal of a home behind the front proxy.
+const PROXIED: &str = "a home stated behind the front proxy (B2BUA_MODE=proxied): homes serve a \
+                       standalone node, and every Contact here names the proxy";
+
+/// Each refusal of a boot at bind by the line naming it, and no socket
+/// bound at any address its homes state.
 async fn each_bind_refusal_names_itself() {
-    let north = at("127.0.0.77", free_port(&["127.0.0.77", "127.0.0.78"]));
-    let south = at("127.0.0.78", north.port());
+    let north = at("127.0.0.77", free_port(&["127.0.0.77", "127.0.0.78", "127.0.0.80"]));
+    let (south, west) = (at("127.0.0.78", north.port()), at("127.0.0.80", north.port()));
     let further = [(SOUTH, south)];
+    let refused = |env: RunnerEnv| async move {
+        let refusal = refused_at_bind(env).await;
+        for address in [north, south, west] {
+            assert!(unbound(address), "{address} is bound, refused by {refusal:?}");
+        }
+        refusal
+    };
 
     let mut unnamed = env(north, &further);
     unnamed.first_home = None;
     assert_eq!(
-        refused_at_bind(unnamed).await,
+        refused(unnamed).await,
         "1 further home(s) stated and the first unnamed: a node of several homes names its \
          first home (RunnerEnv::first_home)"
     );
@@ -341,46 +426,58 @@ async fn each_bind_refusal_names_itself() {
         outbound_proxy: ("127.0.0.79".into(), 5060),
         contact_address: ("127.0.0.79".into(), 5061),
     };
-    assert_eq!(
-        refused_at_bind(proxied).await,
-        "a further home behind the front proxy (B2BUA_MODE=proxied): homes serve a standalone \
-         node, and every Contact here names the proxy"
-    );
+    assert_eq!(refused(proxied).await, PROXIED);
 
-    let mut wildcard = env(north, &further);
-    wildcard.listen = format!("0.0.0.0:{}", north.port());
-    assert_eq!(
-        refused_at_bind(wildcard).await,
-        format!(
-            "B2BUA_LISTEN=0.0.0.0:{port} is a wildcard on a node of several homes: set it to the \
-             first home's own address, B2BUA_ADVERTISE={north}",
-            port = north.port()
-        )
-    );
+    let port = north.port();
+    for listen in
+        [format!("0.0.0.0:{port}"), format!("[::]:{port}"), format!("[::ffff:0.0.0.0]:{port}")]
+    {
+        let mut wildcard = env(north, &further);
+        wildcard.listen = listen.clone();
+        assert_eq!(
+            refused(wildcard).await,
+            format!(
+                "B2BUA_LISTEN={listen} is a wildcard on a node of several homes: set it to the \
+                 first home's own address, B2BUA_ADVERTISE={north}"
+            )
+        );
+    }
 
     let mut captured = env(north, &further);
     captured.capture = Some("homes.pcapng".into());
     assert_eq!(
-        refused_at_bind(captured).await,
+        refused(captured).await,
         "B2BUA_CAPTURE=homes.pcapng on a node of several homes: a capture file holds the \
          datagrams of one endpoint, and each home binds one"
     );
 
     for (address, why) in [
-        (
-            at("0.0.0.0", north.port()),
-            "0.0.0.0 is a wildcard: a home is the one address its legs state",
-        ),
-        (at("224.0.0.1", north.port()), "224.0.0.1 is a group address: a home is one node's own"),
+        (at("0.0.0.0", port), "0.0.0.0 is a wildcard: a home is the one address its legs state"),
+        (at("224.0.0.1", port), "224.0.0.1 is a group address: a home is one node's own"),
     ] {
-        let refused = refused_at_bind(env(north, &[(SOUTH, address)])).await;
-        assert_eq!(refused, format!("home \"south\" at {address}: {why}"));
+        let refusal = refused(env(north, &[(SOUTH, address)])).await;
+        assert_eq!(refusal, format!("home \"south\" at {address}: {why}"));
     }
-    let port_0 = at("127.0.0.78", 0);
-    assert_eq!(
-        refused_at_bind(env(north, &[(SOUTH, port_0)])).await,
-        "home \"south\" at 127.0.0.78:0 states port 0: a home binds the one address its legs state"
-    );
+
+    let invalid = |finding: String| format!("invalid configuration: {finding}");
+    for (further, finding) in [
+        (
+            vec![(SOUTH, north)],
+            format!("homes \"north\" and \"south\" share the address {north}: a home is one local address"),
+        ),
+        (
+            vec![(SOUTH, south), ("west", south)],
+            format!("homes \"south\" and \"west\" share the address {south}: a home is one local address"),
+        ),
+        (vec![(NORTH, south)], "home name \"north\" names two homes".to_string()),
+        (vec![(SOUTH, south), (SOUTH, west)], "home name \"south\" names two homes".to_string()),
+        (vec![(SOUTH, at("127.0.0.78", 0))], "home \"south\" at 127.0.0.78 states port 0".to_string()),
+    ] {
+        assert_eq!(refused(env(north, &further)).await, invalid(finding));
+    }
+    let mut empty = env(north, &further);
+    empty.first_home = Some(String::new());
+    assert_eq!(refused(empty).await, invalid(format!("the home at {north} has an empty name")));
 }
 
 /// The core's refusals of homes, passed on by the kit's spawn: several homes
@@ -400,7 +497,7 @@ async fn each_spawn_refusal_names_itself() {
         _ => None,
     };
     base.env.replication = ReplicationSettings::from_lookup(lookup).expect("replication reads");
-    let mut deps = base.deps(Arc::new(ToSouth(at("127.0.0.73", 9))), None).await;
+    let mut deps = base.deps(Arc::new(nobody()), None).await;
     deps.replication = base.replication_setup_from_env().await.expect("replication wired");
     assert!(deps.replication.is_some());
     assert_eq!(
@@ -415,7 +512,7 @@ async fn each_spawn_refusal_names_itself() {
     let mut elsewhere = env(at("127.0.0.96", port), &[(SOUTH, south)]);
     elsewhere.listen = listen.to_string();
     let base = elsewhere.bind("homes-wiring-bound").await.expect("bound");
-    let deps = base.deps(Arc::new(ToSouth(at("127.0.0.73", 9))), None).await;
+    let deps = base.deps(Arc::new(nobody()), None).await;
     assert_eq!(
         base.spawn(deps, Vec::new(), ConfigCheck::new()).err().expect("refused"),
         format!("home \"north\" states 127.0.0.96:{port} and its endpoint is bound to {listen}")
@@ -423,7 +520,8 @@ async fn each_spawn_refusal_names_itself() {
 }
 
 /// The one test of this target: it sets the environment before any thread
-/// reads it.
+/// reads it. Its south home is stated in the IPv4-mapped spelling, and binds
+/// and is stated as the IPv4 address.
 #[tokio::test]
 async fn a_node_of_two_homes_serves_each_from_its_own_socket() {
     for (key, value) in [
@@ -439,7 +537,7 @@ async fn a_node_of_two_homes_serves_each_from_its_own_socket() {
 
     let port = free_port(&["127.0.0.71", "127.0.0.72"]);
     let (north, south) = (at("127.0.0.71", port), at("127.0.0.72", port));
-    let (base, _core) = worker(env(north, &[(SOUTH, south)]), callee.addr).await;
+    let (base, _core) = worker(env(north, &[(SOUTH, mapped(south))]), (callee.addr, SOUTH)).await;
     let stated: Vec<(String, SocketAddr)> = base
         .config
         .homes
@@ -451,7 +549,7 @@ async fn a_node_of_two_homes_serves_each_from_its_own_socket() {
     let bound: Vec<_> = base.further_homes.iter().map(|h| (h.name.as_str(), h.address)).collect();
     assert_eq!(bound, vec![(SOUTH, south)]);
     each_home_answers_from_its_socket(&alice, &[north, south]).await;
-    a_call_in_on_north_goes_out_on_south((&alice, &callee), (north, south)).await;
+    a_call_goes_in_on_north_and_out_on_south((&alice, &callee), (north, south)).await;
 
     let port = free_port(&["127.0.0.81", "127.0.0.82"]);
     each_homes_brake_refuses_from_its_socket(
@@ -459,7 +557,7 @@ async fn a_node_of_two_homes_serves_each_from_its_own_socket() {
         (at("127.0.0.81", port), at("127.0.0.82", port)),
     )
     .await;
-    a_node_of_one_home_states_no_home(&alice).await;
+    a_named_home_alone_is_a_home(&alice, &callee).await;
     each_bind_refusal_names_itself().await;
     each_spawn_refusal_names_itself().await;
 }

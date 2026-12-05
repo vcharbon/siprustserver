@@ -1,8 +1,9 @@
 //! The node's [`UdpTransportMetrics`] over the sockets of all its homes, in
-//! the series a node of one home exports, with no label added: each counter
-//! and the queue depth summed over the homes, the queue bound summed with
-//! them, the oldest datagram's wait the longest of any home's. Over one
-//! socket each reads that socket's own figure.
+//! the series a node of one home exports, with no label added: the queue
+//! bound is the configured bound of one socket, as the brake reads it; the
+//! queue depth is the deepest home's and the oldest datagram's wait the
+//! longest, so one home's backlog shows; each counter is summed over the
+//! homes. Over one socket each reads that socket's own figure.
 
 use std::sync::Arc;
 
@@ -18,10 +19,9 @@ pub(crate) fn over_homes(
     endpoints: Vec<Arc<dyn UdpEndpoint>>,
 ) -> UdpTransportMetrics {
     let endpoints: Arc<[Arc<dyn UdpEndpoint>]> = endpoints.into();
-    let homes = endpoints.len();
     let depth: LiveGauge = {
         let endpoints = endpoints.clone();
-        Arc::new(move || endpoints.iter().map(|ep| ep.queue_depth() as u64).sum())
+        Arc::new(move || endpoints.iter().map(|ep| ep.queue_depth() as u64).max().unwrap_or(0))
     };
     let wait: LiveGauge = {
         let endpoints = endpoints.clone();
@@ -30,8 +30,7 @@ pub(crate) fn over_homes(
     let counters = Arc::new(move || {
         endpoints.iter().fold(UdpEndpointCounters::default(), |sum, ep| add(sum, ep.counters()))
     });
-    UdpTransportMetrics::new(queue_max.saturating_mul(homes), brake, depth, counters)
-        .with_queue_wait(wait)
+    UdpTransportMetrics::new(queue_max, brake, depth, counters).with_queue_wait(wait)
 }
 
 /// How long `endpoint`'s oldest queued datagram has waited, ms.

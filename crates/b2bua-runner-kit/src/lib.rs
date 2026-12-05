@@ -12,15 +12,19 @@
 //! - [`RunnerEnv::from_env`] — the `B2BUA_*`/`LIMITER_*`/`WORKER_*` env
 //!   grammar parsed into a plain struct of pub fields (tweak any before bind);
 //! - [`RunnerEnv::bind`] — UDP bind with the ingress brake installed,
-//!   the worker's addresses and mode, [`B2buaConfig`] assembly; with
-//!   further homes stated ([`RunnerEnv::first_home`],
-//!   [`RunnerEnv::further_homes`], set by the host, no variable), one socket
-//!   per home, each bound at the one address it states, so a node of several
-//!   homes never binds a private address behind a public one (ADR-0077).
-//!   [`RunnerBase::endpoint`] and [`RunnerBase::local`] are the first home's,
-//!   [`RunnerBase::further_homes`] the others'; the UDP metrics sum each
-//!   counter, the queue depth and bound over the homes and read the longest
-//!   queue wait, no label added; `B2BUA_CAPTURE` captures a node of one home;
+//!   the worker's addresses and mode, [`B2buaConfig`] assembly; a named first
+//!   home ([`RunnerEnv::first_home`]) is a home the configuration states;
+//!   with further homes stated ([`RunnerEnv::further_homes`]; both set by the
+//!   host, no variable), one socket per home, each bound at the one address
+//!   it states, so a node of several homes never binds a private address
+//!   behind a public one (ADR-0077). [`RunnerBase::endpoint`] and
+//!   [`RunnerBase::local`] are the first home's, [`RunnerBase::further_homes`]
+//!   the others'. The queue bound and the brake are each socket's; the UDP
+//!   metrics, no label added, read the configured bound of one socket, the
+//!   deepest home's queue, the longest queue wait, and each counter summed
+//!   over the homes. A backlog on one home sheds new calls on every home
+//!   through the shared event-queue gate and refusal memo. `B2BUA_CAPTURE`
+//!   captures a node of one socket;
 //! - [`RunnerBase::deps`] — production-shaped defaults for every dependency
 //!   (store / buffered CDR / limiter-from-env / metrics / clock / id-gen),
 //!   each overridable field-by-field on the returned [`B2buaDeps`];
@@ -228,11 +232,12 @@ impl RunnerEnv {
     /// Each home of [`further_homes`](Self::further_homes) is bound at the
     /// address it states as the first home is: the same queue bound and
     /// socket buffers, a brake of its own over the one refusal memo, so a
-    /// refusal leaves from the socket its INVITE reached. With a further home
-    /// stated, the configuration lists every home (ADR-0077), and the boot
-    /// is refused, before any socket is bound, for an unnamed first home, a
-    /// front proxy, a wildcard `B2BUA_LISTEN`, a `B2BUA_CAPTURE` file, or a
-    /// further home stating a wildcard, group address or port 0
+    /// refusal leaves from the socket its INVITE reached. With the first home
+    /// named, the configuration lists every home (ADR-0077). Before any
+    /// socket is bound the boot is refused for a home behind the front proxy,
+    /// homes the core's check of homes refuses, a further home stating a
+    /// wildcard or group address, and, with a further home, an unnamed first
+    /// home, a wildcard `B2BUA_LISTEN` or a `B2BUA_CAPTURE` file
     /// (`homes_env`).
     pub async fn bind(self, name: &str) -> Result<RunnerBase, String> {
         // The per-call trace gate, configured once from the environment before
@@ -248,7 +253,7 @@ impl RunnerEnv {
         if let Some(refusal) = homes_env::refusal(&self, listen_sa) {
             return Err(refusal);
         }
-        let homes = homes_env::configured(&self)?;
+        let homes = homes_env::checked(&self)?;
 
         let brake_counters = IngressBrakeCounters::new();
         let brake_config = IngressBrakeConfig::by_depth(self.queue_max, self.udp_ingress_brake_pct);
@@ -256,11 +261,12 @@ impl RunnerEnv {
         // core's, and the To-tag secret of its refusals.
         let id_gen = Arc::new(entropy::keyed_id_gen()?);
         // The worker's one answer and memo for refused new INVITEs, shared by
-        // the brake and, through `deps`, the core's transaction layer.
+        // the brake of each home's socket and, through `deps`, the core's
+        // transaction layer: sized for every socket's queue.
         let refusals = Refusals::new(
             self.retry_after_base_sec,
             self.retry_after_jitter_sec,
-            brake_config.memo_capacity(),
+            brake_config.memo_capacity().saturating_mul(homes.len().max(1)),
             &id_gen,
         );
         let brake_hook = || {
@@ -278,8 +284,8 @@ impl RunnerEnv {
         let local = endpoint.local_addr();
         log_socket_buffers(name, endpoint.as_ref(), self.udp_rcvbuf, self.udp_sndbuf);
         let mut further_homes = Vec::with_capacity(self.further_homes.len());
-        for home in &self.further_homes {
-            let endpoint = self.bind_socket(&net, home.address, brake_hook()).await?;
+        for home in homes.iter().skip(1) {
+            let endpoint = self.bind_socket(&net, homes_env::bound_at(home), brake_hook()).await?;
             log_socket_buffers(name, endpoint.as_ref(), self.udp_rcvbuf, self.udp_sndbuf);
             let address = endpoint.local_addr();
             further_homes.push(BoundHome { name: home.name.clone(), address, endpoint });

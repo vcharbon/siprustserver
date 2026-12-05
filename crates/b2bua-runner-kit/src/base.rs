@@ -34,8 +34,8 @@ pub struct RunnerBase {
     /// [`deps`](Self::deps) hands it to the core.
     pub identity: String,
     /// The UDP transport metrics over [`Self::endpoint`] and each further
-    /// home's: the counters, the queue depth and bound summed over the homes,
-    /// the queue wait the longest.
+    /// home's: the configured queue bound of one socket, the deepest home's
+    /// queue, the longest queue wait, the counters summed over the homes.
     pub udp_metrics: UdpTransportMetrics,
     /// The worker's identifier generator, keyed from the OS RNG at bind;
     /// [`deps`](Self::deps) hands it to the core.

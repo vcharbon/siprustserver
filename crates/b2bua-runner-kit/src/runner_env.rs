@@ -242,8 +242,10 @@ pub struct RunnerEnv {
     pub replication: Option<ReplicationSettings>,
     /// The name of the node's first home, the one `listen` binds and
     /// `addresses.advertise` states (ADR-0077): what a route states to dial a
-    /// leg on it. The host states it, no variable; [`from_env`](Self::from_env)
-    /// leaves it unset. A node of several homes names it.
+    /// leg on it. Named, it is a home the configuration states, alone or
+    /// with further ones. The host states it, no variable;
+    /// [`from_env`](Self::from_env) leaves it unset, a node stating no home.
+    /// A node of several homes names it.
     pub first_home: Option<String>,
     /// The node's homes beyond the first, in order, each bound at the one
     /// address it states ([`FurtherHome`]). The host states them, no

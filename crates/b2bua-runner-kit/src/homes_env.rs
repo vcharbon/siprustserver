@@ -1,16 +1,17 @@
-//! The homes a host states for its node (ADR-0077), checked at
+//! The homes a host states for its node (ADR-0077), checked whole at
 //! [`bind`](crate::RunnerEnv::bind) before any socket is bound: the first is
 //! the one `B2BUA_LISTEN` binds and `B2BUA_ADVERTISE` states, named by
 //! [`RunnerEnv::first_home`]; each further one binds the one address its legs
-//! state ([`RunnerEnv::further_homes`]). A node of several homes binds the
-//! address each home states, so it never binds a private address while its
-//! legs state a public one.
+//! state ([`RunnerEnv::further_homes`]). A host that names its first home
+//! states a home. A node of several homes binds the address each home
+//! states, so it never binds a private address while its legs state a public
+//! one.
 
 use std::net::SocketAddr;
 
-use b2bua::config::{Front, Home, HomeAddress};
+use b2bua::config::{B2buaConfig, Front, Home, HomeAddress};
 
-use crate::RunnerEnv;
+use crate::{ConfigCheck, RunnerEnv};
 
 /// A home of the node beyond the first, as its host states it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,15 +20,24 @@ pub struct FurtherHome {
     /// arriving on it is told by.
     pub name: String,
     /// The `ip:port` the home's socket binds and every Via and Contact of a
-    /// leg on it states.
+    /// leg on it states; an IPv4-mapped address is the IPv4 one.
     pub address: SocketAddr,
 }
 
 /// Why `env`, whose `B2BUA_LISTEN` resolved to `listen`, cannot be a node of
-/// the several homes it states; nothing when it states none beyond the
-/// first. Each line names what refuses it. Each home's own address is
-/// [`configured`]'s to refuse.
+/// the homes it states; nothing when it states none. Each line names what
+/// refuses it. The homes themselves are [`checked`]'s to refuse.
 pub(crate) fn refusal(env: &RunnerEnv, listen: SocketAddr) -> Option<String> {
+    if env.first_home.is_none() && env.further_homes.is_empty() {
+        return None;
+    }
+    if env.addresses.front != Front::Standalone {
+        return Some(
+            "a home stated behind the front proxy (B2BUA_MODE=proxied): homes serve a \
+             standalone node, and every Contact here names the proxy"
+                .to_string(),
+        );
+    }
     let stated = env.further_homes.len();
     if stated == 0 {
         return None;
@@ -38,14 +48,7 @@ pub(crate) fn refusal(env: &RunnerEnv, listen: SocketAddr) -> Option<String> {
              names its first home (RunnerEnv::first_home)"
         ));
     }
-    if env.addresses.front != Front::Standalone {
-        return Some(
-            "a further home behind the front proxy (B2BUA_MODE=proxied): homes serve a \
-             standalone node, and every Contact here names the proxy"
-                .to_string(),
-        );
-    }
-    if listen.ip().is_unspecified() {
+    if listen.ip().to_canonical().is_unspecified() {
         return Some(format!(
             "B2BUA_LISTEN={listen} is a wildcard on a node of several homes: set it to the first \
              home's own address, B2BUA_ADVERTISE={}",
@@ -62,40 +65,51 @@ pub(crate) fn refusal(env: &RunnerEnv, listen: SocketAddr) -> Option<String> {
     None
 }
 
-/// `home` as the node's configuration states it; `Err` names it and why no
-/// socket binds it: a wildcard, a group address or port 0.
-fn further_home(home: &FurtherHome) -> Result<Home, String> {
-    let (name, address) = (&home.name, home.address);
-    if address.port() == 0 {
-        return Err(format!(
-            "home {name:?} at {address} states port 0: a home binds the one address its legs state"
-        ));
-    }
-    let ip = HomeAddress::try_from(address.ip())
-        .map_err(|why| format!("home {name:?} at {address}: {why}"))?;
-    Ok(Home { name: name.clone(), ip, port: address.port() })
-}
-
-/// The homes `env`'s configuration lists: none for a node of one home; else
-/// the first, named, at the node's own address, then each further one in
-/// order. `Err` names a home no socket binds.
-pub(crate) fn configured(env: &RunnerEnv) -> Result<Vec<Home>, String> {
-    let Some(name) = env.first_home.clone().filter(|_| !env.further_homes.is_empty()) else {
+/// The homes `env`'s configuration lists, checked whole by the core's own
+/// check of homes ([`B2buaConfig::validate_homes`]): none when the first home
+/// is unnamed; else the first, named, at the node's own address, then each
+/// further one in order. `Err` is the line refusing the boot.
+pub(crate) fn checked(env: &RunnerEnv) -> Result<Vec<Home>, String> {
+    let Some(name) = env.first_home.clone() else {
         return Ok(Vec::new());
     };
     let advertise = env.addresses.advertise;
     let ip = HomeAddress::try_from(advertise.ip())
         .map_err(|why| format!("B2BUA_ADVERTISE={advertise}: {why}"))?;
     let first = Home { name, ip, port: advertise.port() };
-    std::iter::once(Ok(first)).chain(env.further_homes.iter().map(further_home)).collect()
+    let homes = std::iter::once(Ok(first))
+        .chain(env.further_homes.iter().map(further_home))
+        .collect::<Result<Vec<_>, _>>()?;
+    let config = B2buaConfig {
+        sip_local_ip: advertise.ip().to_string(),
+        sip_local_port: advertise.port(),
+        homes,
+        front: env.addresses.front.clone(),
+        ..Default::default()
+    };
+    let mut check = ConfigCheck::new();
+    check.take(config.validate_homes());
+    check.into_result()?;
+    Ok(config.homes)
+}
+
+/// `home` as the node's configuration states it; `Err` names it and why no
+/// socket binds it: a wildcard or a group address.
+fn further_home(home: &FurtherHome) -> Result<Home, String> {
+    let (name, address) = (&home.name, home.address);
+    let ip = HomeAddress::try_from(address.ip())
+        .map_err(|why| format!("home {name:?} at {address}: {why}"))?;
+    Ok(Home { name: name.clone(), ip, port: address.port() })
+}
+
+/// The address `home`'s socket binds: its canonical IP and its port.
+pub(crate) fn bound_at(home: &Home) -> SocketAddr {
+    SocketAddr::new(home.ip.ip(), home.port)
 }
 
 /// The homes `homes` lists, each as `name=ip:port` (an IPv6 address
 /// bracketed), for the start line.
 pub(crate) fn listed(homes: &[Home]) -> String {
-    let each = homes.iter().map(|home| {
-        let address = SocketAddr::new(home.ip.ip(), home.port);
-        format!("{}={address}", home.name)
-    });
+    let each = homes.iter().map(|home| format!("{}={}", home.name, bound_at(home)));
     each.collect::<Vec<_>>().join(" ")
 }
