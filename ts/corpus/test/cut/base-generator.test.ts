@@ -309,7 +309,7 @@ describe("the base generator", () => {
       refused: ["element-detected-1 source-dial-not-captured"]
     })
     expect(cut.stdout).toContain(
-      `[cut] element-detected.pcap: the SUT statement names no capture "element-detected.pcap" (a capture is keyed by its file name, extension and all): cut with the detected address`
+      `[cut] element-detected.pcap: the SUT statement names no capture "element-detected.pcap": cut with the detected address`
     )
   })
 

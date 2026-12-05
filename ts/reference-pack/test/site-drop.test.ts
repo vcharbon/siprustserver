@@ -14,57 +14,31 @@
 import { drop, on, scratch, served } from "@sip/store/test-server"
 import * as Effect from "effect/Effect"
 import { SqlClient } from "effect/unstable/sql/SqlClient"
-import type { ChildProcess } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { heldOf, PACK, prepared, skipping, started, until } from "./base-route.ts"
-import { freeAddresses, hostedWorkspace, writtenUnder } from "./hosted-workspace.ts"
+import { heldOf, PACK, prepared, skipping, until } from "./base-route.ts"
+import { type Site, siteOn } from "./base-site.ts"
+import { hostedWorkspace, writtenUnder } from "./hosted-workspace.ts"
 
 const CAPTURE = "basic-call.pcapng"
 const ANONYMISED = "emergency-call.pcapng"
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "site-drop-"))
 const placed = { workspace: path.join(work, "ws"), database: await scratch("site_drop_test") }
-let site: ChildProcess | undefined
+let site: Site | undefined
 let origin = ""
-let ended: string | undefined
 
 beforeAll(async () => {
   if (!served || skipping) return
   await prepared(placed, `[cut]\ncall_id_derivation = "counter-prefix"\n`)
   await hostedWorkspace(PACK, placed.workspace, writtenUnder(work, "runner"))
-  const config = path.join(work, "site.config.json")
-  fs.writeFileSync(config, JSON.stringify({
-    caseRoots: [],
-    triage: {
-      registry: path.join(placed.workspace, "state", "registry.json"),
-      repoRoot: placed.workspace,
-      corpus: path.join(placed.workspace, "artifacts"),
-      sessions: path.join(placed.workspace, "runs")
-    }
-  }))
-  const [address] = await freeAddresses(["tcp"])
-  origin = `http://${address}`
-  site = started(placed, "site-main.ts", path.join(work, "site.log"), {
-    SIPRIG_SITE_CONFIG: config,
-    SIPRIG_SITE_PORT: address!.split(":")[1]!
-  })
-  site.once("exit", (code, signal) => {
-    ended = `exited with code ${code} (signal ${signal})`
-  })
-  await until(async () => {
-    if (ended !== undefined) throw new Error(`the site ${ended}: ${fs.readFileSync(path.join(work, "site.log"), "utf8")}`)
-    return fetch(`${origin}/api/lanes`).then((answer) => answer.ok, () => false)
-  })
+  site = await siteOn(placed, work)
+  origin = site.origin
 })
 
 afterAll(async () => {
-  if (site !== undefined && ended === undefined) {
-    const exited = new Promise((resolve) => site!.once("exit", resolve))
-    site.kill("SIGTERM")
-    await exited
-  }
+  await site?.stop()
   fs.rmSync(work, { recursive: true, force: true })
   if (served) await drop(placed.database)
 })

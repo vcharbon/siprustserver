@@ -20,10 +20,10 @@
  * read, or whose patterns do not compile, is refused whole, exit 2 naming it.
  *
  * `--stated-sut` names a statement of the system under test's addresses per
- * capture (`@sip/pipeline` `Sut.StatedSut`), keyed by the capture's file
- * name, extension and all: a capture it names is cut with that set, every
- * other with the detected address, a `[cut]` line saying the statement names
- * no capture of that key. An element seen on two
+ * capture (`@sip/pipeline` `Sut.StatedSut`), keyed by the capture as the
+ * work list names it: a capture it names is cut with that set, every other
+ * with the detected address, a `[cut]` line saying the statement names no
+ * capture of that key. An element seen on two
  * addresses, one per side, is stated with both, so a call it takes on one
  * and sends on from the other is cut with its called side. A statement that
  * does not read is refused whole, exit 2 naming it.
@@ -104,7 +104,7 @@ const decodeStatedSut = Schema.decodeUnknownSync(Sut.StatedSut)
 
 /** What the cut says of a capture the named SUT statement holds no entry for: the key it looked for, and the address it cuts with. */
 export const unstatedLine = (capture: string): string =>
-  `the SUT statement names no capture "${capture}" (a capture is keyed by its file name, extension and all): cut with the detected address`
+  `the SUT statement names no capture "${capture}": cut with the detected address`
 
 /** The SUT statement the file `named` holds, decoded; none where none is named. */
 const statedSutNamed = (named: Option.Option<string>) =>
