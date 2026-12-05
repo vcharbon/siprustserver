@@ -5,7 +5,8 @@
 //! caller binds a socket of its own. The system keeps the To and every
 //! header it does not own, dials the called address as its Request-URI or
 //! keeps the caller's ([`System`]), and writes a Call-ID of its own, the
-//! caller's behind a leg number (`1-<Call-ID>`).
+//! caller's behind a leg number (`1-<Call-ID>`); or a stateless proxy that
+//! keeps the Call-ID stands in its place.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, UdpSocket};
@@ -25,6 +26,7 @@ use sip_net_testkit::RecordingSignalingNetwork;
 
 use crate::plain_batch::{answers, fixture, scratch};
 
+mod call_id_kept;
 mod outside_dialog;
 
 /// The window each test's lane states, short of the 64·T1 default.
@@ -37,6 +39,9 @@ enum System {
     DialsTheAddress,
     /// The caller's, its user the number the cell dialled.
     KeepsTheRequestUri,
+    /// The caller's, relayed with its Call-ID by a stateless proxy
+    /// ([`call_id_kept::Proxy`]).
+    KeepsTheCallId,
 }
 
 /// One cell of a batch: its case, and the number its callee is bound to
@@ -217,11 +222,14 @@ fn run_driven(
     let probe = Probe::bind(free[2], called);
     let routes = HomeRoutes::new("front").route("front", called, "front");
     let routes = match system {
-        System::DialsTheAddress => routes,
+        System::DialsTheAddress | System::KeepsTheCallId => routes,
         System::KeepsTheRequestUri => routes.keeping_ruri(),
     };
-    let b2bua =
-        rt.block_on(B2buaSut::route_by_home(routes).start(&h, "b2bua", &ingress.to_string()));
+    let proxy = matches!(system, System::KeepsTheCallId)
+        .then(|| call_id_kept::Proxy::start(ingress, called));
+    let b2bua = proxy.is_none().then(|| {
+        rt.block_on(B2buaSut::route_by_home(routes).start(&h, "b2bua", &ingress.to_string()))
+    });
     let dir = scratch(name);
     let mut correlation = correlation;
     correlation["addresses"] = serde_json::json!([called.to_string()]);
@@ -246,8 +254,10 @@ fn run_driven(
         batch(&dir, correlation, &specs, pace, &mut |line| script(line, &probe, &h))
     });
     let took = started.elapsed();
-    rt.block_on(b2bua_harness::settle_until(|| b2bua.is_reaped()));
-    drop(b2bua);
+    if let Some(b2bua) = b2bua {
+        rt.block_on(b2bua_harness::settle_until(|| b2bua.is_reaped()));
+    }
+    drop(proxy);
     drop(h);
     (Ran { lines, stderr, bundles, took }, probe.answers())
 }
