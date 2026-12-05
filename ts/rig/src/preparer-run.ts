@@ -13,7 +13,9 @@
  *   the lane, skipped with that reason.
  *
  * A `prepare` that does not exit 0, or an output that does not read, fails
- * the batch, naming the last line of its log.
+ * the batch, naming the last line of its log; so does a file of `overlays/`
+ * or `unrunnable/` naming no cell of the batch. A batch two of whose cells
+ * share an id is refused before `prepare` runs, naming both case directories.
  */
 import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
@@ -86,27 +88,40 @@ export const variablesOf = (text: string): { readonly variables: Readonly<Record
   return { variables }
 }
 
-/** The JSON objects of `dir`'s `<cell>.json` files, by cell id; none where it does not exist. */
-const objectsIn = (dir: string): ReadonlyMap<string, Readonly<Record<string, unknown>>> => {
+/** The JSON objects of `dir`'s `<cell>.json` files, by cell id, each naming a cell of `cells`; none where it does not exist. */
+const objectsIn = (dir: string, cells: ReadonlySet<string>): ReadonlyMap<string, Readonly<Record<string, unknown>>> => {
   if (!fs.existsSync(dir)) return new Map()
   return new Map(fs.readdirSync(dir).filter((name) => name.endsWith(".json")).map((name) => {
+    const cell = name.slice(0, -".json".length)
+    if (!cells.has(cell)) throw new Error(`${path.join(dir, name)} names no cell of the batch`)
     const value = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) as unknown
     if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${path.join(dir, name)} holds no JSON object`)
-    return [name.slice(0, -".json".length), value as Readonly<Record<string, unknown>>] as const
+    return [cell, value as Readonly<Record<string, unknown>>] as const
   }))
 }
 
-/** What the preparer wrote under `out`. */
-const preparedIn = (out: string): Prepared => {
+/** What the preparer wrote under `out` for the batch of `cells`. */
+const preparedIn = (out: string, cells: ReadonlySet<string>): Prepared => {
   const envFile = path.join(out, RUNNER_ENV)
   const read = fs.existsSync(envFile) ? variablesOf(fs.readFileSync(envFile, "utf8")) : { variables: {} }
   if ("bad" in read) throw new Error(`${envFile}: no NAME=value line: ${JSON.stringify(read.bad)}`)
-  const unrunnable = new Map([...objectsIn(path.join(out, UNRUNNABLE))].map(([cell, said]) => {
+  const unrunnable = new Map([...objectsIn(path.join(out, UNRUNNABLE), cells)].map(([cell, said]) => {
     const reason = said["reason"]
     if (typeof reason !== "string" || reason === "") throw new Error(`${path.join(out, UNRUNNABLE, `${cell}.json`)} states no reason`)
     return [cell, reason] as const
   }))
-  return { variables: read.variables, overlays: objectsIn(path.join(out, OVERLAYS)), unrunnable }
+  return { variables: read.variables, overlays: objectsIn(path.join(out, OVERLAYS), cells), unrunnable }
+}
+
+/** The first two cells of `cells` sharing an id, which the preparer's files could not tell apart; none where each id is one cell's. */
+const sharedIdOf = (cells: ReadonlyArray<Cell>): readonly [Cell, Cell] | undefined => {
+  const seen = new Map<string, Cell>()
+  for (const cell of cells) {
+    const before = seen.get(cell.id)
+    if (before !== undefined) return [before, cell]
+    seen.set(cell.id, cell)
+  }
+  return undefined
 }
 
 /** The last line `log` holds, or that it holds none. */
@@ -121,6 +136,10 @@ export const prepare = (batch: Batch): Effect.Effect<Prepared, PrepareFailed> =>
     const failed = (reason: string) => new PrepareFailed({ preparer: batch.preparer.name, reason })
     const unheld = Preparer.paramsRefusalOf(batch.preparer.manifest, batch.params ?? {})
     if (unheld !== undefined) return yield* failed(`params.${unheld}`)
+    const shared = sharedIdOf(batch.cells)
+    if (shared !== undefined) {
+      return yield* failed(`the cells of ${shared[0].case} and ${shared[1].case} share the id ${shared[0].id}: a batch's files name each cell once`)
+    }
     const layout = { state: path.join(batch.dir, "state"), out: path.join(batch.dir, "out"), context: path.join(batch.dir, "context.json") }
     const log = path.join(batch.dir, "prepare.log")
     const start = { lane_ms: yield* Clock.currentTimeMillis, wall_ms: Date.now() }
@@ -152,7 +171,7 @@ export const prepare = (batch: Batch): Effect.Effect<Prepared, PrepareFailed> =>
     })
     if (!Executable.succeeded(ended)) return yield* failed(`prepare ${Executable.describe(ended)}: ${lastLineOf(log)}`)
     return yield* Effect.try({
-      try: () => preparedIn(layout.out),
+      try: () => preparedIn(layout.out, new Set(batch.cells.map((cell) => cell.id))),
       catch: (cause) => failed(`what prepare wrote does not read: ${cause instanceof Error ? cause.message : String(cause)}`)
     })
   })
