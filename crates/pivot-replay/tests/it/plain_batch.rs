@@ -250,6 +250,64 @@ fn a_call_the_system_still_holds_fails_every_cells_cleanup_after_the_specs_wait(
     assert!(ran.took < Duration::from_secs(5), "the end waited {:?}", ran.took);
 }
 
+/// Every file under the bundle at `out`, its path from the bundle, sorted.
+fn files_of(out: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut dirs = vec![out.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).expect("a bundle directory") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                let relative = path.strip_prefix(out).expect("under the bundle");
+                found.push(relative.display().to_string());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A lane stating no correlation writes the batch's lines it always wrote,
+/// a `ready` line, a `cell` line per cell and an `end` line, and no
+/// `settled` one; and each cell's bundle holds the files it always held.
+#[test]
+fn a_lane_stating_no_correlation_writes_no_settled_line_and_the_bundles_it_always_wrote() {
+    let ran = hosted_batch(
+        "uncorrelated",
+        |b2bua| {
+            let metrics = b2bua.metrics().clone();
+            Arc::new(move || metrics.prometheus_text())
+        },
+        None,
+    );
+
+    let keys: Vec<String> = ran
+        .lines
+        .iter()
+        .flat_map(|line| line.as_object().expect("a JSON object").keys().cloned())
+        .collect();
+    assert_eq!(keys, ["ready", "cell", "cell", "end"], "{:?}", ran.lines);
+    for out in &ran.bundles {
+        assert_eq!(
+            files_of(out),
+            [
+                "pivot.json",
+                "recording/A.jsonl",
+                "recording/B.jsonl",
+                "rfc.json",
+                "run-config.json",
+                "timing.json",
+                "verdict.json",
+                "verifications.json",
+            ],
+            "{}",
+            out.display()
+        );
+    }
+}
+
 /// A call left in the system's call map fails the cleanup gate though its
 /// active-call gauge reads 0.
 #[test]
