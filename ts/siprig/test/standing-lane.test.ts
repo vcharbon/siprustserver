@@ -32,7 +32,7 @@ afterAll(() => {
   for (const dir of made) fs.rmSync(dir, { recursive: true, force: true })
 })
 
-/** The lane file of a standing system at 127.0.0.1:5260 routing to the called party at 127.0.0.1:5262, its `[parts]` table `parts`. */
+/** The lane file of a standing system at 127.0.0.1:5260 routing to the called party at 127.0.0.1:5262, its `[parts]` table `parts`, none where empty. */
 const standingLane = (parts: string): string =>
   [
     `schema = "lane.v1"`,
@@ -61,8 +61,7 @@ const standingLane = (parts: string): string =>
     `concurrency = 1`,
     `starts_per_second = 1`,
     `timing_tolerance_ms = 250`,
-    `[parts]`,
-    parts,
+    ...(parts === "" ? [] : [`[parts]`, parts]),
     ``
   ].join("\n")
 
@@ -121,6 +120,13 @@ describe("a lane on a system the rig does not manage", () => {
     expect(JSON.stringify(laneBlockOf(lane, MEDIA))).toBe(
       `{"kind":"hosted","name":"foreign","ingress":"127.0.0.1:5260","egress_endpoint":"callee","routes_itself":true,"sdp":"rewrite","media":"shape"}`
     )
+  })
+
+  it("is hosted stating no part at all", async () => {
+    const { lane } = await hostedOf(workspaceOf(standingLane("")), "foreign")
+    expect(lane.loaded.parts.size).toBe(0)
+    expect(refusalOf(lane)).toBeNull()
+    expect(batchSpecOf(lane)).toBe(`{"lane":"foreign","work_dir":"/w"}`)
   })
 
   it("wires a collector of the workspace's own on it, through a part of the workspace's own", async () => {

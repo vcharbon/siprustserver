@@ -231,11 +231,10 @@ fn each_call_reaches_its_cell_through_its_dial_and_the_batch_end_answers_cleanup
     }
     let end = &lines.last().expect("the end line")["end"];
     assert_eq!(end["dirty"], serde_json::Value::Null, "{end}");
-    assert_eq!(ran.cleanup(), "pass", "{end}");
+    assert_eq!(end["gates"], serde_json::json!([{ "name": "cleanup", "answer": "pass" }]), "{end}");
     for out in &ran.bundles {
-        let lines = answers(out);
-        assert!(lines.contains(&("cleanup".into(), "pass".into())), "{lines:?}");
-        assert!(lines.contains(&("call".into(), "pass".into())), "{lines:?}");
+        let pass = |name: &str| (name.to_string(), "pass".to_string());
+        assert_eq!(answers(out), [pass("call"), pass("cleanup")]);
     }
 }
 
