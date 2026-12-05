@@ -647,9 +647,10 @@ strategy = "ruri-user"
   dialog (`pivot-replay` `correlated::call_id_kept`). A case whose endpoint places a call from a
   fixed called address is refused before it binds: behind a system that keeps the Call-ID, the
   leg back to it would reach the caller's dialog on that socket.
-- **What reaches a cell.** Every datagram bearing a running cell's key reaches that cell: a leg
-  of its call, a request inside one of its dialogs, and a request of any method on a Call-ID no
-  dialog holds (an OPTIONS outside any dialog, say). The cell judges it by its own rules, during
+- **What reaches a cell.** A leg of a running cell's call and a request inside one of its
+  dialogs reach that cell; so does a request of any method on a Call-ID no dialog holds (an
+  OPTIONS outside any dialog, say), where its key names one receiver accepting legs at the address,
+  the cell's called party there. The cell judges it by its own rules, during
   its call as in its window: a method a `background` policy of the receiving endpoint states is
   answered by it; a request the call does not expect fails the cell, and no other.
 - **Keys in turn.** Two cells bearing one key never run at once: the second waits before its
@@ -661,7 +662,7 @@ strategy = "ruri-user"
 - **The window.** A cell keeps its keys, its endpoints and its recording for `window_ms` past
   the start of its settle (64·T1 where unstated): what arrives bearing its key in that time is
   the cell's, recorded in its recording and judged as within its settle. A retransmitted request,
-  a BYE or a CANCEL among them, is recorded in the cell as the retransmission it absorbs, and
+  a BYE among them, is recorded in the cell as the retransmission it absorbs, and
   fails nothing; any other request fails the cell. The instant the cell settled the batch writes
   its `settled` line, and the campaign's scheduler gives the cell's slot back then: the next
   cell starts while the window runs on, the verdict still the `cell` line's. A batch whose cells
