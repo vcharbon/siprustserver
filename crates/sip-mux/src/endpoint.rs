@@ -431,9 +431,10 @@ impl MuxEndpoint {
     /// The holds `d` goes in when it is an INVITE: every INVITE this endpoint
     /// sends, on a dialog it opened or on a leg it took. A caller's holds are
     /// made with its first dialog and handed to each dialog it opens. A
-    /// called endpoint's are made with its first INVITE, and the dialog's
-    /// delivery, when it is this endpoint's and holds none yet, is handed
-    /// them, so the live finals of the dialog reach them.
+    /// called endpoint's are made with its first INVITE, and the delivery of
+    /// the dialog the INVITE is sent on, the endpoint's own (one it opened or
+    /// the leg it took), is handed them when it holds none yet, so the live
+    /// finals of the dialog reach them.
     fn invite_holds(&self, d: &Datagram<'_>) -> Option<&SentInvites> {
         if self.role == Role::Caller {
             return self.invites.get().map(Arc::as_ref);
@@ -444,9 +445,7 @@ impl MuxEndpoint {
         let invites = self.invites.get_or_init(Default::default);
         if let Some(cid) = d.id().call_id {
             let mut g = self.mux.reg.lock().unwrap();
-            let own =
-                g.by_call_id.get_mut(cid).filter(|dialog| Arc::ptr_eq(&dialog.queue, &self.queue));
-            if let Some(dialog) = own {
+            if let Some(dialog) = g.by_call_id.get_mut(cid) {
                 dialog.invites.get_or_insert_with(|| invites.clone());
             }
         }
