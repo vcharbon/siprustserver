@@ -602,9 +602,10 @@ fn two_lines(dir: &Path) -> Cell {
     (case, shape_lane())
 }
 
-/// The RTP port of every `m=` line the bundle at `out` sent on legs A and B.
-fn sent_ports(out: &Path) -> Vec<u16> {
-    let mut ports = Vec::new();
+/// The address and RTP port, `ip:port`, of every `m=` line the bundle at
+/// `out` sent on legs A and B, each at the session's `c=` address.
+fn sent_addresses(out: &Path) -> Vec<String> {
+    let mut addresses = Vec::new();
     for leg in ["A", "B"] {
         let path = out.join("recording").join(format!("{leg}.jsonl"));
         let text = std::fs::read_to_string(&path).expect("the leg's recording");
@@ -614,29 +615,36 @@ fn sent_ports(out: &Path) -> Vec<u16> {
                 continue;
             }
             let raw = entry["raw"].as_str().unwrap_or_default();
-            let media = raw.lines().filter_map(|l| l.strip_prefix("m=audio "));
-            ports.extend(media.filter_map(|rest| rest.split(' ').next()?.parse::<u16>().ok()));
+            let mut at = "";
+            for line in raw.lines() {
+                if let Some(connection) = line.strip_prefix("c=IN IP4 ") {
+                    at = connection;
+                } else if let Some(media) = line.strip_prefix("m=audio ") {
+                    let port = media.split(' ').next().unwrap_or_default();
+                    addresses.push(format!("{at}:{port}"));
+                }
+            }
         }
     }
-    ports
+    addresses
 }
 
-/// Two media cells at once on one fixed called address, each description
-/// stating two audio streams: every port either cell's descriptions state
-/// is its own, four a cell, eight in all.
+/// Three media cells at once on one fixed called address, each description
+/// stating two audio streams: every address and port a cell's descriptions
+/// state is its own, four a cell, twelve in all.
 #[test]
 #[ignore = "slow lane: real clock >= 1 s"]
-fn two_cells_at_once_each_state_ports_of_their_own_for_every_stream_of_a_leg() {
+fn cells_at_once_each_state_ports_of_their_own_for_every_stream_of_a_leg() {
     let called = loopback_ports::free_addresses(&[Kind::Udp]).expect("a free loopback address")[0];
     let cell = two_lines(&scratch("two-lines-case"));
-    let (cells, bundles, _) =
-        anchored_batch_sharing("two-lines", false, &[cell.clone(), cell], Some(called));
+    let cells = [cell.clone(), cell.clone(), cell];
+    let (lines, bundles, _) = anchored_batch_sharing("two-lines", false, &cells, Some(called));
 
     let mut all = BTreeSet::new();
     for out in &bundles {
-        let own: BTreeSet<u16> = sent_ports(out).into_iter().collect();
+        let own: BTreeSet<String> = sent_addresses(out).into_iter().collect();
         assert_eq!(own.len(), 4, "{}: {own:?}", out.display());
         all.extend(own);
     }
-    assert_eq!(all.len(), 8, "a port two cells state: {all:?}\n{cells:?}");
+    assert_eq!(all.len(), 12, "a port two cells state: {all:?}\n{lines:?}");
 }
