@@ -58,6 +58,14 @@ fn a_copy_that_plays_before_its_frame_was_sent_is_not_heard() {
 }
 
 #[test]
+fn a_delay_that_grows_mid_stream_is_followed() {
+    let sent = frames(5);
+    let heard = [heard_of(&sent, &[0, 1]), vec![0; 3 * FRAME / 2], heard_of(&sent, &[2, 3, 4])];
+    let found = heard_frames(&sent, HeardAudio { from: ms(40), samples: &heard.concat() });
+    assert_eq!(found, [40, 60, 110, 130, 150].map(|n| Some(ms(n))));
+}
+
+#[test]
 fn copies_heard_out_of_order_are_followed_forward_only() {
     let sent = frames(4);
     let heard = heard_of(&sent, &[0, 2, 1, 3]);

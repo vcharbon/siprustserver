@@ -377,7 +377,7 @@ Definitions: [rtp-player.md](docs/glossary/rtp-player.md).
 - **Talkspurt**: audio packets each following the previous with no gap; its first carries the marker (RFC 3551 §4.1).
 - **Seed**: the value a stream draws its numberings from, by its own generator; one seed, one script, the same bytes.
 - **Listener**: what reads an endpoint's two flows into what it heard: decoded PCM in arrival order, events, per-SSRC reception and RTCP; bounded per SSRC.
-- **Playout**: the audio a strict receiver plays of a listener's tape: by timestamp through a playout buffer of a fixed depth, late packets not played, copies once, one source at a time, truncation said.
+- **Playout**: the audio a strict receiver plays of a listener's tape: by timestamp through a playout buffer of a fixed depth, late packets not played, copies once, each source on its own and two at once added, truncation said.
 - **Frame comparison**: the audio played set against the audio sent, frame by frame, the alignment following a path that delays, renumbers, re-stamps or closes a gap; it yields which sent packets were heard.
 
 ## Agent media vocabulary

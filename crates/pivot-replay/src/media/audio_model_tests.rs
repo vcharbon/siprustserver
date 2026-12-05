@@ -182,6 +182,39 @@ fn on_an_untouched_path_the_audio_model_gives_the_packet_model_s_figures() {
     assert!(apart.is_empty(), "the two models more than a packet time apart: {apart:#?}");
 }
 
+/// A packet of a source no endpoint sent, carrying the payload of `sent`'s
+/// packet `from`, at the instant the relay hands Bob packet `at`.
+fn stray(sent: &[Packet], from: usize, at: usize) -> Packet {
+    let rtp = RtpPacket::parse(&sent[from].bytes).unwrap();
+    let header = rtp_wire::RtpHeader {
+        marker: false,
+        payload_type: rtp.payload_type(),
+        seq: rtp_wire::Seq::new(1),
+        timestamp: rtp_wire::Timestamp::new(1),
+        ssrc: rtp_wire::Ssrc::new(0x0bad_cafe),
+        csrcs: &[],
+        extension: None,
+        padding: 0,
+    };
+    let mut bytes = vec![0u8; 512];
+    let len = header.write(rtp.payload(), &mut bytes).unwrap();
+    bytes.truncate(len);
+    Packet { at: sent[at].at + Duration::from_millis(1), bytes }
+}
+
+#[test]
+fn a_stray_packet_of_the_system_s_own_source_costs_the_audio_model_the_frame_it_lands_on() {
+    for clip in VOICES {
+        let sent = sent(Codec::Pcmu, script(clip, false));
+        let mut relayed = untouched(&sent, 0, &[]);
+        relayed.insert(13, stray(&sent, 20, 12));
+        let packets = of_packets(&packet_model(&sent, &relayed));
+        let audio = audio_model(&sent, &relayed, Codec::Pcmu);
+        assert_eq!(packets, Figure { cut_ms: 0, lost_ms: 0, longest_lost_ms: 0 }, "{clip}");
+        assert_eq!(audio, Figure { cut_ms: 0, lost_ms: 20, longest_lost_ms: 20 }, "{clip}");
+    }
+}
+
 #[test]
 fn a_system_that_re_originates_rtp_is_heard_by_audio_where_no_packet_keeps_its_numbering() {
     let cases = [

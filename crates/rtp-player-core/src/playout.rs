@@ -2,23 +2,23 @@
 //! G.711 packets it took, on its own clock, through a playout buffer of a
 //! fixed depth. Pure: the packets come with the instants they were read.
 //!
-//! - A talkspurt starts at the first packet, at a packet of a source never
-//!   heard, at a packet of another source heard before that carries the
-//!   marker, and at a packet of the playing source that carries the marker
-//!   and whose timestamp does not follow the talkspurt's last (RFC 3551
-//!   §4.1). Its first packet plays one depth after it was read; every other
-//!   packet of it plays at that instant plus its timestamp's distance from
-//!   the first's, so reordering within the depth is undone.
+//! - Each source (SSRC) plays on its own. Its talkspurt starts at its first
+//!   packet, and at a packet that carries the marker and whose timestamp
+//!   does not follow the talkspurt's last (RFC 3551 §4.1). Its first packet
+//!   plays one depth after it was read; every other packet of it plays at
+//!   that instant plus its timestamp's distance from the first's, so
+//!   reordering within the depth is undone. A talkspurt plays nothing past
+//!   the first instant of its source's next one.
 //! - A packet read after its playout instant is late, not played, counted.
 //! - A packet heard again (the same source, sequence number and timestamp)
 //!   plays once; the copy is counted.
 //! - A packet of a payload type other than the stated one is not decoded,
 //!   counted.
-//! - One stream plays at a time: a talkspurt takes the playout over from
-//!   its first instant, and what an earlier one left to play past it is not
-//!   played. A packet of a source taken over, without the marker, is not
-//!   played, counted: an endpoint that renders one stream follows the
-//!   latest source, not two at once.
+//! - Where two sources play at once their samples add, as a receiver that
+//!   renders every source of its session mixes them (RFC 3550 §2.1): a
+//!   stray packet of another source is heard over the stream, in its place
+//!   alone, and a source that stops as another starts, a restart, plays as
+//!   a switch.
 //! - What no packet covers is silence: no concealment.
 //!
 //! The timeline holds `max_samples` at most; past it, or where the tape
@@ -60,9 +60,9 @@ impl PlayoutConfig {
 }
 
 /// What a playout counted of the packets on its tape. Each packet is
-/// counted once among `played`, `late`, `duplicates`, `other_payload` and
-/// `superseded`; `reordered` counts those of the played and the late that
-/// arrived after a packet numbered later.
+/// counted once among `played`, `late`, `duplicates` and `other_payload`;
+/// `reordered` counts those of the played and the late that arrived after a
+/// packet of their source numbered later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PlayoutCounts {
     pub played: u64,
@@ -70,7 +70,6 @@ pub struct PlayoutCounts {
     pub duplicates: u64,
     pub reordered: u64,
     pub other_payload: u64,
-    pub superseded: u64,
     pub talkspurts: u64,
     pub sources: u64,
 }
@@ -95,11 +94,10 @@ pub fn play_out(tape: &Tape, config: PlayoutConfig) -> Played {
     playout.render(tape.dropped > 0)
 }
 
-/// One talkspurt: its source, the tick its first packet plays at and that
+/// One talkspurt of a source: the tick its first packet plays at and that
 /// packet's timestamp, the timestamp after its latest samples, and the
-/// tick the next talkspurt took the playout over at.
+/// tick its source's next talkspurt starts at.
 struct Talkspurt {
-    ssrc: Ssrc,
     anchor_tick: i64,
     anchor_ts: Timestamp,
     next_ts: Timestamp,
@@ -120,6 +118,7 @@ struct Playout<'t> {
     seen: BTreeSet<(u32, u16, u32)>,
     trackers: BTreeMap<Ssrc, SeqTracker>,
     talkspurts: Vec<Talkspurt>,
+    current: BTreeMap<Ssrc, usize>,
     placements: Vec<Placement<'t>>,
 }
 
@@ -132,6 +131,7 @@ impl<'t> Playout<'t> {
             seen: BTreeSet::new(),
             trackers: BTreeMap::new(),
             talkspurts: Vec::new(),
+            current: BTreeMap::new(),
             placements: Vec::new(),
         }
     }
@@ -147,17 +147,12 @@ impl<'t> Playout<'t> {
             counts.duplicates = counts.duplicates.saturating_add(1);
             return;
         }
-        let new_source = !self.trackers.contains_key(&packet.ssrc);
-        let reordered = self.track(packet);
-        if !self.follows(packet, new_source) {
-            self.counts.superseded = self.counts.superseded.saturating_add(1);
-            return;
-        }
-        if reordered {
+        if self.track(packet) {
             self.counts.reordered = self.counts.reordered.saturating_add(1);
         }
+        let index = self.talkspurt_of(packet);
         let at_tick = tick_of(packet.at);
-        let Some((index, current)) = self.talkspurts.iter_mut().enumerate().next_back() else {
+        let Some(current) = self.talkspurts.get_mut(index) else {
             return;
         };
         let play_tick = current
@@ -193,39 +188,40 @@ impl<'t> Playout<'t> {
         }
     }
 
-    /// Whether `packet` plays in the current talkspurt or one it starts;
-    /// false where its source was taken over.
-    fn follows(&mut self, packet: &TapedPacket, new_source: bool) -> bool {
-        let starts = match self.talkspurts.last() {
-            None => true,
-            Some(current) if current.ssrc != packet.ssrc => new_source || packet.marker,
-            Some(current) => packet.marker && packet.timestamp != current.next_ts,
-        };
-        let taken_over = self.talkspurts.last().is_some_and(|current| current.ssrc != packet.ssrc);
-        if starts {
-            self.start(packet);
-            return true;
+    /// The talkspurt `packet` plays in: its source's current one, or one it
+    /// starts.
+    fn talkspurt_of(&mut self, packet: &TapedPacket) -> usize {
+        let current = self.current.get(&packet.ssrc).copied();
+        let follows = current
+            .and_then(|index| self.talkspurts.get(index))
+            .is_some_and(|t| !packet.marker || packet.timestamp == t.next_ts);
+        match current {
+            Some(index) if follows => index,
+            _ => self.start(packet, current),
         }
-        !taken_over
     }
 
-    fn start(&mut self, packet: &TapedPacket) {
+    /// A talkspurt `packet` starts, its source's `previous` one ending
+    /// where it starts.
+    fn start(&mut self, packet: &TapedPacket, previous: Option<usize>) -> usize {
         let anchor_tick = tick_of(packet.at).saturating_add(self.depth_ticks);
-        if let Some(previous) = self.talkspurts.last_mut() {
+        if let Some(previous) = previous.and_then(|index| self.talkspurts.get_mut(index)) {
             previous.cut_at = previous.cut_at.min(anchor_tick);
         }
+        let index = self.talkspurts.len();
         self.talkspurts.push(Talkspurt {
-            ssrc: packet.ssrc,
             anchor_tick,
             anchor_ts: packet.timestamp,
             next_ts: packet.timestamp,
             cut_at: i64::MAX,
         });
+        self.current.insert(packet.ssrc, index);
         self.counts.talkspurts = self.counts.talkspurts.saturating_add(1);
+        index
     }
 
-    /// The samples of each placement up to the tick its talkspurt was taken
-    /// over at.
+    /// The samples of each placement up to the tick its source's next
+    /// talkspurt starts at.
     fn visible(&self, placement: &Placement<'t>) -> &'t [i16] {
         let cut_at = self.talkspurts.get(placement.talkspurt).map_or(i64::MAX, |t| t.cut_at);
         let room = usize::try_from(cut_at.saturating_sub(placement.tick)).unwrap_or(0);
@@ -249,7 +245,7 @@ impl<'t> Playout<'t> {
             let start = usize::try_from(tick.saturating_sub(origin)).unwrap_or(usize::MAX);
             let slots = samples.get_mut(start..).into_iter().flatten();
             for (slot, sample) in slots.zip(played.iter()) {
-                *slot = *sample;
+                *slot = slot.saturating_add(*sample);
             }
         }
         Played {

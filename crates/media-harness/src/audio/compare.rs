@@ -23,9 +23,11 @@ use std::time::Duration;
 use rtp_player_core::{Codec, Packet, CLOCK_RATE};
 use rtp_wire::RtpPacket;
 
-/// The residual, in dB below a frame's energy, a copy leaves at most. One
-/// G.711 transcoding leaves 30 dB or more on the reference clips at 10 to
-/// 30 ms, and any other alignment within one second of them 17 dB or less
+/// The residual, in dB below a frame's energy, a copy leaves at most. On
+/// the reference voices, a copy through one G.711 transcoding leaves 29.8 dB
+/// or more at 10 ms and 35.3 dB or more at 20 and 30 ms; any other alignment
+/// leaves 17.4 dB or less within a frame at 10 to 30 ms, and 16.6 dB or less
+/// within one second at 20 ms, the one packet time measured that wide
 /// (`tests/it/frame_location.rs`); provisional.
 pub const HEARD_RESIDUAL_DB: f64 = 24.0;
 
@@ -75,13 +77,14 @@ pub fn heard_frames(sent: &[SentFrame], heard: HeardAudio<'_>) -> Vec<Option<Dur
     let mut last: Option<Found> = None;
     for frame in sent {
         let at = tick_of(frame.at) - from;
-        if energy(&frame.samples) == 0.0 {
+        let frame_energy = energy(&frame.samples);
+        if frame_energy == 0.0 {
             found.push(Verdict::Silent { at });
             continue;
         }
         let window =
             Window { at, earliest: last.map_or(at, |l| at.max(l.end)), latest: at + latest };
-        let start = sought(&signal, &frame.samples, window, last, floor);
+        let start = sought(&signal, (&frame.samples, frame_energy), window, last, floor);
         if let Some(start) = start {
             last = Some(Found { end: start + len_of(&frame.samples), offset: start - at });
         }
@@ -117,18 +120,18 @@ enum Verdict {
     Silent { at: i64 },
 }
 
-/// The start of `frame`'s copy in `signal` within `window`: the alignment
-/// of the frame before, then right after its copy, then the earliest place
-/// in the window.
+/// The start of the copy of `frame`, of its samples and their energy, in
+/// `signal` within `window`: the alignment of the frame before, then right
+/// after its copy, then the earliest place in the window.
 fn sought(
     signal: &Signal<'_>,
-    frame: &[i16],
+    frame: (&[i16], f64),
     window: Window,
     last: Option<Found>,
     floor: f64,
 ) -> Option<i64> {
     let fits = |start: i64| {
-        start >= window.earliest && start <= window.latest && signal.holds(start, frame.len())
+        start >= window.earliest && start <= window.latest && signal.holds(start, frame.0.len())
     };
     let copy = |start: &i64| fits(*start) && signal.cosine(*start, frame) >= floor;
     let followed = last.into_iter().flat_map(|l| [window.at + l.offset, l.end]);
@@ -180,9 +183,10 @@ impl<'a> Signal<'a> {
         usize::try_from(start).is_ok_and(|s| s + len <= self.samples.len())
     }
 
-    /// The cosine of `frame` and the heard samples from `start`, which
-    /// [`Self::holds`]; 0 where either has no energy.
-    fn cosine(&self, start: i64, frame: &[i16]) -> f64 {
+    /// The cosine of `frame`, its samples and their energy, and the heard
+    /// samples from `start`; 0 where either has no energy or the heard
+    /// audio holds no frame there.
+    fn cosine(&self, start: i64, (frame, frame_energy): (&[i16], f64)) -> f64 {
         let Ok(start) = usize::try_from(start) else { return 0.0 };
         let end = start + frame.len();
         let (Some(heard), Some(to), Some(at)) =
@@ -190,7 +194,7 @@ impl<'a> Signal<'a> {
         else {
             return 0.0;
         };
-        let scale = ((to - at) * energy(frame)).sqrt();
+        let scale = ((to - at) * frame_energy).sqrt();
         if scale == 0.0 {
             return 0.0;
         }

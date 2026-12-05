@@ -1,8 +1,8 @@
 //! The playout of a tape on stated arrival instants: a talkspurt plays one
 //! depth after its first packet arrived, each packet at its timestamp's
 //! place; reordering within the depth undone, a late packet silence, a copy
-//! played once, another payload type not decoded, a later source taking the
-//! playout over, a talkspurt after a silence placed at its arrival, and a
+//! played once, another payload type not decoded, two sources at once
+//! added, a talkspurt after a silence placed at its arrival, and a
 //! truncated tape said so.
 
 use std::net::SocketAddr;
@@ -122,36 +122,41 @@ fn a_packet_of_another_payload_type_is_not_decoded_and_counted() {
     assert_eq!((played.counts.played, played.counts.other_payload), (2, 1));
 }
 
+/// The sample `played` plays `at_ms` after it starts.
+fn at(played: &Played, at_ms: u64) -> i16 {
+    played.samples[usize::try_from(ticks(ms(at_ms))).unwrap()]
+}
+
 #[test]
-fn a_new_source_starts_a_talkspurt_at_its_arrival_and_takes_the_playout_over() {
+fn two_sources_at_once_each_play_from_their_own_arrival_and_add() {
     let other = 0x0bad_cafe;
     let mut packets: Vec<TapedPacket> = (0..4).map(|n| packet(n, 20 * u64::from(n))).collect();
     packets.insert(2, TapedPacket { timestamp: Timestamp::new(90_000), ..of(other, 7, 35) });
     packets.push(TapedPacket { timestamp: Timestamp::new(90_160), ..of(other, 8, 75) });
     let played = play_out(&tape(packets), config());
     assert_eq!(played.from, ms(DEPTH_MS));
-    let switched = usize::try_from(ticks(ms(35 + DEPTH_MS) - played.from)).unwrap();
-    assert_eq!(played.samples[..switched], [samples_of(0), samples_of(1)].concat()[..switched]);
-    assert_eq!(&played.samples[switched..], [samples_of(7), samples_of(8)].concat());
+    let heard = [10, 30, 37, 45, 57, 65, 77].map(|n| at(&played, n));
+    assert_eq!(heard, [1, 2, 2 + 8, 3 + 8, 3 + 9, 4 + 9, 4]);
     let c = played.counts;
-    assert_eq!((c.played, c.superseded, c.talkspurts, c.sources), (4, 2, 2, 2));
+    assert_eq!((c.played, c.talkspurts, c.sources), (6, 2, 2));
 }
 
 #[test]
-fn a_source_taken_over_comes_back_with_its_marker() {
-    let other = 0x0bad_cafe;
-    let packets = vec![
-        packet(0, 0),
-        TapedPacket { timestamp: Timestamp::new(90_000), ..of(other, 0, 20) },
-        TapedPacket { marker: true, ..packet(5, 100) },
-    ];
+fn a_stray_packet_of_another_source_is_heard_over_the_stream_in_its_place_alone() {
+    let stray = TapedPacket { timestamp: Timestamp::new(90_000), ..of(0x0bad_cafe, 20, 100) };
+    let mut packets: Vec<TapedPacket> = (0..10).map(|n| packet(n, 20 * u64::from(n))).collect();
+    packets.insert(6, stray);
     let played = play_out(&tape(packets), config());
-    assert_eq!(
-        (played.counts.played, played.counts.talkspurts, played.counts.superseded),
-        (3, 3, 0)
-    );
-    let back = usize::try_from(ticks(ms(100 + DEPTH_MS) - played.from)).unwrap();
-    assert_eq!(played.samples[back..], samples_of(5)[..]);
+    assert_eq!(frames(&played), [1, 2, 3, 4, 5, 6 + 21, 7, 8, 9, 10]);
+    assert_eq!((played.counts.played, played.counts.talkspurts), (11, 2));
+}
+
+#[test]
+fn a_source_that_stops_as_another_starts_plays_as_a_switch() {
+    let other = 0x0bad_cafe;
+    let packets = vec![packet(0, 0), packet(1, 20), of(other, 4, 40), of(other, 5, 60)];
+    let played = play_out(&tape(packets), config());
+    assert_eq!(frames(&played), [1, 2, 5, 6]);
 }
 
 #[test]

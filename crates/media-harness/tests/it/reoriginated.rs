@@ -116,7 +116,12 @@ fn a_run_of_five_dropped_and_closed_is_those_five_lost() {
     for clip in VOICES {
         let sent = voice(clip, Codec::Pcmu, 600);
         let dropped = (12..17).map(|n| (n, Gap::Closed)).collect();
-        let relayed = Reoriginating { dropped, ..Reoriginating::default() }.relayed(&sent);
+        let buffer = Duration::from_millis(120);
+        let relayed = Reoriginating { dropped, buffer, ..Reoriginating::default() }.relayed(&sent);
+        assert_eq!(relayed.len(), 25);
+        let timestamps: Vec<u32> =
+            relayed.iter().map(|p| RtpPacket::parse(&p.bytes).unwrap().timestamp().get()).collect();
+        assert!(timestamps.windows(2).all(|t| t[1] - t[0] == 160), "every gap closed");
         assert_eq!(unheard(&sent, &relayed, Codec::Pcmu), [12, 13, 14, 15, 16], "{clip}");
     }
 }
