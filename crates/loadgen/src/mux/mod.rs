@@ -76,6 +76,8 @@ mod registry;
 mod retransmit;
 mod routing;
 mod rtt;
+#[cfg(test)]
+mod runtime_tests;
 mod stats;
 mod tally;
 mod taps;
