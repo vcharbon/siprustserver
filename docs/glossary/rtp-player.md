@@ -64,9 +64,11 @@ events, and counts what it no longer keeps.
 The audio an endpoint plays of the G.711 packets its listener taped (`play_out`), as a
 strict receiver plays it: each talkspurt one playout depth after its first packet arrived,
 each packet at its timestamp's place within it; a packet later than its place not played,
-a copy played once, another payload type not decoded, each counted; each source on its own,
-two at once added as a mixer adds them; silence where no packet plays. A tape or timeline past its bound
-plays out truncated, and says so.
+the third late in a row re-anchoring its talkspurt one depth after its arrival; a copy
+played once, another payload type not decoded, each counted; each source on its own once
+two of its packets follow in sequence, a lone packet of another source not played, two
+sources at once added as a mixer adds them; silence where no packet plays. A tape or
+timeline past its bound plays out truncated, and says so.
 _Avoid_: "jitter buffer" for this fixed-depth model.
 
 **Frame comparison**:

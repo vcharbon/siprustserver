@@ -17,6 +17,13 @@
 //! [`HEARD_RESIDUAL_DB`] below the frame's energy unexplained. A frame with
 //! no energy can not be told by likeness: it takes the verdict of the frame
 //! with energy before it, or of the first one after it at the stream's start.
+//!
+//! Known limits: a copy past [`LATEST_HEARD`] is not heard; a lost frame
+//! whose place the same samples fill, the clip one loop later, is heard; a
+//! gain that clips, or a noise floor within [`HEARD_RESIDUAL_DB`] of a
+//! frame's level, can leave a frame played unheard; A-law decodes digital
+//! silence to its smallest steps, so a silent frame sent in A-law is told
+//! by likeness, not by its neighbour's verdict.
 
 use std::time::Duration;
 

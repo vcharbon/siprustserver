@@ -1,9 +1,9 @@
 //! The audio model held to the packet model, its oracle: Alice's stream of
 //! each reference voice, in either G.711 law, through a path that leaves
 //! RTP untouched but cuts the start or loses packets, gives Bob the same
-//! cut, loss and longest run lost under both, to one packet time; through a
-//! system that re-originates RTP, the packet model hears nothing and the
-//! audio model what the system relayed. Every instant is stated.
+//! cut, loss and longest run lost under both, exactly; through a system
+//! that re-originates RTP, the packet model hears nothing and the audio
+//! model what the system relayed. Every instant is stated.
 
 use std::time::Duration;
 
@@ -32,15 +32,6 @@ struct Figure {
     cut_ms: u64,
     lost_ms: u64,
     longest_lost_ms: u64,
-}
-
-impl Figure {
-    fn within_a_packet_time_of(self, other: Figure) -> bool {
-        let near = |a: u64, b: u64| a.abs_diff(b) <= u64::from(PTIME_MS);
-        near(self.cut_ms, other.cut_ms)
-            && near(self.lost_ms, other.lost_ms)
-            && near(self.longest_lost_ms, other.longest_lost_ms)
-    }
 }
 
 fn said(clip: ClipName, ms: usize) -> Vec<i16> {
@@ -178,8 +169,8 @@ fn on_an_untouched_path_the_audio_model_gives_the_packet_model_s_figures() {
             }
         }
     }
-    let apart: Vec<_> = rows.iter().filter(|(.., p, a)| !a.within_a_packet_time_of(*p)).collect();
-    assert!(apart.is_empty(), "the two models more than a packet time apart: {apart:#?}");
+    let apart: Vec<_> = rows.iter().filter(|(.., p, a)| a != p).collect();
+    assert!(apart.is_empty(), "the two models apart: {apart:#?}");
 }
 
 /// A packet of a source no endpoint sent, carrying the payload of `sent`'s

@@ -27,7 +27,17 @@
 //! - What no packet covers is silence: no concealment.
 //!
 //! The timeline holds `max_samples` at most; past it, or where the tape
-//! itself dropped packets, the output says it is truncated.
+//! itself dropped packets, the output says it is truncated. A source the
+//! listener refused past its bound of sources is neither taped nor in
+//! [`Tape::dropped`]: its caller reads `Heard::refused_sources` above 0 as
+//! truncated too.
+//!
+//! Known limits: a timestamp jump with no marker plays where its timestamp
+//! puts it, forward after a silence as long as the jump, backward as late
+//! packets until a resync; a sender clock 1 % fast grows the delay without
+//! bound, 1 % slow costs a resync and its late packets each time the drift
+//! passes the depth; with a marker on every packet, a packet out of order
+//! starts a talkspurt at its arrival.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
