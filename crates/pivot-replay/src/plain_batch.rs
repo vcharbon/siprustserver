@@ -149,6 +149,11 @@ impl Registered for PlainBatch {
             out_dir: &spec.out_dir,
             overlay: &spec.run,
             ingress: socket_of("ingress", &block.ingress)?,
+            called_side: block
+                .called_side
+                .as_deref()
+                .map(|stated| socket_of("called_side", stated))
+                .transpose()?,
             metrics: host.metrics,
             egress_endpoint: &block.egress_endpoint,
             sdp: block.sdp,

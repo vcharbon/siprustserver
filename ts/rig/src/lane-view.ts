@@ -118,6 +118,17 @@ export interface Hosted extends Common {
 /** Any lane's view. */
 export type View = Simulated | Hosted
 
+/**
+ * Where `chain`'s SUT takes SIP from the called parties, where that is
+ * another address than where it takes SIP from the caller (its first
+ * element's caller side); `undefined` on a SUT of one address and on a chain
+ * stating no sides.
+ */
+export const calledSideApart = (chain: Chain): string | undefined => {
+  const called = chain.elements[chain.elements.length - 1]!.called_side
+  return called !== undefined && called !== chain.elements[0].caller_side ? called : undefined
+}
+
 /** The built-in lane `id` where no file states it: simulated, naming no part. */
 export const builtIn = (id: string): Lanes.Loaded => ({
   id,

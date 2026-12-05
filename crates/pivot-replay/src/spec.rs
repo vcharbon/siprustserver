@@ -185,8 +185,13 @@ pub enum LaneSpec {
 pub struct HostedBlock {
     /// The lane's name, echoed into the bundle.
     pub name: String,
-    /// Where the system takes SIP, `ip:port`.
+    /// Where the system takes SIP from the caller's side, `ip:port`.
     pub ingress: String,
+    /// Where the system takes SIP from the called side, `ip:port`, where that
+    /// is another address than `ingress`; absent on a system of one address
+    /// (`crate::lanes::sides`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub called_side: Option<String>,
     /// The `endpoints[].id` whose bound socket the system dials a b-leg at.
     pub egress_endpoint: String,
     /// The port book's base, read only under [`SdpPlane::Rewrite`].
@@ -231,3 +236,7 @@ pub struct SimulatedBlock {
     #[serde(default, skip_serializing_if = "SdpPlane::is_verbatim")]
     pub sdp: SdpPlane,
 }
+
+#[cfg(test)]
+#[path = "spec_tests.rs"]
+mod tests;

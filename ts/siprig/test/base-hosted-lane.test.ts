@@ -1,8 +1,9 @@
 /**
  * The base's hosted lane is refused before it is driven where the base
  * cannot host it: a lane serving a backend its B2BUA runner never asks, a
- * lane whose element takes each side on an address of its own, a lane naming
- * no `b2bua-runner` part, a part lacking an address the base
+ * lane whose element takes each side at an address of its own on an
+ * unspecified side or with a `sip-capture` part, a lane naming no
+ * `b2bua-runner` part, a part lacking an address the base
  * stands the runner with, a `runner-log`, `runner-pid`, `sip-capture` or
  * `cdr-file` part lacking its file or named by a standing lane, whose runner
  * the base does not start. A lane stating all of it is hosted, its runner
@@ -67,10 +68,34 @@ describe("the base's hosted lane", () => {
     expect(hostedRefusalOf(laneOf("served", { part: PART }))).toContain(`state [backend] mode = "none"`)
   })
 
-  it("is refused where its element takes each side on an address of its own, which the base's runner does not", () => {
-    expect(hostedRefusalOf(laneOf("none", { part: PART, calledSide: "127.0.0.1:5161" }))).toBe(
-      "reference: target.chain[0].called_side differs from its caller_side: the base stands its runner on one address for both sides, " +
-        "and an element taking each side on an address of its own is not built"
+  it("is hosted where its element takes each side at an address of its own, its runner standalone at the caller side alone", () => {
+    const lane = laneOf("none", { part: PART, calledSide: "127.0.0.1:5161" })
+    expect(hostedRefusalOf(lane)).toBeNull()
+    expect(runnerEnvOf(lane, PART)).toEqual({
+      B2BUA_MODE: "standalone",
+      B2BUA_LISTEN: "127.0.0.1:5160",
+      B2BUA_ADVERTISE: "127.0.0.1:5160",
+      B2BUA_METRICS: PART.metrics,
+      B2BUA_ADMIN: PART.admin
+    })
+  })
+
+  it("is refused where its element takes each side at an address of its own and either side is unspecified", () => {
+    for (const [ingress, calledSide, blank] of [
+      ["0.0.0.0:5160", "127.0.0.1:5161", "0.0.0.0:5160"],
+      ["127.0.0.1:5160", "[::]:5161", "[::]:5161"]
+    ] as const) {
+      expect(hostedRefusalOf(laneOf("none", { part: PART, ingress, calledSide }))).toBe(
+        `reference: its runner takes SIP on each side at an address of its own, and ${blank} is unspecified: ` +
+          "each side states the specific address its datagrams come from"
+      )
+    }
+  })
+
+  it("is refused where its element takes each side at an address of its own and it names a sip-capture part", () => {
+    expect(hostedRefusalOf(laneOf("none", { part: PART, capture: CAPTURE, calledSide: "127.0.0.1:5161" }))).toBe(
+      `reference: its runner takes SIP on each side at an address of its own, and its ${CAPTURE_PART} part ` +
+        "targets/sip-capture/lab.toml captures one socket's datagrams: name none"
     )
   })
 

@@ -567,8 +567,18 @@ is not runnable, and so is a case dialling an endpoint that also places a call, 
 the caller end. A target carries media where one of its elements does. The runner runs a chain
 of one element: a lane whose chain has several is read, and its run refused as not built, since
 joining a call's legs across several elements needs a correlation today's calls do not carry.
-The base's hosted lane stands its B2BUA runner on one address for both sides of its element: an
-element whose `called_side` differs from its `caller_side` is refused there as not built. A file
+An element whose `called_side` differs from its `caller_side` is two-sided: it takes SIP from
+each side at an address of its own. The lane block of its cells states `called_side` beside
+`ingress` (a lane of one address states none, its block unchanged); each called party's requests
+go to the called side, the caller end's to the ingress, and each request the system sends a party
+must come from that party's side, or the cell fails at `per-side source`. On such a lane a case
+dialling an endpoint that also places a call is not runnable. The base's hosted lane hands its
+B2BUA runner the caller side alone (`B2BUA_LISTEN`), so a two-sided runner binds its called side
+from its own configuration. Once the runner is ready, the base refuses the batch, the runner
+stopped, where nothing is bound at the called side; the probe tells a socket is there, not that
+the runner holds it. A two-sided element is refused on an unspecified side and with a
+`sip-capture` part (a capture of one socket). The base does not check which side a response
+leaves from, nor the address a Request-URI names outside a dialog (the ingress). A file
 stating `ingress` or `endpoint_host` in `[sip]`, the form before the chain, is refused naming
 where they go.
 

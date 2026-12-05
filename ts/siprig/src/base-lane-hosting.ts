@@ -14,7 +14,7 @@ import type * as KeptAudio from "@sip/campaign-runner/kept-audio"
 import type { LaneHosting } from "@sip/campaign-runner/replay"
 import { LaneHosting as Orchestrated } from "@sip/corpus"
 import { laneOf } from "@sip/lab-host/lane-hosting"
-import type { LaneCatalog, LaneView } from "@sip/rig"
+import { type LaneCatalog, LaneView } from "@sip/rig"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as path from "node:path"
@@ -67,16 +67,30 @@ export const mediaOf = (found: Pick<LaneView.View, "chain">, cell: Pick<Cell, "p
   return audio === undefined || audio === "none" ? { sdp: "rewrite", media: "shape" } : { sdp: "rewrite", media: "shape", keep_audio: audio }
 }
 
+/** The block's `called_side` on a hosted lane whose element takes the called side at an address of its own; none on one of one address. */
+const calledSideOf = (found: LaneView.Hosted) => {
+  const called = LaneView.calledSideApart(found.chain)
+  return called === undefined ? {} : { called_side: called }
+}
+
 /**
  * The lane block of a cell's run-spec on `found`: the plain system dials the
  * b-leg at the cell's egress endpoint, in process on the simulated lane, at
- * the hosted lane's ingress on a hosted one, with its SDP and media plane
+ * the hosted lane's ingress on a hosted one, and the called side where its
+ * element takes it at an address of its own, with its SDP and media plane
  * and the audio it keeps at the run's `audio` level ({@link mediaOf}).
  */
 export const laneBlockOf = (found: LaneView.View, cell: Pick<Cell, "egress" | "planes">, audio?: KeptAudio.Level) =>
   found.kind === "simulated"
     ? { kind: SIMULATED, egress_endpoint: cell.egress }
-    : { kind: "hosted", name: found.id, ingress: found.sip.ingress, egress_endpoint: cell.egress, ...mediaOf(found, cell, audio) }
+    : {
+      kind: "hosted",
+      name: found.id,
+      ingress: found.sip.ingress,
+      ...calledSideOf(found),
+      egress_endpoint: cell.egress,
+      ...mediaOf(found, cell, audio)
+    }
 
 /** Why the base does not drive `found`, or null. */
 export const refusalOf = (found: LaneView.View): string | null => (found.kind === "simulated" ? null : hostedRefusalOf(found))

@@ -80,7 +80,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         let (dst, note) = match via_target(request) {
             Some(addr) => (addr, "background answer"),
             None => (
-                self.lane.route_target,
+                self.lane.route_target_of(leg),
                 "background answer; the request named no reachable Via sent-by, so it is \
                  addressed at the lane's route target",
             ),

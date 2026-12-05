@@ -194,7 +194,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         // goes to the lane's route target.
         let mut fallback: Option<String> = None;
         let dst = match self.stacks.get(&step.leg) {
-            None => self.lane.route_target,
+            None => self.lane.route_target_of(&step.leg),
             Some(stack) if step.msg.status.is_some() => {
                 match stack.response_target(step.msg.cseq_method.as_deref()) {
                     Some(addr) => addr,

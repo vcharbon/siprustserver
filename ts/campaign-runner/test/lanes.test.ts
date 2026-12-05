@@ -95,6 +95,17 @@ describe("a hosted lane's endpoints", () => {
     expect(unplacedOf(hostedOn({ kind: "host", host: "192.0.2.2" }), transferring)).toBeUndefined()
     expect(unplacedOf(SIM, transferring)).toBeUndefined()
   })
+
+  it("leave a cell dialling an endpoint that also places a call not runnable where the system takes the called side apart", () => {
+    const transferring = { ref: "cases/t", endpoints: ["alice", "bob", "carol"], called: ["carol"], dialledCallers: ["bob"] }
+    const element = { name: "b2bua", caller_side: "192.0.2.10:5060", called_side: "192.0.2.20:5060", media: false, call_id: "replaced" } as const
+    const twoSided = hostedOn({ kind: "host", host: "192.0.2.2" }, [element])
+    expect(unplacedOf(twoSided, transferring)).toBe(
+      "not-runnable: pack-edge takes its called side at 192.0.2.20:5060, an address of its own, and the case cases/t dials bob, " +
+        "which also place(s) a call and so bind(s) at the caller end"
+    )
+    expect(unplacedOf(twoSided, cell)).toBeUndefined()
+  })
 })
 
 describe("a lane's target", () => {

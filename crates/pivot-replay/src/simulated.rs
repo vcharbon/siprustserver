@@ -77,6 +77,7 @@ pub fn run(
             reader: run.reader(&agents)?,
             agents,
             route_target: ingress,
+            leg_route_targets: Default::default(),
             media: booking(lane.sdp, "127.0.0.1", lane.rtp_base),
             base_dir: case.base_dir.clone(),
             composer: &*composer,

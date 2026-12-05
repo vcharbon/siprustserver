@@ -72,8 +72,13 @@ use crate::wall;
 pub struct Lane<'a> {
     /// Actor id → the agent that plays it.
     pub agents: BTreeMap<String, Agent>,
-    /// The system under test's ingress: where an out-of-dialog request goes.
+    /// The system under test's ingress: where a leg's requests go, unless
+    /// `leg_route_targets` names the leg.
     pub route_target: std::net::SocketAddr,
+    /// Leg id → where that leg's requests go, for a leg the system takes SIP
+    /// from at another address than `route_target`; empty on a system of one
+    /// address.
+    pub leg_route_targets: BTreeMap<String, std::net::SocketAddr>,
     /// The lane's media plane: the address an SDP body's connection line is
     /// rewritten to and the port book its media lines draw from, or the
     /// verbatim booking of a lane without media.
@@ -96,6 +101,14 @@ pub struct Lane<'a> {
     /// recording as it is made ([`crate::tap::LegTap`]); `None` on a lane
     /// that runs nothing beside it.
     pub tap: Option<std::sync::Arc<dyn crate::tap::LegTap>>,
+}
+
+impl Lane<'_> {
+    /// Where leg `leg`'s requests go: its own route target where the lane
+    /// names one, else the system's ingress.
+    pub fn route_target_of(&self, leg: &str) -> std::net::SocketAddr {
+        self.leg_route_targets.get(leg).copied().unwrap_or(self.route_target)
+    }
 }
 
 /// One finished run.
@@ -278,18 +291,11 @@ impl<'a, 'p> Runner<'a, 'p> {
             if lane.agents.contains_key(&actor) {
                 instance.recording().declare(id);
             }
-            let addr =
-                lane.agents.get(&actor).map(Agent::addr).unwrap_or_else(|| lane.route_target);
+            let route_target = lane.route_target_of(id);
+            let addr = lane.agents.get(&actor).map(Agent::addr).unwrap_or(route_target);
             stacks.insert(
                 id.clone(),
-                LegStack::new(
-                    id.clone(),
-                    addr,
-                    lane.route_target,
-                    &nonce,
-                    String::new(),
-                    String::new(),
-                ),
+                LegStack::new(id.clone(), addr, route_target, &nonce, String::new(), String::new()),
             );
         }
         let early = EarlyDialogs::mint(instance.plan().steps(), &nonce);

@@ -11,7 +11,7 @@
  * by side, but where the lane fixes its called addresses, which it runs one
  * cell at a time (`@sip/rig` `Lane.FIXED_CONCURRENCY`).
  */
-import { Capability, LaneCatalog, type LaneView } from "@sip/rig"
+import { Capability, LaneCatalog, LaneView } from "@sip/rig"
 import * as Results from "@sip/store/campaign-results"
 import * as Arr from "effect/Array"
 import type { Cell, Lane } from "./cell.js"
@@ -92,14 +92,23 @@ export const endpointAddresses = (
 }
 
 /**
- * Why `cell` is not runnable on `found`, or `undefined`, where the lane fixes
- * its called addresses: the case dials an endpoint that also places a call,
- * which binds at the caller end and so at no fixed address, or dials more
- * endpoints than the lane fixes addresses for.
+ * Why `cell` is not runnable on `found`, or `undefined`: the case dials an
+ * endpoint that also places a call, which binds at the caller end, where
+ * the lane fixes its called addresses (so at no fixed address) or where its
+ * system takes the called side at an address of its own (so the system's leg
+ * to it would leave from the called side toward the caller end); or, where
+ * the lane fixes its called addresses, the case dials more endpoints than it
+ * fixes addresses for.
  */
 export const unplacedOf = (found: LaneView.View, cell: Pick<Cell, "ref" | "called" | "dialledCallers">): string | undefined => {
-  if (found.kind === "simulated" || found.sip.called.kind === "host") return undefined
+  if (found.kind === "simulated") return undefined
   const both = cell.dialledCallers ?? []
+  const calledSide = LaneView.calledSideApart(found.chain)
+  if (both.length > 0 && calledSide !== undefined) {
+    return `${Results.NOT_RUNNABLE}: ${found.id} takes its called side at ${calledSide}, an address of its own, and the case ${cell.ref} dials ` +
+      `${both.join(", ")}, which also place(s) a call and so bind(s) at the caller end`
+  }
+  if (found.sip.called.kind === "host") return undefined
   if (both.length > 0) {
     return `${Results.NOT_RUNNABLE}: ${found.id} binds its called endpoints at fixed addresses, and the case ${cell.ref} dials ` +
       `${both.join(", ")}, which also place(s) a call and so bind(s) at the caller end`

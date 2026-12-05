@@ -1,6 +1,8 @@
 /**
  * The lane block of a cell's run-spec: the simulated lane names its egress
- * alone; a hosted lane its ingress and egress, and, where its target carries
+ * alone; a hosted lane its ingress and egress, its called side where its
+ * element takes it at an address of its own (a lane of one address names
+ * none, its block pinned byte for byte), and, where its target carries
  * media, the `rewrite` SDP plane for every cell and shape-mode media for a
  * cell asking for media, which keeps its audio at the run's level where that
  * is not `none`.
@@ -12,9 +14,12 @@ import { laneBlockOf } from "../src/base-lane-hosting.ts"
 const SIGNALLING = { egress: "bob", planes: ["signalling"] } as const
 const MEDIA = { egress: "bob", planes: ["signalling", "media"] } as const
 
-/** A hosted lane `edge` at 192.0.2.10:5060 whose one element carries media where `media`. */
-const hosted = (media: boolean): LaneView.View => {
-  const element = { name: "b2bua", caller_side: "192.0.2.10:5060", called_side: "192.0.2.10:5060", media, call_id: "replaced" }
+/**
+ * A hosted lane `edge` at 192.0.2.10:5060 whose one element carries media
+ * where `media`, taking the called side at `calledSide`.
+ */
+const hosted = (media: boolean, calledSide = "192.0.2.10:5060"): LaneView.View => {
+  const element = { name: "b2bua", caller_side: "192.0.2.10:5060", called_side: calledSide, media, call_id: "replaced" }
   return {
     ...LaneView.simulatedBuiltIn("sim", {}),
     id: "edge",
@@ -53,5 +58,21 @@ describe("a cell's lane block", () => {
     expect(laneBlockOf(hosted(true), SIGNALLING, "all")).not.toHaveProperty("keep_audio")
     expect(laneBlockOf(hosted(false), MEDIA, "all")).not.toHaveProperty("keep_audio")
     expect(laneBlockOf(LaneView.simulatedBuiltIn("sim", {}), MEDIA, "all")).not.toHaveProperty("keep_audio")
+  })
+
+  it("writes a lane of one address byte for byte as it is, naming no called side", () => {
+    expect(JSON.stringify(laneBlockOf(hosted(false), MEDIA))).toBe(
+      `{"kind":"hosted","name":"edge","ingress":"192.0.2.10:5060","egress_endpoint":"bob"}`
+    )
+    expect(JSON.stringify(laneBlockOf(hosted(true), MEDIA, "failing"))).toBe(
+      `{"kind":"hosted","name":"edge","ingress":"192.0.2.10:5060","egress_endpoint":"bob","sdp":"rewrite","media":"shape","keep_audio":"failing"}`
+    )
+  })
+
+  it("names the called side where the element takes it at an address of its own", () => {
+    expect(JSON.stringify(laneBlockOf(hosted(true, "192.0.2.20:5060"), MEDIA))).toBe(
+      `{"kind":"hosted","name":"edge","ingress":"192.0.2.10:5060","called_side":"192.0.2.20:5060","egress_endpoint":"bob",` +
+        `"sdp":"rewrite","media":"shape"}`
+    )
   })
 })

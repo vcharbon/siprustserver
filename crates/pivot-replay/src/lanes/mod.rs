@@ -1,12 +1,16 @@
 //! What every lane assembles around the interpreter: the actors on their bound
 //! agents, the media booking, a panic as text. `bind` and `preflight` hold what
 //! a hosted lane's run needs before it dials: endpoints bound on real sockets,
-//! and the proof that a loopback path carries a full-size datagram. `seed` is
-//! where a cell's ids come from on any lane.
+//! and the proof that a loopback path carries a full-size datagram. `sides`
+//! and `sources` hold a system taking SIP from each side at an address of its
+//! own: where each leg's requests go, and the check of where the system's
+//! came from. `seed` is where a cell's ids come from on any lane.
 
 pub mod bind;
 pub mod preflight;
 pub mod seed;
+pub mod sides;
+pub mod sources;
 
 use std::any::Any;
 use std::collections::BTreeMap;

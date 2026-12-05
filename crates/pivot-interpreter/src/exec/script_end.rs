@@ -121,7 +121,6 @@ impl<'a, 'p> Runner<'a, 'p> {
             leg: leg.to_string(),
             detail,
         };
-        let route_target = self.lane.route_target;
         let stack = self.stacks.get_mut(leg).ok_or_else(|| fail("the leg has no stack".into()))?;
         let (message, dst) = match owed {
             Owed::Answer { cseq_method, cseq, to_tag, status, early_tag } => {
@@ -134,7 +133,7 @@ impl<'a, 'p> Runner<'a, 'p> {
                 let response = stack
                     .respond_to(*cseq, to_tag.as_deref(), &answer, &[], Vec::new(), None)
                     .map_err(|e| fail(e.to_string()))?;
-                let dst = stack.response_target(Some(cseq_method)).unwrap_or(route_target);
+                let dst = stack.response_target(Some(cseq_method)).unwrap_or(stack.route_target);
                 (SipMessage::Response(response), dst)
             }
             Owed::Ack(response) => (

@@ -178,7 +178,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
         };
         let wire = sip_message::serialize(&SipMessage::Response(response));
-        let dst = via_target(request).unwrap_or(self.lane.route_target);
+        let dst = via_target(request).unwrap_or(self.lane.route_target_of(leg));
         match agent.try_send_datagram(&wire, dst).await {
             Ok(()) => {
                 self.instance.recording().push(

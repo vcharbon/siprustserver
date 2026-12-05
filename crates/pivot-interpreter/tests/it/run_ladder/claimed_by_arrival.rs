@@ -53,6 +53,7 @@ async fn replay_binding_nothing(scene: &B2buaScene, user: &str) -> (Outcome, Pat
             ("uas1".to_string(), scene.bob.clone()),
         ]),
         route_target: ingress,
+        leg_route_targets: Default::default(),
         media: Booking::new("127.0.0.1", LANE_RTP_BASE),
         base_dir,
         composer: &composer,

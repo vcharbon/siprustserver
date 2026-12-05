@@ -111,6 +111,7 @@ pub(super) async fn run(
     let lane = Lane {
         agents: BTreeMap::from([(actor.to_string(), agent.clone())]),
         route_target: sys,
+        leg_route_targets: Default::default(),
         media: Booking::new("127.0.0.1", 40000),
         base_dir,
         composer: &Composer,

@@ -650,6 +650,7 @@ async fn replay_directed(
     let lane = Lane {
         agents,
         route_target: ingress,
+        leg_route_targets: Default::default(),
         media: Booking::new("127.0.0.1", LANE_RTP_BASE),
         base_dir,
         composer: &composer,

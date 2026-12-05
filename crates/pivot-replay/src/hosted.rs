@@ -4,7 +4,10 @@
 //! datagram preflight, the cell's own runtime, the endpoints bound on real
 //! sockets with ids seeded from the batch seed and the cell's ordinal, the
 //! URI composer and the identities, the run configuration, and the
-//! interpreter's run under `catch_unwind`. The product's registered system
+//! interpreter's run under `catch_unwind`. A SUT taking SIP from each side at
+//! an address of its own has each leg's requests sent to its side and the
+//! source of each request it sent checked (`crate::lanes::sides`,
+//! `crate::lanes::sources`). The product's registered system
 //! ([`HostedSystem`]) directs the cell (its decisions, its run configuration,
 //! its lane events) and owns the cell's end ([`HostedRun::finish`]).
 //!
@@ -31,6 +34,8 @@ use sip_clock::Clock;
 use crate::compose::LaneComposer;
 use crate::lanes::bind::Bound;
 use crate::lanes::preflight::carries_full_datagrams;
+use crate::lanes::sides::Sides;
+use crate::lanes::sources;
 use crate::lanes::{actors_on_endpoints, booking, panic_text, seed, Ran};
 use crate::media::director::Director;
 use crate::numbers::lane_numbers;
@@ -56,8 +61,11 @@ pub struct HostedLane<'a> {
     /// Where the bundle is written.
     pub out_dir: &'a Path,
     pub overlay: &'a RunOverlay,
-    /// Where the SUT takes SIP.
+    /// Where the SUT takes SIP from the caller's side.
     pub ingress: SocketAddr,
+    /// Where the SUT takes SIP from the called side, where that is another
+    /// address than `ingress` (`crate::lanes::sides`).
+    pub called_side: Option<SocketAddr>,
     /// Where the SUT publishes Prometheus text, where it publishes any: a
     /// document's observables are read there.
     pub metrics: Option<SocketAddr>,
@@ -78,6 +86,17 @@ pub struct HostedLane<'a> {
 }
 
 impl HostedLane<'_> {
+    /// The two sides of a SUT taking SIP from each at an address of its own,
+    /// for `case`; none where it takes both at its ingress.
+    pub fn sides(&self, case: &Case) -> Result<Option<Sides>, Failure> {
+        self.called_side.map(|called| Sides::of(&case.document, self.ingress, called)).transpose()
+    }
+
+    /// Every address the SUT takes SIP at.
+    fn sut_hosts(&self) -> Vec<std::net::IpAddr> {
+        std::iter::once(self.ingress).chain(self.called_side).map(|side| side.ip()).collect()
+    }
+
     /// The media booking the cell's peers send under: none under
     /// [`SdpPlane::Verbatim`], the `egress` address and the port book from
     /// `rtp_base` under [`SdpPlane::Rewrite`].
@@ -193,7 +212,8 @@ fn body(
     ordinal: u64,
     system: &dyn HostedSystem,
 ) -> Result<RunSummary, Failure> {
-    carries_full_datagrams(case, &[lane.ingress.ip()])?;
+    carries_full_datagrams(case, &lane.sut_hosts())?;
+    let sides = lane.sides(case)?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -243,6 +263,10 @@ fn body(
         reader: run.reader(&agents)?,
         agents,
         route_target: lane.ingress,
+        leg_route_targets: sides
+            .as_ref()
+            .map(|sides| sides.leg_route_targets(&case.document))
+            .unwrap_or_default(),
         media,
         base_dir: case.base_dir.clone(),
         composer: &composer,
@@ -266,6 +290,9 @@ fn body(
         if let Ok(Ok(outcome)) = &mut ran {
             judge_media(lane, &binder, &runs, case, &mut outcome.verdict);
         }
+    }
+    if let (Some(sides), Ok(Ok(outcome))) = (&sides, &mut ran) {
+        sources::record(sides, &bound.addrs, &binder.recorded_entries(), &mut outcome.verdict);
     }
     let wire = Wire { binder: &binder, case, addrs: &bound.addrs };
     run.finish(ran, http_epoch_ms, wire)

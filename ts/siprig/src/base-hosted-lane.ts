@@ -9,8 +9,20 @@
  * The lane names a `b2bua-runner` part ({@link RUNNER_PART}): where the
  * runner publishes its metrics (the batch's end reads its active calls
  * there) and where its operator routes listen. A `managed` lane stands one
- * runner per batch on the lane's `[sip] ingress`; a `standing` one is
- * attached to as found. Each file the base has a runner it stands write is a
+ * runner per batch on the lane's ingress, its element's caller side; a
+ * `standing` one is attached to as found.
+ *
+ * An element whose `called_side` differs from its `caller_side` takes SIP
+ * from each side at an address of its own (two-sided). The base hands its
+ * runner the caller side alone: such a runner binds its called side from
+ * its own configuration. Each called party's requests go to the called side
+ * (`pivot-replay` `lanes/sides.rs`), and each request the runner sends a
+ * party must come from its side's address, or the cell fails
+ * (`lanes/sources.rs`). Once the runner is ready, the base refuses the batch
+ * where nothing is bound at the called side ({@link calledSideRefusalOf});
+ * it tells a socket is there, not that the runner holds it. A two-sided
+ * element is refused on an unspecified side and with a `sip-capture` part.
+ * The base does not check which side the runner sends a response from. Each file the base has a runner it stands write is a
  * part of its own, `{ file }`, which a managed lane alone may name, and which
  * a plug-in reading that file needs, so a lane naming none never wires it:
  *
@@ -28,13 +40,14 @@
  */
 import * as Batch from "@sip/lab-host/replay-batch"
 import * as Sut from "@sip/lab-host/replay-sut"
-import type { LaneView } from "@sip/rig"
+import { LaneView } from "@sip/rig"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as ChildProcess from "effect/unstable/process/ChildProcess"
 import { spawn } from "node:child_process"
+import { createSocket } from "node:dgram"
 import { mkdirSync } from "node:fs"
 import { isIPv4, isIPv6 } from "node:net"
 import * as path from "node:path"
@@ -132,9 +145,12 @@ export const capturePartOf = (lane: LaneView.Hosted): Result.Result<FilePart | u
       ? Result.fail(`${lane.id}: its ingress ${lane.sip.ingress} is unspecified: the runner captures only on a specific address, which its ${CAPTURE_PART} part needs`)
       : Result.succeed(part))
 
+/** The host of `address` (`ip:port`, an IPv6 one bracketed), unbracketed. */
+const hostOf = (address: string): string => address.slice(0, address.lastIndexOf(":")).replace(/^\[(.*)\]$/, "$1")
+
 /** Whether the host of `address` (`ip:port`, an IPv6 one bracketed) is the unspecified address. */
 const unspecified = (address: string): boolean => {
-  const host = address.slice(0, address.lastIndexOf(":")).replace(/^\[(.*)\]$/, "$1")
+  const host = hostOf(address)
   if (isIPv4(host)) return host.split(".").every((octet) => Number(octet) === 0)
   return isIPv6(host) && host.split(":").every((group) => /^0*$/.test(group))
 }
@@ -143,19 +159,38 @@ const unspecified = (address: string): boolean => {
 export const cdrPartOf = (lane: LaneView.Hosted) => filePartOf(lane, CDR)
 
 /**
- * Why the base cannot host `lane`, or null: it serves no backend, stands its
- * runner on one address for both sides of each element, reads the runner's
- * part, and sets the files of a runner it stands alone.
+ * Why the base cannot host `lane` as a runner taking SIP on each side at an
+ * address of its own, or null: refused where either side is unspecified,
+ * which names no address the runner's datagrams come from, and where it names
+ * a `sip-capture` part, a file of one socket's datagrams.
+ */
+const twoSidedRefusalOf = (lane: LaneView.Hosted, called: string): string | null => {
+  const blank = [lane.sip.ingress, called].find(unspecified)
+  if (blank !== undefined) {
+    return `${lane.id}: its runner takes SIP on each side at an address of its own, and ${blank} is unspecified: ` +
+      "each side states the specific address its datagrams come from"
+  }
+  const capture = lane.loaded.parts.get(CAPTURE_PART)
+  if (capture !== undefined) {
+    return `${lane.id}: its runner takes SIP on each side at an address of its own, and its ${CAPTURE_PART} part ` +
+      `${capture.file} captures one socket's datagrams: name none`
+  }
+  return null
+}
+
+/**
+ * Why the base cannot host `lane`, or null: it serves no backend, reads the
+ * runner's part, sets the files of a runner it stands alone, and refuses what
+ * a runner taking each side at an address of its own cannot give
+ * ({@link twoSidedRefusalOf}).
  */
 export const hostedRefusalOf = (lane: LaneView.Hosted): string | null => {
   if (lane.backendMode !== "none") {
     return `${lane.id}: the base serves no backend to its B2BUA runner, which routes each call itself: state [backend] mode = "none"`
   }
-  const apart = lane.chain.elements.findIndex((element) => element.called_side !== element.caller_side)
-  if (apart >= 0) {
-    return `${lane.id}: target.chain[${apart}].called_side differs from its caller_side: the base stands its runner on one address ` +
-      "for both sides, and an element taking each side on an address of its own is not built"
-  }
+  const called = LaneView.calledSideApart(lane.chain)
+  const apart = called === undefined ? null : twoSidedRefusalOf(lane, called)
+  if (apart !== null) return apart
   const parts: ReadonlyArray<Result.Result<unknown, string>> = [
     runnerPartOf(lane),
     logPartOf(lane),
@@ -165,6 +200,46 @@ export const hostedRefusalOf = (lane: LaneView.Hosted): string | null => {
   ]
   for (const part of parts) if (Result.isFailure(part)) return part.failure
   return null
+}
+
+/**
+ * Whether a UDP socket is bound at `address` (`ip:port`, an IPv6 one
+ * bracketed) on this host: a bind there is refused as in use, a wildcard
+ * bind on its port included. It tells a socket is there, not whose. Fails
+ * where the bind is refused for any other reason.
+ */
+export const boundAt = (address: string): Effect.Effect<boolean, Error> =>
+  Effect.callback<boolean, Error>((resume) => {
+    const host = hostOf(address)
+    const socket = createSocket(isIPv6(host) ? "udp6" : "udp4")
+    socket.once("error", (error: NodeJS.ErrnoException) => {
+      socket.close()
+      resume(error.code === "EADDRINUSE" ? Effect.succeed(true) : Effect.fail(new Error(`a bind at ${address}: ${error.message}`)))
+    })
+    socket.bind(Number(address.slice(address.lastIndexOf(":") + 1)), host, () => {
+      socket.close(() => resume(Effect.succeed(false)))
+    })
+  })
+
+/**
+ * Why the base does not drive `lane` once its runner is ready, or null: the
+ * base hands a runner its caller side alone, so a runner taking SIP on each
+ * side at an address of its own binds its called side from its own
+ * configuration, and where nothing is bound there, no called party's SIP
+ * reaches it.
+ */
+export const calledSideRefusalOf = (lane: LaneView.Hosted): Effect.Effect<string | null> => {
+  const called = LaneView.calledSideApart(lane.chain)
+  if (called === undefined) return Effect.succeed(null)
+  return boundAt(called).pipe(
+    Effect.map((bound) =>
+      bound
+        ? null
+        : `${lane.id}: nothing is bound at its called side ${called} once its runner is ready: the base hands the runner ` +
+          "its caller side alone, and a runner taking each side at an address of its own binds its called side from its own configuration"
+    ),
+    Effect.catch((error) => Effect.succeed(`${lane.id}: its called side ${called} cannot be probed once its runner is ready: ${error.message}`))
+  )
 }
 
 /**
@@ -250,8 +325,14 @@ export const standBatch = (replay: string, lane: LaneView.Hosted, under: string)
     return attached.host
   })
 
-/** The runner of `lane` stood for a batch, logging where its part says or under `under`. */
+/**
+ * The runner of `lane` stood for a batch, logging where its part says or
+ * under `under`; stopped again, and the stand failed, where the base does not
+ * drive it once ready ({@link calledSideRefusalOf}).
+ */
 export const standSut = (runner: string, lane: LaneView.Hosted, under: string, variables?: Readonly<Record<string, string>>) =>
-  Sut.stand(sutPackOf(runner), lane, under, variables)
+  Effect.flatMap(Sut.stand(sutPackOf(runner), lane, under, variables), (held) =>
+    Effect.flatMap(calledSideRefusalOf(lane), (why) =>
+      why === null ? Effect.succeed(held) : Effect.andThen(held?.stop ?? Effect.void, Effect.fail(new Error(why)))))
 
 export * as BaseHostedLane from "./base-hosted-lane.ts"

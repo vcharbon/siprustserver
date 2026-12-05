@@ -1,0 +1,118 @@
+/**
+ * The base's guard on a hosted lane whose element takes each side at an
+ * address of its own: once its runner is ready, a called side nothing is
+ * bound at refuses the stand, and the runner it stood is stopped; a called
+ * side a socket holds lets it run. A lane of one address probes nothing.
+ * The runner is a stand-in that prints the ready line, binds nothing and
+ * runs until killed, its pid written where the test reads it.
+ */
+import { NodeServices } from "@effect/platform-node"
+import type { LaneView } from "@sip/rig"
+import * as Effect from "effect/Effect"
+import { createSocket } from "node:dgram"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import * as path from "node:path"
+import { afterAll, describe, expect, it } from "vitest"
+import { calledSideRefusalOf, RUNNER_PART, standSut } from "../src/base-hosted-lane.ts"
+
+const INGRESS = "127.0.0.1:5160"
+const PART = { metrics: "127.0.0.1:9161", admin: "127.0.0.1:9162" }
+
+/** A managed hosted lane of the base at {@link INGRESS} whose element takes the called side at `calledSide`. */
+const laneOf = (calledSide: string): LaneView.Hosted => ({
+  kind: "hosted",
+  id: "reference",
+  backendMode: "none",
+  chain: { elements: [{ name: "b2bua", caller_side: INGRESS, called_side: calledSide, media: false, call_id: "replaced" }], media: false },
+  sip: { lifecycle: "managed", ingress: INGRESS, description: "reference" },
+  loaded: { parts: new Map([[RUNNER_PART, { kind: RUNNER_PART, name: "lab", file: "targets/b2bua-runner/lab.toml", value: PART }]]) }
+}) as unknown as LaneView.Hosted
+
+/** A UDP socket held on loopback at a port the OS places: its address, and its release. */
+const held = async (): Promise<{ readonly address: string; readonly release: () => Promise<void> }> => {
+  const socket = createSocket("udp4")
+  await new Promise<void>((resolve, reject) => {
+    socket.once("error", reject)
+    socket.bind(0, "127.0.0.1", () => resolve())
+  })
+  return {
+    address: `127.0.0.1:${socket.address().port}`,
+    release: () => new Promise<void>((resolve) => socket.close(() => resolve()))
+  }
+}
+
+/** A loopback address nothing is bound at: one the OS placed and that was released. */
+const free = async (): Promise<string> => {
+  const one = await held()
+  await one.release()
+  return one.address
+}
+
+const dir = mkdtempSync(path.join(tmpdir(), "base-hosted-guard-"))
+afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+/** The stand-in runner: writes its pid to `$STUB_PID`, prints the ready line, then runs until killed. */
+const RUNNER = path.join(dir, "runner")
+writeFileSync(RUNNER, `#!/bin/sh\necho $$ > "$STUB_PID"\necho "listening UDP"\nexec sleep 3600\n`)
+chmodSync(RUNNER, 0o755)
+
+/** Whether a process `pid` runs. */
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** The runner of `lane` stood under its own directory `name`, and the file its pid is written to. */
+const stood = (lane: LaneView.Hosted, name: string) => {
+  const under = path.join(dir, name)
+  const pidFile = path.join(dir, `${name}.pid`)
+  return { pidFile, stand: standSut(RUNNER, lane, under, { STUB_PID: pidFile }).pipe(Effect.provide(NodeServices.layer)) }
+}
+
+describe("the guard on a hosted lane taking each side at an address of its own", () => {
+  it("answers nothing where a socket is bound at the called side, nor on a lane of one address", async () => {
+    const socket = await held()
+    try {
+      expect(await Effect.runPromise(calledSideRefusalOf(laneOf(socket.address)))).toBeNull()
+    } finally {
+      await socket.release()
+    }
+    expect(await Effect.runPromise(calledSideRefusalOf(laneOf(INGRESS)))).toBeNull()
+  })
+
+  it("refuses a called side nothing is bound at, naming it", async () => {
+    const called = await free()
+    expect(await Effect.runPromise(calledSideRefusalOf(laneOf(called)))).toBe(
+      `reference: nothing is bound at its called side ${called} once its runner is ready: the base hands the runner ` +
+        "its caller side alone, and a runner taking each side at an address of its own binds its called side from its own configuration"
+    )
+  })
+
+  it("fails the stand of a runner leaving the called side unbound, and stops it", async () => {
+    const called = await free()
+    const { pidFile, stand } = stood(laneOf(called), "unbound")
+    const error = await Effect.runPromise(Effect.flip(stand))
+    expect(error.message).toContain(`nothing is bound at its called side ${called}`)
+    const pid = Number(readFileSync(pidFile, "utf8").trim())
+    expect(alive(pid)).toBe(false)
+  })
+
+  it("stands a runner whose called side a socket holds, and leaves it running until stopped", async () => {
+    const socket = await held()
+    try {
+      const { pidFile, stand } = stood(laneOf(socket.address), "bound")
+      const handle = await Effect.runPromise(stand)
+      const pid = Number(readFileSync(pidFile, "utf8").trim())
+      expect(alive(pid)).toBe(true)
+      await Effect.runPromise(handle!.stop)
+      expect(alive(pid)).toBe(false)
+    } finally {
+      await socket.release()
+    }
+  })
+})
