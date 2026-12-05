@@ -578,14 +578,38 @@ window) is not judged. On such a lane a case dialling
 an endpoint that also places a call is not runnable. The base's hosted lane hands its B2BUA
 runner the caller side alone (`B2BUA_LISTEN`), so a two-sided runner binds its called side from
 its own configuration. Once the runner is ready, the base refuses the batch where nothing is
-bound at the called side, stopping a runner it stood (a standing lane's is left as found); the
+bound at the called side, stopping the runner it stood; the
 probe tells a socket is there, not that the runner holds it, and a called side the host cannot
-bind at refuses the batch as not probed. A two-sided element is refused on an unspecified side and with a
+bind at refuses the batch as not probed. A standing lane's called side is probed as its ingress
+is (below). A two-sided element is refused on an unspecified side and with a
 `sip-capture` part (a capture of one socket). The base does not check which side a response
 leaves from, the address a Request-URI names outside a dialog (the ingress), nor the called side
 of a runner it stands again after a death. A file
 stating `ingress` or `endpoint_host` in `[sip]`, the form before the chain, is refused naming
 where they go.
+
+A standing lane (`lifecycle = "standing"`) runs against a system the rig neither starts nor
+stops, at the addresses its `[target]` states. What it requires, skips and still runs on the
+base's hosted lane:
+
+- **Requires** its `[target]` and `[backend] mode = "none"`, nothing of a runner. It names a
+  `b2bua-runner` part only where its system publishes the gauges of the batch's cleanup gate
+  (`b2bua_active_calls`, `b2bua_store_calls`, `b2bua_store_sip_index`); the parts naming a file
+  a runner the base stands writes (`runner-log`, `runner-pid`, `sip-capture`, `cdr-file`) are
+  refused.
+- **Skips** what its system does not give. Naming no `b2bua-runner` part, the batch-spec states
+  no `metrics`: the batch's end waits for no gauge and states no gate, and no cell has a
+  `cleanup` line (§8, not requested). Where it binds its called endpoints at fixed addresses
+  (`[target.called] addresses`), its system routes each call there by its own configuration:
+  the cell's lane block states `routes_itself`, and no dial carries `X-Api-Call`. With ports
+  the OS places, every dial carries it, the one routing datum such a system can read.
+- **Probes** its system before any call: where this host binds its ingress, or its called side
+  where apart, and nothing is bound there, the batch is refused naming the address and the
+  lane's `up`. An address of another host passes unprobed; a system down there shows as its
+  cells' calls failing.
+- **Still runs** each cell's steps, the RFC audit of the endpoints' wire, the media plane where
+  its chain carries media, and every collector the pack or the workspace wires on it by its
+  parts, as on any lane: the hooks for a standing system's logs or records are the pack's.
 
 `[differences]` states what a lane's system does otherwise than the reference a case was cut
 from, so that a cell shows it apart from a failure (§8). Only a header check that did not hold
