@@ -61,19 +61,21 @@ impl Harness {
     /// Bind a raw media endpoint for a SIMULATED party (an RTP player) at
     /// `addr` on the recording's media view, as no element: a UA-role
     /// (`{Uac, Uas}`) bind on an `Ext` lane named `name`, as
-    /// [`bind_peer`](Self::bind_peer) binds.
+    /// [`bind_peer`](Self::bind_peer) binds. Returns the endpoint and the
+    /// address the bind was given (port 0 resolved to the OS's port), its
+    /// lane's address.
     pub async fn bind_media_peer(
         &self,
         name: impl Into<String>,
         addr: &str,
     ) -> (Box<dyn UdpEndpoint>, SocketAddr) {
         let addr: SocketAddr = addr.parse().unwrap_or_else(|e| panic!("bad addr {addr:?}: {e}"));
-        self.addrs.note_bound(addr);
-        self.recorder.register_lane(addr, name.into(), NetworkTag::Ext);
         let roles = HashSet::from([sip_net::UaRole::Uac, sip_net::UaRole::Uas]);
         let opts = BindUdpOpts::new(addr, SUT_QUEUE_MAX).with_roles(roles);
         let network = self.media_view_network();
         let ep = network.bind_udp(opts).await.unwrap_or_else(|e| panic!("bind {addr} failed: {e}"));
+        let addr = ep.local_addr();
+        self.register_lane(addr, name.into(), NetworkTag::Ext);
         (ep, addr)
     }
 
