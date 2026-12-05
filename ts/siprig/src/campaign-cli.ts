@@ -5,9 +5,9 @@
  * (its store, its site's address), its lanes in place of the pack's
  * (`base-campaign.ts` `lanesRootOf`), its run directory under the
  * workspace's `runs/_campaign/` (the checkout's `rig-work/campaign/` with no
- * workspace), the report's links to the site the workspace serves or the
- * environment states (`SIPRIG_SITE_URL`, `SIPRIG_SITE_PORT`), none where
- * neither does (`@sip/campaign-runner` `site.ts`), the store `DATABASE_URL`
+ * workspace), the report's links to the site the environment states, the
+ * workspace applied (`SIPRIG_SITE_URL`, `SIPRIG_SITE_PORT`), none where it
+ * states neither (`@sip/campaign-runner` `site.ts`), the store `DATABASE_URL`
  * names guarded against a pending migration, the environment `SIPRIG_ENV` names
  * (`siprig` where it names none), the plain replay binary, the B2BUA runner
  * and `pivot-schema` as `base-lane-hosting.ts`, `base-hosted-lane.ts` and
@@ -111,7 +111,7 @@ const run = Command.make("run", {
     const manifest = yield* manifestOf(path.resolve(pack)).pipe(Effect.result)
     if (manifest._tag === "Failure") return yield* fail(manifest.failure)
     const layout = of(process.env)
-    const site = yield* siteOf({ ...PACK.variables, defaultPort: PACK.sitePort }, process.env, layout !== undefined).pipe(Effect.result)
+    const site = yield* siteOf({ ...PACK.variables, defaultPort: PACK.sitePort }, process.env).pipe(Effect.result)
     if (site._tag === "Failure") return yield* fail(site.failure)
     const env = process.env[LAB.variables.environment] || "siprig"
     const sessions = layout?.runs ?? process.env[PACK.variables.sessions] ?? LAB.roots.sessions

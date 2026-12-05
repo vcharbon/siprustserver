@@ -76,7 +76,7 @@ With no workspace, `migrate` creates and migrates a missing or empty store and r
 that holds data and has a pending migration, since its dump goes into a workspace's
 `backups/`. `SIPRIG_SESSIONS` (the cells' bundles) and `SIPRIG_LOCKS` (the run's lock) are
 under the checkout's `rig-work/` where unset. The run prints its `summary:` link only to a site
-something states: `SIPRIG_SITE_URL`, `SIPRIG_SITE_PORT`, or a named workspace's. With the
+something states: `SIPRIG_SITE_URL` or `SIPRIG_SITE_PORT`, or a named workspace's `[site]`. With the
 container stopped, every cell is refused at once, before any call, naming `127.0.0.1:5380` and
 the lane's `up`.
 
