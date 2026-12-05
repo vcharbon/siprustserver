@@ -10,7 +10,9 @@
 //! stream's whole length, the voice where it was heard and silence where
 //! the relay dropped it; none of opaque frames; a lane that keeps none
 //! leaves none and says nothing of it. A telephone event each way is sent
-//! and heard whole, its digit the one its script played.
+//! and heard whole, its digit the one its script played. Two cells at once
+//! on one fixed called address each hear audio both ways on RTP ports of
+//! their own.
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
@@ -48,7 +50,7 @@ const RELAY_FIRST_PORT: u16 = 31_000;
 const RELAY_PAIRS: u16 = 8;
 
 /// The runs of this file's tests.
-const RUNS: [&str; 6] = ["shape", "withheld", "early", "g729", "no-media", "events"];
+const RUNS: [&str; 7] = ["shape", "withheld", "early", "g729", "no-media", "events", "shared"];
 const CELL: &str = "alice-calls-bob-with-media";
 
 /// [`RelayAnchor`], keeping what the relay answered each release; where
@@ -131,14 +133,21 @@ fn stand_anchored(rt: &tokio::runtime::Runtime, withholds_callee: bool, nth: u16
 /// (its `sdp` and `media`).
 pub(crate) type Cell = (PathBuf, serde_json::Value);
 
+/// The cells of a batch sharing one fixed called address, told apart there
+/// by the header each dial carries (`crate::lanes::multiplexed`).
+const SHARED_HEADER: &str = "X-Cell-Token";
+
 /// The run-spec of the case at `case` on a hosted lane stating `lane`,
-/// alice and bob each on a loopback address of their own.
+/// alice and bob each on a loopback address of their own, bob's the fixed
+/// `shared` one where stated.
 fn run_spec(
     case: &Path,
     lane: &serde_json::Value,
     ingress: SocketAddr,
     out: &Path,
+    shared: Option<SocketAddr>,
 ) -> serde_json::Value {
+    let callee = shared.map_or_else(|| "127.0.0.3:0".to_string(), |at| at.to_string());
     let mut block = serde_json::json!({
         "kind": "hosted", "name": "hosted", "ingress": ingress.to_string(), "egress_endpoint": "callee"
     });
@@ -151,22 +160,30 @@ fn run_spec(
         "lane": block,
         "run": {
             "timing_tolerance_ms": 200,
-            "endpoint_addresses": { "caller": "127.0.0.2:0", "callee": "127.0.0.3:0" }
+            "endpoint_addresses": { "caller": "127.0.0.2:0", "callee": callee }
         }
     })
 }
 
 /// The cell lines of a batch running `cells`, in their order, and each
-/// cell's bundle.
+/// cell's bundle; every cell at once on the fixed called address `shared`
+/// where stated.
 pub(crate) fn batch(
     dir: &Path,
     ingress: SocketAddr,
     metrics: SocketAddr,
     cells: &[Cell],
+    shared: Option<SocketAddr>,
 ) -> (Vec<serde_json::Value>, Vec<PathBuf>) {
     let spec = dir.join("batch-spec.json");
-    let batch =
+    let mut batch =
         serde_json::json!({ "lane": "hosted", "metrics": metrics.to_string(), "work_dir": dir });
+    if let Some(called) = shared {
+        batch["correlation"] = serde_json::json!({
+            "strategy": "header", "name": SHARED_HEADER,
+            "addresses": [called.to_string()], "window_ms": 300
+        });
+    }
     std::fs::write(&spec, batch.to_string()).expect("the batch-spec");
     let mut child = Command::new(env!("CARGO_BIN_EXE_pivot-replay"))
         .arg("batch")
@@ -180,7 +197,7 @@ pub(crate) fn batch(
         let mut stdin = child.stdin.take().expect("its stdin");
         for ((case, lane), out) in cells.iter().zip(&bundles) {
             let path = out.with_extension("spec.json");
-            std::fs::write(&path, run_spec(case, lane, ingress, out).to_string())
+            std::fs::write(&path, run_spec(case, lane, ingress, out, shared).to_string())
                 .expect("a run-spec");
             writeln!(stdin, "{}", path.display()).expect("a cell line");
         }
@@ -207,6 +224,17 @@ fn anchored_batch(
     withholds_callee: bool,
     cells: &[Cell],
 ) -> (Vec<serde_json::Value>, Vec<PathBuf>, Vec<SessionReport>) {
+    anchored_batch_sharing(run, withholds_callee, cells, None)
+}
+
+/// [`anchored_batch`], its cells at once on the fixed called address
+/// `shared` where stated.
+fn anchored_batch_sharing(
+    run: &str,
+    withholds_callee: bool,
+    cells: &[Cell],
+    shared: Option<SocketAddr>,
+) -> (Vec<serde_json::Value>, Vec<PathBuf>, Vec<SessionReport>) {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
     let nth = RUNS.iter().position(|named| *named == run).expect("a run RUNS names");
     let anchored = stand_anchored(&rt, withholds_callee, u16::try_from(nth).expect("a few runs"));
@@ -218,7 +246,7 @@ fn anchored_batch(
     let (cells, bundles) = rt.block_on(async {
         tokio::task::spawn_blocking({
             let (dir, addr, cells) = (dir.clone(), anchored.b2bua.addr, cells.to_vec());
-            move || batch(&dir, addr, metrics, &cells)
+            move || batch(&dir, addr, metrics, &cells, shared)
         })
         .await
         .expect("the batch ran")
@@ -512,4 +540,47 @@ fn a_lane_that_replays_no_media_leaves_no_media_file_and_one_that_cannot_is_refu
     assert!(!bundles[0].join("media.json").exists());
     assert!(answers(&bundles[0]).iter().all(|(name, _)| !name.starts_with("media")));
     assert_eq!(cells[1]["exit"], 2, "{cells:?}");
+}
+
+/// The `[wall start, settle]` of the call the bundle at `out` ran, in ms.
+fn call_span(out: &Path) -> (i64, i64) {
+    let text = std::fs::read_to_string(out.join("timing.json")).expect("the cell's timing.json");
+    let timing: serde_json::Value = serde_json::from_str(&text).expect("timing.json reads");
+    let started = timing["wall_started_at_ms"].as_i64().expect("its wall start");
+    (started, started + timing["settled_at_ms"].as_i64().expect("its settle"))
+}
+
+/// Two media cells at once on one fixed called address, told apart by a
+/// header: both calls are up together, each endpoint hears the other
+/// through the relay, and each cell's RTP ports are its own.
+#[test]
+fn two_cells_at_once_on_one_called_address_each_hear_audio_both_ways_on_ports_of_their_own() {
+    let called = loopback_ports::free_addresses(&[Kind::Udp]).expect("a free loopback address")[0];
+    let (cells, bundles, released) =
+        anchored_batch_sharing("shared", false, &[shape(), shape()], Some(called));
+
+    let [(a_start, a_settled), (b_start, b_settled)] =
+        [call_span(&bundles[0]), call_span(&bundles[1])];
+    assert!(a_start < b_settled && b_start < a_settled, "both calls up at once");
+    assert_eq!(released.len(), 2, "{released:?}");
+    let mut locals = BTreeSet::new();
+    for (cell, out) in cells.iter().zip(&bundles) {
+        assert_eq!(cell["exit"], 0, "{cells:?}");
+        let lines = answers(out);
+        for line in ["call", "media"] {
+            assert!(lines.contains(&(line.into(), "pass".into())), "{line}: {lines:?}");
+        }
+        let media = media(out);
+        let streams = media["figures"]["streams"].as_array().expect("its streams");
+        let heard: Vec<(&str, bool)> = streams
+            .iter()
+            .map(|s| (s["from_leg"].as_str().unwrap(), s["heard"].as_u64().unwrap() > 0))
+            .collect();
+        assert_eq!(heard, [("A", true), ("B", true)], "{media}");
+        for leg in media["figures"]["legs"].as_array().expect("its legs") {
+            let local = leg["local"].as_str().expect("the leg's own address").to_string();
+            assert!(locals.insert(local), "an RTP port another cell's leg holds: {leg}");
+        }
+    }
+    assert_eq!(locals.len(), 4, "{locals:?}");
 }
