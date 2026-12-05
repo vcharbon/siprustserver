@@ -23,6 +23,14 @@ use super::late_final::Reply;
 use super::stats::{MuxStats, OrphanReason};
 use super::{CallSlot, Delivery, Key, MuxSocket};
 
+/// The orphan observer's label of a request on a released call's Call-ID its
+/// hold-back answered, refused or absorbed.
+pub const RELEASED_REQUEST: &str = "released-request";
+
+/// The orphan observer's label of a final to the INVITE a released call last
+/// sent, which its hold-back acknowledged, answered or absorbed.
+pub const RELEASED_FINAL: &str = "released-final";
+
 /// One socket's dispatcher: parse the routing key, deliver or count-and-drop.
 /// Exits when the endpoint's inbox closes (fabric endpoint dropped) or the
 /// owning [`MuxSocket`] is gone.
@@ -78,7 +86,11 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
     //    loss model went with its endpoints: neither the request nor the
     //    re-answer is dropped.
     if let Some(cid) = cid.filter(|_| !dg.is_response()) {
-        match g.released_answer(cid, &dg, Instant::now()) {
+        let late = g.released_answer(cid, &dg, Instant::now());
+        if !matches!(late, LateReply::NotHeld) {
+            mux.stats.held_back(RELEASED_REQUEST, raw);
+        }
+        match late {
             LateReply::Reanswer(answer, repair) => {
                 drop(g);
                 mux.stats.late_answered.fetch_add(1, Ordering::Relaxed);
@@ -217,7 +229,11 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
         return Vec::new();
     }
     let late = cid.and_then(|c| g.released_invite(c, Instant::now()));
-    match late.map_or(Reply::NotHeld, |held| held.on_final(&dg)) {
+    let reply = late.map_or(Reply::NotHeld, |held| held.on_final(&dg));
+    if !matches!(reply, Reply::NotHeld) {
+        mux.stats.held_back(RELEASED_FINAL, raw);
+    }
+    match reply {
         Reply::Absorbed => return Vec::new(),
         Reply::AckNon2xx(ack, dst) => {
             mux.stats.late_final_acked.fetch_add(1, Ordering::Relaxed);

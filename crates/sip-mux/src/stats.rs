@@ -161,6 +161,14 @@ impl MuxStats {
         let _ = self.stream.set(stream.to_string());
     }
 
+    /// Hand `raw`, an arrival the hold-back of a released call answered or
+    /// absorbed, to the orphan observer under `label`; counts nothing.
+    pub(super) fn held_back(&self, label: &str, raw: &[u8]) {
+        if let Some(observer) = self.observer.get() {
+            observer(label, raw);
+        }
+    }
+
     pub(super) fn orphan(&self, reason: OrphanReason, raw: &[u8]) {
         match reason {
             OrphanReason::NoHeader => self.orphan_no_header.fetch_add(1, Ordering::Relaxed),

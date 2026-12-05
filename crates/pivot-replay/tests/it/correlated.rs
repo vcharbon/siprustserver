@@ -8,10 +8,11 @@
 //! caller's behind a leg number (`1-<Call-ID>`).
 
 use std::io::{BufRead, BufReader, Write};
-use std::net::SocketAddr;
+use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use b2bua_harness::{B2buaSut, HomeRoutes};
@@ -85,6 +86,36 @@ impl Ran {
         latest_start < earliest_end
     }
 
+    /// The exit of cell `n`'s `cell` line.
+    fn exit_of(&self, n: usize) -> i64 {
+        let spec = format!("cell{n}.spec.json");
+        self.lines
+            .iter()
+            .filter_map(|l| l.get("cell"))
+            .find(|c| c["spec"].as_str().is_some_and(|s| s.ends_with(&spec)))
+            .and_then(|c| c["exit"].as_i64())
+            .expect("the cell's line")
+    }
+
+    /// How many messages cell `n`'s leg `leg` recorded going `dir` whose
+    /// first line starts with `start` and whose CSeq names `method`.
+    fn recorded(&self, n: usize, leg: &str, dir: &str, start: &str, method: &str) -> usize {
+        let path = self.bundles[n].join("recording").join(format!("{leg}.jsonl"));
+        let text = std::fs::read_to_string(&path).expect("the leg's recording");
+        let cseq = format!(" {method}\r\n");
+        text.lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("a JSON line"))
+            .filter(|entry| entry["dir"] == dir)
+            .filter_map(|entry| entry["raw"].as_str().map(str::to_string))
+            .filter(|raw| {
+                raw.starts_with(start)
+                    && raw
+                        .lines()
+                        .any(|l| l.starts_with("CSeq:") && format!("{l}\r\n").ends_with(&cseq))
+            })
+            .count()
+    }
+
     /// Whether each cell wrote one `settled` line, before its `cell` line.
     fn each_settled_before_its_cell_line(&self) -> bool {
         let spec_of = |key: &str, line: &serde_json::Value| {
@@ -120,6 +151,20 @@ fn run(
     pace: Pace,
     system: System,
 ) -> Ran {
+    run_scripted(name, correlation, cells, pace, system, &mut |_, _, _| {}).0
+}
+
+/// [`run`], with `script` told each protocol line as it comes, beside the
+/// probe the test sends from as the system and the harness the system sends
+/// through; and every datagram the called address sent the probe.
+fn run_scripted(
+    name: &str,
+    correlation: serde_json::Value,
+    cells: &[Cell],
+    pace: Pace,
+    system: System,
+    script: &mut dyn FnMut(&serde_json::Value, &Probe, &Harness),
+) -> (Ran, Vec<Vec<u8>>) {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
     let net: Arc<dyn SignalingNetwork> = Arc::new(RealSignalingNetwork::new());
     let h = Harness::with_network_and_clock(
@@ -129,9 +174,10 @@ fn run(
         TransportKind::Live,
         Duration::from_secs(5),
     );
-    let free =
-        loopback_ports::free_addresses(&[Kind::Udp, Kind::Udp]).expect("free loopback addresses");
+    let free = loopback_ports::free_addresses(&[Kind::Udp, Kind::Udp, Kind::Udp])
+        .expect("free loopback addresses");
     let (ingress, called) = (free[0], free[1]);
+    let probe = Probe::bind(free[2], called);
     let routes = HomeRoutes::new("front").route("front", called, "front");
     let routes = match system {
         System::DialsTheAddress => routes,
@@ -145,29 +191,136 @@ fn run(
     if correlation.get("window_ms").is_none() {
         correlation["window_ms"] = WINDOW_MS.into();
     }
-    let started = Instant::now();
-    let (lines, stderr, bundles) = rt.block_on(async {
-        let specs: Vec<(PathBuf, serde_json::Value)> = cells
-            .iter()
-            .enumerate()
-            .map(|(n, cell)| {
-                let out = dir.join(format!("cell{n}"));
-                let spec = run_spec(cell, &out, ingress, called);
-                (out, spec)
-            })
-            .collect();
-        tokio::task::spawn_blocking({
-            let dir = dir.clone();
-            move || batch(&dir, correlation, &specs, pace)
+    let specs: Vec<(PathBuf, serde_json::Value)> = cells
+        .iter()
+        .enumerate()
+        .map(|(n, cell)| {
+            let out = dir.join(format!("cell{n}"));
+            let spec = run_spec(cell, &out, ingress, called);
+            (out, spec)
         })
-        .await
-        .expect("the batch ran")
+        .collect();
+    let started = Instant::now();
+    let (lines, stderr, bundles) = std::thread::scope(|scope| {
+        scope.spawn(|| probe.pump());
+        let _stop = StopOnDrop(&probe);
+        batch(&dir, correlation, &specs, pace, &mut |line| script(line, &probe, &h))
     });
     let took = started.elapsed();
     rt.block_on(b2bua_harness::settle_until(|| b2bua.is_reaped()));
     drop(b2bua);
     drop(h);
-    Ran { lines, stderr, bundles, took }
+    (Ran { lines, stderr, bundles, took }, probe.answers())
+}
+
+/// Stops its probe's pump when dropped, a panic's unwinding included.
+struct StopOnDrop<'a>(&'a Probe);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
+/// Whether `raw` starts with `start` and its To names `user`.
+fn names(raw: &[u8], start: &str, user: &str) -> bool {
+    let text = String::from_utf8_lossy(raw);
+    text.starts_with(start)
+        && text.lines().any(|l| l.starts_with("To:") && l.contains(&format!(":{user}@")))
+}
+
+/// The last request with `method` the system sent `to` whose To names
+/// `user`, as the harness recorded its sends.
+fn last_sent(h: &Harness, to: SocketAddr, method: &str, user: &str) -> Option<Vec<u8>> {
+    h.wire_entries()
+        .into_iter()
+        .rev()
+        .filter(|entry| entry.to == to)
+        .map(|entry| entry.raw)
+        .find(|raw| names(raw, &format!("{method} "), user))
+}
+
+/// How many of `datagrams` start with `start` and name `user` in their To.
+fn answered(datagrams: &[Vec<u8>], start: &str, user: &str) -> usize {
+    datagrams.iter().filter(|raw| names(raw, start, user)).count()
+}
+
+/// A socket the test plays the system from: what it sends goes to the fixed
+/// called address, and what the called address sends it is kept.
+struct Probe {
+    socket: UdpSocket,
+    called: SocketAddr,
+    answers: Mutex<Vec<Vec<u8>>>,
+    stopped: AtomicBool,
+}
+
+impl Probe {
+    /// How long one wait for a datagram lasts before the pump looks at its
+    /// stop.
+    const POLL: Duration = Duration::from_millis(20);
+
+    fn bind(at: SocketAddr, called: SocketAddr) -> Self {
+        let socket = UdpSocket::bind(at).expect("the probe's socket");
+        socket.set_read_timeout(Some(Self::POLL)).expect("its read timeout");
+        Probe { socket, called, answers: Mutex::default(), stopped: AtomicBool::new(false) }
+    }
+
+    fn addr(&self) -> SocketAddr {
+        self.socket.local_addr().expect("its address")
+    }
+
+    /// Each datagram the probe receives kept, until [`Probe::stop`].
+    fn pump(&self) {
+        let mut buf = vec![0u8; 65_536];
+        while !self.stopped.load(Ordering::SeqCst) {
+            let Ok((len, _)) = self.socket.recv_from(&mut buf) else { continue };
+            self.answers.lock().expect("the answers").push(buf[..len].to_vec());
+        }
+    }
+
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+    }
+
+    /// `datagram` sent to the called address.
+    fn send(&self, datagram: &[u8]) {
+        self.socket.send_to(datagram, self.called).expect("a send to the called address");
+    }
+
+    fn answers(&self) -> Vec<Vec<u8>> {
+        self.answers.lock().expect("the answers").clone()
+    }
+
+    /// Wait, a second at most, until the probe received `count` datagrams.
+    fn await_answers(&self, count: usize) {
+        let until = Instant::now() + Duration::from_secs(1);
+        while self.answers.lock().expect("the answers").len() < count && Instant::now() < until {
+            std::thread::sleep(Self::POLL);
+        }
+    }
+}
+
+/// A new request in the dialog of `request`, one the system sent: an INFO
+/// with a CSeq past it, its one Via the probe at `via`, so its answer comes
+/// back to the probe.
+fn info_in_dialog_of(request: &[u8], via: SocketAddr) -> Vec<u8> {
+    let text = String::from_utf8_lossy(request);
+    let mut lines = vec![format!("INFO {} SIP/2.0", text.split(' ').nth(1).expect("its URI"))];
+    lines.push(format!("Via: SIP/2.0/UDP {via};branch=z9hG4bK-probe-info"));
+    let mut cseq = 0u32;
+    for line in text.lines().skip(1).take_while(|l| !l.is_empty()) {
+        let (name, value) = line.split_once(':').unwrap_or_default();
+        match name.to_ascii_lowercase().as_str() {
+            "from" | "to" | "call-id" | "max-forwards" => lines.push(line.to_string()),
+            "cseq" => {
+                cseq = value.split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(0)
+            }
+            _ => {}
+        }
+    }
+    lines.push(format!("CSeq: {} INFO", cseq + 1));
+    lines.push("Content-Length: 0".to_string());
+    format!("{}\r\n\r\n", lines.join("\r\n")).into_bytes()
 }
 
 /// The run-spec of `cell` into `out`, its callee at the lane's fixed
@@ -200,12 +353,13 @@ enum Pace {
     OneSettledAtATime,
 }
 
-/// What writes the cells' run-spec paths on a batch's stdin, closing it
-/// after the last.
+/// What writes the cells' run-spec paths on a batch's stdin, closing it once
+/// every cell's `cell` line came, so the batch serves until then.
 struct Feeder<'a> {
     stdin: Option<std::process::ChildStdin>,
     paths: &'a [String],
     fed: usize,
+    ended: usize,
 }
 
 impl Feeder<'_> {
@@ -217,7 +371,14 @@ impl Feeder<'_> {
             writeln!(stdin, "{}", self.paths[self.fed]).expect("a cell line");
             self.fed += 1;
         }
-        if self.fed == self.paths.len() {
+    }
+
+    /// `line` read: stdin closed once it is the last cell's `cell` line.
+    fn read(&mut self, line: &serde_json::Value) {
+        if line.get("cell").is_some() {
+            self.ended += 1;
+        }
+        if self.ended == self.paths.len() {
             self.stdin.take();
         }
     }
@@ -237,12 +398,13 @@ impl Feeder<'_> {
 
 /// The batch's protocol lines, its stderr and each cell's bundle once it
 /// ran `specs` (each its bundle and run-spec), fed at `pace`, on a lane
-/// stating `correlation`.
+/// stating `correlation`; `on_line` told each line as it comes.
 fn batch(
     dir: &Path,
     correlation: serde_json::Value,
     specs: &[(PathBuf, serde_json::Value)],
     pace: Pace,
+    on_line: &mut dyn FnMut(&serde_json::Value),
 ) -> (Vec<serde_json::Value>, String, Vec<PathBuf>) {
     let spec = dir.join("batch-spec.json");
     let batch =
@@ -264,15 +426,17 @@ fn batch(
             path.display().to_string()
         })
         .collect();
-    let mut feeder = Feeder { stdin: child.stdin.take(), paths: &paths, fed: 0 };
+    let mut feeder = Feeder { stdin: child.stdin.take(), paths: &paths, fed: 0, ended: 0 };
     feeder.feed(if pace == Pace::AllAtOnce { paths.len() } else { 1 });
     let mut lines: Vec<serde_json::Value> = Vec::new();
     for line in BufReader::new(child.stdout.take().expect("its stdout")).lines() {
         let line: serde_json::Value =
             serde_json::from_str(&line.expect("a line")).expect("a JSON line");
+        on_line(&line);
         if feeder.frees(pace, &line) {
             feeder.feed(1);
         }
+        feeder.read(&line);
         lines.push(line);
     }
     let mut stderr = String::new();
@@ -432,5 +596,85 @@ fn cells_dialling_one_number_take_their_turns_and_each_passes() {
     assert!(
         second_ran < first_ran + i64::try_from(WINDOW_MS).expect("a window in ms"),
         "the second cell's run lasted {second_ran} ms, the first's {first_ran} ms: its wait was charged"
+    );
+}
+
+/// The run-spec path a `key` line (`settled` or `cell`) names, where it is one.
+fn spec_of<'a>(line: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    line.get(key).and_then(|l| l["spec"].as_str())
+}
+
+/// Whether `line` is cell `n`'s `key` line.
+fn is_line_of(line: &serde_json::Value, key: &str, n: usize) -> bool {
+    spec_of(line, key).is_some_and(|spec| spec.ends_with(&format!("cell{n}.spec.json")))
+}
+
+/// The system's BYE sent again once the first cell settled, in its window,
+/// is recorded in that cell alone, an absorbed retransmission that fails
+/// nothing; sent once more after the cell ended, it reaches no cell: the
+/// hold-back answers it 200, the batch logs it with its key, and the cell's
+/// verdict is untouched.
+#[test]
+fn a_bye_sent_again_in_the_window_is_recorded_in_its_cell_and_after_it_is_logged() {
+    let (ran, answers) = run_scripted(
+        "correlated-bye-again",
+        serde_json::json!({ "strategy": "to-user" }),
+        &numbered(["5550151", "5550152", "5550153"]),
+        Pace::AllAtOnce,
+        System::DialsTheAddress,
+        &mut |line, probe, h| {
+            if is_line_of(line, "settled", 0) || is_line_of(line, "cell", 0) {
+                let bye = last_sent(h, probe.called, "BYE", "5550151").expect("the system's BYE");
+                probe.send(&bye);
+            }
+            if is_line_of(line, "cell", 0) {
+                probe.await_answers(1);
+            }
+        },
+    );
+
+    assert_eq!(ran.exits(), [0, 0, 0], "{:?}\n{}", ran.lines, ran.stderr);
+    assert_eq!(ran.recorded(0, "B", "in", "BYE ", "BYE"), 2, "{}", ran.stderr);
+    assert_eq!(answered(&answers, "SIP/2.0 200 OK", "5550151"), 1, "the hold-back's 200");
+    for other in [1, 2] {
+        assert_eq!(ran.recorded(other, "B", "in", "BYE ", "BYE"), 1, "cell {other}");
+    }
+    assert!(
+        ran.stderr.contains("correlated to no cell (released-request), key 5550151: BYE "),
+        "{}",
+        ran.stderr
+    );
+}
+
+/// A new request in the first cell's dialog, in its window, is one its call
+/// does not expect: it fails that cell and no other; sent once more after
+/// the cell ended, it reaches no cell and is logged with its key.
+#[test]
+fn a_new_request_in_the_window_fails_its_cell_alone_and_after_it_is_logged() {
+    let (ran, _) = run_scripted(
+        "correlated-new-request",
+        serde_json::json!({ "strategy": "to-user" }),
+        &numbered(["5550161", "5550162", "5550163"]),
+        Pace::AllAtOnce,
+        System::DialsTheAddress,
+        &mut |line, probe, h| {
+            if is_line_of(line, "settled", 0) || is_line_of(line, "cell", 0) {
+                let bye = last_sent(h, probe.called, "BYE", "5550161").expect("the system's BYE");
+                probe.send(&info_in_dialog_of(&bye, probe.addr()));
+            }
+            if is_line_of(line, "cell", 0) {
+                probe.await_answers(2);
+            }
+        },
+    );
+
+    assert_eq!([ran.exit_of(0), ran.exit_of(1), ran.exit_of(2)], [1, 0, 0], "{}", ran.stderr);
+    assert_eq!(ran.recorded(0, "B", "in", "INFO ", "INFO"), 1);
+    let verdict = std::fs::read_to_string(ran.bundles[0].join("verdict.json")).expect("a verdict");
+    assert!(verdict.contains("INFO"), "{verdict}");
+    assert!(
+        ran.stderr.contains("correlated to no cell (released-request), key 5550161: INFO "),
+        "{}",
+        ran.stderr
     );
 }

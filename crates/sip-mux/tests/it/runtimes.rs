@@ -6,11 +6,13 @@
 
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sip_clock::Clock;
-use sip_mux::{CallRouting, Correlation, EndpointSpec, MuxCore, Role};
+use sip_mux::{
+    CallRouting, Correlation, EndpointSpec, MuxCore, Role, RELEASED_FINAL, RELEASED_REQUEST,
+};
 use sip_net::{BindUdpOpts, SignalingNetwork};
 
 use crate::wire::{call_id, first_line, in_dialog, invite_to_called, recv, response, Request};
@@ -116,7 +118,8 @@ fn run_cell(
 /// The cell ended and its runtime is gone: the system's late 486 to the
 /// caller's INVITE draws its ACK from the caller socket, its retransmitted
 /// BYE draws the 200 again from the called socket, and a new INVITE on the
-/// called leg's Call-ID is held back, reaching nobody.
+/// called leg's Call-ID is held back, reaching nobody; each reaches the
+/// orphan observer, the counters as they were.
 #[test]
 fn a_call_whose_runtime_is_gone_is_still_answered_on_the_batch_runtime() {
     let batch =
@@ -137,6 +140,9 @@ fn a_call_whose_runtime_is_gone_is_still_answered_on_the_batch_runtime() {
     let callers = core.local_addr("127.0.0.1:0".parse().unwrap()).unwrap();
     let called = core.local_addr("127.0.0.2:0".parse().unwrap()).unwrap();
     let system = System::bind();
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let observer = observed.clone();
+    core.on_orphan(move |label, _| observer.lock().unwrap().push(label.to_string()));
 
     let to_called = std::thread::scope(|scope| {
         let core = core.clone();
@@ -159,4 +165,9 @@ fn a_call_whose_runtime_is_gone_is_still_answered_on_the_batch_runtime() {
     assert_eq!(stats.orphan_released.load(Relaxed), 1, "{:?}", stats.samples());
     assert_eq!(stats.late_final_acked.load(Relaxed), 1);
     assert_eq!(stats.late_answered.load(Relaxed), 1);
+    assert_eq!(
+        *observed.lock().unwrap(),
+        [RELEASED_FINAL, RELEASED_REQUEST, "released"],
+        "every arrival no running call takes reaches the observer"
+    );
 }

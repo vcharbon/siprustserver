@@ -93,6 +93,7 @@ pub mod catalogue;
 mod correlation;
 mod datagram;
 mod demux;
+pub use demux::{RELEASED_FINAL, RELEASED_REQUEST};
 mod endpoint;
 mod late_answer;
 mod late_final;
@@ -479,10 +480,13 @@ impl MuxCore {
     }
 
     /// Hand every orphan to `observer` as it is counted, with its reason's
-    /// label (the `reason` of `mux_orphans_total`) and its datagram, in the
-    /// dispatcher, under the socket's registry lock: an observer neither
-    /// blocks nor enters the mux. One observer per mux: a second is refused
-    /// (`false`).
+    /// label (the `reason` of `mux_orphans_total`) and its datagram, and
+    /// every arrival a released call's hold-back answers or absorbs, labelled
+    /// [`RELEASED_REQUEST`] or [`RELEASED_FINAL`] and counted as before: the
+    /// observer sees each datagram no running call takes. It runs in the
+    /// dispatcher, at times under the socket's registry lock: an observer
+    /// neither blocks nor enters the mux. One observer per mux: a second is
+    /// refused (`false`).
     pub fn on_orphan(&self, observer: impl Fn(&str, &[u8]) + Send + Sync + 'static) -> bool {
         self.stats.observe_orphans(Box::new(observer))
     }
