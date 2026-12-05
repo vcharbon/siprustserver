@@ -50,7 +50,8 @@ const RELAY_FIRST_PORT: u16 = 31_000;
 const RELAY_PAIRS: u16 = 8;
 
 /// The runs of this file's tests.
-const RUNS: [&str; 7] = ["shape", "withheld", "early", "g729", "no-media", "events", "shared"];
+const RUNS: [&str; 8] =
+    ["shape", "withheld", "early", "g729", "no-media", "events", "shared", "two-lines"];
 const CELL: &str = "alice-calls-bob-with-media";
 
 /// [`RelayAnchor`], keeping what the relay answered each release; where
@@ -584,4 +585,58 @@ fn two_cells_at_once_on_one_called_address_each_hear_audio_both_ways_on_ports_of
         }
     }
     assert_eq!(locals.len(), 4, "{locals:?}");
+}
+
+/// The media cell written under `dir`, its offer and its answer each
+/// stating a second audio stream after the first.
+fn two_lines(dir: &Path) -> Cell {
+    let from = fixture(CELL);
+    let case = dir.join("two-lines");
+    std::fs::create_dir_all(case.join("resources")).expect("the case's directory");
+    std::fs::copy(from.join("scenario.json"), case.join("scenario.json")).expect("the document");
+    for (resource, port) in [("offer.sdp", 49174), ("answer.sdp", 49176)] {
+        let text = std::fs::read_to_string(from.join("resources").join(resource)).expect("a body");
+        let second = format!("m=audio {port} RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\n");
+        std::fs::write(case.join("resources").join(resource), text + &second).expect("its copy");
+    }
+    (case, shape_lane())
+}
+
+/// The RTP port of every `m=` line the bundle at `out` sent on legs A and B.
+fn sent_ports(out: &Path) -> Vec<u16> {
+    let mut ports = Vec::new();
+    for leg in ["A", "B"] {
+        let path = out.join("recording").join(format!("{leg}.jsonl"));
+        let text = std::fs::read_to_string(&path).expect("the leg's recording");
+        for line in text.lines() {
+            let entry: serde_json::Value = serde_json::from_str(line).expect("a JSON line");
+            if entry["dir"] != "out" {
+                continue;
+            }
+            let raw = entry["raw"].as_str().unwrap_or_default();
+            let media = raw.lines().filter_map(|l| l.strip_prefix("m=audio "));
+            ports.extend(media.filter_map(|rest| rest.split(' ').next()?.parse::<u16>().ok()));
+        }
+    }
+    ports
+}
+
+/// Two media cells at once on one fixed called address, each description
+/// stating two audio streams: every port either cell's descriptions state
+/// is its own, four a cell, eight in all.
+#[test]
+#[ignore = "slow lane: real clock >= 1 s"]
+fn two_cells_at_once_each_state_ports_of_their_own_for_every_stream_of_a_leg() {
+    let called = loopback_ports::free_addresses(&[Kind::Udp]).expect("a free loopback address")[0];
+    let cell = two_lines(&scratch("two-lines-case"));
+    let (cells, bundles, _) =
+        anchored_batch_sharing("two-lines", false, &[cell.clone(), cell], Some(called));
+
+    let mut all = BTreeSet::new();
+    for out in &bundles {
+        let own: BTreeSet<u16> = sent_ports(out).into_iter().collect();
+        assert_eq!(own.len(), 4, "{}: {own:?}", out.display());
+        all.extend(own);
+    }
+    assert_eq!(all.len(), 8, "a port two cells state: {all:?}\n{cells:?}");
 }
