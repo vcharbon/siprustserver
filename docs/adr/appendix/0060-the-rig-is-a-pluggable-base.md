@@ -648,9 +648,10 @@ strategy = "ruri-user"
   fixed called address is refused before it binds: behind a system that keeps the Call-ID, the
   leg back to it would reach the caller's dialog on that socket.
 - **What reaches a cell.** A leg of a running cell's call and a request inside one of its
-  dialogs reach that cell; so does a request of any method on a Call-ID no dialog holds (an
-  OPTIONS outside any dialog, say), where its key names one receiver accepting legs at the address,
-  the cell's called party there. The cell judges it by its own rules, during
+  dialogs reach that cell; so does a request outside any dialog (no To tag, not an ACK), of any
+  method, on a Call-ID no dialog holds and no ended cell's call released (an OPTIONS, say), where
+  its key names one receiver accepting legs at the address, the cell's called party there. The
+  cell judges it by its own rules, during
   its call as in its window: a method a `background` policy of the receiving endpoint states is
   answered by it; a request the call does not expect fails the cell, and no other.
 - **Keys in turn.** Two cells bearing one key never run at once: the second waits before its
@@ -676,11 +677,13 @@ strategy = "ruri-user"
   (<reason>), key <key|none>: <first line>, Call-ID <id>`, the reason the multiplexer's orphan
   label, or `released-request` and `released-final` for a request or a final the hold-back of an
   ended cell's call took (it draws a retransmitted request's final from what the call sent, as
-  the multiplexer does for the load generator). A request bearing no running cell's key (orphan
+  the multiplexer does for the load generator). A request no cell and no hold-back takes (orphan
   `no_header`, `unknown_token`, `stray`, or an INVITE on a released Call-ID) draws the response
   of a UA that knows no such call, so the system's transaction ends at once: a `404` with a To
-  tag to a request outside a dialog, a `481` to one inside a dialog, nothing to an ACK. The
-  other orphans (`early`, `call_id_reuse`, `no_route`) are logged only.
+  tag to a request outside a dialog, a `481` to one inside a dialog, nothing to an ACK. Among
+  them, whatever key it bears, is a request inside a dialog no running cell holds, an ACK, and a
+  request on an ended cell's Call-ID: a late request of a call never reaches the next cell on its
+  number. The other orphans (`early`, `call_id_reuse`, `no_route`) are logged only.
 - **For a pack's author.** The multiplexer's rules (`sip-mux`, "What a user of the mux holds
   to") bind the batch: a key is released not clean, and cools, unless its call ended by completed
   exchanges; one receiver per address per call, the interpreter's claim picking the leg; behind a
