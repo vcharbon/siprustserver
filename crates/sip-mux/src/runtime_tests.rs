@@ -23,14 +23,16 @@ const DATAGRAMS_PER_CALL: u64 = 5;
 
 /// One cell: its own current-thread runtime places one call from a caller
 /// on the shared caller socket to a callee on the shared called socket,
-/// correlated by the relayed header, and hangs it up.
+/// correlated by the relayed header, and hangs it up. A cell of even ordinal
+/// records its wire, and its recorder holds each datagram sent, each taken.
 fn run_cell(core: Arc<MuxCore>, caller: SocketAddr, called: SocketAddr, ordinal: u64) {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(async move {
         let token = format!("cell{ordinal}");
         let routing = CallRouting::new(token.clone()).leg(called, "bob");
+        let record = ordinal.is_multiple_of(2);
         let binder =
-            AgentBinder::mux(Arc::new(core.network(routing)), Clock::system(), RECV, false);
+            AgentBinder::mux(Arc::new(core.network(routing)), Clock::system(), RECV, record);
         binder.seed_ids(ordinal + 1);
         binder.call_id_nonce(&token);
         let alice = binder.agent("alice", &caller.to_string()).await;
@@ -48,6 +50,12 @@ fn run_cell(core: Arc<MuxCore>, caller: SocketAddr, called: SocketAddr, ordinal:
         let mut dialog = call.ack().await;
         bob.receive("ACK").await;
         callflow::hangup(&mut dialog, &bob).await;
+        if record {
+            let entries = binder.recorded_entries();
+            let taken = entries.iter().filter(|entry| entry.delivered).count() as u64;
+            let seen = (entries.len() as u64, taken);
+            assert_eq!(seen, (DATAGRAMS_PER_CALL, DATAGRAMS_PER_CALL), "cell {ordinal}");
+        }
     });
 }
 

@@ -89,6 +89,30 @@ async fn two_endpoints_of_one_call_at_one_address() {
     assert_eq!(scene.core.registry_size(), 0);
 }
 
+/// A further key still cooling after its call ended not ok holds the next
+/// call claiming it back, and that call holds none of its keys meanwhile;
+/// once the hold ended the call binds.
+#[tokio::test(start_paused = true)]
+async fn a_cooling_further_key_holds_its_next_call_back() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    scene.core.release_key("5550602", false);
+    let routing = || CallRouting::new("5550601").key("5550602").leg(called(), "bob");
+    let refused = scene.core.network(routing());
+    let held = refused.bind_udp(BindUdpOpts::new(called(), 16)).await.err().expect("a cooling key");
+    assert_eq!(held.reason, BindErrorReason::HeldBack);
+    assert_eq!(scene.core.registry_size(), 0, "a held-back call holds no key");
+
+    tokio::time::sleep(sip_mux::RELEASE_HOLD + Duration::from_secs(1)).await;
+    let net = scene.core.network(routing());
+    let bob = net.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    let to_second = invite_to_called("5550602", TO, "second@192.0.2.1", "");
+    scene.sut_send(&to_second, called()).await;
+    assert_eq!(call_id(&recv(bob.as_ref()).await), call_id(&to_second));
+    answer_and_hang_up(&scene, bob.as_ref(), &to_second).await;
+    drop(bob);
+    assert_eq!(scene.core.registry_size(), 0);
+}
+
 /// A call whose legs never arrive is reaped with every key it holds: its
 /// numbers route nowhere after, and nothing of it stays registered.
 #[tokio::test(start_paused = true)]

@@ -391,7 +391,7 @@ impl MuxCore {
         self.bound.get(&requested).copied()
     }
 
-    /// Release a from-user `key` as its call ends. A call that ended not ok
+    /// Release a from-user or further `key` as its call ends. A call that ended not ok
     /// may leave a leg outstanding at the SUT, so its key cools for
     /// [`RELEASE_HOLD`]; a clean call leaves none, so its key is free at once.
     pub fn release_key(&self, key: &str, clean: bool) {
