@@ -299,7 +299,8 @@ fn a_via_or_what_a_response_echoes_of_the_nodes_request_is_no_partys() {
     let south_via = format!("SIP/2.0/UDP {HOME_B};branch=z9hG4bKminted");
     let alice_via = format!("SIP/2.0/UDP {ALICE};branch=z9hG4bKcaller");
     let to = "<sip:1555@x>;tag=tag-y";
-    let echo = response((BOB, HOME_B), "180 Ringing", &[south_via.clone()], (&dialled, to));
+    let echo =
+        response((BOB, HOME_B), "180 Ringing", std::slice::from_ref(&south_via), (&dialled, to));
     let relayed = response((HOME_A, ALICE), "180 Ringing", &[south_via, alice_via], (CALL, to));
     let leaks = check().leaks(&[alice.clone(), to_bob, echo, relayed]);
     assert_eq!(
