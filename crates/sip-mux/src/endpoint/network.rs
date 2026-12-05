@@ -26,19 +26,23 @@ impl MuxNetwork {
     /// Release the call's keys, its token and each further key, as the call
     /// ends and before its endpoints drop: once they dropped, the keys are
     /// free to the next bind. `clean`: the call ended with no leg outstanding
-    /// at the system (every leg's exchanges completed), so its keys are free
-    /// at once. Otherwise each key cools for [`RELEASE_HOLD`](crate::RELEASE_HOLD):
-    /// a bind claiming one meanwhile is refused `HeldBack`, so a new leg the
+    /// at the system (every leg's exchanges completed), so it cools none of
+    /// them, and a cooling another release started on one of them lasts to
+    /// its deadline. Otherwise each key cools for
+    /// [`RELEASE_HOLD`](crate::RELEASE_HOLD) from now, under one deadline: a
+    /// bind claiming one meanwhile is refused `HeldBack`, so a new leg the
     /// system dials late for this call reaches no later call. A call refused
-    /// its keys and never granted them releases nothing: they are another
-    /// call's.
+    /// its keys and never granted them cools none: they are another call's.
     pub fn release_keys(&self, clean: bool) {
+        if clean {
+            return;
+        }
         let refused = self.key_bind.refused.load(Ordering::Relaxed);
         if refused && !self.key_bind.granted.load(Ordering::Relaxed) {
             return;
         }
         let keys = std::iter::once(&self.token).chain(&self.keys).map(String::as_str);
-        self.core.release(keys, clean);
+        self.core.cool(keys);
     }
 
     /// Duplicate and hold back the datagrams this network's endpoints send

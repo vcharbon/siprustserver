@@ -57,7 +57,9 @@
 //!   [`MuxCore::release_key`] for one); a bind claiming it meanwhile fails
 //!   with `BindErrorReason::HeldBack`, checked under the registry lock in the
 //!   step that would claim it. A key whose call ended clean is reusable at
-//!   once;
+//!   once; a cooling ends at its deadline, which no call's clean
+//!   [`MuxNetwork::release_keys`] moves, while [`MuxCore::release_key`],
+//!   for a key one call alone holds, ends it when clean;
 //! - a released Call-ID keeps, for the same hold, the finals its agent sent:
 //!   a retransmitted request draws its final again (`late_answer`).
 //!
@@ -419,23 +421,25 @@ impl MuxCore {
         self.bound.get(&requested).copied()
     }
 
-    /// Release a from-user or further `key` as its call ends. A call that ended not ok
-    /// may leave a leg outstanding at the SUT, so its key cools for
-    /// [`RELEASE_HOLD`]; a clean call leaves none, so its key is free at once.
+    /// Release a from-user or further `key` as the one call holding it ends.
+    /// A call that ended not ok may leave a leg outstanding at the SUT, so its
+    /// key cools for [`RELEASE_HOLD`]; a clean call leaves none, so its
+    /// release ends the key's cooling and the key is free at once.
     pub fn release_key(&self, key: &str, clean: bool) {
-        self.release([key], clean);
+        if clean {
+            self.cooling.lock().unwrap().remove(key);
+        } else {
+            self.cool([key]);
+        }
     }
 
-    /// [`release_key`](Self::release_key) for each of `keys`, under one lock.
-    pub(crate) fn release<'a>(&self, keys: impl IntoIterator<Item = &'a str>, clean: bool) {
+    /// Cool each of `keys` for [`RELEASE_HOLD`] from now, under one lock and
+    /// one deadline.
+    pub(crate) fn cool<'a>(&self, keys: impl IntoIterator<Item = &'a str>) {
         let mut g = self.cooling.lock().unwrap();
         let deadline = Instant::now() + RELEASE_HOLD;
         for key in keys {
-            if clean {
-                g.remove(key);
-            } else {
-                g.insert(key.to_string(), deadline);
-            }
+            g.insert(key.to_string(), deadline);
         }
     }
 

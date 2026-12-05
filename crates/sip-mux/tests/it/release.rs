@@ -1,7 +1,7 @@
 //! What a call's release leaves cooling: a key a call released not clean
 //! holds every bind claiming it back until the hold passed, whatever a clean
-//! release did meanwhile, and the leg the system dials late on it reaches no
-//! call.
+//! release of a call's keys did meanwhile, and the leg the system dials late
+//! on it reaches no call. The one-key release ends a cooling when clean.
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
@@ -97,4 +97,16 @@ async fn a_call_released_not_clean_then_clean_keeps_its_cooling() {
     failed.release_keys(true);
     drop((bob, failed));
     cools_until_the_hold_passed(&scene).await;
+}
+
+/// The one-key release, as the load generator calls it for the one call
+/// holding the key: released not clean, the key cools; released clean after,
+/// the cooling ends and a call binds the key and takes its leg at once.
+#[tokio::test(start_paused = true)]
+async fn a_clean_one_key_release_ends_its_cooling() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    scene.core.release_key(KEY, false);
+    held_back(&scene, KEY).await;
+    scene.core.release_key(KEY, true);
+    takes_a_leg(&scene, CallRouting::new(KEY), KEY).await;
 }
