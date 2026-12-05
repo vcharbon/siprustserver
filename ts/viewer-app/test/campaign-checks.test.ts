@@ -1,7 +1,8 @@
 /**
  * A case's checks as its details list them: the list of the newest run that
  * judged the case, each check marked per lane by its own failures only, the
- * failures no listed check owns after.
+ * failures no listed check owns after; a gate whose line a lane's stated
+ * lines lack marked not requested there.
  */
 import { describe, expect, it } from "vitest"
 import type { Campaign, CampaignCheck, CampaignChecked, CampaignResult } from "../src/api.ts"
@@ -133,6 +134,35 @@ describe("a case's check list", () => {
       ["call", "timing", { x: "failure", y: "pass" }],
       ["call", "verdict", { x: "pass", y: "failure" }]
     ])
+  })
+
+  it("marks a gate not requested, never passed, on a lane whose stated lines hold none of the gate's", () => {
+    const CLEANUP = at(null, "post-run cleanup", "sut.reaped", "reaped", "every call removed")
+    const checked = [...LISTED, CLEANUP]
+    const line = (name: string) => ({ name, source: "s", answer: "pass" as const, message: null, detail: null, informative: false, waived: false })
+    const stating = (outcome: CampaignResult["outcome"], names: readonly string[]): CampaignResult => ({
+      ...result(outcome),
+      lines: names.map(line)
+    })
+    const list = checkList(
+      view({
+        id: 2,
+        checked,
+        lanes: [
+          lane("unread", [stating("pass", ["call", "rfc-audit"])]),
+          lane("read", [stating("pass", ["call", "cleanup", "rfc-audit"])]),
+          lane("unstated", [result("pass")]),
+          lane("unaudited", [stating("pass", ["call", "cleanup"])])
+        ]
+      }),
+      "c",
+      ["unread", "read", "unstated", "unaudited"]
+    )
+    expect(list.rows.map((r) => [r.anchor, r.marks]).slice(-2)).toEqual([
+      ["rfc", { unread: "pass", read: "pass", unstated: "pass", unaudited: "not-requested" }],
+      ["post-run cleanup", { unread: "not-requested", read: "pass", unstated: "pass", unaudited: "pass" }]
+    ])
+    expect(list.rows.slice(0, -2).every((r) => Object.values(r.marks).every((mark) => mark === "pass"))).toBe(true)
   })
 
   it("reads the list in the run whose marks it shows, not a newer run that judged nothing", () => {

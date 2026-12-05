@@ -2492,6 +2492,7 @@ tr.rule-unrostered td {
 .cp-dot.failure { color: var(--nok); background: var(--nok-bg) !important; }
 .cp-dot.error { color: var(--warn); background: var(--warn-bg) !important; }
 .cp-dot.none { color: var(--mute); background: var(--none-bg) !important; }
+.cp-dot.not-requested { color: var(--mute); background: var(--none-bg) !important; font-weight: 400; }
 .cp-small { font-size: 11px !important; }
 
 .cp-card { border: 2px solid var(--nok); border-radius: 10px; padding: 10px 12px; margin: 8px 0; background: var(--panel); }

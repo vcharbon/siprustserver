@@ -12,7 +12,7 @@ import { type JSX, useState } from "react"
 import type { Campaign } from "../api.ts"
 import { resultOf, statusOf } from "../campaign-facets.ts"
 import { attemptLines } from "../campaign-attempts.ts"
-import { checkList } from "../campaign-checks.ts"
+import { checkList, type Mark } from "../campaign-checks.ts"
 import { exclusionsOf } from "../campaign-tags.ts"
 import { CaseReplay } from "./CampaignLaunch.tsx"
 import { MediaChip } from "./MediaChip.tsx"
@@ -23,6 +23,9 @@ import { sourceLines } from "../source-lines.ts"
 const LATEST = 12
 
 const MARK: Readonly<Record<Verdict, string>> = { pass: "✓", stated: "≈", failure: "✗", error: "!", none: "—" }
+
+/** How a check's mark reads on a lane: a run's verdict's glyph, or `not requested` where its lane read no source for it. */
+const CHECK_MARK: Readonly<Record<Mark, string>> = { pass: MARK.pass, failure: MARK.failure, none: MARK.none, "not-requested": "not requested" }
 
 /** A run's column head: its id, a partial run's marked with `°` and its scope as the tooltip. */
 const RunHead = ({ id, scope }: { readonly id: number; readonly scope: string | null }): JSX.Element => (
@@ -188,7 +191,7 @@ export const CaseHistory = ({ view, caseId, lanes, onClose, onDelta }: {
                     </td>
                     {lanes.map((lane) => (
                       <td key={lane}>
-                        <span className={`cp-dot ${row.marks[lane]}`}>{MARK[row.marks[lane] ?? "none"]}</span>
+                        <span className={`cp-dot ${row.marks[lane]}`}>{CHECK_MARK[row.marks[lane] ?? "none"]}</span>
                       </td>
                     ))}
                   </tr>
