@@ -51,7 +51,7 @@ const basicCall = (title: string, note: string, callee: string, by: Leg): CallCe
   const ringing = provisional(flow, { from: reached, ms: 20 }, 180)
   const call = answer(flow, { from: ringing.sent, ms: 40 }, descriptions.of("callee", { version: 1, direction: "sendrecv" }))
   hangUp(flow, { from: by === "A" ? call.answered : call.acked, ms: BYE_AFTER_MS }, by)
-  return { title, note, flow, descriptions, talks: talksOf(call.answered, call.acked), callee }
+  return { title, note, flow, descriptions, talks: talksOf(call.answered, call.acked) }
 }
 
 export default [

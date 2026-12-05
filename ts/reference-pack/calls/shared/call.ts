@@ -323,22 +323,28 @@ export const streamOf = (talk: Talk): MediaStream => {
   }
 }
 
-/** What a cell of this directory's calls states: its called party is {@link CALLEE} unless it names the one its INVITE dials. */
+/** What a cell of this directory's calls states. */
 export interface CallCell {
   readonly title: string
   readonly note: string
   readonly flow: CallFlow
   readonly descriptions: Descriptions
   readonly talks: ReadonlyArray<Talk>
-  readonly callee?: string
+}
+
+/** The called party the first INVITE of `flow` dials (its To, as {@link dial} states it), {@link CALLEE} where it sends none. */
+const calleeOf = (flow: CallFlow): string => {
+  const to = flow.steps.find((step) => step.op === "send" && step.msg.method === "INVITE")?.msg.to
+  return typeof to === "object" && to !== null && "frozen" in to ? String(to.frozen) : CALLEE
 }
 
 /**
- * The cell of `call`: its document with its media where it talks (signalling and media asked
- * for), else its signalling alone, claiming the one call record the system writes of the call.
+ * The cell of `call`: its document, whose called party is the one its INVITE dials, with its
+ * media where it talks (signalling and media asked for), else its signalling alone, claiming the
+ * one call record the system writes of the call.
  */
 export const cellOf = (call: CallCell): CompiledCell.CompiledCell => {
-  const document = callDocumentOf({ title: call.title, caller: CALLER, callee: call.callee ?? CALLEE, note: call.note }, call.flow.steps)
+  const document = callDocumentOf({ title: call.title, caller: CALLER, callee: calleeOf(call.flow), note: call.note }, call.flow.steps)
   const talks = call.talks.length > 0
   return {
     id: idOf(call.title),
