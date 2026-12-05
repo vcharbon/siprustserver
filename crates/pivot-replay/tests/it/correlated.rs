@@ -21,8 +21,11 @@ use loopback_ports::Kind;
 use scenario_harness::Harness;
 use sip_clock::Clock;
 use sip_net::{RealSignalingNetwork, SignalingNetwork};
+use sip_net_testkit::RecordingSignalingNetwork;
 
 use crate::plain_batch::{answers, fixture, scratch};
+
+mod outside_dialog;
 
 /// The window each test's lane states, short of the 64·T1 default.
 const WINDOW_MS: u64 = 300;
@@ -36,11 +39,18 @@ enum System {
     KeepsTheRequestUri,
 }
 
-/// One cell of a batch: its fixture, and the number its callee is bound to
-/// where the fixture dials a number.
+/// One cell of a batch: its case, and the number its callee is bound to
+/// where the case dials a number.
 struct Cell {
-    fixture: &'static str,
+    case: PathBuf,
     callee: Option<&'static str>,
+}
+
+impl Cell {
+    /// A cell of the fixture `name`.
+    fn of(name: &str, callee: Option<&'static str>) -> Self {
+        Cell { case: fixture(name), callee }
+    }
 }
 
 /// What a batch left: its protocol lines, its stderr, each cell's bundle and
@@ -116,6 +126,18 @@ impl Ran {
             .count()
     }
 
+    /// The recording's instant, in µs, of the first message cell `n`'s leg
+    /// `leg` recorded going `dir` whose first line starts with `start`.
+    fn first_at(&self, n: usize, leg: &str, dir: &str, start: &str) -> Option<u64> {
+        let path = self.bundles[n].join("recording").join(format!("{leg}.jsonl"));
+        let text = std::fs::read_to_string(&path).ok()?;
+        text.lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("a JSON line"))
+            .filter(|entry| entry["dir"] == dir)
+            .find(|entry| entry["raw"].as_str().is_some_and(|raw| raw.starts_with(start)))
+            .and_then(|entry| entry["at_us"].as_u64())
+    }
+
     /// Whether each cell wrote one `settled` line, before its `cell` line.
     fn each_settled_before_its_cell_line(&self) -> bool {
         let spec_of = |key: &str, line: &serde_json::Value| {
@@ -165,6 +187,21 @@ fn run_scripted(
     system: System,
     script: &mut dyn FnMut(&serde_json::Value, &Probe, &Harness),
 ) -> (Ran, Vec<Vec<u8>>) {
+    run_driven(name, correlation, cells, pace, system, script, &|_, _| {})
+}
+
+/// [`run_scripted`], with `during` run beside the batch from its start, on a
+/// thread of its own, until it returns or the batch ended, told the probe
+/// and what the system sent so far.
+fn run_driven(
+    name: &str,
+    correlation: serde_json::Value,
+    cells: &[Cell],
+    pace: Pace,
+    system: System,
+    script: &mut dyn FnMut(&serde_json::Value, &Probe, &Harness),
+    during: &(dyn Fn(&Probe, &RecordingSignalingNetwork) + Sync),
+) -> (Ran, Vec<Vec<u8>>) {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
     let net: Arc<dyn SignalingNetwork> = Arc::new(RealSignalingNetwork::new());
     let h = Harness::with_network_and_clock(
@@ -201,8 +238,10 @@ fn run_scripted(
         })
         .collect();
     let started = Instant::now();
+    let wire = h.recording();
     let (lines, stderr, bundles) = std::thread::scope(|scope| {
         scope.spawn(|| probe.pump());
+        scope.spawn(|| during(&probe, &wire));
         let _stop = StopOnDrop(&probe);
         batch(&dir, correlation, &specs, pace, &mut |line| script(line, &probe, &h))
     });
@@ -232,7 +271,17 @@ fn names(raw: &[u8], start: &str, user: &str) -> bool {
 /// The last request with `method` the system sent `to` whose To names
 /// `user`, as the harness recorded its sends.
 fn last_sent(h: &Harness, to: SocketAddr, method: &str, user: &str) -> Option<Vec<u8>> {
-    h.wire_entries()
+    last_on(&h.recording(), to, method, user)
+}
+
+/// [`last_sent`], read on the harness's recording `wire`.
+fn last_on(
+    wire: &RecordingSignalingNetwork,
+    to: SocketAddr,
+    method: &str,
+    user: &str,
+) -> Option<Vec<u8>> {
+    sip_net_testkit::audit_wire_entries(&wire.channel().snapshot())
         .into_iter()
         .rev()
         .filter(|entry| entry.to == to)
@@ -280,6 +329,10 @@ impl Probe {
 
     fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
+    }
+
+    fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
     }
 
     /// `datagram` sent to the called address.
@@ -334,7 +387,7 @@ fn run_spec(cell: &Cell, out: &Path, ingress: SocketAddr, called: SocketAddr) ->
         run["identities"] = serde_json::json!({ "callee": { "e164": number } });
     }
     serde_json::json!({
-        "case": fixture(cell.fixture),
+        "case": cell.case,
         "out_dir": out,
         "lane": {
             "kind": "hosted", "name": "standing", "ingress": ingress.to_string(),
@@ -448,12 +501,12 @@ fn batch(
 
 /// Three cells, each dialling a number of its own.
 fn numbered(numbers: [&'static str; 3]) -> [Cell; 3] {
-    numbers.map(|number| Cell { fixture: "alice-dials-a-number", callee: Some(number) })
+    numbers.map(|number| Cell::of("alice-dials-a-number", Some(number)))
 }
 
 /// Three cells, each dialling the one same party.
 fn alike() -> [Cell; 3] {
-    std::array::from_fn(|_| Cell { fixture: "alice-calls-bob", callee: None })
+    std::array::from_fn(|_| Cell::of("alice-calls-bob", None))
 }
 
 /// `ran`'s three cells passed with their calls up at one instant, and no
@@ -569,10 +622,7 @@ fn a_cell_in_its_window_frees_its_place_so_the_batch_pays_one_window_at_its_tail
 /// second's run lasts as the first's did.
 #[test]
 fn cells_dialling_one_number_take_their_turns_and_each_passes() {
-    let cells = [
-        Cell { fixture: "alice-calls-bob", callee: None },
-        Cell { fixture: "alice-calls-bob", callee: None },
-    ];
+    let cells = [Cell::of("alice-calls-bob", None), Cell::of("alice-calls-bob", None)];
     let ran = run(
         "correlated-in-turn",
         serde_json::json!({ "strategy": "to-user" }),
@@ -692,10 +742,7 @@ fn a_cell_held_back_on_a_key_cooling_after_a_failed_cell_runs_once_it_cooled_unc
     let (ran, _) = run_scripted(
         "correlated-cooling",
         serde_json::json!({ "strategy": "to-user" }),
-        &[
-            Cell { fixture: "alice-calls-bob", callee: None },
-            Cell { fixture: "alice-calls-bob", callee: None },
-        ],
+        &[Cell::of("alice-calls-bob", None), Cell::of("alice-calls-bob", None)],
         Pace::AllAtOnce,
         System::DialsTheAddress,
         &mut |line, probe, h| {
