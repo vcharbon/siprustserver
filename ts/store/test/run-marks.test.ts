@@ -118,4 +118,14 @@ describe("the lane hash", () => {
     expect(RunIdentity.laneHash("real", knobs, ["scripted"])).not.toBe(plain)
     expect(RunIdentity.laneHash("real", knobs, ["b", "a"])).toBe(RunIdentity.laneHash("real", knobs, ["a", "b"]))
   })
+
+  it("of a run handed no preparer parameter is the knobs' alone, and one handed others never shares it", () => {
+    const knobs = { startsPerSecond: 10, batchSize: 4000, memoryMax: "1G" }
+    const plain = RunIdentity.laneHash("real", knobs)
+    const config = RunIdentity.laneHash("real", knobs, [], { config: "generated.toml" })
+    expect(RunIdentity.laneHash("real", knobs, [], {})).toBe(plain)
+    expect(config).not.toBe(plain)
+    expect(RunIdentity.laneHash("real", knobs, [], { config: "other.toml" })).not.toBe(config)
+    expect(RunIdentity.laneHash("real", knobs, [], { b: "2", a: "1" })).toBe(RunIdentity.laneHash("real", knobs, [], { a: "1", b: "2" }))
+  })
 })

@@ -21,7 +21,7 @@ import * as CampaignArgs from "../src/commands/campaign-args.js"
 import * as RequestCommand from "../src/commands/request.js"
 import type { CliFacts } from "../src/facts.js"
 import { triageFlags, type TriageInput } from "../src/flags.js"
-import { cutAndReplayOptionsOf, optionsOf, replayOptionsOf, requestOptionsOf } from "../src/options.js"
+import { cutAndReplayOptionsOf, optionsOf, paramsRefusal, replayOptionsOf, requestOptionsOf } from "../src/options.js"
 
 const FACTS: CliFacts = {
   defaultLane: "paused",
@@ -190,6 +190,31 @@ describe("a request replay's knobs", () => {
     const onPaused = await parse<TriageInput>(triageFlags(FACTS), [], (input) => requestOptionsOf(input, row("paused", {})))
     expect(knobs(onPaused)).toEqual(GENERIC)
   })
+
+  it("hands the preparer the row's params, each the line states over the row's", async () => {
+    const stated = { ...ROW, params: { config: "generated.toml", level: "low" } }
+    const asRow = await parse<TriageInput>(triageFlags(FACTS), [], (input) => requestOptionsOf(input, row("wall", stated)))
+    expect(asRow.params).toEqual({ config: "generated.toml", level: "low" })
+    const over = await parse<TriageInput>(triageFlags(FACTS), ["--param", "config=other.toml"], (input) => requestOptionsOf(input, row("wall", stated)))
+    expect(over.params).toEqual({ config: "other.toml", level: "low" })
+    const none = await parse<TriageInput>(triageFlags(FACTS), [], (input) => requestOptionsOf(input, row("wall", ROW)))
+    expect(none.params).toBeUndefined()
+  })
+})
+
+describe("a replay line's preparer params", () => {
+  it("are the --param pairs it states, a value holding = and an empty one included; none where it states none", async () => {
+    const options = await parse<TriageInput>(triageFlags(FACTS), ["--param", "config=a=b.toml", "--param", "tag="], replayOptionsOf)
+    expect(options.params).toEqual({ config: "a=b.toml", tag: "" })
+    expect((await parse<TriageInput>(triageFlags(FACTS), [], replayOptionsOf)).params).toBeUndefined()
+  })
+
+  it("are refused where one is not key=value or names a key twice", () => {
+    expect(paramsRefusal({ param: ["config=a", "tag=b"] })).toBeNull()
+    expect(paramsRefusal({ param: ["config"] })).toBe("--param config: not key=value, the key a letter or _ then letters, digits, _ or -")
+    expect(paramsRefusal({ param: ["=a"] })).toBe("--param =a: not key=value, the key a letter or _ then letters, digits, _ or -")
+    expect(paramsRefusal({ param: ["config=a", "config=b"] })).toBe("--param config is stated twice")
+  })
 })
 
 describe("a request created on the command line", () => {
@@ -213,5 +238,11 @@ describe("a request created on the command line", () => {
   it("carries the generic defaults on a lane that states none", async () => {
     const knobs = await created(["--lane", "paused", "--capture", "a.pcap.gz"])
     expect([knobs.concurrency, knobs.batchSize, knobs.startsPerSecond]).toEqual(GENERIC)
+  })
+
+  it("carries the preparer params the line states, and none where it states none", async () => {
+    const knobs = await created(["--lane", "wall", "--capture", "a.pcap.gz", "--param", "config=generated.toml"])
+    expect(knobs.params).toEqual({ config: "generated.toml" })
+    expect((await created(["--lane", "wall", "--capture", "a.pcap.gz"])).params).toBeUndefined()
   })
 })

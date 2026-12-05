@@ -398,11 +398,19 @@ export const batch = Effect.fn("Replay.batch")(function*(request: BatchRequest) 
   const env = yield* interpreterEnv(options.memoryMax, merged)
   const limits = yield* ceilings(options)
   const hosting = yield* LaneHosting.Service
+  const params = options.params ?? {}
+  if (cells.length > 0 && hosting.prepare === undefined && Object.keys(params).length > 0) {
+    return yield* new LaneHosting.LaneUnready({
+      lane: options.lane,
+      detail: `no preparer prepares its batches, so the parameters ${Object.keys(params).join(", ")} go to none`
+    })
+  }
   const sutVariables = cells.length === 0 || hosting.prepare === undefined
     ? undefined
     : yield* hosting.prepare(options.lane, {
       under: path.join(runtime, `prepare-${options.lane}`),
-      cells: cells.map((entry) => ({ id: entry.caseId, case: entry.cell.case }))
+      cells: cells.map((entry) => ({ id: entry.caseId, case: entry.cell.case })),
+      ...(Object.keys(params).length === 0 ? {} : { params })
     })
   const stopping = stop === undefined ? Effect.succeed(false) : Deferred.isDone(stop)
 
@@ -698,7 +706,7 @@ const openRows = Effect.fn("Replay.openRows")(function*(
     startsPerSecond: limits.starts,
     maxSpanSeconds: options.selection.maxSpanSeconds ?? null,
     memoryMax: options.memoryMax
-  }, options.forced ?? [])
+  }, options.forced ?? [], options.params ?? {})
   const opening = plans.map((plan) => ({
     capture: plan.capture,
     lane: options.lane,

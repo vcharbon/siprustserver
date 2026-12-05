@@ -36,6 +36,21 @@ describe("a preparer", () => {
     })
   })
 
+  it("takes a stated parameter its [params] declares a string of, and refuses any other", () => {
+    const declaring = Result.getOrThrow(Preparer.parse("preparers/config/preparer.toml", [
+      manifest("config", ["runner"]),
+      `[params]`,
+      `config = ""`,
+      `retries = 2`,
+      ``
+    ].join("\n")))
+    expect(Preparer.paramsRefusalOf(declaring, {})).toBeUndefined()
+    expect(Preparer.paramsRefusalOf(declaring, { config: "generated.toml" })).toBeUndefined()
+    expect(Preparer.paramsRefusalOf(declaring, { config: "generated.toml", confg: "x" })).toBe("confg: the preparer's [params] declares no confg")
+    expect(Preparer.paramsRefusalOf(declaring, { retries: "3" })).toBe("retries: the preparer's [params] states a number, a stated parameter is a string")
+    expect(Preparer.paramsRefusalOf(Result.getOrThrow(parsed("bare", ["runner"])), { config: "x" })).toBe("config: the preparer's [params] declares no config")
+  })
+
   it("states the system's variables one NAME=value a line, a blank or comment line aside", () => {
     expect(variablesOf("# the system's file\nCONFIG=/a b=c\n\nLEVEL=\n")).toEqual({ variables: { CONFIG: "/a b=c", LEVEL: "" } })
     expect(variablesOf("CONFIG /a\n")).toEqual({ bad: "CONFIG /a" })

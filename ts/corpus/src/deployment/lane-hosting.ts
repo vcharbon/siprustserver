@@ -117,12 +117,18 @@ export interface Interface {
   /**
    * Prepares the lane's system for one batch of a capture replay from the
    * cells it runs, each its case id and its case directory, working under
-   * `under`: the variables its SUT is stood with, `undefined` where it
-   * prepares nothing. Absent, no lane is prepared.
+   * `under`, with the parameters the replay states (`params`): the variables
+   * its SUT is stood with, `undefined` where it prepares nothing. A parameter
+   * the lane's preparation takes no such one of refuses the batch. Absent, no
+   * lane is prepared, and a replay stating a parameter is refused.
    */
   readonly prepare?: (
     lane: string,
-    batch: { readonly under: string; readonly cells: ReadonlyArray<PreparedCell> }
+    batch: {
+      readonly under: string
+      readonly cells: ReadonlyArray<PreparedCell>
+      readonly params?: Readonly<Record<string, string>>
+    }
   ) => Effect.Effect<Readonly<Record<string, string>> | undefined, LaneUnready | LaneUnstated>
   /** Why the lane cannot be driven on this box now, naming what fixes it; `null` where it can. */
   readonly preflight: (lane: string) => Effect.Effect<string | null, LaneUnstated>

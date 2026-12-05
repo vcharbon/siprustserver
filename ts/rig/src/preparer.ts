@@ -42,6 +42,22 @@ export interface Preparer extends Schema.Schema.Type<typeof Preparer> {}
 /** The bound of `preparer`'s `prepare`, in milliseconds. */
 export const prepareMsOf = (preparer: Preparer): number => (preparer.timeouts?.prepare_s ?? DEFAULT_PREPARE_S) * 1000
 
+/**
+ * Why the parameters a replay states for `preparer` do not hold against its
+ * manifest's `[params]` (`<key>: …`): a key it does not declare, or one whose
+ * default is no string, a stated parameter being one; `undefined` where they
+ * hold.
+ */
+export const paramsRefusalOf = (preparer: Preparer, stated: Readonly<Record<string, string>>): string | undefined => {
+  const declared = preparer.params ?? {}
+  for (const key of Object.keys(stated)) {
+    if (!Object.hasOwn(declared, key)) return `${key}: the preparer's [params] declares no ${key}`
+    const value = declared[key]
+    if (typeof value !== "string") return `${key}: the preparer's [params] states ${Array.isArray(value) ? "a list" : `a ${typeof value}`}, a stated parameter is a string`
+  }
+  return undefined
+}
+
 /** The preparer manifest `file` holds as `text`, or why it is none. */
 export const parse = parseWith(Preparer, (manifest) => (manifest.needs.length === 0 ? "needs: names no part kind" : undefined))
 

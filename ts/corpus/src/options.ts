@@ -30,6 +30,8 @@ export interface Options {
   readonly strictCensus?: boolean
   /** What the lane lacks of what a capture replay needs, where the replay was forced onto it. */
   readonly forced?: ReadonlyArray<string>
+  /** The parameters a replay hands its lane's preparer for each batch (`LaneHosting` `prepare`); none where absent. */
+  readonly params?: Readonly<Record<string, string>>
 }
 
 /**

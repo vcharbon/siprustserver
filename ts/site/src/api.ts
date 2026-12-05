@@ -1068,7 +1068,9 @@ export const RequestCreateRequest = Schema.Struct({
     batchSize: Schema.optional(Schema.Number),
     memoryMax: Schema.optional(Schema.String),
     startsPerSecond: Schema.optional(Schema.Number),
-    cleanup: Schema.optional(Schema.Boolean)
+    cleanup: Schema.optional(Schema.Boolean),
+    /** The parameters each job of the request hands its lane's preparer, kept on the request's row; a key the preparer does not declare fails the job's batches. */
+    params: Schema.optional(Schema.Record(Schema.String, Schema.String))
   }))
 })
 

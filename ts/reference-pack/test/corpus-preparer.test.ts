@@ -11,7 +11,12 @@
  * own output, where the runner then appends the call's record over the one
  * its lane's `cdr-file` part names, and, for each cell, a partial overlay naming the cell's case
  * on the dial of each of its calls, `X-Prepared-Case`, which the runner's
- * capture holds. With the file `unrunnable` in its directory it states every
+ * capture holds, and its param `tag` on that dial as `X-Prepared-Tag`: the
+ * manifest's `stamped`, a request's kept on its row (`siprig-request create
+ * --param`) on each replay and job of it, a restart's included, the replay
+ * line's over the request's. A param it does not declare fails the replay,
+ * and so does a param on a lane it is not wired on, each naming the param.
+ * With the file `unrunnable` in its directory it states every
  * cell not runnable, and the cell is skipped with its reason; with `fail`
  * it exits 1, and the replay fails naming its last line.
  *
@@ -31,6 +36,7 @@ import { hostedWorkspace, writtenUnder } from "./hosted-workspace.ts"
 
 const CAPTURE = "basic-call.pcapng"
 const HEADER = "X-Prepared-Case"
+const TAG = "X-Prepared-Tag"
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "corpus-preparer-"))
 const placed = { workspace: path.join(work, "ws"), database: await scratch("corpus_preparer_test") }
 const written = writtenUnder(work, "runner")
@@ -41,6 +47,8 @@ const STAMP = {
     `schema = "preparer.v1"`,
     `name = "stamp"`,
     `needs = ["b2bua-runner"]`,
+    `[params]`,
+    `tag = "stamped"`,
     `[run]`,
     `prepare = "./prepare"`,
     ``
@@ -60,7 +68,7 @@ const STAMP = {
     `    continue`,
     `  }`,
     `  const calls = JSON.parse(fs.readFileSync(path.join(cell.case, "scenario.json"), "utf8")).calls`,
-    `  const headers = Object.fromEntries(calls.map((call) => [call.id, { "${HEADER}": cell.id }]))`,
+    `  const headers = Object.fromEntries(calls.map((call) => [call.id, { "${HEADER}": cell.id, "${TAG}": context.params.tag }]))`,
     `  fs.writeFileSync(path.join(out, "overlays", cell.id + ".json"), JSON.stringify({ call_headers: headers }))`,
     `}`,
     ``
@@ -100,6 +108,50 @@ describe.skipIf(!served || skipping)("a preparer wired on a lane of a capture re
     expect(replayed.status, replayed.said).toBe(0)
     expect(holds(path.join(placed.workspace, "runs", "_runtime", "prepare-reference", "prepared.cdr.jsonl"), `"call_ref"`)).toBe(true)
     expect(holds(written.capture, `${HEADER}: basic-call-1`)).toBe(true)
+    expect(holds(written.capture, `${TAG}: stamped`)).toBe(true)
+  })
+
+  it("hands it the params a request keeps on its row, each one the replay's line states over them", () => {
+    const asked = base(placed, "request-cli.ts", "create", "--lane", "reference", "--capture", CAPTURE, "--param", "tag=requested")
+    expect(asked.status, asked.said).toBe(0)
+    const request = /^request (\d+):/m.exec(asked.said)![1]!
+    const replayed = base(placed, "replay-cli.ts", "--request", request)
+    expect(replayed.status, replayed.said).toBe(0)
+    expect(holds(written.capture, `${TAG}: requested`)).toBe(true)
+    const over = base(placed, "replay-cli.ts", "--request", request, "--param", "tag=overridden")
+    expect(over.status, over.said).toBe(0)
+    expect(holds(written.capture, `${TAG}: overridden`)).toBe(true)
+  })
+
+  it("hands a request's params to each job of it, a restart's included", () => {
+    const asked = base(placed, "request-cli.ts", "create", "--lane", "reference", "--capture", CAPTURE, "--param", "tag=jobbed")
+    expect(asked.status, asked.said).toBe(0)
+    const request = /^request (\d+):/m.exec(asked.said)![1]!
+    const started = base(placed, "job-cli.ts", "start", "replay", "--request", request)
+    expect(started.status, started.said).toBe(0)
+    const job = /^job (\d+): replay of request/m.exec(started.said)![1]!
+    const waited = base(placed, "job-cli.ts", "wait", job)
+    expect(waited.status, waited.said).toBe(0)
+    expect(holds(written.capture, `${TAG}: jobbed`)).toBe(true)
+    fs.rmSync(written.capture)
+    const restarted = base(placed, "job-cli.ts", "restart", job, "--again")
+    expect(restarted.status, restarted.said).toBe(0)
+    const again = /^job (\d+): replay of request/m.exec(restarted.said)![1]!
+    const rewaited = base(placed, "job-cli.ts", "wait", again)
+    expect(rewaited.status, rewaited.said).toBe(0)
+    expect(holds(written.capture, `${TAG}: jobbed`)).toBe(true)
+  })
+
+  it("fails the replay on a param it does not declare, naming it", () => {
+    const replayed = base(placed, "replay-cli.ts", "--lane", "reference", CAPTURE, "--param", "colour=red")
+    expect(replayed.status).not.toBe(0)
+    expect(replayed.said).toContain("preparer stamp: params.colour: the preparer's [params] declares no colour")
+  })
+
+  it("fails a replay stating a param on a lane it is not wired on, naming the param", () => {
+    const replayed = base(placed, "replay-cli.ts", "--lane", "simulated", CAPTURE, "--param", "tag=lost")
+    expect(replayed.status).not.toBe(0)
+    expect(replayed.said).toContain("no preparer is wired on it, so the parameters tag go to none")
   })
 
   it("skips a cell it states not runnable, with its reason", async () => {

@@ -58,9 +58,10 @@ export const replayCatalogOf = (catalog: LaneCatalog.Catalog, roots: RigPath.Roo
 
 /**
  * The preparations of `wired`'s lanes, and how a batch on one is prepared:
- * its preparer run over the batch's cells under `under`, what it stated kept
- * for each cell, the variables it wrote returned; nothing on a lane with no
- * preparer. A preparer that fails refuses the batch, naming why.
+ * its preparer run over the batch's cells under `under` with the batch's
+ * params, what it stated kept for each cell, the variables it wrote returned;
+ * nothing on a lane with no preparer, where a batch stating a param is
+ * refused. A preparer that fails refuses the batch, naming why.
  */
 export const preparationsOf = (catalog: LaneCatalog.Catalog, wired: ReadonlyMap<string, RigPath.Defined<Preparer.Preparer>>) => {
   const stated = new Map<string, Stated>()
@@ -68,9 +69,16 @@ export const preparationsOf = (catalog: LaneCatalog.Catalog, wired: ReadonlyMap<
     Effect.gen(function*() {
       const preparer = wired.get(lane)
       const found = LaneCatalog.find(catalog, lane)
-      if (preparer === undefined || found === undefined) return undefined
+      const params = batch.params ?? {}
+      if (preparer === undefined || found === undefined) {
+        if (Object.keys(params).length === 0) return undefined
+        return yield* new LaneHosting.LaneUnready({
+          lane,
+          detail: `no preparer is wired on it, so the parameters ${Object.keys(params).join(", ")} go to none`
+        })
+      }
       for (const cell of batch.cells) stated.delete(cell.case)
-      const prepared = yield* PreparerRun.prepare({ preparer, lane: found.loaded, cells: batch.cells, dir: batch.under }).pipe(
+      const prepared = yield* PreparerRun.prepare({ preparer, lane: found.loaded, cells: batch.cells, dir: batch.under, params }).pipe(
         Effect.mapError((failed) => new LaneHosting.LaneUnready({ lane, detail: failed.message }))
       )
       for (const cell of batch.cells) {

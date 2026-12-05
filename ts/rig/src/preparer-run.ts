@@ -39,13 +39,18 @@ export interface Cell {
   readonly case: string
 }
 
-/** What a preparer runs over: the preparer, the lane, the batch's cells, its own directory and its params over the manifest's. */
+/**
+ * What a preparer runs over: the preparer, the lane, the batch's cells, its
+ * own directory and the params the replay states, over the manifest's; a
+ * param the manifest does not declare a string of refuses the batch
+ * (`Preparer.paramsRefusalOf`).
+ */
 export interface Batch {
   readonly preparer: RigPath.Defined<Preparer.Preparer>
   readonly lane: Lanes.Loaded
   readonly cells: ReadonlyArray<Cell>
   readonly dir: string
-  readonly params?: Readonly<Record<string, unknown>>
+  readonly params?: Readonly<Record<string, string>>
 }
 
 /** What `prepare` wrote for the batch. */
@@ -114,6 +119,8 @@ const lastLineOf = (log: string): string => {
 export const prepare = (batch: Batch): Effect.Effect<Prepared, PrepareFailed> =>
   Effect.gen(function*() {
     const failed = (reason: string) => new PrepareFailed({ preparer: batch.preparer.name, reason })
+    const unheld = Preparer.paramsRefusalOf(batch.preparer.manifest, batch.params ?? {})
+    if (unheld !== undefined) return yield* failed(`params.${unheld}`)
     const layout = { state: path.join(batch.dir, "state"), out: path.join(batch.dir, "out"), context: path.join(batch.dir, "context.json") }
     const log = path.join(batch.dir, "prepare.log")
     const start = { lane_ms: yield* Clock.currentTimeMillis, wall_ms: Date.now() }

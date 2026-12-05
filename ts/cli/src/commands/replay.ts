@@ -5,7 +5,7 @@
  *   replay --request <id> [--job <id>] [--after <job>] [--unran] [--prep N] [--batch N]
  *          [--concurrency N] [--memory-max SIZE] [--starts-per-second N] [--no-cleanup] [--dry-run]
  *   replay --from-census <census.json> --rule R [--prep N] [--dry-run]
- *   … [--summary]
+ *   … [--summary] [--param KEY=VALUE]...
  *
  * Every id takes every form it is cited in (`@sip/corpus` `id-forms.ts`):
  * `--request 15` or `request15`, `--prep prep110`; a `--case` is any cited
@@ -28,7 +28,10 @@
  * resolved — and batches of `--batch` CELLS across captures. A knob stated on
  * the line overrides the request's; one neither states is the lane's default,
  * else the generic one (`options.ts`). A work list's unstated knobs are its
- * lane's defaults likewise.
+ * lane's defaults likewise. `--param k=v` (repeatable) is handed to the
+ * lane's preparer for each batch, over the request's own params and the
+ * preparer manifest's; a param no preparer of the lane declares fails the
+ * batch, naming it.
  * `--dry-run` prints the resolution and runs nothing. A work list
  * (`<capture>`, `--known`, `--all`, `--standing`) is planned off the cut store
  * and runs through the same batches.
@@ -99,7 +102,7 @@ import { Command, Flag } from "effect/unstable/cli"
 import type { CliFacts } from "../facts.js"
 import { collectionFlag, triageFlags, withCollection } from "../flags.js"
 import * as IdFlags from "../id-flags.js"
-import { replayOptionsOf, requestOptionsOf, USAGE_TAIL } from "../options.js"
+import { paramsRefusal, replayOptionsOf, requestOptionsOf, USAGE_TAIL } from "../options.js"
 import * as Refusals from "../refusals.js"
 import { exit } from "../runner.js"
 import * as CaseSelection from "./case-selection.js"
@@ -517,6 +520,11 @@ const workMain = Effect.fn("Replay.work")(function*(facts: CliFacts, input: Inpu
 
 
 const main = Effect.fn("Replay.main")(function*(facts: CliFacts, input: Input) {
+  const unread = paramsRefusal(input)
+  if (unread !== null) {
+    yield* Console.error(`[replay] refused: ${unread}`)
+    return 2
+  }
   return Option.isNone(input.request)
     ? yield* workMain(facts, input)
     : yield* requestMain(facts, input, input.request.value)
