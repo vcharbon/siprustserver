@@ -564,8 +564,9 @@ fn a_cell_in_its_window_frees_its_place_so_the_batch_pays_one_window_at_its_tail
 }
 
 /// Two cells dialling one number hold one key: the second's call starts only
-/// once the first's window passed, its wait before its run, so neither
-/// fails and the second's run lasts as the first's did.
+/// once the first's call settled and its window, opened at the start of its
+/// settle, passed, its wait before its run, so neither fails and the
+/// second's run lasts as the first's did.
 #[test]
 fn cells_dialling_one_number_take_their_turns_and_each_passes() {
     let cells = [
@@ -584,14 +585,15 @@ fn cells_dialling_one_number_take_their_turns_and_each_passes() {
     assert!(ran.every_call_passed(), "{}", ran.stderr);
     let mut calls = ran.calls();
     calls.sort_unstable();
-    let [(_, first_settled), (second_start, second_settled)] = calls[..] else {
+    let [(first_start, first_settled), (second_start, second_settled)] = calls[..] else {
         panic!("two calls: {calls:?}")
     };
-    let first_ran = first_settled - calls[0].0;
+    let first_ran = first_settled - first_start;
     let second_ran = second_settled - second_start;
     assert!(
-        second_start >= first_settled + i64::try_from(WINDOW_MS).expect("a window in ms"),
-        "the second call started at {second_start}, the first settled at {first_settled}"
+        second_start >= first_settled
+            && second_start >= first_start + i64::try_from(WINDOW_MS).expect("a window in ms"),
+        "the second call started at {second_start}, the first started at {first_start} and settled at {first_settled}"
     );
     assert!(
         second_ran < first_ran + i64::try_from(WINDOW_MS).expect("a window in ms"),
