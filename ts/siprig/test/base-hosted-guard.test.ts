@@ -9,6 +9,7 @@
 import { NodeServices } from "@effect/platform-node"
 import type { LaneView } from "@sip/rig"
 import * as Effect from "effect/Effect"
+import * as Result from "effect/Result"
 import { createSocket } from "node:dgram"
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -96,10 +97,12 @@ describe("the guard on a hosted lane taking each side at an address of its own",
   it("fails the stand of a runner leaving the called side unbound, and stops it", async () => {
     const called = await free()
     const { pidFile, stand } = stood(laneOf(called), "unbound")
-    const error = await Effect.runPromise(Effect.flip(stand))
-    expect(error.message).toContain(`nothing is bound at its called side ${called}`)
+    const outcome = await Effect.runPromise(Effect.result(stand))
     const pid = Number(readFileSync(pidFile, "utf8").trim())
-    expect(alive(pid)).toBe(false)
+    const left = alive(pid)
+    if (left) process.kill(pid)
+    expect(Result.isFailure(outcome) ? outcome.failure.message : "stood").toContain(`nothing is bound at its called side ${called}`)
+    expect(left).toBe(false)
   })
 
   it("stands a runner whose called side a socket holds, and leaves it running until stopped", async () => {
