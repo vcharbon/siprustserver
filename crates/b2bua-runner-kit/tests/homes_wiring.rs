@@ -404,10 +404,11 @@ const PROXIED: &str = "a home stated behind the front proxy (B2BUA_MODE=proxied)
 async fn each_bind_refusal_names_itself() {
     let north = at("127.0.0.77", free_port(&["127.0.0.77", "127.0.0.78", "127.0.0.80"]));
     let (south, west) = (at("127.0.0.78", north.port()), at("127.0.0.80", north.port()));
+    let other = at("127.0.0.77", free_port(&["127.0.0.77"]));
     let further = [(SOUTH, south)];
     let refused = |env: RunnerEnv| async move {
         let refusal = refused_at_bind(env).await;
-        for address in [north, south, west] {
+        for address in [north, south, west, other] {
             assert!(unbound(address), "{address} is bound, refused by {refusal:?}");
         }
         refusal
@@ -478,11 +479,24 @@ async fn each_bind_refusal_names_itself() {
     let mut empty = env(north, &further);
     empty.first_home = Some(String::new());
     assert_eq!(refused(empty).await, invalid(format!("the home at {north} has an empty name")));
+
+    let not_advertised = |listen: SocketAddr, advertise: SocketAddr| {
+        format!(
+            "B2BUA_LISTEN={listen} is not B2BUA_ADVERTISE={advertise} on a node of several \
+             homes: the first home binds the address it states, so set B2BUA_LISTEN to \
+             {advertise}"
+        )
+    };
+    let mut elsewhere = env(west, &[(SOUTH, north)]);
+    elsewhere.listen = north.to_string();
+    assert_eq!(refused(elsewhere).await, not_advertised(north, west));
+    let mut other_port = env(north, &[(SOUTH, other)]);
+    other_port.listen = other.to_string();
+    assert_eq!(refused(other_port).await, not_advertised(other, north));
 }
 
-/// The core's refusals of homes, passed on by the kit's spawn: several homes
-/// with replication wired, and a first home whose endpoint is bound
-/// elsewhere than the address it states.
+/// The core's refusal of several homes with replication wired, passed on by
+/// the kit's spawn.
 async fn each_spawn_refusal_names_itself() {
     let port = free_port(&["127.0.0.91", "127.0.0.92", "127.0.0.93"]);
     let (north, south) = (at("127.0.0.91", port), at("127.0.0.92", port));
@@ -505,23 +519,11 @@ async fn each_spawn_refusal_names_itself() {
         "2 homes on a replicated worker: a seed names no home, so several homes serve a \
          standalone node only"
     );
-    drop(base);
-
-    let port = free_port(&["127.0.0.94", "127.0.0.95"]);
-    let (listen, south) = (at("127.0.0.94", port), at("127.0.0.95", port));
-    let mut elsewhere = env(at("127.0.0.96", port), &[(SOUTH, south)]);
-    elsewhere.listen = listen.to_string();
-    let base = elsewhere.bind("homes-wiring-bound").await.expect("bound");
-    let deps = base.deps(Arc::new(nobody()), None).await;
-    assert_eq!(
-        base.spawn(deps, Vec::new(), ConfigCheck::new()).err().expect("refused"),
-        format!("home \"north\" states 127.0.0.96:{port} and its endpoint is bound to {listen}")
-    );
 }
 
 /// The one test of this target: it sets the environment before any thread
-/// reads it. Its south home is stated in the IPv4-mapped spelling, and binds
-/// and is stated as the IPv4 address.
+/// reads it. Its listen address and south home are stated in the
+/// IPv4-mapped spelling, and bind and are stated as the IPv4 addresses.
 #[tokio::test]
 async fn a_node_of_two_homes_serves_each_from_its_own_socket() {
     for (key, value) in [
@@ -537,7 +539,9 @@ async fn a_node_of_two_homes_serves_each_from_its_own_socket() {
 
     let port = free_port(&["127.0.0.71", "127.0.0.72"]);
     let (north, south) = (at("127.0.0.71", port), at("127.0.0.72", port));
-    let (base, _core) = worker(env(north, &[(SOUTH, mapped(south))]), (callee.addr, SOUTH)).await;
+    let mut two_homes = env(north, &[(SOUTH, mapped(south))]);
+    two_homes.listen = mapped(north).to_string();
+    let (base, _core) = worker(two_homes, (callee.addr, SOUTH)).await;
     let stated: Vec<(String, SocketAddr)> = base
         .config
         .homes

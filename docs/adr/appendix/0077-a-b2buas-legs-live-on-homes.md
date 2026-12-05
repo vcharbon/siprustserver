@@ -88,8 +88,8 @@ its legs state a public one.
 | any home behind a front proxy | `bind`, before any socket | `homes_wiring` |
 | what the core's check of homes refuses (a name or address twice, an empty name, port 0) | `bind`, before any socket, by its line | `homes_wiring` |
 | a further home's wildcard or group address, any spelling | `bind`, before any socket | `homes_wiring` |
-| with a further home: an unnamed first, a wildcard `B2BUA_LISTEN` in any spelling, `B2BUA_CAPTURE` | `bind`, before any socket | `homes_wiring` |
-| several homes with replication wired, an endpoint bound elsewhere than its home | the core's spawn, passed on | `homes_wiring` |
+| with a further home: an unnamed first, a `B2BUA_LISTEN` other than `B2BUA_ADVERTISE` in any spelling, a wildcard included, `B2BUA_CAPTURE` | `bind`, before any socket | `homes_wiring` |
+| several homes with replication wired | the core's spawn, passed on | `homes_wiring` |
 
 | what | read | held by |
 | --- | --- | --- |

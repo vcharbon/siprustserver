@@ -22,9 +22,10 @@
 //!   the others'. The queue bound and the brake are each socket's; the UDP
 //!   metrics, no label added, read the configured bound of one socket, the
 //!   deepest home's queue, the longest queue wait, and each counter summed
-//!   over the homes. A backlog on one home sheds new calls on every home
-//!   through the shared event-queue gate and refusal memo. `B2BUA_CAPTURE`
-//!   captures a node of one socket;
+//!   over the homes. Each socket's brake sheds new calls on its own queue's
+//!   depth; a backlog whose wait trips the event-queue gate sheds them on
+//!   every home; the shared refusal memo answers only copies of an INVITE
+//!   already refused. `B2BUA_CAPTURE` captures a node of one socket;
 //! - [`RunnerBase::deps`] — production-shaped defaults for every dependency
 //!   (store / buffered CDR / limiter-from-env / metrics / clock / id-gen),
 //!   each overridable field-by-field on the returned [`B2buaDeps`];
@@ -237,8 +238,8 @@ impl RunnerEnv {
     /// socket is bound the boot is refused for a home behind the front proxy,
     /// homes the core's check of homes refuses, a further home stating a
     /// wildcard or group address, and, with a further home, an unnamed first
-    /// home, a wildcard `B2BUA_LISTEN` or a `B2BUA_CAPTURE` file
-    /// (`homes_env`).
+    /// home, a `B2BUA_LISTEN` other than `B2BUA_ADVERTISE`, a wildcard
+    /// included, or a `B2BUA_CAPTURE` file (`homes_env`).
     pub async fn bind(self, name: &str) -> Result<RunnerBase, String> {
         // The per-call trace gate, configured once from the environment before
         // any call arrives (ADR-0026): with no OTLP endpoint it is inert and no
@@ -279,7 +280,8 @@ impl RunnerEnv {
         };
 
         let net = RealSignalingNetwork::new();
-        let bound = self.bind_socket(&net, listen_sa, brake_hook()).await?;
+        let first_at = if homes.len() > 1 { homes_env::canonical(listen_sa) } else { listen_sa };
+        let bound = self.bind_socket(&net, first_at, brake_hook()).await?;
         let endpoint = capture_env::captured(bound, self.capture.as_deref(), name)?;
         let local = endpoint.local_addr();
         log_socket_buffers(name, endpoint.as_ref(), self.udp_rcvbuf, self.udp_sndbuf);

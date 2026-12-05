@@ -55,6 +55,14 @@ pub(crate) fn refusal(env: &RunnerEnv, listen: SocketAddr) -> Option<String> {
             env.addresses.advertise
         ));
     }
+    let advertise = env.addresses.advertise;
+    if canonical(listen) != canonical(advertise) {
+        return Some(format!(
+            "B2BUA_LISTEN={listen} is not B2BUA_ADVERTISE={advertise} on a node of several \
+             homes: the first home binds the address it states, so set B2BUA_LISTEN to \
+             {advertise}"
+        ));
+    }
     if let Some(file) = &env.capture {
         return Some(format!(
             "B2BUA_CAPTURE={} on a node of several homes: a capture file holds the datagrams of \
@@ -84,7 +92,6 @@ pub(crate) fn checked(env: &RunnerEnv) -> Result<Vec<Home>, String> {
         sip_local_ip: advertise.ip().to_string(),
         sip_local_port: advertise.port(),
         homes,
-        front: env.addresses.front.clone(),
         ..Default::default()
     };
     let mut check = ConfigCheck::new();
@@ -100,6 +107,11 @@ fn further_home(home: &FurtherHome) -> Result<Home, String> {
     let ip = HomeAddress::try_from(address.ip())
         .map_err(|why| format!("home {name:?} at {address}: {why}"))?;
     Ok(Home { name: name.clone(), ip, port: address.port() })
+}
+
+/// `address` with its IP canonical: an IPv4-mapped address is the IPv4 one.
+pub(crate) fn canonical(address: SocketAddr) -> SocketAddr {
+    SocketAddr::new(address.ip().to_canonical(), address.port())
 }
 
 /// The address `home`'s socket binds: its canonical IP and its port.

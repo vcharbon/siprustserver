@@ -72,6 +72,22 @@ async fn two_homes_read_the_deepest_queue_the_longest_wait_and_one_bound() {
     assert!(text.lines().any(|l| l == "b2bua_udp_tail_dropped_total 1"), "{text}");
 }
 
+/// The same with the homes' roles swapped: the first home the deepest, the
+/// further one the longest waiting.
+#[tokio::test(start_paused = true)]
+async fn the_first_home_deepest_and_the_further_one_longest_waiting() {
+    let net = SimulatedSignalingNetwork::new(1);
+    let (north, south) = (socket(&net, NORTH, 4).await, socket(&net, SOUTH, 4).await);
+    let metrics = over_homes(4, IngressBrakeCounters::new(), vec![north.clone(), south.clone()]);
+    send(&net, SOUTH, 1).await;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    send(&net, NORTH, 3).await;
+    assert_eq!((north.queue_depth(), south.queue_depth()), (3, 1));
+    assert_eq!(metrics.queue_depth(), 3, "north's, the deeper");
+    assert!(wait_ms(south.as_ref()) > wait_ms(north.as_ref()));
+    assert_eq!(metrics.queue_wait_ms(), wait_ms(south.as_ref()), "south's, the longer");
+}
+
 /// Over one home every figure is that socket's own, its wait included.
 #[tokio::test(start_paused = true)]
 async fn one_home_reads_its_socket_alone() {

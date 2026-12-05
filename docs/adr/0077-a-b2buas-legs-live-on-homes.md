@@ -114,7 +114,7 @@ is not ended by the trip: its lifetime cap ends it.
   and spends its lifetime cap from its own home, as on a node of one home; the call's maximum
   duration still ends it.
 - The refusal memo is shared by the homes (ADR-0076 appendix). The runner kit binds the address
-  each home states, never a private one behind it (appendix).
+  each home of a node of several homes states, no private one (appendix).
 - The call mark (a Via's `cr`, a Contact's `callRef`) and the dialled leg's Call-ID carry the
   caller's Call-ID and From-tag to the other leg's network; the caller's branch never crosses.
 
