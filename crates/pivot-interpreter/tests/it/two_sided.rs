@@ -15,16 +15,19 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use pivot_interpreter::{
     Booking, ClockMode, IdentityBindings, Lane, Outcome, RunConfig, VerdictStatus,
 };
 use pivot_schema::bundle::Failure;
+use pivot_schema::flow::FlowNode;
 use pivot_schema::PivotV3;
 use scenario_harness::{Agent, Harness, Inbound, WaiverScope};
 use sip_message::SipResponse;
 
 use crate::foreign_dialog::{Composer, ScriptedSystem};
+use crate::run_ladder::{recorded_lines, recorded_wire};
 
 const SYSTEM_SDP: &str = "v=0\r\no=sys 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 
@@ -327,6 +330,127 @@ async fn a_481_to_a_via_naming_no_reachable_sent_by_reaches_the_called_side() {
         .filter(|f| matches!(f, Failure::UnexpectedDatagram { leg, .. } if leg == "B"))
         .count();
     assert_eq!(unexpected, 1, "{:#?}", outcome.verdict.failures);
+    let _ = h.finish().await;
+}
+
+/// RFC 3261's T1, when a UAC over UDP first sends an unanswered INVITE again
+/// (§17.1.1.2).
+const T1_MS: u64 = 500;
+
+/// How long the called leg takes to answer the INVITE it is relayed: past
+/// [`T1_MS`], so the system sends it again before the answer.
+const ANSWERED_AFTER_MS: u64 = 600;
+
+/// The INVITE `back` relays to `bob` keeping the caller's `call_id`, on a
+/// branch of its own.
+fn relayed_invite(back: SocketAddr, bob: SocketAddr, call_id: &str) -> Vec<u8> {
+    format!(
+        "INVITE sip:callee@{bob} SIP/2.0\r\n\
+         Via: SIP/2.0/UDP {back};branch=z9hG4bK-two-sided-kept\r\n\
+         Max-Forwards: 70\r\n\
+         From: <sip:caller@{back}>;tag=kept\r\n\
+         To: <sip:callee@{bob}>\r\n\
+         Call-ID: {call_id}\r\n\
+         CSeq: 1 INVITE\r\n\
+         Contact: <sip:back@{back}>\r\n\
+         Content-Type: application/sdp\r\n\
+         Content-Length: {}\r\n\r\n{SYSTEM_SDP}",
+        SYSTEM_SDP.len()
+    )
+    .into_bytes()
+}
+
+/// The ACK of the 2xx `answer` to [`relayed_invite`], sent from `back`.
+fn ack_of_relayed(back: SocketAddr, answer: &SipResponse) -> Vec<u8> {
+    let target = answer.contacts().as_slice().first().expect("a Contact").uri().to_string();
+    format!(
+        "ACK {target} SIP/2.0\r\n\
+         Via: SIP/2.0/UDP {back};branch=z9hG4bK-two-sided-kept-ack\r\n\
+         Max-Forwards: 70\r\n\
+         From: {from}\r\n\
+         To: {to}\r\n\
+         Call-ID: {call_id}\r\n\
+         CSeq: 1 ACK\r\n\
+         Content-Length: 0\r\n\r\n",
+        from = answer.from(),
+        to = answer.to(),
+        call_id = answer.call_id(),
+    )
+    .into_bytes()
+}
+
+/// Behind a system that keeps the caller's Call-ID on the called leg, the
+/// INVITE reaching the called endpoint, and its retransmission, ride the
+/// called leg its claim opens there, never the caller's leg carrying that
+/// Call-ID on its own endpoint.
+#[tokio::test(start_paused = true)]
+async fn a_called_invite_keeping_the_callers_call_id_rides_the_called_leg() {
+    let h = Harness::new("pivot-two-sided-kept");
+    let alice = h.agent("alice", "127.0.0.1:5167").await;
+    let bob = h.agent("bob", "127.0.0.1:5177").await;
+    let front = h.agent("front", "127.0.0.1:5188").await;
+    let back = h.agent("back", "127.0.0.1:5187").await;
+    let mut document =
+        document(front.addr(), hang_up_b_then_a("s6", 0), serde_json::json!([]), 60_000);
+    for node in &mut document.flow {
+        let FlowNode::Message(step) = node else { continue };
+        match step.id.as_str() {
+            "s4" => step.retransmits = Some(1),
+            "s5" => step.delay.ms = ANSWERED_AFTER_MS,
+            _ => {}
+        }
+    }
+    let sut = ScriptedSystem::default();
+    let system = async {
+        let mut invite = front.receive("INVITE").await;
+        let call_id = invite.request().call_id().to_string();
+        invite.respond(200, "OK").with_sdp(SYSTEM_SDP).await;
+        front.receive("ACK").await;
+        let relayed = relayed_invite(back.addr(), bob.addr(), &call_id);
+        back.try_send_datagram(&relayed, bob.addr()).await.expect("the INVITE leaves");
+        tokio::time::sleep(Duration::from_millis(T1_MS)).await;
+        back.try_send_datagram(&relayed, bob.addr()).await.expect("the INVITE again");
+        let answer = loop {
+            let answer = answered(&back).await;
+            if answer.status() >= 200 {
+                break answer;
+            }
+        };
+        assert_eq!((answer.status(), answer.call_id().to_string()), (200, call_id));
+        back.try_send_datagram(&ack_of_relayed(back.addr(), &answer), bob.addr())
+            .await
+            .expect("the ACK leaves");
+        loop {
+            match back.recv_any().await.expect("back takes the BYE") {
+                Inbound::Request(mut bye) => {
+                    assert_eq!(bye.request().method(), "BYE");
+                    bye.respond(200, "OK").await;
+                    break;
+                }
+                Inbound::Response(again) => assert_eq!(again.status(), 200),
+            }
+        }
+        front.receive("BYE").await.respond(200, "OK").await;
+        sut.done.store(true, Ordering::SeqCst);
+    };
+    let (outcome, ()) = tokio::join!(
+        run(document, (&alice, &bob), (front.addr(), back.addr()), &sut, "two-sided-kept"),
+        system
+    );
+
+    assert_eq!(outcome.verdict.status, VerdictStatus::Ok, "{:#?}", outcome.verdict.failures);
+    let dir = std::env::temp_dir().join("pivot-runs").join("two-sided-kept");
+    let inbound_invites = |leg: &str| -> Vec<serde_json::Value> {
+        recorded_lines(&dir, leg)
+            .into_iter()
+            .filter(|line| line["dir"] == "in" && recorded_wire(line).starts_with(b"INVITE "))
+            .collect()
+    };
+    let called = inbound_invites("B");
+    assert_eq!(called.len(), 2, "{called:#?}");
+    let note = called[1]["note"].as_str().unwrap_or_default();
+    assert!(note.starts_with("absorbed"), "the second is absorbed: {note}");
+    assert!(inbound_invites("A").is_empty(), "the caller's leg took an INVITE");
     let _ = h.finish().await;
 }
 
