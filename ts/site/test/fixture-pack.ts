@@ -57,7 +57,7 @@ const DARK: LaneView.Hosted = {
   backendMode: "none"
 }
 
-const LANES = { lanes: [SIMULATED, HOSTED, DARK] } as unknown as LaneCatalog.Catalog
+const LANES = { lanes: [SIMULATED, HOSTED, DARK], unloaded: [] } as unknown as LaneCatalog.Catalog
 
 /** The one campaign the pack defines. */
 export const SMOKE = { name: "smoke", title: "Smoke run", cases: ["*"], lanes: null, allow: [], setup: [] }

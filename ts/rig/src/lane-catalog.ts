@@ -7,7 +7,9 @@
  * {@link Reading} of the parts it names. The reading names the one simulated
  * lane, built in: its file is optional.
  *
- * A file the base, the view or the reading refuses refuses the whole catalog.
+ * A file the base, the view or the reading refuses refuses the whole catalog,
+ * but a part referring to a variable the environment leaves unset or empty,
+ * which holds out the lanes naming it ({@link Catalog.unloaded}).
  * One setup serves a job, so the lanes of one job are of one group: they name
  * one file of each part kind the rig path declares shared, or all none.
  */
@@ -49,12 +51,21 @@ export interface Reading<F extends Simulated, R extends Hosted, E> {
   readonly hosted: (lane: Hosted, env: Env) => Effect.Effect<R, E>
 }
 
-/** Every lane, the simulated one first, then by each file's `order` and id, and the rig path they were loaded over. */
+/**
+ * Every lane, the simulated one first, then by each file's `order` and id, the rig path they
+ * were loaded over, and the lanes held out for a variable the environment leaves unset or empty
+ * ({@link Lanes.Unloaded}), each refused where a run asks for it.
+ */
 export interface Catalog<L extends View = View> {
   readonly dirs: Dirs
   readonly rig: RigPath.RigPath
   readonly lanes: ReadonlyArray<L>
+  readonly unloaded: ReadonlyArray<Lanes.Unloaded>
 }
+
+/** The refusal of the lane `id` names among those `catalog` holds out, `undefined` where it holds out none of that id. */
+export const unloadedRefusal = (catalog: Catalog, id: string): string | undefined =>
+  catalog.unloaded.find((lane) => lane.id === id)?.refusal.message
 
 /** The lane ids of `catalog`, in its order. */
 export const ids = (catalog: Catalog): ReadonlyArray<string> => catalog.lanes.map((lane) => lane.id)
@@ -79,7 +90,8 @@ export const load = <F extends Simulated, R extends Hosted, E>(
     const rig = yield* RigPath.load({ pack: reading.pack, workspace: dirs.root })
     let simulated: F | undefined
     const hosted: Array<R> = []
-    for (const lane of yield* Lanes.load(rig, dirs.root, env)) {
+    const root = yield* Lanes.load(rig, dirs.root, env)
+    for (const lane of root.lanes) {
       if (lane.id === reading.simulatedId) {
         simulated = yield* reading.simulated(yield* Effect.fromResult(simulatedOf(lane, reading.simulatedTimers)), env)
       } else {
@@ -87,7 +99,7 @@ export const load = <F extends Simulated, R extends Hosted, E>(
       }
     }
     const first = simulated ?? (yield* reading.simulated(simulatedBuiltIn(reading.simulatedId, reading.simulatedTimers), env))
-    return { dirs, rig, lanes: [first, ...hosted] }
+    return { dirs, rig, lanes: [first, ...hosted], unloaded: root.unloaded }
   })
 
 /** `lanes` of `catalog` where they are of one group, else why not: the first shared kind they name apart, and what each names. */

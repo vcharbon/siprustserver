@@ -6,7 +6,9 @@
  *
  * A run names a lane by its catalog id or, for an id `<prefix><short>` (the
  * pack's prefix), by `<short>`: the short form names its directories under
- * the run, the id its run row. A hosted lane's cell binds every endpoint at
+ * the run, the id its run row. A lane the catalog holds out for a variable
+ * the environment leaves unset or empty refuses a run that names it, or that
+ * names none and so asks for every lane. A hosted lane's cell binds every endpoint at
  * port 0 on the host of its target's end, so the cells of one batch run side
  * by side, but where the lane fixes its called addresses, which it runs one
  * cell at a time (`@sip/rig` `Lane.FIXED_CONCURRENCY`) unless it states a
@@ -34,14 +36,27 @@ export const laneNamed = (prefix: string, catalog: LaneCatalog.Catalog, name: st
 export const lanesOf = (prefix: string, catalog: LaneCatalog.Catalog): ReadonlyArray<Lane> =>
   catalog.lanes.map((lane) => shortOf(prefix, lane.id))
 
-/** A comma-separated list of lanes (ids or short forms) → the catalog's lanes, or why not. */
+/** The refusal of the first of `named` (ids or short forms) the catalog holds out (`@sip/rig` `LaneCatalog.unloaded`), `undefined` where it holds out none of them. */
+const unloadedAmong = (prefix: string, catalog: LaneCatalog.Catalog, named: ReadonlyArray<string>): string | undefined =>
+  named
+    .map((name) => LaneCatalog.unloadedRefusal(catalog, name) ?? LaneCatalog.unloadedRefusal(catalog, `${prefix}${name}`))
+    .find((said) => said !== undefined)
+
+/** Every lane of the catalog in its short form, the lanes a run naming none asks for; or the refusal of a lane it holds out. */
+export const everyLane = (prefix: string, catalog: LaneCatalog.Catalog): ReadonlyArray<Lane> | string =>
+  catalog.unloaded[0] === undefined ? lanesOf(prefix, catalog) : `${catalog.unloaded[0].refusal.message}: a run naming no lane asks for every lane`
+
+/** A comma-separated list of lanes (ids or short forms) → the catalog's lanes, or why not: a lane it holds out, refused as it is, among them. */
 export const lanesIn = (
   prefix: string,
   text: string,
   catalog: LaneCatalog.Catalog
 ): Arr.NonEmptyReadonlyArray<Lane> | string => {
   const known = lanesOf(prefix, catalog)
-  const named = text.split(",").map((s) => s.trim()).filter((s) => s !== "").map((s) => laneNamed(prefix, catalog, s))
+  const stated = text.split(",").map((s) => s.trim()).filter((s) => s !== "")
+  const unloaded = unloadedAmong(prefix, catalog, stated)
+  if (unloaded !== undefined) return unloaded
+  const named = stated.map((s) => laneNamed(prefix, catalog, s))
   const unknown = named.filter((s) => !known.includes(s))
   if (unknown.length > 0) return `unknown lane(s) ${unknown.join(", ")}; lanes: ${known.join(", ")}`
   return Arr.isReadonlyArrayNonEmpty(named) ? named : "no lane named"

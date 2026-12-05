@@ -32,7 +32,7 @@ import { asJob, progressOf } from "@sip/campaign-runner/job"
 import { closedOnExit, exitCodeOf, loadOf, stamp } from "@sip/campaign-runner/command"
 import { exclusively } from "@sip/campaign-runner/exclusive"
 import type * as KeptAudio from "@sip/campaign-runner/kept-audio"
-import { lanesIn, lanesOf, resolve } from "@sip/campaign-runner/lanes"
+import { everyLane, lanesIn, resolve } from "@sip/campaign-runner/lanes"
 import { phases } from "@sip/campaign-runner/phases"
 import * as Record from "@sip/campaign-runner/record"
 import { run as runPhases, PhaseFailed } from "@sip/campaign-runner/run"
@@ -140,7 +140,7 @@ export const run = (options: Options) =>
     const tagging: Tagging = { declared: declared.success, allow: [] }
     const catalog = yield* catalogOf(options.pack, manifest.success, options.workspace).pipe(Effect.result)
     if (Result.isFailure(catalog)) return yield* refuse(catalog.failure.message)
-    const named = options.lanes === undefined ? lanesOf("", catalog.success) : lanesIn("", options.lanes, catalog.success)
+    const named = options.lanes === undefined ? everyLane("", catalog.success) : lanesIn("", options.lanes, catalog.success)
     if (typeof named === "string") return yield* refuse(named)
     if (!Arr.isReadonlyArrayNonEmpty(named)) return yield* refuse("the pack states no lane")
     const lanes = named

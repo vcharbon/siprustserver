@@ -187,7 +187,7 @@ const PackLayer = Layer.effect(
     const pack = packDirOf(process.env)
     const workspace = workspaceOf(process.env)?.root
     const rig = yield* RigPath.load({ pack, workspace })
-    const lanes: LaneCatalog.Catalog = { dirs: LaneCatalog.dirsUnder(workspace ?? LAB.checkout), rig, lanes: [] }
+    const lanes: LaneCatalog.Catalog = { dirs: LaneCatalog.dirsUnder(workspace ?? LAB.checkout), rig, lanes: [], unloaded: [] }
     return packOf(yield* titleOf(pack), lanes)
   })
 )

@@ -78,7 +78,7 @@ const SIMULATED = (extra = ""): string => `schema = "lane.v1"\nclock = "simulate
 const STORE_A = `address = "192.0.2.20:6379"\nmode = "append"\n[reader]\nuser = "reader"\n`
 
 const loaded = (dir: string, env: Readonly<Record<string, string>> = {}) =>
-  run(Effect.flatMap(RigPath.load({ workspace: dir }), (rig) => Effect.map(Lanes.load(rig, dir, env), (lanes) => ({ rig, lanes }))))
+  run(Effect.flatMap(RigPath.load({ workspace: dir }), (rig) => Effect.map(Lanes.load(rig, dir, env), (read) => ({ rig, ...read }))))
 
 const refusalOf = async (dir: string, env: Readonly<Record<string, string>> = {}): Promise<Refusal | undefined> => {
   const result = await loaded(dir, env)
@@ -219,10 +219,34 @@ describe("the lanes of a root", () => {
       address: "192.0.2.20:6379",
       reader: { user: "$USER" }
     })
-    expect((await refusalOf(referring, {}))?.message).toBe(
-      `${path.join(referring, "targets/records-store/a.toml")}: address: \${STORE_PORT} is not set`
-    )
     expect((await refusalOf(referring, { STORE_PORT: "port" }))?.reason).toMatch(/^address: Expected a string matching/)
+    const malformed = stating(`address = "\${STORE_HOST:-\${HOST}}:6379"\n`)
+    expect((await refusalOf(malformed, { STORE_HOST: "192.0.2.21", HOST: "192.0.2.22" }))?.message).toBe(
+      `${path.join(malformed, "targets/records-store/a.toml")}: address: the \${ at offset 0 opens neither \${VAR} nor \${VAR:-default}; ` +
+        `$\${ writes a literal \${`
+    )
+  })
+
+  it("holds out a lane whose part refers to an unset or empty variable, naming the file, the key and the variable, and loads the others", async () => {
+    const dir = workspace({
+      "lanes/served.toml": REAL("served", `[parts]\nrecords-store = "a"`),
+      "lanes/off-path.toml": REAL("none"),
+      "targets/records-store/a.toml": `address = "192.0.2.20:\${STORE_PORT}"\n`
+    })
+    for (const env of [{}, { STORE_PORT: "" }] as ReadonlyArray<Readonly<Record<string, string>>>) {
+      const read = await lanesOf(dir, env)
+      expect(read.lanes.map((lane) => lane.id)).toEqual(["off-path"])
+      expect(read.unloaded.map((lane) => [lane.id, lane.file, lane.refusal.message])).toEqual([
+        ["served", path.join(dir, "lanes/served.toml"), `${path.join(dir, "targets/records-store/a.toml")}: address: \${STORE_PORT} is unset or empty`]
+      ])
+    }
+    expect((await lanesOf(dir, { STORE_PORT: "6379" })).lanes.map((lane) => lane.id)).toEqual(["off-path", "served"])
+    const alsoMissing = workspace({
+      "lanes/served.toml": REAL("served", `[parts]\nrecords-store = "a"\nworker-pool = "none"`),
+      "lanes/off-path.toml": REAL("none"),
+      "targets/records-store/a.toml": `address = "192.0.2.20:\${STORE_PORT}"\n`
+    })
+    expect((await refusalOf(alsoMissing))?.reason).toBe(`parts.worker-pool: no part file ${path.join(alsoMissing, "targets/worker-pool/none.toml")}`)
   })
 
   it("refuses a part kind the path has no schema for, and a part file that is not there", async () => {

@@ -6,12 +6,18 @@
 import { LaneCatalog, LaneView } from "@sip/rig"
 import { describe, expect, it } from "vitest"
 import { campaignRunOf } from "../src/campaign-run.js"
-import { catalogLane, endpointAddresses, laneNamed, lanesIn, lanesOf, pacingOf, refusalOf, resolve, unbuiltOf, unplacedOf } from "../src/lanes.js"
+import { catalogLane, endpointAddresses, everyLane, laneNamed, lanesIn, lanesOf, pacingOf, refusalOf, resolve, unbuiltOf, unplacedOf } from "../src/lanes.js"
 
 const PREFIX = "pack-"
 const SIM = LaneView.simulatedBuiltIn("pack-sim", {})
 const OWN = LaneView.simulatedBuiltIn("lab", {})
-const CATALOG = { lanes: [SIM, OWN] } as unknown as LaneCatalog.Catalog
+const CATALOG = { lanes: [SIM, OWN], unloaded: [] } as unknown as LaneCatalog.Catalog
+
+/** {@link CATALOG} holding out the lane `pack-dark`, whose part refers to a variable left unset. */
+const HOLDING_OUT = {
+  ...CATALOG,
+  unloaded: [{ id: "pack-dark", file: "/rig/lanes/pack-dark.toml", refusal: { message: "/rig/targets/store/a.toml: address: ${PORT} is unset or empty" } }]
+} as unknown as LaneCatalog.Catalog
 
 describe("a run's lanes under the pack's prefix", () => {
   it("name a prefixed id by its short form and an id the catalog holds as itself", () => {
@@ -26,6 +32,15 @@ describe("a run's lanes under the pack's prefix", () => {
     expect(lanesIn(PREFIX, "sim, lab", CATALOG)).toEqual(["sim", "lab"])
     expect(lanesIn(PREFIX, "sim,other", CATALOG)).toBe("unknown lane(s) other; lanes: sim, lab")
     expect(lanesIn(PREFIX, " , ", CATALOG)).toBe("no lane named")
+  })
+
+  it("refuse a lane the catalog holds out where a run names it, or names none, and take the others", () => {
+    const said = "/rig/targets/store/a.toml: address: ${PORT} is unset or empty"
+    expect(lanesIn(PREFIX, "sim, lab", HOLDING_OUT)).toEqual(["sim", "lab"])
+    expect(lanesIn(PREFIX, "sim, dark", HOLDING_OUT)).toBe(said)
+    expect(lanesIn(PREFIX, "pack-dark", HOLDING_OUT)).toBe(said)
+    expect(everyLane(PREFIX, CATALOG)).toEqual(["sim", "lab"])
+    expect(everyLane(PREFIX, HOLDING_OUT)).toBe(`${said}: a run naming no lane asks for every lane`)
   })
 
   it("refuse a campaign on a lane lacking a capability the pack's campaign needs", () => {
