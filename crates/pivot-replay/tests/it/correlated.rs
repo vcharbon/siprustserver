@@ -621,6 +621,7 @@ fn a_cell_in_its_window_frees_its_place_so_the_batch_pays_one_window_at_its_tail
 /// settle, passed, its wait before its run, so neither fails and the
 /// second's run lasts as the first's did.
 #[test]
+#[ignore = "slow lane: real clock >= 1 s"]
 fn cells_dialling_one_number_take_their_turns_and_each_passes() {
     let cells = [Cell::of("alice-calls-bob", None), Cell::of("alice-calls-bob", None)];
     let ran = run(
@@ -664,30 +665,34 @@ fn is_line_of(line: &serde_json::Value, key: &str, n: usize) -> bool {
 /// The system's BYE sent again once the first cell settled, in its window,
 /// is recorded in that cell alone, an absorbed retransmission that fails
 /// nothing; sent once more after the cell ended, it reaches no cell: the
-/// hold-back answers it 200, the batch logs it with its key, and the cell's
-/// verdict is untouched.
+/// hold-back answers that one 200, the batch logs it with its key, and the
+/// cell's verdict is untouched.
 #[test]
-fn a_bye_sent_again_in_the_window_is_recorded_in_its_cell_and_after_it_is_logged() {
-    let (ran, answers) = run_scripted(
+fn a_bye_sent_again_in_the_window_is_recorded_in_its_cell_and_after_it_the_hold_back_answers_it() {
+    let mut after_window: Vec<Vec<u8>> = Vec::new();
+    let (ran, _) = run_scripted(
         "correlated-bye-again",
         serde_json::json!({ "strategy": "to-user" }),
         &numbered(["5550151", "5550152", "5550153"]),
         Pace::AllAtOnce,
         System::DialsTheAddress,
         &mut |line, probe, h| {
-            if is_line_of(line, "settled", 0) || is_line_of(line, "cell", 0) {
+            let ended = is_line_of(line, "cell", 0);
+            if is_line_of(line, "settled", 0) || ended {
+                let heard = probe.answers().len();
                 let bye = last_sent(h, probe.called, "BYE", "5550151").expect("the system's BYE");
                 probe.send(&bye);
-            }
-            if is_line_of(line, "cell", 0) {
-                probe.await_answers(1);
+                if ended {
+                    probe.await_answers(heard + 1);
+                    after_window = probe.answers().split_off(heard);
+                }
             }
         },
     );
 
     assert_eq!(ran.exits(), [0, 0, 0], "{:?}\n{}", ran.lines, ran.stderr);
     assert_eq!(ran.recorded(0, "B", "in", "BYE ", "BYE"), 2, "{}", ran.stderr);
-    assert_eq!(answered(&answers, "SIP/2.0 200 OK", "5550151"), 1, "the hold-back's 200");
+    assert_eq!(answered(&after_window, "SIP/2.0 200 OK", "5550151"), 1, "the hold-back's 200");
     for other in [1, 2] {
         assert_eq!(ran.recorded(other, "B", "in", "BYE ", "BYE"), 1, "cell {other}");
     }

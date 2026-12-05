@@ -554,6 +554,7 @@ fn call_span(out: &Path) -> (i64, i64) {
 /// header: both calls are up together, each endpoint hears the other
 /// through the relay, and each cell's RTP ports are its own.
 #[test]
+#[ignore = "slow lane: real clock >= 1 s"]
 fn two_cells_at_once_on_one_called_address_each_hear_audio_both_ways_on_ports_of_their_own() {
     let called = loopback_ports::free_addresses(&[Kind::Udp]).expect("a free loopback address")[0];
     let (cells, bundles, released) =
