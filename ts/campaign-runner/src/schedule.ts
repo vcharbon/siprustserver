@@ -6,8 +6,10 @@
  * and two cells never wait on each other; it keeps them past its run while
  * what it came to holds them. A cell stating `alone` runs after every other,
  * one at a time, the lane held while what it came to holds it, then for its
- * heal time, so what it disturbed recovers before anything follows. Results
- * come back in the cells' order.
+ * heal time, so what it disturbed recovers before anything follows. A cell's
+ * run may give its slot back before it ends, once what it came to no longer
+ * loads the lane (its call settled, a window of its own running on): the
+ * next cell starts then. Results come back in the cells' order.
  */
 import * as Clock from "effect/Clock"
 import * as Console from "effect/Console"
@@ -40,12 +42,14 @@ export interface Pacing {
  * Runs `cells` under `pacing`; a cell's named locks, and the lane of a cell
  * running alone, are kept, once its run gave its slot back, until `heldBy` of
  * what it came to resolves (its collectors that hold its locks answered and
- * closed, `@sip/rig` `CellCollectors`).
+ * closed, `@sip/rig` `CellCollectors`). `run` is handed its cell's
+ * `settled`: run, it gives the cell's slot back at once, and the run's end
+ * gives back none a second time.
  */
 export const schedule = <C extends Locked, A, E, R>(
   cells: ReadonlyArray<C>,
   pacing: Pacing,
-  run: (cell: C) => Effect.Effect<A, E, R>,
+  run: (cell: C, settled: Effect.Effect<void>) => Effect.Effect<A, E, R>,
   heldBy: (ran: A) => Effect.Effect<void> = () => Effect.void
 ): Effect.Effect<ReadonlyArray<A>, E, R> =>
   Effect.gen(function*() {
@@ -63,9 +67,24 @@ export const schedule = <C extends Locked, A, E, R>(
       nextStart = at + pacing.startIntervalMs
       if (at > now) yield* Effect.sleep(at - now)
     })
-    const started = (cell: C) => Semaphore.withPermits(starts, 1)(paced).pipe(Effect.andThen(run(cell)))
+    const started = (cell: C, settled: Effect.Effect<void>) =>
+      Semaphore.withPermits(starts, 1)(paced).pipe(Effect.andThen(run(cell, settled)))
+    const givenBackOnce = () => {
+      let given = false
+      return Effect.suspend(() => {
+        if (given) return Effect.void
+        given = true
+        return Effect.asVoid(Semaphore.release(slots, 1))
+      })
+    }
+    const inSlot = (cell: C) =>
+      Effect.acquireUseRelease(
+        Effect.as(Semaphore.take(slots, 1), givenBackOnce()),
+        (giveBack) => started(cell, giveBack),
+        (giveBack) => giveBack
+      )
     const one = (cell: C) => {
-      const slotted = Effect.tap(Semaphore.withPermits(slots, 1)(started(cell)), heldBy)
+      const slotted = Effect.tap(inSlot(cell), heldBy)
       return [...new Set(cell.locks)].sort().reduceRight(
         (inner, name) => Semaphore.withPermits(locks.get(name)!, 1)(inner),
         slotted
@@ -76,7 +95,7 @@ export const schedule = <C extends Locked, A, E, R>(
     shared.forEach((cell, i) => ended.set(cell, held[i]!))
     for (const cell of cells) {
       if (cell.alone === undefined) continue
-      const exit = yield* Effect.exit(Effect.tap(started(cell), heldBy))
+      const exit = yield* Effect.exit(Effect.tap(started(cell, Effect.void), heldBy))
       if (cell.alone.healMs > 0) {
         yield* Console.log(`[heal] the lane holds ${cell.alone.healMs} ms after ${cell.alone.name}`)
         yield* Effect.sleep(cell.alone.healMs)

@@ -92,6 +92,11 @@ impl HostedRun for PlainHostedRun<'_> {
         self.host.injects.injector(self.spec)
     }
 
+    /// The cell's `settled` line on the batch's lines.
+    fn settled(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        self.host.settled(self.spec)
+    }
+
     fn reader(
         &self,
         _actors: &BTreeMap<String, Agent>,

@@ -81,7 +81,7 @@ async fn replay_binding_nothing(
         events: None,
         injector: None,
         tap: None,
-        window: std::time::Duration::ZERO,
+        window: pivot_interpreter::Window::NONE,
         reader: Arc::new(sip_message::CustomParser::built()),
     };
     let dir = bundle_dir(&document.case.id);

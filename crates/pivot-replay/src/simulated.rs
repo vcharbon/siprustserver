@@ -84,7 +84,7 @@ pub fn run(
             events,
             injector: None,
             tap: None,
-            window: std::time::Duration::ZERO,
+            window: pivot_interpreter::Window::NONE,
         };
         let http_epoch_ms = rt.block_on(async { clock.now_ms() });
         let ran = catch_unwind(AssertUnwindSafe(|| {

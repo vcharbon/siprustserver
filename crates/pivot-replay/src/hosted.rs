@@ -26,7 +26,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use pivot_interpreter::{Booking, DialogIdentity, Injector, Lane, LaneEvents};
+use pivot_interpreter::{Booking, DialogIdentity, Injector, Lane, LaneEvents, Window};
 use pivot_schema::bundle::{ClockMode, RecordedMessage, RunConfig, RunRfcAudit};
 use scenario_harness::{Agent, AgentBinder};
 use sip_clock::Clock;
@@ -153,6 +153,13 @@ pub trait HostedRun {
     /// any; none by default, where an `inject` fails the cell as
     /// `injector-missing`.
     fn injector(&self) -> Option<Arc<dyn Injector>> {
+        None
+    }
+
+    /// What is told the instant the cell settled, on a lane whose cells hold
+    /// a window past it (`pivot_interpreter::Window::opened`); none by
+    /// default.
+    fn settled(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
         None
     }
 
@@ -307,7 +314,10 @@ fn body(
         events,
         injector: run.injector(),
         tap: director.as_ref().map(Director::tap),
-        window: lane.multiplexed.map_or(Duration::ZERO, Multiplexed::window),
+        window: match lane.multiplexed {
+            Some(multiplexed) => Window { span: multiplexed.window(), opened: run.settled() },
+            None => Window::NONE,
+        },
     };
     let sut = HostedSut { metrics: lane.metrics };
     let http_epoch_ms = now_ms();

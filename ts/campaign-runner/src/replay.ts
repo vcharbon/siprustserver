@@ -451,22 +451,29 @@ const replayed = <C extends Cell, L extends LaneView.View, R>(
     const events = yield* JobEvents.Service
     const sink = sinkOf(context.job === undefined ? undefined : { id: context.job, events }, "step")
     const operations = path.join(batchDirOf(context.root, lane, context.attempt), "operations")
-    const ranOf = (p: Placed<C>, host: BatchHost, sut: SutHandle | undefined) => {
-      if ((p.cell.operations ?? []).length === 0) return timed(host.run(p.spec))
+    const ranOf = (p: Placed<C>, host: BatchHost, sut: SutHandle | undefined, settled: Effect.Effect<void>) => {
+      const onSettled = () => void Effect.runFork(settled)
+      if ((p.cell.operations ?? []).length === 0) return timed(host.run(p.spec, undefined, onSettled))
       const steps = stepsOf(found.loaded, plannedOf(p.cell, found.id, pack.claimsOf(p.cell)), operations, sink, sut)
-      return timed(host.run(p.spec, steps.injector)).pipe(
+      return timed(host.run(p.spec, steps.injector, onSettled)).pipe(
         Effect.ensuring(Effect.flatMap(steps.healed, (labels) => Effect.sync(() => void left.push(...labels))))
       )
     }
     const unrun = new Set<string>()
-    const cellOf = (p: Placed<C>, host: BatchHost, sut: SutHandle | undefined, cells: CellCollectors.CellCollectors) =>
+    const cellOf = (
+      p: Placed<C>,
+      host: BatchHost,
+      sut: SutHandle | undefined,
+      cells: CellCollectors.CellCollectors,
+      settled: Effect.Effect<void>
+    ) =>
       Effect.suspend(() => {
         const changed = stepsLeftChangedOf(left)
         if (changed !== undefined) {
           unrun.add(p.cell.id)
           return Effect.map(timed(Effect.succeed(notRunOf(changed))), (value) => ({ value, held: Effect.void }))
         }
-        return cells.around(p.cell.id, ranOf(p, host, sut), ({ value: report }) =>
+        return cells.around(p.cell.id, ranOf(p, host, sut, settled), ({ value: report }) =>
           describedAlone(pack, lane, found, p, context.attempt, { code: report.exitCode, summary: `${report.stdout}\n${report.stderr}` }))
       })
     const batch = yield* inBatch(context, placed.map((p) => p.cell), {
@@ -492,7 +499,7 @@ const replayed = <C extends Cell, L extends LaneView.View, R>(
         host === undefined
           ? Effect.fail(failed(lane, `${name} has no batch process`))
           : Effect.map(
-            schedule(placed, pacing, (p) => cellOf(p, host, sut, cells), (ran) => ran.held),
+            schedule(placed, pacing, (p, settled) => cellOf(p, host, sut, cells, settled), (ran) => ran.held),
             (ran) => ({ value: ran.map((one) => one.value), interrupted: 0 })
           )
     }).pipe(Effect.mapError(driverFailed(lane)))

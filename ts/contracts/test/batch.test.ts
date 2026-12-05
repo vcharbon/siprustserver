@@ -14,6 +14,10 @@ describe("Batch.readLine", () => {
       _tag: "line",
       line: { cell: { spec: "/s/a.json", exit: 0, summary: "a: Ok" } }
     })
+    expect(readLine(`{"settled":{"spec":"/s/a.json"}}`)).toEqual({
+      _tag: "line",
+      line: { settled: { spec: "/s/a.json" } }
+    })
     expect(readLine(`{"end":{"dirty":null,"contexts":null}}`)).toEqual({
       _tag: "line",
       line: { end: { dirty: null, contexts: null } }
@@ -25,6 +29,7 @@ describe("Batch.readLine", () => {
     expect(cell).toMatchObject({ _tag: "malformed", key: "cell", spec: "/s/b.json" })
     expect(readLine(`{"cell":{"exit":0}}`)).toMatchObject({ _tag: "malformed", key: "cell", spec: undefined })
     expect(readLine(`{"end":{"dirty":3}}`)).toMatchObject({ _tag: "malformed", key: "end", spec: undefined })
+    expect(readLine(`{"settled":{"spec":4}}`)).toMatchObject({ _tag: "malformed", key: "settled", spec: undefined })
   })
 
   it("reads an inject line with its ask, and a malformed one with what its answer echoes where that reads", () => {

@@ -26,6 +26,8 @@
  * was given, one ask at a time per cell, and answered on stdin echoing its
  * ask id, spec and node: `injected` once it did its work, `refused` with its
  * words; a cell run with no injector has each inject refused ({@link NO_STEP}).
+ * A `settled` line tells the cell's run its `onSettled` once, before its cell
+ * line resolves the run; one that does not decode tells nobody.
  * An `inject` line that does not decode but names its ask id, spec and node is
  * refused with why, and its cell, once its line came, is an environment
  * failure naming why; one naming less fails its cell at once.
@@ -232,6 +234,8 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
   const injectors = new Map<string, (ask: InjectAsk) => void>()
   /** Per running cell an inject line of which did not decode, why: the cell fails once its own line came. */
   const unreadAsks = new Map<string, string>()
+  /** Per running cell given one, what its `settled` line tells. */
+  const settles = new Map<string, () => void>()
   let exit: string | undefined
   let ended: ((dirty: string | undefined) => void) | undefined
   let endLine:
@@ -304,6 +308,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
   const malformed = (read: Extract<Batch.Read, { readonly _tag: "malformed" }>) => {
     const why = `the ${lane} batch process wrote ${read.key === "inject" ? "an" : "a"} ${read.key} line that does not decode: ${read.why}`
     if (read.key === "inject") return malformedInject(read, why)
+    if (read.key === "settled") return void process.stderr.write(`[replay batch] ${why}\n`)
     if (read.key === "cell") {
       const resume = read.spec === undefined ? undefined : pending.get(read.spec)
       if (resume === undefined) return lost(why)
@@ -330,10 +335,15 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
       isReady = true
       console.log(`[batch] ${lane}: ${JSON.stringify(parsed.ready)}`)
       readied?.(undefined)
+    } else if (parsed.settled !== undefined) {
+      const told = settles.get(parsed.settled.spec)
+      settles.delete(parsed.settled.spec)
+      told?.()
     } else if (parsed.cell !== undefined) {
       const cell = parsed.cell
       const resume = pending.get(cell.spec)
       pending.delete(cell.spec)
+      settles.delete(cell.spec)
       if (miswired === undefined && cell.summary.startsWith(MISWIRED)) {
         miswired = cell.summary
         console.error(`[batch] ${lane}: ${miswired.slice("environment: ".length)}; no further cell is sent`)
@@ -420,6 +430,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
     Effect.sync(() => {
       pending.delete(specPath)
       unreadAsks.delete(specPath)
+      settles.delete(specPath)
     })
 
   /**
@@ -427,7 +438,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
    * a time, the asks no longer taken once its cell line came or it was
    * interrupted.
    */
-  const injected = (specPath: string, injector: Injector): Effect.Effect<ReplayCli.RunReport> =>
+  const injected = (specPath: string, injector: Injector, onSettled?: () => void): Effect.Effect<ReplayCli.RunReport> =>
     Effect.scoped(Effect.gen(function*() {
       const asks = yield* Queue.unbounded<InjectAsk>()
       yield* Effect.acquireRelease(
@@ -435,13 +446,13 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
         () => Effect.sync(() => void injectors.delete(specPath))
       )
       yield* Effect.forkScoped(Effect.forever(Effect.flatMap(Queue.take(asks), (ask) => answered(ask, injector))))
-      return yield* cellRun(specPath)
+      return yield* cellRun(specPath, onSettled)
     }))
 
-  const run = (specPath: string, injector?: Injector): Effect.Effect<ReplayCli.RunReport> =>
-    injector === undefined ? cellRun(specPath) : injected(specPath, injector)
+  const run = (specPath: string, injector?: Injector, onSettled?: () => void): Effect.Effect<ReplayCli.RunReport> =>
+    injector === undefined ? cellRun(specPath, onSettled) : injected(specPath, injector, onSettled)
 
-  const cellRun = (specPath: string): Effect.Effect<ReplayCli.RunReport> =>
+  const cellRun = (specPath: string, onSettled?: () => void): Effect.Effect<ReplayCli.RunReport> =>
     Effect.callback<ReplayCli.RunReport>((resume) => {
       if (exit !== undefined) return resume(Effect.succeed(reportOf(3, `environment: ${exit}`)))
       if (miswired !== undefined) return resume(Effect.succeed(reportOf(3, miswired)))
@@ -449,6 +460,7 @@ export const attach = (child: ChildProcessWithoutNullStreams, lane: string, opti
         return resume(Effect.succeed(reportOf(3, `environment: ${specPath} is already running in this batch`)))
       }
       pending.set(specPath, (report) => resume(Effect.succeed(report)))
+      if (onSettled !== undefined) settles.set(specPath, onSettled)
       child.stdin.write(`${specPath}\n`)
       return unwaited(specPath)
     })

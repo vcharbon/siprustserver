@@ -165,7 +165,8 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// Once settled, the run keeps pumping until the lane's window
     /// ([`Lane::window`](crate::Lane)) from the settle's start has passed,
     /// each arrival judged as above; it is settled at the first instant it
-    /// settled, and the budget bounds only the time until it does.
+    /// settled, the window's `opened` told then, and the budget bounds only
+    /// the time until it does.
     pub(super) async fn settle(
         &mut self,
         sut: &dyn Sut,
@@ -174,10 +175,10 @@ impl<'a, 'p> Runner<'a, 'p> {
     ) -> Option<u64> {
         let post = self.instance.plan().document().postconditions.clone();
         let deadline = Instant::now() + Duration::from_millis(budget_ms);
-        let held_until = Instant::now() + self.lane.window;
+        let held_until = Instant::now() + self.lane.window.span;
         let mut settled_at = None;
         let mut timed_out = false;
-        let mut stall = Stall::new(self.wall_ceiling() + self.lane.window);
+        let mut stall = Stall::new(self.wall_ceiling() + self.lane.window.span);
         loop {
             if let Some(failure) = stall.check("settle", || {
                 let done = self.instance.cursor().is_done() || self.abandoned.is_some();
@@ -223,8 +224,12 @@ impl<'a, 'p> Runner<'a, 'p> {
                 && !floor.holds()
                 && settle::is_settled(flow_done, sut);
             if settled {
-                let now_ms = self.now_ms();
-                settled_at.get_or_insert(now_ms);
+                if settled_at.is_none() {
+                    settled_at = Some(self.now_ms());
+                    if let Some(opened) = &self.lane.window.opened {
+                        opened();
+                    }
+                }
                 if Instant::now() >= held_until {
                     break;
                 }

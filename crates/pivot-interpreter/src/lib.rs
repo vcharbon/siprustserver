@@ -112,6 +112,7 @@ pub(crate) mod stack;
 pub(crate) mod state;
 pub(crate) mod tap;
 pub(crate) mod wall;
+pub(crate) mod window;
 
 pub use events::{LaneEventSender, LaneEvents};
 pub use exec::{Lane, Outcome};
@@ -125,6 +126,7 @@ pub use replay::{replay, ReplayError};
 pub use settle::Sut;
 pub use stack::{dialog_identity, DialogIdentity};
 pub use tap::LegTap;
+pub use window::Window;
 
 /// The run bundle's wire contracts, owned by [`pivot_schema::bundle`].
 pub use pivot_schema::bundle::{

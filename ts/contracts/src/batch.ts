@@ -7,7 +7,9 @@
  * - The batch-spec the process is started on: the lane, its scratch and the
  *   one side-row directory of the batch; a lane's own wiring rides beside it.
  * - The lines: a run-spec path per line in; per line out one of `ready` (the
- *   process serves its lane), `cell` (one run-spec ended, in the `replay
+ *   process serves its lane), `settled` (on a lane whose cells hold a window
+ *   past their settle, one run-spec settled: the harness's pace counts it
+ *   ended, its `cell` line still to come), `cell` (one run-spec ended, in the `replay
  *   <run-spec>` exit vocabulary), `end` (the batch's cleanup gate, once its
  *   input closed) and `inject` (a cell's run asks an inject, answered on
  *   stdin by an `injected` or `refused` line). A JSON object carrying one of their keys that does not
@@ -70,6 +72,12 @@ export const CellLine = Schema.Struct({
 })
 export interface CellLine extends Schema.Schema.Type<typeof CellLine> {}
 
+/** One run-spec settled in the process, its window running on: its verdict is its `cell` line's. */
+export const SettledLine = Schema.Struct({
+  spec: Schema.String
+})
+export interface SettledLine extends Schema.Schema.Type<typeof SettledLine> {}
+
 /**
  * One check the batch's end read, answered apart: one verification line of
  * the batch. A failing gate's message is its finding.
@@ -111,6 +119,7 @@ export interface InjectLine extends Schema.Schema.Type<typeof InjectLine> {}
 /** One line the process writes: exactly one of its keys is set. */
 export const Line = Schema.Struct({
   ready: Schema.optional(Schema.Unknown),
+  settled: Schema.optional(SettledLine),
   cell: Schema.optional(CellLine),
   end: Schema.optional(EndLine),
   inject: Schema.optional(InjectLine)
@@ -128,7 +137,7 @@ export const refusedLine = (ask: Asked, reason: string): string =>
   JSON.stringify({ refused: { ask: ask.ask, spec: ask.spec, node: ask.node, reason } })
 
 /** The keys that make a JSON object a protocol line. */
-const KEYS = ["ready", "cell", "end", "inject"] as const
+const KEYS = ["ready", "settled", "cell", "end", "inject"] as const
 
 /**
  * How one line the process wrote reads: a protocol `line`; `malformed`, a JSON
