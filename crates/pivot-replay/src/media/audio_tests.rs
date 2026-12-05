@@ -175,6 +175,30 @@ fn line(label: &str, report: &MediaReport, name: &str) -> (Answer, String) {
 }
 
 #[test]
+fn a_playout_past_its_timeline_s_bound_leaves_the_stream_unverified_failing_nothing() {
+    let sent = alice_sent();
+    let mut relayed = untouched(&sent, &[]);
+    let bound = rtp_player_core::Limits::default().pcm_samples;
+    let later = u32::try_from(bound / 8000 + 1).unwrap();
+    let last = relayed.len();
+    let tail = relayed[last - 2..].to_vec();
+    for (n, p) in tail.into_iter().enumerate() {
+        let mut bytes = p.bytes.clone();
+        let seq = u16::from_be_bytes([bytes[2], bytes[3]]).wrapping_add(2);
+        let ts = u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+        bytes[2..4].copy_from_slice(&seq.wrapping_add(u16::try_from(n).unwrap()).to_be_bytes());
+        bytes[4..8].copy_from_slice(&ts.wrapping_add(later * 8000).to_be_bytes());
+        relayed.push(Packet { at: p.at + Duration::from_secs(later.into()), bytes });
+    }
+    let (report, by_audio, failed) = judged(AUDIO, &cell(&sent, &relayed));
+    let why = by_audio.unverified.clone().expect("unverified");
+    assert_eq!(why, "leg B's playout passed its timeline's bound");
+    assert_eq!(failed, 0, "nothing judged on missing audio: {by_audio:#?}");
+    let (answer, said) = line("past-bound", &report, "media");
+    assert_eq!(answer, Answer::NotCheckable, "{said}");
+}
+
+#[test]
 fn a_tape_that_dropped_packets_leaves_the_stream_unverified_failing_nothing() {
     let sent = alice_sent();
     let mut cell = cell(&sent, &untouched(&sent, &(0..30).collect::<Vec<_>>()));
