@@ -678,3 +678,48 @@ fn a_new_request_in_the_window_fails_its_cell_alone_and_after_it_is_logged() {
         ran.stderr
     );
 }
+
+/// Two cells dialling one party hold one key: the first to settle is sent a
+/// new request in its window and fails, so its key cools; the second waits,
+/// before its run, until the cooling passed, then passes, its run lasting
+/// as the first's did: the wait is not charged to it.
+#[test]
+#[ignore = "slow lane: real clock >= 1 s"]
+fn a_cell_held_back_on_a_key_cooling_after_a_failed_cell_runs_once_it_cooled_uncharged() {
+    let mut failed: Option<String> = None;
+    let (ran, _) = run_scripted(
+        "correlated-cooling",
+        serde_json::json!({ "strategy": "to-user" }),
+        &[
+            Cell { fixture: "alice-calls-bob", callee: None },
+            Cell { fixture: "alice-calls-bob", callee: None },
+        ],
+        Pace::AllAtOnce,
+        System::DialsTheAddress,
+        &mut |line, probe, h| {
+            if let (None, Some(spec)) = (&failed, spec_of(line, "settled")) {
+                failed = Some(spec.to_string());
+                let bye = last_sent(h, probe.called, "BYE", "bob").expect("the system's BYE");
+                probe.send(&info_in_dialog_of(&bye, probe.addr()));
+            }
+        },
+    );
+
+    let first = usize::from(!failed.as_deref().is_some_and(|s| s.ends_with("cell0.spec.json")));
+    let second = 1 - first;
+    assert_eq!([ran.exit_of(first), ran.exit_of(second)], [1, 0], "{}", ran.stderr);
+    let calls = ran.calls();
+    let (first_ran, second_ran) =
+        (calls[first].1 - calls[first].0, calls[second].1 - calls[second].0);
+    let cooling = i64::try_from(sip_mux::RELEASE_HOLD.as_millis()).expect("ms");
+    assert!(
+        calls[second].0 >= calls[first].1 + cooling,
+        "the second call started at {}, the first settled at {}",
+        calls[second].0,
+        calls[first].1
+    );
+    assert!(
+        second_ran < first_ran + i64::try_from(WINDOW_MS).expect("ms"),
+        "the second cell's run lasted {second_ran} ms, the first's {first_ran} ms: its wait was charged"
+    );
+}
