@@ -1,7 +1,9 @@
 //! What the parties of a call wrote to the node (ADR-0077 §2): the header
-//! lines each party sent a home, and the Request-URIs and Refer-To URIs it
-//! stated, each kept with the call it belongs to and the place in the trace
-//! it was sent at. A line the node later sends in that call repeating one of
+//! lines each party originated in what it sent a home, and the Request-URIs
+//! and Refer-To URIs it stated, each kept with the call it belongs to and the
+//! place in the trace it was sent at. No Via line is a party's, nor what a
+//! response echoes of the request it answers (From, To, Call-ID, CSeq: RFC
+//! 3261 §8.2.6.2). A line the node later sends in that call repeating one of
 //! them is the party's, relayed as written; nothing else is.
 
 use std::collections::HashMap;
@@ -86,11 +88,15 @@ impl Written {
             }
             let text = String::from_utf8_lossy(raw);
             let Some(call) = calls.of_datagram(&text) else { continue };
-            if let Some(uri) = request_uri(&text) {
+            let uri = request_uri(&text);
+            if let Some(uri) = uri {
                 uris.push(Uri { at, call: call.clone(), uri: uri.to_string() });
             }
             for (name, value) in header_lines(&text) {
                 let (name, base) = (long_name(name), value_base(value).to_string());
+                if !is_originated(&name, uri.is_some()) {
+                    continue;
+                }
                 if name == "refer-to" {
                     let uri = base.trim_start_matches('<').trim_end_matches('>').to_string();
                     uris.push(Uri { at, call: call.clone(), uri });
@@ -141,6 +147,17 @@ impl Written {
         let rest = value.trim_start().strip_prefix(base).unwrap_or(value);
         format!("{name}:{rest}")
     }
+}
+
+/// The header lines a response echoes of the request it answers (RFC 3261
+/// §8.2.6.2), each in its long form.
+const ECHOED: [&str; 4] = ["from", "to", "call-id", "cseq"];
+
+/// Whether a line named `name`, in its long form, of a request
+/// (`in_request`) or a response a party sent is the party's own: no Via
+/// line is, nor a line a response echoes of the request it answers.
+fn is_originated(name: &str, in_request: bool) -> bool {
+    name != "via" && (in_request || !ECHOED.contains(&name))
 }
 
 /// The Request-URI of the request whose start line opens `text`.

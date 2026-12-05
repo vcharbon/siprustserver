@@ -15,8 +15,9 @@
 //!   the call wrote, relayed as written (ADR-0077 §2), by its provenance
 //!   alone (the `written` module): a header line's value up to its
 //!   parameters where a party of the same call sent the node a line of that
-//!   name with that value, and a request line's URI where it equals a
-//!   party's Request-URI or Refer-To URI exactly;
+//!   name with that value that it originated (no Via line, nor a line a
+//!   response echoes of the node's request), and a request line's URI where
+//!   it equals a party's Request-URI or Refer-To URI exactly;
 //! - **caller**: the Call-ID, From-tag and top Via branch of each caller's
 //!   initial INVITE, on any other network than the caller's, appear only
 //!   inside this stack's call mark, the Via's `cr` and the Contact's

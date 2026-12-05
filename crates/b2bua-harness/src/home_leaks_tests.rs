@@ -268,3 +268,51 @@ fn a_line_is_excused_only_by_a_party_of_its_own_call() {
     let trace = [alice, (at(HOME_B), at(BOB), minted)];
     assert_eq!(check().leaks(&trace), vec![], "a leg its call mark ties to her call");
 }
+
+/// A response `status` sent `to` from `from` on `call_id`, its Via lines
+/// `vias` in order and its To `to_line`.
+fn response(
+    (from, to): (&str, &str),
+    status: &str,
+    vias: &[String],
+    (call_id, to_line): (&str, &str),
+) -> Datagram {
+    let vias: String = vias.iter().map(|v| format!("Via: {v}\r\n")).collect();
+    let raw = format!(
+        "SIP/2.0 {status}\r\n\
+         {vias}\
+         From: <sip:5552000@example.invalid>;tag=tag-x\r\n\
+         To: {to_line}\r\n\
+         Call-ID: {call_id}\r\n\
+         CSeq: 1 INVITE\r\n\
+         Content-Length: 0\r\n\r\n"
+    )
+    .into_bytes();
+    (at(from), at(to), raw)
+}
+
+#[test]
+fn a_via_or_what_a_response_echoes_of_the_nodes_request_is_no_partys() {
+    let alice = written_by_alice(CALL, ("sip:1555@198.51.100.1", "<sip:1555@x>"), "");
+    let to_bob = sent_to_bob(CALL, ("sip:1555@198.51.100.1", "<sip:1555@x>"), (HOME_B, ""));
+    let dialled = format!("1-{CALL}");
+    let south_via = format!("SIP/2.0/UDP {HOME_B};branch=z9hG4bKminted");
+    let alice_via = format!("SIP/2.0/UDP {ALICE};branch=z9hG4bKcaller");
+    let to = "<sip:1555@x>;tag=tag-y";
+    let echo = response((BOB, HOME_B), "180 Ringing", &[south_via.clone()], (&dialled, to));
+    let relayed = response((HOME_A, ALICE), "180 Ringing", &[south_via, alice_via], (CALL, to));
+    let leaks = check().leaks(&[alice.clone(), to_bob, echo, relayed]);
+    assert_eq!(
+        leaks.len(),
+        1,
+        "the node's south Via toward alice, bob having echoed it: {leaks:?}"
+    );
+    let north_to = format!("<sip:1555@{HOME_A}>");
+    let invite = sent_to_bob(CALL, ("sip:1555@198.51.100.1", &north_to), (HOME_B, ""));
+    let echoed_to = format!("{north_to};tag=tag-y");
+    let bob_via = [format!("SIP/2.0/UDP {HOME_B};branch=z9hG4bKminted")];
+    let echo = response((BOB, HOME_B), "180 Ringing", &bob_via, (&dialled, &echoed_to));
+    let again = sent_to_bob(CALL, ("sip:1555@198.51.100.1", &north_to), (HOME_B, ""));
+    let leaks = check().leaks(&[alice, invite, echo, again]);
+    assert_eq!(leaks.len(), 2, "the node's To each time, bob having echoed it: {leaks:?}");
+}
