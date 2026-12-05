@@ -28,13 +28,15 @@ export const CaptureWork = Schema.Struct({
 })
 export interface CaptureWork extends Schema.Schema.Type<typeof CaptureWork> {}
 
-/** The file beside a capture's cases stating, per case id, where its call starts and what key its id re-keys from. */
+/** The file beside a capture's cases stating, per case id, where its call starts, what key its id re-keys from, and its call key. */
 export const NAMES_FILE = "names.json"
 
 /** One case id's line of {@link NAMES_FILE}. */
 export interface NameLine {
   readonly start?: { readonly at_us: number; readonly src: string; readonly dst: string }
   readonly replaces?: string
+  /** The case's call key (`@sip/contracts` `call-key.ts`), for a case whose side rows state none. */
+  readonly callKey?: string
 }
 
 /** A work list names directories the cut wipes, so it is decoded, never cast. */

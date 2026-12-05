@@ -15,8 +15,9 @@
  * is cut and assembled under that policy, which states nothing the capture does
  * not show; each call is named `<capture stem>-<n>` in cut order, so a document
  * cut again names its calls as before. Each case is written as
- * `cases/<id>/<id>.v3.json` with its `resources/`, and every refusal as an
- * `excluded.json` record beside them (`cut-contract.ts`).
+ * `cases/<id>/<id>.v3.json` with its `resources/`, every refusal as an
+ * `excluded.json` record beside them, and each case's name line, its call key
+ * among it, in `names.json` (`cut-contract.ts`, `neutral-names.ts`).
  */
 import { type Pivot as PivotDoc, Flows, Pivot } from "@sip/contracts"
 import { CaseAssembler, Cut, FlowsFile, HeaderPairJoin, Parts, Plan, Profile, Sut } from "@sip/pipeline"
@@ -26,8 +27,9 @@ import * as FileSystem from "effect/FileSystem"
 import * as Schema from "effect/Schema"
 import * as path from "node:path"
 import { documentFile, linkDocument } from "./case-dir.js"
-import type { CaptureWork } from "./cut-contract.js"
+import { type CaptureWork, NAMES_FILE } from "./cut-contract.js"
 import { EXCLUDED } from "./excluded.js"
+import { nameLinesOf } from "./neutral-names.js"
 
 /** A plan classifying no number: the neutral cut reads no numbering plan. */
 const NO_PLAN = new Plan.Plan({ default_cc: "", countries: [], max_composed_prefix: 0, fake_prefix: "" })
@@ -163,6 +165,10 @@ export const cutCapture = Effect.fn("NeutralCut.cutCapture")(function*(work: Cap
   }
   if (refused.length > 0) {
     yield* fs.writeFileString(path.join(work.outDir, EXCLUDED), `${JSON.stringify(refused, null, 2)}\n`)
+  }
+  if (cases.length > 0) {
+    const names = nameLinesOf(flows, cut.calls, new Set(cases))
+    yield* fs.writeFileString(path.join(work.outDir, NAMES_FILE), `${JSON.stringify(names, null, 2)}\n`)
   }
   return { cases, refused, sut: decision.evidence, skipped: index.correlation.skipped } satisfies NeutralCut
 })
