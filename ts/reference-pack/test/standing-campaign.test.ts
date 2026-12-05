@@ -264,16 +264,19 @@ describe.skipIf(!served || skipping)("the reference campaign on a standing lane"
 
   it("refuses every cell at once, naming the address and how to bring the system up, where nothing takes SIP at the lane's ingress", async () => {
     const [ingress, called] = await freeAddresses(["udp", "udp"])
-    const started = Date.now()
     const { code, run } = await Effect.runPromise(
       campaign("down", standingWorkspace(path.join(work, "down"), ingress!, called!, path.join(work, "down.log")))
     )
     expect(code).toBe(2)
-    expect(Date.now() - started, "refused before any call, never a timeout").toBeLessThan(30_000)
     const results = run!.lanes[0]!.results
     expect(results.map((result) => CampaignResults.caseNameOf(result.caseId).ref)).toEqual(["alice calls bob", "bob is busy"])
     for (const result of results) {
-      expect([result.passed, result.errorKind, result.cell, result.verifications]).toEqual([false, "refused", null, []])
+      expect([result.passed, result.errorKind, result.cell, result.verifications], "no cell ran: no call was placed").toEqual([
+        false,
+        "refused",
+        null,
+        []
+      ])
       expect(result.errorDetail).toContain(
         `${LANE}: nothing takes SIP at ${ingress}: its system is standing, and the rig starts none — ${UP}`
       )

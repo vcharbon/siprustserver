@@ -10,7 +10,7 @@
 import { LaneView, type RigPath } from "@sip/rig"
 import { describe, expect, it } from "vitest"
 import { type Cell, type CellResult, errored } from "../src/cell.js"
-import { callRecordsUnwiredOf, NO_RECORD_SOURCE, recordsLineOf, statesNoRecordSource, withRecordsLine } from "../src/claims.js"
+import { callRecordsUnwiredOf, recordsLineOf, statesNoRecordSource, withRecordsLine } from "../src/claims.js"
 
 /** A path whose `call-records` collector needs a `cdr-file` part, `required` where `required`. */
 const rigOf = (required: boolean): RigPath.RigPath =>
@@ -44,7 +44,13 @@ const judged = (status: CellResult["status"], collected?: CellResult["collected"
   ...(collected === undefined ? {} : { collected })
 })
 
-const LINE = { name: "call-records", source: "rig", answer: "not-checkable", informative: true, message: NO_RECORD_SOURCE }
+const LINE = {
+  name: "call-records",
+  source: "rig",
+  answer: "not-checkable",
+  informative: true,
+  message: "not requested: the lane states no record source"
+}
 
 describe("a cell's call-records claim on a hosted lane", () => {
   it("refuses the batch of a managed lane the required collector is not wired on, and not that of a standing lane stating no record source", () => {
