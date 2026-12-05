@@ -3,7 +3,9 @@
  * postgres: a database the server lacks is created and migrated with no dump;
  * an empty one is migrated with no dump; a current one is left alone with no
  * dump; one with a pending migration gets a custom-format dump named after
- * that migration, then is migrated. A dump that fails migrates nothing. The
+ * that migration, then is migrated. A dump that fails migrates nothing. With
+ * no directory named for a dump, a missing store is created and migrated, and
+ * one holding data with a pending migration is refused, nothing migrated. The
  * guard refuses a store with a pending migration, naming the binding's store and
  * remedy, and lets a current one through. A store that skipped a migration
  * (another migration took its number, or a later one ran first) is refused by
@@ -165,6 +167,22 @@ describe.skipIf(!served)("the unattended step", () => {
     const [a, b] = await Promise.all([auto(MISSING), auto(MISSING)])
     expect([a.created, b.created].filter(Boolean).length).toBeLessThanOrEqual(1)
     expect(await pending(MISSING)).toEqual([])
+  })
+
+  it("migrates a database the server lacks where no directory is named for a dump", async () => {
+    await drop(MISSING)
+    const outcome = await Effect.runPromise(provided(AutoMigrate.run(urlFor(MISSING), undefined)))
+    expect([outcome.created, outcome.backup, outcome.applied.map(([id, name]) => `${id}_${name}`)]).toEqual([true, undefined, EVERY])
+    expect(await pending(MISSING)).toEqual([])
+  })
+
+  it("refuses a store holding data with a pending migration where no directory is named for its dump, migrating nothing", async () => {
+    await oneBehind()
+    const exit = await Effect.runPromiseExit(provided(AutoMigrate.run(urlFor(BEHIND), undefined)))
+    expect(String(exit)).toContain(
+      `${BEHIND} holds data and its migration 2_second_b is pending: no migration runs before its dump, and no directory is named for it; nothing migrated`
+    )
+    expect((await pending(BEHIND)).map(SchemaState.keyOf)).toEqual(["2_second_b"])
   })
 
   it("migrates nothing when the dump fails", async () => {

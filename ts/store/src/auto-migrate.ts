@@ -5,9 +5,11 @@
  * a migration is pending and the database holds anything, a custom-format
  * `pg_dump` written to `<backups>/<UTC stamp>-before-<last pending>.dump`,
  * then the binding's migration. No migration runs without its backup: a dump
- * that fails stops the step, and only a finished dump carries the name. A
- * store that skipped a migration (`schema-state.ts`) is refused before
- * anything is dumped or applied.
+ * that fails stops the step, only a finished dump carries the name, and a
+ * step naming no `<backups>` migrates a missing, empty or current store alone,
+ * refusing one that needs its dump ({@link Undumped}). A store that skipped a
+ * migration (`schema-state.ts`) is refused before anything is dumped or
+ * applied.
  *
  * One step at a time per database: the pending read, the dump and the
  * migrations run under a session advisory lock, so a second step started
@@ -55,6 +57,17 @@ export class Refused extends Schema.TaggedError<Refused>()("AutoMigrate.Refused"
 }) {
   override get message(): string {
     return this.reason
+  }
+}
+
+/** Why a step naming no directory for its dump stopped before any migration: the store holds data and `last` is pending. */
+export class Undumped extends Schema.TaggedError<Undumped>()("AutoMigrate.Undumped", {
+  database: Schema.String,
+  last: Schema.String
+}) {
+  override get message(): string {
+    return `${this.database} holds data and its migration ${this.last} is pending: no migration runs before its dump, ` +
+      "and no directory is named for it; nothing migrated"
   }
 }
 
@@ -162,12 +175,13 @@ export const dump = (url: string, file: string) =>
 
 /**
  * The store `url` names brought up to date by its binding's migration, its
- * backup under `backups` first where one is needed; `written` is told the
+ * backup under `backups` first where one is needed, refused {@link Undumped}
+ * where one is needed and `backups` is undefined; `written` is told the
  * dump's path the moment it is finished, before any migration runs.
  */
 export const run = (
   url: string,
-  backups: string,
+  backups: string | undefined,
   written: (file: string) => Effect.Effect<void> = () => Effect.void
 ) =>
   Effect.gen(function*() {
@@ -183,6 +197,8 @@ export const run = (
       const last = SchemaState.keyOf(pending[pending.length - 1]!)
       const backup = (yield* SchemaState.isEmpty)
         ? undefined
+        : backups === undefined
+        ? yield* Effect.fail(new Undumped({ database, last }))
         : yield* dump(url, path.join(backups, `${stampOf(yield* Clock.currentTimeMillis)}-before-${last}.dump`))
       if (backup !== undefined) yield* written(backup)
       const applied = yield* binding.migrate
