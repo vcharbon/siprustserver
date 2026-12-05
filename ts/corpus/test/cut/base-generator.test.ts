@@ -233,7 +233,8 @@ describe("the base generator", () => {
 
   it("cuts a call through an element stated on its two addresses with its called side, answered on an endpoint no caller stands on", () => {
     const statement = statementFile("element.sut.json", ["element.pcap"], ELEMENT_ADDRESSES)
-    const { outDir } = run("element", throughElementFlows(), ["--stated-sut", statement])
+    const { outDir, stdout } = run("element", throughElementFlows(), ["--stated-sut", statement])
+    expect(stdout, "a capture the statement names").not.toContain("the SUT statement names no capture")
     expect(fs.readdirSync(path.join(outDir, "cases"))).toEqual(["element-1"])
     expect(fs.existsSync(path.join(outDir, "excluded.json")), "nothing refused").toBe(false)
     expect(dialsOf(pivotOf(outDir, "element-1")), "one attempt, answered by the called side").toEqual([[[200, true]]])
@@ -302,10 +303,14 @@ describe("the base generator", () => {
 
   it("cuts that call with the detected address where the statement names another capture: it dials nobody, refused", () => {
     const statement = statementFile("other.sut.json", ["other.pcap"], ELEMENT_ADDRESSES)
-    expect(casesOf("element-detected", throughElementFlows(), ["--stated-sut", statement])).toMatchObject({
+    const cut = casesOf("element-detected", throughElementFlows(), ["--stated-sut", statement])
+    expect(cut).toMatchObject({
       cases: [],
       refused: ["element-detected-1 source-dial-not-captured"]
     })
+    expect(cut.stdout).toContain(
+      `[cut] element-detected.pcap: the SUT statement names no capture "element-detected.pcap" (a capture is keyed by its file name, extension and all): cut with the detected address`
+    )
   })
 
   it("does not cut a capture whose statement names a set no dialog-creating INVITE enters, saying so", () => {
