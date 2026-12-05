@@ -4,7 +4,8 @@
  * called parties at a port the OS places and stating the headers it judges,
  * one binding its one called party at a fixed address. A case is placed on a
  * lane as the campaign places it, a failed cell is restated as passed only
- * where its lane states every failure and no RFC charge stands, and a lane
+ * where its verdict names failures, its lane states every one and no RFC
+ * charge stands, and a lane
  * fixing its called addresses takes one replayed cell at a time.
  */
 import { NodeServices } from "@effect/platform-node"
@@ -159,6 +160,10 @@ describe("the base's cell host on the corpus route", () => {
     })
     expect(await reclassified(failedOn("judging", [headerFailure("Supported")], charged))).toEqual({ passed: false })
     expect(await reclassified(failedOn("fixed", [headerFailure("Supported")], dir({})))).toEqual({ passed: false })
+  })
+
+  it("leaves a failed cell failed where its verdict names no failure, though its lane states differences", async () => {
+    expect(await reclassified(failedOn("judging", [], dir({})))).toEqual({ passed: false })
   })
 
   it("gives scripted-routing to the lanes whose wired preparer routes, and to no other lane", () => {
