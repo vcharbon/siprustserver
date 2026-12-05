@@ -1,7 +1,8 @@
 //! A call holding several keys, one per number it dials: legs on any of
 //! them reach it, a concurrent call can take none of them, a call refused one
 //! holds none, and they go with the call's slot, cooling once a call ended
-//! not clean released them. Two endpoints of one call at one address.
+//! not clean released them. Two endpoints of one call at one address, an
+//! endpoint's drop leaving every other endpoint's receiver whole.
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
@@ -300,5 +301,53 @@ async fn a_reaped_calls_late_drop_leaves_the_next_call_on_its_number() {
     answer_and_hang_up(&scene, bob.as_ref(), &on_key).await;
     assert_eq!(scene.orphans(), 0, "{:?}", scene.core.stats().samples());
     drop((bob, next));
+    assert_eq!(scene.core.registry_size(), 0);
+}
+
+/// A call declaring two endpoints of one label on one socket, reaped before
+/// its first endpoint's leg came, binds its second endpoint afterwards; the
+/// first endpoint dropping then leaves the second whole, which takes the leg
+/// on the call's number.
+#[tokio::test(start_paused = true)]
+async fn a_reaped_endpoints_drop_leaves_a_later_endpoint_of_its_label() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let net =
+        scene.core.network(CallRouting::new("5550741").leg(called(), "bob").leg(called(), "bob"));
+    let reaped = net.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    tokio::time::sleep(RECV * 4 + RECV + Duration::from_secs(1)).await;
+    assert_eq!(scene.core.stats().pending_expired.load(Relaxed), 1);
+    let bob = net.bind_udp(BindUdpOpts::new(called(), 16)).await.expect("its number is free");
+    drop(reaped);
+
+    let leg = invite_to_called("5550741", TO, "relabel@192.0.2.1", "");
+    scene.sut_send(&leg, called()).await;
+    assert_eq!(call_id(&recv(bob.as_ref()).await), call_id(&leg));
+    answer_and_hang_up(&scene, bob.as_ref(), &leg).await;
+    assert_eq!(scene.orphans(), 0, "{:?}", scene.core.stats().samples());
+    drop((bob, net));
+    assert_eq!(scene.core.registry_size(), 0);
+}
+
+/// Two endpoints of one call with one label on one socket, each claiming
+/// the leg on its own number: the second dropping leaves the first, which
+/// takes the leg its claim names.
+#[tokio::test(start_paused = true)]
+async fn an_endpoints_drop_leaves_another_endpoint_of_its_label() {
+    let scene = Scene::new(Correlation::ruri_user()).await;
+    let routing = CallRouting::new("5550731")
+        .key("5550732")
+        .claim(called(), "bob", ClaimRule::RuriUser("5550731".into()))
+        .claim(called(), "bob", ClaimRule::RuriUser("5550732".into()));
+    let net = scene.core.network(routing);
+    let first = net.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    let second = net.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    drop(second);
+
+    let leg = invite_to_called("5550731", TO, "label@192.0.2.1", "");
+    scene.sut_send(&leg, called()).await;
+    assert_eq!(call_id(&recv(first.as_ref()).await), call_id(&leg));
+    answer_and_hang_up(&scene, first.as_ref(), &leg).await;
+    assert_eq!(scene.orphans(), 0, "{:?}", scene.core.stats().samples());
+    drop((first, net));
     assert_eq!(scene.core.registry_size(), 0);
 }
