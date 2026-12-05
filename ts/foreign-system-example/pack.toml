@@ -1,0 +1,14 @@
+# An example pack on a foreign system (README.md): two calls with media
+# through a FreeSWITCH someone else starts, on a standing lane. Every path
+# below is relative to this directory.
+schema    = "pack.v1"
+name      = "foreign-system-example"
+title     = "siprig on a foreign system"
+wrapper   = "rigforeign"
+component = "freeswitch"
+
+[cases]
+sources = ["./cases.ts"]
+
+[modules]
+lanes = "./lanes"

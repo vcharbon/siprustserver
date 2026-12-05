@@ -1,0 +1,96 @@
+# An example pack on a foreign system
+
+A pack of the rig (ADR-0060) against a system the rig neither builds nor starts: FreeSWITCH, in a
+container someone brings up by hand. It shows that nothing in the rig requires the system to be
+one of this repository's: the lane states where the system takes SIP and where the called
+endpoint binds, and every call is judged by what the rig's endpoints saw and heard. FreeSWITCH
+is not what is tested; it is configured as plainly as it allows, and the cases hold nothing of
+it.
+
+| What | Where | What it shows |
+|---|---|---|
+| the lane | `lanes/freeswitch.toml` | a standing lane (ADR-0060 appendix §11): FreeSWITCH at `127.0.0.1:5380` for both sides, media through it, the callers on loopback at ports the OS places, the called endpoint at the fixed `127.0.0.1:5382`, one cell at a time, no runner part |
+| the cases | `cases.ts` | two basic calls written with the reference pack's call kit (`../reference-pack/calls/shared/call.ts`): INVITE with an offer, 180 with no description, 200 with the answer, ACK, 600 ms of synthetic PCMU each way, BYE; Alice hangs up the call to `5550101`, the called party the call to `5550102` |
+| the collector | `collectors/container-log/`, `parts/container.schema.json`, `targets/container/freeswitch.toml` | a batch collector of the pack's own: what docker logged of the container over each call, attached to the cell as a `log`; informative, it adds no verdict line |
+| the system | `freeswitch/conf/freeswitch.xml`, `freeswitch/container` | FreeSWITCH's whole configuration, hand-written, and the script that brings its container up and down |
+
+## The system
+
+The image is `safarov/freeswitch:1.10.12`, pinned by its digest in `freeswitch/container`: a
+public, minimal build of FreeSWITCH's 1.10.12 release, the last of its stable line, widely
+pulled. The script runs FreeSWITCH itself as the entrypoint, so that the image's own start
+script neither writes its stock configuration nor starts anything beside it, on the host's
+network, with `conf/` mounted read-only as `/etc/freeswitch`.
+
+The configuration loads four modules (the log, SIP, the XML dialplan, the bridge) and one SIP
+profile, `example`:
+
+- SIP and RTP on `127.0.0.1`, SIP at port 5380 (UDP and TCP), RTP on ports 30000 to 30039,
+  below the range the OS places ports in;
+- no authentication, no registration, no presence: any caller reaching the address is served;
+- PCMU alone, both ways; no telephone events (`dtmf-type` `none`) and no comfort noise
+  (`suppress-cng`), so its descriptions offer one payload type, as the cases' do;
+- no session timer and no reliable provisionals (`enable-timer`, `enable-100rel` off), so it
+  sends no refresh and no PRACK the cases would have to answer;
+- every SIP message it sends and receives in its log (`sip-trace`), which goes to standard
+  output, so to `docker logs`;
+- a dialplan with one extension: the dialled number `5550101` or `5550102` is bridged to
+  `sip:<number>@127.0.0.1:5382`, the lane's called address. No other number matches it.
+
+What it sends that a case handles: a 100 Trying to each INVITE, which the kit records on the
+caller's leg. Nothing else of its own reaches an endpoint: no re-INVITE, no UPDATE, no early
+media. The RFC audit of the endpoints' wire found nothing on either call.
+
+## Running it
+
+Bring the system up, run the campaign, bring it down:
+
+```bash
+FREESWITCH_CONTAINER=freeswitch-example ts/foreign-system-example/freeswitch/container up
+# ... the campaign, below ...
+FREESWITCH_CONTAINER=freeswitch-example ts/foreign-system-example/freeswitch/container down
+```
+
+`up` refuses a container of that name that exists, and returns once the SIP profile runs.
+The lane's `container` part reads the same variable (`siprig-freeswitch-example` where unset),
+so the collector reads the log of the container the script started.
+
+The campaign is the base's campaign run (`ts/siprig/src/campaign-cli.ts`, `siprig-campaign run`
+in an image of the base), on a store that is migrated (`siprig-store migrate`), with the replay
+binary built from this tree (`cargo build -p pivot-replay -p pivot-schema -p b2bua-runner`):
+
+```bash
+cd ts
+SIPRIG_PACK=$PWD/foreign-system-example \
+DATABASE_URL=postgres://… \
+REPLAY_BIN=../target/debug/pivot-replay B2BUA_RUNNER_BIN=../target/debug/b2bua-runner \
+PIVOT_SCHEMA_BIN=../target/debug/pivot-schema \
+FREESWITCH_CONTAINER=freeswitch-example \
+siprig/node_modules/.bin/tsx siprig/src/campaign-cli.ts run --lanes freeswitch --out <dir>
+```
+
+Name no `SIPRIG_WORKSPACE`, or a workspace holding this lane: a run reads the workspace's lanes
+in place of the pack's. With the container stopped, every cell is refused at once, before any
+call, naming `127.0.0.1:5380` and the lane's `up`.
+
+`test/pack.test.ts`, in this repository's checks, needs no container and no database: it loads
+the lane as the campaign run reads it, the cases, and holds FreeSWITCH's configuration to both.
+
+## What the rig does not do here
+
+- It starts, stops and restarts nothing: the lane is `standing`, and it names no runner part.
+- It reads no gauge of the system, so no cell has a `cleanup` line, and no call record, so each
+  cell's `call-records` line says the lane states no record source.
+- It sends no `X-Api-Call`: FreeSWITCH routes each call by its own dialplan.
+- It runs one call at a time: the called endpoint binds at a fixed address, which a lane holds
+  for one cell at a time.
+
+## Media through FreeSWITCH
+
+FreeSWITCH relays each party's audio under its own RTP source: another SSRC, sequence numbers
+and timestamps than the endpoint sent. The rig's media judgement
+(`crates/pivot-replay/src/media/figures.rs`) counts a packet heard where its SSRC, sequence
+number and timestamp are the ones its endpoint sent, as a relay that does not touch RTP keeps
+them. Through FreeSWITCH each stream is therefore heard by no endpoint, its `media-leg` lines
+naming the system's own source, and each cell fails its `media` line while its signalling
+passes.

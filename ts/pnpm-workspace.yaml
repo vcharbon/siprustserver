@@ -20,6 +20,7 @@ packages:
   - "site"
   - "siprig"
   - "reference-pack"
+  - "foreign-system-example"
 allowBuilds:
   esbuild: true
   msgpackr-extract: false

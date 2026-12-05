@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# The example's FreeSWITCH, brought up and down by hand; the rig never runs
+# this. `up` starts the image pinned below in a container named
+# $FREESWITCH_CONTAINER (siprig-freeswitch-example where unset), on the
+# host's network, its configuration this directory's conf/ mounted read-only,
+# FreeSWITCH itself as the entrypoint, and returns once its SIP profile runs.
+# `down` stops and removes that container. Nothing else is touched.
+#
+#   freeswitch/container up|down
+set -euo pipefail
+
+IMAGE="safarov/freeswitch:1.10.12@sha256:b31c743f4c911a19687c61e3214968f2a24f93f9d3d667cc26284192e158ffc6"
+NAME="${FREESWITCH_CONTAINER:-siprig-freeswitch-example}"
+CONF="$(cd "$(dirname "$0")/conf" && pwd)"
+READY="Launching worker thread for example"
+READY_WITHIN_S=30
+
+up() {
+  if docker container inspect "$NAME" >/dev/null 2>&1; then
+    echo "container: $NAME exists: bring it down first" >&2
+    exit 1
+  fi
+  docker run --detach --name "$NAME" --network host --no-healthcheck \
+    --volume "$CONF:/etc/freeswitch:ro" --entrypoint /usr/bin/freeswitch \
+    "$IMAGE" -nf -nc -nonat >/dev/null
+  for _ in $(seq "$READY_WITHIN_S"); do
+    if docker logs "$NAME" 2>&1 | grep -q "$READY"; then
+      echo "container: $NAME up, its SIP profile at 127.0.0.1:5380"
+      return
+    fi
+    if [ "$(docker container inspect --format '{{.State.Running}}' "$NAME")" != "true" ]; then
+      echo "container: $NAME exited before its SIP profile ran; docker logs $NAME says why" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+  echo "container: $NAME runs, but its SIP profile did not start within ${READY_WITHIN_S} s; docker logs $NAME says why" >&2
+  exit 1
+}
+
+down() {
+  docker rm --force "$NAME" >/dev/null
+  echo "container: $NAME removed"
+}
+
+case "${1-}" in
+  up) up ;;
+  down) down ;;
+  *)
+    echo "usage: $0 up|down" >&2
+    exit 2
+    ;;
+esac

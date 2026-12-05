@@ -1,0 +1,24 @@
+{
+  "name": "@sip/foreign-system-example",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "An example pack on a foreign system: two calls with media through a FreeSWITCH someone else starts, on a standing lane. Its campaign needs the container and runs by hand; its suite loads its lane and cases with no container.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sip/basic-case": "workspace:*",
+    "@sip/reference-pack": "workspace:*",
+    "@sip/rig": "workspace:*"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "4.0.0-rc.111",
+    "@sip/siprig": "workspace:*",
+    "@types/node": "24.10.1",
+    "effect": "4.0.0-rc.111",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  }
+}
