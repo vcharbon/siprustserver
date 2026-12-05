@@ -29,10 +29,9 @@ impl<'a, 'p> Runner<'a, 'p> {
             .or_else(|| step.early.as_deref().and_then(|early| self.learned.tag(&step.leg, early)))
     }
 
-    /// The leg carrying `call_id` that a datagram `actor` surfaced rides: the
-    /// one on `actor`'s endpoint, else any leg carrying it. Behind a system
-    /// that keeps the Call-ID, the caller's leg and the called party's carry
-    /// one Call-ID on two endpoints, and each takes what reaches its own.
+    /// The leg a datagram on `call_id` that `actor` surfaced is attributed
+    /// to: the leg carrying `call_id` on `actor`'s endpoint where one does,
+    /// else the first leg carrying it on any endpoint.
     pub(super) fn leg_by_call_id(&self, actor: &str, call_id: &str) -> Option<String> {
         self.leg_on_endpoint(actor, call_id).or_else(|| {
             self.stacks
