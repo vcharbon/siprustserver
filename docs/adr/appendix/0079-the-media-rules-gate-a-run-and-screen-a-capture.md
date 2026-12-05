@@ -105,6 +105,7 @@ loss and longest run. Its known limits:
   frame of its script, or a tape, a source count or a playout past its bound, leaves the
   stream unverified, never judged on missing audio.
 - Telephone events are paired by their order on the leg, not by their RTP numbering.
+- Opaque frames carry no audio: a G.729 stream is unverified, so its cell is not checkable.
 
 ## Allowances, the cut waiver and the strict suites (ADR §12)
 

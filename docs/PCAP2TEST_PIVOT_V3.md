@@ -750,8 +750,10 @@ for it plays one PCMU stream each way.
   is not whole is never judged: a tape that dropped packets past its bound, an endpoint that
   took more sources than its listener reads (16), a playout cut at its bound, a clock that
   does not translate, audio sent that is no frame of its script, or opaque frames leave the
-  stream `unverified` with why, and it fails nothing; where no stream fails, the `media` line
-  is `not-checkable`, naming each. `media.json` states `judged_by` and `playout_depth_ms`
+  stream `unverified` with why: it states no listener and nothing heard, missed or lost, its
+  `media-stream` line its counts and why, it keeps no file, and it fails nothing; where no
+  stream fails, the `media` line is `not-checkable`, naming each. A cell holding a G.729
+  stream so never passes on a lane judged by audio. `media.json` states `judged_by` and `playout_depth_ms`
   (absent under packets, a report stating none read as packets), and the `media-mode` line
   says the model and its depth. The audio kept (below) is then what the listener played out,
   from its first frame's playout instant less the cut.

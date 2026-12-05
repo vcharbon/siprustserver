@@ -149,7 +149,8 @@ _Avoid_: "audio mode": the replay's mode is shape either way.
 What shape mode sends for a payload type it does not encode but whose frame shape an RFC
 fixes, G.729 (RFC 3551 §4.5.6): frames of the right size at the right timing whose octets
 encode no speech. A system that does not transcode forwards them as it would speech, so the
-figures by SSRC, sequence and timestamp hold; the audio is not judged.
+figures by SSRC, sequence and timestamp hold; the audio is not judged, and under the
+**audio model** such a stream is `unverified`.
 _Avoid_: "G.729 encoding": no speech is encoded.
 
 **Registration seam**:

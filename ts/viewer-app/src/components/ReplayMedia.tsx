@@ -47,8 +47,16 @@ export const BandChip = ({ band }: { readonly band: ReplayBand | "unheard" }): J
 const legOf = (media: Report, leg: string | undefined): ReplayLeg | undefined =>
   leg === undefined ? undefined : media.legs.find((one) => one.leg === leg)
 
-const listenerText = (figures: { readonly toLeg: string | undefined; readonly listened: boolean }): string =>
-  figures.toLeg !== undefined ? `leg ${figures.toLeg}` : figures.listened ? "heard by none" : "no listener"
+const listenerText = (
+  figures: { readonly toLeg: string | undefined; readonly listened: boolean; readonly unverified?: string | undefined }
+): string =>
+  figures.unverified !== undefined
+    ? `not verified: ${figures.unverified}`
+    : figures.toLeg !== undefined
+    ? `leg ${figures.toLeg}`
+    : figures.listened
+    ? "heard by none"
+    : "no listener"
 
 /** The figures of one stream's replay, a value per span: its outcome first, its bands beside their figures. */
 export const ReplayFigures = (

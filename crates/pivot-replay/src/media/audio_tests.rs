@@ -193,6 +193,16 @@ fn a_tape_that_dropped_packets_leaves_the_stream_unverified_failing_nothing() {
         stream.starts_with("stream 0, leg A: 30 sent, 30 counted; not verified: leg B"),
         "{stream}"
     );
+    let mut kept = report.clone();
+    let dir = bundle("truncated-kept");
+    let all = crate::spec::AudioKeeping {
+        level: crate::spec::KeepAudio::All,
+        max_bytes: crate::spec::DEFAULT_AUDIO_MAX_BYTES,
+    };
+    crate::media::keep::keep(&dir, &mut kept, &cell.0, &cell.1, all).unwrap();
+    let files = std::fs::read_dir(dir.join("media")).map_or(0, Iterator::count);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!((kept.figures.streams[0].audio.clone(), files), (None, 0), "no file kept");
 }
 
 #[test]

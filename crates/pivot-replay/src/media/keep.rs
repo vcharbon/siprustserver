@@ -11,7 +11,8 @@
 //! player sent. Under the audio model a file keeps instead what the
 //! stream's listener played out, the receiver's output (`media::audio`),
 //! from the instant the stream's first frame plays: what the endpoint
-//! played, any source of the system's own mixed in. A cell's files together
+//! played, any source of the system's own mixed in; a stream it left
+//! unverified keeps no file. A cell's files together
 //! hold the lane's byte bound at most:
 //! a stream whose file would pass it is not written, and counted. The
 //! keeping owns its `stream-<index>.wav` files under a [`DIR`] that is a
@@ -129,6 +130,9 @@ fn write(
     let played_out = played_out_at(report);
     for taped in tape::taped(&report.figures, trace, runs) {
         let Some(stream) = report.figures.streams.get_mut(taped.at) else { continue };
+        if stream.unverified.is_some() {
+            continue;
+        }
         let name = format!("stream-{}.wav", stream.stream);
         let file = format!("{DIR}/{name}");
         let span = taped.span();

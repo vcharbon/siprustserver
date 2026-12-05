@@ -249,6 +249,15 @@ describe("a captured stream's row followed by the replay's outcome", () => {
     expect(page).toContain("leg B → no listener")
     expect(page).not.toContain("heard by none")
   })
+
+  it("says why a stream the audio model left unverified was not, never that none heard it", () => {
+    const why = "leg B's tape dropped 1 packets past its bound"
+    const stream = figures({ stream: 3, from_leg: "B", to_leg: undefined, heard: 0, unverified: why })
+    const unverified = readReplay(replay({ media: { ...media, judged_by: "audio", figures: { ...media.figures, streams: [stream] } } }))
+    const page = renderToStaticMarkup(<ReplayMedia read={unverified} />)
+    expect(page).toContain("leg B → not verified: leg B&#x27;s tape dropped 1 packets past its bound")
+    expect(page).not.toContain("heard by none")
+  })
 })
 
 describe("the case cut from the second of two calls", () => {
