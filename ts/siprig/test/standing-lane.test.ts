@@ -6,7 +6,8 @@
  * hosts it; the batch-spec asks the system for no gauge; every cell's lane
  * block states the system routes itself, with media where its chain carries
  * it; the collector is wired on it, as on any lane. A standing lane whose
- * system publishes its gauges names the part and keeps the gauges' address.
+ * system publishes its gauges names the part and keeps the gauges' address;
+ * it is the base's runner started by hand, so every dial stays pinned.
  * The reference pack's managed lane reads byte for byte as it does on a
  * managed lane: its block pins the dial, its batch-spec names the metrics.
  */
@@ -136,10 +137,13 @@ describe("a lane on a system the rig does not manage", () => {
     expect(planned.map((instance) => instance.collector.name)).toContain("system-log")
   })
 
-  it("keeps the gauges' address where it names a runner part", async () => {
+  it("keeps the gauges' address and pins every dial where it names a runner part, the base's runner started by hand", async () => {
     const { lane } = await hostedOf(workspaceOf(standingLane(`b2bua-runner = "foreign"`)), "foreign")
     expect(refusalOf(lane)).toBeNull()
     expect(batchSpecOf(lane)).toBe(`{"lane":"foreign","metrics":"127.0.0.1:9261","work_dir":"/w"}`)
+    expect(JSON.stringify(laneBlockOf(lane, MEDIA))).toBe(
+      `{"kind":"hosted","name":"foreign","ingress":"127.0.0.1:5260","egress_endpoint":"callee","sdp":"rewrite","media":"shape"}`
+    )
   })
 
   it("leaves the reference pack's managed lane as it is: its dial pinned, its batch-spec naming its runner's metrics", async () => {

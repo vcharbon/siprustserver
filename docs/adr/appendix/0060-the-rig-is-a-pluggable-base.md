@@ -601,9 +601,11 @@ base's hosted lane:
 - **Skips** what its system does not give. Naming no `b2bua-runner` part, the batch-spec states
   no `metrics`: the batch's end waits for no gauge and states no gate, and no cell has a
   `cleanup` line (§8, not requested). Where it binds its called endpoints at fixed addresses
-  (`[target.called] addresses`), its system routes each call there by its own configuration:
-  the cell's lane block states `routes_itself`, and no dial carries `X-Api-Call`. With ports
-  the OS places, every dial carries it, the one routing datum such a system can read.
+  (`[target.called] addresses`) and names no `b2bua-runner` part, its system routes each call
+  there by its own configuration: the cell's lane block states `routes_itself`, and no dial
+  carries `X-Api-Call`. With ports the OS places, every dial carries it, the one routing datum
+  such a system can read; so does every dial of a lane naming the `b2bua-runner` part, the
+  base's runner started by hand, which routes on the header.
 - **Probes** its system before any call: where its ingress, or its called side where apart, is
   an address of this host and nothing is bound there, the batch is refused naming the address
   and the lane's `up`. An address is this host's as the loopback preflight decides it: a

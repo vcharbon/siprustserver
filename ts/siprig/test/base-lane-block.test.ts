@@ -6,11 +6,13 @@
  * media, the `rewrite` SDP plane for every cell and shape-mode media for a
  * cell asking for media, which keeps its audio at the run's level where that
  * is not `none`. A standing lane binding its called endpoints at fixed
- * addresses states its system routes itself; any other lane's block, a
- * managed lane's at fixed addresses included, states nothing of it.
+ * addresses and naming no `b2bua-runner` part states its system routes
+ * itself; any other lane's block, a managed lane's at fixed addresses and a
+ * standing one's naming the runner part included, states nothing of it.
  */
 import { LaneView } from "@sip/rig"
 import { describe, expect, it } from "vitest"
+import { RUNNER_PART } from "../src/base-hosted-lane.ts"
 import { laneBlockOf } from "../src/base-lane-hosting.ts"
 
 const SIGNALLING = { egress: "bob", planes: ["signalling"] } as const
@@ -71,18 +73,26 @@ describe("a cell's lane block", () => {
     )
   })
 
-  it("states the system routes itself on a standing lane binding its called endpoints at fixed addresses, and pins the dial elsewhere", () => {
-    const blockOn = (lifecycle: "managed" | "standing", called: LaneView.CalledEnd) => {
+  it("states the system routes itself on a standing lane binding its called endpoints at fixed addresses and naming no runner part, and pins the dial elsewhere", () => {
+    const blockOn = (lifecycle: "managed" | "standing", called: LaneView.CalledEnd, runner: boolean) => {
       const lane = hosted(false) as LaneView.Hosted
-      return JSON.stringify(laneBlockOf({ ...lane, sip: { ...lane.sip, lifecycle, called } }, SIGNALLING))
+      const parts = new Map(runner ? [[RUNNER_PART, { kind: RUNNER_PART, name: "edge", file: "targets/b2bua-runner/edge.toml", value: {} }]] : [])
+      return JSON.stringify(laneBlockOf({ ...lane, sip: { ...lane.sip, lifecycle, called }, loaded: { ...lane.loaded, parts } }, SIGNALLING))
     }
     const fixed = { kind: "fixed", addresses: ["192.0.2.30:5060"] } as const
     const placed = { kind: "host", host: "192.0.2.30" } as const
     const pinned = `{"kind":"hosted","name":"edge","ingress":"192.0.2.10:5060","egress_endpoint":"bob"}`
-    expect(blockOn("standing", fixed)).toBe(
+    expect(blockOn("standing", fixed, false)).toBe(
       `{"kind":"hosted","name":"edge","ingress":"192.0.2.10:5060","egress_endpoint":"bob","routes_itself":true}`
     )
-    expect([blockOn("standing", placed), blockOn("managed", fixed), blockOn("managed", placed)]).toEqual([pinned, pinned, pinned])
+    expect([
+      blockOn("standing", fixed, true),
+      blockOn("standing", placed, false),
+      blockOn("standing", placed, true),
+      blockOn("managed", fixed, true),
+      blockOn("managed", placed, true),
+      blockOn("managed", fixed, false)
+    ]).toEqual([pinned, pinned, pinned, pinned, pinned, pinned])
   })
 
   it("names the called side where the element takes it at an address of its own", () => {

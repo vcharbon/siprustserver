@@ -20,7 +20,7 @@ import { type LaneCatalog, LaneView } from "@sip/rig"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as path from "node:path"
-import { hostedRefusalOf, standBatch, standSut } from "./base-hosted-lane.ts"
+import { hostedRefusalOf, RUNNER_PART, standBatch, standSut } from "./base-hosted-lane.ts"
 
 /** The simulated lane's id: the plain system's lane name. */
 export const SIMULATED = "simulated"
@@ -77,12 +77,16 @@ const calledSideOf = (found: LaneView.Hosted) => {
 
 /**
  * The block's `routes_itself` on a standing lane binding its called
- * endpoints at fixed addresses: its system routes each call there by its own
- * configuration, and no dial is pinned. None elsewhere: the dial pins each
- * call to the cell's egress.
+ * endpoints at fixed addresses and naming no `b2bua-runner` part: its system
+ * is not the base's runner, and routes each call there by its own
+ * configuration, so no dial is pinned. None elsewhere, a standing lane naming
+ * that part included (the base's runner started by hand routes on the
+ * header): the dial pins each call to the cell's egress.
  */
 const routingOf = (found: LaneView.Hosted) =>
-  found.sip.lifecycle === "standing" && found.sip.called.kind === "fixed" ? { routes_itself: true } : {}
+  found.sip.lifecycle === "standing" && found.sip.called.kind === "fixed" && !found.loaded.parts.has(RUNNER_PART)
+    ? { routes_itself: true }
+    : {}
 
 /**
  * The lane block of a cell's run-spec on `found`: the plain system dials the
