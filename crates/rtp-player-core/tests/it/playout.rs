@@ -185,7 +185,20 @@ fn a_lone_packet_of_another_source_plays_nothing() {
     packets.insert(6, stray);
     let played = play_out(&tape(packets), config());
     assert_eq!(frames(&played), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    assert_eq!((played.counts.played, played.counts.sources), (10, 2));
+    let c = played.counts;
+    assert_eq!((c.played, c.unconfirmed, c.sources), (10, 1, 2));
+}
+
+#[test]
+fn a_source_whose_packets_never_follow_one_another_plays_nothing() {
+    let other = 0x0bad_cafe;
+    let scattered = [(3, 30), (5, 50), (7, 70)].map(|(n, at)| of(other, n, at));
+    let mut packets: Vec<TapedPacket> = (0..10).map(|n| packet(n, 20 * u64::from(n))).collect();
+    packets.extend(scattered);
+    packets.sort_by_key(|p| p.at);
+    let played = play_out(&tape(packets), config());
+    assert_eq!(frames(&played), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert_eq!((played.counts.played, played.counts.unconfirmed), (10, 3));
 }
 
 #[test]

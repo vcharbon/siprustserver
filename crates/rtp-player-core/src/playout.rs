@@ -17,11 +17,13 @@
 //!   plays once; the copy is counted.
 //! - A packet of a payload type other than the stated one is not decoded,
 //!   counted.
-//! - Where two sources play at once their samples add, as a receiver that
-//!   renders every source of its session mixes them (RFC 3550 §2.1): a
-//!   stray packet of another source is heard over the stream, in its place
-//!   alone, and a source that stops as another starts, a restart, plays as
-//!   a switch.
+//! - A source plays once two of its packets, of any payload type, with
+//!   consecutive sequence numbers have arrived (RFC 3550 appendix A.1's
+//!   probation), its packets before them included; a source that never sends two plays nothing, its
+//!   packets counted unconfirmed. Where two confirmed sources play at once
+//!   their samples add, as a receiver that renders every source of its
+//!   session mixes them; a source that stops as another starts, a restart,
+//!   plays as a switch.
 //! - What no packet covers is silence: no concealment.
 //!
 //! The timeline holds `max_samples` at most; past it, or where the tape
@@ -69,10 +71,12 @@ impl PlayoutConfig {
 }
 
 /// What a playout counted of the packets on its tape. Each packet is
-/// counted once among `played`, `late`, `duplicates` and `other_payload`;
+/// counted once among `played`, `late`, `duplicates`, `other_payload` and
+/// `unconfirmed`, the packets in time of a source never confirmed;
 /// `reordered` counts those of the played and the late that arrived after a
 /// packet of their source numbered later; `resyncs` the re-anchors of a
-/// talkspurt by late packets in a row.
+/// talkspurt by late packets in a row; `talkspurts` and `sources` count
+/// those confirmed or not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PlayoutCounts {
     pub played: u64,
@@ -81,6 +85,7 @@ pub struct PlayoutCounts {
     pub reordered: u64,
     pub resyncs: u64,
     pub other_payload: u64,
+    pub unconfirmed: u64,
     pub talkspurts: u64,
     pub sources: u64,
 }
@@ -119,6 +124,7 @@ struct Talkspurt {
 
 /// A packet's samples placed at the tick they play from.
 struct Placement<'t> {
+    ssrc: Ssrc,
     talkspurt: usize,
     tick: i64,
     samples: &'t [i16],
@@ -133,6 +139,8 @@ struct Playout<'t> {
     talkspurts: Vec<Talkspurt>,
     current: BTreeMap<Ssrc, usize>,
     placements: Vec<Placement<'t>>,
+    probation: BTreeMap<Ssrc, BTreeSet<u16>>,
+    confirmed: BTreeSet<Ssrc>,
 }
 
 impl<'t> Playout<'t> {
@@ -146,10 +154,13 @@ impl<'t> Playout<'t> {
             talkspurts: Vec::new(),
             current: BTreeMap::new(),
             placements: Vec::new(),
+            probation: BTreeMap::new(),
+            confirmed: BTreeSet::new(),
         }
     }
 
     fn take(&mut self, packet: &'t TapedPacket) {
+        self.on_probation(packet);
         let counts = &mut self.counts;
         if packet.payload_type != self.config.payload_type {
             counts.other_payload = counts.other_payload.saturating_add(1);
@@ -177,11 +188,28 @@ impl<'t> Playout<'t> {
             current.next_ts = end_ts;
         }
         self.placements.push(Placement {
+            ssrc: packet.ssrc,
             talkspurt: index,
             tick: play_tick,
             samples: &packet.samples,
         });
-        self.counts.played = self.counts.played.saturating_add(1);
+    }
+
+    /// Confirms `packet`'s source where `packet`'s sequence number is next to
+    /// that of a packet of its source taken before (RFC 3550 appendix A.1's
+    /// `MIN_SEQUENTIAL` of 2).
+    fn on_probation(&mut self, packet: &TapedPacket) {
+        if self.confirmed.contains(&packet.ssrc) {
+            return;
+        }
+        let seq = packet.seq.get();
+        let numbers = self.probation.entry(packet.ssrc).or_default();
+        if numbers.contains(&seq.wrapping_sub(1)) || numbers.contains(&seq.wrapping_add(1)) {
+            self.probation.remove(&packet.ssrc);
+            self.confirmed.insert(packet.ssrc);
+        } else {
+            numbers.insert(seq);
+        }
     }
 
     /// The tick `packet` plays from in talkspurt `index`, `None` where it is
@@ -266,9 +294,15 @@ impl<'t> Playout<'t> {
     }
 
     fn render(self, tape_truncated: bool) -> Played {
-        let spans: Vec<(i64, &[i16])> = self
-            .placements
-            .iter()
+        let (heard, unconfirmed): (Vec<&Placement<'t>>, Vec<&Placement<'t>>) =
+            self.placements.iter().partition(|p| self.confirmed.contains(&p.ssrc));
+        let counts = PlayoutCounts {
+            played: u64::try_from(heard.len()).unwrap_or(u64::MAX),
+            unconfirmed: u64::try_from(unconfirmed.len()).unwrap_or(u64::MAX),
+            ..self.counts
+        };
+        let spans: Vec<(i64, &[i16])> = heard
+            .into_iter()
             .map(|placement| (placement.tick, self.visible(placement)))
             .filter(|(_, samples)| !samples.is_empty())
             .collect();
@@ -288,7 +322,7 @@ impl<'t> Playout<'t> {
         Played {
             from: instant_of(u64::try_from(origin).unwrap_or(0)),
             samples,
-            counts: self.counts,
+            counts,
             truncated: tape_truncated || span > held,
         }
     }
