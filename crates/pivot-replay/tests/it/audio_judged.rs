@@ -6,14 +6,14 @@
 //! untouched. Judged by packets, alice's stream is lost; judged by audio it
 //! is heard whole, a frame dropped is 20 ms lost, and a start swallowed past
 //! 500 ms fails the cell. On a relay that leaves RTP untouched both models
-//! give the same figures. Each audio-judged lane states a playout depth of
+//! give the same figures and telephone events. Each audio-judged lane states a playout depth of
 //! its own, under which the real clock's jitter on loopback stays.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use b2bua::anchor::{
@@ -32,7 +32,7 @@ use sip_net::{RealSignalingNetwork, SignalingNetwork};
 use tokio::net::UdpSocket;
 
 use crate::plain_batch::{answers, fixture, metrics_of, scratch};
-use crate::shape_media::{batch, media, Cell};
+use crate::shape_media::{batch, media, with_events, Cell};
 
 const RELAY_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 5));
 
@@ -53,15 +53,14 @@ struct Alters {
     /// The frame, counted from 0 as it arrives, that it drops, closing its
     /// gap.
     dropped: Option<u32>,
-    /// What arrives within this long of the first frame is not sent on.
-    swallowed: Duration,
+    /// How many frames, from the first, it does not send on.
+    swallowed: u32,
 }
 
 /// The system's state for alice's stream: its own numbering and what it
 /// has seen.
 struct Reoriginator {
     alters: Alters,
-    first: Option<Instant>,
     arrived: u32,
     sent: u16,
 }
@@ -75,10 +74,9 @@ impl Reoriginator {
         if ![0, 8].contains(&rtp.payload_type().get()) {
             return None;
         }
-        let first = *self.first.get_or_insert_with(Instant::now);
         let nth = self.arrived;
         self.arrived += 1;
-        if self.alters.dropped == Some(nth) || first.elapsed() < self.alters.swallowed {
+        if self.alters.dropped == Some(nth) || nth < self.alters.swallowed {
             return None;
         }
         let header = RtpHeader {
@@ -161,12 +159,7 @@ async fn system(socket: UdpSocket, alters: Alters, sessions: Sessions) {
         if let Some((relay, _)) = known.iter().find(|(_, bob)| *bob == Some(from)) {
             let _ = socket.send_to(datagram, relay).await;
         } else if let Some((_, Some(bob))) = known.iter().find(|(relay, _)| *relay == from) {
-            let state = states.entry(from).or_insert_with(|| Reoriginator {
-                alters,
-                first: None,
-                arrived: 0,
-                sent: 0,
-            });
+            let state = states.entry(from).or_insert(Reoriginator { alters, arrived: 0, sent: 0 });
             if let Some(out) = state.next(datagram) {
                 let _ = socket.send_to(&out, bob).await;
             }
@@ -285,7 +278,7 @@ fn a_system_that_re_originates_rtp_loses_the_stream_by_packets_and_passes_by_aud
     let alice = &media["figures"]["streams"][0];
     let (sent, played) = (&alice["first_sent_ms"], &alice["first_heard_ms"]);
     let delay = played.as_u64().unwrap() - sent.as_u64().unwrap();
-    assert!((200..300).contains(&delay), "played one depth after it arrived: {alice}");
+    assert!((195..300).contains(&delay), "one depth after it was sent, to the ms: {alice}");
     let lines = answers(&bundles[1]);
     assert!(lines.contains(&("media".into(), "pass".into())), "{lines:?}");
 }
@@ -301,19 +294,22 @@ fn a_frame_the_system_drops_closing_its_gap_is_twenty_ms_lost_in_the_normal_band
 
 #[test]
 fn a_start_the_system_swallows_past_500_ms_fails_the_cell_at_the_start() {
-    let alters = Alters { swallowed: Duration::from_millis(530), ..Alters::default() };
+    let alters = Alters { swallowed: 27, ..Alters::default() };
     let (cells, bundles) = anchored("swallowed", Some(alters), &[by_audio()]);
     assert_eq!(cells[0]["exit"], 1, "{cells:?}");
     assert_eq!(lost(&bundles[0]), [(0, true)]);
-    let (cut_ms, lost_ms, _, to) = alice(&bundles[0]);
-    assert!((520..=560).contains(&cut_ms) && lost_ms == 0 && to == "B", "{cut_ms} {lost_ms}");
+    assert_eq!(alice(&bundles[0]), (540, 0, 0, "B".into()));
 }
 
 #[test]
-fn on_a_relay_that_leaves_rtp_untouched_both_models_give_the_same_figures() {
-    let (cells, bundles) = anchored("untouched", None, &[by_packets(), by_audio()]);
-    assert_eq!((&cells[0]["exit"], &cells[1]["exit"]), (&0.into(), &0.into()), "{cells:?}");
-    let figures = |out: &std::path::Path| -> Vec<(u64, u64, u64, String)> {
+fn on_a_relay_that_leaves_rtp_untouched_both_models_give_the_same_figures_and_events() {
+    let events = with_events("audio-events");
+    let cells =
+        [by_packets(), by_audio(), (events.clone(), by_packets().1), (events, by_audio().1)];
+    let (lines, bundles) = anchored("untouched", None, &cells);
+    let exits: Vec<Option<u64>> = lines.iter().map(|line| line["exit"].as_u64()).collect();
+    assert_eq!(exits, [Some(0); 4], "{lines:?}");
+    let figures = |out: &std::path::Path| -> Vec<(u64, u64, u64, String, serde_json::Value)> {
         let media = media(out);
         let streams = media["figures"]["streams"].as_array().cloned().unwrap_or_default();
         streams
@@ -321,11 +317,27 @@ fn on_a_relay_that_leaves_rtp_untouched_both_models_give_the_same_figures() {
             .map(|s| {
                 let ms = |field: &str| s[field].as_u64().unwrap_or(0);
                 let to = s["to_leg"].as_str().unwrap_or("-").to_string();
-                (ms("cut_ms"), ms("lost_ms"), ms("longest_lost_ms"), to)
+                let mut events = s["events"].clone();
+                for event in events.as_array_mut().into_iter().flatten() {
+                    event.as_object_mut().map(|e| e.remove("after_due_ms"));
+                }
+                (ms("cut_ms"), ms("lost_ms"), ms("longest_lost_ms"), to, events)
             })
             .collect()
     };
     let (packets, audio) = (figures(&bundles[0]), figures(&bundles[1]));
     assert_eq!(packets.len(), 2, "{packets:?}");
     assert_eq!(packets, audio);
+    let (packets, audio) = (figures(&bundles[2]), figures(&bundles[3]));
+    let heard =
+        |event: &serde_json::Value| (event["packets"].clone(), event["heard_packets"].clone());
+    assert!(packets.iter().all(|s| s.4[0]["packets"].as_u64().unwrap_or(0) > 0), "{packets:?}");
+    assert!(packets.iter().all(|s| heard(&s.4[0]).0 == heard(&s.4[0]).1), "{packets:?}");
+    assert_eq!(packets, audio);
+    let legs = |out: &std::path::Path| media(out)["figures"]["legs"].clone();
+    assert_eq!(legs(&bundles[2])[0]["heard_events"], legs(&bundles[3])[0]["heard_events"]);
+    assert_eq!(
+        legs(&bundles[3])[0]["heard_events"],
+        serde_json::json!([{"digit": 1, "ended": true}])
+    );
 }

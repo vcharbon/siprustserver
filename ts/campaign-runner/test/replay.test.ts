@@ -294,6 +294,22 @@ describe("the planes a judged cell exercised", () => {
     }])
   })
 
+  it("read a media report judged by audio, its playout depth and a stream unverified, as any other", async () => {
+    reported("by-audio", JSON.stringify({
+      mode: "shape",
+      judged_by: "audio",
+      playout_depth_ms: 120,
+      audio: "synthetic",
+      figures: { streams: [{ stream: 0, played: true, unverified: "leg B's tape dropped 1 packets past its bound" }], legs: [] },
+      findings: [],
+      hops: []
+    }))
+    const [a] = await asking("by-audio", ["signalling", "media"], CARRYING)
+    expect(a!.collected?.map((line) => [line.answer, line.message])).toEqual([
+      ["pass", "media replayed in shape mode, synthetic audio: 1 stream(s) judged, 0 of them never played; 0 not played, 0 due after its leg's media ended"]
+    ])
+  })
+
   it("report media not replayed on a lane whose target carries it where the bundle holds no media report, or one that does not read", async () => {
     const [absent] = await asking("unreplayed", ["signalling", "media"], CARRYING)
     reported("unread", "{\"mode\": \"shape\"}")

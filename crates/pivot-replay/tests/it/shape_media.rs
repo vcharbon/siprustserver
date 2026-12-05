@@ -447,7 +447,7 @@ fn a_g729_stream_crosses_the_relay_as_opaque_frames_of_its_size_and_timing() {
 
 /// The media cell, each stream with a telephone event of 8 packets 200 ms
 /// after its first packet: its copy under `run`'s scratch directory.
-fn with_events(run: &str) -> PathBuf {
+pub(crate) fn with_events(run: &str) -> PathBuf {
     let case = scratch(&format!("{run}-case"));
     std::fs::create_dir_all(case.join("resources")).expect("its resources directory");
     for resource in ["offer.sdp", "answer.sdp"] {

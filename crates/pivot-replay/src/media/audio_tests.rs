@@ -158,14 +158,20 @@ fn bundle(label: &str) -> PathBuf {
     dir
 }
 
-/// The `media` line's answer and message of `report`, the cell passing.
-fn media_line(label: &str, report: &MediaReport) -> (Answer, String) {
+/// Each line of `report` by name: its answer and message, the cell passing.
+fn lines(label: &str, report: &MediaReport) -> Vec<(String, Answer, String)> {
     let dir = bundle(label);
     write(&dir, report).unwrap();
     let verdict = pivot_schema::bundle::RunVerdict::ok("case", "lane");
-    let line = lines_in(&dir, &verdict).into_iter().find(|l| l.name == "media").unwrap();
+    let lines = lines_in(&dir, &verdict);
     std::fs::remove_dir_all(&dir).unwrap();
-    (line.answer, line.message.unwrap_or_default())
+    lines.into_iter().map(|l| (l.name, l.answer, l.message.unwrap_or_default())).collect()
+}
+
+/// The answer and message of `report`'s line `name`, the cell passing.
+fn line(label: &str, report: &MediaReport, name: &str) -> (Answer, String) {
+    let found = lines(label, report).into_iter().find(|(named, _, _)| named == name).unwrap();
+    (found.1, found.2)
 }
 
 #[test]
@@ -177,9 +183,29 @@ fn a_tape_that_dropped_packets_leaves_the_stream_unverified_failing_nothing() {
     let why = by_audio.unverified.clone().expect("unverified");
     assert!(why.contains("tape dropped 1 packets"), "{why}");
     assert_eq!(failed, 0, "nothing judged on missing audio: {by_audio:#?}");
-    let (answer, said) = media_line("truncated", &report);
+    assert_eq!(figures(&by_audio), (0, 0, 0), "an unverified stream states nothing heard");
+    assert_eq!((by_audio.to_leg.as_deref(), by_audio.unheard), (None, false), "{by_audio:#?}");
+    let (answer, said) = line("truncated", &report, "media");
     assert_eq!(answer, Answer::NotCheckable, "{said}");
     assert!(said.contains("stream 0: leg B's tape dropped 1 packets"), "{said}");
+    let (_, stream) = line("truncated-stream", &report, "media-stream");
+    assert!(
+        stream.starts_with("stream 0, leg A: 30 sent, 30 counted; not verified: leg B"),
+        "{stream}"
+    );
+}
+
+#[test]
+fn the_media_mode_line_states_the_audio_model_and_its_depth_and_nothing_of_it_under_packets() {
+    let sent = alice_sent();
+    let cell = cell(&sent, &untouched(&sent, &[]));
+    let (by_audio, _, _) = judged(AUDIO, &cell);
+    let (_, said) = line("mode-audio", &by_audio, "media-mode");
+    let model = "judged by the audio each listener played out through a buffer of 60 ms";
+    assert!(said.contains(model), "{said}");
+    let (by_packets, _, _) = judged(MediaJudging::default(), &cell);
+    let (_, said) = line("mode-packets", &by_packets, "media-mode");
+    assert!(!said.contains("judged by"), "{said}");
 }
 
 #[test]

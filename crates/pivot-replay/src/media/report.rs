@@ -14,7 +14,7 @@
 //!   stream no leg of its call has an endpoint to hear.
 //! - The figures are the lane's model's: the packet model's
 //!   ([`super::figures`]), or the audio model's over them
-//!   ([`super::audio`]). A stream the audio model could not verify fails
+//!   (`media::audio`). A stream the audio model could not verify fails
 //!   nothing, and the `media` line is not checkable, saying why.
 
 use std::collections::BTreeMap;

@@ -59,8 +59,14 @@ pub(super) fn unverified(figures: &Figures) -> Option<String> {
 
 /// One judged stream: where it went, its counts, what its listener missed
 /// at its start (the wait for an address and the cut, banded together) and
-/// its loss after it.
+/// its loss after it; for one not verified, its counts and why.
 pub(super) fn stream(s: &StreamFigures) -> String {
+    if let Some(why) = &s.unverified {
+        return format!(
+            "stream {}, leg {}: {} sent, {} counted; not verified: {why}",
+            s.stream, s.from_leg, s.sent, s.counted
+        );
+    }
     let route = match &s.to_leg {
         Some(to) => format!("leg {} to leg {to}", s.from_leg),
         None if s.listened => format!("leg {}, heard by no endpoint", s.from_leg),

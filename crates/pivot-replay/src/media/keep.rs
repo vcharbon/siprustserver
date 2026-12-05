@@ -9,7 +9,7 @@
 //! anything but the synthetic voice ([`super::voice`]), each decided by an
 //! exhaustive match; and the tape places nothing but what the stream's own
 //! player sent. Under the audio model a file keeps instead what the
-//! stream's listener played out, the receiver's output ([`super::audio`]),
+//! stream's listener played out, the receiver's output (`media::audio`),
 //! from the instant the stream's first frame plays: what the endpoint
 //! played, any source of the system's own mixed in. A cell's files together
 //! hold the lane's byte bound at most:

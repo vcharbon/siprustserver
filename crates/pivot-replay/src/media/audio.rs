@@ -76,7 +76,8 @@ pub(crate) fn judged(
         *stream = judged_stream(stream.clone(), &sent, heard, peers, quality, &mut listenings);
     }
     for stream in figures.streams.iter_mut().filter(|s| s.played && s.opaque) {
-        stream.unverified = Some("its packets carry opaque frames, no audio to compare".into());
+        let why = "its packets carry opaque frames, no audio to compare";
+        *stream = unverified(stream.clone(), why.into());
     }
     paired_in_order(&mut figures, heard.runs);
     figures
@@ -99,6 +100,25 @@ fn due_of(run: &LegRun, index: usize) -> Option<u64> {
     })
 }
 
+/// `s` not judged, for `why`: it states what was sent and counted, and no
+/// listener, nothing heard, missed or lost.
+fn unverified(s: StreamFigures, why: String) -> StreamFigures {
+    StreamFigures {
+        unverified: Some(why),
+        to_leg: None,
+        heard: 0,
+        cut_ms: 0,
+        cut: Band::Normal,
+        unheard: false,
+        lost_ms: 0,
+        lost: Band::Normal,
+        longest_lost_ms: 0,
+        first_heard_ms: None,
+        last_heard_ms: None,
+        ..s
+    }
+}
+
 /// `s` judged by its audio: `sent` its records in send order.
 fn judged_stream(
     s: StreamFigures,
@@ -108,7 +128,6 @@ fn judged_stream(
     quality: ListenerQuality,
     listenings: &mut Listenings,
 ) -> StreamFigures {
-    let unverified = |s: StreamFigures, why: String| StreamFigures { unverified: Some(why), ..s };
     let Some(run) = heard.runs.iter().find(|run| run.plan.leg == s.from_leg) else {
         return unverified(s, "its leg has no endpoint".into());
     };
