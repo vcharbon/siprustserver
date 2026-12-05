@@ -137,3 +137,72 @@ fn a_background_policy_on_a_called_endpoint_answers_a_request_bearing_its_cells_
     assert_eq!(ran.recorded(0, "unattributed", "in", "OPTIONS ", "OPTIONS"), 2, "{}", ran.stderr);
     assert!(!ran.stderr.contains("correlated to no cell"), "{}", ran.stderr);
 }
+
+/// An initial INVITE with no body the system sends the called address for
+/// the number `user`, from the probe at `via`.
+fn invite_to(user: &str, called: SocketAddr, via: SocketAddr) -> Vec<u8> {
+    format!(
+        "INVITE sip:{user}@{called} SIP/2.0\r\nVia: SIP/2.0/UDP {via};branch=z9hG4bK-invite-{user}\r\n\
+         Max-Forwards: 70\r\nFrom: <sip:prober@{via}>;tag=invite-{user}\r\nTo: <sip:{user}@{called}>\r\n\
+         Call-ID: invite-{user}@{}\r\nCSeq: 1 INVITE\r\nContact: <sip:prober@{via}>\r\n\
+         Content-Length: 0\r\n\r\n",
+        via.ip()
+    )
+    .into_bytes()
+}
+
+/// The value of the header `name` on `raw`.
+fn header_of(raw: &[u8], name: &str) -> String {
+    let text = String::from_utf8_lossy(raw);
+    let prefix = format!("{name}:");
+    let line = text.lines().find(|l| l.starts_with(&prefix)).expect("the header");
+    line[prefix.len()..].trim().to_string()
+}
+
+/// The ACK of the non-2xx `refused` to `invite` (RFC 3261 §17.1.1.3): the
+/// INVITE's Request-URI, Via, From, Call-ID and CSeq number, the final's To.
+fn ack_of(invite: &[u8], refused: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(invite);
+    let ruri = text.split(' ').nth(1).expect("its Request-URI");
+    format!(
+        "ACK {ruri} SIP/2.0\r\nVia: {}\r\nMax-Forwards: 70\r\nFrom: {}\r\nTo: {}\r\nCall-ID: {}\r\n\
+         CSeq: 1 ACK\r\nContent-Length: 0\r\n\r\n",
+        header_of(invite, "Via"),
+        header_of(invite, "From"),
+        header_of(refused, "To"),
+        header_of(invite, "Call-ID"),
+    )
+    .into_bytes()
+}
+
+/// An INVITE dialling a number no cell holds is correlated to no cell: the
+/// multiplexer answers it 404 as a UA that knows no such user would, the
+/// batch logs it with its key, the system's ACK of the 404 draws nothing and
+/// is logged too, and each cell's exit is its own call's.
+#[test]
+fn an_invite_dialling_a_number_no_cell_holds_draws_a_404_and_is_logged_failing_nothing() {
+    let (ran, answers) = run_scripted(
+        "correlated-unheld-number",
+        serde_json::json!({ "strategy": "to-user" }),
+        &numbered(["5550211", "5550212", "5550213"]),
+        Pace::AllAtOnce,
+        System::DialsTheAddress,
+        &mut |line, probe, _| {
+            if is_line_of(line, "settled", 0) {
+                let invite = invite_to("5550219", probe.called, probe.addr());
+                probe.send(&invite);
+                probe.await_answers(1);
+                if let Some(refused) = probe.answers().first() {
+                    probe.send(&ack_of(&invite, refused));
+                }
+            }
+        },
+    );
+
+    assert_eq!(ran.exits(), [0, 0, 0], "{}", ran.stderr);
+    assert_eq!(answered(&answers, "SIP/2.0 404 Not Found", "5550219"), 1, "{}", ran.stderr);
+    assert_eq!(answers.len(), 1, "the ACK draws nothing");
+    for logged in ["(unknown_token), key 5550219: INVITE ", "(stray), key 5550219: ACK "] {
+        assert!(ran.stderr.contains(&format!("correlated to no cell {logged}")), "{}", ran.stderr);
+    }
+}
