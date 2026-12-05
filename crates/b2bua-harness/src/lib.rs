@@ -237,8 +237,8 @@ impl B2buaSutBuilder {
         self
     }
 
-    /// Install the ingress brake ([`b2bua::ingress_brake`]) on the SUT's
-    /// bind, as the production runner does; its counters feed
+    /// Install the ingress brake ([`b2bua::ingress_brake`]) on the bind of
+    /// each of the SUT's homes, as the production runner does; its counters feed
     /// [`B2buaSut::new_calls`]. It refuses with the core's own refusals, under
     /// the tuned `Retry-After`. The bind's queue holds 256 datagrams, so a
     /// threshold of 0 % sheds every new non-emergency INVITE;
@@ -399,8 +399,9 @@ impl B2buaSutBuilder {
             Some(pace) => Box::new(PacedInbound::new(endpoint, pace)),
             None => endpoint,
         };
+        let further = homes.bind(h, name, brake.as_ref().map(|(_, hook)| hook)).await;
         let (others, endpoints): (Vec<_>, Vec<_>) =
-            homes.bind(h, name).await.into_iter().map(|(home, at, ep)| ((home, at), ep)).unzip();
+            further.into_iter().map(|(home, at, ep)| ((home, at), ep)).unzip();
         let homes = homes.bound(sa, &others);
         let cdr = if keep_terminated_calls {
             TerminatedCallsWriter::new(TerminatedCalls::default())

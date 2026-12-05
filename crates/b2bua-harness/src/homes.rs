@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 
 use b2bua::config::{B2buaConfig, Home};
 use scenario_harness::Harness;
-use sip_net::UdpEndpoint;
+use sip_net::{PreIngressHook, UdpEndpoint};
 
 use crate::{B2buaSut, B2buaSutBuilder};
 
@@ -33,7 +33,8 @@ impl B2buaSutBuilder {
     /// Serve the further home `name` at `addr`: an endpoint of its own on the
     /// lane `<sut>/<name>`, the core spawned on every home in the order they
     /// were given. Needs [`first_home`](Self::first_home). The ingress brake
-    /// and the inbound pace hold the first home's endpoint alone.
+    /// holds every home's endpoint, each refusing from its own; the inbound
+    /// pace holds the first home's alone.
     pub fn with_home(mut self, name: &str, addr: &str) -> Self {
         self.homes.others.push((name.to_string(), addr.to_string()));
         self
@@ -41,11 +42,13 @@ impl B2buaSutBuilder {
 }
 
 impl HomeBinds {
-    /// Bind each further home of the SUT `sut` on `h`'s fabric, in order.
+    /// Bind each further home of the SUT `sut` on `h`'s fabric, in order,
+    /// each under the pre-ingress hook `brake` where there is one.
     pub(crate) async fn bind(
         &self,
         h: &Harness,
         sut: &str,
+        brake: Option<&PreIngressHook>,
     ) -> Vec<(String, SocketAddr, Box<dyn UdpEndpoint>)> {
         assert!(
             self.others.is_empty() || self.first.is_some(),
@@ -55,7 +58,8 @@ impl HomeBinds {
         let mut bound = Vec::new();
         for (name, addr) in &self.others {
             let lane = format!("{sut}/{name}");
-            let (endpoint, at) = h.bind_sut_with_opts(lane, addr, roles.clone(), None).await;
+            let (endpoint, at) =
+                h.bind_sut_with_opts(lane, addr, roles.clone(), brake.cloned()).await;
             bound.push((name.clone(), at, endpoint));
         }
         bound
