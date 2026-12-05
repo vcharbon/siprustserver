@@ -290,7 +290,7 @@ const close = Effect.fn("Replay.close")(function*(tally: Tally, options: Options
   }
   // The bundle's own index, written where `Bundle.read` and the viewer already
   // look for it; in cell order, whatever order the cells landed in.
-  const cells = [...tally.summaries].sort((a, b) => (a.cell < b.cell ? -1 : a.cell > b.cell ? 1 : 0))
+  const cells = [...tally.summaries].sort((a, b) => (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0))
   yield* fs.makeDirectory(run.bundlePath, { recursive: true })
   yield* fs.writeFileString(
     path.join(run.bundlePath, "campaign.json"),
