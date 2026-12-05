@@ -180,6 +180,19 @@ describe("the guard on a hosted lane taking each side at an address of its own",
     expect(await Promise.all(["192.0.2.20", "2001:db8::20"].map(here))).toEqual([false, false])
   })
 
+  it("holds an address the route lookup answers from itself in any spelling of it, an IPv4-mapped one apart from its IPv4 address", async () => {
+    const answering = (source: string | undefined) => (host: string) => Effect.runPromise(heldHere(host, () => Effect.succeed(source)))
+    const v6 = answering("2001:db8::1")
+    expect(await Promise.all(["2001:db8::1", "2001:db8:0:0::1", "2001:DB8::1", "2001:0db8:0000:0000:0000:0000:0000:0001"].map(v6)))
+      .toEqual([true, true, true, true])
+    expect(await Promise.all(["2001:db8::2", "2001:db8:1::1"].map(v6))).toEqual([false, false])
+    const mapped = answering("::ffff:192.0.2.20")
+    expect(await Promise.all(["::ffff:192.0.2.20", "::ffff:c000:214", "0:0:0:0:0:FFFF:C000:0214"].map(mapped))).toEqual([true, true, true])
+    expect(await Promise.all(["192.0.2.20", "::ffff:192.0.2.21"].map(mapped))).toEqual([false, false])
+    expect(await answering("192.0.2.20")("::ffff:192.0.2.20")).toBe(false)
+    expect(await answering(undefined)("2001:db8::1")).toBe(false)
+  })
+
   it("probes for a listener at a standing lane's address of this host alone, whatever a bind at another host's would say", async () => {
     const lane = (ingress: string) => standingOf(ingress)
     for (const boundAt of [() => Effect.succeed(false), () => Effect.fail(new Error("a bind at it: EADDRNOTAVAIL"))]) {

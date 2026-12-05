@@ -348,7 +348,7 @@ const withPlanes = <C extends Cell>(result: CellResult<C>, found: Pick<LaneView.
  * additions to its bundle written first (`LaneHosting.bundled`), what the
  * rig's collectors answered of it joined (`cell.ts` `withCollected`), then the
  * planes it exercised on `found`, then `records`, the informative line of a
- * lane stating no record source, where it is stated (`claims.ts`
+ * lane whose call records the rig reads none of, where it is stated (`claims.ts`
  * `recordsLineOf`), and handed to `landed`; every one an error where the
  * batch's end did not run to its end (`batch.ts` `unjudgedOf`).
  */

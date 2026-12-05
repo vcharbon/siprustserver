@@ -60,7 +60,7 @@ import * as ChildProcess from "effect/unstable/process/ChildProcess"
 import { spawn } from "node:child_process"
 import { createSocket } from "node:dgram"
 import { mkdirSync } from "node:fs"
-import { isIPv4, isIPv6 } from "node:net"
+import { isIPv4, isIPv6, SocketAddress } from "node:net"
 import * as path from "node:path"
 
 /** The part kind a hosted lane of the base names its runner's addresses in. */
@@ -264,35 +264,57 @@ export const calledSideRefusalOf = (lane: LaneView.Hosted): Effect.Effect<string
 
 /**
  * Whether `host` is an address of this host: a loopback or unspecified
- * address, or one the route lookup answers from `host` itself (a UDP socket
- * connected to it states `host` as its local address). A bind is no answer:
- * under `ip_nonlocal_bind` a socket binds any address. The rule of
+ * address, or one the route lookup `sourceOf` answers from `host` itself, the
+ * two compared as parsed addresses, whatever their spelling. A bind is no
+ * answer: under `ip_nonlocal_bind` a socket binds any address. The rule of
  * `pivot-replay`'s loopback preflight (`lanes/preflight.rs` `held_here`).
  */
-export const heldHere = (host: string): Effect.Effect<boolean> => {
+export const heldHere = (host: string, sourceOf: RouteLookup = routeSourceOf): Effect.Effect<boolean> => {
   if (isLoopback(host) || unspecifiedHost(host)) return Effect.succeed(true)
-  return Effect.callback<boolean>((resume) => {
+  return sourceOf(host).pipe(Effect.map((source) => source !== undefined && sameAddress(source, host)))
+}
+
+/** The local address the route lookup answers for a destination `host`, `undefined` where it answers none. */
+export type RouteLookup = (host: string) => Effect.Effect<string | undefined>
+
+/** The route lookup of this host: the local address of a UDP socket connected to `host`; no datagram is sent. */
+const routeSourceOf: RouteLookup = (host) =>
+  Effect.callback<string | undefined>((resume) => {
     const socket = createSocket(isIPv6(host) ? "udp6" : "udp4")
     let answered = false
-    const answer = (held: () => boolean) => {
+    const answer = (source: () => string | undefined) => {
       if (answered) return
       answered = true
-      let local = false
+      let local: string | undefined
       try {
-        local = held()
+        local = source()
       } catch {
-        local = false
+        local = undefined
       }
       socket.close(() => resume(Effect.succeed(local)))
     }
-    socket.once("error", () => answer(() => false))
+    socket.once("error", () => answer(() => undefined))
     socket.connect(DISCARD_PORT, host, (error?: Error | null) =>
-      answer(() => (error === undefined || error === null) && socket.address().address === host))
+      answer(() => (error === undefined || error === null ? socket.address().address : undefined)))
   })
-}
 
-/** The port the route lookup of {@link heldHere} connects to; no datagram is sent. */
+/** The port the route lookup of {@link routeSourceOf} connects to. */
 const DISCARD_PORT = 9
+
+/**
+ * Whether `a` and `b` are one IP address in two spellings: equal once each is
+ * parsed into its family's canonical form. An IPv4-mapped IPv6 address and
+ * its IPv4 address are of two families, so two addresses. Not an IP address,
+ * either is no address held.
+ */
+export const sameAddress = (a: string, b: string): boolean => {
+  const canonical = (address: string): string | undefined => {
+    const family = isIPv4(address) ? "ipv4" : isIPv6(address) ? "ipv6" : undefined
+    return family === undefined ? undefined : `${family} ${new SocketAddress({ address, family }).address}`
+  }
+  const left = canonical(a)
+  return left !== undefined && left === canonical(b)
+}
 
 /** Whether `host` is a loopback address, IPv4's `127.0.0.0/8` or IPv6's `::1`. */
 const isLoopback = (host: string): boolean =>

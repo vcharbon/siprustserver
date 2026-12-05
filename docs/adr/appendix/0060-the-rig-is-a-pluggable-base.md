@@ -607,15 +607,18 @@ base's hosted lane:
   carries `X-Api-Call`. With ports the OS places, every dial carries it, the one routing datum
   such a system can read; so does every dial of a lane naming the `b2bua-runner` part, the
   base's runner started by hand, which routes on the header. Where the pack's `call-records`
-  collector is not wired on it (it names no record file), no cell's call records are judged:
-  each judged cell holds an informative `call-records` line, not checkable, `not requested:
-  the lane states no record source`, which decides nothing, and a pack marking that collector
+  collector is not wired on it, no cell's call records are judged: each judged cell holds an
+  informative `call-records` line, not checkable, saying why (`not requested: the lane states
+  no record source` where it names no record file, `… the lane states a record source and
+  excludes the call-records collector` where it names one, `… the rig path defines no
+  call-records collector`), which decides nothing, and a pack marking that collector
   `required` does not refuse the lane's batch for it.
 - **Probes** its system before any call: where its ingress, or its called side where apart, is
   an address of this host and nothing is bound there, the batch is refused naming the address
   and the lane's `up`. An address is this host's as the loopback preflight decides it: a
   loopback or unspecified one, or one the route lookup answers from itself (a UDP socket
-  connected to it states it as its local address); a bind is no answer, since under
+  connected to it states it as its local address, the two compared as parsed addresses in
+  whatever spelling); a bind is no answer, since under
   `ip_nonlocal_bind` a socket binds any address. An address of another host is not probed: a
   system down there shows as its cells' calls timing out. `[sip] probe = false`, a key of a
   standing lane alone (refused on a managed one), turns the probe off: nothing is probed, and a
