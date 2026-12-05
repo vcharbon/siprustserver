@@ -271,9 +271,10 @@ async fn a_call_in_on_north_goes_out_on_south(
     assert_eq!(src, north);
 }
 
-/// Under a brake that engages at once, an INVITE to each home draws the
-/// brake's 503 from that home's socket, nothing before it, and the UDP
-/// metrics count both replies.
+/// Under a brake that engages at once, on a worker spawned through
+/// `spawn_anchored` with no relay, which serves each home, an INVITE to each
+/// home draws the brake's 503 from that home's socket, nothing before it,
+/// and the UDP metrics count both replies.
 async fn each_homes_brake_refuses_from_its_socket(
     alice: &Party,
     (north, south): (SocketAddr, SocketAddr),
@@ -284,7 +285,8 @@ async fn each_homes_brake_refuses_from_its_socket(
     let mut base = env.bind("homes-wiring-brake").await.expect("bound");
     base.env.queue_max = 256;
     let deps = base.deps(Arc::new(ToSouth(at("127.0.0.73", 9))), None).await;
-    let _core = base.spawn(deps, Vec::new(), ConfigCheck::new()).expect("spawned");
+    let core = base.spawn_anchored(deps, Vec::new(), ConfigCheck::new(), None);
+    let _core = core.expect("spawned on each home");
     for (n, home) in [north, south].into_iter().enumerate() {
         let (target, call_id) = (format!("sip:1555@{home}"), format!("braked-{n}"));
         let to = format!("<{target}>");
