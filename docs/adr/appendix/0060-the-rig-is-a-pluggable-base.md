@@ -619,9 +619,11 @@ base's hosted lane:
   `ip_nonlocal_bind` a socket binds any address. An address of another host is not probed: a
   system down there shows as its cells' calls timing out. `[sip] probe = false`, a key of a
   standing lane alone (refused on a managed one), turns the probe off: nothing is probed, and a
-  system that is down shows as its cells' calls failing, the first cell's first. It exists for a system reached through
-  address translation alone (a container published with no userland proxy), which holds no
-  socket on this host at the address the lane states, so the probe would refuse it healthy.
+  system that is down shows as its cells' calls failing, the first cell's first. It exists for
+  a system reached through address translation alone (a container published with no userland
+  proxy), which holds no socket on this host at the address the lane states, so the probe
+  would refuse it healthy. The probe of the corpus lab's lanes (`lab-host` `lane-checks.ts`,
+  a lane serving a backend) is its own and reads no such key.
 - **Still runs** each cell's steps, the RFC audit of the endpoints' wire, the media plane where
   its chain carries media, and every collector the pack or the workspace wires on it by its
   parts, as on any lane: the hooks for a standing system's logs or records are the pack's.
