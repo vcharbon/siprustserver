@@ -138,6 +138,18 @@ async fn one_stated_home_on_one_endpoint_spawns() {
     assert!(spawned.is_ok(), "one home on one endpoint");
 }
 
+/// A spawn of one endpoint given one stated home that is not the node's own
+/// address: refused by the configuration's home check, nothing spawned.
+#[tokio::test(start_paused = true)]
+async fn one_stated_home_other_than_the_nodes_own_address_is_refused_by_a_spawn_of_one() {
+    let mut config = config();
+    config.homes.remove(0);
+    let deps = test_deps(config.clone(), Clock::test_at(0), 1);
+    let spawned = B2buaCore::spawn(endpoints(&[NORTH]).await.remove(0), deps);
+    let refused = config.validate_homes().expect_err("south is not the node's own address");
+    assert_eq!(spawned.err(), Some(HomesRefused::Config(refused)));
+}
+
 /// The south home's endpoint bound to the IPv4-mapped IPv6 spelling of the
 /// south address, on a dual-stack socket: its home's.
 #[test]

@@ -100,8 +100,9 @@ impl B2buaCore {
     /// Build over an already-bound endpoint and spawn the router loop with no
     /// callflow services registered (the composed rule list is exactly
     /// `default_rules()`). Refused, nothing spawned, when the configuration
-    /// states several homes ([`HomesRefused::OneEndpoint`]): one endpoint
-    /// serves the first home alone.
+    /// states homes it refuses ([`HomesRefused::Config`]) or several homes
+    /// ([`HomesRefused::OneEndpoint`]): one endpoint serves the first home
+    /// alone.
     pub fn spawn(endpoint: Box<dyn UdpEndpoint>, deps: B2buaDeps) -> Result<Self, HomesRefused> {
         Self::spawn_with_services(endpoint, deps, Vec::new())
     }
@@ -251,7 +252,9 @@ impl B2buaCore {
 
     /// The worker [`spawn_with_overload`](Self::spawn_with_overload) spawns,
     /// given, with the `media` feature, the media relay `anchor`: refused,
-    /// nothing spawned, when `deps`' configuration states several homes.
+    /// nothing spawned, when `deps`' configuration states homes
+    /// [`validate_homes`](crate::config::B2buaConfig::validate_homes) refuses,
+    /// or several homes.
     pub(crate) fn spawn_given(
         endpoint: Box<dyn UdpEndpoint>,
         deps: B2buaDeps,
@@ -259,6 +262,7 @@ impl B2buaCore {
         overload: Option<OverloadSignal>,
         #[cfg(feature = "media")] anchor: Option<crate::anchor::MediaRelay>,
     ) -> Result<Self, HomesRefused> {
+        deps.config.validate_homes().map_err(HomesRefused::Config)?;
         homes_refused::check_one_endpoint(&deps.config)?;
         let layer = |_: &B2buaConfig, home, parser, txn_config| {
             Ok(TransactionLayer::spawn_on(home, parser, txn_config))
