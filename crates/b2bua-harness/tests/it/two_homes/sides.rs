@@ -96,8 +96,8 @@ async fn a_route_naming_a_home_the_node_does_not_serve_dials_no_leg() {
     run.finish().await;
 }
 
-/// The failure consult after bob's 503 re-routes the call onto a home no
-/// home of the node bears: no leg is dialled, and alice takes bob's 503.
+/// The failure consult after bob's 486 re-routes the call onto a home no
+/// home of the node bears: no leg is dialled, and alice is answered 503.
 #[tokio::test(start_paused = true)]
 async fn a_reroute_naming_a_home_the_node_does_not_serve_dials_no_leg() {
     let run = TwoHomes::start("two-homes-unknown-home-reroute", |p| {
@@ -106,7 +106,7 @@ async fn a_reroute_naming_a_home_the_node_does_not_serve_dials_no_leg() {
     .await;
     let (alice, bob, carol) = (&run.alice, &run.bob, &run.carol);
     let mut call = alice.invite(bob).with_sdp(OFFER_SDP).through(run.sut.addr).send().await;
-    bob.receive("INVITE").await.respond(503, "Service Unavailable").await;
+    bob.receive("INVITE").await.respond(486, "Busy Here").await;
     bob.receive("ACK").await;
     call.expect(503).await;
     run.h.advance(Duration::from_secs(1)).await;

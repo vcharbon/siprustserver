@@ -93,8 +93,7 @@ also name a home in `destination.home`. If it names no home, the call engine dia
 on the home of the leg that sent the REFER. A home name that the worker does not have stops the
 dial, and no INVITE goes out:
 
-- on `new_call`, the caller gets 503;
-- on `call_failure`, the caller gets the final of the failed callee;
+- on `new_call` and on `call_failure`, the caller gets 503;
 - on `call_refer`, the referrer gets a NOTIFY with 503, and the call continues.
 
 The call engine never writes the address of one home on a message of the other network. It

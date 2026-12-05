@@ -69,10 +69,11 @@ node of several homes, cannot leave (`CannotLeave::UnservedHome`).
 ### 4. The wrong home
 
 A leg lives on its home for the whole life of its record, whatever its state. On a node of
-several homes a message naming a leg of its call on the home it arrived on, by its mark's leg
-or its Call-ID, is judged as on a node of one home. Off its home is a message whose mark names
-no leg of the call or a leg of another home, or that bears no mark and whose Call-ID no leg of
-its arrival home holds:
+several homes a message names its call on the home it arrived on by its mark's leg, a leg of
+that home where it bears a mark, and, where legs hold its Call-ID, by one of them on that home;
+a message bearing no mark needs such a leg. It is then judged as on a node of one home. Off its
+home is a message whose mark names no leg of the call or a leg of another home, whose Call-ID
+only legs of other homes hold, or that bears no mark and whose Call-ID no leg holds:
 
 - an in-dialog request is answered 481 from that home (RFC 3261 §12.2.2), an ACK dropped, and
   counted (`b2bua_wrong_home_requests_total`);
