@@ -43,8 +43,8 @@ pub(super) async fn dispatch_loop(mux: std::sync::Weak<MuxSocket>, endpoint: Arc
 /// absorbed for an INVITE's non-2xx); (3) correlation token — an initial
 /// INVITE spawning a new leg of a known call, unless its Call-ID was released
 /// by a finished call (`released`) or the call's caller has not sent its
-/// INVITE yet (`early`); (4) a final to the INVITE a released caller dialog
-/// last sent, answered with the datagrams this returns (its ACK, and for a 2xx
+/// INVITE yet (`early`); (4) a final to the INVITE an endpoint last sent on a
+/// released dialog it opened, answered with the datagrams this returns (its ACK, and for a 2xx
 /// the BYE ending the dialog); (5) the answer to a copy the simulated network
 /// delivered after the call ended, or the ACK of an echoed final, counted
 /// and dropped; (6) a CANCEL nothing held answers, refused with a 481 built
@@ -216,7 +216,6 @@ fn route(mux: &MuxSocket, pkt: &UdpPacket) -> Vec<(Arc<[u8]>, SocketAddr)> {
         handle_inbound(mux, &delivery, &dg, pkt);
         return Vec::new();
     }
-    // 4. A late final of a released caller's INVITE transaction.
     let late = cid.and_then(|c| g.released_invite(c, Instant::now()));
     match late.map_or(Reply::NotHeld, |held| held.on_final(&dg)) {
         Reply::Absorbed => return Vec::new(),

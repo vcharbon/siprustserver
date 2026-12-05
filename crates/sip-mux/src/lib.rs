@@ -163,13 +163,15 @@ pub(crate) enum Key {
 /// its optional taps (present iff the call has an [`RttSink`] or a [`WireTap`]).
 #[derive(Clone)]
 pub(crate) struct Delivery {
-    /// Whether the dialog is a caller's own (its Call-ID minted by the caller).
+    /// Whether the endpoint opened the dialog (its Call-ID minted by the
+    /// endpoint's agent), as against a leg it took.
     pub(crate) caller: bool,
     pub(crate) queue: Arc<PacketQueue>,
     pub(crate) drop: Arc<DropModel>,
     pub(crate) txns: Option<Arc<CallTxns>>,
     pub(crate) taps: Option<Arc<Taps>>,
-    /// A caller dialog's INVITEs still open to a non-2xx final.
+    /// The INVITE holds of the endpoint that opened the dialog, told of each
+    /// final it takes; `None` on a leg the endpoint took.
     pub(crate) invites: Option<Arc<SentInvites>>,
     /// The finals the endpoint's agent sent, told of each ACK delivered.
     pub(crate) answers: Arc<SentAnswers>,

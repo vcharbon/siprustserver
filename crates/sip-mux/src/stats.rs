@@ -32,13 +32,13 @@ pub struct MuxStats {
     /// A new INVITE (To without a tag) on a Call-ID a caller owns: the SUT
     /// reused the dialog's Call-ID for a new leg (RFC 3261 §8.1.1.4).
     pub orphan_call_id_reuse: AtomicU64,
-    /// Non-2xx finals (retransmissions included) to the INVITE of a caller
-    /// dialog its call already released, each answered with its ACK (RFC 3261
-    /// §17.1.1.3) — never an orphan.
+    /// Non-2xx finals (retransmissions included) to the INVITE of a dialog an
+    /// endpoint opened and its call already released, each answered with its
+    /// ACK (RFC 3261 §17.1.1.3) — never an orphan.
     pub late_final_acked: AtomicU64,
-    /// 2xx finals to the INVITE of a caller dialog its call already released,
-    /// each answered with its ACK, the first with the BYE ending the dialog
-    /// (RFC 3261 §13.2.2.4, §15) — never an orphan.
+    /// 2xx finals to the INVITE of a dialog an endpoint opened and its call
+    /// already released, each answered with its ACK, the first with the BYE
+    /// ending the dialog (RFC 3261 §13.2.2.4, §15) — never an orphan.
     pub late_answer_ended: AtomicU64,
     /// Requests the mux answers for a call it no longer runs: a
     /// retransmission on a released dialog, answered again with the final its

@@ -272,7 +272,7 @@ impl SignalingNetwork for MuxNetwork {
             drop,
             txns,
             taps,
-            invites: (role == Role::Caller).then(Default::default),
+            invites: OnceLock::new(),
             answers,
             sendtap: OnceLock::new(),
         }))
@@ -352,9 +352,11 @@ struct MuxEndpoint {
     /// This endpoint's taps (present iff the call has an [`RttSink`] or a
     /// [`WireTap`]), shared with the inbound `route` path.
     taps: Option<Arc<Taps>>,
-    /// A caller's INVITEs still open to a non-2xx final; handed to the
-    /// registry on `Drop` so a late final is still ACKed.
-    invites: Option<Arc<SentInvites>>,
+    /// The INVITEs this endpoint sent on the dialogs it opened, each still
+    /// owed a final or the ACK of a non-2xx one; made with the first dialog
+    /// it opens, handed to the registry on `Drop` so a late final is still
+    /// answered (RFC 3261 §17.1.1.3).
+    invites: OnceLock<Arc<SentInvites>>,
     /// The finals this endpoint's agent sent; handed to the registry on
     /// `Drop` so a retransmitted request still draws its answer.
     answers: Arc<SentAnswers>,
@@ -405,7 +407,7 @@ impl MuxEndpoint {
                         drop: self.drop.clone(),
                         txns: self.txns.clone(),
                         taps: self.taps.clone(),
-                        invites: self.invites.clone(),
+                        invites: Some(self.invites.get_or_init(Default::default).clone()),
                         answers: self.answers.clone(),
                     },
                 );
@@ -419,6 +421,23 @@ impl MuxEndpoint {
             self.gate.invite_sent.store(true, Ordering::Release);
         }
         Ok(())
+    }
+
+    /// The holds `d` goes in when it is an INVITE on a dialog this endpoint
+    /// opened: any INVITE a caller sends, a called endpoint's INVITE on a
+    /// dialog it originated, never one on a leg it took (that leg's finals
+    /// reach no hold).
+    fn invite_holds(&self, d: &Datagram<'_>) -> Option<&SentInvites> {
+        let invites = self.invites.get()?;
+        if self.role == Role::Caller {
+            return Some(invites);
+        }
+        let opened = d.id().method == Some("INVITE")
+            && d.id().call_id.is_some_and(|cid| {
+                let g = self.mux.reg.lock().unwrap();
+                g.by_call_id.get(cid).is_some_and(|dialog| dialog.caller)
+            });
+        opened.then_some(invites.as_ref())
     }
 }
 
@@ -441,7 +460,7 @@ impl UdpEndpoint for MuxEndpoint {
             if let Some(txns) = &self.txns {
                 txns.on_outbound(&d, dst);
             }
-            if let Some(invites) = &self.invites {
+            if let Some(invites) = self.invite_holds(&d) {
                 invites.on_outbound(&d, dst);
             }
             self.answers.on_outbound(&d, self.taps.as_deref());
@@ -525,7 +544,7 @@ impl Drop for MuxEndpoint {
         // leg's Call-ID into its keyset under the registry lock).
         let mut g = self.mux.reg.lock().unwrap();
         let keys: Vec<Key> = self.keyset.lock().unwrap().drain(..).collect();
-        let held = |c: &str| (self.invites.as_ref().and_then(|i| i.take(c)), self.answers.take(c));
+        let held = |c: &str| (self.invites.get().and_then(|i| i.take(c)), self.answers.take(c));
         g.release_keys(keys, held, Instant::now() + RELEASE_HOLD, &self.mux.stats);
         drop(g);
         self.queue.close();

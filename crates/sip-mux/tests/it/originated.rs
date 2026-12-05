@@ -102,15 +102,18 @@ async fn a_request_a_called_endpoint_originates_draws_its_answer() {
 }
 
 /// A called endpoint sends an INVITE of its own and drops before its final
-/// came: the system takes the INVITE, and the final it sends after the drop
-/// reaches the system's own socket again as `called`'s answer.
+/// came: the system takes the INVITE and, after the drop, sends the called
+/// socket its final `status` with the system's Contact; that final is
+/// returned.
 async fn invite_of_a_dropped_called_endpoint(scene: &Scene, status: u16) -> Vec<u8> {
     let net = scene.core.network(CallRouting::new("5550803").leg(called(), "bob"));
     let bob = net.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
     bob.send_to(&originated("INVITE", "own@192.0.2.20", called()), sut()).await.unwrap();
     let taken = scene.sut_recv().await;
     drop((bob, net));
-    let final_response = response(&taken, status, "s1");
+    let text = String::from_utf8(response(&taken, status, "s1")).unwrap();
+    let contact = format!("Contact: <sip:ua@{}>\r\nContent-Length", sut());
+    let final_response = text.replace("Content-Length", &contact).into_bytes();
     scene.sut_send(&final_response, called()).await;
     final_response
 }
