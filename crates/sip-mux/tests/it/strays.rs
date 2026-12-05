@@ -4,10 +4,13 @@
 //! refuses what reaches no call.
 
 use sip_message::sniff::{header_value, to_tag};
-use sip_mux::{CallRouting, Correlation};
-use sip_net::{BindUdpOpts, SignalingNetwork};
+use sip_mux::{CallRouting, Correlation, MuxNetwork};
+use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 
-use crate::wire::{called, first_line, invite_to_called, recv, silent, sut, Request, Scene};
+use crate::wire::{
+    answer_and_hang_up, call_id, called, first_line, in_dialog, invite_to_called, recv, silent,
+    sut, Request, Scene,
+};
 
 /// An OPTIONS outside any dialog for the number `user`, on `call_id`.
 fn options_to(user: &str, call_id: &str) -> Vec<u8> {
@@ -121,6 +124,89 @@ async fn refusing_what_reaches_no_call_answers_as_a_ua_knowing_no_such_call() {
     assert_eq!(first_line(&gone), "SIP/2.0 481 Call/Transaction Does Not Exist");
     assert_eq!(header_value(&gone, "CSeq").as_deref(), Some("2 BYE"));
     assert_eq!(scene.orphans(), 4);
+}
+
+/// The first call on `number` taken, answered, hung up by the system and
+/// released clean, then the next call bound on `number`: the first call's
+/// INVITE, the next call's network and its endpoint.
+async fn released_then_next(
+    scene: &Scene,
+    number: &str,
+    call: &str,
+) -> (Vec<u8>, MuxNetwork, Box<dyn UdpEndpoint>) {
+    let first = scene.core.network(CallRouting::new(number).leg(called(), "bob"));
+    let bob = first.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    let invite = invite_to_called(number, number, call, "");
+    scene.sut_send(&invite, called()).await;
+    assert_eq!(call_id(&recv(bob.as_ref()).await), call_id(&invite));
+    answer_and_hang_up(scene, bob.as_ref(), &invite).await;
+    first.release_keys(true);
+    drop((bob, first));
+    let next = scene.core.network(CallRouting::new(number).leg(called(), "dave"));
+    let dave = next.bind_udp(BindUdpOpts::new(called(), 16)).await.expect("released clean");
+    (invite, next, dave)
+}
+
+/// Routed by key and refusing, a request inside the dialog of a call released
+/// clean reaches no next call on its number and draws a 481, and a request
+/// outside any dialog on the released Call-ID reaches none either.
+#[tokio::test(start_paused = true)]
+async fn a_request_on_a_released_call_id_reaches_no_next_call_on_its_number() {
+    let scene = Scene::new(Correlation::to_user()).await;
+    scene.core.route_by_key();
+    scene.core.refuse_uncorrelated();
+    let (invite, _next, dave) = released_then_next(&scene, "5550408", "inv-408@192.0.2.1").await;
+    let before = scene.orphans();
+
+    scene.sut_send(&in_dialog(&invite, "OPTIONS", 3, "e1", sut()), called()).await;
+    assert!(silent(dave.as_ref()).await, "a request of the released call reached the next call");
+    assert_eq!(first_line(&scene.sut_recv().await), "SIP/2.0 481 Call/Transaction Does Not Exist");
+    scene.sut_send(&options_to("5550408", &call_id(&invite)), called()).await;
+    assert!(silent(dave.as_ref()).await, "a request on the released Call-ID reached the next call");
+    assert_eq!(scene.orphans(), before + 2);
+}
+
+/// Routed by key and refusing, the BYE of a released call sent again, before
+/// and after a later request of that call, is answered by the call's
+/// hold-back and never reaches the next call on its number.
+#[tokio::test(start_paused = true)]
+async fn a_bye_of_a_released_call_sent_again_meets_its_hold_back_and_never_the_next_call() {
+    let scene = Scene::new(Correlation::to_user()).await;
+    scene.core.route_by_key();
+    scene.core.refuse_uncorrelated();
+    let (invite, _next, dave) = released_then_next(&scene, "5550411", "inv-411@192.0.2.1").await;
+    let bye = in_dialog(&invite, "BYE", 2, "e1", sut());
+
+    scene.sut_send(&bye, called()).await;
+    assert_eq!(first_line(&scene.sut_recv().await), "SIP/2.0 200 OK", "the hold-back answers it");
+    assert!(silent(dave.as_ref()).await);
+    scene.sut_send(&in_dialog(&invite, "OPTIONS", 3, "e1", sut()), called()).await;
+    assert_eq!(first_line(&scene.sut_recv().await), "SIP/2.0 481 Call/Transaction Does Not Exist");
+    scene.sut_send(&bye, called()).await;
+    assert_eq!(first_line(&scene.sut_recv().await), "SIP/2.0 200 OK", "the hold-back again");
+    assert!(silent(dave.as_ref()).await, "the first call's BYE reached the next call");
+}
+
+/// Routed by key and refusing, the ACK of the 404 the mux sent for an INVITE
+/// no call took reaches no call bound on its key since.
+#[tokio::test(start_paused = true)]
+async fn the_ack_of_a_refused_invite_reaches_no_call_bound_on_its_key_since() {
+    let scene = Scene::new(Correlation::to_user()).await;
+    scene.core.route_by_key();
+    scene.core.refuse_uncorrelated();
+    let invite = invite_to_called("5550406", "5550406", "inv-406@192.0.2.1", "");
+    scene.sut_send(&invite, called()).await;
+    let refused = scene.sut_recv().await;
+    assert_eq!(first_line(&refused), "SIP/2.0 404 Not Found");
+
+    let net = scene.core.network(CallRouting::new("5550406").leg(called(), "bob"));
+    let bob = net.bind_udp(BindUdpOpts::new(called(), 16)).await.unwrap();
+    scene.sut_send(&ack_of(&invite, &refused), called()).await;
+    assert!(
+        silent(bob.as_ref()).await,
+        "the ACK of the mux's own 404 reached the call bound since"
+    );
+    assert!(silent(scene.sut.as_ref()).await, "an ACK draws nothing");
 }
 
 /// Refusing what reaches no call and routing by key, a request bearing a
