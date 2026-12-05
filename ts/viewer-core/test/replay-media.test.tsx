@@ -117,6 +117,18 @@ describe("a cell's media.json, read", () => {
     expect(media?.streams[1]).not.toHaveProperty("events")
   })
 
+  it("reads a report stating no model as judged by packets, and one judged by audio with its playout depth and why a stream is unverified", () => {
+    expect(report().media?.judgedBy).toEqual({ by: "packets" })
+    expect(report().media?.streams[0]).not.toHaveProperty("unverified")
+    const unverified = { ...ALICE, unverified: "leg B's tape dropped 1 packets past its bound" }
+    const byAudio = { ...replayReport([unverified]), judged_by: "audio", playout_depth_ms: 120 }
+    const { media, warnings } = report(byAudio)
+    expect(warnings).toEqual([])
+    expect(media?.judgedBy).toEqual({ by: "audio", playoutDepthMs: 120 })
+    expect(media?.streams[0]?.unverified).toBe("leg B's tape dropped 1 packets past its bound")
+    expect(report({ ...replayReport(), judged_by: "audio" }).media?.judgedBy).toEqual({ by: "audio", playoutDepthMs: undefined })
+  })
+
   it("adds the wait to the cut, and tones a stream by the worse of its bands", () => {
     expect(startMs({ waitedMs: 300, cutMs: 40 })).toBe(340)
     expect(replayTone({ cut: "normal", lost: "degraded" })).toBe("degraded")

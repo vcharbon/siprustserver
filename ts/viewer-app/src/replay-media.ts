@@ -11,6 +11,7 @@ import {
   type ReplayBand,
   type ReplayedStream,
   replayedStreams,
+  type ReplayJudgedBy,
   type ReplayMedia,
   type ReplayOutcome,
   type ReplayThresholds,
@@ -123,6 +124,14 @@ export const thresholdsText = (thresholds: ReplayThresholds | undefined): string
   thresholds === undefined
     ? undefined
     : `normal ≤ ${thresholds.normalUpToMs} ms · degraded ≤ ${thresholds.failingPastMs} ms · failing > ${thresholds.failingPastMs} ms`
+
+/** The model a report's media is judged by, in words: `packets`, or `audio` and its playout depth. */
+export const judgedByText = (judged: ReplayJudgedBy): string =>
+  judged.by === "packets"
+    ? "packets"
+    : judged.playoutDepthMs === undefined
+    ? "audio"
+    : `audio · playout ${judged.playoutDepthMs} ms`
 
 /** What became of a stream, in words; a reason is the report's own. */
 export const outcomeText = (outcome: ReplayOutcome): string => {

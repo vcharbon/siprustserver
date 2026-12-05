@@ -27,6 +27,7 @@ import type { CaseReplay } from "../api.ts"
 import {
   bandChip,
   differenceText,
+  judgedByText,
   mediaLines,
   outcomeText,
   type ReadReplay,
@@ -245,6 +246,7 @@ export const ReplayMedia = ({ read, replay, placement }: ReplayMediaProps): JSX.
           : (
             <>
               <span>mode <code>{media.mode}</code></span>
+              <span>judged by <code>{judgedByText(media.judgedBy)}</code></span>
               <span>audio <code>{media.audio}</code></span>
               <span>streams judged {media.streams.length}</span>
               {thresholds !== undefined && <span title="the listener quality's thresholds">{thresholds}</span>}

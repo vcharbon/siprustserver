@@ -7,8 +7,8 @@
  * two ends; on a real lane its SIP lifecycle (`[sip]`) and backend
  * (`[backend]`); its pacing, its
  * system's timers a case names, the failures it waives, the differences its
- * system is stated to have (`[differences]`, `lane-differences.ts`), its
- * order, its tags;
+ * system is stated to have (`[differences]`, `lane-differences.ts`), how its
+ * media is judged (`[media]`, `lane-media.ts`), its order, its tags;
  * the parts it names by kind (`[parts]`, `part.ts`); its collectors' wiring
  * (`[collectors]`, `collection.ts`) and the operations bound to the names a
  * case asks for (`[operations]`). Every other property is a part.
@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema"
 import { isIPv4, isIPv6 } from "node:net"
 import * as Collection from "./collection.js"
 import * as LaneDifferences from "./lane-differences.js"
+import * as LaneMedia from "./lane-media.js"
 import { decoderOf, Name, Params, type Refusal, refuse, Text, tomlOf } from "./manifest-file.js"
 
 /** The schema version a lane file states. */
@@ -201,6 +202,8 @@ const LaneShape = Schema.Struct({
   known_bugs: Schema.optionalKey(Schema.Array(Text)),
   /** The differences its system is stated to have from the reference (`lane-differences.ts`). */
   differences: Schema.optionalKey(LaneDifferences.Table),
+  /** How its shape-mode media is judged (`lane-media.ts`). */
+  media: Schema.optionalKey(LaneMedia.Table),
   /** Per part kind, the name of the part file (`targets/<kind>/<name>.toml`). */
   parts: Schema.optionalKey(Schema.Record(Name, Name)),
   tags: Schema.optionalKey(Tags),
@@ -300,6 +303,9 @@ const meaningOf = (lane: LaneFile): string | undefined => {
   }
   const both = (lane.tags?.run ?? []).filter((tag) => (lane.tags?.exclude ?? []).includes(tag))
   if (both.length > 0) return `tags: ${both.join(", ")} stands in both run and exclude`
+  const carriesMedia = lane.clock === "real" && (lane.target?.chain.some((element) => element.media) ?? false)
+  const media = lane.media === undefined ? undefined : LaneMedia.meaningOf(lane.media, carriesMedia)
+  if (media !== undefined) return media
   return lane.differences === undefined ? undefined : LaneDifferences.meaningOf(lane.differences)
 }
 

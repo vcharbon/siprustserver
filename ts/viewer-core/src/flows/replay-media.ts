@@ -68,6 +68,8 @@ export interface ReplayStream {
   readonly payloadTypes?: readonly number[] | undefined
   /** The telephone events it sent, in the order they began; absent where the report states none. */
   readonly events?: readonly ReplayEvent[] | undefined
+  /** Why its audio was not judged, its figures then holding nothing; absent where it was. */
+  readonly unverified?: string | undefined
 }
 
 /**
@@ -174,8 +176,18 @@ export interface ReplayHop {
   readonly refused: number
 }
 
+/**
+ * The model a report's media is judged by: each packet heard by its RTP
+ * numbering, or the audio each listener played out through a buffer of
+ * `playoutDepthMs`. A report stating none is judged by packets.
+ */
+export type ReplayJudgedBy =
+  | { readonly by: "packets" }
+  | { readonly by: "audio"; readonly playoutDepthMs: number | undefined }
+
 export interface ReplayMedia {
   readonly mode: string
+  readonly judgedBy: ReplayJudgedBy
   readonly audio: string
   readonly thresholds: ReplayThresholds | undefined
   readonly streams: readonly ReplayStream[]
@@ -258,14 +270,16 @@ const someOf = <T>(value: unknown, read: (entry: unknown) => T[]): readonly T[] 
 }
 
 /** The figures a report states beside those a stream is shown by, each absent where it states none. */
-const extrasOf = (entry: Record<string, unknown>): Pick<ReplayStream, "longestLostMs" | "payloadTypes" | "events"> => {
+const extrasOf = (entry: Record<string, unknown>): Pick<ReplayStream, "longestLostMs" | "payloadTypes" | "events" | "unverified"> => {
   const longestLostMs = whole(entry["longest_lost_ms"])
   const payloadTypes = someOf(entry["payload_types"], (pt) => (whole(pt) === undefined ? [] : [pt as number]))
   const events = someOf(entry["events"], eventOf)
+  const unverified = str(entry["unverified"])
   return {
     ...(longestLostMs === undefined || longestLostMs === 0 ? {} : { longestLostMs }),
     ...(payloadTypes === undefined ? {} : { payloadTypes }),
-    ...(events === undefined ? {} : { events })
+    ...(events === undefined ? {} : { events }),
+    ...(unverified === undefined ? {} : { unverified })
   }
 }
 
@@ -399,6 +413,7 @@ export const readReplayMedia = (value: unknown, warnings: string[]): ReplayMedia
   }
   return {
     mode: str(media["mode"]) ?? "",
+    judgedBy: media["judged_by"] === "audio" ? { by: "audio", playoutDepthMs: int(media["playout_depth_ms"]) } : { by: "packets" },
     audio: str(media["audio"]) ?? "",
     thresholds: thresholds(media["thresholds"]),
     streams: list(figures["streams"]).flatMap((entry, index) => stream(entry, index, warnings)),

@@ -53,6 +53,13 @@ export const readingOf = (pack: string): LaneCatalog.Reading<LaneView.Simulated,
   hosted: (lane) => Effect.succeed(lane)
 })
 
+/** The block's `media_judged_by` and `playout_depth_ms` where `byAudio` judges the media by audio; none under packets. */
+const judgingOf = (byAudio: LaneView.Hosted["byAudio"]) => {
+  if (byAudio === undefined) return {}
+  const depth = byAudio.playout_depth_ms === undefined ? {} : { playout_depth_ms: byAudio.playout_depth_ms }
+  return { media_judged_by: "audio", ...depth }
+}
+
 /**
  * What a hosted lane's endpoints do with the SDP and the media of `cell` on
  * `found` (`pivot-replay` `HostedBlock`): on a lane whose target carries
@@ -60,13 +67,15 @@ export const readingOf = (pack: string): LaneCatalog.Reading<LaneView.Simulated,
  * and ports, so that no captured address reaches the system as a media
  * destination, and a cell asking for media plays it in shape mode, keeping
  * what its listeners heard at the run's `audio` level where that is not
- * `none` (`@sip/campaign-runner` `kept-audio.ts`); on a lane whose target
- * carries none, descriptions ride as stored and no media is played.
+ * `none` (`@sip/campaign-runner` `kept-audio.ts`), judged by audio where the
+ * lane says so ({@link judgingOf}); on a lane whose target carries none,
+ * descriptions ride as stored and no media is played.
  */
-export const mediaOf = (found: Pick<LaneView.View, "chain">, cell: Pick<Cell, "planes">, audio?: KeptAudio.Level) => {
+export const mediaOf = (found: Pick<LaneView.Hosted, "chain" | "byAudio">, cell: Pick<Cell, "planes">, audio?: KeptAudio.Level) => {
   if (!found.chain.media) return {}
   if (!cell.planes.includes("media")) return { sdp: "rewrite" }
-  return audio === undefined || audio === "none" ? { sdp: "rewrite", media: "shape" } : { sdp: "rewrite", media: "shape", keep_audio: audio }
+  const kept = audio === undefined || audio === "none" ? {} : { keep_audio: audio }
+  return { sdp: "rewrite", media: "shape", ...kept, ...judgingOf(found.byAudio) }
 }
 
 /** The block's `called_side` on a hosted lane whose element takes the called side at an address of its own; none on one of one address. */

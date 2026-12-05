@@ -12,6 +12,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Lane from "./lane.js"
 import * as LaneDifferences from "./lane-differences.js"
+import * as LaneMedia from "./lane-media.js"
 import * as Lanes from "./lanes.js"
 import { decoderOf, type Refusal, refuse } from "./manifest-file.js"
 
@@ -113,6 +114,8 @@ export interface Hosted extends Common {
   readonly backendMode: Lane.BackendMode
   /** Where the rig serves or relays the backend; absent where the mode is `none`. */
   readonly backendListen: string | undefined
+  /** Its media judged by audio, where its `[media]` table says so; absent where judged by packets. */
+  readonly byAudio?: LaneMedia.ByAudio
 }
 
 /** Any lane's view. */
@@ -191,6 +194,7 @@ export const hostedOf = (loaded: Lanes.Loaded, simulatedId: string): Result.Resu
   if (knownBugs !== undefined && Result.isFailure(knownBugs)) return Result.fail(refuse([file], `known_bugs.${knownBugs.failure}`))
   const { ceilings, campaign, ...knobs } = lane.pacing ?? {}
   const addresses = target.called!.addresses
+  const byAudio = LaneMedia.byAudioOf(lane.media)
   return Result.succeed({
     kind: "hosted",
     id: loaded.id,
@@ -217,6 +221,7 @@ export const hostedOf = (loaded: Lanes.Loaded, simulatedId: string): Result.Resu
     chain: chainOf(target.chain),
     timers: lane.timers ?? {},
     tags: tagListsOf(lane),
-    ...differencesOf(lane)
+    ...differencesOf(lane),
+    ...(byAudio === undefined ? {} : { byAudio })
   })
 }

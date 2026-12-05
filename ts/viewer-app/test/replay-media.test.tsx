@@ -367,6 +367,12 @@ describe("a replay with no capture", () => {
     expect(all).not.toContain("replay-apart")
   })
 
+  it("states the model the media is judged by beside its mode: packets where the report states none, else audio and its playout depth", () => {
+    expect(alone).toContain("judged by <code>packets</code>")
+    const byAudio = readReplay(replay({ media: { ...media, judged_by: "audio", playout_depth_ms: 120 } }))
+    expect(renderToStaticMarkup(<ReplayMedia read={byAudio} />)).toContain("judged by <code>audio · playout 120 ms</code>")
+  })
+
   it("states the thresholds, the legs, the hops and the media lines in full", () => {
     expect(alone).toContain("normal ≤ 200 ms · degraded ≤ 500 ms · failing &gt; 500 ms")
     expect(alone).toContain("sent 3 · heard 2")

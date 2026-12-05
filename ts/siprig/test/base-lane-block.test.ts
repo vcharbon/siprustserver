@@ -5,7 +5,7 @@
  * none, its block pinned byte for byte), and, where its target carries
  * media, the `rewrite` SDP plane for every cell and shape-mode media for a
  * cell asking for media, which keeps its audio at the run's level where that
- * is not `none`. A standing lane binding its called endpoints at fixed
+ * is not `none` and is judged by audio where the lane says so. A standing lane binding its called endpoints at fixed
  * addresses and naming no `b2bua-runner` part states its system routes
  * itself; any other lane's block, a managed lane's at fixed addresses and a
  * standing one's naming the runner part included, states nothing of it.
@@ -93,6 +93,20 @@ describe("a cell's lane block", () => {
       blockOn("managed", placed, true),
       blockOn("managed", fixed, false)
     ]).toEqual([pinned, pinned, pinned, pinned, pinned, pinned])
+  })
+
+  it("asks a cell played in shape mode to judge its media by audio where its lane says so, and states nothing of it elsewhere", () => {
+    const byAudio = (lane: LaneView.View, depth?: number): LaneView.View =>
+      ({ ...lane, byAudio: depth === undefined ? { judged_by: "audio" } : { judged_by: "audio", playout_depth_ms: depth } }) as LaneView.View
+    expect(JSON.stringify(laneBlockOf(byAudio(hosted(true), 120), MEDIA, "failing"))).toBe(
+      `{"kind":"hosted","name":"edge","ingress":"192.0.2.10:5060","egress_endpoint":"bob","sdp":"rewrite","media":"shape",` +
+        `"keep_audio":"failing","media_judged_by":"audio","playout_depth_ms":120}`
+    )
+    expect(JSON.stringify(laneBlockOf(byAudio(hosted(true)), MEDIA))).toBe(
+      `{"kind":"hosted","name":"edge","ingress":"192.0.2.10:5060","egress_endpoint":"bob","sdp":"rewrite","media":"shape","media_judged_by":"audio"}`
+    )
+    expect(laneBlockOf(byAudio(hosted(true), 120), SIGNALLING)).not.toHaveProperty("media_judged_by")
+    expect(laneBlockOf(byAudio(hosted(false), 120), MEDIA)).not.toHaveProperty("media_judged_by")
   })
 
   it("names the called side where the element takes it at an address of its own", () => {
