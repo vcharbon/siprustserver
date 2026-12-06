@@ -56,6 +56,9 @@ pub struct FuzzConfig {
     /// The drawn names and values may hold every character their grammar
     /// slot allows ([`crate::chars`]).
     pub all_chars: bool,
+    /// The network loses copies: a drawn instant that must follow a delivery
+    /// waits past its recovery (a CANCEL past [`crate::CANCEL_AFTER_LOSS`]).
+    pub lossy: bool,
 }
 
 /// The fields of an initial INVITE the fuzzer may draw into, beyond its
@@ -110,7 +113,7 @@ impl Default for FuzzConfig {
     /// header budget, legal messages only, no trains unless asked (30 at most),
     /// every target, `P-Asserted-Identity` as the name-addr header, no
     /// free-text header, no all-chars values,
-    /// every party free to send an odd INFO.
+    /// every party free to send an odd INFO, a network that loses nothing.
     fn default() -> Self {
         FuzzConfig {
             run_seed: 1,
@@ -133,6 +136,7 @@ impl Default for FuzzConfig {
             addr_headers: &["P-Asserted-Identity"],
             text_headers: &[],
             all_chars: false,
+            lossy: false,
         }
     }
 }

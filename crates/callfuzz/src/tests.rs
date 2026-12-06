@@ -315,6 +315,29 @@ async fn only_a_drawn_cancel_widens_the_accepted_endings() {
     h.finish().await;
 }
 
+/// On a lossy network no CANCEL is drawn before [`CANCEL_AFTER_LOSS`]; on a
+/// clean one some are.
+#[tokio::test(start_paused = true)]
+async fn a_lossy_network_draws_no_cancel_before_the_invite_recovers() {
+    let (h, alice, bob) = agents("callfuzz-cancel-loss").await;
+    let floor = CANCEL_AFTER_LOSS.as_millis() as u64;
+    let cancels = |lossy: bool| {
+        (0..200u64)
+            .filter_map(|seed| {
+                let token = format!("cancel-loss-{lossy}-{seed}");
+                let config = FuzzConfig { run_seed: seed, lossy, ..FuzzConfig::default() };
+                wrap(config).build(&env(&alice, &bob, &token)).expect("built");
+                let desc = drawn().lock().expect("registry")[&token].desc.clone();
+                desc.split("cancel+").nth(1)?.split("ms").next()?.parse::<u64>().ok()
+            })
+            .collect::<Vec<_>>()
+    };
+    let lossy = cancels(true);
+    assert!(!lossy.is_empty() && lossy.iter().all(|&at| at >= floor), "{lossy:?}");
+    assert!(cancels(false).iter().any(|&at| at < floor));
+    h.finish().await;
+}
+
 /// Fuzzed basic calls, payloads and trains on, run alice to bob: each ends on
 /// an accepted ending and the RFC audit charges nothing.
 #[tokio::test(start_paused = true)]

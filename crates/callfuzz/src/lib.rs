@@ -48,7 +48,7 @@ pub mod train;
 mod wrap;
 
 pub use config::{FuzzConfig, Targets};
-pub use held::{hold_callees, inject_cancel, offer_100rel};
+pub use held::{hold_callees, inject_cancel, offer_100rel, CANCEL_AFTER_LOSS};
 pub use join::{join, late_final, FaultCosts, Joined};
 pub use perturb::perturb;
 pub use rng::{call_seed, Rng};

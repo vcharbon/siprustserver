@@ -220,6 +220,7 @@ async fn fuzzed_calls_through_the_b2bua() {
     let clean = knob("CALLFUZZ_CLEAN") == Some(1);
     let faults =
         Faults { drop: fault("CALLFUZZ_DROP", 2, clean), late: fault("CALLFUZZ_LATE", 2, clean) };
+    let config = FuzzConfig { lossy: faults.drop > 0 || faults.late > 0, ..config };
     let echo = fault("CALLFUZZ_ECHO", 5, clean);
     let mut failed = Vec::new();
     for i in from..from + calls {

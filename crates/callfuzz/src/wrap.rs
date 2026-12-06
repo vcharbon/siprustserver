@@ -54,7 +54,7 @@ impl FuzzWrap {
         if hold_callees(rng, call, roles, self.policy.callee_reliable, notes) {
             offer_100rel(call);
         }
-        if inject_cancel(rng, call, notes) {
+        if inject_cancel(rng, call, self.config.lossy, notes) {
             call.expect = Expect::of(cancel_endings);
         }
     }

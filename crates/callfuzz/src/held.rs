@@ -69,16 +69,29 @@ pub fn hold_callees(
     any_reliable
 }
 
-/// With 25 % chance, the caller CANCELs within 3 s of its first provisional,
-/// unless the call is confirmed by then (RFC 3261 §9.1). Returns whether the
-/// CANCEL was drawn: the call's accepted endings are then the CANCEL races.
-pub fn inject_cancel(rng: &mut Rng, call: &mut ActorCall, notes: &mut Vec<String>) -> bool {
+/// The earliest a caller CANCELs on a lossy network: two lost copies of the
+/// INVITE recovered (T1 then 2·T1, RFC 3261 §17.1.1.2) and a 300 ms margin, so
+/// every callee the relay dials was reached first. Sooner, a callee the
+/// relay never reached is released while its INVITE is still resent.
+pub const CANCEL_AFTER_LOSS: Duration = Duration::from_millis(1800);
+
+/// With 25 % chance, the caller CANCELs within 3 s of its first provisional
+/// (from [`CANCEL_AFTER_LOSS`] when `lossy`), unless the call is confirmed by
+/// then (RFC 3261 §9.1). Returns whether the CANCEL was drawn: the call's
+/// accepted endings are then the CANCEL races.
+pub fn inject_cancel(
+    rng: &mut Rng,
+    call: &mut ActorCall,
+    lossy: bool,
+    notes: &mut Vec<String>,
+) -> bool {
     if !rng.chance(25) {
         return false;
     }
     let caller = scenario_harness::actor::originating_role(&call.actors);
     let Some(actor) = call.actors.iter_mut().find(|a| a.role == caller) else { return false };
-    let at = Duration::from_millis(rng.below(3000));
+    let earliest = if lossy { CANCEL_AFTER_LOSS.as_millis() as u64 } else { 0 };
+    let at = Duration::from_millis(earliest + rng.below(3000 - earliest));
     let provisional = move |s: &StateInner| s.leg(caller).heard_provisional();
     let confirmed = move |s: &StateInner| s.leg_at_least(caller, LegPhase::Confirmed);
     let cancel = Goal::new(
