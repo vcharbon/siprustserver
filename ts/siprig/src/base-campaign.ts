@@ -52,7 +52,6 @@ import * as Result from "effect/Result"
 import * as path from "node:path"
 import { compile, selectionOf } from "./base-campaign-cells.ts"
 import { CAMPAIGN, REPORT } from "./base-campaign-pack.ts"
-import { deltasOf } from "./base-deltas.ts"
 import { deploymentOf, hostingOf, readingOf } from "./base-lane-hosting.ts"
 import { declaredOf } from "./base-workspace.ts"
 
@@ -164,6 +163,7 @@ export const run = (options: Options) =>
     const root =path.resolve(options.out ?? path.join(options.runs, `${stamp()}-${options.env}`))
     const picked = lanes.map((lane) => LaneCatalog.find(catalog.success, resolve("", catalog.success, lane))!)
     const lists = manifest.success.deltas === undefined ? undefined : path.resolve(options.pack, manifest.success.deltas.lists)
+    const { deltasOf } = yield* Effect.promise(() => import("./base-deltas.ts"))
     const deltas = yield* deltasOf(
       lists,
       picked.map((view, at) => ({ lane: lanes[at]!, file: view.loaded.file, list: view.differences?.deltaList }))
