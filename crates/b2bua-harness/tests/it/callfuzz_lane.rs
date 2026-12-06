@@ -184,7 +184,9 @@ async fn fuzzed_calls_through_the_b2bua() {
     }
     assert!(
         failed.is_empty(),
-        "{} of {calls} fuzzed calls failed:\n{}",
+        "lane=upstream drop={}% late={}%: {} of {calls} fuzzed calls failed:\n{}",
+        faults.drop,
+        faults.late,
         failed.len(),
         failed.join("\n")
     );
