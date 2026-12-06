@@ -50,7 +50,10 @@
 //! lacks (ADR-0055 §4, §12). A 2xx to an INVITE whose round on its dialog
 //! ended with no 2xx taken, rejected or past its Timer B, is owed nothing
 //! (RFC 6026 §7.2): dropped unread and unanswered, and counted
-//! ([`Verdict::RoundEnded`]).
+//! ([`Verdict::RoundEnded`]). A 1xx to the INVITE that dialled the leg, once
+//! that INVITE took a non-2xx final, answers an INVITE whose early dialogs
+//! all ended (§12.3): dropped unread, whatever its tag and whether a
+//! transaction matched it ([`Verdict::LateProvisional`]).
 
 use b2bua_sdk::event::CallEvent;
 use call::helpers::{response_origin, Resolved, ResponseFacts, ResponseOrigin};
@@ -93,6 +96,10 @@ pub enum Verdict {
     /// ([`call::helpers::invite_round_ended`]): owed nothing (RFC 6026 §7.2),
     /// dropped unread and unanswered, the dialog untouched, and counted.
     RoundEnded,
+    /// A 1xx to the INVITE that dialled its leg, past that INVITE's non-2xx
+    /// final (RFC 3261 §12.3): it creates or keeps no early dialog and owes no
+    /// PRACK (RFC 3262 §3); dropped unread and unanswered, the leg untouched.
+    LateProvisional,
 }
 
 impl Verdict {
@@ -109,7 +116,8 @@ impl Verdict {
             | Verdict::Drop
             | Verdict::UnexplainedAck
             | Verdict::Stray
-            | Verdict::RoundEnded => None,
+            | Verdict::RoundEnded
+            | Verdict::LateProvisional => None,
         }
     }
 
@@ -125,7 +133,8 @@ impl Verdict {
             | Verdict::Drop
             | Verdict::UnexplainedAck
             | Verdict::Stray
-            | Verdict::RoundEnded => None,
+            | Verdict::RoundEnded
+            | Verdict::LateProvisional => None,
         }
     }
 }
@@ -342,13 +351,30 @@ fn response_verdict(
         branch: resp.top_via().branch(),
     };
     match response_origin(call, leg_id, facts) {
+        ResponseOrigin::Stray => Verdict::Stray,
+        _ if provisional_past_rejection(call, leg_id, resp) => Verdict::LateProvisional,
         ResponseOrigin::Dialog(resolved) if answers_ended_round(call, leg_id, &resolved, resp) => {
             Verdict::RoundEnded
         }
         ResponseOrigin::Dialog(resolved) => Verdict::Pass(resolved),
         ResponseOrigin::Creates | ResponseOrigin::Request => Verdict::Pass(Resolved::default()),
-        ResponseOrigin::Stray => Verdict::Stray,
     }
+}
+
+/// Whether `resp` is a 1xx to the INVITE that dialled `leg_id` once that
+/// INVITE took a non-2xx final, received or the 408 this stack gave it
+/// (§8.1.3.1): that final ended every early dialog of the INVITE (RFC 3261
+/// §12.3, §13.2.2.3), whatever tag the 1xx names, and its transaction hands
+/// no 1xx up (§17.1.1.2), whether it still holds the response or ended.
+fn provisional_past_rejection(call: &Call, leg_id: &str, resp: &SipResponse) -> bool {
+    let cseq = resp.cseq();
+    if cseq.method() != Method::Invite || !(101..200).contains(&resp.status()) {
+        return false;
+    }
+    let Some(leg) = call::helpers::find_leg(call, leg_id) else { return false };
+    let dialling = leg.dialled_cseq() == Some(i64::from(cseq.seq()));
+    let rejected = leg.outbound_invite().and_then(|i| i.final_received).is_some_and(|s| s >= 300);
+    dialling && rejected
 }
 
 /// Whether `resp`, resolved to a dialog of `leg_id`, is a 2xx to an INVITE

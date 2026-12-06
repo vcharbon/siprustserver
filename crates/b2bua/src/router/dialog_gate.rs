@@ -5,7 +5,8 @@
 //! each under the call's stated headers — and whether another owner served
 //! the call is read off this node's topology for the ACK the verdict asks it
 //! of. An ACK that proves nothing on a call no other owner served is counted,
-//! and so is a 2xx to an INVITE whose round ended.
+//! and so is a 2xx to an INVITE whose round ended; a 1xx past its INVITE's
+//! non-2xx final is dropped uncounted.
 
 use call::helpers::Resolved;
 use call::Call;
@@ -33,7 +34,8 @@ pub(super) enum Gate {
     /// A response that answers nothing of this stack's, dropped unread.
     Dropped,
     /// A response owed nothing, dropped unread and unanswered: a 2xx to an
-    /// INVITE whose round ended (RFC 6026 §7.2).
+    /// INVITE whose round ended (RFC 6026 §7.2), or a 1xx to a leg's dialling
+    /// INVITE past its non-2xx final (RFC 3261 §12.3).
     Absorbed,
 }
 
@@ -56,6 +58,7 @@ pub(super) fn admit(
             ctx.metrics.bump_late_2xx_dropped();
             return Gate::Absorbed;
         }
+        Verdict::LateProvisional => return Gate::Absorbed,
         Verdict::Drop => return Gate::Answered { answer: None, in_order: None },
         Verdict::UnexplainedAck => {
             ctx.metrics.bump_unexplained_ack();
@@ -80,7 +83,8 @@ pub(super) fn admit(
         | Verdict::Drop
         | Verdict::UnexplainedAck
         | Verdict::Stray
-        | Verdict::RoundEnded => {
+        | Verdict::RoundEnded
+        | Verdict::LateProvisional => {
             let minted = req.to().tag().is_none().then(|| ids.new_tag());
             build_481(req, minted.as_deref())
         }
