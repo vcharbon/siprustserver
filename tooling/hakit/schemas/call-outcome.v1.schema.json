@@ -139,6 +139,16 @@
         "additionalProperties": { "$ref": "#/$defs/message_counts" }
       }
     },
+    "faults": {
+      "description": "The copies of the call's datagrams the generator's simulated network faulted: `lost`, those its loss model dropped; `held`, those it held back so later ones overtook them. Absent from a generator that injects no faults.",
+      "type": "object",
+      "properties": {
+        "lost": { "type": "integer", "minimum": 0 },
+        "held": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["lost", "held"],
+      "additionalProperties": false
+    },
     "producer_verdict": {
       "description": "The generator's own class of the call (a SIPp exit label, a loadgen result class or accepted branch), kept for analysis. The classifier never reads it.",
       "type": ["string", "null"]
