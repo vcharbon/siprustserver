@@ -33,7 +33,7 @@ use sip_template::{MessageTemplate, TemplateHeader};
 
 use crate::deviation::StepEffects;
 use crate::media::{Booking, MediaMode};
-use crate::mscml::{Echo, MscmlRequests};
+use crate::mscml::{Echo, MscmlRequests, RecordedRequest};
 use crate::resolve::{ResolveError, Resolver};
 
 /// Why a step's message could not be composed.
@@ -119,9 +119,9 @@ pub struct Rendered {
     /// substituted.
     pub contact_display: Option<String>,
     pub contact_user: Option<String>,
-    /// The MSCML request types the message's responses answer, one entry per
-    /// response: what the leg's record consumes once the message is composed.
-    pub mscml_answered: Vec<String>,
+    /// The places in the leg's MSCML record of the requests the message's
+    /// responses answer: what the record consumes once the message is composed.
+    pub mscml_answered: Vec<usize>,
 }
 
 /// How a lane turns a tier-2 position and a dial form into a URI. The
@@ -151,9 +151,12 @@ pub struct Context<'a> {
     pub media: &'a Booking,
     /// The leg this send rides, which is what a media port is booked against.
     pub leg: &'a str,
-    /// The MSCML requests that leg has received and not yet answered: the ids
-    /// an MSCML response it sends echoes.
+    /// The MSCML requests that leg has received: the ids an MSCML response it
+    /// sends echoes.
     pub mscml: &'a MscmlRequests,
+    /// The recorded request each MSCML response of the message answered in
+    /// the capture, in body order.
+    pub mscml_counterparts: &'a [Option<RecordedRequest>],
     /// The lane directives for the CALL this step dials, where it dials one —
     /// empty on every other step. A call's egress is its own (§4.3).
     pub call_headers: &'a BTreeMap<String, String>,
@@ -162,8 +165,18 @@ pub struct Context<'a> {
 /// Compose `msg` for the wire: exactly what it states, plus the additions
 /// this module lists.
 pub fn render(msg: &MsgSpec, site: &str, cx: &Context<'_>) -> Result<Rendered, RenderError> {
-    let Context { resolver, config, effects, composer, base_dir, media, leg, mscml, call_headers } =
-        *cx;
+    let Context {
+        resolver,
+        config,
+        effects,
+        composer,
+        base_dir,
+        media,
+        leg,
+        mscml,
+        mscml_counterparts,
+        call_headers,
+    } = *cx;
     let mut headers: Vec<TemplateHeader> = Vec::new();
     for header in &msg.headers {
         let name = resolver.text(&header.name).map_err(|e| RenderError::from((site, e)))?;
@@ -191,7 +204,7 @@ pub fn render(msg: &MsgSpec, site: &str, cx: &Context<'_>) -> Result<Rendered, R
         }
     }
 
-    let mut echo = Echo::new(mscml);
+    let mut echo = Echo::new(mscml, mscml_counterparts);
     let (body, content_type) = match &msg.body {
         None => (Vec::new(), None),
         Some(body) => load_body(body, base_dir, media, leg, &mut echo)?,
@@ -321,9 +334,9 @@ impl Rewrite {
 /// lines its tokens name and only where the lane's booking answers them — a
 /// verbatim booking emits the stored bytes unchanged under the type the tags
 /// declare, never decoding them; and an MSCML `<response>`, whose `id` takes
-/// the one of the oldest request of its type `echo` has unanswered, and whose
-/// `request` too where a `play` or `playcollect` response answers the other
-/// clip command ([`Echo::body`]). Every other
+/// the one of the live request it answers, and whose `request` too where a
+/// `play` or `playcollect` response answers the other clip command
+/// ([`Echo::body`]). Every other
 /// payload, every part's `Content-ID` and every part entity header rides
 /// exactly as stored (§8.3). A single reference declaring neither rewrite tags
 /// nor a type is REFUSED rather than mislabelled.

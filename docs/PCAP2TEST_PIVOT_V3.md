@@ -485,9 +485,13 @@ Shapes: `crates/pivot-schema/src/body.rs`. The contracts between components:
 - **A body is emitted as the document holds it.** Every part's payload, `content-id` and entity
   headers ride byte-exact and in order. Two contents are rewritten: SDP (`c=addr`, `m=port`, from
   the lane's media booking, `crates/pivot-interpreter/src/media.rs`) and an MSCML `<response>`'s
-  `id`, which echoes the oldest unanswered request of its type, or, for a `play` or
-  `playcollect` response with none, its `request` and `id`, which name and echo the oldest
-  unanswered request of the other of the two (`crates/pivot-interpreter/src/mscml.rs`). The
+  `id`, which echoes the live request a step took for the recorded request the response
+  answered in the capture. The capture's own order pairs them: where several requests of its
+  type are open, a `stopped` response answers the oldest, any other the latest, closing the
+  older ones. A `play` or `playcollect` response answering a live request of the other of the
+  two names it in its `request`. A response paired with no live request echoes the oldest
+  unanswered request of its type, else of the other clip command
+  (`crates/pivot-interpreter/src/mscml.rs`). The
   one regenerated item is the multipart `boundary`. A `content-type` is stored verbatim with
   its parameters; the only value left unstated is bare `application/sdp` on a rewritten body.
 - **The rewrite tokens name what the lane MAY rewrite.** A lane without media runs a verbatim

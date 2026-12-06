@@ -57,6 +57,7 @@ use tokio::time::Instant;
 use crate::early::{EarlyDialogs, LearnedForks};
 use crate::gate::Inbound;
 use crate::instance::Instance;
+use crate::mscml::Counterparts;
 use crate::plan::Plan;
 use crate::recording::Recording;
 use crate::records::{self, RecordsClaim};
@@ -220,6 +221,9 @@ struct Runner<'a, 'p> {
     held: Option<Held>,
     /// The injects the lane's injector is performing (§6.6).
     injections: injects::Injections,
+    /// The recorded request each recorded MSCML response answered, read off
+    /// the document's order once: what a replayed response answers live.
+    mscml_counterparts: Counterparts,
     started: Instant,
     /// The wall clock's reading when [`Self::started`] was taken.
     wall_started_ms: u64,
@@ -295,6 +299,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         for (leg, id, tag) in early.iter() {
             instance.mint_early(id, leg, tag);
         }
+        let mscml_counterparts = Counterparts::of_plan(instance.plan(), &lane.base_dir);
         Runner {
             instance,
             lane,
@@ -316,6 +321,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             pending_repeats: Vec::new(),
             held: None,
             injections: injects::Injections::default(),
+            mscml_counterparts,
             started,
             wall_started_ms,
         }

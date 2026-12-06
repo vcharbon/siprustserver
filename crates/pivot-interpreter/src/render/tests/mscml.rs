@@ -12,10 +12,18 @@ fn mscml_body(inner: &str) -> String {
     )
 }
 
-/// The leg's record after it received each of `requests` as an INFO.
+/// The leg's record after it received each of `requests` as an INFO no step
+/// took.
 fn received(requests: &[&str]) -> MscmlRequests {
+    let steps: Vec<(&str, &str)> = requests.iter().map(|inner| ("", *inner)).collect();
+    taken(&steps)
+}
+
+/// The leg's record after it received each request as an INFO the step named
+/// beside it took; an empty name is no step.
+fn taken(requests: &[(&str, &str)]) -> MscmlRequests {
     let mut record = MscmlRequests::default();
-    for (cseq, inner) in requests.iter().enumerate() {
+    for (cseq, (step, inner)) in requests.iter().enumerate() {
         let body = mscml_body(inner);
         let raw = format!(
             "INFO sip:ms@127.0.0.1:5070 SIP/2.0\r\nMax-Forwards: 70\r\n\
@@ -30,7 +38,11 @@ fn received(requests: &[&str]) -> MscmlRequests {
             body.len()
         );
         let message = sip_message::CustomParser::new().parse(raw.as_bytes()).expect("parses");
-        record.remember(&crate::gate::Inbound::of(&message));
+        let inbound = crate::gate::Inbound::of(&message);
+        record.remember(&inbound);
+        if !step.is_empty() {
+            record.bind(&inbound, step);
+        }
     }
     record
 }
@@ -38,6 +50,18 @@ fn received(requests: &[&str]) -> MscmlRequests {
 /// The bytes a frozen MSCML resource holding `stored` emits after the leg
 /// received `requests`, the record left as the send leaves it.
 fn emitted(stored: &str, requests: &mut MscmlRequests) -> String {
+    emitted_answering(stored, requests, None)
+}
+
+/// [`emitted`] for a response whose capture counterpart answered the request
+/// `counterpart` names, the first MSCML request of that step.
+fn emitted_answering(
+    stored: &str,
+    requests: &mut MscmlRequests,
+    counterpart: Option<&str>,
+) -> String {
+    let counterparts =
+        [counterpart.map(|step| crate::mscml::RecordedRequest { step: step.into(), nth: 0 })];
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("pivot-render-mscml-{}-{n}", std::process::id()));
@@ -50,7 +74,7 @@ fn emitted(stored: &str, requests: &mut MscmlRequests) -> String {
         content_type: Some(MSCML.into()),
         compare: None,
     });
-    let mut echo = Echo::new(requests);
+    let mut echo = Echo::new(requests, &counterparts);
     let (bytes, ct) =
         load_body(&body, &dir, &Booking::new("127.0.0.1", 40000), "B", &mut echo).unwrap();
     let answered = echo.answered();
@@ -122,10 +146,9 @@ fn a_response_of_a_type_never_received_rides_byte_for_byte() {
     assert_eq!(emitted(&stored, &mut MscmlRequests::default()), stored);
 }
 
-/// RFC 5022 §6: the media server does not queue, so a second `play`
-/// stops the first and each still draws its own response, oldest first —
-/// the stopped play's response answers the play that carried no id, the
-/// one that ends at EOF answers `final`.
+/// With no capture counterpart, responses of one type answer the unanswered
+/// requests oldest first: the stopped play's response answers the play
+/// that carried no id, the one that ends at EOF answers `final`.
 #[test]
 fn responses_of_one_type_answer_their_requests_oldest_first() {
     let mut requests = received(&[
@@ -229,9 +252,14 @@ fn an_mscml_response_part_echoes_and_its_siblings_ride_as_stored() {
         },
     });
     let requests = received(&[r#"<request><play id="p-1"/></request>"#]);
-    let (bytes, _) =
-        load_body(&body, &dir, &Booking::new("127.0.0.1", 40000), "B", &mut Echo::new(&requests))
-            .unwrap();
+    let (bytes, _) = load_body(
+        &body,
+        &dir,
+        &Booking::new("127.0.0.1", 40000),
+        "B",
+        &mut Echo::new(&requests, &[]),
+    )
+    .unwrap();
     let text = String::from_utf8(bytes).unwrap();
     let echoed = mscml_body(r#"<response id="p-1" request="play" code="200"/>"#);
     assert_eq!(text.matches(&echoed).count(), 1, "the MSCML part echoes:\n{text}");
@@ -269,9 +297,14 @@ fn two_response_parts_of_one_type_answer_two_requests() {
         r#"<request><play id="p-1"/></request>"#,
         r#"<request><play id="p-2"/></request>"#,
     ]);
-    let (bytes, _) =
-        load_body(&body, &dir, &Booking::new("127.0.0.1", 40000), "B", &mut Echo::new(&requests))
-            .unwrap();
+    let (bytes, _) = load_body(
+        &body,
+        &dir,
+        &Booking::new("127.0.0.1", 40000),
+        "B",
+        &mut Echo::new(&requests, &[]),
+    )
+    .unwrap();
     let text = String::from_utf8(bytes).unwrap();
     assert!(text.contains(r#"<response id="p-1" request="play" n="1"/>"#), "{text}");
     assert!(text.contains(r#"<response id="p-2" request="play" n="2"/>"#), "{text}");
@@ -312,9 +345,14 @@ fn response_parts_of_both_clip_types_answer_two_requests_of_one() {
         r#"<request><play id="p-1"/></request>"#,
         r#"<request><play id="p-2"/></request>"#,
     ]);
-    let (bytes, _) =
-        load_body(&body, &dir, &Booking::new("127.0.0.1", 40000), "B", &mut Echo::new(&requests))
-            .unwrap();
+    let (bytes, _) = load_body(
+        &body,
+        &dir,
+        &Booking::new("127.0.0.1", 40000),
+        "B",
+        &mut Echo::new(&requests, &[]),
+    )
+    .unwrap();
     let text = String::from_utf8(bytes).unwrap();
     assert!(text.contains(r#"<response id="p-1" request="play" n="1"/>"#), "{text}");
     assert!(text.contains(r#"<response id="p-2" request="play" n="2"/>"#), "{text}");
@@ -411,4 +449,61 @@ fn only_the_clip_commands_answer_across_types() {
     let mut stop_only = received(&[r#"<request><stop id="s-1"/></request>"#]);
     let played = mscml_body(r#"<response request="play" code="200"/>"#);
     assert_eq!(emitted(&played, &mut stop_only), played);
+}
+
+/// A response answers the live request the step took whose recorded request
+/// its capture counterpart answered, an older unanswered one of its type
+/// aside; a further response with no counterpart answers that older one.
+#[test]
+fn a_response_answers_the_request_standing_for_its_counterpart() {
+    let mut requests = taken(&[
+        ("s1", r#"<request><play id="p-1"><prompt/></play></request>"#),
+        ("s2", r#"<request><play id="p-2"><prompt/></play></request>"#),
+    ]);
+    let ended = mscml_body(r#"<response request="play" code="200" reason="EOF"/>"#);
+    assert_eq!(
+        emitted_answering(&ended, &mut requests, Some("s2")),
+        mscml_body(r#"<response id="p-2" request="play" code="200" reason="EOF"/>"#)
+    );
+    assert_eq!(
+        emitted(&ended, &mut requests),
+        mscml_body(r#"<response id="p-1" request="play" code="200" reason="EOF"/>"#)
+    );
+}
+
+/// The live client played with the other clip command at the step the
+/// counterpart names: the response names that command and takes its id.
+#[test]
+fn a_counterpart_taken_with_the_other_clip_command_names_it() {
+    let mut requests = taken(&[("s1", r#"<request><play id="x-1"><prompt/></play></request>"#)]);
+    assert_eq!(
+        emitted_answering(
+            &mscml_body(r#"<response request="playcollect" code="200" reason="returnkey"/>"#),
+            &mut requests,
+            Some("s1")
+        ),
+        mscml_body(r#"<response id="x-1" request="play" code="200" reason="returnkey"/>"#)
+    );
+}
+
+/// The request standing for the counterpart is no clip command where the
+/// response is one, or is already answered: the response answers as if it
+/// had no counterpart.
+#[test]
+fn a_counterpart_the_response_cannot_answer_falls_back_to_the_oldest() {
+    let mut requests = taken(&[
+        ("s1", r#"<request><play id="p-1"/></request>"#),
+        ("s2", r#"<request><stop id="s-1"/></request>"#),
+    ]);
+    let played = mscml_body(r#"<response request="play" code="200" reason="EOF"/>"#);
+    assert_eq!(
+        emitted_answering(&played, &mut requests, Some("s2")),
+        mscml_body(r#"<response id="p-1" request="play" code="200" reason="EOF"/>"#),
+        "a stop is no clip command"
+    );
+    assert_eq!(
+        emitted_answering(&played, &mut requests, Some("s1")),
+        played,
+        "the play is answered and nothing else is open"
+    );
 }

@@ -222,6 +222,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
         }
         self.instance.record_step(&step.id, outcome_of(&inbound));
+        self.instance.leg_mut(&leg).mscml.bind(&inbound, &step.id);
         // Every header the step declared is READ, and each one that did not hold
         // is recorded by name (§9.1) — the frozen values the match was scoped
         // out of, and the ones it took the datagram in spite of.
